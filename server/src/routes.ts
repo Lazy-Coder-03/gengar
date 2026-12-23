@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import { ChatBusyError, ChatNotFoundError, SendIdReusedError, type Store } from './store.ts';
 
@@ -22,6 +23,8 @@ const messageSchema = {
     // Postgres refuses NUL characters in text.
     text: { type: 'string', minLength: 1, maxLength: 100_000, pattern: '^[^\\u0000]*$' },
     sendId: { type: 'string', pattern: '^[A-Za-z0-9-]{1,64}$' },
+    model: { enum: MODEL_NAMES },
+    effort: { enum: EFFORTS },
   },
 };
 
@@ -29,7 +32,7 @@ const eventNumberSchema = { type: 'string', pattern: '^[0-9]{1,18}$' };
 
 const VALIDATION_ERRORS: Record<string, string> = {
   params: 'An id must be a number of 1 to 18 digits',
-  body: 'A message must be { text, sendId }: a text of 1 to 100,000 characters with no NUL character, and a sendId of 1 to 64 letters, digits or "-"',
+  body: `A message must be { text, sendId, model?, effort? }: a text of 1 to 100,000 characters with no NUL character, a sendId of 1 to 64 letters, digits or "-", a model of ${either(MODEL_NAMES)}, and an effort of ${either(EFFORTS)}`,
   querystring: 'An event number must be 0 or a whole number above it',
   headers: 'An event number must be 0 or a whole number above it',
 };
@@ -73,7 +76,7 @@ export function addChatRoutes(
       },
     );
 
-    routes.post<WithId & { Body: { text: string; sendId: string } }>(
+    routes.post<WithId & { Body: { text: string; sendId: string } & Partial<ModelChoice> }>(
       '/api/chats/:id/messages',
       {
         bodyLimit: MESSAGE_BODY_LIMIT,
@@ -83,9 +86,8 @@ export function addChatRoutes(
         const refusal = whyAgentCannotSend();
         if (refusal) return reply.code(503).send({ error: refusal });
         try {
-          const { text, sendId } = request.body;
           const chatId = plainId(request.params.id);
-          const replyId = await replies.start({ chatId, text, sendId });
+          const replyId = await replies.start({ ...request.body, chatId });
           return reply.code(202).send({ replyId });
         } catch (error) {
           if (error instanceof ChatNotFoundError) {
@@ -281,4 +283,8 @@ function lostText({ error }: { error: string }): string {
 
 function eventText(kind: string, payload: object): string {
   return `event: ${kind}\ndata: ${JSON.stringify(payload)}\n\n`;
+}
+
+function either(names: readonly string[]): string {
+  return `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 }

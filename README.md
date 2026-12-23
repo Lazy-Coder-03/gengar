@@ -93,7 +93,7 @@ Bodies are JSON. Field names are camelCase, event names are snake_case, and ever
 | `POST /api/chats` | 201 `{ id }` |
 | `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }` |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
-| `POST /api/chats/:id/messages` | takes `{ text, sendId }`; 202 `{ replyId }` |
+| `POST /api/chats/:id/messages` | takes `{ text, sendId, model?, effort? }`; 202 `{ replyId }` |
 | `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
 | `GET /api/tool-calls/:id` | 200 and one [step](#steps) with its whole input and result |
@@ -116,6 +116,8 @@ The last call answers 409 here, because the reply in development mode has ended 
 ### Sending
 
 `text` is 1 to 100,000 characters with no NUL character. `sendId` is an id the page makes for each message: 1 to 64 letters, digits or `-`, such as a UUID. A page that gets no answer sends the same message again with the same `sendId`. The repeat stores nothing and gives the first `replyId` again, also after that reply has ended. A `sendId` is never used for another message in the same chat: with a different `text` it is refused with 409, and nothing is stored. The same `sendId` in another chat is a new message.
+
+`model` is `sonnet`, `opus`, `haiku` or `fable`, and `effort` is `low`, `medium`, `high`, `xhigh` or `max`. Left out, they are `sonnet` and `medium`. They hold for this message only and are saved with its reply, so a page that keeps the last choice sends it each time. A repeat gives the first reply again, whatever model or effort it names. Each model name stands for the newest model of its line that the Agent SDK knows.
 
 ### Messages
 

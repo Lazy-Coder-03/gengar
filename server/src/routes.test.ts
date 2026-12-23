@@ -242,7 +242,7 @@ databaseTest('checks what a message may be', async () => {
     { text: ['Hello'], sendId },
     { text: 'a'.repeat(100_001), sendId },
     { text: 'Hello\0', sendId },
-    { text: 'Hello', sendId, model: 'opus' },
+    { text: 'Hello', sendId, other: 'value' },
     { text: 'Hello' },
     { text: 'Hello', sendId: '' },
     { text: 'Hello', sendId: 5 },
@@ -259,7 +259,7 @@ databaseTest('checks what a message may be', async () => {
   const withNul = await post(app, path, { text: 'Hello\0', sendId });
   expect(withNul.json()).toEqual({
     error:
-      'A message must be { text, sendId }: a text of 1 to 100,000 characters with no NUL character, and a sendId of 1 to 64 letters, digits or "-"',
+      'A message must be { text, sendId, model?, effort? }: a text of 1 to 100,000 characters with no NUL character, a sendId of 1 to 64 letters, digits or "-", a model of sonnet, opus, haiku or fable, and an effort of low, medium, high, xhigh or max',
   });
   const noBody = await post(app, path);
   expect(noBody.statusCode).toBe(400);
@@ -1012,4 +1012,67 @@ test('a stream whose events cannot be read ends without the reason', async () =>
   const everything = [stream.body, ...log.mock.calls.flat()].map(String).join(' ');
   expect(everything).not.toContain('invented-key-1234');
   expect(listeners.size).toBe(0);
+});
+
+databaseTest('a message is asked of the model and effort it names', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const path = `/api/chats/${chatId}/messages`;
+  const choices = [
+    [
+      { model: 'opus', effort: 'xhigh' },
+      { model: 'opus', effort: 'xhigh' },
+    ],
+    [{ model: 'haiku' }, { model: 'haiku', effort: 'medium' }],
+    // A choice holds for its own message only.
+    [{}, { model: 'sonnet', effort: 'medium' }],
+  ];
+  for (const [named, used] of choices) {
+    const answer = await post(app, path, { text: 'Hello', sendId: randomUUID(), ...named });
+    expect(answer.statusCode).toBe(202);
+    const { replyId } = answer.json();
+    await untilFinished(replyId);
+    expect(await store.readReply(replyId)).toMatchObject({ status: 'done' });
+    expect(model.calls.at(-1)).toMatchObject(used as object);
+    const { messages } = (await app.inject(`/api/chats/${chatId}`)).json();
+    expect(messages.at(-1)).toMatchObject({ id: replyId, ...used });
+  }
+});
+
+databaseTest('a model or effort that is not offered is refused and nothing is stored', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const path = `/api/chats/${chatId}/messages`;
+  for (const named of [
+    { model: 'claude-sonnet-5-6' },
+    { model: '' },
+    { model: null },
+    { effort: 'huge' },
+    { effort: 3 },
+  ]) {
+    const answer = await post(app, path, { text: 'Hello', sendId: 'send-1', ...named });
+    expect(answer.statusCode).toBe(400);
+    expect(answer.json().error).toContain('sonnet');
+  }
+  expect((await app.inject(`/api/chats/${chatId}`)).json()).toEqual({ messages: [] });
+  expect(model.calls).toHaveLength(0);
+});
+
+databaseTest('a repeat that names another model gives the first reply again', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const path = `/api/chats/${chatId}/messages`;
+  const message = { text: 'Hello', sendId: 'send-1' };
+  const first = await post(app, path, { ...message, model: 'opus', effort: 'high' });
+  const { replyId } = first.json();
+  await untilFinished(replyId);
+  const again = await post(app, path, { ...message, model: 'haiku', effort: 'low' });
+  expect(again.statusCode).toBe(202);
+  expect(again.json()).toEqual({ replyId });
+  expect(model.calls).toHaveLength(1);
+  const { messages } = (await app.inject(`/api/chats/${chatId}`)).json();
+  expect(messages.at(-1)).toMatchObject({ id: replyId, model: 'opus', effort: 'high' });
 });

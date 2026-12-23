@@ -1,6 +1,7 @@
 import type {
   Model,
   ModelCall,
+  ModelChoice,
   ModelEnd,
   ModelPiece,
   ToolCallFinished,
@@ -8,8 +9,7 @@ import type {
 } from './model.ts';
 import { ChatBusyError, type EarlierMessage, ReplyEndedError, type Store } from './store.ts';
 
-const MODEL = 'sonnet';
-const EFFORT = 'medium';
+const DEFAULT_CHOICE: ModelChoice = { model: 'sonnet', effort: 'medium' };
 const SAVE_WAIT_MILLISECONDS = 100;
 const NOT_SAVED = 'The reply could not be saved';
 const NOT_STARTED = 'The reply could not be started';
@@ -17,7 +17,7 @@ const NOT_STARTED = 'The reply could not be started';
 /** A call means "read the store again". `lost` is given when the reply's end could not be saved. */
 export type ReplyListener = (lost?: { error: string }) => void;
 
-type NewMessage = { chatId: string; text: string; sendId: string };
+type NewMessage = { chatId: string; text: string; sendId: string } & Partial<ModelChoice>;
 
 export type Replies = {
   /** A message sent again with its `sendId` gives the first reply again and calls no model. */
@@ -75,11 +75,15 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
     }
   }
 
-  async function startNow({ chatId, text, sendId }: NewMessage): Promise<string> {
+  async function startNow(message: NewMessage): Promise<string> {
     // Again, because it may have waited for another start.
     if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
-    const settings = { model: MODEL, effort: EFFORT };
-    const saved = await startInStore({ chatId, text, sendId, ...settings });
+    const { chatId, text, sendId } = message;
+    const choice = {
+      model: message.model ?? DEFAULT_CHOICE.model,
+      effort: message.effort ?? DEFAULT_CHOICE.effort,
+    };
+    const saved = await startInStore({ chatId, text, sendId, ...choice });
     const { replyId, sessionId, earlier, isRepeat } = saved;
     if (isRepeat) {
       if (!running.has(replyId)) await endLeftover(chatId, replyId);
@@ -90,7 +94,7 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
     const stopRequest = new AbortController();
     const listeners = new Set<ReplyListener>();
     const callText = withEarlierMessages(earlier, text);
-    const call = { ...settings, text: callText, sessionId, signal: stopRequest.signal };
+    const call = { ...choice, text: callText, sessionId, signal: stopRequest.signal };
     const ended = run({ chatId, replyId }, call, stopRequest, listeners);
     running.set(replyId, { stopRequest, listeners, ended });
     return replyId;
