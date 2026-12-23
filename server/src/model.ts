@@ -1,16 +1,21 @@
 import type {
   Options,
   query as queryAgent,
+  SDKAssistantMessage,
   SDKAssistantMessageError,
   SDKMessage,
   SDKResultMessage,
   SDKUserMessage,
+  SDKUserMessageReplay,
 } from '@anthropic-ai/claude-agent-sdk';
 
 const STOP_LIMIT_MILLISECONDS = 5000;
 
 const SYSTEM_PROMPT =
   'You are Gengar, a personal assistant. Answer directly, in plain words, and say so when you do not know something.';
+
+type UserContentBlock = Exclude<SDKUserMessage['message']['content'], string>[number];
+type ToolResultContent = Extract<UserContentBlock, { type: 'tool_result' }>['content'];
 
 /** Running totals of the session, never one reply's own. */
 export type ModelTotals = {
@@ -38,9 +43,32 @@ export type ModelEnd = {
   totals?: ModelTotals;
 };
 
-/** Yields the reply's text in pieces and returns how it ended. A failure is an end, not a throw. */
+/** `callId` is the model's own id of the call, never the store's. */
+export type ToolCallStarted = {
+  kind: 'tool_call_started';
+  callId: string;
+  /** Set when another tool call made this one. */
+  parentCallId?: string;
+  name: string;
+  input: unknown;
+};
+
+export type ToolCallFinished = {
+  kind: 'tool_call_finished';
+  callId: string;
+  status: 'done' | 'failed';
+  result: string;
+};
+
+/** A string is the next part of the reply's text. */
+export type ModelPiece = string | ToolCallStarted | ToolCallFinished;
+
+/**
+ * Yields the reply's text and tool calls in pieces and returns how it ended. A failure is an end,
+ * not a throw. A tool call can start or finish twice, or finish without a start.
+ */
 export type Model = {
-  reply(call: ModelCall): AsyncGenerator<string, ModelEnd, void>;
+  reply(call: ModelCall): AsyncGenerator<ModelPiece, ModelEnd, void>;
 };
 
 export function createAgentModel(input: {
@@ -104,10 +132,10 @@ export function createAgentModel(input: {
             hasResult = true;
             return end;
           }
-          const text = topLevelText(message);
-          if (text === undefined) continue;
+          const pieces = piecesFrom(message);
+          if (pieces.length === 0) continue;
           if (usesApiKey) {
-            yield text;
+            yield* pieces;
           } else if (!call.signal.aborted) {
             return apiKeyUnusedEnd();
           }
@@ -181,11 +209,60 @@ function apiKeyUnusedEnd(): ModelEnd {
   };
 }
 
+function piecesFrom(message: SDKMessage): ModelPiece[] {
+  if (message.type === 'assistant') return startedToolCalls(message);
+  if (message.type === 'user') return finishedToolCalls(message);
+  const text = topLevelText(message);
+  return text === undefined ? [] : [text];
+}
+
 function topLevelText(message: SDKMessage): string | undefined {
   if (message.type !== 'stream_event' || message.parent_tool_use_id !== null) return undefined;
   const { event } = message;
   if (event.type !== 'content_block_delta' || event.delta.type !== 'text_delta') return undefined;
   return event.delta.text;
+}
+
+// The message's text is left out, because it came before in partial frames.
+function startedToolCalls(message: SDKAssistantMessage): ToolCallStarted[] {
+  const started: ToolCallStarted[] = [];
+  for (const block of message.message.content) {
+    if (block.type !== 'tool_use') continue;
+    const call: ToolCallStarted = {
+      kind: 'tool_call_started',
+      callId: block.id,
+      name: block.name,
+      input: block.input,
+    };
+    if (message.parent_tool_use_id !== null) call.parentCallId = message.parent_tool_use_id;
+    started.push(call);
+  }
+  return started;
+}
+
+function finishedToolCalls(message: SDKUserMessage | SDKUserMessageReplay): ToolCallFinished[] {
+  // A replayed message belongs to an earlier reply.
+  if ('isReplay' in message && message.isReplay) return [];
+  const { content } = message.message;
+  if (typeof content === 'string') return [];
+  const finished: ToolCallFinished[] = [];
+  for (const block of content) {
+    if (block.type !== 'tool_result') continue;
+    finished.push({
+      kind: 'tool_call_finished',
+      callId: block.tool_use_id,
+      status: block.is_error ? 'failed' : 'done',
+      result: resultText(block.content),
+    });
+  }
+  return finished;
+}
+
+function resultText(content: ToolResultContent): string {
+  if (content === undefined) return '';
+  if (typeof content === 'string') return content;
+  const parts = content.map((block) => (block.type === 'text' ? block.text : `[${block.type}]`));
+  return parts.join('\n');
 }
 
 function endFromResult(
@@ -239,9 +316,73 @@ function withKnownTotals(end: ModelEnd, totals: ModelTotals): ModelEnd {
   return allZero ? end : { ...end, totals };
 }
 
+/** Pieces for the scripted model with every kind of tool call, one of which never finishes. */
+export const SCRIPTED_PIECES_WITH_STEPS: ModelPiece[] = [
+  'This ',
+  {
+    kind: 'tool_call_started',
+    callId: 'scripted-read',
+    name: 'Read',
+    input: { file_path: '/srv/notes/groceries.md' },
+  },
+  {
+    kind: 'tool_call_finished',
+    callId: 'scripted-read',
+    status: 'done',
+    result: 'Bread, apples and tea',
+  },
+  'is ',
+  {
+    kind: 'tool_call_started',
+    callId: 'scripted-agent',
+    name: 'Agent',
+    input: { description: 'Look for recipes', prompt: 'Find a recipe with apples' },
+  },
+  {
+    kind: 'tool_call_started',
+    callId: 'scripted-search',
+    parentCallId: 'scripted-agent',
+    name: 'Grep',
+    input: { pattern: 'apples', path: '/srv/notes' },
+  },
+  {
+    kind: 'tool_call_finished',
+    callId: 'scripted-search',
+    status: 'done',
+    result: 'recipes.md: Peel the apples and cut them.\n'.repeat(100),
+  },
+  {
+    kind: 'tool_call_finished',
+    callId: 'scripted-agent',
+    status: 'done',
+    result: 'Apple cake is in recipes.md',
+  },
+  'a ',
+  {
+    kind: 'tool_call_started',
+    callId: 'scripted-missing',
+    name: 'Read',
+    input: { file_path: '/srv/notes/missing.md' },
+  },
+  {
+    kind: 'tool_call_finished',
+    callId: 'scripted-missing',
+    status: 'failed',
+    result: 'The file does not exist',
+  },
+  'scripted ',
+  {
+    kind: 'tool_call_started',
+    callId: 'scripted-unfinished',
+    name: 'Bash',
+    input: { command: 'sleep 600' },
+  },
+  'reply.',
+];
+
 /** A model for tests: it sends fixed pieces and keeps every call it received. */
 export function createScriptedModel(
-  options: { pieces?: string[]; pauseMilliseconds?: number; end?: Partial<ModelEnd> } = {},
+  options: { pieces?: ModelPiece[]; pauseMilliseconds?: number; end?: Partial<ModelEnd> } = {},
 ): Model & { calls: ModelCall[] } {
   const {
     pieces = ['This ', 'is ', 'a ', 'scripted ', 'reply.'],

@@ -182,7 +182,7 @@ async function readModel(
     while (true) {
       const next = await pieces.next();
       if (next.done) return next.value;
-      onText(next.value);
+      if (typeof next.value === 'string') onText(next.value);
     }
   } catch (error) {
     console.error(`The model threw an error (${errorKind(error)})`);
