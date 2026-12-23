@@ -39,11 +39,7 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
       setList({ status: 'loaded', chats, refreshFailed: false });
       return;
     }
-    // The page reloads for a new login, so no failure is shown.
-    if (answer.failure.kind === 'login-ended') {
-      loginEndedRef.current();
-      return;
-    }
+    if (answer.failure.kind === 'login-ended') loginEndedRef.current();
     setList((before) => {
       if (before.status === 'loaded') return { ...before, refreshFailed: true };
       return { ...before, status: 'failed' };
