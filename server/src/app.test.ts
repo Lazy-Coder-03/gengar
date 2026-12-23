@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'vitest';
 import { buildApp } from './app.ts';
 
-const app = buildApp();
+const app = buildApp({ mode: 'development' });
 afterEach(() => app.close());
 
 test('healthz answers ok', async () => {
