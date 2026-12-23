@@ -39,11 +39,15 @@ async function recordedMigrations() {
 
 databaseTest('migrations apply once on an empty database', async () => {
   expect(await tableNames()).toEqual([]);
-  expect(await applyMigrations(pool)).toEqual(['0001_messages.sql', '0002_chat_session.sql']);
+  expect(await applyMigrations(pool)).toEqual([
+    '0001_messages.sql',
+    '0002_chat_session.sql',
+    '0003_tool_call_text.sql',
+  ]);
   const tables = await tableNames();
   expect(tables).toEqual(['chats', 'messages', 'reply_events', 'schema_migrations', 'tool_calls']);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(2);
+  expect(recorded).toHaveLength(3);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
@@ -57,7 +61,7 @@ databaseTest('the session columns are added to chats that already exist', async 
   await pool.query('insert into chats default values');
   await pool.query("insert into messages (chat_id, role, text) values (1, 'user', 'Hello')");
 
-  expect(await applyMigrations(pool)).toEqual(['0002_chat_session.sql']);
+  expect(await applyMigrations(pool)).toEqual(['0002_chat_session.sql', '0003_tool_call_text.sql']);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
     {
@@ -73,6 +77,29 @@ databaseTest('the session columns are added to chats that already exist', async 
   ]);
   const messages = await pool.query('select text, error, send_id from messages');
   expect(messages.rows).toEqual([{ text: 'Hello', error: null, send_id: null }]);
+});
+
+databaseTest('the text position is added to tool calls that already exist', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  for (const name of ['0001_messages.sql', '0002_chat_session.sql']) {
+    await copyFile(join(migrations, name), join(directory, name));
+  }
+  await applyMigrations(pool, directory);
+  await pool.query('insert into chats default values');
+  await pool.query(
+    "insert into messages (chat_id, role, status) values (1, 'assistant', 'running')",
+  );
+  await pool.query(
+    `insert into tool_calls (reply_id, parent_tool_call_id, name, input, result, status, finished_at)
+     values (1, null, 'Bash', '{"command": "ls"}', 'one.txt', 'done', now()),
+       (1, 1, 'Read', '["a.txt"]', null, 'running', null)`,
+  );
+  const before = await pool.query('select * from tool_calls order by id');
+  expect(before.rows).toHaveLength(2);
+
+  expect(await applyMigrations(pool)).toEqual(['0003_tool_call_text.sql']);
+  const after = await pool.query('select * from tool_calls order by id');
+  expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, text_position: 0 })));
 });
 
 databaseTest('a failing migration leaves nothing behind', async () => {

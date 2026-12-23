@@ -24,6 +24,38 @@ export type ChatMessage = {
 
 export type EarlierMessage = { role: 'user' | 'assistant'; text: string };
 
+/** The longest input and result text a summary holds. The rows keep all of it. */
+export const SHOWN_CHARACTERS = 2_000;
+
+export type ToolCallSummary = {
+  id: string;
+  parentToolCallId: string | null;
+  name: string;
+  status: 'running' | 'done' | 'failed' | 'interrupted';
+  /**
+   * An index into the reply's text as a JavaScript string: `text.slice(0, textPosition)` came
+   * before the call.
+   */
+  textPosition: number;
+  /** The start of the input's JSON text, so not always whole JSON. */
+  inputText: string;
+  isInputCut: boolean;
+  result: string | null;
+  isResultCut: boolean;
+};
+
+/** Selects a `ToolCallSummary` from `tool_calls`. The ids are text, as every id the server gives. */
+export const TOOL_CALL_SUMMARY_COLUMNS = `
+  id::text as id,
+  parent_tool_call_id::text as "parentToolCallId",
+  name,
+  status,
+  text_position as "textPosition",
+  left(input::text, ${SHOWN_CHARACTERS}) as "inputText",
+  length(left(input::text, ${SHOWN_CHARACTERS + 1})) > ${SHOWN_CHARACTERS} as "isInputCut",
+  left(result, ${SHOWN_CHARACTERS}) as result,
+  coalesce(length(left(result, ${SHOWN_CHARACTERS + 1})) > ${SHOWN_CHARACTERS}, false) as "isResultCut"`;
+
 type EventKind = 'text' | 'tool_call_started' | 'tool_call_finished' | 'finished';
 
 export type ReplyEvent = { number: number; kind: EventKind; payload: object };
@@ -60,6 +92,7 @@ export type Store = {
     parentToolCallId?: string;
     name: string;
     input: unknown;
+    textPosition: number;
   }): Promise<{ toolCallId: string; eventNumber: number }>;
   finishToolCall(input: {
     toolCallId: string;
@@ -148,22 +181,18 @@ export function createStore(pool: Pool): Store {
       });
     },
 
-    startToolCall({ replyId, parentToolCallId = null, name, input }) {
+    startToolCall({ replyId, parentToolCallId = null, name, input, textPosition }) {
       return inTransaction(pool, async (client) => {
         const eventNumber = await takeEventNumber(client, replyId);
         const toolCall = await client.query(
-          `insert into tool_calls (reply_id, parent_tool_call_id, name, input, status)
-           values ($1, $2, $3, $4, 'running') returning id`,
-          [replyId, parentToolCallId, name, JSON.stringify(input)],
+          `insert into tool_calls
+             (reply_id, parent_tool_call_id, name, input, text_position, status)
+           values ($1, $2, $3, $4, $5, 'running') returning ${TOOL_CALL_SUMMARY_COLUMNS}`,
+          [replyId, parentToolCallId, cleanText(name), cleanJson(input), textPosition],
         );
-        const toolCallId = toolCall.rows[0].id;
-        await insertEvent(client, replyId, eventNumber, 'tool_call_started', {
-          toolCallId,
-          parentToolCallId,
-          name,
-          input,
-        });
-        return { toolCallId, eventNumber };
+        const summary: ToolCallSummary = toolCall.rows[0];
+        await insertEvent(client, replyId, eventNumber, 'tool_call_started', summary);
+        return { toolCallId: summary.id, eventNumber };
       });
     },
 
@@ -177,8 +206,9 @@ export function createStore(pool: Pool): Store {
         );
         const finished = await client.query(
           `update tool_calls set status = $2, result = $3, finished_at = now()
-           where id = $1 and status = 'running' returning reply_id`,
-          [toolCallId, status, result],
+           where id = $1 and status = 'running'
+           returning reply_id, ${TOOL_CALL_SUMMARY_COLUMNS}`,
+          [toolCallId, status, cleanText(result)],
         );
         if (!finished.rows[0]) {
           const found = await client.query('select status from tool_calls where id = $1', [
@@ -186,12 +216,9 @@ export function createStore(pool: Pool): Store {
           ]);
           throw notRunningError(`Tool call ${toolCallId}`, found.rows[0]?.status);
         }
-        const replyId = finished.rows[0].reply_id;
+        const { reply_id: replyId, ...summary } = finished.rows[0];
         const eventNumber = await takeEventNumber(client, replyId);
-        await insertEvent(client, replyId, eventNumber, 'tool_call_finished', {
-          toolCallId,
-          status,
-        });
+        await insertEvent(client, replyId, eventNumber, 'tool_call_finished', summary);
         return eventNumber;
       });
     },
@@ -271,6 +298,22 @@ export function createStore(pool: Pool): Store {
       return rows;
     },
   };
+}
+
+// Postgres refuses a NUL in any text, and half a character in JSON.
+function cleanText(text: string): string {
+  return text.toWellFormed().replaceAll('\0', '\uFFFD');
+}
+
+/** The value as JSON text, with its strings and object keys cleaned. */
+function cleanJson(value: unknown): string {
+  // A call without an input is stored as JSON null, because `undefined` has no JSON text.
+  return JSON.stringify(value ?? null, (_key, item) => {
+    if (typeof item === 'string') return cleanText(item);
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return item;
+    // Unlike an assignment, `fromEntries` keeps a key named `__proto__`.
+    return Object.fromEntries(Object.entries(item).map(([key, held]) => [cleanText(key), held]));
+  });
 }
 
 /** The end of the chat up to the limit, oldest first. Empty replies are left out. */
