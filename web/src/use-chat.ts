@@ -20,6 +20,7 @@ const LOAD_AGAIN_MILLISECONDS = 3_000;
 const NO_CONNECTION =
   'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
 const REPLY_RUNNING = 'Not sent: this chat has a reply running. Your message is still here.';
+const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
 const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try again.';
 
 type ChatOptions = {
@@ -28,6 +29,8 @@ type ChatOptions = {
   drafts: Drafts;
   newSendId(): string;
   onChatCreated(chatId: string): void;
+  // A chat was made while the owner is at another one.
+  onChatListChanged?(): void;
   onLoginEnded(): void;
 };
 
@@ -44,6 +47,8 @@ type Screen = {
 };
 
 type ChatVisit = ReturnType<typeof createChatVisit>;
+
+let newChatStays = 0;
 
 /** What the page shows of one chat, or of the new chat when there is no id, and what it can do. */
 export function useChat(chatId: string | undefined, options: ChatOptions) {
@@ -100,9 +105,9 @@ function createChatVisit(
   countSent: () => void,
 ) {
   const { api, drafts } = latestOptions.current;
-  const chatKey = openedChatId ?? NEW_CHAT;
+  const chatKey = openedChatId ?? nextNewChatKey();
   // The new chat's text moves to the made chat once that chat holds a message.
-  let draftKey = chatKey;
+  let draftKey = openedChatId ?? NEW_CHAT;
   let draft: Draft = drafts.read(draftKey);
   let chatId = openedChatId ?? draft.chatId;
   let screen: Screen = {
@@ -468,8 +473,11 @@ function createChatVisit(
     const stored = drafts.read(draftKey);
     if (isChangedElsewhere(stored)) {
       takeDraftOver(stored);
-      // Taking over a draft that was sent loads by itself.
-      if (isEmptyDraft(stored)) return;
+      // Taking over a draft that was sent loads by itself, when the chat is known.
+      if (isEmptyDraft(stored)) {
+        if (chatId === undefined) change({ notice: { text: GONE_ELSEWHERE } });
+        return;
+      }
       mayMissMessage = true;
       load();
       return;
@@ -516,11 +524,12 @@ function createChatVisit(
 
   function handleAccepted(sentTo: string, text: string, sendId: string, replyId: string) {
     forgetSentText(sendId);
+    const isNewChat = draftKey === NEW_CHAT;
     if (!isOnScreen) {
       change({ phase: 'idle' });
+      if (isNewChat) latestOptions.current.onChatListChanged?.();
       return;
     }
-    const isNewChat = draftKey === NEW_CHAT;
     if (isNewChat) moveDraftToMadeChat(sentTo);
     else takeMissedChangeOver(sendId);
     change({
@@ -592,6 +601,12 @@ function createChatVisit(
     stop,
     retryLoad,
   };
+}
+
+/** Each stay at the new chat has a key of its own, so that its message list starts anew. */
+function nextNewChatKey() {
+  newChatStays += 1;
+  return `new-${newChatStays}`;
 }
 
 function isEmptyDraft({ text, chatId }: Draft) {

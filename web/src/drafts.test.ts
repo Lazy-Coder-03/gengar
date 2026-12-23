@@ -176,6 +176,7 @@ test('a draft that is gone tells something only while the storage was not emptie
   expect(drafts.isStorageLost()).toBe(false);
   localStorage.clear();
   expect(drafts.isStorageLost()).toBe(true);
+  expect(createDrafts().isStorageLost()).toBe(true);
   drafts.write('7', { text: 'Leeks?' });
   expect(drafts.isStorageLost()).toBe(false);
   vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
@@ -225,4 +226,15 @@ test("another tab's change replaces a refused draft of the same text, and no oth
   expect(drafts.read('7')).toEqual({ text: '' });
   setItem.mockRestore();
   letGo();
+});
+
+test('a storage emptied here stays lost when another tab writes a draft again', () => {
+  const drafts = createDrafts();
+  drafts.write('7', { text: 'Leeks?' });
+  createDrafts().write('8', { text: 'Rice?' });
+  expect(drafts.isStorageLost()).toBe(false);
+  localStorage.clear();
+  createDrafts().write('8', { text: 'Rice?' });
+  drafts.read('7');
+  expect(drafts.isStorageLost()).toBe(true);
 });
