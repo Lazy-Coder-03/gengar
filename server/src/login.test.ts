@@ -183,3 +183,17 @@ test('development mode answers local requests only', async () => {
   expect(await status('gengar.example.com', 'http://localhost:5173')).toBe(403);
   expect(await status('127.0.0.1:4310', 'https://example.com')).toBe(403);
 });
+
+test('a request knows when its login expires', async () => {
+  const seen: (number | undefined)[] = [];
+  const expires = Math.floor(Date.now() / 1000) + 600;
+  for (const login of [settings, { mode: 'development' }] satisfies LoginSettings[]) {
+    const app = open(login);
+    app.get('/expiry', async (request) => {
+      seen.push(request.loginExpiresAt);
+      return {};
+    });
+    await app.inject({ url: '/expiry', headers: withToken(await token({ expires })) });
+  }
+  expect(seen).toEqual([expires * 1000, undefined]);
+});
