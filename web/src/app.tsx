@@ -137,9 +137,12 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }
 
   const listedChat = list.chats.find(({ id }) => id === chatId);
+  // While the page reloads for a new login, no failure is shown.
+  let listStatus = list.status;
+  if (login.isReloading && listStatus === 'failed') listStatus = 'loading';
   const chatList = (
     <ChatList
-      status={login.isReloading && list.status === 'failed' ? 'loading' : list.status}
+      status={listStatus}
       chats={list.chats}
       refreshFailed={list.refreshFailed && !login.isReloading}
       openChatId={chatId}
