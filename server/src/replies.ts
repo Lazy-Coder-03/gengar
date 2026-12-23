@@ -12,7 +12,7 @@ export type ReplyListener = (lost?: { error: string }) => void;
 type NewMessage = { chatId: string; text: string; sendId: string };
 
 export type Replies = {
-  /** Gives the first reply again, and calls no model, when `sendId` was already used in the chat. */
+  /** A message sent again with its `sendId` gives the first reply again and calls no model. */
   start(message: NewMessage): Promise<string>;
   /** False when the reply is not running here, or when its end could not be saved. */
   stop(replyId: string): Promise<boolean>;
