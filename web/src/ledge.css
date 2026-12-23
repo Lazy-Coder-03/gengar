@@ -1,0 +1,230 @@
+.ledge {
+  --color-focus-ring: var(--color-ledge-text);
+  position: relative;
+  /* The page sets --safe-area-bottom to 0px while the on-screen keyboard is open. */
+  padding: var(--space-12) var(--space-16)
+    calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)));
+  border-top: 3px solid var(--color-ledge-edge);
+  background: var(--color-ledge);
+  color: var(--color-ledge-text);
+  cursor: text;
+}
+
+.ledge-column {
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+/* The strip lies over the top edge and clips the band to it. */
+.ledge-lamp {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 3px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-lamp) 60%, var(--color-ledge));
+  opacity: 0;
+  transition: opacity var(--motion-feedback);
+}
+
+.ledge-lamp-band {
+  display: none;
+  width: 40%;
+  height: 100%;
+  background: var(--color-lamp);
+}
+
+/* Lit from the right, where the button is. The three states share the rule, so it lights once. */
+.ledge[data-lamp="sending"] .ledge-lamp,
+.ledge[data-lamp="running"] .ledge-lamp,
+.ledge[data-lamp="lost"] .ledge-lamp {
+  opacity: 1;
+  transform-origin: right;
+  animation: ledge-lamp-light var(--motion-feedback);
+}
+
+.ledge[data-lamp="running"] .ledge-lamp-band {
+  display: block;
+  animation: ledge-lamp-run var(--motion-lamp-run) infinite;
+}
+
+.ledge[data-lamp="lost"] .ledge-lamp {
+  background: transparent;
+}
+
+.ledge[data-lamp="lost"] .ledge-lamp-band {
+  display: block;
+  width: calc(100% / 3);
+}
+
+@keyframes ledge-lamp-light {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* The band is 40 % of the strip, so 250 % of its own width takes it past the far end. */
+@keyframes ledge-lamp-run {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ledge[data-lamp="sending"] .ledge-lamp,
+  .ledge[data-lamp="running"] .ledge-lamp {
+    background: var(--color-lamp);
+  }
+
+  .ledge[data-lamp="running"] .ledge-lamp-band {
+    display: none;
+  }
+}
+
+.ledge-notice {
+  display: grid;
+  grid-template-rows: 1fr;
+  /* Takes back the room for the focus ring, so the mark starts where the text below does. */
+  margin-inline: calc(-1 * var(--space-4));
+  color: var(--color-ledge-danger);
+  animation: ledge-notice-grow var(--motion-feedback);
+}
+
+/* The padding keeps the action's focus ring inside what is clipped while the notice grows. */
+.ledge-notice-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--space-4) var(--space-4) var(--space-8);
+}
+
+.ledge-notice-content svg {
+  flex: none;
+}
+
+/* Wraps inside its own box beside the mark; the action drops below when there is no room. */
+.ledge-notice-sentence {
+  flex: 1;
+  min-width: 60%;
+}
+
+@keyframes ledge-notice-grow {
+  from {
+    grid-template-rows: 0fr;
+  }
+}
+
+/* Both rest on the bottom, so the button stays put while the field grows. */
+.ledge-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-12);
+}
+
+.ledge-grow {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The field and the copy of its text share one cell, so the copy's height is the field's. */
+.ledge-field,
+.ledge-grow::after {
+  grid-area: 1 / 1;
+  min-height: 2.75rem;
+  max-height: calc(var(--app-height, 100dvh) * 0.4);
+  padding: calc((2.75rem - 1.5rem) / 2) 0;
+  font: var(--font-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ledge-grow::after {
+  /* The space gives a new last line its height. */
+  content: attr(data-text) " ";
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.ledge-field {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ledge-text);
+  resize: none;
+  overflow-y: auto;
+}
+
+.ledge-field::placeholder {
+  color: var(--color-ledge-muted);
+}
+
+.ledge-button {
+  flex: none;
+  /* 96 by 44 at the default text size, and larger with the word in it. */
+  width: 6rem;
+  height: 2.75rem;
+  border: 0;
+  border-radius: var(--radius-8);
+  background: var(--color-ledge-quiet);
+  color: var(--color-ledge-text);
+  font: var(--font-body);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-feedback),
+    color var(--motion-feedback);
+}
+
+.ledge[data-lamp="send"] .ledge-button {
+  background: var(--color-lamp);
+  color: var(--color-on-lamp);
+}
+
+.ledge-button[aria-disabled="true"] {
+  color: var(--color-ledge-muted);
+  cursor: default;
+}
+
+/* The shared quiet button has the page's colours, which do not suit the ledge. */
+.ledge .quiet-button {
+  background: var(--color-ledge-quiet);
+  color: var(--color-ledge-text);
+}
+
+/* Hover and pressed go one step towards the ledge's text colour. */
+@media (hover: hover) {
+  .ledge .ledge-button[aria-disabled="false"]:hover {
+    background: color-mix(in srgb, var(--color-ledge-quiet) 85%, var(--color-ledge-text));
+    transition: background-color var(--motion-instant);
+  }
+
+  .ledge[data-lamp="send"] .ledge-button:hover {
+    background: color-mix(in srgb, var(--color-lamp) 85%, var(--color-ledge-text));
+  }
+
+  .ledge .quiet-button:hover {
+    background: color-mix(in srgb, var(--color-ledge-quiet) 85%, var(--color-ledge-text));
+  }
+}
+
+.ledge .ledge-button[aria-disabled="false"]:active {
+  background: color-mix(in srgb, var(--color-ledge-quiet) 75%, var(--color-ledge-text));
+  transition: background-color var(--motion-instant);
+}
+
+.ledge[data-lamp="send"] .ledge-button:active {
+  background: color-mix(in srgb, var(--color-lamp) 75%, var(--color-ledge-text));
+}
+
+.ledge .quiet-button:active {
+  background: color-mix(in srgb, var(--color-ledge-quiet) 75%, var(--color-ledge-text));
+}
