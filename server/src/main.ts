@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { Pool } from 'pg';
 import { readApiKey, whyAgentCannotSend, whyAgentCannotStart } from './api-key.ts';
 import { buildApp } from './app.ts';
 import {
@@ -9,6 +8,7 @@ import {
   replyPauseMillisecondsFrom,
   replyStepsFrom,
 } from './config.ts';
+import { createDatabasePool } from './database.ts';
 import { loginSettingsFrom } from './login-settings.ts';
 import { applyMigrations } from './migrate.ts';
 import {
@@ -18,7 +18,7 @@ import {
   SCRIPTED_PIECES_WITH_STEPS,
 } from './model.ts';
 import { addPage } from './page.ts';
-import { createReplies, errorKind } from './replies.ts';
+import { createReplies } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
 import { createStore } from './store.ts';
 
@@ -63,9 +63,8 @@ const agent: Agent =
       }
     : await agentFrom(process.env);
 
-const pool = new Pool({ connectionString: databaseUrlFrom(process.env.GENGAR_DATABASE_URL) });
-// Without a listener a lost idle connection ends the process. The pool opens a new one when needed.
-pool.on('error', (error) => console.error(`Lost a database connection (${errorKind(error)})`));
+const databaseUrl = databaseUrlFrom(process.env.GENGAR_DATABASE_URL);
+const pool = createDatabasePool(databaseUrl);
 
 const store = createStore(pool);
 const app = buildApp(login);
@@ -74,7 +73,10 @@ addChatRoutes(app, { store, replies, whyAgentCannotSend: agent.whyAgentCannotSen
 addPage(app, join(import.meta.dirname, '../../web/dist'));
 
 // Below the check for a built page, so that a start it refuses changes no data.
-await applyMigrations(pool);
+// A migration may take long, or wait for another server's.
+const migrationPool = createDatabasePool(databaseUrl, { queryMilliseconds: 0 });
+await applyMigrations(migrationPool);
+await migrationPool.end();
 // No reply survives a restart, so one still marked running was cut off.
 await store.markRunningRepliesInterrupted();
 
