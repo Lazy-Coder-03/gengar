@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createRemoteJWKSet, errors, type JWTVerifyGetKey, jwtVerify } from 'jose';
 import type { LoginSettings } from './login-settings.ts';
+import { errorKind } from './replies.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -61,7 +62,7 @@ function accessCheck(settings: AccessSettings, keys: JWTVerifyGetKey): LoginChec
       if (TOKEN_ERRORS.some((kind) => error instanceof kind)) {
         return { status: 401, error: 'Login not valid' };
       }
-      console.error('Could not fetch the Cloudflare Access keys:', error);
+      console.error(`Could not fetch the Cloudflare Access keys (${errorKind(error)})`);
       return { status: 503, error: 'Login cannot be checked right now' };
     }
   };

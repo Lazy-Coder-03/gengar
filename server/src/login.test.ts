@@ -135,7 +135,7 @@ test('nobody gets in while the keys cannot be fetched', async () => {
   const value = await token();
   const reply = await app.inject({ url: '/healthz', headers: withToken(value) });
   expect(reply.statusCode).toBe(503);
-  expect(log.mock.calls.flat().map(String).join(' ')).not.toContain(value);
+  expect(log.mock.calls).toEqual([['Could not fetch the Cloudflare Access keys (TypeError)']]);
 });
 
 test("the keys come from the team's own address", async () => {

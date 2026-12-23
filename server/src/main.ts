@@ -5,7 +5,7 @@ import { configDirectoryFrom, databaseUrlFrom, portFrom } from './config.ts';
 import { loginSettingsFrom } from './login-settings.ts';
 import { applyMigrations } from './migrate.ts';
 import { createAgentModel, createScriptedModel, type Model } from './model.ts';
-import { createReplies } from './replies.ts';
+import { createReplies, errorKind } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
 import { createStore } from './store.ts';
 
@@ -40,7 +40,7 @@ const agent: Agent =
 
 const pool = new Pool({ connectionString: databaseUrlFrom(process.env.GENGAR_DATABASE_URL) });
 // Without a listener a lost idle connection ends the process. The pool opens a new one when needed.
-pool.on('error', (error) => console.error(`Lost a database connection: ${error.message}`));
+pool.on('error', (error) => console.error(`Lost a database connection (${errorKind(error)})`));
 
 await applyMigrations(pool);
 // No reply survives a restart, so one still marked running was cut off.
