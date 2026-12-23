@@ -77,7 +77,7 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 5. The agent has its own config folder with no subscription login. When credit runs out it stops and says so.
 6. The key has its own Console workspace with a monthly limit.
 
-7. Coding sessions cannot use sudo or Docker, so they cannot read the key file that way either. A test proves both.
+7. Coding sessions cannot use sudo, Docker or LXD, so they cannot read the key file that way either. A test proves all three.
 
 ## Commands and sudo
 
@@ -95,7 +95,7 @@ Gengar works like Claude Code's auto mode, using the Agent SDK's own `auto` perm
 - Protected services (cloudflared, tailscale, n8n and Docker, whatsapp-connect-mcp, mac-alert-receiver) always need a tap and show a warning.
 - "Always allow this" can be set for a non-sudo command from its card, and undone in settings. It is never offered for sudo.
 - Every command, its explanation, the decision and the result are saved in Postgres.
-- Coding sessions have no sudo: the helper starts them with `no-new-privileges`, and without access to Docker.
+- Coding sessions have no sudo: the helper starts them with `no-new-privileges` and without the `docker` and `lxd` groups, since either group gives root on this machine.
 
 ## Connectors and skills pages (step 2)
 
