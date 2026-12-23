@@ -622,7 +622,7 @@ databaseTest('the steps in the stream follow the scripted pieces', async () => {
 
   const expected: { event: string; data: unknown }[] = [];
   const scriptedOrder: string[] = [];
-  const steps = new Map<string, ToolCallSummary>();
+  const toolCalls = new Map<string, ToolCallSummary>();
   const longResults = new Map<string, string>();
   let text = '';
   for (const piece of SCRIPTED_PIECES_WITH_STEPS) {
@@ -635,8 +635,9 @@ databaseTest('the steps in the stream follow the scripted pieces', async () => {
       const sent = events[expected.length]?.data as ToolCallSummary;
       expect(sent.id).toMatch(/^\d+$/);
       expect(JSON.parse(sent.inputText)).toEqual(piece.input);
-      const parent = piece.parentCallId === undefined ? undefined : steps.get(piece.parentCallId);
-      const step: ToolCallSummary = {
+      const parent =
+        piece.parentCallId === undefined ? undefined : toolCalls.get(piece.parentCallId);
+      const toolCall: ToolCallSummary = {
         id: sent.id,
         parentToolCallId: parent?.id ?? null,
         name: piece.name,
@@ -647,21 +648,22 @@ databaseTest('the steps in the stream follow the scripted pieces', async () => {
         result: null,
         isResultCut: false,
       };
-      steps.set(piece.callId, step);
+      toolCalls.set(piece.callId, toolCall);
       scriptedOrder.push(piece.name);
-      expected.push({ event: 'tool_call_started', data: step });
+      expected.push({ event: 'tool_call_started', data: toolCall });
     } else {
-      const step = steps.get(piece.callId) as ToolCallSummary;
+      const toolCall = toolCalls.get(piece.callId) as ToolCallSummary;
       const isResultCut = piece.result.length > 2000;
-      if (isResultCut) longResults.set(step.id, piece.result);
+      if (isResultCut) longResults.set(toolCall.id, piece.result);
       const result = piece.result.slice(0, 2000);
-      const data = { ...step, status: piece.status, result, isResultCut };
+      const data = { ...toolCall, status: piece.status, result, isResultCut };
       expected.push({ event: 'tool_call_finished', data });
     }
   }
   expected.push({ event: 'finished', data: { status: 'done' } });
   expect(events.map(({ event, data }) => ({ event, data }))).toEqual(expected);
-  expect(new Set([...steps.values()].map((step) => step.id)).size).toBe(steps.size);
+  const ids = [...toolCalls.values()].map((toolCall) => toolCall.id);
+  expect(new Set(ids).size).toBe(toolCalls.size);
 
   expect(longResults.size).toBe(1);
   for (const [id, result] of longResults) {
@@ -671,15 +673,15 @@ databaseTest('the steps in the stream follow the scripted pieces', async () => {
   const reply = await readReplyMessage(app, chatId);
   const shownOrder: string[] = [];
   let shownLength = 0;
-  for (const step of reply.toolCalls) {
-    shownOrder.push(reply.text.slice(shownLength, step.textPosition), step.name);
-    shownLength = step.textPosition;
+  for (const toolCall of reply.toolCalls) {
+    shownOrder.push(reply.text.slice(shownLength, toolCall.textPosition), toolCall.name);
+    shownLength = toolCall.textPosition;
   }
   shownOrder.push(reply.text.slice(shownLength));
   expect(shownOrder.filter((part) => part !== '')).toEqual(scriptedOrder);
 });
 
-const openStep: ModelPiece[] = [
+const openToolCall: ModelPiece[] = [
   'One ',
   { kind: 'tool_call_started', callId: 'call-1', name: 'Read', input: { file_path: '/a' } },
   { kind: 'tool_call_finished', callId: 'call-1', status: 'done', result: 'Apples' },
@@ -687,7 +689,7 @@ const openStep: ModelPiece[] = [
 ];
 
 databaseTest('a reconnect after a step started gets its finish once', async () => {
-  const { app, replies, release } = openHeldReply(2, openStep);
+  const { app, replies, release } = openHeldReply(2, openToolCall);
   const subscribe = vi.spyOn(replies, 'subscribe');
   const address = await app.listen({ port: 0, host: '127.0.0.1' });
   const replyId = await send(app, await createChat(app));
@@ -708,15 +710,16 @@ databaseTest('a reconnect after a step started gets its finish once', async () =
 
 // What a page does with the events it gets after it read the chat.
 function applyEvents(toolCalls: ToolCallSummary[], events: SentEvent[]): ToolCallSummary[] {
-  const byId = new Map(toolCalls.map((step) => [step.id, step]));
+  const byId = new Map(toolCalls.map((toolCall) => [toolCall.id, toolCall]));
   for (const { event, data } of events) {
     if (event === 'tool_call_started' || event === 'tool_call_finished') {
-      const step = data as ToolCallSummary;
-      byId.set(step.id, step);
+      const toolCall = data as ToolCallSummary;
+      byId.set(toolCall.id, toolCall);
     }
     if (event === 'finished') {
-      for (const step of byId.values()) {
-        if (step.status === 'running') byId.set(step.id, { ...step, status: 'interrupted' });
+      for (const toolCall of byId.values()) {
+        if (toolCall.status === 'running')
+          byId.set(toolCall.id, { ...toolCall, status: 'interrupted' });
       }
     }
   }
@@ -728,7 +731,7 @@ for (const [ending, status] of [
   ['is stopped', 'interrupted'],
 ]) {
   databaseTest(`a chat reopened with a step open, whose reply ${ending}`, async () => {
-    const { app, release } = openHeldReply(2, openStep);
+    const { app, release } = openHeldReply(2, openToolCall);
     const chatId = await createChat(app);
     const replyId = await send(app, chatId);
     await vi.waitFor(async () => {

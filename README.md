@@ -184,7 +184,14 @@ A step is one tool call of a reply. The API calls it a tool call: it is an entry
 | `result` | the first 2,000 characters of the result, or null when there is none |
 | `isResultCut` | true when `result` is not all of it |
 
-`GET /api/tool-calls/<id>` gives the whole of one step: `{ id, replyId, parentToolCallId, name, status, input, result }`. Here `input` is the value itself, not its JSON text, and `result` is all of the text.
+`GET /api/tool-calls/<id>` gives the whole of one step: `{ id, replyId, parentToolCallId, name, status, input, result }`. Here `input` is the value itself, not its JSON text, and `result` is all of the stored text, or null while the step runs and when it was `interrupted`. The answer is the step as it is now.
+
+With `GENGAR_DEV_NO_LOGIN=1 GENGAR_DEV_REPLY_STEPS=1 npm start` running and one message sent, the first step of a new database is read so. The ids depend on the database:
+
+```
+curl http://127.0.0.1:4310/api/tool-calls/1
+# {"id":"1","replyId":"2","parentToolCallId":null,"name":"Read","status":"done","input":{"file_path":"/srv/notes/groceries.md"},"result":"Bread, apples and tea"}
+```
 
 ### Events
 
@@ -193,12 +200,18 @@ The stream is server-sent events. Each stored event has a number, counted from 1
 ```
 id: 1
 event: text
-data: {"text":"This is "}
+data: {"text":"This "}
 
 id: 2
+event: tool_call_started
+data: {"id":"1","name":"Read","result":null,"status":"running","inputText":"{\"file_path\": \"/srv/notes/groceries.md\"}","isInputCut":false,"isResultCut":false,"textPosition":5,"parentToolCallId":null}
+
+id: 15
 event: finished
 data: {"status":"done"}
 ```
+
+This is from the reply with `GENGAR_DEV_REPLY_STEPS=1`, with events 3 to 14 left out. The ids of steps depend on the database.
 
 - `text` holds the next piece of the reply.
 - `tool_call_started` holds a [step](#steps) that has begun, with `status` `running`.

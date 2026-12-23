@@ -45,7 +45,7 @@ export function replyPauseMillisecondsFrom(
   return Number(value);
 }
 
-/** Whether the scripted reply has steps in it. Only development mode has that model. */
+/** Whether the scripted reply has tool calls in it. Only development mode has that model. */
 export function replyStepsFrom(
   value: string | undefined,
   loginMode: LoginSettings['mode'],

@@ -77,12 +77,12 @@ test.each(['600', '0', '', 'abc'])('pause "%s" is refused outside development mo
   );
 });
 
-test('without GENGAR_DEV_REPLY_STEPS the reply has no steps', () => {
+test('without GENGAR_DEV_REPLY_STEPS the reply has no tool calls', () => {
   expect(replyStepsFrom(undefined, 'development')).toBe(false);
   expect(replyStepsFrom(undefined, 'access')).toBe(false);
 });
 
-test('GENGAR_DEV_REPLY_STEPS=1 gives the reply steps in development mode', () => {
+test('GENGAR_DEV_REPLY_STEPS=1 gives the reply tool calls in development mode', () => {
   expect(replyStepsFrom('1', 'development')).toBe(true);
 });
 
