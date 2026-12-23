@@ -13,8 +13,9 @@
     "check": "npm run lint && npm run types && npm test && npm run build",
     "format": "biome check --write .",
     "lint": "biome ci .",
-    "types": "npm run types --workspaces",
+    "types": "npm run types --workspaces && tsc -p browser-tests",
     "test": "vitest run",
+    "test:browser": "playwright test",
     "build": "npm run build -w web",
     "start": "exec npm start -w server",
     "db:start": "scripts/dev-database.sh start",
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.19.5",
     "jsdom": "^31.3.0",
     "typescript": "^7.1.2",
