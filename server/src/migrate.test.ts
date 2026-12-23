@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Pool } from 'pg';
@@ -39,15 +39,40 @@ async function recordedMigrations() {
 
 databaseTest('migrations apply once on an empty database', async () => {
   expect(await tableNames()).toEqual([]);
-  expect(await applyMigrations(pool)).toEqual(['0001_messages.sql']);
+  expect(await applyMigrations(pool)).toEqual(['0001_messages.sql', '0002_chat_session.sql']);
   const tables = await tableNames();
   expect(tables).toEqual(['chats', 'messages', 'reply_events', 'schema_migrations', 'tool_calls']);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(1);
+  expect(recorded).toHaveLength(2);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
   expect(await recordedMigrations()).toEqual(recorded);
+});
+
+databaseTest('the session columns are added to chats that already exist', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  await copyFile(join(migrations, '0001_messages.sql'), join(directory, '0001_messages.sql'));
+  await applyMigrations(pool, directory);
+  await pool.query('insert into chats default values');
+  await pool.query("insert into messages (chat_id, role, text) values (1, 'user', 'Hello')");
+
+  expect(await applyMigrations(pool)).toEqual(['0002_chat_session.sql']);
+  const chats = await pool.query('select * from chats');
+  expect(chats.rows).toEqual([
+    {
+      id: '1',
+      created_at: expect.any(Date),
+      session_id: null,
+      input_tokens: '0',
+      output_tokens: '0',
+      cache_read_tokens: '0',
+      cache_write_tokens: '0',
+      cost_usd: '0',
+    },
+  ]);
+  const messages = await pool.query('select text, error from messages');
+  expect(messages.rows).toEqual([{ text: 'Hello', error: null }]);
 });
 
 databaseTest('a failing migration leaves nothing behind', async () => {
