@@ -42,6 +42,7 @@ test.each([
   'https://example.com/a?b=c#d',
   'HTTPS://example.com/',
   'mailto:someone@example.com',
+  'MAILTO:someone@example.com',
 ])('only safe links: %s is a link that opens in a new tab', (address) => {
   renderReply(`[the text](${address})`);
   const link = screen.getByRole('link', { name: 'the text' });
@@ -59,6 +60,7 @@ const refusedAddresses = [
   'java&#10;script:alert(1)',
   '&#1;javascript:alert(1)',
   'javascript:alert("https://example.com")',
+  'javascript:alert("mailto:someone@example.com")',
   'javascript&colon;alert(1)',
   'data:text/html,hello',
   'DATA:text/html,hello',
@@ -201,6 +203,8 @@ test('lists keep their nesting, and task boxes are shown but not usable', () => 
   const boxes = screen.getAllByRole<HTMLInputElement>('checkbox');
   expect(boxes.map((box) => box.checked)).toEqual([true, false]);
   expect(boxes.map((box) => box.disabled)).toEqual([true, true]);
+  // The stylesheet leaves the bullet out by this class.
+  expect(reply.querySelectorAll('li.task-list-item')).toHaveLength(2);
 });
 
 test('a code block takes keyboard focus, inline code does not', () => {
@@ -276,7 +280,7 @@ test.each([
     'tables that pass the limit together',
     `${tableOf(50, 60)}\n> ${tableOf(50, 60).replaceAll('\n', '\n> ')}`,
   ],
-  ['a table one row over the limit', tableOf(50, 101)],
+  ['a table one cell over the limit', tableOf(3, 1667)],
   ['5,000 nested quotes', `${'>'.repeat(5000)}x`],
 ])('a reply that cannot be drawn shows as plain text: %s', { timeout: 10_000 }, (_name, text) => {
   vi.mocked(console.error).mockImplementation(() => {});
