@@ -35,5 +35,13 @@ its notes. `none`: nothing is tagged.
 ## Commands
 
 <!-- idleflow:generated commands -->
+- `npm ci` — install (package-lock.json)
+- `npm run build` — runs `npm run build -w web`
+- `npm run check` — runs `npm run lint && npm run types && npm test && npm run build`
+- `npm run format` — runs `biome check --write .`
+- `npm run lint` — runs `biome ci .`
+- `npm run start` — runs `exec npm start -w server`
+- `npm run test` — runs `vitest run`
+- `npm run types` — runs `npm run types --workspaces`
 <!-- idleflow:end -->
 <!-- idleflow end -->

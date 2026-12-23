@@ -159,9 +159,9 @@ config); a changed command is asked about again. `unset` means nobody has decide
 the end of a run may propose one; `none` means the repo has decided to go without.
 
 worktrees_in: sibling
-worktree_setup: unset
+worktree_setup: npm ci --prefer-offline --no-audit --no-fund
 commit_format: conventional
-gate: unset
+gate: npm run check
 gate_quick: unset
 gate_runs: every-task
 coverage: unset
@@ -291,7 +291,7 @@ introduce a tool or a hand-written replacement that contradicts them. Declined i
 listed too so they are not proposed again.
 
 <!-- stack decisions start -->
-- [S1] Language: TypeScript on Node 24 for server, helper and page; Node runs the server's TypeScript directly, with `tsc --noEmit` as the type check. Reasons in `docs/decisions.md`.
+- [S1] Language: TypeScript on Node 24 or newer for server, helper and page; Node runs the server's TypeScript directly, with `tsc --noEmit` as the type check. Reasons in `docs/decisions.md`.
 - [S2] Packages: npm workspaces (`server/`, `web/`, later `helper/`), one lockfile.
 - [S3] Agent: the Claude Agent SDK. Its caching, compaction, commands and tool loading are used as they come; none is rewritten.
 - [S4] Web server: Fastify. Replies stream over server-sent events, numbered so a page can catch up.

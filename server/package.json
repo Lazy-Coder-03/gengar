@@ -1,0 +1,12 @@
+{
+  "name": "@gengar/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "exec node src/main.ts",
+    "types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fastify": "^5.12.10"
+  }
+}

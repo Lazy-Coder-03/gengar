@@ -1,0 +1,28 @@
+{
+  "name": "gengar",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "check": "npm run lint && npm run types && npm test && npm run build",
+    "format": "biome check --write .",
+    "lint": "biome ci .",
+    "types": "npm run types --workspaces",
+    "test": "vitest run",
+    "build": "npm run build -w web",
+    "start": "exec npm start -w server"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^24.19.5",
+    "jsdom": "^31.3.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
