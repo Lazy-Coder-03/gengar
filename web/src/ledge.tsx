@@ -37,7 +37,7 @@ export function Ledge(props: LedgeProps) {
   const isStopButton = phase === 'running' || phase === 'stopping';
   const ignoresPresses = useIgnoredAfterChange(isStopButton);
   const word = useButtonWord(phase);
-  const closingNotice = useClosingNotice(notice);
+  const { closingNotice, isInPlace } = useNoticeMotion(notice);
 
   function pressButton() {
     if (ignoresPresses.current || !canPress) return;
@@ -77,7 +77,7 @@ export function Ledge(props: LedgeProps) {
       </span>
       <div className="ledge-column">
         {notice && (
-          <div className="ledge-notice" role="alert">
+          <div className="ledge-notice" data-in-place={isInPlace || undefined} role="alert">
             <NoticeContents notice={notice} />
           </div>
         )}
@@ -134,18 +134,30 @@ function NoticeContents({ notice }: { notice: Notice }) {
   );
 }
 
-// The notice that just went, for as long as it takes to close.
-function useClosingNotice(notice: Notice | undefined) {
-  const [lastNotice, setLastNotice] = useState(notice);
-  if (notice !== undefined && notice !== lastNotice) setLastNotice(notice);
+// Keeps the notice that just went for as long as it takes to close. One that comes meanwhile takes
+// its room and does not grow from nothing, or the ledge would drop and rise again.
+function useNoticeMotion(notice: Notice | undefined) {
+  const [shown, setShown] = useState({ now: notice, last: notice, isInPlace: false });
+  if (notice !== shown.now) {
+    const appears = notice !== undefined && shown.now === undefined;
+    setShown({
+      now: notice,
+      last: notice ?? shown.last,
+      isInPlace: appears ? shown.last !== undefined : shown.isInPlace,
+    });
+  }
 
+  const isClosing = notice === undefined && shown.last !== undefined;
   useEffect(() => {
-    if (notice !== undefined || lastNotice === undefined) return;
-    const timer = setTimeout(() => setLastNotice(undefined), NOTICE_CLOSES_MILLISECONDS);
+    if (!isClosing) return;
+    const timer = setTimeout(
+      () => setShown((before) => ({ ...before, last: undefined })),
+      NOTICE_CLOSES_MILLISECONDS,
+    );
     return () => clearTimeout(timer);
-  }, [notice, lastNotice]);
+  }, [isClosing]);
 
-  return notice === undefined ? lastNotice : undefined;
+  return { closingNotice: isClosing ? shown.last : undefined, isInPlace: shown.isInPlace };
 }
 
 // A double tap on Send must not press Stop, and a late Stop must not send half a message.

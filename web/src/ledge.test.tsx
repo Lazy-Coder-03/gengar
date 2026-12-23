@@ -382,6 +382,22 @@ test('notice: a new one takes the place of one that is closing, and stays', () =
   expect(screen.getByRole('alert').textContent).toBe('Not stopped.');
 });
 
+test('notice: one that comes while another closes takes its room, the same one too', () => {
+  const notSent = { text: 'Not sent.' };
+  const isInPlace = () => screen.getByRole('alert').hasAttribute('data-in-place');
+  const { change } = renderLedge({ notice: notSent });
+  expect(isInPlace()).toBe(false);
+  change({ notice: undefined });
+  change({ notice: notSent });
+  expect(isInPlace()).toBe(true);
+  change({ notice: undefined });
+  wait(180);
+  change({ notice: { text: 'Too long by 1.' } });
+  // The words of a notice may change while it grows.
+  change({ notice: { text: 'Too long by 2.' } });
+  expect(isInPlace()).toBe(false);
+});
+
 test('notice: each one closes for its whole time', () => {
   const { change } = renderLedge({ notice: { text: 'Not sent.' } });
   change({ notice: undefined });

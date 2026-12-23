@@ -106,6 +106,10 @@
   animation: ledge-notice-grow var(--motion-feedback);
 }
 
+.ledge-notice[data-in-place] {
+  animation: none;
+}
+
 .ledge-notice[data-closing] {
   grid-template-rows: 0fr;
   animation: ledge-notice-close var(--motion-feedback);

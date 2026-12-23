@@ -49,6 +49,10 @@ test('a notice grows and closes over its whole height', () => {
   );
 });
 
+test('a notice in the room of a closing one does not grow from nothing', () => {
+  expect(declared('.ledge-notice[data-in-place]')).toContain('animation: none;');
+});
+
 test('a notice stays for as long as the motion of its closing', () => {
   const component = readFileSync(join(import.meta.dirname, 'ledge.tsx'), 'utf8');
   const tokens = readFileSync(join(import.meta.dirname, 'tokens.css'), 'utf8');
