@@ -55,11 +55,21 @@ export type Draft = {
   chatId?: string; // the chat a new chat's first send made
 };
 
+// Tells what other tabs do with a draft.
+export type DraftListener = {
+  onChanged(before: Draft, now: Draft): void; // a cleared draft is an empty one
+  onAllCleared(): void; // the whole storage was cleared, which says nothing about the draft
+};
+
 // The key is a chat id, or 'new'.
 export type Drafts = {
   read(chatKey: string): Draft;
   write(chatKey: string, draft: Draft): void;
   clear(chatKey: string): void;
+  follow(chatKey: string, listener: DraftListener): () => void; // returns the function that lets go
+  // The chat made for the first send of a message. It is known after its draft is gone.
+  keepMadeChat(sendId: string, chatId: string): void;
+  madeChat(sendId: string): string | undefined;
 };
 
 export type ShownMessage = {

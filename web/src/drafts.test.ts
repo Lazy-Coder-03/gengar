@@ -87,3 +87,65 @@ test('drafts work in the page when the browser refuses its storage altogether', 
   drafts.clear('7');
   expect(drafts.read('7')).toEqual({ text: '' });
 });
+
+test('the chat made for a message is known in every tab', () => {
+  const drafts = createDrafts();
+  expect(drafts.madeChat('send-1')).toBeUndefined();
+  drafts.keepMadeChat('send-1', '9');
+  expect(createDrafts().madeChat('send-1')).toBe('9');
+  expect(createDrafts().madeChat('send-2')).toBeUndefined();
+});
+
+test('the chat made for a message is known in the page when the storage refuses it', () => {
+  const drafts = createDrafts();
+  drafts.keepMadeChat('send-1', '9');
+  const setItem = refuseWrites();
+  drafts.keepMadeChat('send-2', '10');
+  expect(drafts.madeChat('send-2')).toBe('10');
+  setItem.mockRestore();
+  drafts.keepMadeChat('send-3', '11');
+  expect(drafts.madeChat('send-3')).toBe('11');
+});
+
+/** What this tab's browser tells it when another tab changed the storage. */
+function tellChange(key: string | null, oldValue: string | null, newValue: string | null) {
+  window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue }));
+}
+
+test('a followed draft tells what another tab changed, until it is let go', () => {
+  const listener = { onChanged: vi.fn(), onAllCleared: vi.fn() };
+  const letGo = createDrafts().follow('7', listener);
+  tellChange('gengar.draft.7', null, JSON.stringify({ text: 'L', sendId: 'send-1' }));
+  expect(listener.onChanged).toHaveBeenLastCalledWith(
+    { text: '' },
+    { text: 'L', sendId: 'send-1' },
+  );
+  tellChange('gengar.draft.7', JSON.stringify({ text: 'L' }), 'not JSON');
+  expect(listener.onChanged).toHaveBeenLastCalledWith({ text: 'L' }, { text: '' });
+  tellChange('gengar.draft.77', null, JSON.stringify({ text: 'other' }));
+  expect(listener.onChanged).toHaveBeenCalledTimes(2);
+
+  expect(listener.onAllCleared).not.toHaveBeenCalled();
+  tellChange(null, null, null);
+  expect(listener.onAllCleared).toHaveBeenCalledTimes(1);
+  expect(listener.onChanged).toHaveBeenCalledTimes(2);
+
+  letGo();
+  tellChange('gengar.draft.7', null, JSON.stringify({ text: 'L' }));
+  tellChange(null, null, null);
+  expect(listener.onChanged).toHaveBeenCalledTimes(2);
+  expect(listener.onAllCleared).toHaveBeenCalledTimes(1);
+});
+
+test("another tab's change replaces a refused draft of the same text, and no other", () => {
+  const drafts = createDrafts();
+  const letGo = drafts.follow('7', { onChanged: vi.fn(), onAllCleared: vi.fn() });
+  const setItem = refuseWrites();
+  drafts.write('7', { text: 'Leeks?', sendId: 'send-1' });
+  tellChange('gengar.draft.7', JSON.stringify({ text: 'Rice?' }), null);
+  expect(drafts.read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  tellChange('gengar.draft.7', JSON.stringify({ text: 'Leeks?' }), null);
+  expect(drafts.read('7')).toEqual({ text: '' });
+  setItem.mockRestore();
+  letGo();
+});
