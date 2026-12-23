@@ -44,3 +44,18 @@ export function replyPauseMillisecondsFrom(
   }
   return Number(value);
 }
+
+/** Whether the scripted reply has steps in it. Only development mode has that model. */
+export function replyStepsFrom(
+  value: string | undefined,
+  loginMode: LoginSettings['mode'],
+): boolean {
+  if (value === undefined) return false;
+  if (loginMode !== 'development') {
+    throw new Error('GENGAR_DEV_REPLY_STEPS cannot be used outside development mode');
+  }
+  if (value !== '1') {
+    throw new Error(`GENGAR_DEV_REPLY_STEPS must be 1 or not set, got "${value}"`);
+  }
+  return true;
+}

@@ -7,10 +7,16 @@ import {
   databaseUrlFrom,
   portFrom,
   replyPauseMillisecondsFrom,
+  replyStepsFrom,
 } from './config.ts';
 import { loginSettingsFrom } from './login-settings.ts';
 import { applyMigrations } from './migrate.ts';
-import { createAgentModel, createScriptedModel, type Model } from './model.ts';
+import {
+  createAgentModel,
+  createScriptedModel,
+  type Model,
+  SCRIPTED_PIECES_WITH_STEPS,
+} from './model.ts';
 import { addPage } from './page.ts';
 import { createReplies, errorKind } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
@@ -39,15 +45,22 @@ const login = loginSettingsFrom(process.env);
 if (login.mode === 'development') {
   console.warn('Development mode: there is no login. Only local requests are answered.');
 }
-// Read in every mode, so that a pause set outside development mode stops the start.
+// Read in every mode, so that one set outside development mode stops the start.
+const hasReplySteps = replyStepsFrom(process.env.GENGAR_DEV_REPLY_STEPS, login.mode);
 const pauseMilliseconds = replyPauseMillisecondsFrom(
   process.env.GENGAR_DEV_REPLY_PAUSE_MILLISECONDS,
   login.mode,
 );
 
+// Without pieces of its own the scripted model sends its plain reply.
+const pieces = hasReplySteps ? SCRIPTED_PIECES_WITH_STEPS : undefined;
+
 const agent: Agent =
   login.mode === 'development'
-    ? { model: createScriptedModel({ pauseMilliseconds }), whyAgentCannotSend: () => undefined }
+    ? {
+        model: createScriptedModel({ pieces, pauseMilliseconds }),
+        whyAgentCannotSend: () => undefined,
+      }
     : await agentFrom(process.env);
 
 const pool = new Pool({ connectionString: databaseUrlFrom(process.env.GENGAR_DATABASE_URL) });

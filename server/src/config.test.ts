@@ -6,6 +6,7 @@ import {
   databaseUrlFrom,
   portFrom,
   replyPauseMillisecondsFrom,
+  replyStepsFrom,
 } from './config.ts';
 
 test('the port has a default', () => {
@@ -76,19 +77,39 @@ test.each(['600', '0', '', 'abc'])('pause "%s" is refused outside development mo
   );
 });
 
-test('the server does not start with a pause outside development mode', () => {
+test('without GENGAR_DEV_REPLY_STEPS the reply has no steps', () => {
+  expect(replyStepsFrom(undefined, 'development')).toBe(false);
+  expect(replyStepsFrom(undefined, 'access')).toBe(false);
+});
+
+test('GENGAR_DEV_REPLY_STEPS=1 gives the reply steps in development mode', () => {
+  expect(replyStepsFrom('1', 'development')).toBe(true);
+});
+
+test.each([
+  ['', 'development'],
+  ['0', 'development'],
+  ['1', 'access'],
+] as const)('GENGAR_DEV_REPLY_STEPS "%s" is refused in %s mode', (value, mode) => {
+  expect(() => replyStepsFrom(value, mode)).toThrow('GENGAR_DEV_REPLY_STEPS');
+});
+
+test.each([
+  ['GENGAR_DEV_REPLY_PAUSE_MILLISECONDS', '600'],
+  ['GENGAR_DEV_REPLY_STEPS', '1'],
+])('the server does not start with a pause outside development mode (%s set)', (name, value) => {
   const environment = {
     PATH: process.env.PATH,
     GENGAR_PUBLIC_URL: 'https://gengar.example.com',
     GENGAR_ACCESS_TEAM_URL: 'https://example.cloudflareaccess.com',
     GENGAR_ACCESS_AUDIENCE: 'audience-1',
     GENGAR_ALLOWED_EMAIL: 'owner@example.com',
-    GENGAR_DEV_REPLY_PAUSE_MILLISECONDS: '600',
+    [name]: value,
   };
   const started = spawnSync(process.execPath, [join(import.meta.dirname, 'main.ts')], {
     env: environment,
     encoding: 'utf8',
   });
   expect(started.status).toBe(1);
-  expect(started.stderr).toContain('GENGAR_DEV_REPLY_PAUSE_MILLISECONDS');
+  expect(started.stderr).toContain(name);
 });
