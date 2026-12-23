@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createScriptedModel, type Model, type ModelCall, type ModelEnd } from './model.ts';
+import {
+  createScriptedModel,
+  type Model,
+  type ModelCall,
+  type ModelEnd,
+  type ModelPiece,
+  type ToolCallFinished,
+  type ToolCallStarted,
+} from './model.ts';
 import { createReplies } from './replies.ts';
 import {
   ChatBusyError,
@@ -37,6 +45,18 @@ type SavedReply = {
   error?: string;
   events: ReplyEvent[];
 };
+type SavedToolCall = {
+  id: string;
+  replyId: string;
+  parentToolCallId?: string;
+  name: string;
+  input: unknown;
+  textPosition: number;
+  status: 'running' | 'done' | 'failed' | 'interrupted';
+  result?: string;
+};
+type StartToolCallInput = Parameters<Store['startToolCall']>[0];
+type FinishToolCallInput = Parameters<Store['finishToolCall']>[0];
 type FinishInput = Parameters<Store['finishReply']>[0];
 
 // Keeps replies in memory by the rules of the real store. `calls` counts every write from 1.
@@ -45,9 +65,26 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
   const replies = new Map<string, SavedReply>();
   const sessionIds = new Map<string, string>([['1', '']]);
   let earlier: EarlierMessage[] = [];
+  const toolCalls: SavedToolCall[] = [];
   const calls: string[] = [];
   const finished: FinishInput[] = [];
+  /** The save under way for each reply. */
+  const savesUnderWay = new Map<string, string>();
+  const overlappingSaves: string[] = [];
   let pauseMilliseconds = 0;
+
+  async function writeReply(name: string, replyId: string) {
+    const otherSave = savesUnderWay.get(replyId);
+    // Two sends at once may both save a lost end, and the store refuses the second.
+    const isSameEnd = otherSave === 'finishReply' && name === 'finishReply';
+    if (otherSave !== undefined && !isSameEnd) overlappingSaves.push(name);
+    savesUnderWay.set(replyId, name);
+    try {
+      await write(name);
+    } finally {
+      savesUnderWay.delete(replyId);
+    }
+  }
 
   async function write(name: string) {
     calls.push(name);
@@ -66,8 +103,10 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
 
   return {
     replies,
+    toolCalls,
     calls,
     finished,
+    overlappingSaves,
     makeSlow(milliseconds: number) {
       pauseMilliseconds = milliseconds;
     },
@@ -96,20 +135,51 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       return { ...known, earlier, isRepeat: false };
     },
     async appendReplyText(replyId: string, text: string) {
-      await write('appendReplyText');
+      await writeReply('appendReplyText', replyId);
       const reply = runningReply(replyId);
       reply.text += text;
       const number = reply.events.length + 1;
       reply.events.push({ number, kind: 'text', payload: { text } });
       return number;
     },
+    async startToolCall({ replyId, ...call }: StartToolCallInput) {
+      await writeReply('startToolCall', replyId);
+      const reply = runningReply(replyId);
+      const { parentToolCallId } = call;
+      const isParentKnown = toolCalls.some(
+        (known) => known.id === parentToolCallId && known.replyId === replyId,
+      );
+      if (parentToolCallId !== undefined && !isParentKnown) throw new Error('No such parent');
+      const toolCallId = String(101 + toolCalls.length);
+      toolCalls.push({ id: toolCallId, replyId, ...call, status: 'running' });
+      const eventNumber = reply.events.length + 1;
+      const payload = { id: toolCallId };
+      reply.events.push({ number: eventNumber, kind: 'tool_call_started', payload });
+      return { toolCallId, eventNumber };
+    },
+    async finishToolCall({ toolCallId, status, result }: FinishToolCallInput) {
+      const toolCall = toolCalls.find((known) => known.id === toolCallId);
+      if (!toolCall) throw new Error(`No tool call ${toolCallId}`);
+      await writeReply('finishToolCall', toolCall.replyId);
+      const reply = runningReply(toolCall.replyId);
+      if (toolCall.status !== 'running') throw new Error(`Tool call ${toolCallId} is not running`);
+      toolCall.status = status;
+      toolCall.result = result;
+      const number = reply.events.length + 1;
+      reply.events.push({ number, kind: 'tool_call_finished', payload: { id: toolCallId } });
+      return number;
+    },
     async finishReply(input: FinishInput) {
-      await write('finishReply');
+      await writeReply('finishReply', input.replyId);
       const { replyId, status, error: reason, session } = input;
       const reply = runningReply(replyId);
       finished.push(input);
       reply.status = status;
       reply.error = reason;
+      for (const toolCall of toolCalls) {
+        const isOpen = toolCall.replyId === replyId && toolCall.status === 'running';
+        if (isOpen) toolCall.status = 'interrupted';
+      }
       if (session) sessionIds.set(reply.chatId, session.sessionId);
       const number = reply.events.length + 1;
       reply.events.push({ number, kind: 'finished', payload: { status, error: reason } });
@@ -133,7 +203,7 @@ function reply(store: MemoryStore, replyId: string): SavedReply {
 // Sends the pieces the test gives it, when the test gives them.
 function createManualModel() {
   const calls: ModelCall[] = [];
-  let pieces: string[] = [];
+  let pieces: ModelPiece[] = [];
   let end: ModelEnd | Error | undefined;
   let wake = () => {};
   const model: Model = {
@@ -160,7 +230,7 @@ function createManualModel() {
   return {
     ...model,
     calls,
-    send(...sent: string[]) {
+    send(...sent: ModelPiece[]) {
       pieces.push(...sent);
       wake();
     },
@@ -169,6 +239,15 @@ function createManualModel() {
       wake();
     },
   };
+}
+
+function started(callId: string, parentCallId?: string): ToolCallStarted {
+  const input = { file_path: `/srv/notes/${callId}.md` };
+  return { kind: 'tool_call_started', callId, parentCallId, name: 'Read', input };
+}
+
+function finished(callId: string, status: 'done' | 'failed' = 'done'): ToolCallFinished {
+  return { kind: 'tool_call_finished', callId, status, result: `Result of ${callId}` };
 }
 
 test('stores the message before calling the model', async () => {
@@ -416,6 +495,237 @@ test('stop during a save keeps every piece', async () => {
   expect(store.calls).toEqual(['startReply', 'appendReplyText', 'appendReplyText', 'finishReply']);
 });
 
+test('text and tool calls are saved in the order they arrive', async () => {
+  const store = createMemoryStore();
+  const model = createManualModel();
+  const replies = open(store, model);
+  const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  const eventsWhenTold: (string | undefined)[] = [];
+  replies.subscribe(replyId, () => {
+    eventsWhenTold.push(reply(store, replyId).events.at(-1)?.kind);
+  });
+  model.send('One ', started('read'), 'two', finished('read', 'failed'));
+  await vi.advanceTimersByTimeAsync(99);
+  expect(store.calls).toEqual([
+    'startReply',
+    'appendReplyText',
+    'startToolCall',
+    'appendReplyText',
+    'finishToolCall',
+  ]);
+  expect(eventsWhenTold).toEqual(['text', 'tool_call_started', 'text', 'tool_call_finished']);
+  expect(reply(store, replyId).text).toBe('One two');
+  expect(store.toolCalls).toEqual([
+    {
+      id: '101',
+      replyId,
+      name: 'Read',
+      input: { file_path: '/srv/notes/read.md' },
+      textPosition: 4,
+      status: 'failed',
+      result: 'Result of read',
+    },
+  ]);
+  model.end({ status: 'done' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, replyId).status).toBe('done');
+  expect(store.calls).toHaveLength(6);
+});
+
+test('a tool call that arrives during a text save keeps the order', async () => {
+  const store = createMemoryStore();
+  const model = createManualModel();
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  store.makeSlow(500);
+  model.send('One ');
+  await vi.advanceTimersByTimeAsync(200);
+  model.send('two', started('read'));
+  await vi.advanceTimersByTimeAsync(399);
+  expect(store.calls).toEqual(['startReply', 'appendReplyText']);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(store.calls.slice(2)).toEqual(['appendReplyText']);
+  // The slow save has the only timer.
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(store.calls.slice(3)).toEqual(['startToolCall']);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(reply(store, '1').events.map((event) => event.payload)).toEqual([
+    { text: 'One ' },
+    { text: 'two' },
+    { id: '101' },
+  ]);
+  expect(store.toolCalls[0]?.textPosition).toBe(7);
+  expect(store.overlappingSaves).toEqual([]);
+  model.end({ status: 'done' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1')).toMatchObject({ text: 'One two', status: 'done' });
+});
+
+test('half a character before a tool call is saved before it', async () => {
+  const store = createMemoryStore();
+  const model = createManualModel();
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  model.send('a\u{1F600}\0b\ud83d', started('read'), '\ude00 c');
+  await vi.advanceTimersByTimeAsync(99);
+  const textBefore = 'a\u{1F600}b\uFFFD';
+  expect(reply(store, '1').text).toBe(textBefore);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(reply(store, '1').events.map((event) => event.payload)).toEqual([
+    { text: textBefore },
+    { id: '101' },
+    { text: '\uFFFD c' },
+  ]);
+  const { text } = reply(store, '1');
+  expect(text.slice(0, store.toolCalls[0]?.textPosition)).toBe(textBefore);
+  expect(vi.getTimerCount()).toBe(0);
+  model.end({ status: 'done' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').text).toBe(`${textBefore}\uFFFD c`);
+});
+
+test('one save at a time: the model waits while a tool call is saved', async () => {
+  const store = createMemoryStore();
+  let piecesAskedFor = 0;
+  const model: Model = {
+    async *reply() {
+      for (const piece of [started('read'), finished('read'), 'One']) {
+        piecesAskedFor += 1;
+        yield piece;
+      }
+      return { status: 'done' };
+    },
+  };
+  // The model runs as soon as the reply is stored, so its first save has to be slow by then.
+  const { startReply } = store;
+  vi.spyOn(store, 'startReply').mockImplementation(async (message) => {
+    const known = await startReply(message);
+    store.makeSlow(500);
+    return known;
+  });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.advanceTimersByTimeAsync(499);
+  expect(store.calls).toEqual(['startReply', 'startToolCall']);
+  expect(piecesAskedFor).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(piecesAskedFor).toBe(2);
+  await vi.advanceTimersByTimeAsync(499);
+  expect(store.calls).toEqual(['startReply', 'startToolCall', 'finishToolCall']);
+  expect(piecesAskedFor).toBe(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(piecesAskedFor).toBe(3);
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1')).toMatchObject({ text: 'One', status: 'done' });
+  expect(store.overlappingSaves).toEqual([]);
+});
+
+test('a child tool call is saved with the ids of the store', async () => {
+  const store = createMemoryStore();
+  const pieces = [
+    'One ',
+    started('parent'),
+    started('child', 'parent'),
+    finished('child'),
+    finished('parent'),
+    started('orphan', 'unknown'),
+  ];
+  const model = createScriptedModel({ pieces });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(store.calls).toEqual([
+    'startReply',
+    'appendReplyText',
+    'startToolCall',
+    'startToolCall',
+    'finishToolCall',
+    'finishToolCall',
+    'startToolCall',
+    'finishReply',
+  ]);
+  expect(store.toolCalls).toMatchObject([
+    { id: '101', textPosition: 4, result: 'Result of parent' },
+    { id: '102', parentToolCallId: '101', textPosition: 4, result: 'Result of child' },
+    { id: '103', textPosition: 4 },
+  ]);
+  expect(store.toolCalls[0]?.parentToolCallId).toBeUndefined();
+  expect(store.toolCalls[2]?.parentToolCallId).toBeUndefined();
+});
+
+test('repeated and unknown ids of tool calls write nothing', async () => {
+  const store = createMemoryStore();
+  const pieces = [
+    'One ',
+    finished('unknown'),
+    'two ',
+    started('read'),
+    started('read'),
+    finished('read'),
+    finished('read', 'failed'),
+    started('read'),
+    'three',
+  ];
+  const model = createScriptedModel({ pieces });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(store.calls).toEqual([
+    'startReply',
+    'appendReplyText',
+    'startToolCall',
+    'finishToolCall',
+    'appendReplyText',
+    'finishReply',
+  ]);
+  expect(store.toolCalls).toMatchObject([{ status: 'done', result: 'Result of read' }]);
+  expect(reply(store, '1')).toMatchObject({ text: 'One two three', status: 'done' });
+});
+
+test('a tool call still running at the end of its reply is not finished', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const ends = [
+    { end: { status: 'done' }, status: 'done' },
+    { end: new Error('broken'), status: 'failed' },
+    { end: undefined, status: 'stopped' },
+  ] as const;
+  for (const { end, status } of ends) {
+    const store = createMemoryStore();
+    const model = createManualModel();
+    const replies = open(store, model);
+    const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+    model.send(started('read'));
+    await vi.advanceTimersByTimeAsync(10);
+    if (end) model.end(end);
+    else await replies.stop(replyId);
+    await vi.runAllTimersAsync();
+    expect(store.calls).toEqual(['startReply', 'startToolCall', 'finishReply']);
+    expect(reply(store, replyId).status).toBe(status);
+  }
+});
+
+test('a stop while a tool call is saved ends the reply after that save', async () => {
+  for (const heldSave of ['startToolCall', 'finishToolCall']) {
+    const store = createMemoryStore();
+    const model = createManualModel();
+    const replies = open(store, model);
+    const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+    if (heldSave === 'finishToolCall') {
+      model.send(started('read'));
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    store.makeSlow(500);
+    model.send(heldSave === 'startToolCall' ? started('read') : finished('read'));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(store.calls.at(-1)).toBe(heldSave);
+    const stopping = replies.stop(replyId);
+    await vi.advanceTimersByTimeAsync(299);
+    expect(store.calls.at(-1)).toBe(heldSave);
+    await vi.runAllTimersAsync();
+    expect(await stopping).toBe(true);
+    expect(store.calls.slice(-2)).toEqual([heldSave, 'finishReply']);
+    expect(reply(store, replyId).status).toBe('stopped');
+    expect(store.overlappingSaves).toEqual([]);
+  }
+});
+
 test('a failed model ends the reply as failed', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const store = createMemoryStore();
@@ -530,6 +840,29 @@ test('a lost end of a reply with lost text is saved as failed', async () => {
   await vi.runAllTimersAsync();
 });
 
+test('a lost end of a reply with a lost tool call is saved as failed', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const pieces = ['One ', started('read'), 'two', finished('read')];
+  // Call 3 starts the tool call and call 5 finishes it.
+  for (const failingCall of [3, 5]) {
+    // After it fail the save of the end and, past the next start, the save that start tries.
+    const failAtCalls = [failingCall, failingCall + 1, failingCall + 3];
+    const store = createMemoryStore({ failAtCalls });
+    const replies = open(store, createScriptedModel({ pieces }));
+    await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+    await vi.runAllTimersAsync();
+    const again = { chatId: '1', text: 'Again', sendId: 'send-2' };
+    await expect(replies.start(again)).rejects.toBeInstanceOf(ChatBusyError);
+    expect(reply(store, '1').status).toBe('running');
+
+    expect(await replies.start(again)).toBe('2');
+    expect(reply(store, '1')).toMatchObject({ status: 'failed', error: NOT_SAVED });
+    await vi.runAllTimersAsync();
+    expect(reply(store, '2')).toMatchObject({ text: 'One two', status: 'done' });
+    expectLifecycleRules(store);
+  }
+});
+
 test('a chat stays busy while a lost end still cannot be saved, and is tried at each send', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   // Calls 3 and 4 lose the end. Call 5 is the next start, call 6 the save it tries.
@@ -604,11 +937,13 @@ test('no error text from the model or the database reaches a page or a saved mes
   const key = 'invented-key-1234';
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const secretError = Object.assign(new Error(`refused ${key}`), { detail: key });
-  const pieces = ['One'];
+  const pieces = ['One', started('read'), finished('read')];
   const stores = [
     createMemoryStore(),
     createMemoryStore({ failAtCalls: [2], error: secretError }),
     createMemoryStore({ failAtCalls: [2, 3], error: secretError }),
+    createMemoryStore({ failAtCalls: [3], error: secretError }),
+    createMemoryStore({ failAtCalls: [4], error: secretError }),
   ];
   const told: unknown[] = [];
   for (const store of stores) {
@@ -630,11 +965,13 @@ test('no error text from the model or the database reaches a page or a saved mes
 
 function expectLifecycleRules(store: MemoryStore) {
   const runningChats: string[] = [];
+  expect(store.overlappingSaves).toEqual([]);
   for (const saved of store.replies.values()) {
     expect(saved.events.map((event) => event.number)).toEqual(saved.events.map((_, i) => i + 1));
     const textEvents = saved.events.filter((event) => event.kind === 'text');
     const texts = textEvents.map((event) => (event.payload as { text: string }).text);
     expect(saved.text).toBe(texts.join(''));
+    expectToolCallRules(store, saved);
     const finishedAt = saved.events.findIndex((event) => event.kind === 'finished');
     if (saved.status === 'running') {
       expect(finishedAt).toBe(-1);
@@ -646,9 +983,31 @@ function expectLifecycleRules(store: MemoryStore) {
   expect(new Set(runningChats).size).toBe(runningChats.length);
 }
 
+/** Every finish follows its start, once, and a call stands where the text was when it started. */
+function expectToolCallRules(store: MemoryStore, saved: SavedReply) {
+  const startedIds: string[] = [];
+  const finishedIds: string[] = [];
+  let textLength = 0;
+  for (const { kind, payload } of saved.events) {
+    if (kind === 'text') textLength += (payload as { text: string }).text.length;
+    if (kind === 'tool_call_started') {
+      const { id } = payload as { id: string };
+      const toolCall = store.toolCalls.find((known) => known.id === id);
+      expect(toolCall?.textPosition).toBe(textLength);
+      startedIds.push(id);
+    }
+    if (kind === 'tool_call_finished') {
+      const { id } = payload as { id: string };
+      expect(startedIds).toContain(id);
+      expect(finishedIds).not.toContain(id);
+      finishedIds.push(id);
+    }
+  }
+}
+
 const pausedPieces = { pieces: ['One ', 'two ', 'three'], pauseMilliseconds: 150 };
 
-type Step = (replies: ReturnType<typeof createReplies>) => unknown;
+type Step = (replies: ReturnType<typeof createReplies>, store: MemoryStore) => unknown;
 const wait = (milliseconds: number) => () => vi.advanceTimersByTimeAsync(milliseconds);
 const start = (chatId: string) => (replies: ReturnType<typeof createReplies>) =>
   replies.start({ chatId, text: 'Hello', sendId: randomUUID() });
@@ -657,7 +1016,13 @@ const stop =
   async (replies: { stop: (id: string) => Promise<boolean> }) =>
     expect(await replies.stop(replyId)).toBe(expected);
 
-const lifecycles: { name: string; steps: Step[]; statuses: ReplyStatus[] }[] = [
+const lifecycles: {
+  name: string;
+  pieces?: ModelPiece[];
+  steps: Step[];
+  statuses: ReplyStatus[];
+  toolCallStatuses?: SavedToolCall['status'][];
+}[] = [
   {
     name: 'runs to its end',
     steps: [start('1'), wait(200), wait(200), wait(200)],
@@ -703,38 +1068,104 @@ const lifecycles: { name: string; steps: Step[]; statuses: ReplyStatus[] }[] = [
     steps: [start('1'), wait(200), start('2'), wait(200), (replies) => replies.stopAll()],
     statuses: ['stopped', 'stopped'],
   },
+  {
+    name: 'a tool call with a child call, their results and a stop',
+    pieces: [
+      'One ',
+      started('parent'),
+      started('child', 'parent'),
+      'two ',
+      finished('child'),
+      finished('parent'),
+      started('open'),
+      'three',
+    ],
+    // A piece comes 150 ms after the one before it is taken, and each save takes 120 ms.
+    steps: [
+      start('1'),
+      (_replies, store) => store.makeSlow(120),
+      ...Array.from({ length: 16 }, () => wait(110)),
+      (replies) => Promise.all([stop('1', true)(replies), wait(1000)()]),
+    ],
+    statuses: ['stopped'],
+    toolCallStatuses: ['done', 'done', 'interrupted'],
+  },
 ];
 
-test.each(lifecycles)('reply lifecycle: $name', async ({ steps, statuses }) => {
+test.each(lifecycles)('reply lifecycle: $name', async (lifecycle) => {
+  const { pieces = pausedPieces.pieces, steps, statuses, toolCallStatuses = [] } = lifecycle;
   const store = createMemoryStore();
   store.addChat('2');
-  const replies = open(store, createScriptedModel(pausedPieces));
+  const replies = open(store, createScriptedModel({ ...pausedPieces, pieces }));
   for (const step of steps) {
-    await step(replies);
+    await step(replies, store);
     expectLifecycleRules(store);
   }
   expect([...store.replies.values()].map((saved) => saved.status)).toEqual(statuses);
+  expect(store.toolCalls.map((toolCall) => toolCall.status)).toEqual(toolCallStatuses);
   expect(vi.getTimerCount()).toBe(0);
 });
 
+// Call 1 starts the reply, 2 to 5 save these pieces and 6 ends it.
+const piecesWithToolCall = ['One ', started('read'), 'two', finished('read')];
+
 test('reply lifecycle: a store that fails at any one call breaks no rule', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  // Call 1 starts the reply, 2 to 4 save its pieces and 5 ends it.
-  for (const failingCall of [2, 3, 4, 5]) {
-    const store = createMemoryStore({ failAtCalls: [failingCall] });
-    const replies = open(store, createScriptedModel(pausedPieces));
+  const key = 'invented-key-1234';
+  const error = Object.assign(new Error(`refused ${key}`), { code: '08006' });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  for (const failingCall of [2, 3, 4, 5, 6]) {
+    log.mockClear();
+    const store = createMemoryStore({ failAtCalls: [failingCall], error });
+    const model = createScriptedModel({ pieces: piecesWithToolCall, pauseMilliseconds: 150 });
+    const replies = open(store, model);
     await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
-    for (let step = 0; step < 10; step += 1) {
+    for (let step = 0; step < 12; step += 1) {
       await vi.advanceTimersByTimeAsync(75);
       expectLifecycleRules(store);
     }
-    expect(store.calls.length).toBeGreaterThanOrEqual(failingCall);
+    expect(store.calls.slice(failingCall)).toEqual(['finishReply']);
+    expect(model.calls[0]?.signal.aborted).toBe(failingCall < 6);
     expect(reply(store, '1')).toMatchObject({ status: 'failed', error: NOT_SAVED });
+    expect(log.mock.calls).toEqual([[expect.stringMatching(/could not be saved \(08006\)$/)]]);
     await replies.start({ chatId: '1', text: 'Again', sendId: 'send-2' });
     await vi.runAllTimersAsync();
-    expect(reply(store, '2')).toMatchObject({ status: 'done', text: 'One two three' });
+    expect(reply(store, '2')).toMatchObject({ status: 'done', text: 'One two' });
+    expect(store.toolCalls.at(-1)).toMatchObject({ replyId: '2', status: 'done' });
     expectLifecycleRules(store);
   }
+});
+
+test('a store that fails at any one call gets no more text or calls from a model that goes on', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const model: Model = {
+    async *reply() {
+      yield* [...piecesWithToolCall, 'three', started('late'), 'four'];
+      return { status: 'done' };
+    },
+  };
+  for (const failingCall of [2, 3, 4, 5]) {
+    const store = createMemoryStore({ failAtCalls: [failingCall] });
+    await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+    await vi.runAllTimersAsync();
+    expect(store.calls.slice(failingCall)).toEqual(['finishReply']);
+    expect(reply(store, '1')).toMatchObject({ status: 'failed', error: NOT_SAVED });
+    expectLifecycleRules(store);
+  }
+});
+
+test('a tool call the store throws on before it writes is a failed save', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const store = createMemoryStore();
+  vi.spyOn(store, 'startToolCall').mockImplementation(() => {
+    throw new RangeError('Maximum call stack size exceeded');
+  });
+  const model = createScriptedModel({ pieces: piecesWithToolCall });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(model.calls[0]?.signal.aborted).toBe(true);
+  expect(store.calls).toEqual(['startReply', 'appendReplyText', 'finishReply']);
+  expect(reply(store, '1')).toMatchObject({ text: 'One ', status: 'failed', error: NOT_SAVED });
+  expect(log.mock.calls).toEqual([['The start of a tool call could not be saved (RangeError)']]);
 });
 
 test('reply lifecycle: stopAll also stops a reply that is just starting', async () => {

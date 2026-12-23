@@ -1,4 +1,11 @@
-import type { Model, ModelCall, ModelEnd } from './model.ts';
+import type {
+  Model,
+  ModelCall,
+  ModelEnd,
+  ModelPiece,
+  ToolCallFinished,
+  ToolCallStarted,
+} from './model.ts';
 import { ChatBusyError, type EarlierMessage, type Store } from './store.ts';
 
 const MODEL = 'sonnet';
@@ -29,17 +36,16 @@ type RunningReply = {
 };
 
 /** The end of a reply that is still stored as running, because no save of it worked. */
-type LostEnd = { replyId: string; end: ModelEnd; isTextSaved: boolean };
+type LostEnd = { replyId: string; end: ModelEnd; isContentSaved: boolean };
+
+type ReplyStore = Pick<
+  Store,
+  'startReply' | 'appendReplyText' | 'startToolCall' | 'finishToolCall' | 'finishReply'
+>;
 
 export class ShuttingDownError extends Error {}
 
-export function createReplies({
-  store,
-  model,
-}: {
-  store: Pick<Store, 'startReply' | 'appendReplyText' | 'finishReply'>;
-  model: Model;
-}): Replies {
+export function createReplies({ store, model }: { store: ReplyStore; model: Model }): Replies {
   const running = new Map<string, RunningReply>();
   const starting = new Set<Promise<unknown>>();
   /** By chat, which has at most one reply stored as running. */
@@ -76,9 +82,9 @@ export function createReplies({
     } catch (error) {
       const lostEnd = lostEnds.get(chatId);
       if (!(error instanceof ChatBusyError) || !lostEnd) throw error;
-      const { replyId, end, isTextSaved } = lostEnd;
+      const { replyId, end, isContentSaved } = lostEnd;
       // A whole reply is not made a failure here: the send after this one can try again.
-      await saveEnd(replyId, isTextSaved ? end : notSaved(end));
+      await saveEnd(replyId, isContentSaved ? end : notSaved(end));
       return store.startReply(message);
     }
   }
@@ -89,19 +95,20 @@ export function createReplies({
     stopRequest: AbortController,
     listeners: Set<ReplyListener>,
   ): Promise<boolean> {
-    const textSaver = createTextSaver({
-      save: async (text) => {
-        await store.appendReplyText(replyId, text);
+    const contentSaver = createContentSaver({
+      store,
+      replyId,
+      onSaved: () => {
         for (const listener of listeners) listener();
       },
       onFailure: () => stopRequest.abort(),
     });
-    const modelEnd = await readModel(model, call, textSaver.add);
-    const isTextSaved = await textSaver.finish();
+    const modelEnd = await readModel(model, call, contentSaver.add);
+    const isContentSaved = await contentSaver.finish();
 
-    let isEndSaved = isTextSaved && (await saveEnd(replyId, modelEnd));
+    let isEndSaved = isContentSaved && (await saveEnd(replyId, modelEnd));
     if (!isEndSaved) isEndSaved = await saveEnd(replyId, notSaved(modelEnd));
-    if (!isEndSaved) lostEnds.set(chatId, { replyId, end: modelEnd, isTextSaved });
+    if (!isEndSaved) lostEnds.set(chatId, { replyId, end: modelEnd, isContentSaved });
 
     running.delete(replyId);
     for (const listener of listeners) listener(isEndSaved ? undefined : { error: NOT_SAVED });
@@ -175,14 +182,14 @@ export function errorKind(error: unknown): string {
 async function readModel(
   model: Model,
   call: ModelCall,
-  onText: (text: string) => void,
+  onPiece: (piece: ModelPiece) => Promise<void>,
 ): Promise<ModelEnd> {
   try {
     const pieces = model.reply(call);
     while (true) {
       const next = await pieces.next();
       if (next.done) return next.value;
-      if (typeof next.value === 'string') onText(next.value);
+      await onPiece(next.value);
     }
   } catch (error) {
     console.error(`The model threw an error (${errorKind(error)})`);
@@ -190,15 +197,40 @@ async function readModel(
   }
 }
 
-/** Saves text in batches, one save at a time. After a failed save it saves nothing more. */
-function createTextSaver(input: { save: (text: string) => Promise<void>; onFailure: () => void }): {
-  add: (text: string) => void;
+/**
+ * Saves the text and the tool calls of one reply in the order they arrive, one save at a time: text
+ * in batches, a tool call at once. After a failed save it saves nothing more.
+ */
+function createContentSaver({
+  store,
+  replyId,
+  onSaved,
+  onFailure,
+}: {
+  store: ReplyStore;
+  replyId: string;
+  onSaved: () => void;
+  onFailure: () => void;
+}): {
+  /** Resolves once a tool call is saved, and at once for text. The next piece has to wait for it. */
+  add: (piece: ModelPiece) => Promise<void>;
+  /** False when a save failed. */
   finish: () => Promise<boolean>;
 } {
+  /** The store's id of each tool call, by the model's id. */
+  const toolCallIds = new Map<string, string>();
+  const finishedCallIds = new Set<string>();
   let unsaved = '';
+  let savedLength = 0;
   let hasFailed = false;
   let timer: NodeJS.Timeout | undefined;
   let saving: Promise<void> | undefined;
+
+  function addText(text: string) {
+    // Postgres refuses NUL characters in text.
+    unsaved += text.replaceAll('\0', '');
+    if (unsaved !== '' && !saving) saveSoon();
+  }
 
   function saveSoon() {
     timer ??= setTimeout(() => {
@@ -217,28 +249,66 @@ function createTextSaver(input: { save: (text: string) => Promise<void>; onFailu
     if (unsaved !== '') saveSoon();
   }
 
+  async function saveWaitingText() {
+    await saving;
+    clearTimeout(timer);
+    timer = undefined;
+    const text = unsaved;
+    unsaved = '';
+    await saveText(text);
+  }
+
   async function saveText(text: string) {
-    if (text === '' || hasFailed) return;
+    if (text === '') return;
+    await saveUnlessFailed('The text of a reply', async () => {
+      await store.appendReplyText(replyId, text.toWellFormed());
+      savedLength += text.length;
+    });
+  }
+
+  async function startToolCall({ callId, parentCallId, name, input }: ToolCallStarted) {
+    if (toolCallIds.has(callId)) return;
+    await saveWaitingText();
+    await saveUnlessFailed('The start of a tool call', async () => {
+      const parentToolCallId =
+        parentCallId === undefined ? undefined : toolCallIds.get(parentCallId);
+      const call = { replyId, parentToolCallId, name, input, textPosition: savedLength };
+      const { toolCallId } = await store.startToolCall(call);
+      toolCallIds.set(callId, toolCallId);
+    });
+  }
+
+  async function finishToolCall({ callId, status, result }: ToolCallFinished) {
+    const toolCallId = toolCallIds.get(callId);
+    if (toolCallId === undefined || finishedCallIds.has(callId)) return;
+    await saveWaitingText();
+    await saveUnlessFailed('The end of a tool call', async () => {
+      await store.finishToolCall({ toolCallId, status, result });
+      finishedCallIds.add(callId);
+    });
+  }
+
+  async function saveUnlessFailed(logSubject: string, save: () => Promise<void>) {
+    if (hasFailed) return;
     try {
-      await input.save(text.toWellFormed());
+      await save();
+      onSaved();
     } catch (error) {
-      console.error(`The text of a reply could not be saved (${errorKind(error)})`);
+      console.error(`${logSubject} could not be saved (${errorKind(error)})`);
       hasFailed = true;
-      input.onFailure();
+      onFailure();
     }
   }
 
   return {
-    add(text) {
-      // Postgres refuses NUL characters in text.
-      unsaved += text.replaceAll('\0', '');
-      if (unsaved !== '' && !saving) saveSoon();
+    async add(piece) {
+      if (typeof piece === 'string') addText(piece);
+      else if (piece.kind === 'tool_call_started') await startToolCall(piece);
+      else await finishToolCall(piece);
     },
 
     async finish() {
-      await saving;
-      clearTimeout(timer);
-      await saveText(unsaved);
+      await saveWaitingText();
       return !hasFailed;
     },
   };
