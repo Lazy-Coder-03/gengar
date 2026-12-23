@@ -1,0 +1,161 @@
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { AlertMark } from './alert-mark.tsx';
+import type { LedgePhase, Notice } from './types.ts';
+import './ledge.css';
+
+const IGNORE_PRESSES_MILLISECONDS = 400;
+const SENDING_WORD_MILLISECONDS = 200;
+
+type LedgeProps = {
+  text: string;
+  onTextChange(text: string): void;
+  phase: LedgePhase;
+  connectionLost: boolean;
+  canSend: boolean;
+  notice: Notice | undefined;
+  onSend(): void;
+  onStop(): void;
+};
+
+// The message box: the field, its notice and the one button, with the lamp that shows what runs.
+export function Ledge(props: LedgeProps) {
+  const { text, phase, notice } = props;
+  const fieldId = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  const ready = phase === 'idle' && props.canSend && text.trim() !== '';
+  const canPress = phase === 'running' || ready;
+  const stops = phase === 'running' || phase === 'stopping';
+  const ignoresPresses = useIgnoredAfterChange(stops);
+  const word = useButtonWord(phase);
+
+  function pressButton() {
+    if (ignoresPresses.current || !canPress) return;
+    if (phase === 'running') {
+      props.onStop();
+      return;
+    }
+    props.onSend();
+    field.current?.focus();
+  }
+
+  function pressKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    // Safari reports the Enter that confirms an input method word only by its key code.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (window.matchMedia('(pointer: coarse)').matches) return;
+    event.preventDefault();
+    if (ready) props.onSend();
+  }
+
+  function pressLedge(event: MouseEvent) {
+    if (event.target === field.current) return;
+    // Keeps the focus in the field, so a phone's keyboard does not close and open again.
+    event.preventDefault();
+    const onButton = (event.target as Element).closest('button') !== null;
+    if (!onButton) field.current?.focus();
+  }
+
+  return (
+    <form
+      className="ledge"
+      data-lamp={lampPlace(phase, props.connectionLost, ready)}
+      onMouseDown={pressLedge}
+    >
+      <span className="ledge-lamp" aria-hidden="true">
+        <span className="ledge-lamp-band" />
+      </span>
+      <div className="ledge-column">
+        {notice && (
+          <div className="ledge-notice" role="alert">
+            <div className="ledge-notice-content">
+              <AlertMark />
+              <span>{notice.text}</span>
+              {notice.action && (
+                <button type="button" className="quiet-button" onClick={notice.action.onPress}>
+                  {notice.action.label}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        <div className="ledge-row">
+          <label className="visually-hidden" htmlFor={fieldId}>
+            Message
+          </label>
+          {/* The copy of the text behind the field is what makes the field grow with it. */}
+          <div className="ledge-grow" data-text={text}>
+            <textarea
+              ref={field}
+              id={fieldId}
+              className="ledge-field"
+              rows={1}
+              placeholder="Write a message"
+              value={text}
+              readOnly={phase === 'sending'}
+              onChange={(event) => props.onTextChange(event.target.value)}
+              onKeyDown={pressKey}
+            />
+          </div>
+          <button
+            type="button"
+            className="ledge-button"
+            aria-disabled={!canPress}
+            onClick={pressButton}
+          >
+            {word}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+// A double tap on Send must not press Stop, and a late Stop must not send half a message.
+function useIgnoredAfterChange(stops: boolean) {
+  const ignoresPresses = useRef(false);
+  const stoppedBefore = useRef(stops);
+  // Before the browser paints, so no press on the new button gets in first.
+  useLayoutEffect(() => {
+    if (stoppedBefore.current === stops) return;
+    stoppedBefore.current = stops;
+    ignoresPresses.current = true;
+    const timer = setTimeout(() => {
+      ignoresPresses.current = false;
+    }, IGNORE_PRESSES_MILLISECONDS);
+    return () => clearTimeout(timer);
+  }, [stops]);
+  return ignoresPresses;
+}
+
+// "Sending" appears only when the send takes long enough to be read.
+function useButtonWord(phase: LedgePhase) {
+  const [sendingTakesLong, setSendingTakesLong] = useState(false);
+  useEffect(() => {
+    if (phase !== 'sending') return;
+    const timer = setTimeout(() => setSendingTakesLong(true), SENDING_WORD_MILLISECONDS);
+    return () => {
+      clearTimeout(timer);
+      setSendingTakesLong(false);
+    };
+  }, [phase]);
+
+  if (phase === 'running') return 'Stop';
+  if (phase === 'stopping') return 'Stopping';
+  if (phase === 'sending' && sendingTakesLong) return 'Sending';
+  return 'Send';
+}
+
+function lampPlace(phase: LedgePhase, connectionLost: boolean, ready: boolean) {
+  if (phase === 'sending') return 'sending';
+  if (phase === 'idle') return ready ? 'send' : 'out';
+  if (connectionLost) return 'lost';
+  return 'running';
+}

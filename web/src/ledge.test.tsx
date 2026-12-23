@@ -1,0 +1,287 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { Ledge } from './ledge.tsx';
+
+type Props = Parameters<typeof Ledge>[0];
+
+let touchDevice = false;
+
+beforeEach(() => {
+  touchDevice = false;
+  vi.useFakeTimers();
+  // jsdom has no matchMedia.
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(pointer: coarse)' && touchDevice,
+  }));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function renderLedge(changes: Partial<Props> = {}) {
+  const props: Props = {
+    text: '',
+    onTextChange: vi.fn(),
+    phase: 'idle',
+    connectionLost: false,
+    canSend: true,
+    notice: undefined,
+    onSend: vi.fn(),
+    onStop: vi.fn(),
+    ...changes,
+  };
+  const view = render(<Ledge {...props} />);
+  return {
+    props,
+    change(next: Partial<Props>) {
+      Object.assign(props, next);
+      view.rerender(<Ledge {...props} />);
+    },
+  };
+}
+
+function field() {
+  return screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+}
+
+function mainButton() {
+  const button = document.querySelector<HTMLButtonElement>('.ledge-button');
+  if (!button) throw new Error('the ledge has no main button');
+  return button;
+}
+
+function lamp() {
+  return document.querySelector('form')?.dataset.lamp;
+}
+
+function cannotPress() {
+  return mainButton().getAttribute('aria-disabled') === 'true';
+}
+
+function wait(milliseconds: number) {
+  act(() => vi.advanceTimersByTime(milliseconds));
+}
+
+test.each(['', '  \n '])('empty or only spaces (%j): Send cannot be pressed', (text) => {
+  const { props } = renderLedge({ text });
+  expect(mainButton().textContent).toBe('Send');
+  expect(cannotPress()).toBe(true);
+  expect(mainButton().disabled).toBe(false);
+  expect(lamp()).toBe('out');
+  expect(field().placeholder).toBe('Write a message');
+  expect(field().readOnly).toBe(false);
+  fireEvent.click(mainButton());
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+test('text ready: the lamp is on Send and a press sends', () => {
+  const { props } = renderLedge({ text: 'hello' });
+  expect(mainButton().textContent).toBe('Send');
+  expect(cannotPress()).toBe(false);
+  expect(lamp()).toBe('send');
+  expect(field().readOnly).toBe(false);
+  fireEvent.click(mainButton());
+  expect(props.onSend).toHaveBeenCalledOnce();
+});
+
+test('sending: the word changes after 200 ms and the field is read-only', () => {
+  const { props, change } = renderLedge({ text: 'hello' });
+  change({ phase: 'sending' });
+  expect(lamp()).toBe('sending');
+  expect(cannotPress()).toBe(true);
+  expect(field().readOnly).toBe(true);
+  expect(field().value).toBe('hello');
+  wait(199);
+  expect(mainButton().textContent).toBe('Send');
+  wait(1);
+  expect(mainButton().textContent).toBe('Sending');
+  wait(400);
+  fireEvent.click(mainButton());
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+test('a second send waits 200 ms for its word again', () => {
+  const { change } = renderLedge({ text: 'hello', phase: 'sending' });
+  wait(200);
+  change({ phase: 'idle' });
+  expect(mainButton().textContent).toBe('Send');
+  change({ phase: 'sending' });
+  expect(mainButton().textContent).toBe('Send');
+});
+
+test('reply running: Stop, the lamp runs, the field takes the next message', () => {
+  const { props } = renderLedge({ phase: 'running' });
+  expect(mainButton().textContent).toBe('Stop');
+  expect(cannotPress()).toBe(false);
+  expect(lamp()).toBe('running');
+  expect(field().readOnly).toBe(false);
+  fireEvent.click(mainButton());
+  expect(props.onStop).toHaveBeenCalledOnce();
+});
+
+test('stopping: cannot be pressed and the lamp still runs', () => {
+  const { props } = renderLedge({ phase: 'stopping', text: 'next' });
+  expect(mainButton().textContent).toBe('Stopping');
+  expect(cannotPress()).toBe(true);
+  expect(lamp()).toBe('running');
+  expect(field().readOnly).toBe(false);
+  fireEvent.click(mainButton());
+  expect(props.onStop).not.toHaveBeenCalled();
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+test('connection lost while running: Stop, and the lamp holds still', () => {
+  renderLedge({ phase: 'running', connectionLost: true });
+  expect(mainButton().textContent).toBe('Stop');
+  expect(cannotPress()).toBe(false);
+  expect(lamp()).toBe('lost');
+  expect(field().readOnly).toBe(false);
+});
+
+test('not sent: the text is kept under the notice and the lamp is back on Send', () => {
+  const { change } = renderLedge({ text: 'hello', phase: 'sending' });
+  change({ phase: 'idle', notice: { text: 'Not sent.' } });
+  expect(screen.getByRole('alert').textContent).toBe('Not sent.');
+  expect(mainButton().textContent).toBe('Send');
+  expect(lamp()).toBe('send');
+  expect(field().value).toBe('hello');
+});
+
+test('cannot send: Send cannot be pressed and the field stays editable', () => {
+  const { props } = renderLedge({ text: 'hello', canSend: false });
+  expect(mainButton().textContent).toBe('Send');
+  expect(cannotPress()).toBe(true);
+  expect(lamp()).toBe('out');
+  expect(field().readOnly).toBe(false);
+  fireEvent.click(mainButton());
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+test('typing is handed to the owner of the text', () => {
+  const { props } = renderLedge();
+  fireEvent.change(field(), { target: { value: 'hi' } });
+  expect(props.onTextChange).toHaveBeenCalledWith('hi');
+});
+
+test('Enter sends with a mouse and keyboard', () => {
+  const { props } = renderLedge({ text: 'hello' });
+  const kept = fireEvent.keyDown(field(), { key: 'Enter' });
+  expect(kept).toBe(false);
+  expect(props.onSend).toHaveBeenCalledOnce();
+});
+
+test.each<[string, object]>([
+  ['with Shift', { key: 'Enter', shiftKey: true }],
+  ['that confirms an input method word', { key: 'Enter', isComposing: true }],
+  ['that confirms an input method word in Safari', { key: 'Enter', keyCode: 229 }],
+  ['not pressed, another key', { key: 'a' }],
+])('Enter %s is left to the field', (_name, key) => {
+  const { props } = renderLedge({ text: 'hello' });
+  expect(fireEvent.keyDown(field(), key)).toBe(true);
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+test('Enter on a touch device makes a new line', () => {
+  touchDevice = true;
+  const { props } = renderLedge({ text: 'hello' });
+  expect(fireEvent.keyDown(field(), { key: 'Enter' })).toBe(true);
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+test.each<[string, Partial<Props>]>([
+  ['the field is empty', { text: ' ' }],
+  ['sending is not allowed', { canSend: false }],
+  ['a message is being sent', { phase: 'sending' }],
+  ['a reply is running', { phase: 'running' }],
+])('Enter does nothing while %s', (_name, changes) => {
+  const { props } = renderLedge({ text: 'hello', ...changes });
+  expect(fireEvent.keyDown(field(), { key: 'Enter' })).toBe(false);
+  expect(props.onSend).not.toHaveBeenCalled();
+  expect(props.onStop).not.toHaveBeenCalled();
+});
+
+test('a double tap never stops', () => {
+  const { props, change } = renderLedge({ text: 'hello' });
+  fireEvent.click(mainButton());
+  change({ phase: 'sending' });
+  change({ phase: 'running', text: '' });
+  fireEvent.click(mainButton());
+  wait(399);
+  fireEvent.click(mainButton());
+  expect(props.onStop).not.toHaveBeenCalled();
+  wait(1);
+  fireEvent.click(mainButton());
+  expect(props.onStop).toHaveBeenCalledOnce();
+});
+
+test('a double tap never stops: a late Stop does not send', () => {
+  const { props, change } = renderLedge({ text: 'half', phase: 'running' });
+  change({ phase: 'idle' });
+  fireEvent.click(mainButton());
+  wait(399);
+  fireEvent.click(mainButton());
+  expect(props.onSend).not.toHaveBeenCalled();
+  wait(1);
+  fireEvent.click(mainButton());
+  expect(props.onSend).toHaveBeenCalledOnce();
+});
+
+test('focus stays in the field after a send', () => {
+  renderLedge({ text: 'hello' });
+  mainButton().focus();
+  fireEvent.click(mainButton());
+  expect(document.activeElement).toBe(field());
+});
+
+test('focus stays on a button that cannot be pressed', () => {
+  renderLedge();
+  mainButton().focus();
+  fireEvent.click(mainButton());
+  expect(document.activeElement).toBe(mainButton());
+});
+
+test('focus stays in the field: a press anywhere on the ledge focuses it', () => {
+  renderLedge({ notice: { text: 'Not sent.' } });
+  const form = document.querySelector('form') as HTMLFormElement;
+  expect(fireEvent.mouseDown(form)).toBe(false);
+  expect(document.activeElement).toBe(field());
+  field().blur();
+  fireEvent.mouseDown(screen.getByText('Not sent.'));
+  expect(document.activeElement).toBe(field());
+});
+
+test('focus stays in the field: a press on a button does not take it or bring it', () => {
+  renderLedge({ phase: 'running' });
+  // A prevented mousedown is how a browser is told to leave the focus where it is.
+  expect(fireEvent.mouseDown(mainButton())).toBe(false);
+  expect(document.activeElement).not.toBe(field());
+});
+
+test('focus stays in the field: a press in the field is the browser’s own', () => {
+  renderLedge({ text: 'hello' });
+  expect(fireEvent.mouseDown(field())).toBe(true);
+});
+
+test('notice: an alert with the mark and its action as a quiet button', () => {
+  const onPress = vi.fn();
+  renderLedge({
+    notice: { text: 'Your login has ended.', action: { label: 'Log in again', onPress } },
+  });
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toContain('Your login has ended.');
+  expect(alert.querySelector('svg')).not.toBeNull();
+  const action = screen.getByRole('button', { name: 'Log in again' });
+  expect(action.className).toBe('quiet-button');
+  fireEvent.click(action);
+  expect(onPress).toHaveBeenCalledOnce();
+  expect(alert.compareDocumentPosition(field())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test('notice: none without one, and no button without an action', () => {
+  const { change } = renderLedge();
+  expect(screen.queryByRole('alert')).toBeNull();
+  change({ notice: { text: 'Not sent.' } });
+  expect(screen.getByRole('alert').querySelector('button')).toBeNull();
+});
