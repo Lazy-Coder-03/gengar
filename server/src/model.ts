@@ -3,6 +3,7 @@ import type {
   query as queryAgent,
   SDKAssistantMessage,
   SDKAssistantMessageError,
+  SDKCompactBoundaryMessage,
   SDKMessage,
   SDKResultMessage,
   SDKUserMessage,
@@ -30,6 +31,9 @@ export type ModelTotals = {
 export const MODEL_NAMES = ['sonnet', 'opus', 'haiku', 'fable'] as const;
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
+/** The name a compaction has among the tool calls. The agent's own tools start with a capital or `mcp__`. */
+export const COMPACTION_NAME = 'compact';
+
 export type ModelChoice = {
   model: (typeof MODEL_NAMES)[number];
   effort: (typeof EFFORTS)[number];
@@ -39,6 +43,8 @@ export type ModelChoice = {
 export type ModelCall = ModelChoice & {
   sessionId?: string;
   text: string;
+  /** The call shortens what the session holds, and `text` is not sent. */
+  isCompaction?: boolean;
   signal: AbortSignal;
 };
 
@@ -96,11 +102,13 @@ export function createAgentModel(input: {
       let requestStop: (() => void) | undefined;
       let usesApiKey = false;
       let hasResult = false;
+      let hasCompacted = false;
+      let compactError: string | undefined;
       let modelError: SDKAssistantMessageError | undefined;
 
       try {
         const messages = input.query({
-          prompt: singleMessage(call.text, resultArrived.promise),
+          prompt: singleMessage(call.isCompaction ? '/compact' : call.text, resultArrived.promise),
           options: agentOptions(input, call, abortController),
         });
         requestStop = () => {
@@ -137,7 +145,15 @@ export function createAgentModel(input: {
             const end = endFromResult(message, modelError, call.signal.aborted);
             if (end.status === 'done' && !usesApiKey) return apiKeyUnusedEnd();
             hasResult = true;
+            // The agent reports a success also when it did not compact.
+            if (call.isCompaction && !hasCompacted && end.status === 'done') {
+              return { ...end, ...failedCompaction(compactError) };
+            }
             return end;
+          }
+          if (isCompactBoundary(message)) hasCompacted = true;
+          if (message.type === 'system' && message.subtype === 'status') {
+            compactError = message.compact_error ?? compactError;
           }
           const pieces = piecesFrom(message);
           if (pieces.length === 0) continue;
@@ -174,7 +190,7 @@ function agentOptions(
     settings: { promptCacheTtl: '1h' },
     systemPrompt: { type: 'custom', prompt: SYSTEM_PROMPT, snapshot: true },
     // A chat message is sent as written: `@path` reads no file and `/name` runs no command.
-    verbatimPrompts: true,
+    verbatimPrompts: !call.isCompaction,
     includePartialMessages: true,
     // Without a title a new session names itself, with one more paid model call.
     title: 'Gengar chat',
@@ -216,7 +232,12 @@ function apiKeyUnusedEnd(): ModelEnd {
   };
 }
 
+function isCompactBoundary(message: SDKMessage): message is SDKCompactBoundaryMessage {
+  return message.type === 'system' && message.subtype === 'compact_boundary';
+}
+
 function piecesFrom(message: SDKMessage): ModelPiece[] {
+  if (isCompactBoundary(message)) return compactionStep(message);
   if (message.type === 'assistant') return startedToolCalls(message);
   if (message.type === 'user') return finishedToolCalls(message);
   const text = topLevelText(message);
@@ -228,6 +249,16 @@ function topLevelText(message: SDKMessage): string | undefined {
   const { event } = message;
   if (event.type !== 'content_block_delta' || event.delta.type !== 'text_delta') return undefined;
   return event.delta.text;
+}
+
+/** A compaction is told once it is over. It shows as a tool call, whether asked for or automatic. */
+function compactionStep({ uuid, compact_metadata }: SDKCompactBoundaryMessage): ModelPiece[] {
+  const { trigger, pre_tokens: tokensBefore, post_tokens: tokensAfter } = compact_metadata;
+  const input = { trigger, tokensBefore, tokensAfter };
+  return [
+    { kind: 'tool_call_started', callId: uuid, name: COMPACTION_NAME, input },
+    { kind: 'tool_call_finished', callId: uuid, status: 'done', result: 'Compacted' },
+  ];
 }
 
 // The message's text is left out, because it came before in partial frames.
@@ -289,6 +320,13 @@ function endFromResult(
   return { status: 'done', sessionId, totals };
 }
 
+// The reason comes only as a sentence. It stays out of the log and the page, as every error text.
+function failedCompaction(compactError: string | undefined): ModelEnd {
+  if (compactError?.includes('Credit balance is too low')) return failedEnd('billing_error');
+  console.error(`The compaction failed: ${compactError ? 'with an error' : 'nothing to compact'}`);
+  return { status: 'failed', error: 'The chat could not be compacted' };
+}
+
 function failedEnd(kind: string): ModelEnd {
   console.error(`The model call failed: ${kind}`);
   if (kind === 'billing_error') {
@@ -322,6 +360,25 @@ function withKnownTotals(end: ModelEnd, totals: ModelTotals): ModelEnd {
   const allZero = Object.values(totals).every((total) => total === 0);
   return allZero ? end : { ...end, totals };
 }
+
+/** One call's usage. With totals the store keeps the session, so a chat can be compacted. */
+export const SCRIPTED_USAGE: ModelTotals = {
+  inputTokens: 1_200,
+  outputTokens: 300,
+  cacheReadTokens: 9_000,
+  cacheWriteTokens: 800,
+  costUsd: 0.01,
+};
+
+const SCRIPTED_COMPACTION: ModelPiece[] = [
+  {
+    kind: 'tool_call_started',
+    callId: 'compaction',
+    name: COMPACTION_NAME,
+    input: { trigger: 'manual', tokensBefore: 120_000, tokensAfter: 8_000 },
+  },
+  { kind: 'tool_call_finished', callId: 'compaction', status: 'done', result: 'Compacted' },
+];
 
 /** Pieces for the scripted model with every kind of tool call, one of which never finishes. */
 export const SCRIPTED_PIECES_WITH_STEPS: ModelPiece[] = [
@@ -389,25 +446,32 @@ export const SCRIPTED_PIECES_WITH_STEPS: ModelPiece[] = [
 
 /** A model for tests: it sends fixed pieces and keeps every call it received. */
 export function createScriptedModel(
-  options: { pieces?: ModelPiece[]; pauseMilliseconds?: number; end?: Partial<ModelEnd> } = {},
+  options: {
+    pieces?: ModelPiece[];
+    pauseMilliseconds?: number;
+    end?: Partial<ModelEnd>;
+    usage?: ModelTotals;
+  } = {},
 ): Model & { calls: ModelCall[] } {
   const {
     pieces = ['This ', 'is ', 'a ', 'scripted ', 'reply.'],
     pauseMilliseconds = 0,
     end,
+    usage,
   } = options;
   const calls: ModelCall[] = [];
   return {
     calls,
     async *reply(call) {
       calls.push(call);
-      for (const piece of pieces) {
+      for (const piece of call.isCompaction ? SCRIPTED_COMPACTION : pieces) {
         await pauseUnlessStopped(pauseMilliseconds, call.signal);
         if (call.signal.aborted) return { status: 'stopped' };
         yield piece;
       }
       if (call.signal.aborted) return { status: 'stopped' };
-      return { status: 'done', sessionId: call.sessionId ?? 'scripted-session', ...end };
+      const sessionId = call.sessionId ?? 'scripted-session';
+      return { status: 'done', sessionId, totals: usage && times(usage, calls.length), ...end };
     },
   };
 }
@@ -423,4 +487,15 @@ function pauseUnlessStopped(milliseconds: number, signal: AbortSignal): Promise<
     const timer = setTimeout(finish, milliseconds);
     signal.addEventListener('abort', finish);
   });
+}
+
+/** Totals run on through a session, so the scripted model's grow with each call. */
+function times(usage: ModelTotals, count: number): ModelTotals {
+  return {
+    inputTokens: usage.inputTokens * count,
+    outputTokens: usage.outputTokens * count,
+    cacheReadTokens: usage.cacheReadTokens * count,
+    cacheWriteTokens: usage.cacheWriteTokens * count,
+    costUsd: usage.costUsd * count,
+  };
 }

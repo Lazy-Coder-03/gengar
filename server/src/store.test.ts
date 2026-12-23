@@ -8,6 +8,7 @@ import {
   ChatBusyError,
   ChatNotFoundError,
   createStore,
+  NothingToCompactError,
   SendIdReusedError,
   SHOWN_CHARACTERS,
   type Store,
@@ -369,6 +370,45 @@ databaseTest(
     await expect(store.clearChat('999')).rejects.toBeInstanceOf(ChatNotFoundError);
   },
 );
+
+databaseTest('a compaction is a reply with the choice of the reply before it', async () => {
+  const chatId = await store.createChat();
+  await expect(store.startCompaction(chatId)).rejects.toBeInstanceOf(NothingToCompactError);
+  const choice = { model: 'opus', effort: 'low' };
+  const first = await store.startReply({ ...messageIn(chatId), ...choice });
+  await expect(store.startCompaction(chatId)).rejects.toBeInstanceOf(ChatBusyError);
+  await store.finishReply({ replyId: first.replyId, status: 'done', session });
+
+  const compaction = await store.startCompaction(chatId);
+  expect(compaction).toEqual({ replyId: expect.any(String), sessionId: 'session-1', ...choice });
+  expect(await readMessage(compaction.replyId)).toMatchObject({ status: 'running', ...choice });
+  // One that failed can be tried again.
+  await store.finishReply({ replyId: compaction.replyId, status: 'failed', error: 'No' });
+  const { replyId } = await store.startCompaction(chatId);
+  const input = { trigger: 'manual' };
+  const call = await store.startToolCall({ replyId, name: 'compact', input, textPosition: 0 });
+  await store.finishToolCall({ toolCallId: call.toolCallId, status: 'done', result: '' });
+  await store.finishReply({ replyId, status: 'done', session });
+  await expect(store.startCompaction(chatId)).rejects.toBeInstanceOf(NothingToCompactError);
+
+  // A reply that never reached the session changes nothing.
+  const lost = await store.startReply({ ...messageIn(chatId), model: 'fable' });
+  await store.finishReply({ replyId: lost.replyId, status: 'failed', error: 'No' });
+  await expect(store.startCompaction(chatId)).rejects.toBeInstanceOf(NothingToCompactError);
+
+  // A compaction the agent made by itself, in a reply without a word.
+  const next = await store.startReply(messageIn(chatId));
+  expect(next).toMatchObject({ sessionId: 'session-1', earlier: [] });
+  const automatic = { name: 'compact', input: { trigger: 'auto' }, textPosition: 0 };
+  await store.startToolCall({ replyId: next.replyId, ...automatic });
+  await store.finishReply({ replyId: next.replyId, status: 'done', session });
+  const again = await store.startCompaction(chatId);
+  expect(again).toMatchObject({ model: 'sonnet', effort: 'medium' });
+  await store.finishReply({ replyId: again.replyId, status: 'stopped' });
+  await store.clearChat(chatId);
+  await expect(store.startCompaction(chatId)).rejects.toBeInstanceOf(NothingToCompactError);
+  await expect(store.startCompaction('999')).rejects.toBeInstanceOf(ChatNotFoundError);
+});
 
 databaseTest('the earlier messages are the last 100,000 characters', async () => {
   const chatId = await store.createChat();

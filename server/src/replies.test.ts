@@ -138,6 +138,18 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
       return { ...known, earlier, isRepeat: false };
     },
+    async startCompaction(chatId: string) {
+      await write('startCompaction');
+      for (const [replyId, reply] of replies) {
+        if (reply.chatId === chatId && reply.status === 'running') {
+          throw new ChatBusyError('Busy', replyId);
+        }
+      }
+      const replyId = String(replies.size + 1);
+      replies.set(replyId, { chatId, sendId: '', text: '', status: 'running', events: [] });
+      const choice = { model: 'opus', effort: 'low' } as const;
+      return { replyId, sessionId: sessionIds.get(chatId) ?? '', ...choice };
+    },
     async clearChat(chatId: string) {
       await write('clearChat');
       for (const [replyId, reply] of replies) {
@@ -991,6 +1003,31 @@ test('a send that waits for another start is refused once the server shuts down'
   await Promise.all([stopping, ...refused]);
   expect(store.calls).toEqual(['startReply']);
   expect(model.calls).toHaveLength(0);
+});
+
+test('a compaction runs as a reply, with the choice the store gives', async () => {
+  const store = createMemoryStore();
+  store.addChat('1', 'session-7');
+  const model = createScriptedModel();
+  const replies = open(store, model);
+  const replyId = await replies.compact('1');
+  await expect(replies.start({ chatId: '1', text: 'Hi', sendId: 'send-1' })).rejects.toBeInstanceOf(
+    ChatBusyError,
+  );
+  await vi.runAllTimersAsync();
+  expect(model.calls).toMatchObject([
+    { isCompaction: true, sessionId: 'session-7', model: 'opus', effort: 'low' },
+  ]);
+  expect(reply(store, replyId)).toMatchObject({ status: 'done', text: '' });
+  expect(store.toolCalls).toMatchObject([{ replyId, name: 'compact', status: 'done' }]);
+});
+
+test('a compaction can be stopped', async () => {
+  const store = createMemoryStore();
+  const replies = open(store, createScriptedModel({ pauseMilliseconds: 1_000 }));
+  const replyId = await replies.compact('1');
+  expect(await replies.stop(replyId)).toBe(true);
+  expect(reply(store, replyId).status).toBe('stopped');
 });
 
 test('a clear waits for a start before it and is then refused', async () => {

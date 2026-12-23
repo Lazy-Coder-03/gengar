@@ -58,10 +58,10 @@ Outside development mode the server needs one more setting and one file:
 
 The server starts without a key, but then refuses every message with the reason. It also refuses messages while the config folder holds a subscription login (`.credentials.json`). It does not start while `DEBUG`, `DEBUG_SDK` or `DEBUG_CLAUDE_AGENT_SDK` is set, because the Agent SDK would write a debug log.
 
-In development mode every reply is a fixed sentence, and neither the key nor the Agent SDK is used. Two more settings change that reply:
+In development mode every reply to a message is a fixed sentence, and neither the key nor the Agent SDK is used. Its cost and the sizes of a [compaction](#compacting) are invented. Two more settings change that reply:
 
 - `GENGAR_DEV_REPLY_PAUSE_MILLISECONDS` slows it down: the server waits this long before each word and before each start and finish of a step. It is a whole number from 0 to 10000, and 0 when it is not set.
-- `GENGAR_DEV_REPLY_STEPS=1` puts invented [steps](#steps) between the words. They end `done` or `failed`, one has a step under it, one has a result too long to be shown whole, and one never finishes. Without it the reply has no steps. In development mode the server does not start with any other value.
+- `GENGAR_DEV_REPLY_STEPS=1` puts invented [steps](#steps) between the words. They end `done` or `failed`, one has a step under it, one has a result too long to be shown whole, and one never finishes. Without it such a reply has no steps. In development mode the server does not start with any other value.
 
 Outside development mode the server does not start while either is set.
 
@@ -94,6 +94,7 @@ Bodies are JSON. Field names are camelCase, event names are snake_case, and ever
 | `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }` |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, model?, effort? }`; 202 `{ replyId }` |
+| `POST /api/chats/:id/compact` | 202 `{ replyId }`; see [Compacting](#compacting) |
 | `POST /api/chats/:id/clear` | 204 once the chat is [cleared](#clearing) |
 | `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
@@ -123,6 +124,14 @@ The last call answers 409 here, because the reply in development mode has ended 
 ### Clearing
 
 Clearing empties what the model holds of a chat and deletes nothing. The chat gets a message with role `clear` at that place, and the next message starts a new session that is told nothing from before it. A chat that is empty or was just cleared gets no second marker, so a page may ask again when no answer came.
+
+### Compacting
+
+Compacting replaces what the model holds of a chat with a summary, and deletes nothing here. It is a paid model call that runs as a reply with no message before it: it has events, can be stopped and has a cost. It uses the model and effort of the chat's last reply, because another model would read the whole chat again at full price.
+
+The reply has an empty `text` and, once the chat is compacted, one [step](#steps) with the name `compact`. The input of that step is `{ "trigger": "manual", "tokensBefore": 120000, "tokensAfter": 8000 }`. The Agent SDK also compacts a long chat by itself, and then the same step, with `"trigger": "auto"`, stands in the reply where it happened. `tokensAfter` is missing when the SDK does not tell it.
+
+A chat with nothing to compact is refused with 409: one that has no session, or that got no reply since it was last compacted on request.
 
 ### Messages
 
@@ -183,7 +192,7 @@ A step is one tool call of a reply. The API calls it a tool call: it is an entry
 |---|---|
 | `id` | the step's id |
 | `parentToolCallId` | the `id` of the step this one runs under, or null |
-| `name` | the tool's name |
+| `name` | the tool's name, or `compact` for a [compaction](#compacting) |
 | `status` | `running`, `done`, `failed` or `interrupted` (the reply ended first) |
 | `textPosition` | an index into the reply's `text` as a JavaScript string: `text.slice(0, textPosition)` came before the step |
 | `inputText` | the first 2,000 characters of the input's JSON text, so not always whole JSON |
@@ -230,7 +239,7 @@ A page keeps the steps by `id`: each step event adds its step, or replaces the o
 
 A page closes the connection when it gets `finished`; an `EventSource` left open would connect again and again. A stream that ends without `finished` was cut off: the login expired, the server is closing, or the events could not be read. The page then connects again and gives the last number it has, in the `Last-Event-ID` header or as `?after=<number>`, and gets the events after it. After an expired login the new connection is refused until the user logs in again, so the page reloads to log in and then continues from its last number. A reply runs on whether or not a page is connected.
 
-A `finished` event with no `id` means the reply's end could not be saved. Its chat keeps showing the reply as `running` until the next message is sent there or the chat is cleared: the server then saves the end first. While that still fails, the message or the clear is refused with 409.
+A `finished` event with no `id` means the reply's end could not be saved. Its chat keeps showing the reply as `running` until the next message is sent there or the chat is compacted or cleared: the server then saves the end first. While that still fails, each of these is refused with 409.
 
 ### Refusals
 
@@ -242,7 +251,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply or step does not exist |
-| 409 | sending or clearing while the chat has a reply running, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |
+| 409 | sending, compacting or clearing while the chat has a reply running, compacting a chat with nothing to compact, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB |
 | 415 | a body that is not JSON by its `Content-Type` |
 | 500 | a failure on the server |

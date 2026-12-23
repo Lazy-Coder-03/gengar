@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import type { ModelTotals } from './model.ts';
+import { COMPACTION_NAME, type ModelChoice, type ModelTotals } from './model.ts';
 
 export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
 
@@ -88,6 +88,7 @@ export class ChatBusyError extends Error {
 }
 export class ReplyEndedError extends Error {}
 export class SendIdReusedError extends Error {}
+export class NothingToCompactError extends Error {}
 
 // One new message can be as long.
 const EARLIER_CHARACTERS = 100_000;
@@ -109,6 +110,11 @@ export type Store = {
     earlier: EarlierMessage[];
     isRepeat: boolean;
   }>;
+  /**
+   * Stores a running reply without a user message. It has the model and effort of the reply before
+   * it, because another model would read the whole session again at full price.
+   */
+  startCompaction(chatId: string): Promise<ModelChoice & { replyId: string; sessionId: string }>;
   /** Ends the chat's session and marks the place. Every message stays. */
   clearChat(chatId: string): Promise<void>;
   appendReplyText(replyId: string, text: string): Promise<number>;
@@ -174,18 +180,36 @@ export function createStore(pool: Pool): Store {
            values ($1, 'user', $2, $3) returning id`,
           [chatId, text, sendId],
         );
-        const reply = await client.query(
-          `insert into messages (chat_id, role, status, model, effort)
-           values ($1, 'assistant', 'running', $2, $3) returning id`,
-          [chatId, model, effort],
-        );
+        const replyId = await insertReply(client, chatId, { model, effort });
         return {
           userMessageId: userMessage.rows[0].id,
-          replyId: reply.rows[0].id,
+          replyId,
           sessionId,
           earlier,
           isRepeat: false,
         };
+      });
+    },
+
+    startCompaction(chatId) {
+      return inTransaction(pool, async (client) => {
+        const sessionId = await lockChat(client, chatId);
+        await refuseBusyChat(client, chatId);
+        // The last reply that reached the session: its cost is saved when the session is.
+        const last = await client.query(
+          `select model, effort, status = 'done' and text = '' and exists (
+             select from tool_calls
+             where reply_id = messages.id and name = $2 and input->>'trigger' = 'manual'
+           ) as is_compaction
+           from messages where chat_id = $1 and cost_usd is not null order by id desc limit 1`,
+          [chatId, COMPACTION_NAME],
+        );
+        if (sessionId === undefined || !last.rows[0] || last.rows[0].is_compaction) {
+          throw new NothingToCompactError(`Chat ${chatId} has nothing to compact`);
+        }
+        const { model, effort } = last.rows[0];
+        const replyId = await insertReply(client, chatId, { model, effort });
+        return { replyId, sessionId, model, effort };
       });
     },
 
@@ -364,6 +388,19 @@ function cleanJson(value: unknown): string {
     // Unlike an assignment, `fromEntries` keeps a key named `__proto__`.
     return Object.fromEntries(Object.entries(item).map(([key, held]) => [cleanText(key), held]));
   });
+}
+
+async function insertReply(
+  client: PoolClient,
+  chatId: string,
+  { model, effort }: { model: string; effort: string },
+): Promise<string> {
+  const { rows } = await client.query(
+    `insert into messages (chat_id, role, status, model, effort)
+     values ($1, 'assistant', 'running', $2, $3) returning id`,
+    [chatId, model, effort],
+  );
+  return rows[0].id;
 }
 
 /** Gives the chat's session. The lock is held until the transaction ends. */

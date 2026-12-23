@@ -22,6 +22,8 @@ type NewMessage = { chatId: string; text: string; sendId: string } & Partial<Mod
 export type Replies = {
   /** A message sent again with its `sendId` gives the first reply again and calls no model. */
   start(message: NewMessage): Promise<string>;
+  /** Shortens what the model holds of the chat. It runs as a reply, whose id it gives. */
+  compact(chatId: string): Promise<string>;
   /** Empties what the model holds of the chat. The next message starts a new session. */
   clear(chatId: string): Promise<void>;
   /** False when the reply is not running here, or when its end could not be saved. */
@@ -44,6 +46,7 @@ type LostEnd = { replyId: string; end: ModelEnd; isContentSaved: boolean };
 type ReplyStore = Pick<
   Store,
   | 'startReply'
+  | 'startCompaction'
   | 'clearChat'
   | 'appendReplyText'
   | 'startToolCall'
@@ -55,14 +58,14 @@ export class ShuttingDownError extends Error {}
 
 export function createReplies({ store, model }: { store: ReplyStore; model: Model }): Replies {
   const running = new Map<string, RunningReply>();
-  /** By chat, its newest start or clear. */
+  /** By chat, its newest start, compaction or clear. */
   const changing = new Map<string, Promise<unknown>>();
   /** By chat, which has at most one reply stored as running. */
   const lostEnds = new Map<string, LostEnd>();
   let isShuttingDown = false;
 
   /**
-   * One start or clear at a time in a chat. So a reply stored as running that is not in `running`
+   * One start, compaction or clear at a time in a chat. So a reply stored as running that is not in `running`
    * has no start under way that could still run it.
    */
   async function inTurn<T>(chatId: string, change: () => Promise<T>): Promise<T> {
@@ -100,15 +103,29 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
       if (!running.has(replyId)) await endLeftover(chatId, replyId);
       return replyId;
     }
+    const callText = withEarlierMessages(earlier, text);
+    runStored({ chatId, replyId }, { ...choice, text: callText, sessionId });
+    return replyId;
+  }
+
+  async function compactNow(chatId: string): Promise<string> {
+    const saved = await onFreeChat(chatId, () => store.startCompaction(chatId));
+    const { replyId, ...call } = saved;
+    runStored({ chatId, replyId }, { ...call, text: '', isCompaction: true });
+    return replyId;
+  }
+
+  function runStored(
+    { chatId, replyId }: { chatId: string; replyId: string },
+    call: Omit<ModelCall, 'signal'>,
+  ) {
     // The chat was free, so an end kept from before was saved after all.
     lostEnds.delete(chatId);
     const stopRequest = new AbortController();
     const listeners = new Set<ReplyListener>();
-    const callText = withEarlierMessages(earlier, text);
-    const call = { ...choice, text: callText, sessionId, signal: stopRequest.signal };
-    const ended = run({ chatId, replyId }, call, stopRequest, listeners);
+    const callWithStop = { ...call, signal: stopRequest.signal };
+    const ended = run({ chatId, replyId }, callWithStop, stopRequest, listeners);
     running.set(replyId, { stopRequest, listeners, ended });
-    return replyId;
   }
 
   /** A chat that is busy with a reply no longer running here gets that reply ended first. */
@@ -186,6 +203,8 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
 
   return {
     start: (message) => inTurn(message.chatId, () => startNow(message)),
+
+    compact: (chatId) => inTurn(chatId, () => compactNow(chatId)),
 
     clear: (chatId) => inTurn(chatId, () => onFreeChat(chatId, () => store.clearChat(chatId))),
 
