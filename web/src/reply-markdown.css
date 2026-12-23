@@ -34,7 +34,9 @@
   margin: 0;
 }
 
+/* A link's text can hold marks that turn the writing direction; they must not reorder the host. */
 .reply-markdown a {
+  unicode-bidi: isolate;
   color: var(--color-link);
   text-decoration: underline;
   transition: background-color var(--motion-instant);
@@ -49,6 +51,15 @@
   .reply-markdown a:hover {
     background: var(--color-selected);
   }
+}
+
+.reply-markdown-destination {
+  unicode-bidi: isolate;
+  color: var(--color-text-muted);
+}
+
+.reply-markdown-plain {
+  white-space: pre-wrap;
 }
 
 .reply-markdown code {

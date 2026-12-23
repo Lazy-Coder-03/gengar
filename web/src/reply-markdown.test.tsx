@@ -1,6 +1,13 @@
 import { render, screen, within } from '@testing-library/react';
+import remarkGfm from 'remark-gfm';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ReplyMarkdown } from './reply-markdown.tsx';
+
+// The library starts each plugin once per parse, so the calls count the parses.
+vi.mock('remark-gfm', async (importOriginal) => {
+  const original = await importOriginal<typeof import('remark-gfm')>();
+  return { default: vi.fn(original.default) };
+});
 
 // React reports a wrong tree, such as a link inside a link, only on the console.
 beforeEach(() => {
@@ -59,6 +66,9 @@ const refusedAddresses = [
   'file:///etc/hosts',
   'ircs://example.com/',
   'https:chats/1',
+  'https://[broken',
+  'https://bank.example@evil.example/',
+  'https://:word@evil.example/',
   'xhttps://example.com',
   '//example.com/a',
   '/api/chats',
@@ -109,6 +119,67 @@ test('images are links, and one inside a link leaves the outer link', () => {
   expect(reply.querySelector('img')).toBeNull();
   const link = screen.getByRole('link', { name: 'Image: a red kite' });
   expect(link.getAttribute('href')).toBe('https://example.com/');
+});
+
+test.each([
+  '[<https://d.example>](https://a.example)',
+  '[**<https://d.example>**](https://a.example)',
+  '[<me@d.example>](https://a.example)',
+])('a link never holds another link: %s', (text) => {
+  renderReply(text);
+  const link = screen.getByRole('link');
+  expect(link.getAttribute('href')).toBe('https://a.example');
+});
+
+test.each([
+  ['[the bank](https://evil.example/a)', 'the bank (evil.example)'],
+  ['[https://bank.example](https://evil.example)', 'https://bank.example (evil.example)'],
+  [
+    '[https://a.example.evil.example](https://a.example)',
+    'https://a.example.evil.example (a.example)',
+  ],
+  [
+    '[https://a.example@evil.example](https://a.example)',
+    'https://a.example@evil.example (a.example)',
+  ],
+  ['[http://a.example](https://a.example)', 'http://a.example (a.example)'],
+  ['[the port](https://a.example:8080/)', 'the port (a.example:8080)'],
+  ['![chart](https://evil.example/?q=words)', 'Image: chart (evil.example)'],
+  [
+    '![https://evil.example/](https://evil.example/)',
+    'Image: https://evil.example/ (evil.example)',
+  ],
+  [
+    '[![https://bank.example/](https://b.example)https://a.example](https://a.example)',
+    'Image: https://bank.example/https://a.example (a.example)',
+  ],
+  ['[write](mailto:me@a.example)', 'write (me@a.example)'],
+  [
+    '[me@a.example](mailto:me@a.example?bcc=b@b.example)',
+    'me@a.example (me@a.example?bcc=b@b.example)',
+  ],
+])('a link whose text hides where it leads is followed by it: %s', (text, shown) => {
+  const reply = renderReply(text);
+  expect(reply.textContent).toBe(shown);
+  const destination = reply.querySelector('.reply-markdown-destination');
+  expect(destination?.closest('a')).toBeNull();
+  expect(shown.endsWith(destination?.textContent ?? 'missing')).toBe(true);
+});
+
+test.each([
+  ['https://a.example/b?c=d', 'https://a.example/b?c=d'],
+  ['HTTPS://A.example/b', 'HTTPS://A.example/b'],
+  ['www.a.example/b', 'www.a.example/b'],
+  ['<https://a.example>', 'https://a.example'],
+  ['[**https://a.example**/b](https://a.example/b/c)', 'https://a.example/b'],
+  ['[https://a.example?b](https://a.example?b)', 'https://a.example?b'],
+  ['[https://a.example#b](https://a.example#b)', 'https://a.example#b'],
+  ['me@a.example', 'me@a.example'],
+  ['<mailto:me@a.example>', 'mailto:me@a.example'],
+])('a link that names its own address shows nothing extra: %s', (text, shown) => {
+  const reply = renderReply(text);
+  expect(screen.getByRole('link').textContent).toBe(shown);
+  expect(reply.textContent).toBe(shown);
 });
 
 test('images are links also inside a link that is refused', () => {
@@ -162,6 +233,8 @@ test('a footnote shows its number and its words, with no link back', () => {
   expect(reply.querySelector('a')).toBeNull();
   expect(reply.querySelector('sup')?.textContent).toBe('1');
   expect(reply.querySelector('section li')?.textContent?.trim()).toBe('Seen in spring.');
+  expect(reply.querySelector('h4')?.textContent).toBe('Footnotes');
+  expect(reply.querySelector('[id]')).toBeNull();
 });
 
 test('half-arrived Markdown renders as far as it goes', () => {
@@ -176,4 +249,88 @@ test('half-arrived Markdown renders as far as it goes', () => {
   rerender(<ReplyMarkdown text={'some **bold\n\n```js\nlet x'} />);
   expect(container.querySelector('p')?.textContent).toBe('some **bold');
   expect(container.querySelector('pre')?.textContent).toBe('let x\n');
+});
+
+function tableOf(columns: number, rows: number): string {
+  const header = `${'|a'.repeat(columns)}|\n${'|-'.repeat(columns)}|\n`;
+  return header + 'b\n'.repeat(rows - 1);
+}
+
+function expectPlainText(reply: HTMLElement, text: string) {
+  const box = reply.querySelector('.reply-markdown');
+  expect(box?.children).toHaveLength(1);
+  expect(box?.firstElementChild?.className).toBe('reply-markdown-plain');
+  expect(box?.firstElementChild?.children).toHaveLength(0);
+  expect(box?.textContent).toBe(text);
+}
+
+// React reports what an error boundary caught, so these tests expect that report.
+function expectReportedFailure() {
+  expect(console.error).toHaveBeenCalled();
+  vi.mocked(console.error).mockClear();
+}
+
+test.each([
+  ['a table of 300 by 600', tableOf(300, 600)],
+  [
+    'tables that pass the limit together',
+    `${tableOf(50, 60)}\n> ${tableOf(50, 60).replaceAll('\n', '\n> ')}`,
+  ],
+  ['a table one row over the limit', tableOf(50, 101)],
+  ['5,000 nested quotes', `${'>'.repeat(5000)}x`],
+])('a reply that cannot be drawn shows as plain text: %s', { timeout: 10_000 }, (_name, text) => {
+  vi.mocked(console.error).mockImplementation(() => {});
+  expectPlainText(renderReply(text), text);
+  expectReportedFailure();
+});
+
+test.each(['*', '_', '~'])('a run of more than 100 %s is plain text, never parsed', (mark) => {
+  vi.mocked(remarkGfm).mockClear();
+  const text = `${mark.repeat(5000)}a${mark.repeat(5000)}`;
+  expectPlainText(renderReply(text), text);
+  const shortest = `one\ntwo ${mark.repeat(101)}`;
+  expectPlainText(renderReply(shortest), shortest);
+  expect(remarkGfm).not.toHaveBeenCalled();
+});
+
+test('a run of 100 marks and one of 101 mixed marks are still drawn', () => {
+  const reply = renderReply(`${'*'.repeat(100)}\n\n**a** ${'*_'.repeat(51)}`);
+  expect(reply.querySelector('hr')).not.toBeNull();
+  expect(reply.querySelector('strong')?.textContent).toBe('a');
+});
+
+test.each([
+  [10, 50],
+  [50, 100],
+])('a table of %i by %i is drawn as a table', (columns, rows) => {
+  const reply = renderReply(tableOf(columns, rows));
+  expect(reply.querySelectorAll('tr')).toHaveLength(rows);
+  expect(reply.querySelectorAll('th, td')).toHaveLength(columns * rows);
+});
+
+test('an arriving reply that can be drawn again is drawn again', () => {
+  vi.mocked(console.error).mockImplementation(() => {});
+  const { container, rerender } = render(<ReplyMarkdown text="**one**" />);
+  const costly = tableOf(50, 101);
+  rerender(<ReplyMarkdown text={costly} />);
+  expectPlainText(container, costly);
+  expectReportedFailure();
+  rerender(<ReplyMarkdown text="**two**" />);
+  expect(container.querySelector('strong')?.textContent).toBe('two');
+});
+
+test('an arriving reply keeps the elements it already has', () => {
+  const { container, rerender } = render(<ReplyMarkdown text={'```\none'} />);
+  const block = container.querySelector('pre');
+  rerender(<ReplyMarkdown text={'```\none two'} />);
+  expect(container.querySelector('pre')).toBe(block);
+  expect(block?.textContent).toBe('one two\n');
+});
+
+test('a finished reply is not parsed again when the page around it changes', () => {
+  vi.mocked(remarkGfm).mockClear();
+  const { rerender } = render(<ReplyMarkdown text="words" />);
+  expect(remarkGfm).toHaveBeenCalledTimes(1);
+  rerender(<ReplyMarkdown text="words" />);
+  expect(remarkGfm).toHaveBeenCalledTimes(1);
 });
