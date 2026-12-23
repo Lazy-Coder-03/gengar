@@ -14,6 +14,7 @@ import {
   ChatBusyError,
   ChatNotFoundError,
   type EarlierMessage,
+  ReplyEndedError,
   type ReplyEvent,
   type ReplyStatus,
   type Store,
@@ -97,7 +98,8 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
 
   function runningReply(replyId: string): SavedReply {
     const reply = replies.get(replyId);
-    if (reply?.status !== 'running') throw new Error(`Reply ${replyId} is not running`);
+    if (!reply) throw new Error(`Reply ${replyId} does not exist`);
+    if (reply.status !== 'running') throw new ReplyEndedError(`Reply ${replyId} has ended`);
     return reply;
   }
 
@@ -126,8 +128,10 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
           return { ...known, earlier: [], isRepeat: true };
         }
       }
-      for (const reply of replies.values()) {
-        if (reply.chatId === chatId && reply.status === 'running') throw new ChatBusyError();
+      for (const [replyId, reply] of replies) {
+        if (reply.chatId === chatId && reply.status === 'running') {
+          throw new ChatBusyError('Busy', replyId);
+        }
       }
       const replyId = String(replies.size + 1);
       replies.set(replyId, { chatId, sendId, text: '', status: 'running', events: [] });
@@ -305,7 +309,8 @@ test('a repeated send gives the first reply and calls the model once', async () 
   expect(await replies.start(message)).toBe('1');
   await vi.runAllTimersAsync();
   expect(model.calls).toHaveLength(1);
-  expect(store.calls).toHaveLength(5);
+  // The last start also tries to end the reply, which has ended.
+  expect(store.calls).toHaveLength(6);
   expect(reply(store, '1')).toMatchObject({ text: 'One', status: 'done' });
 });
 
@@ -899,6 +904,79 @@ test('two sends at once after a lost end start one reply', async () => {
   await vi.runAllTimersAsync();
   expect(model.calls).toHaveLength(2);
   expectLifecycleRules(store);
+});
+
+// The store does its work, but its answer comes too late.
+function loseAnswer(store: MemoryStore, name: 'startReply' | 'finishReply') {
+  const work = store[name] as (input: never) => Promise<unknown>;
+  const lateOnce = async (input: never) => {
+    Object.assign(store, { [name]: work });
+    await work(input);
+    throw new Error('Query read timeout');
+  };
+  Object.assign(store, { [name]: lateOnce });
+}
+
+for (const next of [
+  { name: 'the same message', sendId: 'send-1', replyId: '1' },
+  { name: 'another message', sendId: 'send-2', replyId: '2' },
+]) {
+  test(`a reply stored by a start that failed is ended by ${next.name}`, async () => {
+    const store = createMemoryStore();
+    const model = createScriptedModel({ pieces: ['One'] });
+    const replies = open(store, model);
+    loseAnswer(store, 'startReply');
+    const message = { chatId: '1', text: 'Hello', sendId: 'send-1' };
+    await expect(replies.start(message)).rejects.toThrow('timeout');
+    expect(reply(store, '1').status).toBe('running');
+
+    expect(await replies.start({ ...message, sendId: next.sendId })).toBe(next.replyId);
+    const ended = { status: 'failed', error: 'The reply could not be started' };
+    expect(reply(store, '1')).toMatchObject(ended);
+    await vi.runAllTimersAsync();
+    expect(model.calls).toHaveLength(next.replyId === '1' ? 0 : 1);
+    expect(await replies.start({ ...message, sendId: 'send-3' })).toBe(
+      String(Number(next.replyId) + 1),
+    );
+    await vi.runAllTimersAsync();
+  });
+}
+
+test('a send does not end a reply whose start is still under way', async () => {
+  const store = createMemoryStore();
+  const replies = open(store, createScriptedModel({ pieces: ['One'] }));
+  const startReply = store.startReply;
+  let answer = () => {};
+  store.startReply = async (input) => {
+    store.startReply = startReply;
+    const started = await startReply(input);
+    await new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    return started;
+  };
+  const first = replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  const second = replies.start({ chatId: '1', text: 'Again', sendId: 'send-2' });
+  const refused = expect(second).rejects.toBeInstanceOf(ChatBusyError);
+  await vi.advanceTimersByTimeAsync(0);
+  answer();
+  expect(await first).toBe('1');
+  await refused;
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1')).toMatchObject({ status: 'done', text: 'One' });
+});
+
+test('a stop whose end was stored without an answer has stopped', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const store = createMemoryStore();
+  const replies = open(store, createScriptedModel({ pauseMilliseconds: 1_000 }));
+  const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  loseAnswer(store, 'finishReply');
+  const stopped = replies.stop(replyId);
+  await vi.runAllTimersAsync();
+  expect(await stopped).toBe(true);
+  expect(reply(store, '1').status).toBe('stopped');
+  expect(log).toHaveBeenCalledTimes(1);
 });
 
 test('without a session the model gets the earlier messages with the new one', async () => {

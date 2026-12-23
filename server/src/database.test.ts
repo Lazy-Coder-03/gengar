@@ -6,13 +6,15 @@ import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createDatabasePool } from './database.ts';
 import { applyMigrations } from './migrate.ts';
+import { createScriptedModel } from './model.ts';
+import { createReplies } from './replies.ts';
 import { createStore } from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
 
 const url = testDatabaseUrlFrom(process.env);
 const databaseTest = test.skipIf(url === undefined);
 
-const limits = { connectMilliseconds: 1_000, queryMilliseconds: 200 };
+const limits = { connectMilliseconds: 1_000, queryMilliseconds: 1_000 };
 
 let schemaUrl: string;
 let dropSchema: () => Promise<void>;
@@ -41,6 +43,7 @@ async function openHangingDatabase() {
   const sockets: Socket[] = [];
   let isHanging = false;
   let connectionCount = 0;
+  let lastQuery: string | undefined;
   const server = createServer({ allowHalfOpen: true }, (client) => {
     connectionCount += 1;
     const database = connect(Number(target.port), target.hostname);
@@ -49,7 +52,12 @@ async function openHangingDatabase() {
       [client, database],
       [database, client],
     ] as const) {
-      from.on('data', (bytes) => isHanging || to.write(bytes));
+      from.on('data', (bytes) => {
+        if (!isHanging) to.write(bytes);
+        if (from === client && lastQuery !== undefined && bytes.includes(lastQuery)) {
+          isHanging = true;
+        }
+      });
       from.on('error', () => {});
       from.on('close', () => isHanging || to.destroy());
     }
@@ -66,6 +74,14 @@ async function openHangingDatabase() {
     url: address.href,
     hang: (value: boolean) => {
       isHanging = value;
+    },
+    /** The database gets this query, and its answer never comes. */
+    hangAfter: (query: string) => {
+      lastQuery = query;
+    },
+    recover: () => {
+      lastQuery = undefined;
+      isHanging = false;
     },
     countConnections: () => connectionCount,
   };
@@ -122,11 +138,53 @@ databaseTest('a hang in the middle of a transaction closes its connection', asyn
   expect((await store.readChat(chatId))?.at(-1)?.text).toBe('');
 });
 
+databaseTest(
+  'a stop and a shutdown end while the database hangs',
+  { timeout: 20_000 },
+  async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const database = await openHangingDatabase();
+    const store = createStore(openPool(database.url));
+    const model = createScriptedModel({ pauseMilliseconds: 60_000 });
+    const replies = createReplies({ store, model });
+    const message = { text: 'Hello', sendId: 'send-1' };
+    const replyId = await replies.start({ ...message, chatId: await store.createChat() });
+    await replies.start({ ...message, chatId: await store.createChat() });
+
+    database.hang(true);
+    expect(await replies.stop(replyId)).toBe(false);
+    await replies.stopAll();
+  },
+);
+
+databaseTest('a reply stored after its start gave up does not block its chat', async () => {
+  const database = await openHangingDatabase();
+  const store = createStore(openPool(database.url));
+  const model = createScriptedModel({ pieces: ['Hi'] });
+  const replies = createReplies({ store, model });
+  const chatId = await store.createChat();
+  database.hangAfter('commit');
+  const start = replies.start({ chatId, text: 'Hello', sendId: 'send-1' });
+  await expect(start).rejects.toThrow('timeout');
+
+  database.recover();
+  const replyId = await replies.start({ chatId, text: 'Again', sendId: 'send-2' });
+  await vi.waitFor(async () => expect((await store.readReply(replyId))?.status).toBe('done'));
+  const messages = await store.readChat(chatId);
+  expect(messages?.map(({ text, status }) => status ?? text)).toEqual([
+    'Hello',
+    'failed',
+    'Again',
+    'done',
+  ]);
+  expect(model.calls).toHaveLength(1);
+});
+
 databaseTest('a query without a limit may take longer', async () => {
   const pool = createDatabasePool(schemaUrl, { ...limits, queryMilliseconds: 0 });
   cleanups.push(() => pool.end());
-  await expect(pool.query('select pg_sleep(0.4)')).resolves.toBeDefined();
-  await expect(openPool(schemaUrl).query('select pg_sleep(0.4)')).rejects.toThrow('timeout');
+  await expect(pool.query('select pg_sleep(1.5)')).resolves.toBeDefined();
+  await expect(openPool(schemaUrl).query('select pg_sleep(1.5)')).rejects.toThrow('timeout');
 });
 
 databaseTest('a process ends while its idle connection hangs', async () => {
