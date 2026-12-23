@@ -1,14 +1,42 @@
 import { Pool } from 'pg';
+import { readApiKey, whyAgentCannotSend, whyAgentCannotStart } from './api-key.ts';
 import { buildApp } from './app.ts';
-import { databaseUrlFrom, portFrom } from './config.ts';
+import { configDirectoryFrom, databaseUrlFrom, portFrom } from './config.ts';
 import { loginSettingsFrom } from './login-settings.ts';
 import { applyMigrations } from './migrate.ts';
+import { createAgentModel, createScriptedModel, type Model } from './model.ts';
+import { createReplies } from './replies.ts';
+import { addChatRoutes } from './routes.ts';
 import { createStore } from './store.ts';
+
+type Agent = { model: Model; whyAgentCannotSend: () => string | undefined };
+
+async function agentFrom(environment: Record<string, string | undefined>): Promise<Agent> {
+  const refusal = whyAgentCannotStart(environment);
+  if (refusal) throw new Error(refusal);
+
+  const configDirectory = configDirectoryFrom(environment.GENGAR_CONFIG_DIRECTORY);
+  const { PATH: path, HOME: home } = environment;
+  if (!path || !home) throw new Error('PATH and HOME must be set for the agent');
+  const apiKey = readApiKey(environment);
+  // Imported here, so development mode never loads the Agent SDK.
+  const { query } = await import('@anthropic-ai/claude-agent-sdk');
+  return {
+    // Without a key every message is refused before the model is called.
+    model: createAgentModel({ query, apiKey: apiKey ?? '', configDirectory, path, home }),
+    whyAgentCannotSend: () => whyAgentCannotSend({ apiKey, configDirectory }),
+  };
+}
 
 const login = loginSettingsFrom(process.env);
 if (login.mode === 'development') {
   console.warn('Development mode: there is no login. Only local requests are answered.');
 }
+
+const agent: Agent =
+  login.mode === 'development'
+    ? { model: createScriptedModel(), whyAgentCannotSend: () => undefined }
+    : await agentFrom(process.env);
 
 const pool = new Pool({ connectionString: databaseUrlFrom(process.env.GENGAR_DATABASE_URL) });
 // Without a listener a lost idle connection ends the process. The pool opens a new one when needed.
@@ -16,9 +44,12 @@ pool.on('error', (error) => console.error(`Lost a database connection: ${error.m
 
 await applyMigrations(pool);
 // No reply survives a restart, so one still marked running was cut off.
-await createStore(pool).markRunningRepliesInterrupted();
+const store = createStore(pool);
+await store.markRunningRepliesInterrupted();
 
 const app = buildApp(login);
+const replies = createReplies({ store, model: agent.model });
+addChatRoutes(app, { store, replies, whyAgentCannotSend: agent.whyAgentCannotSend });
 app.addHook('onClose', () => pool.end());
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
