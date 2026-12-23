@@ -172,6 +172,7 @@ test.each([
     'Image: https://bank.example/https://a.example (a.example)',
   ],
   ['[write](mailto:me@a.example)', 'write (me@a.example)'],
+  ['[write](MAILTO:me@a.example)', 'write (me@a.example)'],
   [
     '[me@a.example](mailto:me@a.example?bcc=b@b.example)',
     'me@a.example (me@a.example, bcc b@b.example)',
@@ -377,6 +378,7 @@ test.each([
   ['100 numbered lists', `${'1. '.repeat(100)}x`, 'ol', 100],
   ['100 quotes', `${'> '.repeat(100)}x`, 'blockquote', 100],
   ['200 lists beside each other', '- x\n'.repeat(200), 'li', 200],
+  ['a line of 150 dashes', '-'.repeat(150), 'hr', 1],
 ])('nesting within the limit is drawn: %s', (_name, text, element, count) => {
   expect(renderReply(text).querySelectorAll(element)).toHaveLength(count);
 });
