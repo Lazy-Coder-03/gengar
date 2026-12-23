@@ -32,6 +32,7 @@ const components: Components = {
     </ReplyLink>
   ),
   img: ReplyImage,
+  input: TaskBox,
   pre: CodeBlock,
   table: TableBox,
 };
@@ -40,7 +41,7 @@ const components: Components = {
 export const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: string }) {
   return (
     <div className="reply-markdown">
-      {hasLongRunOfMarks(text) ? (
+      {hasLongRunOfMarks(text) || opensManyLevels(text) ? (
         <PlainText text={text} />
       ) : (
         <PlainTextOnFailure text={text}>
@@ -60,7 +61,14 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: strin
 });
 
 function PlainText({ text }: { text: string }) {
-  return <p className="reply-markdown-plain">{text}</p>;
+  return (
+    <>
+      <p className="reply-markdown-note">
+        This reply is too complex to format, so it is shown as plain text.
+      </p>
+      <p className="reply-markdown-plain">{text}</p>
+    </>
+  );
 }
 
 type Attempt = { text: string; failed: boolean };
@@ -87,6 +95,17 @@ function hasLongRunOfMarks(text: string): boolean {
   return /([*_~])\1{100}/.test(text);
 }
 
+// The same holds for quotes and lists opened inside each other. Every two spaces at the start of a
+// line count as a level too, since a line can go on inside the lists of the line before.
+function opensManyLevels(text: string): boolean {
+  // The parser skips a byte order mark, and reads a tab as up to four spaces.
+  const spaced = text.replace(/^\uFEFF/, '').replaceAll('\t', '    ');
+  // In order: one odd space, then two spaces, a quote, a list item or a footnote.
+  return /^(?:(?: (?! ))?(?: {2}|>|(?:[-+*]|\d{1,9}[.)])(?= )|\[\^(?:\\.|[^\]\\\s])+\]:)){101}/m.test(
+    spaced,
+  );
+}
+
 // Every row is filled up to the header's width, so a short text can make a huge table.
 function refuseLargeTables() {
   return (tree: MarkdownNode) => {
@@ -103,10 +122,12 @@ function countTableCells(node: MarkdownNode): number {
 
 // The slashes matter: a browser reads `https:chats/1` as an address on this page's own site.
 function safeAddress(address: string): string | undefined {
-  if (/^mailto:/i.test(address)) return address;
-  if (!/^https?:\/\//i.test(address) || !URL.canParse(address)) return undefined;
+  if (!/^(https?:\/\/|mailto:)/i.test(address) || !URL.canParse(address)) return undefined;
+  const { protocol, hostname, username, password } = new URL(address);
+  // Every use of a link shows where it leads, so a long address could fill the page many times.
+  if (protocol === 'mailto:') return address.length > 500 ? undefined : address;
+  if (hostname.length > 253) return undefined;
   // In `https://bank.example@evil.example` the first name is only a user name.
-  const { username, password } = new URL(address);
   return username === '' && password === '' ? address : undefined;
 }
 
@@ -133,15 +154,29 @@ function ReplyLink({ address, text, children }: ReplyLinkProps) {
 function unnamedDestination(address: string, text: string): string | undefined {
   const { protocol, origin, host } = new URL(address);
   if (protocol === 'mailto:') {
-    const mailAddress = address.slice('mailto:'.length);
-    return text === mailAddress || text === address ? undefined : mailAddress;
+    const receivers = mailReceivers(address);
+    return ['', text].includes(receivers) || text === address ? undefined : receivers;
   }
-  // A bare `www.` address in the text is linked as http.
-  const namedAddress = text.startsWith('www.') ? `http://${text}` : text;
-  const start = namedAddress.slice(0, origin.length).toLowerCase();
-  const next = namedAddress.charAt(origin.length);
-  // `https://a.example.evil.example` begins with an origin but names another host.
-  return start === origin && ['', '/', '?', '#'].includes(next) ? undefined : host;
+  return beginsWithSite(text, origin) || beginsWithSite(text, host) ? undefined : host;
+}
+
+// `https://a.example.evil.example` begins with an origin but names another host.
+function beginsWithSite(text: string, site: string): boolean {
+  const next = text.charAt(site.length);
+  return text.toLowerCase().startsWith(site) && ['', '/', '?', '#'].includes(next);
+}
+
+// Everyone who gets the mail. A `mailto:` address can add more receivers beside the first.
+function mailReceivers(address: string): string {
+  const [, first = '', query = ''] = /^mailto:([^?]*)\??(.*)$/i.exec(address) ?? [];
+  const receivers = first === '' ? [] : [first];
+  // In a mail address a plus sign is itself, where URLSearchParams reads a space.
+  for (const [name, value] of new URLSearchParams(query.replaceAll('+', '%2B'))) {
+    const field = name.toLowerCase();
+    // Encoded again, so marks that turn the writing direction stay visible.
+    if (['to', 'cc', 'bcc'].includes(field)) receivers.push(`${field} ${encodeURI(value)}`);
+  }
+  return receivers.join(', ');
 }
 
 function visibleText(node: ReplyElement | ReplyElement['children'][number] | undefined): string {
@@ -162,6 +197,12 @@ function ReplyImage({ src, alt }: ComponentProps<'img'>) {
     <ReplyLink address={src} text={name}>
       {name}
     </ReplyLink>
+  );
+}
+
+function TaskBox({ checked }: ComponentProps<'input'>) {
+  return (
+    <input type="checkbox" checked={checked} disabled aria-label={checked ? 'Done' : 'Not done'} />
   );
 }
 

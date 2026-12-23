@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { render, screen, within } from '@testing-library/react';
 import remarkGfm from 'remark-gfm';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -69,6 +71,9 @@ const refusedAddresses = [
   'ircs://example.com/',
   'https:chats/1',
   'https://[broken',
+  'mailto://a:99999999/',
+  `https://${'a'.repeat(254)}/`,
+  `mailto:${'a'.repeat(494)}`,
   'https://bank.example@evil.example/',
   'https://:word@evil.example/',
   'xhttps://example.com',
@@ -82,6 +87,17 @@ test.each(refusedAddresses)('only safe links: %s shows its text with no link', (
   const reply = renderReply(`[the text](${address})`);
   expect(reply.querySelector('a')).toBeNull();
   expect(reply.textContent).toBe('the text');
+});
+
+test('only safe links: the longest host and the longest mail address allowed', () => {
+  renderReply(`[one](https://${'a'.repeat(253)}/) [two](mailto:${'a'.repeat(493)})`);
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+});
+
+test('only safe links: an odd address leaves the rest of the reply formatted', () => {
+  const reply = renderReply('**words** [a](mailto://a:99999999/) more');
+  expect(reply.querySelector('strong')?.textContent).toBe('words');
+  expect(reply.textContent).toBe('words a more');
 });
 
 test('only safe links: the rule holds for reference links and addresses in angle brackets', () => {
@@ -158,8 +174,28 @@ test.each([
   ['[write](mailto:me@a.example)', 'write (me@a.example)'],
   [
     '[me@a.example](mailto:me@a.example?bcc=b@b.example)',
-    'me@a.example (me@a.example?bcc=b@b.example)',
+    'me@a.example (me@a.example, bcc b@b.example)',
   ],
+  [
+    '[write](mailto:me@a.example?subject=Your%20order&CC=c@c.example&body=Hello%20there&cc=d+e@d.example&To=f@f.example)',
+    'write (me@a.example, cc c@c.example, cc d+e@d.example, to f@f.example)',
+  ],
+  [
+    '[write](mailto:?to=me%40a.example&%62cc=b@b.example)',
+    'write (to me@a.example, bcc b@b.example)',
+  ],
+  [
+    '[write](mailto:me@a.example?cc=%E2%80%AEb@b.example)',
+    'write (me@a.example, cc %E2%80%AEb@b.example)',
+  ],
+  [
+    '[write](mailto:me@a.example?subject=a#&bcc=b@b.example)',
+    'write (me@a.example, bcc b@b.example)',
+  ],
+  ['[write](mailto:me@a.example?cc=%zz)', 'write (me@a.example, cc %25zz)'],
+  ['[a.example.evil.example](https://a.example)', 'a.example.evil.example (a.example)'],
+  ['[a.example](https://a.example:8080)', 'a.example (a.example:8080)'],
+  ['[a.example](https://b.example)', 'a.example (b.example)'],
 ])('a link whose text hides where it leads is followed by it: %s', (text, shown) => {
   const reply = renderReply(text);
   expect(reply.textContent).toBe(shown);
@@ -176,7 +212,13 @@ test.each([
   ['[**https://a.example**/b](https://a.example/b/c)', 'https://a.example/b'],
   ['[https://a.example?b](https://a.example?b)', 'https://a.example?b'],
   ['[https://a.example#b](https://a.example#b)', 'https://a.example#b'],
+  ['[a.example](https://a.example/b)', 'a.example'],
+  ['[A.example/b](https://a.example/b)', 'A.example/b'],
+  ['[a.example?b](https://a.example?b)', 'a.example?b'],
+  ['[a.example:8080/b](https://a.example:8080/b)', 'a.example:8080/b'],
   ['me@a.example', 'me@a.example'],
+  ['[me@a.example](mailto:me@a.example?subject=Your%20order)', 'me@a.example'],
+  ['[write](mailto:?subject=Your%20order)', 'write'],
   ['<mailto:me@a.example>', 'mailto:me@a.example'],
 ])('a link that names its own address shows nothing extra: %s', (text, shown) => {
   const reply = renderReply(text);
@@ -203,6 +245,8 @@ test('lists keep their nesting, and task boxes are shown but not usable', () => 
   const boxes = screen.getAllByRole<HTMLInputElement>('checkbox');
   expect(boxes.map((box) => box.checked)).toEqual([true, false]);
   expect(boxes.map((box) => box.disabled)).toEqual([true, true]);
+  expect(screen.getByRole('checkbox', { name: 'Done' })).toBe(boxes[0]);
+  expect(screen.getByRole('checkbox', { name: 'Not done' })).toBe(boxes[1]);
   // The stylesheet leaves the bullet out by this class.
   expect(reply.querySelectorAll('li.task-list-item')).toHaveLength(2);
 });
@@ -262,10 +306,14 @@ function tableOf(columns: number, rows: number): string {
 
 function expectPlainText(reply: HTMLElement, text: string) {
   const box = reply.querySelector('.reply-markdown');
-  expect(box?.children).toHaveLength(1);
-  expect(box?.firstElementChild?.className).toBe('reply-markdown-plain');
-  expect(box?.firstElementChild?.children).toHaveLength(0);
-  expect(box?.textContent).toBe(text);
+  expect(box?.children).toHaveLength(2);
+  expect(box?.firstElementChild?.className).toBe('reply-markdown-note');
+  expect(box?.firstElementChild?.textContent).toBe(
+    'This reply is too complex to format, so it is shown as plain text.',
+  );
+  expect(box?.lastElementChild?.className).toBe('reply-markdown-plain');
+  expect(box?.lastElementChild?.children).toHaveLength(0);
+  expect(box?.lastElementChild?.textContent).toBe(text);
 }
 
 // React reports what an error boundary caught, so these tests expect that report.
@@ -281,7 +329,6 @@ test.each([
     `${tableOf(50, 60)}\n> ${tableOf(50, 60).replaceAll('\n', '\n> ')}`,
   ],
   ['a table one cell over the limit', tableOf(3, 1667)],
-  ['5,000 nested quotes', `${'>'.repeat(5000)}x`],
 ])('a reply that cannot be drawn shows as plain text: %s', { timeout: 10_000 }, (_name, text) => {
   vi.mocked(console.error).mockImplementation(() => {});
   expectPlainText(renderReply(text), text);
@@ -295,6 +342,48 @@ test.each(['*', '_', '~'])('a run of more than 100 %s is plain text, never parse
   const shortest = `one\ntwo ${mark.repeat(101)}`;
   expectPlainText(renderReply(shortest), shortest);
   expect(remarkGfm).not.toHaveBeenCalled();
+});
+
+// Each line goes on inside the lists of the line before and opens more.
+function listsOverLines(indentation: string): string {
+  const lines = Array.from({ length: 25 }, (_, line) => {
+    return `${indentation.repeat(line)}${'- '.repeat(100)}x`;
+  });
+  return lines.join('\n');
+}
+
+test.each([
+  ['2,500 lists', `${'- '.repeat(2500)}x`],
+  ['2,500 numbered lists', `${'1. '.repeat(2500)}x`],
+  ['5,000 quotes', `${'>'.repeat(5000)}x`],
+  ['101 lists', `${'- '.repeat(101)}x`],
+  ['101 quotes', `words\n\n${'> '.repeat(101)}x`],
+  ['quotes and lists by turns', `${'> 1) + * '.repeat(26)}x`],
+  ['lists opened over many lines, tabs', listsOverLines('\t'.repeat(50))],
+  ['lists opened over many lines, spaces', listsOverLines(' '.repeat(200))],
+  ['lists inside a footnote', `[^a]: ${'- '.repeat(2500)}x\n\n[^a]`],
+  ['lists inside a footnote with a bracket in its name', `[^a\\]]: ${'- '.repeat(2500)}x`],
+  ['lists after a byte order mark', `\uFEFF${'- '.repeat(2500)}x`],
+])('deep nesting is plain text, never parsed: %s', { timeout: 1000 }, (_name, text) => {
+  vi.mocked(remarkGfm).mockClear();
+  expectPlainText(renderReply(text), text);
+  expect(remarkGfm).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['20 lists', `${'- '.repeat(20)}x`, 'ul', 20],
+  ['20 quotes', `${'>'.repeat(20)}x`, 'blockquote', 20],
+  ['100 lists', `${'- '.repeat(100)}x`, 'ul', 100],
+  ['100 numbered lists', `${'1. '.repeat(100)}x`, 'ol', 100],
+  ['100 quotes', `${'> '.repeat(100)}x`, 'blockquote', 100],
+  ['200 lists beside each other', '- x\n'.repeat(200), 'li', 200],
+])('nesting within the limit is drawn: %s', (_name, text, element, count) => {
+  expect(renderReply(text).querySelectorAll(element)).toHaveLength(count);
+});
+
+test('the check for deep nesting is quick on lines made to slow it', { timeout: 1000 }, () => {
+  const slowLines = [' '.repeat(199), '1'.repeat(300), `${' - '.repeat(66)}a`, '[^'.repeat(100)];
+  renderReply(slowLines.join('\n').repeat(5));
 });
 
 test('a run of 100 marks and one of 101 mixed marks are still drawn', () => {
@@ -337,4 +426,9 @@ test('a finished reply is not parsed again when the page around it changes', () 
   expect(remarkGfm).toHaveBeenCalledTimes(1);
   rerender(<ReplyMarkdown text="words" />);
   expect(remarkGfm).toHaveBeenCalledTimes(1);
+});
+
+test('numbers in table columns line up', () => {
+  const styles = readFileSync(join(import.meta.dirname, 'reply-markdown.css'), 'utf8');
+  expect(styles).toMatch(/:is\(th, td\) \{[^}]*font-variant-numeric: tabular-nums;/);
 });

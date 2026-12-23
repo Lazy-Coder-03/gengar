@@ -58,6 +58,10 @@
   color: var(--color-text-muted);
 }
 
+.reply-markdown-note {
+  color: var(--color-text-muted);
+}
+
 .reply-markdown-plain {
   white-space: pre-wrap;
 }
@@ -99,6 +103,7 @@
 .reply-markdown :is(th, td) {
   padding: var(--space-8) var(--space-12);
   text-align: left;
+  font-variant-numeric: tabular-nums;
   vertical-align: top;
 }
 
