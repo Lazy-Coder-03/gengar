@@ -65,6 +65,8 @@ The server serves the built page from `web/dist` on its own address, behind the 
 | `/` | a new chat |
 | `/chats/<id>` | the chat with that id, 1 to 18 digits |
 
+The server does not check that the chat exists: the page opens, and `GET /api/chats/:id` answers 404.
+
 Both answer with the page document, which a browser checks for a new version each time (`Cache-Control: no-cache`). The other files of the page keep the paths they have in `web/dist`. The server lists them when it starts, so it is started again after a build.
 
 Every answer for the page and its files carries three headers:

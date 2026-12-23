@@ -54,15 +54,17 @@ const pool = new Pool({ connectionString: databaseUrlFrom(process.env.GENGAR_DAT
 // Without a listener a lost idle connection ends the process. The pool opens a new one when needed.
 pool.on('error', (error) => console.error(`Lost a database connection (${errorKind(error)})`));
 
-await applyMigrations(pool);
-// No reply survives a restart, so one still marked running was cut off.
 const store = createStore(pool);
-await store.markRunningRepliesInterrupted();
-
 const app = buildApp(login);
 const replies = createReplies({ store, model: agent.model });
 addChatRoutes(app, { store, replies, whyAgentCannotSend: agent.whyAgentCannotSend });
 addPage(app, join(import.meta.dirname, '../../web/dist'));
+
+// Below the check for a built page, so that a start it refuses changes no data.
+await applyMigrations(pool);
+// No reply survives a restart, so one still marked running was cut off.
+await store.markRunningRepliesInterrupted();
+
 app.addHook('onClose', () => pool.end());
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
