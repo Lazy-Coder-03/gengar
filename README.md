@@ -15,7 +15,10 @@ npm run format   # fix formatting
 npm run db:start # the development Postgres, in Docker on 127.0.0.1:55432
 npm run db:stop  # stops it and keeps its data
 GENGAR_DEV_NO_LOGIN=1 npm start    # the server, on 127.0.0.1:4310
+npm run dev -w web                 # the page from its source, beside a running server
 ```
+
+`npm run dev -w web` prints its address, shows a change to the page at once, and forwards `/api` to the server on `GENGAR_PORT`, or 4310.
 
 The server and the database tests each read a database URL. For the development database:
 
@@ -25,6 +28,8 @@ export TEST_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar_test
 ```
 
 `npm start` stops with an error when `GENGAR_DATABASE_URL` is missing. Without `TEST_DATABASE_URL`, `npm test` skips the database tests; on CI they fail instead.
+
+The browser tests in `browser-tests/` run on GitHub Actions only, in the CI job `browser`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size and a desktop's. `npm run check` type-checks and lints them.
 
 ## Login
 
