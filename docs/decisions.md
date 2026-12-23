@@ -35,3 +35,5 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-23 | Chat text goes to the model exactly as written | The Agent SDK would otherwise read files named with `@path` and run `/commands` from it |
 | 2026-12-23 | The server refuses to start with `DEBUG`, `DEBUG_SDK` or `DEBUG_CLAUDE_AGENT_SDK` set | The Agent SDK would write a log that can hold private text |
 | 2026-12-23 | The chat list and a chat's messages have no size limit yet | One user, and both answers can take a limit later without changing shape |
+| 2026-12-24 | The end of a reply that could not be saved is saved at the next send in that chat | The chat was busy until a restart; a retry on a timer would run with nobody waiting for it |
+| 2026-12-24 | A chat without a session sends its earlier messages with the new one, up to 100,000 characters | A stopped or failed first reply may bring no session, and a session id saved without totals may lead to a session that cannot be resumed |

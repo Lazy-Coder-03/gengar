@@ -166,7 +166,7 @@ data: {"status":"done"}
 
 A page closes the connection when it gets `finished`; an `EventSource` left open would connect again and again. A stream that ends without `finished` was cut off: the login expired, the server is closing, or the events could not be read. The page then connects again and gives the last number it has, in the `Last-Event-ID` header or as `?after=<number>`, and gets the events after it. After an expired login the new connection is refused until the user logs in again, so the page reloads to log in and then continues from its last number. A reply runs on whether or not a page is connected.
 
-A `finished` event with no `id` means the reply's end could not be saved. Its chat keeps showing the reply as `running` and takes no new message until the server restarts, but a new chat works.
+A `finished` event with no `id` means the reply's end could not be saved. Its chat keeps showing the reply as `running` until the next message is sent there: the server then saves the end first. While that still fails, the message is refused with 409.
 
 ### Refusals
 

@@ -297,6 +297,40 @@ databaseTest("a reply's usage is the difference from the chat's totals", async (
   expect(await readUsage('chats', chatId)).toEqual(laterTotals);
 });
 
+databaseTest('a chat without a session gives its earlier messages, oldest first', async () => {
+  const chatId = await store.createChat();
+  await startReplyIn(await store.createChat(), 'Another chat');
+  const first = await store.startReply(messageIn(chatId, 'My cat is called Pepper'));
+  expect(first.earlier).toEqual([]);
+  await store.appendReplyText(first.replyId, 'A good');
+  await store.finishReply({ replyId: first.replyId, status: 'stopped' });
+  const input = messageIn(chatId, 'And my dog Basil');
+  const second = await store.startReply(input);
+  const earlier = [
+    { role: 'user', text: 'My cat is called Pepper' },
+    { role: 'assistant', text: 'A good' },
+  ];
+  expect(second.earlier).toEqual(earlier);
+  expect((await store.startReply(input)).earlier).toEqual([]);
+
+  // A reply without a word says nothing. This one brings the session, which knows the rest.
+  await store.finishReply({ replyId: second.replyId, status: 'failed', error: 'Refused' });
+  const third = await store.startReply(messageIn(chatId, 'Who is Basil?'));
+  expect(third.earlier).toEqual([...earlier, { role: 'user', text: 'And my dog Basil' }]);
+  await store.finishReply({ replyId: third.replyId, status: 'done', session });
+  const fourth = await store.startReply(messageIn(chatId, 'And Pepper?'));
+  expect(fourth).toMatchObject({ sessionId: 'session-1', earlier: [] });
+});
+
+databaseTest('the earlier messages are the last ones that fit in 100,000 characters', async () => {
+  const chatId = await store.createChat();
+  for (const text of ['Too old', 'a'.repeat(60_000), 'b'.repeat(40_000)]) {
+    await store.finishReply({ replyId: await startReplyIn(chatId, text), status: 'stopped' });
+  }
+  const { earlier } = await store.startReply(messageIn(chatId));
+  expect(earlier.map(({ text }) => text.length)).toEqual([60_000, 40_000]);
+});
+
 databaseTest('a new session starts the totals again', async () => {
   const otherChatId = await store.createChat();
   const cases = [
