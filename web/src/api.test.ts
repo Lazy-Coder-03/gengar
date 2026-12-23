@@ -1,0 +1,224 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createApi } from './api.ts';
+import type { ChatMessage, ChatSummary } from './types.ts';
+
+const fetchFake = vi.fn<typeof fetch>();
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', fetchFake);
+});
+
+afterEach(() => {
+  fetchFake.mockReset();
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function answerWith(status: number, body?: unknown) {
+  const text = body === undefined ? null : JSON.stringify(body);
+  fetchFake.mockResolvedValueOnce(new Response(text, { status }));
+}
+
+function sentRequest() {
+  expect(fetchFake).toHaveBeenCalledOnce();
+  const [address, options] = fetchFake.mock.calls[0] ?? [];
+  return { address, options, headers: new Headers(options?.headers) };
+}
+
+/** What a browser gives for a redirect it was told not to follow. */
+function opaqueRedirect(): Response {
+  const response = new Response(null);
+  Object.defineProperties(response, {
+    type: { value: 'opaqueredirect' },
+    status: { value: 0 },
+    ok: { value: false },
+  });
+  return response;
+}
+
+function rejectOnAbort(signal: AbortSignal | null | undefined): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason));
+  });
+}
+
+const chat: ChatSummary = {
+  id: '7',
+  firstWords: 'What can I cook',
+  createdAt: '2026-01-05T09:30:00.000Z',
+};
+const message: ChatMessage = {
+  id: '2',
+  role: 'user',
+  text: 'What can I cook with leeks?',
+  status: null,
+  error: null,
+  lastEventNumber: null,
+  sendId: 'send-1',
+  createdAt: '2026-01-05T09:30:00.000Z',
+};
+
+const routes = [
+  {
+    name: 'checkLogin',
+    call: () => createApi().checkLogin(),
+    method: 'GET',
+    address: '/healthz',
+    status: 200,
+    body: { ok: true },
+    value: undefined,
+  },
+  {
+    name: 'listChats',
+    call: () => createApi().listChats(),
+    method: 'GET',
+    address: '/api/chats',
+    status: 200,
+    body: { chats: [chat] },
+    value: [chat],
+  },
+  {
+    name: 'readChat',
+    call: () => createApi().readChat('7'),
+    method: 'GET',
+    address: '/api/chats/7',
+    status: 200,
+    body: { messages: [message] },
+    value: [message],
+  },
+  {
+    name: 'createChat',
+    call: () => createApi().createChat(),
+    method: 'POST',
+    address: '/api/chats',
+    status: 201,
+    body: { id: '8' },
+    value: '8',
+  },
+  {
+    name: 'stopReply',
+    call: () => createApi().stopReply('3'),
+    method: 'POST',
+    address: '/api/replies/3/stop',
+    status: 204,
+    body: undefined,
+    value: undefined,
+  },
+];
+
+test.each(routes)('$name calls its route without a body', async (route) => {
+  answerWith(route.status, route.body);
+  expect(await route.call()).toEqual({ ok: true, value: route.value });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe(route.address);
+  expect(options).toMatchObject({
+    method: route.method,
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('sendMessage sends the text and its sendId as JSON', async () => {
+  answerWith(202, { replyId: '3' });
+  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1')).toEqual({ ok: true, value: '3' });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/chats/7/messages');
+  expect(options).toMatchObject({
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(JSON.parse(String(options?.body))).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  expect(Object.fromEntries(headers)).toEqual({
+    'content-type': 'application/json',
+    'x-requested-with': 'XMLHttpRequest',
+  });
+});
+
+test('a 401 means the login ended', async () => {
+  answerWith(401, { error: 'Login needed' });
+  expect(await createApi().listChats()).toEqual({ ok: false, failure: { kind: 'login-ended' } });
+});
+
+test('a redirect means the login ended', async () => {
+  fetchFake.mockResolvedValueOnce(opaqueRedirect());
+  expect(await createApi().checkLogin()).toEqual({ ok: false, failure: { kind: 'login-ended' } });
+});
+
+test('a failed fetch means no connection', async () => {
+  fetchFake.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  expect(await createApi().listChats()).toEqual({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+test('no answer within 20 seconds means no connection', async () => {
+  fetchFake.mockImplementationOnce((_address, options) => rejectOnAbort(options?.signal));
+  const settled = vi.fn();
+  const answer = createApi().listChats();
+  answer.then(settled);
+
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+test('an answer that stops partway counts against the same 20 seconds', async () => {
+  fetchFake.mockImplementationOnce(async (_address, options) => {
+    const response = new Response('');
+    response.text = () => rejectOnAbort(options?.signal);
+    return response;
+  });
+  const settled = vi.fn();
+  createApi().listChats().then(settled);
+
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+test('an answered request leaves no timer behind', async () => {
+  answerWith(200, { chats: [] });
+  await createApi().listChats();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a refusal carries the status and the sentence of the server', async () => {
+  answerWith(409, { error: 'This chat already has a reply running' });
+  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 409, sentence: 'This chat already has a reply running' },
+  });
+});
+
+test.each([
+  ['is empty', ''],
+  ['is not JSON', '<h1>Bad gateway</h1>'],
+  ['is null', 'null'],
+  ['has no error', '{}'],
+  ['has an empty error', '{"error":""}'],
+  ['has an error that is no sentence', '{"error":{"code":1}}'],
+])('a refusal whose body %s names the status', async (_case, text) => {
+  fetchFake.mockResolvedValueOnce(new Response(text, { status: 502 }));
+  expect(await createApi().listChats()).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 502, sentence: 'The server answered 502' },
+  });
+});
+
+test.each(['<h1>Hello</h1>', 'null'])(
+  'a successful status with the body %s in place of the chats is a refusal',
+  async (text) => {
+    fetchFake.mockResolvedValueOnce(new Response(text, { status: 200 }));
+    expect(await createApi().listChats()).toEqual({
+      ok: false,
+      failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+    });
+  },
+);
