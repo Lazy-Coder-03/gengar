@@ -59,6 +59,7 @@ export function createAgentModel(input: {
       const stopTimedOut = Promise.withResolvers<undefined>();
       let stopTimer: NodeJS.Timeout | undefined;
       let requestStop: (() => void) | undefined;
+      let usesApiKey = false;
       let hasResult = false;
       let modelError: SDKAssistantMessageError | undefined;
 
@@ -72,13 +73,19 @@ export function createAgentModel(input: {
             abortController.abort();
             stopTimedOut.resolve(undefined);
           }, STOP_LIMIT_MILLISECONDS);
-          // When the request fails, the stream ends by itself or the timer ends it.
-          messages.interrupt().catch(() => {});
+          // The error itself stays out of the log, because its text can hold the API key.
+          messages.interrupt().catch(() => {
+            console.error('The agent did not take the stop request');
+          });
         };
         call.signal.addEventListener('abort', requestStop, { once: true });
 
         while (true) {
-          const next = await Promise.race([stopTimedOut.promise, messages.next()]);
+          const nextMessage = messages.next();
+          let next = await Promise.race([nextMessage, stopTimedOut.promise]);
+          // While the reader paused, the result may have arrived in time and still be queued.
+          // A queued message comes before the next turn of the event loop.
+          if (next === undefined) next = await Promise.race([nextMessage, nextEventLoopTurn()]);
           if (next === undefined) return { status: 'stopped' };
           if (next.done) {
             if (call.signal.aborted) return { status: 'stopped' };
@@ -86,20 +93,24 @@ export function createAgentModel(input: {
           }
 
           const message = next.value;
-          if (usesAnotherCredential(message)) {
-            console.error('The agent did not use the API key, so its call was ended');
-            return {
-              status: 'failed',
-              error: 'The agent would not use the API key, so it did not reply',
-            };
+          if (message.type === 'system' && message.subtype === 'init') {
+            if (message.apiKeySource !== 'ANTHROPIC_API_KEY') return apiKeyUnusedEnd();
+            usesApiKey = true;
           }
           if (message.type === 'assistant') modelError ??= message.error;
           if (message.type === 'result') {
+            const end = endFromResult(message, modelError, call.signal.aborted);
+            if (end.status === 'done' && !usesApiKey) return apiKeyUnusedEnd();
             hasResult = true;
-            return endFromResult(message, modelError, call.signal.aborted);
+            return end;
           }
           const text = topLevelText(message);
-          if (text !== undefined) yield text;
+          if (text === undefined) continue;
+          if (usesApiKey) {
+            yield text;
+          } else if (!call.signal.aborted) {
+            return apiKeyUnusedEnd();
+          }
         }
       } catch {
         if (call.signal.aborted) return { status: 'stopped' };
@@ -127,6 +138,8 @@ function agentOptions(
     strictMcpConfig: true,
     settings: { promptCacheTtl: '1h' },
     systemPrompt: { type: 'custom', prompt: SYSTEM_PROMPT, snapshot: true },
+    // A chat message is sent as written: `@path` reads no file and `/name` runs no command.
+    verbatimPrompts: true,
     includePartialMessages: true,
     // Without a title a new session names itself, with one more paid model call.
     title: 'Gengar chat',
@@ -155,9 +168,17 @@ async function* singleMessage(
   await resultArrived;
 }
 
-function usesAnotherCredential(message: SDKMessage): boolean {
-  if (message.type !== 'system' || message.subtype !== 'init') return false;
-  return message.apiKeySource !== 'ANTHROPIC_API_KEY';
+function nextEventLoopTurn(): Promise<undefined> {
+  return new Promise((resolve) => setImmediate(resolve, undefined));
+}
+
+// Also the end when the agent never says which credential it uses.
+function apiKeyUnusedEnd(): ModelEnd {
+  console.error('The agent did not use the API key, so its call was ended');
+  return {
+    status: 'failed',
+    error: 'The agent would not use the API key, so it did not reply',
+  };
 }
 
 function topLevelText(message: SDKMessage): string | undefined {

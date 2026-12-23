@@ -89,16 +89,39 @@ function waitForever(): Promise<never> {
 }
 
 // Stands in for the SDK's query, so no test starts the agent.
-function createFakeQuery(script: Script) {
+function createFakeQuery(script: Script, firstMessages: unknown[] = [initMessage]) {
   const optionsSeen: Options[] = [];
   const interrupted = Promise.withResolvers<void>();
   const interrupt = vi.fn(async () => interrupted.resolve());
   const query = vi.fn((input: { prompt: Prompt; options: Options }) => {
     optionsSeen.push(input.options);
-    const messages = script({ prompt: input.prompt, interrupted: interrupted.promise });
-    return Object.assign(messages as AsyncGenerator<SDKMessage, void>, { interrupt });
+    const send = async function* () {
+      yield* firstMessages;
+      yield* script({ prompt: input.prompt, interrupted: interrupted.promise });
+    };
+    return Object.assign(send() as AsyncGenerator<SDKMessage, void>, { interrupt });
   });
   return { query, interrupt, optionsSeen };
+}
+
+// Receives messages whether or not anyone reads them, as the SDK does.
+function createQueuedQuery() {
+  const queue: unknown[] = [];
+  let wakeReader = () => {};
+  const send = (message: unknown) => {
+    queue.push(message);
+    wakeReader();
+  };
+  async function* read() {
+    while (true) {
+      while (queue.length > 0) yield queue.shift();
+      await new Promise<void>((resolve) => {
+        wakeReader = resolve;
+      });
+    }
+  }
+  const query = () => Object.assign(read(), { interrupt: async () => {} });
+  return { query, send };
 }
 
 function agentModelWith(query: unknown): Model {
@@ -141,6 +164,11 @@ async function readReply(
   }
 }
 
+// The other clocks stay real, so a test sees that nothing but the stop limit is waited for.
+function useFakeStopTimer(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+}
+
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -165,6 +193,7 @@ test('passes the fixed options and a four-variable environment', async () => {
     tools: [],
     settingSources: [],
     strictMcpConfig: true,
+    verbatimPrompts: true,
     settings: { promptCacheTtl: '1h' },
     systemPrompt: { type: 'custom', prompt: expect.stringMatching(/\S/), snapshot: true },
     includePartialMessages: true,
@@ -238,7 +267,6 @@ test('sends one message and closes the input after the result', async () => {
 
 test('yields text from top-level partial frames only', async () => {
   const model = modelSending(
-    initMessage,
     { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start' } },
     {
       type: 'stream_event',
@@ -370,11 +398,13 @@ test('sums totals over every model', async () => {
 });
 
 test('stops when the agent is not using the API key', async () => {
-  const { query, optionsSeen } = createFakeQuery(async function* () {
-    yield { ...initMessage, apiKeySource: 'none' };
-    yield textFrame('Billed elsewhere');
-    yield successResult;
-  });
+  const { query, optionsSeen } = createFakeQuery(
+    async function* () {
+      yield textFrame('Billed elsewhere');
+      yield successResult;
+    },
+    [{ ...initMessage, apiKeySource: 'none' }],
+  );
   expect(await readReply(agentModelWith(query), callWith())).toEqual({
     pieces: [],
     end: {
@@ -383,6 +413,49 @@ test('stops when the agent is not using the API key', async () => {
     },
   });
   expect(optionsSeen[0]?.abortController?.signal.aborted).toBe(true);
+});
+
+test.each([
+  { name: 'text', messages: [textFrame('Billed elsewhere'), initMessage, successResult] },
+  { name: 'a successful result', messages: [successResult] },
+])('refuses $name before the agent says it uses the API key', async ({ messages }) => {
+  const { query, optionsSeen } = createFakeQuery(async function* () {
+    yield* messages;
+  }, []);
+  expect(await readReply(agentModelWith(query), callWith())).toEqual({
+    pieces: [],
+    end: {
+      status: 'failed',
+      error: 'The agent would not use the API key, so it did not reply',
+    },
+  });
+  expect(optionsSeen[0]?.abortController?.signal.aborted).toBe(true);
+});
+
+test('a failure before the agent names its key keeps its own sentence', async () => {
+  const { query } = createFakeQuery(async function* () {
+    yield assistantMessage('authentication_failed');
+    yield successResult;
+  }, []);
+  expect((await readReply(agentModelWith(query), callWith())).end).toMatchObject({
+    status: 'failed',
+    error: 'The API key was refused',
+  });
+});
+
+test('a stop before the agent names its key is stopped and yields no text', async () => {
+  const stop = new AbortController();
+  const { query } = createFakeQuery(async function* ({ interrupted }) {
+    await interrupted;
+    yield textFrame('Billed elsewhere');
+    yield successResult;
+  }, []);
+  const reading = readReply(agentModelWith(query), callWith({ signal: stop.signal }));
+  stop.abort();
+  expect(await reading).toEqual({
+    pieces: [],
+    end: { status: 'stopped', sessionId: 'session-1', totals: opusTotals },
+  });
 });
 
 test('stop interrupts and keeps the cost', async () => {
@@ -422,14 +495,12 @@ test('a stopped call that reports only zeros has no totals', async () => {
 });
 
 test('stop aborts after five seconds', async () => {
-  vi.useFakeTimers();
+  useFakeStopTimer();
   const stop = new AbortController();
   const { query, interrupt, optionsSeen } = createFakeQuery(async function* () {
     yield textFrame('Hel');
     await waitForever();
   });
-  // A process that no longer answers refuses the request as well.
-  interrupt.mockRejectedValue(new Error('No answer'));
   const reply = agentModelWith(query).reply(callWith({ signal: stop.signal }));
   await reply.next();
   const ending = reply.next();
@@ -444,7 +515,7 @@ test('stop aborts after five seconds', async () => {
 });
 
 test('stop ends the agent after five seconds even when nobody reads the reply', async () => {
-  vi.useFakeTimers();
+  useFakeStopTimer();
   const stop = new AbortController();
   const { query, optionsSeen } = createFakeQuery(async function* () {
     yield textFrame('Hel');
@@ -456,6 +527,45 @@ test('stop ends the agent after five seconds even when nobody reads the reply', 
   await vi.advanceTimersByTimeAsync(5000);
   expect(optionsSeen[0]?.abortController?.signal.aborted).toBe(true);
   expect(await reply.next()).toStrictEqual({ done: true, value: { status: 'stopped' } });
+});
+
+test('a result that arrived in time keeps its cost when the reader comes back late', async () => {
+  useFakeStopTimer();
+  const stop = new AbortController();
+  const { query, send } = createQueuedQuery();
+  send(initMessage);
+  send(textFrame('Hel'));
+  const reply = agentModelWith(query).reply(callWith({ signal: stop.signal }));
+  await reply.next();
+  stop.abort();
+  send(textFrame('lo'));
+  send(errorResult);
+  await vi.advanceTimersByTimeAsync(6000);
+
+  expect(await reply.next()).toEqual({ done: false, value: 'lo' });
+  expect(await reply.next()).toEqual({
+    done: true,
+    value: { status: 'stopped', sessionId: 'session-1', totals: opusTotals },
+  });
+});
+
+test('a stop request the agent does not take is logged without its error', async () => {
+  const stop = new AbortController();
+  const continued = Promise.withResolvers<void>();
+  const { query, interrupt } = createFakeQuery(async function* () {
+    yield textFrame('Hel');
+    await continued.promise;
+    yield errorResult;
+  });
+  interrupt.mockRejectedValue(new Error(`Request with ${apiKey} failed`));
+  const reply = agentModelWith(query).reply(callWith({ signal: stop.signal }));
+  await reply.next();
+  stop.abort();
+  continued.resolve();
+  expect((await reply.next()).value).toMatchObject({ status: 'stopped' });
+  expect(vi.mocked(console.error).mock.calls).toEqual([
+    ['The agent did not take the stop request'],
+  ]);
 });
 
 test('a process that ends without a result after a stop is a stopped call', async () => {
