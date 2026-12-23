@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { portFrom } from './config.ts';
+import { databaseUrlFrom, portFrom } from './config.ts';
 
 test('the port has a default', () => {
   expect(portFrom(undefined)).toBe(4310);
@@ -11,4 +11,15 @@ test('a set port is used', () => {
 
 test.each(['', 'abc', '0', '70000', '80.5'])('port "%s" is refused', (value) => {
   expect(() => portFrom(value)).toThrow('GENGAR_PORT');
+});
+
+test('a set database URL is used', () => {
+  const url = 'postgres://gengar@127.0.0.1:55432/gengar';
+  expect(databaseUrlFrom(url)).toBe(url);
+});
+
+test.each([undefined, ''])('database URL "%s" is refused', (value) => {
+  expect(() => databaseUrlFrom(value)).toThrow(
+    'GENGAR_DATABASE_URL must be set to a Postgres connection URL',
+  );
 });

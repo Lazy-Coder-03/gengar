@@ -7,6 +7,10 @@
     "types": "tsc --noEmit"
   },
   "dependencies": {
-    "fastify": "^5.12.10"
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }

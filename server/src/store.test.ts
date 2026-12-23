@@ -1,0 +1,560 @@
+import { Socket } from 'node:net';
+import { Pool, type PoolClient } from 'pg';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { applyMigrations } from './migrate.ts';
+import { createStore, type Store } from './store.ts';
+import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
+
+const url = testDatabaseUrlFrom(process.env);
+const databaseTest = test.skipIf(url === undefined);
+
+const usage = {
+  inputTokens: 1200,
+  outputTokens: 340,
+  cacheReadTokens: 56000,
+  cacheWriteTokens: 780,
+  costUsd: 0.0123456,
+};
+
+let pool: Pool;
+let dropSchema: () => Promise<void>;
+let store: Store;
+
+beforeEach(async () => {
+  if (url === undefined) return;
+  ({ pool, drop: dropSchema } = await createTestSchema(url));
+  await applyMigrations(pool);
+  store = createStore(pool);
+});
+
+afterEach(async () => {
+  if (url === undefined) return;
+  await dropSchema();
+});
+
+async function startReply(): Promise<string> {
+  const chatId = await store.createChat();
+  const { replyId } = await store.startReply({
+    chatId,
+    text: 'What is in this folder?',
+    model: 'sonnet',
+    effort: 'medium',
+  });
+  return replyId;
+}
+
+async function startToolCall(replyId: string): Promise<string> {
+  const { toolCallId } = await store.startToolCall({
+    replyId,
+    name: 'Bash',
+    input: { command: 'ls' },
+  });
+  return toolCallId;
+}
+
+async function readMessage(id: string) {
+  const { rows } = await pool.query('select * from messages where id = $1', [id]);
+  return rows[0];
+}
+
+async function readToolCall(id: string) {
+  const { rows } = await pool.query('select * from tool_calls where id = $1', [id]);
+  return rows[0];
+}
+
+async function readEvents(replyId: string) {
+  const { rows } = await pool.query(
+    'select number, kind, payload from reply_events where reply_id = $1 order by number',
+    [replyId],
+  );
+  return rows;
+}
+
+async function readAllTables() {
+  const chats = await pool.query('select * from chats order by id');
+  const messages = await pool.query('select * from messages order by id');
+  const toolCalls = await pool.query('select * from tool_calls order by id');
+  const events = await pool.query('select * from reply_events order by reply_id, number');
+  return {
+    chats: chats.rows,
+    messages: messages.rows,
+    toolCalls: toolCalls.rows,
+    events: events.rows,
+  };
+}
+
+async function expectReplyRulesToHold(replyId: string): Promise<void> {
+  const reply = await readMessage(replyId);
+  const events = await readEvents(replyId);
+  const numbers = events.map((event) => event.number);
+  expect(numbers).toEqual(Array.from({ length: reply.event_count }, (_, index) => index + 1));
+
+  const textEvents = events.filter((event) => event.kind === 'text');
+  expect(reply.text).toBe(textEvents.map((event) => event.payload.text).join(''));
+
+  if (reply.status === 'running') {
+    expect(reply.finished_at).toBeNull();
+    return;
+  }
+  expect(reply.finished_at).toBeInstanceOf(Date);
+  expect(events.at(-1)).toMatchObject({ kind: 'finished', payload: { status: reply.status } });
+  const running = await pool.query(
+    "select id from tool_calls where reply_id = $1 and status = 'running'",
+    [replyId],
+  );
+  expect(running.rows).toEqual([]);
+}
+
+databaseTest('a user message and its running reply are stored together', async () => {
+  const chatId = await store.createChat();
+  const { userMessageId, replyId } = await store.startReply({
+    chatId,
+    text: 'Hello',
+    model: 'opus',
+    effort: 'high',
+  });
+
+  expect(await readMessage(userMessageId)).toMatchObject({
+    chat_id: chatId,
+    role: 'user',
+    text: 'Hello',
+    status: null,
+    model: null,
+    effort: null,
+  });
+  expect(await readMessage(replyId)).toMatchObject({
+    chat_id: chatId,
+    role: 'assistant',
+    text: '',
+    status: 'running',
+    model: 'opus',
+    effort: 'high',
+    input_tokens: null,
+    output_tokens: null,
+    cache_read_tokens: null,
+    cache_write_tokens: null,
+    cost_usd: null,
+    event_count: 0,
+    finished_at: null,
+  });
+  expect((await readAllTables()).messages).toHaveLength(2);
+});
+
+databaseTest('every piece of a reply is readable before the reply ends', async () => {
+  const replyId = await startReply();
+  const input = { command: 'ls', options: { long: true, paths: ['a', 'b'] } };
+  const result = 'one.txt\n'.repeat(5000);
+  await store.appendReplyText(replyId, 'Let me ');
+  await store.appendReplyText(replyId, 'look.');
+  const { toolCallId } = await store.startToolCall({ replyId, name: 'Bash', input });
+  await store.finishToolCall({ toolCallId, status: 'done', result });
+
+  const secondPool = new Pool({ connectionString: url, options: pool.options.options });
+  try {
+    const messages = await secondPool.query('select text, status from messages where id = $1', [
+      replyId,
+    ]);
+    expect(messages.rows).toEqual([{ text: 'Let me look.', status: 'running' }]);
+    const toolCalls = await secondPool.query(
+      'select id, reply_id, parent_tool_call_id, name, input, result, status from tool_calls',
+    );
+    expect(toolCalls.rows).toEqual([
+      {
+        id: toolCallId,
+        reply_id: replyId,
+        parent_tool_call_id: null,
+        name: 'Bash',
+        input,
+        result,
+        status: 'done',
+      },
+    ]);
+    const events = await secondPool.query(
+      'select number, kind, payload from reply_events order by number',
+    );
+    expect(events.rows).toEqual([
+      { number: 1, kind: 'text', payload: { text: 'Let me ' } },
+      { number: 2, kind: 'text', payload: { text: 'look.' } },
+      {
+        number: 3,
+        kind: 'tool_call_started',
+        payload: { tool_call_id: toolCallId, parent_tool_call_id: null, name: 'Bash', input },
+      },
+      {
+        number: 4,
+        kind: 'tool_call_finished',
+        payload: { tool_call_id: toolCallId, status: 'done' },
+      },
+    ]);
+  } finally {
+    await secondPool.end();
+  }
+});
+
+databaseTest('a reply keeps its rules through every step', async () => {
+  const replyId = await startReply();
+  await expectReplyRulesToHold(replyId);
+
+  expect(await store.appendReplyText(replyId, 'Starting. ')).toBe(1);
+  await expectReplyRulesToHold(replyId);
+
+  const outer = await store.startToolCall({ replyId, name: 'Task', input: { prompt: 'Look' } });
+  expect(outer.eventNumber).toBe(2);
+  await expectReplyRulesToHold(replyId);
+
+  // The input is an array because pg would write a bare one as a Postgres array, not as JSON.
+  const nested = await store.startToolCall({
+    replyId,
+    parentToolCallId: outer.toolCallId,
+    name: 'Read',
+    input: ['a.txt'],
+  });
+  expect(nested.eventNumber).toBe(3);
+  expect(await readToolCall(nested.toolCallId)).toMatchObject({
+    parent_tool_call_id: outer.toolCallId,
+    input: ['a.txt'],
+    result: null,
+    status: 'running',
+    finished_at: null,
+  });
+  expect((await readEvents(replyId)).at(-1).payload.parent_tool_call_id).toBe(outer.toolCallId);
+  await expectReplyRulesToHold(replyId);
+
+  const failed = { toolCallId: nested.toolCallId, status: 'failed', result: 'No file' } as const;
+  expect(await store.finishToolCall(failed)).toBe(4);
+  await expectReplyRulesToHold(replyId);
+
+  const done = { toolCallId: outer.toolCallId, status: 'done', result: 'Nothing' } as const;
+  expect(await store.finishToolCall(done)).toBe(5);
+  await expectReplyRulesToHold(replyId);
+
+  expect(await store.appendReplyText(replyId, 'Done.')).toBe(6);
+  await expectReplyRulesToHold(replyId);
+
+  expect(await store.finishReply({ replyId, status: 'done', usage })).toBe(7);
+  await expectReplyRulesToHold(replyId);
+
+  const reply = await readMessage(replyId);
+  expect(reply).toMatchObject({
+    text: 'Starting. Done.',
+    status: 'done',
+    input_tokens: usage.inputTokens,
+    output_tokens: usage.outputTokens,
+    cache_read_tokens: usage.cacheReadTokens,
+    cache_write_tokens: usage.cacheWriteTokens,
+  });
+  expect(Number(reply.cost_usd)).toBe(usage.costUsd);
+  expect(await readToolCall(nested.toolCallId)).toMatchObject({
+    status: 'failed',
+    result: 'No file',
+    finished_at: expect.any(Date),
+  });
+  expect(await readToolCall(outer.toolCallId)).toMatchObject({ status: 'done', result: 'Nothing' });
+});
+
+class PlannedFailure extends Error {}
+
+// Fails the given query, counted from 1 over every connection the pool hands out.
+function poolFailingAtQuery(failingQuery: number): Pool {
+  let queryCount = 0;
+  function failWhenPlanned(target: Pool | PoolClient) {
+    return (...parameters: unknown[]) => {
+      queryCount += 1;
+      if (queryCount === failingQuery) return Promise.reject(new PlannedFailure());
+      return Reflect.apply(target.query, target, parameters);
+    };
+  }
+  function withFailingQuery<Target extends Pool | PoolClient>(target: Target): Target {
+    return new Proxy(target, {
+      get(original, name) {
+        if (name === 'query') return failWhenPlanned(original);
+        if (name === 'connect') {
+          return async () => withFailingQuery(await (original as Pool).connect());
+        }
+        const value = Reflect.get(original, name);
+        return typeof value === 'function' ? value.bind(original) : value;
+      },
+    });
+  }
+  return withFailingQuery(pool);
+}
+
+type Operation = {
+  name: string;
+  prepare: () => Promise<{ run: (store: Store) => Promise<unknown>; expected?: unknown }>;
+};
+
+const operations: Operation[] = [
+  {
+    name: 'createChat',
+    prepare: async () => ({ run: (failing) => failing.createChat() }),
+  },
+  {
+    name: 'startReply',
+    prepare: async () => {
+      const chatId = await store.createChat();
+      const input = { chatId, text: 'Hello', model: 'sonnet', effort: 'medium' };
+      return { run: (failing) => failing.startReply(input) };
+    },
+  },
+  {
+    name: 'appendReplyText',
+    prepare: async () => {
+      const replyId = await startReply();
+      await store.appendReplyText(replyId, 'One. ');
+      return { run: (failing) => failing.appendReplyText(replyId, 'Two.'), expected: 2 };
+    },
+  },
+  {
+    name: 'startToolCall',
+    prepare: async () => {
+      const replyId = await startReply();
+      await store.appendReplyText(replyId, 'One. ');
+      const input = { replyId, name: 'Bash', input: { command: 'ls' } };
+      return {
+        run: (failing) => failing.startToolCall(input),
+        expected: expect.objectContaining({ eventNumber: 2 }),
+      };
+    },
+  },
+  {
+    name: 'finishToolCall',
+    prepare: async () => {
+      const toolCallId = await startToolCall(await startReply());
+      return {
+        run: (failing) => failing.finishToolCall({ toolCallId, status: 'done', result: 'ok' }),
+        expected: 2,
+      };
+    },
+  },
+  {
+    name: 'finishReply',
+    prepare: async () => {
+      const replyId = await startReply();
+      await startToolCall(replyId);
+      return {
+        run: (failing) => failing.finishReply({ replyId, status: 'done', usage }),
+        expected: 2,
+      };
+    },
+  },
+  {
+    name: 'markRunningRepliesInterrupted',
+    prepare: async () => {
+      await startToolCall(await startReply());
+      await startReply();
+      return { run: (failing) => failing.markRunningRepliesInterrupted(), expected: 2 };
+    },
+  },
+];
+
+databaseTest.each(operations)(
+  'an operation stopped partway writes nothing: $name',
+  async (operation) => {
+    const { run, expected } = await operation.prepare();
+    const before = await readAllTables();
+
+    let failingQuery = 1;
+    let result: unknown;
+    while (true) {
+      try {
+        result = await run(createStore(poolFailingAtQuery(failingQuery)));
+        break;
+      } catch (error) {
+        expect(error).toBeInstanceOf(PlannedFailure);
+        expect(await readAllTables()).toEqual(before);
+        failingQuery += 1;
+      }
+    }
+
+    expect(failingQuery).toBeGreaterThan(1);
+    if (expected !== undefined) expect(result).toEqual(expected);
+    expect(await readAllTables()).not.toEqual(before);
+    for (const message of (await readAllTables()).messages) {
+      if (message.role === 'assistant') await expectReplyRulesToHold(message.id);
+    }
+  },
+);
+
+databaseTest('a finished reply does not change', async () => {
+  for (const status of ['done', 'stopped', 'failed', 'interrupted'] as const) {
+    const replyId = await startReply();
+    const toolCallId = await startToolCall(replyId);
+    if (status === 'interrupted') {
+      await store.markRunningRepliesInterrupted();
+    } else {
+      await store.finishReply({ replyId, status });
+    }
+    const before = await readAllTables();
+
+    const replyError = `Reply ${replyId} is ${status}`;
+    await expect(store.appendReplyText(replyId, 'More')).rejects.toThrow(replyError);
+    await expect(startToolCall(replyId)).rejects.toThrow(replyError);
+    await expect(store.finishReply({ replyId, status: 'done', usage })).rejects.toThrow(replyError);
+    await expect(
+      store.finishToolCall({ toolCallId, status: 'done', result: 'late' }),
+    ).rejects.toThrow(`Tool call ${toolCallId} is interrupted`);
+    expect(await readAllTables()).toEqual(before);
+  }
+});
+
+databaseTest('a finished tool call does not change while its reply runs', async () => {
+  const replyId = await startReply();
+  for (const status of ['done', 'failed'] as const) {
+    const toolCallId = await startToolCall(replyId);
+    await store.finishToolCall({ toolCallId, status, result: 'first' });
+    const before = await readAllTables();
+    await expect(
+      store.finishToolCall({ toolCallId, status: 'done', result: 'second' }),
+    ).rejects.toThrow(`Tool call ${toolCallId} is ${status}`);
+    expect(await readAllTables()).toEqual(before);
+  }
+});
+
+databaseTest('an unknown reply or tool call is refused by its id', async () => {
+  const chatId = await store.createChat();
+  const input = { chatId, text: 'Hello', model: 'sonnet', effort: 'medium' };
+  const { userMessageId } = await store.startReply(input);
+  const before = await readAllTables();
+
+  await expect(store.appendReplyText('999', 'Hi')).rejects.toThrow('Reply 999 does not exist');
+  await expect(store.appendReplyText(userMessageId, 'Hi')).rejects.toThrow(
+    `Reply ${userMessageId} does not exist`,
+  );
+  await expect(
+    store.finishToolCall({ toolCallId: '999', status: 'done', result: '' }),
+  ).rejects.toThrow('Tool call 999 does not exist');
+  expect(await readAllTables()).toEqual(before);
+});
+
+databaseTest('a stopped reply leaves no tool call running', async () => {
+  for (const status of ['stopped', 'failed'] as const) {
+    const otherToolCallId = await startToolCall(await startReply());
+    const replyId = await startReply();
+    const finishedId = await startToolCall(replyId);
+    await store.finishToolCall({ toolCallId: finishedId, status: 'done', result: 'ok' });
+    const runningId = await startToolCall(replyId);
+
+    expect(await store.finishReply({ replyId, status })).toBe(4);
+    await expectReplyRulesToHold(replyId);
+
+    expect(await readMessage(replyId)).toMatchObject({
+      status,
+      input_tokens: null,
+      cost_usd: null,
+    });
+    expect(await readToolCall(runningId)).toMatchObject({
+      status: 'interrupted',
+      result: null,
+      finished_at: expect.any(Date),
+    });
+    expect(await readToolCall(finishedId)).toMatchObject({ status: 'done', result: 'ok' });
+    expect(await readToolCall(otherToolCallId)).toMatchObject({ status: 'running' });
+    const finishedEvents = (await readEvents(replyId)).filter((event) => event.kind === 'finished');
+    expect(finishedEvents).toEqual([{ number: 4, kind: 'finished', payload: { status } }]);
+  }
+});
+
+databaseTest('a reply cut off by a restart is marked interrupted', async () => {
+  const doneId = await startReply();
+  await store.finishReply({ replyId: doneId, status: 'done' });
+  const doneBefore = await readMessage(doneId);
+  const cutOffId = await startReply();
+  await store.appendReplyText(cutOffId, 'Half a sen');
+  const toolCallId = await startToolCall(cutOffId);
+  const emptyId = await startReply();
+
+  expect(await store.markRunningRepliesInterrupted()).toBe(2);
+  expect(await readMessage(cutOffId)).toMatchObject({ status: 'interrupted', text: 'Half a sen' });
+  expect(await readMessage(emptyId)).toMatchObject({ status: 'interrupted', text: '' });
+  expect(await readToolCall(toolCallId)).toMatchObject({ status: 'interrupted' });
+  expect((await readEvents(cutOffId)).at(-1)).toEqual({
+    number: 3,
+    kind: 'finished',
+    payload: { status: 'interrupted' },
+  });
+  await expectReplyRulesToHold(cutOffId);
+  await expectReplyRulesToHold(emptyId);
+  expect(await readMessage(doneId)).toEqual(doneBefore);
+  expect(await readEvents(doneId)).toHaveLength(1);
+
+  const before = await readAllTables();
+  expect(await store.markRunningRepliesInterrupted()).toBe(0);
+  expect(await readAllTables()).toEqual(before);
+});
+
+databaseTest('pieces written at the same time get their own numbers', async () => {
+  const replyId = await startReply();
+  const pieces = Array.from({ length: 20 }, (_, index) => `${index} `);
+  const numbers = await Promise.all(pieces.map((piece) => store.appendReplyText(replyId, piece)));
+  expect(numbers.sort((a, b) => a - b)).toEqual(pieces.map((_, index) => index + 1));
+  await expectReplyRulesToHold(replyId);
+});
+
+// The process id of the connection that waits for a lock the given one holds.
+async function connectionBlockedBy(holder: PoolClient): Promise<number> {
+  const { rows } = await holder.query('select pg_backend_pid() as pid');
+  while (true) {
+    const blocked = await pool.query(
+      'select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+      [rows[0].pid],
+    );
+    if (blocked.rows[0]) return blocked.rows[0].pid;
+  }
+}
+
+databaseTest('finishing a tool call waits for the reply before touching the call', async () => {
+  const replyId = await startReply();
+  const toolCallId = await startToolCall(replyId);
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query('select id from messages where id = $1 for update', [replyId]);
+    const finishing = store.finishToolCall({ toolCallId, status: 'done', result: 'ok' });
+    await connectionBlockedBy(other);
+    // Fails at once if the store already holds the call, which could deadlock with a reply ending.
+    await other.query('select id from tool_calls where id = $1 for update nowait', [toolCallId]);
+    await other.query('commit');
+    expect(await finishing).toBe(2);
+  } finally {
+    other.release(true);
+  }
+});
+
+databaseTest('a lost connection fails the operation and the next one works', async () => {
+  const replyId = await startReply();
+  const before = await readAllTables();
+  const socket = new Socket();
+  const losingPool = new Pool({
+    connectionString: url,
+    options: pool.options.options,
+    stream: () => socket,
+  });
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query('select id from messages where id = $1 for update', [replyId]);
+    const appending = expect(
+      createStore(losingPool).appendReplyText(replyId, 'lost'),
+    ).rejects.toThrow('terminated');
+    await connectionBlockedBy(other);
+    socket.destroy();
+    await appending;
+  } finally {
+    other.release(true);
+    await losingPool.end();
+  }
+  expect(await readAllTables()).toEqual(before);
+  expect(await store.appendReplyText(replyId, 'kept')).toBe(1);
+});
+
+databaseTest('operations leave no listeners on the connections they return', async () => {
+  const replyId = await startReply();
+  await store.appendReplyText(replyId, 'One. ');
+  const client = await pool.connect();
+  try {
+    expect(client.listenerCount('error')).toBe(0);
+  } finally {
+    client.release();
+  }
+});
