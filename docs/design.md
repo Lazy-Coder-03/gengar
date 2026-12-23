@@ -16,8 +16,8 @@ Not in it: soul file, dreams, self-editing code, Telegram, more than one user.
 |---|---|---|
 | Web app and agent server | its own Linux user, `gengar` | Console API key ($200 monthly credit) |
 | Postgres | local service | none |
-| Session helper | `sayantan` | none |
-| Coding sessions (Claude Code in tmux) | `sayantan` | Claude subscription |
+| Session helper | `gengar-agent` | none |
+| Coding sessions (Claude Code in tmux) | `gengar-agent` | Claude subscription |
 
 Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -> tmux.
 
@@ -68,6 +68,14 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 - One writer at a time: when I type, the agent holds off on that session until I hand it back or 10 minutes pass.
 - If the session is busy, my message waits in a queue I can see and cancel. Permission prompts and choices show as buttons. A stop button interrupts the session.
 
+### The `gengar-agent` user
+
+- Coding sessions and the session helper run as their own Linux user, `gengar-agent`. It is not in the `sudo`, `docker`, `lxd` or `adm` groups, and cannot read the home folders of `gengar` or `sayantan`.
+- It has its own Claude Code login on the subscription, done once by hand, and its own GitHub access limited to the repos it works on.
+- It works in its own clones under its home folder, never in the folders on the Desktop. Work comes back through GitHub.
+- Its services, cron and tmux servers are its own, so none of them lead to a process with more rights.
+- The agent (`gengar`) reaches the helper only through a local socket that only `gengar` and `gengar-agent` can open.
+
 ## Keeping the API key out of coding sessions
 
 1. The key sits in a file only the agent's Linux user can read.
@@ -77,7 +85,25 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 5. The agent has its own config folder with no subscription login. When credit runs out it stops and says so.
 6. The key has its own Console workspace with a monthly limit.
 
-Known limit: `sayantan` has passwordless sudo, so this prevents accidents, not a session that deliberately uses sudo to read the key.
+7. Coding sessions run as `gengar-agent`, which has no route to root: no sudo, Docker, LXD, other user's service manager, cron or tmux server. Tests try each route and must fail.
+
+## Commands and sudo
+
+Gengar works like Claude Code's auto mode, using the Agent SDK's own `auto` permission mode.
+
+| Kind of command | Example | What happens |
+|---|---|---|
+| Safe | read a log, git status, disk space | Runs. Shown as a folded step |
+| Routine change | edit a project file, install a project package | Auto mode checks it, then it runs. Blocked if it looks wrong |
+| Risky | most sudo commands, deletes, sending to a person, anything on a protected service | Waits for a tap on Allow or Deny |
+
+- **Every command is explained in plain words**, sudo or not: what it does, what it changes, and whether it can be undone. The exact command is always shown under the explanation.
+- The explanation is written by a separate small model call that sees only the command, not the chat. A web page or message that tricks the agent can't also write a comforting explanation. For commands that run by themselves it is written when the step is opened, to save credit. For a card it is there before the buttons.
+- **Gengar has sudo through a small root helper, not free sudo.** The `gengar` Linux user has no sudo rights itself. The helper runs a short fixed list of read-only commands at once (service status, logs, disk). Everything else needs an approval made by a tap in the page, valid for that exact command, once, for 5 minutes.
+- Protected services (cloudflared, tailscale, n8n and Docker, whatsapp-connect-mcp, mac-alert-receiver) always need a tap and show a warning.
+- "Always allow this" can be set for a non-sudo command from its card, and undone in settings. It is never offered for sudo.
+- Every command, its explanation, the decision and the result are saved in Postgres.
+- Coding sessions have no sudo: they run as `gengar-agent` (see above), started with `no-new-privileges` as a second lock.
 
 ## Connectors and skills pages (step 2)
 
@@ -98,8 +124,8 @@ Stack (my call): TypeScript for server and page, React with Vite, Postgres with 
 ## Build order
 
 1. Sun 27 Dec: Postgres, agent server, plain chat page, Cloudflare login and tunnel route. The login comes first because I'll be away from praho's network. It changes cloudflared, so it needs a yes first.
-2. Mon 28: accordions, commands, model and effort, clear, compact, 1-hour cache.
-3. Tue 29: session helper, key-separation tests, coding sessions.
+2. Mon 28: auto mode with command explanations and approval cards, accordions, commands, model and effort, clear, compact, 1-hour cache.
+3. Tue 29: root helper for sudo, session helper, key-separation tests, coding sessions.
 4. Wed 30: sessions panel with chat view, typing into sessions.
 5. Thu 31: history import, search, nightly backup.
 6. After: terminal view, connectors page, skills page.
