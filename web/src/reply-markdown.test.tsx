@@ -47,6 +47,7 @@ const refusedAddresses = [
   'javascript:alert(1)',
   'JaVaScRiPt:alert(1)',
   '<  javascript:alert(1)>',
+  '< https://example.com/>',
   '&#32;javascript:alert(1)',
   'java&#10;script:alert(1)',
   '&#1;javascript:alert(1)',
