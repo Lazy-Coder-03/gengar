@@ -4,7 +4,7 @@ import type { Draft, Drafts, TriedText } from './types.ts';
 const FIRST_SENDS = 'gengar.firstSends';
 const MOST_FIRST_SENDS = 20;
 
-// Written beside the drafts. It is missing once the whole storage was emptied.
+// A random value beside the drafts. Once the whole storage was emptied, it is missing or another.
 const STORAGE_MARK = 'gengar.storage';
 
 // A message tried in a chat made for it. Its text is dropped once it is known to have arrived.
@@ -15,6 +15,8 @@ export function createDrafts(): Drafts {
   // Drafts the storage refused, because it is full or turned off. They last as long as the page.
   const refused = new Map<string, Draft>();
   let refusedFirstSends: FirstSend[] | undefined;
+  // The mark when this tab last wrote a draft, found one or was told of one.
+  let knownMark: string | null = null;
 
   function readFirstSends() {
     return refusedFirstSends ?? firstSendsFrom(readStored(FIRST_SENDS));
@@ -31,12 +33,16 @@ export function createDrafts(): Drafts {
 
   return {
     read(chatKey) {
-      return refused.get(chatKey) ?? draftFrom(readStored(storageKey(chatKey)));
+      const stored = readStored(storageKey(chatKey));
+      // A draft that is gone may have gone with the mark this tab knows.
+      if (stored !== null) knownMark = readStored(STORAGE_MARK);
+      return refused.get(chatKey) ?? draftFrom(stored);
     },
 
     write(chatKey, draft) {
       try {
-        localStorage.setItem(STORAGE_MARK, 'kept');
+        knownMark = readStored(STORAGE_MARK) ?? `${Math.random()}`;
+        localStorage.setItem(STORAGE_MARK, knownMark);
         localStorage.setItem(storageKey(chatKey), JSON.stringify(draft));
         refused.delete(chatKey);
       } catch {
@@ -58,6 +64,7 @@ export function createDrafts(): Drafts {
       function handleStorage({ key, oldValue, newValue }: StorageEvent) {
         if (key === null) onAllCleared();
         if (key !== storageKey(chatKey)) return;
+        knownMark = readStored(STORAGE_MARK);
         const before = draftFrom(oldValue);
         // The same text was kept here only because its ids could not be stored.
         if (refused.get(chatKey)?.text === before.text) refused.delete(chatKey);
@@ -97,7 +104,10 @@ export function createDrafts(): Drafts {
       writeFirstSends(readFirstSends().filter((send) => send.chatId !== chatId));
     },
 
-    isStorageLost: () => readStored(STORAGE_MARK) === null,
+    isStorageLost() {
+      const mark = readStored(STORAGE_MARK);
+      return mark === null || mark !== knownMark;
+    },
   };
 }
 
