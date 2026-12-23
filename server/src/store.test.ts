@@ -9,6 +9,7 @@ import {
   ChatNotFoundError,
   createStore,
   SendIdReusedError,
+  SHOWN_CHARACTERS,
   type Store,
 } from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
@@ -60,6 +61,7 @@ async function startToolCall(replyId: string): Promise<string> {
     replyId,
     name: 'Bash',
     input: { command: 'ls' },
+    textPosition: 0,
   });
   return toolCallId;
 }
@@ -488,7 +490,12 @@ databaseTest('every piece of a reply is readable before the reply ends', async (
   const result = 'one.txt\n'.repeat(5000);
   await store.appendReplyText(replyId, 'Let me ');
   await store.appendReplyText(replyId, 'look.');
-  const { toolCallId } = await store.startToolCall({ replyId, name: 'Bash', input });
+  const { toolCallId } = await store.startToolCall({
+    replyId,
+    name: 'Bash',
+    input,
+    textPosition: 12,
+  });
   await store.finishToolCall({ toolCallId, status: 'done', result });
 
   const secondPool = new Pool({ connectionString: url, options: pool.options.options });
@@ -520,12 +527,12 @@ databaseTest('every piece of a reply is readable before the reply ends', async (
       {
         number: 3,
         kind: 'tool_call_started',
-        payload: { toolCallId, parentToolCallId: null, name: 'Bash', input },
+        payload: expect.objectContaining({ id: toolCallId, status: 'running' }),
       },
       {
         number: 4,
         kind: 'tool_call_finished',
-        payload: { toolCallId, status: 'done' },
+        payload: expect.objectContaining({ id: toolCallId, status: 'done' }),
       },
     ]);
   } finally {
@@ -540,7 +547,12 @@ databaseTest('a reply keeps its rules through every step', async () => {
   expect(await store.appendReplyText(replyId, 'Starting. ')).toBe(1);
   await expectReplyRulesToHold(replyId);
 
-  const outer = await store.startToolCall({ replyId, name: 'Task', input: { prompt: 'Look' } });
+  const outer = await store.startToolCall({
+    replyId,
+    name: 'Task',
+    input: { prompt: 'Look' },
+    textPosition: 10,
+  });
   expect(outer.eventNumber).toBe(2);
   await expectReplyRulesToHold(replyId);
 
@@ -550,6 +562,7 @@ databaseTest('a reply keeps its rules through every step', async () => {
     parentToolCallId: outer.toolCallId,
     name: 'Read',
     input: ['a.txt'],
+    textPosition: 10,
   });
   expect(nested.eventNumber).toBe(3);
   expect(await readToolCall(nested.toolCallId)).toMatchObject({
@@ -592,6 +605,127 @@ databaseTest('a reply keeps its rules through every step', async () => {
     finished_at: expect.any(Date),
   });
   expect(await readToolCall(outer.toolCallId)).toMatchObject({ status: 'done', result: 'Nothing' });
+});
+
+databaseTest('the events of a tool call hold the summary of its row', async () => {
+  const replyId = await startReply();
+  const outer = await store.startToolCall({
+    replyId,
+    name: 'Task',
+    input: { prompt: 'Look' },
+    textPosition: 7,
+  });
+  const nested = await store.startToolCall({
+    replyId,
+    parentToolCallId: outer.toolCallId,
+    name: 'Read',
+    input: ['a.txt'],
+    textPosition: 9,
+  });
+  await store.finishToolCall({
+    toolCallId: nested.toolCallId,
+    status: 'failed',
+    result: 'No file',
+  });
+  await store.finishToolCall({ toolCallId: outer.toolCallId, status: 'done', result: '' });
+
+  const outerSummary = {
+    id: outer.toolCallId,
+    parentToolCallId: null,
+    name: 'Task',
+    status: 'running',
+    textPosition: 7,
+    inputText: '{"prompt": "Look"}',
+    isInputCut: false,
+    result: null,
+    isResultCut: false,
+  };
+  const nestedSummary = {
+    id: nested.toolCallId,
+    parentToolCallId: outer.toolCallId,
+    name: 'Read',
+    status: 'running',
+    textPosition: 9,
+    inputText: '["a.txt"]',
+    isInputCut: false,
+    result: null,
+    isResultCut: false,
+  };
+  expect(outer.toolCallId).toMatch(/^\d+$/);
+  expect((await readEvents(replyId)).map((event) => event.payload)).toEqual([
+    outerSummary,
+    nestedSummary,
+    { ...nestedSummary, status: 'failed', result: 'No file' },
+    { ...outerSummary, status: 'done', result: '' },
+  ]);
+});
+
+databaseTest('a long input and result are shown cut and stored whole', async () => {
+  const replyId = await startReply();
+  // The two quotes around the input are part of its JSON text.
+  const atLimit = {
+    input: '\u{1F600}'.repeat(SHOWN_CHARACTERS - 2),
+    result: '\u{1F600}'.repeat(SHOWN_CHARACTERS),
+  };
+  const overLimit = { input: `${atLimit.input}\u{1F600}`, result: `${atLimit.result}\u{1F600}` };
+  const cases = [
+    { ...atLimit, shownInput: `"${atLimit.input}"`, isCut: false },
+    { ...overLimit, shownInput: `"${overLimit.input}`, isCut: true },
+  ];
+  for (const { input, result, shownInput, isCut } of cases) {
+    const { toolCallId } = await store.startToolCall({
+      replyId,
+      name: 'Bash',
+      input,
+      textPosition: 0,
+    });
+    const shown = { inputText: shownInput, isInputCut: isCut };
+    expect((await readEvents(replyId)).at(-1).payload).toMatchObject(shown);
+    await store.finishToolCall({ toolCallId, status: 'done', result });
+    expect((await readEvents(replyId)).at(-1).payload).toMatchObject({
+      ...shown,
+      result: atLimit.result,
+      isResultCut: isCut,
+    });
+    expect(await readToolCall(toolCallId)).toMatchObject({ input, result });
+  }
+});
+
+// `JSON.parse` makes a key named `__proto__`, which an object literal cannot.
+function inputHolding(text: string): object {
+  const json = JSON.stringify(text);
+  return JSON.parse(
+    `{"nested": {"text": ${json}}, "list": [${json}, 1], ${json}: true, "__proto__": {"text": ${json}}}`,
+  );
+}
+
+databaseTest('a tool call is stored cleaned of characters Postgres refuses', async () => {
+  const dirty = 'a\0b\ud83dc\ude00d\u{1F600}\n\u00e9';
+  const clean = 'a\uFFFDb\uFFFDc\uFFFDd\u{1F600}\n\u00e9';
+  const { toolCallId } = await store.startToolCall({
+    replyId: await startReply(),
+    name: dirty,
+    input: inputHolding(dirty),
+    textPosition: 0,
+  });
+  await store.finishToolCall({ toolCallId, status: 'done', result: dirty });
+
+  const toolCall = await readToolCall(toolCallId);
+  expect(toolCall).toMatchObject({ name: clean, result: clean });
+  expect(toolCall.input).toEqual(inputHolding(clean));
+});
+
+databaseTest('an input is cleaned to one value for each key and to JSON null', async () => {
+  const replyId = await startReply();
+  const cases = [
+    { input: { 'a\0': 'first', 'a\ud83d': 'later' }, stored: { 'a\uFFFD': 'later' } },
+    { input: undefined, stored: null },
+  ];
+  for (const { input, stored } of cases) {
+    const call = { replyId, name: 'Bash', input, textPosition: 0 };
+    const { toolCallId } = await store.startToolCall(call);
+    expect((await readToolCall(toolCallId)).input).toEqual(stored);
+  }
 });
 
 class PlannedFailure extends Error {}
@@ -665,7 +799,7 @@ const operations: Operation[] = [
     prepare: async () => {
       const replyId = await startReply();
       await store.appendReplyText(replyId, 'One. ');
-      const input = { replyId, name: 'Bash', input: { command: 'ls' } };
+      const input = { replyId, name: 'Bash', input: { command: 'ls' }, textPosition: 5 };
       return {
         run: (failing) => failing.startToolCall(input),
         expected: expect.objectContaining({ eventNumber: 2 }),
@@ -839,7 +973,7 @@ databaseTest('a tool call cannot have a parent from another reply', async () => 
   const replyId = await startReply();
   const before = await readAllTables();
 
-  const nested = { replyId, parentToolCallId, name: 'Bash', input: {} };
+  const nested = { replyId, parentToolCallId, name: 'Bash', input: {}, textPosition: 0 };
   await expect(store.startToolCall(nested)).rejects.toThrow('foreign key');
   expect(await readAllTables()).toEqual(before);
 });
