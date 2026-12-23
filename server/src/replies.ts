@@ -9,8 +9,11 @@ const NOT_SAVED = 'The reply could not be saved';
 /** A call means "read the store again". `lost` is given when the reply's end could not be saved. */
 export type ReplyListener = (lost?: { error: string }) => void;
 
+type NewMessage = { chatId: string; text: string; sendId: string };
+
 export type Replies = {
-  start(input: { chatId: string; text: string }): Promise<string>;
+  /** Gives the first reply again, and calls no model, when `sendId` was already used in the chat. */
+  start(message: NewMessage): Promise<string>;
   /** False when the reply is not running here, or when its end could not be saved. */
   stop(replyId: string): Promise<boolean>;
   subscribe(replyId: string, listener: ReplyListener): () => void;
@@ -38,13 +41,14 @@ export function createReplies({
   const starting = new Set<Promise<unknown>>();
   let isShuttingDown = false;
 
-  async function start({ chatId, text }: { chatId: string; text: string }): Promise<string> {
+  async function start({ chatId, text, sendId }: NewMessage): Promise<string> {
     if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
     const settings = { text, model: MODEL, effort: EFFORT };
-    const saving = store.startReply({ chatId, ...settings });
+    const saving = store.startReply({ chatId, sendId, ...settings });
     starting.add(saving);
     try {
-      const { replyId, sessionId } = await saving;
+      const { replyId, sessionId, isRepeat } = await saving;
+      if (isRepeat) return replyId;
       const stopRequest = new AbortController();
       const listeners = new Set<ReplyListener>();
       const call = { ...settings, sessionId, signal: stopRequest.signal };

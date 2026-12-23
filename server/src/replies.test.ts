@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createScriptedModel, type Model, type ModelCall, type ModelEnd } from './model.ts';
 import { createReplies } from './replies.ts';
@@ -29,6 +30,7 @@ afterEach(() => {
 
 type SavedReply = {
   chatId: string;
+  sendId: string;
   text: string;
   status: ReplyStatus;
   error?: string;
@@ -70,16 +72,21 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
     addChat(chatId: string, sessionId = '') {
       sessionIds.set(chatId, sessionId);
     },
-    async startReply({ chatId }: { chatId: string }) {
+    async startReply({ chatId, sendId }: { chatId: string; sendId: string }) {
       await write('startReply');
       const sessionId = sessionIds.get(chatId);
       if (sessionId === undefined) throw new ChatNotFoundError();
+      for (const [replyId, reply] of replies) {
+        if (reply.chatId === chatId && reply.sendId === sendId) {
+          return { userMessageId: '0', replyId, sessionId: sessionId || undefined, isRepeat: true };
+        }
+      }
       for (const reply of replies.values()) {
         if (reply.chatId === chatId && reply.status === 'running') throw new ChatBusyError();
       }
       const replyId = String(replies.size + 1);
-      replies.set(replyId, { chatId, text: '', status: 'running', events: [] });
-      return { userMessageId: '0', replyId, sessionId: sessionId || undefined };
+      replies.set(replyId, { chatId, sendId, text: '', status: 'running', events: [] });
+      return { userMessageId: '0', replyId, sessionId: sessionId || undefined, isRepeat: false };
     },
     async appendReplyText(replyId: string, text: string) {
       await write('appendReplyText');
@@ -162,7 +169,7 @@ test('stores the message before calling the model', async () => {
   store.makeSlow(50);
   const startReply = vi.spyOn(store, 'startReply');
   const model = createScriptedModel({ pauseMilliseconds: 1000 });
-  const starting = open(store, model).start({ chatId: '1', text: 'Hello' });
+  const starting = open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   await vi.advanceTimersByTimeAsync(49);
   expect(store.calls).toEqual(['startReply']);
   expect(model.calls).toEqual([]);
@@ -170,7 +177,7 @@ test('stores the message before calling the model', async () => {
   await vi.advanceTimersByTimeAsync(1);
   expect(await starting).toBe('1');
   const settings = { text: 'Hello', model: 'sonnet', effort: 'medium' };
-  expect(startReply).toHaveBeenCalledWith({ chatId: '1', ...settings });
+  expect(startReply).toHaveBeenCalledWith({ chatId: '1', sendId: 'send-1', ...settings });
   expect(model.calls).toEqual([
     { ...settings, sessionId: undefined, signal: expect.any(AbortSignal) },
   ]);
@@ -183,7 +190,7 @@ test("resumes the chat's session", async () => {
   store.addChat('1', 'session-7');
   const model = createScriptedModel({ end: { totals } });
   const replies = open(store, model);
-  await replies.start({ chatId: '1', text: 'Hello' });
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   await vi.runAllTimersAsync();
   expect(model.calls[0]?.sessionId).toBe('session-7');
   expect(store.finished).toEqual([
@@ -193,15 +200,33 @@ test("resumes the chat's session", async () => {
 
 test('an end without totals saves no session', async () => {
   const store = createMemoryStore();
-  await open(store, createScriptedModel()).start({ chatId: '1', text: 'Hello' });
+  await open(store, createScriptedModel()).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   await vi.runAllTimersAsync();
   expect(store.finished).toEqual([{ replyId: '1', status: 'done' }]);
+});
+
+test('a repeated send gives the first reply and calls the model once', async () => {
+  const store = createMemoryStore();
+  const model = createScriptedModel({ pieces: ['One'], pauseMilliseconds: 10 });
+  const replies = open(store, model);
+  const message = { chatId: '1', text: 'Hello', sendId: 'send-1' };
+  expect(await Promise.all([replies.start(message), replies.start(message)])).toEqual(['1', '1']);
+  const listener = vi.fn();
+  replies.subscribe('1', listener);
+  await vi.runAllTimersAsync();
+  expect(listener).toHaveBeenCalledTimes(2);
+  expect(listener).not.toHaveBeenCalledWith({ error: NOT_SAVED });
+  expect(await replies.start(message)).toBe('1');
+  await vi.runAllTimersAsync();
+  expect(model.calls).toHaveLength(1);
+  expect(store.calls).toHaveLength(5);
+  expect(reply(store, '1')).toMatchObject({ text: 'One', status: 'done' });
 });
 
 test('a refused start calls no model', async () => {
   const store = createMemoryStore();
   const model = createScriptedModel();
-  const start = open(store, model).start({ chatId: '9', text: 'Hello' });
+  const start = open(store, model).start({ chatId: '9', text: 'Hello', sendId: 'send-1' });
   await expect(start).rejects.toBeInstanceOf(ChatNotFoundError);
   expect(model.calls).toEqual([]);
 });
@@ -210,7 +235,7 @@ test('a reply finishes and is stored in full with no page connected', async () =
   const store = createMemoryStore();
   const pieces = ['One ', 'two ', 'three.'];
   const model = createScriptedModel({ pieces, pauseMilliseconds: 150 });
-  await open(store, model).start({ chatId: '1', text: 'Hello' });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   await vi.runAllTimersAsync();
   expect(reply(store, '1')).toMatchObject({
     text: 'One two three.',
@@ -228,7 +253,7 @@ test('fast pieces are saved together', async () => {
   const store = createMemoryStore();
   const pieces = Array.from({ length: 50 }, (_, index) => `${index} `);
   const model = createScriptedModel({ pieces, pauseMilliseconds: 1 });
-  await open(store, model).start({ chatId: '1', text: 'Hello' });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   await vi.advanceTimersByTimeAsync(99);
   await vi.runAllTimersAsync();
   const saves = store.calls.filter((name) => name === 'appendReplyText');
@@ -240,7 +265,7 @@ test('fast pieces are saved together', async () => {
 test('a piece is saved 100 ms after it arrives', async () => {
   const store = createMemoryStore();
   const model = createManualModel();
-  await open(store, model).start({ chatId: '1', text: 'Hello' });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   model.send('One ');
   await vi.advanceTimersByTimeAsync(60);
   model.send('two');
@@ -255,7 +280,7 @@ test('a piece is saved 100 ms after it arrives', async () => {
 test('pieces that arrive during a save wait for it and are saved together', async () => {
   const store = createMemoryStore();
   const model = createManualModel();
-  await open(store, model).start({ chatId: '1', text: 'Hello' });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   store.makeSlow(500);
   model.send('One ');
   await vi.advanceTimersByTimeAsync(200);
@@ -277,7 +302,7 @@ test('pages are told after the save', async () => {
   const store = createMemoryStore();
   const model = createManualModel();
   const replies = open(store, model);
-  const replyId = await replies.start({ chatId: '1', text: 'Hello' });
+  const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   store.makeSlow(500);
   const savedWhenTold: string[] = [];
   replies.subscribe(replyId, () => {
@@ -310,7 +335,7 @@ test('a page that asks for a reply not running here is told it is lost', () => {
 test('a NUL character does not lose the rest of the text', async () => {
   const store = createMemoryStore();
   const model = createScriptedModel({ pieces: ['One\0 t\0', '\0', 'wo'] });
-  await open(store, model).start({ chatId: '1', text: 'Hello' });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   await vi.runAllTimersAsync();
   expect(reply(store, '1')).toMatchObject({ text: 'One two', status: 'done' });
 });
@@ -319,7 +344,7 @@ test('a character split between pieces is saved whole', async () => {
   const store = createMemoryStore();
   const pieces = ['One \ud83d', '\ude00 two', ' \ud83d'];
   const model = createScriptedModel({ pieces, pauseMilliseconds: 150 });
-  await open(store, model).start({ chatId: '1', text: 'Hello' });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   await vi.runAllTimersAsync();
   expect(reply(store, '1').events.map((event) => event.payload)).toEqual([
     { text: 'One ' },
@@ -332,7 +357,7 @@ test('a character split between pieces is saved whole', async () => {
 test('half a character in the middle of the text is replaced', async () => {
   const store = createMemoryStore();
   const model = createScriptedModel({ pieces: ['a\ud83db\ude00c'] });
-  await open(store, model).start({ chatId: '1', text: 'Hello' });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   await vi.runAllTimersAsync();
   expect(reply(store, '1').text).toBe('a\uFFFDb\uFFFDc');
 });
@@ -341,7 +366,7 @@ test('stop ends the reply and keeps what arrived', async () => {
   const store = createMemoryStore();
   const model = createManualModel();
   const replies = open(store, model);
-  const replyId = await replies.start({ chatId: '1', text: 'Hello' });
+  const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   model.send('One ');
   await vi.advanceTimersByTimeAsync(150);
   model.send('two');
@@ -371,7 +396,7 @@ test('stop during a save keeps every piece', async () => {
   const store = createMemoryStore();
   const model = createManualModel();
   const replies = open(store, model);
-  const replyId = await replies.start({ chatId: '1', text: 'Hello' });
+  const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   store.makeSlow(500);
   model.send('One ');
   await vi.advanceTimersByTimeAsync(200);
@@ -390,11 +415,11 @@ test('a failed model ends the reply as failed', async () => {
   const refused = { status: 'failed', error: 'The API key was refused' } as const;
   const failing = createManualModel();
   const throwing = createManualModel();
-  await open(store, failing).start({ chatId: '1', text: 'Hello' });
+  await open(store, failing).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   failing.send('One');
   failing.end(refused);
   await vi.runAllTimersAsync();
-  await open(store, throwing).start({ chatId: '1', text: 'Hello' });
+  await open(store, throwing).start({ chatId: '1', text: 'Hello', sendId: 'send-2' });
   throwing.send('Two');
   throwing.end(new Error('broken'));
   await vi.runAllTimersAsync();
@@ -411,7 +436,7 @@ test('a failed save stops the reply and marks it failed', async () => {
   const store = createMemoryStore({ failAtCalls: [3] });
   const model = createManualModel();
   const replies = open(store, model);
-  const replyId = await replies.start({ chatId: '1', text: 'Hello' });
+  const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   model.send('One ');
   await vi.advanceTimersByTimeAsync(100);
   model.send('two');
@@ -432,7 +457,7 @@ test('text that arrives after a failed save is not saved', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const store = createMemoryStore({ failAtCalls: [2] });
   const model = createManualModel();
-  await open(store, model).start({ chatId: '1', text: 'Hello' });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   store.makeSlow(500);
   model.send('One ');
   await vi.advanceTimersByTimeAsync(200);
@@ -446,7 +471,7 @@ test('an end that cannot be saved is saved as failed', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const store = createMemoryStore({ failAtCalls: [3] });
   const model = createScriptedModel({ pieces: ['One'] });
-  await open(store, model).start({ chatId: '1', text: 'Hello' });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   await vi.runAllTimersAsync();
   expect(reply(store, '1')).toMatchObject({ text: 'One', status: 'failed', error: NOT_SAVED });
 });
@@ -460,7 +485,7 @@ test('a failed save that cannot be marked still tells the page', async () => {
   ]) {
     const store = createMemoryStore({ failAtCalls });
     const replies = open(store, createScriptedModel({ pieces: ['One'], pauseMilliseconds: 10 }));
-    const replyId = await replies.start({ chatId: '1', text: 'Hello' });
+    const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
     const listener = vi.fn();
     replies.subscribe(replyId, listener);
     await vi.runAllTimersAsync();
@@ -474,7 +499,7 @@ test('a stop whose end cannot be saved does not claim to have stopped', async ()
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const store = createMemoryStore({ failAtCalls: [2, 3] });
   const replies = open(store, createScriptedModel({ pauseMilliseconds: 10 }));
-  const replyId = await replies.start({ chatId: '1', text: 'Hello' });
+  const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   expect(await replies.stop(replyId)).toBe(false);
 });
 
@@ -492,7 +517,7 @@ test('no error text from the model or the database reaches a page or a saved mes
   for (const store of stores) {
     const model = createManualModel();
     const replies = open(store, model);
-    const replyId = await replies.start({ chatId: '1', text: 'Hello' });
+    const replyId = await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
     replies.subscribe(replyId, (lost) => told.push(lost));
     model.send(...pieces);
     model.end(secretError);
@@ -529,7 +554,7 @@ const pausedPieces = { pieces: ['One ', 'two ', 'three'], pauseMilliseconds: 150
 type Step = (replies: ReturnType<typeof createReplies>) => unknown;
 const wait = (milliseconds: number) => () => vi.advanceTimersByTimeAsync(milliseconds);
 const start = (chatId: string) => (replies: ReturnType<typeof createReplies>) =>
-  replies.start({ chatId, text: 'Hello' });
+  replies.start({ chatId, text: 'Hello', sendId: randomUUID() });
 const stop =
   (replyId: string, expected: boolean) =>
   async (replies: { stop: (id: string) => Promise<boolean> }) =>
@@ -601,14 +626,14 @@ test('reply lifecycle: a store that fails at any one call breaks no rule', async
   for (const failingCall of [2, 3, 4, 5]) {
     const store = createMemoryStore({ failAtCalls: [failingCall] });
     const replies = open(store, createScriptedModel(pausedPieces));
-    await replies.start({ chatId: '1', text: 'Hello' });
+    await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
     for (let step = 0; step < 10; step += 1) {
       await vi.advanceTimersByTimeAsync(75);
       expectLifecycleRules(store);
     }
     expect(store.calls.length).toBeGreaterThanOrEqual(failingCall);
     expect(reply(store, '1')).toMatchObject({ status: 'failed', error: NOT_SAVED });
-    await replies.start({ chatId: '1', text: 'Again' });
+    await replies.start({ chatId: '1', text: 'Again', sendId: 'send-2' });
     await vi.runAllTimersAsync();
     expect(reply(store, '2')).toMatchObject({ status: 'done', text: 'One two three' });
     expectLifecycleRules(store);
@@ -619,9 +644,11 @@ test('reply lifecycle: stopAll also stops a reply that is just starting', async 
   const store = createMemoryStore();
   store.makeSlow(50);
   const replies = open(store, createScriptedModel(pausedPieces));
-  const starting = replies.start({ chatId: '1', text: 'Hello' });
+  const starting = replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
   const stopping = replies.stopAll();
-  await expect(replies.start({ chatId: '1', text: 'Late' })).rejects.toThrow('shutting down');
+  await expect(replies.start({ chatId: '1', text: 'Late', sendId: 'send-2' })).rejects.toThrow(
+    'shutting down',
+  );
   await vi.runAllTimersAsync();
   await stopping;
   expect(reply(store, await starting).status).toBe('stopped');
