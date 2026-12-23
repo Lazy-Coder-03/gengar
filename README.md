@@ -6,7 +6,7 @@ The approved design is in [docs/design.md](docs/design.md).
 
 ## Working on it
 
-Needs Node 24.
+Needs Node 24 or newer. CI and the services on praho use 26.
 
 ```
 npm ci
