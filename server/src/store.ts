@@ -8,7 +8,8 @@ export type ChatSummary = { id: string; firstWords: string; createdAt: Date };
 /** Only replies have a status, an error, a model, an effort, a cost, events and tool calls. */
 export type ChatMessage = {
   id: string;
-  role: 'user' | 'assistant';
+  /** `clear` marks where the chat was cleared. It has no text. */
+  role: 'user' | 'assistant' | 'clear';
   text: string;
   status: ReplyStatus | null;
   error: string | null;
@@ -17,7 +18,7 @@ export type ChatMessage = {
   costUsd: number | null;
   /** The last event already in `text` and `toolCalls`. */
   lastEventNumber: number | null;
-  /** The id the page gave a user message. Null on replies, and on messages stored without one. */
+  /** The id the page gave a user message. Null on all others, and on messages stored without one. */
   sendId: string | null;
   createdAt: Date;
   /** In the order they were saved. */
@@ -108,6 +109,8 @@ export type Store = {
     earlier: EarlierMessage[];
     isRepeat: boolean;
   }>;
+  /** Ends the chat's session and marks the place. Every message stays. */
+  clearChat(chatId: string): Promise<void>;
   appendReplyText(replyId: string, text: string): Promise<number>;
   startToolCall(input: {
     replyId: string;
@@ -145,11 +148,7 @@ export function createStore(pool: Pool): Store {
     startReply({ chatId, text, sendId, model, effort }) {
       return inTransaction(pool, async (client) => {
         // The lock makes a second start in the same chat wait, and then find this reply running.
-        const chat = await client.query('select session_id from chats where id = $1 for update', [
-          chatId,
-        ]);
-        if (!chat.rows[0]) throw new ChatNotFoundError(`Chat ${chatId} does not exist`);
-        const sessionId = chat.rows[0].session_id ?? undefined;
+        const sessionId = await lockChat(client, chatId);
 
         // A message and its reply are stored together, so its reply is the next one in the chat.
         const repeated = await client.query(
@@ -168,15 +167,7 @@ export function createStore(pool: Pool): Store {
           return { userMessageId: id, replyId, sessionId, earlier: [], isRepeat: true };
         }
 
-        const running = await client.query(
-          "select id from messages where chat_id = $1 and status = 'running'",
-          [chatId],
-        );
-        if (running.rows[0]) {
-          const message = `Chat ${chatId} already has a reply running`;
-          throw new ChatBusyError(message, running.rows[0].id);
-        }
-
+        await refuseBusyChat(client, chatId);
         const earlier = sessionId === undefined ? await readEarlierMessages(client, chatId) : [];
         const userMessage = await client.query(
           `insert into messages (chat_id, role, text, send_id)
@@ -198,6 +189,22 @@ export function createStore(pool: Pool): Store {
       });
     },
 
+    clearChat(chatId) {
+      return inTransaction(pool, async (client) => {
+        await lockChat(client, chatId);
+        await refuseBusyChat(client, chatId);
+        // An empty chat has nothing to clear, and neither has one just cleared.
+        const cleared = await client.query(
+          `insert into messages (chat_id, role)
+           select chat_id, 'clear' from (
+             select chat_id, role from messages where chat_id = $1 order by id desc limit 1
+           ) as last where role <> 'clear' returning id`,
+          [chatId],
+        );
+        if (!cleared.rows[0]) return;
+        await client.query('update chats set session_id = null where id = $1', [chatId]);
+      });
+    },
     appendReplyText(replyId, text) {
       return inTransaction(pool, async (client) => {
         const eventNumber = await takeEventNumber(client, replyId);
@@ -359,13 +366,32 @@ function cleanJson(value: unknown): string {
   });
 }
 
-/** The end of the chat up to the limit, oldest first. Empty replies are left out. */
+/** Gives the chat's session. The lock is held until the transaction ends. */
+async function lockChat(client: PoolClient, chatId: string): Promise<string | undefined> {
+  const { rows } = await client.query('select session_id from chats where id = $1 for update', [
+    chatId,
+  ]);
+  if (!rows[0]) throw new ChatNotFoundError(`Chat ${chatId} does not exist`);
+  return rows[0].session_id ?? undefined;
+}
+
+async function refuseBusyChat(client: PoolClient, chatId: string) {
+  const { rows } = await client.query(
+    "select id from messages where chat_id = $1 and status = 'running'",
+    [chatId],
+  );
+  if (rows[0]) throw new ChatBusyError(`Chat ${chatId} already has a reply running`, rows[0].id);
+}
+
+/** The end of the chat up to the limit, from its last clear on, oldest first. Empty replies are left out. */
 async function readEarlierMessages(client: PoolClient, chatId: string): Promise<EarlierMessage[]> {
   const { rows } = await client.query(
     `select role, right(text, ($2 - length_after)::int) as text from (
        select id, role, text,
          sum(length(text)) over (order by id desc) - length(text) as length_after
-       from messages where chat_id = $1 and text <> ''
+       from messages where chat_id = $1 and text <> '' and id > coalesce(
+         (select max(id) from messages where chat_id = $1 and role = 'clear'), 0
+       )
      ) as message where length_after < $2 order by id`,
     [chatId, EARLIER_CHARACTERS],
   );

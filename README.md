@@ -94,6 +94,7 @@ Bodies are JSON. Field names are camelCase, event names are snake_case, and ever
 | `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }` |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, model?, effort? }`; 202 `{ replyId }` |
+| `POST /api/chats/:id/clear` | 204 once the chat is [cleared](#clearing) |
 | `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
 | `GET /api/tool-calls/:id` | 200 and one [step](#steps) with its whole input and result |
@@ -119,6 +120,10 @@ The last call answers 409 here, because the reply in development mode has ended 
 
 `model` is `sonnet`, `opus`, `haiku` or `fable`, and `effort` is `low`, `medium`, `high`, `xhigh` or `max`. Left out, they are `sonnet` and `medium`. They hold for this message only and are saved with its reply, so a page that keeps the last choice sends it each time. A repeat gives the first reply again, whatever model or effort it names. Each model name stands for the newest model of its line that the Agent SDK knows.
 
+### Clearing
+
+Clearing empties what the model holds of a chat and deletes nothing. The chat gets a message with role `clear` at that place, and the next message starts a new session that is told nothing from before it. A chat that is empty or was just cleared gets no second marker, so a page may ask again when no answer came.
+
 ### Messages
 
 A reply is a message too, and its `id` is the `replyId` of the event and stop routes:
@@ -142,7 +147,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 
 | Field | Holds |
 |---|---|
-| `role` | `user` or `assistant` |
+| `role` | `user`, `assistant`, or `clear` for the place where the chat was cleared, with an empty `text` and null in the fields of a reply |
 | `text` | the message, or what is saved of the reply so far |
 | `status` | `running`, `done`, `stopped`, `failed` or `interrupted` (cut off by a restart) |
 | `error` | why a `failed` reply failed, as a sentence |
@@ -225,7 +230,7 @@ A page keeps the steps by `id`: each step event adds its step, or replaces the o
 
 A page closes the connection when it gets `finished`; an `EventSource` left open would connect again and again. A stream that ends without `finished` was cut off: the login expired, the server is closing, or the events could not be read. The page then connects again and gives the last number it has, in the `Last-Event-ID` header or as `?after=<number>`, and gets the events after it. After an expired login the new connection is refused until the user logs in again, so the page reloads to log in and then continues from its last number. A reply runs on whether or not a page is connected.
 
-A `finished` event with no `id` means the reply's end could not be saved. Its chat keeps showing the reply as `running` until the next message is sent there: the server then saves the end first. While that still fails, the message is refused with 409.
+A `finished` event with no `id` means the reply's end could not be saved. Its chat keeps showing the reply as `running` until the next message is sent there or the chat is cleared: the server then saves the end first. While that still fails, the message or the clear is refused with 409.
 
 ### Refusals
 
@@ -237,7 +242,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply or step does not exist |
-| 409 | sending while the chat has a reply running, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |
+| 409 | sending or clearing while the chat has a reply running, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB |
 | 415 | a body that is not JSON by its `Content-Type` |
 | 500 | a failure on the server |

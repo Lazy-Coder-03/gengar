@@ -792,6 +792,7 @@ function openWithOneReply() {
   } as Partial<Store> as Store;
   const replies: Replies = {
     start: async () => '1',
+    clear: async () => {},
     stop: async () => true,
     subscribe: (_id, listener) => {
       listeners.add(listener);
@@ -1075,4 +1076,34 @@ databaseTest('a repeat that names another model gives the first reply again', as
   expect(model.calls).toHaveLength(1);
   const { messages } = (await app.inject(`/api/chats/${chatId}`)).json();
   expect(messages.at(-1)).toMatchObject({ id: replyId, model: 'opus', effort: 'high' });
+});
+
+databaseTest('a cleared chat goes on without what came before', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  await untilFinished(await send(app, chatId, 'My cat is called Pepper'));
+  const cleared = await post(app, `/api/chats/${chatId}/clear`);
+  expect(cleared.statusCode).toBe(204);
+  await untilFinished(await send(app, chatId, 'Who is Pepper?'));
+  expect(model.calls.at(-1)).toMatchObject({ text: 'Who is Pepper?', sessionId: undefined });
+  const { messages } = (await app.inject(`/api/chats/${chatId}`)).json();
+  expect(messages.map(({ role }: { role: string }) => role)).toEqual([
+    'user',
+    'assistant',
+    'clear',
+    'user',
+    'assistant',
+  ]);
+});
+
+databaseTest('clearing an unknown chat or one with a reply running is refused', async () => {
+  const { app } = open(endlessModel());
+  const chatId = await createChat(app);
+  await send(app, chatId);
+  const busy = await post(app, `/api/chats/${chatId}/clear`);
+  expect(busy.statusCode).toBe(409);
+  expect(busy.json()).toEqual({ error: 'This chat already has a reply running' });
+  expect((await post(app, '/api/chats/999/clear')).statusCode).toBe(404);
+  expect((await post(app, '/api/chats/x/clear')).statusCode).toBe(400);
 });

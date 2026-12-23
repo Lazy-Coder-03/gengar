@@ -138,6 +138,15 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
       return { ...known, earlier, isRepeat: false };
     },
+    async clearChat(chatId: string) {
+      await write('clearChat');
+      for (const [replyId, reply] of replies) {
+        if (reply.chatId === chatId && reply.status === 'running') {
+          throw new ChatBusyError('Busy', replyId);
+        }
+      }
+      sessionIds.set(chatId, '');
+    },
     async appendReplyText(replyId: string, text: string) {
       await writeReply('appendReplyText', replyId);
       const reply = runningReply(replyId);
@@ -982,6 +991,48 @@ test('a send that waits for another start is refused once the server shuts down'
   await Promise.all([stopping, ...refused]);
   expect(store.calls).toEqual(['startReply']);
   expect(model.calls).toHaveLength(0);
+});
+
+test('a clear waits for a start before it and is then refused', async () => {
+  const store = createMemoryStore();
+  store.makeSlow(50);
+  const replies = open(store, createScriptedModel({ pieces: ['One'] }));
+  const started = replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  const refused = expect(replies.clear('1')).rejects.toBeInstanceOf(ChatBusyError);
+  await vi.advanceTimersByTimeAsync(40);
+  expect(store.calls).toEqual(['startReply']);
+  await vi.advanceTimersByTimeAsync(60);
+  await started;
+  await refused;
+  expect(store.calls).toContain('clearChat');
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1')).toMatchObject({ status: 'done', text: 'One' });
+});
+
+test('a clear saves a lost end first, so its session does not come back', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // Both saves of the end fail.
+  const store = createMemoryStore({ failAtCalls: [3, 4] });
+  const end = { status: 'done', sessionId: 'session-1', totals } as const;
+  const model = createScriptedModel({ pieces: ['One'], end });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').status).toBe('running');
+
+  await replies.clear('1');
+  expect(reply(store, '1').status).toBe('done');
+  await replies.start({ chatId: '1', text: 'Again', sendId: 'send-2' });
+  await vi.runAllTimersAsync();
+  expect(model.calls.at(-1)?.sessionId).toBeUndefined();
+});
+
+test('a clear is refused once the server shuts down', async () => {
+  const store = createMemoryStore();
+  const replies = open(store, createScriptedModel());
+  await replies.stopAll();
+  await expect(replies.clear('1')).rejects.toBeInstanceOf(ShuttingDownError);
+  expect(store.calls).toEqual([]);
 });
 
 test('a stop whose end was stored without an answer has stopped', async () => {

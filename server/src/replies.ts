@@ -22,6 +22,8 @@ type NewMessage = { chatId: string; text: string; sendId: string } & Partial<Mod
 export type Replies = {
   /** A message sent again with its `sendId` gives the first reply again and calls no model. */
   start(message: NewMessage): Promise<string>;
+  /** Empties what the model holds of the chat. The next message starts a new session. */
+  clear(chatId: string): Promise<void>;
   /** False when the reply is not running here, or when its end could not be saved. */
   stop(replyId: string): Promise<boolean>;
   subscribe(replyId: string, listener: ReplyListener): () => void;
@@ -41,49 +43,58 @@ type LostEnd = { replyId: string; end: ModelEnd; isContentSaved: boolean };
 
 type ReplyStore = Pick<
   Store,
-  'startReply' | 'appendReplyText' | 'startToolCall' | 'finishToolCall' | 'finishReply'
+  | 'startReply'
+  | 'clearChat'
+  | 'appendReplyText'
+  | 'startToolCall'
+  | 'finishToolCall'
+  | 'finishReply'
 >;
 
 export class ShuttingDownError extends Error {}
 
 export function createReplies({ store, model }: { store: ReplyStore; model: Model }): Replies {
   const running = new Map<string, RunningReply>();
-  /** By chat, its newest start. */
-  const starting = new Map<string, Promise<unknown>>();
+  /** By chat, its newest start or clear. */
+  const changing = new Map<string, Promise<unknown>>();
   /** By chat, which has at most one reply stored as running. */
   const lostEnds = new Map<string, LostEnd>();
   let isShuttingDown = false;
 
   /**
-   * One start at a time in a chat. So a reply stored as running that is not in `running` has no
-   * start under way that could still run it.
+   * One start or clear at a time in a chat. So a reply stored as running that is not in `running`
+   * has no start under way that could still run it.
    */
-  async function start(message: NewMessage): Promise<string> {
+  async function inTurn<T>(chatId: string, change: () => Promise<T>): Promise<T> {
     if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
-    const { chatId } = message;
-    const before = starting.get(chatId);
-    const started = before ? before.then(() => startNow(message)) : startNow(message);
+    // Again after a wait, because the shutdown may have begun meanwhile.
+    const changeNow = async () => {
+      if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
+      return change();
+    };
+    const before = changing.get(chatId);
+    const started = before ? before.then(changeNow) : changeNow();
     const settled = started.then(
       () => {},
       () => {},
     );
-    starting.set(chatId, settled);
+    changing.set(chatId, settled);
     try {
       return await started;
     } finally {
-      if (starting.get(chatId) === settled) starting.delete(chatId);
+      if (changing.get(chatId) === settled) changing.delete(chatId);
     }
   }
 
   async function startNow(message: NewMessage): Promise<string> {
-    // Again, because it may have waited for another start.
-    if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
     const { chatId, text, sendId } = message;
     const choice = {
       model: message.model ?? DEFAULT_CHOICE.model,
       effort: message.effort ?? DEFAULT_CHOICE.effort,
     };
-    const saved = await startInStore({ chatId, text, sendId, ...choice });
+    const saved = await onFreeChat(chatId, () =>
+      store.startReply({ chatId, text, sendId, ...choice }),
+    );
     const { replyId, sessionId, earlier, isRepeat } = saved;
     if (isRepeat) {
       if (!running.has(replyId)) await endLeftover(chatId, replyId);
@@ -101,14 +112,13 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
   }
 
   /** A chat that is busy with a reply no longer running here gets that reply ended first. */
-  async function startInStore(message: Parameters<Store['startReply']>[0]) {
-    const { chatId } = message;
+  async function onFreeChat<T>(chatId: string, change: () => Promise<T>): Promise<T> {
     try {
-      return await store.startReply(message);
+      return await change();
     } catch (error) {
       if (!(error instanceof ChatBusyError) || running.has(error.replyId)) throw error;
       await endLeftover(chatId, error.replyId);
-      return store.startReply(message);
+      return change();
     }
   }
 
@@ -175,7 +185,10 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
   }
 
   return {
-    start,
+    start: (message) => inTurn(message.chatId, () => startNow(message)),
+
+    clear: (chatId) => inTurn(chatId, () => onFreeChat(chatId, () => store.clearChat(chatId))),
+
     stop,
 
     subscribe(replyId, listener) {
@@ -191,7 +204,7 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
 
     async stopAll() {
       isShuttingDown = true;
-      await Promise.all(starting.values());
+      await Promise.all(changing.values());
       await Promise.all([...running.keys()].map(stop));
     },
   };
