@@ -14,8 +14,15 @@ everything outside the markers.
 
 ## Layout
 <!-- idleflow:generated files -->
+- `.gitignore` — (describe)
+- `.idleflow/` — (describe)
+- `CLAUDE.md` — (describe)
 - `README.md` — what the project is, in one paragraph
 - `docs/` — design, decisions, research and session notes
+- `index.md` — (describe)
+- `prd.md` — (describe)
+- `progress.md` — (describe)
+- `vocabulary.md` — (describe)
 <!-- idleflow:end -->
 
 ## Run it
