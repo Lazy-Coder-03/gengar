@@ -33,6 +33,10 @@ class FakeEventSource extends EventTarget {
     );
   }
 
+  toolCall(kind: 'started' | 'finished', number: number) {
+    this.give(new MessageEvent(`tool_call_${kind}`, { data: '{}', lastEventId: `${number}` }));
+  }
+
   finished(lastEventId: string, payload: object) {
     this.give(new MessageEvent('finished', { data: JSON.stringify(payload), lastEventId }));
   }
@@ -180,6 +184,62 @@ test('reconnects from the last number', async () => {
 
   expect(shownText()).toBe('You could make soup.');
   expect(listener.onFinished).toHaveBeenCalledOnce();
+});
+
+test.each(['started', 'finished'] as const)('a tool call that %s counts', async (kind) => {
+  openStream();
+  current().open();
+  current().text(1, 'You ');
+  current().toolCall(kind, 2);
+  current().drop();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(current().address).toBe('/api/replies/3/events?after=2');
+
+  current().open();
+  current().toolCall(kind, 3);
+  current().finished('3', { status: 'failed', error: 'The end was lost' });
+  expect(listener.onText.mock.calls).toEqual([['You ']]);
+  expect(listener.onFinished).toHaveBeenCalledWith({
+    status: 'failed',
+    error: 'The end was lost',
+    saved: false,
+  });
+});
+
+test('a try that does not open within 20 seconds is a drop', async () => {
+  openStream();
+  const hanging = current();
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(current()).toBe(hanging);
+  expect(checkLogin).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(openConnections()).toHaveLength(0);
+  expect(checkLogin).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(connections).toHaveLength(2);
+
+  // The 20 seconds start again with each try, and end when it opens or drops.
+  await vi.advanceTimersByTimeAsync(10_000);
+  goOnline();
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(connections).toHaveLength(3);
+  current().open();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(connections).toHaveLength(3);
+  expect(checkLogin).toHaveBeenCalledOnce();
+});
+
+test('a try that dropped is not dropped again by its 20 seconds', async () => {
+  openStream();
+  for (const seconds of [1, 2, 4, 8]) {
+    current().drop();
+    await vi.advanceTimersByTimeAsync(seconds * 1000);
+  }
+  current().drop();
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(checkLogin).toHaveBeenCalledTimes(5);
+  expect(connections).toHaveLength(5);
+  expect(vi.getTimerCount()).toBe(1);
 });
 
 test('waits 1, 2, 4, 8, then 15 seconds, and 1 again after a new piece', async () => {
