@@ -5,7 +5,7 @@ import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildApp } from './app.ts';
 import { applyMigrations } from './migrate.ts';
-import { createScriptedModel, type Model } from './model.ts';
+import { createScriptedModel, type Model, type ModelCall } from './model.ts';
 import { createReplies, type Replies, type ReplyListener } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
 import { createStore, type ReplyEvent, type ReplyStatus, type Store } from './store.ts';
@@ -15,7 +15,6 @@ const url = testDatabaseUrlFrom(process.env);
 const databaseTest = test.skipIf(url === undefined);
 
 const origin = 'http://localhost';
-const slowPieces = { pieces: ['One ', 'two ', 'three ', 'four'], pauseMilliseconds: 130 };
 
 let pool: Pool;
 let dropSchema: () => Promise<void>;
@@ -46,6 +45,49 @@ function open(
   addChatRoutes(app, { store, replies, whyAgentCannotSend });
   apps.push(app);
   return { app, replies };
+}
+
+function endlessModel() {
+  return createScriptedModel({ pauseMilliseconds: 60_000 });
+}
+
+// Sends a piece only once the one before it is saved, so each piece is one event, however long
+// a save takes. It waits before the piece at `holdAt` until the test calls `release`.
+function openHeldReply(
+  holdAt: number,
+  pieces = ['One ', 'two ', 'three ', 'four'],
+  whyAgentCannotSend?: () => string | undefined,
+) {
+  const calls: ModelCall[] = [];
+  let release = () => {};
+  let pieceSaved = () => {};
+  const appendReplyText = store.appendReplyText;
+  store.appendReplyText = async (replyId, text) => {
+    const eventNumber = await appendReplyText(replyId, text);
+    pieceSaved();
+    return eventNumber;
+  };
+
+  const model: Model = {
+    async *reply(call) {
+      calls.push(call);
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+        call.signal.addEventListener('abort', () => resolve());
+      });
+      for (const [index, piece] of pieces.entries()) {
+        if (index === holdAt) await held;
+        if (call.signal.aborted) return { status: 'stopped' };
+        const saved = new Promise<void>((resolve) => {
+          pieceSaved = resolve;
+        });
+        yield piece;
+        await saved;
+      }
+      return { status: 'done' };
+    },
+  };
+  return { ...open(model, whyAgentCannotSend), calls, release: () => release() };
 }
 
 function post(app: FastifyInstance, path: string, payload?: object | string) {
@@ -252,7 +294,7 @@ databaseTest('checks what an id and an event number may be', async () => {
 });
 
 databaseTest('refuses to send without a key, with a login file, or on a busy chat', async () => {
-  const model = createScriptedModel(slowPieces);
+  const model = endlessModel();
   let refusal: string | undefined;
   const { app } = open(model, () => refusal);
   const chatId = await createChat(app);
@@ -280,9 +322,8 @@ databaseTest('refuses to send without a key, with a login file, or on a busy cha
 });
 
 databaseTest('a repeated send gives the first reply and stores one message', async () => {
-  const model = createScriptedModel({ pieces: ['One'], pauseMilliseconds: 100 });
   let refusal: string | undefined;
-  const { app } = open(model, () => refusal);
+  const { app, calls, release } = openHeldReply(0, ['One'], () => refusal);
   const chatId = await createChat(app);
   const message = { text: 'Hello', sendId: 'send-1' };
   const sendIn = (chat: string) => post(app, `/api/chats/${chat}/messages`, message);
@@ -290,13 +331,14 @@ databaseTest('a repeated send gives the first reply and stores one message', asy
   const [first, second] = await Promise.all([sendIn(chatId), sendIn(chatId)]);
   const { replyId } = first.json();
   expect((await store.readReply(replyId))?.status).toBe('running');
+  release();
   await untilFinished(replyId);
   for (const response of [first, second, await sendIn(chatId)]) {
     expect(response.statusCode).toBe(202);
     expect(response.json()).toEqual({ replyId });
   }
   expect(await store.readChat(chatId)).toHaveLength(2);
-  expect(model.calls).toHaveLength(1);
+  expect(calls).toHaveLength(1);
 
   refusal = 'There is no key';
   expect((await sendIn(chatId)).statusCode).toBe(503);
@@ -304,7 +346,7 @@ databaseTest('a repeated send gives the first reply and stores one message', asy
   const inOtherChat = await sendIn(await createChat(app));
   expect(inOtherChat.statusCode).toBe(202);
   expect(inOtherChat.json().replyId).not.toBe(replyId);
-  expect(model.calls).toHaveLength(2);
+  expect(calls).toHaveLength(2);
 });
 
 databaseTest('refuses a sendId that was used for another message', async () => {
@@ -327,7 +369,7 @@ databaseTest('refuses a sendId that was used for another message', async () => {
 });
 
 databaseTest('a reopened page goes on from the text it was given', async () => {
-  const { app } = open(createScriptedModel(slowPieces));
+  const { app, release } = openHeldReply(2);
   const address = await app.listen({ port: 0, host: '127.0.0.1' });
   const chatId = await createChat(app);
   const replyId = await send(app, chatId);
@@ -336,6 +378,7 @@ databaseTest('a reopened page goes on from the text it was given', async () => {
   const [user, reply] = (await app.inject(`/api/chats/${chatId}`)).json().messages;
   expect(user.lastEventNumber).toBeNull();
   expect(reply).toMatchObject({ id: replyId, status: 'running', lastEventNumber: 2 });
+  release();
   const path = `${address}/api/replies/${replyId}/events?after=${reply.lastEventNumber}`;
   const rest = await readEvents(path, Number.POSITIVE_INFINITY);
   expect(numbers(rest)).toEqual([3, 4, 5]);
@@ -344,7 +387,7 @@ databaseTest('a reopened page goes on from the text it was given', async () => {
 });
 
 databaseTest('stops a running reply once', async () => {
-  const { app } = open(createScriptedModel(slowPieces));
+  const { app } = open(endlessModel());
   const replyId = await send(app, await createChat(app));
   // The same reply, with its id written another way.
   const stopped = await post(app, `/api/replies/00${replyId}/stop`);
@@ -388,7 +431,7 @@ databaseTest('a finished reply replays and ends', async () => {
 });
 
 databaseTest('reconnecting gives the rest once, with no gap or repeat', async () => {
-  const { app } = open(createScriptedModel(slowPieces));
+  const { app, release } = openHeldReply(2);
   const address = await app.listen({ port: 0, host: '127.0.0.1' });
   for (const endsInBetween of [false, true]) {
     const replyId = await send(app, await createChat(app));
@@ -396,9 +439,14 @@ databaseTest('reconnecting gives the rest once, with no gap or repeat', async ()
     const first = await readEvents(path, 2);
     expect(numbers(first)).toEqual([1, 2]);
     expect((await store.readReply(replyId))?.status).toBe('running');
-    if (endsInBetween) await untilFinished(replyId);
+    if (endsInBetween) {
+      release();
+      await untilFinished(replyId);
+    }
 
-    const rest = await readEvents(path, Number.POSITIVE_INFINITY, { 'last-event-id': '2' });
+    const reading = readEvents(path, Number.POSITIVE_INFINITY, { 'last-event-id': '2' });
+    release();
+    const rest = await reading;
     expect(numbers(rest)).toEqual([3, 4, 5]);
     expect([...first, ...rest].map(({ data }) => data)).toEqual([
       { text: 'One ' },
@@ -411,7 +459,7 @@ databaseTest('reconnecting gives the rest once, with no gap or repeat', async ()
 });
 
 databaseTest('a page leaving never stops a reply', async () => {
-  const { app, replies } = open(createScriptedModel(slowPieces));
+  const { app, replies, release } = openHeldReply(1);
   const left = vi.fn();
   const subscribe = replies.subscribe;
   vi.spyOn(replies, 'subscribe').mockImplementation((replyId, listener) => {
@@ -426,6 +474,7 @@ databaseTest('a page leaving never stops a reply', async () => {
   await readEvents(`${address}/api/replies/${replyId}/events`, 1);
   await vi.waitFor(() => expect(left).toHaveBeenCalledTimes(1));
   expect((await store.readReply(replyId))?.status).toBe('running');
+  release();
   await untilFinished(replyId);
   const events = await store.readReplyEvents(replyId, 0);
   expect(events.map((event) => event.number)).toEqual([1, 2, 3, 4, 5]);
