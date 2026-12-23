@@ -7,10 +7,12 @@ const stylesheet = readFileSync(join(import.meta.dirname, 'message-list.css'), '
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/\s+/g, ' ');
 
+const wideRules = /@media \(min-width: 900px\) \{(.*?\}) \}/.exec(stylesheet)?.[1] ?? '';
+
 // What the first rule written with exactly this selector declares.
-function declared(selector: string): string {
+function declared(selector: string, rules = stylesheet): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(stylesheet)?.[1] ?? '';
+  return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(rules)?.[1] ?? '';
 }
 
 test('the list alone scrolls, and passes no scroll on to the page', () => {
@@ -35,4 +37,16 @@ test('a chat fades in', () => {
   expect(declared('.message-list-contents')).toContain(
     'animation: message-list-fade var(--motion-transition);',
   );
+  // It starts with the first thing the list shows.
+  expect(declared('.message-list-contents:empty')).toContain('animation: none;');
+});
+
+test('a link reached with the keyboard stops above "Go to latest"', () => {
+  expect(declared('.message-list')).toContain(
+    'scroll-padding-bottom: calc(2.75rem + 2 * var(--space-12));',
+  );
+});
+
+test('beside the chat list, a scrollbar leaves the column centred', () => {
+  expect(declared('.message-list', wideRules)).toContain('scrollbar-gutter: stable both-edges;');
 });

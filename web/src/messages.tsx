@@ -16,12 +16,13 @@ export function Message({ role, children }: MessageProps) {
   );
 }
 
-// A button that leaves the page on its press would take the focus with it.
+// A button that leaves the page on its press would take the focus with it. These buttons are shown
+// inside MessageList, whose focusable box is `.message-list`.
 function keepFocusInList(event: MouseEvent) {
   event.currentTarget.closest<HTMLElement>('.message-list')?.focus();
 }
 
-function Failure({ sentence }: { sentence: string }) {
+function FailureLine({ sentence }: { sentence: string }) {
   return (
     <p className="messages-failure" role="alert">
       <AlertMark />
@@ -71,11 +72,11 @@ export function ReplyStatus({ message, connectionLost, onNewChat }: ReplyStatusP
   if (status === 'interrupted') {
     return <p className="messages-status">Cut off when the server restarted.</p>;
   }
-  if (status === 'failed') return <Failure sentence={failureSentence(message)} />;
+  if (status === 'failed') return <FailureLine sentence={failureSentence(message)} />;
   if (status === 'end-not-saved') {
     return (
       <>
-        <Failure sentence="The reply could not be saved. This chat takes no new message until the server restarts. A new chat works." />
+        <FailureLine sentence="The reply could not be saved. This chat takes no new message until the server restarts. A new chat works." />
         <NewChatButton onNewChat={onNewChat} />
       </>
     );
@@ -122,7 +123,7 @@ export function ChatState({ state, onRetry, onNewChat }: ChatStateProps) {
   if (state === 'not-loaded') {
     return (
       <>
-        <Failure sentence="This chat did not load." />
+        <FailureLine sentence="This chat did not load." />
         <button type="button" className="quiet-button messages-button" onClick={retry}>
           Try again
         </button>

@@ -18,6 +18,15 @@
   overscroll-behavior: contain;
   /* The list places itself; the browser's anchoring would look like the owner scrolling. */
   overflow-anchor: none;
+  /* A link reached with the keyboard stops above "Go to latest", not behind it. */
+  scroll-padding-bottom: calc(2.75rem + 2 * var(--space-12));
+}
+
+/* The title and the ledge are centred in the whole pane, so a scrollbar takes room on both sides. */
+@media (min-width: 900px) {
+  .message-list {
+    scrollbar-gutter: stable both-edges;
+  }
 }
 
 /* The list cuts off what reaches past it, so the ring is drawn inside. */
@@ -35,6 +44,11 @@
   margin: 0 auto;
   padding: var(--space-16) var(--space-16) var(--space-24);
   animation: message-list-fade var(--motion-transition);
+}
+
+/* A loading chat shows nothing at first; the fade starts with the first thing it shows. */
+.message-list-contents:empty {
+  animation: none;
 }
 
 @keyframes message-list-fade {
