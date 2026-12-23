@@ -77,7 +77,25 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 5. The agent has its own config folder with no subscription login. When credit runs out it stops and says so.
 6. The key has its own Console workspace with a monthly limit.
 
-Known limit: `sayantan` has passwordless sudo, so this prevents accidents, not a session that deliberately uses sudo to read the key.
+7. Coding sessions cannot use sudo or Docker, so they cannot read the key file that way either. A test proves both.
+
+## Commands and sudo
+
+Gengar works like Claude Code's auto mode, using the Agent SDK's own `auto` permission mode.
+
+| Kind of command | Example | What happens |
+|---|---|---|
+| Safe | read a log, git status, disk space | Runs. Shown as a folded step |
+| Routine change | edit a project file, install a project package | Auto mode checks it, then it runs. Blocked if it looks wrong |
+| Risky | most sudo commands, deletes, sending to a person, anything on a protected service | Waits for a tap on Allow or Deny |
+
+- **Every command is explained in plain words**, sudo or not: what it does, what it changes, and whether it can be undone. The exact command is always shown under the explanation.
+- The explanation is written by a separate small model call that sees only the command, not the chat. A web page or message that tricks the agent can't also write a comforting explanation. For commands that run by themselves it is written when the step is opened, to save credit. For a card it is there before the buttons.
+- **Gengar has sudo through a small root helper, not free sudo.** The `gengar` Linux user has no sudo rights itself. The helper runs a short fixed list of read-only commands at once (service status, logs, disk). Everything else needs an approval made by a tap in the page, valid for that exact command, once, for 5 minutes.
+- Protected services (cloudflared, tailscale, n8n and Docker, whatsapp-connect-mcp, mac-alert-receiver) always need a tap and show a warning.
+- "Always allow this" can be set for a non-sudo command from its card, and undone in settings. It is never offered for sudo.
+- Every command, its explanation, the decision and the result are saved in Postgres.
+- Coding sessions have no sudo: the helper starts them with `no-new-privileges`, and without access to Docker.
 
 ## Connectors and skills pages (step 2)
 
@@ -98,8 +116,8 @@ Stack (my call): TypeScript for server and page, React with Vite, Postgres with 
 ## Build order
 
 1. Sun 27 Dec: Postgres, agent server, plain chat page, Cloudflare login and tunnel route. The login comes first because I'll be away from praho's network. It changes cloudflared, so it needs a yes first.
-2. Mon 28: accordions, commands, model and effort, clear, compact, 1-hour cache.
-3. Tue 29: session helper, key-separation tests, coding sessions.
+2. Mon 28: auto mode with command explanations and approval cards, accordions, commands, model and effort, clear, compact, 1-hour cache.
+3. Tue 29: root helper for sudo, session helper, key-separation tests, coding sessions.
 4. Wed 30: sessions panel with chat view, typing into sessions.
 5. Thu 31: history import, search, nightly backup.
 6. After: terminal view, connectors page, skills page.
