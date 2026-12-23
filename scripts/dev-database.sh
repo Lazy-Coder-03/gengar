@@ -45,8 +45,8 @@ start() {
       --env POSTGRES_USER=gengar \
       --env POSTGRES_DB=gengar \
       --env POSTGRES_HOST_AUTH_METHOD=trust \
-      --volume gengar-dev-pg-data:/var/lib/postgresql/data \
-      pgvector/pgvector:pg17 >/dev/null
+      --volume gengar-dev-pg16-data:/var/lib/postgresql/data \
+      pgvector/pgvector:pg16 >/dev/null
   fi
   wait_until_ready
   create_test_database
