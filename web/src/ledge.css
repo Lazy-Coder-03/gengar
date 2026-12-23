@@ -25,7 +25,10 @@
   overflow: hidden;
   background: color-mix(in srgb, var(--color-lamp) 60%, var(--color-ledge));
   opacity: 0;
-  transition: opacity var(--motion-feedback);
+  /* The colour changes once the strip is dark, so a lost connection's end shows no flash. */
+  transition:
+    opacity var(--motion-feedback),
+    background-color 0s 180ms;
 }
 
 .ledge-lamp-band {
@@ -40,6 +43,7 @@
 .ledge[data-lamp="running"] .ledge-lamp,
 .ledge[data-lamp="lost"] .ledge-lamp {
   opacity: 1;
+  transition: opacity var(--motion-feedback);
   transform-origin: right;
   animation: ledge-lamp-light var(--motion-feedback);
 }

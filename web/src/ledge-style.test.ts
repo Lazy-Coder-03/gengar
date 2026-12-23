@@ -38,24 +38,32 @@ test('the action of a notice has the colours of the ledge', () => {
   expect(action).toContain('color: var(--color-ledge-text);');
 });
 
+// A motion token holds a duration and an easing, so only the shorthand can take it.
+test('no rule sets a duration alone', () => {
+  expect(stylesheet).not.toMatch(/(transition|animation)-duration/);
+});
+
 test.each([
   '.ledge .ledge-button[aria-disabled="false"]:hover',
   '.ledge .ledge-button[aria-disabled="false"]:active',
-  '.ledge .quiet-button:hover',
-  '.ledge .quiet-button:active',
-])('%s answers at once', (selectors) => {
-  // A motion token holds a duration and an easing, so only the shorthand can take it.
-  expect(stylesheet).not.toMatch(/(transition|animation)-duration/);
+])('%s changes the colour at once', (selectors) => {
   expect(declared(selectors)).toContain('background: color-mix(');
-  if (!selectors.includes('quiet-button')) {
-    expect(declared(selectors)).toContain('transition: background-color var(--motion-instant);');
-  }
+  expect(declared(selectors)).toContain('transition: background-color var(--motion-instant);');
 });
+
+test.each(['.ledge .quiet-button:hover', '.ledge .quiet-button:active'])(
+  '%s changes the colour',
+  (selectors) => {
+    expect(declared(selectors)).toContain('background: color-mix(');
+  },
+);
 
 test('the edge keeps its colour while it fades out', () => {
   expect(declared('.ledge-lamp')).toContain('background: color-mix(');
   expect(declared('.ledge-lamp-band')).toContain('display: none;');
   expect(declared('.ledge[data-lamp="lost"] .ledge-lamp')).toContain('background: transparent;');
+  expect(declared('.ledge-lamp')).toContain('background-color 0s 180ms');
+  expect(declared(lit)).toContain('transition: opacity var(--motion-feedback);');
 });
 
 test('the edge is lit from the right once, from sending on', () => {
