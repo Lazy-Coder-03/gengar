@@ -117,7 +117,7 @@ Files are in `web/src/`, set by the plan. No component library.
 - **Chat list** — name, New chat, rows. One component, in a modal `<dialog>` below 900 px and in a column above.
 - **Quiet button** — `selected` background, `text`, weight 500: Try again, Go to latest.
 
-Every control: hover and pressed go one step up in background; focus-visible is a 2 px ring, 2 px away, `link` on the page and `ledge-text` on the ledge; a control that cannot be used keeps its text above 4.5:1.
+Every control: hover and pressed go one step up in background; focus-visible is a 2 px ring, 2 px away, `link` on the page and `ledge-text` on the ledge (the message field has its ring at its edge, 8 px from the text); a control that cannot be used keeps its text above 4.5:1.
 
 **Copy:** plain sentences: what happened, then what to do. Buttons name the act and keep that name throughout. The page calls things "chat", "message" and "reply".
 
