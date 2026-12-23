@@ -4,7 +4,13 @@ import { Pool, type PoolClient } from 'pg';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { applyMigrations } from './migrate.ts';
 import type { ModelTotals } from './model.ts';
-import { ChatBusyError, ChatNotFoundError, createStore, type Store } from './store.ts';
+import {
+  ChatBusyError,
+  ChatNotFoundError,
+  createStore,
+  SendIdReusedError,
+  type Store,
+} from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
 
 const url = testDatabaseUrlFrom(process.env);
@@ -204,6 +210,28 @@ databaseTest('a repeated send gives back the first message and stores nothing', 
   const inOtherChat = await store.startReply({ ...input, chatId: otherChatId });
   expect(inOtherChat.isRepeat).toBe(false);
   expect(inOtherChat.replyId).not.toBe(first.replyId);
+});
+
+databaseTest('a sendId used again for another text is refused', async () => {
+  const input = messageIn(await store.createChat(), 'Hello');
+  const { replyId } = await store.startReply(input);
+  const other = { ...input, text: 'hello' };
+  const whileRunning = await readAllTables();
+  await expect(store.startReply(other)).rejects.toBeInstanceOf(SendIdReusedError);
+  expect(await readAllTables()).toEqual(whileRunning);
+
+  await store.finishReply({ replyId, status: 'done' });
+  const afterTheEnd = await readAllTables();
+  await expect(store.startReply(other)).rejects.toBeInstanceOf(SendIdReusedError);
+  expect(await readAllTables()).toEqual(afterTheEnd);
+  expect(await store.startReply(input)).toMatchObject({ replyId, isRepeat: true });
+});
+
+// Postgres gets half a character as U+FFFD, so the stored text is not the one the page sent.
+databaseTest('a repeated text with half a character is still a repeat', async () => {
+  const input = messageIn(await store.createChat(), 'One \ud83d');
+  const { replyId } = await store.startReply(input);
+  expect(await store.startReply(input)).toMatchObject({ replyId, isRepeat: true });
 });
 
 databaseTest('two identical sends at once store one message', async () => {

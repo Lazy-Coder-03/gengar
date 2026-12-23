@@ -28,10 +28,11 @@ type Session = { sessionId: string; totals: ModelTotals };
 
 export class ChatNotFoundError extends Error {}
 export class ChatBusyError extends Error {}
+export class SendIdReusedError extends Error {}
 
 export type Store = {
   createChat(): Promise<string>;
-  /** A repeat of a `sendId` in its chat stores nothing and gives the first ids again. */
+  /** A message sent again with its `sendId` stores nothing and gives the first ids again. */
   startReply(input: {
     chatId: string;
     text: string;
@@ -87,14 +88,18 @@ export function createStore(pool: Pool): Store {
 
         // A message and its reply are stored together, so its reply is the next one in the chat.
         const repeated = await client.query(
-          `select id, (select min(reply.id) from messages as reply
+          // The texts are compared here, because Postgres stores half a character as another one.
+          `select id, text = $3 as has_same_text, (select min(reply.id) from messages as reply
              where reply.chat_id = $1 and reply.id > message.id
            ) as reply_id
            from messages as message where chat_id = $1 and send_id = $2`,
-          [chatId, sendId],
+          [chatId, sendId, text],
         );
         if (repeated.rows[0]) {
-          const { id, reply_id: replyId } = repeated.rows[0];
+          const { id, reply_id: replyId, has_same_text: hasSameText } = repeated.rows[0];
+          if (!hasSameText) {
+            throw new SendIdReusedError(`Chat ${chatId} has another message with this sendId`);
+          }
           return { userMessageId: id, replyId, sessionId, isRepeat: true };
         }
 
