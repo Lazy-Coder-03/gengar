@@ -90,6 +90,18 @@ test('a chat whose title is not known yet leaves the document title as the name 
   expect(document.title).toBe('Gengar');
 });
 
+test('the document title drops the chat when a new chat is opened', () => {
+  const { rerender } = render(frame());
+  rerender(frame({ isNewChat: true }));
+  expect(document.title).toBe('Gengar');
+});
+
+test('the glyph is left to the button that names it', () => {
+  render(frame());
+  const button = screen.getByRole('button', { name: 'Open the chat list' });
+  expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+});
+
 test('one hidden status line holds the announcement', () => {
   const { rerender } = render(frame({ announcement: 'Replying' }));
   const status = screen.getByRole('status');

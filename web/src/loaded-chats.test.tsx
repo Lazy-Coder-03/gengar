@@ -109,6 +109,32 @@ test('an ended login is reported and leaves the list as it was', async () => {
   expect(result.current).toMatchObject({ status: 'loaded', chats: [garden], refreshFailed: false });
 });
 
+test('the callback of the latest render is the one that is told', async () => {
+  const api = { listChats: vi.fn(async () => loginEnded) } as unknown as Api;
+  const first = vi.fn();
+  const latest = vi.fn();
+  const { result, rerender } = renderHook((onLoginEnded) => useLoadedChats(api, onLoginEnded), {
+    initialProps: first,
+  });
+  await act(async () => {});
+  first.mockClear();
+  rerender(latest);
+  await act(async () => result.current.reload());
+  expect(latest).toHaveBeenCalledTimes(1);
+  expect(first).not.toHaveBeenCalled();
+});
+
+test('another Api is loaded from at once', async () => {
+  const first = { listChats: async () => loaded(garden) } as unknown as Api;
+  const other = { listChats: async () => loaded(gate) } as unknown as Api;
+  const { result, rerender } = renderHook((api) => useLoadedChats(api, () => {}), {
+    initialProps: first,
+  });
+  await act(async () => {});
+  await act(async () => rerender(other));
+  expect(result.current.chats).toEqual([gate]);
+});
+
 test('the list loads in strict mode, which runs the first load twice', async () => {
   const { answer, listChats, result } = setUp(true);
   expect(listChats).toHaveBeenCalledTimes(2);

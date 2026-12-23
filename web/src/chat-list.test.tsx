@@ -148,6 +148,8 @@ test('loading shows nothing for 300 ms and then five skeleton rows', () => {
   expect(screen.queryByText(/No chats yet/)).toBeNull();
   act(() => vi.advanceTimersByTime(1));
   expect(skeletonRows(container)).toBe(5);
+  // The grey blocks say nothing, so they are not read out.
+  expect(screen.queryByRole('list')).toBeNull();
 });
 
 test('the wait for the skeleton rows ends with the loading', () => {
@@ -270,6 +272,7 @@ test('opening shows a modal dialog, focuses New chat and adds no history entry',
   const { dialog, showModal } = openDrawer(onClose);
   expect(showModal).toHaveBeenCalled();
   expect(dialog.open).toBe(true);
+  expect(screen.getByRole('dialog', { name: 'Chat list' })).toBe(dialog);
   expect(document.activeElement?.textContent).toBe('New chat');
   expect(window.history.length).toBe(entries);
   expect(onClose).not.toHaveBeenCalled();
