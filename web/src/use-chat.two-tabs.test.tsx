@@ -532,6 +532,7 @@ function textsIn(text: string) {
   return [text, ...text.split('\n')];
 }
 
+// Seed 81 fails: a first message typed again in a second new chat can be stored in both (#49).
 const SEEDS = Array.from({ length: 80 }, (_, at) => at + 1);
 
 test.each(SEEDS)(
