@@ -1,3 +1,4 @@
+import { Socket } from 'node:net';
 import { Pool, type PoolClient } from 'pg';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { applyMigrations } from './migrate.ts';
@@ -523,16 +524,37 @@ databaseTest('finishing a tool call waits for the reply before touching the call
 databaseTest('a lost connection fails the operation and the next one works', async () => {
   const replyId = await startReply();
   const before = await readAllTables();
+  const socket = new Socket();
+  const losingPool = new Pool({
+    connectionString: url,
+    options: pool.options.options,
+    stream: () => socket,
+  });
   const other = await pool.connect();
   try {
     await other.query('begin');
     await other.query('select id from messages where id = $1 for update', [replyId]);
-    const appending = expect(store.appendReplyText(replyId, 'lost')).rejects.toThrow();
-    await pool.query('select pg_terminate_backend($1)', [await connectionBlockedBy(other)]);
+    const appending = expect(
+      createStore(losingPool).appendReplyText(replyId, 'lost'),
+    ).rejects.toThrow('terminated');
+    await connectionBlockedBy(other);
+    socket.destroy();
     await appending;
   } finally {
     other.release(true);
+    await losingPool.end();
   }
   expect(await readAllTables()).toEqual(before);
   expect(await store.appendReplyText(replyId, 'kept')).toBe(1);
+});
+
+databaseTest('operations leave no listeners on the connections they return', async () => {
+  const replyId = await startReply();
+  await store.appendReplyText(replyId, 'One. ');
+  const client = await pool.connect();
+  try {
+    expect(client.listenerCount('error')).toBe(0);
+  } finally {
+    client.release();
+  }
 });
