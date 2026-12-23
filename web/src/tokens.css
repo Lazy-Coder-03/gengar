@@ -19,6 +19,8 @@
   --color-lamp: #f4be4f;
   --color-on-lamp: #122125;
   --color-scrim: rgb(8 20 24 / 0.5);
+  /* The ledge sets this to its own text colour: a link's colour hardly shows on it. */
+  --color-focus-ring: var(--color-link);
 
   --space-4: 4px;
   --space-8: 8px;
@@ -103,8 +105,15 @@ body {
   height: 100%;
 }
 
+/* The pressed colour answers a tap, so the browser's own flash is left out. */
+a,
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
 :focus-visible {
-  outline: 2px solid var(--color-link);
+  outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
 
@@ -131,9 +140,15 @@ body {
   transition: background-color var(--motion-instant);
 }
 
-.quiet-button:hover,
 .quiet-button:active {
   background: var(--color-line);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .quiet-button:hover {
+    background: var(--color-line);
+  }
 }
 
 .skeleton {
