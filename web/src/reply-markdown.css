@@ -2,7 +2,7 @@
   overflow-wrap: break-word;
 }
 
-.reply-markdown :is(p, ul, ol, blockquote, pre, .reply-markdown-table) {
+.reply-markdown :is(p, ul, ol, blockquote, pre) {
   margin: 0 0 var(--space-12);
 }
 
@@ -73,6 +73,7 @@
 }
 
 .reply-markdown-table {
+  margin-bottom: var(--space-12);
   overflow-x: auto;
 }
 
