@@ -76,6 +76,8 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
   }
 
   async function startNow({ chatId, text, sendId }: NewMessage): Promise<string> {
+    // Again, because it may have waited for another start.
+    if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
     const settings = { model: MODEL, effort: EFFORT };
     const saved = await startInStore({ chatId, text, sendId, ...settings });
     const { replyId, sessionId, earlier, isRepeat } = saved;

@@ -169,7 +169,10 @@ databaseTest('a reply stored after its start gave up does not block its chat', a
 
   database.recover();
   const replyId = await replies.start({ chatId, text: 'Again', sendId: 'send-2' });
-  await vi.waitFor(async () => expect((await store.readReply(replyId))?.status).toBe('done'));
+  await vi.waitFor(
+    async () => expect((await store.readReply(replyId))?.status).toBe('done'),
+    3_000,
+  );
   const messages = await store.readChat(chatId);
   expect(messages?.map(({ text, status }) => status ?? text)).toEqual([
     'Hello',

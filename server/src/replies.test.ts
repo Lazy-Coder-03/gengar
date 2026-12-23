@@ -9,7 +9,7 @@ import {
   type ToolCallFinished,
   type ToolCallStarted,
 } from './model.ts';
-import { createReplies } from './replies.ts';
+import { createReplies, ShuttingDownError } from './replies.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
@@ -964,6 +964,24 @@ test('a send does not end a reply whose start is still under way', async () => {
   await refused;
   await vi.runAllTimersAsync();
   expect(reply(store, '1')).toMatchObject({ status: 'done', text: 'One' });
+});
+
+test('a send that waits for another start is refused once the server shuts down', async () => {
+  const store = createMemoryStore({ failAtCalls: [1] });
+  store.makeSlow(50);
+  const model = createScriptedModel();
+  const replies = open(store, model);
+  const first = replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  const second = replies.start({ chatId: '1', text: 'Again', sendId: 'send-2' });
+  const refused = [
+    expect(first).rejects.toThrow('The database is gone'),
+    expect(second).rejects.toBeInstanceOf(ShuttingDownError),
+  ];
+  const stopping = replies.stopAll();
+  await vi.runAllTimersAsync();
+  await Promise.all([stopping, ...refused]);
+  expect(store.calls).toEqual(['startReply']);
+  expect(model.calls).toHaveLength(0);
 });
 
 test('a stop whose end was stored without an answer has stopped', async () => {
