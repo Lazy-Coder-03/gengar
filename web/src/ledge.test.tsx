@@ -82,6 +82,8 @@ test('text ready: the lamp is on Send and a press sends', () => {
   expect(cannotPress()).toBe(false);
   expect(lamp()).toBe('send');
   expect(field().readOnly).toBe(false);
+  // The stylesheet sizes the field from this copy of its text.
+  expect(field().parentElement?.dataset.text).toBe('hello');
   fireEvent.click(mainButton());
   expect(props.onSend).toHaveBeenCalledOnce();
 });
@@ -218,6 +220,8 @@ test('a double tap never stops', () => {
 
 test('a double tap never stops: a late Stop does not send', () => {
   const { props, change } = renderLedge({ text: 'half', phase: 'running' });
+  change({ phase: 'stopping' });
+  wait(400);
   change({ phase: 'idle' });
   fireEvent.click(mainButton());
   wait(399);
