@@ -47,6 +47,14 @@ check "a dry run changes nothing" nothing_installed
 check "a dry run says so" says "Nothing was changed."
 check "a dry run lists the service" says "would: write the service file"
 
+echo "== a database of the same name, made by hand"
+sudo -u postgres createdb gengar
+check "setup stops" refuses setup
+check "it says why" says "which this script did not make"
+check "undo does not delete it" refuses undo --delete-data
+check "it is still there" sudo -u postgres psql -d gengar -c 'select 1' -o /dev/null
+sudo -u postgres dropdb gengar
+
 echo "== first run, no key yet"
 setup
 check "it says the key file is missing" says "/etc/gengar/api-key does not exist"

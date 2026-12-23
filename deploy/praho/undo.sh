@@ -18,14 +18,14 @@ done
 need_root
 cd /
 
-owner=''
+database=''
 role=no
 if [[ $delete_data == yes ]]; then
   # Before anything is deleted, so a Postgres that is down stops this at once.
-  owner=$(database_owner)
+  database=$(database_state)
   if role_exists; then role=yes; fi
-  if [[ -n $owner && $owner != gengar && $owner != postgres ]]; then
-    fail "the database gengar belongs to $owner, so it is not this one's"
+  if [[ $database == other ]]; then
+    fail "the database gengar was not made by setup.sh, so it is not deleted"
   fi
 fi
 
@@ -55,7 +55,7 @@ if [[ -f $settings_file ]]; then
 fi
 
 if [[ $delete_data == yes ]]; then
-  if [[ -n $owner ]]; then
+  if [[ -n $database ]]; then
     change "delete the database gengar and every chat in it" runuser -u postgres -- dropdb gengar
   fi
   if [[ $role == yes ]]; then

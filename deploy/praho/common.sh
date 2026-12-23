@@ -10,6 +10,9 @@ install_directory=/opt/gengar
 restart_marker=$install_directory/restart-needed
 unit_file=/etc/systemd/system/gengar.service
 
+# Written on the database when setup.sh creates it, to tell it from one made by hand.
+database_mark='Gengar, made by setup.sh'
+
 dry_run=no
 change_count=0
 
@@ -58,8 +61,16 @@ role_exists() {
   [[ $found == 1 ]]
 }
 
-# Prints the owner's name, or nothing when there is no such database.
-database_owner() {
-  ask_postgres postgres "select pg_get_userbyid(datdba) from pg_database where datname = 'gengar'" ||
+# Prints: gengar when the database is ready, unfinished when setup.sh made it and stopped before
+# handing it over, other when it is someone else's, or nothing when there is none.
+database_state() {
+  ask_postgres postgres "
+    select case
+      when shobj_description(oid, 'pg_database') is distinct from '$database_mark' then 'other'
+      when pg_get_userbyid(datdba) = 'gengar' then 'gengar'
+      when pg_get_userbyid(datdba) = 'postgres' then 'unfinished'
+      else 'other'
+    end
+    from pg_database where datname = 'gengar'" ||
     fail "Postgres does not answer"
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs Gengar's web app and agent server on praho, or updates it to this checkout's commit.
 # Run it again at any time: it changes only what differs. --dry-run lists the changes.
-# shellcheck disable=SC2317 # it cannot see the functions called through change and trap
+# shellcheck disable=SC2317,SC2329 # it cannot see the functions called through change and trap
 set -euo pipefail
 
 directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -36,7 +36,7 @@ for name in public_url access_team_url access_audience allowed_email; do
   [[ -n ${!name} ]] || fail "--${name//_/-} is missing. $usage"
 done
 
-owner='' commit='' release='' new_unit=''
+owner='' commit='' release='' previous_release='' new_unit=''
 temporary_paths=()
 
 clean_up() {
@@ -117,12 +117,15 @@ finish_database() {
 # one that still belongs to postgres is unfinished.
 set_up_database() {
   local database
-  database=$(database_owner)
+  database=$(database_state)
   case $database in
     gengar) return ;;
-    postgres) ;;
-    '') change "create the Postgres database gengar" runuser -u postgres -- createdb gengar ;;
-    *) fail "there is another database named gengar already, owned by $database" ;;
+    unfinished) ;;
+    '')
+      change "create the Postgres database gengar" \
+        runuser -u postgres -- createdb gengar "$database_mark"
+      ;;
+    *) fail "there is another database named gengar already, which this script did not make" ;;
   esac
   change "add the vector extension to it and give it to the role gengar, which alone can connect" \
     finish_database
@@ -199,18 +202,24 @@ use_release() {
   ln --symbolic --force --no-dereference "$release" "$install_directory/current"
 }
 
-# Keeps the release in use and the one before it.
 set_up_release() {
-  local previous old
   if [[ ! -d $release ]]; then
     change "build commit $commit as $owner and install it in $release" install_release
   fi
-  previous=$(readlink "$install_directory/current" 2>/dev/null || true)
-  [[ $previous != "$release" ]] || return 0
+  previous_release=$(readlink "$install_directory/current" 2>/dev/null || true)
+  [[ $previous_release != "$release" ]] || return 0
   note_restart
   change "make $commit the release in use" use_release
+}
+
+# Only after a restart, since the service may run from an older release until then. Keeps the
+# release in use and the one before it.
+delete_old_releases() {
+  local old
+  # When this run did not switch releases, it cannot tell which one came before.
+  [[ -n $previous_release && $previous_release != "$release" ]] || return 0
   for old in "$install_directory"/releases/*; do
-    if [[ -d $old && $old != "$release" && $old != "$previous" ]]; then
+    if [[ -d $old && $old != "$release" && $old != "$previous_release" ]]; then
       change "delete the old release $old" rm --recursive "$old"
     fi
   done
@@ -263,6 +272,7 @@ start_service() {
   fi
   if [[ -e $restart_marker ]] || ! systemctl is-active --quiet gengar; then
     change "start the service with the current release and settings" restart_service
+    delete_old_releases
   fi
   if ! systemctl is-enabled --quiet gengar 2>/dev/null; then
     change "start the service at every boot" systemctl enable --quiet gengar
