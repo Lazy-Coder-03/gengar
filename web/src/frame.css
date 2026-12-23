@@ -72,17 +72,17 @@
   white-space: nowrap;
 }
 
-.frame-open-chat-list:active,
-.frame-new-chat:active {
-  background: var(--color-selected);
-}
-
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .frame-open-chat-list:hover,
   .frame-new-chat:hover {
     background: var(--color-surface);
   }
+}
+
+.frame-open-chat-list:active,
+.frame-new-chat:active {
+  background: var(--color-selected);
 }
 
 /* The ledge is left without side padding, so that its background reaches the screen's edges. */
