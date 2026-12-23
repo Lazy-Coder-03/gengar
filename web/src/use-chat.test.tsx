@@ -1,0 +1,1090 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createDrafts } from './drafts.ts';
+import type { Answer, ChatMessage, ReplyStreamListener } from './types.ts';
+import { useChat } from './use-chat.ts';
+
+const NO_CONNECTION_NOTICE =
+  'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
+const BUSY_NOTICE = 'Not sent: this chat has a reply running. Your message is still here.';
+const STOP_NOTICE = 'Not stopped: no connection to the server. Press Stop to try again.';
+
+const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
+const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
+
+type FakeStream = {
+  replyId: string;
+  after: number;
+  listener: ReplyStreamListener;
+  isClosed: boolean;
+};
+
+let server: ReturnType<typeof fakeServer>;
+let streams: FakeStream[] = [];
+let unmountAll: (() => void)[] = [];
+let sendIdsMade = 0;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  localStorage.clear();
+  server = fakeServer();
+  streams = [];
+  unmountAll = [];
+  sendIdsMade = 0;
+});
+
+afterEach(() => {
+  for (const unmount of unmountAll) unmount();
+  expect(openStreams()).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
+});
+
+/** A route whose requests wait until the test answers them, the oldest first. */
+function fakeRoute<Value>() {
+  const waiting: ((answer: Answer<Value>) => void)[] = [];
+  const ask = vi.fn<(...sent: string[]) => Promise<Answer<Value>>>(
+    () => new Promise((resolve) => waiting.push(resolve)),
+  );
+  async function answer(given: Answer<Value>) {
+    const resolve = waiting.shift();
+    if (!resolve) throw new Error('No request is waiting for an answer');
+    await act(async () => resolve(given));
+  }
+  return { ask, answer, waiting };
+}
+
+function fakeServer() {
+  return {
+    readChat: fakeRoute<ChatMessage[]>(),
+    createChat: fakeRoute<string>(),
+    sendMessage: fakeRoute<string>(),
+    stopReply: fakeRoute<undefined>(),
+  };
+}
+
+function ok<Value>(value: Value): Answer<Value> {
+  return { ok: true, value };
+}
+
+function refused(status: number, sentence: string): Answer<never> {
+  return { ok: false, failure: { kind: 'refused', status, sentence } };
+}
+
+function openStreams() {
+  return streams.filter((stream) => !stream.isClosed);
+}
+
+/** The one open stream. */
+function stream(): FakeStream {
+  const [open, ...others] = openStreams();
+  if (!open || others.length > 0) {
+    throw new Error(`Expected one open stream, found ${openStreams().length}`);
+  }
+  return open;
+}
+
+function openChat(chatId?: string, { reactStrictMode = false } = {}) {
+  const onChatCreated = vi.fn();
+  const onLoginEnded = vi.fn();
+  const drafts = createDrafts();
+  const view = renderHook(
+    (props: { chatId: string | undefined }) =>
+      useChat(props.chatId, {
+        api: {
+          checkLogin: () => Promise.reject(new Error('Only the stream checks the login')),
+          listChats: () => Promise.reject(new Error('Only the chat list reads the chats')),
+          readChat: server.readChat.ask,
+          createChat: server.createChat.ask,
+          sendMessage: server.sendMessage.ask,
+          stopReply: server.stopReply.ask,
+        },
+        openReplyStream(replyId, after, listener) {
+          const opened: FakeStream = { replyId, after, listener, isClosed: false };
+          streams.push(opened);
+          return () => {
+            opened.isClosed = true;
+          };
+        },
+        drafts,
+        newSendId() {
+          sendIdsMade += 1;
+          return `send-${sendIdsMade}`;
+        },
+        onChatCreated,
+        onLoginEnded,
+      }),
+    { initialProps: { chatId }, reactStrictMode },
+  );
+  unmountAll.push(view.unmount);
+  return {
+    get now() {
+      return view.result.current;
+    },
+    onChatCreated,
+    onLoginEnded,
+    unmount: view.unmount,
+    goTo: (next?: string) => view.rerender({ chatId: next }),
+    type: (text: string) => act(() => view.result.current.setText(text)),
+    send: () => press(() => view.result.current.send()),
+    stop: () => press(() => view.result.current.stop()),
+    retryLoad: () => press(() => view.result.current.retryLoad()),
+  };
+}
+
+/** A chat that has loaded with these messages. */
+async function openLoaded(chatId: string, messages: ChatMessage[] = []) {
+  const chat = openChat(chatId);
+  await server.readChat.answer(ok(messages));
+  return chat;
+}
+
+function sent(id: string, text: string, sendId: string | null = null): ChatMessage {
+  return {
+    id,
+    role: 'user',
+    text,
+    status: null,
+    error: null,
+    lastEventNumber: null,
+    sendId,
+    createdAt: '2026-01-05T09:30:00.000Z',
+  };
+}
+
+function reply(
+  id: string,
+  text: string,
+  status: ChatMessage['status'],
+  lastEventNumber = 0,
+): ChatMessage {
+  return { ...sent(id, text), role: 'assistant', status, lastEventNumber };
+}
+
+function emit(event: (listener: ReplyStreamListener) => void) {
+  const { listener } = stream();
+  act(() => event(listener));
+}
+
+/** Does not wait for the answer that the press asks for. */
+function press(button: () => void) {
+  return act(async () => {
+    button();
+  });
+}
+
+async function wait(milliseconds: number) {
+  await act(async () => vi.advanceTimersByTime(milliseconds));
+}
+
+function shown(chat: ReturnType<typeof openChat>) {
+  return chat.now.messages.map(({ text }) => text);
+}
+
+/** The owner's words are in the box or in the list, never in neither and never in both. */
+function placeOf(chat: ReturnType<typeof openChat>, text: string) {
+  const inBox = chat.now.text === text;
+  const inList = shown(chat).filter((shownText) => shownText === text).length;
+  if (inBox && inList === 0) return 'box';
+  if (!inBox && inList === 1) return 'list';
+  throw new Error(`in the box: ${inBox}, times in the list: ${inList}`);
+}
+
+// Loading
+
+test('a chat loads its messages', async () => {
+  const chat = openChat('7');
+  expect(chat.now).toMatchObject({ state: 'loading', chatKey: '7', messages: [], phase: 'idle' });
+  expect(server.readChat.ask).toHaveBeenCalledExactlyOnceWith('7');
+  const failed = { ...reply('2', '', 'failed'), error: 'The model is busy' };
+  await server.readChat.answer(ok([sent('1', 'Leeks?'), failed]));
+  expect(chat.now).toMatchObject({ state: 'loaded', phase: 'idle', announcement: '' });
+  expect(chat.now.messages).toEqual([
+    { id: '1', role: 'user', text: 'Leeks?', status: null, error: null },
+    { id: '2', role: 'assistant', text: '', status: 'failed', error: 'The model is busy' },
+  ]);
+  expect(openStreams()).toHaveLength(0);
+  expect(chat.now.sentCount).toBe(0);
+});
+
+test('a running reply shows its saved text at once and goes on from its last event', async () => {
+  const chat = await openLoaded('7', [sent('1', 'Leeks?'), reply('2', 'Make ', 'running', 4)]);
+  expect(shown(chat)).toEqual(['Leeks?', 'Make ']);
+  expect(chat.now).toMatchObject({ phase: 'running', announcement: 'Replying' });
+  expect(stream()).toMatchObject({ replyId: '2', after: 4 });
+
+  emit((listener) => listener.onText('a '));
+  emit((listener) => listener.onText('soup.'));
+  expect(shown(chat)).toEqual(['Leeks?', 'Make a soup.']);
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now.messages[1]).toMatchObject({ text: 'Make a soup.', status: 'done' });
+  expect(chat.now).toMatchObject({ phase: 'idle', announcement: 'Reply finished' });
+  expect(openStreams()).toHaveLength(0);
+});
+
+test.each([
+  ['stopped', undefined, 'Reply stopped'],
+  ['failed', 'The model is busy', 'Reply stopped'],
+  ['interrupted', undefined, 'Reply stopped'],
+] as const)('a reply that ends as %s', async (status, error, announcement) => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  emit((listener) => listener.onFinished({ status, error, saved: true }));
+  expect(chat.now.messages[0]).toMatchObject({ text: 'Make ', status, error: error ?? null });
+  expect(chat.now.announcement).toBe(announcement);
+});
+
+test('a reply whose end was not saved says so', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  emit((listener) => listener.onFinished({ status: 'failed', error: 'Lost', saved: false }));
+  expect(chat.now.messages[0]).toMatchObject({ status: 'end-not-saved', error: 'Lost' });
+  expect(chat.now.phase).toBe('idle');
+});
+
+test('a chat that does not exist is missing', async () => {
+  const chat = openChat('7');
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  chat.type('Leeks?');
+  expect(chat.now).toMatchObject({ state: 'missing', canSend: false, notice: undefined });
+});
+
+test.each([noConnection, refused(500, 'Something went wrong on the server')])(
+  'a chat that did not load is loaded again when asked: %j',
+  async (failure) => {
+    const chat = openChat('7');
+    await server.readChat.answer(failure);
+    expect(chat.now.state).toBe('failed');
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+
+    await chat.retryLoad();
+    expect(chat.now.state).toBe('loading');
+    await chat.retryLoad();
+    expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+    await server.readChat.answer(ok([sent('1', 'Leeks?')]));
+    expect(chat.now.state).toBe('loaded');
+    await chat.retryLoad();
+    expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('the new chat asks the server nothing', () => {
+  const chat = openChat();
+  expect(chat.now).toMatchObject({ state: 'new', chatKey: 'new', messages: [], text: '' });
+  expect(server.readChat.ask).not.toHaveBeenCalled();
+});
+
+test('React running each effect twice leaves one load and one stream', async () => {
+  const chat = openChat('7', { reactStrictMode: true });
+  await server.readChat.answer(ok([sent('0', 'late')]));
+  expect(chat.now.state).toBe('loading');
+  await server.readChat.answer(ok([reply('2', 'Make ', 'running')]));
+  expect(stream().replyId).toBe('2');
+  expect(shown(chat)).toEqual(['Make ']);
+});
+
+// Drafts and sending
+
+test('text is kept from the first letter and comes back with its chat', async () => {
+  const chat = await openLoaded('7');
+  chat.type('L');
+  expect(createDrafts().read('7')).toEqual({ text: 'L' });
+  chat.type('');
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  chat.type('Leeks?');
+
+  chat.goTo('8');
+  expect(chat.now.text).toBe('');
+  chat.type('Rice?');
+  chat.goTo('7');
+  expect(chat.now.text).toBe('Leeks?');
+  expect(createDrafts().read('8')).toEqual({ text: 'Rice?' });
+});
+
+test('text stays until accepted', async () => {
+  const chat = await openLoaded('7', [sent('1', 'Hello'), reply('2', 'Hi.', 'done')]);
+  chat.type('Leeks?');
+  await chat.send();
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1');
+  expect(chat.now).toMatchObject({ phase: 'sending', canSend: false, sentCount: 0 });
+  expect(placeOf(chat, 'Leeks?')).toBe('box');
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+
+  await server.sendMessage.answer(ok('4'));
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(chat.now).toMatchObject({ phase: 'running', sentCount: 1, announcement: 'Replying' });
+  expect(shown(chat)).toEqual(['Hello', 'Hi.', 'Leeks?', '']);
+  expect(chat.now.messages[2]).toMatchObject({ role: 'user', status: null });
+  expect(chat.now.messages[3]).toMatchObject({ id: '4', role: 'assistant', status: 'running' });
+  expect(stream()).toMatchObject({ replyId: '4', after: 0 });
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  expect(chat.onChatCreated).not.toHaveBeenCalled();
+});
+
+test('two presses in one moment send once', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await act(async () => {
+    chat.now.send();
+    chat.now.send();
+  });
+  expect(server.sendMessage.ask).toHaveBeenCalledTimes(1);
+});
+
+test('same sendId for the same text', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(500, 'Something went wrong on the server'));
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(500, 'Something went wrong on the server'));
+  chat.unmount();
+
+  const reopened = await openLoaded('7');
+  await reopened.send();
+  await server.sendMessage.answer(refused(500, 'Something went wrong on the server'));
+  reopened.type('Leeks and rice?');
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks and rice?' });
+  await reopened.send();
+  expect(server.sendMessage.ask.mock.calls).toEqual([
+    ['7', 'Leeks?', 'send-1'],
+    ['7', 'Leeks?', 'send-1'],
+    ['7', 'Leeks?', 'send-1'],
+    ['7', 'Leeks and rice?', 'send-2'],
+  ]);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test('text typed while a message is on its way stays in the box', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  chat.type('Rice?');
+  await server.sendMessage.answer(ok('2'));
+  expect(shown(chat)).toEqual(['Leeks?', '']);
+  expect(chat.now.text).toBe('Rice?');
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?' });
+});
+
+test('an accepted send leaves a newer text of another tab alone', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  createDrafts().write('7', { text: 'typed in another tab' });
+  await server.sendMessage.answer(ok('2'));
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(createDrafts().read('7')).toEqual({ text: 'typed in another tab' });
+});
+
+// New chats
+
+test('a new chat is made once', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  expect(server.createChat.ask).not.toHaveBeenCalled();
+  await chat.send();
+  expect(createDrafts().read('new')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+
+  let draftWhenSent = {};
+  server.sendMessage.ask.mockImplementationOnce(() => {
+    draftWhenSent = createDrafts().read('new');
+    return Promise.resolve(refused(503, 'The server is shutting down'));
+  });
+  await server.createChat.answer(ok('9'));
+  expect(draftWhenSent).toEqual({ text: 'Leeks?', sendId: 'send-1', chatId: '9' });
+  expect(chat.now).toMatchObject({ state: 'new', text: 'Leeks?' });
+  expect(chat.onChatCreated).not.toHaveBeenCalled();
+
+  chat.type('');
+  chat.type('Rice?');
+  await chat.send();
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Rice?', 'send-2');
+  await server.sendMessage.answer(ok('2'));
+  expect(server.createChat.ask).toHaveBeenCalledTimes(1);
+  expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
+  expect(chat.now).toMatchObject({ state: 'loaded', sentCount: 1 });
+  expect(localStorage.getItem('gengar.draft.new')).toBeNull();
+});
+
+test('a new chat that could not be made is tried again', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  await server.createChat.answer(noConnection);
+  expect(chat.now).toMatchObject({ state: 'new', phase: 'idle', text: 'Leeks?' });
+  expect(chat.now.notice).toEqual({ text: NO_CONNECTION_NOTICE });
+  expect(server.readChat.ask).not.toHaveBeenCalled();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(ok('2'));
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1');
+});
+
+test('a lost first answer makes no second chat', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  chat.unmount();
+
+  const reopened = openChat();
+  expect(reopened.now).toMatchObject({ state: 'new', text: 'Leeks?', canSend: true });
+  expect(server.readChat.ask).toHaveBeenLastCalledWith('9');
+  await server.readChat.answer(ok([]));
+  expect(reopened.now).toMatchObject({ state: 'new', text: 'Leeks?' });
+  await reopened.send();
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1');
+  await server.sendMessage.answer(ok('2'));
+  expect(server.createChat.ask).toHaveBeenCalledTimes(1);
+  expect(reopened.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
+});
+
+test('a new chat opens as the chat its lost first send made', async () => {
+  createDrafts().write('new', { text: 'Leeks?', sendId: 'send-0', chatId: '9' });
+  const chat = openChat();
+  await server.readChat.answer(
+    ok([sent('1', 'Leeks?', 'send-0'), reply('2', 'Make ', 'running', 3)]),
+  );
+  expect(chat.now).toMatchObject({ state: 'loaded', phase: 'running', text: '' });
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(stream()).toMatchObject({ replyId: '2', after: 3 });
+  expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
+  expect(localStorage.length).toBe(0);
+});
+
+test('text changed after a lost first send moves to the chat that send made', async () => {
+  createDrafts().write('new', { text: 'Rice?', chatId: '9' });
+  const chat = openChat();
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-0'), reply('2', 'Soup.', 'done')]));
+  expect(chat.now).toMatchObject({ state: 'loaded', text: 'Rice?' });
+  expect(shown(chat)).toEqual(['Leeks?', 'Soup.']);
+  expect(createDrafts().read('9')).toEqual({ text: 'Rice?' });
+  expect(localStorage.getItem('gengar.draft.new')).toBeNull();
+});
+
+test('text waiting in the made chat is shown when the new chat becomes it', async () => {
+  createDrafts().write('new', { text: 'Leeks?', sendId: 'send-0', chatId: '9' });
+  createDrafts().write('9', { text: 'And rice?' });
+  const chat = openChat();
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-0'), reply('2', 'Soup.', 'done')]));
+  expect(chat.now.text).toBe('And rice?');
+  expect(createDrafts().read('9')).toEqual({ text: 'And rice?' });
+});
+
+test('two texts that meet in the made chat are both kept', async () => {
+  createDrafts().write('new', { text: 'Pie?', chatId: '9' });
+  createDrafts().write('9', { text: 'And rice?' });
+  const chat = openChat();
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-0'), reply('2', 'Soup.', 'done')]));
+  expect(chat.now.text).toBe('And rice?\nPie?');
+  expect(createDrafts().read('9')).toEqual({ text: 'And rice?\nPie?' });
+});
+
+test('a text already tried in the made chat keeps its sendId when it moves there', async () => {
+  createDrafts().write('new', { text: 'Pie?', sendId: 'send-0', chatId: '9' });
+  const chat = openChat();
+  await server.readChat.answer(ok([sent('1', 'Leeks?'), reply('2', 'Soup.', 'done')]));
+  await chat.send();
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Pie?', 'send-0');
+  await server.sendMessage.answer(ok('4'));
+});
+
+test('a new chat whose made chat is gone starts over', async () => {
+  createDrafts().write('new', { text: 'Leeks?', sendId: 'send-0', chatId: '9' });
+  const chat = openChat();
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now).toMatchObject({ state: 'new', text: 'Leeks?', canSend: true });
+  await chat.send();
+  await server.createChat.answer(ok('10'));
+  await server.sendMessage.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now.notice).toEqual({
+    text: 'Not sent. This chat does not exist. Your message is still here.',
+  });
+  await chat.send();
+  await server.createChat.answer(ok('11'));
+  expect(server.sendMessage.ask.mock.calls.map(([chatId]) => chatId)).toEqual(['10', '11']);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test('the first reply of a new chat carries on', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  chat.onChatCreated.mockImplementation((id) => chat.goTo(id));
+  await server.sendMessage.answer(ok('2'));
+  const firstStream = stream();
+  expect(chat.now).toMatchObject({ state: 'loaded', chatKey: 'new', phase: 'running' });
+  expect(shown(chat)).toEqual(['Leeks?', '']);
+
+  emit((listener) => listener.onText('Make '));
+  chat.type('And rice?');
+  expect(createDrafts().read('9')).toEqual({ text: 'And rice?' });
+  expect(createDrafts().read('new')).toEqual({ text: '' });
+  emit((listener) => listener.onText('soup.'));
+  expect(stream()).toBe(firstStream);
+  expect(shown(chat)).toEqual(['Leeks?', 'Make soup.']);
+  expect(server.readChat.ask).not.toHaveBeenCalled();
+
+  chat.goTo();
+  expect(firstStream.isClosed).toBe(true);
+  expect(chat.now).toMatchObject({ state: 'new', chatKey: 'new', text: '', messages: [] });
+  chat.goTo('9');
+  expect(chat.now).toMatchObject({ state: 'loading', chatKey: '9', text: 'And rice?' });
+});
+
+test('text typed before the new address comes moves with the chat', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  chat.type('And rice?');
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.now.text).toBe('And rice?');
+  chat.goTo('9');
+  expect(chat.now).toMatchObject({ chatKey: 'new', text: 'And rice?', phase: 'running' });
+  expect(createDrafts().read('9')).toEqual({ text: 'And rice?' });
+  expect(localStorage.getItem('gengar.draft.new')).toBeNull();
+});
+
+test('the address of a chat just made may come before its message is accepted', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  chat.goTo('9');
+  expect(chat.now).toMatchObject({ phase: 'sending', text: 'Leeks?' });
+  await server.sendMessage.answer(ok('2'));
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(chat.now.phase).toBe('running');
+  expect(server.readChat.ask).not.toHaveBeenCalled();
+});
+
+// A send without an answer
+
+test('a lost answer', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  expect(chat.now).toMatchObject({ phase: 'idle', canSend: true });
+  expect(chat.now.notice).toEqual({ text: NO_CONNECTION_NOTICE });
+  expect(placeOf(chat, 'Leeks?')).toBe('box');
+
+  await server.readChat.answer(noConnection);
+  expect(chat.now.state).toBe('loaded');
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await wait(3_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  await server.readChat.answer(refused(500, 'Something went wrong on the server'));
+  expect(placeOf(chat, 'Leeks?')).toBe('box');
+  await wait(3_000);
+  await server.readChat.answer(
+    ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Make ', 'running', 1)]),
+  );
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(chat.now).toMatchObject({ phase: 'running', notice: undefined, sentCount: 1 });
+  expect(stream()).toMatchObject({ replyId: '2', after: 1 });
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(4);
+});
+
+test('an earlier message with the same words does not empty the box', async () => {
+  const earlier = [sent('1', 'Leeks?', 'send-of-before'), reply('2', 'Soup.', 'done')];
+  const chat = await openLoaded('7', earlier);
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([...earlier, sent('3', 'Leeks?'), reply('4', 'Pie.', 'done')]));
+  expect(chat.now).toMatchObject({ text: 'Leeks?', sentCount: 0, canSend: true });
+  expect(chat.now.notice).toEqual({ text: NO_CONNECTION_NOTICE });
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('text never tried is not emptied by messages without a sendId', async () => {
+  createDrafts().write('7', { text: 'Leeks?' });
+  const chat = await openLoaded('7', [sent('1', 'Leeks?')]);
+  expect(chat.now.text).toBe('Leeks?');
+});
+
+test('reopening after an accepted send empties the box', async () => {
+  createDrafts().write('7', { text: 'Leeks?', sendId: 'send-0' });
+  const chat = openChat('7');
+  expect(chat.now.text).toBe('Leeks?');
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-0'), reply('2', 'Soup.', 'done')]));
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(chat.now).toMatchObject({ phase: 'idle', sentCount: 0 });
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+});
+
+test('sending again ends the look for the lost message', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await chat.send();
+  expect(chat.now.notice).toBeUndefined();
+  // The look that was on its way comes back while the second try runs.
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'So', 'running', 1)]));
+  expect(chat.now.phase).toBe('sending');
+  await server.sendMessage.answer(ok('2'));
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(stream()).toMatchObject({ replyId: '2', after: 0 });
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+// Refusals and notices
+
+test('a chat with a reply running refuses the message and shows that reply', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'any sentence'));
+  expect(chat.now).toMatchObject({ phase: 'sending', notice: undefined });
+  await server.readChat.answer(
+    ok([sent('1', 'Rice?', 'other-device'), reply('2', 'Fry ', 'running', 2)]),
+  );
+  expect(chat.now.notice).toEqual({ text: BUSY_NOTICE });
+  expect(chat.now).toMatchObject({ phase: 'running', text: 'Leeks?', canSend: false });
+  expect(shown(chat)).toEqual(['Rice?', 'Fry ']);
+  expect(stream()).toMatchObject({ replyId: '2', after: 2 });
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now).toMatchObject({ phase: 'idle', text: 'Leeks?', canSend: true });
+  expect(server.sendMessage.ask).toHaveBeenCalledTimes(1);
+});
+
+test('a 409 without a running reply gives the sentence of the server', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'This chat already has a reply running'));
+  await server.readChat.answer(ok([sent('1', 'Rice?'), reply('2', 'Fried.', 'done')]));
+  expect(chat.now.notice).toEqual({
+    text: 'Not sent. This chat already has a reply running. Your message is still here.',
+  });
+  expect(chat.now).toMatchObject({ phase: 'idle', canSend: true });
+  expect(shown(chat)).toEqual(['Rice?', 'Fried.']);
+});
+
+test('a 409 for a message that did arrive empties the box without a notice', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'any sentence'));
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'running')]));
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(chat.now).toMatchObject({ phase: 'running', notice: undefined });
+});
+
+test('a 409 whose chat cannot be loaded yet is looked at again', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'This chat already has a reply running'));
+  await server.readChat.answer(noConnection);
+  expect(chat.now).toMatchObject({ phase: 'idle', text: 'Leeks?' });
+  expect(chat.now.notice?.text).toMatch(/^Not sent\. This chat already/);
+  await wait(3_000);
+  await server.readChat.answer(ok([reply('2', 'Fry ', 'running', 2)]));
+  expect(chat.now.phase).toBe('running');
+});
+
+test('any other refusal gives the sentence of the server', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(503, 'The server is shutting down'));
+  expect(chat.now.notice).toEqual({
+    text: 'Not sent. The server is shutting down. Your message is still here.',
+  });
+  expect(placeOf(chat, 'Leeks?')).toBe('box');
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  chat.type('Leeks?!');
+  expect(chat.now.notice).toBeUndefined();
+});
+
+test('too long a text says by how much while typing', async () => {
+  const chat = await openLoaded('7');
+  chat.type('a'.repeat(100_000));
+  expect(chat.now).toMatchObject({ notice: undefined, canSend: true });
+  chat.type('a'.repeat(101_204));
+  expect(chat.now.notice).toEqual({
+    text: 'Too long by 1,204 characters. Shorten it to send.',
+  });
+  expect(chat.now.canSend).toBe(false);
+  await chat.send();
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+  chat.type('a');
+  expect(chat.now).toMatchObject({ notice: undefined, canSend: true });
+});
+
+test('an emoji counts as one character, as on the server', async () => {
+  const chat = await openLoaded('7');
+  chat.type('🥬'.repeat(100_000));
+  expect(chat.now).toMatchObject({ notice: undefined, canSend: true });
+});
+
+test('a failed Stop can be pressed again', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  await server.stopReply.answer(noConnection);
+  expect(chat.now.notice).toEqual({ text: STOP_NOTICE });
+  expect(chat.now.phase).toBe('running');
+  await chat.stop();
+  expect(chat.now).toMatchObject({ phase: 'stopping', notice: undefined });
+  await server.stopReply.answer(refused(500, 'Something went wrong on the server'));
+  expect(chat.now.notice).toEqual({ text: STOP_NOTICE });
+  expect(server.stopReply.ask.mock.calls).toEqual([['2'], ['2']]);
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now).toMatchObject({ phase: 'idle', notice: undefined });
+});
+
+test('the notice of a message not sent outlasts Stop and the end of the reply', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'any sentence'));
+  await server.readChat.answer(ok([reply('2', 'Fry ', 'running', 2)]));
+  await chat.stop();
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  expect(chat.now.notice).toEqual({ text: BUSY_NOTICE });
+  await server.stopReply.answer(ok(undefined));
+});
+
+test.each([refused(409, 'This reply is not running'), refused(404, 'This reply does not exist')])(
+  'Stop on a reply that has ended is no failure: %j',
+  async (answer) => {
+    const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+    await chat.stop();
+    await server.stopReply.answer(answer);
+    expect(chat.now).toMatchObject({ phase: 'stopping', notice: undefined });
+    emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+    expect(chat.now).toMatchObject({ phase: 'idle', announcement: 'Reply finished' });
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a stopped reply whose stream says nothing is found by loading the chat', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  await server.stopReply.answer(ok(undefined));
+  await wait(3_000);
+  await server.readChat.answer(ok([reply('2', 'Make soup', 'stopped', 3)]));
+  expect(chat.now).toMatchObject({ phase: 'idle', announcement: 'Reply stopped' });
+  expect(chat.now.messages[0]).toMatchObject({ text: 'Make soup', status: 'stopped' });
+  expect(openStreams()).toHaveLength(0);
+});
+
+test('a Stop answered after the reply ended changes nothing', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.stopReply.answer(noConnection);
+  expect(chat.now).toMatchObject({ phase: 'idle', notice: undefined });
+});
+
+// Phases
+
+test('phases', async () => {
+  const chat = openChat('7');
+  chat.type('Leeks?');
+  expect(chat.now).toMatchObject({ phase: 'idle', canSend: false });
+  await chat.send();
+  await server.readChat.answer(noConnection);
+  expect(chat.now).toMatchObject({ state: 'failed', canSend: false, text: 'Leeks?' });
+  await chat.retryLoad();
+  await server.readChat.answer(ok([]));
+  expect(chat.now).toMatchObject({ phase: 'idle', canSend: true });
+  chat.type(' \n ');
+  expect(chat.now.canSend).toBe(false);
+  await chat.send();
+  await chat.stop();
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+  expect(server.stopReply.ask).not.toHaveBeenCalled();
+  chat.type('Leeks?');
+  await chat.send();
+  expect(chat.now).toMatchObject({ phase: 'sending', canSend: false });
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.now).toMatchObject({ phase: 'running', canSend: false });
+
+  chat.type('And rice?');
+  expect(chat.now.canSend).toBe(false);
+  await chat.send();
+  await chat.stop();
+  expect(chat.now).toMatchObject({ phase: 'stopping', canSend: false });
+  await chat.stop();
+  await server.stopReply.answer(ok(undefined));
+  expect(chat.now.phase).toBe('stopping');
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  expect(chat.now).toMatchObject({ phase: 'idle', canSend: true, text: 'And rice?' });
+  expect(chat.now.announcement).toBe('Reply stopped');
+  expect(server.sendMessage.ask).toHaveBeenCalledTimes(1);
+  expect(server.stopReply.ask).toHaveBeenCalledExactlyOnceWith('2');
+});
+
+test('an ended login keeps the text', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  await server.createChat.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(chat.now).toMatchObject({ phase: 'idle', text: 'Leeks?', notice: undefined });
+
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(2);
+  expect(createDrafts().read('new')).toEqual({ text: 'Leeks?', sendId: 'send-1', chatId: '9' });
+  expect(server.readChat.ask).not.toHaveBeenCalled();
+});
+
+test('an ended login found while loading, stopping or streaming', async () => {
+  const chat = openChat('7');
+  await server.readChat.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(chat.now.state).toBe('failed');
+
+  await chat.retryLoad();
+  await server.readChat.answer(ok([reply('2', 'Make ', 'running')]));
+  chat.type('Leeks?');
+  await chat.stop();
+  await server.stopReply.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(2);
+  expect(chat.now).toMatchObject({ phase: 'running', notice: undefined });
+
+  emit((listener) => listener.onConnection(false));
+  emit((listener) => listener.onLoginEnded());
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(3);
+  expect(chat.now.text).toBe('Leeks?');
+  // The page asks no more: each answer would only say again that the login ended.
+  await server.readChat.answer(loginEnded);
+  await wait(60_000);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(3);
+});
+
+test('an ended login found while looking for a message', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(chat.now).toMatchObject({ state: 'loaded', text: 'Leeks?' });
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'any sentence'));
+  await server.readChat.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(2);
+  expect(chat.now).toMatchObject({ phase: 'idle', text: 'Leeks?' });
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
+// A lost connection
+
+test('a lost connection is told, and the reply goes on when it is back', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running', 1)]);
+  emit((listener) => listener.onConnection(false));
+  expect(chat.now).toMatchObject({ connectionLost: true, phase: 'running' });
+  expect(chat.now.announcement).toBe('Connection lost');
+  await server.readChat.answer(ok([reply('2', 'Make soup', 'running', 2)]));
+  expect(shown(chat)).toEqual(['Make ']);
+
+  emit((listener) => listener.onConnection(true));
+  expect(chat.now).toMatchObject({ connectionLost: false, announcement: 'Replying' });
+  emit((listener) => listener.onText('soup'));
+  expect(shown(chat)).toEqual(['Make soup']);
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  expect(streams).toHaveLength(1);
+});
+
+test('a chat loaded after the stream came back is not used', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running', 1)]);
+  emit((listener) => listener.onConnection(false));
+  emit((listener) => listener.onConnection(true));
+  await server.readChat.answer(ok([reply('2', 'Make soup', 'done', 3)]));
+  expect(chat.now.phase).toBe('running');
+  emit((listener) => listener.onText('soup'));
+  expect(shown(chat)).toEqual(['Make soup']);
+});
+
+test('a reply whose stream never comes back ends once the loaded chat says so', async () => {
+  const chat = await openLoaded('7', [sent('1', 'Leeks?'), reply('2', 'Make ', 'running', 1)]);
+  chat.type('And rice?');
+  emit((listener) => listener.onConnection(false));
+  await server.readChat.answer(noConnection);
+  expect(chat.now).toMatchObject({ state: 'loaded', phase: 'running' });
+  await wait(3_000);
+  await server.readChat.answer(ok([sent('1', 'Leeks?'), reply('2', 'Make soup', 'running', 2)]));
+  expect(chat.now.phase).toBe('running');
+  await wait(3_000);
+  await server.readChat.answer(ok([sent('1', 'Leeks?'), reply('2', 'Make soup.', 'done', 4)]));
+  expect(shown(chat)).toEqual(['Leeks?', 'Make soup.']);
+  expect(chat.now).toMatchObject({ phase: 'idle', connectionLost: false, canSend: true });
+  expect(chat.now).toMatchObject({ announcement: 'Reply finished', text: 'And rice?' });
+  expect(openStreams()).toHaveLength(0);
+});
+
+test('a reply that is gone from its chat no longer holds it', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running', 1)]);
+  emit((listener) => listener.onConnection(false));
+  await server.readChat.answer(ok([]));
+  expect(chat.now).toMatchObject({ phase: 'idle', connectionLost: false, announcement: '' });
+  expect(openStreams()).toHaveLength(0);
+});
+
+test('a chat that is gone while its reply runs is missing', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running', 1)]);
+  emit((listener) => listener.onConnection(false));
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now).toMatchObject({ state: 'missing', phase: 'idle', connectionLost: false });
+  expect(chat.now).toMatchObject({ messages: [], announcement: '' });
+  expect(openStreams()).toHaveLength(0);
+});
+
+test('the end of a reply also ends a lost connection', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running', 1)]);
+  emit((listener) => listener.onConnection(false));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now).toMatchObject({ phase: 'idle', connectionLost: false });
+  await server.readChat.answer(ok([]));
+  expect(shown(chat)).toEqual(['Make ']);
+});
+
+// Another chat
+
+test('another chat closes the stream, and late answers change nothing', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  const left = stream();
+  await chat.stop();
+  chat.goTo('8');
+  expect(left.isClosed).toBe(true);
+  expect(chat.now).toMatchObject({ state: 'loading', chatKey: '8', messages: [], phase: 'idle' });
+  await server.stopReply.answer(noConnection);
+  expect(chat.now.notice).toBeUndefined();
+
+  chat.goTo('6');
+  await server.readChat.answer(ok([sent('1', 'of chat 8')]));
+  expect(chat.now).toMatchObject({ state: 'loading', messages: [] });
+  await server.readChat.answer(ok([sent('1', 'of chat 6')]));
+  expect(shown(chat)).toEqual(['of chat 6']);
+  chat.unmount();
+  expect(server.readChat.ask.mock.calls).toEqual([['7'], ['8'], ['6']]);
+});
+
+test('a late accepted send clears its own draft', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.type('Rice?');
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+
+  await server.sendMessage.answer(ok('2'));
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  expect(chat.now).toMatchObject({ text: 'Rice?', messages: [], phase: 'idle', sentCount: 0 });
+  expect(createDrafts().read('8')).toEqual({ text: 'Rice?' });
+  expect(openStreams()).toHaveLength(0);
+});
+
+test('a late accepted first send clears the draft of the new chat', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  chat.goTo('8');
+  await server.createChat.answer(ok('9'));
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1');
+  await server.sendMessage.answer(ok('2'));
+  expect(localStorage.getItem('gengar.draft.new')).toBeNull();
+  // Naming the made chat now would take the owner away from the chat on screen.
+  expect(chat.onChatCreated).not.toHaveBeenCalled();
+  expect(chat.now.state).toBe('loading');
+});
+
+test.each([
+  noConnection,
+  loginEnded,
+  refused(500, 'Something went wrong on the server'),
+  refused(409, 'any sentence'),
+])('a late failed send keeps the text of its chat: %j', async (failure) => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  await server.sendMessage.answer(failure);
+  expect(chat.now).toMatchObject({ notice: undefined, text: '' });
+  expect(chat.onLoginEnded).not.toHaveBeenCalled();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  chat.goTo('7');
+  expect(chat.now).toMatchObject({ state: 'loading', text: 'Leeks?', phase: 'idle' });
+});
+
+test('coming back to a chat finds its send still on the way', async () => {
+  const chat = await openLoaded('7', [sent('1', 'Hello'), reply('2', 'Hi.', 'done')]);
+  chat.type('Leeks?');
+  await chat.send();
+  chat.goTo('8');
+  chat.goTo('7');
+  expect(chat.now).toMatchObject({ state: 'loaded', phase: 'sending', text: 'Leeks?' });
+  await server.sendMessage.answer(ok('4'));
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(chat.now).toMatchObject({ phase: 'running', sentCount: 1 });
+  expect(stream().replyId).toBe('4');
+});
+
+test('coming back to the new chat while its chat is made makes no second one', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  chat.goTo('8');
+  chat.goTo('6');
+  chat.goTo();
+  expect(chat.now).toMatchObject({ chatKey: 'new', phase: 'sending', text: 'Leeks?' });
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
+  expect(server.createChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test('a chat left while a refusal is looked at does not follow its reply', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'any sentence'));
+  chat.goTo('8');
+  await server.readChat.answer(ok([reply('2', 'Fry ', 'running', 2)]));
+  expect(openStreams()).toHaveLength(0);
+  expect(chat.now).toMatchObject({ chatKey: '8', messages: [], notice: undefined });
+  chat.goTo('7');
+  expect(chat.now).toMatchObject({ state: 'loading', text: 'Leeks?' });
+});
+
+test('leaving a chat ends its look for a lost message', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  chat.goTo();
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('the count of sent messages goes on over a change of chat', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(ok('2'));
+  chat.goTo('8');
+  expect(chat.now.sentCount).toBe(1);
+});
