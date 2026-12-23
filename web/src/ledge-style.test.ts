@@ -94,3 +94,11 @@ test('the button and one line of the field grow with the size of the text', () =
 test('the page can drop the bottom safe area', () => {
   expect(declared('.ledge')).toContain('var(--safe-area-bottom, env(safe-area-inset-bottom))');
 });
+
+test('the sides of the screen stay clear, but for the side the chat list covers', () => {
+  expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-right))');
+  expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-left))');
+  expect(stylesheet).toContain(
+    '@media (min-width: 900px) { .ledge { padding-left: var(--space-16); } }',
+  );
+});
