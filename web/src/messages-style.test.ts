@@ -22,7 +22,18 @@ test('a sent message keeps its line breaks, to the right and at most 85 % wide',
 });
 
 test('skeletons never move', () => {
-  expect(stylesheet).not.toMatch(/animation|transition|@keyframes/);
+  const skeletonRules = stylesheet.match(/[^{}]*messages-skeleton[^{}]*\{[^}]*\}/g) ?? [];
+  expect(skeletonRules).toHaveLength(3);
+  expect(skeletonRules.join()).not.toMatch(/animation|transition/);
+});
+
+test('a message that was just sent fades in and rises from 16 px below', () => {
+  expect(declared('.messages-message[data-arrived="true"]')).toContain(
+    'animation: messages-arrive var(--motion-feedback);',
+  );
+  expect(stylesheet).toContain(
+    '@keyframes messages-arrive { from { opacity: 0; transform: translateY(var(--space-16)); } }',
+  );
 });
 
 test('a failure is in the danger colour, and its sentence wraps beside the mark', () => {

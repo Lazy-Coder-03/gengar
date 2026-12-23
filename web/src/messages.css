@@ -17,6 +17,18 @@
   overflow-wrap: anywhere;
 }
 
+/* A message just sent comes from the ledge's side. A transform leaves its place as measured. */
+.messages-message[data-arrived="true"] {
+  animation: messages-arrive var(--motion-feedback);
+}
+
+@keyframes messages-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-16));
+  }
+}
+
 .messages-message:first-child {
   margin-top: 0;
 }
