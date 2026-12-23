@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createApi } from './api.ts';
+import { reloadOnceForLogin } from './login-ended.ts';
 import type { ChatMessage, ChatSummary } from './types.ts';
 
 const fetchFake = vi.fn<typeof fetch>();
@@ -210,6 +211,32 @@ test.each([
     ok: false,
     failure: { kind: 'refused', status: 502, sentence: 'The server answered 502' },
   });
+});
+
+test.each([
+  ['checkLogin', 200, {}],
+  ['checkLogin', 200, { ok: false }],
+  ['listChats', 200, {}],
+  ['readChat', 200, { messages: null }],
+  ['createChat', 201, {}],
+  ['sendMessage', 202, {}],
+] as const)('%s refuses a %i answer with the body %j', async (name, status, body) => {
+  const api = createApi();
+  const calls = {
+    checkLogin: () => api.checkLogin(),
+    listChats: () => api.listChats(),
+    readChat: () => api.readChat('7'),
+    createChat: () => api.createChat(),
+    sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1'),
+  };
+  vi.stubGlobal('location', { reload: () => {} });
+  reloadOnceForLogin();
+  answerWith(status, body);
+  expect(await calls[name]()).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status, sentence: `The server answered ${status}` },
+  });
+  expect(reloadOnceForLogin()).toBe(false);
 });
 
 test.each(['<h1>Hello</h1>', 'null'])(
