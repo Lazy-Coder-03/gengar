@@ -339,3 +339,57 @@ test('notice: none without one, and no button without an action', () => {
   change({ notice: { text: 'Not sent.' } });
   expect(screen.getByRole('alert').querySelector('button')).toBeNull();
 });
+
+function closingNotice() {
+  return document.querySelector<HTMLElement>('.ledge-notice[data-closing]');
+}
+
+test('notice: it closes out of reach, then leaves the page', () => {
+  const action = { label: 'Log in again', onPress: vi.fn() };
+  const { change } = renderLedge({ notice: { text: 'Your login has ended.', action } });
+  expect(closingNotice()).toBeNull();
+  change({ notice: undefined });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(closingNotice()?.textContent).toContain('Your login has ended.');
+  // Neither a press nor the keyboard nor a screen reader reaches an inert element.
+  expect(closingNotice()?.hasAttribute('inert')).toBe(true);
+  wait(179);
+  // The ledge is drawn again meanwhile, as when the owner types.
+  change({ text: 'hello' });
+  expect(closingNotice()).not.toBeNull();
+  wait(1);
+  expect(document.querySelector('.ledge-notice')).toBeNull();
+});
+
+test('notice: one replaced by another does not close', () => {
+  const { change } = renderLedge({ notice: { text: 'Not sent.' } });
+  change({ notice: { text: 'Not stopped.' } });
+  expect(closingNotice()).toBeNull();
+  expect(screen.getByRole('alert').textContent).toBe('Not stopped.');
+  change({ notice: undefined });
+  expect(closingNotice()?.textContent).toBe('Not stopped.');
+});
+
+test('notice: a new one takes the place of one that is closing, and stays', () => {
+  const { change } = renderLedge({ notice: { text: 'Not sent.' } });
+  change({ notice: undefined });
+  wait(100);
+  change({ notice: { text: 'Not stopped.' } });
+  expect(closingNotice()).toBeNull();
+  // Nothing counts down while a notice stands.
+  expect(vi.getTimerCount()).toBe(0);
+  wait(180);
+  expect(screen.getByRole('alert').textContent).toBe('Not stopped.');
+});
+
+test('notice: each one closes for its whole time', () => {
+  const { change } = renderLedge({ notice: { text: 'Not sent.' } });
+  change({ notice: undefined });
+  wait(100);
+  change({ notice: { text: 'Not stopped.' } });
+  change({ notice: undefined });
+  wait(179);
+  expect(closingNotice()?.textContent).toBe('Not stopped.');
+  wait(1);
+  expect(closingNotice()).toBeNull();
+});

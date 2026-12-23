@@ -32,6 +32,36 @@ test('the notice mark shares the left edge of the text below it', () => {
   expect(declared('.ledge-notice')).toContain('margin-inline: calc(-1 * var(--space-4));');
 });
 
+test('a notice grows and closes over its whole height', () => {
+  // Room inside the clipped box would stay when the row is at nothing, and go in one jump.
+  const clip = declared('.ledge-notice-clip');
+  expect(clip).toContain('min-height: 0;');
+  expect(clip).toContain('overflow: hidden;');
+  expect(clip).not.toContain('padding');
+  expect(declared('.ledge-notice')).toContain(
+    'animation: ledge-notice-grow var(--motion-feedback);',
+  );
+  const closing = declared('.ledge-notice[data-closing]');
+  expect(closing).toContain('grid-template-rows: 0fr;');
+  expect(closing).toContain('animation: ledge-notice-close var(--motion-feedback);');
+  expect(stylesheet).toContain(
+    '@keyframes ledge-notice-close { from { grid-template-rows: 1fr; } }',
+  );
+});
+
+test('a notice stays for as long as the motion of its closing', () => {
+  const component = readFileSync(join(import.meta.dirname, 'ledge.tsx'), 'utf8');
+  const tokens = readFileSync(join(import.meta.dirname, 'tokens.css'), 'utf8');
+  const milliseconds = /NOTICE_CLOSES_MILLISECONDS = (\d+);/.exec(component)?.[1];
+  expect(tokens).toContain(`--motion-feedback: ${milliseconds}ms cubic-bezier`);
+});
+
+test('the focus ring stands clear of the text, which keeps the shared left edge', () => {
+  expect(declared('.ledge-grow')).toContain('margin-left: calc(-1 * var(--space-8));');
+  expect(declared('.ledge-field')).toContain('border-radius: var(--radius-8);');
+  expect(declared('.ledge-field:focus-visible')).toContain('outline-offset: 0;');
+});
+
 test('the action of a notice has the colours of the ledge', () => {
   const action = declared('.ledge .quiet-button');
   expect(action).toContain('background: var(--color-ledge-quiet);');
@@ -88,7 +118,7 @@ test('the button and one line of the field grow with the size of the text', () =
   expect(declared('.ledge-button')).toContain('height: 2.75rem;');
   const field = declared('.ledge-field, .ledge-grow::after');
   expect(field).toContain('min-height: 2.75rem;');
-  expect(field).toContain('padding: calc((2.75rem - 1.5rem) / 2) 0;');
+  expect(field).toContain('padding: calc((2.75rem - 1.5rem) / 2) var(--space-8);');
 });
 
 test('the page can drop the bottom safe area', () => {

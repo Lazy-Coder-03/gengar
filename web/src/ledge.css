@@ -106,14 +106,23 @@
   animation: ledge-notice-grow var(--motion-feedback);
 }
 
+.ledge-notice[data-closing] {
+  grid-template-rows: 0fr;
+  animation: ledge-notice-close var(--motion-feedback);
+}
+
+/* Has no padding of its own, which would keep its height when the row is at nothing. */
+.ledge-notice-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
 /* The padding keeps the action's focus ring inside what is clipped while the notice grows. */
 .ledge-notice-content {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
-  min-height: 0;
-  overflow: hidden;
   padding: var(--space-4) var(--space-4) var(--space-8);
 }
 
@@ -133,6 +142,12 @@
   }
 }
 
+@keyframes ledge-notice-close {
+  from {
+    grid-template-rows: 1fr;
+  }
+}
+
 /* Both rest on the bottom, so the button stays put while the field grows. */
 .ledge-row {
   display: flex;
@@ -144,6 +159,8 @@
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr);
+  /* Takes back the field's side padding, so the text starts at the shared left edge. */
+  margin-left: calc(-1 * var(--space-8));
 }
 
 /* The field and the copy of its text share one cell, so the copy's height is the field's. */
@@ -152,7 +169,7 @@
   grid-area: 1 / 1;
   min-height: 2.75rem;
   max-height: calc(var(--app-height, 100dvh) * 0.4);
-  padding: calc((2.75rem - 1.5rem) / 2) 0;
+  padding: calc((2.75rem - 1.5rem) / 2) var(--space-8);
   font: var(--font-body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -169,10 +186,16 @@
   width: 100%;
   margin: 0;
   border: 0;
+  border-radius: var(--radius-8);
   background: transparent;
   color: var(--color-ledge-text);
   resize: none;
   overflow-y: auto;
+}
+
+/* The field's padding already keeps the ring away from the text. */
+.ledge-field:focus-visible {
+  outline-offset: 0;
 }
 
 .ledge-field::placeholder {
