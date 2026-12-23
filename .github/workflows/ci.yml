@@ -21,7 +21,7 @@ jobs:
         image: pgvector/pgvector:pg17
         env:
           POSTGRES_USER: gengar
-          POSTGRES_PASSWORD: gengar
+          POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: gengar_test
         ports: ["55432:5432"]
         options: >-
@@ -30,7 +30,7 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     env:
-      TEST_DATABASE_URL: postgres://gengar:gengar@127.0.0.1:55432/gengar_test
+      TEST_DATABASE_URL: postgres://gengar@127.0.0.1:55432/gengar_test
     steps:
       - uses: actions/checkout@v7
         with:
