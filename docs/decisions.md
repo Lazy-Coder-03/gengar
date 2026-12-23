@@ -17,3 +17,4 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-23 | The server listens on 127.0.0.1:4310 | The tunnel runs on the same machine; the port was free |
 | 2026-12-23 | The gate is `npm run check`; each worktree installs with `npm ci` | The same command runs on GitHub Actions |
 | 2026-12-23 | CI runs on Node 26 | praho's `/usr/bin/node` is 26, which every user there can run, so the services use it and nothing extra is installed |
+| 2026-12-23 | idleflow runs no separate test-design step | Each issue lists its acceptance checks, the plan turns them into tests, and two reviewers plus the pull request review check them |
