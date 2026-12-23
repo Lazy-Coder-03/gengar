@@ -1,0 +1,268 @@
+import { Readable } from 'node:stream';
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
+import { ChatBusyError, ChatNotFoundError, SendIdReusedError, type Store } from './store.ts';
+
+const COMMENT_MILLISECONDS = 15_000;
+// The longest wait a timer takes. A longer one would end at once.
+const LONGEST_TIMER_MILLISECONDS = 2 ** 31 - 1;
+// 100,000 characters written as JSON escapes take up to 1.2 MB.
+const MESSAGE_BODY_LIMIT = 2 * 1024 * 1024;
+
+const idSchema = {
+  type: 'object',
+  properties: { id: { type: 'string', pattern: '^[0-9]{1,18}$' } },
+};
+
+const messageSchema = {
+  type: 'object',
+  required: ['text', 'sendId'],
+  additionalProperties: false,
+  properties: {
+    // Postgres refuses NUL characters in text.
+    text: { type: 'string', minLength: 1, maxLength: 100_000, pattern: '^[^\\u0000]*$' },
+    sendId: { type: 'string', pattern: '^[A-Za-z0-9-]{1,64}$' },
+  },
+};
+
+const eventNumberSchema = { type: 'string', pattern: '^[0-9]{1,18}$' };
+
+const VALIDATION_ERRORS: Record<string, string> = {
+  params: 'An id must be a number of 1 to 18 digits',
+  body: 'A message must be { text, sendId }: a text of 1 to 100,000 characters with no NUL character, and a sendId of 1 to 64 letters, digits or "-"',
+  querystring: 'An event number must be 0 or a whole number above it',
+  headers: 'An event number must be 0 or a whole number above it',
+};
+
+type WithId = { Params: { id: string } };
+
+export function addChatRoutes(
+  app: FastifyInstance,
+  {
+    store,
+    replies,
+    whyAgentCannotSend,
+  }: {
+    store: Pick<Store, 'createChat' | 'listChats' | 'readChat' | 'readReply' | 'readReplyEvents'>;
+    replies: Replies;
+    whyAgentCannotSend: () => string | undefined;
+  },
+) {
+  // Runs before the app closes its connections, and event streams with them.
+  app.addHook('preClose', () => replies.stopAll());
+
+  app.register(async (routes) => {
+    routes.setErrorHandler(sendError);
+
+    routes.post('/api/chats', async (_request, reply) => {
+      return reply.code(201).send({ id: await store.createChat() });
+    });
+
+    routes.get('/api/chats', async () => ({ chats: await store.listChats() }));
+
+    routes.get<WithId>(
+      '/api/chats/:id',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const messages = await store.readChat(request.params.id);
+        if (!messages) return reply.code(404).send({ error: 'This chat does not exist' });
+        return { messages };
+      },
+    );
+
+    routes.post<WithId & { Body: { text: string; sendId: string } }>(
+      '/api/chats/:id/messages',
+      {
+        bodyLimit: MESSAGE_BODY_LIMIT,
+        schema: { params: idSchema, body: messageSchema },
+      },
+      async (request, reply) => {
+        const refusal = whyAgentCannotSend();
+        if (refusal) return reply.code(503).send({ error: refusal });
+        try {
+          const { text, sendId } = request.body;
+          const replyId = await replies.start({ chatId: request.params.id, text, sendId });
+          return reply.code(202).send({ replyId });
+        } catch (error) {
+          if (error instanceof ChatNotFoundError) {
+            return reply.code(404).send({ error: 'This chat does not exist' });
+          }
+          if (error instanceof ChatBusyError) {
+            return reply.code(409).send({ error: 'This chat already has a reply running' });
+          }
+          if (error instanceof SendIdReusedError) {
+            const message = 'This sendId was already used for another message';
+            return reply.code(409).send({ error: message });
+          }
+          if (error instanceof ShuttingDownError) {
+            return reply.code(503).send({ error: 'The server is shutting down' });
+          }
+          throw error;
+        }
+      },
+    );
+
+    routes.get<WithId & { Querystring: { after?: string } }>(
+      '/api/replies/:id/events',
+      {
+        schema: {
+          params: idSchema,
+          querystring: { type: 'object', properties: { after: eventNumberSchema } },
+          headers: { type: 'object', properties: { 'last-event-id': eventNumberSchema } },
+        },
+      },
+      async (request, reply) => {
+        const pageLeft = new AbortController();
+        reply.raw.once('close', () => pageLeft.abort());
+
+        const replyId = plainId(request.params.id);
+        if (!(await store.readReply(replyId))) {
+          return reply.code(404).send({ error: 'This reply does not exist' });
+        }
+        const after = Number(request.headers['last-event-id'] ?? request.query.after ?? 0);
+        const events = streamEvents({
+          store,
+          replies,
+          replyId,
+          after,
+          loginExpiresAt: request.loginExpiresAt,
+          pageLeft: pageLeft.signal,
+        });
+        return reply
+          .header('content-type', 'text/event-stream')
+          .header('cache-control', 'no-store')
+          .send(Readable.from(events));
+      },
+    );
+
+    routes.post<WithId>(
+      '/api/replies/:id/stop',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const replyId = plainId(request.params.id);
+        if (await replies.stop(replyId)) return reply.code(204).send();
+        if (await store.readReply(replyId)) {
+          return reply.code(409).send({ error: 'This reply is not running' });
+        }
+        return reply.code(404).send({ error: 'This reply does not exist' });
+      },
+    );
+  });
+}
+
+// Running replies are looked up by id as text, where `007` is not `7`.
+function plainId(id: string): string {
+  return BigInt(id).toString();
+}
+
+function sendError(error: FastifyError, _request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext) {
+    return reply.code(400).send({ error: VALIDATION_ERRORS[error.validationContext] });
+  }
+  // Fastify's own refusals, such as a body that is not JSON.
+  if (error.statusCode !== undefined && error.statusCode < 500) {
+    return reply.code(error.statusCode).send({ error: error.message });
+  }
+  console.error(`A chat request failed (${errorKind(error)})`);
+  return reply.code(500).send({ error: 'Something went wrong on the server' });
+}
+
+/** Sends the stored events after a number, then each new one until the reply ends. */
+async function* streamEvents(input: {
+  store: Pick<Store, 'readReply' | 'readReplyEvents'>;
+  replies: Replies;
+  replyId: string;
+  after: number;
+  loginExpiresAt: number | undefined;
+  pageLeft: AbortSignal;
+}): AsyncGenerator<string, void, void> {
+  const { store, replies, replyId, loginExpiresAt, pageLeft } = input;
+  const pause = createPause();
+  let lastNumber = input.after;
+  let hasChanged = false;
+  let hasEnded = pageLeft.aborted;
+  let lost: { error: string } | undefined;
+
+  function end() {
+    hasEnded = true;
+    pause.wake();
+  }
+
+  // Timers stand still while the machine sleeps, so the clock is read as well.
+  function isOver(): boolean {
+    return hasEnded || (loginExpiresAt !== undefined && Date.now() >= loginExpiresAt);
+  }
+
+  pageLeft.addEventListener('abort', end);
+  let loginTimer: NodeJS.Timeout | undefined;
+  if (loginExpiresAt !== undefined) {
+    const remaining = loginExpiresAt - Date.now();
+    loginTimer = setTimeout(end, Math.min(remaining, LONGEST_TIMER_MILLISECONDS));
+  }
+  const unsubscribe = replies.subscribe(replyId, (failure) => {
+    lost = failure;
+    hasChanged = true;
+    pause.wake();
+  });
+
+  try {
+    // The first bytes make the server send its headers, so the page knows the stream is open.
+    yield ': open\n\n';
+    while (!isOver()) {
+      hasChanged = false;
+      // A loss that comes during the reads waits for the next round, which sends what was saved.
+      const lostBefore = lost;
+      // The status is read first: once a reply has ended, the events read after it are complete.
+      const reply = await store.readReply(replyId);
+      if (isOver()) return;
+      for (const event of await store.readReplyEvents(replyId, lastNumber)) {
+        if (isOver()) return;
+        yield `id: ${event.number}\n${eventText(event.kind, event.payload)}`;
+        lastNumber = event.number;
+      }
+      if (reply?.status !== 'running' || isOver()) return;
+      if (lostBefore) {
+        yield lostText(lostBefore);
+        return;
+      }
+
+      while (!hasChanged && !isOver()) {
+        await pause.wait();
+        if (!hasChanged && !isOver()) yield ': waiting\n\n';
+      }
+    }
+  } catch (error) {
+    // The page sees the stream end and connects again.
+    console.error(`An event stream broke off (${errorKind(error)})`);
+    // What loses a reply's end often makes the store unreadable too.
+    if (lost && !isOver()) yield lostText(lost);
+  } finally {
+    clearTimeout(loginTimer);
+    pageLeft.removeEventListener('abort', end);
+    unsubscribe();
+  }
+}
+
+/** `wait` resolves at the next `wake`, or when a comment is due. */
+function createPause(): { wait: () => Promise<void>; wake: () => void } {
+  let wake = () => {};
+  return {
+    wait: () =>
+      new Promise((resolve) => {
+        const commentTimer = setTimeout(resolve, COMMENT_MILLISECONDS);
+        wake = () => {
+          clearTimeout(commentTimer);
+          resolve();
+        };
+      }),
+    wake: () => wake(),
+  };
+}
+
+function lostText({ error }: { error: string }): string {
+  return eventText('finished', { status: 'failed', error });
+}
+
+function eventText(kind: string, payload: object): string {
+  return `event: ${kind}\ndata: ${JSON.stringify(payload)}\n\n`;
+}
