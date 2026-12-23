@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node src/main.ts",
+    "start": "exec node src/main.ts",
     "types": "tsc --noEmit"
   },
   "dependencies": {

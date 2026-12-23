@@ -40,7 +40,7 @@ its notes. `none`: nothing is tagged.
 - `npm run check` — runs `npm run lint && npm run types && npm test && npm run build`
 - `npm run format` — runs `biome check --write .`
 - `npm run lint` — runs `biome ci .`
-- `npm run start` — runs `npm start -w server`
+- `npm run start` — runs `exec npm start -w server`
 - `npm run test` — runs `vitest run`
 - `npm run types` — runs `npm run types --workspaces`
 <!-- idleflow:end -->

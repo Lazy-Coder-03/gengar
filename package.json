@@ -16,7 +16,7 @@
     "types": "npm run types --workspaces",
     "test": "vitest run",
     "build": "npm run build -w web",
-    "start": "npm start -w server"
+    "start": "exec npm start -w server"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",

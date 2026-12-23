@@ -17,8 +17,10 @@ One private agent that knows all past chats, holds all the tools, and runs codin
 - Login — done when: a request without a valid Cloudflare Access token is refused.
 - Commands, model and effort — done when: `/` lists commands and skills, and a model or effort change applies from the next message.
 - Visible work and cost — done when: each step shows as an accordion, and the page shows context used, chat cost, credit used and the share of input read from cache.
+- Command approval — done when: safe commands run, risky ones wait for a tap on Allow or Deny, every command is explained in plain words, and all of it is saved.
+- Root helper — done when: Gengar's only way to use sudo rights is a helper that runs a fixed read-only list, and anything else needs a tap for that exact command.
 - Coding sessions — done when: the agent opens, types into, reads and closes Claude Code sessions through the helper, at most two at once.
-- Key separation — done when: tests prove no Anthropic key or token variable reaches a coding session, and a session that is not on the subscription login is closed before any work.
+- Key separation — done when: coding sessions run as their own Linux user, tests prove they have no route to root or to the Anthropic key, and a session that is not on the subscription login is closed before any work.
 - Sessions panel — done when: each session shows its state and chat view, and typed text reaches it word for word with no model call.
 - History — done when: imported chats, with secrets stripped, are found by keyword and by meaning.
 - Backup — done when: a nightly backup is written and a restore from it has been tested.

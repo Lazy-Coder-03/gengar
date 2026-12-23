@@ -14,15 +14,23 @@ everything outside the markers.
 
 ## Layout
 <!-- idleflow:generated files -->
+- `.github/` — (describe)
 - `.gitignore` — (describe)
 - `.idleflow/` — (describe)
 - `CLAUDE.md` — (describe)
 - `README.md` — what the project is, in one paragraph
+- `biome.json` — (describe)
 - `docs/` — design, decisions, research and session notes
 - `index.md` — (describe)
+- `package-lock.json` — (describe)
+- `package.json` — (describe)
 - `prd.md` — (describe)
 - `progress.md` — (describe)
+- `server/` — (describe)
+- `tsconfig.base.json` — (describe)
+- `vitest.config.ts` — (describe)
 - `vocabulary.md` — (describe)
+- `web/` — (describe)
 <!-- idleflow:end -->
 
 ## Run it
@@ -32,7 +40,7 @@ everything outside the markers.
 - `npm run check` — runs `npm run lint && npm run types && npm test && npm run build`
 - `npm run format` — runs `biome check --write .`
 - `npm run lint` — runs `biome ci .`
-- `npm run start` — runs `npm start -w server`
+- `npm run start` — runs `exec npm start -w server`
 - `npm run test` — runs `vitest run`
 - `npm run types` — runs `npm run types --workspaces`
 <!-- idleflow:end -->
@@ -40,8 +48,8 @@ everything outside the markers.
 ## Milestones
 <!-- idleflow:generated milestones -->
 - M1: Plain chat behind a login: 0/3
-- M2: Full chat: 0/2
-- M3: Coding sessions: 0/2
+- M2: Full chat: 0/3
+- M3: Coding sessions: 0/3
 - M4: Sessions panel: 0/1
 - M5: Memory: 0/2
 - M6: After the first release: 0/1
