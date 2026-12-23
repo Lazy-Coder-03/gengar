@@ -39,6 +39,10 @@ Cloudflare Access is the login. The server checks its token on every request and
 
 `GENGAR_DEV_NO_LOGIN=1` turns the login off for development. It answers local requests only, and is refused in production or beside any setting above.
 
+## Installing
+
+[deploy/praho](deploy/praho/README.md) has the setup and undo scripts.
+
 ## Agent
 
 Outside development mode the server needs one more setting and one file:

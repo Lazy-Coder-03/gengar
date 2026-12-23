@@ -28,6 +28,9 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-23 | Development mode always uses a scripted model | No key can be used by accident |
 | 2026-12-23 | The agent's own Claude session gets a fixed title | It would otherwise name itself with an extra paid call |
 | 2026-12-23 | A failed reply keeps its reason in the database | An old chat still says why a reply is missing |
+| 2026-12-23 | CI and the development database use Postgres 16 | praho runs 16, so tests see the same version |
+| 2026-12-23 | The service code in `/opt/gengar` belongs to root, one folder per commit | The service cannot change its own code, and an update that fails halfway leaves the old one in use |
+| 2026-12-23 | Undo keeps the chats unless told to delete them | Saved messages are never lost by accident |
 | 2026-12-23 | Every message carries a `sendId` the page makes, unique per chat | After a lost answer the page can send again without a second message or a second paid reply |
 | 2026-12-23 | Chat text goes to the model exactly as written | The Agent SDK would otherwise read files named with `@path` and run `/commands` from it |
 | 2026-12-23 | The server refuses to start with `DEBUG`, `DEBUG_SDK` or `DEBUG_CLAUDE_AGENT_SDK` set | The Agent SDK would write a log that can hold private text |
