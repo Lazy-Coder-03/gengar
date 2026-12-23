@@ -1,0 +1,15 @@
+# Decisions
+
+Choices `docs/design.md` leaves open, with the reason for each. Newest last.
+
+| Date | Decision | Reason |
+|---|---|---|
+| 2026-12-23 | No market research or brainstorm round | The design is approved and answers both |
+| 2026-12-23 | Readability `balanced`, conventional commit subjects | The defaults for a new repo |
+| 2026-12-23 | idleflow runs in `autopilot`; answers it needs come from the design, else its simplest fitting option | Builds run unattended |
+| 2026-12-23 | `kept_data: yes`: schema changes always ship as migrations | Saved messages are never lost |
+| 2026-12-23 | npm workspaces in one repo | npm comes with Node; two or three small packages need nothing more |
+| 2026-12-23 | Node 24 runs the server's TypeScript directly | No build step or output folder for the server |
+| 2026-12-23 | Server-sent events, not WebSockets | Replies flow one way, and numbered events give catch-up after a lost connection |
+| 2026-12-23 | Plain SQL migrations and `pg`, no ORM | A few tables, one database |
+| 2026-12-23 | No extra Claude Code plugins or skills for this repo | What is installed covers the work |
