@@ -1,0 +1,117 @@
+import { act, renderHook } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { expect, test, vi } from 'vitest';
+import { useLoadedChats } from './loaded-chats.ts';
+import type { Answer, Api, ChatSummary } from './types.ts';
+
+function chat(id: string, firstWords: string): ChatSummary {
+  return { id, firstWords, createdAt: '2026-12-24T09:00:00.000Z' };
+}
+
+const garden = chat('1', 'Plan the garden');
+const gate = chat('2', 'Fix the gate');
+
+const lost: Answer<ChatSummary[]> = { ok: false, failure: { kind: 'no-connection' } };
+const loginEnded: Answer<ChatSummary[]> = { ok: false, failure: { kind: 'login-ended' } };
+
+function loaded(...chats: ChatSummary[]): Answer<ChatSummary[]> {
+  return { ok: true, value: chats };
+}
+
+// Each load waits until the test answers it, so that the order of answers is the test's choice.
+function setUp(strict = false) {
+  const waiting: ((answer: Answer<ChatSummary[]>) => void)[] = [];
+  const listChats = vi.fn(
+    () => new Promise<Answer<ChatSummary[]>>((resolve) => waiting.push(resolve)),
+  );
+  const api = { listChats } as unknown as Api;
+  const onLoginEnded = vi.fn();
+  // A new function at every render, as a caller that writes it inline passes.
+  const view = renderHook(() => useLoadedChats(api, () => onLoginEnded()), {
+    wrapper: strict ? StrictMode : undefined,
+  });
+
+  const answer = async (load: number, value: Answer<ChatSummary[]>) => {
+    await act(async () => waiting[load]?.(value));
+  };
+  const reload = () => {
+    act(() => {
+      view.result.current.reload();
+    });
+  };
+  return { listChats, onLoginEnded, answer, reload, result: view.result };
+}
+
+test('it loads at once', () => {
+  const { listChats, result } = setUp();
+  expect(listChats).toHaveBeenCalledTimes(1);
+  expect(result.current).toMatchObject({ status: 'loading', chats: [], refreshFailed: false });
+});
+
+test('it gives the chats that have first words', async () => {
+  const { answer, result } = setUp();
+  await answer(0, loaded(garden, chat('3', ''), gate));
+  expect(result.current).toMatchObject({
+    status: 'loaded',
+    chats: [garden, gate],
+    refreshFailed: false,
+  });
+});
+
+test('a first load that fails is failed, and another try shows loading again', async () => {
+  const { answer, reload, listChats, result } = setUp();
+  await answer(0, lost);
+  expect(result.current).toMatchObject({ status: 'failed', chats: [], refreshFailed: false });
+  reload();
+  expect(listChats).toHaveBeenCalledTimes(2);
+  expect(result.current.status).toBe('loading');
+  await answer(1, loaded(garden));
+  expect(result.current).toMatchObject({ status: 'loaded', chats: [garden] });
+});
+
+test('a later load that fails keeps the rows, and the next good one clears that', async () => {
+  const { answer, reload, result } = setUp();
+  await answer(0, loaded(garden));
+  reload();
+  expect(result.current.status).toBe('loaded');
+  await answer(1, lost);
+  expect(result.current).toMatchObject({ status: 'loaded', chats: [garden], refreshFailed: true });
+  reload();
+  await answer(2, loaded(garden, gate));
+  expect(result.current).toMatchObject({ chats: [garden, gate], refreshFailed: false });
+});
+
+test('the answer of an older load that arrives late is dropped', async () => {
+  const { answer, reload, result } = setUp();
+  reload();
+  await answer(1, loaded(gate));
+  await answer(0, loaded(garden));
+  expect(result.current.chats).toEqual([gate]);
+});
+
+test('an older load cannot end the login or fail the list late', async () => {
+  const { answer, reload, onLoginEnded, result } = setUp();
+  reload();
+  reload();
+  await answer(2, loaded(gate));
+  await answer(0, loginEnded);
+  await answer(1, lost);
+  expect(onLoginEnded).not.toHaveBeenCalled();
+  expect(result.current).toMatchObject({ status: 'loaded', refreshFailed: false });
+});
+
+test('an ended login is reported and leaves the list as it was', async () => {
+  const { answer, reload, onLoginEnded, result } = setUp();
+  await answer(0, loaded(garden));
+  reload();
+  await answer(1, loginEnded);
+  expect(onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(result.current).toMatchObject({ status: 'loaded', chats: [garden], refreshFailed: false });
+});
+
+test('the list loads in strict mode, which runs the first load twice', async () => {
+  const { answer, listChats, result } = setUp(true);
+  expect(listChats).toHaveBeenCalledTimes(2);
+  await answer(1, loaded(garden));
+  expect(result.current.status).toBe('loaded');
+});
