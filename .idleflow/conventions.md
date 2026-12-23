@@ -166,8 +166,8 @@ gate_quick: unset
 gate_runs: every-task
 coverage: unset
 mutation: unset
-preview: unset
-preview_url: unset
+preview: npm run build && GENGAR_DEV_NO_LOGIN=1 GENGAR_PORT=$IDLEFLOW_PORT GENGAR_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar npm run start
+preview_url: http://127.0.0.1:$IDLEFLOW_PORT
 preview_in: worktree
 services: unset
 services_start: unset
