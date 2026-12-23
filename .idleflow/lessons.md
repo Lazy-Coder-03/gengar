@@ -10,3 +10,4 @@ Format: `- [<run-id>] (<scope>) <lesson>  (seen Nx)`. The scope is a comma-separ
 A line with no scope applies to every change.
 
 <!-- lessons start -->
+- [20261223-213807-agent-server] (server/src/**) Plan each server task with its test files in estimate_lines: tests were 60-72% of the gate total in three tasks (runs 20261223-211412-save-messages, 20261223-213807-agent-server), and totals ran 1.8-2.9x estimate_lines. T2 tripped the diff limit (1500 plus 300 slack) at 2642 lines, so split a task estimated above about 500 lines.  (seen 2x)

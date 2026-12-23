@@ -14,24 +14,24 @@ everything outside the markers.
 
 ## Layout
 <!-- idleflow:generated files -->
-- `.github/` — (describe)
-- `.gitignore` — (describe)
-- `.idleflow/` — (describe)
-- `CLAUDE.md` — (describe)
+- `.github/` — the CI workflow that runs the repo gate on pull requests and on pushes to main
+- `.gitignore` — paths git leaves out: dependencies, build output, logs and local env files
+- `.idleflow/` — conventions, lessons and the time log for idleflow runs
+- `CLAUDE.md` — working rules and commands for agent sessions
 - `README.md` — what the project is, in one paragraph
-- `biome.json` — (describe)
+- `biome.json` — lint and format settings
 - `docs/` — design, decisions, research and session notes
-- `index.md` — (describe)
-- `package-lock.json` — (describe)
-- `package.json` — (describe)
-- `prd.md` — (describe)
-- `progress.md` — (describe)
-- `scripts/` — (describe)
-- `server/` — (describe)
-- `tsconfig.base.json` — (describe)
-- `vitest.config.ts` — (describe)
-- `vocabulary.md` — (describe)
-- `web/` — (describe)
+- `index.md` — this map
+- `package-lock.json` — exact versions of every installed package
+- `package.json` — workspace root: scripts and the shared dev tools
+- `prd.md` — what the project is and is not
+- `progress.md` — milestones and the log of sessions and runs
+- `scripts/` — the script that starts and stops the development database
+- `server/` — the Fastify server: chat store, replies, routes, login and the Agent SDK model
+- `tsconfig.base.json` — TypeScript options shared by the workspaces
+- `vitest.config.ts` — the Vitest projects that run the tests
+- `vocabulary.md` — one term per concept for the docs
+- `web/` — the browser page, which shows only its heading so far
 <!-- idleflow:end -->
 
 ## Run it
