@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { Pool } from 'pg';
 import { readApiKey, whyAgentCannotSend, whyAgentCannotStart } from './api-key.ts';
 import { buildApp } from './app.ts';
@@ -5,6 +6,7 @@ import { configDirectoryFrom, databaseUrlFrom, portFrom } from './config.ts';
 import { loginSettingsFrom } from './login-settings.ts';
 import { applyMigrations } from './migrate.ts';
 import { createAgentModel, createScriptedModel, type Model } from './model.ts';
+import { addPage } from './page.ts';
 import { createReplies, errorKind } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
 import { createStore } from './store.ts';
@@ -50,6 +52,7 @@ await store.markRunningRepliesInterrupted();
 const app = buildApp(login);
 const replies = createReplies({ store, model: agent.model });
 addChatRoutes(app, { store, replies, whyAgentCannotSend: agent.whyAgentCannotSend });
+addPage(app, join(import.meta.dirname, '../../web/dist'));
 app.addHook('onClose', () => pool.end());
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

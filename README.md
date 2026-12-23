@@ -14,7 +14,8 @@ npm run check    # lint, types, tests, page build
 npm run format   # fix formatting
 npm run db:start # the development Postgres, in Docker on 127.0.0.1:55432
 npm run db:stop  # stops it and keeps its data
-GENGAR_DEV_NO_LOGIN=1 npm start    # the server, on 127.0.0.1:4310
+npm run build    # the page, into web/dist
+GENGAR_DEV_NO_LOGIN=1 npm start    # the server and the built page, on 127.0.0.1:4310
 npm run dev -w web                 # the page from its source, beside a running server
 ```
 
@@ -27,7 +28,7 @@ export GENGAR_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar
 export TEST_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar_test
 ```
 
-`npm start` stops with an error when `GENGAR_DATABASE_URL` is missing. Without `TEST_DATABASE_URL`, `npm test` skips the database tests; on CI they fail instead.
+`npm start` stops with an error when `GENGAR_DATABASE_URL` is missing, or when the page has not been built. Without `TEST_DATABASE_URL`, `npm test` skips the database tests; on CI they fail instead.
 
 The browser tests in `browser-tests/` run on GitHub Actions only, in the CI job `browser`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size and a desktop's. `npm run check` type-checks and lints them.
 
@@ -54,6 +55,23 @@ Outside development mode the server needs one more setting and one file:
 The server starts without a key, but then refuses every message with the reason. It also refuses messages while the config folder holds a subscription login (`.credentials.json`). It does not start while `DEBUG`, `DEBUG_SDK` or `DEBUG_CLAUDE_AGENT_SDK` is set, because the Agent SDK would write a debug log.
 
 In development mode every reply is a fixed sentence, and neither the key nor the Agent SDK is used.
+
+## Page
+
+The server serves the built page from `web/dist` on its own address, behind the same login as the routes:
+
+| Address | For |
+|---|---|
+| `/` | a new chat |
+| `/chats/<id>` | the chat with that id, 1 to 18 digits |
+
+Both answer with the page document, which a browser checks for a new version each time (`Cache-Control: no-cache`). The other files of the page keep the paths they have in `web/dist`. The server lists them when it starts, so it is started again after a build.
+
+Every answer for the page and its files carries three headers:
+
+- `Content-Security-Policy` — the page loads scripts, styles, images, data and its manifest from this server only. Inline scripts and styles are refused, and no other site can show the page in a frame.
+- `X-Content-Type-Options: nosniff` — a browser goes by the type the server names.
+- `Referrer-Policy: no-referrer` — a link to another site does not tell it the page's address.
 
 ## Routes
 
@@ -158,4 +176,4 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 500 | a failure on the server |
 | 503 | the agent cannot reply, the server is shutting down, or the login cannot be checked |
 
-A path that is not listed here gets Fastify's own 404, `{ message, error, statusCode }`.
+A path that is neither a route, nor an address or file of the [page](#page), gets Fastify's own 404, `{ message, error, statusCode }`.
