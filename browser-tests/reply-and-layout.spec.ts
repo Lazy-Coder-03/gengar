@@ -48,6 +48,12 @@ test('nothing in a hostile reply runs or loads', async ({ page, baseURL }) => {
 test('the ledge ends where the visible part of the page ends', async ({ page, viewport }) => {
   await page.setViewportSize({ width: viewport?.width ?? 390, height: 800 });
   await page.goto('/');
+  // The page sets its own height after it has loaded, and would replace the test's.
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.style.getPropertyValue('--app-height')),
+    )
+    .toBe('800px');
   // What the page sets by itself when a keyboard opens, which no test browser has.
   await page.evaluate(() => {
     document.documentElement.style.setProperty('--app-height', '500px');
@@ -57,14 +63,36 @@ test('the ledge ends where the visible part of the page ends', async ({ page, vi
   expect(bottom).toBeCloseTo(620, 0);
 });
 
-test('the title, a reply and the message field share their left edge', async ({ page }) => {
+test('the title, a reply and the message text share their left edge', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openChatWithReply(page, 'A short answer.');
   const title = await placeOf(page.getByRole('heading', { level: 1 }));
   const reply = await placeOf(page.locator('.reply-markdown'));
-  const field = await placeOf(page.getByRole('textbox', { name: 'Message' }));
+  const field = page.getByRole('textbox', { name: 'Message' });
+  const padding = await field.evaluate((box) =>
+    Number.parseFloat(getComputedStyle(box).paddingLeft),
+  );
+  const fieldPlace = await placeOf(field);
   expect(reply.left).toBeCloseTo(title.left, 0);
-  expect(field.left).toBeCloseTo(title.left, 0);
+  expect(fieldPlace.left + padding).toBeCloseTo(title.left, 0);
+});
+
+test('the focus ring of the message field stands clear of its text', async ({ page }) => {
+  await page.goto('/');
+  const field = page.getByRole('textbox', { name: 'Message' });
+  await field.click();
+  const ring = await field.evaluate((box) => {
+    const style = getComputedStyle(box);
+    const offset = Number.parseFloat(style.outlineOffset);
+    return {
+      style: style.outlineStyle,
+      left: Number.parseFloat(style.paddingLeft) + offset,
+      right: Number.parseFloat(style.paddingRight) + offset,
+    };
+  });
+  expect(ring.style).toBe('solid');
+  expect(ring.left).toBeGreaterThanOrEqual(8);
+  expect(ring.right).toBeGreaterThanOrEqual(8);
 });
 
 test('larger text is not cut off sideways on a phone', async ({ page }) => {

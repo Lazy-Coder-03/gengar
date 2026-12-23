@@ -1,4 +1,4 @@
-import { type ComponentProps, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useChatAddress } from './chat-address.ts';
 import { ChatList, ChatListDrawer } from './chat-list.tsx';
@@ -15,6 +15,9 @@ import { useChat } from './use-chat.ts';
 // From this width the page has its desktop layout.
 const WIDE = '(min-width: 900px)';
 
+// The server cuts the first words of the chat list to this length.
+const LONGEST_FIRST_WORDS = 80;
+
 const LOGIN_ENDED: Notice = {
   text: 'Your login has ended.',
   action: { label: 'Log in again', onPress: () => location.reload() },
@@ -25,6 +28,7 @@ type AppProps = { api: Api; openReplyStream: OpenReplyStream; drafts: Drafts };
 export function App({ api, openReplyStream, drafts }: AppProps) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const login = useEndedLogin();
+  const { hideNotice } = login;
   const { chatId, openChat, openNewChat, replaceWithChat, forgetLastChat } = useChatAddress();
   const list = useLoadedChats(api, login.handleEnded);
   const chat = useChat(chatId, {
@@ -36,6 +40,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       replaceWithChat(createdChatId);
       list.reload();
     },
+    onChatListChanged: list.reload,
     onLoginEnded: login.handleEnded,
   });
 
@@ -46,18 +51,33 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   // Back can change the chat while the drawer is open.
   useEffect(() => {
-    const closeDrawer = () => setIsDrawerOpen(false);
-    window.addEventListener('popstate', closeDrawer);
-    return () => window.removeEventListener('popstate', closeDrawer);
-  }, []);
+    function leaveChat() {
+      setIsDrawerOpen(false);
+      hideNotice();
+    }
+    window.addEventListener('popstate', leaveChat);
+    return () => window.removeEventListener('popstate', leaveChat);
+  }, [hideNotice]);
 
   useEffect(() => {
     if (chat.state === 'missing') forgetLastChat();
   }, [chat.state, forgetLastChat]);
 
+  // Whatever asks the server again hides the notice of an ended login. A login that is still refused
+  // brings it back.
+  function reloadList() {
+    hideNotice();
+    list.reload();
+  }
+
   function openDrawer() {
     setIsDrawerOpen(true);
-    list.reload();
+    reloadList();
+  }
+
+  function openListedChat(id: string) {
+    hideNotice();
+    openChat(id);
   }
 
   function startNewChat() {
@@ -65,28 +85,29 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     // the press, because an iPhone opens its keyboard only then.
     flushSync(() => {
       setIsDrawerOpen(false);
+      hideNotice();
       openNewChat();
     });
     focusMessageField();
   }
 
   function changeText(text: string) {
-    login.hideNotice();
+    hideNotice();
     chat.setText(text);
   }
 
   function send() {
-    login.hideNotice();
+    hideNotice();
     chat.send();
   }
 
   function stop() {
-    login.hideNotice();
+    hideNotice();
     chat.stop();
   }
 
   function retryLoad() {
-    login.hideNotice();
+    hideNotice();
     chat.retryLoad();
   }
 
@@ -115,22 +136,23 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     return <ChatState state={state} onRetry={retryLoad} onNewChat={startNewChat} />;
   }
 
+  const listedChat = list.chats.find(({ id }) => id === chatId);
   const chatList = (
     <ChatList
-      status={list.status}
+      status={login.isReloading && list.status === 'failed' ? 'loading' : list.status}
       chats={list.chats}
-      refreshFailed={list.refreshFailed}
+      refreshFailed={list.refreshFailed && !login.isReloading}
       openChatId={chatId}
-      onOpenChat={openChat}
+      onOpenChat={openListedChat}
       onNewChat={startNewChat}
-      onRetry={list.reload}
+      onRetry={reloadList}
     />
   );
 
   return (
     <>
       <Frame
-        title={list.chats.find(({ id }) => id === chatId)?.firstWords}
+        title={listedChat?.firstWords ?? firstWords(chat.messages)}
         isNewChat={chatId === undefined}
         announcement={chat.announcement}
         chatListColumn={chatList}
@@ -160,6 +182,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   );
 }
 
+/** The title until the list has the chat, cut as the list does it, so that it does not change then. */
+function firstWords(messages: ShownMessage[]) {
+  const first = messages.find(({ role }) => role === 'user');
+  if (!first) return undefined;
+  // The server counts characters, of which an emoji is one with a length of two.
+  const characters = [...first.text.slice(0, 2 * LONGEST_FIRST_WORDS)];
+  return characters.slice(0, LONGEST_FIRST_WORDS).join('');
+}
+
 type ReplyProps = { message: ShownMessage; connectionLost: boolean; onNewChat(): void };
 
 function Reply({ message, connectionLost, onNewChat }: ReplyProps) {
@@ -183,9 +214,9 @@ function useEndedLogin() {
     setState(isReloading.current ? 'reloading' : 'ended');
   }
 
-  function hideNotice() {
+  const hideNotice = useCallback(() => {
     setState((before) => (before === 'ended' ? 'unknown' : before));
-  }
+  }, []);
 
   return {
     notice: state === 'ended' ? LOGIN_ENDED : undefined,

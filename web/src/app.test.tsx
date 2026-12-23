@@ -185,6 +185,12 @@ function title() {
   return screen.getByRole('heading', { level: 1 }).textContent;
 }
 
+/** A notice that is closing is no alert any more. */
+function loginNotice() {
+  const alerts = screen.queryAllByRole('alert');
+  return alerts.find((alert) => alert.textContent?.includes('Your login has ended.')) ?? null;
+}
+
 function shownMessages() {
   return screen.queryAllByRole('article').map((article) => article.textContent);
 }
@@ -261,6 +267,56 @@ test('the messages stay in place when a new chat gets its address', async () => 
   const drawer = await openDrawer();
   await press(drawer.getByRole('link', { name: /Build a kite/ }));
   expect(contents()).not.toBe(before);
+});
+
+test('New chat in a chat just made starts a message list of its own', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  const before = document.querySelector('.message-list-contents');
+  await press(screen.getByText('New chat', { selector: '.frame-new-chat' }));
+  expect(screen.getByText('The reply keeps going while you are away.')).toBeDefined();
+  expect(document.querySelector('.message-list-contents')).not.toBe(before);
+});
+
+test('a first message accepted after the owner left loads the chat list again', async () => {
+  let accept = (_answer: Answer<string>) => {};
+  api.sendMessage.mockReturnValue(
+    new Promise((resolve) => {
+      accept = resolve;
+    }),
+  );
+  await openPage();
+  await sendText('Plan a picnic');
+  const drawer = await openDrawer();
+  await press(drawer.getByRole('link', { name: /Build a kite/ }));
+  const loadsBefore = api.listChats.mock.calls.length;
+  await act(async () => accept(ok('30')));
+  expect(api.listChats).toHaveBeenCalledTimes(loadsBefore + 1);
+  expect(document.location.pathname).toBe('/chats/2');
+});
+
+test('the title is the first message, cut as the list cuts it, until the list has it', async () => {
+  // Emoji count as one character each on the server.
+  const text = `${'🥕'.repeat(79)}bcd`;
+  await openPage();
+  await sendText(text);
+  expect(title()).toBe(`${'🥕'.repeat(79)}b`);
+
+  api.listChats.mockResolvedValue(ok([{ id: '3', firstWords: 'From the list', createdAt }]));
+  await openDrawer();
+  expect(title()).toBe('From the list');
+});
+
+test('a chat that is not loaded or does not exist is headed Chat', async () => {
+  api.listChats.mockResolvedValue(noConnection);
+  api.readChat.mockResolvedValue(noConnection);
+  const notLoaded = await openPage('/chats/1');
+  expect(title()).toBe('Chat');
+  notLoaded.unmount();
+  api.readChat.mockResolvedValue(missing);
+  await openPage('/chats/1');
+  expect(title()).toBe('Chat');
 });
 
 test('the ledge shows that a reply runs, and Stop stops that reply', async () => {
@@ -357,7 +413,10 @@ test('an ended login that is still refused after the reload is told in the ledge
 
   await openPage('/chats/1');
   expect(reload).not.toHaveBeenCalled();
-  expect(screen.getByText('Your login has ended.')).toBeDefined();
+  expect(loginNotice()).not.toBeNull();
+  // The list says so too, where it would show loading blocks for ever.
+  const list = within(screen.getByRole('navigation', { name: 'Chats' }));
+  expect(list.getByRole('alert').textContent).toBe('The chat list did not load.');
   await press(screen.getByRole('button', { name: 'Log in again' }));
   expect(reload).toHaveBeenCalledOnce();
 });
@@ -366,16 +425,55 @@ test('the notice of an ended login goes when the text changes or a new try works
   sessionStorage.setItem('gengar.loginReload', 'yes');
   api.readChat.mockResolvedValue(loginEnded);
   await openPage('/chats/1');
-  const notice = () => screen.queryByText('Your login has ended.');
-  expect(notice()).not.toBeNull();
+  expect(loginNotice()).not.toBeNull();
   fireEvent.change(field(), { target: { value: 'And the pot?' } });
-  expect(notice()).toBeNull();
+  expect(loginNotice()).toBeNull();
 
   await press(screen.getByRole('button', { name: 'Try again' }));
-  expect(notice()).not.toBeNull();
+  expect(loginNotice()).not.toBeNull();
   api.readChat.mockResolvedValue(ok([message('user', 'Repot the fern')]));
   await press(screen.getByRole('button', { name: 'Try again' }));
-  expect(notice()).toBeNull();
+  expect(loginNotice()).toBeNull();
+});
+
+test.each<[string, () => Promise<void>]>([
+  ['another chat', () => press(screen.getByRole('link', { name: /Build a kite/ }))],
+  ['a new chat', () => press(screen.getByText('New chat', { selector: '.frame-new-chat' }))],
+  ['the drawer', () => press(screen.getByRole('button', { name: 'Open the chat list' }))],
+  [
+    'an earlier chat with Back',
+    () => act(async () => void window.dispatchEvent(new PopStateEvent('popstate'))),
+  ],
+])('opening %s takes the notice of an ended login away', async (_name, open) => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.readChat.mockResolvedValue(loginEnded);
+  await openPage('/chats/1');
+  expect(loginNotice()).not.toBeNull();
+  api.readChat.mockResolvedValue(ok([]));
+  await open();
+  expect(loginNotice()).toBeNull();
+});
+
+test('loading the list again takes the notice of an ended login away', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.listChats.mockResolvedValue(loginEnded);
+  await openPage('/chats/1');
+  expect(loginNotice()).not.toBeNull();
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(loginNotice()).not.toBeNull();
+  api.listChats.mockResolvedValue(ok(chats));
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(loginNotice()).toBeNull();
+  expect(title()).toBe('Repot the fern');
+});
+
+test('the rows stay without a failure while an ended login reloads the page', async () => {
+  await openPage('/chats/1');
+  api.listChats.mockResolvedValue(loginEnded);
+  await openDrawer();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getAllByRole('link', { name: /Build a kite/ }).length).toBeGreaterThan(0);
 });
 
 test('only the reply that changed is parsed again', async () => {
