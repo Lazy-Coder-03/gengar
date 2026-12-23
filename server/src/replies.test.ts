@@ -840,6 +840,29 @@ test('a lost end of a reply with lost text is saved as failed', async () => {
   await vi.runAllTimersAsync();
 });
 
+test('a lost end of a reply with a lost tool call is saved as failed', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const pieces = ['One ', started('read'), 'two', finished('read')];
+  // Call 3 starts the tool call and call 5 finishes it.
+  for (const failingCall of [3, 5]) {
+    // After it fail the save of the end and, past the next start, the save that start tries.
+    const failAtCalls = [failingCall, failingCall + 1, failingCall + 3];
+    const store = createMemoryStore({ failAtCalls });
+    const replies = open(store, createScriptedModel({ pieces }));
+    await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+    await vi.runAllTimersAsync();
+    const again = { chatId: '1', text: 'Again', sendId: 'send-2' };
+    await expect(replies.start(again)).rejects.toBeInstanceOf(ChatBusyError);
+    expect(reply(store, '1').status).toBe('running');
+
+    expect(await replies.start(again)).toBe('2');
+    expect(reply(store, '1')).toMatchObject({ status: 'failed', error: NOT_SAVED });
+    await vi.runAllTimersAsync();
+    expect(reply(store, '2')).toMatchObject({ text: 'One two', status: 'done' });
+    expectLifecycleRules(store);
+  }
+});
+
 test('a chat stays busy while a lost end still cannot be saved, and is tried at each send', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   // Calls 3 and 4 lose the end. Call 5 is the next start, call 6 the save it tries.

@@ -288,13 +288,13 @@ function createContentSaver({
     });
   }
 
-  async function saveUnlessFailed(what: string, save: () => Promise<void>) {
+  async function saveUnlessFailed(logSubject: string, save: () => Promise<void>) {
     if (hasFailed) return;
     try {
       await save();
       onSaved();
     } catch (error) {
-      console.error(`${what} could not be saved (${errorKind(error)})`);
+      console.error(`${logSubject} could not be saved (${errorKind(error)})`);
       hasFailed = true;
       onFailure();
     }
