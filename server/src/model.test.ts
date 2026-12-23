@@ -405,6 +405,22 @@ test('stop interrupts and keeps the cost', async () => {
   expect(optionsSeen[0]?.abortController?.signal.aborted).toBe(false);
 });
 
+test('a stopped call that reports only zeros has no totals', async () => {
+  const stop = new AbortController();
+  const { query } = createFakeQuery(async function* ({ interrupted }) {
+    yield textFrame('Hel');
+    await interrupted;
+    yield { ...errorResult, ...zeroUsage };
+  });
+  const reply = agentModelWith(query).reply(callWith({ signal: stop.signal }));
+  await reply.next();
+  stop.abort();
+  expect(await reply.next()).toStrictEqual({
+    done: true,
+    value: { status: 'stopped', sessionId: 'session-1' },
+  });
+});
+
 test('stop aborts after five seconds', async () => {
   vi.useFakeTimers();
   const stop = new AbortController();
