@@ -29,6 +29,10 @@ It changes no other service, database or user.
 
 Save it by hand in `/etc/gengar/api-key`, owned by root with mode 600. systemd hands it to the service. The script checks only the file's owner and mode, and starts the service once both are right. Neither script reads, changes or deletes it.
 
+## Before the first run
+
+The dry run must list the user, the role and the database as new. The script stops when it finds another user or database with the name `gengar`.
+
 ## Updating
 
-Pull, then run the same command again. A second run on the same commit changes nothing.
+Pull, then run the same command again. A second run on the same commit changes nothing. The release before the current one is kept, older ones are deleted.

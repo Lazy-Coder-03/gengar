@@ -16,6 +16,18 @@ for option in "$@"; do
   esac
 done
 need_root
+cd /
+
+owner=''
+role=no
+if [[ $delete_data == yes ]]; then
+  # Before anything is deleted, so a Postgres that is down stops this at once.
+  owner=$(database_owner)
+  if role_exists; then role=yes; fi
+  if [[ -n $owner && $owner != gengar && $owner != postgres ]]; then
+    fail "the database gengar belongs to $owner, so it is not this one's"
+  fi
+fi
 
 if [[ $delete_data == yes && $dry_run == no ]]; then
   echo "This deletes every saved chat for good. Type: delete all chats"
@@ -23,7 +35,9 @@ if [[ $delete_data == yes && $dry_run == no ]]; then
   [[ $answer == 'delete all chats' ]] || fail "nothing was changed"
 fi
 
-if systemctl is-active --quiet gengar; then
+# A service waiting to be restarted is not active, and must be stopped too.
+state=$(systemctl show gengar --property ActiveState --value)
+if [[ $state != inactive && $state != failed ]]; then
   change "stop the service" systemctl stop gengar
 fi
 if systemctl is-enabled --quiet gengar 2>/dev/null; then
@@ -41,10 +55,10 @@ if [[ -f $settings_file ]]; then
 fi
 
 if [[ $delete_data == yes ]]; then
-  if database_exists; then
+  if [[ -n $owner ]]; then
     change "delete the database gengar and every chat in it" runuser -u postgres -- dropdb gengar
   fi
-  if role_exists; then
+  if [[ $role == yes ]]; then
     change "delete the Postgres role gengar" runuser -u postgres -- dropuser gengar
   fi
   if [[ -d $state_directory ]]; then
@@ -56,6 +70,10 @@ if [[ $delete_data == yes ]]; then
 else
   echo "Kept: the database gengar, $state_directory and the user $service_user. --delete-data deletes them."
 fi
+
+for leftover in "$settings_directory"/.settings.*; do
+  [[ ! -e $leftover ]] || change "delete $leftover, left by a run that stopped" rm "$leftover"
+done
 
 if [[ -e $key_file ]]; then
   echo "Kept: the API key in $key_file. Delete it by hand when it is no longer needed."

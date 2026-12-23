@@ -78,12 +78,34 @@ check "gengar cannot read the saved key file" refuses sudo -u gengar cat /etc/ge
 check "gengar has no sudo rights" refuses sudo -u gengar sudo --non-interactive true
 check "gengar cannot change its own code" refuses sudo -u gengar touch /opt/gengar/current/server/src/main.ts
 check "the memory limit is on" [ "$(systemctl show gengar --property MemoryMax --value)" = 1610612736 ]
-check "another role cannot use the database" refuses sudo -u postgres psql -d gengar -c 'set role pg_monitor; create table t ()'
+check "other roles cannot connect to the database" [ "$(sudo -u postgres psql -At -c "select has_database_privilege('public', 'gengar', 'connect')")" = f ]
+check "gengar owns its database" [ "$(query "select pg_get_userbyid(datdba) from pg_database where datname = 'gengar'")" = gengar ]
+check "the vector extension is there" [ "$(query "select count(*) from pg_extension where extname = 'vector'")" = 1 ]
+check "there is no temporary folder left" [ -z "$(sudo find /opt/gengar/releases /etc/gengar -maxdepth 1 -name '.[us]*')" ]
 
 echo "== second run"
 setup
 check "a second run changes nothing" says "Nothing to change."
 check "it did not restart the service" [ "$(systemctl show gengar --property MainPID --value)" = "$pid" ]
+
+echo "== a run that stops before the restart"
+sudo chmod 644 /etc/gengar/api-key
+options[7]=someone@example.com
+setup
+check "the service still runs as before" [ "$(systemctl show gengar --property MainPID --value)" = "$pid" ]
+sudo chmod 600 /etc/gengar/api-key
+setup
+check "the next run restarts it" [ "$(systemctl show gengar --property MainPID --value)" != "$pid" ]
+pid=$(systemctl show gengar --property MainPID --value)
+check "with the new setting" sudo grep --quiet --text someone@example.com "/proc/$pid/environ"
+
+echo "== a link planted by the service user"
+sudo mkdir --mode 755 /srv/protected
+sudo -u gengar rmdir /var/lib/gengar/claude
+sudo -u gengar ln -s /srv/protected /var/lib/gengar/claude
+setup
+check "root does not follow it" [ "$(stat -c %U:%a /srv/protected)" = root:755 ]
+sudo -u gengar rm /var/lib/gengar/claude
 
 echo "== it comes back after a crash"
 sudo kill -KILL "$pid"

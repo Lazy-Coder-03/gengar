@@ -2,6 +2,9 @@
 Description=Gengar web app and agent server
 After=network-online.target postgresql.service
 Wants=network-online.target
+# Give up on a start that keeps failing, instead of trying for ever.
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 User=gengar
@@ -22,6 +25,7 @@ StateDirectory=gengar
 StateDirectoryMode=0700
 MemoryHigh=1G
 MemoryMax=1536M
+MemorySwapMax=512M
 TasksMax=256
 
 NoNewPrivileges=yes
@@ -33,7 +37,14 @@ PrivateDevices=yes
 ProtectControlGroups=yes
 ProtectKernelModules=yes
 ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+LockPersonality=yes
+RestrictRealtime=yes
 RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 UMask=0077
 
 [Install]
