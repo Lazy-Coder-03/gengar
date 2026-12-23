@@ -7,6 +7,7 @@
     "types": "tsc --noEmit"
   },
   "dependencies": {
-    "fastify": "^5.12.10"
+    "fastify": "^5.12.10",
+    "jose": "^6.3.1"
   }
 }
