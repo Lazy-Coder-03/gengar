@@ -359,7 +359,8 @@ databaseTest('chats are listed newest first with their first words', async () =>
 databaseTest('a chat is read with its messages in order', async () => {
   const chatId = await store.createChat();
   expect(await store.readChat(chatId)).toEqual([]);
-  const replyId = await startReplyIn(chatId, 'Hello');
+  const input = messageIn(chatId, 'Hello');
+  const { replyId } = await store.startReply(input);
   await store.appendReplyText(replyId, 'Hi.');
   await store.finishReply({ replyId, status: 'failed', error: 'The reply broke off', session });
   await startReply();
@@ -376,6 +377,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       effort: null,
       costUsd: null,
       lastEventNumber: null,
+      sendId: input.sendId,
       createdAt,
     },
     {
@@ -388,10 +390,19 @@ databaseTest('a chat is read with its messages in order', async () => {
       effort: 'medium',
       costUsd: totals.costUsd,
       lastEventNumber: 2,
+      sendId: null,
       createdAt,
     },
   ]);
   expect(await store.readChat('999')).toBeUndefined();
+});
+
+databaseTest('a message stored without a sendId is read with null', async () => {
+  const chatId = await store.createChat();
+  await pool.query("insert into messages (chat_id, role, text) values ($1, 'user', 'Hello')", [
+    chatId,
+  ]);
+  expect(await store.readChat(chatId)).toMatchObject([{ text: 'Hello', sendId: null }]);
 });
 
 databaseTest('a running reply is read with the number of its last saved event', async () => {

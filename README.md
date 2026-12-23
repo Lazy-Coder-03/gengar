@@ -120,6 +120,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
   "effort": "medium",
   "costUsd": null,
   "lastEventNumber": 1,
+  "sendId": null,
   "createdAt": "2026-01-05T09:30:00.000Z"
 }
 ```
@@ -133,6 +134,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 | `model`, `effort` | what the reply was asked of |
 | `costUsd` | the reply's own cost, or null when it is not known |
 | `lastEventNumber` | the reply's last saved event; `text` holds everything up to it |
+| `sendId` | the id the page sent with a user message, or null on a reply and on a message stored without one |
 
 On a user message every field from `status` to `lastEventNumber` is null.
 

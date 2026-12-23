@@ -17,6 +17,8 @@ export type ChatMessage = {
   costUsd: number | null;
   /** The last event whose text is already in `text`. */
   lastEventNumber: number | null;
+  /** The id the page gave a user message. Null on replies, and on messages stored without one. */
+  sendId: string | null;
   createdAt: Date;
 };
 
@@ -221,7 +223,7 @@ export function createStore(pool: Pool): Store {
       const chat = await pool.query('select id from chats where id = $1', [chatId]);
       if (!chat.rows[0]) return undefined;
       const messages = await pool.query(
-        `select id, role, text, status, error, model, effort, cost_usd, created_at,
+        `select id, role, text, status, error, model, effort, cost_usd, send_id, created_at,
            case when role = 'assistant' then event_count end as last_event_number
          from messages where chat_id = $1 order by id`,
         [chatId],
@@ -236,6 +238,7 @@ export function createStore(pool: Pool): Store {
         effort: row.effort,
         costUsd: row.cost_usd === null ? null : Number(row.cost_usd),
         lastEventNumber: row.last_event_number,
+        sendId: row.send_id,
         createdAt: row.created_at,
       }));
     },
