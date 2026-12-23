@@ -113,6 +113,17 @@ test('a second send waits 200 ms for its word again', () => {
   expect(mainButton().textContent).toBe('Send');
 });
 
+test('a send answered at once leaves no word behind for the next', () => {
+  const { change } = renderLedge({ text: 'hello', phase: 'sending' });
+  wait(100);
+  change({ phase: 'idle' });
+  change({ phase: 'sending' });
+  wait(150);
+  expect(mainButton().textContent).toBe('Send');
+  wait(50);
+  expect(mainButton().textContent).toBe('Sending');
+});
+
 test('reply running: Stop, the lamp runs, the field takes the next message', () => {
   const { props } = renderLedge({ phase: 'running' });
   expect(mainButton().textContent).toBe('Stop');
@@ -230,6 +241,41 @@ test('a double tap never stops: a late Stop does not send', () => {
   wait(1);
   fireEvent.click(mainButton());
   expect(props.onSend).toHaveBeenCalledOnce();
+});
+
+test('a double tap never stops: each change of the button starts the 400 ms again', () => {
+  const { props, change } = renderLedge({ text: 'half' });
+  change({ phase: 'running' });
+  wait(200);
+  change({ phase: 'idle' });
+  wait(399);
+  fireEvent.click(mainButton());
+  expect(props.onSend).not.toHaveBeenCalled();
+  wait(1);
+  fireEvent.click(mainButton());
+  expect(props.onSend).toHaveBeenCalledOnce();
+});
+
+test('the main button does not submit the form', () => {
+  renderLedge({ text: 'hello' });
+  expect(mainButton().type).toBe('button');
+});
+
+test('focus stays on Stop when it is pressed', () => {
+  renderLedge({ phase: 'running' });
+  mainButton().focus();
+  fireEvent.click(mainButton());
+  expect(document.activeElement).toBe(mainButton());
+});
+
+test.each<[Partial<Props>, string]>([
+  [{ phase: 'idle' }, 'out'],
+  [{ phase: 'idle', text: 'hello' }, 'send'],
+  [{ phase: 'sending', text: 'hello' }, 'sending'],
+  [{ phase: 'stopping' }, 'lost'],
+])('without a connection, %j has the lamp %s', (changes, place) => {
+  renderLedge({ ...changes, connectionLost: true });
+  expect(lamp()).toBe(place);
 });
 
 test('focus stays in the field after a send', () => {
