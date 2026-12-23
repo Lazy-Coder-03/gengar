@@ -10,10 +10,13 @@ const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection
 type Request = {
   tab: Tab;
   kind: 'read' | 'create' | 'send' | 'stop';
+  sendId: string | undefined;
   reach(): Answer<unknown>;
   settle(answer: Answer<unknown>): void;
   answer: Answer<unknown> | undefined;
   isSettled: boolean;
+  // It reached the server after the page had given it up, so no look of the page could find it.
+  isLate: boolean;
 };
 
 type FakeStream = {
@@ -29,12 +32,15 @@ type StorageListener = { tab: Tab; listener: (event: StorageEvent) => void };
 type Tab = {
   chatId: string | undefined;
   readonly now: ReturnType<typeof useChat>;
+  readonly drafts: Drafts;
   goTo(chatId?: string): void;
   close(): void;
 };
 
 let chats: Map<string, ChatMessage[]>;
 let isShuttingDown = false;
+// The browser may tell a tab late.
+let areStorageEventsLate = false;
 let requests: Request[] = [];
 let streams: FakeStream[] = [];
 let storageListeners: StorageListener[] = [];
@@ -49,6 +55,7 @@ beforeEach(() => {
   localStorage.clear();
   chats = new Map();
   isShuttingDown = false;
+  areStorageEventsLate = false;
   requests = [];
   streams = [];
   storageListeners = [];
@@ -91,9 +98,9 @@ function giveEachTabItsStorageEvents() {
     const event = new StorageEvent('storage', { key, oldValue, newValue });
     storageEvents.push({ from: writingTab, event });
   }
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) =>
-    noteChange(key, () => setItem.call(localStorage, key, value)),
-  );
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) => {
+    noteChange(key, () => setItem.call(localStorage, key, value));
+  });
   vi.spyOn(Storage.prototype, 'removeItem').mockImplementation((key) =>
     noteChange(key, () => removeItem.call(localStorage, key)),
   );
@@ -207,10 +214,19 @@ function createTab(chatId?: string): Tab {
     isStorageLost: () => own.isStorageLost(),
   };
 
-  function ask(kind: Request['kind'], reach: Request['reach']) {
+  function ask(kind: Request['kind'], reach: Request['reach'], sendId?: string) {
     // biome-ignore lint/suspicious/noExplicitAny: one queue holds the answers of every route
     return new Promise<Answer<any>>((resolve) => {
-      requests.push({ tab, kind, reach, settle: resolve, answer: undefined, isSettled: false });
+      requests.push({
+        tab,
+        kind,
+        sendId,
+        reach,
+        settle: resolve,
+        answer: undefined,
+        isSettled: false,
+        isLate: false,
+      });
     });
   }
 
@@ -220,7 +236,7 @@ function createTab(chatId?: string): Tab {
       listChats: () => Promise.reject(new Error('Only the chat list reads the chats')),
       readChat: (id) => ask('read', () => readChat(id)),
       createChat: () => ask('create', createChat),
-      sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId)),
+      sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId), sendId),
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
     },
     openReplyStream(replyId, _after, listener) {
@@ -241,6 +257,7 @@ function createTab(chatId?: string): Tab {
 
   const tab: Tab = {
     chatId,
+    drafts,
     get now() {
       return view.result.current;
     },
@@ -252,6 +269,7 @@ function createTab(chatId?: string): Tab {
   };
   const view = renderHook((props: { id: string | undefined }) => useChat(props.id, options), {
     initialProps: { id: chatId },
+    reactStrictMode: true,
   });
   tabs.push(tab);
   return tab;
@@ -260,7 +278,7 @@ function createTab(chatId?: string): Tab {
 /** One thing that happens, with all that follows from it at once. */
 async function step(happen: () => void) {
   await act(async () => happen());
-  tellStorageEvents();
+  if (!areStorageEventsLate) tellStorageEvents();
   // A stream that is connected tells the end of its reply.
   for (const { id, status } of storedMessages()) {
     if (status !== 'done' && status !== 'stopped') continue;
@@ -269,7 +287,7 @@ async function step(happen: () => void) {
       act(() => stream.listener.onFinished({ status, saved: true }));
     }
   }
-  tellStorageEvents();
+  if (!areStorageEventsLate) tellStorageEvents();
 }
 
 const type = (tab: Tab, text: string) => step(() => tab.now.setText(text));
@@ -280,6 +298,7 @@ const send = (tab: Tab) =>
   });
 
 function reachServer(request: Request) {
+  request.isLate = request.isSettled;
   request.answer = request.reach();
 }
 
@@ -380,11 +399,11 @@ test('a notice stays when only the ids of the text change, and goes with the tex
   expect(first.now).toMatchObject({ text: 'Leeks?', notice: undefined });
   await send(first);
   await answer(first, 'send');
-  await step(() => createDraftsOfAnotherTab('7', { text: 'Leeks?', sendId: 'send-other' }));
+  await step(() => writeDraftInAnotherTab('7', { text: 'Leeks?', sendId: 'send-other' }));
   expect(first.now.notice).toBeDefined();
 });
 
-function createDraftsOfAnotherTab(key: string, draft: { text: string; sendId: string }) {
+function writeDraftInAnotherTab(key: string, draft: { text: string; sendId: string }) {
   createDrafts().write(key, draft);
 }
 
@@ -423,8 +442,9 @@ test('a message of the other tab shows also when this one sends before its load'
   await answerAll();
   await type(second, 'Leeks?');
   await send(second);
-  // Loads before the message reaches the server.
+  // Loads before the message reaches the server, twice in React's StrictMode.
   const first = createTab('7');
+  await answer(first, 'read');
   await answer(first, 'read');
   await answer(second, 'send');
   await step(() => endReply(storedMessages()[1]?.id ?? '', 'done'));
@@ -512,84 +532,111 @@ function textsIn(text: string) {
   return [text, ...text.split('\n')];
 }
 
-test.each([11, 22, 33, 44, 55, 66])(
-  'no message is lost, or paid for twice, in a random order of events (seed %d)',
+const SEEDS = Array.from({ length: 80 }, (_, at) => at + 1);
+
+test.each(SEEDS)(
+  'no message is lost, hidden or paid for twice in a random order of events (seed %d)',
   async (seed) => {
     const random = createRandom(seed);
     const pick = <Item,>(items: Item[]): Item | undefined => items[random(items.length)];
     const history: string[] = [];
     // What the owner wrote and did not replace by another text.
     const written = new Set<string>();
-    const lettersToTakeBack = new Map<Tab, string>();
+    // Words the owner has seen arrive. Writing them again would be on purpose.
+    const seen = new Set<string>();
     let textsMade = 0;
     chats.set('7', []);
     lastId = 7;
-    const open = [createTab(), createTab()];
+    const open: [Tab, Tab] = [createTab(), createTab()];
+
+    function textKeptIn(tab: Tab) {
+      return tab.drafts.read(draftKeyOf(tab)).text;
+    }
+
+    function draftKeyOf(tab: Tab) {
+      return tab.chatId ?? 'new';
+    }
+
+    /** One text is kept for each chat, so a tab with a text of its own replaces the stored one. */
+    async function replaceStored(tab: Tab, change: () => Promise<void>) {
+      const { text } = tab.now;
+      // Opened by its address, the made chat may still go on with the new chat's draft.
+      const readStored = () =>
+        ['new', draftKeyOf(tab)].flatMap((key) => textsIn(createDrafts().read(key).text));
+      const before = readStored();
+      await change();
+      const after = readStored();
+      for (const stored of before) {
+        if (stored !== text && !after.includes(stored)) written.delete(stored);
+      }
+    }
 
     async function write(tab: Tab, text: string) {
       for (const replaced of textsIn(tab.now.text)) written.delete(replaced);
       if (text !== '') written.add(text);
-      await type(tab, text);
+      await replaceStored(tab, () => type(tab, text));
     }
 
     async function takeStep(index: 0 | 1, action: number) {
       const tab = open[index];
-      if (!tab) return;
-      const isReadOnly = tab.now.phase === 'sending';
+      areStorageEventsLate = random(3) === 0;
+      const { text, state, phase } = tab.now;
+      // The owner sees what the chat holds before writing there.
+      const canWrite = phase !== 'sending' && (state === 'new' || state === 'loaded');
       const request = pick(requests.filter((each) => !each.isSettled || !each.answer));
       const running = storedMessages().filter(({ status }) => status === 'running');
       const stream = pick(streams.filter(({ isClosed }) => !isClosed));
 
-      if (action < 10 && !isReadOnly) {
+      if (action < 8 && canWrite) {
         textsMade += 1;
-        lettersToTakeBack.delete(tab);
         await write(tab, `Question ${textsMade}`);
-      } else if (action < 14 && !isReadOnly && tab.now.text !== '') {
-        const text = `${tab.now.text}!`;
-        // Words the owner sees in the list would be written again on purpose.
-        if (!shown(tab).includes(text)) {
-          lettersToTakeBack.set(tab, tab.now.text);
-          await write(tab, text);
-        }
-      } else if (action < 24 && !isReadOnly) {
-        const text = lettersToTakeBack.get(tab);
-        lettersToTakeBack.delete(tab);
-        if (text && tab.now.text === `${text}!` && !shown(tab).includes(text)) {
-          await write(tab, text);
-        }
-      } else if (action < 26 && !isReadOnly) {
+        // What another tab wrote before, told only now, does not replace it.
+        expect(tab.now.text, history.slice(-60).join('\n')).toBe(`Question ${textsMade}`);
+      } else if (action < 14 && canWrite && text !== '') {
+        if (!seen.has(`${text}!`)) await write(tab, `${text}!`);
+      } else if (action < 24 && canWrite && text.endsWith('!')) {
+        // Also after a change of chat or a reload.
+        const before = text.slice(0, -1);
+        if (!seen.has(before)) await write(tab, before);
+      } else if (action < 26 && canWrite) {
         await write(tab, '');
-      } else if (action < 42) {
-        await send(tab);
-      } else if (action < 46) {
-        lettersToTakeBack.delete(tab);
-        const next = pick([undefined, ...chats.keys()]);
+      } else if (action < 40) {
+        if (!seen.has(text)) {
+          await replaceStored(tab, () => send(tab));
+        }
+      } else if (action < 45) {
+        const next = pick([undefined, undefined, ...chats.keys()]);
         await step(() => tab.goTo(next));
-      } else if (action < 48) {
-        lettersToTakeBack.delete(tab);
+      } else if (action < 47) {
         // Nothing answers a page that is gone, but what it sent may still reach the server.
-        tab.close();
         for (const each of requests) if (each.tab === tab) each.isSettled = true;
         await step(() => {
+          tab.close();
           open[index] = createTab(tab.chatId);
         });
-      } else if (action < 50) {
+      } else if (action < 49) {
         isShuttingDown = random(5) === 0;
-      } else if (action < 56) {
+      } else if (action < 55) {
         for (const { id } of running) await step(() => endReply(id, 'done'));
-      } else if (action < 58) {
+      } else if (action < 57) {
         await step(() => {
           tab.now.stop();
         });
-      } else if (action < 62 && stream) {
+      } else if (action < 60 && stream) {
         stream.isLost = !stream.isLost;
         const { listener, isLost } = stream;
         await step(() => listener.onConnection(!isLost));
-      } else if (action < 66) {
+      } else if (action < 62) {
         await step(() => vi.advanceTimersByTime(3_000));
-      } else if (action < 72 && request && !request.isSettled) {
+      } else if (action < 64) {
+        await step(() => tab.now.retryLoad());
+      } else if (action < 70 && request && !request.isSettled) {
         await step(() => giveAnswer(request, noConnection));
-      } else if (action < 82 && request && !request.answer) {
+      } else if (action < 76 && request && !request.isSettled) {
+        if (!request.answer) reachServer(request);
+        // A gateway loses the server's answer.
+        await step(() => giveAnswer(request, refused(502, 'Bad gateway')));
+      } else if (action < 84 && request && !request.answer) {
         reachServer(request);
         await step(() => {});
       } else if (request && !request.isSettled) {
@@ -598,24 +645,23 @@ test.each([11, 22, 33, 44, 55, 66])(
     }
 
     function check() {
+      for (const text of open.flatMap(shown)) seen.add(text);
       const stored = storedTexts();
-      const keptDrafts = Object.keys(localStorage)
-        .filter((key) => key.startsWith('gengar.draft.'))
-        .map((key) => createDrafts().read(key.slice('gengar.draft.'.length)).text);
+      const keys = ['new', ...chats.keys()];
+      const keptDrafts = open.flatMap((tab) => keys.map((key) => tab.drafts.read(key).text));
       const places = [...stored, ...open.map(({ now }) => now.text), ...keptDrafts].flatMap(
         textsIn,
       );
-      const lost = [...written].filter((text) => !places.includes(text));
       const sendIds = storedMessages().flatMap(({ sendId }) => sendId ?? []);
       const problems = {
-        lost,
+        lost: [...written].filter((text) => !places.includes(text)),
         textsTwice: stored.filter((text, at) => stored.indexOf(text) !== at),
         sendIdsTwice: sendIds.filter((id, at) => sendIds.indexOf(id) !== at),
         shownTwice: open.flatMap((tab) =>
           shown(tab).filter((text, at) => shown(tab).indexOf(text) !== at),
         ),
       };
-      expect(problems, history.slice(-40).join('\n')).toEqual({
+      expect(problems, history.slice(-60).join('\n')).toEqual({
         lost: [],
         textsTwice: [],
         sendIdsTwice: [],
@@ -623,38 +669,70 @@ test.each([11, 22, 33, 44, 55, 66])(
       });
     }
 
-    for (let steps = 0; steps < 500; steps += 1) {
-      const index = random(2) === 0 ? 0 : 1;
-      const action = random(100);
-      const before = open[index]?.now;
-      history.push(`${steps}: tab ${index}, action ${action}, ${before?.phase} "${before?.text}"`);
-      await takeStep(index, action);
-      check();
+    /** Every request gets its answer, and every look due is made. */
+    async function settle() {
+      isShuttingDown = false;
+      areStorageEventsLate = false;
+      for (let rounds = 0; rounds < 3; rounds += 1) {
+        await answerAll();
+        await step(() => {
+          for (const tab of open) tab.now.retryLoad();
+          vi.advanceTimersByTime(3_000);
+        });
+      }
+      await answerAll();
     }
 
-    // Once every request got through and the chats are opened again, no box holds what arrived.
-    isShuttingDown = false;
+    /** Once a page has its answers, its box no longer holds a message it sent that arrived. */
+    function checkBoxes() {
+      const arrived = storedMessages().flatMap(({ sendId }) => sendId ?? []);
+      for (const tab of open) {
+        const { sendId, chatId } = tab.drafts.read(draftKeyOf(tab));
+        // A text put back in the new chat has no chat to look in. Sending it is safe.
+        if (!tab.chatId && !chatId) continue;
+        const tries = requests.filter(
+          (request) => request.tab === tab && request.sendId === sendId,
+        );
+        if (!sendId || tries.length === 0 || tries.some(({ isLate }) => isLate)) continue;
+        expect(arrived, `${textKeptIn(tab)}\n${history.slice(-60).join('\n')}`).not.toContain(
+          sendId,
+        );
+      }
+    }
+
+    for (let steps = 1; steps <= 500; steps += 1) {
+      const index = random(2) === 0 ? 0 : 1;
+      const action = random(100);
+      await takeStep(index, action);
+      const boxes = open.map((tab) => `${draftKeyOf(tab)} ${tab.now.phase} "${tab.now.text}"`);
+      history.push(`${steps}: tab ${index}, action ${action}: ${boxes.join(', ')}`);
+      check();
+      if (steps % 50 !== 0) continue;
+      await settle();
+      check();
+      checkBoxes();
+    }
+
+    // Once everything reached the server and a chat is opened again, it shows what it holds.
     for (const request of requests) if (!request.answer) reachServer(request);
-    await answerAll();
-    for (const tab of open) {
-      await step(() => {
-        tab.close();
-        createTab(tab.chatId);
-      });
+    await settle();
+    for (const tab of open) tab.close();
+    expect(storedTexts()).not.toEqual([]);
+    for (const [chatId, messages] of chats) {
+      const tab = createTab(chatId);
+      await settle();
+      expect(tab.now.state).toBe('loaded');
+      expect(tab.now.messages.map(({ role, text }) => [role, text])).toEqual(
+        messages.map(({ role, text }) => [role, text]),
+      );
+      tab.close();
     }
-    const reopened = tabs.slice(-2);
-    for (let rounds = 0; rounds < 4; rounds += 1) {
-      await answerAll();
-      await step(() => vi.advanceTimersByTime(3_000));
-    }
-    open.splice(0, 2, ...reopened);
-    check();
-    const stored = storedTexts();
-    expect(stored.length).toBeGreaterThan(4);
-    for (const { now } of open) {
-      expect(stored).not.toContain(now.text);
-      expect(['new', 'loaded']).toContain(now.state);
-      expect(['idle', 'running']).toContain(now.phase);
+    // The new chat may still lead to the chat its last send made, but only once.
+    for (let visits = 0; visits < 2; visits += 1) {
+      const tab = createTab();
+      await settle();
+      if (visits === 1) expect(tab.chatId).toBeUndefined();
+      tab.close();
     }
   },
 );
