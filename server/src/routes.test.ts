@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import type { Pool } from 'pg';
@@ -56,7 +57,8 @@ async function createChat(app: FastifyInstance): Promise<string> {
 }
 
 async function send(app: FastifyInstance, chatId: string, text = 'Hello'): Promise<string> {
-  const response = await post(app, `/api/chats/${chatId}/messages`, { text });
+  const message = { text, sendId: randomUUID() };
+  const response = await post(app, `/api/chats/${chatId}/messages`, message);
   expect(response.statusCode).toBe(202);
   return response.json().replyId;
 }
@@ -114,7 +116,10 @@ databaseTest('a chat is made, listed, written in and read', async () => {
   const chatId = created.json().id;
   expect(created.json()).toEqual({ id: expect.stringMatching(/^\d+$/) });
 
-  const sent = await post(app, `/api/chats/${chatId}/messages`, { text: 'Hello there' });
+  const sent = await post(app, `/api/chats/${chatId}/messages`, {
+    text: 'Hello there',
+    sendId: 'send-1',
+  });
   expect(sent.statusCode).toBe(202);
   const { replyId } = sent.json();
   expect(sent.json()).toEqual({ replyId: expect.stringMatching(/^\d+$/) });
@@ -138,6 +143,7 @@ databaseTest('an unknown chat or reply is answered with 404', async () => {
   const userMessage = await store.startReply({
     chatId: await createChat(app),
     text: 'Hello',
+    sendId: 'send-1',
     model: 'sonnet',
     effort: 'medium',
   });
@@ -145,7 +151,7 @@ databaseTest('an unknown chat or reply is answered with 404', async () => {
   const noReply = { error: 'This reply does not exist' };
   const responses = [
     [await app.inject('/api/chats/999'), noChat],
-    [await post(app, '/api/chats/999/messages', { text: 'Hello' }), noChat],
+    [await post(app, '/api/chats/999/messages', { text: 'Hello', sendId: 'send-1' }), noChat],
     [await app.inject('/api/replies/999/events'), noReply],
     [await app.inject(`/api/replies/${userMessage.userMessageId}/events`), noReply],
     [await post(app, '/api/replies/999/stop'), noReply],
@@ -160,20 +166,28 @@ databaseTest('checks what a message may be', async () => {
   const { app } = open();
   const chatId = await createChat(app);
   const path = `/api/chats/${chatId}/messages`;
+  const sendId = 'send-1';
   const wrongBodies = [
     undefined,
     {},
     'null',
     '[]',
     'not JSON',
-    { text: '' },
-    { text: 5 },
-    { text: null },
-    { text: true },
-    { text: ['Hello'] },
-    { text: 'a'.repeat(100_001) },
-    { text: 'Hello\0' },
-    { text: 'Hello', model: 'opus' },
+    { sendId },
+    { text: '', sendId },
+    { text: 5, sendId },
+    { text: null, sendId },
+    { text: true, sendId },
+    { text: ['Hello'], sendId },
+    { text: 'a'.repeat(100_001), sendId },
+    { text: 'Hello\0', sendId },
+    { text: 'Hello', sendId, model: 'opus' },
+    { text: 'Hello' },
+    { text: 'Hello', sendId: '' },
+    { text: 'Hello', sendId: 5 },
+    { text: 'Hello', sendId: 'send_1' },
+    { text: 'Hello', sendId: 'send-1\n' },
+    { text: 'Hello', sendId: 'a'.repeat(65) },
   ];
   for (const payload of wrongBodies) {
     const headers = { origin, 'content-type': 'application/json' };
@@ -181,14 +195,24 @@ databaseTest('checks what a message may be', async () => {
     expect(response.statusCode, JSON.stringify(payload)?.slice(0, 50)).toBe(400);
     expect(response.json()).toEqual({ error: expect.any(String) });
   }
-  const tooLarge = await post(app, path, { text: 'a'.repeat(2 * 1024 * 1024) });
+  const withNul = await post(app, path, { text: 'Hello\0', sendId });
+  expect(withNul.json()).toEqual({
+    error:
+      'A message must be { text, sendId }: a text of 1 to 100,000 characters with no NUL character, and a sendId of 1 to 64 letters, digits or "-"',
+  });
+  const noBody = await post(app, path);
+  expect(noBody.statusCode).toBe(400);
+  expect(noBody.json()).toEqual(withNul.json());
+
+  const tooLarge = await post(app, path, { sendId, text: 'a'.repeat(2 * 1024 * 1024) });
   expect(tooLarge.statusCode).toBe(413);
   expect(tooLarge.json()).toEqual({ error: expect.any(String) });
   expect(await store.readChat(chatId)).toEqual([]);
 
   const longest = '\u{1F600}'.repeat(100_000);
   // Written as escapes, each of these characters takes 12 bytes.
-  const payload = `{"text":"${'\\ud83d\\ude00'.repeat(100_000)}"}`;
+  const text = '\\ud83d\\ude00'.repeat(100_000);
+  const payload = `{"text":"${text}","sendId":"${'a-9Z'.repeat(16)}"}`;
   const headers = { origin, 'content-type': 'application/json' };
   const accepted = await app.inject({ method: 'POST', url: path, headers, payload });
   expect(accepted.statusCode).toBe(202);
@@ -203,7 +227,7 @@ databaseTest('checks what an id and an event number may be', async () => {
   for (const id of ['abc', '-1', '1.5', '1a', '1'.repeat(19)]) {
     const responses = [
       await app.inject(`/api/chats/${id}`),
-      await post(app, `/api/chats/${id}/messages`, { text: 'Hello' }),
+      await post(app, `/api/chats/${id}/messages`, { text: 'Hello', sendId: 'send-1' }),
       await app.inject(`/api/replies/${id}/events`),
       await post(app, `/api/replies/${id}/stop`),
     ];
@@ -234,7 +258,10 @@ databaseTest('refuses to send without a key, with a login file, or on a busy cha
   const chatId = await createChat(app);
   for (const reason of ['There is no key', 'There is a login file']) {
     refusal = reason;
-    const response = await post(app, `/api/chats/${chatId}/messages`, { text: 'Hello' });
+    const response = await post(app, `/api/chats/${chatId}/messages`, {
+      text: 'Hello',
+      sendId: 'send-1',
+    });
     expect(response.statusCode).toBe(503);
     expect(response.json()).toEqual({ error: reason });
   }
@@ -242,11 +269,59 @@ databaseTest('refuses to send without a key, with a login file, or on a busy cha
 
   refusal = undefined;
   await send(app, chatId);
-  const busy = await post(app, `/api/chats/${chatId}/messages`, { text: 'Again' });
+  const busy = await post(app, `/api/chats/${chatId}/messages`, {
+    text: 'Again',
+    sendId: 'send-2',
+  });
   expect(busy.statusCode).toBe(409);
   expect(busy.json()).toEqual({ error: 'This chat already has a reply running' });
   expect(await store.readChat(chatId)).toHaveLength(2);
   expect(model.calls).toHaveLength(1);
+});
+
+databaseTest('a repeated send gives the first reply and stores one message', async () => {
+  const model = createScriptedModel({ pieces: ['One'], pauseMilliseconds: 100 });
+  let refusal: string | undefined;
+  const { app } = open(model, () => refusal);
+  const chatId = await createChat(app);
+  const message = { text: 'Hello', sendId: 'send-1' };
+  const sendIn = (chat: string) => post(app, `/api/chats/${chat}/messages`, message);
+
+  const [first, second] = await Promise.all([sendIn(chatId), sendIn(chatId)]);
+  const { replyId } = first.json();
+  expect((await store.readReply(replyId))?.status).toBe('running');
+  await untilFinished(replyId);
+  for (const response of [first, second, await sendIn(chatId)]) {
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toEqual({ replyId });
+  }
+  expect(await store.readChat(chatId)).toHaveLength(2);
+  expect(model.calls).toHaveLength(1);
+
+  refusal = 'There is no key';
+  expect((await sendIn(chatId)).statusCode).toBe(503);
+  refusal = undefined;
+  const inOtherChat = await sendIn(await createChat(app));
+  expect(inOtherChat.statusCode).toBe(202);
+  expect(inOtherChat.json().replyId).not.toBe(replyId);
+  expect(model.calls).toHaveLength(2);
+});
+
+databaseTest('a reopened page goes on from the text it was given', async () => {
+  const { app } = open(createScriptedModel(slowPieces));
+  const address = await app.listen({ port: 0, host: '127.0.0.1' });
+  const chatId = await createChat(app);
+  const replyId = await send(app, chatId);
+  await readEvents(`${address}/api/replies/${replyId}/events`, 2);
+
+  const [user, reply] = (await app.inject(`/api/chats/${chatId}`)).json().messages;
+  expect(user.lastEventNumber).toBeNull();
+  expect(reply).toMatchObject({ id: replyId, status: 'running', lastEventNumber: 2 });
+  const path = `${address}/api/replies/${replyId}/events?after=${reply.lastEventNumber}`;
+  const rest = await readEvents(path, Number.POSITIVE_INFINITY);
+  expect(numbers(rest)).toEqual([3, 4, 5]);
+  const texts = rest.slice(0, -1).map((event) => (event.data as { text: string }).text);
+  expect(reply.text + texts.join('')).toBe('One two three four');
 });
 
 databaseTest('stops a running reply once', async () => {
@@ -382,7 +457,9 @@ databaseTest('shutting down stops replies and saves what arrived', async () => {
   expect(saved.rows).toEqual([{ text: 'One two', status: 'stopped' }]);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(calls).toHaveLength(callsAtPoolClose);
-  await expect(replies.start({ chatId: '1', text: 'Late' })).rejects.toThrow('shutting down');
+  await expect(replies.start({ chatId: '1', text: 'Late', sendId: 'send-2' })).rejects.toThrow(
+    'shutting down',
+  );
 });
 
 const access = {
@@ -411,16 +488,25 @@ function openWithOneReply() {
   const events: ReplyEvent[] = [{ number: 1, kind: 'text', payload: { text: 'One' } }];
   const reply: { status: ReplyStatus } = { status: 'running' };
   const listeners = new Set<ReplyListener>();
+  let streamCount = 0;
+  // What a test sets here happens after the rows are taken and before they are returned.
+  const during: { read?: () => void } = {};
   const fakeStore = {
     readReply: async () => ({ chatId: '1', ...reply }),
-    readReplyEvents: async (_id: string, after: number) =>
-      events.filter((event) => event.number > after),
+    readReplyEvents: async (_id: string, after: number) => {
+      const rows = events.filter((event) => event.number > after);
+      const happen = during.read;
+      during.read = undefined;
+      happen?.();
+      return rows;
+    },
   } as Partial<Store> as Store;
   const replies: Replies = {
     start: async () => '1',
     stop: async () => true,
     subscribe: (_id, listener) => {
       listeners.add(listener);
+      streamCount += 1;
       return () => listeners.delete(listener);
     },
     stopAll: async () => {},
@@ -432,16 +518,21 @@ function openWithOneReply() {
   async function openStream(path: string, expiresInSeconds: number) {
     const expires = Math.floor(Date.now() / 1000) + expiresInSeconds;
     const headers = { 'cf-access-jwt-assertion': await tokenThatExpires(expires) };
+    const streamsBefore = streamCount;
     const stream = { body: undefined as string | undefined };
     const finished = app.inject({ url: path, headers }).then((response) => {
       stream.body = response.body;
     });
     // `vi.waitFor` would move the fake clock.
-    while (listeners.size === 0) await settle();
+    while (streamCount === streamsBefore) await settle();
     return { stream, finished };
   }
 
-  return { events, reply, listeners, openStream };
+  function tellPages(lost?: { error: string }) {
+    for (const listener of listeners) listener(lost);
+  }
+
+  return { events, reply, listeners, during, openStream, tellPages };
 }
 
 function useFakeClock() {
@@ -533,6 +624,77 @@ test('a login that lasts longer than a timer can does not end the stream at once
   expect(stream.body).toBeUndefined();
   for (const listener of listeners) listener({ error: 'The reply could not be saved' });
   await finished;
+});
+
+const notSaved = { error: 'The reply could not be saved' };
+const lostEvent = { id: undefined, event: 'finished', data: { status: 'failed', ...notSaved } };
+
+test('tells the page of a lost reply while the store cannot be read', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { listeners, during, openStream, tellPages } = openWithOneReply();
+  const { stream, finished } = await openStream(eventsPath, 3600);
+  await settle();
+  during.read = () => {
+    throw new Error('The database is gone');
+  };
+  tellPages(notSaved);
+  await finished;
+  expect(parseEvents(stream.body ?? '')).toEqual([
+    { id: 1, event: 'text', data: { text: 'One' } },
+    lostEvent,
+  ]);
+  expect(listeners.size).toBe(0);
+});
+
+test('a reply that ends while the stream reads is sent to its end', async () => {
+  const { events, reply, during, openStream, tellPages } = openWithOneReply();
+  during.read = () => {
+    events.push({ number: 2, kind: 'text', payload: { text: 'two' } });
+    tellPages();
+    events.push({ number: 3, kind: 'finished', payload: { status: 'done' } });
+    reply.status = 'done';
+    tellPages();
+  };
+  const { stream, finished } = await openStream(eventsPath, 3600);
+  await finished;
+  expect(numbers(parseEvents(stream.body ?? ''))).toEqual([1, 2, 3]);
+});
+
+test('text saved during a read is sent before the loss of the reply', async () => {
+  const { events, during, openStream, tellPages } = openWithOneReply();
+  during.read = () => {
+    events.push({ number: 2, kind: 'text', payload: { text: 'two' } });
+    tellPages();
+    tellPages(notSaved);
+  };
+  const { stream, finished } = await openStream(eventsPath, 3600);
+  await finished;
+  expect(numbers(parseEvents(stream.body ?? ''))).toEqual([1, 2, undefined]);
+  expect(parseEvents(stream.body ?? '').at(-1)).toEqual(lostEvent);
+});
+
+// A machine that sleeps moves its clock on, but not its timers.
+test('a login that expired while the machine slept ends the stream at the next event', async () => {
+  useFakeClock();
+  const { events, openStream, tellPages } = openWithOneReply();
+  const { stream, finished } = await openStream(eventsPath, 600);
+  await settle();
+  vi.setSystemTime(Date.now() + 600_000);
+  events.push({ number: 2, kind: 'text', payload: { text: 'two' } });
+  tellPages();
+  await finished;
+  expect(numbers(parseEvents(stream.body ?? ''))).toEqual([1]);
+});
+
+test('a login that expired while the machine slept ends the stream at the next comment', async () => {
+  useFakeClock();
+  const { openStream } = openWithOneReply();
+  const { stream, finished } = await openStream(eventsPath, 600);
+  await settle();
+  vi.setSystemTime(Date.now() + 600_000);
+  vi.advanceTimersByTime(15_000);
+  await finished;
+  expect(stream.body).not.toContain(': waiting');
 });
 
 test('a stream whose events cannot be read ends without the reason', async () => {

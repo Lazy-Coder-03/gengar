@@ -1,4 +1,3 @@
-import type { ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
@@ -17,12 +16,12 @@ const idSchema = {
 
 const messageSchema = {
   type: 'object',
-  required: ['text'],
-  // Fastify would drop properties that `additionalProperties` refuses, and accept the rest.
-  propertyNames: { enum: ['text'] },
+  required: ['text', 'sendId'],
+  additionalProperties: false,
   properties: {
     // Postgres refuses NUL characters in text.
     text: { type: 'string', minLength: 1, maxLength: 100_000, pattern: '^[^\\u0000]*$' },
+    sendId: { type: 'string', pattern: '^[A-Za-z0-9-]{1,64}$' },
   },
 };
 
@@ -30,7 +29,7 @@ const eventNumberSchema = { type: 'string', pattern: '^[0-9]{1,18}$' };
 
 const VALIDATION_ERRORS: Record<string, string> = {
   params: 'An id must be a number of 1 to 18 digits',
-  body: 'A message must be a text of 1 to 100,000 characters, and nothing else',
+  body: 'A message must be { text, sendId }: a text of 1 to 100,000 characters with no NUL character, and a sendId of 1 to 64 letters, digits or "-"',
   querystring: 'An event number must be 0 or a whole number above it',
   headers: 'An event number must be 0 or a whole number above it',
 };
@@ -49,13 +48,8 @@ export function addChatRoutes(
     whyAgentCannotSend: () => string | undefined;
   },
 ) {
-  const openStreams = new Set<ServerResponse>();
-
-  // Closing waits for open requests before `onClose` runs, so both have to end here.
-  app.addHook('preClose', async () => {
-    await replies.stopAll();
-    for (const response of openStreams) response.destroy();
-  });
+  // Runs before the app closes its connections, and event streams with them.
+  app.addHook('preClose', () => replies.stopAll());
 
   app.register(async (routes) => {
     routes.setErrorHandler(sendError);
@@ -76,19 +70,18 @@ export function addChatRoutes(
       },
     );
 
-    routes.post<WithId & { Body: { text: string } }>(
+    routes.post<WithId & { Body: { text: string; sendId: string } }>(
       '/api/chats/:id/messages',
       {
         bodyLimit: MESSAGE_BODY_LIMIT,
         schema: { params: idSchema, body: messageSchema },
-        preValidation: refuseOtherTypesOfText,
       },
       async (request, reply) => {
         const refusal = whyAgentCannotSend();
         if (refusal) return reply.code(503).send({ error: refusal });
         try {
-          const { text } = request.body;
-          const replyId = await replies.start({ chatId: request.params.id, text });
+          const { text, sendId } = request.body;
+          const replyId = await replies.start({ chatId: request.params.id, text, sendId });
           return reply.code(202).send({ replyId });
         } catch (error) {
           if (error instanceof ChatNotFoundError) {
@@ -115,13 +108,8 @@ export function addChatRoutes(
         },
       },
       async (request, reply) => {
-        const response = reply.raw;
         const pageLeft = new AbortController();
-        openStreams.add(response);
-        response.once('close', () => {
-          openStreams.delete(response);
-          pageLeft.abort();
-        });
+        reply.raw.once('close', () => pageLeft.abort());
 
         const replyId = plainId(request.params.id);
         if (!(await store.readReply(replyId))) {
@@ -163,14 +151,6 @@ function plainId(id: string): string {
   return BigInt(id).toString();
 }
 
-// The schema check comes after this and would turn a number into text instead of refusing it.
-async function refuseOtherTypesOfText(request: FastifyRequest, reply: FastifyReply) {
-  const body = request.body as { text?: unknown } | null | undefined;
-  if (typeof body?.text !== 'string') {
-    return reply.code(400).send({ error: VALIDATION_ERRORS.body });
-  }
-}
-
 function sendError(error: FastifyError, _request: FastifyRequest, reply: FastifyReply) {
   if (error.validationContext) {
     return reply.code(400).send({ error: VALIDATION_ERRORS[error.validationContext] });
@@ -193,66 +173,90 @@ async function* streamEvents(input: {
   pageLeft: AbortSignal;
 }): AsyncGenerator<string, void, void> {
   const { store, replies, replyId, loginExpiresAt, pageLeft } = input;
+  const pause = createPause();
   let lastNumber = input.after;
   let hasChanged = false;
   let hasEnded = pageLeft.aborted;
   let lost: { error: string } | undefined;
-  let wake = () => {};
 
   function end() {
     hasEnded = true;
-    wake();
+    pause.wake();
+  }
+
+  // Timers stand still while the machine sleeps, so the clock is read as well.
+  function isOver(): boolean {
+    return hasEnded || (loginExpiresAt !== undefined && Date.now() >= loginExpiresAt);
   }
 
   pageLeft.addEventListener('abort', end);
-  const loginTimer =
-    loginExpiresAt === undefined
-      ? undefined
-      : setTimeout(end, Math.min(loginExpiresAt - Date.now(), LONGEST_TIMER_MILLISECONDS));
+  let loginTimer: NodeJS.Timeout | undefined;
+  if (loginExpiresAt !== undefined) {
+    const remaining = loginExpiresAt - Date.now();
+    loginTimer = setTimeout(end, Math.min(remaining, LONGEST_TIMER_MILLISECONDS));
+  }
   const unsubscribe = replies.subscribe(replyId, (failure) => {
     lost = failure;
     hasChanged = true;
-    wake();
+    pause.wake();
   });
 
   try {
     // The first bytes make the server send its headers, so the page knows the stream is open.
     yield ': open\n\n';
-    while (!hasEnded) {
+    while (!isOver()) {
       hasChanged = false;
+      // A loss that comes during the reads waits for the next round, which sends what was saved.
+      const lostBefore = lost;
       // The status is read first: once a reply has ended, the events read after it are complete.
       const reply = await store.readReply(replyId);
-      if (hasEnded) return;
+      if (isOver()) return;
       for (const event of await store.readReplyEvents(replyId, lastNumber)) {
-        if (hasEnded) return;
+        if (isOver()) return;
         yield `id: ${event.number}\n${eventText(event.kind, event.payload)}`;
         lastNumber = event.number;
       }
-      if (reply?.status !== 'running') return;
-      if (lost) {
-        yield eventText('finished', { status: 'failed', error: lost.error });
+      if (reply?.status !== 'running' || isOver()) return;
+      if (lostBefore) {
+        yield lostText(lostBefore);
         return;
       }
 
-      while (!hasChanged && !hasEnded) {
-        await new Promise<void>((resolve) => {
-          const commentTimer = setTimeout(resolve, COMMENT_MILLISECONDS);
-          wake = () => {
-            clearTimeout(commentTimer);
-            resolve();
-          };
-        });
-        if (!hasChanged && !hasEnded) yield ': waiting\n\n';
+      while (!hasChanged && !isOver()) {
+        await pause.wait();
+        if (!hasChanged && !isOver()) yield ': waiting\n\n';
       }
     }
   } catch (error) {
     // The page sees the stream end and connects again.
     console.error(`An event stream broke off (${errorKind(error)})`);
+    // What loses a reply's end often makes the store unreadable too.
+    if (lost && !isOver()) yield lostText(lost);
   } finally {
     clearTimeout(loginTimer);
     pageLeft.removeEventListener('abort', end);
     unsubscribe();
   }
+}
+
+/** `wait` resolves at the next `wake`, or when a comment is due. */
+function createPause(): { wait: () => Promise<void>; wake: () => void } {
+  let wake = () => {};
+  return {
+    wait: () =>
+      new Promise((resolve) => {
+        const commentTimer = setTimeout(resolve, COMMENT_MILLISECONDS);
+        wake = () => {
+          clearTimeout(commentTimer);
+          resolve();
+        };
+      }),
+    wake: () => wake(),
+  };
+}
+
+function lostText({ error }: { error: string }): string {
+  return eventText('finished', { status: 'failed', error });
 }
 
 function eventText(kind: string, payload: object): string {
