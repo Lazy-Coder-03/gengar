@@ -54,7 +54,7 @@ Outside development mode the server needs one more setting and one file:
 
 The server starts without a key, but then refuses every message with the reason. It also refuses messages while the config folder holds a subscription login (`.credentials.json`). It does not start while `DEBUG`, `DEBUG_SDK` or `DEBUG_CLAUDE_AGENT_SDK` is set, because the Agent SDK would write a debug log.
 
-In development mode every reply is a fixed sentence, and neither the key nor the Agent SDK is used.
+In development mode every reply is a fixed sentence, and neither the key nor the Agent SDK is used. `GENGAR_DEV_REPLY_PAUSE_MILLISECONDS` slows that reply down: the server waits this long before each word, a whole number from 0 to 10000, and 0 when it is not set. Outside development mode the server does not start while it is set.
 
 ## Page
 
@@ -99,7 +99,7 @@ curl -N http://127.0.0.1:4310/api/replies/2/events
 curl -X POST -H 'Origin: http://localhost' http://127.0.0.1:4310/api/replies/2/stop
 ```
 
-The last call answers 409 here, because the reply in development mode has ended by then.
+The last call answers 409 here, because the reply in development mode has ended by then, unless a pause is set.
 
 ### Sending
 

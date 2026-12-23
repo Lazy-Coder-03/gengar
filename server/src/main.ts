@@ -2,7 +2,12 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { readApiKey, whyAgentCannotSend, whyAgentCannotStart } from './api-key.ts';
 import { buildApp } from './app.ts';
-import { configDirectoryFrom, databaseUrlFrom, portFrom } from './config.ts';
+import {
+  configDirectoryFrom,
+  databaseUrlFrom,
+  portFrom,
+  replyPauseMillisecondsFrom,
+} from './config.ts';
 import { loginSettingsFrom } from './login-settings.ts';
 import { applyMigrations } from './migrate.ts';
 import { createAgentModel, createScriptedModel, type Model } from './model.ts';
@@ -34,10 +39,15 @@ const login = loginSettingsFrom(process.env);
 if (login.mode === 'development') {
   console.warn('Development mode: there is no login. Only local requests are answered.');
 }
+// Read in every mode, so that a pause set outside development mode stops the start.
+const pauseMilliseconds = replyPauseMillisecondsFrom(
+  process.env.GENGAR_DEV_REPLY_PAUSE_MILLISECONDS,
+  login.mode,
+);
 
 const agent: Agent =
   login.mode === 'development'
-    ? { model: createScriptedModel(), whyAgentCannotSend: () => undefined }
+    ? { model: createScriptedModel({ pauseMilliseconds }), whyAgentCannotSend: () => undefined }
     : await agentFrom(process.env);
 
 const pool = new Pool({ connectionString: databaseUrlFrom(process.env.GENGAR_DATABASE_URL) });
