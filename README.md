@@ -56,6 +56,15 @@ Outside development mode the server needs one more setting and one file:
 - `GENGAR_CONFIG_DIRECTORY` — the absolute path of the folder where the agent keeps its settings and sessions. The server does not start without it.
 - `api-key` — a file with the Anthropic API key, in the folder systemd names in `CREDENTIALS_DIRECTORY`. The server reads it once, when it starts.
 
+Two settings are for the count of the monthly credit and can be left out:
+
+- `GENGAR_CREDIT_USD` — the credit of one cycle in dollars, 200 when it is not set.
+- `GENGAR_CREDIT_CYCLE_DAY` — the day of the month a cycle starts, 1 to 28, at midnight UTC; 1 when it is not set.
+
+The count is the sum of the costs saved with the replies, not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. Once it reaches the credit, the server refuses messages and compactions until the next cycle. A reply that is running then goes on to its end.
+
+The Agent SDK compacts a chat by itself at about 167,000 tokens. Every message reads the whole chat again, so this bounds what one message costs.
+
 The server starts without a key, but then refuses every message with the reason. It also refuses messages while the config folder holds a subscription login (`.credentials.json`). It does not start while `DEBUG`, `DEBUG_SDK` or `DEBUG_CLAUDE_AGENT_SDK` is set, because the Agent SDK would write a debug log.
 
 In development mode every reply to a message is a fixed sentence, and neither the key nor the Agent SDK is used. Its cost, its context use and the sizes of a [compaction](#compacting) are invented. Two more settings change that reply:
@@ -91,6 +100,7 @@ Bodies are JSON. Field names are camelCase, event names are snake_case, and ever
 | Route | Answer |
 |---|---|
 | `POST /api/chats` | 201 `{ id }` |
+| `GET /api/credit` | 200 `{ usedUsd, sizeUsd, cycleStart, cycleEnd }`, the [credit](#agent) used this cycle |
 | `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }` |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, model?, effort? }`; 202 `{ replyId }` |
@@ -147,6 +157,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
   "model": "sonnet",
   "effort": "medium",
   "costUsd": null,
+  "usage": null,
   "contextUse": null,
   "lastEventNumber": 1,
   "sendId": null,
@@ -163,6 +174,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 | `error` | why a `failed` reply failed, as a sentence |
 | `model`, `effort` | what the reply was asked of |
 | `costUsd` | the reply's own cost, or null when it is not known |
+| `usage` | `{ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }` of the reply, null when `costUsd` is. The three input counts add up to the whole input, so the share read from the cache is `cacheReadTokens` of their sum |
 | `contextUse` | what the model held of the chat when the reply ended, or null when it is not known; see [Context use](#context-use) |
 | `lastEventNumber` | the reply's last saved event; `text` and `toolCalls` hold everything up to it |
 | `sendId` | the id the page sent with a user message, or null on a reply and on a message stored without one |
@@ -177,8 +189,8 @@ To reopen a reply whose `status` is `running`, a page shows its `text` and `tool
 ```
 {
   "tokens": 11000,
-  "limitTokens": 400000,
-  "compactsAtTokens": 367000,
+  "limitTokens": 200000,
+  "compactsAtTokens": 167000,
   "parts": [{ "name": "System prompt", "tokens": 1000 }, { "name": "Messages", "tokens": 10000 }]
 }
 ```
@@ -264,6 +276,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 |---|---|
 | 400 | an id, event number or body that is not as described here |
 | 401 | no login, or one that is not valid |
+| 402 | sending a new message or compacting once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply or step does not exist |
 | 409 | sending, compacting or clearing while the chat has a reply running, compacting a chat with nothing to compact, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |

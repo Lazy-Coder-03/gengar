@@ -17,13 +17,19 @@ const NOT_STARTED = 'The reply could not be started';
 /** A call means "read the store again". `lost` is given when the reply's end could not be saved. */
 export type ReplyListener = (lost?: { error: string }) => void;
 
-type NewMessage = { chatId: string; text: string; sendId: string } & Partial<ModelChoice>;
+type NewMessage = {
+  chatId: string;
+  text: string;
+  sendId: string;
+  /** Why no paid call may start. */
+  refusal?: string;
+} & Partial<ModelChoice>;
 
 export type Replies = {
   /** A message sent again with its `sendId` gives the first reply again and calls no model. */
   start(message: NewMessage): Promise<string>;
   /** Shortens what the model holds of the chat. It runs as a reply, whose id it gives. */
-  compact(chatId: string): Promise<string>;
+  compact(chatId: string, refusal?: string): Promise<string>;
   /** Empties what the model holds of the chat. The next message starts a new session. */
   clear(chatId: string): Promise<void>;
   /** False when the reply is not running here, or when its end could not be saved. */
@@ -90,13 +96,13 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
   }
 
   async function startNow(message: NewMessage): Promise<string> {
-    const { chatId, text, sendId } = message;
+    const { chatId, text, sendId, refusal } = message;
     const choice = {
       model: message.model ?? DEFAULT_CHOICE.model,
       effort: message.effort ?? DEFAULT_CHOICE.effort,
     };
     const saved = await onFreeChat(chatId, () =>
-      store.startReply({ chatId, text, sendId, ...choice }),
+      store.startReply({ chatId, text, sendId, refusal, ...choice }),
     );
     const { replyId, sessionId, earlier, isRepeat } = saved;
     if (isRepeat) {
@@ -108,8 +114,8 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
     return replyId;
   }
 
-  async function compactNow(chatId: string): Promise<string> {
-    const saved = await onFreeChat(chatId, () => store.startCompaction(chatId));
+  async function compactNow(chatId: string, refusal?: string): Promise<string> {
+    const saved = await onFreeChat(chatId, () => store.startCompaction(chatId, refusal));
     const { replyId, ...call } = saved;
     runStored({ chatId, replyId }, { ...call, text: '', isCompaction: true });
     return replyId;
@@ -204,7 +210,7 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
   return {
     start: (message) => inTurn(message.chatId, () => startNow(message)),
 
-    compact: (chatId) => inTurn(chatId, () => compactNow(chatId)),
+    compact: (chatId, refusal) => inTurn(chatId, () => compactNow(chatId, refusal)),
 
     clear: (chatId) => inTurn(chatId, () => onFreeChat(chatId, () => store.clearChat(chatId))),
 

@@ -4,6 +4,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildApp } from './app.ts';
+import { type Credit, createCredit } from './credit.ts';
 import { applyMigrations } from './migrate.ts';
 import {
   createScriptedModel,
@@ -49,13 +50,20 @@ afterEach(async () => {
   await dropSchema();
 });
 
+// For tests that read no credit from the database.
+const enoughCredit: Credit = {
+  read: () => Promise.reject(new Error('Not read in this test')),
+  whyUsedUp: async () => undefined,
+};
+
 function open(
   model: Model = createScriptedModel(),
   whyAgentCannotSend = () => undefined as string | undefined,
+  credit: Credit = enoughCredit,
 ) {
   const app = buildApp({ mode: 'development' });
   const replies = createReplies({ store, model });
-  addChatRoutes(app, { store, replies, whyAgentCannotSend });
+  addChatRoutes(app, { store, replies, credit, whyAgentCannotSend });
   apps.push(app);
   return { app, replies };
 }
@@ -545,7 +553,12 @@ databaseTest('shutting down stops replies and saves what arrived', async () => {
     },
   });
   const replies = createReplies({ store: recordingStore, model });
-  addChatRoutes(app, { store: recordingStore, replies, whyAgentCannotSend: () => undefined });
+  addChatRoutes(app, {
+    store: recordingStore,
+    replies,
+    credit: enoughCredit,
+    whyAgentCannotSend: () => undefined,
+  });
   let callsAtPoolClose = -1;
   app.addHook('onClose', async () => {
     callsAtPoolClose = calls.length;
@@ -804,7 +817,12 @@ function openWithOneReply() {
     stopAll: async () => {},
   };
   const app = buildApp(access, keys);
-  addChatRoutes(app, { store: fakeStore, replies, whyAgentCannotSend: () => undefined });
+  addChatRoutes(app, {
+    store: fakeStore,
+    replies,
+    credit: enoughCredit,
+    whyAgentCannotSend: () => undefined,
+  });
   apps.push(app);
 
   async function openStream(path: string, expiresInSeconds: number) {
@@ -1131,7 +1149,8 @@ databaseTest('a compaction is answered as a reply and shows as a step', async ()
     text: '',
     status: 'done',
     costUsd: 0.01,
-    contextUse: { tokens: 11_000, limitTokens: 400_000 },
+    usage: { inputTokens: 1_200, outputTokens: 300, cacheReadTokens: 9_000, cacheWriteTokens: 800 },
+    contextUse: { tokens: 11_000, limitTokens: 200_000 },
     toolCalls: [{ name: 'compact', status: 'done', result: 'Compacted' }],
   });
   expect(JSON.parse(messages[2].toolCalls[0].inputText)).toEqual({
@@ -1149,3 +1168,68 @@ test('a compaction is refused while the agent cannot send', async () => {
   expect(answer.statusCode).toBe(503);
   expect(answer.json()).toEqual({ error: 'There is no key yet' });
 });
+
+databaseTest('the credit counts every reply, and paid calls stop when it is used up', async () => {
+  const model = createScriptedModel({ usage: SCRIPTED_USAGE });
+  const credit = createCredit(store, { sizeUsd: 0.02, cycleDay: 1 });
+  const { app } = open(model, () => undefined, credit);
+  const chatId = await createChat(app);
+  const read = async () => (await app.inject('/api/credit')).json();
+  expect(await read()).toEqual({
+    usedUsd: 0,
+    sizeUsd: 0.02,
+    cycleStart: expect.stringMatching(/-01T00:00:00.000Z$/),
+    cycleEnd: expect.stringMatching(/-01T00:00:00.000Z$/),
+  });
+  await untilFinished(await send(app, chatId));
+  expect((await read()).usedUsd).toBe(0.01);
+  const path = `/api/chats/${chatId}`;
+  const last = { text: 'Hello', sendId: 'send-1' };
+  const { replyId } = (await post(app, `${path}/messages`, last)).json();
+  await untilFinished(replyId);
+  expect((await read()).usedUsd).toBe(0.02);
+
+  // The page got no answer and sends the last message again.
+  const repeat = await post(app, `${path}/messages`, last);
+  expect([repeat.statusCode, repeat.json()]).toEqual([202, { replyId }]);
+  const message = { text: 'Hello', sendId: 'send-2' };
+  for (const refused of [
+    await post(app, `${path}/messages`, message),
+    await post(app, `${path}/compact`),
+  ]) {
+    expect(refused.statusCode).toBe(402);
+    expect(refused.json().error).toContain('credit of $0.02 is used up');
+  }
+  expect(model.calls).toHaveLength(2);
+  expect((await app.inject(path)).json().messages).toHaveLength(4);
+  expect((await post(app, `${path}/clear`)).statusCode).toBe(204);
+});
+
+databaseTest('a lost end is saved by the next message, though the credit is used up', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const model = createScriptedModel({ usage: SCRIPTED_USAGE });
+  let usedUp: string | undefined;
+  const credit = { ...enoughCredit, whyUsedUp: async () => usedUp };
+  const { app } = open(model, () => undefined, credit);
+  const chatId = await createChat(app);
+  const finishReply = store.finishReply;
+  const failingSave = vi.fn(async () => Promise.reject(new Error('The database is gone')));
+  store.finishReply = failingSave;
+  const replyId = await send(app, chatId);
+  await vi.waitFor(() => expect(failingSave).toHaveBeenCalledTimes(2));
+  await vi.waitFor(async () => expect(await stop(app, replyId)).toBe(409));
+  store.finishReply = finishReply;
+
+  usedUp = 'Used up';
+  const refused = await post(app, `/api/chats/${chatId}/messages`, {
+    text: 'Hi',
+    sendId: 'send-2',
+  });
+  expect([refused.statusCode, refused.json()]).toEqual([402, { error: 'Used up' }]);
+  expect(await store.readReply(replyId)).toMatchObject({ status: 'done' });
+  expect((await app.inject(`/api/chats/${chatId}`)).json().messages).toHaveLength(2);
+});
+
+async function stop(app: FastifyInstance, replyId: string): Promise<number> {
+  return (await post(app, `/api/replies/${replyId}/stop`)).statusCode;
+}

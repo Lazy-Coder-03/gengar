@@ -44,3 +44,5 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-24 | Clearing a chat stores a marker among its messages and forgets the session | The marker shows where the model's knowledge starts, and the earlier messages told to a new session begin after it |
 | 2026-12-24 | A compaction is a step named `compact`, and one asked for is a reply without a message | Saving, stopping, cost and the event stream work as for any reply, and an automatic one shows in the same way |
 | 2026-12-24 | Each reply is saved with the context use the Agent SDK estimates at its end | It makes no API call and took 8 ms in a test. The page can show it and `/context` can list it without starting the agent |
+| 2026-12-24 | Once the server's own count reaches the credit, it refuses messages and compactions until the next cycle | What the API does then depends on the account, and it may bill more. The size and first day are settings |
+| 2026-12-24 | The agent compacts by itself at a window of 200,000 tokens | Every message reads the whole chat again. Left alone, the Agent SDK compacted only at 967,000 tokens |

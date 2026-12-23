@@ -1,11 +1,13 @@
 import { Readable } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Credit } from './credit.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
   NothingToCompactError,
+  PaidCallRefusedError,
   SendIdReusedError,
   type Store,
 } from './store.ts';
@@ -50,6 +52,7 @@ export function addChatRoutes(
   {
     store,
     replies,
+    credit,
     whyAgentCannotSend,
   }: {
     store: Pick<
@@ -57,6 +60,7 @@ export function addChatRoutes(
       'createChat' | 'listChats' | 'readChat' | 'readReply' | 'readReplyEvents' | 'readToolCall'
     >;
     replies: Replies;
+    credit: Credit;
     whyAgentCannotSend: () => string | undefined;
   },
 ) {
@@ -69,6 +73,8 @@ export function addChatRoutes(
     routes.post('/api/chats', async (_request, reply) => {
       return reply.code(201).send({ id: await store.createChat() });
     });
+
+    routes.get('/api/credit', () => credit.read());
 
     routes.get('/api/chats', async () => ({ chats: await store.listChats() }));
 
@@ -93,7 +99,11 @@ export function addChatRoutes(
         if (refusal) return reply.code(503).send({ error: refusal });
         try {
           const chatId = plainId(request.params.id);
-          const replyId = await replies.start({ ...request.body, chatId });
+          const replyId = await replies.start({
+            ...request.body,
+            chatId,
+            refusal: await credit.whyUsedUp(),
+          });
           return reply.code(202).send({ replyId });
         } catch (error) {
           if (error instanceof SendIdReusedError) {
@@ -111,7 +121,7 @@ export function addChatRoutes(
       async (request, reply) => {
         const refusal = whyAgentCannotSend();
         if (refusal) return reply.code(503).send({ error: refusal });
-        const replyId = await replies.compact(plainId(request.params.id));
+        const replyId = await replies.compact(plainId(request.params.id), await credit.whyUsedUp());
         return reply.code(202).send({ replyId });
       },
     );
@@ -197,6 +207,9 @@ function sendError(error: FastifyError, _request: FastifyRequest, reply: Fastify
   }
   if (error instanceof ChatBusyError) {
     return reply.code(409).send({ error: 'This chat already has a reply running' });
+  }
+  if (error instanceof PaidCallRefusedError) {
+    return reply.code(402).send({ error: error.message });
   }
   if (error instanceof NothingToCompactError) {
     return reply.code(409).send({ error: 'This chat has nothing to compact' });
