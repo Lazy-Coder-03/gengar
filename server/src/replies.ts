@@ -76,7 +76,9 @@ export function createReplies({
     } catch (error) {
       const lostEnd = lostEnds.get(chatId);
       if (!(error instanceof ChatBusyError) || !lostEnd) throw error;
-      await saveEnd(lostEnd);
+      const { replyId, end, isTextSaved } = lostEnd;
+      // A whole reply is not made a failure here: the send after this one can try again.
+      await saveEnd(replyId, isTextSaved ? end : notSaved(end));
       return store.startReply(message);
     }
   }
@@ -97,22 +99,16 @@ export function createReplies({
     const modelEnd = await readModel(model, call, textSaver.add);
     const isTextSaved = await textSaver.finish();
 
-    const lostEnd = { replyId, end: modelEnd, isTextSaved };
-    const isEndSaved = await saveEnd(lostEnd);
-    if (!isEndSaved) lostEnds.set(chatId, lostEnd);
+    let isEndSaved = isTextSaved && (await saveEnd(replyId, modelEnd));
+    if (!isEndSaved) isEndSaved = await saveEnd(replyId, notSaved(modelEnd));
+    if (!isEndSaved) lostEnds.set(chatId, { replyId, end: modelEnd, isTextSaved });
 
     running.delete(replyId);
     for (const listener of listeners) listener(isEndSaved ? undefined : { error: NOT_SAVED });
     return isEndSaved;
   }
 
-  /** An end that cannot be saved as it was is saved as a failure. */
-  async function saveEnd({ replyId, end, isTextSaved }: LostEnd): Promise<boolean> {
-    if (isTextSaved && (await trySaveEnd(replyId, end))) return true;
-    return trySaveEnd(replyId, { ...end, status: 'failed', error: NOT_SAVED });
-  }
-
-  async function trySaveEnd(replyId: string, end: ModelEnd): Promise<boolean> {
+  async function saveEnd(replyId: string, end: ModelEnd): Promise<boolean> {
     const { status, error, sessionId, totals } = end;
     const session = sessionId !== undefined && totals ? { sessionId, totals } : undefined;
     try {
@@ -152,6 +148,10 @@ export function createReplies({
       await Promise.all([...running.keys()].map(stop));
     },
   };
+}
+
+function notSaved(end: ModelEnd): ModelEnd {
+  return { ...end, status: 'failed', error: NOT_SAVED };
 }
 
 // A new session knows nothing of the chat, whose earlier replies ended before a session was saved.

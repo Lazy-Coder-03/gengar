@@ -532,8 +532,8 @@ test('a lost end of a reply with lost text is saved as failed', async () => {
 
 test('a chat stays busy while a lost end still cannot be saved, and is tried at each send', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  // Calls 3 and 4 lose the end. Call 5 is the next start, calls 6 and 7 the saves it tries.
-  const store = createMemoryStore({ failAtCalls: [3, 4, 6, 7] });
+  // Calls 3 and 4 lose the end. Call 5 is the next start, call 6 the save it tries.
+  const store = createMemoryStore({ failAtCalls: [3, 4, 6] });
   store.addChat('2');
   const model = createScriptedModel({ pieces: ['One'] });
   const replies = open(store, model);

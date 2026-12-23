@@ -322,13 +322,15 @@ databaseTest('a chat without a session gives its earlier messages, oldest first'
   expect(fourth).toMatchObject({ sessionId: 'session-1', earlier: [] });
 });
 
-databaseTest('the earlier messages are the last ones that fit in 100,000 characters', async () => {
+databaseTest('the earlier messages are the last 100,000 characters', async () => {
   const chatId = await store.createChat();
-  for (const text of ['Too old', 'a'.repeat(60_000), 'b'.repeat(40_000)]) {
+  const long = `${'a'.repeat(50_000)}${'\u{1F600}'.repeat(60_000)}`;
+  for (const text of ['Too old', long, 'b'.repeat(40_000)]) {
     await store.finishReply({ replyId: await startReplyIn(chatId, text), status: 'stopped' });
   }
   const { earlier } = await store.startReply(messageIn(chatId));
-  expect(earlier.map(({ text }) => text.length)).toEqual([60_000, 40_000]);
+  // The one that does not fit whole keeps its end.
+  expect(earlier.map(({ text }) => text)).toEqual(['\u{1F600}'.repeat(60_000), 'b'.repeat(40_000)]);
 });
 
 databaseTest('a new session starts the totals again', async () => {

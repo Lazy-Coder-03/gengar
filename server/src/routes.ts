@@ -219,6 +219,8 @@ async function* streamEvents(input: {
       for (const event of await store.readReplyEvents(replyId, lastNumber)) {
         if (isOver()) return;
         yield `id: ${event.number}\n${eventText(event.kind, event.payload)}`;
+        // An end saved late can come before the status that was read, and nothing follows it.
+        if (event.kind === 'finished') return;
         lastNumber = event.number;
       }
       if (reply?.status !== 'running' || isOver()) return;

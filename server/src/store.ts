@@ -273,13 +273,14 @@ export function createStore(pool: Pool): Store {
   };
 }
 
-/** The last messages that fit in the limit together, oldest first. Empty replies are left out. */
+/** The end of the chat up to the limit, oldest first. Empty replies are left out. */
 async function readEarlierMessages(client: PoolClient, chatId: string): Promise<EarlierMessage[]> {
   const { rows } = await client.query(
-    `select role, text from (
-       select id, role, text, sum(length(text)) over (order by id desc) as length_from_here
+    `select role, right(text, ($2 - length_after)::int) as text from (
+       select id, role, text,
+         sum(length(text)) over (order by id desc) - length(text) as length_after
        from messages where chat_id = $1 and text <> ''
-     ) as message where length_from_here <= $2 order by id`,
+     ) as message where length_after < $2 order by id`,
     [chatId, EARLIER_CHARACTERS],
   );
   return rows;
