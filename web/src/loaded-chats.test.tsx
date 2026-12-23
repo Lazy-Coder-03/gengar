@@ -115,13 +115,20 @@ test('an older load cannot end the login or fail the list late', async () => {
   expect(result.current).toMatchObject({ status: 'loaded', refreshFailed: false });
 });
 
-test('an ended login is reported and leaves the list as it was', async () => {
+test('a first load refused for the login is reported and failed', async () => {
+  const { answer, onLoginEnded, result } = setUp();
+  await answer(0, loginEnded);
+  expect(onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(result.current).toMatchObject({ status: 'failed', chats: [], refreshFailed: false });
+});
+
+test('a later load refused for the login is reported and keeps the rows', async () => {
   const { answer, reload, onLoginEnded, result } = setUp();
   await answer(0, loaded(garden));
   reload();
   await answer(1, loginEnded);
   expect(onLoginEnded).toHaveBeenCalledTimes(1);
-  expect(result.current).toMatchObject({ status: 'loaded', chats: [garden], refreshFailed: false });
+  expect(result.current).toMatchObject({ status: 'loaded', chats: [garden], refreshFailed: true });
 });
 
 test('the callback of the latest render is the one that is told', async () => {
