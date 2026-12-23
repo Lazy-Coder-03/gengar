@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { readApiKey, whyAgentCannotSend } from './api-key.ts';
+import { readApiKey, whyAgentCannotSend, whyAgentCannotStart } from './api-key.ts';
 
 const apiKey = 'dummy-value-for-tests';
 const loginFound = "The agent's config folder holds a subscription login, so it will not reply";
@@ -80,4 +80,12 @@ test('refuses when a login file exists, without reading it', async () => {
   await rm(loginFile, { recursive: true });
   await symlink(join(directory, 'nowhere'), loginFile);
   expect(refusal()).toBe(loginFound);
+});
+
+test('the agent cannot start while its debug log is switched on', () => {
+  const reason =
+    'DEBUG_CLAUDE_AGENT_SDK must not be set, because the agent would write a debug log';
+  expect(whyAgentCannotStart({ DEBUG_CLAUDE_AGENT_SDK: '1' })).toBe(reason);
+  expect(whyAgentCannotStart({ DEBUG_CLAUDE_AGENT_SDK: '' })).toBeUndefined();
+  expect(whyAgentCannotStart({})).toBeUndefined();
 });
