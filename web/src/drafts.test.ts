@@ -91,20 +91,97 @@ test('drafts work in the page when the browser refuses its storage altogether', 
 test('the chat made for a message is known in every tab', () => {
   const drafts = createDrafts();
   expect(drafts.madeChat('send-1')).toBeUndefined();
-  drafts.keepMadeChat('send-1', '9');
+  drafts.keepMadeChat('9', { text: 'Leeks?', sendId: 'send-1' });
   expect(createDrafts().madeChat('send-1')).toBe('9');
   expect(createDrafts().madeChat('send-2')).toBeUndefined();
 });
 
 test('the chat made for a message is known in the page when the storage refuses it', () => {
   const drafts = createDrafts();
-  drafts.keepMadeChat('send-1', '9');
+  drafts.keepMadeChat('9', { text: 'Leeks?', sendId: 'send-1' });
   const setItem = refuseWrites();
-  drafts.keepMadeChat('send-2', '10');
+  drafts.keepMadeChat('10', { text: 'Rice?', sendId: 'send-2' });
   expect(drafts.madeChat('send-2')).toBe('10');
   setItem.mockRestore();
-  drafts.keepMadeChat('send-3', '11');
+  drafts.keepMadeChat('11', { text: 'Pie?', sendId: 'send-3' });
   expect(drafts.madeChat('send-3')).toBe('11');
+  expect(createDrafts().madeChat('send-3')).toBe('11');
+});
+
+test('the texts tried in the made chat are kept until they are settled', () => {
+  const drafts = createDrafts();
+  const leeks = { text: 'Leeks?', sendId: 'send-1' };
+  const rice = { text: 'Rice?', sendId: 'send-2' };
+  drafts.keepMadeChat('9', leeks);
+  drafts.keepMadeChat('9', rice);
+  drafts.keepMadeChat('9', rice);
+  expect(createDrafts().textsTriedIn('9')).toEqual([leeks, rice]);
+  expect(createDrafts().textsTriedIn('8')).toEqual([]);
+
+  drafts.forgetTriedText('send-1');
+  drafts.forgetTriedText('send-other');
+  expect(createDrafts().textsTriedIn('9')).toEqual([rice]);
+  expect(localStorage.getItem('gengar.firstSends')).not.toContain('Leeks?');
+  // A slower tab may still ask where the message went.
+  expect(createDrafts().madeChat('send-1')).toBe('9');
+
+  // Two tabs may each make a chat for another text.
+  drafts.keepMadeChat('10', { text: 'Pie?', sendId: 'send-3' });
+  expect(createDrafts().textsTriedIn('10')).toEqual([{ text: 'Pie?', sendId: 'send-3' }]);
+  expect(createDrafts().textsTriedIn('9')).toEqual([rice]);
+});
+
+test('a made chat that is gone leaves nothing behind', () => {
+  const drafts = createDrafts();
+  drafts.keepMadeChat('9', { text: 'Leeks?', sendId: 'send-1' });
+  drafts.keepMadeChat('10', { text: 'Rice?', sendId: 'send-2' });
+  drafts.forgetMadeChat('9');
+  expect(createDrafts().madeChat('send-1')).toBeUndefined();
+  expect(createDrafts().textsTriedIn('9')).toEqual([]);
+  expect(createDrafts().madeChat('send-2')).toBe('10');
+});
+
+test('only the last 20 first sends are kept', () => {
+  const drafts = createDrafts();
+  for (let number = 1; number <= 21; number += 1) {
+    drafts.keepMadeChat('9', { text: `Question ${number}`, sendId: `send-${number}` });
+  }
+  expect(drafts.madeChat('send-1')).toBeUndefined();
+  expect(drafts.madeChat('send-2')).toBe('9');
+  expect(drafts.madeChat('send-21')).toBe('9');
+});
+
+test.each([
+  'not JSON',
+  'null',
+  '{}',
+  '[null,7]',
+  '[{"sendId":"send-1","text":"Leeks?"}]',
+  '[{"chatId":"9","text":"Leeks?"}]',
+  '[{"chatId":"9","sendId":"a b","text":"Leeks?"}]',
+  '[{"chatId":"../9","sendId":"send-1","text":"Leeks?"}]',
+  '[{"chatId":"9","sendId":"send-2","text":7}]',
+])('first sends that read %j tell nothing', (stored) => {
+  localStorage.setItem('gengar.firstSends', stored);
+  const drafts = createDrafts();
+  expect(drafts.madeChat('send-1')).toBeUndefined();
+  expect(drafts.textsTriedIn('9')).toEqual([]);
+  drafts.forgetTriedText('send-1');
+});
+
+test('a draft that is gone tells something only while the storage was not emptied', () => {
+  const drafts = createDrafts();
+  drafts.write('7', { text: 'Leeks?' });
+  drafts.clear('7');
+  expect(drafts.isStorageLost()).toBe(false);
+  localStorage.clear();
+  expect(drafts.isStorageLost()).toBe(true);
+  drafts.write('7', { text: 'Leeks?' });
+  expect(drafts.isStorageLost()).toBe(false);
+  vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+    throw new DOMException('refused', 'SecurityError');
+  });
+  expect(drafts.isStorageLost()).toBe(true);
 });
 
 /** What this tab's browser tells it when another tab changed the storage. */

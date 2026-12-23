@@ -1,15 +1,33 @@
 import { isChatId } from './chat-address.ts';
-import type { Draft, Drafts } from './types.ts';
+import type { Draft, Drafts, TriedText } from './types.ts';
 
-const MADE_CHAT = 'gengar.madeChat';
+const FIRST_SENDS = 'gengar.firstSends';
+const MOST_FIRST_SENDS = 20;
 
-type MadeChat = { sendId: string; chatId: string };
+// Written beside the drafts. It is missing once the whole storage was emptied.
+const STORAGE_MARK = 'gengar.storage';
+
+// A message tried in a chat made for it. Its text is dropped once it is known to have arrived.
+type FirstSend = { sendId: string; chatId: string; text?: string };
 
 /** Keeps the text not sent yet on the device, one for each chat and one for the new chat. */
 export function createDrafts(): Drafts {
   // Drafts the storage refused, because it is full or turned off. They last as long as the page.
   const refused = new Map<string, Draft>();
-  let refusedMadeChat: MadeChat | undefined;
+  let refusedFirstSends: FirstSend[] | undefined;
+
+  function readFirstSends() {
+    return refusedFirstSends ?? firstSendsFrom(readStored(FIRST_SENDS));
+  }
+
+  function writeFirstSends(sends: FirstSend[]) {
+    try {
+      localStorage.setItem(FIRST_SENDS, JSON.stringify(sends));
+      refusedFirstSends = undefined;
+    } catch {
+      refusedFirstSends = sends;
+    }
+  }
 
   return {
     read(chatKey) {
@@ -18,6 +36,7 @@ export function createDrafts(): Drafts {
 
     write(chatKey, draft) {
       try {
+        localStorage.setItem(STORAGE_MARK, 'kept');
         localStorage.setItem(storageKey(chatKey), JSON.stringify(draft));
         refused.delete(chatKey);
       } catch {
@@ -48,20 +67,37 @@ export function createDrafts(): Drafts {
       return () => window.removeEventListener('storage', handleStorage);
     },
 
-    keepMadeChat(sendId, chatId) {
-      const made: MadeChat = { sendId, chatId };
-      try {
-        localStorage.setItem(MADE_CHAT, JSON.stringify(made));
-        refusedMadeChat = undefined;
-      } catch {
-        refusedMadeChat = made;
-      }
+    keepMadeChat(chatId, { text, sendId }) {
+      const others = readFirstSends().filter((send) => send.sendId !== sendId);
+      writeFirstSends([...others, { sendId, chatId, text }].slice(-MOST_FIRST_SENDS));
     },
 
     madeChat(sendId) {
-      const made = refusedMadeChat ?? fieldsFrom(readStored(MADE_CHAT));
-      return made.sendId === sendId && isChatId(made.chatId) ? made.chatId : undefined;
+      return readFirstSends().find((send) => send.sendId === sendId)?.chatId;
     },
+
+    textsTriedIn(chatId) {
+      const texts: TriedText[] = [];
+      for (const send of readFirstSends()) {
+        if (send.chatId !== chatId || send.text === undefined) continue;
+        texts.push({ text: send.text, sendId: send.sendId });
+      }
+      return texts;
+    },
+
+    forgetTriedText(sendId) {
+      const sends = readFirstSends();
+      const settled = sends.find((send) => send.sendId === sendId);
+      if (settled?.text === undefined) return;
+      delete settled.text;
+      writeFirstSends(sends);
+    },
+
+    forgetMadeChat(chatId) {
+      writeFirstSends(readFirstSends().filter((send) => send.chatId !== chatId));
+    },
+
+    isStorageLost: () => readStored(STORAGE_MARK) === null,
   };
 }
 
@@ -79,7 +115,7 @@ function readStored(key: string): string | null {
 }
 
 function draftFrom(stored: string | null): Draft {
-  const { text, sendId, chatId } = fieldsFrom(stored);
+  const { text, sendId, chatId } = (parsed(stored) ?? {}) as Record<string, unknown>;
   if (typeof text !== 'string') return { text: '' };
 
   const draft: Draft = { text };
@@ -89,12 +125,24 @@ function draftFrom(stored: string | null): Draft {
   return draft;
 }
 
-function fieldsFrom(stored: string | null): { [field in keyof Draft]?: unknown } {
+function firstSendsFrom(stored: string | null): FirstSend[] {
+  const sends = parsed(stored);
+  if (!Array.isArray(sends)) return [];
+  const usable: FirstSend[] = [];
+  for (const send of sends) {
+    if (!isSendId(send?.sendId) || !isChatId(send.chatId)) continue;
+    const { sendId, chatId, text } = send;
+    usable.push(typeof text === 'string' ? { sendId, chatId, text } : { sendId, chatId });
+  }
+  return usable;
+}
+
+function parsed(stored: string | null): unknown {
   try {
-    return JSON.parse(stored ?? '{}') ?? {};
+    return JSON.parse(stored ?? 'null');
   } catch {
     // Something else than this page wrote it.
-    return {};
+    return null;
   }
 }
 

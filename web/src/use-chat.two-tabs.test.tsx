@@ -199,8 +199,12 @@ function createTab(chatId?: string): Tab {
     write: (key, draft) => asThisTab(() => own.write(key, draft)),
     clear: (key) => asThisTab(() => own.clear(key)),
     follow: (key, listener) => asThisTab(() => own.follow(key, listener)),
-    keepMadeChat: (sendId, made) => asThisTab(() => own.keepMadeChat(sendId, made)),
+    keepMadeChat: (made, tried) => asThisTab(() => own.keepMadeChat(made, tried)),
     madeChat: (sendId) => own.madeChat(sendId),
+    textsTriedIn: (made) => own.textsTriedIn(made),
+    forgetTriedText: (sendId) => asThisTab(() => own.forgetTriedText(sendId)),
+    forgetMadeChat: (made) => asThisTab(() => own.forgetMadeChat(made)),
+    isStorageLost: () => own.isStorageLost(),
   };
 
   function ask(kind: Request['kind'], reach: Request['reach']) {

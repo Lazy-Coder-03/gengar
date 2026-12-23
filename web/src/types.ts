@@ -55,6 +55,8 @@ export type Draft = {
   chatId?: string; // the chat a new chat's first send made
 };
 
+export type TriedText = { text: string; sendId: string };
+
 // Tells what other tabs do with a draft.
 export type DraftListener = {
   onChanged(before: Draft, now: Draft): void; // a cleared draft is an empty one
@@ -67,9 +69,13 @@ export type Drafts = {
   write(chatKey: string, draft: Draft): void;
   clear(chatKey: string): void;
   follow(chatKey: string, listener: DraftListener): () => void; // returns the function that lets go
-  // The chat made for the first send of a message. It is known after its draft is gone.
-  keepMadeChat(sendId: string, chatId: string): void;
+  // The chats made for first sends, and what was tried in them. They are known after the draft is gone.
+  keepMadeChat(chatId: string, tried: TriedText): void;
   madeChat(sendId: string): string | undefined;
+  textsTriedIn(chatId: string): TriedText[];
+  forgetTriedText(sendId: string): void; // the made chat stays known by the sendId
+  forgetMadeChat(chatId: string): void;
+  isStorageLost(): boolean; // emptied or refused, so a draft that is gone tells nothing
 };
 
 export type ShownMessage = {
