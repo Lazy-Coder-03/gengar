@@ -82,10 +82,12 @@ test('refuses when a login file exists, without reading it', async () => {
   expect(refusal()).toBe(loginFound);
 });
 
-test('the agent cannot start while its debug log is switched on', () => {
-  const reason =
-    'DEBUG_CLAUDE_AGENT_SDK must not be set, because the agent would write a debug log';
-  expect(whyAgentCannotStart({ DEBUG_CLAUDE_AGENT_SDK: '1' })).toBe(reason);
-  expect(whyAgentCannotStart({ DEBUG_CLAUDE_AGENT_SDK: '' })).toBeUndefined();
-  expect(whyAgentCannotStart({})).toBeUndefined();
-});
+test.each(['DEBUG_CLAUDE_AGENT_SDK', 'DEBUG', 'DEBUG_SDK'])(
+  'the agent cannot start while %s switches on a debug log',
+  (name) => {
+    const reason = `${name} must not be set, because the Agent SDK would write a debug log`;
+    expect(whyAgentCannotStart({ [name]: '1' })).toBe(reason);
+    expect(whyAgentCannotStart({ [name]: '' })).toBeUndefined();
+    expect(whyAgentCannotStart({})).toBeUndefined();
+  },
+);

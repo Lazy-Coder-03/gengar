@@ -30,9 +30,8 @@ export function whyAgentCannotSend(input: {
 export function whyAgentCannotStart(
   environment: Record<string, string | undefined>,
 ): string | undefined {
-  // The Agent SDK reads this from the server's own environment, not from the one the agent gets.
-  if (environment.DEBUG_CLAUDE_AGENT_SDK) {
-    return 'DEBUG_CLAUDE_AGENT_SDK must not be set, because the agent would write a debug log';
-  }
-  return undefined;
+  // The Agent SDK reads these from the server's own environment, not from the one the agent gets.
+  const name = ['DEBUG_CLAUDE_AGENT_SDK', 'DEBUG', 'DEBUG_SDK'].find((name) => environment[name]);
+  if (name === undefined) return undefined;
+  return `${name} must not be set, because the Agent SDK would write a debug log`;
 }
