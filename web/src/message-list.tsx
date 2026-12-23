@@ -47,8 +47,13 @@ function pixelsBelow(list: HTMLElement) {
   return list.scrollHeight - list.scrollTop - list.clientHeight;
 }
 
+// Safari reports a place above the top while the list bounces there.
+function placeOf(list: HTMLElement) {
+  return Math.max(list.scrollTop, 0);
+}
+
 function rememberPlace(list: HTMLElement, position: Position) {
-  position.lastScrollTop = list.scrollTop;
+  position.lastScrollTop = placeOf(list);
   position.lastEnd = list.scrollHeight - list.clientHeight;
 }
 
@@ -75,7 +80,7 @@ function goToEnd(list: HTMLElement, position: Position) {
 // Reads what the owner did since the last look. The list only scrolls itself down, and the browser
 // moves it up only as far as the end, so any other move up is the owner's.
 function noteScroll(list: HTMLElement, position: Position) {
-  const top = list.scrollTop;
+  const top = placeOf(list);
   // A bounce past the end, or contents that shrank, leave the old position beyond the old or new end.
   const previousTop = Math.min(position.lastScrollTop, position.lastEnd);
   const below = pixelsBelow(list);

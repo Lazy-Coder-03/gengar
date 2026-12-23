@@ -277,6 +277,17 @@ test('follows only at the end: a bounce past the end is not a scroll up', () => 
   expect(list().scrollTop).toBe(end());
 });
 
+test('follows only at the end: a bounce at the top is not a scroll down', () => {
+  contentsHeight = 450;
+  openAtEnd();
+  for (const top of [20, -20, -5, 0]) {
+    scrollTops.set(list(), top);
+    fireEvent.scroll(list());
+  }
+  textArrives();
+  expect(list().scrollTop).toBe(0);
+});
+
 test('follows only at the end: within 64 px of an end that has just moved up', () => {
   render(view({}));
   ownerScrollsTo(200);

@@ -7,7 +7,7 @@ const stylesheet = readFileSync(join(import.meta.dirname, 'message-list.css'), '
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/\s+/g, ' ');
 
-const wideRules = /@media \(min-width: 900px\) \{(.*?\}) \}/.exec(stylesheet)?.[1] ?? '';
+const wideRules = /@media \(min-width: 950px\) \{(.*?\}) \}/.exec(stylesheet)?.[1] ?? '';
 
 // What the first rule written with exactly this selector declares.
 function declared(selector: string, rules = stylesheet): string {
