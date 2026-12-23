@@ -26,16 +26,17 @@ create table messages (
 create table tool_calls (
   id bigint generated always as identity primary key,
   reply_id bigint not null references messages,
-  parent_tool_call_id bigint references tool_calls,
+  parent_tool_call_id bigint,
   name text not null,
   input jsonb not null,
   result text,
   status text not null check (status in ('running', 'done', 'failed', 'interrupted')),
   created_at timestamptz not null default now(),
-  finished_at timestamptz
+  finished_at timestamptz,
+  unique (reply_id, id),
+  -- A nested call belongs to the same reply as its parent.
+  foreign key (reply_id, parent_tool_call_id) references tool_calls (reply_id, id)
 );
-
-create index on tool_calls (reply_id);
 
 create table reply_events (
   reply_id bigint not null references messages,

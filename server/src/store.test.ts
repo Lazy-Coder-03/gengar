@@ -427,6 +427,16 @@ databaseTest('an unknown reply or tool call is refused by its id', async () => {
   expect(await readAllTables()).toEqual(before);
 });
 
+databaseTest('a tool call cannot have a parent from another reply', async () => {
+  const parentToolCallId = await startToolCall(await startReply());
+  const replyId = await startReply();
+  const before = await readAllTables();
+
+  const nested = { replyId, parentToolCallId, name: 'Bash', input: {} };
+  await expect(store.startToolCall(nested)).rejects.toThrow('foreign key');
+  expect(await readAllTables()).toEqual(before);
+});
+
 databaseTest('a stopped reply leaves no tool call running', async () => {
   for (const status of ['stopped', 'failed'] as const) {
     const otherToolCallId = await startToolCall(await startReply());

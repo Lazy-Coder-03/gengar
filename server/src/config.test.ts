@@ -23,3 +23,10 @@ test.each([undefined, ''])('database URL "%s" is refused', (value) => {
     'GENGAR_DATABASE_URL must be set to a Postgres connection URL',
   );
 });
+
+// Without its scheme, pg takes the value for a file path and prints all of it in its error.
+test('a database URL without its scheme is refused and not repeated', () => {
+  const refuse = () => databaseUrlFrom('//gengar@database.example/gengar');
+  expect(refuse).toThrow('GENGAR_DATABASE_URL');
+  expect(refuse).not.toThrow('database.example');
+});
