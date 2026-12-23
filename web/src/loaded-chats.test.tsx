@@ -81,6 +81,21 @@ test('a later load that fails keeps the rows, and the next good one clears that'
   expect(result.current).toMatchObject({ chats: [garden, gate], refreshFailed: false });
 });
 
+test('another try after a failed refresh takes the failure away while it waits', async () => {
+  const { answer, reload, result } = setUp();
+  await answer(0, loaded(garden));
+  reload();
+  await answer(1, lost);
+  reload();
+  expect(result.current).toMatchObject({
+    status: 'loaded',
+    chats: [garden],
+    refreshFailed: false,
+  });
+  await answer(2, lost);
+  expect(result.current.refreshFailed).toBe(true);
+});
+
 test('the answer of an older load that arrives late is dropped', async () => {
   const { answer, reload, result } = setUp();
   reload();

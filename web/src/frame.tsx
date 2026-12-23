@@ -36,13 +36,16 @@ export function Frame(props: FrameProps) {
 
   useEffect(() => followVisibleHeight(), []);
 
+  let heading = title;
+  if (!heading) heading = isNewChat ? 'New chat' : 'Chat';
+
   useEffect(() => {
-    if (isNewChat || !title) {
+    if (isNewChat) {
       document.title = 'Gengar';
       return;
     }
-    document.title = `${title} – Gengar`;
-  }, [title, isNewChat]);
+    document.title = `${heading} – Gengar`;
+  }, [heading, isNewChat]);
 
   function focusMessageBox(event: MouseEvent) {
     // Following the link would change the address, and only a change of chat does that.
@@ -68,7 +71,7 @@ export function Frame(props: FrameProps) {
             >
               <ChatListGlyph />
             </button>
-            <h1 className="frame-title">{title || 'New chat'}</h1>
+            <h1 className="frame-title">{heading}</h1>
             {!isNewChat && (
               <button type="button" className="frame-new-chat" onClick={props.onNewChat}>
                 New chat

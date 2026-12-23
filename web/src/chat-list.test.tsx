@@ -193,6 +193,22 @@ test('a list that loaded shows no failure line', () => {
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 });
 
+test.each([
+  ['a list that did not load', { status: 'failed' as const, chats: [] }],
+  ['a failed refresh', { refreshFailed: true }],
+])('Try again after %s hands the focus to New chat of the same list', (_, props) => {
+  render(
+    <>
+      {list(props)}
+      {list(props)}
+    </>,
+  );
+  const retry = screen.getAllByRole('button', { name: 'Try again' })[1] as HTMLElement;
+  retry.focus();
+  fireEvent.click(retry);
+  expect(document.activeElement).toBe(screen.getAllByRole('button', { name: 'New chat' })[1]);
+});
+
 // jsdom has no modal dialog: these do what the browser does that the drawer relies on.
 function fakeModalDialog() {
   const showModal = vi.fn(function show(this: HTMLDialogElement) {
@@ -212,6 +228,7 @@ function fakeWidth() {
   const matchMedia = vi.fn(() => query);
   vi.stubGlobal('matchMedia', matchMedia);
   const widen = (matches: boolean) => {
+    query.matches = matches;
     act(() => {
       query.dispatchEvent(Object.assign(new Event('change'), { matches }));
     });
@@ -234,6 +251,7 @@ function Opener({ onClose }: { onClose?: () => void }) {
         {list({ status: 'failed', chats: [gate] })}
         {list()}
       </ChatListDrawer>
+      <div data-testid="column">{list()}</div>
     </>
   );
 }
@@ -337,11 +355,17 @@ test('a close that is reported after the drawer opened again is ignored', () => 
 });
 
 test('widening closes the drawer', () => {
-  const { dialog, glyph, matchMedia, widen } = openDrawer();
+  const { dialog, matchMedia, widen } = openDrawer();
   expect(matchMedia).toHaveBeenCalledWith('(min-width: 900px)');
   widen(true);
   expect(dialog.open).toBe(false);
-  expect(document.activeElement).toBe(glyph);
+});
+
+test('widening hands the focus to New chat of the column, as the glyph is gone', () => {
+  const { widen } = openDrawer();
+  widen(true);
+  const column = screen.getByTestId('column');
+  expect(document.activeElement).toBe(column.querySelector('.chat-list-new'));
 });
 
 test('a change to a narrow window leaves the drawer open', () => {

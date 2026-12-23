@@ -3,6 +3,9 @@ import { AlertMark } from './alert-mark.tsx';
 import type { ChatSummary } from './types.ts';
 import './chat-list.css';
 
+// From this width the list is a column of the page.
+const WIDE = '(min-width: 900px)';
+
 type ChatListProps = {
   status: 'loading' | 'loaded' | 'failed';
   chats: ChatSummary[];
@@ -109,15 +112,28 @@ function ListContents(props: ChatListProps) {
 }
 
 export function ChatList(props: ChatListProps) {
+  const newChatRef = useRef<HTMLButtonElement>(null);
+
+  function retry() {
+    // "Try again" leaves the page while the list loads, and would take the focus with it.
+    newChatRef.current?.focus();
+    props.onRetry();
+  }
+
   return (
     <nav className="chat-list" aria-label="Chats">
       <p className="chat-list-name">Gengar</p>
-      <button type="button" className="chat-list-new" onClick={props.onNewChat}>
+      <button ref={newChatRef} type="button" className="chat-list-new" onClick={props.onNewChat}>
         New chat
       </button>
-      <ListContents {...props} />
+      <ListContents {...props} onRetry={retry} />
     </nav>
   );
+}
+
+function focusColumnNewChat() {
+  const buttons = Array.from(document.querySelectorAll<HTMLElement>('.chat-list-new'));
+  buttons.find((button) => !button.closest('dialog'))?.focus();
 }
 
 type ChatListDrawerProps = {
@@ -138,6 +154,11 @@ export function ChatListDrawer({ open, onClose, children }: ChatListDrawerProps)
     dialog.querySelector<HTMLElement>('.chat-list-new')?.focus();
     return () => {
       dialog.close();
+      // A wide window hides the glyph that opened the drawer, and a hidden button takes no focus.
+      if (window.matchMedia(WIDE).matches) {
+        focusColumnNewChat();
+        return;
+      }
       if (before instanceof HTMLElement) before.focus();
     };
   }, [open]);
@@ -145,8 +166,8 @@ export function ChatListDrawer({ open, onClose, children }: ChatListDrawerProps)
   useEffect(() => {
     if (!open) return;
 
-    // From this width the list is a column of the page, and a dialog would block that page.
-    const wide = window.matchMedia('(min-width: 900px)');
+    // A dialog would block the page beside the column.
+    const wide = window.matchMedia(WIDE);
     const closeWhenWide = (event: MediaQueryListEvent) => {
       if (event.matches) onClose();
     };

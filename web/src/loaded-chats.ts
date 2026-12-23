@@ -23,7 +23,11 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
   const reload = useCallback(async () => {
     newestLoad.current += 1;
     const load = newestLoad.current;
-    setList((before) => (before.status === 'failed' ? { ...before, status: 'loading' } : before));
+    // The failure line goes while a try is under way, so that a second failure is told anew.
+    setList((before) => {
+      const status = before.status === 'failed' ? 'loading' : before.status;
+      return { ...before, status, refreshFailed: false };
+    });
 
     const answer = await api.listChats();
     // A later load has started, so this answer may be older than what is shown.

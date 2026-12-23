@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, StrictMode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -33,9 +35,14 @@ test('the bar names the chat in the only level one heading', () => {
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Plan the garden');
 });
 
-test('a chat without a title is called New chat', () => {
+test('a new chat is headed New chat', () => {
   render(frame({ title: '', isNewChat: true }));
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('New chat');
+});
+
+test('an existing chat whose title is not known yet is headed Chat', () => {
+  render(frame({ title: undefined, isNewChat: false }));
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Chat');
 });
 
 test('the glyph button opens the chat list', () => {
@@ -85,9 +92,9 @@ test('a new chat leaves the document title as the name alone', () => {
   expect(document.title).toBe('Gengar');
 });
 
-test('a chat whose title is not known yet leaves the document title as the name alone', () => {
+test('a chat whose title is not known yet is titled Chat in the document', () => {
   render(frame({ title: undefined }));
-  expect(document.title).toBe('Gengar');
+  expect(document.title).toBe('Chat – Gengar');
 });
 
 test('the document title drops the chat when a new chat is opened', () => {
@@ -127,4 +134,25 @@ test('the frame follows the visible height for as long as it is shown', () => {
   expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('640px');
   unmount();
   expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('');
+});
+
+// jsdom has no layout, so the rules that place the frame are read from the stylesheet.
+function styleRule(selector: string): string {
+  // The line break in front lets the first rule of the file be found like any other.
+  const styles = `\n${readFileSync(join(import.meta.dirname, 'frame.css'), 'utf8')}`;
+  const start = styles.indexOf(`\n${selector} {`);
+  return styles.slice(start, styles.indexOf('}', start));
+}
+
+test('the frame follows the visible area out of the clip of the body', () => {
+  const rule = styleRule('.frame');
+  expect(rule).toContain('position: fixed;');
+  expect(rule).toContain('inset: var(--app-top, 0px) 0 auto;');
+  expect(rule).toContain('height: var(--app-height, 100dvh);');
+});
+
+test('the title has the width of the reading column at every text size', () => {
+  expect(styleRule('.frame-bar-contents')).toContain(
+    'max-width: calc(600px + 2 * var(--space-16));',
+  );
 });
