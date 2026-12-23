@@ -1,3 +1,5 @@
+import { isAbsolute } from 'node:path';
+
 const DEFAULT_PORT = 4310;
 
 export function portFrom(value: string | undefined): number {
@@ -13,6 +15,13 @@ export function portFrom(value: string | undefined): number {
 export function databaseUrlFrom(value: string | undefined): string {
   if (!value || !/^postgres(ql)?:\/\//.test(value)) {
     throw new Error('GENGAR_DATABASE_URL must be set to a Postgres connection URL');
+  }
+  return value;
+}
+
+export function configDirectoryFrom(value: string | undefined): string {
+  if (!value || !isAbsolute(value)) {
+    throw new Error('GENGAR_CONFIG_DIRECTORY must be set to an absolute folder path');
   }
   return value;
 }

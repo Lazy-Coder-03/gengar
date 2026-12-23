@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { databaseUrlFrom, portFrom } from './config.ts';
+import { configDirectoryFrom, databaseUrlFrom, portFrom } from './config.ts';
 
 test('the port has a default', () => {
   expect(portFrom(undefined)).toBe(4310);
@@ -29,4 +29,14 @@ test('a database URL without its scheme is refused and not repeated', () => {
   const refuse = () => databaseUrlFrom('//gengar@database.example/gengar');
   expect(refuse).toThrow('GENGAR_DATABASE_URL');
   expect(refuse).not.toThrow('database.example');
+});
+
+test('an absolute config folder is used', () => {
+  expect(configDirectoryFrom('/srv/gengar/agent')).toBe('/srv/gengar/agent');
+});
+
+test.each([undefined, '', 'agent', './agent'])('config folder "%s" is refused', (value) => {
+  expect(() => configDirectoryFrom(value)).toThrow(
+    'GENGAR_CONFIG_DIRECTORY must be set to an absolute folder path',
+  );
 });
