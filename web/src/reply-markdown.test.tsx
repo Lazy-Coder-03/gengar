@@ -54,6 +54,7 @@ test.each([
 });
 
 const refusedAddresses = [
+  `mailto:a?cc=${'%aa'.repeat(160)}`,
   'javascript:alert(1)',
   'JaVaScRiPt:alert(1)',
   '<  javascript:alert(1)>',
@@ -336,11 +337,11 @@ test.each([
   expectReportedFailure();
 });
 
-test.each(['*', '_', '~'])('a run of more than 100 %s is plain text, never parsed', (mark) => {
+test.each(['*', '_', '~'])('a run of more than 200 %s is plain text, never parsed', (mark) => {
   vi.mocked(remarkGfm).mockClear();
   const text = `${mark.repeat(5000)}a${mark.repeat(5000)}`;
   expectPlainText(renderReply(text), text);
-  const shortest = `one\ntwo ${mark.repeat(101)}`;
+  const shortest = `one\ntwo ${mark.repeat(201)}`;
   expectPlainText(renderReply(shortest), shortest);
   expect(remarkGfm).not.toHaveBeenCalled();
 });
@@ -383,13 +384,25 @@ test.each([
   expect(renderReply(text).querySelectorAll(element)).toHaveLength(count);
 });
 
-test('the check for deep nesting is quick on lines made to slow it', { timeout: 1000 }, () => {
-  const slowLines = [' '.repeat(199), '1'.repeat(300), `${' - '.repeat(66)}a`, '[^'.repeat(100)];
-  renderReply(slowLines.join('\n').repeat(5));
+// A pattern that tries every way to read a line takes minutes on the last one.
+test.each([
+  ['spaces', ' '.repeat(199)],
+  ['digits', '1'.repeat(300)],
+  ['lists', `${' - '.repeat(66)}a`],
+  ['open footnotes', '[^'.repeat(100)],
+  ['backslashes', `[^${'\\'.repeat(32)}${'a'.repeat(200)}`],
+])('the check for deep nesting is quick on a line of %s', { timeout: 1000 }, (_name, line) => {
+  renderReply(`${line}\n`.repeat(5));
 });
 
-test('a run of 100 marks and one of 101 mixed marks are still drawn', () => {
-  const reply = renderReply(`${'*'.repeat(100)}\n\n**a** ${'*_'.repeat(51)}`);
+test('a banner of 120 marks in a code block leaves the reply formatted', () => {
+  const reply = renderReply(`**a**\n\n\`\`\`\n${'*'.repeat(120)}\n\`\`\``);
+  expect(reply.querySelector('strong')?.textContent).toBe('a');
+  expect(reply.querySelector('pre')).not.toBeNull();
+});
+
+test('a run of 200 marks and one of 201 mixed marks are still drawn', () => {
+  const reply = renderReply(`${'*'.repeat(200)}\n\n**a** ${'*_'.repeat(101)}`);
   expect(reply.querySelector('hr')).not.toBeNull();
   expect(reply.querySelector('strong')?.textContent).toBe('a');
 });
