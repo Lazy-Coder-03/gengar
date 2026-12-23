@@ -57,16 +57,15 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   const [open, setOpen] = useState(() => ({
     chatId,
     visit: createChatVisit(chatId, latest, countSent),
-    // Visits to other chats whose message is still on its way.
-    sendingElsewhere: [] as ChatVisit[],
+    // Visits whose message was still on its way when the owner left. Coming back goes on with them.
+    sending: [] as ChatVisit[],
   }));
   // Changed while rendering, so that no chat is ever drawn with the messages of the one before.
   if (open.chatId !== chatId) {
-    const sending = open.sendingElsewhere.filter((visit) => visit.isSending());
+    const sending = [open.visit, ...open.sending].filter((visit) => visit.isSending());
     const known = [open.visit, ...sending].find((visit) => visit.isFor(chatId));
     const visit = known ?? createChatVisit(chatId, latest, countSent);
-    if (open.visit !== visit && open.visit.isSending()) sending.push(open.visit);
-    setOpen({ chatId, visit, sendingElsewhere: sending.filter((other) => other !== visit) });
+    setOpen({ chatId, visit, sending });
   }
 
   const { visit } = open;
