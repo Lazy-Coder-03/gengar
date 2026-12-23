@@ -88,7 +88,7 @@ export function createStore(pool: Pool): Store {
         // A message and its reply are stored together, so its reply is the next one in the chat.
         const repeated = await client.query(
           `select id, (select min(reply.id) from messages as reply
-             where reply.chat_id = $1 and reply.role = 'assistant' and reply.id > message.id
+             where reply.chat_id = $1 and reply.id > message.id
            ) as reply_id
            from messages as message where chat_id = $1 and send_id = $2`,
           [chatId, sendId],
