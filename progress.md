@@ -39,7 +39,7 @@ working session or idleflow run.
 - Ticked: nothing. The steps on the page are the page half of issue #9, which stays open and waits for the chat page; nothing of the page is on `main`.
 - Nothing is merged to `main`. Pull requests #55, #56, #58, #59 and #61 are open in a chain after #54 (issue #39, an earlier run). The final check on the branch passed with 308 tests, database included.
 - Not tested: a real agent. Issue #8 holds its checks.
-- Next: merge the chain in order, then the page half of #9 once the chat page (issues #44 to #48 and #50 to #53) merges. Issues #57 (a database that hangs holds a stop) and #60 (cache headers) are open from the reviews.
+- Next: merge the chain in order, then the page half of #9 once the chat page (pull requests #44 to #48 and #50 to #53) merges. Issues #57 (a database that hangs holds a stop) and #60 (cache headers) are open from the reviews.
 
 ## 2026-12-23 — Agent server: streamed replies that outlive the page (run 20261223-213807-agent-server, Lazy-Coder-03)
 
