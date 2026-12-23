@@ -159,9 +159,9 @@ config); a changed command is asked about again. `unset` means nobody has decide
 the end of a run may propose one; `none` means the repo has decided to go without.
 
 worktrees_in: sibling
-worktree_setup: unset
+worktree_setup: npm ci --prefer-offline --no-audit --no-fund
 commit_format: conventional
-gate: unset
+gate: npm run check
 gate_quick: unset
 gate_runs: every-task
 coverage: unset

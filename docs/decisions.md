@@ -13,3 +13,6 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-23 | Server-sent events, not WebSockets | Replies flow one way, and numbered events give catch-up after a lost connection |
 | 2026-12-23 | Plain SQL migrations and `pg`, no ORM | A few tables, one database |
 | 2026-12-23 | No extra Claude Code plugins or skills for this repo | What is installed covers the work |
+| 2026-12-23 | Biome does not format Markdown | It rewrote the design and idleflow records |
+| 2026-12-23 | The server listens on 127.0.0.1:4310 | The tunnel runs on the same machine; the port was free |
+| 2026-12-23 | The gate is `npm run check`; each worktree installs with `npm ci` | The same command runs on GitHub Actions |

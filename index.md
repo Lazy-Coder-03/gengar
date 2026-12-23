@@ -27,6 +27,14 @@ everything outside the markers.
 
 ## Run it
 <!-- idleflow:generated commands -->
+- `npm ci` — install (package-lock.json)
+- `npm run build` — runs `npm run build -w web`
+- `npm run check` — runs `npm run lint && npm run types && npm test && npm run build`
+- `npm run format` — runs `biome check --write .`
+- `npm run lint` — runs `biome ci .`
+- `npm run start` — runs `npm start -w server`
+- `npm run test` — runs `vitest run`
+- `npm run types` — runs `npm run types --workspaces`
 <!-- idleflow:end -->
 
 ## Milestones
@@ -41,6 +49,11 @@ everything outside the markers.
 
 ## Dependencies
 <!-- idleflow:generated dependencies -->
+- `@biomejs/biome` ^2.6.12 — package.json (dev)
+- `@types/node` ^24.19.5 — package.json (dev)
+- `jsdom` ^31.3.0 — package.json (dev)
+- `typescript` ^7.1.2 — package.json (dev)
+- `vitest` ^5.1.2 — package.json (dev)
 <!-- idleflow:end -->
 
 ## Recent runs
