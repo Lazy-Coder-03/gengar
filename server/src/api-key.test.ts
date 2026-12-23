@@ -32,6 +32,17 @@ test('there is no key without a folder, a file or its content', async () => {
   expect(readApiKey({ CREDENTIALS_DIRECTORY: directory })).toBeUndefined();
 });
 
+test('an empty folder variable does not read a key from the current folder', async () => {
+  await writeFile(join(directory, 'api-key'), apiKey);
+  const startFolder = process.cwd();
+  process.chdir(directory);
+  try {
+    expect(readApiKey({ CREDENTIALS_DIRECTORY: '' })).toBeUndefined();
+  } finally {
+    process.chdir(startFolder);
+  }
+});
+
 test('a key file that cannot be read is an error', async () => {
   await mkdir(join(directory, 'api-key'));
   await writeFile(join(directory, 'api-key', 'inner'), apiKey);

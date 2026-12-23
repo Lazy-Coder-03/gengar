@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
@@ -242,7 +243,7 @@ test('yields text from top-level partial frames only', async () => {
     {
       type: 'stream_event',
       parent_tool_use_id: null,
-      event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'Hm' } },
+      event: { type: 'content_block_delta', delta: { type: 'thinking_delta', text: 'Hm' } },
     },
     textFrame('Hello '),
     textFrame('nested', 'tool-1'),
@@ -426,6 +427,21 @@ test('stop aborts after five seconds', async () => {
   expect(interrupt).toHaveBeenCalledTimes(1);
 });
 
+test('stop ends the agent after five seconds even when nobody reads the reply', async () => {
+  vi.useFakeTimers();
+  const stop = new AbortController();
+  const { query, optionsSeen } = createFakeQuery(async function* () {
+    yield textFrame('Hel');
+    await waitForever();
+  });
+  const reply = agentModelWith(query).reply(callWith({ signal: stop.signal }));
+  await reply.next();
+  stop.abort();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(optionsSeen[0]?.abortController?.signal.aborted).toBe(true);
+  expect(await reply.next()).toStrictEqual({ done: true, value: { status: 'stopped' } });
+});
+
 test('a process that ends without a result after a stop is a stopped call', async () => {
   const scripts: Script[] = [
     async function* ({ interrupted }) {
@@ -593,4 +609,17 @@ test('scripted model: a stop before the start or after the last piece still stop
   await reply.next();
   stop.abort();
   expect(await reply.next()).toEqual({ done: true, value: { status: 'stopped' } });
+});
+
+test('scripted model: a call stopped before it starts does not wait', async () => {
+  vi.useFakeTimers();
+  const model = createScriptedModel({ pauseMilliseconds: 1000 });
+  await readReply(model, callWith({ signal: AbortSignal.abort() }));
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('scripted model: a reply leaves no listeners on its signal', async () => {
+  const { signal } = new AbortController();
+  await readReply(createScriptedModel(), callWith({ signal }));
+  expect(getEventListeners(signal, 'abort')).toEqual([]);
 });
