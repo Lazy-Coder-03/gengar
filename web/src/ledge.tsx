@@ -32,8 +32,8 @@ export function Ledge(props: LedgeProps) {
   const field = useRef<HTMLTextAreaElement>(null);
   const ready = phase === 'idle' && props.canSend && text.trim() !== '';
   const canPress = phase === 'running' || ready;
-  const stops = phase === 'running' || phase === 'stopping';
-  const ignoresPresses = useIgnoredAfterChange(stops);
+  const isStopButton = phase === 'running' || phase === 'stopping';
+  const ignoresPresses = useIgnoredAfterChange(isStopButton);
   const word = useButtonWord(phase);
 
   function pressButton() {
@@ -77,7 +77,7 @@ export function Ledge(props: LedgeProps) {
           <div className="ledge-notice" role="alert">
             <div className="ledge-notice-content">
               <AlertMark />
-              <span>{notice.text}</span>
+              <span className="ledge-notice-sentence">{notice.text}</span>
               {notice.action && (
                 <button type="button" className="quiet-button" onClick={notice.action.onPress}>
                   {notice.action.label}
@@ -119,19 +119,19 @@ export function Ledge(props: LedgeProps) {
 }
 
 // A double tap on Send must not press Stop, and a late Stop must not send half a message.
-function useIgnoredAfterChange(stops: boolean) {
+function useIgnoredAfterChange(isStopButton: boolean) {
   const ignoresPresses = useRef(false);
-  const stoppedBefore = useRef(stops);
+  const wasStopButton = useRef(isStopButton);
   // Before the browser paints, so no press on the new button gets in first.
   useLayoutEffect(() => {
-    if (stoppedBefore.current === stops) return;
-    stoppedBefore.current = stops;
+    if (wasStopButton.current === isStopButton) return;
+    wasStopButton.current = isStopButton;
     ignoresPresses.current = true;
     const timer = setTimeout(() => {
       ignoresPresses.current = false;
     }, IGNORE_PRESSES_MILLISECONDS);
     return () => clearTimeout(timer);
-  }, [stops]);
+  }, [isStopButton]);
   return ignoresPresses;
 }
 
