@@ -1,5 +1,6 @@
 import type {
   Options,
+  Query,
   query as queryAgent,
   SDKAssistantMessage,
   SDKAssistantMessageError,
@@ -10,6 +11,7 @@ import type {
   SDKUserMessageReplay,
 } from '@anthropic-ai/claude-agent-sdk';
 
+const CONTEXT_LIMIT_MILLISECONDS = 1_000;
 const STOP_LIMIT_MILLISECONDS = 5000;
 
 const SYSTEM_PROMPT =
@@ -48,12 +50,22 @@ export type ModelCall = ModelChoice & {
   signal: AbortSignal;
 };
 
+/** What the session holds, as the agent estimates it. */
+export type ContextUse = {
+  tokens: number;
+  limitTokens: number;
+  /** The size at which the agent compacts by itself. */
+  compactsAtTokens?: number;
+  parts: { name: string; tokens: number }[];
+};
+
 /** `error` is set exactly when `status` is `failed`. */
 export type ModelEnd = {
   status: 'done' | 'stopped' | 'failed';
   error?: string;
   sessionId?: string;
   totals?: ModelTotals;
+  contextUse?: ContextUse;
 };
 
 /** `callId` is the model's own id of the call, never the store's. */
@@ -100,6 +112,10 @@ export function createAgentModel(input: {
       const stopTimedOut = Promise.withResolvers<undefined>();
       let stopTimer: NodeJS.Timeout | undefined;
       let requestStop: (() => void) | undefined;
+      const endStopWait = () => {
+        clearTimeout(stopTimer);
+        if (requestStop) call.signal.removeEventListener('abort', requestStop);
+      };
       let usesApiKey = false;
       let hasResult = false;
       let hasCompacted = false;
@@ -143,6 +159,10 @@ export function createAgentModel(input: {
           if (message.type === 'assistant') modelError ??= message.error;
           if (message.type === 'result') {
             const end = endFromResult(message, modelError, call.signal.aborted);
+            // The reply is over, so a stop has nothing left to end.
+            endStopWait();
+            // Asked before the input closes, because the agent exits then.
+            if (usesApiKey) end.contextUse = await readContextUse(messages);
             if (end.status === 'done' && !usesApiKey) return apiKeyUnusedEnd();
             hasResult = true;
             // The agent reports a success also when it did not compact.
@@ -168,14 +188,40 @@ export function createAgentModel(input: {
         // The error itself stays out of the log, because its text can hold the API key.
         return failedEnd(modelError ?? 'the agent threw an error');
       } finally {
-        clearTimeout(stopTimer);
-        if (requestStop) call.signal.removeEventListener('abort', requestStop);
+        endStopWait();
         resultArrived.resolve();
         // After a result the agent exits by itself once its input closes, with the session saved.
         if (!hasResult) abortController.abort();
       }
     },
   };
+}
+
+/** A reply does not fail without it. A `summary` is the agent's own estimate, with no API call. */
+async function readContextUse(messages: Query): Promise<ContextUse | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Timeout')), CONTEXT_LIMIT_MILLISECONDS);
+  });
+  try {
+    const use = await Promise.race([messages.getContextUsage({ detail: 'summary' }), timedOut]);
+    if (!Number.isFinite(use.totalTokens) || !Number.isFinite(use.rawMaxTokens)) {
+      throw new Error('No sizes');
+    }
+    return {
+      tokens: use.totalTokens,
+      limitTokens: use.rawMaxTokens,
+      compactsAtTokens: use.isAutoCompactEnabled ? use.autoCompactThreshold : undefined,
+      parts: use.categories
+        .filter(({ kind }) => kind === 'used')
+        .map(({ name, tokens }) => ({ name, tokens })),
+    };
+  } catch {
+    console.error('The agent did not tell its context use');
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function agentOptions(
@@ -370,6 +416,16 @@ export const SCRIPTED_USAGE: ModelTotals = {
   costUsd: 0.01,
 };
 
+const SCRIPTED_CONTEXT_USE: ContextUse = {
+  tokens: 11_000,
+  limitTokens: 400_000,
+  compactsAtTokens: 367_000,
+  parts: [
+    { name: 'System prompt', tokens: 1_000 },
+    { name: 'Messages', tokens: 10_000 },
+  ],
+};
+
 const SCRIPTED_COMPACTION: ModelPiece[] = [
   {
     kind: 'tool_call_started',
@@ -471,7 +527,9 @@ export function createScriptedModel(
       }
       if (call.signal.aborted) return { status: 'stopped' };
       const sessionId = call.sessionId ?? 'scripted-session';
-      return { status: 'done', sessionId, totals: usage && times(usage, calls.length), ...end };
+      const contextUse = usage && SCRIPTED_CONTEXT_USE;
+      const totals = usage && times(usage, calls.length);
+      return { status: 'done', sessionId, totals, contextUse, ...end };
     },
   };
 }

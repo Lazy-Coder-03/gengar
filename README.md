@@ -58,7 +58,7 @@ Outside development mode the server needs one more setting and one file:
 
 The server starts without a key, but then refuses every message with the reason. It also refuses messages while the config folder holds a subscription login (`.credentials.json`). It does not start while `DEBUG`, `DEBUG_SDK` or `DEBUG_CLAUDE_AGENT_SDK` is set, because the Agent SDK would write a debug log.
 
-In development mode every reply to a message is a fixed sentence, and neither the key nor the Agent SDK is used. Its cost and the sizes of a [compaction](#compacting) are invented. Two more settings change that reply:
+In development mode every reply to a message is a fixed sentence, and neither the key nor the Agent SDK is used. Its cost, its context use and the sizes of a [compaction](#compacting) are invented. Two more settings change that reply:
 
 - `GENGAR_DEV_REPLY_PAUSE_MILLISECONDS` slows it down: the server waits this long before each word and before each start and finish of a step. It is a whole number from 0 to 10000, and 0 when it is not set.
 - `GENGAR_DEV_REPLY_STEPS=1` puts invented [steps](#steps) between the words. They end `done` or `failed`, one has a step under it, one has a result too long to be shown whole, and one never finishes. Without it such a reply has no steps. In development mode the server does not start with any other value.
@@ -147,6 +147,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
   "model": "sonnet",
   "effort": "medium",
   "costUsd": null,
+  "contextUse": null,
   "lastEventNumber": 1,
   "sendId": null,
   "createdAt": "2026-01-05T09:30:00.000Z",
@@ -162,6 +163,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 | `error` | why a `failed` reply failed, as a sentence |
 | `model`, `effort` | what the reply was asked of |
 | `costUsd` | the reply's own cost, or null when it is not known |
+| `contextUse` | what the model held of the chat when the reply ended, or null when it is not known; see [Context use](#context-use) |
 | `lastEventNumber` | the reply's last saved event; `text` and `toolCalls` hold everything up to it |
 | `sendId` | the id the page sent with a user message, or null on a reply and on a message stored without one |
 | `toolCalls` | the reply's [steps](#steps), in the order they were saved |
@@ -169,6 +171,19 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 On a user message every field from `status` to `lastEventNumber` is null, and `toolCalls` is empty.
 
 To reopen a reply whose `status` is `running`, a page shows its `text` and `toolCalls` and opens `/api/replies/<id>/events?after=<lastEventNumber>`. It then gets the rest with no gap or repeat.
+
+### Context use
+
+```
+{
+  "tokens": 11000,
+  "limitTokens": 400000,
+  "compactsAtTokens": 367000,
+  "parts": [{ "name": "System prompt", "tokens": 1000 }, { "name": "Messages", "tokens": 10000 }]
+}
+```
+
+These are the Agent SDK's own estimates, and asking for them makes no API call. `limitTokens` is the size the SDK measures against, which can be less than the model takes. At `compactsAtTokens` it [compacts](#compacting) by itself; the field is missing when it does not. The names of the parts are the SDK's. The chat's last known use is in the newest reply after the last `clear` whose `contextUse` is not null: it is null while a reply runs, and stays null when the reply ended without one.
 
 ### Steps
 

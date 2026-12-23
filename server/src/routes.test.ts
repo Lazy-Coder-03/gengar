@@ -1131,6 +1131,7 @@ databaseTest('a compaction is answered as a reply and shows as a step', async ()
     text: '',
     status: 'done',
     costUsd: 0.01,
+    contextUse: { tokens: 11_000, limitTokens: 400_000 },
     toolCalls: [{ name: 'compact', status: 'done', result: 'Compacted' }],
   });
   expect(JSON.parse(messages[2].toolCalls[0].inputText)).toEqual({

@@ -181,10 +181,10 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
   }
 
   async function saveEnd(replyId: string, end: ModelEnd): Promise<boolean> {
-    const { status, error, sessionId, totals } = end;
+    const { status, error, sessionId, totals, contextUse } = end;
     const session = sessionId !== undefined && totals ? { sessionId, totals } : undefined;
     try {
-      await store.finishReply({ replyId, status, error, session });
+      await store.finishReply({ replyId, status, error, session, contextUse });
       return true;
     } catch (failure) {
       // An earlier save was stored after all, though its answer did not come.
