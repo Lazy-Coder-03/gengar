@@ -26,6 +26,7 @@ everything outside the markers.
 - `package.json` — (describe)
 - `prd.md` — (describe)
 - `progress.md` — (describe)
+- `scripts/` — (describe)
 - `server/` — (describe)
 - `tsconfig.base.json` — (describe)
 - `vitest.config.ts` — (describe)
@@ -38,6 +39,8 @@ everything outside the markers.
 - `npm ci` — install (package-lock.json)
 - `npm run build` — runs `npm run build -w web`
 - `npm run check` — runs `npm run lint && npm run types && npm test && npm run build`
+- `npm run db:start` — runs `scripts/dev-database.sh start`
+- `npm run db:stop` — runs `scripts/dev-database.sh stop`
 - `npm run format` — runs `biome check --write .`
 - `npm run lint` — runs `biome ci .`
 - `npm run start` — runs `exec npm start -w server`
@@ -66,4 +69,5 @@ everything outside the markers.
 
 ## Recent runs
 <!-- idleflow:generated runs -->
+- 2026-12-23 Lazy-Coder-03: run `20261223-211412-save-messages`, 1 task(s) merged
 <!-- idleflow:end -->

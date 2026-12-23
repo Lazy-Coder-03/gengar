@@ -17,6 +17,10 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-23 | The server listens on 127.0.0.1:4310 | The tunnel runs on the same machine; the port was free |
 | 2026-12-23 | The gate is `npm run check`; each worktree installs with `npm ci` | The same command runs on GitHub Actions |
 | 2026-12-23 | CI runs on Node 26 | praho's `/usr/bin/node` is 26, which every user there can run, so the services use it and nothing extra is installed |
+| 2026-12-23 | idleflow runs no separate test-design step | Each issue lists its acceptance checks, the plan turns them into tests, and two reviewers plus the pull request review check them |
+| 2026-12-23 | Ids are `bigint` identity columns | They order messages, which `created_at` cannot do for a message and reply written together |
+| 2026-12-23 | A tool call still running when its reply ends becomes `interrupted` | Nothing is left looking busy after the reply is over |
+| 2026-12-23 | The development database has no password | It listens on 127.0.0.1 only and holds invented data |
 | 2026-12-23 | Only the `Cf-Access-Jwt-Assertion` header is read, never the cookie or the email header | Cloudflare adds that header to every request it lets through |
 | 2026-12-23 | `/healthz` needs a login too | Every request does; a 401 already shows the server is up |
 | 2026-12-23 | Development mode answers local host names only | If the tunnel ever pointed at it, it would refuse, unless the tunnel rewrites the host header |

@@ -16,7 +16,9 @@
     "types": "npm run types --workspaces",
     "test": "vitest run",
     "build": "npm run build -w web",
-    "start": "exec npm start -w server"
+    "start": "exec npm start -w server",
+    "db:start": "scripts/dev-database.sh start",
+    "db:stop": "scripts/dev-database.sh stop"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",

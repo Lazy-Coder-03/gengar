@@ -8,3 +8,11 @@ export function portFrom(value: string | undefined): number {
   }
   return port;
 }
+
+// The message leaves the value out, because a database URL can hold a password.
+export function databaseUrlFrom(value: string | undefined): string {
+  if (!value || !/^postgres(ql)?:\/\//.test(value)) {
+    throw new Error('GENGAR_DATABASE_URL must be set to a Postgres connection URL');
+  }
+  return value;
+}
