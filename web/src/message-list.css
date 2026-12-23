@@ -1,0 +1,63 @@
+/* Holds "Go to latest" over the bottom of the list, right above the ledge. */
+.message-list-area {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.message-list {
+  /* The messages' offsets are measured from here. */
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* The list places itself; the browser's anchoring would look like the owner scrolling. */
+  overflow-anchor: none;
+}
+
+/* The list cuts off what reaches past it, so the ring is drawn inside. */
+.message-list:focus-visible {
+  outline-offset: -2px;
+}
+
+/* At least as tall as the view, so the new chat's sentence can sit at the bottom. */
+.message-list-contents {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+  max-width: calc(600px + 2 * var(--space-16));
+  margin: 0 auto;
+  padding: var(--space-16) var(--space-16) var(--space-24);
+  animation: message-list-fade var(--motion-transition);
+}
+
+@keyframes message-list-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.message-list-latest.quiet-button {
+  position: absolute;
+  bottom: var(--space-12);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity var(--motion-feedback),
+    visibility var(--motion-feedback),
+    background-color var(--motion-instant);
+}
+
+.message-list-latest.quiet-button[data-shown="true"] {
+  visibility: visible;
+  opacity: 1;
+}
