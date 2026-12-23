@@ -13,6 +13,8 @@ import './ledge.css';
 
 const IGNORE_PRESSES_MILLISECONDS = 400;
 const SENDING_WORD_MILLISECONDS = 200;
+// As long as the motion token `feedback`.
+const NOTICE_CLOSES_MILLISECONDS = 180;
 
 type LedgeProps = {
   text: string;
@@ -35,6 +37,7 @@ export function Ledge(props: LedgeProps) {
   const isStopButton = phase === 'running' || phase === 'stopping';
   const ignoresPresses = useIgnoredAfterChange(isStopButton);
   const word = useButtonWord(phase);
+  const closingNotice = useClosingNotice(notice);
 
   function pressButton() {
     if (ignoresPresses.current || !canPress) return;
@@ -75,15 +78,12 @@ export function Ledge(props: LedgeProps) {
       <div className="ledge-column">
         {notice && (
           <div className="ledge-notice" role="alert">
-            <div className="ledge-notice-content">
-              <AlertMark />
-              <span className="ledge-notice-sentence">{notice.text}</span>
-              {notice.action && (
-                <button type="button" className="quiet-button" onClick={notice.action.onPress}>
-                  {notice.action.label}
-                </button>
-              )}
-            </div>
+            <NoticeContents notice={notice} />
+          </div>
+        )}
+        {closingNotice && (
+          <div className="ledge-notice" data-closing="true" inert>
+            <NoticeContents notice={closingNotice} />
           </div>
         )}
         <div className="ledge-row">
@@ -116,6 +116,36 @@ export function Ledge(props: LedgeProps) {
       </div>
     </form>
   );
+}
+
+function NoticeContents({ notice }: { notice: Notice }) {
+  return (
+    <div className="ledge-notice-clip">
+      <div className="ledge-notice-content">
+        <AlertMark />
+        <span className="ledge-notice-sentence">{notice.text}</span>
+        {notice.action && (
+          <button type="button" className="quiet-button" onClick={notice.action.onPress}>
+            {notice.action.label}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// The notice that just went, for as long as it takes to close.
+function useClosingNotice(notice: Notice | undefined) {
+  const [lastNotice, setLastNotice] = useState(notice);
+  if (notice !== undefined && notice !== lastNotice) setLastNotice(notice);
+
+  useEffect(() => {
+    if (notice !== undefined || lastNotice === undefined) return;
+    const timer = setTimeout(() => setLastNotice(undefined), NOTICE_CLOSES_MILLISECONDS);
+    return () => clearTimeout(timer);
+  }, [notice, lastNotice]);
+
+  return notice === undefined ? lastNotice : undefined;
 }
 
 // A double tap on Send must not press Stop, and a late Stop must not send half a message.
