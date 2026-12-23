@@ -1,6 +1,14 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createRemoteJWKSet, errors, type JWTVerifyGetKey, jwtVerify } from 'jose';
 import type { LoginSettings } from './login-settings.ts';
+import { errorKind } from './replies.ts';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** In milliseconds. Unset in development mode, which has no login. */
+    loginExpiresAt: number | undefined;
+  }
+}
 
 type AccessSettings = Extract<LoginSettings, { mode: 'access' }>;
 
@@ -43,14 +51,18 @@ function accessCheck(settings: AccessSettings, keys: JWTVerifyGetKey): LoginChec
         algorithms: ['RS256'],
         requiredClaims: ['exp', 'email'],
       });
-      const { email } = payload;
-      if (typeof email === 'string' && email.toLowerCase() === settings.email) return undefined;
-      return { status: 403, error: 'This account is not allowed' };
+      const { email, exp } = payload;
+      if (typeof email !== 'string' || email.toLowerCase() !== settings.email) {
+        return { status: 403, error: 'This account is not allowed' };
+      }
+      if (exp === undefined) return { status: 401, error: 'Login not valid' };
+      request.loginExpiresAt = exp * 1000;
+      return undefined;
     } catch (error) {
       if (TOKEN_ERRORS.some((kind) => error instanceof kind)) {
         return { status: 401, error: 'Login not valid' };
       }
-      console.error('Could not fetch the Cloudflare Access keys:', error);
+      console.error(`Could not fetch the Cloudflare Access keys (${errorKind(error)})`);
       return { status: 503, error: 'Login cannot be checked right now' };
     }
   };
@@ -85,6 +97,7 @@ export function requireLogin(
     return settings.mode === 'development' ? isLocal(origin) : origin === settings.publicOrigin;
   }
 
+  app.decorateRequest('loginExpiresAt', undefined);
   app.addHook('onRequest', async (request, reply) => {
     const refusal = await checkLogin(request);
     if (refusal) return reply.code(refusal.status).send({ error: refusal.error });

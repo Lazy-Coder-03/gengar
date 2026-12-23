@@ -42,3 +42,119 @@ Cloudflare Access is the login. The server checks its token on every request and
 ## Installing
 
 [deploy/praho](deploy/praho/README.md) has the setup and undo scripts.
+
+## Agent
+
+Outside development mode the server needs one more setting and one file:
+
+- `GENGAR_CONFIG_DIRECTORY` — the absolute path of the folder where the agent keeps its settings and sessions. The server does not start without it.
+- `api-key` — a file with the Anthropic API key, in the folder systemd names in `CREDENTIALS_DIRECTORY`. The server reads it once, when it starts.
+
+The server starts without a key, but then refuses every message with the reason. It also refuses messages while the config folder holds a subscription login (`.credentials.json`). It does not start while `DEBUG`, `DEBUG_SDK` or `DEBUG_CLAUDE_AGENT_SDK` is set, because the Agent SDK would write a debug log.
+
+In development mode every reply is a fixed sentence, and neither the key nor the Agent SDK is used.
+
+## Routes
+
+Bodies are JSON. Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. A request that changes something needs the page's own `Origin` header.
+
+| Route | Answer |
+|---|---|
+| `POST /api/chats` | 201 `{ id }` |
+| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }` |
+| `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
+| `POST /api/chats/:id/messages` | takes `{ text, sendId }`; 202 `{ replyId }` |
+| `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
+| `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
+
+With `GENGAR_DEV_NO_LOGIN=1 npm start` running, and the ids it gives back:
+
+```
+curl -X POST -H 'Origin: http://localhost' http://127.0.0.1:4310/api/chats
+# {"id":"1"}
+curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"text":"What can I cook with leeks?","sendId":"7c9e6679-7425-40de-944b-e07fc1f90ae7"}' \
+  http://127.0.0.1:4310/api/chats/1/messages
+# {"replyId":"2"}
+curl -N http://127.0.0.1:4310/api/replies/2/events
+curl -X POST -H 'Origin: http://localhost' http://127.0.0.1:4310/api/replies/2/stop
+```
+
+The last call answers 409 here, because the reply in development mode has ended by then.
+
+### Sending
+
+`text` is 1 to 100,000 characters with no NUL character. `sendId` is an id the page makes for each message: 1 to 64 letters, digits or `-`, such as a UUID. A page that gets no answer sends the same message again with the same `sendId`. The repeat stores nothing and gives the first `replyId` again, also after that reply has ended. A `sendId` is never used for another message in the same chat: with a different `text` it is refused with 409, and nothing is stored. The same `sendId` in another chat is a new message.
+
+### Messages
+
+A reply is a message too, and its `id` is the `replyId` of the event and stop routes:
+
+```
+{
+  "id": "2",
+  "role": "assistant",
+  "text": "You could make ",
+  "status": "running",
+  "error": null,
+  "model": "sonnet",
+  "effort": "medium",
+  "costUsd": null,
+  "lastEventNumber": 1,
+  "createdAt": "2026-01-05T09:30:00.000Z"
+}
+```
+
+| Field | Holds |
+|---|---|
+| `role` | `user` or `assistant` |
+| `text` | the message, or what is saved of the reply so far |
+| `status` | `running`, `done`, `stopped`, `failed` or `interrupted` (cut off by a restart) |
+| `error` | why a `failed` reply failed, as a sentence |
+| `model`, `effort` | what the reply was asked of |
+| `costUsd` | the reply's own cost, or null when it is not known |
+| `lastEventNumber` | the reply's last saved event; `text` holds everything up to it |
+
+On a user message every field from `status` to `lastEventNumber` is null.
+
+To reopen a reply whose `status` is `running`, a page shows its `text` and opens `/api/replies/<id>/events?after=<lastEventNumber>`. It then gets the rest with no gap or repeat.
+
+### Events
+
+The stream is server-sent events. Each stored event has a number, counted from 1 for each reply:
+
+```
+id: 1
+event: text
+data: {"text":"This is "}
+
+id: 2
+event: finished
+data: {"status":"done"}
+```
+
+- `text` holds the next piece of the reply.
+- `finished` is the last event, and the stream ends after it. Its `status` is `done`, `stopped`, `failed` or `interrupted`. A failed reply also has an `error` sentence.
+- Lines that start with `:` are comments. One opens the stream, and one follows every 15 seconds while nothing else is sent.
+
+A page closes the connection when it gets `finished`; an `EventSource` left open would connect again and again. A stream that ends without `finished` was cut off: the login expired, the server is closing, or the events could not be read. The page then connects again and gives the last number it has, in the `Last-Event-ID` header or as `?after=<number>`, and gets the events after it. After an expired login the new connection is refused until the user logs in again, so the page reloads to log in and then continues from its last number. A reply runs on whether or not a page is connected.
+
+A `finished` event with no `id` means the reply's end could not be saved. Its chat keeps showing the reply as `running` and takes no new message until the server restarts, but a new chat works.
+
+### Refusals
+
+These routes and the login check refuse with `{ "error": "<a sentence>" }`:
+
+| Code | Cause |
+|---|---|
+| 400 | an id, event number or body that is not as described here |
+| 401 | no login, or one that is not valid |
+| 403 | another account, a request from another site, or in development mode one that is not local |
+| 404 | the chat or reply does not exist |
+| 409 | sending while the chat has a reply running, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |
+| 413 | a message body over 2 MiB |
+| 415 | a body that is not JSON by its `Content-Type` |
+| 500 | a failure on the server |
+| 503 | the agent cannot reply, the server is shutting down, or the login cannot be checked |
+
+A path that is not listed here gets Fastify's own 404, `{ message, error, statusCode }`.

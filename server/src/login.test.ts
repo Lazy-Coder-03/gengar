@@ -135,7 +135,7 @@ test('nobody gets in while the keys cannot be fetched', async () => {
   const value = await token();
   const reply = await app.inject({ url: '/healthz', headers: withToken(value) });
   expect(reply.statusCode).toBe(503);
-  expect(log.mock.calls.flat().map(String).join(' ')).not.toContain(value);
+  expect(log.mock.calls).toEqual([['Could not fetch the Cloudflare Access keys (TypeError)']]);
 });
 
 test("the keys come from the team's own address", async () => {
@@ -182,4 +182,18 @@ test('development mode answers local requests only', async () => {
   expect(await status('127.0.0.1:4310', 'http://localhost:5173')).toBe(200);
   expect(await status('gengar.example.com', 'http://localhost:5173')).toBe(403);
   expect(await status('127.0.0.1:4310', 'https://example.com')).toBe(403);
+});
+
+test('a request knows when its login expires', async () => {
+  const seen: (number | undefined)[] = [];
+  const expires = Math.floor(Date.now() / 1000) + 600;
+  for (const login of [settings, { mode: 'development' }] satisfies LoginSettings[]) {
+    const app = open(login);
+    app.get('/expiry', async (request) => {
+      seen.push(request.loginExpiresAt);
+      return {};
+    });
+    await app.inject({ url: '/expiry', headers: withToken(await token({ expires })) });
+  }
+  expect(seen).toEqual([expires * 1000, undefined]);
 });

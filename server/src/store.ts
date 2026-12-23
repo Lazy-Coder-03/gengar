@@ -1,21 +1,50 @@
 import type { Pool, PoolClient } from 'pg';
+import type { ModelTotals } from './model.ts';
 
-type Usage = {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-  costUsd: number;
+export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
+
+export type ChatSummary = { id: string; firstWords: string; createdAt: Date };
+
+/** Only replies have a status, an error, a model, an effort, a cost and events. */
+export type ChatMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  status: ReplyStatus | null;
+  error: string | null;
+  model: string | null;
+  effort: string | null;
+  costUsd: number | null;
+  /** The last event whose text is already in `text`. */
+  lastEventNumber: number | null;
+  createdAt: Date;
 };
+
+type EventKind = 'text' | 'tool_call_started' | 'tool_call_finished' | 'finished';
+
+export type ReplyEvent = { number: number; kind: EventKind; payload: object };
+
+type Session = { sessionId: string; totals: ModelTotals };
+
+export class ChatNotFoundError extends Error {}
+export class ChatBusyError extends Error {}
+export class SendIdReusedError extends Error {}
 
 export type Store = {
   createChat(): Promise<string>;
+  /** A message sent again with its `sendId` stores nothing and gives the first ids again. */
   startReply(input: {
     chatId: string;
     text: string;
+    sendId: string;
     model: string;
     effort: string;
-  }): Promise<{ userMessageId: string; replyId: string }>;
+  }): Promise<{
+    userMessageId: string;
+    replyId: string;
+    sessionId: string | undefined;
+    isRepeat: boolean;
+  }>;
   appendReplyText(replyId: string, text: string): Promise<number>;
   startToolCall(input: {
     replyId: string;
@@ -31,9 +60,14 @@ export type Store = {
   finishReply(input: {
     replyId: string;
     status: 'done' | 'stopped' | 'failed';
-    usage?: Usage;
+    error?: string;
+    session?: Session;
   }): Promise<number>;
   markRunningRepliesInterrupted(): Promise<number>;
+  listChats(): Promise<ChatSummary[]>;
+  readChat(chatId: string): Promise<ChatMessage[] | undefined>;
+  readReply(replyId: string): Promise<{ chatId: string; status: ReplyStatus } | undefined>;
+  readReplyEvents(replyId: string, after: number): Promise<ReplyEvent[]>;
 };
 
 export function createStore(pool: Pool): Store {
@@ -43,18 +77,54 @@ export function createStore(pool: Pool): Store {
       return rows[0].id;
     },
 
-    startReply({ chatId, text, model, effort }) {
+    startReply({ chatId, text, sendId, model, effort }) {
       return inTransaction(pool, async (client) => {
+        // The lock makes a second start in the same chat wait, and then find this reply running.
+        const chat = await client.query('select session_id from chats where id = $1 for update', [
+          chatId,
+        ]);
+        if (!chat.rows[0]) throw new ChatNotFoundError(`Chat ${chatId} does not exist`);
+        const sessionId = chat.rows[0].session_id ?? undefined;
+
+        // A message and its reply are stored together, so its reply is the next one in the chat.
+        const repeated = await client.query(
+          // The texts are compared here, because Postgres stores half a character as another one.
+          `select id, text = $3 as has_same_text, (select min(reply.id) from messages as reply
+             where reply.chat_id = $1 and reply.id > message.id
+           ) as reply_id
+           from messages as message where chat_id = $1 and send_id = $2`,
+          [chatId, sendId, text],
+        );
+        if (repeated.rows[0]) {
+          const { id, reply_id: replyId, has_same_text: hasSameText } = repeated.rows[0];
+          if (!hasSameText) {
+            throw new SendIdReusedError(`Chat ${chatId} has another message with this sendId`);
+          }
+          return { userMessageId: id, replyId, sessionId, isRepeat: true };
+        }
+
+        const running = await client.query(
+          "select id from messages where chat_id = $1 and status = 'running'",
+          [chatId],
+        );
+        if (running.rows[0]) throw new ChatBusyError(`Chat ${chatId} already has a reply running`);
+
         const userMessage = await client.query(
-          "insert into messages (chat_id, role, text) values ($1, 'user', $2) returning id",
-          [chatId, text],
+          `insert into messages (chat_id, role, text, send_id)
+           values ($1, 'user', $2, $3) returning id`,
+          [chatId, text, sendId],
         );
         const reply = await client.query(
           `insert into messages (chat_id, role, status, model, effort)
            values ($1, 'assistant', 'running', $2, $3) returning id`,
           [chatId, model, effort],
         );
-        return { userMessageId: userMessage.rows[0].id, replyId: reply.rows[0].id };
+        return {
+          userMessageId: userMessage.rows[0].id,
+          replyId: reply.rows[0].id,
+          sessionId,
+          isRepeat: false,
+        };
       });
     },
 
@@ -77,8 +147,8 @@ export function createStore(pool: Pool): Store {
         );
         const toolCallId = toolCall.rows[0].id;
         await insertEvent(client, replyId, eventNumber, 'tool_call_started', {
-          tool_call_id: toolCallId,
-          parent_tool_call_id: parentToolCallId,
+          toolCallId,
+          parentToolCallId,
           name,
           input,
         });
@@ -108,17 +178,17 @@ export function createStore(pool: Pool): Store {
         const replyId = finished.rows[0].reply_id;
         const eventNumber = await takeEventNumber(client, replyId);
         await insertEvent(client, replyId, eventNumber, 'tool_call_finished', {
-          tool_call_id: toolCallId,
+          toolCallId,
           status,
         });
         return eventNumber;
       });
     },
 
-    finishReply({ replyId, status, usage }) {
+    finishReply({ replyId, status, error, session }) {
       return inTransaction(pool, async (client) => {
-        const eventNumber = await endReply(client, replyId, status);
-        if (usage) await saveUsage(client, replyId, usage);
+        const eventNumber = await endReply(client, replyId, status, error);
+        if (session) await saveSession(client, replyId, session);
         return eventNumber;
       });
     },
@@ -131,6 +201,62 @@ export function createStore(pool: Pool): Store {
         for (const { id } of running.rows) await endReply(client, id, 'interrupted');
         return running.rows.length;
       });
+    },
+
+    async listChats() {
+      const { rows } = await pool.query(
+        `select id, created_at, coalesce(
+           (select left(text, 80) from messages where chat_id = chats.id order by id limit 1), ''
+         ) as first_words
+         from chats order by id desc`,
+      );
+      return rows.map((row) => ({
+        id: row.id,
+        firstWords: row.first_words,
+        createdAt: row.created_at,
+      }));
+    },
+
+    async readChat(chatId) {
+      const chat = await pool.query('select id from chats where id = $1', [chatId]);
+      if (!chat.rows[0]) return undefined;
+      const messages = await pool.query(
+        `select id, role, text, status, error, model, effort, cost_usd, created_at,
+           case when role = 'assistant' then event_count end as last_event_number
+         from messages where chat_id = $1 order by id`,
+        [chatId],
+      );
+      return messages.rows.map((row) => ({
+        id: row.id,
+        role: row.role,
+        text: row.text,
+        status: row.status,
+        error: row.error,
+        model: row.model,
+        effort: row.effort,
+        costUsd: row.cost_usd === null ? null : Number(row.cost_usd),
+        lastEventNumber: row.last_event_number,
+        createdAt: row.created_at,
+      }));
+    },
+
+    async readReply(replyId) {
+      const { rows } = await pool.query(
+        "select chat_id, status from messages where id = $1 and role = 'assistant'",
+        [replyId],
+      );
+      if (!rows[0]) return undefined;
+      return { chatId: rows[0].chat_id, status: rows[0].status };
+    },
+
+    async readReplyEvents(replyId, after) {
+      // A page can name any number, also one too large for the column.
+      const { rows } = await pool.query(
+        `select number, kind, payload from reply_events
+         where reply_id = $1 and number > $2::bigint order by number`,
+        [replyId, after],
+      );
+      return rows;
     },
   };
 }
@@ -181,7 +307,7 @@ async function insertEvent(
   client: PoolClient,
   replyId: string,
   number: number,
-  kind: 'text' | 'tool_call_started' | 'tool_call_finished' | 'finished',
+  kind: EventKind,
   payload: object,
 ): Promise<void> {
   await client.query(
@@ -193,34 +319,68 @@ async function insertEvent(
 async function endReply(
   client: PoolClient,
   replyId: string,
-  status: 'done' | 'stopped' | 'failed' | 'interrupted',
+  status: Exclude<ReplyStatus, 'running'>,
+  error?: string,
 ): Promise<number> {
   const eventNumber = await takeEventNumber(client, replyId);
-  await client.query('update messages set status = $2, finished_at = now() where id = $1', [
-    replyId,
-    status,
-  ]);
+  await client.query(
+    'update messages set status = $2, error = $3, finished_at = now() where id = $1',
+    [replyId, status, error ?? null],
+  );
   await client.query(
     `update tool_calls set status = 'interrupted', finished_at = now()
      where reply_id = $1 and status = 'running'`,
     [replyId],
   );
-  await insertEvent(client, replyId, eventNumber, 'finished', { status });
+  await insertEvent(client, replyId, eventNumber, 'finished', { status, error });
   return eventNumber;
 }
 
-async function saveUsage(client: PoolClient, replyId: string, usage: Usage): Promise<void> {
+// The reply's own usage is worked out in SQL, where costs are exact decimals.
+async function saveSession(
+  client: PoolClient,
+  replyId: string,
+  { sessionId, totals }: Session,
+): Promise<void> {
+  const reply = await client.query('select chat_id from messages where id = $1', [replyId]);
+  const values = [
+    reply.rows[0].chat_id,
+    sessionId,
+    totals.inputTokens,
+    totals.outputTokens,
+    totals.cacheReadTokens,
+    totals.cacheWriteTokens,
+    totals.costUsd,
+  ];
+  // Totals only grow within a session, so another session or a lower total counts from zero.
   await client.query(
-    `update messages set input_tokens = $2, output_tokens = $3, cache_read_tokens = $4,
-       cache_write_tokens = $5, cost_usd = $6
-     where id = $1`,
+    `update chats set input_tokens = 0, output_tokens = 0, cache_read_tokens = 0,
+       cache_write_tokens = 0, cost_usd = 0
+     where id = $1 and (session_id is distinct from $2 or input_tokens > $3
+       or output_tokens > $4 or cache_read_tokens > $5 or cache_write_tokens > $6
+       or cost_usd > $7)`,
+    values,
+  );
+  await client.query(
+    `update messages set input_tokens = $2 - chats.input_tokens,
+       output_tokens = $3 - chats.output_tokens,
+       cache_read_tokens = $4 - chats.cache_read_tokens,
+       cache_write_tokens = $5 - chats.cache_write_tokens,
+       cost_usd = $6 - chats.cost_usd
+     from chats where messages.id = $1 and chats.id = messages.chat_id`,
     [
       replyId,
-      usage.inputTokens,
-      usage.outputTokens,
-      usage.cacheReadTokens,
-      usage.cacheWriteTokens,
-      usage.costUsd,
+      totals.inputTokens,
+      totals.outputTokens,
+      totals.cacheReadTokens,
+      totals.cacheWriteTokens,
+      totals.costUsd,
     ],
+  );
+  await client.query(
+    `update chats set session_id = $2, input_tokens = $3, output_tokens = $4,
+       cache_read_tokens = $5, cache_write_tokens = $6, cost_usd = $7
+     where id = $1`,
+    values,
   );
 }

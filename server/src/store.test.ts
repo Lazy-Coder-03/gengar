@@ -1,20 +1,29 @@
+import { randomUUID } from 'node:crypto';
 import { Socket } from 'node:net';
 import { Pool, type PoolClient } from 'pg';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { applyMigrations } from './migrate.ts';
-import { createStore, type Store } from './store.ts';
+import type { ModelTotals } from './model.ts';
+import {
+  ChatBusyError,
+  ChatNotFoundError,
+  createStore,
+  SendIdReusedError,
+  type Store,
+} from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
 
 const url = testDatabaseUrlFrom(process.env);
 const databaseTest = test.skipIf(url === undefined);
 
-const usage = {
+const totals = {
   inputTokens: 1200,
   outputTokens: 340,
   cacheReadTokens: 56000,
   cacheWriteTokens: 780,
   costUsd: 0.0123456,
 };
+const session = { sessionId: 'session-1', totals };
 
 let pool: Pool;
 let dropSchema: () => Promise<void>;
@@ -33,14 +42,17 @@ afterEach(async () => {
 });
 
 async function startReply(): Promise<string> {
-  const chatId = await store.createChat();
-  const { replyId } = await store.startReply({
-    chatId,
-    text: 'What is in this folder?',
-    model: 'sonnet',
-    effort: 'medium',
-  });
+  return startReplyIn(await store.createChat());
+}
+
+async function startReplyIn(chatId: string, text = 'What is in this folder?'): Promise<string> {
+  const { replyId } = await store.startReply(messageIn(chatId, text));
   return replyId;
+}
+
+// Each message gets its own `sendId`, as the page gives it.
+function messageIn(chatId: string, text = 'Hello') {
+  return { chatId, text, sendId: randomUUID(), model: 'sonnet', effort: 'medium' };
 }
 
 async function startToolCall(replyId: string): Promise<string> {
@@ -55,6 +67,23 @@ async function startToolCall(replyId: string): Promise<string> {
 async function readMessage(id: string) {
   const { rows } = await pool.query('select * from messages where id = $1', [id]);
   return rows[0];
+}
+
+async function readChatRow(id: string) {
+  const { rows } = await pool.query('select * from chats where id = $1', [id]);
+  return rows[0];
+}
+
+// Numbers, because pg gives bigint and numeric columns as text.
+async function readUsage(table: 'chats' | 'messages', id: string): Promise<ModelTotals> {
+  const { rows } = await pool.query(`select * from ${table} where id = $1`, [id]);
+  return {
+    inputTokens: Number(rows[0].input_tokens),
+    outputTokens: Number(rows[0].output_tokens),
+    cacheReadTokens: Number(rows[0].cache_read_tokens),
+    cacheWriteTokens: Number(rows[0].cache_write_tokens),
+    costUsd: Number(rows[0].cost_usd),
+  };
 }
 
 async function readToolCall(id: string) {
@@ -110,6 +139,7 @@ databaseTest('a user message and its running reply are stored together', async (
   const { userMessageId, replyId } = await store.startReply({
     chatId,
     text: 'Hello',
+    sendId: 'send-1',
     model: 'opus',
     effort: 'high',
   });
@@ -118,6 +148,7 @@ databaseTest('a user message and its running reply are stored together', async (
     chat_id: chatId,
     role: 'user',
     text: 'Hello',
+    send_id: 'send-1',
     status: null,
     model: null,
     effort: null,
@@ -126,6 +157,7 @@ databaseTest('a user message and its running reply are stored together', async (
     chat_id: chatId,
     role: 'assistant',
     text: '',
+    send_id: null,
     status: 'running',
     model: 'opus',
     effort: 'high',
@@ -138,6 +170,269 @@ databaseTest('a user message and its running reply are stored together', async (
     finished_at: null,
   });
   expect((await readAllTables()).messages).toHaveLength(2);
+});
+
+databaseTest('a chat has one running reply at a time', async () => {
+  const chatId = await store.createChat();
+  const attempts = await Promise.allSettled([
+    startReplyIn(chatId, 'First'),
+    startReplyIn(chatId, 'Second'),
+  ]);
+  const started = attempts.filter((attempt) => attempt.status === 'fulfilled');
+  const refused = attempts.filter((attempt) => attempt.status === 'rejected');
+  expect(started).toHaveLength(1);
+  expect(refused).toHaveLength(1);
+  expect(refused[0]?.reason).toBeInstanceOf(ChatBusyError);
+  expect((await readAllTables()).messages).toHaveLength(2);
+
+  await startReplyIn(await store.createChat());
+  await store.finishReply({ replyId: started[0]?.value ?? '', status: 'stopped' });
+  await startReplyIn(chatId);
+});
+
+databaseTest('a repeated send gives back the first message and stores nothing', async () => {
+  const chatId = await store.createChat();
+  await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done', session });
+  const input = messageIn(chatId);
+  const first = await store.startReply(input);
+  expect(first.isRepeat).toBe(false);
+  const whileRunning = await readAllTables();
+  expect(await store.startReply(input)).toEqual({ ...first, isRepeat: true });
+  expect(await readAllTables()).toEqual(whileRunning);
+
+  await store.finishReply({ replyId: first.replyId, status: 'done' });
+  await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done' });
+  const afterMore = await readAllTables();
+  expect(await store.startReply(input)).toEqual({ ...first, isRepeat: true });
+  expect(await readAllTables()).toEqual(afterMore);
+
+  const otherChatId = await store.createChat();
+  const inOtherChat = await store.startReply({ ...input, chatId: otherChatId });
+  expect(inOtherChat.isRepeat).toBe(false);
+  expect(inOtherChat.replyId).not.toBe(first.replyId);
+});
+
+databaseTest('a sendId used again for another text is refused', async () => {
+  const input = messageIn(await store.createChat(), 'Hello');
+  const { replyId } = await store.startReply(input);
+  const other = { ...input, text: 'hello' };
+  const whileRunning = await readAllTables();
+  await expect(store.startReply(other)).rejects.toBeInstanceOf(SendIdReusedError);
+  expect(await readAllTables()).toEqual(whileRunning);
+
+  await store.finishReply({ replyId, status: 'done' });
+  const afterTheEnd = await readAllTables();
+  await expect(store.startReply(other)).rejects.toBeInstanceOf(SendIdReusedError);
+  expect(await readAllTables()).toEqual(afterTheEnd);
+  expect(await store.startReply(input)).toMatchObject({ replyId, isRepeat: true });
+});
+
+// Postgres gets half a character as U+FFFD, so the stored text is not the one the page sent.
+databaseTest('a repeated text with half a character is still a repeat', async () => {
+  const input = messageIn(await store.createChat(), 'One \ud83d');
+  const { replyId } = await store.startReply(input);
+  expect(await store.startReply(input)).toMatchObject({ replyId, isRepeat: true });
+});
+
+databaseTest('two identical sends at once store one message', async () => {
+  const input = messageIn(await store.createChat());
+  const results = await Promise.all([store.startReply(input), store.startReply(input)]);
+  expect(results.map((result) => result.isRepeat).sort()).toEqual([false, true]);
+  expect(results[0]?.replyId).toBe(results[1]?.replyId);
+  expect((await readAllTables()).messages).toHaveLength(2);
+});
+
+databaseTest('starting a reply waits for another start in the same chat', async () => {
+  const chatId = await store.createChat();
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query('select id from chats where id = $1 for update', [chatId]);
+    await other.query(
+      "insert into messages (chat_id, role, status) values ($1, 'assistant', 'running')",
+      [chatId],
+    );
+    const starting = expect(startReplyIn(chatId)).rejects.toBeInstanceOf(ChatBusyError);
+    await connectionBlockedBy(other);
+    await other.query('commit');
+    await starting;
+  } finally {
+    other.release(true);
+  }
+});
+
+databaseTest('an unknown chat is refused', async () => {
+  await expect(startReplyIn('999')).rejects.toBeInstanceOf(ChatNotFoundError);
+  expect((await readAllTables()).messages).toEqual([]);
+});
+
+const laterTotals = {
+  inputTokens: 1500,
+  outputTokens: 340,
+  cacheReadTokens: 112_000,
+  cacheWriteTokens: 1000,
+  costUsd: 0.0246913,
+};
+
+databaseTest("a reply's usage is the difference from the chat's totals", async () => {
+  const chatId = await store.createChat();
+  const input = messageIn(chatId);
+  const first = await store.startReply(input);
+  expect(first.sessionId).toBeUndefined();
+  await store.finishReply({ replyId: first.replyId, status: 'done', session });
+  expect(await readUsage('messages', first.replyId)).toEqual(totals);
+
+  const second = await store.startReply(messageIn(chatId));
+  expect(second.sessionId).toBe('session-1');
+  const later = { sessionId: 'session-1', totals: laterTotals };
+  await store.finishReply({ replyId: second.replyId, status: 'stopped', session: later });
+  expect(await readUsage('messages', second.replyId)).toEqual({
+    inputTokens: 300,
+    outputTokens: 0,
+    cacheReadTokens: 56_000,
+    cacheWriteTokens: 220,
+    costUsd: 0.0123457,
+  });
+  expect(await readUsage('messages', first.replyId)).toEqual(totals);
+  expect(await readUsage('chats', chatId)).toEqual(laterTotals);
+});
+
+databaseTest('a new session starts the totals again', async () => {
+  const otherChatId = await store.createChat();
+  const cases = [
+    { sessionId: 'session-2', totals: laterTotals },
+    { sessionId: 'session-1', totals: { ...laterTotals, inputTokens: 1199 } },
+    { sessionId: 'session-1', totals: { ...laterTotals, outputTokens: 339 } },
+    { sessionId: 'session-1', totals: { ...laterTotals, cacheReadTokens: 55_999 } },
+    { sessionId: 'session-1', totals: { ...laterTotals, cacheWriteTokens: 779 } },
+    { sessionId: 'session-1', totals: { ...laterTotals, costUsd: 0.0123455 } },
+  ];
+  for (const next of cases) {
+    const chatId = await store.createChat();
+    await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done', session });
+    const replyId = await startReplyIn(chatId);
+    await store.finishReply({ replyId, status: 'done', session: next });
+    expect(await readUsage('messages', replyId)).toEqual(next.totals);
+    expect(await readUsage('chats', chatId)).toEqual(next.totals);
+    expect(await readChatRow(chatId)).toMatchObject({ session_id: next.sessionId });
+  }
+  expect(await readChatRow(otherChatId)).toMatchObject({ session_id: null, input_tokens: '0' });
+});
+
+databaseTest("a reply without totals leaves the chat's totals", async () => {
+  const chatId = await store.createChat();
+  await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done', session });
+  const before = await readChatRow(chatId);
+
+  const replyId = await startReplyIn(chatId);
+  const error = 'The model could not reply';
+  await store.finishReply({ replyId, status: 'failed', error });
+  expect(await readChatRow(chatId)).toEqual(before);
+  expect(await readMessage(replyId)).toMatchObject({
+    error,
+    input_tokens: null,
+    output_tokens: null,
+    cache_read_tokens: null,
+    cache_write_tokens: null,
+    cost_usd: null,
+  });
+  expect(await readEvents(replyId)).toEqual([
+    { number: 1, kind: 'finished', payload: { status: 'failed', error } },
+  ]);
+});
+
+databaseTest('chats are listed newest first with their first words', async () => {
+  const emptyId = await store.createChat();
+  const longId = await store.createChat();
+  await store.finishReply({
+    replyId: await startReplyIn(longId, '\u{1F600}'.repeat(100)),
+    status: 'done',
+  });
+  await startReplyIn(longId, 'Second message');
+  const createdAt = expect.any(Date);
+  expect(await store.listChats()).toEqual([
+    { id: longId, firstWords: '\u{1F600}'.repeat(80), createdAt },
+    { id: emptyId, firstWords: '', createdAt },
+  ]);
+});
+
+databaseTest('a chat is read with its messages in order', async () => {
+  const chatId = await store.createChat();
+  expect(await store.readChat(chatId)).toEqual([]);
+  const replyId = await startReplyIn(chatId, 'Hello');
+  await store.appendReplyText(replyId, 'Hi.');
+  await store.finishReply({ replyId, status: 'failed', error: 'The reply broke off', session });
+  await startReply();
+
+  const createdAt = expect.any(Date);
+  expect(await store.readChat(chatId)).toEqual([
+    {
+      id: expect.any(String),
+      role: 'user',
+      text: 'Hello',
+      status: null,
+      error: null,
+      model: null,
+      effort: null,
+      costUsd: null,
+      lastEventNumber: null,
+      createdAt,
+    },
+    {
+      id: replyId,
+      role: 'assistant',
+      text: 'Hi.',
+      status: 'failed',
+      error: 'The reply broke off',
+      model: 'sonnet',
+      effort: 'medium',
+      costUsd: totals.costUsd,
+      lastEventNumber: 2,
+      createdAt,
+    },
+  ]);
+  expect(await store.readChat('999')).toBeUndefined();
+});
+
+databaseTest('a running reply is read with the number of its last saved event', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  expect((await store.readChat(chatId))?.at(-1)).toMatchObject({ text: '', lastEventNumber: 0 });
+  await store.appendReplyText(replyId, 'One ');
+  await store.appendReplyText(replyId, 'two ');
+  const reply = (await store.readChat(chatId))?.at(-1);
+  expect(reply).toMatchObject({ status: 'running', text: 'One two ', lastEventNumber: 2 });
+
+  await store.appendReplyText(replyId, 'three');
+  expect(await store.readReplyEvents(replyId, reply?.lastEventNumber ?? 0)).toEqual([
+    { number: 3, kind: 'text', payload: { text: 'three' } },
+  ]);
+});
+
+databaseTest('only a reply is read as a reply', async () => {
+  const chatId = await store.createChat();
+  const input = messageIn(chatId);
+  const { userMessageId, replyId } = await store.startReply(input);
+  expect(await store.readReply(replyId)).toEqual({ chatId, status: 'running' });
+  expect(await store.readReply(userMessageId)).toBeUndefined();
+  expect(await store.readReply('999')).toBeUndefined();
+});
+
+databaseTest('events are read after a number, in order', async () => {
+  const replyId = await startReply();
+  for (const text of ['One ', 'two ', 'three']) await store.appendReplyText(replyId, text);
+  await store.finishReply({ replyId, status: 'done' });
+  await store.appendReplyText(await startReply(), 'Another reply');
+
+  expect((await store.readReplyEvents(replyId, 0)).map((event) => event.number)).toEqual([
+    1, 2, 3, 4,
+  ]);
+  expect(await store.readReplyEvents(replyId, 2)).toEqual([
+    { number: 3, kind: 'text', payload: { text: 'three' } },
+    { number: 4, kind: 'finished', payload: { status: 'done' } },
+  ]);
+  expect(await store.readReplyEvents(replyId, 4)).toEqual([]);
+  expect(await store.readReplyEvents(replyId, 10 ** 18)).toEqual([]);
 });
 
 databaseTest('every piece of a reply is readable before the reply ends', async () => {
@@ -178,12 +473,12 @@ databaseTest('every piece of a reply is readable before the reply ends', async (
       {
         number: 3,
         kind: 'tool_call_started',
-        payload: { tool_call_id: toolCallId, parent_tool_call_id: null, name: 'Bash', input },
+        payload: { toolCallId, parentToolCallId: null, name: 'Bash', input },
       },
       {
         number: 4,
         kind: 'tool_call_finished',
-        payload: { tool_call_id: toolCallId, status: 'done' },
+        payload: { toolCallId, status: 'done' },
       },
     ]);
   } finally {
@@ -217,7 +512,7 @@ databaseTest('a reply keeps its rules through every step', async () => {
     status: 'running',
     finished_at: null,
   });
-  expect((await readEvents(replyId)).at(-1).payload.parent_tool_call_id).toBe(outer.toolCallId);
+  expect((await readEvents(replyId)).at(-1).payload.parentToolCallId).toBe(outer.toolCallId);
   await expectReplyRulesToHold(replyId);
 
   const failed = { toolCallId: nested.toolCallId, status: 'failed', result: 'No file' } as const;
@@ -231,19 +526,19 @@ databaseTest('a reply keeps its rules through every step', async () => {
   expect(await store.appendReplyText(replyId, 'Done.')).toBe(6);
   await expectReplyRulesToHold(replyId);
 
-  expect(await store.finishReply({ replyId, status: 'done', usage })).toBe(7);
+  expect(await store.finishReply({ replyId, status: 'done', session })).toBe(7);
   await expectReplyRulesToHold(replyId);
 
   const reply = await readMessage(replyId);
   expect(reply).toMatchObject({
     text: 'Starting. Done.',
     status: 'done',
-    input_tokens: usage.inputTokens,
-    output_tokens: usage.outputTokens,
-    cache_read_tokens: usage.cacheReadTokens,
-    cache_write_tokens: usage.cacheWriteTokens,
+    input_tokens: totals.inputTokens,
+    output_tokens: totals.outputTokens,
+    cache_read_tokens: totals.cacheReadTokens,
+    cache_write_tokens: totals.cacheWriteTokens,
   });
-  expect(Number(reply.cost_usd)).toBe(usage.costUsd);
+  expect(Number(reply.cost_usd)).toBe(totals.costUsd);
   expect(await readToolCall(nested.toolCallId)).toMatchObject({
     status: 'failed',
     result: 'No file',
@@ -281,6 +576,7 @@ function poolFailingAtQuery(failingQuery: number): Pool {
 
 type Operation = {
   name: string;
+  onlyReads?: boolean;
   prepare: () => Promise<{ run: (store: Store) => Promise<unknown>; expected?: unknown }>;
 };
 
@@ -293,8 +589,20 @@ const operations: Operation[] = [
     name: 'startReply',
     prepare: async () => {
       const chatId = await store.createChat();
-      const input = { chatId, text: 'Hello', model: 'sonnet', effort: 'medium' };
+      const input = messageIn(chatId);
       return { run: (failing) => failing.startReply(input) };
+    },
+  },
+  {
+    name: 'startReply again with the same sendId',
+    onlyReads: true,
+    prepare: async () => {
+      const input = messageIn(await store.createChat());
+      const first = await store.startReply(input);
+      return {
+        run: (failing) => failing.startReply(input),
+        expected: { ...first, isRepeat: true },
+      };
     },
   },
   {
@@ -333,9 +641,17 @@ const operations: Operation[] = [
       const replyId = await startReply();
       await startToolCall(replyId);
       return {
-        run: (failing) => failing.finishReply({ replyId, status: 'done', usage }),
+        run: (failing) => failing.finishReply({ replyId, status: 'done', session }),
         expected: 2,
       };
+    },
+  },
+  {
+    name: 'finishReply after a failure, with an error and no session',
+    prepare: async () => {
+      const replyId = await startReply();
+      const input = { replyId, status: 'failed', error: 'The model could not reply' } as const;
+      return { run: (failing) => failing.finishReply(input), expected: 1 };
     },
   },
   {
@@ -344,6 +660,44 @@ const operations: Operation[] = [
       await startToolCall(await startReply());
       await startReply();
       return { run: (failing) => failing.markRunningRepliesInterrupted(), expected: 2 };
+    },
+  },
+  {
+    name: 'listChats',
+    onlyReads: true,
+    prepare: async () => {
+      await startReply();
+      return { run: (failing) => failing.listChats(), expected: [expect.any(Object)] };
+    },
+  },
+  {
+    name: 'readChat',
+    onlyReads: true,
+    prepare: async () => {
+      const chatId = await store.createChat();
+      await startReplyIn(chatId);
+      const expected = [expect.any(Object), expect.any(Object)];
+      return { run: (failing) => failing.readChat(chatId), expected };
+    },
+  },
+  {
+    name: 'readReply',
+    onlyReads: true,
+    prepare: async () => {
+      const chatId = await store.createChat();
+      const replyId = await startReplyIn(chatId);
+      const expected = { chatId, status: 'running' };
+      return { run: (failing) => failing.readReply(replyId), expected };
+    },
+  },
+  {
+    name: 'readReplyEvents',
+    onlyReads: true,
+    prepare: async () => {
+      const replyId = await startReply();
+      await store.appendReplyText(replyId, 'One.');
+      const expected = [{ number: 1, kind: 'text', payload: { text: 'One.' } }];
+      return { run: (failing) => failing.readReplyEvents(replyId, 0), expected };
     },
   },
 ];
@@ -369,7 +723,11 @@ databaseTest.each(operations)(
 
     expect(failingQuery).toBeGreaterThan(1);
     if (expected !== undefined) expect(result).toEqual(expected);
-    expect(await readAllTables()).not.toEqual(before);
+    if (operation.onlyReads) {
+      expect(await readAllTables()).toEqual(before);
+    } else {
+      expect(await readAllTables()).not.toEqual(before);
+    }
     for (const message of (await readAllTables()).messages) {
       if (message.role === 'assistant') await expectReplyRulesToHold(message.id);
     }
@@ -390,7 +748,9 @@ databaseTest('a finished reply does not change', async () => {
     const replyError = `Reply ${replyId} is ${status}`;
     await expect(store.appendReplyText(replyId, 'More')).rejects.toThrow(replyError);
     await expect(startToolCall(replyId)).rejects.toThrow(replyError);
-    await expect(store.finishReply({ replyId, status: 'done', usage })).rejects.toThrow(replyError);
+    await expect(store.finishReply({ replyId, status: 'done', session })).rejects.toThrow(
+      replyError,
+    );
     await expect(
       store.finishToolCall({ toolCallId, status: 'done', result: 'late' }),
     ).rejects.toThrow(`Tool call ${toolCallId} is interrupted`);
@@ -413,7 +773,7 @@ databaseTest('a finished tool call does not change while its reply runs', async 
 
 databaseTest('an unknown reply or tool call is refused by its id', async () => {
   const chatId = await store.createChat();
-  const input = { chatId, text: 'Hello', model: 'sonnet', effort: 'medium' };
+  const input = messageIn(chatId);
   const { userMessageId } = await store.startReply(input);
   const before = await readAllTables();
 
