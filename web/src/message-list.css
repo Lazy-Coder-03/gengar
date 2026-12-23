@@ -22,8 +22,9 @@
   scroll-padding-bottom: calc(2.75rem + 2 * var(--space-12));
 }
 
-/* The title and the ledge are centred in the whole pane, so a scrollbar takes room on both sides. */
-@media (min-width: 900px) {
+/* The title and the ledge are centred in the whole pane, so a scrollbar takes room on both sides.
+   This needs 950px: the chat list's 288, the column's 632 and two scrollbars of 15. */
+@media (min-width: 950px) {
   .message-list {
     scrollbar-gutter: stable both-edges;
   }
