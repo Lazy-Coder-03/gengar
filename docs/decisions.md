@@ -17,3 +17,6 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-23 | The server listens on 127.0.0.1:4310 | The tunnel runs on the same machine; the port was free |
 | 2026-12-23 | The gate is `npm run check`; each worktree installs with `npm ci` | The same command runs on GitHub Actions |
 | 2026-12-23 | CI runs on Node 26 | praho's `/usr/bin/node` is 26, which every user there can run, so the services use it and nothing extra is installed |
+| 2026-12-23 | Only the `Cf-Access-Jwt-Assertion` header is read, never the cookie or the email header | Cloudflare adds that header to every request it lets through |
+| 2026-12-23 | `/healthz` needs a login too | Every request does; a 401 already shows the server is up |
+| 2026-12-23 | Development mode answers local host names only | If the tunnel ever pointed at it, it would still refuse |
