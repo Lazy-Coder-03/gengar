@@ -322,8 +322,12 @@ test('notice: an alert with the mark and its action as a quiet button', () => {
   const alert = screen.getByRole('alert');
   expect(alert.textContent).toContain('Your login has ended.');
   expect(alert.querySelector('svg')).not.toBeNull();
-  const action = screen.getByRole('button', { name: 'Log in again' });
+  // The stylesheet wraps a long sentence by this class.
+  expect(screen.getByText('Your login has ended.').className).toBe('ledge-notice-sentence');
+  const action = screen.getByRole<HTMLButtonElement>('button', { name: 'Log in again' });
   expect(action.className).toBe('quiet-button');
+  // A submit button would reload the page.
+  expect(action.type).toBe('button');
   fireEvent.click(action);
   expect(onPress).toHaveBeenCalledOnce();
   expect(alert.compareDocumentPosition(field())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
