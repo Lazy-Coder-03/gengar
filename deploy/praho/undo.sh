@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Removes what setup.sh installed. The chats, the user and the API key stay unless
+# --delete-data is given, and the API key file stays even then.
+set -euo pipefail
+
+directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=deploy/praho/common.sh
+source "$directory/common.sh"
+
+delete_data=no
+for option in "$@"; do
+  case $option in
+    --dry-run) dry_run=yes ;;
+    --delete-data) delete_data=yes ;;
+    *) fail "unknown option $option. Usage: sudo $0 [--delete-data] [--dry-run]" ;;
+  esac
+done
+need_root
+
+if [[ $delete_data == yes && $dry_run == no ]]; then
+  echo "This deletes every saved chat for good. Type: delete all chats"
+  read -r answer
+  [[ $answer == 'delete all chats' ]] || fail "nothing was changed"
+fi
+
+if systemctl is-active --quiet gengar; then
+  change "stop the service" systemctl stop gengar
+fi
+if systemctl is-enabled --quiet gengar 2>/dev/null; then
+  change "no longer start it at boot" systemctl disable --quiet gengar
+fi
+if [[ -f $unit_file ]]; then
+  change "delete $unit_file" rm "$unit_file"
+  change "make systemd forget it" systemctl daemon-reload
+fi
+if [[ -d $install_directory ]]; then
+  change "delete the installed releases in $install_directory" rm --recursive "$install_directory"
+fi
+if [[ -f $settings_file ]]; then
+  change "delete $settings_file" rm "$settings_file"
+fi
+
+if [[ $delete_data == yes ]]; then
+  if database_exists; then
+    change "delete the database gengar and every chat in it" runuser -u postgres -- dropdb gengar
+  fi
+  if role_exists; then
+    change "delete the Postgres role gengar" runuser -u postgres -- dropuser gengar
+  fi
+  if [[ -d $state_directory ]]; then
+    change "delete $state_directory" rm --recursive "$state_directory"
+  fi
+  if id "$service_user" >/dev/null 2>&1; then
+    change "delete the Linux user $service_user" userdel "$service_user"
+  fi
+else
+  echo "Kept: the database gengar, $state_directory and the user $service_user. --delete-data deletes them."
+fi
+
+if [[ -e $key_file ]]; then
+  echo "Kept: the API key in $key_file. Delete it by hand when it is no longer needed."
+elif [[ -d $settings_directory ]]; then
+  change "delete the empty folder $settings_directory" rmdir "$settings_directory"
+fi
+report_changes
