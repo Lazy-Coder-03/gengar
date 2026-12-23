@@ -90,20 +90,27 @@ class PlainTextOnFailure extends Component<{ text: string; children: ReactNode }
   }
 }
 
-// The parser works for seconds on emphasis nested this deep.
+// The parser works for seconds on emphasis nested deeper. The limit leaves room for the banners and
+// blanks to fill in that ordinary answers hold.
 function hasLongRunOfMarks(text: string): boolean {
-  return /([*_~])\1{100}/.test(text);
+  return /([*_~])\1{200}/.test(text);
 }
 
-// The same holds for quotes and lists opened inside each other. Every two spaces at the start of a
-// line count as a level too, since a line can go on inside the lists of the line before.
+const oddSpace = ' (?! )';
+// A line can go on inside the lists of the line before, so every two spaces count as a level.
+const indentation = ' {2}';
+const quote = '>';
+const listMarker = String.raw`(?:[-+*]|\d{1,9}[.)])(?= )`;
+// Leaving the backslash out of the second choice keeps a row of backslashes quick to check.
+const footnoteLabel = String.raw`\[\^(?:\\.|[^\]\\\s])+\]:`;
+const level = `(?:${oddSpace})?(?:${indentation}|${quote}|${listMarker}|${footnoteLabel})`;
+const lineOfManyLevels = new RegExp(`^(?:${level}){101}`, 'm');
+
+// Quotes and lists opened inside each other cost the parser as much as nested emphasis.
 function opensManyLevels(text: string): boolean {
   // The parser skips a byte order mark, and reads a tab as up to four spaces.
   const spaced = text.replace(/^\uFEFF/, '').replaceAll('\t', '    ');
-  // In order: one odd space, then two spaces, a quote, a list item or a footnote.
-  return /^(?:(?: (?! ))?(?: {2}|>|(?:[-+*]|\d{1,9}[.)])(?= )|\[\^(?:\\.|[^\]\\\s])+\]:)){101}/m.test(
-    spaced,
-  );
+  return lineOfManyLevels.test(spaced);
 }
 
 // Every row is filled up to the header's width, so a short text can make a huge table.
@@ -125,7 +132,11 @@ function safeAddress(address: string): string | undefined {
   if (!/^(https?:\/\/|mailto:)/i.test(address) || !URL.canParse(address)) return undefined;
   const { protocol, hostname, username, password } = new URL(address);
   // Every use of a link shows where it leads, so a long address could fill the page many times.
-  if (protocol === 'mailto:') return address.length > 500 ? undefined : address;
+  if (protocol === 'mailto:') {
+    // Encoding the receivers again can make them longer than the address.
+    const longest = Math.max(address.length, mailReceivers(address).length);
+    return longest > 500 ? undefined : address;
+  }
   if (hostname.length > 253) return undefined;
   // In `https://bank.example@evil.example` the first name is only a user name.
   return username === '' && password === '' ? address : undefined;
@@ -155,7 +166,8 @@ function unnamedDestination(address: string, text: string): string | undefined {
   const { protocol, origin, host } = new URL(address);
   if (protocol === 'mailto:') {
     const receivers = mailReceivers(address);
-    return ['', text].includes(receivers) || text === address ? undefined : receivers;
+    if (receivers === '' || receivers === text || text === address) return undefined;
+    return receivers;
   }
   return beginsWithSite(text, origin) || beginsWithSite(text, host) ? undefined : host;
 }
