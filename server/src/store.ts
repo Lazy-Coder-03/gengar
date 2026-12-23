@@ -5,7 +5,7 @@ export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupt
 
 export type ChatSummary = { id: string; firstWords: string; createdAt: Date };
 
-/** Only replies have a status, an error, a model, an effort, a cost and events. */
+/** Only replies have a status, an error, a model, an effort, a cost, events and tool calls. */
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -15,11 +15,13 @@ export type ChatMessage = {
   model: string | null;
   effort: string | null;
   costUsd: number | null;
-  /** The last event whose text is already in `text`. */
+  /** The last event already in `text` and `toolCalls`. */
   lastEventNumber: number | null;
   /** The id the page gave a user message. Null on replies, and on messages stored without one. */
   sendId: string | null;
   createdAt: Date;
+  /** In the order they were saved. */
+  toolCalls: ToolCallSummary[];
 };
 
 export type EarlierMessage = { role: 'user' | 'assistant'; text: string };
@@ -42,6 +44,17 @@ export type ToolCallSummary = {
   isInputCut: boolean;
   result: string | null;
   isResultCut: boolean;
+};
+
+/** One tool call with all that is stored of its input and result. */
+export type ToolCall = {
+  id: string;
+  replyId: string;
+  parentToolCallId: string | null;
+  name: string;
+  status: ToolCallSummary['status'];
+  input: unknown;
+  result: string | null;
 };
 
 /** Selects a `ToolCallSummary` from `tool_calls`. The ids are text, as every id the server gives. */
@@ -110,6 +123,7 @@ export type Store = {
   readChat(chatId: string): Promise<ChatMessage[] | undefined>;
   readReply(replyId: string): Promise<{ chatId: string; status: ReplyStatus } | undefined>;
   readReplyEvents(replyId: string, after: number): Promise<ReplyEvent[]>;
+  readToolCall(toolCallId: string): Promise<ToolCall | undefined>;
 };
 
 export function createStore(pool: Pool): Store {
@@ -258,9 +272,15 @@ export function createStore(pool: Pool): Store {
     async readChat(chatId) {
       const chat = await pool.query('select id from chats where id = $1', [chatId]);
       if (!chat.rows[0]) return undefined;
+      // One statement, so a reply's text, event number and tool calls are from the same moment.
       const messages = await pool.query(
         `select id, role, text, status, error, model, effort, cost_usd, send_id, created_at,
-           case when role = 'assistant' then event_count end as last_event_number
+           case when role = 'assistant' then event_count end as last_event_number,
+           (select coalesce(json_agg(summary order by summary.id::bigint), '[]')
+            from (
+              select ${TOOL_CALL_SUMMARY_COLUMNS} from tool_calls where reply_id = messages.id
+            ) as summary
+           ) as tool_calls
          from messages where chat_id = $1 order by id`,
         [chatId],
       );
@@ -276,6 +296,7 @@ export function createStore(pool: Pool): Store {
         lastEventNumber: row.last_event_number,
         sendId: row.send_id,
         createdAt: row.created_at,
+        toolCalls: row.tool_calls,
       }));
     },
 
@@ -296,6 +317,16 @@ export function createStore(pool: Pool): Store {
         [replyId, after],
       );
       return rows;
+    },
+
+    async readToolCall(toolCallId) {
+      const { rows } = await pool.query(
+        `select id, reply_id as "replyId", parent_tool_call_id as "parentToolCallId",
+           name, status, input, result
+         from tool_calls where id = $1`,
+        [toolCallId],
+      );
+      return rows[0];
     },
   };
 }

@@ -417,6 +417,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       lastEventNumber: null,
       sendId: input.sendId,
       createdAt,
+      toolCalls: [],
     },
     {
       id: replyId,
@@ -430,6 +431,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       lastEventNumber: 2,
       sendId: null,
       createdAt,
+      toolCalls: [],
     },
   ]);
   expect(await store.readChat('999')).toBeUndefined();
@@ -728,6 +730,168 @@ databaseTest('an input is cleaned to one value for each key and to JSON null', a
   }
 });
 
+databaseTest('each reply of a chat lists its own toolCalls in numeric id order', async () => {
+  const chatId = await store.createChat();
+  const firstReplyId = await startReplyIn(chatId, 'First');
+  const firstIds: string[] = [];
+  for (let count = 0; count < 10; count += 1) firstIds.push(await startToolCall(firstReplyId));
+  // Finished last to first, so the rows lie in the opposite order to their ids.
+  for (const toolCallId of firstIds.toReversed()) {
+    await store.finishToolCall({ toolCallId, status: 'done', result: 'ok' });
+  }
+  await store.finishReply({ replyId: firstReplyId, status: 'done' });
+  // With statistics of this one reply, its calls are read as their rows lie, not through the index.
+  await pool.query('analyze tool_calls');
+  const secondReplyId = await startReplyIn(chatId, 'Second');
+  const secondId = await startToolCall(secondReplyId);
+  // A call of another chat, which no message here lists.
+  await startToolCall(await startReply());
+  // In a new schema the ids count from 1, so these pass from one digit to two.
+  expect(firstIds).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+
+  const messages = (await store.readChat(chatId)) ?? [];
+  const listed = messages.map((message) => ({
+    textOrReplyId: message.role === 'user' ? message.text : message.id,
+    toolCallIds: message.toolCalls.map((toolCall) => toolCall.id),
+  }));
+  expect(listed).toEqual([
+    { textOrReplyId: 'First', toolCallIds: [] },
+    { textOrReplyId: firstReplyId, toolCallIds: firstIds },
+    { textOrReplyId: 'Second', toolCallIds: [] },
+    { textOrReplyId: secondReplyId, toolCallIds: [secondId] },
+  ]);
+});
+
+databaseTest('the toolCalls of a read chat equal the payloads of their latest events', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  const outer = await store.startToolCall({
+    replyId,
+    name: 'Task',
+    input: { prompt: 'Look' },
+    textPosition: 0,
+  });
+  const nested = await store.startToolCall({
+    replyId,
+    parentToolCallId: outer.toolCallId,
+    name: 'Read',
+    input: { path: '\u{1F600}'.repeat(SHOWN_CHARACTERS) },
+    textPosition: 0,
+  });
+  async function readListed() {
+    return (await store.readChat(chatId))?.at(-1)?.toolCalls;
+  }
+  async function readPayload(eventNumber: number) {
+    return (await readEvents(replyId))[eventNumber - 1].payload;
+  }
+
+  expect(await readListed()).toEqual([
+    await readPayload(outer.eventNumber),
+    await readPayload(nested.eventNumber),
+  ]);
+
+  const outerFinished = await store.finishToolCall({
+    toolCallId: outer.toolCallId,
+    status: 'done',
+    result: 'x'.repeat(SHOWN_CHARACTERS + 1),
+  });
+  await store.finishReply({ replyId, status: 'done' });
+
+  const listed = await readListed();
+  expect(listed).toEqual([
+    await readPayload(outerFinished),
+    { ...(await readPayload(nested.eventNumber)), status: 'interrupted' },
+  ]);
+  expect(listed?.[0]).toMatchObject({ id: outer.toolCallId, isResultCut: true });
+  expect(listed?.[1]).toMatchObject({
+    id: nested.toolCallId,
+    parentToolCallId: outer.toolCallId,
+    isInputCut: true,
+  });
+});
+
+// Calls `save` once, right after the first statement that reads `messages` has its answer.
+function poolSavingAfterMessagesAreRead(save: () => Promise<void>): Pool {
+  let isSaved = false;
+  async function query(text: string, values: unknown[]) {
+    const answer = await pool.query(text, values);
+    if (!isSaved && text.includes('from messages')) {
+      isSaved = true;
+      await save();
+    }
+    return answer;
+  }
+  return { query } as unknown as Pool;
+}
+
+databaseTest('a chat is read with its text and calls from one moment', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  await store.appendReplyText(replyId, 'Before. ');
+  await startToolCall(replyId);
+  async function saveMore() {
+    const text = '\u{1F600} after. ';
+    await store.appendReplyText(replyId, text);
+    const textPosition = `Before. ${text}`.length;
+    await store.startToolCall({ replyId, name: 'Bash', input: {}, textPosition });
+  }
+
+  const messages = await createStore(poolSavingAfterMessagesAreRead(saveMore)).readChat(chatId);
+
+  const reply = messages?.at(-1);
+  expect(await readEvents(replyId)).toHaveLength(4);
+  expect(reply).toMatchObject({ text: 'Before. ', lastEventNumber: 2 });
+  expect(reply?.toolCalls).toHaveLength(1);
+  for (const toolCall of reply?.toolCalls ?? []) {
+    expect(toolCall.textPosition).toBeLessThanOrEqual(reply?.text.length ?? 0);
+  }
+});
+
+databaseTest('an open call of an ended reply reads interrupted', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  const finishedId = await startToolCall(replyId);
+  await store.finishToolCall({ toolCallId: finishedId, status: 'done', result: 'ok' });
+  const openId = await startToolCall(replyId);
+  await store.finishReply({ replyId, status: 'stopped' });
+
+  expect((await store.readChat(chatId))?.at(-1)?.toolCalls).toMatchObject([
+    { id: finishedId, status: 'done', result: 'ok' },
+    { id: openId, status: 'interrupted', result: null },
+  ]);
+  expect(await store.readToolCall(openId)).toMatchObject({ status: 'interrupted', result: null });
+});
+
+databaseTest('readToolCall gives the stored input and the whole result', async () => {
+  const replyId = await startReply();
+  await startToolCall(replyId);
+  const parentToolCallId = await startToolCall(replyId);
+  const input = { nested: { list: [1, 'two', null], isSet: true } };
+  const result = '\u{1F600}'.repeat(SHOWN_CHARACTERS + 1);
+  const { toolCallId } = await store.startToolCall({
+    replyId,
+    parentToolCallId,
+    name: 'Read',
+    input,
+    textPosition: 0,
+  });
+  await store.finishToolCall({ toolCallId, status: 'failed', result });
+
+  expect(await store.readToolCall(toolCallId)).toEqual({
+    id: toolCallId,
+    replyId,
+    parentToolCallId,
+    name: 'Read',
+    status: 'failed',
+    input,
+    result,
+  });
+});
+
+databaseTest('readToolCall gives undefined for an id with no call', async () => {
+  expect(await store.readToolCall('999')).toBeUndefined();
+});
+
 class PlannedFailure extends Error {}
 
 // Fails the given query, counted from 1 over every connection the pool hands out.
@@ -879,6 +1043,15 @@ const operations: Operation[] = [
       await store.appendReplyText(replyId, 'One.');
       const expected = [{ number: 1, kind: 'text', payload: { text: 'One.' } }];
       return { run: (failing) => failing.readReplyEvents(replyId, 0), expected };
+    },
+  },
+  {
+    name: 'readToolCall',
+    onlyReads: true,
+    prepare: async () => {
+      const toolCallId = await startToolCall(await startReply());
+      const expected = expect.objectContaining({ id: toolCallId });
+      return { run: (failing) => failing.readToolCall(toolCallId), expected };
     },
   },
 ];
