@@ -24,3 +24,7 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-23 | Only the `Cf-Access-Jwt-Assertion` header is read, never the cookie or the email header | Cloudflare adds that header to every request it lets through |
 | 2026-12-23 | `/healthz` needs a login too | Every request does; a 401 already shows the server is up |
 | 2026-12-23 | Development mode answers local host names only | If the tunnel ever pointed at it, it would refuse, unless the tunnel rewrites the host header |
+| 2026-12-23 | Stopping a reply interrupts the model first and ends the call only after 5 seconds without an answer | An interrupt still brings the reply's cost |
+| 2026-12-23 | Development mode always uses a scripted model | No key can be used by accident |
+| 2026-12-23 | The agent's own Claude session gets a fixed title | It would otherwise name itself with an extra paid call |
+| 2026-12-23 | A failed reply keeps its reason in the database | An old chat still says why a reply is missing |
