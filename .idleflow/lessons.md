@@ -10,4 +10,4 @@ Format: `- [<run-id>] (<scope>) <lesson>  (seen Nx)`. The scope is a comma-separ
 A line with no scope applies to every change.
 
 <!-- lessons start -->
-- [20261223-213807-agent-server] (server/src/**) Plan each server task with its test files in estimate_lines: tests were 60-72% of the gate total in three tasks (runs 20261223-211412-save-messages, 20261223-213807-agent-server), and totals ran 1.8-2.9x estimate_lines. T2 tripped the diff limit (1500 plus 300 slack) at 2642 lines, so split a task estimated above about 500 lines.  (seen 2x)
+- [20261223-230211-chat-page] (server/src/**, web/src/**, browser-tests/**) Plan each task with its test files in estimate_lines: tests were 60-72% of the gate total in three server tasks (runs 20261223-211412-save-messages, 20261223-213807-agent-server) and 51-78% in seven web tasks (T3 to T9, run 20261223-230211-chat-page), and totals ran 1.8-2.9x estimate_lines for the server tasks and 1.1-3.8x for the web tasks. T2 of agent-server tripped the diff limit (1500 plus 300 slack) at 2642 lines, and T8 of chat-page came to 3268 lines against 850 estimated, so split a task estimated above about 500 lines.  (seen 3x)

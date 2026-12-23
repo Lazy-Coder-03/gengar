@@ -6,7 +6,7 @@ working session or idleflow run.
 ## Milestones
 
 ### M1: Plain chat behind a login — a streamed, saved chat works from a phone
-- [ ] Chat — done when: a message gets a streamed reply that survives closing the page
+- [x] Chat — done when: a message gets a streamed reply that survives closing the page (run 20261223-230211-chat-page)
 - [x] Saved messages — done when: every message is in Postgres as it happens (run 20261223-213807-agent-server)
 - [ ] Login — done when: a request without a valid Cloudflare Access token is refused
 
@@ -33,6 +33,14 @@ working session or idleflow run.
 ## Log
 
 <!-- progress start -->
+## 2026-12-24 — Plain chat page (issue #5) (run 20261223-230211-chat-page, Lazy-Coder-03)
+
+- Landed on `step-1/chat-page` in nine tasks: the page served behind the login with browser tests and their CI job (`server/src/page.ts`, `browser-tests/`, `.github/workflows/ci.yml`); requests, the expired login and the reply stream (`web/src/api.ts`, `web/src/reply-stream.ts`, `web/src/login-ended.ts`); replies as Markdown that runs and loads nothing (`web/src/reply-markdown.tsx`); the message field with Send, Stop and the lamp (`web/src/ledge.tsx`); the frame, chat list and drawer (`web/src/frame.tsx`, `web/src/chat-list.tsx`); messages and the list that scrolls them (`web/src/messages.tsx`, `web/src/message-list.tsx`); the chat state, addresses and kept drafts (`web/src/use-chat.ts`, `web/src/chat-address.ts`, `web/src/drafts.ts`); the whole page (`web/src/app.tsx`).
+- Ticked: Chat. The check "a reply runs on while the page is closed" passed in both browser projects on CI run 51443365676 (head 1781494, branch `step-1/page-whole`); the job `browser` passed there with `check` and `praho-setup`.
+- Nothing is merged to `main`. Pull requests #44 to #48 and #50 to #53 are open and none is reviewed yet. #52 needs #51, #53 needs #52, and #50 needs all of them.
+- Five UI checks were never seen rendered, so the UI is not reviewed by eye for them. Their list is in the session note.
+- Next: issue #39 (chat stuck busy when a model forgets a first message), then the reviews of the pull requests above.
+
 ## 2026-12-23 — Agent server: streamed replies that outlive the page (run 20261223-213807-agent-server, Lazy-Coder-03)
 
 - Landed on `step-1/agent`: the Model interface, the Agent SDK wrapper, the scripted model and API key reading (`server/src/model.ts`, `server/src/api-key.ts`); the chat store and migration `0002` (`server/src/store.ts`, `server/migrations/0002_chat_session.sql`); the reply runner (`server/src/replies.ts`); the chat and reply routes with the numbered event stream and the start script (`server/src/routes.ts`, `server/src/main.ts`).
