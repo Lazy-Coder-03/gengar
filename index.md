@@ -20,10 +20,12 @@ everything outside the markers.
 - `CLAUDE.md` — working rules and commands for agent sessions
 - `README.md` — what the project is, in one paragraph
 - `biome.json` — lint and format settings
+- `browser-tests/` — the Playwright tests of the page; they run on GitHub Actions
 - `docs/` — design, decisions, research and session notes
 - `index.md` — this map
 - `package-lock.json` — exact versions of every installed package
 - `package.json` — workspace root: scripts and the shared dev tools
+- `playwright.config.ts` — how the browser tests start the server and which screen sizes they use
 - `prd.md` — what the project is and is not
 - `progress.md` — milestones and the log of sessions and runs
 - `scripts/` — the script that starts and stops the development database
@@ -45,12 +47,13 @@ everything outside the markers.
 - `npm run lint` — runs `biome ci .`
 - `npm run start` — runs `exec npm start -w server`
 - `npm run test` — runs `vitest run`
-- `npm run types` — runs `npm run types --workspaces`
+- `npm run test:browser` — runs `playwright test`
+- `npm run types` — runs `npm run types --workspaces && tsc -p browser-tests`
 <!-- idleflow:end -->
 
 ## Milestones
 <!-- idleflow:generated milestones -->
-- M1: Plain chat behind a login: 0/3
+- M1: Plain chat behind a login: 1/3
 - M2: Full chat: 0/3
 - M3: Coding sessions: 0/3
 - M4: Sessions panel: 0/1
@@ -61,6 +64,7 @@ everything outside the markers.
 ## Dependencies
 <!-- idleflow:generated dependencies -->
 - `@biomejs/biome` ^2.6.12 — package.json (dev)
+- `@playwright/test` ^1.66.1 — package.json (dev)
 - `@types/node` ^24.19.5 — package.json (dev)
 - `jsdom` ^31.3.0 — package.json (dev)
 - `typescript` ^7.1.2 — package.json (dev)
@@ -69,5 +73,7 @@ everything outside the markers.
 
 ## Recent runs
 <!-- idleflow:generated runs -->
+- 2026-12-23 Lazy-Coder-03: run `20261223-230211-chat-page`, 2 task(s) merged
+- 2026-12-23 Lazy-Coder-03: run `20261223-213807-agent-server`, 1 task(s) merged
 - 2026-12-23 Lazy-Coder-03: run `20261223-211412-save-messages`, 1 task(s) merged
 <!-- idleflow:end -->

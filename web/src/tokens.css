@@ -1,0 +1,157 @@
+/* The names and values of docs/design-system.md, and the base rules every screen stands on. */
+
+:root {
+  --color-page: #f4f8f9;
+  --color-surface: #e7eff2;
+  --color-selected: #d4e3e7;
+  --color-line: #c9d5d8;
+  --color-text: #122125;
+  --color-text-muted: #4a5d63;
+  --color-link: #105a6f;
+  --color-danger: #aa2a2c;
+  --color-sent: #c9e6ec;
+  --color-ledge: #083540;
+  --color-ledge-edge: #083540;
+  --color-ledge-text: #eef5f7;
+  --color-ledge-muted: #a6c0c7;
+  --color-ledge-danger: #fdb1aa;
+  --color-ledge-quiet: #204a55;
+  --color-lamp: #f4be4f;
+  --color-on-lamp: #122125;
+  --color-scrim: rgb(8 20 24 / 0.5);
+  /* The ledge sets this to its own text colour: a link's colour hardly shows on it. */
+  --color-focus-ring: var(--color-link);
+
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+
+  --radius-0: 0;
+  --radius-4: 4px;
+  --radius-8: 8px;
+
+  --font-family-text: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --font-family-code: ui-monospace, "Roboto Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --font-title: 700 1.75rem / 2.125rem var(--font-family-text);
+  --font-lead: 700 1.4375rem / 1.875rem var(--font-family-text);
+  --font-heading: 700 1.1875rem / 1.625rem var(--font-family-text);
+  --font-body: 400 1rem / 1.5rem var(--font-family-text);
+  --font-code: 400 0.875rem / 1.25rem var(--font-family-code);
+  --font-small: 400 0.8125rem / 1.125rem var(--font-family-text);
+
+  --motion-instant: 100ms linear;
+  --motion-feedback: 180ms cubic-bezier(0.2, 0, 0, 1);
+  --motion-transition: 280ms cubic-bezier(0.2, 0, 0, 1);
+  --motion-exit: 200ms cubic-bezier(0.4, 0, 1, 1);
+  --motion-lamp-run: 2400ms linear;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-page: #0d1518;
+    --color-surface: #141f23;
+    --color-selected: #1f2e33;
+    --color-line: #2d3b3f;
+    --color-text: #e1e8e9;
+    --color-text-muted: #a0b0b3;
+    --color-link: #86cfdc;
+    --color-danger: #f5968f;
+    --color-sent: #17323a;
+    --color-ledge: #082931;
+    --color-ledge-edge: #517c87;
+    --color-ledge-text: #e7eef0;
+    --color-ledge-muted: #9cb6bd;
+    --color-ledge-danger: #fba8a0;
+    --color-ledge-quiet: #1f3e47;
+    --color-lamp: #ecb84e;
+    --color-on-lamp: #0b181c;
+  }
+}
+
+/* A notice and a sent message appear at once; what slides otherwise fades in 100 ms. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-feedback: 0ms linear;
+    --motion-transition: 100ms linear;
+    --motion-exit: 100ms linear;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* The page never scrolls: the message list and the chat list scroll inside it. */
+html {
+  overflow: hidden;
+}
+
+body {
+  margin: 0;
+  height: var(--app-height, 100dvh);
+  overflow: hidden;
+  background: var(--color-page);
+  color: var(--color-text);
+  font: var(--font-body);
+}
+
+#root {
+  height: 100%;
+}
+
+/* The pressed colour answers a tap, so the browser's own flash is left out. */
+a,
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.quiet-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-16);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: var(--color-selected);
+  color: var(--color-text);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.quiet-button:active {
+  background: var(--color-line);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .quiet-button:hover {
+    background: var(--color-line);
+  }
+}
+
+.skeleton {
+  border-radius: var(--radius-4);
+  background: var(--color-selected);
+}

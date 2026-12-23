@@ -44,6 +44,7 @@ its notes. `none`: nothing is tagged.
 - `npm run lint` — runs `biome ci .`
 - `npm run start` — runs `exec npm start -w server`
 - `npm run test` — runs `vitest run`
-- `npm run types` — runs `npm run types --workspaces`
+- `npm run test:browser` — runs `playwright test`
+- `npm run types` — runs `npm run types --workspaces && tsc -p browser-tests`
 <!-- idleflow:end -->
 <!-- idleflow end -->

@@ -1,6 +1,8 @@
 import { isAbsolute } from 'node:path';
+import type { LoginSettings } from './login-settings.ts';
 
 const DEFAULT_PORT = 4310;
+const LONGEST_REPLY_PAUSE_MILLISECONDS = 10_000;
 
 export function portFrom(value: string | undefined): number {
   if (value === undefined) return DEFAULT_PORT;
@@ -24,4 +26,21 @@ export function configDirectoryFrom(value: string | undefined): string {
     throw new Error('GENGAR_CONFIG_DIRECTORY must be set to an absolute folder path');
   }
   return value;
+}
+
+/** How long the scripted model waits before each piece. Only development mode has that model. */
+export function replyPauseMillisecondsFrom(
+  value: string | undefined,
+  loginMode: LoginSettings['mode'],
+): number {
+  if (value === undefined) return 0;
+  if (loginMode !== 'development') {
+    throw new Error('GENGAR_DEV_REPLY_PAUSE_MILLISECONDS cannot be used outside development mode');
+  }
+  if (!/^[0-9]+$/.test(value) || Number(value) > LONGEST_REPLY_PAUSE_MILLISECONDS) {
+    throw new Error(
+      `GENGAR_DEV_REPLY_PAUSE_MILLISECONDS must be a whole number from 0 to ${LONGEST_REPLY_PAUSE_MILLISECONDS}, got "${value}"`,
+    );
+  }
+  return Number(value);
 }

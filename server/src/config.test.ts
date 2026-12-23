@@ -1,5 +1,12 @@
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { configDirectoryFrom, databaseUrlFrom, portFrom } from './config.ts';
+import {
+  configDirectoryFrom,
+  databaseUrlFrom,
+  portFrom,
+  replyPauseMillisecondsFrom,
+} from './config.ts';
 
 test('the port has a default', () => {
   expect(portFrom(undefined)).toBe(4310);
@@ -39,4 +46,49 @@ test.each([undefined, '', 'agent', './agent'])('config folder "%s" is refused', 
   expect(() => configDirectoryFrom(value)).toThrow(
     'GENGAR_CONFIG_DIRECTORY must be set to an absolute folder path',
   );
+});
+
+test('without a set pause replies come at once', () => {
+  expect(replyPauseMillisecondsFrom(undefined, 'development')).toBe(0);
+  expect(replyPauseMillisecondsFrom(undefined, 'access')).toBe(0);
+});
+
+test.each([
+  ['0', 0],
+  ['600', 600],
+  ['10000', 10_000],
+])('a set pause of %s is used in development mode', (value, milliseconds) => {
+  expect(replyPauseMillisecondsFrom(value, 'development')).toBe(milliseconds);
+});
+
+test.each(['', ' ', 'abc', '-1', '1.5', '1e3', ' 600', '600ms', '10001'])(
+  'pause "%s" is refused',
+  (value) => {
+    expect(() => replyPauseMillisecondsFrom(value, 'development')).toThrow(
+      `GENGAR_DEV_REPLY_PAUSE_MILLISECONDS must be a whole number from 0 to 10000, got "${value}"`,
+    );
+  },
+);
+
+test.each(['600', '0', '', 'abc'])('pause "%s" is refused outside development mode', (value) => {
+  expect(() => replyPauseMillisecondsFrom(value, 'access')).toThrow(
+    'GENGAR_DEV_REPLY_PAUSE_MILLISECONDS cannot be used outside development mode',
+  );
+});
+
+test('the server does not start with a pause outside development mode', () => {
+  const environment = {
+    PATH: process.env.PATH,
+    GENGAR_PUBLIC_URL: 'https://gengar.example.com',
+    GENGAR_ACCESS_TEAM_URL: 'https://example.cloudflareaccess.com',
+    GENGAR_ACCESS_AUDIENCE: 'audience-1',
+    GENGAR_ALLOWED_EMAIL: 'owner@example.com',
+    GENGAR_DEV_REPLY_PAUSE_MILLISECONDS: '600',
+  };
+  const started = spawnSync(process.execPath, [join(import.meta.dirname, 'main.ts')], {
+    env: environment,
+    encoding: 'utf8',
+  });
+  expect(started.status).toBe(1);
+  expect(started.stderr).toContain('GENGAR_DEV_REPLY_PAUSE_MILLISECONDS');
 });
