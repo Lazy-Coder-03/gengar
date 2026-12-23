@@ -307,6 +307,25 @@ databaseTest('a repeated send gives the first reply and stores one message', asy
   expect(model.calls).toHaveLength(2);
 });
 
+databaseTest('refuses a sendId that was used for another message', async () => {
+  const model = createScriptedModel({ pieces: ['One'] });
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const sendText = (text: string) =>
+    post(app, `/api/chats/${chatId}/messages`, { text, sendId: 'send-1' });
+  const { replyId } = (await sendText('Hello')).json();
+  await untilFinished(replyId);
+
+  const refused = await sendText('Something else');
+  expect(refused.statusCode).toBe(409);
+  expect(refused.json()).toEqual({ error: 'This sendId was already used for another message' });
+  const repeated = await sendText('Hello');
+  expect(repeated.statusCode).toBe(202);
+  expect(repeated.json()).toEqual({ replyId });
+  expect(await store.readChat(chatId)).toHaveLength(2);
+  expect(model.calls).toHaveLength(1);
+});
+
 databaseTest('a reopened page goes on from the text it was given', async () => {
   const { app } = open(createScriptedModel(slowPieces));
   const address = await app.listen({ port: 0, host: '127.0.0.1' });

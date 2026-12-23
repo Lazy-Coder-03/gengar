@@ -52,7 +52,7 @@ In development mode every reply is a fixed sentence, and neither the key nor the
 
 ## Routes
 
-Bodies are JSON. Field names are camelCase, event names are snake_case, and every id is a string of digits. A request that changes something needs the page's own `Origin` header.
+Bodies are JSON. Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. A request that changes something needs the page's own `Origin` header.
 
 | Route | Answer |
 |---|---|
@@ -69,7 +69,7 @@ With `GENGAR_DEV_NO_LOGIN=1 npm start` running, and the ids it gives back:
 curl -X POST -H 'Origin: http://localhost' http://127.0.0.1:4310/api/chats
 # {"id":"1"}
 curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
-  -d '{"text":"What can I cook with leeks?","sendId":"send-1"}' \
+  -d '{"text":"What can I cook with leeks?","sendId":"7c9e6679-7425-40de-944b-e07fc1f90ae7"}' \
   http://127.0.0.1:4310/api/chats/1/messages
 # {"replyId":"2"}
 curl -N http://127.0.0.1:4310/api/replies/2/events
@@ -80,7 +80,7 @@ The last call answers 409 here, because the reply in development mode has ended 
 
 ### Sending
 
-`text` is 1 to 100,000 characters with no NUL character. `sendId` is an id the page makes for each message: 1 to 64 letters, digits or `-`. A page that gets no answer sends the same message again with the same `sendId`. A `sendId` the chat already has stores nothing and gives the first `replyId` again, also after that reply has ended. The same `sendId` in another chat is a new message.
+`text` is 1 to 100,000 characters with no NUL character. `sendId` is an id the page makes for each message: 1 to 64 letters, digits or `-`, such as a UUID. A page that gets no answer sends the same message again with the same `sendId`. The repeat stores nothing and gives the first `replyId` again, also after that reply has ended. A `sendId` is never used for another message in the same chat: with a different `text` it is refused with 409, and nothing is stored. The same `sendId` in another chat is a new message.
 
 ### Messages
 
@@ -133,7 +133,7 @@ data: {"status":"done"}
 - `finished` is the last event, and the stream ends after it. Its `status` is `done`, `stopped`, `failed` or `interrupted`. A failed reply also has an `error` sentence.
 - Lines that start with `:` are comments. One opens the stream, and one follows every 15 seconds while nothing else is sent.
 
-A page closes the connection when it gets `finished`; an `EventSource` left open would connect again and again. A stream that ends without `finished` was cut off: the login expired, the server is closing, or the events could not be read. The page then connects again and gives the last number it has, in the `Last-Event-ID` header or as `?after=<number>`, and gets the events after it. A reply runs on whether or not a page is connected.
+A page closes the connection when it gets `finished`; an `EventSource` left open would connect again and again. A stream that ends without `finished` was cut off: the login expired, the server is closing, or the events could not be read. The page then connects again and gives the last number it has, in the `Last-Event-ID` header or as `?after=<number>`, and gets the events after it. After an expired login the new connection is refused until the user logs in again, so the page reloads to log in and then continues from its last number. A reply runs on whether or not a page is connected.
 
 A `finished` event with no `id` means the reply's end could not be saved. Its chat keeps showing the reply as `running` and takes no new message until the server restarts, but a new chat works.
 
@@ -147,7 +147,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat or reply does not exist |
-| 409 | sending while the chat has a reply running, or stopping a reply that is not running |
+| 409 | sending while the chat has a reply running, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB |
 | 415 | a body that is not JSON by its `Content-Type` |
 | 500 | a failure on the server |

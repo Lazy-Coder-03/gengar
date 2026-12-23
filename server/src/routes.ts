@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
-import { ChatBusyError, ChatNotFoundError, type Store } from './store.ts';
+import { ChatBusyError, ChatNotFoundError, SendIdReusedError, type Store } from './store.ts';
 
 const COMMENT_MILLISECONDS = 15_000;
 // The longest wait a timer takes. A longer one would end at once.
@@ -89,6 +89,10 @@ export function addChatRoutes(
           }
           if (error instanceof ChatBusyError) {
             return reply.code(409).send({ error: 'This chat already has a reply running' });
+          }
+          if (error instanceof SendIdReusedError) {
+            const message = 'This sendId was already used for another message';
+            return reply.code(409).send({ error: message });
           }
           if (error instanceof ShuttingDownError) {
             return reply.code(503).send({ error: 'The server is shutting down' });
