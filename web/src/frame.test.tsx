@@ -1,0 +1,118 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { type ComponentProps, StrictMode } from 'react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { Frame } from './frame.tsx';
+
+function frame(props: Partial<ComponentProps<typeof Frame>> = {}) {
+  return (
+    <Frame
+      title="Plan the garden"
+      isNewChat={false}
+      announcement=""
+      chatListColumn={
+        <nav aria-label="Chats">
+          <button type="button">In the column</button>
+        </nav>
+      }
+      ledge={<textarea aria-label="Message" />}
+      onOpenChatList={() => {}}
+      onNewChat={() => {}}
+      {...props}
+    >
+      <p>The messages</p>
+    </Frame>
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+test('the bar names the chat in the only level one heading', () => {
+  render(frame());
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Plan the garden');
+});
+
+test('a chat without a title is called New chat', () => {
+  render(frame({ title: '', isNewChat: true }));
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('New chat');
+});
+
+test('the glyph button opens the chat list', () => {
+  const onOpenChatList = vi.fn();
+  render(frame({ onOpenChatList }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open the chat list' }));
+  expect(onOpenChatList).toHaveBeenCalledTimes(1);
+});
+
+test('the New chat button starts a new chat', () => {
+  const onNewChat = vi.fn();
+  render(frame({ onNewChat }));
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+  expect(onNewChat).toHaveBeenCalledTimes(1);
+});
+
+test('the New chat button is left out while a new chat is open', () => {
+  render(frame({ isNewChat: true }));
+  expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
+});
+
+test('the children are in main, followed by the ledge', () => {
+  render(frame());
+  const main = screen.getByRole('main');
+  expect(main.textContent).toBe('The messages');
+  const field = screen.getByRole('textbox', { name: 'Message' });
+  expect(main.compareDocumentPosition(field)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+test('the chat list column comes before the chat', () => {
+  render(frame());
+  const column = screen.getByRole('navigation', { name: 'Chats' });
+  expect(column.compareDocumentPosition(screen.getByRole('main'))).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+});
+
+test('the document is titled after the chat', () => {
+  const { rerender } = render(frame());
+  expect(document.title).toBe('Plan the garden – Gengar');
+  rerender(frame({ title: 'Fix the gate' }));
+  expect(document.title).toBe('Fix the gate – Gengar');
+});
+
+test('a new chat leaves the document title as the name alone', () => {
+  render(frame({ title: 'New chat', isNewChat: true }));
+  expect(document.title).toBe('Gengar');
+});
+
+test('a chat whose title is not known yet leaves the document title as the name alone', () => {
+  render(frame({ title: undefined }));
+  expect(document.title).toBe('Gengar');
+});
+
+test('one hidden status line holds the announcement', () => {
+  const { rerender } = render(frame({ announcement: 'Replying' }));
+  const status = screen.getByRole('status');
+  expect(status.textContent).toBe('Replying');
+  expect(status.className).toBe('visually-hidden');
+  rerender(frame({ announcement: 'Reply finished' }));
+  expect(screen.getByRole('status').textContent).toBe('Reply finished');
+});
+
+test('the first Tab stop skips to the message box without changing the address', () => {
+  const { container } = render(frame());
+  const link = screen.getByRole('link', { name: 'Skip to the message box' });
+  expect(container.querySelector('a[href], button, textarea')).toBe(link);
+  const followed = fireEvent.click(link);
+  expect(followed).toBe(false);
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
+});
+
+test('the frame follows the visible height for as long as it is shown', () => {
+  const viewport = Object.assign(new EventTarget(), { height: 640, offsetTop: 0, scale: 1 });
+  vi.stubGlobal('visualViewport', viewport);
+  const { unmount } = render(<StrictMode>{frame()}</StrictMode>);
+  expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('640px');
+  unmount();
+  expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('');
+});
