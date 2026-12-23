@@ -7,4 +7,8 @@ alter table chats
   add column cache_write_tokens bigint not null default 0,
   add column cost_usd numeric not null default 0;
 
-alter table messages add column error text;
+-- The page makes a `send_id` for each message it sends, so a repeated send is recognised.
+alter table messages
+  add column error text,
+  add column send_id text,
+  add unique (chat_id, send_id);

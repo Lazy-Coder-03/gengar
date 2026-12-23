@@ -5,7 +5,7 @@ export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupt
 
 export type ChatSummary = { id: string; firstWords: string; createdAt: Date };
 
-/** Only replies have a status, an error, a model, an effort and a cost. */
+/** Only replies have a status, an error, a model, an effort, a cost and events. */
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -15,6 +15,8 @@ export type ChatMessage = {
   model: string | null;
   effort: string | null;
   costUsd: number | null;
+  /** The last event whose text is already in `text`. */
+  lastEventNumber: number | null;
   createdAt: Date;
 };
 
@@ -29,12 +31,19 @@ export class ChatBusyError extends Error {}
 
 export type Store = {
   createChat(): Promise<string>;
+  /** A repeat of a `sendId` in its chat stores nothing and gives the first ids again. */
   startReply(input: {
     chatId: string;
     text: string;
+    sendId: string;
     model: string;
     effort: string;
-  }): Promise<{ userMessageId: string; replyId: string; sessionId: string | undefined }>;
+  }): Promise<{
+    userMessageId: string;
+    replyId: string;
+    sessionId: string | undefined;
+    isRepeat: boolean;
+  }>;
   appendReplyText(replyId: string, text: string): Promise<number>;
   startToolCall(input: {
     replyId: string;
@@ -67,13 +76,28 @@ export function createStore(pool: Pool): Store {
       return rows[0].id;
     },
 
-    startReply({ chatId, text, model, effort }) {
+    startReply({ chatId, text, sendId, model, effort }) {
       return inTransaction(pool, async (client) => {
         // The lock makes a second start in the same chat wait, and then find this reply running.
         const chat = await client.query('select session_id from chats where id = $1 for update', [
           chatId,
         ]);
         if (!chat.rows[0]) throw new ChatNotFoundError(`Chat ${chatId} does not exist`);
+        const sessionId = chat.rows[0].session_id ?? undefined;
+
+        // A message and its reply are stored together, so its reply is the next one in the chat.
+        const repeated = await client.query(
+          `select id, (select min(reply.id) from messages as reply
+             where reply.chat_id = $1 and reply.role = 'assistant' and reply.id > message.id
+           ) as reply_id
+           from messages as message where chat_id = $1 and send_id = $2`,
+          [chatId, sendId],
+        );
+        if (repeated.rows[0]) {
+          const { id, reply_id: replyId } = repeated.rows[0];
+          return { userMessageId: id, replyId, sessionId, isRepeat: true };
+        }
+
         const running = await client.query(
           "select id from messages where chat_id = $1 and status = 'running'",
           [chatId],
@@ -81,8 +105,9 @@ export function createStore(pool: Pool): Store {
         if (running.rows[0]) throw new ChatBusyError(`Chat ${chatId} already has a reply running`);
 
         const userMessage = await client.query(
-          "insert into messages (chat_id, role, text) values ($1, 'user', $2) returning id",
-          [chatId, text],
+          `insert into messages (chat_id, role, text, send_id)
+           values ($1, 'user', $2, $3) returning id`,
+          [chatId, text, sendId],
         );
         const reply = await client.query(
           `insert into messages (chat_id, role, status, model, effort)
@@ -92,7 +117,8 @@ export function createStore(pool: Pool): Store {
         return {
           userMessageId: userMessage.rows[0].id,
           replyId: reply.rows[0].id,
-          sessionId: chat.rows[0].session_id ?? undefined,
+          sessionId,
+          isRepeat: false,
         };
       });
     },
@@ -116,8 +142,8 @@ export function createStore(pool: Pool): Store {
         );
         const toolCallId = toolCall.rows[0].id;
         await insertEvent(client, replyId, eventNumber, 'tool_call_started', {
-          tool_call_id: toolCallId,
-          parent_tool_call_id: parentToolCallId,
+          toolCallId,
+          parentToolCallId,
           name,
           input,
         });
@@ -147,7 +173,7 @@ export function createStore(pool: Pool): Store {
         const replyId = finished.rows[0].reply_id;
         const eventNumber = await takeEventNumber(client, replyId);
         await insertEvent(client, replyId, eventNumber, 'tool_call_finished', {
-          tool_call_id: toolCallId,
+          toolCallId,
           status,
         });
         return eventNumber;
@@ -190,7 +216,8 @@ export function createStore(pool: Pool): Store {
       const chat = await pool.query('select id from chats where id = $1', [chatId]);
       if (!chat.rows[0]) return undefined;
       const messages = await pool.query(
-        `select id, role, text, status, error, model, effort, cost_usd, created_at
+        `select id, role, text, status, error, model, effort, cost_usd, created_at,
+           case when role = 'assistant' then event_count end as last_event_number
          from messages where chat_id = $1 order by id`,
         [chatId],
       );
@@ -203,6 +230,7 @@ export function createStore(pool: Pool): Store {
         model: row.model,
         effort: row.effort,
         costUsd: row.cost_usd === null ? null : Number(row.cost_usd),
+        lastEventNumber: row.last_event_number,
         createdAt: row.created_at,
       }));
     },

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Socket } from 'node:net';
 import { Pool, type PoolClient } from 'pg';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -39,8 +40,13 @@ async function startReply(): Promise<string> {
 }
 
 async function startReplyIn(chatId: string, text = 'What is in this folder?'): Promise<string> {
-  const { replyId } = await store.startReply({ chatId, text, model: 'sonnet', effort: 'medium' });
+  const { replyId } = await store.startReply(messageIn(chatId, text));
   return replyId;
+}
+
+// Each message gets its own `sendId`, as the page gives it.
+function messageIn(chatId: string, text = 'Hello') {
+  return { chatId, text, sendId: randomUUID(), model: 'sonnet', effort: 'medium' };
 }
 
 async function startToolCall(replyId: string): Promise<string> {
@@ -127,6 +133,7 @@ databaseTest('a user message and its running reply are stored together', async (
   const { userMessageId, replyId } = await store.startReply({
     chatId,
     text: 'Hello',
+    sendId: 'send-1',
     model: 'opus',
     effort: 'high',
   });
@@ -135,6 +142,7 @@ databaseTest('a user message and its running reply are stored together', async (
     chat_id: chatId,
     role: 'user',
     text: 'Hello',
+    send_id: 'send-1',
     status: null,
     model: null,
     effort: null,
@@ -143,6 +151,7 @@ databaseTest('a user message and its running reply are stored together', async (
     chat_id: chatId,
     role: 'assistant',
     text: '',
+    send_id: null,
     status: 'running',
     model: 'opus',
     effort: 'high',
@@ -173,6 +182,36 @@ databaseTest('a chat has one running reply at a time', async () => {
   await startReplyIn(await store.createChat());
   await store.finishReply({ replyId: started[0]?.value ?? '', status: 'stopped' });
   await startReplyIn(chatId);
+});
+
+databaseTest('a repeated send gives back the first message and stores nothing', async () => {
+  const chatId = await store.createChat();
+  await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done', session });
+  const input = messageIn(chatId);
+  const first = await store.startReply(input);
+  expect(first.isRepeat).toBe(false);
+  const whileRunning = await readAllTables();
+  expect(await store.startReply(input)).toEqual({ ...first, isRepeat: true });
+  expect(await readAllTables()).toEqual(whileRunning);
+
+  await store.finishReply({ replyId: first.replyId, status: 'done' });
+  await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done' });
+  const afterMore = await readAllTables();
+  expect(await store.startReply(input)).toEqual({ ...first, isRepeat: true });
+  expect(await readAllTables()).toEqual(afterMore);
+
+  const otherChatId = await store.createChat();
+  const inOtherChat = await store.startReply({ ...input, chatId: otherChatId });
+  expect(inOtherChat.isRepeat).toBe(false);
+  expect(inOtherChat.replyId).not.toBe(first.replyId);
+});
+
+databaseTest('two identical sends at once store one message', async () => {
+  const input = messageIn(await store.createChat());
+  const results = await Promise.all([store.startReply(input), store.startReply(input)]);
+  expect(results.map((result) => result.isRepeat).sort()).toEqual([false, true]);
+  expect(results[0]?.replyId).toBe(results[1]?.replyId);
+  expect((await readAllTables()).messages).toHaveLength(2);
 });
 
 databaseTest('starting a reply waits for another start in the same chat', async () => {
@@ -209,13 +248,13 @@ const laterTotals = {
 
 databaseTest("a reply's usage is the difference from the chat's totals", async () => {
   const chatId = await store.createChat();
-  const input = { chatId, text: 'Hello', model: 'sonnet', effort: 'medium' };
+  const input = messageIn(chatId);
   const first = await store.startReply(input);
   expect(first.sessionId).toBeUndefined();
   await store.finishReply({ replyId: first.replyId, status: 'done', session });
   expect(await readUsage('messages', first.replyId)).toEqual(totals);
 
-  const second = await store.startReply(input);
+  const second = await store.startReply(messageIn(chatId));
   expect(second.sessionId).toBe('session-1');
   const later = { sessionId: 'session-1', totals: laterTotals };
   await store.finishReply({ replyId: second.replyId, status: 'stopped', session: later });
@@ -308,6 +347,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       model: null,
       effort: null,
       costUsd: null,
+      lastEventNumber: null,
       createdAt,
     },
     {
@@ -319,15 +359,31 @@ databaseTest('a chat is read with its messages in order', async () => {
       model: 'sonnet',
       effort: 'medium',
       costUsd: totals.costUsd,
+      lastEventNumber: 2,
       createdAt,
     },
   ]);
   expect(await store.readChat('999')).toBeUndefined();
 });
 
+databaseTest('a running reply is read with the number of its last saved event', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  expect((await store.readChat(chatId))?.at(-1)).toMatchObject({ text: '', lastEventNumber: 0 });
+  await store.appendReplyText(replyId, 'One ');
+  await store.appendReplyText(replyId, 'two ');
+  const reply = (await store.readChat(chatId))?.at(-1);
+  expect(reply).toMatchObject({ status: 'running', text: 'One two ', lastEventNumber: 2 });
+
+  await store.appendReplyText(replyId, 'three');
+  expect(await store.readReplyEvents(replyId, reply?.lastEventNumber ?? 0)).toEqual([
+    { number: 3, kind: 'text', payload: { text: 'three' } },
+  ]);
+});
+
 databaseTest('only a reply is read as a reply', async () => {
   const chatId = await store.createChat();
-  const input = { chatId, text: 'Hello', model: 'sonnet', effort: 'medium' };
+  const input = messageIn(chatId);
   const { userMessageId, replyId } = await store.startReply(input);
   expect(await store.readReply(replyId)).toEqual({ chatId, status: 'running' });
   expect(await store.readReply(userMessageId)).toBeUndefined();
@@ -389,12 +445,12 @@ databaseTest('every piece of a reply is readable before the reply ends', async (
       {
         number: 3,
         kind: 'tool_call_started',
-        payload: { tool_call_id: toolCallId, parent_tool_call_id: null, name: 'Bash', input },
+        payload: { toolCallId, parentToolCallId: null, name: 'Bash', input },
       },
       {
         number: 4,
         kind: 'tool_call_finished',
-        payload: { tool_call_id: toolCallId, status: 'done' },
+        payload: { toolCallId, status: 'done' },
       },
     ]);
   } finally {
@@ -428,7 +484,7 @@ databaseTest('a reply keeps its rules through every step', async () => {
     status: 'running',
     finished_at: null,
   });
-  expect((await readEvents(replyId)).at(-1).payload.parent_tool_call_id).toBe(outer.toolCallId);
+  expect((await readEvents(replyId)).at(-1).payload.parentToolCallId).toBe(outer.toolCallId);
   await expectReplyRulesToHold(replyId);
 
   const failed = { toolCallId: nested.toolCallId, status: 'failed', result: 'No file' } as const;
@@ -505,8 +561,20 @@ const operations: Operation[] = [
     name: 'startReply',
     prepare: async () => {
       const chatId = await store.createChat();
-      const input = { chatId, text: 'Hello', model: 'sonnet', effort: 'medium' };
+      const input = messageIn(chatId);
       return { run: (failing) => failing.startReply(input) };
+    },
+  },
+  {
+    name: 'startReply again with the same sendId',
+    onlyReads: true,
+    prepare: async () => {
+      const input = messageIn(await store.createChat());
+      const first = await store.startReply(input);
+      return {
+        run: (failing) => failing.startReply(input),
+        expected: { ...first, isRepeat: true },
+      };
     },
   },
   {
@@ -677,7 +745,7 @@ databaseTest('a finished tool call does not change while its reply runs', async 
 
 databaseTest('an unknown reply or tool call is refused by its id', async () => {
   const chatId = await store.createChat();
-  const input = { chatId, text: 'Hello', model: 'sonnet', effort: 'medium' };
+  const input = messageIn(chatId);
   const { userMessageId } = await store.startReply(input);
   const before = await readAllTables();
 

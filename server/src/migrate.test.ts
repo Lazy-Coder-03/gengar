@@ -71,8 +71,8 @@ databaseTest('the session columns are added to chats that already exist', async 
       cost_usd: '0',
     },
   ]);
-  const messages = await pool.query('select text, error from messages');
-  expect(messages.rows).toEqual([{ text: 'Hello', error: null }]);
+  const messages = await pool.query('select text, error, send_id from messages');
+  expect(messages.rows).toEqual([{ text: 'Hello', error: null, send_id: null }]);
 });
 
 databaseTest('a failing migration leaves nothing behind', async () => {
