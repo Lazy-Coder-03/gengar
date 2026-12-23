@@ -1,0 +1,233 @@
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  height: 100%;
+  padding: calc(var(--space-12) + env(safe-area-inset-top)) var(--space-8)
+    calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)))
+    calc(var(--space-8) + env(safe-area-inset-left));
+  font: var(--font-body);
+}
+
+.chat-list-name {
+  margin: 0;
+  padding: 0 var(--space-12);
+  font: var(--font-heading);
+}
+
+.chat-list-new {
+  flex: none;
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--color-text-muted);
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.chat-list-rows {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.chat-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 44px;
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-8);
+  color: var(--color-text);
+  text-decoration: none;
+  transition: background-color var(--motion-instant);
+}
+
+/* The list cuts off what reaches past it, so the ring is drawn inside the row. */
+.chat-list-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.chat-list-row[aria-current="page"] {
+  background: var(--color-selected);
+  font-weight: 500;
+}
+
+.chat-list-first-words {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-list-date {
+  flex: none;
+  color: var(--color-text-muted);
+  font: var(--font-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .chat-list-new:hover,
+  .chat-list-row:hover {
+    background: var(--color-selected);
+  }
+
+  .chat-list-row[aria-current="page"]:hover {
+    background: var(--color-line);
+  }
+}
+
+.chat-list-new:active,
+.chat-list-row:active,
+.chat-list-row[aria-current="page"]:active {
+  background: var(--color-line);
+}
+
+.chat-list-skeleton-row {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-12);
+}
+
+.chat-list-skeleton {
+  width: 80%;
+  height: 1rem;
+}
+
+.chat-list-skeleton-row:nth-child(2n) .chat-list-skeleton {
+  width: 60%;
+}
+
+.chat-list-skeleton-row:nth-child(3n) .chat-list-skeleton {
+  width: 100%;
+}
+
+.chat-list-empty {
+  margin: 0;
+  padding: 0 var(--space-12);
+  color: var(--color-text-muted);
+}
+
+.chat-list-failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8);
+  padding: 0 var(--space-12);
+}
+
+.chat-list-failure-line {
+  display: flex;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--color-danger);
+}
+
+.chat-list-failure-line svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+.chat-list-failure-line span {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The drawer. It leaves faster than it arrives. */
+.chat-list-drawer {
+  position: fixed;
+  inset: var(--app-top, 0px) auto auto 0;
+  width: min(21.25rem, 100% - var(--space-48));
+  max-width: none;
+  height: var(--app-height, 100dvh);
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-0);
+  background: var(--color-surface);
+  color: var(--color-text);
+  transform: translateX(-100%);
+  transition:
+    transform var(--motion-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.chat-list-drawer[open] {
+  transform: translateX(0);
+  transition:
+    transform var(--motion-transition),
+    overlay var(--motion-transition) allow-discrete,
+    display var(--motion-transition) allow-discrete;
+}
+
+.chat-list-drawer::backdrop {
+  background: var(--color-scrim);
+  opacity: 0;
+  transition:
+    opacity var(--motion-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.chat-list-drawer[open]::backdrop {
+  opacity: 1;
+  transition:
+    opacity var(--motion-transition),
+    overlay var(--motion-transition) allow-discrete,
+    display var(--motion-transition) allow-discrete;
+}
+
+@starting-style {
+  .chat-list-drawer[open] {
+    transform: translateX(-100%);
+  }
+
+  .chat-list-drawer[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.chat-list-drawer-contents {
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-list-drawer {
+    transform: none;
+    opacity: 0;
+    transition:
+      opacity var(--motion-exit),
+      overlay var(--motion-exit) allow-discrete,
+      display var(--motion-exit) allow-discrete;
+  }
+
+  .chat-list-drawer[open] {
+    transform: none;
+    opacity: 1;
+    transition:
+      opacity var(--motion-transition),
+      overlay var(--motion-transition) allow-discrete,
+      display var(--motion-transition) allow-discrete;
+  }
+
+  @starting-style {
+    .chat-list-drawer[open] {
+      transform: none;
+      opacity: 0;
+    }
+  }
+}
