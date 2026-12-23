@@ -42,3 +42,7 @@ test('a failure is in the danger colour, and its sentence wraps beside the mark'
   expect(sentence).toContain('flex: 1;');
   expect(sentence).toContain('min-width: 0;');
 });
+
+test('a failure with nothing above it starts where the other states do', () => {
+  expect(declared('.messages-failure:first-child')).toContain('margin-top: 0;');
+});

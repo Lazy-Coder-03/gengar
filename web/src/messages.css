@@ -66,6 +66,11 @@
   min-width: 0;
 }
 
+/* "This chat did not load." stands alone in the list. */
+.messages-failure:first-child {
+  margin-top: 0;
+}
+
 /* Flex items and blocks alike keep it as narrow as its word. */
 .messages-button {
   align-self: flex-start;
