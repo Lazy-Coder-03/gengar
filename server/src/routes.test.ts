@@ -1799,6 +1799,7 @@ databaseTest('a decision that is refused', async () => {
   await expectRefused('999', { decision: 'deny' }, 404, 'This command does not exist');
   const noSudo = 'Gengar has no sudo helper yet, so this command cannot run';
   await expectRefused(sudoId, allow, 409, noSudo);
+  await expectRefused(`00${sudoId}`, allow, 409, noSudo);
   await expectRefused(sudoId, allowAlways, 409, noSudo);
   const notAlways = 'A command that touches a protected service cannot always be allowed';
   await expectRefused(serviceId, allowAlways, 409, notAlways);
