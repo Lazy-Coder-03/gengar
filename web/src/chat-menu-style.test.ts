@@ -124,3 +124,13 @@ test("the act's focus ring stands clear of the name, and the mark of a cut name 
   expect(name).not.toContain('text-align');
   expect(declared('.chat-menu-act')).toContain('margin-top: var(--space-4);');
 });
+
+test('Delete is 25 px from the act above it', () => {
+  // The line's margins and the 4 px above an act fold into the larger one: 12, the line and 12.
+  const line = declared('.chat-menu-line');
+  expect(line).toContain('margin: var(--space-12) 0;');
+  expect(line).toContain('border: 0;');
+  expect(line).toContain('border-top: 1px solid var(--color-line);');
+  expect(declared('.chat-menu-act')).toContain('display: block;');
+  expect(declared('.chat-menu-act')).toContain('color: var(--color-text);');
+});
