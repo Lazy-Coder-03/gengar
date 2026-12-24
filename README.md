@@ -221,7 +221,7 @@ The model gets the list before the first message of a session: in a new chat and
 
 ### Titles
 
-After a chat's first whole reply Haiku gives it a title of a few words, at most 60 characters. The reply does not wait for it, so a page finds the title in `GET /api/chats` a few seconds after the reply has ended. When no title comes, the chat goes on as before and the next whole reply tries again. One title is made at a time, and none once the credit is used up. In development mode the title is the invented reply.
+After a chat's first whole reply Haiku gives it a title of a few words, at most 60 characters. The reply does not wait for it, so a page finds the title in `GET /api/chats` a few seconds after the reply has ended. When no title comes, the chat goes on as before and the next whole reply tries again. One title is made at a time, and none while the server refuses messages because the credit is used up or the agent cannot send. In development mode the title is the invented reply.
 
 ### Clearing
 
