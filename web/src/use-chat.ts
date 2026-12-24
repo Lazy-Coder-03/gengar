@@ -179,6 +179,8 @@ function createChatVisit(
   let isOnScreen = false;
   let showChange = () => {};
   let runningReplyId: string | undefined;
+  // The last reply that Stop was pressed for here, also when the press got no answer.
+  let replyIdStoppedHere: string | undefined;
   let closeStream = () => {};
   let loadTimer: ReturnType<typeof setTimeout> | undefined;
   let takenBackTimer: ReturnType<typeof setTimeout> | undefined;
@@ -508,6 +510,8 @@ function createChatVisit(
       mayMissChange = true;
     }
     if (mayMissChange) load();
+    // A delete stops the reply before it removes the chat, so a read at once may still find it.
+    if (status === 'stopped' && replyIdStoppedHere !== replyId) loadLater();
   }
 
   function handleConnection(isConnected: boolean) {
@@ -523,6 +527,7 @@ function createChatVisit(
   async function stop() {
     const replyId = runningReplyId;
     if (screen.phase !== 'running' || replyId === undefined) return;
+    replyIdStoppedHere = replyId;
     change({ phase: 'stopping', notice: withoutStopNotice() });
     const answer = await api.stopReply(replyId);
     if (runningReplyId !== replyId) return;

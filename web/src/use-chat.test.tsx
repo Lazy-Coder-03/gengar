@@ -1525,6 +1525,93 @@ test('a Stop answered after the reply ended changes nothing', async () => {
   expect(chat.now).toMatchObject({ phase: 'idle', notice: undefined });
 });
 
+test('a reply stopped from elsewhere makes the page read the chat', async () => {
+  const messages = [sent('1', 'Leeks?'), reply('2', 'Make ', 'running')];
+  const chat = await openLoaded('7', messages);
+  chat.type('And rice?');
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  // A delete stops the reply first, so a read at once could still find the chat.
+  await wait(2_999);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  await wait(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  expect(chat.now).toMatchObject({ state: 'loaded', text: 'And rice?', isGone: false });
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now).toMatchObject({ state: 'deleted', text: '', isTextGone: true });
+  expect(chat.now.announcement).toBe(
+    'This chat was deleted. The text you had not sent is gone too.',
+  );
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('a chat whose reply was only stopped elsewhere stays, and is read once', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  chat.type('And rice?');
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await wait(3_000);
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
+  expect(chat.now).toMatchObject({ state: 'loaded', text: 'And rice?', canSend: true });
+  expect(chat.now.announcement).toBe('Reply stopped');
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('a read as the reply stops does not replace the later one', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.readAgain();
+  await server.readChat.answer(noConnection);
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
+  await wait(3_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(4);
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now.state).toBe('deleted');
+});
+
+test.each<[string, Answer<undefined>]>([
+  ['answered', ok(undefined)],
+  ['with a lost answer', noConnection],
+])('a reply stopped here reads nothing more: %s', async (_, answer) => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  await server.stopReply.answer(answer);
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test('a Stop pressed for one reply says nothing of the next', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  chat.type('And rice?');
+  await chat.send();
+  await server.sendMessage.answer(ok('4'));
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await wait(3_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test.each(['done', 'failed', 'interrupted'] as const)(
+  'a reply that ends by itself reads nothing more: %s',
+  async (status) => {
+    await openLoaded('7', [reply('2', 'Make ', 'running')]);
+    emit((listener) => listener.onFinished({ status, saved: true }));
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a chat left after its reply was stopped elsewhere is not read', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  chat.goTo();
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+});
+
 // Phases
 
 test('phases', async () => {
