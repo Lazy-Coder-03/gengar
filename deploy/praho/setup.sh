@@ -93,6 +93,9 @@ set_up_directory() {
 set_up_agent_directory() {
   local path=$1
   if [[ -d $state_directory ]] && runuser -u "$service_user" -- test -d "$path"; then return; fi
+  # The server looks for its work folder only when it starts. A first run has no place for the note
+  # yet, and starts the service anyway.
+  [[ ! -d $install_directory ]] || note_restart
   change "make the folder $path, as $service_user" \
     runuser -u "$service_user" -- mkdir --mode 700 "$path"
 }

@@ -38,11 +38,21 @@ owner_and_mode() { sudo stat --format %U:%a "$1"; }
 exists() { sudo test -e "$1"; }
 databases() { sudo -u postgres psql -At -c 'select datname from pg_database order by 1'; }
 
+wait_for_service() {
+  for _ in {1..30}; do
+    [[ $(status) != 401 ]] || break
+    sleep 1
+  done
+}
+
 # What the server logs when it starts with no work folder.
 commands_off='so the agent has no commands'
+# Only what the service logged since its last start.
 read_service_log() {
+  local start_id
+  start_id=$(systemctl show gengar --property InvocationID --value)
   sudo journalctl --sync
-  sudo journalctl --unit gengar --output cat | cat >"$output"
+  sudo journalctl "_SYSTEMD_INVOCATION_ID=$start_id" --output cat | cat >"$output"
 }
 
 nothing_installed() {
@@ -134,8 +144,17 @@ check "it did not restart the service" [ "$(systemctl show gengar --property Mai
 
 echo "== an older installation, which has no work folder"
 sudo -u gengar rmdir /var/lib/gengar/work
+sudo systemctl restart gengar
+wait_for_service
+read_service_log
+check "the server runs with commands off" says "$commands_off"
+pid=$(systemctl show gengar --property MainPID --value)
 setup
-check "it makes the work folder and changes nothing else" says "1 changes made."
+check "it makes the work folder, restarts the service and changes nothing else" says "2 changes made."
+check "the service is a new process" [ "$(systemctl show gengar --property MainPID --value)" != "$pid" ]
+pid=$(systemctl show gengar --property MainPID --value)
+read_service_log
+check "commands are no longer off" refuses says "$commands_off"
 check "the work folder belongs to gengar alone" [ "$(owner_and_mode /var/lib/gengar/work)" = gengar:700 ]
 
 echo "== a run that stops before the restart"
@@ -161,10 +180,7 @@ sudo -u gengar rm /var/lib/gengar/claude /var/lib/gengar/work
 
 echo "== it comes back after a crash"
 sudo kill -KILL "$pid"
-for _ in {1..30}; do
-  [[ $(status) != 401 ]] || break
-  sleep 1
-done
+wait_for_service
 check "the service answers again" [ "$(status)" = 401 ]
 check "as a new process" [ "$(systemctl show gengar --property MainPID --value)" != "$pid" ]
 read_service_log
