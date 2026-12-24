@@ -1559,6 +1559,8 @@ databaseTest('the text files of one message have a limit together', async () => 
     await saveTestFile('two.txt', 'text/plain', half),
   ];
   expect((await sendFiles(chatId, [...fitting, photo])).files).toHaveLength(3);
+  // The files of the message before do not count.
+  await sendFiles(chatId, [await saveTestFile('next.txt', 'text/plain', 1)]);
 
   const tooLarge = [
     await saveTestFile('three.txt', 'text/plain', half),
