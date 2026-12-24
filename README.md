@@ -161,7 +161,7 @@ A file that cannot be taken is refused and not stored:
 
 A page checks a file's size against 7 MiB before it uploads, because the server's refusal of a larger body can arrive as a broken connection.
 
-A file that no message has is kept for 24 hours. The first upload after that removes it.
+A file that no message has is kept for 24 hours. The first upload after that removes it. A page that gets no answer uploads the file again and uses the new id; the first copy is removed in the same way.
 
 `GET /api/files/<id>` gives the exact bytes with the stored type, and `text/plain; charset=utf-8` for text. A file can hold markup or scripts from anywhere, so the answer carries headers that keep it from running as a page on the server's address:
 

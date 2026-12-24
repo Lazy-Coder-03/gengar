@@ -1308,6 +1308,9 @@ databaseTest('a body that is not sent as a file is refused', async () => {
   const responses = [
     await upload(app, 'Leeks', { 'content-type': 'text/plain' }),
     await upload(app, '{"text":"Leeks"}', { 'content-type': 'application/json' }),
+    await upload(app, '{"text":', { 'content-type': 'application/json' }),
+    await upload(app, 'Leeks', { 'content-type': 'image/png' }),
+    await app.inject({ ...inject, headers: { origin }, payload: Buffer.from('Leeks') }),
     await app.inject({ ...inject, headers: { origin } }),
   ];
   for (const response of responses) {
@@ -1318,6 +1321,15 @@ databaseTest('a body that is not sent as a file is refused', async () => {
     });
   }
   expect(await countFiles()).toBe(0);
+});
+
+databaseTest('only the file routes take bytes', async () => {
+  const { app } = open();
+  const headers = { origin, 'content-type': 'application/octet-stream' };
+  const payload = Buffer.from('{}');
+  const response = await app.inject({ method: 'POST', url: '/api/chats', headers, payload });
+  expect(response.statusCode).toBe(415);
+  expect((await app.inject('/api/chats')).json()).toEqual({ chats: [] });
 });
 
 databaseTest('a file with markup and a script is served as plain text to save', async () => {
