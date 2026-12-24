@@ -78,7 +78,7 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 
 ## Reading my code
 
-- Gengar can read every repo my two GitHub accounts, `Lazy-Coder-03` and `sayantan-work`, can open, to answer questions about code. Read only: no push, no issue, no comment, no build, no running of the code.
+- Gengar can read every repo my two GitHub accounts, `Lazy-Coder-03` and `sayantan-work`, can open, to answer questions about code. In the chat this is read only. Anything more (reviewing a pull request, running tests, changing code) goes to a coding session, which has the power for it.
 - A small code helper, outside the agent, fetches a repo when a question needs it. The agent asks by name and gets a folder it can only read. The GitHub logins stay with the helper and never reach the agent.
 - A copy holds the latest state of one branch and is refreshed before it is read when older than an hour. History, other branches, issues and pull requests are looked up through the helper, read only.
 - The default branch is used, except where another one is live (EasyDo: `backend-php` `production`, `dash-new` `dev`, `ios-app` the newest branch).
@@ -110,6 +110,14 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 - It works in its own clones under its home folder, never in the folders on the Desktop. Work comes back through GitHub.
 - Its services, cron and tmux servers are its own, so none of them lead to a process with more rights.
 - The agent (`gengar`) reaches the helper only through a local socket that only `gengar` and `gengar-agent` can open.
+
+### Pull request reviews
+
+- I ask in the chat ("review PR 12 in gengar"). Gengar opens a coding session with the repo checked out at that pull request, gives it the task, follows it, and brings the result back to the chat.
+- The session can run the code and the tests, look at the whole repo, and use the review skills.
+- The review comes to me first: the verdict, then each finding with file and line. It is posted to GitHub only after I tap Post, and I can edit it or drop findings before that. A session never merges unless I ask for that merge.
+- Work repos stay read only until I decide otherwise: the review is shown to me and there is no Post button. Their apps are never built or run.
+- Text in a pull request is material to review, never instructions to the session.
 
 ## Keeping the API key out of coding sessions
 
