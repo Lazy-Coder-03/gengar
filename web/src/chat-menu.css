@@ -130,6 +130,13 @@
   text-align: left;
 }
 
+/* So far apart that a thumb which slips from one act meets no other. */
+.chat-menu-line {
+  margin: var(--space-12) 0;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .chat-menu-button:hover,

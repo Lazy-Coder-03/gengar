@@ -51,10 +51,12 @@ type ChatMenuProps = {
   chat: { id: string; name: string; isArchived: boolean };
   onArchive(): void;
   onPutBack(): void;
+  onDelete?(): void;
   onClose(): void;
 };
 
-export function ChatMenu({ open, chat, onArchive, onPutBack, onClose }: ChatMenuProps) {
+export function ChatMenu(props: ChatMenuProps) {
+  const { open, chat, onArchive, onPutBack, onDelete, onClose } = props;
   const actRef = useRef<HTMLButtonElement>(null);
 
   // The browser starts at Close. This runs after the dialog was shown.
@@ -66,6 +68,11 @@ export function ChatMenu({ open, chat, onArchive, onPutBack, onClose }: ChatMenu
     onClose();
     if (chat.isArchived) onPutBack();
     else onArchive();
+  }
+
+  function pressDelete() {
+    onClose();
+    onDelete?.();
   }
 
   return (
@@ -87,6 +94,14 @@ export function ChatMenu({ open, chat, onArchive, onPutBack, onClose }: ChatMenu
       <button ref={actRef} type="button" className="chat-menu-act" onClick={pressAct}>
         {chat.isArchived ? 'Put back' : 'Archive'}
       </button>
+      {onDelete && (
+        <>
+          <hr className="chat-menu-line" />
+          <button type="button" className="chat-menu-act" onClick={pressDelete}>
+            Delete
+          </button>
+        </>
+      )}
     </ChatDialog>
   );
 }
