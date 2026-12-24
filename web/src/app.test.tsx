@@ -1299,6 +1299,7 @@ test('the bar keeps its menu for a chat that did not load', async () => {
 });
 
 test('archived from the bar, the chat stays open with Undo', async () => {
+  isDesktop = true;
   await openPage('/chats/1');
   const answer = holdArchive();
   await archiveFromBar();
@@ -1314,6 +1315,8 @@ test('archived from the bar, the chat stays open with Undo', async () => {
   expect(title()).toBe('Repot the fern');
   expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
   expect(document.activeElement).toBe(menuButton());
+  // Its row keeps its place until the owner does something else.
+  expect(listed(/Repot the fern/)).toBe(true);
 });
 
 test('Undo in the notice puts the chat back', async () => {
@@ -1389,6 +1392,7 @@ test.each<[Answer<never>, string]>([
   await press(again);
   const busy = screen.getByRole('button', { name: 'Archiving' });
   expect(busy).toBe(again);
+  expect(document.activeElement).toBe(busy);
   expect(screen.getByRole('alert').textContent).toContain(sentence);
 
   await answer(ok(undefined));
@@ -1474,4 +1478,49 @@ test("the browser's Back closes the menu", async () => {
   expect(document.querySelector('.chat-menu[open]')).toBeNull();
   expect(menuButton().getAttribute('aria-expanded')).toBe('false');
   expect(api.archiveChat).not.toHaveBeenCalled();
+});
+
+test('an archive leaves the focus where it went meanwhile', async () => {
+  await openPage('/chats/1');
+  const first = holdArchive();
+  await archiveFromBar();
+  menuButton().blur();
+  await first(ok(undefined));
+  expect(document.activeElement).toBe(document.body);
+});
+
+test('a second try to archive leaves the focus with an owner who writes', async () => {
+  await openPage('/chats/1');
+  api.archiveChat.mockResolvedValueOnce(noConnection);
+  await archiveFromBar();
+  const answer = holdArchive();
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  field().focus();
+  await answer(ok(undefined));
+  expect(document.activeElement).toBe(field());
+});
+
+test('an archive is said though the list did not load', async () => {
+  api.listChats.mockResolvedValue(noConnection);
+  await openPage('/chats/1');
+  await archiveFromBar();
+  expect(statusLine()).toBe('Archived');
+});
+
+test('an archive of a chat that another device had archived already is said', async () => {
+  await openPage('/chats/1');
+  const menu = await openMenu();
+  api.listChats.mockResolvedValue(ok([archivedFern, chats[1] as ChatSummary]));
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  await press(menu.getByRole('button', { name: 'Archive' }));
+  expect(statusLine()).toBe('Archived');
+});
+
+test('Archive takes the notice of an ended login out of the way', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.readChat.mockResolvedValue(loginEnded);
+  await openPage('/chats/1');
+  expect(loginNotice()).not.toBeNull();
+  await archiveFromBar();
+  expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
 });
