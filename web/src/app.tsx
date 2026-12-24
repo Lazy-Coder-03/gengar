@@ -85,6 +85,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     isDrawerOpen,
     chatId,
     begunInList,
+    isOtherNoticeShown: otherNotice !== undefined,
   });
 
   // On a phone the keyboard would cover a reply that is being read.
@@ -378,6 +379,8 @@ type ShownList = {
   chatId: string | undefined;
   // The chats whose latest press was in a list, not on the page.
   begunInList: ReadonlySet<string>;
+  // Another notice stands where the message box would tell of the chat's move.
+  isOtherNoticeShown: boolean;
 };
 
 /**
@@ -390,7 +393,7 @@ type ShownList = {
  *   all of the Archived view, waits to be seen.
  * - The chat on screen is left, by another chat, New chat or the browser's Back: as above, and its
  *   own move settles if it was pressed on the page, because the message box has told how it ended
- *   (`settleOnLeavingChat`).
+ *   (`settleOnLeavingChat`). A failure that another notice kept out of the message box stays.
  * - A move of the other view ends, and its chat belongs in the view the list is at: a done one
  *   settles, a failed one goes there with its failure.
  *
@@ -399,7 +402,7 @@ type ShownList = {
  */
 function useSettledRows(list: ReturnType<typeof useLoadedChats>, shown: ShownList) {
   const { chats, archivedChats, moves, settleMoves, settleMove, releaseFailedMove } = list;
-  const { listView, isDrawerOpen, chatId, begunInList } = shown;
+  const { listView, isDrawerOpen, chatId, begunInList, isOtherNoticeShown } = shown;
 
   const settleViewLeft = useCallback(() => settleMoves(listView), [listView, settleMoves]);
 
@@ -415,8 +418,10 @@ function useSettledRows(list: ReturnType<typeof useLoadedChats>, shown: ShownLis
 
   const settleOnLeavingChat = useCallback(() => {
     settleShownView();
-    if (chatId !== undefined && !begunInList.has(chatId)) settleMove(chatId);
-  }, [settleShownView, chatId, begunInList, settleMove]);
+    if (chatId === undefined || begunInList.has(chatId)) return;
+    if (isOtherNoticeShown && moves[chatId]?.step === 'failed') return;
+    settleMove(chatId);
+  }, [settleShownView, chatId, begunInList, isOtherNoticeShown, moves, settleMove]);
 
   useEffect(() => {
     const isArchivedView = listView === 'archived';

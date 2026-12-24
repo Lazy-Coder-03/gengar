@@ -2050,3 +2050,16 @@ test('an archive that ends while the Archived view shows is listed there', async
   await answer(ok(undefined));
   expect(column().getByRole('link', { name: /Build a kite/ })).toBeDefined();
 });
+
+test('a failure that another notice kept out of the message box survives New chat', async () => {
+  await openPage('/chats/1');
+  api.sendMessage.mockResolvedValue(noConnection);
+  await sendText('And in winter?');
+  await waitForButton();
+  api.archiveChat.mockResolvedValue(noConnection);
+  await archiveFromBar();
+  expect(ledgeNotice()).toContain('Not sent');
+  await press(screen.getAllByRole('button', { name: 'New chat' })[0] as HTMLElement);
+  const drawer = await openDrawer();
+  expect(drawer.getByRole('button', { name: 'Try again' })).toBeDefined();
+});
