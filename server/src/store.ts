@@ -57,7 +57,7 @@ export type ToolCallSummary = {
   id: string;
   parentToolCallId: string | null;
   name: string;
-  status: 'running' | 'done' | 'failed' | 'interrupted';
+  status: 'running' | 'done' | 'failed' | 'interrupted' | 'taken_back';
   /**
    * An index into the reply's text as a JavaScript string: `text.slice(0, textPosition)` came
    * before the call.
@@ -203,9 +203,10 @@ export type Store = {
     input: unknown;
     textPosition: number;
   }): Promise<{ toolCallId: string; eventNumber: number }>;
+  /** A finished call can still be `taken_back`. That keeps the result it had and stores no other. */
   finishToolCall(input: {
     toolCallId: string;
-    status: 'done' | 'failed';
+    status: 'done' | 'failed' | 'taken_back';
     result: string;
   }): Promise<number>;
   finishReply(input: {
@@ -464,8 +465,12 @@ export function createStore(pool: Pool): Store {
           [toolCallId],
         );
         const finished = await client.query(
-          `update tool_calls set status = $2, result = $3, finished_at = now()
-           where id = $1 and status = 'running'
+          `update tool_calls set status = $2,
+             result = case when $2 = 'taken_back' then result else $3 end,
+             finished_at = coalesce(finished_at, now())
+           where id = $1 and (
+             status = 'running' or ($2 = 'taken_back' and status in ('done', 'failed'))
+           )
            returning reply_id, ${TOOL_CALL_SUMMARY_COLUMNS}`,
           [toolCallId, status, cleanText(result)],
         );

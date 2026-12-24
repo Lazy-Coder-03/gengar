@@ -118,7 +118,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `POST /api/chats/:id/clear` | 204 once the chat is [cleared](#clearing) |
 | `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
-| `GET /api/tool-calls/:id` | 200 and one [step](#steps) with its whole input and result |
+| `GET /api/tool-calls/:id` | 200 and one [step](#steps) with all that is stored of its input and result |
 | `GET /api/facts` | 200 `{ facts }`, oldest first, each `{ id, text, createdAt }`; see [Lasting facts](#lasting-facts) |
 | `POST /api/facts` | takes `{ text }`; 201 `{ id }` |
 | `PUT /api/facts/:id` | takes `{ text }`; 204 once the fact is changed |
@@ -314,14 +314,24 @@ A step is one tool call of a reply. The API calls it a tool call: it is an entry
 | `id` | the step's id |
 | `parentToolCallId` | the `id` of the step this one runs under, or null |
 | `name` | the tool's name, or `compact` for a [compaction](#compacting) |
-| `status` | `running`, `done`, `failed` or `interrupted` (the reply ended first) |
+| `status` | `running`, `done`, `failed`, `interrupted` (the reply ended first) or `taken_back` (the Agent SDK withdrew the step, also after it had finished) |
 | `textPosition` | an index into the reply's `text` as a JavaScript string: `text.slice(0, textPosition)` came before the step |
 | `inputText` | the first 2,000 characters of the input's JSON text, so not always whole JSON |
-| `isInputCut` | true when `inputText` is not all of it |
+| `isInputCut` | true when `inputText` is not all of the stored input |
 | `result` | the first 2,000 characters of the result, or null when there is none |
-| `isResultCut` | true when `result` is not all of it |
+| `isResultCut` | true when `result` is not all of the stored result |
 
-`GET /api/tool-calls/<id>` gives the whole of one step: `{ id, replyId, parentToolCallId, name, status, input, result }`. Here `input` is the value itself, not its JSON text, and `result` is all of the stored text, or null while the step runs and when it was `interrupted`. The answer is the step as it is now.
+Three limits hold for what is stored of a step:
+
+- A name is cut to 200 characters.
+- An input nested deeper than 20 levels is stored as `{ "notStored": "too_deeply_nested" }`, and one whose JSON text is over 100,000 characters as `{ "notStored": "too_large" }`.
+- A result is cut to its first 130,000 characters, and a last line then says how many were left out: `[70000 characters left out]`.
+
+`isInputCut` and `isResultCut` compare with what is stored, not with what the tool was given or gave. So an input that was left out has `isInputCut` false, and is known by its `notStored` field.
+
+A step that is `taken_back` may have run, in part or in full, and its effects are not undone. It keeps the result it had. One taken back before it had a result has none, even when it ran.
+
+`GET /api/tool-calls/<id>` gives all that is stored of one step: `{ id, replyId, parentToolCallId, name, status, input, result }`. Here `input` is the value itself, not its JSON text, and `result` is all of the stored text, or null while the step runs, when it was `interrupted` and when it was `taken_back` before it had a result. The answer is the step as it is now.
 
 With `GENGAR_DEV_NO_LOGIN=1 GENGAR_DEV_REPLY_STEPS=1 npm start` running and one message sent, the first step of a new database is read so. The ids depend on the database:
 
@@ -352,7 +362,7 @@ This is from the reply with `GENGAR_DEV_REPLY_STEPS=1`, with events 3 to 14 left
 
 - `text` holds the next piece of the reply.
 - `tool_call_started` holds a [step](#steps) that has begun, with `status` `running`.
-- `tool_call_finished` holds the same step again, now `done` or `failed`, with its result.
+- `tool_call_finished` holds the same step again, now `done`, `failed` or `taken_back`, with its result if it has one. It comes a second time for a step that is `taken_back` after it was `done` or `failed`.
 - `command_waiting` holds `{ commandId }`: the id of a command that now waits for the user to allow or deny it. It comes once, in the reply that first asked. The same command asked for again while it waits, one stored after its reply ended, and a decision give no event, so the command may no longer wait when a page reads the event again.
 - `finished` is the last event, and the stream ends after it. Its `status` is `done`, `stopped`, `failed` or `interrupted`. A failed reply also has an `error` sentence.
 - Lines that start with `:` are comments. One opens the stream, and one follows every 15 seconds while nothing else is sent.

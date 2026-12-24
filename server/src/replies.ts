@@ -337,7 +337,8 @@ function createContentSaver({
 } {
   /** The store's id of each tool call, by the model's id. */
   const toolCallIds = new Map<string, string>();
-  const finishedCallIds = new Set<string>();
+  /** How each finished tool call ended, by the model's id. */
+  const finishedStatuses = new Map<string, ToolCallFinished['status']>();
   let unsaved = '';
   let savedLength = 0;
   let hasFailed = false;
@@ -390,7 +391,7 @@ function createContentSaver({
     await saveUnlessFailed('The start of a tool call', async () => {
       const parentToolCallId =
         parentCallId === undefined ? undefined : toolCallIds.get(parentCallId);
-      const call = { replyId, parentToolCallId, name, input, textPosition: savedLength };
+      const call = { replyId, callId, parentToolCallId, name, input, textPosition: savedLength };
       const { toolCallId } = await store.startToolCall(call);
       toolCallIds.set(callId, toolCallId);
     });
@@ -398,11 +399,15 @@ function createContentSaver({
 
   async function finishToolCall({ callId, status, result }: ToolCallFinished) {
     const toolCallId = toolCallIds.get(callId);
-    if (toolCallId === undefined || finishedCallIds.has(callId)) return;
+    if (toolCallId === undefined) return;
+    const earlierStatus = finishedStatuses.get(callId);
+    // A finished call can still be taken back, and nothing changes it after that.
+    if (earlierStatus === 'taken_back') return;
+    if (earlierStatus !== undefined && status !== 'taken_back') return;
     await saveWaitingText();
     await saveUnlessFailed('The end of a tool call', async () => {
       await store.finishToolCall({ toolCallId, status, result });
-      finishedCallIds.add(callId);
+      finishedStatuses.set(callId, status);
     });
   }
 

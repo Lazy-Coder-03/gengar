@@ -1424,6 +1424,63 @@ databaseTest('a finished tool call does not change while its reply runs', async 
   }
 });
 
+databaseTest('a tool call taken back keeps the result it had', async () => {
+  for (const status of ['done', 'failed'] as const) {
+    const replyId = await startReply();
+    const toolCallId = await startToolCall(replyId);
+    await store.finishToolCall({ toolCallId, status, result: 'first' });
+    const { finished_at: finishedAt } = await readToolCall(toolCallId);
+
+    expect(await store.finishToolCall({ toolCallId, status: 'taken_back', result: '' })).toBe(3);
+    expect(await readToolCall(toolCallId)).toMatchObject({
+      status: 'taken_back',
+      result: 'first',
+      finished_at: finishedAt,
+    });
+    expect((await readEvents(replyId)).at(-1)).toMatchObject({
+      number: 3,
+      kind: 'tool_call_finished',
+      payload: { id: toolCallId, status: 'taken_back', result: 'first' },
+    });
+  }
+});
+
+databaseTest('a tool call taken back while it runs has no result and stays so', async () => {
+  const replyId = await startReply();
+  const toolCallId = await startToolCall(replyId);
+  await store.finishToolCall({ toolCallId, status: 'taken_back', result: '' });
+  expect(await readToolCall(toolCallId)).toMatchObject({
+    status: 'taken_back',
+    result: null,
+    finished_at: expect.any(Date),
+  });
+
+  const before = await readAllTables();
+  for (const status of ['done', 'taken_back'] as const) {
+    await expect(store.finishToolCall({ toolCallId, status, result: 'late' })).rejects.toThrow(
+      `Tool call ${toolCallId} is taken_back`,
+    );
+  }
+  expect(await readAllTables()).toEqual(before);
+
+  await store.finishReply({ replyId, status: 'done' });
+  expect(await readToolCall(toolCallId)).toMatchObject({ status: 'taken_back' });
+});
+
+databaseTest('a tool call taken back after its reply ended is refused', async () => {
+  const replyId = await startReply();
+  const finishedId = await startToolCall(replyId);
+  await store.finishToolCall({ toolCallId: finishedId, status: 'done', result: 'ok' });
+  const openId = await startToolCall(replyId);
+  await store.finishReply({ replyId, status: 'stopped' });
+  const before = await readAllTables();
+  const takeBack = (toolCallId: string) =>
+    store.finishToolCall({ toolCallId, status: 'taken_back', result: '' });
+  await expect(takeBack(finishedId)).rejects.toThrow(`Reply ${replyId} is stopped`);
+  await expect(takeBack(openId)).rejects.toThrow(`Tool call ${openId} is interrupted`);
+  expect(await readAllTables()).toEqual(before);
+});
+
 databaseTest('an unknown reply or tool call is refused by its id', async () => {
   const chatId = await store.createChat();
   const input = messageIn(chatId);
