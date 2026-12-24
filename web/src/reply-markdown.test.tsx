@@ -416,7 +416,7 @@ test.each([
   expect(reply.querySelectorAll('th, td')).toHaveLength(columns * rows);
 });
 
-test('an arriving reply that can be drawn again is drawn again', () => {
+test('an arriving reply that can be drawn again is drawn again', async () => {
   vi.mocked(console.error).mockImplementation(() => {});
   const { container, rerender } = render(<ReplyMarkdown text="**one**" />);
   const costly = tableOf(50, 101);
@@ -424,7 +424,8 @@ test('an arriving reply that can be drawn again is drawn again', () => {
   expectPlainText(container, costly);
   expectReportedFailure();
   rerender(<ReplyMarkdown text="**two**" />);
-  expect(container.querySelector('strong')?.textContent).toBe('two');
+  // The costly table can take long enough that the next text has to wait.
+  expect((await screen.findByText('two')).tagName).toBe('STRONG');
 });
 
 test('an arriving reply keeps the elements it already has', () => {
@@ -441,6 +442,21 @@ test('a finished reply is not parsed again when the page around it changes', () 
   expect(remarkGfm).toHaveBeenCalledTimes(1);
   rerender(<ReplyMarkdown text="words" />);
   expect(remarkGfm).toHaveBeenCalledTimes(1);
+});
+
+test('while a reply arrives, only its last part is parsed again', () => {
+  const { container, rerender } = render(<ReplyMarkdown text={'one\n\n- two\n\nthree'} />);
+  vi.mocked(remarkGfm).mockClear();
+  rerender(<ReplyMarkdown text={'one\n\n- two\n\nthree four'} />);
+  expect(remarkGfm).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain('three four');
+});
+
+test('the limit for tables is for all of a reply together', () => {
+  vi.mocked(console.error).mockImplementation(() => {});
+  const tables = `${tableOf(50, 60)}\n\n${tableOf(50, 60)}`;
+  expectPlainText(renderReply(tables), tables);
+  expectReportedFailure();
 });
 
 test('numbers in table columns line up', () => {

@@ -3,17 +3,22 @@ import {
   Component,
   type ComponentProps,
   createContext,
+  Fragment,
   memo,
   type ReactNode,
   useContext,
 } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { markdownPieces } from './markdown-pieces.ts';
+import { usePacedText } from './use-paced-text.ts';
 
 type ReplyElement = NonNullable<ExtraProps['node']>;
 type MarkdownNode = { type: string; align?: unknown[] | null; children?: MarkdownNode[] };
 
 const mostTableCells = 5000;
+// The line under a table's header. Other lines can match too, which costs nothing but a lower share.
+const tableRule = /^[^\n]*-[ \t]*:?[ \t]*\|?[ \t]*$/m;
 
 const InsideLink = createContext(false);
 
@@ -38,25 +43,57 @@ const components: Components = {
 };
 
 // A reply can repeat text from anywhere, so nothing in it may run or load by itself.
-export const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: string }) {
+export const ReplyMarkdown = memo(function ReplyMarkdown(props: { text: string }) {
+  const text = usePacedText(props.text);
+  if (hasLongRunOfMarks(text) || opensManyLevels(text)) {
+    return (
+      <div className="reply-markdown">
+        <PlainText text={text} />
+      </div>
+    );
+  }
+  const whole = <MarkdownPiece text={text} mostCells={mostTableCells} />;
   return (
     <div className="reply-markdown">
-      {hasLongRunOfMarks(text) || opensManyLevels(text) ? (
-        <PlainText text={text} />
-      ) : (
-        <PlainTextOnFailure text={text}>
-          <Markdown
-            remarkPlugins={[remarkGfm, refuseLargeTables]}
-            // The way back from a footnote is an address inside the page, which is never a link.
-            remarkRehypeOptions={{ footnoteBackContent: () => '' }}
-            urlTransform={safeAddress}
-            components={components}
-          >
-            {text}
-          </Markdown>
-        </PlainTextOnFailure>
-      )}
+      <Fallback text={text} instead={<PlainText text={text} />}>
+        <Fallback text={text} instead={whole}>
+          <Pieces text={text} />
+        </Fallback>
+      </Fallback>
     </div>
+  );
+});
+
+// Text arrives many times a second, and drawing all of a long reply each time would stop the page.
+function Pieces({ text }: { text: string }) {
+  const pieces = markdownPieces(text);
+  const tableCount = pieces.filter((piece) => tableRule.test(piece)).length;
+  // The limit is for the whole reply. When a piece goes over its share, the reply is drawn whole.
+  // A changed share draws every table again, so it changes only when their number doubles.
+  const share = mostTableCells / 2 ** Math.ceil(Math.log2(Math.max(tableCount, 1)));
+  return pieces.map((piece, index) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: a piece keeps its place while the text grows.
+    <Fragment key={index}>
+      {/* Drawn whole, a reply has this between its blocks too. */}
+      {index > 0 && '\n'}
+      <MarkdownPiece text={piece} mostCells={tableRule.test(piece) ? share : mostTableCells} />
+    </Fragment>
+  ));
+}
+
+type MarkdownPieceProps = { text: string; mostCells: number };
+
+const MarkdownPiece = memo(function MarkdownPiece({ text, mostCells }: MarkdownPieceProps) {
+  return (
+    <Markdown
+      remarkPlugins={[remarkGfm, [refuseLargeTables, mostCells]]}
+      // The way back from a footnote is an address inside the page, which is never a link.
+      remarkRehypeOptions={{ footnoteBackContent: () => '' }}
+      urlTransform={safeAddress}
+      components={components}
+    >
+      {text}
+    </Markdown>
   );
 });
 
@@ -73,7 +110,10 @@ function PlainText({ text }: { text: string }) {
 
 type Attempt = { text: string; failed: boolean };
 
-class PlainTextOnFailure extends Component<{ text: string; children: ReactNode }, Attempt> {
+type FallbackProps = { text: string; instead: ReactNode; children: ReactNode };
+
+/** Shows `instead` when its children cannot be drawn. */
+class Fallback extends Component<FallbackProps, Attempt> {
   override state: Attempt = { text: this.props.text, failed: false };
 
   static getDerivedStateFromError(): Partial<Attempt> {
@@ -86,7 +126,7 @@ class PlainTextOnFailure extends Component<{ text: string; children: ReactNode }
   }
 
   override render() {
-    return this.state.failed ? <PlainText text={this.props.text} /> : this.props.children;
+    return this.state.failed ? this.props.instead : this.props.children;
   }
 }
 
@@ -114,9 +154,9 @@ function opensManyLevels(text: string): boolean {
 }
 
 // Every row is filled up to the header's width, so a short text can make a huge table.
-function refuseLargeTables() {
+function refuseLargeTables(mostCells: number) {
   return (tree: MarkdownNode) => {
-    if (countTableCells(tree) > mostTableCells) throw new Error('The tables are too large to draw');
+    if (countTableCells(tree) > mostCells) throw new Error('The tables are too large to draw');
   };
 }
 
