@@ -214,16 +214,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const { putBack } = list;
   const move = listedChat && list.moves[listedChat.id];
   const isArchived = listedChat !== undefined && listedChat.archivedAt !== null;
-  // Kept until its words change, because the message box moves for each new notice.
+  // One object until its words change, because the message box tells notices apart by identity.
   const archivedNotice = useMemo(() => {
     if (chatId === undefined) return undefined;
     return noticeOfArchivedChat(isArchived, move, login.isReloading, () => {
-      hideNotice();
       say('');
       setPutBackId(chatId);
       putBack(chatId);
     });
-  }, [chatId, isArchived, move, login.isReloading, hideNotice, say, putBack]);
+  }, [chatId, isArchived, move, login.isReloading, say, putBack]);
 
   return (
     <>
