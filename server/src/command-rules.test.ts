@@ -82,6 +82,11 @@ describe('commands that wait', () => {
     'git -C "my reports" clean -fd',
     '"git" -c clean.requireForce=false clean',
     'git --git-dir=reports/.git clean',
+    'GIT -C reports CLEAN -fd',
+    'git 2>/dev/null clean -fd',
+    'git>git.log clean -fd',
+    'git &>git.log clean -fd',
+    'git < /dev/null clean -fd',
   ])('delete: %s', (command) => {
     expect(kindOfCommand(command)).toStrictEqual({
       isSudo: false,
@@ -107,11 +112,66 @@ describe('commands that wait', () => {
     });
   });
 
+  // The shell drops these quotes and backslashes, and then runs the plain word.
   test.each([
+    ['sudo', "s'ud'o ls"],
+    ['sudo', 's"ud"o ls'],
+    ['sudo', 's\\udo ls'],
+    ['sudo', 's\\\nudo ls'],
+    ['sudo', "$'sudo' ls"],
+    ['sudo', "s$'ud'o ls"],
+    ['sudo', 's$"ud"o ls'],
+    ['protected_service', 'dock""er ps'],
+    ['protected_service', "dock''er ps"],
+    ['protected_service', 'dock\\er ps'],
+    ['protected_service', 'dock\\\ner ps'],
+    ['protected_service', "dock$'er' ps"],
+    ['protected_service', 'dock$"er" ps'],
+    ['protected_service', 'DOCK""ER ps'],
+    ['delete', 'r\\m notes.md'],
+    ['delete', '"r"m notes.md'],
+    ['delete', "r'm' notes.md"],
+    ['delete', 'r\\\nm notes.md'],
+    ['delete', "$'rm' notes.md"],
+    ['delete', "r$'m' notes.md"],
+    ['delete', 'r$"m" notes.md'],
+    ['delete', 'find . -del"ete"'],
+    ['delete', 'g"i"t cl\\ean -fd'],
+    ['delete', 'g"i"t -C reports cl\\ean -fd'],
+    ['send', 'm"ai"l someone@example.com'],
+    ['send', "m'ai'l someone@example.com"],
+    ['send', 'ma\\il someone@example.com'],
+    ['send', 'ma\\\nil someone@example.com'],
+    ['send', "ma$'il' someone@example.com"],
+    ['send', 'ma$"il" someone@example.com'],
+  ])('%s, with a quoted word: %j', (waitsBecause, command) => {
+    expect(kindOfCommand(command)).toStrictEqual({
+      isSudo: waitsBecause === 'sudo',
+      protectedService: waitsBecause === 'protected_service' ? 'docker' : null,
+      waitsBecause,
+    });
+  });
+
+  // A backslash at the end of a comment does not join the next line to it.
+  test.each([
+    ['sudo', '# old\\\nsudo ls'],
+    ['protected_service', '# old\\\ndocker ps'],
+    ['delete', '# old\\\nrm notes.md'],
+    ['delete', '# old\\\ngit clean -fd'],
+    ['send', '# old\\\nmail someone@example.com'],
+  ])('%s, after a comment: %j', (waitsBecause, command) => {
+    expect(kindOfCommand(command).waitsBecause).toBe(waitsBecause);
+  });
+
+  test.each([
+    ['r\\m notes.md; s"ud"o ls', true, null, 'sudo'],
+    ['rm notes.md; dock""er ps', false, 'docker', 'protected_service'],
+    ['mail someone@example.com; r\\m notes.md', false, null, 'delete'],
     ['sudo docker rm web | mail someone@example.com', true, 'docker', 'sudo'],
     ['mail someone@example.com; docker rm web', false, 'docker', 'protected_service'],
     ['mail someone@example.com; rm notes.md', false, null, 'delete'],
     ['docker restart n8n', false, 'n8n', 'protected_service'],
+    ['docker restart n"8"n', false, 'n8n', 'protected_service'],
   ])('the first reason of several: %s', (command, isSudo, protectedService, waitsBecause) => {
     expect(kindOfCommand(command)).toStrictEqual({ isSudo, protectedService, waitsBecause });
   });
@@ -143,6 +203,14 @@ describe('commands that do not wait', () => {
     'git -C reports cleanup',
     'legit clean',
     'npm run clean && git --no-pager log',
+    'legit --check && npm run clean',
+    'git --no-pager log unclean',
+    'cd git-tools && npm run clean',
+    'git status > git.log && npm run clean',
+    'echo "a new report" > \'my notes.md\'',
+    "echo 'r' 'm'",
+    'git commit -m "add the \\"summary\\" page"',
+    'npm install \\\n  --save-dev vitest',
   ])('%s', (command) => {
     expect(kindOfCommand(command)).toStrictEqual({
       isSudo: false,
@@ -153,14 +221,28 @@ describe('commands that do not wait', () => {
 });
 
 // Ten times the longest command expected, so a pattern that backtracks goes far over the limit.
-test.each(['git ', 'git -', 'git', ' ', '-', '\\', 'r', 'su_', 'mail_', '-delete_'])(
-  'a long command of %j is read quickly',
-  (part) => {
-    const command = part.repeat(100_000 / part.length);
-    const startedAt = performance.now();
+test.each([
+  'git ',
+  'git -',
+  'git 2',
+  'git',
+  ' ',
+  '1',
+  '-',
+  '\\',
+  '\\\n',
+  '"',
+  '$',
+  "$'",
+  'r',
+  'su_',
+  'mail_',
+  '-delete_',
+])('a long command of %j is read quickly', (part) => {
+  const command = part.repeat(100_000 / part.length);
+  const startedAt = performance.now();
 
-    kindOfCommand(command);
+  kindOfCommand(command);
 
-    expect(performance.now() - startedAt).toBeLessThan(1_000);
-  },
-);
+  expect(performance.now() - startedAt).toBeLessThan(1_000);
+});

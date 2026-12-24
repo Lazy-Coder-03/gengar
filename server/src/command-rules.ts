@@ -14,32 +14,46 @@ const SUDO_WORD = /\b(?:sudo|su|doas|pkexec|run0)\b/i;
 const DELETE_WORD = /\b(?:rm|rmdir|unlink|shred|truncate)\b|-delete\b/i;
 const SEND_WORD = /\b(?:mail|mailx|sendmail|msmtp|mutt)\b/i;
 
-/** Which commands wait for a person. It only reads the text and never runs it. */
+/**
+ * Which commands wait for a person. It only reads the text and never runs it. The rules can be
+ * evaded, for example with a variable or encoded text; the sandbox and auto mode are what hold then.
+ */
 export function kindOfCommand(command: string): {
   isSudo: boolean;
   protectedService: string | null;
   waitsBecause: 'sudo' | 'protected_service' | 'delete' | 'send' | null;
 } {
-  const isSudo = SUDO_WORD.test(command);
-  const lowerCaseCommand = command.toLowerCase();
+  // The shell runs `r\m` as `rm`. The text as written counts too, since removing quotes can join
+  // words that were apart.
+  const texts = [command, withoutQuotes(command)];
+  const isSudo = texts.some((text) => SUDO_WORD.test(text));
+  const lowerCaseTexts = texts.map((text) => text.toLowerCase());
   const protectedService =
-    PROTECTED_SERVICES.find((service) => lowerCaseCommand.includes(service)) ?? null;
+    PROTECTED_SERVICES.find((service) => lowerCaseTexts.some((text) => text.includes(service))) ??
+    null;
 
   if (isSudo) return { isSudo, protectedService, waitsBecause: 'sudo' };
   if (protectedService) return { isSudo, protectedService, waitsBecause: 'protected_service' };
-  if (DELETE_WORD.test(command) || hasGitClean(command)) {
+  if (texts.some((text) => DELETE_WORD.test(text) || hasGitClean(text))) {
     return { isSudo, protectedService, waitsBecause: 'delete' };
   }
-  if (SEND_WORD.test(command)) return { isSudo, protectedService, waitsBecause: 'send' };
+  if (texts.some((text) => SEND_WORD.test(text))) {
+    return { isSudo, protectedService, waitsBecause: 'send' };
+  }
   return { isSudo, protectedService, waitsBecause: null };
 }
 
-function hasGitClean(command: string): boolean {
-  if (/\bgit\W+clean\b/i.test(command)) return true;
+/** The text without quotes, the `$` of `$'...'`, backslashes, and line ends after a backslash. */
+function withoutQuotes(command: string): string {
+  return command.replace(/\\\n?|\$?["']/g, '');
+}
 
-  // Options such as `-C <folder>` can stand between the two words. Two searches instead of one
-  // pattern, which would read the rest of the text again for every `git`.
-  const gitWithOptions = command.search(/\bgit["'\\\s]+-/i);
-  if (gitWithOptions === -1) return false;
-  return /\bclean\b/i.test(command.slice(gitWithOptions));
+function hasGitClean(text: string): boolean {
+  if (/\bgit\s+clean\b/i.test(text)) return true;
+
+  // An option such as `-C <folder>`, or a redirection, can stand between the two words. Two
+  // searches instead of one pattern, which would read the rest of the text again for every `git`.
+  const gitWithMore = text.search(/\bgit(?:\s+-|\s*&?\d*[<>])/i);
+  if (gitWithMore === -1) return false;
+  return /\bclean\b/i.test(text.slice(gitWithMore));
 }
