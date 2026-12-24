@@ -1,0 +1,75 @@
+/* As far apart as the row allows. When large text leaves no room for both, Allow drops below. */
+.decision-buttons-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-24);
+  max-width: 360px;
+}
+
+.decision-buttons-button {
+  flex: none;
+  /* 104 by 48 at the default text size, and larger with the word in it. */
+  width: 6.5rem;
+  height: 3rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-8);
+  font: var(--font-body);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-feedback),
+    color var(--motion-feedback);
+}
+
+.decision-buttons-button[data-decision="allow"] {
+  background: var(--color-link);
+  color: var(--color-page);
+}
+
+.decision-buttons-button[data-decision="deny"] {
+  border: 1px solid var(--color-text-muted);
+  background: transparent;
+  color: var(--color-text);
+}
+
+/* Without a fade: a button must not look ready for a moment longer than it is. */
+.decision-buttons-row .decision-buttons-button[aria-disabled="true"] {
+  border-color: transparent;
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+  transition: none;
+}
+
+/* Hover and pressed go one step towards the text colour. A phone keeps the hover colour after a
+   tap, as if still pressed. The fade stays the base one: a button can become ready under a mouse. */
+@media (hover: hover) {
+  .decision-buttons-button[data-decision="allow"][aria-disabled="false"]:hover {
+    background: color-mix(in srgb, var(--color-link) 85%, var(--color-text));
+  }
+
+  .decision-buttons-button[data-decision="deny"][aria-disabled="false"]:hover {
+    background: var(--color-surface);
+  }
+}
+
+.decision-buttons-button[data-decision="allow"][aria-disabled="false"]:active {
+  background: color-mix(in srgb, var(--color-link) 75%, var(--color-text));
+  transition: background-color var(--motion-instant);
+}
+
+.decision-buttons-button[data-decision="deny"][aria-disabled="false"]:active {
+  background: var(--color-selected);
+  transition: background-color var(--motion-instant);
+}
+
+/* Room for two lines, so that the row is as high with a sentence as without one. */
+.decision-buttons-sentence {
+  display: flex;
+  align-items: center;
+  min-height: max(44px, 3rem);
+  margin: var(--space-8) 0 0;
+  color: var(--color-text-muted);
+}
