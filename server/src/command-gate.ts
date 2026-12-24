@@ -12,9 +12,10 @@ const MEMBER_NAME_CHARACTERS_LIMIT = 50;
 
 // The user decides on the text the page shows. These characters are not seen there, or change how
 // the text around them looks. U+3164, for example, is a letter that shows nothing. A blank such as
-// U+00A0 looks like a space, but the shell reads it as part of a word.
+// U+00A0 looks like a space, but the shell reads it as part of a word. How a private-use or an
+// unassigned character looks depends on the fonts of the device.
 export const UNSHOWN_CHARACTER =
-  /(?![\n\t ])[\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]/u;
+  /(?![\n\t ])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]/u;
 
 const ACCEPTED_MEMBERS = new Set(['command', 'description', 'timeout']);
 const MEMBERS_TEXT = '`command`, `description` and `timeout` only';
