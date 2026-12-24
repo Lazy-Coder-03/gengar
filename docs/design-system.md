@@ -111,19 +111,19 @@ Files are in `web/src/`, set by the plan. No component library.
 - **Ledge** — message field, its notice and the Send/Stop button; holds the lamp.
 - **Main button** — Send, Sending, Stop, Stopping, always 96 by 44 in the same place. Send is `lamp` when it can be pressed; every other state is `ledge-quiet`.
 - **Sent message** — the owner's words as plain text on `sent`, to the right, at most 85 % wide.
-- **Reply** — Markdown straight on the page at full column width, no bubble, no avatar, no name.
+- **Reply** — Markdown straight on the page at full column width, no bubble, no avatar, no name. A link whose text does not name its site is followed by the host, or by who gets the mail, in brackets in `text-muted`. A reply too complex to format shows as plain text under one sentence in `text-muted`.
 - **Status line** — one sentence under a reply: working, stopped, failed, cut off, connection lost.
 - **Notice** — why something did not happen, beside the control it concerns, with the alert mark. Used in place of toasts.
 - **Chat list** — name, New chat, rows. One component, in a modal `<dialog>` below 900 px and in a column above.
-- **Quiet button** — `selected` background, `text`, weight 500: Try again, Go to latest.
+- **Quiet button** — `selected` background, `text`, weight 500: Try again, Go to latest. On the ledge: `ledge-quiet`, `ledge-text`.
 
-Every control: hover and pressed go one step up in background; focus-visible is a 2 px ring, 2 px away, `link` on the page and `ledge-text` on the ledge; a control that cannot be used keeps its text above 4.5:1.
+Every control: hover and pressed go one step up in background; focus-visible is a 2 px ring, 2 px away, `link` on the page and `ledge-text` on the ledge (the message field has its ring at its edge, 8 px from the text); a control that cannot be used keeps its text above 4.5:1.
 
 **Copy:** plain sentences: what happened, then what to do. Buttons name the act and keep that name throughout. The page calls things "chat", "message" and "reply".
 
 ## Libraries
 
-None for UI yet. Accepted libraries are listed in `.idleflow/conventions.md` "Stack decisions".
+No component library. Replies are drawn by `react-markdown` with `remark-gfm`. Accepted libraries are listed in `.idleflow/conventions.md` "Stack decisions".
 
 ## Looks this project avoids
 
