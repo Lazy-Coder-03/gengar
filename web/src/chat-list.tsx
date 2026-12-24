@@ -128,7 +128,8 @@ function useKeptFocus() {
     const lost = lostRef.current;
     const row = rowRef.current;
     lostRef.current = null;
-    // Removing the focused control leaves the focus on the body. Anywhere else, the owner has it.
+    // A removed control leaves the focus on the body. React's development mode also runs the note
+    // for a part that stays, and then the owner may have the focus elsewhere by now.
     if (!lost || !row || document.activeElement !== document.body) return;
     const successor = row.querySelector<HTMLElement>(
       `[data-place="${lost.place}"] :is(a, button, [tabindex])`,
