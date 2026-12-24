@@ -1,5 +1,7 @@
 import type {
+  HookInput,
   Options,
+  PermissionResult,
   Query,
   query as queryAgent,
   SDKAssistantMessage,
@@ -9,13 +11,17 @@ import type {
   SDKResultMessage,
   SDKUserMessage,
   SDKUserMessageReplay,
+  SyncHookJSONOutput,
 } from '@anthropic-ai/claude-agent-sdk';
+import { sandboxSettings } from './sandbox.ts';
 
 // Each message reads the whole chat again, so this bounds what one costs. The agent compacts by
 // itself a little below it, and left alone only near a million tokens.
 const COMPACT_WINDOW_TOKENS = 200_000;
 const CONTEXT_LIMIT_MILLISECONDS = 1_000;
 const STOP_LIMIT_MILLISECONDS = 5000;
+// The database is asked within this time. Past it the agent does not run the command.
+const COMMAND_HOOK_LIMIT_SECONDS = 15;
 
 // The model writes the name and the input, and a command the result. Without limits a single call
 // could be too much to store, and so fail its whole reply.
@@ -56,6 +62,19 @@ export type ModelChoice = {
 
 export type ModelFile = { name: string; mediaType: string; bytes: Buffer };
 
+/** A command the agent wants to run. `callId` is the model's own id of the call. */
+export type CommandRequest = { callId: string; input: unknown };
+
+/** `check` leaves the decision to auto mode, and `wait` leaves it to a person. */
+export type CommandVerdict =
+  { verdict: 'run' | 'check' | 'wait' } | { verdict: 'refuse'; message: string };
+
+export type CommandGate = {
+  before(request: CommandRequest): Promise<CommandVerdict>;
+  /** Gives the sentence the model is told. The command itself does not run in this call. */
+  wait(request: CommandRequest): Promise<string>;
+};
+
 /** Aborting `signal` is the request to stop. */
 export type ModelCall = ModelChoice & {
   sessionId?: string;
@@ -66,6 +85,8 @@ export type ModelCall = ModelChoice & {
   isCompaction?: boolean;
   /** Takes the place of Gengar's own instructions, for a small call beside the chats. It leaves no session. */
   sideCallInstructions?: string;
+  /** Decides on each command. Without it none runs. */
+  commandGate?: CommandGate;
   signal: AbortSignal;
 };
 
@@ -125,13 +146,16 @@ type SeenToolCalls = {
   byMessage: Map<string, string[]>;
 };
 
-export function createAgentModel(input: {
-  query: typeof queryAgent;
+type AgentSettings = {
   apiKey: string;
   configDirectory: string;
   path: string;
   home: string;
-}): Model {
+  /** Lets the agent run commands. Without it the agent has no tool. */
+  commands?: { workDirectory: string; secretDirectories: string[] };
+};
+
+export function createAgentModel(input: AgentSettings & { query: typeof queryAgent }): Model {
   return {
     async *reply(call) {
       if (call.signal.aborted) return { status: 'stopped' };
@@ -259,8 +283,8 @@ async function readContextUse(messages: Query): Promise<ContextUse | undefined> 
   }
 }
 
-function agentOptions(
-  input: { apiKey: string; configDirectory: string; path: string; home: string },
+export function agentOptions(
+  input: AgentSettings,
   call: ModelCall,
   abortController: AbortController,
 ): Options {
@@ -293,7 +317,98 @@ function agentOptions(
   };
   if (call.sideCallInstructions !== undefined) options.persistSession = false;
   if (call.sessionId !== undefined) options.resume = call.sessionId;
-  return options;
+  if (input.commands === undefined || call.sideCallInstructions !== undefined) return options;
+
+  const { workDirectory, secretDirectories } = input.commands;
+  const gate = call.commandGate;
+  return {
+    ...options,
+    tools: ['Bash'],
+    permissionMode: 'auto',
+    sandbox: sandboxSettings({ secretDirectories, configDirectory: input.configDirectory }),
+    cwd: workDirectory,
+    // A command left in the background would run on after its reply and its time limit.
+    env: { ...options.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' },
+    hooks: {
+      PreToolUse: [
+        {
+          hooks: [(hookInput) => decideBeforeTool(hookInput, gate)],
+          // The agent's default runs the command when its hook fails.
+          onFailure: 'block',
+          timeout: COMMAND_HOOK_LIMIT_SECONDS,
+        },
+      ],
+    },
+    canUseTool: (toolName, toolInput, { toolUseID }) =>
+      refuseForNow(toolName, { callId: toolUseID, input: toolInput }, gate),
+  };
+}
+
+/** The agent asks this before every tool call. Only a known verdict of the gate lets one go on. */
+async function decideBeforeTool(
+  hookInput: HookInput,
+  gate: CommandGate | undefined,
+): Promise<SyncHookJSONOutput> {
+  if (hookInput.hook_event_name !== 'PreToolUse' || hookInput.tool_name !== 'Bash') {
+    return toolDecision('deny', 'Only the Bash tool can be used here');
+  }
+  if (gate === undefined) return toolDecision('deny', 'No command can run in this reply');
+  try {
+    const decision = await gate.before({
+      callId: hookInput.tool_use_id,
+      input: hookInput.tool_input,
+    });
+    if (decision.verdict === 'run') return toolDecision('allow');
+    if (decision.verdict === 'wait') return toolDecision('ask');
+    if (decision.verdict === 'refuse') return toolDecision('deny', decision.message);
+    // Without a decision here, auto mode checks the command itself.
+    if (decision.verdict === 'check') return {};
+    console.error('The command gate gave an unknown verdict');
+  } catch {
+    // The error itself stays out of the log, because its text can hold the command.
+    console.error('The command gate failed before a command');
+  }
+  return toolDecision('deny', 'The command was not run, because it could not be checked');
+}
+
+function toolDecision(
+  permissionDecision: 'allow' | 'ask' | 'deny',
+  permissionDecisionReason?: string,
+): SyncHookJSONOutput {
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision,
+      permissionDecisionReason,
+    },
+  };
+}
+
+/**
+ * The agent's own permission prompt. It never allows: an approved command runs when a later call
+ * makes it again, and the gate then lets it through.
+ */
+async function refuseForNow(
+  toolName: string,
+  request: CommandRequest,
+  gate: CommandGate | undefined,
+): Promise<PermissionResult> {
+  if (toolName !== 'Bash') {
+    return { behavior: 'deny', message: 'Only the Bash tool can be used here' };
+  }
+  if (gate === undefined) {
+    return { behavior: 'deny', message: 'No command can run in this reply' };
+  }
+  try {
+    return { behavior: 'deny', message: await gate.wait(request) };
+  } catch {
+    // The error itself stays out of the log, because its text can hold the command.
+    console.error('The command gate failed to make a command wait');
+    return {
+      behavior: 'deny',
+      message: 'The command was not run, and it could not be put up for approval',
+    };
+  }
 }
 
 function messageContent(call: ModelCall): UserContent {
