@@ -1,17 +1,27 @@
 import { act, renderHook } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
-import { noticeOfArchivedChat, useArchivedNotice } from './archived-notice.ts';
+import { noticeOfArchivedChat, useArchivedNotice, useMovesUnderWay } from './archived-notice.ts';
 import type { Move } from './loaded-chats.ts';
 import type { ChatSummary } from './types.ts';
 
 const ARCHIVED = 'This chat is archived. A new message puts it back in the list.';
 
-function noticeOf(isArchived: boolean, move?: Move, isReloading = false) {
+const ARCHIVED_HERE = 'Archived. A new message puts this chat back in the list.';
+
+function noticeOf(
+  isArchived: boolean,
+  move?: Move,
+  { isReloading = false, wasArchivedHere = false, retried = false, isFromMenu = false } = {},
+) {
   const notice = noticeOfArchivedChat({
     isArchived,
+    wasArchivedHere,
+    isStatusLineFree: true,
     move,
     isReloading,
-    pressedLabel: 'Try again',
+    pressedLabel: isFromMenu ? undefined : 'Try again',
+    retriedFailure: retried ? { kind: 'no-connection' } : undefined,
+    onArchive() {},
     onPutBack() {},
   });
   if (!notice) return undefined;
@@ -20,6 +30,11 @@ function noticeOf(isArchived: boolean, move?: Move, isReloading = false) {
 }
 
 const failed = (failure: Move['failure']): Move => ({ act: 'put-back', step: 'failed', failure });
+const notArchived = (failure: Move['failure']): Move => ({
+  act: 'archive',
+  step: 'failed',
+  failure,
+});
 
 test.each<[string, boolean, Move | undefined, unknown]>([
   ['a chat in the main list', false, undefined, undefined],
@@ -61,7 +76,75 @@ test.each<[string, boolean, Move | undefined, unknown]>([
 
 test('a page that is about to load anew tells no failure', () => {
   const words = [ARCHIVED, 'plain', 'Try again', 'Putting back'];
-  expect(noticeOf(true, failed({ kind: 'login-ended' }), true)).toEqual(words);
+  expect(noticeOf(true, failed({ kind: 'login-ended' }), { isReloading: true })).toEqual(words);
+  const archive = notArchived({ kind: 'login-ended' });
+  const asked = [ARCHIVED_HERE, 'plain', 'Undo', undefined];
+  expect(noticeOf(false, archive, { isReloading: true })).toEqual(asked);
+});
+
+const here = { wasArchivedHere: true };
+const retried = { retried: true };
+
+test.each<[string, boolean, Move | undefined, Parameters<typeof noticeOf>[2], unknown]>([
+  ['a chat archived here', true, undefined, here, [ARCHIVED_HERE, 'plain', 'Undo', undefined]],
+  [
+    'a chat archived here, after its answer',
+    true,
+    { act: 'archive', step: 'done' },
+    here,
+    [ARCHIVED_HERE, 'plain', 'Undo', undefined],
+  ],
+  [
+    'an Undo pressed in the menu',
+    true,
+    { act: 'put-back', step: 'asking' },
+    { wasArchivedHere: true, isFromMenu: true },
+    [ARCHIVED_HERE, 'plain', 'Undo', 'Putting back'],
+  ],
+  [
+    'a first try to archive',
+    false,
+    { act: 'archive', step: 'asking' },
+    here,
+    [ARCHIVED_HERE, 'plain', 'Undo', undefined],
+  ],
+  [
+    'a second try to archive',
+    false,
+    { act: 'archive', step: 'asking' },
+    retried,
+    ['Not archived: no connection to the server.', undefined, 'Try again', 'Archiving'],
+  ],
+  [
+    'an archive without a connection',
+    false,
+    notArchived({ kind: 'no-connection' }),
+    here,
+    ['Not archived: no connection to the server.', undefined, 'Try again', undefined],
+  ],
+  [
+    'a refused archive',
+    false,
+    notArchived({ kind: 'refused', status: 500, sentence: 'The server is busy' }),
+    here,
+    ['Not archived. The server is busy.', undefined, 'Try again', undefined],
+  ],
+  [
+    'an archive with an ended login',
+    false,
+    notArchived({ kind: 'login-ended' }),
+    here,
+    ['Not archived. Your login has ended.', undefined, undefined, undefined],
+  ],
+  [
+    'a chat another device archived before the answer came',
+    true,
+    notArchived({ kind: 'no-connection' }),
+    here,
+    [ARCHIVED_HERE, 'plain', 'Undo', undefined],
+  ],
+])('the notice of %s', (_name, isArchived, move, how, notice) => {
+  expect(noticeOf(isArchived, move, how)).toEqual(notice);
 });
 
 test('a Put back pressed while another one ends is not forgotten', () => {
@@ -88,7 +171,10 @@ test('a Put back pressed while another one ends is not forgotten', () => {
     settleMoves: vi.fn(),
   };
   const { result, rerender } = renderHook(
-    ({ chatId, list }) => useArchivedNotice(chatId, list, status, false),
+    ({ chatId, list }) => {
+      const underWay = useMovesUnderWay(chatId, list, status, false);
+      return useArchivedNotice(chatId, list, underWay, status.words, false);
+    },
     { initialProps: { chatId: '4', list } },
   );
   // The press and its request are one step.
@@ -103,6 +189,7 @@ test('a Put back pressed while another one ends is not forgotten', () => {
     ...list,
     chats: [chatOf('4', null)],
     archivedChats: [chatOf('5', archivedAt)],
+    moves: { 4: { act: 'put-back', step: 'done' } } as Record<string, Move>,
   };
   list.settleMoves.mockImplementationOnce(() => {
     result.current?.action?.onPress();

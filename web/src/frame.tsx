@@ -6,6 +6,7 @@ type FrameProps = {
   title?: string;
   isNewChat: boolean;
   announcement: string;
+  menuButton?: ReactNode;
   chatListColumn: ReactNode;
   ledge: ReactNode;
   onOpenChatList(): void;
@@ -74,6 +75,7 @@ export function Frame(props: FrameProps) {
             <h1 className="frame-title">
               <bdi>{heading}</bdi>
             </h1>
+            {props.menuButton}
             {!isNewChat && (
               <button type="button" className="frame-new-chat" onClick={props.onNewChat}>
                 New chat

@@ -51,6 +51,19 @@ test('an existing chat whose title is not known yet is headed Chat', () => {
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Chat');
 });
 
+test('the menu button follows the title', () => {
+  render(frame({ menuButton: <button type="button">Menu for this chat</button> }));
+  const heading = screen.getByRole('heading', { level: 1 });
+  const menuButton = screen.getByRole('button', { name: 'Menu for this chat' });
+  expect(heading.nextElementSibling).toBe(menuButton);
+  expect(menuButton.nextElementSibling).toBe(screen.getByRole('button', { name: 'New chat' }));
+});
+
+test('the title takes no more room than its words, and New chat stays at the right', () => {
+  expect(styleRule('.frame-title')).toContain('flex: 0 1 auto;');
+  expect(styleRule('.frame-new-chat:last-child')).toContain('margin-left: auto;');
+});
+
 test('the glyph button opens the chat list', () => {
   const onOpenChatList = vi.fn();
   render(frame({ onOpenChatList }));
@@ -155,6 +168,14 @@ test('the frame follows the visible area out of the clip of the body', () => {
   expect(rule).toContain('position: fixed;');
   expect(rule).toContain('inset: var(--app-top, 0px) 0 auto;');
   expect(rule).toContain('height: var(--app-height, 100dvh);');
+});
+
+test('a long title is cut where its direction starts, at the end of the name', () => {
+  const rule = styleRule('.frame-title bdi');
+  expect(rule).toContain('display: block;');
+  expect(rule).toContain('overflow: hidden;');
+  expect(rule).toContain('text-overflow: ellipsis;');
+  expect(rule).toContain('white-space: nowrap;');
 });
 
 test('the title has the width of the reading column at every text size', () => {

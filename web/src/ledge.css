@@ -65,6 +65,11 @@
   color: var(--color-text);
 }
 
+/* A quick answer comes before the box has begun to grow. */
+.ledge-notice[data-delayed] {
+  animation: ledge-notice-grow var(--motion-feedback) 200ms backwards;
+}
+
 .ledge-notice[data-in-place] {
   animation: none;
 }
@@ -100,6 +105,17 @@
   min-width: 60%;
 }
 
+.ledge-notice-sentence {
+  position: relative;
+}
+
+.ledge-notice-while-asked {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: var(--color-text-muted);
+}
+
 /* Wide enough for a busy word, and at the bottom right whatever the sentence, so that the button
    stays in its place when a press changes the notice. */
 .ledge-notice .quiet-button {
@@ -118,6 +134,11 @@
   background: var(--color-selected);
   color: var(--color-text-muted);
   cursor: default;
+}
+
+.ledge-notice-sentence[data-asked] .ledge-notice-words,
+.ledge-notice-sentence[data-asked] ~ .quiet-button {
+  visibility: hidden;
 }
 
 /* A quick answer passes without the busy word. Only the opacity changes, because a screen reader

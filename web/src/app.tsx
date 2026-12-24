@@ -1,9 +1,10 @@
 import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useArchivedNotice } from './archived-notice.ts';
+import { useArchivedNotice, useMovesUnderWay } from './archived-notice.ts';
 import { useChatAddress } from './chat-address.ts';
 import { ChatList, ChatListDrawer, type ChatListView } from './chat-list.tsx';
-import { firstWordsOf, ownName } from './chat-name.ts';
+import { ChatMenu, ChatMenuButton } from './chat-menu.tsx';
+import { chatName, firstWordsOf, ownName } from './chat-name.ts';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
 import { useLoadedChats } from './loaded-chats.ts';
@@ -25,12 +26,23 @@ const LOGIN_ENDED: Notice = {
   action: { label: 'Log in again', onPress: () => location.reload() },
 };
 
+type ChatMenuState = {
+  // As the chat was when the menu opened, so that a press does what the owner read.
+  chat: ComponentProps<typeof ChatMenu>['chat'];
+  isOpen: boolean;
+};
+
 type AppProps = { api: Api; openReplyStream: OpenReplyStream; drafts: Drafts };
 
 export function App({ api, openReplyStream, drafts }: AppProps) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   // Held here, because the column and the drawer show the same view.
   const [listView, setListView] = useState<ChatListView>('chats');
+  // One for the page. It stays after it closes, to be seen leaving.
+  const [menu, setMenu] = useState<ChatMenuState>();
+  const closeMenu = useCallback(() => {
+    setMenu((before) => before && { ...before, isOpen: false });
+  }, []);
   const login = useEndedLogin();
   const { hideNotice } = login;
   const { chatId, openChat, openNewChat, replaceWithChat, forgetLastChat } = useChatAddress();
@@ -49,7 +61,16 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   });
   const { settleMoves } = list;
   const statusLine = useStatusLine(chat.chatKey, chat.announcement);
-  const archivedNotice = useArchivedNotice(chatId, list, statusLine, login.isReloading);
+  // The message box shows one notice, and these come before the archived one.
+  const otherNotice = login.notice ?? chat.notice;
+  const moves = useMovesUnderWay(chatId, list, statusLine, otherNotice !== undefined);
+  const archivedNotice = useArchivedNotice(
+    chatId,
+    list,
+    moves,
+    statusLine.words,
+    login.isReloading,
+  );
 
   // On a phone the keyboard would cover a reply that is being read.
   useEffect(() => {
@@ -60,12 +81,13 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   useEffect(() => {
     function leaveChat() {
       setIsDrawerOpen(false);
+      closeMenu();
       hideNotice();
       settleMoves();
     }
     window.addEventListener('popstate', leaveChat);
     return () => window.removeEventListener('popstate', leaveChat);
-  }, [hideNotice, settleMoves]);
+  }, [closeMenu, hideNotice, settleMoves]);
 
   useEffect(() => {
     if (chat.state === 'missing') forgetLastChat();
@@ -88,6 +110,16 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     hideNotice();
     settleMoves();
     openChat(id);
+  }
+
+  function openMenu(id: string) {
+    const isArchived = Boolean(listedChat?.archivedAt);
+    setMenu({ chat: { id, name: chatName(namedBy), isArchived }, isOpen: true });
+  }
+
+  function moveFromMenu(id: string, act: 'archive' | 'put-back') {
+    hideNotice();
+    moves.press(id, { act });
   }
 
   function startNewChat() {
@@ -190,6 +222,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         title={ownName(namedBy)}
         isNewChat={chatId === undefined}
         announcement={statusLine.words}
+        menuButton={
+          chatId !== undefined && (
+            <ChatMenuButton
+              label="Menu for this chat"
+              isOpen={menu?.isOpen === true}
+              onOpen={() => openMenu(chatId)}
+            />
+          )
+        }
         chatListColumn={chatList}
         ledge={
           <Ledge
@@ -199,7 +240,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
             phase={chat.phase}
             connectionLost={chat.connectionLost}
             canSend={chat.canSend}
-            notice={login.notice ?? chat.notice ?? archivedNotice}
+            notice={otherNotice ?? archivedNotice}
             onSend={send}
             onStop={stop}
           />
@@ -214,6 +255,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       <ChatListDrawer open={isDrawerOpen} onClose={() => setIsDrawerOpen(false)}>
         {chatList}
       </ChatListDrawer>
+      {menu && (
+        <ChatMenu
+          open={menu.isOpen}
+          chat={menu.chat}
+          onArchive={() => moveFromMenu(menu.chat.id, 'archive')}
+          onPutBack={() => moveFromMenu(menu.chat.id, 'put-back')}
+          onClose={closeMenu}
+        />
+      )}
     </>
   );
 }

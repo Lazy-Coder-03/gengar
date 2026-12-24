@@ -340,7 +340,9 @@ test('notice: an alert with the mark and its action as a quiet button', () => {
   expect(alert.textContent).toContain('Your login has ended.');
   expect(alert.querySelector('svg')).not.toBeNull();
   // The stylesheet wraps a long sentence by this class.
-  expect(screen.getByText('Your login has ended.').className).toBe('ledge-notice-sentence');
+  expect(
+    screen.getByText('Your login has ended.').closest('.ledge-notice-sentence'),
+  ).not.toBeNull();
   const action = screen.getByRole<HTMLButtonElement>('button', { name: 'Log in again' });
   expect(action.className).toBe('quiet-button');
   // A submit button would reload the page.
@@ -523,4 +525,23 @@ test('notice: each one closes for its whole time', () => {
   expect(closingNotice()?.textContent).toBe('Not stopped.');
   wait(1);
   expect(closingNotice()).toBeNull();
+});
+
+test('a notice with words for while it is asked grows after a moment, but not in place', () => {
+  const asked: Notice = { text: 'Archived.', tone: 'plain', textWhileAsked: 'Archiving' };
+  const { change } = renderLedge();
+  change({ notice: asked });
+  const notice = document.querySelector<HTMLElement>('.ledge-notice');
+  expect(notice?.dataset.delayed).toBe('true');
+  expect(notice?.querySelector('.ledge-notice-while-asked')?.textContent).toBe('Archiving');
+  // The stylesheet hides the result and the button by this mark.
+  expect(notice?.querySelector<HTMLElement>('.ledge-notice-sentence')?.dataset.asked).toBe('true');
+  // Its answer takes the words in the box that is growing.
+  change({ notice: { text: 'Archived.', tone: 'plain' } });
+  expect(document.querySelector('.ledge-notice')).toBe(notice);
+  expect(notice?.dataset.delayed).toBe('true');
+  expect(notice?.querySelector('.ledge-notice-while-asked')).toBeNull();
+
+  change({ chatKey: '2', notice: asked });
+  expect(document.querySelector<HTMLElement>('.ledge-notice')?.dataset.inPlace).toBe('true');
 });

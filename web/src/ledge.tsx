@@ -39,7 +39,7 @@ export function Ledge(props: LedgeProps) {
   const isStopButton = phase === 'running' || phase === 'stopping';
   const ignoresPresses = useIgnoredAfterChange(isStopButton);
   const word = useButtonWord(phase);
-  const { closingNotice, isInPlace } = useNoticeMotion(notice, props.chatKey);
+  const { closingNotice, isInPlace, isDelayed } = useNoticeMotion(notice, props.chatKey);
   const isAlert = notice !== undefined && notice.tone !== 'plain';
 
   function pressButton() {
@@ -87,6 +87,8 @@ export function Ledge(props: LedgeProps) {
               className="ledge-notice"
               data-tone={notice.tone}
               data-in-place={isInPlace || undefined}
+              data-delayed={isDelayed || undefined}
+              aria-live={notice.isSaidByStatusLine ? 'off' : undefined}
               role={isAlert ? 'alert' : undefined}
             >
               <NoticeContents notice={notice} />
@@ -136,7 +138,15 @@ function NoticeContents({ notice }: { notice: Notice }) {
     <div className="ledge-notice-clip">
       <div className="ledge-notice-content">
         {notice.tone !== 'plain' && <AlertMark />}
-        <span className="ledge-notice-sentence">{notice.text}</span>
+        <span
+          className="ledge-notice-sentence"
+          data-asked={notice.textWhileAsked !== undefined || undefined}
+        >
+          <span className="ledge-notice-words">{notice.text}</span>
+          {notice.textWhileAsked && (
+            <span className="ledge-notice-while-asked">{notice.textWhileAsked}</span>
+          )}
+        </span>
         {notice.action && <NoticeButton {...notice.action} />}
       </div>
     </div>
@@ -166,7 +176,13 @@ function NoticeButton({ label, onPress, busyWord }: NonNullable<Notice['action']
 // its room and does not grow from nothing, or the ledge would drop and rise again. The notice of
 // another chat takes the room of the one before in the same way.
 function useNoticeMotion(notice: Notice | undefined, chatKey: string) {
-  const [shown, setShown] = useState({ chatKey, now: notice, last: notice, isInPlace: false });
+  const [shown, setShown] = useState({
+    chatKey,
+    now: notice,
+    last: notice,
+    isInPlace: false,
+    isDelayed: false,
+  });
   if (notice !== shown.now || chatKey !== shown.chatKey) {
     const isNewElement = shown.now === undefined || chatKey !== shown.chatKey;
     const appears = notice !== undefined && isNewElement;
@@ -175,6 +191,8 @@ function useNoticeMotion(notice: Notice | undefined, chatKey: string) {
       now: notice,
       last: notice ?? shown.last,
       isInPlace: appears ? shown.last !== undefined : shown.isInPlace,
+      // Kept when the words change, or the growth would start again or be skipped.
+      isDelayed: appears ? notice.textWhileAsked !== undefined : shown.isDelayed,
     });
   }
 
@@ -188,7 +206,11 @@ function useNoticeMotion(notice: Notice | undefined, chatKey: string) {
     return () => clearTimeout(timer);
   }, [isClosing]);
 
-  return { closingNotice: isClosing ? shown.last : undefined, isInPlace: shown.isInPlace };
+  return {
+    closingNotice: isClosing ? shown.last : undefined,
+    isInPlace: shown.isInPlace,
+    isDelayed: shown.isDelayed,
+  };
 }
 
 // A double tap on Send must not press Stop, and a late Stop must not send half a message.

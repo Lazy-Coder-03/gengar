@@ -63,7 +63,7 @@ CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, against the backgr
 | `link` | `#b896f4` | the violet. Page 8.0, surface 7.4, selected 6.4, line 5.2. As a fill under words in `page`: 8.0, hovered 8.9 (85 % `link`, 15 % `text`), pressed 9.6 (75 %) |
 | `danger` | `#f7c55c` | amber. Page 12.0, surface 11.1 |
 | `point` | `#e8364e` | the red. Page 4.6; beside `link` 1.7, so it is never told from violet by colour alone but by its shape and its movement |
-| `scrim` | `rgb(6 3 10 / 0.64)` | behind the drawer on a phone and behind a dialog about a chat |
+| `scrim` | `rgb(6 3 10 / 0.64)` | behind the drawer on a phone and behind a dialog about a chat, but for the chat menu from 900 px |
 
 **Where violet is allowed** (`violet-accent`, fixed by `docs/design.md`), and nowhere else:
 
@@ -88,12 +88,12 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 ## Shape and depth
 
-- Radius: 0 for the drawer, 4 for inline code and skeletons, 8 for buttons, rows and code blocks, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
+- Radius: 0 for what is attached to the screen's edge (the drawer, the chat menu on a phone), 4 for inline code and skeletons, 8 for buttons, rows, code blocks and the chat menu from 900 px, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
 - Depth by surface colour only. No shadows, no blur. The scrim is the one overlay.
 - **One glow** (`neon-glow`), because it shows a state: around Send while a message is ready, `0 0 18px` of `link` at 45 %. Nothing else glows.
-- Borders: 1 px `edge` around the message box, New chat, Deny and a dialog about a chat, and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the chat list and of a command box.
+- Borders: 1 px `edge` around the message box, New chat, Deny and a dialog about a chat (at the top only for a sheet), and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the chat list and of a command box.
 - A command card is two rules and no fill, so the command box in it is the only box and the command gets the full column.
-- Icons: only the chat list glyph and the alert mark, drawn as inline SVG with round 2 px strokes. Every other control is a word: what folds says Show or Hide. A later icon set needs its own decision.
+- Icons: only the chat list glyph and the alert mark, drawn as inline SVG with round 2 px strokes, and three filled dots of radius 1.75 in `text-muted` for the menu of one chat. Every other control is a word: what folds says Show or Hide. A later icon set needs its own decision.
 
 ## Motion
 
@@ -109,7 +109,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 - Only `transform` and `opacity` move, except the height of a notice, of opened parts, of an entry that is removed and of a message taken back. In those the contents stand still and are uncovered.
 - **Commands and cards never slide**, are never uncovered bit by bit on their own, and Deny and Allow never change place or size. A command's box opens at once, and a card fades in at its full height. A list that holds decision buttons never glides, whether they are in view or not: it places itself at once. A glide would carry Allow under a finger, and would look like the owner scrolling.
-- Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision and the 400 ms after a dialog about a chat (`chat-dialog.tsx`) opens or closes, when a click and an Enter count nowhere.
+- Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision and the 400 ms after a dialog about a chat (`chat-dialog.tsx`) opens or closes, when a click and an Enter count nowhere, and the 400 ms after Undo takes the place of Try again.
 
 **From Send to the reply.** The press takes the words out of the message box and puts them in the chat: they rise 24 px and fade in over `arrive`. The reply's row with the working line follows 80 ms later and rises 12 px. When the server accepts, nothing on the page moves. A message that was not sent fades out over `exit` and gives its room back meanwhile, so what is above follows without a jump, but at once in a list that holds decision buttons. Its words are back in the box at once, below a text that another tab wrote meanwhile.
 
@@ -163,7 +163,8 @@ Files are in `web/src/`. No component library.
 - **Reply** — Markdown straight on the page at full column width, no bubble, no avatar, no name. A link whose text does not name its site is followed by the host, or by who gets the mail, in brackets in `text-muted`. A reply too complex to format shows as plain text under one sentence in `text-muted`.
 - **Working line** (`working-line.tsx`) — see Motion.
 - **Status line** — one sentence under a reply: stopped, failed, cut off, connection lost.
-- **Notice** — why something did not happen, beside the control it concerns, with the alert mark. A plain one tells how the chat stands, such as archived, in `text` without the mark; a button whose act is under way says so after 200 ms. Used in place of toasts.
+- **Notice** — why something did not happen, beside the control it concerns, with the alert mark. A plain one tells how the chat stands, such as archived, in `text` without the mark; a button whose act is under way says so after 200 ms. One whose result is not there yet, such as **Archiving**, grows only then, that word in `text-muted` where the result will stand. Used in place of toasts.
+- **Chat menu** (`chat-menu.tsx`) — the three dots after the title, and their dialog: the chat's name, Close, and Archive or Put back. A sheet at the bottom edge below 900 px; from there 240 wide at its button, without a scrim.
 - **Chat list** — name, New chat, rows, and at the foot the row button Archived, which puts the Archived view (Back, its heading, the archived rows) in the same panel. One component, in a modal `<dialog>` below 900 px and in a column above.
 - **Step line** — one line in plain words for neighbouring steps of the same kind, or for a run of more than three such lines; full width, 44 px, `text-muted`. Closed when the reply has ended.
 - **Text block** — what a step was given or gave: `code` on `surface`, 12 lines, then Show all in place. Never scrolls inside the list.

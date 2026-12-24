@@ -228,3 +228,19 @@ test('the sides of the screen stay clear, but for the side the chat list covers'
     '@media (min-width: 900px) { .ledge { padding-left: var(--space-16); } }',
   );
 });
+
+test('a notice that is asked for waits 200 ms and keeps the room of what it will say', () => {
+  expect(declared('.ledge-notice[data-delayed]')).toContain(
+    'animation: ledge-notice-grow var(--motion-feedback) 200ms backwards;',
+  );
+  // The later rule wins: a notice that takes the room of another does not wait.
+  expect(stylesheet.indexOf('.ledge-notice[data-delayed]')).toBeLessThan(
+    stylesheet.indexOf('.ledge-notice[data-in-place]'),
+  );
+  const hidden = declared(
+    '.ledge-notice-sentence[data-asked] .ledge-notice-words, .ledge-notice-sentence[data-asked] ~ .quiet-button',
+  );
+  expect(hidden).toBe(' visibility: hidden; ');
+  expect(declared('.ledge-notice-while-asked')).toContain('position: absolute;');
+  expect(declared('.ledge-notice-while-asked')).toContain('color: var(--color-text-muted);');
+});
