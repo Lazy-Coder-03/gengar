@@ -17,8 +17,6 @@ type ReplyElement = NonNullable<ExtraProps['node']>;
 type MarkdownNode = { type: string; align?: unknown[] | null; children?: MarkdownNode[] };
 
 const mostTableCells = 5000;
-// The line under a table's header. Other lines can match too, which costs nothing but a lower share.
-const tableRule = /^[^\n]*-[ \t]*:?[ \t]*\|?[ \t]*$/m;
 
 const InsideLink = createContext(false);
 
@@ -67,7 +65,8 @@ export const ReplyMarkdown = memo(function ReplyMarkdown(props: { text: string }
 // Text arrives many times a second, and drawing all of a long reply each time would stop the page.
 function Pieces({ text }: { text: string }) {
   const pieces = markdownPieces(text);
-  const tableCount = pieces.filter((piece) => tableRule.test(piece)).length;
+  const canHoldTable = pieces.map(hasTableRule);
+  const tableCount = canHoldTable.filter(Boolean).length;
   // The limit is for the whole reply. When a piece goes over its share, the reply is drawn whole.
   // A changed share draws every table again, so it changes only when their number doubles.
   const share = mostTableCells / 2 ** Math.ceil(Math.log2(Math.max(tableCount, 1)));
@@ -76,9 +75,14 @@ function Pieces({ text }: { text: string }) {
     <Fragment key={index}>
       {/* Drawn whole, a reply has this between its blocks too. */}
       {index > 0 && '\n'}
-      <MarkdownPiece text={piece} mostCells={tableRule.test(piece) ? share : mostTableCells} />
+      <MarkdownPiece text={piece} mostCells={canHoldTable[index] ? share : mostTableCells} />
     </Fragment>
   ));
+}
+
+// Looks for the line under a table's header. Other lines can match too, which only lowers the share.
+function hasTableRule(piece: string): boolean {
+  return piece.split('\n').some((line) => /-:?\|?$/.test(line.replace(/[ \t]/g, '')));
 }
 
 type MarkdownPieceProps = { text: string; mostCells: number };

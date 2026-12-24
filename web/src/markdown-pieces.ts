@@ -16,6 +16,8 @@ export function markdownPieces(text: string): string[] {
   const pieces: string[] = [];
   let pieceStart = 0;
   let lineStart = 0;
+  // The end of the last line that is not blank.
+  let contentEnd = 0;
   let fence: Fence | undefined;
   let isAfterBlank = false;
   let hasList = false;
@@ -31,6 +33,7 @@ export function markdownPieces(text: string): string[] {
     if (fence) {
       if (closesFence(line, fence)) fence = undefined;
       isAfterBlank = false;
+      contentEnd = start + line.length;
       continue;
     }
     if (/^[ \t]*$/.test(line)) {
@@ -46,11 +49,12 @@ export function markdownPieces(text: string): string[] {
     // A list goes on over a blank line with its next item.
     if (isAfterBlank && !isIndented && !(marker && hasList) && start > pieceStart) {
       // Without its blank lines, which an unfinished code block at its end would show.
-      pieces.push(text.slice(pieceStart, start).replace(/\n[ \t\n]*$/, ''));
+      pieces.push(text.slice(pieceStart, contentEnd));
       pieceStart = start;
       hasList = false;
       itemIndentation = undefined;
     }
+    contentEnd = start + line.length;
     if (isIndented && indentationOf(line) < (itemIndentation ?? 0)) itemIndentation = undefined;
     // Directly under other text only some markers begin a list.
     const isListItem =

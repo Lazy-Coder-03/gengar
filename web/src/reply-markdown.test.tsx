@@ -452,6 +452,12 @@ test('while a reply arrives, only its last part is parsed again', () => {
   expect(container.textContent).toContain('three four');
 });
 
+test('a long run of spaces after a dash is drawn quickly', () => {
+  const startedAt = performance.now();
+  renderReply(`a-${' '.repeat(50_000)}b`);
+  expect(performance.now() - startedAt).toBeLessThan(2000);
+});
+
 test('the limit for tables is for all of a reply together', () => {
   vi.mocked(console.error).mockImplementation(() => {});
   const tables = `${tableOf(50, 60)}\n\n${tableOf(50, 60)}`;

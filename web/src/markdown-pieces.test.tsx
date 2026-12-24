@@ -52,6 +52,17 @@ const lines = [
 const lineEnds = ['\n', '\n', '\n\n', '\n\n', '\n\n\n', '\n \n', '\n\t\n'];
 
 test.each([
+  ['spaces inside a line', `a-${' '.repeat(100_000)}b\n\nafter`],
+  ['marks of a table', `${'- '.repeat(50_000)}b\n\nafter`],
+  ['blank lines in a code block', `\`\`\`\na${'\n'.repeat(100_000)}b\n\`\`\`\n\nafter`],
+  ['blank lines', `a${'\n \t'.repeat(50_000)}\nafter`],
+])('a long run of %s is cut quickly', (_, text) => {
+  const startedAt = performance.now();
+  expect(markdownPieces(text)).toHaveLength(2);
+  expect(performance.now() - startedAt).toBeLessThan(500);
+});
+
+test.each([
   ['a fence inside HTML', '</div>\n```js\n1.\n \n````\n\n````'],
   [
     'a fence after a line that ends a list item',
