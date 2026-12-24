@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { isChatGone } from './api.ts';
 import { cardKind, waitingCommands } from './command-card-state.ts';
 import { joinDrafts, withoutArrived } from './drafts.ts';
+import { createExplanationLine, type ExplanationLine, hasWords } from './explanation-line.ts';
 import type {
   Answer,
   Api,
@@ -27,6 +28,7 @@ const LOAD_AGAIN_MILLISECONDS = 3_000;
 const LOOK_AGAIN_MILLISECONDS = [3_000, 10_000, 30_000];
 // 100 ms more than the motion token `exit`, because a slow phone draws the first frame late.
 const TAKEN_BACK_MILLISECONDS = 300;
+const EXPLANATION_ANNOUNCED_MILLISECONDS = 1_000;
 
 const NO_CONNECTION =
   'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
@@ -77,6 +79,12 @@ type LostDecisions = Map<
   { chatId: string | undefined; decision: Decision; readTimes: number[] }
 >;
 
+type KeptOutsideVisits = {
+  sentDecisions: SentDecisions;
+  lostDecisions: LostDecisions;
+  explanationLine: ExplanationLine;
+};
+
 type Screen = {
   // A chat that is gone was deleted when it had loaded in this stay, and is missing otherwise.
   state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing' | 'deleted';
@@ -115,8 +123,11 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
 
   const [sentDecisions] = useState<SentDecisions>(() => new Map());
   const [lostDecisions] = useState<LostDecisions>(() => new Map());
-  const createVisit = () =>
-    createChatVisit(chatId, latestOptions, countSent, sentDecisions, lostDecisions);
+  const [explanationLine] = useState(() =>
+    createExplanationLine((commandId) => latestOptions.current.api.explainCommand(commandId)),
+  );
+  const kept = { sentDecisions, lostDecisions, explanationLine };
+  const createVisit = () => createChatVisit(chatId, latestOptions, countSent, kept);
 
   const [open, setOpen] = useState(() => ({
     chatId,
@@ -134,6 +145,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
 
   const { visit } = open;
   const screen = useSyncExternalStore(visit.subscribe, visit.read);
+  const explanations = useSyncExternalStore(explanationLine.subscribe, explanationLine.read);
   useEffect(() => {
     visit.start();
     return visit.leave;
@@ -159,6 +171,8 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     dropDeletedChat,
     retryCommandRead: visit.retryCommandRead,
     decide: visit.decide,
+    explanations,
+    askExplanation: visit.askExplanation,
   };
 }
 
@@ -171,8 +185,7 @@ function createChatVisit(
   openedChatId: string | undefined,
   latestOptions: { readonly current: ChatOptions },
   countSent: () => void,
-  sentDecisions: SentDecisions,
-  lostDecisions: LostDecisions,
+  { sentDecisions, lostDecisions, explanationLine }: KeptOutsideVisits,
 ) {
   const { api, drafts } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
@@ -227,6 +240,8 @@ function createChatVisit(
   const answeredDecisions = new Map<string, { decision: Decision; answer: DecisionAnswer }>();
   // The later reads for lost decisions, while the owner is at this chat.
   let laterReadTimers: ReturnType<typeof setTimeout>[] = [];
+  let letExplanationsGo = () => {};
+  let explanationAnnouncedTimer: ReturnType<typeof setTimeout> | undefined;
   const announcedCommandIds = new Set<string>();
   // The last reply whose end was read again to see whether it used an allowed command.
   let replyIdReadAtEnd: string | undefined;
@@ -250,6 +265,7 @@ function createChatVisit(
     followDraft();
     document.addEventListener('visibilitychange', handleVisibility);
     setLaterReads();
+    letExplanationsGo = explanationLine.follow(handleExplanation);
     // The answer to a message on its way tells more than a load would.
     if (screen.phase !== 'sending') {
       load();
@@ -257,6 +273,7 @@ function createChatVisit(
     }
     // Nobody told of changes made while the owner was at another chat.
     hasMissedDraftChange = true;
+    change({ messages: explanationLine.withTexts(screen.messages) });
     if (hasWaitingCommand(screen.messages)) mayMissChange = true;
   }
 
@@ -267,6 +284,9 @@ function createChatVisit(
     cancelLoad();
     stopFollowing();
     clearLaterReads();
+    letExplanationsGo();
+    explanationLine.show(chatId, []);
+    clearTimeout(explanationAnnouncedTimer);
     // Nothing moves when the owner comes back.
     clearTimeout(takenBackTimer);
     change({ takenBack: [], arrivingKeys: [] });
@@ -368,6 +388,7 @@ function createChatVisit(
     const isNewChat = draftKey === NEW_CHAT;
     // A first message on its way gets the same answer, and needs the chat's id until then.
     if (isNewChat && screen.phase === 'sending') return;
+    explanationLine.dropChat(goneChatId);
     const texts = [draft.text, drafts.read(goneChatId).text];
     drafts.clear(goneChatId);
     drafts.forgetMadeChat(goneChatId);
@@ -426,7 +447,8 @@ function createChatVisit(
     if (isOnItsWay && isOnScreen) takeMissedChangeOver();
   }
 
-  function showLoaded(loadedChatId: string, messages: ChatMessage[]) {
+  function showLoaded(loadedChatId: string, readMessages: ChatMessage[]) {
+    const messages = explanationLine.withTexts(readMessages);
     mayMissChange = false;
     isTextClearedElsewhere = false;
     // The chat is there, so what was told is not true.
@@ -673,6 +695,7 @@ function createChatVisit(
 
   /** Only for a read that was asked for after the answers to the decisions. */
   function handleCommandsRead(messages: ChatMessage[]) {
+    explanationLine.show(chatId, screen.messages);
     const news = [...settleDecisions(messages), ...newWaitingCommands()];
     // One line holds all that a read shows, because a second one would replace the first unheard.
     if (news.length > 0) change({ announcement: news.join('. ') });
@@ -763,6 +786,38 @@ function createChatVisit(
     return screen.messages.some(({ commands }) =>
       commands.some(({ status }) => status === 'allowed'),
     );
+  }
+
+  // Explanations of commands
+
+  function askExplanation(commandId: string) {
+    if (!isOnScreen || shownCommand(commandId)?.status !== 'waiting') return;
+    // Emptied, so that the same words are announced anew.
+    change({ announcement: '' });
+    explanationLine.askAgain(commandId);
+  }
+
+  /** The command may be of a chat that was left, and then only an ended login matters here. */
+  function handleExplanation(commandId: string, answer: Answer<string>) {
+    const command = shownCommand(commandId);
+    if (answer.ok) change({ messages: explanationLine.withTexts(screen.messages) });
+    // A read may have shown a decision, or the text itself, before this answer.
+    if (command?.status === 'waiting' && command.explanation === null) {
+      const hasCome = answer.ok && hasWords(answer.value);
+      announceExplanation(hasCome ? 'Explanation ready' : 'No explanation');
+    }
+    if (answer.ok) return;
+    if (answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
+    if (command && isNotFound(answer.failure)) readAgain();
+  }
+
+  /** The next card may get the same words, which are heard again only when they were gone. */
+  function announceExplanation(words: string) {
+    change({ announcement: words });
+    clearTimeout(explanationAnnouncedTimer);
+    explanationAnnouncedTimer = setTimeout(() => {
+      if (screen.announcement === words) change({ announcement: '' });
+    }, EXPLANATION_ANNOUNCED_MILLISECONDS);
   }
 
   // The text in the box
@@ -1155,6 +1210,7 @@ function createChatVisit(
     dropDeletedChat,
     retryCommandRead,
     decide,
+    askExplanation,
   };
 }
 
@@ -1214,7 +1270,7 @@ function hasWaitingCommand(messages: ShownMessage[]) {
 
 /** The owner reads what a command does before allowing it, and one reply runs at a time. */
 function canAllow(command: Command, { phase, decisions }: Screen) {
-  if (command.explanation === null || cardKind(command) !== 'waiting') return false;
+  if (!hasWords(command.explanation) || cardKind(command) !== 'waiting') return false;
   return phase === 'idle' && Object.keys(decisions).length === 0;
 }
 
