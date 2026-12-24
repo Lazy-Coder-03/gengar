@@ -15,6 +15,7 @@ const IGNORE_PRESSES_MILLISECONDS = 400;
 const SENDING_WORD_MILLISECONDS = 200;
 // As long as the motion token `feedback`.
 const NOTICE_CLOSES_MILLISECONDS = 180;
+const PLACEHOLDER = 'Write a message';
 
 type LedgeProps = {
   text: string;
@@ -62,8 +63,9 @@ export function Ledge(props: LedgeProps) {
     if (event.target === field.current) return;
     // Keeps the focus in the field, so a phone's keyboard does not close and open again.
     event.preventDefault();
-    const onButton = (event.target as Element).closest('button') !== null;
-    if (!onButton) field.current?.focus();
+    const pressed = event.target as Element;
+    if (pressed.closest('button') || !pressed.closest('.ledge-column')) return;
+    field.current?.focus();
   }
 
   return (
@@ -87,14 +89,15 @@ export function Ledge(props: LedgeProps) {
           <label className="visually-hidden" htmlFor={fieldId}>
             Message
           </label>
-          {/* The copy of the text behind the field is what makes the field grow with it. */}
-          <div className="ledge-grow" data-text={text}>
+          {/* The copy of the text behind the field is what makes the field grow with it, and with
+              the placeholder too, which wraps when the text size is large. */}
+          <div className="ledge-grow" data-text={text || PLACEHOLDER}>
             <textarea
               ref={field}
               id={fieldId}
               className="ledge-field"
               rows={1}
-              placeholder="Write a message"
+              placeholder={PLACEHOLDER}
               value={text}
               readOnly={phase === 'sending'}
               onChange={(event) => props.onTextChange(event.target.value)}

@@ -292,10 +292,25 @@ test('focus stays on a button that cannot be pressed', () => {
   expect(document.activeElement).toBe(mainButton());
 });
 
-test('focus stays in the field: a press anywhere on the ledge focuses it', () => {
-  renderLedge({ notice: { text: 'Not sent.' } });
+test('the copy behind an empty field has the placeholder, so the field grows with it', () => {
+  renderLedge({ text: '' });
+  expect(field().parentElement?.dataset.text).toBe(field().placeholder);
+});
+
+test('a press beside the box leaves the focus where it is', () => {
+  renderLedge();
   const form = document.querySelector('form') as HTMLFormElement;
   expect(fireEvent.mouseDown(form)).toBe(false);
+  expect(document.activeElement).not.toBe(field());
+  field().focus();
+  expect(fireEvent.mouseDown(form)).toBe(false);
+  expect(document.activeElement).toBe(field());
+});
+
+test('focus stays in the field: a press anywhere in the box focuses it', () => {
+  renderLedge({ notice: { text: 'Not sent.' } });
+  const box = document.querySelector('.ledge-column') as HTMLElement;
+  expect(fireEvent.mouseDown(box)).toBe(false);
   expect(document.activeElement).toBe(field());
   field().blur();
   fireEvent.mouseDown(screen.getByText('Not sent.'));
