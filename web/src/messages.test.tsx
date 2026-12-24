@@ -141,7 +141,7 @@ test('a reply whose end was not saved says so and offers a new chat', () => {
   renderStatus({ status: 'end-not-saved', text: 'All of it' }, { onNewChat });
   const alert = screen.getByRole('alert');
   expect(alert.textContent).toBe(
-    'The reply could not be saved. This chat takes no new message until the server restarts. A new chat works.',
+    'The reply could not be saved yet. The server tries again when you send the next message here. A new chat works too.',
   );
   expect(hasAlertMark(alert)).toBe(true);
   const button = screen.getByRole('button', { name: 'New chat' });
