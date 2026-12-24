@@ -181,7 +181,6 @@ function Row(props: RowProps) {
   }
 
   function moveChat(act: Act) {
-    if (isHeld()) return;
     if (failure) props.failureLeftAtRef.current = performance.now();
     props.onMove(chat.id, act);
   }
@@ -279,9 +278,11 @@ function Row(props: RowProps) {
   }
 
   function undoButton() {
-    return (
-      <UndoButton isAsked={isAsked} describedBy={sentenceId} onUndo={() => moveChat('put-back')} />
-    );
+    function undo() {
+      if (!isHeld()) moveChat('put-back');
+    }
+
+    return <UndoButton isAsked={isAsked} describedBy={sentenceId} onUndo={undo} />;
   }
 
   return (

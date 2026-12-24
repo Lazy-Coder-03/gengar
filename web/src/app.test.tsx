@@ -1872,6 +1872,7 @@ test('the column keeps its own voice through Back, and nothing is said twice', a
   expect(statusLine()).toBe('');
 
   // A move that had ended before the drawer closed was said by its list.
+  await goTo('/chats/2');
   await archiveFromRow(await openDrawer(), 'Build a kite');
   await press(screen.getByRole('dialog', { name: 'Chat list' }));
   expect(statusLine()).toBe('');
