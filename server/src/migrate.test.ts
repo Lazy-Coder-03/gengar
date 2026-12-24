@@ -48,10 +48,13 @@ databaseTest('migrations apply once on an empty database', async () => {
     '0006_files.sql',
     '0007_titles.sql',
     '0008_facts.sql',
+    '0009_commands.sql',
   ]);
   const tables = await tableNames();
   expect(tables).toEqual([
+    'allowed_commands',
     'chats',
+    'commands',
     'facts',
     'files',
     'messages',
@@ -61,7 +64,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     'tool_calls',
   ]);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(8);
+  expect(recorded).toHaveLength(9);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
@@ -83,6 +86,7 @@ databaseTest('the session columns are added to chats that already exist', async 
     '0006_files.sql',
     '0007_titles.sql',
     '0008_facts.sql',
+    '0009_commands.sql',
   ]);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
@@ -102,7 +106,7 @@ databaseTest('the session columns are added to chats that already exist', async 
   expect(messages.rows).toEqual([{ text: 'Hello', error: null, send_id: null }]);
 });
 
-databaseTest('the text position is added to tool calls that already exist', async () => {
+databaseTest('new columns are added to tool calls that already exist', async () => {
   const migrations = join(import.meta.dirname, '../migrations');
   for (const name of ['0001_messages.sql', '0002_chat_session.sql']) {
     await copyFile(join(migrations, name), join(directory, name));
@@ -127,9 +131,15 @@ databaseTest('the text position is added to tool calls that already exist', asyn
     '0006_files.sql',
     '0007_titles.sql',
     '0008_facts.sql',
+    '0009_commands.sql',
   ]);
   const after = await pool.query('select * from tool_calls order by id');
-  expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, text_position: 0 })));
+  const added = { text_position: 0, call_id: null };
+  expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, ...added })));
+
+  await pool.query("update tool_calls set status = 'taken_back'");
+  const unknown = pool.query("update tool_calls set status = 'unknown'");
+  await expect(unknown).rejects.toThrow('tool_calls_status_check');
 });
 
 databaseTest('a failing migration leaves nothing behind', async () => {
