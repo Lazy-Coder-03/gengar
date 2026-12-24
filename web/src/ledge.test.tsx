@@ -430,6 +430,12 @@ test('the same words for another chat are a new notice, which does not grow', ()
   expect(notice()?.dataset.inPlace).toBe('true');
 });
 
+test('one notice for two chats does not grow for the second', () => {
+  const { change } = renderLedge({ notice: archived });
+  change({ chatKey: '2' });
+  expect(document.querySelector<HTMLElement>('.ledge-notice')?.dataset.inPlace).toBe('true');
+});
+
 test('a notice that comes with another chat grows', () => {
   const { change } = renderLedge();
   change({ chatKey: '2', notice: archived });

@@ -1051,6 +1051,14 @@ test('a put back of another chat leaves the failure on screen', async () => {
   expect(listed(/Oil the bench/)).toBe(true);
 });
 
+test('a put back of another chat leaves the word of a deleted one on screen', async () => {
+  const { answerShelf, answerBench } = await putTwoBack();
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
+  await answerBench(missing);
+  await answerShelf(ok(undefined));
+  expect(ledgeNotice()).toBe('This chat was already deleted.');
+});
+
 test('a message that puts the chat back after a failure is told as Replying', async () => {
   await openArchived();
   api.unarchiveChat.mockResolvedValue(noConnection);
