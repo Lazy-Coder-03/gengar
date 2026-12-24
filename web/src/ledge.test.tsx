@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Ledge } from './ledge.tsx';
+import type { Notice } from './types.ts';
 
 type Props = Parameters<typeof Ledge>[0];
 
@@ -353,6 +354,78 @@ test('notice: none without one, and no button without an action', () => {
   expect(screen.queryByRole('alert')).toBeNull();
   change({ notice: { text: 'Not sent.' } });
   expect(screen.getByRole('alert').querySelector('button')).toBeNull();
+});
+
+function region() {
+  return screen.getByRole('status');
+}
+
+const archived: Notice = {
+  text: 'This chat is archived.',
+  tone: 'plain',
+  action: { label: 'Put back', onPress: vi.fn() },
+};
+
+test('a plain notice has no mark and is a status', () => {
+  const { change } = renderLedge();
+  // Many screen readers read only what comes into a status that was there before.
+  const before = region();
+  expect(before.textContent).toBe('');
+  change({ notice: archived });
+  expect(region()).toBe(before);
+  expect(region().textContent).toBe('This chat is archived.Put back');
+  expect(screen.queryByRole('alert')).toBeNull();
+  const notice = document.querySelector<HTMLElement>('.ledge-notice');
+  expect(notice?.dataset.tone).toBe('plain');
+  expect(notice?.querySelector('svg')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Put back' }));
+  expect(archived.action?.onPress).toHaveBeenCalledOnce();
+});
+
+test('a notice with the mark is an alert and in no status', () => {
+  const { change } = renderLedge({ notice: { text: 'Not sent.' } });
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByRole('alert').dataset.tone).toBeUndefined();
+  change({ notice: undefined });
+  // The words of a notice that closes are not read out once more.
+  expect(region().textContent).toBe('');
+});
+
+test('a plain notice keeps its look while it closes', () => {
+  const { change } = renderLedge({ notice: archived });
+  change({ notice: undefined });
+  expect(region().textContent).toBe('');
+  expect(closingNotice()?.dataset.tone).toBe('plain');
+  expect(closingNotice()?.querySelector('svg')).toBeNull();
+});
+
+test('a busy button takes no press', () => {
+  const onPress = vi.fn();
+  renderLedge({
+    notice: { ...archived, action: { label: 'Put back', onPress, busyWord: 'Putting back' } },
+  });
+  // Its name for a screen reader is the word alone, from the press on.
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Putting back' });
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  // A disabled button would lose the focus.
+  expect(button.disabled).toBe(false);
+  expect(button.querySelector('.ledge-notice-label')?.textContent).toBe('Put back');
+  expect(button.querySelector('.ledge-notice-busy-word')?.textContent).toBe('Putting back');
+  fireEvent.click(button);
+  expect(onPress).not.toHaveBeenCalled();
+});
+
+test('the button keeps the focus when it gets busy and when its try fails', () => {
+  const action = { label: 'Put back', onPress: vi.fn() };
+  const { change } = renderLedge({ notice: { ...archived, action } });
+  const button = screen.getByRole('button', { name: 'Put back' });
+  button.focus();
+  change({ notice: { ...archived, action: { ...action, busyWord: 'Putting back' } } });
+  expect(document.activeElement).toBe(button);
+  change({ notice: { text: 'Not put back.', action: { ...action, label: 'Try again' } } });
+  expect(document.activeElement).toBe(button);
+  expect(screen.getByRole('alert').textContent).toBe('Not put back.Try again');
+  expect(button.getAttribute('aria-disabled')).toBe('false');
 });
 
 function closingNotice() {

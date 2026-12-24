@@ -39,6 +39,7 @@ export function Ledge(props: LedgeProps) {
   const ignoresPresses = useIgnoredAfterChange(isStopButton);
   const word = useButtonWord(phase);
   const { closingNotice, isInPlace } = useNoticeMotion(notice);
+  const isAlert = notice !== undefined && notice.tone !== 'plain';
 
   function pressButton() {
     if (ignoresPresses.current || !canPress) return;
@@ -75,13 +76,22 @@ export function Ledge(props: LedgeProps) {
       onMouseDown={pressLedge}
     >
       <div className="ledge-column">
-        {notice && (
-          <div className="ledge-notice" data-in-place={isInPlace || undefined} role="alert">
-            <NoticeContents notice={notice} />
-          </div>
-        )}
+        {/* Always there, because a status that comes together with its words is not always read out.
+            An alert is, and would be read twice inside a status. */}
+        <div role={isAlert ? undefined : 'status'}>
+          {notice && (
+            <div
+              className="ledge-notice"
+              data-tone={notice.tone}
+              data-in-place={isInPlace || undefined}
+              role={isAlert ? 'alert' : undefined}
+            >
+              <NoticeContents notice={notice} />
+            </div>
+          )}
+        </div>
         {closingNotice && (
-          <div className="ledge-notice" data-closing="true" inert>
+          <div className="ledge-notice" data-tone={closingNotice.tone} data-closing="true" inert>
             <NoticeContents notice={closingNotice} />
           </div>
         )}
@@ -122,15 +132,30 @@ function NoticeContents({ notice }: { notice: Notice }) {
   return (
     <div className="ledge-notice-clip">
       <div className="ledge-notice-content">
-        <AlertMark />
+        {notice.tone !== 'plain' && <AlertMark />}
         <span className="ledge-notice-sentence">{notice.text}</span>
-        {notice.action && (
-          <button type="button" className="quiet-button" onClick={notice.action.onPress}>
-            {notice.action.label}
-          </button>
-        )}
+        {notice.action && <NoticeButton {...notice.action} />}
       </div>
     </div>
+  );
+}
+
+function NoticeButton({ label, onPress, busyWord }: NonNullable<Notice['action']>) {
+  if (busyWord === undefined) {
+    return (
+      <button type="button" className="quiet-button" aria-disabled={false} onClick={onPress}>
+        {label}
+      </button>
+    );
+  }
+  // Not disabled, which would take the focus away. The stylesheet changes the words.
+  return (
+    <button type="button" className="quiet-button" aria-disabled={true}>
+      <span className="ledge-notice-label" aria-hidden="true">
+        {label}
+      </span>
+      <span className="ledge-notice-busy-word">{busyWord}</span>
+    </button>
   );
 }
 

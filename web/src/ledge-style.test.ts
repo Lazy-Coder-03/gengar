@@ -98,6 +98,37 @@ test('the notice mark shares the left edge of the text below it', () => {
   expect(declared('.ledge-notice')).toContain('color: var(--color-danger);');
 });
 
+test('a plain notice is told in the colour of text', () => {
+  expect(declared('.ledge-notice[data-tone="plain"]')).toBe(' color: var(--color-text); ');
+});
+
+test('the busy word shows after 200 ms', () => {
+  expect(declared('.ledge-notice-label')).toContain('opacity: 0;');
+  expect(declared('.ledge-notice-label')).toContain(
+    'animation: ledge-notice-label-goes var(--motion-instant) 200ms backwards;',
+  );
+  expect(declared('.ledge-notice-busy-word')).toContain(
+    'animation: ledge-notice-busy-word-comes var(--motion-instant) 200ms backwards;',
+  );
+  expect(stylesheet).toContain('@keyframes ledge-notice-label-goes { from { opacity: 1; } }');
+  expect(stylesheet).toContain('@keyframes ledge-notice-busy-word-comes { from { opacity: 0; } }');
+});
+
+test('the busy word changes no size', () => {
+  expect(declared('.ledge-notice[data-tone="plain"] .quiet-button')).toBe(
+    ' min-width: 6.5rem; padding: 0 var(--space-4); ',
+  );
+  expect(declared('.ledge-notice .quiet-button')).toContain('position: relative;');
+  expect(declared('.ledge-notice-busy-word')).toContain('position: absolute;');
+});
+
+test('a busy button does not answer the pointer', () => {
+  const busy = declared('.ledge-notice .quiet-button[aria-disabled="true"]');
+  expect(busy).toContain('background: var(--color-selected);');
+  expect(busy).toContain('color: var(--color-text-muted);');
+  expect(busy).toContain('cursor: default;');
+});
+
 test('a notice grows and closes over its whole height', () => {
   // Room inside the clipped box would stay when the row is at nothing, and go in one jump.
   const clip = declared('.ledge-notice-clip');

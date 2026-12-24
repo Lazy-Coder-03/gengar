@@ -61,6 +61,10 @@
   animation: ledge-notice-grow var(--motion-feedback);
 }
 
+.ledge-notice[data-tone="plain"] {
+  color: var(--color-text);
+}
+
 .ledge-notice[data-in-place] {
   animation: none;
 }
@@ -94,6 +98,50 @@
 .ledge-notice-sentence {
   flex: 1;
   min-width: 60%;
+}
+
+.ledge-notice .quiet-button {
+  position: relative;
+}
+
+/* Wide enough for a busy word from the start, so that a press moves nothing. */
+.ledge-notice[data-tone="plain"] .quiet-button {
+  min-width: 6.5rem;
+  padding: 0 var(--space-4);
+}
+
+.ledge-notice .quiet-button[aria-disabled="true"] {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* A quick answer passes without the busy word. Only the opacity changes, because a screen reader
+   gets the word at the press. */
+.ledge-notice-label {
+  opacity: 0;
+  animation: ledge-notice-label-goes var(--motion-instant) 200ms backwards;
+}
+
+.ledge-notice-busy-word {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  white-space: nowrap;
+  animation: ledge-notice-busy-word-comes var(--motion-instant) 200ms backwards;
+}
+
+@keyframes ledge-notice-label-goes {
+  from {
+    opacity: 1;
+  }
+}
+
+@keyframes ledge-notice-busy-word-comes {
+  from {
+    opacity: 0;
+  }
 }
 
 @keyframes ledge-notice-grow {
