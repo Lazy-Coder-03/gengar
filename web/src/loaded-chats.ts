@@ -65,30 +65,31 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
     return readList();
   }, [readList]);
 
-  const move = useCallback(
+  const askToMove = useCallback(
     async (chatId: string, act: Act) => {
       // Two requests for one chat could reach the server in the other order.
       if (askingChatIds.current.has(chatId)) return;
       askingChatIds.current.add(chatId);
       setList((before) => withMoveAsked(before, chatId, act));
 
-      const answeredBefore = answeredLoad.current;
+      const answeredLoadAtPress = answeredLoad.current;
       const ask = act === 'archive' ? api.archiveChat : api.unarchiveChat;
       const answer = await ask(chatId);
       askingChatIds.current.delete(chatId);
       setList((before) => withMoveAnswered(before, chatId, answer));
 
       if (!answer.ok && answer.failure.kind === 'login-ended') loginEndedRef.current();
-      // A list read while the move was under way may be from before it or after it. A new load
-      // also drops the answer of one that is still to come.
-      const overlapsLoad = newestLoad.current !== answeredBefore;
+      // The numbers differ when a list was being read at the press or has been asked for since. Such
+      // a list may be from before the move or after it. A new load also drops the answer of one that
+      // is still to come.
+      const overlapsLoad = newestLoad.current !== answeredLoadAtPress;
       if (!answer.ok || overlapsLoad) reload();
     },
     [api, reload],
   );
 
-  const archive = useCallback((chatId: string) => void move(chatId, 'archive'), [move]);
-  const putBack = useCallback((chatId: string) => void move(chatId, 'put-back'), [move]);
+  const archive = useCallback((chatId: string) => void askToMove(chatId, 'archive'), [askToMove]);
+  const putBack = useCallback((chatId: string) => void askToMove(chatId, 'put-back'), [askToMove]);
   /** Lets every chat go to the list it belongs in, but those whose move has no answer yet. */
   const settleMoves = useCallback(() => setList(withMovesSettled), []);
 
