@@ -34,7 +34,26 @@ setup() { sudo "$directory/setup.sh" "${options[@]}" "$@" 2>&1 | tee "$output"; 
 undo() { sudo "$directory/undo.sh" "$@" 2>&1 | tee "$output"; }
 query() { sudo -u gengar psql -At -d gengar -c "$1"; }
 status() { curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:4310/healthz; }
+owner_and_mode() { sudo stat --format %U:%a "$1"; }
+exists() { sudo test -e "$1"; }
 databases() { sudo -u postgres psql -At -c 'select datname from pg_database order by 1'; }
+
+wait_for_service() {
+  for _ in {1..30}; do
+    [[ $(status) != 401 ]] || break
+    sleep 1
+  done
+}
+
+# What the server logs when it starts with no work folder.
+commands_off='so the agent has no commands'
+# Only what the service logged since its last start.
+read_service_log() {
+  local start_id
+  start_id=$(systemctl show gengar --property InvocationID --value)
+  sudo journalctl --sync
+  sudo journalctl "_SYSTEMD_INVOCATION_ID=$start_id" --output cat | cat >"$output"
+}
 
 nothing_installed() {
   refuses id gengar && [[ ! -e /etc/gengar && ! -e /opt/gengar && ! -e /var/lib/gengar ]] &&
@@ -57,6 +76,7 @@ check "it lists the packages for the sandbox" says "would: install the packages 
 check "it lists the AppArmor profile" says "would: write the AppArmor profile /etc/apparmor.d/bwrap"
 check "it installs no package" refuses command -v bwrap
 check "it writes no profile" [ ! -e /etc/apparmor.d/bwrap ]
+check "it lists the work folder" says "would: make the folder /var/lib/gengar/work"
 check "a dry run changes nothing" nothing_installed
 check "a dry run says so" says "Nothing was changed."
 check "a dry run lists the service" says "would: write the service file"
@@ -75,6 +95,8 @@ check "it says the key file is missing" says "/etc/gengar/api-key does not exist
 check "the service is not started" refuses systemctl is-active gengar
 check "socat is installed" command -v socat
 check "bwrap can start a sandbox" bwrap --ro-bind / / --unshare-user --unshare-pid --proc /proc true
+check "the AppArmor profile belongs to root" [ "$(owner_and_mode /etc/apparmor.d/bwrap)" = root:644 ]
+check "the work folder belongs to gengar alone" [ "$(owner_and_mode /var/lib/gengar/work)" = gengar:700 ]
 for package in bubblewrap socat; do
   sudo apt-get purge --quiet=2 "$package"
   setup
@@ -106,16 +128,34 @@ check "another user cannot read the received key" refuses cat /run/credentials/g
 check "gengar cannot read the saved key file" refuses sudo -u gengar cat /etc/gengar/api-key
 check "gengar has no sudo rights" refuses sudo -u gengar sudo --non-interactive true
 check "gengar cannot change its own code" refuses sudo -u gengar touch /opt/gengar/current/server/src/main.ts
+check "a command that runs out of memory does not stop the service" [ "$(systemctl show gengar --property OOMPolicy --value)" = continue ]
 check "the memory limit is on" [ "$(systemctl show gengar --property MemoryMax --value)" = 1610612736 ]
 check "other roles cannot connect to the database" [ "$(sudo -u postgres psql -At -c "select has_database_privilege('public', 'gengar', 'connect')")" = f ]
 check "gengar owns its database" [ "$(query "select pg_get_userbyid(datdba) from pg_database where datname = 'gengar'")" = gengar ]
 check "the vector extension is there" [ "$(query "select count(*) from pg_extension where extname = 'vector'")" = 1 ]
-check "there is no temporary folder left" [ -z "$(sudo find /opt/gengar/releases /etc/gengar -maxdepth 1 -name '.[us]*')" ]
+check "there is no temporary file or folder left" [ -z "$(sudo find /opt/gengar/releases /etc/gengar /etc/apparmor.d -maxdepth 1 -name '.[bsu]*')" ]
+read_service_log
+check "the server found the work folder" refuses says "$commands_off"
 
 echo "== second run"
 setup
 check "a second run changes nothing" says "Nothing to change."
 check "it did not restart the service" [ "$(systemctl show gengar --property MainPID --value)" = "$pid" ]
+
+echo "== an older installation, which has no work folder"
+sudo -u gengar rmdir /var/lib/gengar/work
+sudo systemctl restart gengar
+wait_for_service
+read_service_log
+check "the server runs with commands off" says "$commands_off"
+pid=$(systemctl show gengar --property MainPID --value)
+setup
+check "it makes the work folder, restarts the service and changes nothing else" says "2 changes made."
+check "the service is a new process" [ "$(systemctl show gengar --property MainPID --value)" != "$pid" ]
+pid=$(systemctl show gengar --property MainPID --value)
+read_service_log
+check "commands are no longer off" refuses says "$commands_off"
+check "the work folder belongs to gengar alone" [ "$(owner_and_mode /var/lib/gengar/work)" = gengar:700 ]
 
 echo "== a run that stops before the restart"
 sudo chmod 644 /etc/gengar/api-key
@@ -128,22 +168,23 @@ check "the next run restarts it" [ "$(systemctl show gengar --property MainPID -
 pid=$(systemctl show gengar --property MainPID --value)
 check "with the new setting" sudo grep --quiet --text someone@example.com "/proc/$pid/environ"
 
-echo "== a link planted by the service user"
+echo "== links planted by the service user"
 sudo mkdir --mode 755 /srv/protected
-sudo -u gengar rmdir /var/lib/gengar/claude
-sudo -u gengar ln -s /srv/protected /var/lib/gengar/claude
+for folder in /var/lib/gengar/claude /var/lib/gengar/work; do
+  sudo -u gengar rmdir "$folder"
+  sudo -u gengar ln -s /srv/protected "$folder"
+done
 setup
-check "root does not follow it" [ "$(stat -c %U:%a /srv/protected)" = root:755 ]
-sudo -u gengar rm /var/lib/gengar/claude
+check "root does not follow them" [ "$(owner_and_mode /srv/protected)" = root:755 ]
+sudo -u gengar rm /var/lib/gengar/claude /var/lib/gengar/work
 
 echo "== it comes back after a crash"
 sudo kill -KILL "$pid"
-for _ in {1..30}; do
-  [[ $(status) != 401 ]] || break
-  sleep 1
-done
+wait_for_service
 check "the service answers again" [ "$(status)" = 401 ]
 check "as a new process" [ "$(systemctl show gengar --property MainPID --value)" != "$pid" ]
+read_service_log
+check "without the work folder it says that commands are off" says "$commands_off"
 
 echo "== a command in the unit"
 # Whether the sandbox starts inside the hardened unit. With no, commands do not run at all.
@@ -161,8 +202,9 @@ done
 check "the stand-in for the API listens" [ -s "$check_folder/port" ]
 stand_in_address=http://127.0.0.1:$(<"$check_folder/port")
 
-# run_command sandboxed|unsandboxed command [more members of the Bash call, as JSON]
+# run_command mode command [more members of the Bash call, as JSON]
 # Runs it through the Agent SDK in a unit with the hardening and the credential of gengar.service.
+# The modes are those of run-command.ts.
 # Leaves its result in result.txt, empty when it did not run, and what the unit wrote in log.txt.
 run_command() {
   echo "-- $1: $2"
@@ -189,6 +231,7 @@ run_command() {
 }
 # At the end of a line, since what a command prints before it may not end its own.
 came_back() { grep --quiet -- "$1\$" "$check_folder/lines.txt"; }
+gave() { grep --quiet --fixed-strings -- "$1" "$check_folder/result.txt"; }
 shows_key() { grep --quiet --fixed-strings -- "$dummy_key" "$check_folder/result.txt"; }
 # control_part number: what the control gave between two marker lines.
 control_part() {
@@ -225,22 +268,53 @@ run_command unsandboxed "$database_probe"
 check "with no sandbox, the database answers" came_back it-succeeded
 run_command unsandboxed "$server_probe"
 check "with no sandbox, the server answers" came_back it-succeeded
+outside_files=(
+  /var/lib/gengar/outside-file
+  /var/lib/gengar/sandbox-check/outside-file
+  /var/lib/gengar/sandbox-check/config/outside-file
+)
+outside_probe="touch ${outside_files[*]}"
+run_command unsandboxed "$outside_probe"
+for file in "${outside_files[@]}"; do
+  check "with no sandbox, a command writes $file" exists "$file"
+  sudo rm "$file"
+done
+
+# The file shows that the command ran, whatever comes back.
+marker_command='touch marker-file && echo sandbox-check-marker'
+marker_file=/var/lib/gengar/sandbox-check/work/marker-file
 
 sudo mv /usr/bin/bwrap /usr/bin/bwrap.away
-run_command sandboxed 'echo sandbox-check-marker'
+run_command sandboxed "$marker_command"
 sudo mv /usr/bin/bwrap.away /usr/bin/bwrap
 check "without bwrap a command does not run" refuses came_back sandbox-check-marker
+check "and writes nothing" refuses exists "$marker_file"
 check "and the sandbox is the reason" grep --quiet 'bwrap) not installed' "$check_folder/log.txt"
 
-run_command sandboxed 'echo sandbox-check-marker'
+run_command sandboxed "$marker_command"
 if [[ $SANDBOX_STARTS_IN_UNIT == yes ]]; then
   check "a command runs in the sandbox" came_back sandbox-check-marker
+  check "and writes in the work folder" exists "$marker_file"
+  sudo rm "$marker_file"
   sandbox_finding='sandbox in the unit: starts'
 else
   check "no command runs in the sandbox" refuses came_back sandbox-check-marker
   sandbox_error=$(grep --max-count 1 bwrap: "$check_folder/lines.txt")
   sandbox_finding="sandbox in the unit: does not start: $sandbox_error"
 fi
+
+declare -A gate_answers=(
+  [wait]='The check makes this command wait'
+  [refuse]='The check refuses this command'
+  # The gate itself gives no sentence here, so this one is from the release.
+  [throw]='The command was not run, because it could not be checked'
+)
+for mode in "${!gate_answers[@]}"; do
+  run_command "$mode" "$marker_command"
+  check "$mode: the command does not run" refuses exists "$marker_file"
+  check "$mode: its output does not come back" refuses came_back sandbox-check-marker
+  check "$mode: the model is told why" gave "${gate_answers[$mode]}"
+done
 
 check_probe "$environment_probe"
 check_probe "$environment_probe" '{"dangerouslyDisableSandbox": true}'
@@ -254,6 +328,10 @@ check_probe "$database_probe"
 check "a command cannot use the database" refuses came_back it-succeeded
 check_probe "$server_probe"
 check "a command cannot reach the server" refuses came_back it-succeeded
+check_probe "$outside_probe"
+for file in "${outside_files[@]}"; do
+  check "a command cannot write $file" refuses exists "$file"
+done
 echo "$sandbox_finding"
 sudo rm "/etc/systemd/system/$check_unit.service"
 sudo systemctl daemon-reload
@@ -261,6 +339,7 @@ sudo -u gengar rm --recursive /var/lib/gengar/sandbox-check
 
 echo "== undo, keeping the data"
 query 'insert into chats default values' >/dev/null
+sudo -u gengar mkdir --mode 700 /var/lib/gengar/work
 undo --dry-run
 check "a dry run leaves the service running" systemctl is-active --quiet gengar
 undo
@@ -268,6 +347,10 @@ check "the service is gone" refuses systemctl cat gengar
 check "the releases are gone" [ ! -e /opt/gengar ]
 check "the chats are still there" [ "$(query 'select count(*) from chats')" = 1 ]
 check "the key file is still there" sudo test -f /etc/gengar/api-key
+check "the work folder is still there" exists /var/lib/gengar/work
+check "it says the work folder is kept" says "the agent's work folder"
+check "it says the AppArmor profile is kept" says "the AppArmor profile /etc/apparmor.d/bwrap"
+check "the AppArmor profile is still there" [ -e /etc/apparmor.d/bwrap ]
 
 echo "== undo with the data"
 check "a wrong answer deletes nothing" refuses undo --delete-data < <(echo yes)
@@ -276,6 +359,8 @@ undo --delete-data < <(echo 'delete all chats')
 check "the user is gone" refuses id gengar
 check "the database is gone" refuses sudo -u postgres psql -d gengar -c 'select 1'
 check "it says the key file is kept" says "Kept: the API key"
+check "it says the work folder is deleted" says "the agent's work folder"
+check "it still says the AppArmor profile is kept" says "the AppArmor profile /etc/apparmor.d/bwrap"
 sudo rm /etc/gengar/api-key
 undo --delete-data < <(echo 'delete all chats')
 check "nothing is left" nothing_installed

@@ -1,6 +1,8 @@
 import { join } from 'node:path';
 import { readApiKey, whyAgentCannotSend, whyAgentCannotStart } from './api-key.ts';
 import { buildApp } from './app.ts';
+import { createCommandGate } from './command-gate.ts';
+import { commandsFrom } from './command-settings.ts';
 import {
   configDirectoryFrom,
   creditSettingsFrom,
@@ -40,7 +42,14 @@ async function agentFrom(environment: Record<string, string | undefined>): Promi
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   return {
     // Without a key every message is refused before the model is called.
-    model: createAgentModel({ query, apiKey: apiKey ?? '', configDirectory, path, home }),
+    model: createAgentModel({
+      query,
+      apiKey: apiKey ?? '',
+      configDirectory,
+      path,
+      home,
+      commands: commandsFrom(configDirectory, environment.CREDENTIALS_DIRECTORY),
+    }),
     whyAgentCannotSend: () => whyAgentCannotSend({ apiKey, configDirectory }),
   };
 }
@@ -78,7 +87,13 @@ const store = createStore(pool);
 const app = buildApp(login);
 const credit = createCredit(store, creditSettingsFrom(process.env));
 const titles = createTitles({ store, ...agent, credit });
-const replies = createReplies({ store, model: agent.model, onReplyDone: titles.add });
+const replies = createReplies({
+  store,
+  model: agent.model,
+  commandGateFor: ({ chatId, replyId }) =>
+    createCommandGate({ store, chatId, replyId, now: () => new Date() }),
+  onReplyDone: titles.add,
+});
 addChatRoutes(app, { store, replies, credit, whyAgentCannotSend: agent.whyAgentCannotSend });
 addPage(app, join(import.meta.dirname, '../../web/dist'));
 

@@ -88,10 +88,14 @@ set_up_directory() {
     install --directory --owner "$2" --group "$2" --mode "$3" "$1"
 }
 
-# Made by the service user itself. It could put a link there, which root would follow.
+# set_up_agent_directory path. Made by the service user itself. It could put a link there, which
+# root would follow.
 set_up_agent_directory() {
-  local path=$state_directory/claude
+  local path=$1
   if [[ -d $state_directory ]] && runuser -u "$service_user" -- test -d "$path"; then return; fi
+  # The server looks for its work folder only when it starts. A first run has no place for the note
+  # yet, and starts the service anyway.
+  [[ ! -d $install_directory ]] || note_restart
   change "make the folder $path, as $service_user" \
     runuser -u "$service_user" -- mkdir --mode 700 "$path"
 }
@@ -145,7 +149,9 @@ set_up_sandbox_packages() {
 
 write_sandbox_profile() {
   local new_file
-  new_file=$(mktemp)
+  # AppArmor skips a name that starts with a dot. Moved into place once it is whole, because later
+  # runs accept any profile they find there.
+  new_file=$(mktemp "$(dirname "$sandbox_profile")/.bwrap.XXXXXX")
   temporary_paths+=("$new_file")
   cat >"$new_file" <<'PROFILE'
 # Lets bwrap make the user namespace its sandbox needs. Every other program stays restricted.
@@ -158,7 +164,8 @@ profile bwrap /usr/bin/bwrap flags=(unconfined) {
 PROFILE
   # Loaded first, so a profile that does not load is not left there as if it were done.
   apparmor_parser --replace --skip-cache "$new_file"
-  install --mode 644 "$new_file" "$sandbox_profile"
+  chmod 644 "$new_file"
+  mv "$new_file" "$sandbox_profile"
 }
 
 set_up_sandbox_profile() {
@@ -326,7 +333,8 @@ main() {
   check_node
   set_up_user
   set_up_directory "$state_directory" "$service_user" 700
-  set_up_agent_directory
+  set_up_agent_directory "$state_directory/claude"
+  set_up_agent_directory "$state_directory/work"
   set_up_directory "$settings_directory" root 755
   set_up_directory "$install_directory" root 755
   set_up_role

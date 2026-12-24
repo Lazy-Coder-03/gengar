@@ -78,7 +78,7 @@ jobs:
   # Runs the praho setup for real, on this throwaway machine.
   praho-setup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:

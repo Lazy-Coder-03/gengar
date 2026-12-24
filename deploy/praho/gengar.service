@@ -27,6 +27,8 @@ MemoryHigh=1G
 MemoryMax=1536M
 MemorySwapMax=512M
 TasksMax=256
+# The agent's commands share this memory. One that the kernel ends for it must not stop the service.
+OOMPolicy=continue
 
 # ProtectKernelTunables, ProtectKernelLogs and ProtectHostname are left out. Each covers a part of
 # /proc, and the kernel then refuses the sandbox of the agent's commands a /proc of its own.
