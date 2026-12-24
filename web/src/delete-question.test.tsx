@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { type ComponentProps, StrictMode, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -201,13 +199,6 @@ test('a sentence that is no longer so keeps its room and Delete its place', () =
     [REPLY_STOPS, false],
     [TEXT_GOES, true],
   ]);
-});
-
-test('a sentence that is over is neither seen nor read out', () => {
-  const stylesheet = readFileSync(join(import.meta.dirname, 'delete-question.css'), 'utf8');
-  expect(stylesheet).toMatch(
-    /\.delete-question-extra\[data-over="true"\] \{\s*visibility: hidden;\s*\}/,
-  );
 });
 
 test('a sentence that comes while the question is open is added', () => {

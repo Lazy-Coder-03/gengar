@@ -117,3 +117,7 @@ test('a failure fades in, whose end tells Delete that a long one moved it', () =
   const reducedMotionRules = stylesheet.split('@media (prefers-reduced-motion: reduce)')[1];
   expect(reducedMotionRules).toContain('.delete-question-failure > * { animation-duration: 1ms; }');
 });
+
+test('a sentence that is over is neither seen nor read out', () => {
+  expect(declared('.delete-question-extra[data-over="true"]')).toBe(' visibility: hidden; ');
+});

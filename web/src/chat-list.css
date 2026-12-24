@@ -295,17 +295,12 @@
 
   /* On the open chat's row the usual step of hover would not show. */
   .chat-list-row[aria-current="page"]:hover,
-  .chat-list-item[data-open] .chat-menu-button:hover {
+  .chat-list-item[data-open] .chat-menu-button:not([aria-disabled="true"]):hover {
     background: var(--color-line);
   }
 
   .chat-list-row[aria-disabled="true"]:hover {
     background: transparent;
-  }
-
-  .chat-list-line .chat-menu-button[aria-disabled="true"]:hover {
-    background: transparent;
-    color: var(--color-text-muted);
   }
 }
 
@@ -317,10 +312,8 @@
   background: var(--color-line);
 }
 
-.chat-list-row[aria-disabled="true"]:active,
-.chat-list-line .chat-menu-button[aria-disabled="true"] {
+.chat-list-row[aria-disabled="true"]:active {
   background: transparent;
-  cursor: default;
 }
 
 .chat-list-skeleton-row {

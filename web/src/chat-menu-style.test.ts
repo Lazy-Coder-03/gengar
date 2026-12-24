@@ -134,3 +134,18 @@ test('Delete is 25 px from the act above it', () => {
   expect(declared('.chat-menu-act')).toContain('display: block;');
   expect(declared('.chat-menu-act')).toContain('color: var(--color-text);');
 });
+
+test('a disabled menu button does not light up', () => {
+  const [usual = '', hovered = ''] = phoneRules.split('@media (hover: hover)');
+  expect(usual).not.toContain('aria-disabled');
+  const disabledHover = declared('.chat-menu-button[aria-disabled="true"]:hover', hovered);
+  expect(disabledHover).toContain('background: transparent;');
+  expect(disabledHover).toContain('color: var(--color-text-muted);');
+  // As strong as the pressed rule, so it has to come after it.
+  const disabled = '.chat-menu-button[aria-disabled="true"] {';
+  expect(declared(disabled.slice(0, -2))).toContain('background: transparent;');
+  expect(declared(disabled.slice(0, -2))).toContain('cursor: default;');
+  expect(phoneRules.indexOf(disabled)).toBeGreaterThan(
+    phoneRules.indexOf('.chat-menu-button:active'),
+  );
+});

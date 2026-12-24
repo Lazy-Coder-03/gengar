@@ -149,12 +149,22 @@
   .chat-menu-close:hover {
     color: var(--color-link);
   }
+
+  .chat-menu-button[aria-disabled="true"]:hover {
+    background: transparent;
+    color: var(--color-text-muted);
+  }
 }
 
 .chat-menu-button:active,
 .chat-menu-close:active,
 .chat-menu-act:active {
   background: var(--color-line);
+}
+
+.chat-menu-button[aria-disabled="true"] {
+  background: transparent;
+  cursor: default;
 }
 
 /* A small panel at its button, or in the middle where the browser cannot place it there. */
