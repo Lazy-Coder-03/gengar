@@ -34,6 +34,7 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 ## Memory
 
 - Every message, tool call and coding-session exchange is saved to Postgres as it happens, with model, effort and cost.
+- Many chats, each its own session, as in Claude Code. All of them share one long-term memory in Postgres: what one chat learns, every other chat knows. Each memory keeps the chat, session and message it came from.
 - `/clear` and compacting only empty what the model is holding. The page shows a marker and the old messages stay.
 - The agent searches old messages by keyword and by meaning when it needs them.
 - It starts empty. Nothing is imported from other chats or tools, and nobody but me and Gengar adds to it.
