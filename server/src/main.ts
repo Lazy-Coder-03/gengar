@@ -77,7 +77,7 @@ const pool = createDatabasePool(databaseUrl);
 const store = createStore(pool);
 const app = buildApp(login);
 const credit = createCredit(store, creditSettingsFrom(process.env));
-const titles = createTitles({ store, model: agent.model, credit });
+const titles = createTitles({ store, ...agent, credit });
 const replies = createReplies({ store, model: agent.model, onReplyDone: titles.add });
 addChatRoutes(app, { store, replies, credit, whyAgentCannotSend: agent.whyAgentCannotSend });
 addPage(app, join(import.meta.dirname, '../../web/dist'));

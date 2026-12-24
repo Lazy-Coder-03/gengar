@@ -21,7 +21,10 @@ const SEND_WORD = /\b(?:mail|mailx|sendmail|msmtp|mutt)\b/i;
 const COMMAND_END = /&&|(?<![\\>])\||(?<!\\)[;\n]/;
 
 // Alone or in a group such as `-df`. The upper case `-F` means something else to git.
-const GIT_FORCE_FLAG = /\s(?:-[a-z]*f|--force|--discard-changes)/;
+// Git also takes the start of a long option, as far as no other option starts the same.
+const GIT_FORCE_FLAG = /\s(?:-[a-z]*f|--f(?:o(?:rc?)?)?(?![\w-])|--force|--di)/;
+// Drops what was resolved by hand so far.
+const GIT_ABORT_OR_SKIP = /\s--(?:ab|sk)/;
 
 // A word that starts with a dot, holds a `*`, or ends in a slash or a file extension is a path, and
 // checkout drops the changes to it. A shell character such as `)` or `>` can follow it. A file
@@ -35,7 +38,7 @@ const GIT_CHECKOUT_PATH =
 const GIT_DELETES: [subcommand: string, pattern: RegExp][] = [
   ['clean', /clean/i],
   ['restore', /restore/i],
-  ['reset', /--(?:hard|merge)/i],
+  ['reset', /--(?:h|me)/i],
   ['stash', /stash\s+(?:drop|clear)/i],
   ['checkout', GIT_CHECKOUT_PATH],
   ['checkout', GIT_FORCE_FLAG],
@@ -45,6 +48,19 @@ const GIT_DELETES: [subcommand: string, pattern: RegExp][] = [
   ['branch', GIT_FORCE_FLAG],
   ['branch', /\s-[a-z]*[DMC]/],
   ['worktree', GIT_FORCE_FLAG],
+  ['rebase', GIT_ABORT_OR_SKIP],
+  ['merge', GIT_ABORT_OR_SKIP],
+  ['am', GIT_ABORT_OR_SKIP],
+  ['cherry-pick', GIT_ABORT_OR_SKIP],
+  ['revert', GIT_ABORT_OR_SKIP],
+  ['tag', /\s(?:-[a-z]*d|--d)/],
+  ['tag', GIT_FORCE_FLAG],
+  ['update-ref', /\s(?:-d|--st)/],
+  // These end the way back to a commit that no branch holds.
+  ['reflog', /reflog\s+(?:expire|delete)/i],
+  ['gc', /\s--p/],
+  // Not the option of `git fetch --prune`.
+  ['(?<!-)prune', /prune/i],
 ];
 const GIT_DELETE_SUBCOMMAND = new RegExp(
   `\\b(?:${GIT_DELETES.map(([subcommand]) => subcommand).join('|')})\\b`,
