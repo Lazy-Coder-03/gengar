@@ -206,5 +206,5 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     if (!event.repeat) press();
   }
 
-  return { buttonRef, isReady: canPress && isReady, handleClick, handleKeyDown };
+  return { buttonRef, isReady, handleClick, handleKeyDown };
 }

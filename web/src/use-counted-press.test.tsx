@@ -5,6 +5,7 @@ import { useCountedPress } from './use-counted-press.ts';
 
 // jsdom has no layout: the tests say where the button stands on the page.
 let top = 0;
+let left = 0;
 const onPress = vi.fn();
 
 class FakeResizeObserver {
@@ -32,6 +33,7 @@ let viewport: FakeViewport;
 
 beforeEach(() => {
   top = 300;
+  left = 16;
   viewport = new FakeViewport();
   onPress.mockReset();
   FakeResizeObserver.live.clear();
@@ -39,7 +41,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   vi.stubGlobal('visualViewport', viewport);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-    () => ({ top, left: 16 }) as DOMRect,
+    () => ({ top, left }) as DOMRect,
   );
   return () => {
     vi.useRealTimers();
@@ -232,6 +234,28 @@ test('text that grows above it starts the wait again: a message that comes into 
   expectWaitStartedAgain();
 });
 
+test('a list that got wider and moves it sideways starts the wait again', () => {
+  renderReady();
+  left += 24;
+  resize('.message-list');
+  expectWaitStartedAgain();
+});
+
+test('a move during the wait starts it again from there', () => {
+  render(page());
+  wait(400);
+  top += 24;
+  resize('.message-list-contents');
+  expectWaitStartedAgain();
+});
+
+test('a place that the browser rounds in another way is no move', () => {
+  renderReady();
+  top += 0.02;
+  resize('.message-list-contents');
+  expect(isReady()).toBe(true);
+});
+
 test('text that grows below it leaves it ready', () => {
   renderReady();
   resize('.message-list-contents');
@@ -259,6 +283,19 @@ test('a keyboard that opens starts the wait again', () => {
   renderReady();
   top -= 200;
   act(() => {
+    viewport.dispatchEvent(new Event('resize'));
+    vi.advanceTimersToNextFrame();
+  });
+  expectWaitStartedAgain();
+});
+
+test.each([
+  ['down', { offsetTop: 200, offsetLeft: 0 }],
+  ['sideways', { offsetTop: 0, offsetLeft: 200 }],
+])('a keyboard that opens starts the wait again: the visible part goes %s', (_, offsets) => {
+  renderReady();
+  act(() => {
+    Object.assign(viewport, offsets);
     viewport.dispatchEvent(new Event('resize'));
     vi.advanceTimersToNextFrame();
   });
@@ -326,6 +363,17 @@ test('a press on a button that moved before the page told of it counts for nothi
   pressKey('Enter');
   expect(onPress).not.toHaveBeenCalled();
   expectWaitStartedAgain();
+});
+
+test('a press that began before the page told of a move counts for nothing', () => {
+  renderReady();
+  wait(100);
+  top += 24;
+  fireEvent.pointerDown(button());
+  scrollTo(top);
+  fireEvent.pointerUp(button());
+  fireEvent.click(button(), { detail: 1 });
+  expect(onPress).not.toHaveBeenCalled();
 });
 
 test.each(['Enter', ' '])('a held key counts once: "%s"', (key) => {
@@ -429,6 +477,14 @@ test('a tap after a swipe, and a screen reader after a tap elsewhere, count', ()
   expect(onPress).toHaveBeenCalledTimes(2);
 });
 
+test('the click of a screen reader counts after a long press that made no click', () => {
+  renderReady();
+  fireEvent.pointerDown(elsewhere());
+  fireEvent.pointerUp(elsewhere());
+  fireEvent.click(button());
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
 // VoiceOver on an iPhone names another element in its pointer events, which have no size.
 test('a press of VoiceOver counts', () => {
   renderReady();
@@ -439,8 +495,17 @@ test('a press of VoiceOver counts', () => {
 });
 
 test('a button that is gone stops watching', () => {
-  const { unmount } = renderReady();
-  unmount();
+  const listen = vi.spyOn(document, 'addEventListener');
+  const watch = vi.spyOn(MutationObserver.prototype, 'observe');
+  const stopWatching = vi.spyOn(MutationObserver.prototype, 'disconnect');
+  const { rerender } = renderReady();
+  rerender(page({ hasButton: false }));
   expect(FakeResizeObserver.live.size).toBe(0);
+  expect(stopWatching).toHaveBeenCalledTimes(watch.mock.calls.length);
   expect(vi.getTimerCount()).toBe(0);
+  const signals = listen.mock.calls.map(
+    ([, , options]) => (options as { signal?: AbortSignal }).signal,
+  );
+  expect(signals.length).toBeGreaterThan(0);
+  expect(signals.every((signal) => signal?.aborted)).toBe(true);
 });
