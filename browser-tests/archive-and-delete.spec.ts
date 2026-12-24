@@ -31,9 +31,10 @@ test('the open chat is archived from the bar and put back with Undo', async ({ p
   await expect(menu).toBeVisible();
   const archive = menu.getByRole('button', { name: 'Archive' });
   await expect(archive).toBeFocused();
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  // Measured at rest: Chrome gives a moving button a height a hair under 44.
   await expectTarget(archive);
   await expectTarget(menu.getByRole('button', { name: 'Close' }));
-  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
   if (test.info().project.name === 'phone') {
     const sheet = await placeOf(menu);
     expect(sheet.left).toBe(0);
@@ -51,7 +52,7 @@ test('the open chat is archived from the bar and put back with Undo', async ({ p
   await expect(page.getByText(ARCHIVED_HERE)).toBeVisible();
   await expect(menuButton).toBeFocused();
   await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
-  const undo = page.getByRole('button', { name: 'Undo' });
+  const undo = page.locator('.ledge-notice').getByRole('button', { name: 'Undo' });
   await expectTarget(undo);
   await undo.click();
   await expect(page.getByText(ARCHIVED_HERE)).toBeHidden();
@@ -60,5 +61,8 @@ test('the open chat is archived from the bar and put back with Undo', async ({ p
   await page.reload();
   await expect(menuButton).toBeVisible();
   await expect(page.getByRole('button', { name: 'Put back' })).toBeHidden();
+  // The page shows no notice before its list has loaded, so the server is asked as well.
+  const { chats } = await (await request.get('/api/chats')).json();
+  expect(chats).toContainEqual(expect.objectContaining({ id: chatId, archivedAt: null }));
   expect(await sidewaysScroll(page)).toBe(0);
 });
