@@ -1,0 +1,62 @@
+.explanation {
+  font: var(--font-body);
+}
+
+.explanation-text,
+.explanation-note {
+  margin: 0;
+}
+
+/* A model wrote it, so it is set off as a quotation and does not read as the page's own words. Its
+   writing direction and marks stacked on a letter stay inside it; with no limit to its height,
+   `clip` cuts no line. */
+.explanation-text {
+  padding-left: var(--space-12);
+  overflow-y: clip;
+  border-left: 1px solid var(--color-line);
+  color: var(--color-text);
+  unicode-bidi: isolate;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  animation: explanation-fade var(--motion-feedback);
+}
+
+@keyframes explanation-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.explanation-note {
+  color: var(--color-text-muted);
+}
+
+.explanation-text + .explanation-note {
+  margin-top: var(--space-4);
+}
+
+/* The words start at the column's edge, and the hover colour outside it. */
+.explanation-ask-again {
+  min-height: 44px;
+  margin-left: calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.explanation-ask-again:active {
+  background: var(--color-selected);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .explanation-ask-again:hover {
+    background: var(--color-selected);
+  }
+}

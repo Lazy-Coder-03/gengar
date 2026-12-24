@@ -1,6 +1,12 @@
 import { Readable } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { COMMAND_CHARACTERS_LIMIT } from './command-gate.ts';
 import type { Credit } from './credit.ts';
+import {
+  AgentUnavailableError,
+  ExplanationFailedError,
+  type Explanations,
+} from './explanations.ts';
 import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
@@ -97,6 +103,8 @@ const factSchema = {
 const NOT_A_FACT =
   'A fact must be { text }: 1 to 300 characters on one line, with no control character';
 const NO_SUCH_FACT = 'This fact does not exist';
+const NO_SUCH_STEP = 'This step does not exist';
+const NO_SUCH_COMMAND = 'This command does not exist';
 
 const decisionSchema = {
   type: 'object',
@@ -143,6 +151,7 @@ export function addChatRoutes(
     store,
     replies,
     credit,
+    explanations,
     whyAgentCannotSend,
   }: {
     store: Pick<
@@ -153,6 +162,8 @@ export function addChatRoutes(
       | 'readReply'
       | 'readReplyEvents'
       | 'readToolCall'
+      | 'readStepCommand'
+      | 'readCommandText'
       | 'saveFile'
       | 'readFile'
       | 'listFacts'
@@ -166,11 +177,14 @@ export function addChatRoutes(
     >;
     replies: Replies;
     credit: Credit;
+    explanations: Explanations;
     whyAgentCannotSend: () => string | undefined;
   },
 ) {
   // Runs before the app closes its connections, and event streams with them.
-  app.addHook('preClose', () => replies.stopAll());
+  app.addHook('preClose', async () => {
+    await Promise.all([replies.stopAll(), explanations.stopAll()]);
+  });
 
   app.register(async (routes) => {
     routes.setErrorHandler(sendError);
@@ -280,8 +294,37 @@ export function addChatRoutes(
       { schema: { params: idSchema } },
       async (request, reply) => {
         const toolCall = await store.readToolCall(plainId(request.params.id));
-        if (!toolCall) return reply.code(404).send({ error: 'This step does not exist' });
+        if (!toolCall) return reply.code(404).send({ error: NO_SUCH_STEP });
         return toolCall;
+      },
+    );
+
+    // Posts, because an explanation that is not stored yet costs a paid call.
+    routes.post<WithId>(
+      '/api/tool-calls/:id/explanation',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const step = await store.readStepCommand(plainId(request.params.id));
+        if (!step) return reply.code(404).send({ error: NO_SUCH_STEP });
+        const { chatId, name, command } = step;
+        if (name !== 'Bash' || typeof command !== 'string' || command.trim() === '') {
+          return reply.code(409).send({ error: 'This step has no command to explain' });
+        }
+        // A step holds the text also when the gate refused it for its length.
+        if (command.length > COMMAND_CHARACTERS_LIMIT) {
+          return reply.code(409).send({ error: 'This command is too long to explain' });
+        }
+        return { explanation: await explanations.explain({ chatId, command }) };
+      },
+    );
+
+    routes.post<WithId>(
+      '/api/commands/:id/explanation',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const command = await store.readCommandText(plainId(request.params.id));
+        if (!command) return reply.code(404).send({ error: NO_SUCH_COMMAND });
+        return { explanation: await explanations.explain(command) };
       },
     );
 
@@ -437,7 +480,7 @@ function sendFactError(error: FastifyError, request: FastifyRequest, reply: Fast
 function sendCommandError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
   if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_A_DECISION });
   if (error instanceof CommandNotFoundError) {
-    return reply.code(404).send({ error: 'This command does not exist' });
+    return reply.code(404).send({ error: NO_SUCH_COMMAND });
   }
   if (error instanceof CommandDecidedError) {
     return reply.code(409).send({ error: 'This command no longer waits for a decision' });
@@ -480,6 +523,12 @@ function sendError(error: FastifyError, _request: FastifyRequest, reply: Fastify
   }
   if (error instanceof NothingToCompactError) {
     return reply.code(409).send({ error: 'This chat has nothing to compact' });
+  }
+  if (error instanceof AgentUnavailableError) {
+    return reply.code(503).send({ error: error.message });
+  }
+  if (error instanceof ExplanationFailedError) {
+    return reply.code(502).send({ error: 'This command was not explained' });
   }
   if (error instanceof ShuttingDownError) {
     return reply.code(503).send({ error: 'The server is shutting down' });

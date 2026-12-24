@@ -83,6 +83,9 @@ const refusedInputs: [name: string, input: unknown][] = [
   ['U+202E in the description', { command: 'ls', description: 'List \u202efiles' }],
   ['U+2028', { command: 'ls \u2028' }],
   ['U+2029', { command: 'ls \u2029' }],
+  ['U+E000', { command: 'ls \ue000' }],
+  ['U+0378', { command: 'ls \u0378' }],
+  ['U+FFFF', { command: 'ls \uffff' }],
   ['a lone surrogate', { command: 'ls \ud800' }],
 ];
 

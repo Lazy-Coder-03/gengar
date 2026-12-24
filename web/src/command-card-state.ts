@@ -1,0 +1,116 @@
+import type { Command, ShownMessage, ToolCall } from './types.ts';
+
+/** What stands in the reply for a command. Only one that is `waiting` may offer Allow and Deny. */
+export function cardKind(command: Command): 'waiting' | 'cannot-run' | 'decided' | 'none' {
+  if (command.status === 'always_allowed') return 'none';
+  // A status this page does not know may never offer Allow, so it counts as decided.
+  if (command.status !== 'waiting') return 'decided';
+  return command.cannotRunMessage === null ? 'waiting' : 'cannot-run';
+}
+
+/** The commands a person can decide about, in the order of the chat. */
+export function waitingCommands(messages: ShownMessage[]): Command[] {
+  const commands = messages.flatMap((message) => message.commands);
+  return commands.filter((command) => cardKind(command) === 'waiting');
+}
+
+type AllowInput = { isChatBusy: boolean; hasExplanation: boolean; isCommandCut: boolean };
+
+/** Why Allow cannot be pressed, or nothing when it can. */
+export function allowBlockedSentence(input: AllowInput): string | undefined {
+  if (input.isChatBusy) return 'You can allow it once the reply has ended.';
+  if (!input.hasExplanation) return 'You can allow it once there is an explanation.';
+  if (input.isCommandCut) return 'Show the whole command before you allow it.';
+  return undefined;
+}
+
+export function whyItWaits(waitsBecause: string | null): string | undefined {
+  switch (waitsBecause) {
+    case 'delete':
+      return 'It waits because it may delete files or lose work. It may do more than that.';
+    case 'send':
+      return 'It waits because it may send mail.';
+    case 'sudo':
+      return 'It waits because it asks for administrator rights. It may do more than that.';
+    case 'asked_by_agent':
+      return 'It waits because Gengar’s own check left the decision to you.';
+    case 'protected_service': // the card's warning says it
+    case null:
+      return undefined;
+    default:
+      return 'It waits for your decision.';
+  }
+}
+
+export function timeLimit(timeout: number | null): string | undefined {
+  if (timeout === null) return undefined;
+  if (!Number.isInteger(timeout) || timeout < 1000) return timeLimitIn('millisecond', timeout);
+  if (timeout >= 120_000 && timeout % 60_000 === 0) return timeLimitIn('minute', timeout / 60_000);
+  return timeLimitIn('second', timeout / 1000);
+}
+
+function timeLimitIn(unit: 'minute' | 'second' | 'millisecond', value: number): string {
+  // Written as the sentence around it is: elsewhere 1.234 is more than a thousand.
+  const format = new Intl.NumberFormat('en-US', {
+    style: 'unit',
+    unit,
+    unitDisplay: 'long',
+    maximumFractionDigits: 20, // else a value is rounded
+  });
+  return `Time limit: ${format.format(value)}`;
+}
+
+type DecidedInput = { isReplyRunning: boolean; now: Date };
+
+/** What was decided about a command, and what is known to have come of it. */
+export function decidedLine(
+  command: Command,
+  usedBy: ToolCall | undefined,
+  { isReplyRunning, now }: DecidedInput,
+): { decision: string; outcome: string } {
+  const when = decidedWhen(command.decidedAt, now);
+  const allowed = `You allowed this command${when}.`;
+
+  switch (command.status) {
+    case 'denied':
+      return { decision: `You denied this command${when}.`, outcome: 'It did not run.' };
+    case 'allowed':
+      return {
+        decision: allowed,
+        outcome: isReplyRunning
+          ? 'It has not run yet.'
+          : 'It has not run, and it can run only within 5 minutes of that.',
+      };
+    case 'used':
+      return { decision: allowed, outcome: usedOutcome(usedBy, isReplyRunning) };
+    default:
+      return {
+        decision: 'This command no longer waits.',
+        outcome: 'This page does not know what came of it.',
+      };
+  }
+}
+
+function usedOutcome(usedBy: ToolCall | undefined, isReplyRunning: boolean): string {
+  if (usedBy?.status === 'done') return 'It ran.';
+  if (usedBy?.status === 'failed') return 'It failed. It may have run in part, or not at all.';
+  // A step still running after its reply has ended was cut off.
+  if (usedBy?.status === 'running' && isReplyRunning) return 'Gengar is working on it.';
+  return 'It is not known whether it ran.';
+}
+
+// Begins with a space, so that a decision without a time leaves no gap.
+function decidedWhen(decidedAt: string | null, now: Date): string {
+  if (decidedAt === null) return '';
+  const decided = new Date(decidedAt);
+  // Intl throws on a time that cannot be read, which would take the whole page down.
+  if (Number.isNaN(decided.getTime())) return '';
+
+  const time = formatted(decided, { hour: 'numeric', minute: '2-digit' });
+  if (decided.toDateString() === now.toDateString()) return ` at ${time}`;
+  return ` on ${formatted(decided, { day: 'numeric', month: 'short' })} at ${time}`;
+}
+
+function formatted(date: Date, options: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat(undefined, options).format(date);
+}

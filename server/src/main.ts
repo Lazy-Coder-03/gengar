@@ -13,6 +13,7 @@ import {
 } from './config.ts';
 import { createCredit } from './credit.ts';
 import { createDatabasePool } from './database.ts';
+import { createExplanations } from './explanations.ts';
 import { loginSettingsFrom } from './login-settings.ts';
 import { applyMigrations } from './migrate.ts';
 import {
@@ -94,7 +95,14 @@ const replies = createReplies({
     createCommandGate({ store, chatId, replyId, now: () => new Date() }),
   onReplyDone: titles.add,
 });
-addChatRoutes(app, { store, replies, credit, whyAgentCannotSend: agent.whyAgentCannotSend });
+const explanations = createExplanations({ store, ...agent, credit });
+addChatRoutes(app, {
+  store,
+  replies,
+  credit,
+  explanations,
+  whyAgentCannotSend: agent.whyAgentCannotSend,
+});
 addPage(app, join(import.meta.dirname, '../../web/dist'));
 
 // Below the check for a built page, so that a start it refuses changes no data.

@@ -63,7 +63,7 @@ Two settings are for the count of the monthly credit and can be left out:
 - `GENGAR_CREDIT_USD` — the credit of one cycle in dollars, 200 when it is not set.
 - `GENGAR_CREDIT_CYCLE_DAY` — the day of the month a cycle starts, 1 to 28, at midnight UTC; 1 when it is not set.
 
-The count is the sum of the costs saved with the replies and the [titles](#titles), not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. Once it reaches the credit, the server refuses messages, compactions and allowing a [command](#commands) until the next cycle. A reply that is running then goes on to its end.
+The count is the sum of the costs saved with the replies, the [titles](#titles) and the [explanations](#explaining), not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. Once it reaches the credit, the server refuses messages, compactions, and allowing or [explaining](#explaining) a [command](#commands) until the next cycle. A reply that is running then goes on to its end.
 
 The Agent SDK compacts a chat by itself at about 167,000 tokens. Every message reads the whole chat again, so this bounds what one message costs.
 
@@ -146,6 +146,8 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
 | `GET /api/tool-calls/:id` | 200 and one [step](#steps) with all that is stored of its input and result |
 | `POST /api/commands/:id/decision` | takes `{ decision, alwaysAllow? }`; 202 `{ replyId }` for `allow`, 204 for `deny`; see [Deciding](#deciding) |
+| `POST /api/commands/:id/explanation` | 200 `{ explanation }`, what the command does in plain words; see [Explaining](#explaining) |
+| `POST /api/tool-calls/:id/explanation` | the same for the command of a `Bash` [step](#steps) |
 | `GET /api/always-allowed-commands` | 200 `{ alwaysAllowedCommands }`, oldest first, each `{ id, command, createdAt }`; see [Always allow](#always-allow) |
 | `DELETE /api/always-allowed-commands/:id` | 204 once the command is no longer always allowed |
 | `GET /api/facts` | 200 `{ facts }`, oldest first, each `{ id, text, createdAt }`; see [Lasting facts](#lasting-facts) |
@@ -317,7 +319,9 @@ An entry of `commands` is one [command of the agent](#running-commands) that wai
 {
   "id": "1",
   "replyId": "2",
+  "askedByToolCallId": "4",
   "command": "rm old.txt",
+  "timeout": null,
   "status": "waiting",
   "isSudo": false,
   "protectedService": null,
@@ -336,7 +340,9 @@ An entry of `commands` is one [command of the agent](#running-commands) that wai
 |---|---|
 | `id` | the command's id |
 | `replyId` | the reply that asked for it |
+| `askedByToolCallId` | the `id` of the [step](#steps) that asked for the command, which gives its place in the reply, or null when that step was not saved |
 | `command` | the whole text of the command |
+| `timeout` | the time limit the agent asked for, in milliseconds, or null when it named none |
 | `status` | `waiting`, `allowed`, `denied`, `used` (allowed, and then taken by a step), or `always_allowed` (it did not wait, because the user always allows this text) |
 | `isSudo` | true when the command uses sudo or a program like it |
 | `protectedService` | the name of the protected service the command touches, or null |
@@ -344,7 +350,7 @@ An entry of `commands` is one [command of the agent](#running-commands) that wai
 | `warning` | a sentence that names the protected service, or null when there is none |
 | `cannotRunMessage` | why the command cannot be allowed, as a sentence, or null. Every sudo command has `Gengar has no sudo helper yet` |
 | `canAlwaysAllow` | false for a sudo command and for one that touches a protected service |
-| `explanation` | the place for a sentence that says what the command does. Always null; nothing writes one yet |
+| `explanation` | what the command does, in plain words, or null until it was [asked for](#explaining) |
 | `usedByToolCallId` | the `id` of the [step](#steps) that used the command, or null when it is not used or that step was not saved |
 | `createdAt` | when the command was saved |
 | `decidedAt` | when the user allowed or denied it, or null |
@@ -365,7 +371,17 @@ The server reads the text of a command and never runs it to find out. The first 
 
 Upper and lower case count the same, except in the options of git, and a word is also found in quotes, after a slash or in a file name such as `rm-old.txt`. So some harmless commands wait. The rules can be evaded; [Running commands](#running-commands) says how, and what holds then.
 
-The input of a command may have three members: `command`, up to 10,000 characters; `description`, up to 1,000 characters; and `timeout`, a finite number. An input with anything else is refused, and does not wait. So is an empty or blank `command`, and a `command` or `description` with a character that a page does not show clearly: a control character other than newline and tab, an invisible one, or a blank other than the plain space.
+The input of a command may have three members: `command`, up to 10,000 characters; `description`, up to 1,000 characters; and `timeout`, a finite number. An input with anything else is refused, and does not wait. So is an empty or blank `command`, and a `command` or `description` with a character that a page does not show clearly: a control character other than newline and tab, an invisible, a private-use or an unassigned one, or a blank other than the plain space.
+
+##### Explaining
+
+`POST /api/commands/<id>/explanation` answers with what a command does, what it changes and whether that can be undone, in a few plain sentences of at most 1,000 characters. `POST /api/tool-calls/<id>/explanation` does the same for the command of a `Bash` step, such as one that ran by itself. A page asks for it when it shows a card or opens such a step.
+
+The first request for a text makes a paid call to Haiku, and takes some seconds. The answer is stored for this exact text, so every later request gets it at once, from any chat, also while the agent cannot reply. The call sees only the command: not the chat, not the agent's `description`, and not the `timeout`. One explanation is made at a time.
+
+A page offers Allow only once the explanation has come, so that a person can read it first. When none came, it offers to ask again, and Deny. After a 502 it asks again only when the person wants it to, because each try is paid. A stored explanation stays: after a change of the instructions, a migration has to empty the table `explanations`.
+
+An explanation can be wrong, because the command itself can try to mislead the model. So a page always shows the exact command with it, shows the explanation as text and not as Markdown, and says so when there is none. In development mode the explanation is the invented reply.
 
 ##### Deciding
 
@@ -503,13 +519,14 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 |---|---|
 | 400 | an id, event number or body that is not as described here, or an empty file |
 | 401 | no login, or one that is not valid |
-| 402 | sending a new message, compacting or allowing a [command](#commands) once this cycle's [credit](#agent) is used up |
+| 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file or fact does not exist |
 | 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, adding a [fact](#lasting-facts) to a full list, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 500 | a failure on the server |
+| 502 | no explanation came; asking again tries again |
 | 503 | the agent cannot reply, the server is shutting down, or the login cannot be checked |
 
 The [command](#commands) routes refuse with these sentences:
@@ -524,7 +541,10 @@ The [command](#commands) routes refuse with these sentences:
 | 409 | `Gengar has no sudo helper yet, so this command cannot run` |
 | 409 | `A command that touches a protected service cannot always be allowed` |
 | 409 | `This chat already has a reply running` |
+| 409 | `This step has no command to explain` |
+| 409 | `This command is too long to explain`, for a step of more than 10,000 characters |
+| 502 | `This command was not explained` |
 
-Allowing a command is also refused with 402 and 503, with the same sentences as sending a message.
+Allowing and explaining a command are also refused with 402 and 503, with the same sentences as sending a message.
 
 A path that is neither a route, nor an address or file of the [page](#page), gets Fastify's own 404, `{ message, error, statusCode }`.

@@ -1,0 +1,210 @@
+import { expect, test } from 'vitest';
+import {
+  allowBlockedSentence,
+  cardKind,
+  decidedLine,
+  timeLimit,
+  waitingCommands,
+  whyItWaits,
+} from './command-card-state.ts';
+import type { Command, ShownMessage, ToolCall } from './types.ts';
+
+const NOW = new Date(2026, 0, 5, 18, 0);
+const EARLIER_TODAY = new Date(2026, 0, 5, 14, 32);
+const REPLY_RUNS = { isReplyRunning: true, now: NOW };
+const NO_REPLY_RUNS = { isReplyRunning: false, now: NOW };
+
+function command(values: Partial<Command> = {}): Command {
+  return {
+    id: '1',
+    replyId: '2',
+    askedByToolCallId: '4',
+    command: 'rm old.txt',
+    timeout: null,
+    status: 'waiting',
+    isSudo: false,
+    protectedService: null,
+    waitsBecause: 'delete',
+    warning: null,
+    cannotRunMessage: null,
+    canAlwaysAllow: true,
+    explanation: null,
+    usedByToolCallId: null,
+    createdAt: '2026-01-05T09:30:00.000Z',
+    decidedAt: null,
+    ...values,
+  };
+}
+
+function decided(status: string, decidedAt = EARLIER_TODAY): Command {
+  return command({ status, decidedAt: decidedAt.toISOString() });
+}
+
+function step(status: string): ToolCall {
+  return {
+    id: '7',
+    parentToolCallId: null,
+    name: 'Bash',
+    status,
+    textPosition: 0,
+    inputText: '{"command":"rm old.txt"}',
+    isInputCut: false,
+    result: null,
+    isResultCut: false,
+  };
+}
+
+function reply(id: string, commands: Command[]): ShownMessage {
+  return { id, role: 'assistant', text: '', status: 'done', error: null, toolCalls: [], commands };
+}
+
+function formatted(date: Date, options: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat(undefined, options).format(date);
+}
+
+const TIME = formatted(EARLIER_TODAY, { hour: 'numeric', minute: '2-digit' });
+
+test('only a waiting command that can run can be decided', () => {
+  const cannotRunMessage = 'Gengar has no sudo helper yet';
+  expect(cardKind(command())).toBe('waiting');
+  expect(cardKind(command({ cannotRunMessage }))).toBe('cannot-run');
+  expect(cardKind(command({ cannotRunMessage: '' }))).toBe('cannot-run');
+  expect(cardKind(command({ status: 'always_allowed' }))).toBe('none');
+  for (const status of ['allowed', 'denied', 'used']) {
+    expect(cardKind(command({ status }))).toBe('decided');
+    expect(cardKind(command({ status, cannotRunMessage }))).toBe('decided');
+  }
+});
+
+test.each(['expired', 'Waiting', 'waiting ', 'waiting_for_helper', '', 'constructor'])(
+  'an unknown status is never waiting: %j',
+  (status) => {
+    expect(cardKind(command({ status }))).toBe('decided');
+    expect(waitingCommands([reply('2', [command({ status })])])).toEqual([]);
+  },
+);
+
+test('the waiting commands come in the order of the chat', () => {
+  const messages = [
+    reply('2', [
+      command({ id: '9' }),
+      command({ id: '3', status: 'denied' }),
+      command({ id: '4', cannotRunMessage: 'Gengar has no sudo helper yet' }),
+      command({ id: '1' }),
+    ]),
+    reply('5', []),
+    reply('6', [command({ id: '8', status: 'always_allowed' }), command({ id: '2' })]),
+  ];
+  expect(waitingCommands(messages).map(({ id }) => id)).toEqual(['9', '1', '2']);
+});
+
+const REPLY_RUNNING = 'You can allow it once the reply has ended.';
+const NO_EXPLANATION = 'You can allow it once there is an explanation.';
+const COMMAND_CUT = 'Show the whole command before you allow it.';
+
+test.each([
+  { isChatBusy: true, hasExplanation: false, isCommandCut: true, sentence: REPLY_RUNNING },
+  { isChatBusy: true, hasExplanation: false, isCommandCut: false, sentence: REPLY_RUNNING },
+  { isChatBusy: true, hasExplanation: true, isCommandCut: true, sentence: REPLY_RUNNING },
+  { isChatBusy: true, hasExplanation: true, isCommandCut: false, sentence: REPLY_RUNNING },
+  { isChatBusy: false, hasExplanation: false, isCommandCut: true, sentence: NO_EXPLANATION },
+  { isChatBusy: false, hasExplanation: false, isCommandCut: false, sentence: NO_EXPLANATION },
+  { isChatBusy: false, hasExplanation: true, isCommandCut: true, sentence: COMMAND_CUT },
+  { isChatBusy: false, hasExplanation: true, isCommandCut: false, sentence: undefined },
+])(
+  'why Allow cannot be pressed: busy $isChatBusy, explained $hasExplanation, cut $isCommandCut',
+  ({ sentence, ...input }) => {
+    expect(allowBlockedSentence(input)).toBe(sentence);
+  },
+);
+
+test.each([
+  ['delete', 'It waits because it may delete files or lose work. It may do more than that.'],
+  ['send', 'It waits because it may send mail.'],
+  ['sudo', 'It waits because it asks for administrator rights. It may do more than that.'],
+  ['asked_by_agent', 'It waits because Gengar’s own check left the decision to you.'],
+  ['protected_service', undefined],
+  [null, undefined],
+  ['spends_money', 'It waits for your decision.'],
+  ['constructor', 'It waits for your decision.'],
+  ['', 'It waits for your decision.'],
+])('why it waits: %j', (waitsBecause, sentence) => {
+  expect(whyItWaits(waitsBecause)).toBe(sentence);
+});
+
+test.each([
+  [600_000, 'Time limit: 10 minutes'],
+  [120_000, 'Time limit: 2 minutes'],
+  [119_999, 'Time limit: 119.999 seconds'],
+  [150_000, 'Time limit: 150 seconds'],
+  [90_000, 'Time limit: 90 seconds'],
+  [60_000, 'Time limit: 60 seconds'],
+  [2500, 'Time limit: 2.5 seconds'],
+  [1000, 'Time limit: 1 second'],
+  [999, 'Time limit: 999 milliseconds'],
+  [500, 'Time limit: 500 milliseconds'],
+  [1500.5, 'Time limit: 1,500.5 milliseconds'],
+  [120_000.0001, 'Time limit: 120,000.0001 milliseconds'],
+  [0, 'Time limit: 0 milliseconds'],
+  [-120_000, 'Time limit: -120,000 milliseconds'],
+  [null, undefined],
+])('the time limit in words: %j', (timeout, sentence) => {
+  expect(timeLimit(timeout)).toBe(sentence);
+});
+
+const DENIED = `You denied this command at ${TIME}.`;
+const ALLOWED = `You allowed this command at ${TIME}.`;
+const NOT_KNOWN = 'It is not known whether it ran.';
+
+test.each([
+  ['denied', undefined, NO_REPLY_RUNS, DENIED, 'It did not run.'],
+  ['denied', undefined, REPLY_RUNS, DENIED, 'It did not run.'],
+  ['allowed', undefined, REPLY_RUNS, ALLOWED, 'It has not run yet.'],
+  [
+    'allowed',
+    undefined,
+    NO_REPLY_RUNS,
+    ALLOWED,
+    'It has not run, and it can run only within 5 minutes of that.',
+  ],
+  ['used', 'running', REPLY_RUNS, ALLOWED, 'Gengar is working on it.'],
+  ['used', 'running', NO_REPLY_RUNS, ALLOWED, NOT_KNOWN],
+  ['used', 'done', NO_REPLY_RUNS, ALLOWED, 'It ran.'],
+  ['used', 'done', REPLY_RUNS, ALLOWED, 'It ran.'],
+  ['used', 'failed', NO_REPLY_RUNS, ALLOWED, 'It failed. It may have run in part, or not at all.'],
+  ['used', 'failed', REPLY_RUNS, ALLOWED, 'It failed. It may have run in part, or not at all.'],
+  ['used', 'interrupted', REPLY_RUNS, ALLOWED, NOT_KNOWN],
+  ['used', 'taken_back', NO_REPLY_RUNS, ALLOWED, NOT_KNOWN],
+  ['used', 'queued', REPLY_RUNS, ALLOWED, NOT_KNOWN],
+  ['used', undefined, REPLY_RUNS, ALLOWED, NOT_KNOWN],
+  [
+    'expired',
+    'done',
+    REPLY_RUNS,
+    'This command no longer waits.',
+    'This page does not know what came of it.',
+  ],
+])(
+  'what was decided and what came of it: %s, its step %s',
+  (status, stepStatus, input, decision, outcome) => {
+    const usedBy = stepStatus === undefined ? undefined : step(stepStatus);
+    expect(decidedLine(decided(status), usedBy, input)).toEqual({ decision, outcome });
+  },
+);
+
+test.each([
+  new Date(2026, 0, 4, 14, 32),
+  new Date(2025, 11, 5, 14, 32),
+  new Date(2025, 0, 5, 14, 32),
+])('a decision of another day names the day: %s', (decidedAt) => {
+  const day = formatted(decidedAt, { day: 'numeric', month: 'short' });
+  const { decision } = decidedLine(decided('denied', decidedAt), undefined, NO_REPLY_RUNS);
+  expect(decision).toBe(`You denied this command on ${day} at ${TIME}.`);
+});
+
+test.each([null, 'not a time'])('a decision with the time %j is told without one', (decidedAt) => {
+  const allowed = command({ status: 'allowed', decidedAt });
+  const denied = command({ status: 'denied', decidedAt });
+  expect(decidedLine(allowed, undefined, REPLY_RUNS).decision).toBe('You allowed this command.');
+  expect(decidedLine(denied, undefined, REPLY_RUNS).decision).toBe('You denied this command.');
+});

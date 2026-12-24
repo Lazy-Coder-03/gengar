@@ -1964,7 +1964,6 @@ databaseTest('a command waits', async () => {
     is_sudo: false,
     protected_service: 'n8n',
     waits_because: 'protected_service',
-    explanation: null,
     status: 'waiting',
     created_at: expect.any(Date),
     decided_at: null,
@@ -2485,13 +2484,15 @@ databaseTest('a read chat holds its commands', async () => {
   const chatId = await store.createChat();
   const askingId = await startReplyIn(chatId);
   const longCommand = `rm ${'x'.repeat(SHOWN_CHARACTERS)}`;
-  const request = { ...commandIn(chatId, askingId), input: { command: longCommand } };
+  const input = { command: longCommand, timeout: 5000 };
+  const request = { ...commandIn(chatId, askingId), input };
   const allowedId = await addWaiting({ ...request, command: longCommand });
-  const sudoId = await addWaiting({ ...request, ...sudoRequest });
-  const protectedId = await addWaiting({ ...request, ...protectedRequest });
+  const sudoId = await addWaiting({ ...request, ...sudoRequest, callId: 'call-4' });
+  const protectedId = await addWaiting({ ...request, ...protectedRequest, callId: 'call-5' });
   // The same call id in the reply that asked is another step.
   const step = { name: 'Bash', input: request.input, textPosition: 0, callId: 'call-2' };
   await store.startToolCall({ ...step, replyId: askingId });
+  const askingStep = await store.startToolCall({ ...step, replyId: askingId, callId: 'call-1' });
   await store.finishReply({ replyId: askingId, status: 'done' });
   await store.denyCommand(protectedId, decisionTime);
   async function readCommands() {
@@ -2502,7 +2503,9 @@ databaseTest('a read chat holds its commands', async () => {
   const waiting = {
     id: allowedId,
     replyId: askingId,
+    askedByToolCallId: askingStep.toolCallId,
     command: longCommand,
+    timeout: 5000,
     status: 'waiting',
     isSudo: false,
     protectedService: null,
@@ -2519,7 +2522,9 @@ databaseTest('a read chat holds its commands', async () => {
     {
       ...waiting,
       id: sudoId,
+      askedByToolCallId: null,
       command: 'sudo reboot',
+      timeout: null,
       isSudo: true,
       waitsBecause: 'sudo',
       cannotRunMessage: 'Gengar has no sudo helper yet',
@@ -2529,7 +2534,9 @@ databaseTest('a read chat holds its commands', async () => {
     {
       ...waiting,
       id: protectedId,
+      askedByToolCallId: null,
       command: 'docker stop n8n',
+      timeout: null,
       status: 'denied',
       protectedService: 'n8n',
       waitsBecause: 'protected_service',
@@ -2559,6 +2566,8 @@ databaseTest('a read chat holds its commands', async () => {
     ...waiting,
     id: expect.any(String),
     replyId,
+    // The step of this call was never stored.
+    askedByToolCallId: null,
     status: 'always_allowed',
     waitsBecause: null,
     createdAt: expect.any(Date),
@@ -2568,6 +2577,34 @@ databaseTest('a read chat holds its commands', async () => {
     [{ ...used, usedByToolCallId: toolCallId }, ...others],
     [alwaysAllowed],
   ]);
+});
+
+databaseTest('an explanation belongs to the exact text of a command', async () => {
+  const { chatId, commandId } = await waitingCommand();
+  expect(await store.readCommandText(commandId)).toEqual({ chatId, command: 'rm old.txt' });
+  expect(await store.readCommandText('99')).toBeUndefined();
+  const replyId = await startReplyIn(chatId);
+  const step = { replyId, name: 'Bash', input: commandInput, textPosition: 0 };
+  const { toolCallId } = await store.startToolCall(step);
+  const stepCommand = { chatId, name: 'Bash', command: 'rm old.txt' };
+  expect(await store.readStepCommand(toolCallId)).toEqual(stepCommand);
+  expect(await store.readStepCommand('99')).toBeUndefined();
+
+  const call = { chatId, command: 'rm old.txt', model: 'haiku', costUsd: 0.25 };
+  await store.saveExplanationCall(call);
+  expect(await store.readExplanation('rm old.txt')).toBeUndefined();
+  await store.saveExplanationCall({ ...call, explanation: 'It deletes old.txt.' });
+  // The first one stays.
+  await store.saveExplanationCall({ ...call, explanation: 'Another one.' });
+  expect(await store.readExplanation('rm old.txt')).toBe('It deletes old.txt.');
+  expect(await store.readExplanation('rm  old.txt')).toBeUndefined();
+  const messages = await store.readChat(chatId);
+  expect(messages?.flatMap(({ commands }) => commands)[0]?.explanation).toBe('It deletes old.txt.');
+  expect(await store.readCostSince(new Date(0))).toBe(0.75);
+
+  const long = `a\0${'x'.repeat(9_000)}`;
+  await store.saveExplanationCall({ ...call, command: long, explanation: 'Unknown.' });
+  expect(await store.readExplanation(long)).toBe('Unknown.');
 });
 
 databaseTest('the chat of a command is found by its id', async () => {
