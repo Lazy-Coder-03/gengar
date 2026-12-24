@@ -355,6 +355,23 @@ databaseTest('a repeated send gives the first reply and stores one message', asy
   expect(calls).toHaveLength(2);
 });
 
+databaseTest('a send frees a chat whose reply end was lost, also by an id with zeros', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { app } = open();
+  const chatId = await createChat(app);
+  const finishReply = store.finishReply;
+  const lost = vi.fn(async () => {
+    throw new Error('The database is gone');
+  });
+  store.finishReply = lost;
+  const firstId = await send(app, chatId);
+  await vi.waitFor(() => expect(lost).toHaveBeenCalledTimes(2), 5000);
+  store.finishReply = finishReply;
+  const secondId = await send(app, `00${chatId}`, 'Again');
+  expect((await store.readReply(firstId))?.status).toBe('done');
+  await untilFinished(secondId);
+});
+
 databaseTest('refuses a sendId that was used for another message', async () => {
   const model = createScriptedModel({ pieces: ['One'] });
   const { app } = open(model);
@@ -732,6 +749,17 @@ test('a reply that ends while the stream reads is sent to its end', async () => 
   const { stream, finished } = await openStream(eventsPath, 3600);
   await finished;
   expect(numbers(parseEvents(stream.body ?? ''))).toEqual([1, 2, 3]);
+});
+
+test('a lost end that was saved meanwhile is sent once', async () => {
+  const { events, openStream, tellPages } = openWithOneReply();
+  // The status is read just before the end is saved, and the events just after.
+  events.push({ number: 2, kind: 'finished', payload: { status: 'done' } });
+  const { stream, finished } = await openStream(eventsPath, 3600);
+  await settle();
+  tellPages(notSaved);
+  await finished;
+  expect(numbers(parseEvents(stream.body ?? ''))).toEqual([1, 2]);
 });
 
 test('text saved during a read is sent before the loss of the reply', async () => {

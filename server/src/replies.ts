@@ -1,5 +1,5 @@
 import type { Model, ModelCall, ModelEnd } from './model.ts';
-import type { Store } from './store.ts';
+import { ChatBusyError, type EarlierMessage, type Store } from './store.ts';
 
 const MODEL = 'sonnet';
 const EFFORT = 'medium';
@@ -28,6 +28,9 @@ type RunningReply = {
   ended: Promise<boolean>;
 };
 
+/** The end of a reply that is still stored as running, because no save of it worked. */
+type LostEnd = { replyId: string; end: ModelEnd; isTextSaved: boolean };
+
 export class ShuttingDownError extends Error {}
 
 export function createReplies({
@@ -39,20 +42,25 @@ export function createReplies({
 }): Replies {
   const running = new Map<string, RunningReply>();
   const starting = new Set<Promise<unknown>>();
+  /** By chat, which has at most one reply stored as running. */
+  const lostEnds = new Map<string, LostEnd>();
   let isShuttingDown = false;
 
   async function start({ chatId, text, sendId }: NewMessage): Promise<string> {
     if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
-    const settings = { text, model: MODEL, effort: EFFORT };
-    const saving = store.startReply({ chatId, sendId, ...settings });
+    const settings = { model: MODEL, effort: EFFORT };
+    const saving = startInStore({ chatId, text, sendId, ...settings });
     starting.add(saving);
     try {
-      const { replyId, sessionId, isRepeat } = await saving;
+      const { replyId, sessionId, earlier, isRepeat } = await saving;
       if (isRepeat) return replyId;
+      // The chat was free, so an end kept from before was saved after all.
+      lostEnds.delete(chatId);
       const stopRequest = new AbortController();
       const listeners = new Set<ReplyListener>();
-      const call = { ...settings, sessionId, signal: stopRequest.signal };
-      const ended = run(replyId, call, stopRequest, listeners);
+      const callText = withEarlierMessages(earlier, text);
+      const call = { ...settings, text: callText, sessionId, signal: stopRequest.signal };
+      const ended = run({ chatId, replyId }, call, stopRequest, listeners);
       running.set(replyId, { stopRequest, listeners, ended });
       return replyId;
     } finally {
@@ -60,8 +68,23 @@ export function createReplies({
     }
   }
 
+  /** A chat that is busy only because the end of its reply was lost gets that end saved first. */
+  async function startInStore(message: Parameters<Store['startReply']>[0]) {
+    const { chatId } = message;
+    try {
+      return await store.startReply(message);
+    } catch (error) {
+      const lostEnd = lostEnds.get(chatId);
+      if (!(error instanceof ChatBusyError) || !lostEnd) throw error;
+      const { replyId, end, isTextSaved } = lostEnd;
+      // A whole reply is not made a failure here: the send after this one can try again.
+      await saveEnd(replyId, isTextSaved ? end : notSaved(end));
+      return store.startReply(message);
+    }
+  }
+
   async function run(
-    replyId: string,
+    { chatId, replyId }: { chatId: string; replyId: string },
     call: ModelCall,
     stopRequest: AbortController,
     listeners: Set<ReplyListener>,
@@ -76,9 +99,9 @@ export function createReplies({
     const modelEnd = await readModel(model, call, textSaver.add);
     const isTextSaved = await textSaver.finish();
 
-    const notSaved: ModelEnd = { ...modelEnd, status: 'failed', error: NOT_SAVED };
     let isEndSaved = isTextSaved && (await saveEnd(replyId, modelEnd));
-    if (!isEndSaved) isEndSaved = await saveEnd(replyId, notSaved);
+    if (!isEndSaved) isEndSaved = await saveEnd(replyId, notSaved(modelEnd));
+    if (!isEndSaved) lostEnds.set(chatId, { replyId, end: modelEnd, isTextSaved });
 
     running.delete(replyId);
     for (const listener of listeners) listener(isEndSaved ? undefined : { error: NOT_SAVED });
@@ -125,6 +148,22 @@ export function createReplies({
       await Promise.all([...running.keys()].map(stop));
     },
   };
+}
+
+function notSaved(end: ModelEnd): ModelEnd {
+  return { ...end, status: 'failed', error: NOT_SAVED };
+}
+
+// A new session knows nothing of the chat, whose earlier replies ended before a session was saved.
+function withEarlierMessages(earlier: EarlierMessage[], text: string): string {
+  if (earlier.length === 0) return text;
+  const messages = earlier.map(({ role, text }) => `${role === 'user' ? 'User' : 'You'}: ${text}`);
+  return [
+    'This chat goes on from these earlier messages:',
+    ...messages,
+    "The user's new message:",
+    text,
+  ].join('\n\n');
 }
 
 /** Names an error for the log. Its text stays out, because it can hold the API key. */

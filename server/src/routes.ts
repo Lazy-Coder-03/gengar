@@ -81,7 +81,8 @@ export function addChatRoutes(
         if (refusal) return reply.code(503).send({ error: refusal });
         try {
           const { text, sendId } = request.body;
-          const replyId = await replies.start({ chatId: request.params.id, text, sendId });
+          const chatId = plainId(request.params.id);
+          const replyId = await replies.start({ chatId, text, sendId });
           return reply.code(202).send({ replyId });
         } catch (error) {
           if (error instanceof ChatNotFoundError) {
@@ -150,7 +151,7 @@ export function addChatRoutes(
   });
 }
 
-// Running replies are looked up by id as text, where `007` is not `7`.
+// Replies and chats are looked up by id as text, where `007` is not `7`.
 function plainId(id: string): string {
   return BigInt(id).toString();
 }
@@ -218,6 +219,8 @@ async function* streamEvents(input: {
       for (const event of await store.readReplyEvents(replyId, lastNumber)) {
         if (isOver()) return;
         yield `id: ${event.number}\n${eventText(event.kind, event.payload)}`;
+        // An end saved late can come before the status that was read, and nothing follows it.
+        if (event.kind === 'finished') return;
         lastNumber = event.number;
       }
       if (reply?.status !== 'running' || isOver()) return;

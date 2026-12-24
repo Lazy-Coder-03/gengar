@@ -22,6 +22,8 @@ export type ChatMessage = {
   createdAt: Date;
 };
 
+export type EarlierMessage = { role: 'user' | 'assistant'; text: string };
+
 type EventKind = 'text' | 'tool_call_started' | 'tool_call_finished' | 'finished';
 
 export type ReplyEvent = { number: number; kind: EventKind; payload: object };
@@ -31,6 +33,9 @@ type Session = { sessionId: string; totals: ModelTotals };
 export class ChatNotFoundError extends Error {}
 export class ChatBusyError extends Error {}
 export class SendIdReusedError extends Error {}
+
+// One new message can be as long.
+const EARLIER_CHARACTERS = 100_000;
 
 export type Store = {
   createChat(): Promise<string>;
@@ -45,6 +50,8 @@ export type Store = {
     userMessageId: string;
     replyId: string;
     sessionId: string | undefined;
+    /** What a new session has to be told: empty for a repeat and in a chat with a session. */
+    earlier: EarlierMessage[];
     isRepeat: boolean;
   }>;
   appendReplyText(replyId: string, text: string): Promise<number>;
@@ -102,7 +109,7 @@ export function createStore(pool: Pool): Store {
           if (!hasSameText) {
             throw new SendIdReusedError(`Chat ${chatId} has another message with this sendId`);
           }
-          return { userMessageId: id, replyId, sessionId, isRepeat: true };
+          return { userMessageId: id, replyId, sessionId, earlier: [], isRepeat: true };
         }
 
         const running = await client.query(
@@ -111,6 +118,7 @@ export function createStore(pool: Pool): Store {
         );
         if (running.rows[0]) throw new ChatBusyError(`Chat ${chatId} already has a reply running`);
 
+        const earlier = sessionId === undefined ? await readEarlierMessages(client, chatId) : [];
         const userMessage = await client.query(
           `insert into messages (chat_id, role, text, send_id)
            values ($1, 'user', $2, $3) returning id`,
@@ -125,6 +133,7 @@ export function createStore(pool: Pool): Store {
           userMessageId: userMessage.rows[0].id,
           replyId: reply.rows[0].id,
           sessionId,
+          earlier,
           isRepeat: false,
         };
       });
@@ -262,6 +271,19 @@ export function createStore(pool: Pool): Store {
       return rows;
     },
   };
+}
+
+/** The end of the chat up to the limit, oldest first. Empty replies are left out. */
+async function readEarlierMessages(client: PoolClient, chatId: string): Promise<EarlierMessage[]> {
+  const { rows } = await client.query(
+    `select role, right(text, ($2 - length_after)::int) as text from (
+       select id, role, text,
+         sum(length(text)) over (order by id desc) - length(text) as length_after
+       from messages where chat_id = $1 and text <> ''
+     ) as message where length_after < $2 order by id`,
+    [chatId, EARLIER_CHARACTERS],
+  );
+  return rows;
 }
 
 async function inTransaction<Result>(

@@ -5,6 +5,7 @@ import { createReplies } from './replies.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
+  type EarlierMessage,
   type ReplyEvent,
   type ReplyStatus,
   type Store,
@@ -43,6 +44,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
   const { failAtCalls = [], error = new Error('The database is gone') } = options;
   const replies = new Map<string, SavedReply>();
   const sessionIds = new Map<string, string>([['1', '']]);
+  let earlier: EarlierMessage[] = [];
   const calls: string[] = [];
   const finished: FinishInput[] = [];
   let pauseMilliseconds = 0;
@@ -69,6 +71,9 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
     makeSlow(milliseconds: number) {
       pauseMilliseconds = milliseconds;
     },
+    addEarlier(...messages: EarlierMessage[]) {
+      earlier = messages;
+    },
     addChat(chatId: string, sessionId = '') {
       sessionIds.set(chatId, sessionId);
     },
@@ -78,7 +83,8 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       if (sessionId === undefined) throw new ChatNotFoundError();
       for (const [replyId, reply] of replies) {
         if (reply.chatId === chatId && reply.sendId === sendId) {
-          return { userMessageId: '0', replyId, sessionId: sessionId || undefined, isRepeat: true };
+          const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
+          return { ...known, earlier: [], isRepeat: true };
         }
       }
       for (const reply of replies.values()) {
@@ -86,7 +92,8 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       }
       const replyId = String(replies.size + 1);
       replies.set(replyId, { chatId, sendId, text: '', status: 'running', events: [] });
-      return { userMessageId: '0', replyId, sessionId: sessionId || undefined, isRepeat: false };
+      const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
+      return { ...known, earlier, isRepeat: false };
     },
     async appendReplyText(replyId: string, text: string) {
       await write('appendReplyText');
@@ -493,6 +500,96 @@ test('a failed save that cannot be marked still tells the page', async () => {
     expect(listener.mock.lastCall).toEqual([{ error: NOT_SAVED }]);
     expect(await replies.stop(replyId)).toBe(false);
   }
+});
+
+test('the next send saves an end that was lost, with the session it had', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const store = createMemoryStore({ failAtCalls: [3, 4] });
+  const model = createScriptedModel({ pieces: ['One'], end: { totals } });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').status).toBe('running');
+
+  expect(await replies.start({ chatId: '1', text: 'Again', sendId: 'send-2' })).toBe('2');
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1')).toMatchObject({ text: 'One', status: 'done', error: undefined });
+  expect(reply(store, '2')).toMatchObject({ text: 'One', status: 'done' });
+  expect(model.calls.map((call) => call.sessionId)).toEqual([undefined, 'scripted-session']);
+  expectLifecycleRules(store);
+});
+
+test('a lost end of a reply with lost text is saved as failed', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const store = createMemoryStore({ failAtCalls: [2, 3] });
+  const replies = open(store, createScriptedModel({ pieces: ['One'] }));
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  await replies.start({ chatId: '1', text: 'Again', sendId: 'send-2' });
+  expect(reply(store, '1')).toMatchObject({ text: '', status: 'failed', error: NOT_SAVED });
+  await vi.runAllTimersAsync();
+});
+
+test('a chat stays busy while a lost end still cannot be saved, and is tried at each send', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // Calls 3 and 4 lose the end. Call 5 is the next start, call 6 the save it tries.
+  const store = createMemoryStore({ failAtCalls: [3, 4, 6] });
+  store.addChat('2');
+  const model = createScriptedModel({ pieces: ['One'] });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  const again = { chatId: '1', text: 'Again', sendId: 'send-2' };
+  await expect(replies.start(again)).rejects.toBeInstanceOf(ChatBusyError);
+  expect(model.calls).toHaveLength(1);
+
+  await replies.start({ chatId: '2', text: 'Elsewhere', sendId: 'send-3' });
+  expect(reply(store, '1').status).toBe('running');
+  expect(await replies.start(again)).toBe('3');
+  expect(reply(store, '1').status).toBe('done');
+  await vi.runAllTimersAsync();
+  expectLifecycleRules(store);
+});
+
+test('two sends at once after a lost end start one reply', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const store = createMemoryStore({ failAtCalls: [3, 4] });
+  const model = createScriptedModel({ pieces: ['One'] });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  const sends = await Promise.allSettled([
+    replies.start({ chatId: '1', text: 'Again', sendId: 'send-2' }),
+    replies.start({ chatId: '1', text: 'And again', sendId: 'send-3' }),
+  ]);
+  expect(sends.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+  await vi.runAllTimersAsync();
+  expect(model.calls).toHaveLength(2);
+  expectLifecycleRules(store);
+});
+
+test('without a session the model gets the earlier messages with the new one', async () => {
+  const store = createMemoryStore();
+  store.addEarlier(
+    { role: 'user', text: 'My cat is called Pepper' },
+    { role: 'assistant', text: 'A good' },
+  );
+  const startReply = vi.spyOn(store, 'startReply');
+  const model = createScriptedModel();
+  await open(store, model).start({ chatId: '1', text: "What's her name?", sendId: 'send-1' });
+  expect(startReply.mock.lastCall?.[0]).toMatchObject({ text: "What's her name?" });
+  expect(model.calls[0]?.text).toBe(
+    `This chat goes on from these earlier messages:
+
+User: My cat is called Pepper
+
+You: A good
+
+The user's new message:
+
+What's her name?`,
+  );
+  await vi.runAllTimersAsync();
 });
 
 test('a stop whose end cannot be saved does not claim to have stopped', async () => {
