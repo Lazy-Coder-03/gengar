@@ -753,8 +753,10 @@ test('messages taken back: an aborted message replaces earlier ones too', async 
 
 test('messages taken back: a refusal that names none yields nothing', async () => {
   const refusal = { type: 'system', subtype: 'model_refusal_fallback' };
-  const { pieces } = await readReply(modelSending(readMessage, refusal, successResult), callWith());
+  const model = modelSending(readMessage, refusal, successResult);
+  const { pieces, end } = await readReply(model, callWith());
   expect(pieces).toStrictEqual([readStarted]);
+  expect(end.status).toBe('done');
 });
 
 function compactBoundary(trigger: 'manual' | 'auto') {
