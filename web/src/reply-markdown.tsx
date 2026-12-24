@@ -3,12 +3,15 @@ import {
   Component,
   type ComponentProps,
   createContext,
+  Fragment,
   memo,
   type ReactNode,
   useContext,
 } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { markdownPieces } from './markdown-pieces.ts';
+import { usePacedText } from './use-paced-text.ts';
 
 type ReplyElement = NonNullable<ExtraProps['node']>;
 type MarkdownNode = { type: string; align?: unknown[] | null; children?: MarkdownNode[] };
@@ -38,25 +41,63 @@ const components: Components = {
 };
 
 // A reply can repeat text from anywhere, so nothing in it may run or load by itself.
-export const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: string }) {
+export const ReplyMarkdown = memo(function ReplyMarkdown(props: { text: string }) {
+  const text = usePacedText(props.text);
+  if (hasLongRunOfMarks(text) || opensManyLevels(text)) {
+    return (
+      <div className="reply-markdown">
+        <PlainText text={text} />
+      </div>
+    );
+  }
   return (
     <div className="reply-markdown">
-      {hasLongRunOfMarks(text) || opensManyLevels(text) ? (
-        <PlainText text={text} />
-      ) : (
-        <PlainTextOnFailure text={text}>
-          <Markdown
-            remarkPlugins={[remarkGfm, refuseLargeTables]}
-            // The way back from a footnote is an address inside the page, which is never a link.
-            remarkRehypeOptions={{ footnoteBackContent: () => '' }}
-            urlTransform={safeAddress}
-            components={components}
-          >
-            {text}
-          </Markdown>
-        </PlainTextOnFailure>
-      )}
+      <PlainTextOnFailure text={text}>
+        <Pieces text={text} />
+      </PlainTextOnFailure>
     </div>
+  );
+});
+
+// Text arrives many times a second, and drawing all of a long reply each time would stop the page.
+function Pieces({ text }: { text: string }) {
+  const pieces = markdownPieces(text);
+  // The limit for tables is for the whole reply, so one that may go over it is drawn whole.
+  const mostCells = pieces.reduce((sum, piece) => sum + mostCellsIn(piece), 0);
+  const drawnPieces = mostCells > mostTableCells ? [text] : pieces;
+  return drawnPieces.map((piece, index) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: a piece keeps its place while the text grows.
+    <Fragment key={index}>
+      {/* Drawn whole, a reply has this between its blocks too. */}
+      {index > 0 && '\n'}
+      <MarkdownPiece text={piece} />
+    </Fragment>
+  ));
+}
+
+/** Never less than the tables in it have. The line under a header has a mark between two columns. */
+function mostCellsIn(piece: string): number {
+  const lines = piece.split('\n');
+  let mostColumns = 0;
+  for (const line of lines) {
+    // Other lines can end like this too, which only makes the number larger.
+    if (!/-:?\|?$/.test(line.replace(/\s/g, ''))) continue;
+    mostColumns = Math.max(mostColumns, line.split('|').length);
+  }
+  return mostColumns * lines.length;
+}
+
+const MarkdownPiece = memo(function MarkdownPiece({ text }: { text: string }) {
+  return (
+    <Markdown
+      remarkPlugins={[remarkGfm, refuseLargeTables]}
+      // The way back from a footnote is an address inside the page, which is never a link.
+      remarkRehypeOptions={{ footnoteBackContent: () => '' }}
+      urlTransform={safeAddress}
+      components={components}
+    >
+      {text}
+    </Markdown>
   );
 });
 
