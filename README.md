@@ -30,7 +30,7 @@ export TEST_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar_test
 
 `npm start` stops with an error when `GENGAR_DATABASE_URL` is missing, or when the page has not been built. Without `TEST_DATABASE_URL`, `npm test` skips the database tests; on CI they fail instead.
 
-The browser tests in `browser-tests/` run on GitHub Actions only, in the CI job `browser`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size and a desktop's. They send, stop and reopen chats, cut requests off, open the chat list and read a hostile reply, and each fails when the page does something its `Content-Security-Policy` forbids. `npm run check` type-checks and lints them.
+The browser tests in `browser-tests/` run on GitHub Actions only, in the CI job `browser`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size and a desktop's. They send, stop and reopen chats, cut requests off, open the chat list, archive a chat and undo it, and read a hostile reply, and each fails when the page does something its `Content-Security-Policy` forbids. `npm run check` type-checks and lints them.
 
 The page's own tests lie beside its source in `web/src` and run with `npm test`, in jsdom with a fake server.
 
