@@ -76,7 +76,7 @@ export function ReplyStatus({ message, connectionLost, onNewChat }: ReplyStatusP
   if (status === 'end-not-saved') {
     return (
       <>
-        <FailureLine sentence="The reply could not be saved. This chat takes no new message until the server restarts. A new chat works." />
+        <FailureLine sentence="The reply could not be saved yet. The server tries again when you send the next message here. A new chat works too." />
         <NewChatButton onNewChat={onNewChat} />
       </>
     );
