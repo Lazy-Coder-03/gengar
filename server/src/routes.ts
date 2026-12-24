@@ -7,6 +7,9 @@ import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
+  CommandCannotRunError,
+  CommandDecidedError,
+  CommandNotFoundError,
   FACTS_LIMIT,
   FileNotFreeError,
   FilesTooLargeError,
@@ -95,6 +98,22 @@ const NOT_A_FACT =
   'A fact must be { text }: 1 to 300 characters on one line, with no control character';
 const NO_SUCH_FACT = 'This fact does not exist';
 
+const decisionSchema = {
+  type: 'object',
+  required: ['decision'],
+  additionalProperties: false,
+  properties: {
+    decision: { enum: ['allow', 'deny'] },
+    alwaysAllow: { type: 'boolean' },
+  },
+  // The two contradict each other, so neither is guessed to be the one that was meant.
+  not: { required: ['alwaysAllow'], properties: { decision: { const: 'deny' } } },
+};
+
+const NOT_A_DECISION =
+  'A decision must be { decision, alwaysAllow? }: a decision of allow or deny, and an alwaysAllow of true or false, which only goes with allow';
+const NO_SUDO_HELPER = 'Gengar has no sudo helper yet, so this command cannot run';
+
 const eventNumberSchema = { type: 'string', pattern: '^[0-9]{1,18}$' };
 
 const VALIDATION_ERRORS: Record<string, string> = {
@@ -112,6 +131,7 @@ const ANSWER_HEADERS = {
 
 type WithId = { Params: { id: string } };
 type FactBody = { text: string };
+type DecisionBody = { decision: 'allow' | 'deny'; alwaysAllow?: boolean };
 type MessageBody = {
   text: string;
   sendId: string;
@@ -140,6 +160,10 @@ export function addChatRoutes(
       | 'addFact'
       | 'changeFact'
       | 'removeFact'
+      | 'chatOfCommand'
+      | 'denyCommand'
+      | 'listAlwaysAllowedCommands'
+      | 'removeAlwaysAllowedCommand'
     >;
     replies: Replies;
     credit: Credit;
@@ -297,6 +321,62 @@ export function addChatRoutes(
       );
     });
 
+    // A group of their own, because a body that is not a decision has another refusal.
+    routes.register(async (commands) => {
+      commands.setErrorHandler(sendCommandError);
+
+      commands.post<WithId & { Body: DecisionBody }>(
+        '/api/commands/:id/decision',
+        { schema: { params: idSchema, body: decisionSchema } },
+        async (request, reply) => {
+          const commandId = plainId(request.params.id);
+          const { decision, alwaysAllow = false } = request.body;
+          if (decision === 'deny') {
+            await store.denyCommand(commandId, new Date());
+            return reply.code(204).send();
+          }
+
+          const refusal = whyAgentCannotSend();
+          if (refusal) return reply.code(503).send({ error: refusal });
+          const chatId = await store.chatOfCommand(commandId);
+          if (chatId === undefined) {
+            throw new CommandNotFoundError(`Command ${commandId} does not exist`);
+          }
+          try {
+            const replyId = await replies.approve({
+              commandId,
+              chatId,
+              alwaysAllow,
+              refusal: await credit.whyUsedUp(),
+            });
+            return reply.code(202).send({ replyId });
+          } catch (error) {
+            const cannotRun = error instanceof CommandCannotRunError;
+            if (cannotRun && (await isSudoCommand(store, chatId, commandId))) {
+              return reply.code(409).send({ error: NO_SUDO_HELPER });
+            }
+            throw error;
+          }
+        },
+      );
+
+      commands.get('/api/always-allowed-commands', async () => ({
+        commands: await store.listAlwaysAllowedCommands(),
+      }));
+
+      commands.delete<WithId>(
+        '/api/always-allowed-commands/:id',
+        { schema: { params: idSchema } },
+        async (request, reply) => {
+          const isRemoved = await store.removeAlwaysAllowedCommand(request.params.id);
+          if (!isRemoved) {
+            return reply.code(404).send({ error: 'This always allowed command does not exist' });
+          }
+          return reply.code(204).send();
+        },
+      );
+    });
+
     // A group of their own, so only these routes take bytes, and they take nothing else.
     routes.register(async (files) => {
       files.setErrorHandler(sendFileError);
@@ -354,11 +434,36 @@ function plainId(id: string): string {
   return BigInt(id).toString();
 }
 
+/** The store refuses a sudo command and an `alwaysAllow` with the same error. */
+async function isSudoCommand(
+  store: Pick<Store, 'readChat'>,
+  chatId: string,
+  commandId: string,
+): Promise<boolean> {
+  const messages = (await store.readChat(chatId)) ?? [];
+  const commands = messages.flatMap((message) => message.commands);
+  return commands.some(({ id, isSudo }) => id === commandId && isSudo);
+}
+
 function sendFactError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
   if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_A_FACT });
   if (error instanceof TooManyFactsError) {
     const message = `There can be at most ${FACTS_LIMIT} facts. Remove one first`;
     return reply.code(409).send({ error: message });
+  }
+  return sendError(error, request, reply);
+}
+
+function sendCommandError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_A_DECISION });
+  if (error instanceof CommandNotFoundError) {
+    return reply.code(404).send({ error: 'This command does not exist' });
+  }
+  if (error instanceof CommandDecidedError) {
+    return reply.code(409).send({ error: 'This command no longer waits for a decision' });
+  }
+  if (error instanceof CommandCannotRunError) {
+    return reply.code(409).send({ error: error.message });
   }
   return sendError(error, request, reply);
 }

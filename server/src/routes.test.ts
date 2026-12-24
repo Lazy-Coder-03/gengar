@@ -1660,3 +1660,272 @@ databaseTest('a full list of facts takes no other, and no other site changes it'
   expect(elsewhere.statusCode).toBe(403);
   expect(await store.listFacts()).toHaveLength(50);
 });
+
+/** A reply that has ended and left one command waiting. */
+async function addWaiting(
+  chatId: string,
+  command: string,
+  kind: { isSudo?: boolean; protectedService?: string } = {},
+): Promise<string> {
+  const { isSudo = false, protectedService = null } = kind;
+  const message = { chatId, text: 'Tidy up', sendId: randomUUID() };
+  const { replyId } = await store.startReply({ ...message, model: 'opus', effort: 'low' });
+  const added = await store.addWaitingCommand({
+    chatId,
+    replyId,
+    callId: 'call-1',
+    input: { command, description: 'Tidy up' },
+    command,
+    isSudo,
+    protectedService,
+    waitsBecause: 'delete',
+  });
+  if ('refused' in added) throw new Error(added.refused);
+  await store.finishReply({ replyId, status: 'done' });
+  return added.commandId;
+}
+
+function decide(app: FastifyInstance, commandId: string, payload?: object | string) {
+  return post(app, `/api/commands/${commandId}/decision`, payload);
+}
+
+async function readCommands(chatId: string) {
+  const messages = (await store.readChat(chatId)) ?? [];
+  return messages.flatMap((message) => message.commands);
+}
+
+databaseTest('deciding a command', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const allowedId = await addWaiting(chatId, 'rm old.txt');
+  const deniedId = await addWaiting(chatId, 'rm new.txt');
+
+  const denied = await decide(app, deniedId, { decision: 'deny' });
+  expect([denied.statusCode, denied.body]).toEqual([204, '']);
+  expect(model.calls).toHaveLength(0);
+
+  const allowed = await decide(app, `00${allowedId}`, { decision: 'allow' });
+  expect(allowed.statusCode).toBe(202);
+  const { replyId } = allowed.json();
+  expect(allowed.json()).toEqual({ replyId: expect.stringMatching(/^\d+$/) });
+  await untilFinished(replyId);
+  expect(model.calls).toHaveLength(1);
+  expect(model.calls[0]).toMatchObject({ model: 'opus', effort: 'low' });
+  expect((await store.readChat(chatId))?.at(-1)).toMatchObject({ id: replyId, status: 'done' });
+  expect(await readCommands(chatId)).toMatchObject([
+    { id: allowedId, status: 'allowed', decidedAt: expect.any(Date) },
+    { id: deniedId, status: 'denied', decidedAt: expect.any(Date) },
+  ]);
+  expect(await store.listAlwaysAllowedCommands()).toEqual([]);
+});
+
+databaseTest('always allow from the page', async () => {
+  const { app } = open();
+  const chatId = await createChat(app);
+  const path = '/api/always-allowed-commands';
+  const onceId = await addWaiting(chatId, 'rm once.txt');
+  const once = await decide(app, onceId, { decision: 'allow', alwaysAllow: false });
+  await untilFinished(once.json().replyId);
+  expect((await app.inject(path)).json()).toEqual({ commands: [] });
+
+  const alwaysId = await addWaiting(chatId, 'rm old.txt');
+  const always = await decide(app, alwaysId, { decision: 'allow', alwaysAllow: true });
+  expect(always.statusCode).toBe(202);
+  await untilFinished(always.json().replyId);
+  const listed = await app.inject(path);
+  expect(listed.statusCode).toBe(200);
+  expect(listed.json()).toEqual({
+    commands: [{ id: '1', command: 'rm old.txt', createdAt: expect.any(String) }],
+  });
+
+  const badId = await change(app, 'DELETE', `${path}/one`);
+  expect([badId.statusCode, badId.json()]).toEqual([
+    400,
+    { error: 'An id must be a number of 1 to 18 digits' },
+  ]);
+  const removed = await change(app, 'DELETE', `${path}/1`);
+  expect([removed.statusCode, removed.body]).toEqual([204, '']);
+  expect((await app.inject(path)).json()).toEqual({ commands: [] });
+  const gone = await change(app, 'DELETE', `${path}/1`);
+  expect([gone.statusCode, gone.json()]).toEqual([
+    404,
+    { error: 'This always allowed command does not exist' },
+  ]);
+});
+
+databaseTest('a decision that is refused', async () => {
+  const model = createScriptedModel();
+  let whyNotSent: string | undefined;
+  let usedUp: string | undefined;
+  const credit = { ...enoughCredit, whyUsedUp: async () => usedUp };
+  const { app } = open(model, () => whyNotSent, credit);
+  const chatId = await createChat(app);
+  const plainId = await addWaiting(chatId, 'rm old.txt');
+  const sudoId = await addWaiting(chatId, 'sudo rm old.txt', { isSudo: true });
+  const serviceId = await addWaiting(chatId, 'docker rm web', { protectedService: 'docker' });
+  const before = await store.readChat(chatId);
+
+  async function expectRefused(
+    commandId: string,
+    body: object | string | undefined,
+    status: number,
+    error: string,
+  ) {
+    const refused = await decide(app, commandId, body);
+    expect([body, refused.statusCode, refused.json()]).toEqual([body, status, { error }]);
+    expect(await store.readChat(chatId)).toEqual(before);
+    expect(await store.listAlwaysAllowedCommands()).toEqual([]);
+  }
+
+  const allow = { decision: 'allow' };
+  const allowAlways = { decision: 'allow', alwaysAllow: true };
+  await expectRefused('1a', allow, 400, 'An id must be a number of 1 to 18 digits');
+  const wrongBodies = [
+    undefined,
+    {},
+    { decision: 'maybe' },
+    { alwaysAllow: true },
+    { decision: 'allow', alwaysAllow: 'true' },
+    { decision: 'allow', other: 'value' },
+    { decision: 'deny', alwaysAllow: true },
+    { decision: 'deny', alwaysAllow: false },
+  ];
+  const notADecision =
+    'A decision must be { decision, alwaysAllow? }: a decision of allow or deny, and an alwaysAllow of true or false, which only goes with allow';
+  for (const body of wrongBodies) await expectRefused(plainId, body, 400, notADecision);
+
+  await expectRefused('999', allow, 404, 'This command does not exist');
+  await expectRefused('999', { decision: 'deny' }, 404, 'This command does not exist');
+  const noSudo = 'Gengar has no sudo helper yet, so this command cannot run';
+  await expectRefused(sudoId, allow, 409, noSudo);
+  await expectRefused(sudoId, allowAlways, 409, noSudo);
+  const notAlways = 'A command that touches a protected service cannot always be allowed';
+  await expectRefused(serviceId, allowAlways, 409, notAlways);
+
+  usedUp = 'Used up';
+  await expectRefused(plainId, allow, 402, 'Used up');
+  whyNotSent = 'There is no key yet';
+  await expectRefused(plainId, allow, 503, 'There is no key yet');
+  expect(model.calls).toHaveLength(0);
+
+  // Denying calls no model, so neither refusal holds for it.
+  expect((await decide(app, serviceId, { decision: 'deny' })).statusCode).toBe(204);
+  whyNotSent = undefined;
+  usedUp = undefined;
+  const decided = await store.readChat(chatId);
+  for (const body of [allow, { decision: 'deny' }]) {
+    const again = await decide(app, serviceId, body);
+    expect([again.statusCode, again.json()]).toEqual([
+      409,
+      { error: 'This command no longer waits for a decision' },
+    ]);
+  }
+  expect(await store.readChat(chatId)).toEqual(decided);
+});
+
+databaseTest('a command is not allowed while its chat has a reply running', async () => {
+  const { app } = open(endlessModel());
+  const chatId = await createChat(app);
+  const commandId = await addWaiting(chatId, 'rm old.txt');
+  await send(app, chatId);
+  const busy = await decide(app, commandId, { decision: 'allow' });
+  expect([busy.statusCode, busy.json()]).toEqual([
+    409,
+    { error: 'This chat already has a reply running' },
+  ]);
+  expect(await readCommands(chatId)).toMatchObject([{ status: 'waiting', decidedAt: null }]);
+  expect((await decide(app, commandId, { decision: 'deny' })).statusCode).toBe(204);
+});
+
+databaseTest('a decision made twice at once counts once', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const commandId = await addWaiting(chatId, 'rm old.txt');
+  const allow = { decision: 'allow' };
+  const answers = await Promise.all([decide(app, commandId, allow), decide(app, commandId, allow)]);
+  expect(answers.map(({ statusCode }) => statusCode).sort()).toEqual([202, 409]);
+  const refused = answers.find(({ statusCode }) => statusCode === 409);
+  expect(refused?.json()).toEqual({ error: 'This command no longer waits for a decision' });
+  const allowed = answers.find(({ statusCode }) => statusCode === 202);
+  await untilFinished(allowed?.json().replyId);
+  expect(model.calls).toHaveLength(1);
+});
+
+databaseTest('only the logged-in page decides', async () => {
+  const app = buildApp(access, keys);
+  addChatRoutes(app, {
+    store,
+    replies: createReplies({ store, model: createScriptedModel() }),
+    credit: enoughCredit,
+    whyAgentCannotSend: () => undefined,
+  });
+  apps.push(app);
+  const chatId = await store.createChat();
+  const commandId = await addWaiting(chatId, 'rm old.txt');
+  const alwaysId = await addWaiting(chatId, 'rm new.txt');
+  const allowed = await store.allowCommand({
+    commandId: alwaysId,
+    chatId,
+    alwaysAllow: true,
+    now: new Date(),
+  });
+  await store.finishReply({ replyId: allowed.replyId, status: 'done' });
+  const before = await store.readChat(chatId);
+
+  const path = '/api/always-allowed-commands';
+  const decision = {
+    method: 'POST',
+    url: `/api/commands/${commandId}/decision`,
+    payload: { decision: 'allow' },
+  } as const;
+  const removal = { method: 'DELETE', url: `${path}/1` } as const;
+  const now = Math.floor(Date.now() / 1000);
+  const expired = await tokenThatExpires(now - 3600);
+  const withoutLogin: Record<string, string>[] = [{}, { 'cf-access-jwt-assertion': expired }];
+  for (const login of withoutLogin) {
+    const headers = { origin: access.publicOrigin, ...login };
+    expect((await app.inject({ ...decision, headers })).statusCode).toBe(401);
+    expect((await app.inject({ ...removal, headers })).statusCode).toBe(401);
+    expect((await app.inject({ url: path, headers })).statusCode).toBe(401);
+  }
+  const valid = { 'cf-access-jwt-assertion': await tokenThatExpires(now + 3600) };
+  const otherPages: Record<string, string>[] = [{}, { origin: 'https://other.example.com' }];
+  for (const otherPage of otherPages) {
+    const headers = { ...valid, ...otherPage };
+    expect((await app.inject({ ...decision, headers })).statusCode).toBe(403);
+    expect((await app.inject({ ...removal, headers })).statusCode).toBe(403);
+  }
+  expect(await store.readChat(chatId)).toEqual(before);
+  expect(await store.listAlwaysAllowedCommands()).toHaveLength(1);
+
+  const headers = { ...valid, origin: access.publicOrigin };
+  const decided = await app.inject({ ...decision, headers });
+  expect(decided.statusCode).toBe(202);
+  await untilFinished(decided.json().replyId);
+});
+
+databaseTest('from a waiting command to its run', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const command = 'rm "old list.txt"';
+  const commandId = await addWaiting(chatId, command);
+  const waiting = (await app.inject(`/api/chats/${chatId}`)).json().messages[1].commands;
+  expect(waiting).toMatchObject([{ id: commandId, command, status: 'waiting' }]);
+
+  const { replyId } = (await decide(app, commandId, { decision: 'allow' })).json();
+  await untilFinished(replyId);
+  expect(model.calls[0]?.text).toContain(JSON.stringify(command));
+  const use = { chatId, replyId, callId: 'call-2', input: { command }, now: new Date() };
+  expect(await store.useApproval(use)).toBe(true);
+  expect(await store.useApproval(use)).toBe(false);
+  expect(await readCommands(chatId)).toMatchObject([{ id: commandId, status: 'used' }]);
+
+  const deniedCommand = 'rm new.txt';
+  const deniedId = await addWaiting(chatId, deniedCommand);
+  expect((await decide(app, deniedId, { decision: 'deny' })).statusCode).toBe(204);
+  const deniedUse = { ...use, input: { command: deniedCommand }, now: new Date() };
+  expect(await store.useApproval(deniedUse)).toBe(false);
+});
