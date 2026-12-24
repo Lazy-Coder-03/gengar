@@ -33,6 +33,14 @@ working session or idleflow run.
 ## Log
 
 <!-- progress start -->
+## 2026-12-24 — Tool steps from the model to the page's routes (server half of #9) (run 20261224-032627-steps-server, Lazy-Coder-03)
+
+- Landed on `step-2/steps-server`: tool calls from the model (`server/src/model.ts`), their summaries in the store with migration `0003` (`server/src/store.ts`, `server/migrations/0003_tool_call_text.sql`), ordered saves in the reply runner (`server/src/replies.ts`), tool calls in a read chat and one call whole, and steps in development mode with the route for one whole step (`server/src/routes.ts`, `server/src/config.ts`, `server/src/main.ts`, `README.md`).
+- Ticked: nothing. The steps on the page are the page half of issue #9, which stays open and waits for the chat page; nothing of the page is on `main`.
+- Nothing is merged to `main`. Pull requests #55, #56, #58, #59 and #61 are open in a chain after #54 (issue #39, an earlier run). The final check on the branch passed with 308 tests, database included.
+- Not tested: a real agent. Issue #8 holds its checks.
+- Next: merge the chain in order, then the page half of #9 once the chat page (pull requests #44 to #48 and #50 to #53) merges. Issues #57 (a database that hangs holds a stop) and #60 (cache headers) are open from the reviews.
+
 ## 2026-12-24 — Plain chat page (issue #5) (run 20261223-230211-chat-page, Lazy-Coder-03)
 
 - Landed on `step-1/chat-page` in nine tasks: the page served behind the login with browser tests and their CI job (`server/src/page.ts`, `browser-tests/`, `.github/workflows/ci.yml`); requests, the expired login and the reply stream (`web/src/api.ts`, `web/src/reply-stream.ts`, `web/src/login-ended.ts`); replies as Markdown that runs and loads nothing (`web/src/reply-markdown.tsx`); the message field with Send, Stop and the lamp (`web/src/ledge.tsx`); the frame, chat list and drawer (`web/src/frame.tsx`, `web/src/chat-list.tsx`); messages and the list that scrolls them (`web/src/messages.tsx`, `web/src/message-list.tsx`); the chat state, addresses and kept drafts (`web/src/use-chat.ts`, `web/src/chat-address.ts`, `web/src/drafts.ts`); the whole page (`web/src/app.tsx`).

@@ -6,12 +6,13 @@ import type {
   ToolCallFinished,
   ToolCallStarted,
 } from './model.ts';
-import { ChatBusyError, type EarlierMessage, type Store } from './store.ts';
+import { ChatBusyError, type EarlierMessage, ReplyEndedError, type Store } from './store.ts';
 
 const MODEL = 'sonnet';
 const EFFORT = 'medium';
 const SAVE_WAIT_MILLISECONDS = 100;
 const NOT_SAVED = 'The reply could not be saved';
+const NOT_STARTED = 'The reply could not be started';
 
 /** A call means "read the store again". `lost` is given when the reply's end could not be saved. */
 export type ReplyListener = (lost?: { error: string }) => void;
@@ -47,46 +48,79 @@ export class ShuttingDownError extends Error {}
 
 export function createReplies({ store, model }: { store: ReplyStore; model: Model }): Replies {
   const running = new Map<string, RunningReply>();
-  const starting = new Set<Promise<unknown>>();
+  /** By chat, its newest start. */
+  const starting = new Map<string, Promise<unknown>>();
   /** By chat, which has at most one reply stored as running. */
   const lostEnds = new Map<string, LostEnd>();
   let isShuttingDown = false;
 
-  async function start({ chatId, text, sendId }: NewMessage): Promise<string> {
+  /**
+   * One start at a time in a chat. So a reply stored as running that is not in `running` has no
+   * start under way that could still run it.
+   */
+  async function start(message: NewMessage): Promise<string> {
     if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
-    const settings = { model: MODEL, effort: EFFORT };
-    const saving = startInStore({ chatId, text, sendId, ...settings });
-    starting.add(saving);
+    const { chatId } = message;
+    const before = starting.get(chatId);
+    const started = before ? before.then(() => startNow(message)) : startNow(message);
+    const settled = started.then(
+      () => {},
+      () => {},
+    );
+    starting.set(chatId, settled);
     try {
-      const { replyId, sessionId, earlier, isRepeat } = await saving;
-      if (isRepeat) return replyId;
-      // The chat was free, so an end kept from before was saved after all.
-      lostEnds.delete(chatId);
-      const stopRequest = new AbortController();
-      const listeners = new Set<ReplyListener>();
-      const callText = withEarlierMessages(earlier, text);
-      const call = { ...settings, text: callText, sessionId, signal: stopRequest.signal };
-      const ended = run({ chatId, replyId }, call, stopRequest, listeners);
-      running.set(replyId, { stopRequest, listeners, ended });
-      return replyId;
+      return await started;
     } finally {
-      starting.delete(saving);
+      if (starting.get(chatId) === settled) starting.delete(chatId);
     }
   }
 
-  /** A chat that is busy only because the end of its reply was lost gets that end saved first. */
+  async function startNow({ chatId, text, sendId }: NewMessage): Promise<string> {
+    // Again, because it may have waited for another start.
+    if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
+    const settings = { model: MODEL, effort: EFFORT };
+    const saved = await startInStore({ chatId, text, sendId, ...settings });
+    const { replyId, sessionId, earlier, isRepeat } = saved;
+    if (isRepeat) {
+      if (!running.has(replyId)) await endLeftover(chatId, replyId);
+      return replyId;
+    }
+    // The chat was free, so an end kept from before was saved after all.
+    lostEnds.delete(chatId);
+    const stopRequest = new AbortController();
+    const listeners = new Set<ReplyListener>();
+    const callText = withEarlierMessages(earlier, text);
+    const call = { ...settings, text: callText, sessionId, signal: stopRequest.signal };
+    const ended = run({ chatId, replyId }, call, stopRequest, listeners);
+    running.set(replyId, { stopRequest, listeners, ended });
+    return replyId;
+  }
+
+  /** A chat that is busy with a reply no longer running here gets that reply ended first. */
   async function startInStore(message: Parameters<Store['startReply']>[0]) {
     const { chatId } = message;
     try {
       return await store.startReply(message);
     } catch (error) {
-      const lostEnd = lostEnds.get(chatId);
-      if (!(error instanceof ChatBusyError) || !lostEnd) throw error;
-      const { replyId, end, isContentSaved } = lostEnd;
-      // A whole reply is not made a failure here: the send after this one can try again.
-      await saveEnd(replyId, isContentSaved ? end : notSaved(end));
+      if (!(error instanceof ChatBusyError) || running.has(error.replyId)) throw error;
+      await endLeftover(chatId, error.replyId);
       return store.startReply(message);
     }
+  }
+
+  /**
+   * Ends a reply that may still be stored as running, though nothing runs it. Its end was lost, or
+   * its start was stored only after the wait for it had failed, and then no model was called.
+   */
+  async function endLeftover(chatId: string, replyId: string) {
+    const lostEnd = lostEnds.get(chatId);
+    if (lostEnd?.replyId !== replyId) {
+      await saveEnd(replyId, { status: 'failed', error: NOT_STARTED });
+      return;
+    }
+    const { end, isContentSaved } = lostEnd;
+    // A whole reply is not made a failure here: the send after this one can try again.
+    await saveEnd(replyId, isContentSaved ? end : notSaved(end));
   }
 
   async function run(
@@ -122,6 +156,8 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
       await store.finishReply({ replyId, status, error, session });
       return true;
     } catch (failure) {
+      // An earlier save was stored after all, though its answer did not come.
+      if (failure instanceof ReplyEndedError) return true;
       console.error(`The end of a reply could not be saved (${errorKind(failure)})`);
       return false;
     }
@@ -151,7 +187,7 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
 
     async stopAll() {
       isShuttingDown = true;
-      await Promise.allSettled(starting);
+      await Promise.all(starting.values());
       await Promise.all([...running.keys()].map(stop));
     },
   };

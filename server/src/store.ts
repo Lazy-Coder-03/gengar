@@ -76,7 +76,16 @@ export type ReplyEvent = { number: number; kind: EventKind; payload: object };
 type Session = { sessionId: string; totals: ModelTotals };
 
 export class ChatNotFoundError extends Error {}
-export class ChatBusyError extends Error {}
+export class ChatBusyError extends Error {
+  /** The reply stored as running. */
+  readonly replyId: string;
+
+  constructor(message: string, replyId: string) {
+    super(message);
+    this.replyId = replyId;
+  }
+}
+export class ReplyEndedError extends Error {}
 export class SendIdReusedError extends Error {}
 
 // One new message can be as long.
@@ -163,7 +172,10 @@ export function createStore(pool: Pool): Store {
           "select id from messages where chat_id = $1 and status = 'running'",
           [chatId],
         );
-        if (running.rows[0]) throw new ChatBusyError(`Chat ${chatId} already has a reply running`);
+        if (running.rows[0]) {
+          const message = `Chat ${chatId} already has a reply running`;
+          throw new ChatBusyError(message, running.rows[0].id);
+        }
 
         const earlier = sessionId === undefined ? await readEarlierMessages(client, chatId) : [];
         const userMessage = await client.query(
@@ -394,7 +406,8 @@ async function takeEventNumber(client: PoolClient, replyId: string): Promise<num
     "select status from messages where id = $1 and role = 'assistant'",
     [replyId],
   );
-  throw notRunningError(`Reply ${replyId}`, found.rows[0]?.status);
+  const error = notRunningError(`Reply ${replyId}`, found.rows[0]?.status);
+  throw found.rows[0] ? new ReplyEndedError(error.message) : error;
 }
 
 function notRunningError(subject: string, status: string | undefined): Error {
