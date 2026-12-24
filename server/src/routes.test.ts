@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildApp } from './app.ts';
 import { type Credit, createCredit } from './credit.ts';
+import { FILE_BYTES_LIMIT } from './file-check.ts';
 import { applyMigrations } from './migrate.ts';
 import {
   createScriptedModel,
@@ -277,7 +278,7 @@ databaseTest('checks what a message may be', async () => {
 
   const tooLarge = await post(app, path, { sendId, text: 'a'.repeat(2 * 1024 * 1024) });
   expect(tooLarge.statusCode).toBe(413);
-  expect(tooLarge.json()).toEqual({ error: expect.any(String) });
+  expect(tooLarge.json()).toEqual({ error: 'Request body is too large' });
   expect(await store.readChat(chatId)).toEqual([]);
 
   const longest = '\u{1F600}'.repeat(100_000);
@@ -1234,3 +1235,155 @@ databaseTest('a lost end is saved by the next message, though the credit is used
 async function stop(app: FastifyInstance, replyId: string): Promise<number> {
   return (await post(app, `/api/replies/${replyId}/stop`)).statusCode;
 }
+
+function upload(
+  app: FastifyInstance,
+  payload?: Buffer | string,
+  headers: Record<string, string> = {},
+) {
+  return app.inject({
+    method: 'POST',
+    url: '/api/files',
+    headers: { origin, 'content-type': 'application/octet-stream', ...headers },
+    payload,
+  });
+}
+
+async function countFiles(): Promise<number> {
+  return (await pool.query('select count(*)::int as count from files')).rows[0].count;
+}
+
+const fileHeaders = {
+  'x-content-type-options': 'nosniff',
+  'content-disposition': 'attachment',
+  'content-security-policy': "default-src 'none'; sandbox",
+  'cross-origin-resource-policy': 'same-origin',
+  'cache-control': 'no-store',
+};
+
+databaseTest('a file of exactly the limit is stored and reads back', async () => {
+  const { app } = open(createScriptedModel(), () => 'There is no key yet');
+  // Only the chat routes take bytes as a body.
+  expect(app.hasContentTypeParser('application/octet-stream')).toBe(false);
+  const bytes = Buffer.alloc(FILE_BYTES_LIMIT, 0xff);
+  bytes.write('%PDF-1.7\n');
+  const saved = await upload(app, bytes);
+  expect(saved.statusCode).toBe(201);
+  const { id } = saved.json();
+  expect(saved.json()).toEqual({
+    id: expect.stringMatching(/^\d+$/),
+    mediaType: 'application/pdf',
+    sizeBytes: FILE_BYTES_LIMIT,
+  });
+
+  for (const givenId of [id, `00${id}`]) {
+    const read = await app.inject(`/api/files/${givenId}`);
+    expect(read.statusCode).toBe(200);
+    expect(read.headers).toMatchObject({ ...fileHeaders, 'content-type': 'application/pdf' });
+    // A failed `toEqual` would print both files.
+    expect(read.rawPayload.equals(bytes)).toBe(true);
+  }
+});
+
+databaseTest('a refused file is answered with the reason and not stored', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { app } = open();
+  const refusals = [
+    [Buffer.alloc(0), 400, 'An empty file cannot be sent'],
+    [Buffer.from('%PDF-1.7 /Encrypt'), 415, 'A PDF with a password cannot be read'],
+    [Buffer.alloc(400_001, 'a'), 413, 'A text file may be at most 400,000 bytes'],
+    [Buffer.alloc(FILE_BYTES_LIMIT + 1, 'a'), 413, 'A file may be at most 7 MiB'],
+  ] as const;
+  for (const [bytes, status, error] of refusals) {
+    const refused = await upload(app, bytes);
+    expect([refused.statusCode, refused.json()]).toEqual([status, { error }]);
+  }
+  expect(await countFiles()).toBe(0);
+  expect(log).not.toHaveBeenCalled();
+});
+
+databaseTest('a body that is not sent as a file is refused', async () => {
+  const { app } = open();
+  const inject = { method: 'POST', url: '/api/files' } as const;
+  const responses = [
+    await upload(app, 'Leeks', { 'content-type': 'text/plain' }),
+    await upload(app, '{"text":"Leeks"}', { 'content-type': 'application/json' }),
+    await app.inject({ ...inject, headers: { origin } }),
+  ];
+  for (const response of responses) {
+    expect(response.statusCode).toBe(415);
+    expect(response.json()).toEqual({
+      error:
+        'A file is sent as the body of the request, with Content-Type: application/octet-stream',
+    });
+  }
+  expect(await countFiles()).toBe(0);
+});
+
+databaseTest('a file with markup and a script is served as plain text to save', async () => {
+  const { app } = open();
+  for (const markup of [
+    '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+    '<!doctype html><html><script>alert(1)</script></html>',
+  ]) {
+    const saved = await upload(app, markup);
+    expect(saved.json()).toMatchObject({ mediaType: 'text/plain' });
+    const read = await app.inject(`/api/files/${saved.json().id}`);
+    expect(read.statusCode).toBe(200);
+    expect(read.headers).toMatchObject({
+      ...fileHeaders,
+      'content-type': 'text/plain; charset=utf-8',
+    });
+    expect(read.body).toBe(markup);
+  }
+});
+
+databaseTest('an unknown or malformed file id is refused', async () => {
+  const { app } = open();
+  const unknown = await app.inject('/api/files/999');
+  expect(unknown.statusCode).toBe(404);
+  expect(unknown.json()).toEqual({ error: 'This file does not exist' });
+  const malformed = await app.inject('/api/files/1a');
+  expect(malformed.statusCode).toBe(400);
+  expect(malformed.json()).toEqual({ error: 'An id must be a number of 1 to 18 digits' });
+});
+
+databaseTest('files need the page as origin and a valid login', async () => {
+  const { app } = open();
+  const otherSite = await upload(app, 'Leeks', { origin: 'https://other.example.com' });
+  expect(otherSite.statusCode).toBe(403);
+
+  const loginApp = buildApp(access, keys);
+  addChatRoutes(loginApp, {
+    store,
+    replies: createReplies({ store, model: createScriptedModel() }),
+    credit: enoughCredit,
+    whyAgentCannotSend: () => undefined,
+  });
+  apps.push(loginApp);
+  const id = await store.saveFile(
+    { mediaType: 'text/plain', bytes: Buffer.from('Leeks') },
+    new Date(),
+  );
+  const expired = await tokenThatExpires(Math.floor(Date.now() / 1000) - 3600);
+  const withoutLogin: Record<string, string>[] = [{}, { 'cf-access-jwt-assertion': expired }];
+  for (const headers of withoutLogin) {
+    const uploaded = await upload(loginApp, 'Leeks', { origin: access.publicOrigin, ...headers });
+    expect(uploaded.statusCode).toBe(401);
+    const read = await loginApp.inject({ url: `/api/files/${id}`, headers });
+    expect(read.statusCode).toBe(401);
+  }
+  expect(await countFiles()).toBe(1);
+});
+
+databaseTest('a failed upload logs nothing of the file', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { app } = open();
+  store.saveFile = async ({ mediaType, bytes }) => {
+    throw new Error(`Could not save leeks.txt, ${mediaType}: ${bytes}`);
+  };
+  const failed = await upload(app, 'Invented secret');
+  expect(failed.statusCode).toBe(500);
+  expect(failed.json()).toEqual({ error: 'Something went wrong on the server' });
+  expect(log.mock.calls).toEqual([['A chat request failed (Error)']]);
+});
