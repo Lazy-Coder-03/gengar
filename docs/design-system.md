@@ -56,14 +56,14 @@ CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, against the backgr
 | `surface` | `#1b1428` | drawer, message box, code blocks, command boxes, the waiting strip, later panels |
 | `selected` | `#2a1f3d` | open chat, hover, quiet button, Stop, a button that cannot be pressed, skeleton |
 | `line` | `#3a2d52` | dividers and table lines, pressed quiet button; never a control's only boundary |
-| `edge` | `#836fa6` | the border of the message box, New chat and Deny, and the rules of a command card: page 4.4, surface 4.1 |
+| `edge` | `#836fa6` | the border of the message box, New chat, Deny and a dialog about a chat, and the rules of a command card: page 4.4, surface 4.1, `surface` under the scrim 4.5 |
 | `sent` | `#3a295c` | background of the owner's messages |
 | `text` | `#ece8f3` | page 16.0, surface 14.8, selected 12.8, line 10.4, sent 10.5 |
 | `text-muted` | `#b3a8c6` | page 8.6, surface 7.9, selected 6.9 |
 | `link` | `#b896f4` | the violet. Page 8.0, surface 7.4, selected 6.4, line 5.2. As a fill under words in `page`: 8.0, hovered 8.9 (85 % `link`, 15 % `text`), pressed 9.6 (75 %) |
 | `danger` | `#f7c55c` | amber. Page 12.0, surface 11.1 |
 | `point` | `#e8364e` | the red. Page 4.6; beside `link` 1.7, so it is never told from violet by colour alone but by its shape and its movement |
-| `scrim` | `rgb(6 3 10 / 0.64)` | behind the drawer on a phone |
+| `scrim` | `rgb(6 3 10 / 0.64)` | behind the drawer on a phone and behind a dialog about a chat |
 
 **Where violet is allowed** (`violet-accent`, fixed by `docs/design.md`), and nowhere else:
 
@@ -91,7 +91,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 - Radius: 0 for the drawer, 4 for inline code and skeletons, 8 for buttons, rows and code blocks, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
 - Depth by surface colour only. No shadows, no blur. The scrim is the one overlay.
 - **One glow** (`neon-glow`), because it shows a state: around Send while a message is ready, `0 0 18px` of `link` at 45 %. Nothing else glows.
-- Borders: 1 px `edge` around the message box, New chat and Deny, and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the drawer and of a command box.
+- Borders: 1 px `edge` around the message box, New chat, Deny and a dialog about a chat, and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the drawer and of a command box.
 - A command card is two rules and no fill, so the command box in it is the only box and the command gets the full column.
 - Icons: only the chat list glyph and the alert mark, drawn as inline SVG with round 2 px strokes. Every other control is a word: what folds says Show or Hide. A later icon set needs its own decision.
 
@@ -109,7 +109,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 - Only `transform` and `opacity` move, except the height of a notice, of opened parts, of an entry that is removed and of a message taken back. In those the contents stand still and are uncovered.
 - **Commands and cards never slide**, are never uncovered bit by bit on their own, and Deny and Allow never change place or size. A command's box opens at once, and a card fades in at its full height. A list that holds decision buttons never glides, whether they are in view or not: it places itself at once. A glide would carry Allow under a finger, and would look like the owner scrolling.
-- Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision.
+- Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision and the 400 ms after a dialog about a chat (`chat-dialog.tsx`) opens or closes, when a click counts nowhere.
 
 **From Send to the reply.** The press takes the words out of the message box and puts them in the chat: they rise 24 px and fade in over `arrive`. The reply's row with the working line follows 80 ms later and rises 12 px. When the server accepts, nothing on the page moves. A message that was not sent fades out over `exit` and gives its room back meanwhile, so what is above follows without a jump, but at once in a list that holds decision buttons. Its words are back in the box at once, below a text that another tab wrote meanwhile.
 
