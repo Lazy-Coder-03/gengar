@@ -3,9 +3,13 @@ import { StrictMode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { useCountedPress } from './use-counted-press.ts';
 
-// jsdom has no layout: the tests say where the button stands on the page.
+const LIST_HEIGHT = 600;
+const BUTTON_HEIGHT = 48;
+
+// jsdom has no layout: the tests say where the button and the list's contents stand on the page.
 let top = 0;
 let left = 0;
+let contentsTop = 0;
 const onPress = vi.fn();
 
 class FakeResizeObserver {
@@ -34,15 +38,20 @@ let viewport: FakeViewport;
 beforeEach(() => {
   top = 300;
   left = 16;
+  contentsTop = 0;
   viewport = new FakeViewport();
   onPress.mockReset();
   FakeResizeObserver.live.clear();
   vi.useFakeTimers();
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   vi.stubGlobal('visualViewport', viewport);
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-    () => ({ top, left }) as DOMRect,
-  );
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.className === 'message-list') return new DOMRect(0, 0, 390, LIST_HEIGHT);
+    if (this.className === 'message-list-contents') return new DOMRect(0, contentsTop, 390, 2000);
+    return new DOMRect(left, top, 104, BUTTON_HEIGHT);
+  });
   return () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -79,6 +88,7 @@ function page({ canPress = true, messages = ['1'], hasButton = true }: Shown = {
         </div>
       </div>
       <button type="button">Elsewhere</button>
+      <dialog />
     </StrictMode>
   );
 }
@@ -91,12 +101,20 @@ function elsewhere() {
   return screen.getByRole('button', { name: 'Elsewhere' });
 }
 
+function dialog() {
+  return document.querySelector('dialog') as HTMLDialogElement;
+}
+
 function isReady() {
   return button().getAttribute('aria-disabled') === 'false';
 }
 
 function wait(milliseconds: number) {
   act(() => vi.advanceTimersByTime(milliseconds));
+}
+
+function nextFrame() {
+  act(() => vi.advanceTimersToNextFrame());
 }
 
 /** What a browser sends for a finger that goes down on one element and up on another. */
@@ -120,8 +138,14 @@ function resize(selector: string) {
   });
 }
 
+/** Everything in the list moves, and nothing tells of it yet. */
+function moveContents(pixels: number) {
+  top += pixels;
+  contentsTop += pixels;
+}
+
 function scrollTo(newTop: number) {
-  top = newTop;
+  moveContents(newTop - top);
   fireEvent.scroll(document.querySelector('.message-list') as Element);
 }
 
@@ -267,9 +291,64 @@ test('text that grows below it leaves it ready', () => {
 test('the list that scrolls itself after text arrived starts the wait again', () => {
   renderReady();
   resize('.message-list-contents');
-  wait(99);
+  nextFrame();
+  wait(100);
   scrollTo(200);
   expectWaitStartedAgain();
+});
+
+test('scrolling by hand 101 ms after the frame of a change does not', () => {
+  renderReady();
+  resize('.message-list-contents');
+  nextFrame();
+  wait(101);
+  scrollTo(200);
+  expect(isReady()).toBe(true);
+});
+
+// The scroll event comes with the next frame, which a busy page draws late.
+test.each([
+  ['a new size', () => resize('.message-list-contents')],
+  ['a press of another button', () => tap(elsewhere())],
+])('the list that scrolls itself in a late frame starts the wait again: after %s', (_, change) => {
+  renderReady();
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+  change();
+  wait(150);
+  scrollTo(200);
+  expectWaitStartedAgain();
+});
+
+test('text that grows above it in the frame of a scroll by hand starts the wait again', () => {
+  renderReady();
+  top += 24;
+  scrollTo(200);
+  resize('.message-list-contents');
+  expectWaitStartedAgain();
+});
+
+test.each([
+  ['the page is shown again', () => fireEvent(document, new Event('visibilitychange'))],
+  ['the window gets the focus', () => fireEvent(window, new FocusEvent('focus'))],
+  ['a dialog over it closes', () => fireEvent(dialog(), new Event('close'))],
+])('the wait starts again when %s', (_, uncover) => {
+  renderReady();
+  fireEvent.pointerDown(button());
+  uncover();
+  expect(isReady()).toBe(false);
+  wait(800);
+  fireEvent.pointerUp(button());
+  fireEvent.click(button(), { detail: 1 });
+  expect(onPress).not.toHaveBeenCalled();
+  uncover();
+  expectWaitStartedAgain();
+});
+
+test('the focus that comes to the button itself leaves it ready', () => {
+  renderReady();
+  button().focus();
+  expect(isReady()).toBe(true);
 });
 
 test('a list that another button scrolled starts the wait again', () => {
@@ -308,7 +387,7 @@ test('a visible part that takes the page with it leaves the button ready', () =>
   act(() => {
     viewport.offsetTop = 50.004;
     viewport.dispatchEvent(new Event('scroll'));
-    top += 50;
+    moveContents(50);
     vi.advanceTimersToNextFrame();
   });
   expect(isReady()).toBe(true);
@@ -367,8 +446,8 @@ test('a press on a button that moved before the page told of it counts for nothi
 
 test('a press that began before the page told of a move counts for nothing', () => {
   renderReady();
-  wait(100);
-  top += 24;
+  wait(200);
+  moveContents(24);
   fireEvent.pointerDown(button());
   scrollTo(top);
   fireEvent.pointerUp(button());
@@ -394,6 +473,37 @@ test('a held key counts once: the browser makes no click of its own of a key', (
   }
   expect(fireEvent.keyUp(button(), { key: ' ' })).toBe(false);
 });
+
+test.each([
+  ['above', -BUTTON_HEIGHT / 2 - 1],
+  ['below', LIST_HEIGHT - BUTTON_HEIGHT / 2 + 1],
+])('a key on a button that is scrolled out of sight %s only brings it back', (_, place) => {
+  const scrollIntoView = vi.fn(() => moveContents(300 - top));
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
+  renderReady();
+  scrollTo(place);
+  expect(isReady()).toBe(true);
+  pressKey(' ');
+  pressKey(' ', { repeat: true });
+  expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  expect(onPress).not.toHaveBeenCalled();
+  scrollTo(top);
+  expect(isReady()).toBe(false);
+  wait(800);
+  pressKey(' ');
+  expect(onPress).toHaveBeenCalledTimes(1);
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+});
+
+test.each([-BUTTON_HEIGHT / 2, LIST_HEIGHT - BUTTON_HEIGHT / 2])(
+  'a key counts while half of the button is in sight: at %d px',
+  (place) => {
+    renderReady();
+    scrollTo(place);
+    pressKey('Enter');
+    expect(onPress).toHaveBeenCalledTimes(1);
+  },
+);
 
 test('a double tap counts once', () => {
   renderReady();
@@ -495,7 +605,7 @@ test('a press of VoiceOver counts', () => {
 });
 
 test('a button that is gone stops watching', () => {
-  const listen = vi.spyOn(document, 'addEventListener');
+  const listen = vi.spyOn(EventTarget.prototype, 'addEventListener');
   const watch = vi.spyOn(MutationObserver.prototype, 'observe');
   const stopWatching = vi.spyOn(MutationObserver.prototype, 'disconnect');
   const { rerender } = renderReady();
@@ -503,9 +613,12 @@ test('a button that is gone stops watching', () => {
   expect(FakeResizeObserver.live.size).toBe(0);
   expect(stopWatching).toHaveBeenCalledTimes(watch.mock.calls.length);
   expect(vi.getTimerCount()).toBe(0);
-  const signals = listen.mock.calls.map(
-    ([, , options]) => (options as { signal?: AbortSignal }).signal,
-  );
+  // React listens on its own root and never lets go of it.
+  const ours = listen.mock.calls.filter((_, index) => {
+    const target = listen.mock.contexts[index];
+    return target === document || target === window || target === viewport;
+  });
+  const signals = ours.map(([, , options]) => (options as AddEventListenerOptions).signal);
   expect(signals.length).toBeGreaterThan(0);
   expect(signals.every((signal) => signal?.aborted)).toBe(true);
 });

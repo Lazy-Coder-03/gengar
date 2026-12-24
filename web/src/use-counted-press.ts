@@ -9,26 +9,56 @@ import {
 import { flushSync } from 'react-dom';
 
 const WAIT_MILLISECONDS = 800;
-// A scroll this soon after the page changed is the page's, not the owner's.
+// A scroll this soon after the frame of a change is the page's, not the owner's.
 const PAGE_SCROLLS_WITHIN_MILLISECONDS = 100;
 // The browser rounds places to fractions of a pixel.
 const MOVED_AT_LEAST_PIXELS = 1;
 
-// Where the owner sees the button. The on-screen keyboard and a zoom move the visible part.
-function placeOnScreen(button: HTMLElement) {
+// `top` and `left` are where the owner sees the button: the on-screen keyboard and a zoom move the
+// visible part. A scroll changes them, but not `topInContents`.
+function placeOf(button: HTMLElement) {
   const { top, left } = button.getBoundingClientRect();
+  const contents = button.closest('.message-list-contents')?.getBoundingClientRect();
   const viewport = window.visualViewport;
-  return { top: top - (viewport?.offsetTop ?? 0), left: left - (viewport?.offsetLeft ?? 0) };
+  return {
+    top: top - (viewport?.offsetTop ?? 0),
+    left: left - (viewport?.offsetLeft ?? 0),
+    topInContents: top - (contents?.top ?? 0),
+  };
 }
 
-// Calls `look` whenever the button may have moved. Returns the function that stops it.
-function followMoves(button: HTMLElement, look: (isOwnersScroll: boolean) => void): () => void {
-  const listening = new AbortController();
-  const { signal } = listening;
+function isApart(one: number, other: number) {
+  return Math.abs(one - other) >= MOVED_AT_LEAST_PIXELS;
+}
+
+// More than half of the button is above or below what the list shows.
+function isOutOfSight(button: HTMLElement) {
+  const list = button.closest('.message-list')?.getBoundingClientRect();
+  if (!list) return false;
+  const { top, bottom } = button.getBoundingClientRect();
+  const middle = (top + bottom) / 2;
+  return middle < list.top || middle > list.bottom;
+}
+
+// Calls `look` whenever the button may have moved, until the signal.
+function followMoves(
+  button: HTMLElement,
+  signal: AbortSignal,
+  look: (isOwnersScroll: boolean) => void,
+) {
   let pageChangedAt = Number.NEGATIVE_INFINITY;
 
+  // The scroll that a change causes comes with the next frame, however late that is, so the time
+  // runs from there.
+  function notePageChange() {
+    pageChangedAt = Number.POSITIVE_INFINITY;
+    requestAnimationFrame(() => {
+      pageChangedAt = performance.now();
+    });
+  }
+
   function handlePageChange() {
-    pageChangedAt = performance.now();
+    notePageChange();
     look(false);
   }
 
@@ -39,13 +69,7 @@ function followMoves(button: HTMLElement, look: (isOwnersScroll: boolean) => voi
   // A scroll does not bubble.
   document.addEventListener('scroll', handleScroll, { capture: true, signal });
   // A button such as "Go to latest" scrolls the list without a change of any size.
-  document.addEventListener(
-    'click',
-    () => {
-      pageChangedAt = performance.now();
-    },
-    { capture: true, signal },
-  );
+  document.addEventListener('click', notePageChange, { capture: true, signal });
 
   // The page moves along with the visible part in a listener of its own. By the next frame it has.
   const viewport = window.visualViewport;
@@ -54,7 +78,7 @@ function followMoves(button: HTMLElement, look: (isOwnersScroll: boolean) => voi
 
   const list = button.closest('.message-list');
   const contents = list?.querySelector('.message-list-contents');
-  if (!list || !contents) return () => listening.abort();
+  if (!list || !contents) return;
 
   const sizes = new ResizeObserver(handlePageChange);
   // The contents of a short chat are as high as the list and keep that size while text grows in
@@ -71,22 +95,21 @@ function followMoves(button: HTMLElement, look: (isOwnersScroll: boolean) => voi
   });
   messages.observe(contents, { childList: true });
 
-  return () => {
-    listening.abort();
+  signal.addEventListener('abort', () => {
     sizes.disconnect();
     messages.disconnect();
-  };
+  });
 }
 
 // For a button that a mistaken tap must not press. A press counts only when the button could be
-// pressed and stood still for 800 ms before the press began.
+// pressed and stood still in sight for 800 ms before the press began.
 export function useCountedPress(canPress: boolean, onPress: () => void) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [isReady, setIsReady] = useState(false);
   const [restarts, setRestarts] = useState(0);
   // The state reaches a handler only with the next render, so the handlers go by this.
   const isReadyNow = useRef(false);
-  const place = useRef({ top: 0, left: 0 });
+  const place = useRef({ top: 0, left: 0, topInContents: 0 });
   // The press of a finger or mouse whose click is still to come.
   const pointerPress = useRef<'may count' | 'spoiled'>(undefined);
 
@@ -101,15 +124,17 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     setRestarts((count) => count + 1);
   }
 
-  // Remembers where the button stands, and says whether that is another place than before.
-  function hasMoved() {
+  // Remembers where the button stands, and says whether anything but the owner's scroll moved it.
+  function wasMoved(isOwnersScroll: boolean) {
     if (!buttonRef.current) return false;
-    const now = placeOnScreen(buttonRef.current);
-    const down = Math.abs(now.top - place.current.top);
-    const across = Math.abs(now.left - place.current.left);
-    if (down < MOVED_AT_LEAST_PIXELS && across < MOVED_AT_LEAST_PIXELS) return false;
+    const before = place.current;
+    const now = placeOf(buttonRef.current);
+    // Text above can grow in the very frame of the owner's scroll.
+    const movedInContents = isApart(now.topInContents, before.topInContents);
+    const movedOnScreen = isApart(now.top, before.top) || isApart(now.left, before.left);
+    if (!movedInContents && !movedOnScreen) return false;
     place.current = now;
-    return true;
+    return movedInContents || !isOwnersScroll;
   }
 
   // Before the browser paints, so no press on the new button gets in first.
@@ -126,9 +151,11 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     };
   }, [canPress, restarts]);
 
+  // Without `flushSync` the browser would paint the button once more as ready.
+  const restartBeforePaint = useEffectEvent(() => flushSync(restartWait));
+
   const look = useEffectEvent((isOwnersScroll: boolean) => {
-    // Without `flushSync` the browser would paint the button once in its new place as ready.
-    if (hasMoved() && !isOwnersScroll) flushSync(restartWait);
+    if (wasMoved(isOwnersScroll)) restartBeforePaint();
   });
 
   const beginPointerPress = useEffectEvent((event: PointerEvent) => {
@@ -142,11 +169,19 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
   useLayoutEffect(() => {
     const button = buttonRef.current;
     if (!button) return;
-    place.current = placeOnScreen(button);
-    const stopFollowing = followMoves(button, (isOwnersScroll) => look(isOwnersScroll));
-
+    place.current = placeOf(button);
     const listening = new AbortController();
     const { signal } = listening;
+    followMoves(button, signal, (isOwnersScroll) => look(isOwnersScroll));
+
+    // What hid the page or lay over the button is gone, and a tap meant for it can still come. A
+    // small window over the page leaves it visible, so the focus counts too.
+    const handleUncovered = () => restartBeforePaint();
+    document.addEventListener('visibilitychange', handleUncovered, { signal });
+    window.addEventListener('focus', handleUncovered, { signal });
+    // The `close` of a dialog does not bubble.
+    document.addEventListener('close', handleUncovered, { capture: true, signal });
+
     const forgetPointerPress = () => {
       pointerPress.current = undefined;
     };
@@ -174,15 +209,12 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
       { signal },
     );
 
-    return () => {
-      stopFollowing();
-      listening.abort();
-    };
+    return () => listening.abort();
   }, []);
 
   function press() {
     // The page may have moved the button without an event yet.
-    if (hasMoved()) {
+    if (wasMoved(false)) {
       restartWait();
       return;
     }
@@ -203,7 +235,15 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
   function handleKeyDown(event: KeyboardEvent) {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    if (!event.repeat) press();
+    if (event.repeat) return;
+    const button = buttonRef.current;
+    // The focus stays on a button that was scrolled away, where Space is meant to turn the page.
+    if (button && isOutOfSight(button)) {
+      button.scrollIntoView({ block: 'nearest' });
+      restartWait();
+      return;
+    }
+    press();
   }
 
   return { buttonRef, isReady, handleClick, handleKeyDown };
