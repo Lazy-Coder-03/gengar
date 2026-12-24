@@ -685,16 +685,17 @@ export function createStore(pool: Pool): Store {
     }) {
       return inTransaction(pool, async (client) => {
         // The reply is locked before its chat, as when a reply ends, so the two cannot deadlock.
+        // `for update` would also block the foreign key checks of a call that is storing its use.
         const reply = await client.query(
           `select status from messages
-           where id = $1 and chat_id = $2 and role = 'assistant' for update`,
+           where id = $1 and chat_id = $2 and role = 'assistant' for no key update`,
           [replyId, chatId],
         );
         if (!reply.rows[0]) throw new Error(`Reply ${replyId} does not exist in chat ${chatId}`);
         // Two calls at once would both find no such command, or the same free place.
         await lockChat(client, chatId);
 
-        const storedInput = inputWithoutDescription(input);
+        const storedInput = cleanJson(withoutDescription(input));
         const same = await client.query(
           `select id from commands
            where chat_id = $1 and status = 'waiting' and input = $2::jsonb`,
@@ -787,6 +788,8 @@ export function createStore(pool: Pool): Store {
     },
 
     async useApproval({ chatId, replyId, callId, input, now }) {
+      const comparedInput = withoutDescription(input);
+      if (!isStoredUnchanged(comparedInput)) return false;
       const latestExpiredDecisionTime = new Date(now.getTime() - APPROVAL_MILLISECONDS);
       // The row lock makes a second use at the same moment wait, and then find the approval used.
       const { rowCount } = await pool.query(
@@ -800,7 +803,7 @@ export function createStore(pool: Pool): Store {
          )`,
         [
           chatId,
-          inputWithoutDescription(input),
+          cleanJson(comparedInput),
           latestExpiredDecisionTime,
           now,
           replyId,
@@ -811,13 +814,15 @@ export function createStore(pool: Pool): Store {
     },
 
     async useAllowedCommand({ chatId, replyId, callId, input, command }) {
+      const storedInput = withoutDescription(input);
+      if (!isStoredUnchanged(storedInput) || !isStoredUnchanged(command)) return false;
       const { rowCount } = await pool.query(
         `insert into commands (chat_id, reply_id, call_id, input, command, is_sudo, status,
            used_at, used_by_reply_id, used_by_call_id)
          select $1::bigint, $2::bigint, $3, $4::jsonb, command, false, 'always_allowed',
            now(), $2::bigint, $3
          from allowed_commands where command = $5`,
-        [chatId, replyId, cleanText(callId), inputWithoutDescription(input), cleanText(command)],
+        [chatId, replyId, cleanText(callId), cleanJson(storedInput), command],
       );
       return rowCount === 1;
     },
@@ -830,11 +835,16 @@ function commandDecidedError(commandId: string, status: string): CommandDecidedE
   );
 }
 
-/** The input as JSON text. The agent words the `description` anew each time it asks. */
-function inputWithoutDescription(input: unknown): string {
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) return cleanJson(input);
+/** The agent words the `description` anew each time it asks. */
+function withoutDescription(input: unknown): unknown {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return input;
   const { description: _description, ...rest } = input as Record<string, unknown>;
-  return cleanJson(rest);
+  return rest;
+}
+
+/** False for a value that would match another one, which the user saw, once it is cleaned. */
+function isStoredUnchanged(value: unknown): boolean {
+  return cleanJson(value) === JSON.stringify(value ?? null);
 }
 
 /** What a new session has to be told: nothing when the chat has a session. */

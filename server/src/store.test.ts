@@ -2020,6 +2020,24 @@ databaseTest('a command waits for the lock of its reply before that of its chat'
   }
 });
 
+// Storing the use of a command checks its foreign keys, which locks the chat and then the reply.
+databaseTest('a command waits without blocking a use in the same reply', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query('select id from chats where id = $1 for key share', [chatId]);
+    const adding = addWaiting(commandIn(chatId, replyId));
+    await connectionBlockedBy(other);
+    await other.query('select id from messages where id = $1 for key share nowait', [replyId]);
+    await other.query('commit');
+    await adding;
+  } finally {
+    other.release(true);
+  }
+});
+
 databaseTest('an input is stored without its own description only', async () => {
   const chatId = await store.createChat();
   const replyId = await startReplyIn(chatId);
@@ -2203,6 +2221,44 @@ databaseTest('an approval is used once for the same input in the same chat', asy
   expect(await store.useApproval(use)).toBe(true);
 });
 
+// Both are stored as U+FFFD, which is what the user saw and allowed.
+const REPLACED_CHARACTERS = [
+  { name: 'a NUL', character: '\0' },
+  { name: 'half a character', character: '\ud83d' },
+];
+
+databaseTest.each(REPLACED_CHARACTERS)(
+  'an approval is not used by a command with $name in place of U+FFFD',
+  async ({ character }) => {
+    const command = 'rm a\ufffdb';
+    const { chatId, commandId } = await waitingCommand({ input: { command }, command });
+    const { replyId } = await store.allowCommand({
+      commandId,
+      alwaysAllow: true,
+      now: decisionTime,
+    });
+    const use = { chatId, replyId, callId: 'call-2', now: decisionTime };
+    const otherCommand = `rm a${character}b`;
+    const otherInput = { command: otherCommand };
+    const before = await readAllTables();
+    expect(await store.useApproval({ ...use, input: otherInput })).toBe(false);
+    const uses = [
+      { input: otherInput, command: otherCommand },
+      { input: otherInput, command },
+      { input: { command }, command: otherCommand },
+    ];
+    for (const other of uses) {
+      expect(await store.useAllowedCommand({ ...use, ...other })).toBe(false);
+    }
+    expect(await readAllTables()).toEqual(before);
+
+    // The description is not compared, so its characters do not count.
+    const input = { command, description: character };
+    expect(await store.useApproval({ ...use, input })).toBe(true);
+    expect(await store.useAllowedCommand({ ...use, input, command })).toBe(true);
+  },
+);
+
 databaseTest('an approval is used once within five minutes', async () => {
   expect(APPROVAL_MILLISECONDS).toBe(5 * 60 * 1000);
   const { chatId, commandId, replyId } = await allowedCommand();
@@ -2356,30 +2412,30 @@ databaseTest('the life of a command', async () => {
     const now = afterDecision(milliseconds);
     return store.useApproval({ chatId, replyId, callId: 'call-2', input, now });
   };
-  const isDecided = (work: Promise<unknown>) =>
+  const expectAlreadyDecided = (work: Promise<unknown>) =>
     expect(work).rejects.toBeInstanceOf(CommandDecidedError);
-  const cannotRun = (work: Promise<unknown>) =>
+  const expectCannotRun = (work: Promise<unknown>) =>
     expect(work).rejects.toBeInstanceOf(CommandCannotRunError);
 
   const steps: (() => Promise<unknown>)[] = [
     // Use before allow.
     async () => expect(await use(commandInput, 0)).toBe(false),
-    () => cannotRun(allow(ids.sudo, false, 0)),
-    () => cannotRun(allow(ids.sudo, true, 0)),
-    () => cannotRun(allow(ids.protected, true, 0)),
+    () => expectCannotRun(allow(ids.sudo, false, 0)),
+    () => expectCannotRun(allow(ids.sudo, true, 0)),
+    () => expectCannotRun(allow(ids.protected, true, 0)),
     () => allow(ids.plain, true, 0),
     // Deny after allow, and allow twice.
-    () => isDecided(deny(ids.plain, 1)),
-    () => isDecided(allow(ids.plain, false, 1)),
+    () => expectAlreadyDecided(deny(ids.plain, 1)),
+    () => expectAlreadyDecided(allow(ids.plain, false, 1)),
     async () => expect(await store.markRunningRepliesInterrupted()).toBe(0),
     async () => expect(await use(commandInput, 2)).toBe(true),
     async () => expect(await use(commandInput, 3)).toBe(false),
-    () => isDecided(allow(ids.plain, false, 4)),
-    () => isDecided(deny(ids.plain, 4)),
+    () => expectAlreadyDecided(allow(ids.plain, false, 4)),
+    () => expectAlreadyDecided(deny(ids.plain, 4)),
     // Use after deny.
     () => deny(ids.sudo, 5),
     async () => expect(await use(sudoRequest.input, 6)).toBe(false),
-    () => isDecided(allow(ids.sudo, false, 7)),
+    () => expectAlreadyDecided(allow(ids.sudo, false, 7)),
     () => allow(ids.protected, false, 8),
     async () => expect(await use(protectedRequest.input, 9)).toBe(true),
   ];
