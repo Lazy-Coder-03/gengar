@@ -293,7 +293,8 @@ test('the first message of a new chat gives it its address and loads the chat li
   api.sendMessage.mockResolvedValue(ok('31'));
   await sendText('For six people');
   expect(api.sendMessage).toHaveBeenLastCalledWith('3', 'For six people', expect.any(String));
-  expect(api.listChats).toHaveBeenCalledTimes(loadsBefore + 1);
+  // The chat may have been archived meanwhile, and each message takes it out of the archive.
+  expect(api.listChats).toHaveBeenCalledTimes(loadsBefore + 2);
 });
 
 test('the messages stay in place when a new chat gets its address', async () => {
@@ -740,6 +741,470 @@ test('the rows stay without a failure while an ended login reloads the page', as
   expect(reload).toHaveBeenCalledOnce();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getAllByRole('link', { name: /Build a kite/ }).length).toBeGreaterThan(0);
+});
+
+const ARCHIVED = 'This chat is archived. A new message puts it back in the list.';
+const refusal: Answer<never> = {
+  ok: false,
+  failure: { kind: 'refused', status: 500, sentence: 'The server is busy' },
+};
+
+/** Opens the archived chat 4. */
+async function openArchived() {
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  return openPage('/chats/4');
+}
+
+/** What the message box says, but for a notice that closes. */
+function ledgeNotice() {
+  return document.querySelector('.ledge-notice:not([data-closing])')?.textContent ?? null;
+}
+
+function putBackButton() {
+  return screen.getByRole('button', { name: 'Put back' });
+}
+
+/** Answers a put back only when the test says so. */
+function holdPutBack() {
+  let answer = (_answer: Answer<undefined>) => {};
+  api.unarchiveChat.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  return (given: Answer<undefined>) => act(async () => answer(given));
+}
+
+function messageList() {
+  return screen.getByRole('group', { name: 'Messages' });
+}
+
+/** The line that only a screen reader reads. */
+function statusLine() {
+  return document.querySelector('.frame > [role="status"]')?.textContent;
+}
+
+test('an archived chat opens with its notice', async () => {
+  await openArchived();
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+  expect(screen.queryByRole('alert')).toBeNull();
+  await press(screen.getByRole('link', { name: /Build a kite/ }));
+  expect(ledgeNotice()).toBeNull();
+});
+
+test('no archived notice until the list has loaded', async () => {
+  let answerList = (_answer: Answer<ChatSummary[]>) => {};
+  api.listChats.mockReturnValue(
+    new Promise((resolve) => {
+      answerList = resolve;
+    }),
+  );
+  await openPage('/chats/4');
+  expect(shownMessages()).toEqual(['YouQuestion 4', 'GengarAnswer 4']);
+  expect(ledgeNotice()).toBeNull();
+  await act(async () => answerList(ok([...chats, shelf])));
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+});
+
+test('Not sent stands before the archived notice', async () => {
+  await openArchived();
+  api.sendMessage.mockResolvedValue(refusal);
+  await sendText('And the varnish?');
+  expect(ledgeNotice()).toBe('Not sent. The server is busy. Your message is still here.');
+  fireEvent.change(field(), { target: { value: 'And the varnish' } });
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+});
+
+test('an ended login stands before the archived notice', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.readChat.mockResolvedValue(loginEnded);
+  await openArchived();
+  expect(loginNotice()).not.toBeNull();
+  fireEvent.change(field(), { target: { value: 'Hi' } });
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+});
+
+test('typing leaves the archived notice as it is', async () => {
+  await openArchived();
+  const button = putBackButton();
+  button.focus();
+  fireEvent.change(field(), { target: { value: 'And the varnish?' } });
+  expect(putBackButton()).toBe(button);
+  expect(document.querySelector('.ledge-notice[data-closing]')).toBeNull();
+});
+
+test('Put back takes the notice away and says so', async () => {
+  isDesktop = true;
+  await openArchived();
+  const answer = holdPutBack();
+  putBackButton().focus();
+  await press(putBackButton());
+  expect(api.unarchiveChat).toHaveBeenCalledExactlyOnceWith('4');
+  const busy = screen.getByRole('button', { name: 'Putting back' });
+  expect(document.activeElement).toBe(busy);
+  await press(busy);
+  expect(api.unarchiveChat).toHaveBeenCalledTimes(1);
+  expect(statusLine()).toBe('');
+
+  await answer(ok(undefined));
+  expect(ledgeNotice()).toBeNull();
+  expect(document.activeElement).toBe(messageList());
+  expect(statusLine()).toBe('Put back');
+  // The row is back in the main list.
+  expect(screen.getByRole('link', { name: /Paint the shelf/ })).toBeDefined();
+});
+
+test('Put back leaves the focus with an owner who writes', async () => {
+  await openArchived();
+  const answer = holdPutBack();
+  await press(putBackButton());
+  field().focus();
+  await answer(ok(undefined));
+  expect(ledgeNotice()).toBeNull();
+  expect(document.activeElement).toBe(field());
+});
+
+test('a list that shows the chat back does not end a Put back before its answer', async () => {
+  await openArchived();
+  const answer = holdPutBack();
+  await press(putBackButton());
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  expect(screen.getByRole('button', { name: 'Putting back' })).toBeDefined();
+  expect(statusLine()).toBe('');
+  await answer(ok(undefined));
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('Put back');
+  expect(screen.getByRole('link', { name: /Paint the shelf/ })).toBeDefined();
+});
+
+test('what was said of one chat does not stand at the next', async () => {
+  await openArchived();
+  await press(putBackButton());
+  expect(statusLine()).toBe('Put back');
+  await press(screen.getByRole('link', { name: /Build a kite/ }));
+  expect(statusLine()).toBe('');
+});
+
+test('the status line goes on with the chat after Put back', async () => {
+  await openArchived();
+  await press(putBackButton());
+  expect(statusLine()).toBe('Put back');
+  await sendText('And the varnish?');
+  expect(statusLine()).toBe('Replying');
+  await press(screen.getByRole('link', { name: /Build a kite/ }));
+  expect(statusLine()).toBe('');
+});
+
+test('a second Put back in the same chat is said anew', async () => {
+  await openArchived();
+  await press(putBackButton());
+  // Another tab has archived the chat again.
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  const answer = holdPutBack();
+  await press(putBackButton());
+  // The same words in the same place would not be read out.
+  expect(statusLine()).toBe('');
+  await answer(ok(undefined));
+  expect(statusLine()).toBe('Put back');
+});
+
+test('a Put back that ends at another chat says and moves nothing there', async () => {
+  await openArchived();
+  const answer = holdPutBack();
+  await press(putBackButton());
+  await press(screen.getByRole('link', { name: /Build a kite/ }));
+  expect(ledgeNotice()).toBeNull();
+  await answer(ok(undefined));
+  expect(statusLine()).toBe('');
+  expect(document.activeElement).not.toBe(messageList());
+  expect(screen.getByRole('link', { name: /Paint the shelf/ })).toBeDefined();
+});
+
+test.each<[Answer<never>, string]>([
+  [noConnection, 'Not put back: no connection to the server.'],
+  [refusal, 'Not put back. The server is busy.'],
+])('a put back that failed can be tried again: %j', async (failure, sentence) => {
+  await openArchived();
+  api.unarchiveChat.mockResolvedValueOnce(failure);
+  putBackButton().focus();
+  await press(putBackButton());
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toBe(`${sentence}Try again`);
+  expect(alert.querySelector('svg')).not.toBeNull();
+  const again = screen.getByRole('button', { name: 'Try again' });
+  expect(document.activeElement).toBe(again);
+
+  const answer = holdPutBack();
+  await press(again);
+  expect(ledgeNotice()).toContain(ARCHIVED);
+  await answer(ok(undefined));
+  expect(api.unarchiveChat).toHaveBeenCalledTimes(2);
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('Put back');
+});
+
+test('a put back whose answer was lost ends when the list shows the chat back', async () => {
+  await openArchived();
+  api.unarchiveChat.mockResolvedValue(noConnection);
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
+  await press(putBackButton());
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('Put back');
+  expect(screen.getByRole('link', { name: /Paint the shelf/ })).toBeDefined();
+});
+
+test.each<[string, () => Promise<void>]>([
+  ['another chat', () => press(screen.getByRole('link', { name: /Build a kite/ }))],
+  ['a new chat', () => press(screen.getByText('New chat', { selector: '.frame-new-chat' }))],
+  [
+    'an earlier chat with Back',
+    async () => {
+      history.pushState(null, '', '/chats/1');
+      await act(async () => void window.dispatchEvent(new PopStateEvent('popstate')));
+    },
+  ],
+])('a failed put back is over once %s was open', async (_name, open) => {
+  await openArchived();
+  api.unarchiveChat.mockResolvedValue(noConnection);
+  await press(putBackButton());
+  await open();
+  expect(ledgeNotice()).toBeNull();
+  history.pushState(null, '', '/chats/4');
+  await act(async () => void window.dispatchEvent(new PopStateEvent('popstate')));
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+});
+
+test('a chat that another tab puts back after a failure was left is not said', async () => {
+  await openArchived();
+  api.unarchiveChat.mockResolvedValue(noConnection);
+  await press(putBackButton());
+  await press(screen.getByRole('link', { name: /Build a kite/ }));
+  history.pushState(null, '', '/chats/4');
+  await act(async () => void window.dispatchEvent(new PopStateEvent('popstate')));
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('');
+});
+
+const bench: ChatSummary = { ...shelf, id: '5', title: 'Oil the bench', firstWords: 'Oil it' };
+
+async function goTo(address: string) {
+  history.pushState(null, '', address);
+  await act(async () => void window.dispatchEvent(new PopStateEvent('popstate')));
+}
+
+/** Presses Put back in chat 4 and then in chat 5, and returns what answers each. */
+async function putTwoBack() {
+  api.listChats.mockResolvedValue(ok([...chats, shelf, bench]));
+  await openPage('/chats/4');
+  const answerShelf = holdPutBack();
+  await press(putBackButton());
+  await goTo('/chats/5');
+  const answerBench = holdPutBack();
+  await press(putBackButton());
+  return { answerShelf, answerBench };
+}
+
+function listed(name: RegExp) {
+  return screen.queryByRole('link', { name }) !== null;
+}
+
+test('two put backs answered in the order of the presses each end with their answer', async () => {
+  const { answerShelf, answerBench } = await putTwoBack();
+  await answerShelf(ok(undefined));
+  expect(listed(/Paint the shelf/)).toBe(true);
+  expect(listed(/Oil the bench/)).toBe(false);
+  expect(statusLine()).toBe('');
+  expect(screen.getByRole('button', { name: 'Putting back' })).toBeDefined();
+  await answerBench(ok(undefined));
+  expect(listed(/Oil the bench/)).toBe(true);
+  expect(statusLine()).toBe('Put back');
+  expect(document.activeElement).toBe(messageList());
+});
+
+test('two put backs answered the other way round each end with their answer', async () => {
+  const { answerShelf, answerBench } = await putTwoBack();
+  await answerBench(ok(undefined));
+  expect(listed(/Oil the bench/)).toBe(true);
+  expect(listed(/Paint the shelf/)).toBe(false);
+  expect(statusLine()).toBe('Put back');
+  await goTo('/chats/4');
+  expect(screen.getByRole('button', { name: 'Putting back' })).toBeDefined();
+  await answerShelf(ok(undefined));
+  expect(listed(/Paint the shelf/)).toBe(true);
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('Put back');
+  expect(document.activeElement).toBe(messageList());
+});
+
+test('a put back of another chat leaves the failure on screen', async () => {
+  const { answerShelf, answerBench } = await putTwoBack();
+  await answerBench(noConnection);
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }, bench]));
+  await answerShelf(ok(undefined));
+  expect(ledgeNotice()).toBe('Not put back: no connection to the server.Try again');
+  // The chat that is back goes to the main list with the next press.
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(listed(/Paint the shelf/)).toBe(true);
+  expect(listed(/Oil the bench/)).toBe(true);
+});
+
+test('a put back of another chat leaves the word of a deleted one on screen', async () => {
+  const { answerShelf, answerBench } = await putTwoBack();
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
+  await answerBench(missing);
+  await answerShelf(ok(undefined));
+  expect(ledgeNotice()).toBe('This chat was already deleted.');
+});
+
+test('a message that puts the chat back after a failure is told as Replying', async () => {
+  await openArchived();
+  api.unarchiveChat.mockResolvedValue(noConnection);
+  await press(putBackButton());
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
+  await sendText('And the varnish?');
+  expect(ledgeNotice()).toBeNull();
+  expect(listed(/Paint the shelf/)).toBe(true);
+  expect(statusLine()).toBe('Replying');
+});
+
+test('Put back is said while a reply runs that was told before the press', async () => {
+  await openArchived();
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  await sendText('And the varnish?');
+  expect(statusLine()).toBe('Replying');
+  await press(putBackButton());
+  expect(statusLine()).toBe('Put back');
+});
+
+test.each([true, false])(
+  'the message list shows the focus ring only when the button did: %s',
+  async (showedRing) => {
+    await openArchived();
+    const button = putBackButton();
+    if (showedRing) button.focus();
+    // jsdom does not know how the focus came.
+    const find = document.querySelector.bind(document);
+    vi.spyOn(document, 'querySelector').mockImplementation((selector: string) =>
+      selector === '.ledge-notice button:focus-visible'
+        ? showedRing
+          ? button
+          : null
+        : find(selector),
+    );
+    const focus = vi.spyOn(messageList(), 'focus');
+    await press(button);
+    expect(document.activeElement).toBe(messageList());
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ focusVisible: showedRing });
+  },
+);
+
+test('Try again keeps its word until Putting back shows', async () => {
+  await openArchived();
+  api.unarchiveChat.mockResolvedValueOnce(noConnection);
+  await press(putBackButton());
+  const answer = holdPutBack();
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  const busy = screen.getByRole('button', { name: 'Putting back' });
+  expect(busy.querySelector('.ledge-notice-label')?.textContent).toBe('Try again');
+  await answer(noConnection);
+  expect(screen.getByRole('button', { name: 'Try again' })).toBe(busy);
+});
+
+test('the notice of the next archived chat is a new one, to be read out again', async () => {
+  api.listChats.mockResolvedValue(ok([...chats, shelf, bench]));
+  await openPage('/chats/4');
+  const before = document.querySelector('.ledge-notice');
+  await goTo('/chats/5');
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+  expect(document.querySelector('.ledge-notice')).not.toBe(before);
+});
+
+test('an ended login offers no second try', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await openArchived();
+  api.unarchiveChat.mockResolvedValue(loginEnded);
+  await press(putBackButton());
+  expect(loginNotice()?.textContent).toBe('Your login has ended.Log in again');
+  fireEvent.change(field(), { target: { value: 'Hi' } });
+  expect(screen.getByRole('alert').textContent).toBe('Not put back. Your login has ended.');
+});
+
+test('a put back tells no failure while an ended login reloads the page', async () => {
+  await openArchived();
+  api.unarchiveChat.mockResolvedValue(loginEnded);
+  await press(putBackButton());
+  expect(reload).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Putting back' })).toBeDefined();
+});
+
+test('a chat that was deleted meanwhile says so without a button', async () => {
+  await openArchived();
+  api.unarchiveChat.mockResolvedValue(missing);
+  api.listChats.mockResolvedValue(ok(chats));
+  putBackButton().focus();
+  await press(putBackButton());
+  expect(ledgeNotice()).toBe('This chat was already deleted.');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(document.activeElement).toBe(messageList());
+  expect(statusLine()).toBe('');
+});
+
+test.each([/Build a kite/, 'New chat'])(
+  'a deleted chat leaves the archive with a press on %s',
+  async (name) => {
+    isDesktop = true;
+    await openArchived();
+    api.unarchiveChat.mockResolvedValue(missing);
+    api.listChats.mockResolvedValue(ok(chats));
+    await press(putBackButton());
+    const column = within(screen.getByRole('navigation', { name: 'Chats' }));
+    await press(column.getByRole(name === 'New chat' ? 'button' : 'link', { name }));
+    await press(column.getByRole('button', { name: 'Archived' }));
+    expect(column.queryByRole('link', { name: /Paint the shelf/ })).toBeNull();
+  },
+);
+
+test('a failure that is left does not take the focus', async () => {
+  await openArchived();
+  api.unarchiveChat.mockResolvedValue(noConnection);
+  await press(putBackButton());
+  // Back to an entry of the same chat.
+  await act(async () => void window.dispatchEvent(new PopStateEvent('popstate')));
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+  expect(document.activeElement).toBe(document.body);
+});
+
+test('the notice stays when a message is refused', async () => {
+  await openArchived();
+  const loadsBefore = api.listChats.mock.calls.length;
+  const answer = holdSend();
+  await sendText('And the varnish?');
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+  await answer(refusal);
+  fireEvent.change(field(), { target: { value: 'Hi' } });
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+  expect(api.listChats).toHaveBeenCalledTimes(loadsBefore);
+});
+
+test('the notice goes when the list shows the chat back', async () => {
+  await openArchived();
+  let answerList = (_answer: Answer<ChatSummary[]>) => {};
+  api.listChats.mockReturnValue(
+    new Promise((resolve) => {
+      answerList = resolve;
+    }),
+  );
+  await sendText('And the varnish?');
+  expect(statusLine()).toBe('Replying');
+  // The server may have known the message already, and then the chat stays in the archive.
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+  await act(async () => answerList(ok([...chats, { ...shelf, archivedAt: null }])));
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('Replying');
 });
 
 test('only the reply that changed is parsed again', async () => {

@@ -1,5 +1,6 @@
 import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { useArchivedNotice } from './archived-notice.ts';
 import { useChatAddress } from './chat-address.ts';
 import { ChatList, ChatListDrawer, type ChatListView } from './chat-list.tsx';
 import { firstWordsOf, ownName } from './chat-name.ts';
@@ -46,6 +47,9 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onChatListChanged: list.reload,
     onLoginEnded: login.handleEnded,
   });
+  const { settleMoves } = list;
+  const statusLine = useStatusLine(chat.chatKey, chat.announcement);
+  const archivedNotice = useArchivedNotice(chatId, list, statusLine, login.isReloading);
 
   // On a phone the keyboard would cover a reply that is being read.
   useEffect(() => {
@@ -57,10 +61,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     function leaveChat() {
       setIsDrawerOpen(false);
       hideNotice();
+      settleMoves();
     }
     window.addEventListener('popstate', leaveChat);
     return () => window.removeEventListener('popstate', leaveChat);
-  }, [hideNotice]);
+  }, [hideNotice, settleMoves]);
 
   useEffect(() => {
     if (chat.state === 'missing') forgetLastChat();
@@ -81,6 +86,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   function openListedChat(id: string) {
     hideNotice();
+    settleMoves();
     openChat(id);
   }
 
@@ -90,6 +96,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     flushSync(() => {
       setIsDrawerOpen(false);
       hideNotice();
+      settleMoves();
       openNewChat();
     });
     focusMessageField();
@@ -154,7 +161,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     return <ChatState key="state" state={state} onRetry={retryLoad} onNewChat={startNewChat} />;
   }
 
-  // An archived chat is in no row of the list, but it still opens by its address.
+  // An archived chat is in no row of the main list, but it still opens by its address.
   const listedChat = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
   // Until the list has the chat, its first message names it.
   const firstMessage = chat.messages.find(({ role }) => role === 'user');
@@ -182,16 +189,17 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       <Frame
         title={ownName(namedBy)}
         isNewChat={chatId === undefined}
-        announcement={chat.announcement}
+        announcement={statusLine.words}
         chatListColumn={chatList}
         ledge={
           <Ledge
+            chatKey={chat.chatKey}
             text={chat.text}
             onTextChange={changeText}
             phase={chat.phase}
             connectionLost={chat.connectionLost}
             canSend={chat.canSend}
-            notice={login.notice ?? chat.notice}
+            notice={login.notice ?? chat.notice ?? archivedNotice}
             onSend={send}
             onStop={stop}
           />
@@ -280,6 +288,16 @@ function useEndedLogin() {
     handleEnded,
     hideNotice,
   };
+}
+
+/** The page has one status line. What the page says stands in it until the chat says something else. */
+function useStatusLine(chatKey: string, announcement: string) {
+  const [line, setLine] = useState({ chatKey, announcement, words: announcement });
+  if (line.chatKey !== chatKey || line.announcement !== announcement) {
+    setLine({ chatKey, announcement, words: announcement });
+  }
+  const say = useCallback((words: string) => setLine((before) => ({ ...before, words })), []);
+  return { words: line.words, say };
 }
 
 function focusMessageField() {

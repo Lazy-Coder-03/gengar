@@ -39,7 +39,7 @@ Fixed by `docs/design.md`, "Look and movement" and "Chat": always dark, near-bla
 |---|---|---|---|
 | `title` | 28 / 34 | 700 | page titles of later screens, such as settings |
 | `lead` | 23 / 30 | 700 | the empty chat's sentence |
-| `heading` | 19 / 26 | 700 | first and second level headings in a reply; the product name in the drawer |
+| `heading` | 19 / 26 | 700 | first and second level headings in a reply; the product name in the drawer and the heading of the Archived view |
 | `body` | 16 / 24 | 400 | messages, controls, status and errors; the chat title and deeper reply headings at 700 |
 | `code` | 14 / 20 | 400 | code blocks, commands, what a step was given and gave; inline code is 0.9em |
 | `small` | 13 / 18 | 400 | dates only |
@@ -71,7 +71,7 @@ CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, against the backgr
 2. That work is running: the working line, and the message box's edge.
 3. The keyboard's focus ring, except on the message field.
 
-Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or the open chat's row. On a page at rest with no link in it, the only violet in sight is the word New chat.
+Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or the open chat's row. On a page at rest with no link in it, the only violet in sight is the word New chat, or Back in the Archived view.
 
 **The red point is in two places:** the working line and the app icon. Never on a control, a count, a badge or text, and never at a failure: the line has gone before a reply's failure shows, and a lost connection takes the point away. A later screen does not add a third.
 
@@ -163,7 +163,7 @@ Files are in `web/src/`. No component library.
 - **Reply** — Markdown straight on the page at full column width, no bubble, no avatar, no name. A link whose text does not name its site is followed by the host, or by who gets the mail, in brackets in `text-muted`. A reply too complex to format shows as plain text under one sentence in `text-muted`.
 - **Working line** (`working-line.tsx`) — see Motion.
 - **Status line** — one sentence under a reply: stopped, failed, cut off, connection lost.
-- **Notice** — why something did not happen, beside the control it concerns, with the alert mark. Used in place of toasts.
+- **Notice** — why something did not happen, beside the control it concerns, with the alert mark. A plain one tells how the chat stands, such as archived, in `text` without the mark; a button whose act is under way says so after 200 ms. Used in place of toasts.
 - **Chat list** — name, New chat, rows, and at the foot the row button Archived, which puts the Archived view (Back, its heading, the archived rows) in the same panel. One component, in a modal `<dialog>` below 900 px and in a column above.
 - **Step line** — one line in plain words for neighbouring steps of the same kind, or for a run of more than three such lines; full width, 44 px, `text-muted`. Closed when the reply has ended.
 - **Text block** — what a step was given or gave: `code` on `surface`, 12 lines, then Show all in place. Never scrolls inside the list.

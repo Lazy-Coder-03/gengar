@@ -18,6 +18,7 @@ const NOTICE_CLOSES_MILLISECONDS = 180;
 const PLACEHOLDER = 'Write a message';
 
 type LedgeProps = {
+  chatKey: string;
   text: string;
   onTextChange(text: string): void;
   phase: LedgePhase;
@@ -38,7 +39,8 @@ export function Ledge(props: LedgeProps) {
   const isStopButton = phase === 'running' || phase === 'stopping';
   const ignoresPresses = useIgnoredAfterChange(isStopButton);
   const word = useButtonWord(phase);
-  const { closingNotice, isInPlace } = useNoticeMotion(notice);
+  const { closingNotice, isInPlace } = useNoticeMotion(notice, props.chatKey);
+  const isAlert = notice !== undefined && notice.tone !== 'plain';
 
   function pressButton() {
     if (ignoresPresses.current || !canPress) return;
@@ -75,13 +77,24 @@ export function Ledge(props: LedgeProps) {
       onMouseDown={pressLedge}
     >
       <div className="ledge-column">
-        {notice && (
-          <div className="ledge-notice" data-in-place={isInPlace || undefined} role="alert">
-            <NoticeContents notice={notice} />
-          </div>
-        )}
+        {/* Always there, because a status that comes together with its words is not always read out.
+            An alert is, and would be read twice inside a status. */}
+        <div role={isAlert ? undefined : 'status'}>
+          {notice && (
+            // Keyed by the chat, or the same words for the next one would not be read out.
+            <div
+              key={props.chatKey}
+              className="ledge-notice"
+              data-tone={notice.tone}
+              data-in-place={isInPlace || undefined}
+              role={isAlert ? 'alert' : undefined}
+            >
+              <NoticeContents notice={notice} />
+            </div>
+          )}
+        </div>
         {closingNotice && (
-          <div className="ledge-notice" data-closing="true" inert>
+          <div className="ledge-notice" data-tone={closingNotice.tone} data-closing="true" inert>
             <NoticeContents notice={closingNotice} />
           </div>
         )}
@@ -122,25 +135,43 @@ function NoticeContents({ notice }: { notice: Notice }) {
   return (
     <div className="ledge-notice-clip">
       <div className="ledge-notice-content">
-        <AlertMark />
+        {notice.tone !== 'plain' && <AlertMark />}
         <span className="ledge-notice-sentence">{notice.text}</span>
-        {notice.action && (
-          <button type="button" className="quiet-button" onClick={notice.action.onPress}>
-            {notice.action.label}
-          </button>
-        )}
+        {notice.action && <NoticeButton {...notice.action} />}
       </div>
     </div>
   );
 }
 
+function NoticeButton({ label, onPress, busyWord }: NonNullable<Notice['action']>) {
+  if (busyWord === undefined) {
+    return (
+      <button type="button" className="quiet-button" aria-disabled={false} onClick={onPress}>
+        {label}
+      </button>
+    );
+  }
+  // Not disabled, which would take the focus away. The stylesheet changes the words.
+  return (
+    <button type="button" className="quiet-button" aria-disabled={true}>
+      <span className="ledge-notice-label" aria-hidden="true">
+        {label}
+      </span>
+      <span className="ledge-notice-busy-word">{busyWord}</span>
+    </button>
+  );
+}
+
 // Keeps the notice that just went for as long as it takes to close. One that comes meanwhile takes
-// its room and does not grow from nothing, or the ledge would drop and rise again.
-function useNoticeMotion(notice: Notice | undefined) {
-  const [shown, setShown] = useState({ now: notice, last: notice, isInPlace: false });
-  if (notice !== shown.now) {
-    const appears = notice !== undefined && shown.now === undefined;
+// its room and does not grow from nothing, or the ledge would drop and rise again. The notice of
+// another chat takes the room of the one before in the same way.
+function useNoticeMotion(notice: Notice | undefined, chatKey: string) {
+  const [shown, setShown] = useState({ chatKey, now: notice, last: notice, isInPlace: false });
+  if (notice !== shown.now || chatKey !== shown.chatKey) {
+    const isNewElement = shown.now === undefined || chatKey !== shown.chatKey;
+    const appears = notice !== undefined && isNewElement;
     setShown({
+      chatKey,
       now: notice,
       last: notice ?? shown.last,
       isInPlace: appears ? shown.last !== undefined : shown.isInPlace,

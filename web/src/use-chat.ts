@@ -50,7 +50,8 @@ type ChatOptions = {
   drafts: Drafts;
   newSendId(): string;
   onChatCreated(chatId: string): void;
-  // A chat was made while the owner is at another one.
+  // A message arrived in a chat, which takes the chat out of the archive, or a chat was made while
+  // the owner is at another one.
   onChatListChanged?(): void;
   onLoginEnded(): void;
 };
@@ -341,6 +342,7 @@ function createChatVisit(
     const draftBefore = draft;
     forgetArrived(arrivedSendIds);
     const hasArrived = draft !== draftBefore;
+    if (hasArrived) tellMessageArrived();
     const lastTried = messages.find(({ sendId }) => sendId === lastSendIdTried)?.sendId;
     const hasLastArrived = !!lastTried && holdsMessage(draftBefore, lastTried);
     const wasFollowing = runningReplyId !== undefined;
@@ -899,12 +901,18 @@ function createChatVisit(
     noteTried();
   }
 
+  /** A new chat on screen tells it by its address instead. */
+  function tellMessageArrived() {
+    if (draftKey === NEW_CHAT && isOnScreen) return;
+    latestOptions.current.onChatListChanged?.();
+  }
+
   function handleAccepted(sentTo: string, sendId: string, replyId: string) {
     forgetSentText(sendId);
+    tellMessageArrived();
     const isNewChat = draftKey === NEW_CHAT;
     if (!isOnScreen) {
       change({ phase: 'idle' });
-      if (isNewChat) latestOptions.current.onChatListChanged?.();
       return;
     }
     if (isNewChat) moveDraftToMadeChat(sentTo);
@@ -957,6 +965,7 @@ function createChatVisit(
     if (hasArrived) {
       forgetSentText(sendId);
       change({ phase: 'idle', text: '' });
+      tellMessageArrived();
     } else {
       takeBack(sendId);
     }
