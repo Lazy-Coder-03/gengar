@@ -7,12 +7,14 @@ import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
+  FACTS_LIMIT,
   FileNotFreeError,
   FilesTooLargeError,
   NothingToCompactError,
   PaidCallRefusedError,
   SendIdReusedError,
   type Store,
+  TooManyFactsError,
 } from './store.ts';
 
 const COMMENT_MILLISECONDS = 15_000;
@@ -73,6 +75,25 @@ const messageSchema = {
   ],
 };
 
+const factSchema = {
+  type: 'object',
+  required: ['text'],
+  additionalProperties: false,
+  properties: {
+    text: {
+      type: 'string',
+      maxLength: 300,
+      pattern: '^[^\\u0000-\\u001F\\u007F]*$',
+      // At least one character that can be seen.
+      allOf: [{ pattern: '\\S' }],
+    },
+  },
+};
+
+const NOT_A_FACT =
+  'A fact must be { text }: 1 to 300 characters on one line, with no control character';
+const NO_SUCH_FACT = 'This fact does not exist';
+
 const eventNumberSchema = { type: 'string', pattern: '^[0-9]{1,18}$' };
 
 const VALIDATION_ERRORS: Record<string, string> = {
@@ -83,6 +104,7 @@ const VALIDATION_ERRORS: Record<string, string> = {
 };
 
 type WithId = { Params: { id: string } };
+type FactBody = { text: string };
 type MessageBody = {
   text: string;
   sendId: string;
@@ -107,6 +129,10 @@ export function addChatRoutes(
       | 'readToolCall'
       | 'saveFile'
       | 'readFile'
+      | 'listFacts'
+      | 'addFact'
+      | 'changeFact'
+      | 'removeFact'
     >;
     replies: Replies;
     credit: Credit;
@@ -228,6 +254,41 @@ export function addChatRoutes(
       },
     );
 
+    // A group of their own, because a body that is not a fact has another refusal.
+    routes.register(async (facts) => {
+      facts.setErrorHandler(sendFactError);
+
+      facts.get('/api/facts', async () => ({ facts: await store.listFacts() }));
+
+      facts.post<{ Body: FactBody }>(
+        '/api/facts',
+        { schema: { body: factSchema } },
+        async (request, reply) => {
+          return reply.code(201).send({ id: await store.addFact(request.body.text) });
+        },
+      );
+
+      facts.put<WithId & { Body: FactBody }>(
+        '/api/facts/:id',
+        { schema: { params: idSchema, body: factSchema } },
+        async (request, reply) => {
+          const isChanged = await store.changeFact(request.params.id, request.body.text);
+          if (!isChanged) return reply.code(404).send({ error: NO_SUCH_FACT });
+          return reply.code(204).send();
+        },
+      );
+
+      facts.delete<WithId>(
+        '/api/facts/:id',
+        { schema: { params: idSchema } },
+        async (request, reply) => {
+          const isRemoved = await store.removeFact(request.params.id);
+          if (!isRemoved) return reply.code(404).send({ error: NO_SUCH_FACT });
+          return reply.code(204).send();
+        },
+      );
+    });
+
     // A group of their own, so only these routes take bytes, and they take nothing else.
     routes.register(async (files) => {
       files.setErrorHandler(sendFileError);
@@ -283,6 +344,15 @@ export function addChatRoutes(
 // Replies and chats are looked up by id as text, where `007` is not `7`.
 function plainId(id: string): string {
   return BigInt(id).toString();
+}
+
+function sendFactError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_A_FACT });
+  if (error instanceof TooManyFactsError) {
+    const message = `There can be at most ${FACTS_LIMIT} facts. Remove one first`;
+    return reply.code(409).send({ error: message });
+  }
+  return sendError(error, request, reply);
 }
 
 function sendFileError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {

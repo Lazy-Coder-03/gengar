@@ -11,6 +11,9 @@ export type ChatSummary = {
   createdAt: Date;
 };
 
+/** Something every new session is told. */
+export type Fact = { id: string; text: string; createdAt: Date };
+
 /** The start of the chat's first message and of its first finished reply. */
 export type TitleSource = { userText: string; fileNames: string[]; replyText: string };
 
@@ -111,6 +114,7 @@ export class SendIdReusedError extends Error {}
 export class NothingToCompactError extends Error {}
 /** Its message is for the page. */
 export class PaidCallRefusedError extends Error {}
+export class TooManyFactsError extends Error {}
 /** A file that is unknown, listed twice or already sent with a message. */
 export class FileNotFreeError extends Error {}
 /** Its message is for the page. */
@@ -128,6 +132,8 @@ export const CHAT_PDF_BYTES_LIMIT = 14 * 1024 * 1024;
 const UNSENT_FILE_HOURS = 24;
 
 const TITLE_SOURCE_CHARACTERS = 2_000;
+
+export const FACTS_LIMIT = 50;
 
 // The messages of chat $1 that the model may still know.
 const IS_AFTER_LAST_CLEAR = `id > coalesce(
@@ -156,6 +162,8 @@ export type Store = {
     sessionId: string | undefined;
     /** What a new session has to be told: empty for a repeat and in a chat with a session. */
     earlier: EarlierMessage[];
+    /** The lasting facts, oldest first. Empty for a repeat and in a chat with a session. */
+    facts: string[];
     /** In the order they were saved. Empty for a repeat. */
     files: SentFile[];
     isRepeat: boolean;
@@ -193,6 +201,14 @@ export type Store = {
   markRunningRepliesInterrupted(): Promise<number>;
   listChats(): Promise<ChatSummary[]>;
   readChat(chatId: string): Promise<ChatMessage[] | undefined>;
+  /** Oldest first. */
+  listFacts(): Promise<Fact[]>;
+  /** Gives the id of the fact with this text, which may be there already. */
+  addFact(text: string): Promise<string>;
+  /** False when there is no such fact. */
+  changeFact(factId: string, text: string): Promise<boolean>;
+  /** False when there is no such fact. */
+  removeFact(factId: string): Promise<boolean>;
   /** Undefined when the chat has a title already, or no finished reply yet. */
   readTitleSource(chatId: string): Promise<TitleSource | undefined>;
   /** The cost counts in the credit also when the call gave no title. */
@@ -260,12 +276,22 @@ export function createStore(pool: Pool): Store {
           if (!isSameMessage) {
             throw new SendIdReusedError(`Chat ${chatId} has another message with this sendId`);
           }
-          return { userMessageId: id, replyId, sessionId, earlier: [], files: [], isRepeat: true };
+          return {
+            userMessageId: id,
+            replyId,
+            sessionId,
+            earlier: [],
+            facts: [],
+            files: [],
+            isRepeat: true,
+          };
         }
 
         await refuseBusyChat(client, chatId);
         if (refusal !== undefined) throw new PaidCallRefusedError(refusal);
-        const earlier = sessionId === undefined ? await readEarlierMessages(client, chatId) : [];
+        const isNewSession = sessionId === undefined;
+        const earlier = isNewSession ? await readEarlierMessages(client, chatId) : [];
+        const facts = isNewSession ? await readFacts(client) : [];
         const userMessage = await client.query(
           `insert into messages (chat_id, role, text, send_id)
            values ($1, 'user', $2, $3) returning id`,
@@ -284,6 +310,7 @@ export function createStore(pool: Pool): Store {
           replyId,
           sessionId,
           earlier,
+          facts: facts.map((fact) => fact.text),
           files: sentFiles,
           isRepeat: false,
         };
@@ -417,6 +444,36 @@ export function createStore(pool: Pool): Store {
       }));
     },
 
+    listFacts: () => readFacts(pool),
+
+    addFact(text) {
+      return inTransaction(pool, async (client) => {
+        // Two at once would both find the same free place. Reading the list does not wait.
+        await client.query('lock table facts in share row exclusive mode');
+        const facts = await readFacts(client);
+        const known = facts.find((fact) => fact.text === text);
+        if (known) return known.id;
+        if (facts.length >= FACTS_LIMIT) throw new TooManyFactsError();
+        const { rows } = await client.query('insert into facts (text) values ($1) returning id', [
+          text,
+        ]);
+        return rows[0].id;
+      });
+    },
+
+    async changeFact(factId, text) {
+      const { rowCount } = await pool.query('update facts set text = $2 where id = $1', [
+        factId,
+        text,
+      ]);
+      return rowCount === 1;
+    },
+
+    async removeFact(factId) {
+      const { rowCount } = await pool.query('delete from facts where id = $1', [factId]);
+      return rowCount === 1;
+    },
+
     async readTitleSource(chatId) {
       const { rows } = await pool.query(
         `select left(message.text, $2) as "userText", left(reply.text, $2) as "replyText",
@@ -539,6 +596,13 @@ export function createStore(pool: Pool): Store {
       return rows[0];
     },
   };
+}
+
+async function readFacts(client: Pick<Pool, 'query'>): Promise<Fact[]> {
+  const { rows } = await client.query(
+    'select id, text, created_at as "createdAt" from facts order by id',
+  );
+  return rows;
 }
 
 // Postgres refuses a NUL in any text, and half a character in JSON.

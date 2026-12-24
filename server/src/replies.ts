@@ -115,12 +115,12 @@ export function createReplies({
     const saved = await onFreeChat(chatId, () =>
       store.startReply({ chatId, text, sendId, files, refusal, ...choice }),
     );
-    const { replyId, sessionId, earlier, files: sentFiles, isRepeat } = saved;
+    const { replyId, sessionId, earlier, facts, files: sentFiles, isRepeat } = saved;
     if (isRepeat) {
       if (!running.has(replyId)) await endLeftover(chatId, replyId);
       return replyId;
     }
-    const callText = withEarlierMessages(earlier, text);
+    const callText = newSessionText({ facts, earlier, text });
     const call = { ...choice, text: callText, files: sentFiles, sessionId };
     runStored({ chatId, replyId }, call);
     return replyId;
@@ -254,11 +254,27 @@ function notSaved(end: ModelEnd): ModelEnd {
 }
 
 // A new session knows nothing of the chat, whose earlier replies ended before a session was saved.
-function withEarlierMessages(earlier: EarlierMessage[], text: string): string {
-  if (earlier.length === 0) return text;
+/** Tells a new session what it cannot know. In a chat with a session both lists are empty. */
+function newSessionText(input: {
+  facts: string[];
+  earlier: EarlierMessage[];
+  text: string;
+}): string {
+  const { facts, earlier, text } = input;
+  if (facts.length === 0 && earlier.length === 0) return text;
+  const parts: string[] = [];
+  if (facts.length > 0) {
+    const lines = facts.map((fact) => `- ${fact}`);
+    parts.push(['Lasting facts and decisions the user has saved:', ...lines].join('\n'));
+  }
+  if (earlier.length > 0) {
+    parts.push(
+      'This chat goes on from these earlier messages:',
+      ...earlier.map(earlierMessageText),
+    );
+  }
   return [
-    'This chat goes on from these earlier messages:',
-    ...earlier.map(earlierMessageText),
+    ...parts,
     "The user's new message:",
     // Only its files can stand in for its words, and they come before this text.
     text.trim() === '' ? '[the attached files, without words]' : text,

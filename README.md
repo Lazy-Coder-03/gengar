@@ -109,6 +109,10 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
 | `GET /api/tool-calls/:id` | 200 and one [step](#steps) with its whole input and result |
+| `GET /api/facts` | 200 `{ facts }`, oldest first, each `{ id, text, createdAt }`; see [Lasting facts](#lasting-facts) |
+| `POST /api/facts` | takes `{ text }`; 201 `{ id }` |
+| `PUT /api/facts/:id` | takes `{ text }`; 204 once the fact is changed |
+| `DELETE /api/facts/:id` | 204 once the fact is removed |
 | `POST /api/files` | takes a file's bytes; 201 `{ id, mediaType, sizeBytes }`; see [Files](#files) |
 | `GET /api/files/:id` | 200 and the file's bytes |
 
@@ -192,6 +196,18 @@ Once sent, a file belongs to its message and cannot be sent with another. After 
 - `X-Content-Type-Options: nosniff` — a browser goes by the type the server names.
 - `Cross-Origin-Resource-Policy: same-origin` — no other site can load it.
 - `Cache-Control: no-store` — no copy stays in a browser's cache.
+
+### Lasting facts
+
+The lasting facts are a short list of things every new session is told, such as `Prefers tea to coffee` or a decision that holds for all chats. A fact is 1 to 300 characters on one line with no control character, and there are at most 50. Adding a text the list already has gives the id of the one there is, so a page that gets no answer sends the same fact again.
+
+The model gets the list before the first message of a session: in a new chat and after [clearing](#clearing). A chat that goes on keeps the list it was told, so a change reaches it only once it is cleared. The list is not part of the saved message, so the chat shows only what was typed.
+
+| Code | `error` |
+|---|---|
+| 400 | `A fact must be { text }: 1 to 300 characters on one line, with no control character` |
+| 404 | `This fact does not exist` |
+| 409 | `There can be at most 50 facts. Remove one first` |
 
 ### Titles
 
@@ -346,8 +362,8 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 402 | sending a new message or compacting once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
-| 404 | the chat, reply, step or file does not exist |
-| 409 | sending, compacting or clearing while the chat has a reply running, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, or stopping a reply that is not running |
+| 404 | the chat, reply, step, file or fact does not exist |
+| 409 | sending, compacting or clearing while the chat has a reply running, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, adding a [fact](#lasting-facts) to a full list, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 500 | a failure on the server |
