@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { type ComponentProps, StrictMode, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ChatList, ChatListDrawer } from './chat-list.tsx';
-import type { ChatSummary } from './types.ts';
+import { useLoadedChats } from './loaded-chats.ts';
+import type { Answer, Api, ChatSummary } from './types.ts';
 
 const NOW = new Date(2026, 11, 24, 18, 0);
 
@@ -24,6 +25,11 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
       view="chats"
       onViewChange={() => {}}
       refreshFailed={false}
+      moves={{}}
+      pressedOutside={new Map()}
+      isReloading={false}
+      onMove={() => {}}
+      onOpenMenu={() => {}}
       onOpenChat={() => {}}
       onNewChat={() => {}}
       onRetry={() => {}}
@@ -33,7 +39,9 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
 }
 
 function rowTexts(): (string | null)[] {
-  return screen.queryAllByRole('link').map((link) => link.firstElementChild?.textContent ?? null);
+  return screen
+    .queryAllByRole('link')
+    .map((link) => link.querySelector('.chat-list-chat-name')?.textContent ?? null);
 }
 
 function dateOf(name: RegExp): string | null | undefined {
@@ -546,4 +554,425 @@ test('a closed drawer no longer watches the width', () => {
   fireEvent.click(dialog);
   widen(true);
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
+const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
+const done: Answer<undefined> = { ok: true, value: undefined };
+
+function refused(status: number, sentence: string): Answer<never> {
+  return { ok: false, failure: { kind: 'refused', status, sentence } };
+}
+
+// A server whose archive and put back are answered only when the test says so.
+function fakeServer() {
+  let stored = [gate, soup, garden];
+  const waiting: ((answer: Answer<undefined>) => void)[] = [];
+  function ask(chatId: string, archivedAt: string | null) {
+    return new Promise<Answer<undefined>>((resolve) => {
+      waiting.push((answer) => {
+        if (answer.ok) {
+          stored = stored.map((one) => (one.id === chatId ? { ...one, archivedAt } : one));
+        } else if (answer.failure.kind === 'refused' && answer.failure.status === 404) {
+          stored = stored.filter((one) => one.id !== chatId);
+        }
+        resolve(answer);
+      });
+    });
+  }
+  const api = {
+    listChats: vi.fn(async () => ({ ok: true as const, value: stored })),
+    archiveChat: vi.fn((chatId: string) => ask(chatId, NOW.toISOString())),
+    unarchiveChat: vi.fn((chatId: string) => ask(chatId, null)),
+  };
+  const answer = async (move: number, given: Answer<undefined> = done) => {
+    await act(async () => waiting[move]?.(given));
+  };
+  return { api, answer };
+}
+
+type LiveProps = Partial<ComponentProps<typeof ChatList>> & {
+  api: ReturnType<typeof fakeServer>['api'];
+};
+
+// The list with the moves of a loaded page. "Archive it" stands for the Archive of the row's menu.
+function LiveList({ api, ...props }: LiveProps) {
+  const loaded = useLoadedChats(api as unknown as Api, () => {});
+  const [menu, setMenu] = useState<{ opener: string; archive(): void }>();
+  return (
+    <>
+      <ChatListDrawer open={props.view !== 'archived'} onClose={loaded.settleMoves}>
+        {null}
+      </ChatListDrawer>
+      {list({
+        chats: loaded.chats,
+        archivedChats: loaded.archivedChats,
+        moves: loaded.moves,
+        onMove: (chatId, moveAct) => {
+          if (moveAct === 'archive') loaded.archive(chatId);
+          else loaded.putBack(chatId);
+        },
+        menuOpener: menu?.opener,
+        onOpenMenu: (chosen, opener, move) => {
+          if (loaded.moves[chosen.id]?.step === 'failed') loaded.settleMove(chosen.id);
+          setMenu({ opener, archive: () => move(chosen.id, 'archive') });
+        },
+        ...props,
+      })}
+      {menu && (
+        <button
+          type="button"
+          onClick={() => {
+            setMenu(undefined);
+            menu.archive();
+          }}
+        >
+          Archive it
+        </button>
+      )}
+      <button type="button" onClick={loaded.settleMoves}>
+        Elsewhere
+      </button>
+    </>
+  );
+}
+
+async function renderLive(props: Partial<ComponentProps<typeof ChatList>> = {}) {
+  fakeModalDialog();
+  fakeWidth();
+  const server = fakeServer();
+  const view = render(
+    <StrictMode>
+      <LiveList api={server.api} {...props} />
+    </StrictMode>,
+  );
+  await act(async () => {});
+  return { ...server, view };
+}
+
+function menuOf(name: string): HTMLElement {
+  return screen.getByRole('button', { name: `Menu for ${name}` });
+}
+
+async function archive(name: string) {
+  fireEvent.click(menuOf(name));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Archive it' })));
+}
+
+function rowOf(name: string): HTMLElement {
+  const names = screen.getAllByText(name, { selector: 'bdi' });
+  return names[0]?.closest('li') as HTMLElement;
+}
+
+function undoIn(name: string): HTMLElement {
+  return within(rowOf(name)).getByRole('button', { name: /Undo|Putting back/ });
+}
+
+/** Undo takes no press for 400 ms after it appears. */
+function waitForUndo() {
+  act(() => vi.advanceTimersByTime(400));
+}
+
+async function press(button: HTMLElement) {
+  await act(async () => fireEvent.click(button));
+}
+
+function said(): string {
+  return screen
+    .getAllByRole('status')
+    .map((line) => line.textContent)
+    .join('');
+}
+
+test('a row has a link and a menu button', () => {
+  render(list({ openChatId: '1' }));
+  const link = screen.getByRole('link', { name: /garden/ });
+  const button = menuOf('Plan the garden');
+  expect(button.getAttribute('aria-haspopup')).toBe('dialog');
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  // Outside the link, or a press on it would close the drawer.
+  expect(button.closest('.chat-list-row')).toBeNull();
+  expect(link.getAttribute('aria-current')).toBe('page');
+  expect(link.closest('li')?.contains(button)).toBe(true);
+  expect(link.closest('li')?.dataset.open).toBe('true');
+  expect(rowOf('Fix the gate').dataset.open).toBeUndefined();
+});
+
+test('the menu button leaves the drawer open', () => {
+  const { dialog } = openDrawer();
+  fireEvent.click(
+    screen.getAllByRole('button', { name: 'Menu for Plan the garden' })[0] as Element,
+  );
+  expect(dialog.open).toBe(true);
+});
+
+test('only the pressed button is expanded', () => {
+  const onOpenMenu = vi.fn();
+  const { rerender } = render(
+    <>
+      {list({ onOpenMenu })}
+      {list({ onOpenMenu })}
+    </>,
+  );
+  const [first] = screen.getAllByRole('button', { name: 'Menu for Plan the garden' });
+  fireEvent.click(first as HTMLElement);
+  const opener = onOpenMenu.mock.calls[0]?.[1] as string;
+  rerender(
+    <>
+      {list({ menuOpener: opener })}
+      {list({ menuOpener: opener })}
+    </>,
+  );
+  const expanded = screen.getAllByRole('button', { expanded: true });
+  expect(expanded).toEqual([first]);
+});
+
+test('Undo appears only after the answer', async () => {
+  const onOpenChat = vi.fn();
+  const { api, answer } = await renderLive({ openChatId: '1', onOpenChat });
+  await archive('Plan the garden');
+  expect(api.archiveChat.mock.calls).toEqual([['1']]);
+  const row = rowOf('Plan the garden');
+  const link = within(row).getByRole('link');
+  expect(link.getAttribute('aria-disabled')).toBe('true');
+  expect(menuOf('Plan the garden').getAttribute('aria-disabled')).toBe('true');
+  expect(row.textContent).toContain('Archiving');
+  expect(within(row).queryByRole('button', { name: 'Undo' })).toBeNull();
+  expect(row.textContent).not.toContain('Archived:');
+  // Neither control can be pressed.
+  fireEvent.click(link);
+  fireEvent.click(menuOf('Plan the garden'));
+  expect(onOpenChat).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Archive it' })).toBeNull();
+  expect(said()).toBe('');
+
+  await answer(0);
+  expect(row.textContent).toBe('Archived:Plan the gardenUndo');
+  expect(within(row).queryByRole('link')).toBeNull();
+  expect(within(row).queryByRole('button', { name: /Menu for/ })).toBeNull();
+  expect(row.dataset.open).toBeUndefined();
+  const described = undoIn('Plan the garden').getAttribute('aria-describedby') as string;
+  expect(document.getElementById(described)?.textContent).toBe('Archived:Plan the garden');
+  expect(said()).toBe('Archived');
+});
+
+test('Undo gives the row back at its place', async () => {
+  const { api, answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0);
+  waitForUndo();
+  await press(undoIn('Fix the gate'));
+  expect(api.unarchiveChat.mock.calls).toEqual([['2']]);
+  const button = undoIn('Fix the gate');
+  expect(button.textContent).toBe('UndoPutting back');
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  await press(button);
+  expect(api.unarchiveChat).toHaveBeenCalledTimes(1);
+
+  await answer(1);
+  expect(rowTexts()).toEqual(['Plan the garden', 'Fix the gate', 'A soup for six']);
+  expect(menuOf('Fix the gate').getAttribute('aria-disabled')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  expect(said()).toBe('Put back');
+});
+
+test('a press on Undo in the moment it appears does nothing', async () => {
+  const { api, answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0);
+  await press(undoIn('Fix the gate'));
+  act(() => vi.advanceTimersByTime(399));
+  await press(undoIn('Fix the gate'));
+  expect(api.unarchiveChat).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(undoIn('Fix the gate'), { key: 'Enter', repeat: true })).toBe(false);
+  act(() => vi.advanceTimersByTime(1));
+  await press(undoIn('Fix the gate'));
+  expect(api.unarchiveChat).toHaveBeenCalledTimes(1);
+});
+
+test('three Undo rows stay for an hour', async () => {
+  const { api, answer } = await renderLive();
+  for (const name of ['Plan the garden', 'Fix the gate', 'A soup for six']) await archive(name);
+  await answer(2);
+  await answer(0);
+  await answer(1);
+  act(() => vi.advanceTimersByTime(3_600_000));
+  expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(3);
+  await press(undoIn('Fix the gate'));
+  await answer(3);
+  expect(api.unarchiveChat.mock.calls).toEqual([['2']]);
+  expect(rowTexts()).toEqual(['Fix the gate']);
+  expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Elsewhere' }));
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  expect(rowTexts()).toEqual(['Fix the gate']);
+});
+
+test.each([
+  ['no connection', noConnection, 'Not archived: no connection to the server.', true],
+  ['refused', refused(500, 'The server is busy'), 'Not archived. The server is busy.', true],
+  ['an ended login', loginEnded, 'Not archived. Your login has ended.', false],
+])('each failure has its sentence under the row: %s', async (_, failed, sentence, canRetry) => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0, failed);
+  const row = rowOf('Fix the gate');
+  const failure = row.querySelector('.chat-list-failure') as HTMLElement;
+  expect(failure.textContent).toBe(canRetry ? `${sentence}Try again` : sentence);
+  expect(failure.querySelector('svg')).not.toBeNull();
+  // The row itself is as it was, and the list's line says what stands under it.
+  expect(within(row).getByRole('link').getAttribute('aria-disabled')).toBeNull();
+  expect(menuOf('Fix the gate').getAttribute('aria-disabled')).toBeNull();
+  expect(said()).toBe(sentence);
+});
+
+test.each([
+  ['no connection', noConnection, 'Not put back: no connection to the server.', true],
+  ['refused', refused(500, 'The server is busy'), 'Not put back. The server is busy.', true],
+  ['an ended login', loginEnded, 'Not put back. Your login has ended.', false],
+])('a failed Undo stays an Undo row: %s', async (_, failed, sentence, canRetry) => {
+  const { api, answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0);
+  waitForUndo();
+  await press(undoIn('Fix the gate'));
+  await answer(1, failed);
+  const row = rowOf('Fix the gate');
+  const failure = row.querySelector('.chat-list-failure') as HTMLElement;
+  expect(failure.textContent).toBe(canRetry ? `${sentence}Try again` : sentence);
+  expect(undoIn('Fix the gate').textContent).toBe('Undo');
+  expect(said()).toBe(sentence);
+  if (!canRetry) return;
+  await press(within(row).getByRole('button', { name: 'Try again' }));
+  expect(api.unarchiveChat).toHaveBeenCalledTimes(2);
+  expect(row.querySelector('.chat-list-failure')).toBeNull();
+});
+
+test('a chat already deleted says so without a button', async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  const row = rowOf('Fix the gate');
+  menuOf('Fix the gate').focus();
+  await answer(0, refused(404, 'This chat does not exist'));
+  expect(row.textContent).toBe('This chat was already deleted.');
+  expect(within(row).queryByRole('button')).toBeNull();
+  expect(within(row).queryByRole('link')).toBeNull();
+  expect(said()).toBe('This chat was already deleted.');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New chat' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Elsewhere' }));
+  expect(document.querySelector('.chat-list-gone')).toBeNull();
+});
+
+test('a failure goes when the drawer closes', async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0, noConnection);
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeDefined();
+  // The scrim.
+  await press(screen.getByRole('dialog', { name: 'Chat list' }));
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+test("a failure goes with a press on the row's menu", async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0, noConnection);
+  await press(menuOf('Fix the gate'));
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+test('Try again asks again and leaves the focus on the menu button', async () => {
+  const { api, answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0, noConnection);
+  const retry = screen.getByRole('button', { name: 'Try again' });
+  retry.focus();
+  await press(retry);
+  expect(api.archiveChat).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(menuOf('Fix the gate'));
+  expect(rowOf('Fix the gate').textContent).toContain('Archiving');
+  await answer(1);
+  expect(document.activeElement).toBe(undoIn('Fix the gate'));
+  expect(said()).toBe('Archived');
+});
+
+test('a lost answer that the list shows as done ends with Undo and Archived', async () => {
+  const { api, answer } = await renderLive();
+  await archive('Fix the gate');
+  api.listChats.mockResolvedValue({
+    ok: true,
+    value: [{ ...gate, archivedAt: NOW.toISOString() }, soup, garden],
+  });
+  await answer(0, noConnection);
+  expect(undoIn('Fix the gate')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(said()).toBe('Archived');
+});
+
+test("the focus goes to Undo only from the row's menu button", async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  menuOf('Fix the gate').focus();
+  await answer(0);
+  expect(document.activeElement).toBe(undoIn('Fix the gate'));
+  waitForUndo();
+  await press(undoIn('Fix the gate'));
+  await answer(1);
+  expect(document.activeElement).toBe(menuOf('Fix the gate'));
+
+  // The owner has moved on.
+  await archive('A soup for six');
+  menuOf('Plan the garden').focus();
+  await answer(2);
+  expect(document.activeElement).toBe(menuOf('Plan the garden'));
+});
+
+test('a focused link that the Undo row replaces hands the focus to its words', async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  within(rowOf('Fix the gate')).getByRole('link').focus();
+  await answer(0);
+  expect(document.activeElement?.textContent).toBe('Archived:Fix the gate');
+});
+
+test('a page about to load anew says it is being done and not that it failed', async () => {
+  const { answer } = await renderLive({ isReloading: true });
+  await archive('Fix the gate');
+  await answer(0, loginEnded);
+  expect(rowOf('Fix the gate').textContent).toContain('Archiving');
+  expect(screen.queryByText(/Not archived/)).toBeNull();
+  expect(said()).toBe('');
+});
+
+test('the list says nothing of a press made elsewhere', async () => {
+  const { answer } = await renderLive({ pressedOutside: new Map([['2', true]]) });
+  await archive('Fix the gate');
+  await answer(0);
+  expect(said()).toBe('');
+});
+
+test('of two lists only the pressed one speaks', async () => {
+  const onOpenMenu = vi.fn();
+  const onMove = vi.fn();
+  const both = (moves: ComponentProps<typeof ChatList>['moves']) => (
+    <>
+      {list({ moves, onOpenMenu, onMove })}
+      {list({ moves, onOpenMenu, onMove })}
+    </>
+  );
+  const view = render(both({}));
+  const [, second] = screen.getAllByRole('button', { name: 'Menu for Fix the gate' });
+  fireEvent.click(second as HTMLElement);
+  const move = onOpenMenu.mock.calls[0]?.[2];
+  act(() => move('2', 'archive'));
+  expect(onMove).toHaveBeenCalledWith('2', 'archive');
+  view.rerender(both({ 2: { act: 'archive', step: 'asking' } }));
+  view.rerender(both({ 2: { act: 'archive', step: 'done' } }));
+  const lines = screen.getAllByRole('status').map((line) => line.textContent);
+  expect(lines).toEqual(['', 'Archived']);
+});
+
+test('the rows of the Archived view have no menu yet', () => {
+  render(archivedView({ archivedChats: [archived(gate)] }));
+  expect(screen.queryByRole('button', { name: /Menu for/ })).toBeNull();
 });

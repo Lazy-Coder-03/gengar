@@ -35,6 +35,8 @@ export function useMovesUnderWay(
 ) {
   // By chat id. The owner can go on to another chat, and move that too, before the answer.
   const [underWay, setUnderWay] = useState(() => new Map<string, Press>());
+  // The chats whose latest press was in the chat list, which says itself how that one ends.
+  const [begunInList, setBegunInList] = useState<ReadonlySet<string>>(() => new Set());
   const archiveEndedAt = useRef(Number.NEGATIVE_INFINITY);
   // The presses whose move has failed, also while another chat was open.
   const failedPresses = useRef(new WeakSet<Press>());
@@ -73,6 +75,7 @@ export function useMovesUnderWay(
       if (pressed.pressedLabel === UNDO && sinceArchived < IGNORE_UNDO_MILLISECONDS) return;
       const kept = { ...pressed, showedRing: noticeButtonShowsRing() };
       say('');
+      setBegunInList((before) => new Set([...before].filter((id) => id !== chatId)));
       setUnderWay((before) => new Map(before).set(chatId, kept));
       if (pressed.act === 'archive') archive(chatId);
       else putBack(chatId);
@@ -80,7 +83,22 @@ export function useMovesUnderWay(
     [moves, say, archive, putBack],
   );
 
-  return { underWay, press };
+  const pressInList = useCallback(
+    (chatId: string, act: Act) => {
+      if (moves[chatId]?.step === 'asking') return;
+      // What an earlier press in the chat would still say or focus belongs to the list now.
+      setUnderWay((before) => new Map([...before].filter(([id]) => id !== chatId)));
+      setBegunInList((before) => new Set(before).add(chatId));
+      if (act === 'archive') archive(chatId);
+      else putBack(chatId);
+    },
+    [moves, archive, putBack],
+  );
+
+  /** The list is out of sight and cannot be heard, so the notice may tell again. */
+  const leaveList = useCallback(() => setBegunInList(new Set()), []);
+
+  return { underWay, begunInList, press, pressInList, leaveList };
 }
 
 /** Says and does what the end of a press in the open chat asks for. */
@@ -105,7 +123,7 @@ function answerOwner(
 }
 
 /** How a move ended, and nothing while it is asked or its failure is shown. */
-function endOfMove(
+export function endOfMove(
   act: Act,
   chat: ChatSummary | undefined,
   move: Move | undefined,
@@ -126,7 +144,7 @@ function endOfMove(
 export function useArchivedNotice(
   chatId: string | undefined,
   { chats, archivedChats, moves }: LoadedList,
-  { underWay, press }: ReturnType<typeof useMovesUnderWay>,
+  { underWay, begunInList, press }: ReturnType<typeof useMovesUnderWay>,
   statusWords: string,
   isReloading: boolean,
 ): Notice | undefined {
@@ -144,6 +162,7 @@ export function useArchivedNotice(
   const pressed = chatId ? underWay.get(chatId) : undefined;
   const pressedLabel = pressed?.pressedLabel;
   const retriedFailure = pressed?.retriedFailure;
+  const isSaidByList = chatId !== undefined && begunInList.has(chatId);
 
   // One object until its words change, because the message box tells notices apart by identity.
   return useMemo(() => {
@@ -155,7 +174,7 @@ export function useArchivedNotice(
     function onPutBack(label: string) {
       press(id, { act: 'put-back', pressedLabel: label });
     }
-    return noticeOfArchivedChat({
+    const notice = noticeOfArchivedChat({
       isArchived,
       wasArchivedHere,
       isStatusLineFree,
@@ -166,6 +185,8 @@ export function useArchivedNotice(
       onArchive,
       onPutBack,
     });
+    // One voice for one press: the line of the list speaks of it.
+    return notice && isSaidByList ? { ...notice, isSaidByStatusLine: true } : notice;
   }, [
     chatId,
     isArchived,
@@ -176,6 +197,7 @@ export function useArchivedNotice(
     pressedLabel,
     retriedFailure,
     press,
+    isSaidByList,
   ]);
 }
 
@@ -262,11 +284,16 @@ function notPutBackNotice(failure: Failure, onPutBack: NoticeInput['onPutBack'])
 }
 
 function failureNotice(notDone: string, failure: Failure, tryAgain: Notice['action']): Notice {
-  if (failure.kind === 'login-ended') return { text: `${notDone}. Your login has ended.` };
-  if (failure.kind === 'no-connection') {
-    return { text: `${notDone}: no connection to the server.`, action: tryAgain };
-  }
-  return { text: `${notDone}. ${failure.sentence}.`, action: tryAgain };
+  const text = failureSentence(notDone, failure);
+  // Trying again without a login would only be refused.
+  if (failure.kind === 'login-ended') return { text };
+  return { text, action: tryAgain };
+}
+
+export function failureSentence(notDone: string, failure: Failure): string {
+  if (failure.kind === 'login-ended') return `${notDone}. Your login has ended.`;
+  if (failure.kind === 'no-connection') return `${notDone}: no connection to the server.`;
+  return `${notDone}. ${failure.sentence}.`;
 }
 
 function noticeButtonShowsRing() {

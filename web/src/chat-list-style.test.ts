@@ -76,3 +76,40 @@ test('a name from right to left is cut at its end, on the element that sets its 
   expect(name).toContain('text-overflow: ellipsis;');
   expect(name).toContain('white-space: nowrap;');
 });
+
+test("the open chat's background is on the whole row", () => {
+  expect(declared('.chat-list-item[data-open] > .chat-list-line')).toContain(
+    'background: var(--color-selected);',
+  );
+  expect(declared('.chat-list-row[aria-current="page"]')).not.toContain('background');
+});
+
+test('the date gives way before the name', () => {
+  // The date wraps under the name once the name has less than 8 rem, and the box cuts it off.
+  const text = declared('.chat-list-row-text');
+  expect(text).toContain('flex-wrap: wrap;');
+  expect(text).toContain('height: 1.5rem;');
+  expect(text).toContain('overflow: hidden;');
+  expect(declared('.chat-list-chat-name')).toContain('flex: 1 1 8rem;');
+});
+
+test.each([
+  ['.chat-list-before-wait', 'chat-list-goes'],
+  ['.chat-list-after-wait', 'chat-list-comes'],
+])('Archiving and Putting back show after 200 ms: %s', (selector, animation) => {
+  expect(declared(selector)).toContain(
+    `animation: ${animation} var(--motion-instant) 200ms backwards;`,
+  );
+});
+
+test('the old word is gone once the new one shows', () => {
+  expect(declared('.chat-list-before-wait')).toContain('opacity: 0;');
+  expect(declared('.chat-list-swap > *')).toContain('grid-area: 1 / 1;');
+});
+
+test('both controls of a row draw their ring inside it and can be hit', () => {
+  const ring = '.chat-list-row:focus-visible, .chat-list-line button:focus-visible';
+  expect(declared(ring)).toContain('outline-offset: -2px;');
+  expect(declared('.chat-list-row')).toContain('min-height: 44px;');
+  expect(declared('.chat-list-line')).toContain('min-height: 44px;');
+});
