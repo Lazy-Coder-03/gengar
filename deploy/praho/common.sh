@@ -9,6 +9,7 @@ key_file=$settings_directory/api-key
 install_directory=/opt/gengar
 restart_marker=$install_directory/restart-needed
 unit_file=/etc/systemd/system/gengar.service
+sandbox_profile=/etc/apparmor.d/bwrap
 
 # Written on the database when setup.sh creates it, to tell it from one made by hand.
 database_mark='Gengar, made by setup.sh'

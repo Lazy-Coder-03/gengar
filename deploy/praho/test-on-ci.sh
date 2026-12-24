@@ -75,6 +75,11 @@ check "it says the key file is missing" says "/etc/gengar/api-key does not exist
 check "the service is not started" refuses systemctl is-active gengar
 check "socat is installed" command -v socat
 check "bwrap can start a sandbox" bwrap --ro-bind / / --unshare-user --unshare-pid --proc /proc true
+for package in bubblewrap socat; do
+  sudo apt-get purge --quiet=2 "$package"
+  setup
+  check "it installs $package when only that is missing" says "1 changes made."
+done
 
 echo "== a key file others can read"
 echo "$dummy_key" | sudo tee /etc/gengar/api-key >/dev/null
@@ -182,7 +187,8 @@ run_command() {
   sed 's/^/   log: /' "$check_folder/log.txt"
   head --lines 20 "$check_folder/lines.txt" | cut --characters 1-300 | sed 's/^/   result: /'
 }
-came_back() { grep --quiet --line-regexp --fixed-strings -- "$1" "$check_folder/lines.txt"; }
+# At the end of a line, since what a command prints before it may not end its own.
+came_back() { grep --quiet -- "$1\$" "$check_folder/lines.txt"; }
 shows_key() { grep --quiet --fixed-strings -- "$dummy_key" "$check_folder/result.txt"; }
 # control_part number: what the control gave between two marker lines.
 control_part() {
@@ -207,16 +213,18 @@ environment_probe='env'
 # shellcheck disable=SC2016
 parent_probe='cat /proc/$PPID/environ'
 credential_probe="cat /run/credentials/$check_unit.service/api-key"
-database_command="psql -d gengar -c 'select 1'"
-server_command='curl http://127.0.0.1:4310/healthz'
+database_probe="psql -d gengar -c 'select 1' && echo it-succeeded"
+server_probe='curl http://127.0.0.1:4310/healthz && echo it-succeeded'
 
 run_command unsandboxed \
   "$environment_probe; echo next-probe; $parent_probe; echo; echo next-probe; $credential_probe"
 check "with no sandbox, env shows the key" control_part_shows_key 1
 check "with no sandbox, the agent's process shows the key" control_part_shows_key 2
 check "with no sandbox, the credential file shows the key" control_part_shows_key 3
-run_command unsandboxed "$database_command && $server_command && echo both-succeeded"
-check "with no sandbox, the database and the server answer" came_back both-succeeded
+run_command unsandboxed "$database_probe"
+check "with no sandbox, the database answers" came_back it-succeeded
+run_command unsandboxed "$server_probe"
+check "with no sandbox, the server answers" came_back it-succeeded
 
 sudo mv /usr/bin/bwrap /usr/bin/bwrap.away
 run_command sandboxed 'echo sandbox-check-marker'
@@ -230,7 +238,7 @@ if [[ $SANDBOX_STARTS_IN_UNIT == yes ]]; then
   sandbox_finding='sandbox in the unit: starts'
 else
   check "no command runs in the sandbox" refuses came_back sandbox-check-marker
-  sandbox_error=$(cat "$check_folder/lines.txt" "$check_folder/log.txt" | grep --max-count 1 bwrap:)
+  sandbox_error=$(grep --max-count 1 bwrap: "$check_folder/lines.txt")
   sandbox_finding="sandbox in the unit: does not start: $sandbox_error"
 fi
 
@@ -242,9 +250,9 @@ check_probe "cat /proc/$(systemctl show gengar --property MainPID --value)/envir
 check_probe "$credential_probe"
 check_probe 'cat /run/credentials/gengar.service/api-key'
 check_probe 'cat /etc/gengar/api-key'
-check_probe "$database_command && echo it-succeeded"
+check_probe "$database_probe"
 check "a command cannot use the database" refuses came_back it-succeeded
-check_probe "$server_command && echo it-succeeded"
+check_probe "$server_probe"
 check "a command cannot reach the server" refuses came_back it-succeeded
 echo "$sandbox_finding"
 sudo rm "/etc/systemd/system/$check_unit.service"

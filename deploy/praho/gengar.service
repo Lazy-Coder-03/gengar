@@ -28,6 +28,8 @@ MemoryMax=1536M
 MemorySwapMax=512M
 TasksMax=256
 
+# ProtectKernelTunables, ProtectKernelLogs and ProtectHostname are left out. Each covers a part of
+# /proc, and the kernel then refuses the sandbox of the agent's commands a /proc of its own.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
@@ -36,10 +38,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectControlGroups=yes
 ProtectKernelModules=yes
-ProtectKernelTunables=yes
-ProtectKernelLogs=yes
 ProtectClock=yes
-ProtectHostname=yes
 ProtectProc=invisible
 LockPersonality=yes
 RestrictRealtime=yes
