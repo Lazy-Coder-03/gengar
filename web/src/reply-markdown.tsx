@@ -208,8 +208,7 @@ function openingFenceLength({ source, start }: Part): number {
  */
 function textRuns(text: string, part: Part, newFrom: number[]) {
   const { source, end } = part;
-  // What is only blank can stand where no element may, as between the rows of a table.
-  if (end <= (newFrom[0] ?? 0) || text.trim() === '') return undefined;
+  if (end <= (newFrom[0] ?? 0)) return undefined;
 
   const runs: { from: number | undefined; text: string }[] = [];
   let place = part.start;
@@ -254,6 +253,7 @@ function showsAs(inSource: string, inText: string): boolean {
 
 function runNode({ from, text }: { from: number | undefined; text: string }): ReplyNode {
   const node: ReplyNode = { type: 'text', value: text };
+  // What is only blank can stand where no element may, as between the rows of a table.
   if (from === undefined || text.trim() === '') return node;
   return { type: 'element', tagName: fadingTag(from), properties: {}, children: [node] };
 }

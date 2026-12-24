@@ -250,7 +250,6 @@ export function usePacedText(text: string, input: PacedInput & { endsAtOnce: boo
       }, wait);
     };
     const showAll = () => {
-      clearTimeout(timer);
       flow = showUpTo(flow, flow.text.length);
       flowNow.current = flow;
       if (hasToDraw()) draw();

@@ -194,12 +194,61 @@ describe('where it is cut', () => {
     expect(later.at(-1)?.newFrom).toEqual(['one Leeks '.length]);
   });
 
-  test('marks before a word come with it, and marks inside one do not cut it', () => {
-    const drawings = play([{ at: 0, text: 'so **bold**ly said "yes" now' }], { endAt: 0 });
+  // Looks so often that every place where the text can be cut is seen.
+  function everyCut(text: string): string[] {
+    let flow = receive(startFlow(''), { text, readLength: 0, isArriving: true }, 0);
+    const shown = new Set<string>();
+    for (let now = 0; now < 1000; now += 1) {
+      const before = flow.shownLength;
+      flow = letOut(flow, now);
+      shown.add(text.slice(before, flow.shownLength));
+    }
+    shown.delete('');
+    return [...shown];
+  }
+
+  test('marks before a word come with it, and Markdown inside one does not cut it', () => {
+    const text = 'so **bold**ly said ("yes") - a\\_b *c/d* now';
+    const cuts = ['so ', '**bold**ly ', 'said ', '("yes") ', '- ', 'a\\_b ', '*c/', 'd* ', 'now'];
+    expect(everyCut(text)).toEqual(cuts);
+  });
+
+  test('blank lines come with a word, never alone', () => {
+    const drawings = play([
+      { at: 0, text: 'one ' },
+      { at: 100, text: '\n\ntwo ' },
+    ]);
     const shown = drawings.map((drawing) => drawing.shown);
-    expect(shown).not.toContain('so **');
-    expect(shown).not.toContain('so **bold**');
-    expect(shown).not.toContain('so **bold**ly said "');
+    expect(shown).toEqual(['one ', 'one \n\ntwo ']);
+  });
+
+  test('the last word of a reply that has ended is not held back', () => {
+    expect(play([{ at: 0, text: 'Yes.' }], { endAt: 0 })[0]).toMatchObject({ at: 40 });
+  });
+
+  test('a long last word keeps to the pace too', () => {
+    const drawings = play([{ at: 0, text: `one ${'a'.repeat(150)}` }]);
+    expect(drawings.at(-1)?.at).toBeGreaterThan(500);
+  });
+
+  test('what was shown before its word was whole does not hurry what comes later', () => {
+    const later = { at: 1000, text: 'k'.repeat(60) };
+    const drawings = play([{ at: 0, text: 'one Lee' }, later]);
+    expect(drawings.find((drawing) => drawing.at >= 1000)?.at).toBeGreaterThanOrEqual(1240);
+
+    let flow = receive(startFlow(''), { text: 'Lee', readLength: 0, isArriving: true }, 0);
+    flow = receive(flow, { text: 'Lee', readLength: 3, isArriving: true }, 100);
+    const text = `Lee${later.text}`;
+    flow = receive(flow, { text, readLength: 3, isArriving: true }, 1000);
+    expect(letOut(flow, 1040).shownLength).toBe(3);
+  });
+
+  test('after a long word was let out at once, the next words flow on', () => {
+    const drawings = play([
+      { at: 0, text: 'a'.repeat(3000) },
+      { at: 1000, text: ' and more ' },
+    ]);
+    expect(drawings.at(-1)?.at).toBeLessThanOrEqual(1200);
   });
 
   test('half of a character at the end of a group is not shown', () => {
@@ -460,9 +509,10 @@ describe('on the page', () => {
     const { result } = show({ ...flowing, text });
     pass(100);
     expect(result.current).toEqual({ shown: text, newFrom: [0, 8] });
-    pass(150);
+    // The first fade is over by now, and ends together with the second.
+    pass(200);
     expect(result.current.newFrom).toEqual([0, 8]);
-    pass(100);
+    pass(50);
     expect(result.current).toEqual({ shown: text, newFrom: [] });
     expect(vi.getTimerCount()).toBe(0);
   });

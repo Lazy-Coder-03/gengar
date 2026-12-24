@@ -569,6 +569,22 @@ describe('words that flow', () => {
     expect(fading(container)).toEqual([]);
   });
 
+  test.each([
+    ['the language of a code block is not its text', '```js\n', 'js x', ['js x\n']],
+    ['a word of a bare address comes again after it', 'b www.a.example ', 'a now', ['a now']],
+    ['a heading that no Markdown holds', 'a[^1]\n\n', '[^1]: Fog', ['Fog ']],
+    ['a sign that is no name', 'a ', '&foo; b', ['&foo; b']],
+    ['a line break in inline code', 'a ', '`b\nc`', ['b c']],
+    ['two pieces that are the same', 'ab\n\n', 'ab', ['ab']],
+    ['the rows of a table', '| a |\n|---|\n', '| b |\n', ['b']],
+  ])('only new words fade: %s', (_, read, added, expected) => {
+    const props = { ...flowing, readLength: read.length };
+    const { container, rerender } = render(<ReplyMarkdown text={read} {...props} />);
+    rerender(<ReplyMarkdown text={read + added} {...props} isArriving={false} />);
+    pass(50);
+    expect(fading(container)).toEqual(expected);
+  });
+
   test('a finished piece is drawn once more at most, and one without new words never', () => {
     const read = 'First piece.\n\n';
     const { container, rerender } = render(
