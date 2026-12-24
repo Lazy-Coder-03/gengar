@@ -352,7 +352,6 @@ function createChatVisit(
     clearTimeout(takenBackTimer);
     // Another tab that does not know yet may still write a text.
     letDraftGo();
-    draft = { text: '' };
     const wasLoaded = screen.state === 'loaded';
     change({
       state: wasLoaded ? 'deleted' : 'missing',

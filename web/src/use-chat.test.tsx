@@ -2519,6 +2519,7 @@ test.each(['a new press', 'a read that shows it decided', 'the chat gone', 'leav
       const decided = ok(chatWith(explained('5', 'denied')));
       const gone = refused(404, 'This chat does not exist');
       await server.readChat.answer(end === 'the chat gone' ? gone : decided);
+      expect(vi.getTimerCount()).toBe(0);
     }
     const readsBefore = server.readChat.ask.mock.calls.length;
     await wait(60_000);
@@ -3461,10 +3462,30 @@ test('Send to a deleted chat ends as deleted', async () => {
   await server.sendMessage.answer(gone);
   expect(chat.now).toMatchObject({ state: 'deleted', phase: 'idle', text: '', messages: [] });
   expect(chat.now).toMatchObject({ takenBack: [], notice: undefined, announcement: DELETED });
+  expect(vi.getTimerCount()).toBe(0);
   expect(storedDraft('7')).toBeNull();
   await chat.send();
   expect(server.sendMessage.ask).toHaveBeenCalledTimes(1);
   expect(server.createChat.ask).not.toHaveBeenCalled();
+});
+
+test('what was said of a message not sent goes with the chat', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(refused(400, 'Refused'));
+  await chat.readAgain();
+  await server.readChat.answer(gone);
+  expect(chat.now).toMatchObject({ state: 'deleted', notice: undefined, takenBack: [] });
+});
+
+test('a read answered before the delete does not bring the chat back', async () => {
+  const chat = await openLoaded('7');
+  await chat.readAgain();
+  await chat.readAgain();
+  await server.readChat.answer(gone);
+  await server.readChat.answer(ok([sent('1', 'Leeks?'), reply('2', 'Make ', 'running', 1)]));
+  expect(chat.now).toMatchObject({ state: 'deleted', messages: [], phase: 'idle' });
 });
 
 test("a deleted chat's text is dropped from field and storage", async () => {
@@ -3575,8 +3596,20 @@ test.each(['read', 'read after leaving', 'sent', 'sent and left'])(
     chat.goTo();
     expect(chat.now).toMatchObject({ state: 'new', isGone: false, text: joined.text });
     expect(chat.now).toMatchObject({ canSend: true, announcement: '' });
+    // Sent again, it is a new message in a new chat, and no part of it is looked for.
+    await chat.send();
+    await server.createChat.answer(ok('10'));
+    expect(server.sendMessage.ask).toHaveBeenLastCalledWith('10', joined.text, 'send-1');
+    await server.sendMessage.answer(ok('2'));
   },
 );
+
+test('an emptied new chat leaves nothing in storage when its chat is gone', async () => {
+  createDrafts().write('new', { text: '', chatId: '9' });
+  openChat();
+  await server.readChat.answer(gone);
+  expect(storedDraft('new')).toBeNull();
+});
 
 test('a chat made for one text is gone while another text has its own', async () => {
   createDrafts().write('new', { text: 'Leeks?', sendId: 'send-0', chatId: '9' });
@@ -3775,6 +3808,7 @@ test.each<[string, () => Promise<void>]>([
   await chat.send();
   await server.readChat.answer(gone);
   expect(chat.now).toMatchObject({ state: 'deleted', phase: 'idle', text: '', messages: [] });
+  expect(chat.now.arrivingKeys).toEqual([]);
   await answerSend();
   expect(chat.now).toMatchObject({ state: 'deleted', phase: 'idle', text: '', messages: [] });
   expect(chat.now).toMatchObject({ notice: undefined, announcement: DELETED });
