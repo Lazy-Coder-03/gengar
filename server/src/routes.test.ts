@@ -1674,7 +1674,6 @@ databaseTest('a full list of facts takes no other, and no other site changes it'
   expect(await store.listFacts()).toHaveLength(50);
 });
 
-/** A reply that has ended and left one command waiting. */
 function scriptedAnswer(answer: string) {
   const calls: ModelCall[] = [];
   const model: Model = {
@@ -1692,6 +1691,7 @@ async function startStoredReply(chatId: string): Promise<string> {
   return (await store.startReply({ ...message, model: 'opus', effort: 'low' })).replyId;
 }
 
+/** A reply that has ended and left one command waiting. */
 async function addWaiting(
   chatId: string,
   command: string,
@@ -1772,6 +1772,7 @@ databaseTest('what cannot be explained', async () => {
 });
 
 databaseTest('an explanation that does not come says why', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const model = scriptedAnswer(' ');
   let unavailable: string | undefined = 'There is no key yet';
   let usedUp: string | undefined;
@@ -1789,8 +1790,9 @@ databaseTest('an explanation that does not come says why', async () => {
   usedUp = undefined;
   expect(model.calls).toEqual([]);
   expect(await ask()).toEqual([502, 'This command was not explained']);
-  await app.close();
   expect(model.calls).toHaveLength(1);
+  expect(log).toHaveBeenCalledOnce();
+  log.mockRestore();
 });
 
 databaseTest('deciding a command', async () => {

@@ -63,7 +63,7 @@ Two settings are for the count of the monthly credit and can be left out:
 - `GENGAR_CREDIT_USD` — the credit of one cycle in dollars, 200 when it is not set.
 - `GENGAR_CREDIT_CYCLE_DAY` — the day of the month a cycle starts, 1 to 28, at midnight UTC; 1 when it is not set.
 
-The count is the sum of the costs saved with the replies, the [titles](#titles) and the [explanations](#explaining), not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. Once it reaches the credit, the server refuses messages, compactions and allowing a [command](#commands) until the next cycle. A reply that is running then goes on to its end.
+The count is the sum of the costs saved with the replies, the [titles](#titles) and the [explanations](#explaining), not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. Once it reaches the credit, the server refuses messages, compactions, and allowing or [explaining](#explaining) a [command](#commands) until the next cycle. A reply that is running then goes on to its end.
 
 The Agent SDK compacts a chat by itself at about 167,000 tokens. Every message reads the whole chat again, so this bounds what one message costs.
 
@@ -354,6 +354,8 @@ The input of a command may have three members: `command`, up to 10,000 character
 `POST /api/commands/<id>/explanation` answers with what a command does, what it changes and whether that can be undone, in a few plain sentences of at most 1,000 characters. `POST /api/tool-calls/<id>/explanation` does the same for the command of a `Bash` step, such as one that ran by itself. A page asks for it when it shows a card or opens such a step.
 
 The first request for a text makes a paid call to Haiku, and takes some seconds. The answer is stored for this exact text, so every later request gets it at once, from any chat, also while the agent cannot reply. The call sees only the command: not the chat, not the agent's `description`, and not the `timeout`. One explanation is made at a time.
+
+A page offers Allow only once the explanation has come or was refused, so that a person can read it first. After a 502 it asks again only when the person wants it to, because each try is paid. A stored explanation stays: after a change of the instructions, a migration has to empty the table `explanations`.
 
 An explanation can be wrong, because the command itself can try to mislead the model. So a page always shows the exact command with it, shows the explanation as text and not as Markdown, and says so when there is none. In development mode the explanation is the invented reply.
 

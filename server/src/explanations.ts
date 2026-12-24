@@ -1,3 +1,4 @@
+import { UNSHOWN_CHARACTER } from './command-gate.ts';
 import type { Credit } from './credit.ts';
 import type { Model } from './model.ts';
 import { ShuttingDownError } from './replies.ts';
@@ -49,6 +50,9 @@ export function createExplanations(input: {
 
   async function explainNow(chatId: string, command: string): Promise<string> {
     if (shutdown.signal.aborted) throw new ShuttingDownError();
+    // The call before this one in the queue may have been for the same command.
+    const stored = await store.readExplanation(command);
+    if (stored !== undefined) return stored;
     const refusal = await credit.whyUsedUp();
     if (refusal) throw new PaidCallRefusedError(refusal);
     // Asked last, so that a login that appeared during the question before still counts.
@@ -74,7 +78,11 @@ export function createExplanations(input: {
       costUsd: end.totals?.costUsd,
     });
     if (shutdown.signal.aborted) throw new ShuttingDownError();
-    if (explanation === undefined) throw new ExplanationFailedError(`The call was ${end.status}`);
+    if (explanation === undefined) {
+      const reason = end.status === 'done' ? 'the answer was empty or too long' : end.error;
+      console.error(`A command got no explanation (${reason ?? end.status})`);
+      throw new ExplanationFailedError();
+    }
     return explanation;
   }
 
@@ -100,6 +108,7 @@ export function createExplanations(input: {
 
 function explanationFrom(answer: string): string | undefined {
   // Characters that do not show could change how the sentences read.
-  const text = answer.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim();
+  const shown = answer.replace(new RegExp(UNSHOWN_CHARACTER, 'gu'), ' ');
+  const text = shown.replace(/\s+/g, ' ').trim();
   return text === '' || text.length > EXPLANATION_CHARACTERS_LIMIT ? undefined : text;
 }

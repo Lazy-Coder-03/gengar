@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
   AgentUnavailableError,
   createExplanations,
@@ -7,6 +7,10 @@ import {
 import type { Model, ModelCall, ModelEnd } from './model.ts';
 import { ShuttingDownError } from './replies.ts';
 import { PaidCallRefusedError, type Store } from './store.ts';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 type SavedCall = Parameters<Store['saveExplanationCall']>[0];
 
@@ -32,17 +36,24 @@ function modelAnswering(answer: string, end: ModelEnd = done) {
   return { model, calls };
 }
 
-/** Holds every call until its signal ends it. */
+/** Holds every call until its signal, or the test, ends it. */
 function heldModel() {
   const calls: ModelCall[] = [];
+  const release: (() => void)[] = [];
   const model: Model = {
     async *reply(call) {
       calls.push(call);
-      await new Promise((resolve) => call.signal.addEventListener('abort', resolve));
-      return { status: 'stopped' };
+      const number = calls.length;
+      await new Promise<void>((resolve) => {
+        release.push(resolve);
+        call.signal.addEventListener('abort', () => resolve());
+      });
+      if (call.signal.aborted) return { status: 'stopped' };
+      yield `Answer ${number}`;
+      return done;
     },
   };
-  return { model, calls };
+  return { model, calls, release };
 }
 
 function open(input: {
@@ -88,15 +99,19 @@ test('the call holds the command and nothing else, and is made once', async () =
   expect(saved).toEqual([{ ...removal, explanation, model: 'haiku', costUsd: 0.002 }]);
 });
 
-test.each<[string, string, ModelEnd]>([
-  ['an empty answer', ' \n', done],
-  ['an answer that is too long', 'a'.repeat(1_001), done],
-  ['a failed call', 'It deletes', { status: 'failed', error: 'No reply', totals }],
-])('%s is no explanation, but its cost is saved', async (_name, answer, end) => {
+const unusable = 'the answer was empty or too long';
+
+test.each<[string, string, ModelEnd, string]>([
+  ['an empty answer', ' \u3164\n', done, unusable],
+  ['an answer that is too long', 'a'.repeat(1_001), done, unusable],
+  ['a failed call', 'It deletes', { status: 'failed', error: 'No reply', totals }, 'No reply'],
+])('%s is no explanation, but its cost is saved', async (_name, answer, end, reason) => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const { model, calls } = modelAnswering(answer, end);
   const { explanations, saved } = open({ model });
   await expect(explanations.explain(removal)).rejects.toThrow(ExplanationFailedError);
   expect(saved).toEqual([{ ...removal, explanation: undefined, model: 'haiku', costUsd: 0.002 }]);
+  expect(log.mock.calls).toEqual([[`A command got no explanation (${reason})`]]);
   await expect(explanations.explain(removal)).rejects.toThrow(ExplanationFailedError);
   expect(calls).toHaveLength(2);
 });
@@ -113,16 +128,41 @@ test('no call is made once the credit is used up, or while the agent cannot send
 });
 
 test('requests for one command share a call, and other commands wait for it', async () => {
-  const { model, calls } = heldModel();
-  const { explanations, saved } = open({ model, limitMilliseconds: 250 });
+  const { model, calls, release } = heldModel();
+  const { explanations, saved } = open({ model });
   const requests = [removal, removal, { ...removal, command: 'ls' }];
-  const answers = Promise.allSettled(requests.map(explanations.explain));
+  const answers = Promise.all(requests.map(explanations.explain));
   await vi.waitFor(() => expect(calls).toHaveLength(1));
   await new Promise((resolve) => setTimeout(resolve, 10));
   expect(calls).toHaveLength(1);
-  // The limit ends the first call, and the next gets its turn.
-  expect((await answers).map(({ status }) => status)).toEqual(['rejected', 'rejected', 'rejected']);
+  release[0]?.();
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  release[1]?.();
+  expect(await answers).toEqual(['Answer 1', 'Answer 1', 'Answer 2']);
   expect(saved.map(({ command }) => command)).toEqual([removal.command, 'ls']);
+});
+
+test('an explanation saved while a request read the store is not made again', async () => {
+  const { model, calls } = modelAnswering('It deletes a file.');
+  const readExplanation = vi
+    .fn<Store['readExplanation']>()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValue('It was saved meanwhile.');
+  const explanations = createExplanations({
+    store: { readExplanation, saveExplanationCall: async () => {} },
+    model,
+    credit: { whyUsedUp: async () => undefined },
+    whyAgentCannotSend: () => undefined,
+  });
+  expect(await explanations.explain(removal)).toBe('It was saved meanwhile.');
+  expect(calls).toEqual([]);
+});
+
+test('a call that hangs is ended', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { explanations, saved } = open({ model: heldModel().model, limitMilliseconds: 10 });
+  await expect(explanations.explain(removal)).rejects.toThrow(ExplanationFailedError);
+  expect(saved).toHaveLength(1);
 });
 
 test('a shutdown ends the call and starts no other', async () => {
