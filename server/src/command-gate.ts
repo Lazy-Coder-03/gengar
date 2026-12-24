@@ -5,7 +5,7 @@ import type { Store } from './store.ts';
 
 // The stored step of a call leaves out an input that is too long. A command or a description past
 // these limits could run without being shown.
-const COMMAND_CHARACTERS_LIMIT = 10_000;
+export const COMMAND_CHARACTERS_LIMIT = 10_000;
 const DESCRIPTION_CHARACTERS_LIMIT = 1_000;
 // The model wrote the name, so it can be of any length.
 const MEMBER_NAME_CHARACTERS_LIMIT = 50;
@@ -13,7 +13,7 @@ const MEMBER_NAME_CHARACTERS_LIMIT = 50;
 // The user decides on the text the page shows. These characters are not seen there, or change how
 // the text around them looks. U+3164, for example, is a letter that shows nothing. A blank such as
 // U+00A0 looks like a space, but the shell reads it as part of a word.
-const UNSHOWN_CHARACTER =
+export const UNSHOWN_CHARACTER =
   /(?![\n\t ])[\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]/u;
 
 const ACCEPTED_MEMBERS = new Set(['command', 'description', 'timeout']);

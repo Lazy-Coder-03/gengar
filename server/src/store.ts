@@ -117,6 +117,7 @@ export type Command = {
   /** A sentence for the page. */
   cannotRunMessage: string | null;
   canAlwaysAllow: boolean;
+  /** What the command does, in plain words. Null until someone asked for it. */
   explanation: string | null;
   /** The tool call that used it. Null when it is not used, or when that call was never stored. */
   usedByToolCallId: string | null;
@@ -325,6 +326,22 @@ export type Store = {
     }
   >;
   denyCommand(commandId: string, now: Date): Promise<void>;
+  /** The text the call was given to run, and its chat. Undefined when there is no such step. */
+  readStepCommand(
+    toolCallId: string,
+  ): Promise<{ chatId: string; name: string; command: unknown } | undefined>;
+  /** Undefined when there is no such command. */
+  readCommandText(commandId: string): Promise<{ chatId: string; command: string } | undefined>;
+  /** What this exact command does. Undefined when nobody asked yet. */
+  readExplanation(command: string): Promise<string | undefined>;
+  /** The cost counts in the credit also when the call gave no explanation. */
+  saveExplanationCall(input: {
+    chatId: string;
+    command: string;
+    explanation?: string;
+    model: string;
+    costUsd?: number;
+  }): Promise<void>;
   /** Undefined when there is no such command. */
   chatOfCommand(commandId: string): Promise<string | undefined>;
   /** Oldest first. */
@@ -687,7 +704,11 @@ export function createStore(pool: Pool): Store {
              ),
              'command', command, 'timeout', input -> 'timeout', 'status', status,
              'isSudo', is_sudo, 'protectedService', protected_service,
-             'waitsBecause', waits_because, 'explanation', explanation,
+             'waitsBecause', waits_because,
+             'explanation', (
+               select explanation from explanations
+               where explanations.command = commands.command
+             ),
              'usedByToolCallId', (
                select tool_calls.id::text from tool_calls
                where tool_calls.reply_id = used_by_reply_id
@@ -878,6 +899,47 @@ export function createStore(pool: Pool): Store {
       const { rows } = await pool.query('select status from commands where id = $1', [commandId]);
       if (!rows[0]) throw new CommandNotFoundError(`Command ${commandId} does not exist`);
       throw commandDecidedError(commandId, rows[0].status);
+    },
+
+    async readStepCommand(toolCallId) {
+      const { rows } = await pool.query(
+        `select chat_id as "chatId", name, input -> 'command' as command
+         from tool_calls join messages on messages.id = reply_id where tool_calls.id = $1`,
+        [toolCallId],
+      );
+      return rows[0];
+    },
+
+    async readCommandText(commandId) {
+      const { rows } = await pool.query(
+        'select chat_id as "chatId", command from commands where id = $1',
+        [commandId],
+      );
+      return rows[0];
+    },
+
+    async readExplanation(command) {
+      const { rows } = await pool.query('select explanation from explanations where command = $1', [
+        cleanText(command),
+      ]);
+      return rows[0]?.explanation;
+    },
+
+    saveExplanationCall({ chatId, command, explanation, model, costUsd }) {
+      return inTransaction(pool, async (client) => {
+        await client.query(
+          `insert into side_calls (chat_id, kind, model, cost_usd)
+           values ($1, 'explanation', $2, $3)`,
+          [chatId, model, costUsd ?? null],
+        );
+        if (explanation === undefined) return;
+        // Another server may have saved one meanwhile.
+        await client.query(
+          `insert into explanations (command, explanation) values ($1, $2)
+           on conflict do nothing`,
+          [cleanText(command), cleanText(explanation)],
+        );
+      });
     },
 
     async chatOfCommand(commandId) {
