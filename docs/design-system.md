@@ -109,7 +109,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 - Only `transform` and `opacity` move, except the height of a notice, of opened parts, of an entry that is removed and of a message taken back. In those the contents stand still and are uncovered.
 - **Commands and cards never slide**, are never uncovered bit by bit on their own, and Deny and Allow never change place or size. A command's box opens at once, and a card fades in at its full height. A list that holds decision buttons never glides, whether they are in view or not: it places itself at once. A glide would carry Allow under a finger, and would look like the owner scrolling.
-- Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision and the 400 ms after a dialog about a chat (`chat-dialog.tsx`) opens or closes, when a click counts nowhere.
+- Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision and the 400 ms after a dialog about a chat (`chat-dialog.tsx`) opens or closes, when a click and an Enter count nowhere.
 
 **From Send to the reply.** The press takes the words out of the message box and puts them in the chat: they rise 24 px and fade in over `arrive`. The reply's row with the working line follows 80 ms later and rises 12 px. When the server accepts, nothing on the page moves. A message that was not sent fades out over `exit` and gives its room back meanwhile, so what is above follows without a jump, but at once in a list that holds decision buttons. Its words are back in the box at once, below a text that another tab wrote meanwhile.
 

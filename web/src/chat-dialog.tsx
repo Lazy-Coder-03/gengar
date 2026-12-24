@@ -10,12 +10,14 @@ import {
 } from 'react';
 import './chat-dialog.css';
 
-const IGNORE_CLICKS_MILLISECONDS = 400;
+const IGNORE_PRESSES_MILLISECONDS = 400;
 
 // When a dialog last opened or closed.
 let changedAt = Number.NEGATIVE_INFINITY;
 // Whether the key that is down went down after that.
 let isKeyPressedSince = true;
+// Whether the last press of a finger or mouse began early and its click is still to come.
+let hasEarlyPointerPress = false;
 
 function ignoreEarlyPresses() {
   changedAt = performance.now();
@@ -27,17 +29,42 @@ function drop(event: Event) {
   event.stopPropagation();
 }
 
-// The second tap of a double tap falls on what the first one brought or uncovered.
-function dropEarlyClick(event: Event) {
+// The second tap of a double tap falls on what the first one brought or uncovered. A busy page
+// hears it late, so the time it was made counts too.
+function isEarly(event: Event) {
+  if (event.timeStamp - changedAt < IGNORE_PRESSES_MILLISECONDS) return true;
   const sinceChange = performance.now() - changedAt;
   // Below 0 only where a test has set the clock back.
-  if (sinceChange >= 0 && sinceChange < IGNORE_CLICKS_MILLISECONDS) drop(event);
+  return sinceChange >= 0 && sinceChange < IGNORE_PRESSES_MILLISECONDS;
+}
+
+function notePointerPress(event: Event) {
+  hasEarlyPointerPress = isEarly(event);
+}
+
+function endsEarlyPointerPress(click: globalThis.MouseEvent) {
+  // A click without a pointer, such as a screen reader's, has the detail 0.
+  if (click.detail === 0) return false;
+  const isItsClick = hasEarlyPointerPress;
+  hasEarlyPointerPress = false;
+  return isItsClick;
+}
+
+function dropEarlyClick(event: globalThis.MouseEvent) {
+  if (endsEarlyPointerPress(event) || isEarly(event)) drop(event);
 }
 
 // A key that is held presses again and again: in the dialog it opened, and behind the one it closed.
-function dropHeldKey(event: globalThis.KeyboardEvent) {
+// The message box acts on the Enter key itself, so a new Enter is dropped as early as a click is.
+function dropEarlyOrHeldKey(event: globalThis.KeyboardEvent) {
   if (!['Enter', ' ', 'Escape'].includes(event.key)) return;
   if (!event.repeat) {
+    if (event.key === 'Enter' && isEarly(event)) {
+      // Safari reports the Enter that confirms an input method word only by its key code.
+      const isTyping = event.isComposing || event.keyCode === 229;
+      if (!isTyping) drop(event);
+      return;
+    }
     isKeyPressedSince = true;
     return;
   }
@@ -47,7 +74,8 @@ function dropHeldKey(event: globalThis.KeyboardEvent) {
 
 // They outlive each dialog, which may be out of the page as soon as it closes.
 document.addEventListener('click', dropEarlyClick, { capture: true });
-document.addEventListener('keydown', dropHeldKey, { capture: true });
+document.addEventListener('pointerdown', notePointerPress, { capture: true });
+document.addEventListener('keydown', dropEarlyOrHeldKey, { capture: true });
 
 type ChatDialogProps = {
   open: boolean;
