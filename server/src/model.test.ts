@@ -15,6 +15,7 @@ import {
   type Model,
   type ModelCall,
   type ModelEnd,
+  type ModelFile,
   type ModelPiece,
   SCRIPTED_PIECES_WITH_STEPS,
 } from './model.ts';
@@ -28,6 +29,7 @@ type Script = (call: {
 
 const apiKey = 'dummy-value-for-tests';
 const generalFailure = 'The model could not reply';
+const refusedRequest = 'The model refused this request. If it happens again, clear the chat';
 
 const opusUsage = {
   inputTokens: 1,
@@ -395,6 +397,90 @@ test('sends one message and closes the input after the result', async () => {
   expect(events).toEqual(['result', 'input closed']);
 });
 
+const pictureFile = {
+  name: 'garden.jpg',
+  mediaType: 'image/jpeg',
+  bytes: Buffer.of(0xff, 0xd8, 0xff, 0x00),
+};
+const pdfFile = {
+  name: 'ticket.pdf',
+  mediaType: 'application/pdf',
+  bytes: Buffer.from('%PDF-1.7 \xff', 'latin1'),
+};
+const textFile = {
+  name: '@/etc/hostname',
+  mediaType: 'text/plain',
+  bytes: Buffer.from('Gr\u00fcner Tee\n'),
+};
+const pictureBlock = {
+  type: 'image',
+  source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/AA==' },
+};
+const pdfBlock = {
+  type: 'document',
+  source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0xLjcg/w==' },
+  title: 'ticket.pdf',
+};
+const textFileBlock = {
+  type: 'document',
+  source: { type: 'text', media_type: 'text/plain', data: 'Gr\u00fcner Tee\n' },
+  title: '@/etc/hostname',
+};
+
+/** Sends one call and returns what the agent got. */
+async function sentWith(changes: Partial<ModelCall>) {
+  const contents: unknown[] = [];
+  const { query, optionsSeen } = createFakeQuery(async function* ({ prompt }) {
+    for await (const { message } of prompt) {
+      contents.push(message.content);
+      break;
+    }
+    yield successResult;
+  });
+  await readReply(agentModelWith(query), callWith(changes));
+  return { contents, options: optionsSeen[0] };
+}
+
+test('files: each is a block of its kind, in the given order, before the text', async () => {
+  const files: ModelFile[] = [textFile, pictureFile, pdfFile];
+  const { contents } = await sentWith({ text: 'What are these?', files });
+  expect(contents).toStrictEqual([
+    [textFileBlock, pictureBlock, pdfBlock, { type: 'text', text: 'What are these?' }],
+  ]);
+});
+
+test.each(['image/png', 'image/gif', 'image/webp'])('files: %s is a picture', async (mediaType) => {
+  const { contents } = await sentWith({ files: [{ ...pictureFile, mediaType }] });
+  const source = { ...pictureBlock.source, media_type: mediaType };
+  expect(contents).toStrictEqual([
+    [
+      { type: 'image', source },
+      { type: 'text', text: 'Hello' },
+    ],
+  ]);
+});
+
+test('files: an empty list sends the text as a string', async () => {
+  expect((await sentWith({ files: [] })).contents).toEqual(['Hello']);
+});
+
+test.each(['', ' \n'])('files: the text %j adds no block', async (text) => {
+  const { contents } = await sentWith({ text, files: [pictureFile] });
+  expect(contents).toStrictEqual([[pictureBlock]]);
+});
+
+test('files: the options are those of a call without files', async () => {
+  const withFiles = await sentWith({ files: [pictureFile] });
+  const withoutFiles = await sentWith({});
+  expect(withFiles.options?.verbatimPrompts).toBe(true);
+  expect(withFiles.options).toEqual(withoutFiles.options);
+});
+
+test('files: a compaction ignores them', async () => {
+  const { contents } = await sentWith({ files: [pictureFile], isCompaction: true });
+  expect(contents).toEqual(['/compact']);
+});
+
 test('yields text from top-level partial frames only', async () => {
   const model = modelSending(
     { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start' } },
@@ -612,6 +698,21 @@ const endings: { name: string; messages: unknown[]; end: ModelEnd }[] = [
     },
   },
   {
+    name: 'refused request, with a success result',
+    messages: [assistantMessage('invalid_request'), successResult],
+    end: { status: 'failed', error: refusedRequest, sessionId: 'session-1', totals: opusTotals },
+  },
+  {
+    name: 'refused request, then an answer',
+    messages: [assistantMessage('invalid_request'), assistantMessage(), successResult],
+    end: { status: 'done', sessionId: 'session-1', totals: opusTotals },
+  },
+  {
+    name: 'an answer, then a refused request',
+    messages: [assistantMessage(), assistantMessage('invalid_request'), successResult],
+    end: { status: 'failed', error: refusedRequest, sessionId: 'session-1', totals: opusTotals },
+  },
+  {
     name: 'another model error, with a success result',
     messages: [assistantMessage('rate_limit'), successResult],
     end: { status: 'failed', error: generalFailure, sessionId: 'session-1', totals: opusTotals },
@@ -665,6 +766,13 @@ test.each(endings)('maps each ending: $name', async ({ messages, end }) => {
     // Only a result tells of a session.
     ...(end.sessionId !== undefined && { contextUse }),
   });
+});
+
+test('a refused request with files in the call has the same sentence', async () => {
+  const model = modelSending(assistantMessage('invalid_request'), successResult);
+  const { end } = await readReply(model, callWith({ files: [pdfFile] }));
+  expect(end).toMatchObject({ status: 'failed', error: refusedRequest });
+  expect(vi.mocked(console.error).mock.calls).toEqual([['The model call failed: invalid_request']]);
 });
 
 test('the context use is asked for without an API call, while the agent still listens', async () => {

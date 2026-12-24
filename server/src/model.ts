@@ -20,8 +20,10 @@ const STOP_LIMIT_MILLISECONDS = 5000;
 const SYSTEM_PROMPT =
   'You are Gengar, a personal assistant. Answer directly, in plain words, and say so when you do not know something.';
 
-type UserContentBlock = Exclude<SDKUserMessage['message']['content'], string>[number];
+type UserContent = SDKUserMessage['message']['content'];
+type UserContentBlock = Exclude<UserContent, string>[number];
 type ToolResultContent = Extract<UserContentBlock, { type: 'tool_result' }>['content'];
+type PictureMediaType = 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp';
 
 /** Running totals of the session, never one reply's own. */
 export type ModelTotals = {
@@ -44,11 +46,15 @@ export type ModelChoice = {
   effort: (typeof EFFORTS)[number];
 };
 
+export type ModelFile = { name: string; mediaType: string; bytes: Buffer };
+
 /** Aborting `signal` is the request to stop. */
 export type ModelCall = ModelChoice & {
   sessionId?: string;
   text: string;
-  /** The call shortens what the session holds, and `text` is not sent. */
+  /** Sent before the text, in this order. */
+  files?: ModelFile[];
+  /** The call shortens what the session holds. Neither `text` nor `files` is sent. */
   isCompaction?: boolean;
   signal: AbortSignal;
 };
@@ -127,7 +133,7 @@ export function createAgentModel(input: {
 
       try {
         const messages = input.query({
-          prompt: singleMessage(call.isCompaction ? '/compact' : call.text, resultArrived.promise),
+          prompt: singleMessage(messageContent(call), resultArrived.promise),
           options: agentOptions(input, call, abortController),
         });
         requestStop = () => {
@@ -159,7 +165,8 @@ export function createAgentModel(input: {
             if (message.apiKeySource !== 'ANTHROPIC_API_KEY') return apiKeyUnusedEnd();
             usesApiKey = true;
           }
-          if (message.type === 'assistant') modelError ??= message.error;
+          // The last one decides: after a refused file the agent asks again without it.
+          if (message.type === 'assistant') modelError = message.error;
           if (message.type === 'result') {
             const end = endFromResult(message, modelError, call.signal.aborted);
             // The reply is over, so a stop has nothing left to end.
@@ -259,12 +266,40 @@ function agentOptions(
   return options;
 }
 
+function messageContent(call: ModelCall): UserContent {
+  if (call.isCompaction) return '/compact';
+  if (call.files === undefined || call.files.length === 0) return call.text;
+  const content = call.files.map(fileBlock);
+  // The API refuses a text block without words.
+  if (call.text.trim() !== '') content.push({ type: 'text', text: call.text });
+  return content;
+}
+
+function fileBlock({ name, mediaType, bytes }: ModelFile): UserContentBlock {
+  if (mediaType === 'application/pdf') {
+    const data = bytes.toString('base64');
+    return {
+      type: 'document',
+      source: { type: 'base64', media_type: mediaType, data },
+      title: name,
+    };
+  }
+  if (mediaType === 'text/plain') {
+    const data = bytes.toString('utf8');
+    return { type: 'document', source: { type: 'text', media_type: mediaType, data }, title: name };
+  }
+  // The check of the `files` table lets in only these two and the four picture types.
+  const pictureType = mediaType as PictureMediaType;
+  const data = bytes.toString('base64');
+  return { type: 'image', source: { type: 'base64', media_type: pictureType, data } };
+}
+
 // The agent can only be interrupted while its input is open, so it stays open until the result.
 async function* singleMessage(
-  text: string,
+  content: UserContent,
   resultArrived: Promise<void>,
 ): AsyncGenerator<SDKUserMessage, void> {
-  yield { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null };
+  yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
   await resultArrived;
 }
 
@@ -383,6 +418,12 @@ function failedEnd(kind: string): ModelEnd {
   }
   if (kind === 'authentication_failed') {
     return { status: 'failed', error: 'The API key was refused' };
+  }
+  if (kind === 'invalid_request') {
+    return {
+      status: 'failed',
+      error: 'The model refused this request. If it happens again, clear the chat',
+    };
   }
   return { status: 'failed', error: 'The model could not reply' };
 }
