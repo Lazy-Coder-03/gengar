@@ -39,7 +39,17 @@ function command(id: string, askedByToolCallId: string | null, values: Partial<C
 }
 
 function reply(text: string, toolCalls: ToolCall[] = [], commands: Command[] = []): ShownMessage {
-  return { id: '2', role: 'assistant', text, status: 'done', error: null, toolCalls, commands };
+  return {
+    id: '2',
+    key: '2',
+    readLength: text.length,
+    role: 'assistant',
+    text,
+    status: 'done',
+    error: null,
+    toolCalls,
+    commands,
+  };
 }
 
 /** The parts in short: a text as it is, a card as the id of its command in brackets. */

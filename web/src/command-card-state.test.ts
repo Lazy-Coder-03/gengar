@@ -55,7 +55,17 @@ function step(status: string): ToolCall {
 }
 
 function reply(id: string, commands: Command[]): ShownMessage {
-  return { id, role: 'assistant', text: '', status: 'done', error: null, toolCalls: [], commands };
+  return {
+    id,
+    key: id,
+    readLength: 0,
+    role: 'assistant',
+    text: '',
+    status: 'done',
+    error: null,
+    toolCalls: [],
+    commands,
+  };
 }
 
 function formatted(date: Date, options: Intl.DateTimeFormatOptions): string {
