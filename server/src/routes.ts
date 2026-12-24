@@ -43,7 +43,10 @@ export function addChatRoutes(
     replies,
     whyAgentCannotSend,
   }: {
-    store: Pick<Store, 'createChat' | 'listChats' | 'readChat' | 'readReply' | 'readReplyEvents'>;
+    store: Pick<
+      Store,
+      'createChat' | 'listChats' | 'readChat' | 'readReply' | 'readReplyEvents' | 'readToolCall'
+    >;
     replies: Replies;
     whyAgentCannotSend: () => string | undefined;
   },
@@ -133,6 +136,16 @@ export function addChatRoutes(
           .header('content-type', 'text/event-stream')
           .header('cache-control', 'no-store')
           .send(Readable.from(events));
+      },
+    );
+
+    routes.get<WithId>(
+      '/api/tool-calls/:id',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const toolCall = await store.readToolCall(plainId(request.params.id));
+        if (!toolCall) return reply.code(404).send({ error: 'This step does not exist' });
+        return toolCall;
       },
     );
 

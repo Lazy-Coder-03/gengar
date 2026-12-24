@@ -5,10 +5,22 @@ import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildApp } from './app.ts';
 import { applyMigrations } from './migrate.ts';
-import { createScriptedModel, type Model, type ModelCall } from './model.ts';
+import {
+  createScriptedModel,
+  type Model,
+  type ModelCall,
+  type ModelPiece,
+  SCRIPTED_PIECES_WITH_STEPS,
+} from './model.ts';
 import { createReplies, type Replies, type ReplyListener } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
-import { createStore, type ReplyEvent, type ReplyStatus, type Store } from './store.ts';
+import {
+  createStore,
+  type ReplyEvent,
+  type ReplyStatus,
+  type Store,
+  type ToolCallSummary,
+} from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
 
 const url = testDatabaseUrlFrom(process.env);
@@ -55,7 +67,7 @@ function endlessModel() {
 // a save takes. It waits before the piece at `holdAt` until the test calls `release`.
 function openHeldReply(
   holdAt: number,
-  pieces = ['One ', 'two ', 'three ', 'four'],
+  pieces: ModelPiece[] = ['One ', 'two ', 'three ', 'four'],
   whyAgentCannotSend?: () => string | undefined,
 ) {
   const calls: ModelCall[] = [];
@@ -82,7 +94,8 @@ function openHeldReply(
           pieceSaved = resolve;
         });
         yield piece;
-        await saved;
+        // A tool call is saved before the model is asked for the next piece. Text is not.
+        if (typeof piece === 'string') await saved;
       }
       return { status: 'done' };
     },
@@ -278,6 +291,7 @@ databaseTest('checks what an id and an event number may be', async () => {
       await post(app, `/api/chats/${id}/messages`, { text: 'Hello', sendId: 'send-1' }),
       await app.inject(`/api/replies/${id}/events`),
       await post(app, `/api/replies/${id}/stop`),
+      await app.inject(`/api/tool-calls/${id}`),
     ];
     for (const response of responses) {
       expect(response.statusCode).toBe(400);
@@ -425,10 +439,13 @@ databaseTest('a failure on the server is answered without its text', async () =>
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const { app } = open();
   vi.spyOn(store, 'listChats').mockRejectedValue(new Error('invented-key-1234'));
-  const response = await app.inject('/api/chats');
-  expect(response.statusCode).toBe(500);
-  expect(response.json()).toEqual({ error: 'Something went wrong on the server' });
-  expect(log).toHaveBeenCalled();
+  vi.spyOn(store, 'readToolCall').mockRejectedValue(new Error('invented-key-1234'));
+  for (const path of ['/api/chats', '/api/tool-calls/1']) {
+    const response = await app.inject(path);
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({ error: 'Something went wrong on the server' });
+  }
+  expect(log).toHaveBeenCalledTimes(2);
   expect(log.mock.calls.flat().map(String).join(' ')).not.toContain('invented-key-1234');
 });
 
@@ -552,6 +569,187 @@ databaseTest('shutting down stops replies and saves what arrived', async () => {
     'shutting down',
   );
 });
+
+databaseTest('one tool call is read whole, also by an id with zeros', async () => {
+  const { app } = open();
+  const chatId = await createChat(app);
+  const { replyId } = await store.startReply({
+    chatId,
+    text: 'Hello',
+    sendId: 'send-1',
+    model: 'sonnet',
+    effort: 'medium',
+  });
+  const input = { command: 'x'.repeat(3000) };
+  const call = { replyId, name: 'Bash', input, textPosition: 0 };
+  const { toolCallId } = await store.startToolCall(call);
+  const result = 'y'.repeat(3000);
+  await store.finishToolCall({ toolCallId, status: 'done', result });
+
+  for (const id of [toolCallId, `00${toolCallId}`]) {
+    const response = await app.inject(`/api/tool-calls/${id}`);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      id: toolCallId,
+      replyId,
+      parentToolCallId: null,
+      name: 'Bash',
+      status: 'done',
+      input,
+      result,
+    });
+  }
+  const unknown = await app.inject('/api/tool-calls/999');
+  expect(unknown.statusCode).toBe(404);
+  expect(unknown.json()).toEqual({ error: 'This step does not exist' });
+});
+
+async function readReplyMessage(app: FastifyInstance, chatId: string) {
+  const { messages } = (await app.inject(`/api/chats/${chatId}`)).json();
+  return messages[1] as {
+    text: string;
+    lastEventNumber: number;
+    toolCalls: ToolCallSummary[];
+  };
+}
+
+databaseTest('the steps in the stream follow the scripted pieces', async () => {
+  const { app } = open(createScriptedModel({ pieces: SCRIPTED_PIECES_WITH_STEPS }));
+  const chatId = await createChat(app);
+  const replyId = await send(app, chatId);
+  await untilFinished(replyId);
+  const events = parseEvents((await app.inject(`/api/replies/${replyId}/events`)).body);
+
+  const expected: { event: string; data: unknown }[] = [];
+  const scriptedOrder: string[] = [];
+  const toolCalls = new Map<string, ToolCallSummary>();
+  const longResults = new Map<string, string>();
+  let text = '';
+  for (const piece of SCRIPTED_PIECES_WITH_STEPS) {
+    if (typeof piece === 'string') {
+      text += piece;
+      scriptedOrder.push(piece);
+      expected.push({ event: 'text', data: { text: piece } });
+    } else if (piece.kind === 'tool_call_started') {
+      // The store's id and the input's JSON text are the database's own, so they are read back.
+      const sent = events[expected.length]?.data as ToolCallSummary;
+      expect(sent.id).toMatch(/^\d+$/);
+      expect(JSON.parse(sent.inputText)).toEqual(piece.input);
+      const parent =
+        piece.parentCallId === undefined ? undefined : toolCalls.get(piece.parentCallId);
+      const toolCall: ToolCallSummary = {
+        id: sent.id,
+        parentToolCallId: parent?.id ?? null,
+        name: piece.name,
+        status: 'running',
+        textPosition: text.length,
+        inputText: sent.inputText,
+        isInputCut: false,
+        result: null,
+        isResultCut: false,
+      };
+      toolCalls.set(piece.callId, toolCall);
+      scriptedOrder.push(piece.name);
+      expected.push({ event: 'tool_call_started', data: toolCall });
+    } else {
+      const toolCall = toolCalls.get(piece.callId) as ToolCallSummary;
+      const isResultCut = piece.result.length > 2000;
+      if (isResultCut) longResults.set(toolCall.id, piece.result);
+      const result = piece.result.slice(0, 2000);
+      const data = { ...toolCall, status: piece.status, result, isResultCut };
+      expected.push({ event: 'tool_call_finished', data });
+    }
+  }
+  expected.push({ event: 'finished', data: { status: 'done' } });
+  expect(events.map(({ event, data }) => ({ event, data }))).toEqual(expected);
+  const ids = [...toolCalls.values()].map((toolCall) => toolCall.id);
+  expect(new Set(ids).size).toBe(toolCalls.size);
+
+  expect(longResults.size).toBe(1);
+  for (const [id, result] of longResults) {
+    expect((await app.inject(`/api/tool-calls/${id}`)).json().result).toBe(result);
+  }
+
+  const reply = await readReplyMessage(app, chatId);
+  const shownOrder: string[] = [];
+  let shownLength = 0;
+  for (const toolCall of reply.toolCalls) {
+    shownOrder.push(reply.text.slice(shownLength, toolCall.textPosition), toolCall.name);
+    shownLength = toolCall.textPosition;
+  }
+  shownOrder.push(reply.text.slice(shownLength));
+  expect(shownOrder.filter((part) => part !== '')).toEqual(scriptedOrder);
+});
+
+const openToolCall: ModelPiece[] = [
+  'One ',
+  { kind: 'tool_call_started', callId: 'call-1', name: 'Read', input: { file_path: '/a' } },
+  { kind: 'tool_call_finished', callId: 'call-1', status: 'done', result: 'Apples' },
+  'two',
+];
+
+databaseTest('a reconnect after a step started gets its finish once', async () => {
+  const { app, replies, release } = openHeldReply(2, openToolCall);
+  const subscribe = vi.spyOn(replies, 'subscribe');
+  const address = await app.listen({ port: 0, host: '127.0.0.1' });
+  const replyId = await send(app, await createChat(app));
+  const path = `${address}/api/replies/${replyId}/events`;
+  const first = await readEvents(path, 2);
+  expect(first.map(({ event }) => event)).toEqual(['text', 'tool_call_started']);
+
+  const reading = readEvents(`${path}?after=2`, Number.POSITIVE_INFINITY);
+  await vi.waitFor(() => expect(subscribe).toHaveBeenCalledTimes(2));
+  expect((await store.readReply(replyId))?.status).toBe('running');
+  release();
+  const rest = await reading;
+  expect(numbers(rest)).toEqual([3, 4, 5]);
+  expect(rest.map(({ event }) => event)).toEqual(['tool_call_finished', 'text', 'finished']);
+  const [started, finished] = [first[1], rest[0]].map((event) => event?.data as ToolCallSummary);
+  expect(finished?.id).toBe(started?.id);
+});
+
+// What a page does with the events it gets after it read the chat.
+function applyEvents(toolCalls: ToolCallSummary[], events: SentEvent[]): ToolCallSummary[] {
+  const byId = new Map(toolCalls.map((toolCall) => [toolCall.id, toolCall]));
+  for (const { event, data } of events) {
+    if (event === 'tool_call_started' || event === 'tool_call_finished') {
+      const toolCall = data as ToolCallSummary;
+      byId.set(toolCall.id, toolCall);
+    }
+    if (event === 'finished') {
+      for (const toolCall of byId.values()) {
+        if (toolCall.status === 'running')
+          byId.set(toolCall.id, { ...toolCall, status: 'interrupted' });
+      }
+    }
+  }
+  return [...byId.values()];
+}
+
+for (const [ending, status] of [
+  ['finishes it', 'done'],
+  ['is stopped', 'interrupted'],
+]) {
+  databaseTest(`a chat reopened with a step open, whose reply ${ending}`, async () => {
+    const { app, release } = openHeldReply(2, openToolCall);
+    const chatId = await createChat(app);
+    const replyId = await send(app, chatId);
+    await vi.waitFor(async () => {
+      expect((await readReplyMessage(app, chatId)).toolCalls).toHaveLength(1);
+    }, 5000);
+    const reopened = await readReplyMessage(app, chatId);
+    expect(reopened.toolCalls[0]?.status).toBe('running');
+
+    if (status === 'done') release();
+    else expect((await post(app, `/api/replies/${replyId}/stop`)).statusCode).toBe(204);
+    await untilFinished(replyId);
+    const path = `/api/replies/${replyId}/events?after=${reopened.lastEventNumber}`;
+    const events = parseEvents((await app.inject(path)).body);
+    const ended = await readReplyMessage(app, chatId);
+    expect(ended.toolCalls[0]?.status).toBe(status);
+    expect(applyEvents(reopened.toolCalls, events)).toEqual(ended.toolCalls);
+  });
+}
 
 const access = {
   mode: 'access',

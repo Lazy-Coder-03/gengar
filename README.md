@@ -60,7 +60,12 @@ Outside development mode the server needs one more setting and one file:
 
 The server starts without a key, but then refuses every message with the reason. It also refuses messages while the config folder holds a subscription login (`.credentials.json`). It does not start while `DEBUG`, `DEBUG_SDK` or `DEBUG_CLAUDE_AGENT_SDK` is set, because the Agent SDK would write a debug log.
 
-In development mode every reply is a fixed sentence, and neither the key nor the Agent SDK is used. `GENGAR_DEV_REPLY_PAUSE_MILLISECONDS` slows that reply down: the server waits this long before each word, a whole number from 0 to 10000, and 0 when it is not set. Outside development mode the server does not start while it is set.
+In development mode every reply is a fixed sentence, and neither the key nor the Agent SDK is used. Two more settings change that reply:
+
+- `GENGAR_DEV_REPLY_PAUSE_MILLISECONDS` slows it down: the server waits this long before each word and before each start and finish of a step. It is a whole number from 0 to 10000, and 0 when it is not set.
+- `GENGAR_DEV_REPLY_STEPS=1` puts invented [steps](#steps) between the words. They end `done` or `failed`, one has a step under it, one has a result too long to be shown whole, and one never finishes. Without it the reply has no steps. In development mode the server does not start with any other value.
+
+Outside development mode the server does not start while either is set.
 
 ## Page
 
@@ -101,6 +106,7 @@ Bodies are JSON. Field names are camelCase, event names are snake_case, and ever
 | `POST /api/chats/:id/messages` | takes `{ text, sendId }`; 202 `{ replyId }` |
 | `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
+| `GET /api/tool-calls/:id` | 200 and one [step](#steps) with its whole input and result |
 
 With `GENGAR_DEV_NO_LOGIN=1 npm start` running, and the ids it gives back:
 
@@ -137,7 +143,8 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
   "costUsd": null,
   "lastEventNumber": 1,
   "sendId": null,
-  "createdAt": "2026-01-05T09:30:00.000Z"
+  "createdAt": "2026-01-05T09:30:00.000Z",
+  "toolCalls": []
 }
 ```
 
@@ -149,12 +156,52 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 | `error` | why a `failed` reply failed, as a sentence |
 | `model`, `effort` | what the reply was asked of |
 | `costUsd` | the reply's own cost, or null when it is not known |
-| `lastEventNumber` | the reply's last saved event; `text` holds everything up to it |
+| `lastEventNumber` | the reply's last saved event; `text` and `toolCalls` hold everything up to it |
 | `sendId` | the id the page sent with a user message, or null on a reply and on a message stored without one |
+| `toolCalls` | the reply's [steps](#steps), in the order they were saved |
 
-On a user message every field from `status` to `lastEventNumber` is null.
+On a user message every field from `status` to `lastEventNumber` is null, and `toolCalls` is empty.
 
-To reopen a reply whose `status` is `running`, a page shows its `text` and opens `/api/replies/<id>/events?after=<lastEventNumber>`. It then gets the rest with no gap or repeat.
+To reopen a reply whose `status` is `running`, a page shows its `text` and `toolCalls` and opens `/api/replies/<id>/events?after=<lastEventNumber>`. It then gets the rest with no gap or repeat.
+
+### Steps
+
+A step is one tool call of a reply. The API calls it a tool call: it is an entry of `toolCalls`, and the data of the two step events:
+
+```
+{
+  "id": "1",
+  "parentToolCallId": null,
+  "name": "Read",
+  "status": "done",
+  "textPosition": 5,
+  "inputText": "{\"file_path\": \"/srv/notes/groceries.md\"}",
+  "isInputCut": false,
+  "result": "Bread, apples and tea",
+  "isResultCut": false
+}
+```
+
+| Field | Holds |
+|---|---|
+| `id` | the step's id |
+| `parentToolCallId` | the `id` of the step this one runs under, or null |
+| `name` | the tool's name |
+| `status` | `running`, `done`, `failed` or `interrupted` (the reply ended first) |
+| `textPosition` | an index into the reply's `text` as a JavaScript string: `text.slice(0, textPosition)` came before the step |
+| `inputText` | the first 2,000 characters of the input's JSON text, so not always whole JSON |
+| `isInputCut` | true when `inputText` is not all of it |
+| `result` | the first 2,000 characters of the result, or null when there is none |
+| `isResultCut` | true when `result` is not all of it |
+
+`GET /api/tool-calls/<id>` gives the whole of one step: `{ id, replyId, parentToolCallId, name, status, input, result }`. Here `input` is the value itself, not its JSON text, and `result` is all of the stored text, or null while the step runs and when it was `interrupted`. The answer is the step as it is now.
+
+With `GENGAR_DEV_NO_LOGIN=1 GENGAR_DEV_REPLY_STEPS=1 npm start` running and one message sent, the first step of a new database is read so. The ids depend on the database:
+
+```
+curl http://127.0.0.1:4310/api/tool-calls/1
+# {"id":"1","replyId":"2","parentToolCallId":null,"name":"Read","status":"done","input":{"file_path":"/srv/notes/groceries.md"},"result":"Bread, apples and tea"}
+```
 
 ### Events
 
@@ -163,16 +210,26 @@ The stream is server-sent events. Each stored event has a number, counted from 1
 ```
 id: 1
 event: text
-data: {"text":"This is "}
+data: {"text":"This "}
 
 id: 2
+event: tool_call_started
+data: {"id":"1","name":"Read","result":null,"status":"running","inputText":"{\"file_path\": \"/srv/notes/groceries.md\"}","isInputCut":false,"isResultCut":false,"textPosition":5,"parentToolCallId":null}
+
+id: 15
 event: finished
 data: {"status":"done"}
 ```
 
+This is from the reply with `GENGAR_DEV_REPLY_STEPS=1`, with events 3 to 14 left out. The ids of steps depend on the database.
+
 - `text` holds the next piece of the reply.
+- `tool_call_started` holds a [step](#steps) that has begun, with `status` `running`.
+- `tool_call_finished` holds the same step again, now `done` or `failed`, with its result.
 - `finished` is the last event, and the stream ends after it. Its `status` is `done`, `stopped`, `failed` or `interrupted`. A failed reply also has an `error` sentence.
 - Lines that start with `:` are comments. One opens the stream, and one follows every 15 seconds while nothing else is sent.
+
+A page keeps the steps by `id`: each step event adds its step, or replaces the one with that `id`. A step still `running` when `finished` comes is `interrupted`, and gets no event of its own.
 
 A page closes the connection when it gets `finished`; an `EventSource` left open would connect again and again. A stream that ends without `finished` was cut off: the login expired, the server is closing, or the events could not be read. The page then connects again and gives the last number it has, in the `Last-Event-ID` header or as `?after=<number>`, and gets the events after it. After an expired login the new connection is refused until the user logs in again, so the page reloads to log in and then continues from its last number. A reply runs on whether or not a page is connected.
 
@@ -187,7 +244,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 400 | an id, event number or body that is not as described here |
 | 401 | no login, or one that is not valid |
 | 403 | another account, a request from another site, or in development mode one that is not local |
-| 404 | the chat or reply does not exist |
+| 404 | the chat, reply or step does not exist |
 | 409 | sending while the chat has a reply running, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB |
 | 415 | a body that is not JSON by its `Content-Type` |
