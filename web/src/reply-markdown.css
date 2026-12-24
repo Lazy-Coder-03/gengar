@@ -1,0 +1,135 @@
+.reply-markdown {
+  overflow-wrap: break-word;
+}
+
+.reply-markdown :is(p, ul, ol, blockquote, pre) {
+  margin: 0 0 var(--space-12);
+}
+
+.reply-markdown :is(h3, h4, h5, h6) {
+  margin: var(--space-24) 0 var(--space-12);
+  font: var(--font-heading);
+}
+
+.reply-markdown :is(h5, h6) {
+  font: var(--font-body);
+  font-weight: 700;
+}
+
+.reply-markdown :is(ul, ol) {
+  padding-left: var(--space-24);
+}
+
+.reply-markdown li + li,
+.reply-markdown li > :is(ul, ol) {
+  margin-top: var(--space-4);
+}
+
+/* The task box stands in place of the bullet. */
+.reply-markdown .task-list-item {
+  list-style: none;
+}
+
+.reply-markdown input {
+  margin: 0;
+}
+
+/* A link's text can hold marks that turn the writing direction; they must not reorder the host. */
+.reply-markdown a {
+  unicode-bidi: isolate;
+  color: var(--color-link);
+  text-decoration: underline;
+  transition: background-color var(--motion-instant);
+}
+
+.reply-markdown a:active {
+  background: var(--color-selected);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .reply-markdown a:hover {
+    background: var(--color-selected);
+  }
+}
+
+.reply-markdown-destination {
+  unicode-bidi: isolate;
+  color: var(--color-text-muted);
+}
+
+.reply-markdown-note {
+  color: var(--color-text-muted);
+}
+
+.reply-markdown-plain {
+  white-space: pre-wrap;
+}
+
+.reply-markdown code {
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-4);
+  background: var(--color-surface);
+  font-family: var(--font-family-code);
+  font-size: 0.9em;
+}
+
+.reply-markdown pre {
+  padding: var(--space-12);
+  overflow-x: auto;
+  border-radius: var(--radius-8);
+  background: var(--color-surface);
+  font: var(--font-code);
+}
+
+.reply-markdown pre code {
+  padding: 0;
+  font: inherit;
+}
+
+.reply-markdown-table {
+  margin-bottom: var(--space-12);
+  overflow-x: auto;
+}
+
+.reply-markdown table {
+  border-collapse: collapse;
+}
+
+.reply-markdown tr {
+  border-bottom: 1px solid var(--color-line);
+}
+
+.reply-markdown :is(th, td) {
+  padding: var(--space-8) var(--space-12);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  vertical-align: top;
+}
+
+.reply-markdown th {
+  font-weight: 700;
+}
+
+.reply-markdown blockquote {
+  padding-left: var(--space-16);
+  border-left: 2px solid var(--color-line);
+  color: var(--color-text-muted);
+}
+
+.reply-markdown hr {
+  margin: var(--space-24) 0;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+
+/* The space around a reply, a quote and a list item is theirs, not their first or last part's. */
+.reply-markdown > :first-child,
+.reply-markdown blockquote > :first-child {
+  margin-top: 0;
+}
+
+.reply-markdown > :last-child,
+.reply-markdown :is(blockquote, li) > :last-child {
+  margin-bottom: 0;
+}
