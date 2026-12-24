@@ -84,6 +84,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
   const sessionIds = new Map<string, string>([['1', '']]);
   let earlier: EarlierMessage[] = [];
   let facts: string[] = [];
+  const allowedCommandIds = new Set<string>();
   const toolCalls: SavedToolCall[] = [];
   const calls: string[] = [];
   const finished: FinishInput[] = [];
@@ -171,10 +172,13 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       const choice = { model: 'opus', effort: 'low' } as const;
       return { replyId, sessionId: sessionIds.get(chatId) ?? '', ...choice };
     },
-    /** Allows the one command there is, which waits in chat 1. */
-    async allowCommand(_input: AllowInput) {
+    /** Every command waits until it is allowed here. */
+    async allowCommand({ commandId, chatId }: AllowInput) {
       await write('allowCommand');
-      const chatId = '1';
+      if (allowedCommandIds.has(commandId)) {
+        const running = [...replies].find(([, reply]) => reply.status === 'running');
+        throw new CommandDecidedError('It is allowed', running?.[0]);
+      }
       for (const [replyId, reply] of replies) {
         if (reply.chatId === chatId && reply.status === 'running') {
           throw new ChatBusyError('Busy', replyId);
@@ -184,6 +188,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       replies.set(replyId, { chatId, sendId: '', text: '', status: 'running', events: [] });
       const choice = { model: 'opus', effort: 'low' } as const;
       const sessionId = sessionIds.get(chatId) || undefined;
+      allowedCommandIds.add(commandId);
       return {
         replyId,
         chatId,
@@ -1093,7 +1098,7 @@ test('two sends at once after a lost end start one reply', async () => {
 });
 
 // The store does its work, but its answer comes too late.
-function loseAnswer(store: MemoryStore, name: 'startReply' | 'finishReply') {
+function loseAnswer(store: MemoryStore, name: 'startReply' | 'allowCommand' | 'finishReply') {
   const work = store[name] as (input: never) => Promise<unknown>;
   const lateOnce = async (input: never) => {
     Object.assign(store, { [name]: work });
@@ -1212,7 +1217,7 @@ test('an allowed command goes on in a new reply', async () => {
   const replies = createReplies({ store, model, now: () => now });
   expect(await replies.approve({ ...approval, alwaysAllow: true })).toBe('1');
   await vi.runAllTimersAsync();
-  expect(allowCommand.mock.calls).toEqual([[{ commandId: '7', alwaysAllow: true, now }]]);
+  expect(allowCommand.mock.calls).toEqual([[{ ...approval, alwaysAllow: true, now }]]);
   const choice = { model: 'opus', effort: 'low' };
   expect(model.calls).toEqual([
     { ...choice, sessionId: 'session-7', text: allowedText, signal: expect.any(AbortSignal) },
@@ -1222,7 +1227,7 @@ test('an allowed command goes on in a new reply', async () => {
   store.addChat('1');
   store.addFacts('My cat is called Pepper');
   store.addEarlier({ role: 'user', text: 'Tidy up', fileNames: [] });
-  expect(await replies.approve(approval)).toBe('2');
+  expect(await replies.approve({ ...approval, commandId: '8' })).toBe('2');
   await vi.runAllTimersAsync();
   expect(model.calls[1]).toMatchObject({ ...choice, sessionId: undefined });
   expect(model.calls[1]?.text).toBe(`Lasting facts and decisions the user has saved:
@@ -1295,6 +1300,36 @@ test('allow after a lost end', async () => {
   expect(reply(store, '2').status).toBe('done');
   expect(model.calls.map(({ sessionId }) => sessionId)).toEqual([undefined, 'scripted-session']);
   expectLifecycleRules(store);
+});
+
+test('a second allow ends the reply of one whose answer was lost', async () => {
+  const store = createMemoryStore();
+  const model = createScriptedModel({ pieces: ['One'] });
+  const replies = open(store, model);
+  loseAnswer(store, 'allowCommand');
+  await expect(replies.approve(approval)).rejects.toThrow('timeout');
+  expect(reply(store, '1').status).toBe('running');
+
+  await expect(replies.approve(approval)).rejects.toBeInstanceOf(CommandDecidedError);
+  const ended = { status: 'failed', error: 'The reply could not be started' };
+  expect(reply(store, '1')).toMatchObject(ended);
+  expect(model.calls).toEqual([]);
+  // With no reply left running there is nothing to end.
+  await expect(replies.approve(approval)).rejects.toBeInstanceOf(CommandDecidedError);
+  expect(store.finished).toHaveLength(1);
+  expectLifecycleRules(store);
+});
+
+test('a second allow leaves the reply that runs the command alone', async () => {
+  const store = createMemoryStore();
+  const model = createScriptedModel({ pieces: ['One'], pauseMilliseconds: 1_000 });
+  const replies = open(store, model);
+  await replies.approve(approval);
+  await expect(replies.approve(approval)).rejects.toBeInstanceOf(CommandDecidedError);
+  expect(reply(store, '1').status).toBe('running');
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1')).toMatchObject({ status: 'done', text: 'One' });
+  expect(model.calls).toHaveLength(1);
 });
 
 databaseTest(

@@ -7,7 +7,13 @@ import type {
   ToolCallFinished,
   ToolCallStarted,
 } from './model.ts';
-import { ChatBusyError, type EarlierMessage, ReplyEndedError, type Store } from './store.ts';
+import {
+  ChatBusyError,
+  CommandDecidedError,
+  type EarlierMessage,
+  ReplyEndedError,
+  type Store,
+} from './store.ts';
 
 const DEFAULT_CHOICE: ModelChoice = { model: 'sonnet', effort: 'medium' };
 const SAVE_WAIT_MILLISECONDS = 100;
@@ -147,12 +153,30 @@ export function createReplies({
     return replyId;
   }
 
-  async function approveNow({ chatId, ...decision }: Approval): Promise<string> {
-    const allowed = await onFreeChat(chatId, () => store.allowCommand({ ...decision, now: now() }));
+  async function approveNow(approval: Approval): Promise<string> {
+    const { chatId } = approval;
+    const allowed = await allowOnFreeChat(approval);
     const { replyId, sessionId, model, effort, facts, earlier } = allowed;
     const text = newSessionText({ facts, earlier, text: allowedCommandText(allowed) });
     runStored({ chatId, replyId }, { model, effort, sessionId, text });
     return replyId;
+  }
+
+  /**
+   * An approval can be stored though its answer did not come. Nothing runs its reply then, and the
+   * next try, which finds the command decided, ends it.
+   */
+  async function allowOnFreeChat(approval: Approval) {
+    const { chatId } = approval;
+    try {
+      return await onFreeChat(chatId, () => store.allowCommand({ ...approval, now: now() }));
+    } catch (error) {
+      const leftReplyId = error instanceof CommandDecidedError ? error.runningReplyId : undefined;
+      if (leftReplyId !== undefined && !running.has(leftReplyId)) {
+        await endLeftover(chatId, leftReplyId);
+      }
+      throw error;
+    }
   }
 
   function runStored(

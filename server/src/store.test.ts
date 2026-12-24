@@ -1343,8 +1343,8 @@ const operations: Operation[] = [
   {
     name: 'allowCommand',
     prepare: async () => {
-      const { commandId } = await waitingCommand();
-      const input = { commandId, alwaysAllow: true, now: decisionTime };
+      const { chatId, commandId } = await waitingCommand();
+      const input = { chatId, commandId, alwaysAllow: true, now: decisionTime };
       return { run: (failing) => failing.allowCommand(input) };
     },
   },
@@ -1933,7 +1933,12 @@ async function waitingCommand(request: Partial<CommandRequest> = {}) {
 /** A command allowed at `decisionTime`, with the reply that may run it. */
 async function allowedCommand(request: Partial<CommandRequest> = {}) {
   const { chatId, commandId } = await waitingCommand(request);
-  const allowed = await store.allowCommand({ commandId, alwaysAllow: false, now: decisionTime });
+  const allowed = await store.allowCommand({
+    chatId,
+    commandId,
+    alwaysAllow: false,
+    now: decisionTime,
+  });
   return { chatId, commandId, replyId: allowed.replyId };
 }
 
@@ -2123,7 +2128,12 @@ databaseTest('allowing a command starts a reply that can run it', async () => {
   await store.finishReply({ replyId: await startReplyIn(chatId, 'Thanks'), status: 'done' });
   const messagesBefore = (await readAllTables()).messages;
 
-  const allowed = await store.allowCommand({ commandId, alwaysAllow: false, now: decisionTime });
+  const allowed = await store.allowCommand({
+    chatId,
+    commandId,
+    alwaysAllow: false,
+    now: decisionTime,
+  });
   expect(allowed).toEqual({
     replyId: expect.any(String),
     chatId,
@@ -2155,7 +2165,12 @@ databaseTest('allowing a command in a chat with a session tells nothing again', 
   const replyId = await startReplyIn(chatId);
   const commandId = await addWaiting(commandIn(chatId, replyId));
   await store.finishReply({ replyId, status: 'done', session });
-  const allowed = await store.allowCommand({ commandId, alwaysAllow: false, now: decisionTime });
+  const allowed = await store.allowCommand({
+    chatId,
+    commandId,
+    alwaysAllow: false,
+    now: decisionTime,
+  });
   expect(allowed).toMatchObject({ sessionId: 'session-1', earlier: [], facts: [] });
 });
 
@@ -2167,28 +2182,53 @@ databaseTest('allowing a command that cannot be allowed changes nothing', async 
     expect(await readAllTables()).toEqual(before);
   }
 
-  await expectRefused({ ...decision, commandId: '999' }, CommandNotFoundError);
+  await expectRefused(
+    { ...decision, chatId: await store.createChat(), commandId: '999' },
+    CommandNotFoundError,
+  );
   const denied = await waitingCommand();
   await store.denyCommand(denied.commandId, decisionTime);
-  await expectRefused({ ...decision, commandId: denied.commandId }, CommandDecidedError);
+  await expectRefused({ ...decision, ...denied }, CommandDecidedError);
   const sudo = await waitingCommand(sudoRequest);
-  await expectRefused({ ...decision, commandId: sudo.commandId }, CommandCannotRunError);
+  await expectRefused({ ...decision, ...sudo }, CommandCannotRunError);
 
-  const { commandId } = await waitingCommand(protectedRequest);
-  await expectRefused({ ...decision, commandId, alwaysAllow: true }, CommandCannotRunError);
-  await expectRefused({ ...decision, commandId, refusal: 'No credit' }, PaidCallRefusedError);
-  await store.allowCommand({ ...decision, commandId });
+  const guarded = await waitingCommand(protectedRequest);
+  await expectRefused({ ...decision, ...guarded, alwaysAllow: true }, CommandCannotRunError);
+  await expectRefused({ ...decision, ...guarded, refusal: 'No credit' }, PaidCallRefusedError);
+  await store.allowCommand({ ...decision, ...guarded });
 
   const busy = await waitingCommand();
   await startReplyIn(busy.chatId);
-  await expectRefused({ ...decision, commandId: busy.commandId }, ChatBusyError);
+  await expectRefused({ ...decision, ...busy }, ChatBusyError);
+});
+
+databaseTest('a command is not allowed with the id of another chat', async () => {
+  const { chatId, commandId } = await waitingCommand();
+  const other = await waitingCommand();
+  const before = await readAllTables();
+  const decision = { commandId, alwaysAllow: true, now: decisionTime };
+  const allowing = store.allowCommand({ ...decision, chatId: other.chatId });
+  await expect(allowing).rejects.toBeInstanceOf(CommandNotFoundError);
+  expect(await readAllTables()).toEqual(before);
+  expect(await store.allowCommand({ ...decision, chatId })).toMatchObject({ chatId });
+});
+
+databaseTest('a decided command names the reply its chat has running', async () => {
+  const { chatId, commandId, replyId } = await allowedCommand();
+  // A reply that runs in another chat is not named.
+  await startReply();
+  const allow = () =>
+    store.allowCommand({ chatId, commandId, alwaysAllow: false, now: decisionTime });
+  await expect(allow()).rejects.toMatchObject({ runningReplyId: replyId });
+  await store.finishReply({ replyId, status: 'done' });
+  await expect(allow()).rejects.toMatchObject({ runningReplyId: undefined });
 });
 
 databaseTest('allowing a command is undone when its reply cannot be stored', async () => {
-  const { commandId } = await waitingCommand();
+  const { chatId, commandId } = await waitingCommand();
   await pool.query("alter table messages add check (status <> 'running')");
   const before = await readAllTables();
-  const allowing = store.allowCommand({ commandId, alwaysAllow: true, now: decisionTime });
+  const allowing = store.allowCommand({ chatId, commandId, alwaysAllow: true, now: decisionTime });
   await expect(allowing).rejects.toThrow('check constraint');
   expect(await readAllTables()).toEqual(before);
   expect(await readCommand(commandId)).toMatchObject({ status: 'waiting' });
@@ -2196,8 +2236,9 @@ databaseTest('allowing a command is undone when its reply cannot be stored', asy
 });
 
 databaseTest('allowing a command twice at once starts one reply', async () => {
-  const { commandId } = await waitingCommand();
-  const allow = () => store.allowCommand({ commandId, alwaysAllow: false, now: decisionTime });
+  const { chatId, commandId } = await waitingCommand();
+  const allow = () =>
+    store.allowCommand({ chatId, commandId, alwaysAllow: false, now: decisionTime });
   const attempts = await Promise.allSettled([allow(), allow()]);
   const refused = attempts.filter((attempt) => attempt.status === 'rejected');
   expect(refused).toHaveLength(1);
@@ -2205,14 +2246,14 @@ databaseTest('allowing a command twice at once starts one reply', async () => {
 });
 
 databaseTest('allowing a command waits for a decision that is being stored', async () => {
-  const { commandId } = await waitingCommand();
+  const { chatId, commandId } = await waitingCommand();
   const other = await pool.connect();
   try {
     await other.query('begin');
     const deny = "update commands set status = 'denied', decided_at = now() where id = $1";
     await other.query(deny, [commandId]);
     const allowing = expect(
-      store.allowCommand({ commandId, alwaysAllow: false, now: decisionTime }),
+      store.allowCommand({ chatId, commandId, alwaysAllow: false, now: decisionTime }),
     ).rejects.toBeInstanceOf(CommandDecidedError);
     await connectionBlockedBy(other);
     await other.query('commit');
@@ -2292,6 +2333,7 @@ databaseTest.each(REPLACED_CHARACTERS)(
     const command = 'rm a\ufffdb';
     const { chatId, commandId } = await waitingCommand({ input: { command }, command });
     const { replyId } = await store.allowCommand({
+      chatId,
       commandId,
       alwaysAllow: true,
       now: decisionTime,
@@ -2346,6 +2388,7 @@ databaseTest('an approval is used once, the oldest first', async () => {
   const second = await addWaiting(commandIn(chatId, first.replyId));
   await store.finishReply({ replyId: first.replyId, status: 'done' });
   const { replyId } = await store.allowCommand({
+    chatId,
     commandId: second,
     alwaysAllow: false,
     now: decisionTime,
@@ -2363,8 +2406,8 @@ databaseTest('an approval is used once, the oldest first', async () => {
 });
 
 databaseTest('always allow lets the exact command run in every chat', async () => {
-  const { commandId } = await waitingCommand();
-  await store.allowCommand({ commandId, alwaysAllow: true, now: decisionTime });
+  const asked = await waitingCommand();
+  await store.allowCommand({ ...asked, alwaysAllow: true, now: decisionTime });
   const chatId = await store.createChat();
   const replyId = await startReplyIn(chatId);
   const use = { chatId, replyId, callId: 'call-2', input: commandInput, command: 'rm old.txt' };
@@ -2404,8 +2447,8 @@ databaseTest('always allow keeps a long command once', async () => {
   const use = { ...allowed, callId: 'call-2', ...request };
   expect(await store.useAllowedCommand(use)).toBe(false);
   for (let count = 0; count < 2; count += 1) {
-    const { commandId } = await waitingCommand(request);
-    await store.allowCommand({ commandId, alwaysAllow: true, now: decisionTime });
+    const { chatId, commandId } = await waitingCommand(request);
+    await store.allowCommand({ chatId, commandId, alwaysAllow: true, now: decisionTime });
   }
   expect((await readAllTables()).allowedCommands).toMatchObject([{ command }]);
   expect(await store.useAllowedCommand(use)).toBe(true);
@@ -2413,8 +2456,8 @@ databaseTest('always allow keeps a long command once', async () => {
 
 databaseTest('always allow is listed and undone', async () => {
   expect(await store.listAllowedCommands()).toEqual([]);
-  const { commandId } = await waitingCommand();
-  await store.allowCommand({ commandId, alwaysAllow: true, now: decisionTime });
+  const asked = await waitingCommand();
+  await store.allowCommand({ ...asked, alwaysAllow: true, now: decisionTime });
   const other = await waitingCommand({ input: { command: 'rm b.txt' }, command: 'rm b.txt' });
   await store.allowCommand({ ...other, alwaysAllow: true, now: decisionTime });
   // A changed row lies after the others, so the list is not in order by chance.
@@ -2498,7 +2541,7 @@ databaseTest('a read chat holds its commands', async () => {
   ];
   expect(await readCommands()).toEqual([[], [waiting, ...others]]);
 
-  const decision = { commandId: allowedId, alwaysAllow: true, now: decisionTime };
+  const decision = { chatId, commandId: allowedId, alwaysAllow: true, now: decisionTime };
   const { replyId } = await store.allowCommand(decision);
   const allowed = { ...waiting, status: 'allowed', decidedAt: decisionTime };
   expect(await readCommands()).toEqual([[], [allowed, ...others], []]);
@@ -2592,7 +2635,7 @@ databaseTest('the life of a command', async () => {
   }
   async function allow(commandId: string, alwaysAllow: boolean, milliseconds: number) {
     const now = afterDecision(milliseconds);
-    ({ replyId } = await store.allowCommand({ commandId, alwaysAllow, now }));
+    ({ replyId } = await store.allowCommand({ chatId, commandId, alwaysAllow, now }));
     await store.finishReply({ replyId, status: 'done' });
   }
   const deny = (commandId: string, milliseconds: number) =>

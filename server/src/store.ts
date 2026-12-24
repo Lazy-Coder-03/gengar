@@ -158,7 +158,15 @@ export class FileNotFreeError extends Error {}
 export class FilesTooLargeError extends Error {}
 export class CommandNotFoundError extends Error {}
 /** The command was allowed or denied before. */
-export class CommandDecidedError extends Error {}
+export class CommandDecidedError extends Error {
+  /** The reply of its chat stored as running, which the lost answer to an approval can leave. */
+  readonly runningReplyId: string | undefined;
+
+  constructor(message: string, runningReplyId?: string) {
+    super(message);
+    this.runningReplyId = runningReplyId;
+  }
+}
 /** Its message is for the page. */
 export class CommandCannotRunError extends Error {}
 
@@ -291,6 +299,8 @@ export type Store = {
    */
   allowCommand(input: {
     commandId: string;
+    /** The command's own chat. In another one it does not exist. */
+    chatId: string;
     /** Also lets the same command text run without asking from now on, in every chat. */
     alwaysAllow: boolean;
     /** Why no paid call may start. */
@@ -798,11 +808,15 @@ export function createStore(pool: Pool): Store {
       });
     },
 
-    allowCommand({ commandId, alwaysAllow, refusal, now }) {
+    allowCommand({ commandId, chatId, alwaysAllow, refusal, now }) {
       return inTransaction(pool, async (client) => {
-        const found = await client.query('select chat_id from commands where id = $1', [commandId]);
-        if (!found.rows[0]) throw new CommandNotFoundError(`Command ${commandId} does not exist`);
-        const chatId: string = found.rows[0].chat_id;
+        const found = await client.query('select id from commands where id = $1 and chat_id = $2', [
+          commandId,
+          chatId,
+        ]);
+        if (!found.rows[0]) {
+          throw new CommandNotFoundError(`Command ${commandId} does not exist in chat ${chatId}`);
+        }
         const sessionId = await lockChat(client, chatId);
         const { rows } = await client.query(
           `select commands.status, command, input, is_sudo, protected_service, model, effort
@@ -811,7 +825,9 @@ export function createStore(pool: Pool): Store {
           [commandId],
         );
         const { status, command, input, model, effort } = rows[0];
-        if (status !== 'waiting') throw commandDecidedError(commandId, status);
+        if (status !== 'waiting') {
+          throw commandDecidedError(commandId, status, await readRunningReplyId(client, chatId));
+        }
         if (rows[0].is_sudo) {
           throw new CommandCannotRunError('The server cannot run commands with sudo');
         }
@@ -928,10 +944,13 @@ function shownCommand({ createdAt, decidedAt, ...row }: CommandRow): Command {
   };
 }
 
-function commandDecidedError(commandId: string, status: string): CommandDecidedError {
-  return new CommandDecidedError(
-    `Command ${commandId} is ${status}, only a waiting one can change`,
-  );
+function commandDecidedError(
+  commandId: string,
+  status: string,
+  runningReplyId?: string,
+): CommandDecidedError {
+  const message = `Command ${commandId} is ${status}, only a waiting one can change`;
+  return new CommandDecidedError(message, runningReplyId);
 }
 
 /** The agent words the `description` anew each time it asks. */
@@ -1004,11 +1023,18 @@ async function lockChat(client: PoolClient, chatId: string): Promise<string | un
 }
 
 async function refuseBusyChat(client: PoolClient, chatId: string) {
+  const replyId = await readRunningReplyId(client, chatId);
+  if (replyId !== undefined) {
+    throw new ChatBusyError(`Chat ${chatId} already has a reply running`, replyId);
+  }
+}
+
+async function readRunningReplyId(client: PoolClient, chatId: string): Promise<string | undefined> {
   const { rows } = await client.query(
     "select id from messages where chat_id = $1 and status = 'running'",
     [chatId],
   );
-  if (rows[0]) throw new ChatBusyError(`Chat ${chatId} already has a reply running`, rows[0].id);
+  return rows[0]?.id;
 }
 
 async function attachFiles(
