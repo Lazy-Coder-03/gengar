@@ -536,6 +536,16 @@ test.each(ENDS)('no tap counts while a ready button slides by %s', (_, tellOfEnd
   expectWaitStartedAgain();
 });
 
+test.each(ENDS)(
+  'a list that slid by %s with its button in it starts the wait again',
+  (_, tellOfEnd) => {
+    renderReady();
+    moveContents(16);
+    tellOfEnd(document.querySelector('.message-list') as Element);
+    expectWaitStartedAgain();
+  },
+);
+
 test.each(ENDS)('a ready button that stood still stays ready when some %s ends', (_, tellOfEnd) => {
   renderReady();
   tellOfEnd(button());
