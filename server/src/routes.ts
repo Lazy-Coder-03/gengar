@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Credit } from './credit.ts';
+import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import {
@@ -17,6 +18,18 @@ const COMMENT_MILLISECONDS = 15_000;
 const LONGEST_TIMER_MILLISECONDS = 2 ** 31 - 1;
 // 100,000 characters written as JSON escapes take up to 1.2 MB.
 const MESSAGE_BODY_LIMIT = 2 * 1024 * 1024;
+
+const NOT_SENT_AS_FILE =
+  'A file is sent as the body of the request, with Content-Type: application/octet-stream';
+// A file can hold text or markup someone else wrote. With these a browser saves it, never shows
+// it as a page of this server, and no other site can load it.
+const FILE_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'content-disposition': 'attachment',
+  'content-security-policy': "default-src 'none'; sandbox",
+  'cross-origin-resource-policy': 'same-origin',
+  'cache-control': 'no-store',
+};
 
 const idSchema = {
   type: 'object',
@@ -63,7 +76,14 @@ export function addChatRoutes(
   }: {
     store: Pick<
       Store,
-      'createChat' | 'listChats' | 'readChat' | 'readReply' | 'readReplyEvents' | 'readToolCall'
+      | 'createChat'
+      | 'listChats'
+      | 'readChat'
+      | 'readReply'
+      | 'readReplyEvents'
+      | 'readToolCall'
+      | 'saveFile'
+      | 'readFile'
     >;
     replies: Replies;
     credit: Credit;
@@ -185,6 +205,43 @@ export function addChatRoutes(
       },
     );
 
+    // A group of their own, so only these routes take bytes, and they take nothing else.
+    routes.register(async (files) => {
+      files.setErrorHandler(sendFileError);
+      files.removeAllContentTypeParsers();
+      files.addContentTypeParser(
+        'application/octet-stream',
+        { parseAs: 'buffer' },
+        async (_request: FastifyRequest, body: Buffer) => body,
+      );
+
+      files.post('/api/files', { bodyLimit: FILE_BYTES_LIMIT }, async (request, reply) => {
+        const bytes = request.body;
+        // A request with no body reaches this without one.
+        if (!Buffer.isBuffer(bytes)) return reply.code(415).send({ error: NOT_SENT_AS_FILE });
+        const check = checkFile(bytes);
+        if ('refusal' in check) return reply.code(check.status).send({ error: check.refusal });
+
+        const { mediaType } = check;
+        const id = await store.saveFile({ mediaType, bytes }, new Date());
+        return reply.code(201).send({ id, mediaType, sizeBytes: bytes.length });
+      });
+
+      files.get<WithId>(
+        '/api/files/:id',
+        { schema: { params: idSchema } },
+        async (request, reply) => {
+          const file = await store.readFile(request.params.id);
+          if (!file) return reply.code(404).send({ error: 'This file does not exist' });
+          const isText = file.mediaType === 'text/plain';
+          return reply
+            .headers(FILE_HEADERS)
+            .header('content-type', isText ? 'text/plain; charset=utf-8' : file.mediaType)
+            .send(file.bytes);
+        },
+      );
+    });
+
     routes.post<WithId>(
       '/api/replies/:id/stop',
       { schema: { params: idSchema } },
@@ -203,6 +260,16 @@ export function addChatRoutes(
 // Replies and chats are looked up by id as text, where `007` is not `7`.
 function plainId(id: string): string {
   return BigInt(id).toString();
+}
+
+function sendFileError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.code === 'FST_ERR_CTP_BODY_TOO_LARGE') {
+    return reply.code(413).send({ error: 'A file may be at most 7 MiB' });
+  }
+  if (error.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') {
+    return reply.code(415).send({ error: NOT_SENT_AS_FILE });
+  }
+  return sendError(error, request, reply);
 }
 
 function sendError(error: FastifyError, _request: FastifyRequest, reply: FastifyReply) {
