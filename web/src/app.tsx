@@ -1,7 +1,7 @@
 import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useChatAddress } from './chat-address.ts';
-import { ChatList, ChatListDrawer } from './chat-list.tsx';
+import { ChatList, ChatListDrawer, type ChatListView } from './chat-list.tsx';
 import { firstWordsOf, ownName } from './chat-name.ts';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
@@ -28,6 +28,8 @@ type AppProps = { api: Api; openReplyStream: OpenReplyStream; drafts: Drafts };
 
 export function App({ api, openReplyStream, drafts }: AppProps) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  // Held here, because the column and the drawer show the same view.
+  const [listView, setListView] = useState<ChatListView>('chats');
   const login = useEndedLogin();
   const { hideNotice } = login;
   const { chatId, openChat, openNewChat, replaceWithChat, forgetLastChat } = useChatAddress();
@@ -72,6 +74,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }
 
   function openDrawer() {
+    setListView('chats');
     setIsDrawerOpen(true);
     reloadList();
   }
@@ -163,6 +166,9 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     <ChatList
       status={listStatus}
       chats={list.chats}
+      archivedChats={list.archivedChats}
+      view={listView}
+      onViewChange={setListView}
       refreshFailed={list.refreshFailed && !login.isReloading}
       openChatId={chatId}
       onOpenChat={openListedChat}

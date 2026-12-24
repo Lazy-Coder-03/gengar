@@ -213,6 +213,41 @@ test('a row of the drawer opens its chat and closes the drawer', async () => {
   expect(shownMessages()).toEqual(['YouQuestion 2', 'GengarAnswer 2']);
 });
 
+const shelf: ChatSummary = {
+  id: '4',
+  title: 'Paint the shelf',
+  firstWords: 'Paint the shelf',
+  createdAt,
+  archivedAt: createdAt,
+};
+
+test('the drawer opens at the main list after the Archived view', async () => {
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  await openPage('/chats/1');
+  let drawer = await openDrawer();
+  await press(drawer.getByRole('button', { name: 'Archived' }));
+  await press(drawer.getByRole('link', { name: /Paint the shelf/ }));
+  expect(drawerIsOpen()).toBe(false);
+  expect(title()).toBe('Paint the shelf');
+  drawer = await openDrawer();
+  expect(drawer.getByRole('button', { name: 'New chat' })).toBeDefined();
+  expect(drawer.queryByRole('heading', { name: 'Archived' })).toBeNull();
+});
+
+test('the column keeps the Archived view when a chat opens', async () => {
+  isDesktop = true;
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  await openPage('/chats/1');
+  const column = within(screen.getByRole('navigation', { name: 'Chats' }));
+  await press(column.getByRole('button', { name: 'Archived' }));
+  await press(column.getByRole('link', { name: /Paint the shelf/ }));
+  expect(title()).toBe('Paint the shelf');
+  expect(column.getByRole('heading', { name: 'Archived' })).toBeDefined();
+  expect(column.getByRole('link', { name: /Paint the shelf/ }).getAttribute('aria-current')).toBe(
+    'page',
+  );
+});
+
 test('Back closes the drawer', async () => {
   await openPage('/chats/1');
   await openDrawer();
