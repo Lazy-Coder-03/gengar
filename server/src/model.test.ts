@@ -1,5 +1,12 @@
 import { getEventListeners } from 'node:events';
-import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  Options,
+  SDKAssistantMessage,
+  SDKMessage,
+  SDKToolProgressMessage,
+  SDKUserMessage,
+  SDKUserMessageReplay,
+} from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
   createAgentModel,
@@ -7,6 +14,8 @@ import {
   type Model,
   type ModelCall,
   type ModelEnd,
+  type ModelPiece,
+  SCRIPTED_PIECES_WITH_STEPS,
 } from './model.ts';
 
 type AgentInput = Parameters<typeof createAgentModel>[0];
@@ -84,6 +93,76 @@ function assistantMessage(error?: string) {
   };
 }
 
+function assistantBlocks(
+  content: SDKAssistantMessage['message']['content'],
+  parentToolUseId: string | null = null,
+): SDKAssistantMessage {
+  return {
+    type: 'assistant',
+    parent_tool_use_id: parentToolUseId,
+    uuid: '00000000-0000-4000-8000-000000000001',
+    session_id: 'session-1',
+    message: {
+      id: 'message-1',
+      type: 'message',
+      role: 'assistant',
+      model: 'opus',
+      content,
+      container: null,
+      context_management: null,
+      diagnostics: null,
+      stop_details: null,
+      stop_reason: null,
+      stop_sequence: null,
+      usage: {
+        cache_creation: null,
+        cache_creation_input_tokens: null,
+        cache_read_input_tokens: null,
+        fallback_credit: null,
+        inference_geo: null,
+        input_tokens: 1,
+        iterations: null,
+        output_tokens: 1,
+        output_tokens_details: null,
+        server_tool_use: null,
+        service_tier: null,
+        speed: null,
+      },
+    },
+  };
+}
+
+function userMessage(
+  content: SDKUserMessage['message']['content'],
+  parentToolUseId: string | null = null,
+): SDKUserMessage {
+  return {
+    type: 'user',
+    parent_tool_use_id: parentToolUseId,
+    message: { role: 'user', content },
+  };
+}
+
+const readBlock = {
+  type: 'tool_use',
+  id: 'call-1',
+  name: 'Read',
+  input: { file_path: '/srv/notes/tea.md' },
+} as const;
+const readStarted = {
+  kind: 'tool_call_started',
+  callId: 'call-1',
+  name: 'Read',
+  input: { file_path: '/srv/notes/tea.md' },
+};
+const readResult = { type: 'tool_result', tool_use_id: 'call-1', content: 'Green tea' } as const;
+const readFinished = {
+  kind: 'tool_call_finished',
+  callId: 'call-1',
+  status: 'done',
+  result: 'Green tea',
+};
+
 function waitForever(): Promise<never> {
   return new Promise(() => {});
 }
@@ -154,9 +233,9 @@ function callWith(changes: Partial<ModelCall> = {}): ModelCall {
 async function readReply(
   model: Model,
   call: ModelCall,
-): Promise<{ pieces: string[]; end: ModelEnd }> {
+): Promise<{ pieces: ModelPiece[]; end: ModelEnd }> {
   const reply = model.reply(call);
-  const pieces: string[] = [];
+  const pieces: ModelPiece[] = [];
   while (true) {
     const next = await reply.next();
     if (next.done) return { pieces, end: next.value };
@@ -281,6 +360,100 @@ test('yields text from top-level partial frames only', async () => {
   );
   const { pieces } = await readReply(model, callWith());
   expect(pieces).toEqual(['Hello ', 'there']);
+});
+
+test('tool call: each tool_use block is a start, in order and without the text', async () => {
+  const message = assistantBlocks([
+    { type: 'text', text: 'Let me look', citations: null },
+    readBlock,
+    { type: 'tool_use', id: 'call-2', name: 'Bash', input: { command: 'ls' } },
+  ]);
+  const { pieces } = await readReply(modelSending(message, successResult), callWith());
+  expect(pieces).toStrictEqual([
+    readStarted,
+    { kind: 'tool_call_started', callId: 'call-2', name: 'Bash', input: { command: 'ls' } },
+  ]);
+});
+
+test('tool call: each tool_result block is a finish with its own status, in order', async () => {
+  const message = userMessage([
+    { type: 'tool_result', tool_use_id: 'call-1', content: 'No such file', is_error: true },
+    { type: 'tool_result', tool_use_id: 'call-2', content: 'tea.md', is_error: false },
+  ]);
+  const { pieces } = await readReply(modelSending(message, successResult), callWith());
+  expect(pieces).toStrictEqual([
+    { kind: 'tool_call_finished', callId: 'call-1', status: 'failed', result: 'No such file' },
+    { kind: 'tool_call_finished', callId: 'call-2', status: 'done', result: 'tea.md' },
+  ]);
+});
+
+const image = {
+  type: 'image',
+  source: { type: 'base64', media_type: 'image/png', data: 'AAAA' },
+} as const;
+
+test.each([
+  { name: 'a string', content: 'Green tea', result: 'Green tea' },
+  {
+    name: 'text beside another block type',
+    content: [
+      { type: 'text' as const, text: 'Before' },
+      image,
+      { type: 'text' as const, text: 'After' },
+    ],
+    result: 'Before\n[image]\nAfter',
+  },
+  { name: 'an empty array', content: [], result: '' },
+  { name: 'no content', content: undefined, result: '' },
+])('tool call: the result of $name', async ({ content, result }) => {
+  const message = userMessage([{ type: 'tool_result', tool_use_id: 'call-1', content }]);
+  const { pieces } = await readReply(modelSending(message, successResult), callWith());
+  expect(pieces).toStrictEqual([{ ...readFinished, result }]);
+});
+
+test('tool call: a plain user message and a replayed result yield nothing', async () => {
+  const replayed: SDKUserMessageReplay = {
+    ...userMessage([readResult]),
+    uuid: '00000000-0000-4000-8000-000000000002',
+    session_id: 'session-1',
+    isReplay: true,
+  };
+  const model = modelSending(userMessage('Hello'), replayed, successResult);
+  const { pieces, end } = await readReply(model, callWith());
+  expect(pieces).toEqual([]);
+  expect(end.status).toBe('done');
+});
+
+test('tool call: a call made by another call names its parent, without the text', async () => {
+  const model = modelSending(
+    assistantBlocks([{ type: 'text', text: 'Nested', citations: null }, readBlock], 'call-0'),
+    userMessage([{ type: 'text', text: 'Nested' }, readResult], 'call-0'),
+    successResult,
+  );
+  const { pieces } = await readReply(model, callWith());
+  expect(pieces).toStrictEqual([{ ...readStarted, parentCallId: 'call-0' }, readFinished]);
+});
+
+test('tool call: a server tool and a progress message yield nothing', async () => {
+  const progress: SDKToolProgressMessage = {
+    type: 'tool_progress',
+    tool_use_id: 'call-1',
+    tool_name: 'Read',
+    parent_tool_use_id: null,
+    elapsed_time_seconds: 3,
+    uuid: '00000000-0000-4000-8000-000000000003',
+    session_id: 'session-1',
+  };
+  const model = modelSending(
+    assistantBlocks([
+      { type: 'server_tool_use', id: 'call-1', name: 'web_search', input: { query: 'tea' } },
+    ]),
+    progress,
+    successResult,
+  );
+  const { pieces, end } = await readReply(model, callWith());
+  expect(pieces).toEqual([]);
+  expect(end.status).toBe('done');
 });
 
 const endings: { name: string; messages: unknown[]; end: ModelEnd }[] = [
@@ -418,6 +591,14 @@ test('stops when the agent is not using the API key', async () => {
 test.each([
   { name: 'text', messages: [textFrame('Billed elsewhere'), initMessage, successResult] },
   { name: 'a successful result', messages: [successResult] },
+  {
+    name: 'a tool call start',
+    messages: [assistantBlocks([readBlock]), initMessage, successResult],
+  },
+  {
+    name: 'a tool call finish',
+    messages: [userMessage([readResult]), initMessage, successResult],
+  },
 ])('refuses $name before the agent says it uses the API key', async ({ messages }) => {
   const { query, optionsSeen } = createFakeQuery(async function* () {
     yield* messages;
@@ -448,6 +629,22 @@ test('a stop before the agent names its key is stopped and yields no text', asyn
   const { query } = createFakeQuery(async function* ({ interrupted }) {
     await interrupted;
     yield textFrame('Billed elsewhere');
+    yield successResult;
+  }, []);
+  const reading = readReply(agentModelWith(query), callWith({ signal: stop.signal }));
+  stop.abort();
+  expect(await reading).toEqual({
+    pieces: [],
+    end: { status: 'stopped', sessionId: 'session-1', totals: opusTotals },
+  });
+});
+
+test('a tool call after a stop and before the agent names its API key is not yielded', async () => {
+  const stop = new AbortController();
+  const { query } = createFakeQuery(async function* ({ interrupted }) {
+    await interrupted;
+    yield assistantBlocks([readBlock]);
+    yield userMessage([readResult]);
     yield successResult;
   }, []);
   const reading = readReply(agentModelWith(query), callWith({ signal: stop.signal }));
@@ -683,8 +880,14 @@ test('scripted model: yields its pieces in order and records each call', async (
 
 test('scripted model: has a default sentence of several words', async () => {
   const { pieces } = await readReply(createScriptedModel(), callWith());
-  expect(pieces.length).toBeGreaterThan(1);
-  for (const piece of pieces) expect(piece.trim()).toMatch(/^\S+$/);
+  expect(pieces).toEqual(['This ', 'is ', 'a ', 'scripted ', 'reply.']);
+});
+
+test('scripted model: plays tool calls among the text in the given order', async () => {
+  const model = createScriptedModel({ pieces: SCRIPTED_PIECES_WITH_STEPS });
+  const { pieces, end } = await readReply(model, callWith());
+  expect(pieces).toEqual(SCRIPTED_PIECES_WITH_STEPS);
+  expect(end.status).toBe('done');
 });
 
 test('scripted model: ends as it is told to', async () => {
@@ -699,7 +902,7 @@ test('scripted model: ends as it is told to', async () => {
 test('scripted model: waits before each piece', async () => {
   vi.useFakeTimers();
   const model = createScriptedModel({ pieces: ['One ', 'two'], pauseMilliseconds: 1000 });
-  const pieces: string[] = [];
+  const pieces: ModelPiece[] = [];
   const reading = (async () => {
     for await (const piece of model.reply(callWith())) pieces.push(piece);
   })();
@@ -721,6 +924,22 @@ test('scripted model: a stop between two pieces ends the reply at once', async (
   stop.abort();
   expect(await reading).toEqual({ pieces: ['One '], end: { status: 'stopped' } });
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test('scripted model: a stop in the pause before a tool call does not yield it', async () => {
+  vi.useFakeTimers();
+  const stop = new AbortController();
+  const started: ModelPiece = {
+    kind: 'tool_call_started',
+    callId: 'call-1',
+    name: 'Read',
+    input: {},
+  };
+  const model = createScriptedModel({ pieces: ['One ', started], pauseMilliseconds: 1000 });
+  const reading = readReply(model, callWith({ signal: stop.signal }));
+  await vi.advanceTimersByTimeAsync(1500);
+  stop.abort();
+  expect(await reading).toEqual({ pieces: ['One '], end: { status: 'stopped' } });
 });
 
 test('scripted model: a stop before the start or after the last piece still stops', async () => {
