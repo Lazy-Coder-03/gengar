@@ -16,6 +16,10 @@ const DELETE_WORD =
   /\b(?:rm|rmdir|unlink|shred|truncate|rimraf)\b|(?:-delete|--del|--remove-files)\b/i;
 const SEND_WORD = /\b(?:mail|mailx|sendmail|msmtp|mutt)\b/i;
 
+// One command ends here, so `git -C repo status && npm run clean` is no `git clean`. The `|` of the
+// redirection `>|` ends nothing.
+const COMMAND_END = /&&|(?<!>)\||[;\n]/;
+
 /**
  * Which commands wait for a person. It only reads the text and never runs it. The rules can be
  * evaded, for example with a variable or encoded text; the sandbox and auto mode are what hold then.
@@ -51,29 +55,36 @@ function withoutQuotes(text: string): string {
 }
 
 function hasGitDelete(text: string): boolean {
+  return text.split(COMMAND_END).some(isGitDelete);
+}
+
+function isGitDelete(command: string): boolean {
+  // A long text can hold thousands of commands, and most do not call git.
+  if (!/\bgit\b/i.test(command)) return false;
+
   return (
-    hasGitCall(text, 'clean', /clean/i) ||
-    hasGitCall(text, 'restore', /restore/i) ||
-    hasGitCall(text, 'reset', /--hard\b/i) ||
+    hasGitCall(command, 'clean', /clean/i) ||
+    hasGitCall(command, 'restore', /restore/i) ||
+    hasGitCall(command, 'reset', /--hard\b/i) ||
     // `checkout -- <file>` and `checkout .` drop changes. `checkout --track` does not.
-    hasGitCall(text, 'checkout', /\s(?:--|\.)(?![\w./-])/) ||
-    hasGitCall(text, 'stash', /stash\s+(?:drop|clear)\b/i) ||
+    hasGitCall(command, 'checkout', /\s(?:--|\.)(?![\w./-])/) ||
+    hasGitCall(command, 'stash', /stash\s+(?:drop|clear)\b/i) ||
     // `branch -d` refuses to drop work that is not merged, so only the upper case counts.
-    hasGitCall(text, 'branch', /\s-D/)
+    hasGitCall(command, 'branch', /\s-D/)
   );
 }
 
-/** Whether git runs this subcommand, with the pattern in the text from there on. */
-function hasGitCall(text: string, subcommand: string, pattern: RegExp): boolean {
+/** Whether git runs this subcommand, with the pattern in the command from there on. */
+function hasGitCall(command: string, subcommand: string, pattern: RegExp): boolean {
   // Anything but a word between the two also finds `{git,clean,-fd}`.
-  const directCall = text.search(new RegExp(`\\bgit\\W+${subcommand}\\b`, 'i'));
-  if (directCall !== -1 && pattern.test(text.slice(directCall))) return true;
+  const directCallIndex = command.search(new RegExp(`\\bgit\\W+${subcommand}\\b`, 'i'));
+  if (directCallIndex !== -1 && pattern.test(command.slice(directCallIndex))) return true;
 
   // An option such as `-C <folder>`, or a redirection, can stand between the two words. Two
-  // searches instead of one pattern, which would read the rest of the text again for every `git`.
-  const gitWithOptionOrRedirection = text.search(/\bgit(?:\s+-|\s*&?\d*[<>])/i);
-  if (gitWithOptionOrRedirection === -1) return false;
-  const textAfterGit = text.slice(gitWithOptionOrRedirection);
-  const subcommandStart = textAfterGit.search(new RegExp(`\\b${subcommand}\\b`, 'i'));
-  return subcommandStart !== -1 && pattern.test(textAfterGit.slice(subcommandStart));
+  // searches instead of one pattern, which would read the rest of the command again for every `git`.
+  const gitWithOptionOrRedirectionIndex = command.search(/\bgit(?:\s+-|\s*&?\d*[<>])/i);
+  if (gitWithOptionOrRedirectionIndex === -1) return false;
+  const textAfterGit = command.slice(gitWithOptionOrRedirectionIndex);
+  const subcommandIndex = textAfterGit.search(new RegExp(`\\b${subcommand}\\b`, 'i'));
+  return subcommandIndex !== -1 && pattern.test(textAfterGit.slice(subcommandIndex));
 }
