@@ -120,7 +120,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* One line high. Where the name would get less than 3 rem, the word wraps above it and is cut off:
+/* One line high. Where the name would get less than 3 rem, the word wraps below it and is cut off:
    Undo tells the state too, and only the name tells the chat. */
 .chat-list-moved {
   display: flex;
