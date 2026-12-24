@@ -26,12 +26,19 @@ export type ModelTotals = {
   costUsd: number;
 };
 
+/** The Agent SDK's short names. Each stands for the newest model of its line. */
+export const MODEL_NAMES = ['sonnet', 'opus', 'haiku', 'fable'] as const;
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+export type ModelChoice = {
+  model: (typeof MODEL_NAMES)[number];
+  effort: (typeof EFFORTS)[number];
+};
+
 /** Aborting `signal` is the request to stop. */
-export type ModelCall = {
+export type ModelCall = ModelChoice & {
   sessionId?: string;
   text: string;
-  model: string;
-  effort: string;
   signal: AbortSignal;
 };
 
@@ -173,7 +180,7 @@ function agentOptions(
     title: 'Gengar chat',
     cwd: input.configDirectory,
     model: call.model,
-    effort: call.effort as Options['effort'],
+    effort: call.effort,
     abortController,
     // This is the agent's whole environment. The server's own keys and tokens never reach it.
     env: {
