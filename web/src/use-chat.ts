@@ -57,6 +57,8 @@ type ChatOptions = {
   // A message arrived in a chat, which takes the chat out of the archive, or a chat was made while
   // the owner is at another one.
   onChatListChanged?(): void;
+  // The chat made for the new chat's first message is gone. The text stays the new chat's.
+  onMadeChatGone?(chatId: string): void;
   onLoginEnded(): void;
 };
 
@@ -127,6 +129,11 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     return visit.leave;
   }, [visit]);
 
+  /** For a chat deleted in this page. A message still on its way there brings no text back. */
+  function dropDeletedChat(deletedChatId: string) {
+    for (const known of [visit, ...open.sending]) known.handleChatGone(deletedChatId);
+  }
+
   return {
     ...screen,
     chatKey: visit.chatKey,
@@ -139,6 +146,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     stop: visit.stop,
     retryLoad: visit.retryLoad,
     readAgain: visit.readAgain,
+    dropDeletedChat,
     retryCommandRead: visit.retryCommandRead,
     decide: visit.decide,
   };
@@ -340,8 +348,8 @@ function createChatVisit(
   }
 
   /**
-   * Only for an answer that `isChatGone` proves, to a request for this very chat: the text not sent
-   * to it is removed for good. The new chat keeps its text.
+   * Only for an answer that proves it, a 404 that `isChatGone` takes or a delete that is done: the
+   * text not sent to this very chat is removed for good. The new chat keeps its text.
    */
   function handleChatGone(goneChatId: string) {
     const isNewChat = draftKey === NEW_CHAT;
@@ -845,10 +853,13 @@ function createChatVisit(
       else drafts.write(NEW_CHAT, { text: stored.text });
     }
     if (chatId !== goneChatId) return;
+    // A read from before the chat went would lead the page to it.
+    cancelLoad();
     chatId = undefined;
     triedSendIds.clear();
     mayMissChange = false;
     draft = { text: draft.text };
+    if (isOnScreen) latestOptions.current.onMadeChatGone?.(goneChatId);
   }
 
   // Sending
@@ -1089,6 +1100,7 @@ function createChatVisit(
     stop,
     retryLoad,
     readAgain,
+    handleChatGone,
     retryCommandRead,
     decide,
   };
