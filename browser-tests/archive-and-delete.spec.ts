@@ -142,6 +142,37 @@ test("the last row's menu stays inside the window on a desktop", async ({ page, 
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(300);
 });
 
+test("a row's menu stays inside a low window with text of double size", async ({
+  page,
+  request,
+}) => {
+  test.skip(test.info().project.name !== 'desktop', 'Only a desktop has the menu at its row');
+  for (const name of ['Prop the gate', 'Coil the hose', 'Rinse the pails']) {
+    await makeChat(request, name);
+  }
+  await page.setViewportSize({ width: 960, height: 420 });
+  await page.goto('/');
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '32px';
+  });
+  const buttons = page.locator('.frame-column .chat-list-item .chat-menu-button');
+  const menu = page.locator('dialog.chat-menu');
+  for (const row of [0, 1, 2]) {
+    await buttons.nth(row).click();
+    await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+    for (const part of [menu, menu.getByRole('button', { name: 'Delete' })]) {
+      const box = await part.boundingBox();
+      if (!box) throw new Error('The menu is not drawn');
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(960);
+      expect(box.y + box.height).toBeLessThanOrEqual(420);
+    }
+    await menu.getByRole('button', { name: 'Close' }).click();
+    await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  }
+});
+
 test('a long name without blanks scrolls nothing sideways at 320 px', async ({ page, request }) => {
   const name = `${'Hedgerow'.repeat(8)}${test.info().project.name}`;
   await makeChat(request, name);

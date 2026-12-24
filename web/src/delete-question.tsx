@@ -47,7 +47,7 @@ function useSentencesSinceOpening(open: boolean, sentences: string[]) {
 type DeleteQuestionProps = {
   open: boolean;
   name?: string;
-  // What else goes with this chat as it stands now. One that is no longer so keeps its room.
+  // What is told of this chat alone, as it stands now. One that is no longer so keeps its room.
   extraSentences: string[];
   phase: 'asking' | 'deleting' | 'failed';
   failureSentence?: string;

@@ -59,11 +59,15 @@ test('the desktop menu is anchored to the open button and flips', () => {
   expect(menu).toContain('inset: anchor(bottom) auto auto anchor(left);');
   expect(menu).toContain('margin: var(--space-4) 0;');
   expect(menu).toContain(
-    'position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --chat-menu-at-the-foot;',
+    'position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --chat-menu-at-the-foot, --chat-menu-at-the-foot-to-the-left;',
   );
   // A low window has no room for the menu above or below the button of a row in the middle.
   expect(stylesheet).toContain(
     '@position-try --chat-menu-at-the-foot { inset: auto auto 0 anchor(left); }',
+  );
+  // With large text it is wider than the room to the right of the button.
+  expect(stylesheet).toContain(
+    '@position-try --chat-menu-at-the-foot-to-the-left { inset: auto anchor(right) 0 auto; }',
   );
   const look = declared('.chat-menu', desktopRules);
   expect(look).toContain('width: 15rem;');

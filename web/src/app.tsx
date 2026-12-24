@@ -48,6 +48,8 @@ type ChatMenuState = {
   chat: ComponentProps<typeof ChatMenu>['chat'];
   // Missing where the menu can only say Chat.
   ownName: string | undefined;
+  // Missing until a list has the chat.
+  createdAt: string | undefined;
   isOpen: boolean;
   // Which button opened it: the bar's, or one row of one list.
   opener: string;
@@ -58,7 +60,11 @@ type ChatMenuState = {
 };
 
 // What the question keeps of the menu it was asked in, also after it has closed.
-type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'tellDeleted'> & { wasDrawerOpen: boolean };
+type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'tellDeleted'> & {
+  // When the chat was started, where its name does not tell which chat it is.
+  startSentence: string | undefined;
+  wasDrawerOpen: boolean;
+};
 
 // A chat that was deleted here, and whether Delete showed the focus ring when it was pressed.
 type DeletedChat = { chatId: string; showedRing: boolean };
@@ -249,6 +255,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setMenu({
       chat: { id, name: chatName(namedBy), isArchived },
       ownName: ownName(namedBy),
+      createdAt: listedChat?.createdAt,
       isOpen: true,
       opener: BAR,
       moveChat(act) {
@@ -264,6 +271,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setMenu({
       chat: { id: row.id, name: chatName(row), isArchived: Boolean(row.archivedAt) },
       ownName: ownName(row),
+      createdAt: row.createdAt,
       isOpen: true,
       opener,
       moveChat: (act) => acts.moveChat(row.id, act),
@@ -271,13 +279,25 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     });
   }
 
-  function askToDelete({ chat: { id }, ownName, tellDeleted }: ChatMenuState) {
+  function askToDelete(openedMenu: ChatMenuState) {
     // The open question would go on under another chat's name.
     if (askedChatId !== undefined) return;
-    setAsked({ ownName, tellDeleted, wasDrawerOpen: isDrawerOpen });
+    const { chat, createdAt, tellDeleted } = openedMenu;
+    const otherChats = [...list.chats, ...list.archivedChats].filter(({ id }) => id !== chat.id);
+    const isNameShared = otherChats.some((other) => ownName(other) === openedMenu.ownName);
+    // Once and not with each new list, so that the question stands still.
+    const startSentence = isNameShared && createdAt ? startSentenceOf(createdAt) : undefined;
+    setAsked({
+      ownName: openedMenu.ownName,
+      startSentence,
+      tellDeleted,
+      wasDrawerOpen: isDrawerOpen,
+    });
+    // The page's line may have told of the delete before, and the same words are not heard again.
+    say('');
     setDeletedChat(undefined);
-    whatElseGoes.startAnew(drafts.read(id).text.trim() !== '');
-    deletion.ask(id);
+    whatElseGoes.startAnew(drafts.read(chat.id).text.trim() !== '');
+    deletion.ask(chat.id);
   }
 
   function confirmDelete() {
@@ -382,6 +402,9 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     );
   }
 
+  const questionSentences = [...whatElseGoes.sentences];
+  if (asked?.startSentence) questionSentences.unshift(asked.startSentence);
+
   // An archived chat is in no row of the main list, but it still opens by its address.
   const listedNow = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
   const listedChat = useLastListed(chatId, listedNow);
@@ -470,7 +493,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       <DeleteQuestion
         open={askedChatId !== undefined}
         name={asked?.ownName}
-        extraSentences={whatElseGoes.sentences}
+        extraSentences={questionSentences}
         // The page is about to load anew, so it does not say that the delete failed.
         phase={login.isReloading && deletion.phase === 'failed' ? 'deleting' : deletion.phase}
         failureSentence={deletion.failureSentence}
@@ -719,6 +742,17 @@ function useWhatElseGoes({ phase, state, text }: ReturnType<typeof useChat>, isT
   if (last.hasUnsentText) sentences.push('The text you have not sent goes too.');
   const startAnew = (hasUnsentText: boolean) => setLast({ isReplyRunning: false, hasUnsentText });
   return { sentences, startAnew };
+}
+
+/** The day as the chat list writes it, with the month in full, and the time. */
+function startSentenceOf(createdAt: string) {
+  const created = new Date(createdAt);
+  const dayOptions: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long' };
+  if (created.getFullYear() !== new Date().getFullYear()) dayOptions.year = 'numeric';
+  const day = new Intl.DateTimeFormat(undefined, dayOptions).format(created);
+  const timeOptions: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' };
+  const time = new Intl.DateTimeFormat(undefined, timeOptions).format(created);
+  return `This chat was started on ${day} at ${time}.`;
 }
 
 /** The page has one status line. What the page says stands in it until the chat says something else. */

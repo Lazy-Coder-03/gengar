@@ -227,12 +227,18 @@
         flip-block,
         flip-inline,
         flip-block flip-inline,
-        --chat-menu-at-the-foot;
+        --chat-menu-at-the-foot,
+        --chat-menu-at-the-foot-to-the-left;
     }
 
     /* Over its button, where a low window has room for it neither above nor below. */
     @position-try --chat-menu-at-the-foot {
       inset: auto auto 0 anchor(left);
+    }
+
+    /* Large text makes it wider than the room to the right of the button. */
+    @position-try --chat-menu-at-the-foot-to-the-left {
+      inset: auto anchor(right) 0 auto;
     }
   }
 }

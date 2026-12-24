@@ -1294,9 +1294,9 @@ test('the focus goes to Back when the Archived view is empty', async () => {
 });
 
 test.each([
-  ['Delete it', false],
-  ['Delete it by a key', true],
-])('no ring after a tap on Delete: %s', async (how, focusVisible) => {
+  ['no ring after a tap on Delete', 'Delete it', false],
+  ['a ring after Delete by a key', 'Delete it by a key', true],
+])('%s', async (_, how, focusVisible) => {
   await renderLive();
   await press(menuOf('Fix the gate'));
   const focus = vi.spyOn(HTMLElement.prototype, 'focus');

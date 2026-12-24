@@ -4062,7 +4062,7 @@ test('a delete in the Archived view keeps a failure of the main list', async () 
   expect(column().getByRole('link', { name: /Build a kite/ })).toBeDefined();
 });
 
-test('no answer brings the row back, of a list asked for before the delete', async () => {
+test('an answer of a list asked for before the delete does not bring the row back', async () => {
   await openPage('/chats/1');
   const drawer = await openDrawer();
   await actFromRow(drawer, 'Build a kite', 'Delete');
@@ -4088,3 +4088,85 @@ test('a question kept after a delete still finds a place for the focus', async (
   await press(question().getByRole('button', { name: 'Keep' }));
   expect(document.activeElement).toBe(messageList());
 });
+
+const DATE_SENTENCE = /This chat was started on/;
+
+/** `Build a kite` as it was started then, and another chat of that name. */
+function kitesOf(startedAt: Date, twinArchivedAt: string | null): ChatSummary[] {
+  const twin = { ...kite, id: '6', archivedAt: twinArchivedAt };
+  return [{ ...kite, createdAt: startedAt.toISOString() }, twin];
+}
+
+function formatted(date: Date, options: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat(undefined, options).format(date);
+}
+
+const thisYear = new Date().getFullYear();
+
+test.each<[string, string, Date, string | null, Intl.DateTimeFormatOptions]>([
+  ['its row', 'in the main list', new Date(thisYear, 0, 3, 14, 5), null, {}],
+  ['its row', 'archived', new Date(2020, 11, 24, 14, 5), createdAt, { year: 'numeric' }],
+  ['the bar', 'archived', new Date(thisYear, 0, 3, 14, 5), createdAt, {}],
+])(
+  'two chats of one name are told apart in the question: from %s, the other one %s',
+  async (from, _, startedAt, twinArchivedAt, yearOption) => {
+    isDesktop = true;
+    const kites = kitesOf(startedAt, twinArchivedAt);
+    api.listChats.mockResolvedValue(ok(kites));
+    await openPage(from === 'the bar' ? '/chats/2' : '/');
+    if (from === 'the bar') await askToDelete();
+    else {
+      hasOpenedMenu = true;
+      const row = document.querySelector('.frame-column a[href="/chats/2"]')?.closest('li');
+      await press(
+        within(row as HTMLElement).getByRole('button', { name: 'Menu for Build a kite' }),
+      );
+      await waitForButton();
+      const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
+      await press(menu.getByRole('button', { name: 'Delete' }));
+    }
+    const day = formatted(startedAt, { day: 'numeric', month: 'long', ...yearOption });
+    const time = formatted(startedAt, { hour: 'numeric', minute: '2-digit' });
+    const sentence = `This chat was started on ${day} at ${time}.`;
+    expect(isToldInQuestion(sentence)).toBe(true);
+
+    // It stands, though the other chat goes and this one gets a name of its own meanwhile.
+    api.listChats.mockResolvedValue(ok([{ ...(kites[0] as ChatSummary), title: 'Kite plans' }]));
+    await lookAtPage();
+    expect(isToldInQuestion(sentence)).toBe(true);
+  },
+);
+
+test.each(['its row', 'the bar'])('a name of its own brings no date: from %s', async (from) => {
+  isDesktop = true;
+  await openPage('/chats/2');
+  if (from === 'the bar') await askToDelete();
+  else await actFromRow(column(), 'Build a kite', 'Delete');
+  expect(question().queryByText(DATE_SENTENCE)).toBeNull();
+
+  // Nor does one come with a list that brings another chat of that name.
+  api.listChats.mockResolvedValue(ok([...chats, { ...kite, id: '6' }]));
+  await lookAtPage();
+  expect(question().queryByText(DATE_SENTENCE)).toBeNull();
+});
+
+test('a second delete is told by the page too', async () => {
+  const widen = widthThatChanges();
+  api.listChats.mockResolvedValue(ok([...chats, { ...bench, archivedAt: null }]));
+  await openPage('/chats/1');
+  const heard = followLines();
+  for (const [name, id] of [
+    ['Oil the bench', '5'],
+    ['Build a kite', '2'],
+  ] as const) {
+    await actFromRow(await openDrawer(), name, 'Delete');
+    const answer = holdDelete(id);
+    await pressDeleteInQuestion();
+    widen(true);
+    await answer(ok(undefined));
+    widen(false);
+    await waitForButton();
+  }
+  const told = ['page', 'Chat deleted', false];
+  expect(heard).toEqual([told, told]);
+}, 10_000);
