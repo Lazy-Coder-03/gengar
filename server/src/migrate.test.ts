@@ -47,10 +47,12 @@ databaseTest('migrations apply once on an empty database', async () => {
     '0005_context_use.sql',
     '0006_files.sql',
     '0007_titles.sql',
+    '0008_facts.sql',
   ]);
   const tables = await tableNames();
   expect(tables).toEqual([
     'chats',
+    'facts',
     'files',
     'messages',
     'reply_events',
@@ -59,7 +61,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     'tool_calls',
   ]);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(7);
+  expect(recorded).toHaveLength(8);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
@@ -80,6 +82,7 @@ databaseTest('the session columns are added to chats that already exist', async 
     '0005_context_use.sql',
     '0006_files.sql',
     '0007_titles.sql',
+    '0008_facts.sql',
   ]);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
@@ -123,6 +126,7 @@ databaseTest('the text position is added to tool calls that already exist', asyn
     '0005_context_use.sql',
     '0006_files.sql',
     '0007_titles.sql',
+    '0008_facts.sql',
   ]);
   const after = await pool.query('select * from tool_calls order by id');
   expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, text_position: 0 })));

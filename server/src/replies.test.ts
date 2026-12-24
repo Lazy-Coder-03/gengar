@@ -67,6 +67,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
   const replies = new Map<string, SavedReply>();
   const sessionIds = new Map<string, string>([['1', '']]);
   let earlier: EarlierMessage[] = [];
+  let facts: string[] = [];
   const toolCalls: SavedToolCall[] = [];
   const calls: string[] = [];
   const finished: FinishInput[] = [];
@@ -116,6 +117,9 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
     addEarlier(...messages: EarlierMessage[]) {
       earlier = messages;
     },
+    addFacts(...texts: string[]) {
+      facts = texts;
+    },
     addChat(chatId: string, sessionId = '') {
       sessionIds.set(chatId, sessionId);
     },
@@ -126,7 +130,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       for (const [replyId, reply] of replies) {
         if (reply.chatId === chatId && reply.sendId === sendId) {
           const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
-          return { ...known, earlier: [], files: [], isRepeat: true };
+          return { ...known, earlier: [], facts: [], files: [], isRepeat: true };
         }
       }
       for (const [replyId, reply] of replies) {
@@ -137,7 +141,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       const replyId = String(replies.size + 1);
       replies.set(replyId, { chatId, sendId, text: '', status: 'running', events: [] });
       const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
-      return { ...known, earlier, files: [], isRepeat: false };
+      return { ...known, earlier, facts, files: [], isRepeat: false };
     },
     async startCompaction(chatId: string) {
       await write('startCompaction');
@@ -1108,6 +1112,37 @@ The user's new message:
 What's her name?`,
   );
   await vi.runAllTimersAsync();
+});
+
+test('a new session is told the lasting facts before everything else', async () => {
+  const store = createMemoryStore();
+  store.addFacts('My cat is called Pepper', 'Answers in short sentences');
+  const model = createScriptedModel();
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  store.addEarlier({ role: 'user', text: 'Hello', fileNames: [] });
+  await replies.start({ chatId: '1', text: 'And now?', sendId: 'send-2' });
+  await vi.runAllTimersAsync();
+  const facts = `Lasting facts and decisions the user has saved:
+- My cat is called Pepper
+- Answers in short sentences`;
+  expect(model.calls.map(({ text }) => text)).toEqual([
+    `${facts}
+
+The user's new message:
+
+Hello`,
+    `${facts}
+
+This chat goes on from these earlier messages:
+
+User: Hello
+
+The user's new message:
+
+And now?`,
+  ]);
 });
 
 test('without a session the model gets the names of earlier files, not their content', async () => {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Socket } from 'node:net';
 import { Pool, type PoolClient } from 'pg';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { applyMigrations } from './migrate.ts';
 import type { ModelTotals } from './model.ts';
 import {
@@ -9,6 +9,7 @@ import {
   ChatBusyError,
   ChatNotFoundError,
   createStore,
+  FACTS_LIMIT,
   FileNotFreeError,
   FilesTooLargeError,
   MESSAGE_TEXT_FILE_BYTES_LIMIT,
@@ -17,6 +18,7 @@ import {
   SendIdReusedError,
   SHOWN_CHARACTERS,
   type Store,
+  TooManyFactsError,
 } from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
 
@@ -551,6 +553,89 @@ databaseTest('a part name Postgres refuses does not fail the end of a reply', as
   await store.finishReply({ replyId, status: 'done', session, contextUse });
   const messages = await store.readChat(chatId);
   expect(messages?.[1]).toMatchObject({ status: 'done', contextUse: { tokens: 10 } });
+});
+
+databaseTest('facts are kept in order, changed and removed', async () => {
+  expect(await store.listFacts()).toEqual([]);
+  const first = await store.addFact('The cat is called Pepper');
+  const second = await store.addFact('Tea, not coffee');
+  expect(await store.addFact('The cat is called Pepper')).toBe(first);
+  expect(await store.changeFact(first, 'The cat is called Salt')).toBe(true);
+  const createdAt = expect.any(Date);
+  expect(await store.listFacts()).toEqual([
+    { id: first, text: 'The cat is called Salt', createdAt },
+    { id: second, text: 'Tea, not coffee', createdAt },
+  ]);
+  expect(await store.removeFact(first)).toBe(true);
+  expect(await store.removeFact(first)).toBe(false);
+  expect(await store.changeFact(first, 'Gone')).toBe(false);
+  expect(await store.listFacts()).toEqual([{ id: second, text: 'Tea, not coffee', createdAt }]);
+});
+
+databaseTest('the list of facts takes no more than its limit, also from two at once', async () => {
+  for (let number = 1; number < FACTS_LIMIT; number += 1) await store.addFact(`Fact ${number}`);
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query("insert into facts (text) values ('The last one')");
+    const added = store.addFact('One too many').catch((error) => error);
+    // Long enough for an addition that does not wait to be stored.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await other.query('commit');
+    expect(await added).toBeInstanceOf(TooManyFactsError);
+  } finally {
+    other.release();
+  }
+  expect(await store.listFacts()).toHaveLength(FACTS_LIMIT);
+  expect(await store.addFact('Fact 1')).toEqual(expect.any(String));
+});
+
+databaseTest('a fact with half a character is found again by its repeat', async () => {
+  const factId = await store.addFact('Leeks \ud83d');
+  expect(await store.addFact('Leeks \ud83d')).toBe(factId);
+});
+
+databaseTest('a first message does not wait for a fact that is being added', async () => {
+  const chatId = await store.createChat();
+  await store.addFact('Tea, not coffee');
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query("insert into facts (text) values ('Not stored yet')");
+    const added = store.addFact('Waits for its turn');
+    await vi.waitFor(async () => {
+      const { rows } = await pool.query(
+        "select 1 from pg_locks where relation = 'facts'::regclass and not granted",
+      );
+      expect(rows).toHaveLength(1);
+    });
+    const start = store.startReply(messageIn(chatId));
+    const late = new Promise((resolve) => setTimeout(resolve, 1000, 'It waited'));
+    expect(await Promise.race([start, late])).toMatchObject({ facts: ['Tea, not coffee'] });
+    await other.query('commit');
+    await added;
+  } finally {
+    other.release();
+  }
+});
+
+databaseTest('only a new session is given the facts', async () => {
+  const chatId = await store.createChat();
+  await store.addFact('Tea, not coffee');
+  await store.addFact('The cat is called Pepper');
+  const facts = ['Tea, not coffee', 'The cat is called Pepper'];
+  const input = messageIn(chatId);
+  const first = await store.startReply(input);
+  expect(first.facts).toEqual(facts);
+  expect((await store.startReply(input)).facts).toEqual([]);
+  const session = { sessionId: 'session-1', totals };
+  await store.finishReply({ replyId: first.replyId, status: 'done', session });
+
+  const second = await store.startReply(messageIn(chatId));
+  expect(second.facts).toEqual([]);
+  await store.finishReply({ replyId: second.replyId, status: 'done', session });
+  await store.clearChat(chatId);
+  expect((await store.startReply(messageIn(chatId))).facts).toEqual(facts);
 });
 
 databaseTest('a title is asked for until the chat has one', async () => {

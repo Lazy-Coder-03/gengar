@@ -55,3 +55,5 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-24 | A title is made after the chat's first whole reply, from the start of the first message and of that reply | A first message such as "hi" or a photo alone does not say what the chat is about |
 | 2026-12-24 | A title call runs through the Agent SDK with its own instructions and no saved session, one at a time | The key check and the cost count hold for it as for a reply, and each call is a process of about 150 MB |
 | 2026-12-24 | The cost of a call beside the chats is saved in `side_calls` | The credit counts it, and a chat's replies keep only their own cost |
+| 2026-12-24 | The lasting facts go before the first message of a session, not into the system prompt | A change to the system prompt throws away the whole cache of every chat. A running chat hears of a change only after a clear |
+| 2026-12-24 | At most 50 lasting facts of at most 300 characters | Every new session pays for the whole list, at most about 4,000 tokens |
