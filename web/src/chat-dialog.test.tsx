@@ -1,0 +1,314 @@
+import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { StrictMode, useState } from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { ChatDialog } from './chat-dialog.tsx';
+
+const onClose = vi.fn();
+const onPress = vi.fn();
+const onPressBehind = vi.fn();
+const onKeyBehind = vi.fn();
+
+// jsdom has no modal dialog: these do what the browser does that the dialog relies on.
+beforeEach(() => {
+  vi.useFakeTimers();
+  // Later than any press of the test before.
+  vi.advanceTimersByTime(10_000);
+  HTMLDialogElement.prototype.showModal = function show() {
+    this.open = true;
+    this.querySelector('button')?.focus();
+  };
+  HTMLDialogElement.prototype.close = function hide() {
+    if (!this.open) return;
+    this.open = false;
+    setTimeout(() => this.dispatchEvent(new Event('close')));
+  };
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+});
+
+type PageProps = {
+  canClose?: boolean;
+  hasOpener?: boolean;
+  staysOpen?: boolean;
+};
+
+// The dialog is taken away as it closes when `isTakenAway` is set, and else stays in the page.
+function Page({
+  canClose,
+  hasOpener = true,
+  staysOpen = false,
+  isTakenAway = false,
+}: PageProps & { isTakenAway?: boolean }) {
+  const [open, setOpen] = useState(false);
+  function close() {
+    onClose();
+    if (!staysOpen) setOpen(false);
+  }
+  return (
+    <>
+      {hasOpener && (
+        <button type="button" onClick={() => setOpen(true)}>
+          Open
+        </button>
+      )}
+      <button type="button" onClick={onPressBehind} onKeyDown={onKeyBehind}>
+        Behind
+      </button>
+      <a href="#elsewhere">The garden page</a>
+      <textarea aria-label="Field" />
+      {(open || !isTakenAway) && (
+        <ChatDialog
+          open={open}
+          label="Kite plans"
+          role="alertdialog"
+          describedBy="what-goes"
+          canClose={canClose}
+          focusAfterClose={() => screen.getByRole('textbox', { name: 'Field' })}
+          className="chat-question"
+          onClose={close}
+        >
+          <p id="what-goes">Its messages go.</p>
+          <button type="button" onClick={onPress}>
+            Inside
+          </button>
+          <button type="button" onClick={close}>
+            Done
+          </button>
+        </ChatDialog>
+      )}
+    </>
+  );
+}
+
+function button(name: string) {
+  return screen.getByRole('button', { name });
+}
+
+function dialog() {
+  return document.querySelector('dialog') as HTMLDialogElement;
+}
+
+function pass(milliseconds: number) {
+  act(() => vi.advanceTimersByTime(milliseconds));
+}
+
+function openDialog(props: PageProps & { isTakenAway?: boolean } = {}) {
+  const view = render(<Page {...props} />, { wrapper: StrictMode });
+  button('Open').focus();
+  fireEvent.click(button('Open'));
+  return view;
+}
+
+function openDialogAndWait(props?: PageProps & { isTakenAway?: boolean }) {
+  const view = openDialog(props);
+  pass(400);
+  return view;
+}
+
+// What the browser does on Escape and on a phone's Back.
+function askToClose() {
+  const isAllowed = fireEvent(dialog(), new Event('cancel', { cancelable: true }));
+  if (isAllowed) dialog().close();
+  pass(0);
+}
+
+test('it is a modal dialog with its name and description', () => {
+  const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+  render(<Page />);
+  expect(showModal).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+
+  fireEvent.click(button('Open'));
+  expect(showModal).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('alertdialog', { name: 'Kite plans' })).toBe(dialog());
+  expect(dialog().getAttribute('aria-describedby')).toBe('what-goes');
+  expect([...dialog().classList]).toEqual(['chat-dialog', 'chat-question']);
+});
+
+test('the focus comes back to the button that opened it', () => {
+  openDialogAndWait();
+  expect(document.activeElement).toBe(button('Inside'));
+  fireEvent.click(button('Done'));
+  expect(dialog().open).toBe(false);
+  expect(document.activeElement).toBe(button('Open'));
+});
+
+test('the focus goes where it is told when the button is gone', () => {
+  const { rerender } = openDialogAndWait();
+  rerender(<Page hasOpener={false} />);
+  fireEvent.click(button('Done'));
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Field' }));
+});
+
+test('the focus goes where it is told when the button takes none any more', () => {
+  openDialogAndWait();
+  button('Open').setAttribute('disabled', '');
+  fireEvent.click(button('Done'));
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Field' }));
+});
+
+test('the focus goes where it is told when no button had it, as after a tap in Safari', () => {
+  render(<Page />);
+  fireEvent.click(button('Open'));
+  pass(400);
+  fireEvent.click(button('Done'));
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Field' }));
+});
+
+test('the focus comes back when the dialog is taken out of the page', () => {
+  openDialogAndWait({ isTakenAway: true });
+  fireEvent.click(button('Done'));
+  expect(dialog()).toBeNull();
+  expect(document.activeElement).toBe(button('Open'));
+});
+
+test('Escape and the scrim close it', () => {
+  openDialogAndWait();
+  askToClose();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(button('Open'));
+
+  pass(400);
+  fireEvent.click(button('Open'));
+  pass(400);
+  // The scrim is the dialog's own backdrop, so the press lands on the dialog itself.
+  fireEvent.click(dialog());
+  expect(dialog().open).toBe(false);
+  pass(400);
+  expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ['left of it', 99, 250, true],
+  ['right of it', 300, 250, true],
+  ['above it', 200, 199, true],
+  ['below it', 200, 300, true],
+  ['on its first corner', 100, 200, false],
+  ['on its last corner', 299, 299, false],
+])('a press %s is told from one on its own edge', (_, clientX, clientY, closes) => {
+  openDialogAndWait();
+  vi.spyOn(dialog(), 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 200, 100));
+  fireEvent.click(dialog(), { clientX, clientY });
+  expect(dialog().open).toBe(!closes);
+});
+
+test('a press on what stands in it leaves it open', () => {
+  openDialogAndWait();
+  fireEvent.click(screen.getByText('Its messages go.'));
+  expect(dialog().open).toBe(true);
+});
+
+test('nothing closes it while it may not close', () => {
+  openDialogAndWait({ canClose: false });
+  askToClose();
+  fireEvent.click(dialog());
+  expect(dialog().open).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+  // Chrome closes on a second Escape without asking, unless the key itself is stopped.
+  expect(fireEvent.keyDown(button('Inside'), { key: 'Escape' })).toBe(false);
+  expect(fireEvent.keyDown(button('Inside'), { key: 'Tab' })).toBe(true);
+});
+
+test('Escape is left to the browser while it may close', () => {
+  openDialogAndWait();
+  expect(fireEvent.keyDown(button('Inside'), { key: 'Escape' })).toBe(true);
+});
+
+test('a close by the browser is reported', () => {
+  openDialogAndWait({ canClose: false, staysOpen: true });
+  dialog().close();
+  pass(0);
+  expect(onClose).toHaveBeenCalledTimes(1);
+  // Whoever shows it may leave `open` set, and a tap still falls behind it.
+  fireEvent.click(button('Behind'));
+  expect(onPressBehind).not.toHaveBeenCalled();
+});
+
+test('a close that is reported after it opened again is ignored', () => {
+  openDialogAndWait();
+  fireEvent(dialog(), new Event('close'));
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test('a second tap within 400 ms presses nothing in it', () => {
+  openDialog();
+  pass(399);
+  fireEvent.click(button('Inside'));
+  fireEvent.click(dialog());
+  expect(onPress).not.toHaveBeenCalled();
+  expect(dialog().open).toBe(true);
+  pass(1);
+  fireEvent.click(button('Inside'));
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['stays in the page', false],
+  ['is taken out of the page', true],
+])('a tap within 400 ms of its close presses nothing behind it when it %s', (_, isTakenAway) => {
+  openDialogAndWait({ isTakenAway });
+  fireEvent.click(button('Done'));
+  pass(399);
+  fireEvent.click(button('Behind'));
+  fireEvent.click(button('Open'));
+  expect(onPressBehind).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  pass(1);
+  fireEvent.click(button('Behind'));
+  expect(onPressBehind).toHaveBeenCalledTimes(1);
+});
+
+test('a dropped click on a link loads nothing', () => {
+  openDialogAndWait();
+  fireEvent.click(button('Done'));
+  const link = screen.getByRole('link', { name: 'The garden page' });
+  expect(fireEvent.click(link)).toBe(false);
+  pass(400);
+  expect(fireEvent.click(link)).toBe(true);
+});
+
+// A browser clicks a button with each Enter that is not prevented, a held one again and again.
+function pressEnter(target: HTMLElement, isHeld: boolean) {
+  const enter = createEvent.keyDown(target, { key: 'Enter', repeat: isHeld });
+  if (fireEvent(target, enter)) fireEvent.click(target);
+}
+
+test('a held Enter presses nothing', () => {
+  openDialogAndWait();
+  // Held since it pressed the opener.
+  pressEnter(button('Inside'), true);
+  expect(onPress).not.toHaveBeenCalled();
+
+  pressEnter(button('Inside'), false);
+  pressEnter(button('Inside'), true);
+  expect(onPress).toHaveBeenCalledTimes(1);
+
+  pressEnter(button('Done'), false);
+  pass(400);
+  pressEnter(button('Behind'), true);
+  expect(onPressBehind).not.toHaveBeenCalled();
+  // The message box sends with the key itself, not with a click.
+  expect(onKeyBehind).not.toHaveBeenCalled();
+});
+
+test('a key that goes down after the close counts, also held', () => {
+  openDialogAndWait();
+  fireEvent.click(button('Done'));
+  pass(400);
+  pressEnter(button('Behind'), false);
+  pressEnter(button('Behind'), true);
+  expect(onPressBehind).toHaveBeenCalledTimes(2);
+});
+
+test('a held Escape or Space goes no further than the dialog, and other keys do', () => {
+  openDialogAndWait();
+  fireEvent.click(button('Done'));
+  const field = screen.getByRole('textbox', { name: 'Field' });
+  expect(fireEvent.keyDown(field, { key: 'Escape', repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(field, { key: ' ', repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(field, { key: 'Backspace', repeat: true })).toBe(true);
+});
