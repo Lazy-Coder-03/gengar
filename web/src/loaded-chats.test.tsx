@@ -525,6 +525,16 @@ test('a list read while a move was asked for is read again after it', async () =
   expect(result.current.moves).toEqual({});
 });
 
+test('an archive of a chat that the archive has already leaves it there', async () => {
+  const { answer, answerMove, archive, result } = setUp();
+  await answer(0, loaded(archived(shed)));
+  archive('3');
+  expect(result.current).toMatchObject({ chats: [], archivedChats: [archived(shed)] });
+  await answerMove(0, done);
+  expect(ids(result.current.archivedChats)).toEqual(['3']);
+  expect(result.current.moves).toEqual({});
+});
+
 test('a list that shows the chat put back elsewhere ends the archive', async () => {
   const { answer, answerMove, archive, reload, result } = setUp();
   await answer(0, loaded(garden));
@@ -682,17 +692,17 @@ async function playInRandomOrder(seed: number, elsewhere: boolean) {
 
   function doSomething() {
     const chatId = String(1 + random(4));
-    const choice = random(elsewhere ? 15 : 13);
+    const choice = random(elsewhere ? 17 : 15);
     if (choice < 2) result.current.archive(chatId);
     else if (choice < 4) result.current.putBack(chatId);
     else if (choice < 5) result.current.reload();
     else if (choice < 6) result.current.settleMoves();
-    else if (choice < 7) leaveAndReturn();
-    else if (choice < 8) sendMessage(chatId);
-    else if (choice < 9) onItsWay[random(onItsWay.length || 1)]?.arrive();
-    else if (choice < 12) take()?.answer();
-    else if (choice < 13) loseOne();
-    else if (choice < 14) server.change(chatId, random(2) === 0);
+    else if (choice < 7) sendMessage(chatId);
+    else if (choice < 10) onItsWay[random(onItsWay.length || 1)]?.arrive();
+    else if (choice < 13) take()?.answer();
+    else if (choice < 14) loseOne();
+    else if (choice < 15) leaveAndReturn();
+    else if (choice < 16) server.change(chatId, random(2) === 0);
     else if (random(4) === 0) chats.delete(chatId);
   }
 
@@ -705,7 +715,9 @@ async function playInRandomOrder(seed: number, elsewhere: boolean) {
     if (elsewhere) late.push(request);
   }
 
-  for (let step = 0; step < 40; step += 1) {
+  // A short play ends with little read after its last move.
+  const steps = 1 + random(40);
+  for (let step = 0; step < steps; step += 1) {
     const before = { ...listsNow(), moves: result.current.moves };
     await act(async () => doSomething());
     const { main, archive } = listsNow();
@@ -716,20 +728,11 @@ async function playInRandomOrder(seed: number, elsewhere: boolean) {
     expect(asked.toSorted(), note).toEqual(asking.toSorted());
     // A chat with a move stays in the list it was in, and no chat is in both.
     const held = Object.keys(moves).filter((chatId) => before.moves[chatId]);
-    expect(
-      main.filter((id) => held.includes(id) && before.archive.includes(id)),
-      note,
-    ).toEqual([]);
-    expect(
-      archive.filter((id) => held.includes(id) && before.main.includes(id)),
-      note,
-    ).toEqual([]);
-    const wereListed = [...before.main, ...before.archive].filter((id) => held.includes(id));
-    expect([...main, ...archive], note).toEqual(expect.arrayContaining(wereListed));
-    expect(
-      main.filter((id) => archive.includes(id)),
-      note,
-    ).toEqual([]);
+    const heldInMain = before.main.filter((id) => held.includes(id));
+    const heldInArchive = before.archive.filter((id) => held.includes(id));
+    expect(main, note).toEqual(expect.arrayContaining(heldInMain));
+    expect(archive, note).toEqual(expect.arrayContaining(heldInArchive));
+    expect(new Set([...main, ...archive]).size, note).toBe(main.length + archive.length);
   }
 
   await answerAll();
