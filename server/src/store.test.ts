@@ -493,6 +493,7 @@ databaseTest('a chat is read with its messages in order', async () => {
   await startReply();
 
   const createdAt = expect.any(Date);
+  const { costUsd: _, ...usage } = totals;
   expect(await store.readChat(chatId)).toEqual([
     {
       id: expect.any(String),
@@ -503,6 +504,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       model: null,
       effort: null,
       costUsd: null,
+      usage: null,
       contextUse: null,
       lastEventNumber: null,
       sendId: input.sendId,
@@ -518,6 +520,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       model: 'sonnet',
       effort: 'medium',
       costUsd: totals.costUsd,
+      usage,
       contextUse,
       lastEventNumber: 2,
       sendId: null,
@@ -536,6 +539,25 @@ databaseTest('a part name Postgres refuses does not fail the end of a reply', as
   await store.finishReply({ replyId, status: 'done', session, contextUse });
   const messages = await store.readChat(chatId);
   expect(messages?.[1]).toMatchObject({ status: 'done', contextUse: { tokens: 10 } });
+});
+
+databaseTest('the cost since a moment is that of the replies that ended from then on', async () => {
+  const chatId = await store.createChat();
+  expect(await store.readCostSince(new Date(0))).toBe(0);
+  const replyIds: string[] = [];
+  for (const [index, costUsd] of [0.1, 0.3, 0.6].entries()) {
+    const replyId = await startReplyIn(chatId);
+    const grown = { sessionId: 'session-1', totals: { ...totals, costUsd } };
+    await store.finishReply({ replyId, status: index === 1 ? 'stopped' : 'done', session: grown });
+    replyIds.push(replyId);
+  }
+  await startReplyIn(chatId);
+  const start = new Date('2026-12-01T00:00:00Z');
+  const setEnd = 'update messages set finished_at = $2 where id = $1';
+  await pool.query(setEnd, [replyIds[0], new Date('2026-11-30T23:59:59.999Z')]);
+  await pool.query(setEnd, [replyIds[1], start]);
+  expect(await store.readCostSince(start)).toBeCloseTo(0.5, 10);
+  expect(await store.readCostSince(new Date(0))).toBeCloseTo(0.6, 10);
 });
 
 databaseTest('a message stored without a sendId is read with null', async () => {

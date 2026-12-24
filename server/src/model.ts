@@ -11,6 +11,9 @@ import type {
   SDKUserMessageReplay,
 } from '@anthropic-ai/claude-agent-sdk';
 
+// Each message reads the whole chat again, so this bounds what one costs. The agent compacts by
+// itself a little below it, and left alone only near a million tokens.
+const COMPACT_WINDOW_TOKENS = 200_000;
 const CONTEXT_LIMIT_MILLISECONDS = 1_000;
 const STOP_LIMIT_MILLISECONDS = 5000;
 
@@ -233,7 +236,7 @@ function agentOptions(
     tools: [],
     settingSources: [],
     strictMcpConfig: true,
-    settings: { promptCacheTtl: '1h' },
+    settings: { promptCacheTtl: '1h', autoCompactWindow: COMPACT_WINDOW_TOKENS },
     systemPrompt: { type: 'custom', prompt: SYSTEM_PROMPT, snapshot: true },
     // A chat message is sent as written: `@path` reads no file and `/name` runs no command.
     verbatimPrompts: !call.isCompaction,
@@ -418,8 +421,8 @@ export const SCRIPTED_USAGE: ModelTotals = {
 
 const SCRIPTED_CONTEXT_USE: ContextUse = {
   tokens: 11_000,
-  limitTokens: 400_000,
-  compactsAtTokens: 367_000,
+  limitTokens: 200_000,
+  compactsAtTokens: 167_000,
   parts: [
     { name: 'System prompt', tokens: 1_000 },
     { name: 'Messages', tokens: 10_000 },

@@ -302,7 +302,7 @@ test('passes the fixed options and a four-variable environment', async () => {
     settingSources: [],
     strictMcpConfig: true,
     verbatimPrompts: true,
-    settings: { promptCacheTtl: '1h' },
+    settings: { promptCacheTtl: '1h', autoCompactWindow: 200_000 },
     systemPrompt: { type: 'custom', prompt: expect.stringMatching(/\S/), snapshot: true },
     includePartialMessages: true,
     title: 'Gengar chat',
@@ -324,6 +324,28 @@ test('passes the fixed options and a four-variable environment', async () => {
     systemPrompt: resumed?.systemPrompt,
   });
   expect(fresh).not.toHaveProperty('resume');
+});
+
+test('what the cache depends on is the same in every turn, at any time, for any model', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { query, optionsSeen } = createFakeQuery(async function* () {
+    yield successResult;
+  });
+  const model = agentModelWith(query);
+  const calls = [
+    { time: '2026-12-24T05:00:00Z', call: callWith() },
+    { time: '2027-03-01T17:30:00Z', call: callWith({ sessionId: 'session-1', text: 'Later' }) },
+    { time: '2027-03-02T00:00:00Z', call: callWith({ model: 'haiku', effort: 'max' }) },
+  ];
+  for (const { time, call } of calls) {
+    vi.setSystemTime(time);
+    await readReply(model, call);
+  }
+  const [first, ...others] = optionsSeen.map(({ systemPrompt, tools, settings }) =>
+    JSON.stringify({ systemPrompt, tools, settings }),
+  );
+  expect(first).toContain('You are Gengar');
+  expect(others).toEqual([first, first]);
 });
 
 test("ignores key and token variables of the server's own environment", async () => {

@@ -16,6 +16,8 @@ export type ChatMessage = {
   model: string | null;
   effort: string | null;
   costUsd: number | null;
+  /** The tokens of the reply's model calls together. The input is in three parts. */
+  usage: Omit<ModelTotals, 'costUsd'> | null;
   /** What the model's session held at the end of the reply. */
   contextUse: ContextUse | null;
   /** The last event already in `text` and `toolCalls`. */
@@ -91,6 +93,8 @@ export class ChatBusyError extends Error {
 export class ReplyEndedError extends Error {}
 export class SendIdReusedError extends Error {}
 export class NothingToCompactError extends Error {}
+/** Its message is for the page. */
+export class PaidCallRefusedError extends Error {}
 
 // One new message can be as long.
 const EARLIER_CHARACTERS = 100_000;
@@ -104,6 +108,8 @@ export type Store = {
     sendId: string;
     model: string;
     effort: string;
+    /** Why no paid call may start. A repeat is answered all the same. */
+    refusal?: string;
   }): Promise<{
     userMessageId: string;
     replyId: string;
@@ -116,7 +122,10 @@ export type Store = {
    * Stores a running reply without a user message. It has the model and effort of the reply before
    * it, because another model would read the whole session again at full price.
    */
-  startCompaction(chatId: string): Promise<ModelChoice & { replyId: string; sessionId: string }>;
+  startCompaction(
+    chatId: string,
+    refusal?: string,
+  ): Promise<ModelChoice & { replyId: string; sessionId: string }>;
   /** Ends the chat's session and marks the place. Every message stays. */
   clearChat(chatId: string): Promise<void>;
   appendReplyText(replyId: string, text: string): Promise<number>;
@@ -142,6 +151,8 @@ export type Store = {
   markRunningRepliesInterrupted(): Promise<number>;
   listChats(): Promise<ChatSummary[]>;
   readChat(chatId: string): Promise<ChatMessage[] | undefined>;
+  /** What the replies that ended since then cost, in dollars. */
+  readCostSince(start: Date): Promise<number>;
   readReply(replyId: string): Promise<{ chatId: string; status: ReplyStatus } | undefined>;
   readReplyEvents(replyId: string, after: number): Promise<ReplyEvent[]>;
   readToolCall(toolCallId: string): Promise<ToolCall | undefined>;
@@ -154,7 +165,7 @@ export function createStore(pool: Pool): Store {
       return rows[0].id;
     },
 
-    startReply({ chatId, text, sendId, model, effort }) {
+    startReply({ chatId, text, sendId, model, effort, refusal }) {
       return inTransaction(pool, async (client) => {
         // The lock makes a second start in the same chat wait, and then find this reply running.
         const sessionId = await lockChat(client, chatId);
@@ -177,6 +188,7 @@ export function createStore(pool: Pool): Store {
         }
 
         await refuseBusyChat(client, chatId);
+        if (refusal !== undefined) throw new PaidCallRefusedError(refusal);
         const earlier = sessionId === undefined ? await readEarlierMessages(client, chatId) : [];
         const userMessage = await client.query(
           `insert into messages (chat_id, role, text, send_id)
@@ -194,10 +206,11 @@ export function createStore(pool: Pool): Store {
       });
     },
 
-    startCompaction(chatId) {
+    startCompaction(chatId, refusal) {
       return inTransaction(pool, async (client) => {
         const sessionId = await lockChat(client, chatId);
         await refuseBusyChat(client, chatId);
+        if (refusal !== undefined) throw new PaidCallRefusedError(refusal);
         // The last reply that reached the session: its cost is saved when the session is.
         const last = await client.query(
           `select model, effort, status = 'done' and text = '' and exists (
@@ -319,12 +332,21 @@ export function createStore(pool: Pool): Store {
       }));
     },
 
+    async readCostSince(start) {
+      const { rows } = await pool.query(
+        'select coalesce(sum(cost_usd), 0) as cost from messages where finished_at >= $1',
+        [start],
+      );
+      return Number(rows[0].cost);
+    },
+
     async readChat(chatId) {
       const chat = await pool.query('select id from chats where id = $1', [chatId]);
       if (!chat.rows[0]) return undefined;
       // One statement, so a reply's text, event number and tool calls are from the same moment.
       const messages = await pool.query(
-        `select id, role, text, status, error, model, effort, cost_usd, context_use, send_id, created_at,
+        `select id, role, text, status, error, model, effort, cost_usd, input_tokens, output_tokens,
+           cache_read_tokens, cache_write_tokens, context_use, send_id, created_at,
            case when role = 'assistant' then event_count end as last_event_number,
            (select coalesce(json_agg(summary order by summary.id::bigint), '[]')
             from (
@@ -343,6 +365,15 @@ export function createStore(pool: Pool): Store {
         model: row.model,
         effort: row.effort,
         costUsd: row.cost_usd === null ? null : Number(row.cost_usd),
+        usage:
+          row.cost_usd === null
+            ? null
+            : {
+                inputTokens: row.input_tokens,
+                outputTokens: row.output_tokens,
+                cacheReadTokens: row.cache_read_tokens,
+                cacheWriteTokens: row.cache_write_tokens,
+              },
         contextUse: row.context_use,
         lastEventNumber: row.last_event_number,
         sendId: row.send_id,

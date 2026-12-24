@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import {
   configDirectoryFrom,
+  creditSettingsFrom,
   databaseUrlFrom,
   portFrom,
   replyPauseMillisecondsFrom,
@@ -47,6 +48,24 @@ test.each([undefined, '', 'agent', './agent'])('config folder "%s" is refused', 
   expect(() => configDirectoryFrom(value)).toThrow(
     'GENGAR_CONFIG_DIRECTORY must be set to an absolute folder path',
   );
+});
+
+test('the credit has a default size and first day', () => {
+  expect(creditSettingsFrom({})).toEqual({ sizeUsd: 200, cycleDay: 1 });
+  const set = { GENGAR_CREDIT_USD: '49.5', GENGAR_CREDIT_CYCLE_DAY: '28' };
+  expect(creditSettingsFrom(set)).toEqual({ sizeUsd: 49.5, cycleDay: 28 });
+});
+
+test.each([
+  ['GENGAR_CREDIT_USD', ''],
+  ['GENGAR_CREDIT_USD', '-5'],
+  ['GENGAR_CREDIT_USD', '$200'],
+  ['GENGAR_CREDIT_CYCLE_DAY', ''],
+  ['GENGAR_CREDIT_CYCLE_DAY', '0'],
+  ['GENGAR_CREDIT_CYCLE_DAY', '29'],
+  ['GENGAR_CREDIT_CYCLE_DAY', '1.5'],
+])('%s "%s" is refused', (name, value) => {
+  expect(() => creditSettingsFrom({ [name]: value })).toThrow(name);
 });
 
 test('without a set pause replies come at once', () => {
