@@ -149,6 +149,9 @@ wait_for_service
 read_service_log
 check "the server runs with commands off" says "$commands_off"
 pid=$(systemctl show gengar --property MainPID --value)
+setup --dry-run
+check "a dry run lists the restart" says "would: start the service with the current release and settings"
+check "and does not restart it" [ "$(systemctl show gengar --property MainPID --value)" = "$pid" ]
 setup
 check "it makes the work folder, restarts the service and changes nothing else" says "2 changes made."
 check "the service is a new process" [ "$(systemctl show gengar --property MainPID --value)" != "$pid" ]

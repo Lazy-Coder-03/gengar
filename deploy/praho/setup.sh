@@ -38,6 +38,7 @@ done
 
 owner='' commit='' release='' previous_release='' new_unit=''
 temporary_paths=()
+restart_needed=no
 
 clean_up() {
   local path
@@ -49,6 +50,7 @@ trap clean_up EXIT
 
 # On disk, so a run that stops halfway still leads to a restart by the next one.
 note_restart() {
+  restart_needed=yes
   [[ $dry_run == yes ]] || touch "$restart_marker"
 }
 
@@ -316,7 +318,7 @@ start_service() {
     echo "The service is not started or restarted: $problem. Correct that, then run this again."
     return
   fi
-  if [[ -e $restart_marker ]] || ! systemctl is-active --quiet gengar; then
+  if [[ $restart_needed == yes || -e $restart_marker ]] || ! systemctl is-active --quiet gengar; then
     change "start the service with the current release and settings" restart_service
     delete_old_releases
   fi
