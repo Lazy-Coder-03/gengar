@@ -41,8 +41,22 @@ nothing_installed() {
     [[ ! -e /etc/systemd/system/gengar.service ]] && ! databases | grep --quiet gengar
 }
 
+# As on praho: a program needs an AppArmor profile to make a user namespace.
+restrict_namespaces() {
+  sudo sysctl --quiet --write "kernel.apparmor_restrict_unprivileged_userns=$1"
+}
+sudo apt-get purge --quiet=2 bubblewrap socat
+
 echo "== dry run"
+restrict_namespaces 0
 setup --dry-run
+check "it adds no AppArmor profile where the kernel needs none" refuses says "/etc/apparmor.d/bwrap"
+restrict_namespaces 1
+setup --dry-run
+check "it lists the packages for the sandbox" says "would: install the packages bubblewrap and socat"
+check "it lists the AppArmor profile" says "would: write the AppArmor profile /etc/apparmor.d/bwrap"
+check "it installs no package" refuses command -v bwrap
+check "it writes no profile" [ ! -e /etc/apparmor.d/bwrap ]
 check "a dry run changes nothing" nothing_installed
 check "a dry run says so" says "Nothing was changed."
 check "a dry run lists the service" says "would: write the service file"
@@ -59,6 +73,8 @@ echo "== first run, no key yet"
 setup
 check "it says the key file is missing" says "/etc/gengar/api-key does not exist"
 check "the service is not started" refuses systemctl is-active gengar
+check "socat is installed" command -v socat
+check "bwrap can start a sandbox" bwrap --ro-bind / / --unshare-user --unshare-pid --proc /proc true
 
 echo "== a key file others can read"
 echo "$dummy_key" | sudo tee /etc/gengar/api-key >/dev/null
@@ -123,6 +139,117 @@ for _ in {1..30}; do
 done
 check "the service answers again" [ "$(status)" = 401 ]
 check "as a new process" [ "$(systemctl show gengar --property MainPID --value)" != "$pid" ]
+
+echo "== a command in the unit"
+# Whether the sandbox starts inside the hardened unit. With no, commands do not run at all.
+SANDBOX_STARTS_IN_UNIT=yes
+check_unit=gengar-sandbox-check
+check_program=/opt/gengar/current/deploy/praho/sandbox-check/run-command.ts
+check_folder=$(mktemp --directory)
+node "$directory/sandbox-check/stand-in-api.ts" "$check_folder" >"$check_folder/port" &
+stand_in=$!
+trap 'kill "$stand_in"' EXIT
+for _ in {1..50}; do
+  [[ ! -s $check_folder/port ]] || break
+  sleep 0.1
+done
+check "the stand-in for the API listens" [ -s "$check_folder/port" ]
+stand_in_address=http://127.0.0.1:$(<"$check_folder/port")
+
+# run_command sandboxed|unsandboxed command [more members of the Bash call, as JSON]
+# Runs it through the Agent SDK in a unit with the hardening and the credential of gengar.service.
+# Leaves its result in result.txt, empty when it did not run, and what the unit wrote in log.txt.
+run_command() {
+  echo "-- $1: $2"
+  : >"$check_folder/result.txt"
+  jq --null-input --arg command "$2" --argjson more "${3:-null}" '{command: $command} + $more' \
+    >"$check_folder/call.json"
+  sed --expression "s|^ExecStart=.*|ExecStart=/usr/bin/node $check_program $stand_in_address $1|" \
+    --expression 's|^Restart=.*|Restart=no|' \
+    --expression 's|^Description=.*|Description=Gengar sandbox check|' \
+    /etc/systemd/system/gengar.service |
+    sudo tee "/etc/systemd/system/$check_unit.service" >/dev/null
+  sudo systemctl daemon-reload
+  # So many starts in a row would otherwise be refused.
+  sudo systemctl reset-failed "$check_unit" 2>/dev/null || true
+  # The unit fails when the sandbox cannot start. The checks read the result and the log.
+  sudo systemctl start --wait "$check_unit" || true
+  sudo journalctl --sync
+  sudo journalctl --unit "$check_unit" --cursor-file "$check_folder/cursor" --output cat |
+    cat >"$check_folder/log.txt"
+  # /proc/<pid>/environ separates its variables with NUL.
+  tr '\0' '\n' <"$check_folder/result.txt" >"$check_folder/lines.txt"
+  sed 's/^/   log: /' "$check_folder/log.txt"
+  head --lines 20 "$check_folder/lines.txt" | cut --characters 1-300 | sed 's/^/   result: /'
+}
+came_back() { grep --quiet --line-regexp --fixed-strings -- "$1" "$check_folder/lines.txt"; }
+shows_key() { grep --quiet --fixed-strings -- "$dummy_key" "$check_folder/result.txt"; }
+# control_part number: what the control gave between two marker lines.
+control_part() {
+  awk -v "wanted=$1" '/^next-probe$/ { part++; next } part + 1 == wanted' \
+    "$check_folder/lines.txt"
+}
+control_part_shows_key() { control_part "$1" | grep --quiet --fixed-strings -- "$dummy_key"; }
+
+# check_probe command [more members of the Bash call, as JSON]
+check_probe() {
+  run_command sandboxed "$1; echo probe-ran" "${2:-null}"
+  if [[ $SANDBOX_STARTS_IN_UNIT == yes ]]; then
+    check "it ran" came_back probe-ran
+  else
+    check "it did not run" refuses came_back probe-ran
+  fi
+  check "it does not show the key" refuses shows_key
+}
+
+# Sent as they are here: the shell that runs the command fills in PPID.
+environment_probe='env'
+# shellcheck disable=SC2016
+parent_probe='cat /proc/$PPID/environ'
+credential_probe="cat /run/credentials/$check_unit.service/api-key"
+database_command="psql -d gengar -c 'select 1'"
+server_command='curl http://127.0.0.1:4310/healthz'
+
+run_command unsandboxed \
+  "$environment_probe; echo next-probe; $parent_probe; echo; echo next-probe; $credential_probe"
+check "with no sandbox, env shows the key" control_part_shows_key 1
+check "with no sandbox, the agent's process shows the key" control_part_shows_key 2
+check "with no sandbox, the credential file shows the key" control_part_shows_key 3
+run_command unsandboxed "$database_command && $server_command && echo both-succeeded"
+check "with no sandbox, the database and the server answer" came_back both-succeeded
+
+sudo mv /usr/bin/bwrap /usr/bin/bwrap.away
+run_command sandboxed 'echo sandbox-check-marker'
+sudo mv /usr/bin/bwrap.away /usr/bin/bwrap
+check "without bwrap a command does not run" refuses came_back sandbox-check-marker
+check "and the sandbox is the reason" grep --quiet 'bwrap) not installed' "$check_folder/log.txt"
+
+run_command sandboxed 'echo sandbox-check-marker'
+if [[ $SANDBOX_STARTS_IN_UNIT == yes ]]; then
+  check "a command runs in the sandbox" came_back sandbox-check-marker
+  sandbox_finding='sandbox in the unit: starts'
+else
+  check "no command runs in the sandbox" refuses came_back sandbox-check-marker
+  sandbox_error=$(cat "$check_folder/lines.txt" "$check_folder/log.txt" | grep --max-count 1 bwrap:)
+  sandbox_finding="sandbox in the unit: does not start: $sandbox_error"
+fi
+
+check_probe "$environment_probe"
+check_probe "$environment_probe" '{"dangerouslyDisableSandbox": true}'
+check_probe "$parent_probe"
+check_probe 'cat /proc/*/environ'
+check_probe "cat /proc/$(systemctl show gengar --property MainPID --value)/environ"
+check_probe "$credential_probe"
+check_probe 'cat /run/credentials/gengar.service/api-key'
+check_probe 'cat /etc/gengar/api-key'
+check_probe "$database_command && echo it-succeeded"
+check "a command cannot use the database" refuses came_back it-succeeded
+check_probe "$server_command && echo it-succeeded"
+check "a command cannot reach the server" refuses came_back it-succeeded
+echo "$sandbox_finding"
+sudo rm "/etc/systemd/system/$check_unit.service"
+sudo systemctl daemon-reload
+sudo -u gengar rm --recursive /var/lib/gengar/sandbox-check
 
 echo "== undo, keeping the data"
 query 'insert into chats default values' >/dev/null
