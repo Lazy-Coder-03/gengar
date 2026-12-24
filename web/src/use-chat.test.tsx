@@ -216,12 +216,13 @@ test('a chat loads its messages', async () => {
   expect(chat.now).toMatchObject({ state: 'loading', chatKey: '7', messages: [], phase: 'idle' });
   expect(server.readChat.ask).toHaveBeenCalledExactlyOnceWith('7');
   const failed = { ...reply('2', '', 'failed'), error: 'The model is busy' };
-  const none = { toolCalls: [], commands: [] };
+  const none = { error: null, toolCalls: [], commands: [] };
+  const busy = { ...none, error: 'The model is busy' };
   await server.readChat.answer(ok([sent('1', 'Leeks?'), failed]));
   expect(chat.now).toMatchObject({ state: 'loaded', phase: 'idle', announcement: '' });
   expect(chat.now.messages).toEqual([
-    { id: '1', role: 'user', text: 'Leeks?', status: null, error: null, ...none },
-    { id: '2', role: 'assistant', text: '', status: 'failed', error: 'The model is busy', ...none },
+    { id: '1', key: '1', role: 'user', text: 'Leeks?', readLength: 6, status: null, ...none },
+    { id: '2', key: '2', role: 'assistant', text: '', readLength: 0, status: 'failed', ...busy },
   ]);
   expect(openStreams()).toHaveLength(0);
   expect(chat.now.sentCount).toBe(0);
@@ -320,13 +321,16 @@ test('text is kept from the first letter and comes back with its chat', async ()
   expect(createDrafts().read('8')).toEqual({ text: 'Rice?' });
 });
 
-test('text stays until accepted', async () => {
+test('a message stands in the chat from the press, and once after the answer', async () => {
   const chat = await openLoaded('7', [sent('1', 'Hello'), reply('2', 'Hi.', 'done')]);
   chat.type('Leeks?');
   await chat.send();
   expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1');
-  expect(chat.now).toMatchObject({ phase: 'sending', canSend: false, sentCount: 0 });
-  expect(placeOf(chat, 'Leeks?')).toBe('box');
+  expect(chat.now).toMatchObject({ phase: 'sending', canSend: false, sentCount: 1, text: '' });
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(shown(chat)).toEqual(['Hello', 'Hi.', 'Leeks?', '']);
+  expect(chat.now.messages[3]).toMatchObject({ role: 'assistant', status: 'running' });
+  expect(chat.now.arrivingKeys).toEqual(chat.now.messages.slice(2).map(({ key }) => key));
   expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
 
   await server.sendMessage.answer(ok('4'));
@@ -378,15 +382,17 @@ test('same sendId for the same text', async () => {
   await server.sendMessage.answer(ok('2'));
 });
 
-test('text typed while a message is on its way stays in the box', async () => {
+test('while a message is on its way, setText changes nothing', async () => {
   const chat = await openLoaded('7');
   chat.type('Leeks?');
   await chat.send();
   chat.type('Rice?');
+  expect(chat.now.text).toBe('');
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
   await server.sendMessage.answer(ok('2'));
   expect(shown(chat)).toEqual(['Leeks?', '']);
-  expect(chat.now.text).toBe('Rice?');
-  expect(createDrafts().read('7')).toEqual({ text: 'Rice?' });
+  expect(chat.now.text).toBe('');
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
 });
 
 test('an accepted send leaves a newer text of another tab alone', async () => {
@@ -428,7 +434,7 @@ test('a new chat is made once', async () => {
   await server.sendMessage.answer(ok('2'));
   expect(server.createChat.ask).toHaveBeenCalledTimes(1);
   expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
-  expect(chat.now).toMatchObject({ state: 'loaded', sentCount: 1 });
+  expect(chat.now).toMatchObject({ state: 'loaded', sentCount: 2 });
   expect(localStorage.getItem('gengar.draft.new')).toBeNull();
 });
 
@@ -679,8 +685,8 @@ test('text typed before the new address comes moves with the chat', async () => 
   chat.type('Leeks?');
   await chat.send();
   await server.createChat.answer(ok('9'));
-  chat.type('And rice?');
   await server.sendMessage.answer(ok('2'));
+  chat.type('And rice?');
   expect(chat.now.text).toBe('And rice?');
   chat.goTo('9');
   expect(chat.now).toMatchObject({ chatKey, text: 'And rice?', phase: 'running' });
@@ -694,7 +700,8 @@ test('the address of a chat just made may come before its message is accepted', 
   await chat.send();
   await server.createChat.answer(ok('9'));
   chat.goTo('9');
-  expect(chat.now).toMatchObject({ phase: 'sending', text: 'Leeks?' });
+  expect(chat.now.phase).toBe('sending');
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
   await server.sendMessage.answer(ok('2'));
   expect(placeOf(chat, 'Leeks?')).toBe('list');
   expect(chat.now.phase).toBe('running');
@@ -724,7 +731,7 @@ test('a lost answer', async () => {
     ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Make ', 'running', 1)]),
   );
   expect(placeOf(chat, 'Leeks?')).toBe('list');
-  expect(chat.now).toMatchObject({ phase: 'running', notice: undefined, sentCount: 1 });
+  expect(chat.now).toMatchObject({ phase: 'running', notice: undefined, sentCount: 2 });
   expect(stream()).toMatchObject({ replyId: '2', after: 1 });
   expect(localStorage.getItem('gengar.draft.7')).toBeNull();
   await wait(60_000);
@@ -738,7 +745,7 @@ test('an earlier message with the same words does not empty the box', async () =
   await chat.send();
   await server.sendMessage.answer(noConnection);
   await server.readChat.answer(ok([...earlier, sent('3', 'Leeks?'), reply('4', 'Pie.', 'done')]));
-  expect(chat.now).toMatchObject({ text: 'Leeks?', sentCount: 0, canSend: true });
+  expect(chat.now).toMatchObject({ text: 'Leeks?', sentCount: 1, canSend: true });
   expect(chat.now.notice).toEqual({ text: NO_CONNECTION_NOTICE });
   expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
   await wait(60_000);
@@ -793,7 +800,7 @@ test('a refusal after a lost answer does not end the look for the message', asyn
   await wait(3_000);
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Soup.', 'done')]));
   expect(placeOf(chat, 'Leeks?')).toBe('list');
-  expect(chat.now).toMatchObject({ phase: 'idle', notice: undefined, sentCount: 1 });
+  expect(chat.now).toMatchObject({ phase: 'idle', notice: undefined, sentCount: 3 });
 
   // The look is over, so the next refusal asks for nothing more.
   chat.type('Rice?');
@@ -827,7 +834,7 @@ test('a lost message shows above the next accepted one', async () => {
   );
   act(() => listener.onText('it.'));
   expect(shown(chat)).toEqual(['Leeks?', 'Soup.', 'Rice?', 'Fry it.']);
-  expect(chat.now).toMatchObject({ phase: 'running', text: '', sentCount: 1 });
+  expect(chat.now).toMatchObject({ phase: 'running', text: '', sentCount: 2 });
   expect(streams).toHaveLength(1);
   await wait(60_000);
   expect(server.readChat.ask).toHaveBeenCalledTimes(3);
@@ -945,7 +952,7 @@ test.each([500, 502, 503, 504])(
       ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Make ', 'running', 1)]),
     );
     expect(placeOf(chat, 'Leeks?')).toBe('list');
-    expect(chat.now).toMatchObject({ phase: 'running', notice: undefined, sentCount: 1 });
+    expect(chat.now).toMatchObject({ phase: 'running', notice: undefined, sentCount: 2 });
   },
 );
 
@@ -1062,7 +1069,7 @@ test('a tried text typed again after another tab wrote a newer one keeps its cha
   await server.createChat.answer(ok('9'));
   changeElsewhere('new', { text: 'Rice?' });
   await server.sendMessage.answer(noConnection);
-  expect(chat.now.text).toBe('Rice?');
+  expect(chat.now.text).toBe('Rice?\nLeeks?');
   chat.type('Leeks?');
   await chat.send();
   expect(server.createChat.ask).toHaveBeenCalledTimes(1);
@@ -1252,15 +1259,29 @@ function changeElsewhere(chatKey: string, draft: Draft) {
   });
 }
 
-test('a text typed during a send is kept over the one of another tab', async () => {
+test('both texts are kept when another tab changed the draft without a word during a send', async () => {
   const chat = await openLoaded('7');
   chat.type('Leeks?');
   await chat.send();
-  changeElsewhere('7', { text: 'typed in another tab' });
-  chat.type('typed here');
-  createDrafts().write('7', { text: 'typed in another tab' });
+  createDrafts().write('7', { text: 'Rice?' });
   await server.sendMessage.answer(refused(503, 'The server is shutting down'));
-  expect(chat.now.text).toBe('typed here');
+  expect(chat.now.text).toBe('Rice?\nLeeks?');
+  expect(chat.now.notice?.text).toMatch(/^Not sent/);
+  expect(shown(chat)).toEqual([]);
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?\nLeeks?' });
+});
+
+test('a message that was not sent is in the box again when another tab emptied it', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  createDrafts().clear('7');
+  await server.sendMessage.answer(refused(400, 'Refused'));
+  expect(placeOf(chat, 'Leeks?')).toBe('box');
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  // The other tab may have emptied it because this very message had arrived.
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Soup.', 'done')]));
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
 });
 
 test('a change elsewhere that leaves nothing new asks for no load', async () => {
@@ -1331,7 +1352,8 @@ test('a 409 for a message that did arrive empties the box without a notice', asy
   await server.sendMessage.answer(refused(409, 'any sentence'));
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'running')]));
   expect(placeOf(chat, 'Leeks?')).toBe('list');
-  expect(chat.now).toMatchObject({ phase: 'running', notice: undefined });
+  // It never left the chat, so it does not come from the box once more.
+  expect(chat.now).toMatchObject({ phase: 'running', notice: undefined, sentCount: 1 });
 });
 
 test('a 409 whose chat cannot be loaded yet is looked at again', async () => {
@@ -1643,10 +1665,10 @@ test('a message just sent stays the same one when its chat is loaded again', asy
   chat.type('Leeks?');
   await chat.send();
   await server.sendMessage.answer(ok('2'));
-  const idsBefore = chat.now.messages.map(({ id }) => id);
+  const keysBefore = chat.now.messages.map(({ key }) => key);
   emit((listener) => listener.onConnection(false));
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Soup.', 'done', 3)]));
-  expect(chat.now.messages.map(({ id }) => id)).toEqual(idsBefore);
+  expect(chat.now.messages.map(({ key }) => key)).toEqual(keysBefore);
 });
 
 test('a chat loaded after the stream came back is not used', async () => {
@@ -2897,7 +2919,7 @@ test('a late accepted send clears its own draft', async () => {
 
   await server.sendMessage.answer(ok('2'));
   expect(localStorage.getItem('gengar.draft.7')).toBeNull();
-  expect(chat.now).toMatchObject({ text: 'Rice?', messages: [], phase: 'idle', sentCount: 0 });
+  expect(chat.now).toMatchObject({ text: 'Rice?', messages: [], phase: 'idle', sentCount: 1 });
   expect(createDrafts().read('8')).toEqual({ text: 'Rice?' });
   expect(openStreams()).toHaveLength(0);
   chat.goTo('7');
@@ -2943,7 +2965,10 @@ test('coming back to a chat finds its send still on the way', async () => {
   await chat.send();
   chat.goTo('8');
   chat.goTo('7');
-  expect(chat.now).toMatchObject({ state: 'loaded', phase: 'sending', text: 'Leeks?' });
+  expect(chat.now).toMatchObject({ state: 'loaded', phase: 'sending', text: '' });
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  // The chat fades in as a whole, and nothing in it slides.
+  expect(chat.now.arrivingKeys).toEqual([]);
   expect(server.readChat.ask.mock.calls).toEqual([['7'], ['8']]);
   await server.sendMessage.answer(ok('4'));
   expect(placeOf(chat, 'Leeks?')).toBe('list');
@@ -2959,7 +2984,8 @@ test('coming back to the new chat while its chat is made makes no second one', a
   chat.goTo('8');
   chat.goTo('6');
   chat.goTo();
-  expect(chat.now).toMatchObject({ chatKey, phase: 'sending', text: 'Leeks?' });
+  expect(chat.now).toMatchObject({ chatKey, phase: 'sending' });
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
   await server.createChat.answer(ok('9'));
   await server.sendMessage.answer(ok('2'));
   expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
@@ -3019,4 +3045,266 @@ test('the count of sent messages goes on over a change of chat', async () => {
   await server.sendMessage.answer(ok('2'));
   chat.goTo('8');
   expect(chat.now.sentCount).toBe(1);
+});
+
+// From the press to the answer and back
+
+type Chat = ReturnType<typeof openChat>;
+
+function keys(chat: Chat) {
+  return chat.now.messages.map(({ key }) => key);
+}
+
+test('a message and its reply keep their keys from the press to the load after the end', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  const keysAtPress = keys(chat);
+  expect(new Set(keysAtPress).size).toBe(2);
+  await server.sendMessage.answer(ok('2'));
+  expect(keys(chat)).toEqual(keysAtPress);
+  // The id is apart from the key: it is the one the server gave.
+  expect(chat.now.messages[1]?.id).toBe('2');
+  emit((listener) => listener.onText('Soup.'));
+  emit((listener) => listener.onCommandWaiting('5'));
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'So', 'running')]));
+  expect(keys(chat)).toEqual(keysAtPress);
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(keys(chat)).toEqual(keysAtPress);
+  expect(shown(chat)).toEqual(['Leeks?', 'Soup.']);
+});
+
+test('the load after the end keeps the keys, and lets a text it only repeats flow on', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  const keysAtPress = keys(chat);
+  await server.sendMessage.answer(ok('2'));
+  emit((listener) => listener.onText('Soup.'));
+  // A reply that asked for a command is read once more at its end.
+  emit((listener) => listener.onCommandWaiting('5'));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Soup.', 'done', 1)]));
+  expect(keys(chat)).toEqual(keysAtPress);
+  expect(chat.now.messages.map(({ id }) => id)).toEqual(['1', '2']);
+  expect(chat.now.messages[1]).toMatchObject({ text: 'Soup.', readLength: 0 });
+});
+
+test('the text of a reply that was read counts as read, and what streams in does not', async () => {
+  const chat = await openLoaded('7', [sent('1', 'Leeks?', 'send-0'), reply('2', 'So', 'running')]);
+  emit((listener) => listener.onText('up.'));
+  expect(chat.now.messages[1]).toMatchObject({ text: 'Soup.', readLength: 2 });
+  emit((listener) => listener.onConnection(false));
+  await server.readChat.answer(
+    ok([sent('1', 'Leeks?', 'send-0'), reply('2', 'Soup. Done.', 'done')]),
+  );
+  expect(chat.now.messages[1]).toMatchObject({ text: 'Soup. Done.', readLength: 11 });
+});
+
+test('a reply that was sent here has no text that was read', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(ok('2'));
+  emit((listener) => listener.onText('Soup.'));
+  expect(chat.now.messages[1]).toMatchObject({ text: 'Soup.', readLength: 0 });
+});
+
+const CONFLICT = refused(409, 'any sentence');
+
+const waysNotSent: [string, (chat: Chat) => Promise<void>][] = [
+  ['no connection', () => server.sendMessage.answer(noConnection)],
+  ['a refusal', () => server.sendMessage.answer(refused(400, 'Refused'))],
+  ['a login that ended', () => server.sendMessage.answer(loginEnded)],
+  [
+    'a conflict, and the chat was read',
+    async () => {
+      await server.sendMessage.answer(CONFLICT);
+      await server.readChat.answer(ok([]));
+    },
+  ],
+  [
+    'a conflict, and the chat could not be read',
+    async () => {
+      await server.sendMessage.answer(CONFLICT);
+      await server.readChat.answer(noConnection);
+    },
+  ],
+  [
+    'an answer after leaving',
+    async (chat) => {
+      chat.goTo('8');
+      await server.readChat.answer(ok([]));
+      await server.sendMessage.answer(refused(400, 'Refused'));
+      chat.goTo('7');
+      await server.readChat.answer(ok([]));
+    },
+  ],
+];
+
+test.each(waysNotSent)(
+  'a message not sent for %s is in the box alone, also after a reload',
+  async (_, answerSend) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send();
+    expect(placeOf(chat, 'Leeks?')).toBe('list');
+    await answerSend(chat);
+    expect(chat.now).toMatchObject({ phase: 'idle', messages: [], arrivingKeys: [] });
+    expect(placeOf(chat, 'Leeks?')).toBe('box');
+    chat.unmount();
+    expect(placeOf(openChat('7'), 'Leeks?')).toBe('box');
+  },
+);
+
+test.each(waysNotSent)(
+  'a message not sent for %s is kept beside a text of another tab',
+  async (_, answerSend) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send();
+    changeElsewhere('7', { text: 'Rice?' });
+    await answerSend(chat);
+    expect(chat.now).toMatchObject({ phase: 'idle', messages: [], text: 'Rice?\nLeeks?' });
+    chat.unmount();
+    expect(openChat('7').now.text).toBe('Rice?\nLeeks?');
+  },
+);
+
+test.each([noConnection, loginEnded, refused(400, 'Refused')])(
+  'a message whose chat could not be made is in the box alone, also after a reload: %j',
+  async (failure) => {
+    const chat = openChat();
+    chat.type('Leeks?');
+    await chat.send();
+    expect(chat.now.state).toBe('new');
+    expect(placeOf(chat, 'Leeks?')).toBe('list');
+    await server.createChat.answer(failure);
+    expect(chat.now).toMatchObject({ state: 'new', phase: 'idle', messages: [] });
+    expect(placeOf(chat, 'Leeks?')).toBe('box');
+    chat.unmount();
+    expect(placeOf(openChat(), 'Leeks?')).toBe('box');
+  },
+);
+
+test('a chat another tab made meanwhile is kept with both texts', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  createDrafts().write('new', { text: 'Rice?', sendId: 'other', chatId: '9' });
+  await server.createChat.answer(noConnection);
+  expect(createDrafts().read('new')).toEqual({ text: 'Rice?\nLeeks?', chatId: '9' });
+  expect(server.readChat.ask).toHaveBeenCalledExactlyOnceWith('9');
+});
+
+test('a message made elsewhere in a chat of its own is put back with that chat', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  createDrafts().write('new', { text: 'Leeks?', sendId: 'send-1', chatId: '9' });
+  await server.createChat.answer(noConnection);
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Soup.', 'done')]));
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
+});
+
+test('two texts of which both arrived leave the box empty', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  createDrafts().write('7', { text: 'Rice?', sendId: 'other' });
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(
+    ok([
+      sent('1', 'Leeks?', 'send-1'),
+      reply('2', 'Soup.', 'done'),
+      sent('3', 'Rice?', 'other'),
+      reply('4', 'Fried.', 'done'),
+    ]),
+  );
+  expect(chat.now).toMatchObject({ text: '', notice: undefined });
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+});
+
+test('a conflict over a message that arrived takes over what another tab wrote', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  const keysAtPress = keys(chat);
+  changeElsewhere('7', { text: 'Rice?' });
+  await server.sendMessage.answer(CONFLICT);
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'running')]));
+  expect(shown(chat)).toEqual(['Leeks?', '']);
+  expect(chat.now).toMatchObject({ text: 'Rice?', sentCount: 1, notice: undefined });
+  expect(keys(chat)).toEqual(keysAtPress);
+});
+
+test('a message taken back fades out for 200 ms, and its reply with it', async () => {
+  const chat = await openLoaded('7', [sent('1', 'Hello'), reply('2', 'Hi.', 'done')]);
+  chat.type('Leeks?');
+  await chat.send();
+  const keysAtPress = keys(chat);
+  await server.sendMessage.answer(refused(400, 'Refused'));
+  expect(shown(chat)).toEqual(['Hello', 'Hi.']);
+  expect(chat.now.takenBack.map(({ key }) => key)).toEqual(keysAtPress.slice(2));
+  await wait(199);
+  expect(chat.now.takenBack).toHaveLength(2);
+  await wait(1);
+  expect(chat.now.takenBack).toEqual([]);
+});
+
+test.each<[string, (chat: Chat) => Promise<void>]>([
+  ['sent again', (chat) => chat.send()],
+  [
+    'found in the chat',
+    () => server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Soup.', 'done')])),
+  ],
+])('a message that is %s while it fades out is shown once', async (_, happen) => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  expect(chat.now.takenBack).toHaveLength(2);
+  await happen(chat);
+  expect(placeOf(chat, 'Leeks?')).toBe('list');
+  expect(chat.now.takenBack).toEqual([]);
+  expect(chat.now.arrivingKeys).toContain('send-1');
+  expect(chat.now.sentCount).toBe(2);
+});
+
+test('sentCount rises at the press and not at the answer', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  expect(chat.now.sentCount).toBe(1);
+  await server.sendMessage.answer(ok('2'));
+  emit((listener) => listener.onText('Soup.'));
+  expect(chat.now.sentCount).toBe(1);
+});
+
+test('another chat opened during a send does not show the message', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  chat.goTo('8');
+  await server.readChat.answer(ok([sent('9', 'of chat 8')]));
+  expect(shown(chat)).toEqual(['of chat 8']);
+  await server.sendMessage.answer(ok('2'));
+  expect(shown(chat)).toEqual(['of chat 8']);
+  expect(chat.now).toMatchObject({ text: '', takenBack: [] });
+});
+
+test('the reply of an allowed command keeps its key when the chat is read', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(ok('6'));
+  expect(keys(chat).at(-1)).toBe('6');
+  emit((listener) => listener.onText('Removed.'));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(noConnection);
+  const stored = chatWith(explained('5', 'used'));
+  await server.readChat.answer(ok([...stored, reply('6', 'Removed.', 'done')]));
+  expect(keys(chat).at(-1)).toBe('6');
+  expect(chat.now.arrivingKeys).toEqual([]);
 });

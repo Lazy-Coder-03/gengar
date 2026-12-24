@@ -1,15 +1,30 @@
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import type { ShownMessage } from './types.ts';
+import { WorkingLine } from './working-line.tsx';
 import './messages.css';
 
 const SKELETON_WAIT_MILLISECONDS = 300;
 
-type MessageProps = { role: ShownMessage['role']; children: ReactNode };
+type MessageProps = {
+  role: ShownMessage['role'];
+  // It was sent just now, or is the reply to that, and rises into place.
+  isArriving?: boolean;
+  // It was not sent, and fades out while its words are in the message box again.
+  isLeaving?: boolean;
+  children: ReactNode;
+};
 
-export function Message({ role, children }: MessageProps) {
+export function Message(props: MessageProps) {
+  const { role, isArriving = false, isLeaving = false, children } = props;
   return (
-    <article className="messages-message" data-role={role}>
+    <article
+      className="messages-message"
+      data-role={role}
+      data-arrived={isArriving || undefined}
+      data-leaving={isLeaving || undefined}
+      inert={isLeaving}
+    >
       <h2 className="visually-hidden">{role === 'user' ? 'You' : 'Gengar'}</h2>
       {children}
     </article>
@@ -51,22 +66,36 @@ function failureSentence(message: ShownMessage) {
   return `${whatHappened} ${message.error}.`;
 }
 
-type ReplyStatusProps = { message: ShownMessage; connectionLost: boolean; onNewChat(): void };
+/** Whether nothing but steps came after the text. The page does not draw them yet. */
+function endsWithStep({ text, toolCalls }: ShownMessage) {
+  return toolCalls.some(({ textPosition }) => text.slice(textPosition).trim() === '');
+}
 
-// The one line under a reply that says how it stands. A reply that is done has none.
-export function ReplyStatus({ message, connectionLost, onNewChat }: ReplyStatusProps) {
+type ReplyStatusProps = {
+  message: ShownMessage;
+  // Its first word is not on screen yet, which can be a moment after it came or the reply ended.
+  awaitsFirstWord: boolean;
+  connectionLost: boolean;
+  onNewChat(): void;
+};
+
+// What stands under a reply's words and says how it goes. A reply that is done has nothing.
+export function ReplyStatus(props: ReplyStatusProps) {
+  const { message, awaitsFirstWord, connectionLost, onNewChat } = props;
   const { status } = message;
 
-  if (status === 'running') {
-    if (connectionLost) {
-      return (
-        <p className="messages-status">
-          Connection lost. The reply carries on, and this page is reconnecting.
-        </p>
-      );
-    }
-    if (message.text !== '') return null;
-    return <p className="messages-status">Working</p>;
+  if (status === 'running' || awaitsFirstWord) {
+    if (!connectionLost && !awaitsFirstWord && !endsWithStep(message)) return null;
+    return (
+      <>
+        <WorkingLine isStill={connectionLost} />
+        {connectionLost && (
+          <p className="messages-status">
+            Connection lost. The reply carries on, and this page is reconnecting.
+          </p>
+        )}
+      </>
+    );
   }
   if (status === 'stopped') return <p className="messages-status">Stopped</p>;
   if (status === 'interrupted') {

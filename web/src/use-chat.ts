@@ -23,6 +23,8 @@ const LONGEST_TEXT = 100_000;
 const LOAD_AGAIN_MILLISECONDS = 3_000;
 // After a read that still shows a command as waiting although the answer to its decision was lost.
 const LOOK_AGAIN_MILLISECONDS = [3_000, 10_000, 30_000];
+// As long as the motion token `exit`.
+const TAKEN_BACK_MILLISECONDS = 200;
 
 const NO_CONNECTION =
   'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
@@ -61,6 +63,10 @@ type SentDecisions = Map<
 type Screen = {
   state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing';
   messages: ShownMessage[];
+  // A message that was not sent and its reply, for as long as they fade out.
+  takenBack: ShownMessage[];
+  // The keys of the message sent last and of its reply, which rise into place.
+  arrivingKeys: string[];
   connectionLost: boolean;
   text: string;
   phase: LedgePhase;
@@ -145,6 +151,8 @@ function createChatVisit(
   let screen: Screen = {
     state: openedChatId === undefined ? 'new' : 'loading',
     messages: [],
+    takenBack: [],
+    arrivingKeys: [],
     connectionLost: false,
     text: draft.text,
     phase: 'idle',
@@ -159,6 +167,7 @@ function createChatVisit(
   let runningReplyId: string | undefined;
   let closeStream = () => {};
   let loadTimer: ReturnType<typeof setTimeout> | undefined;
+  let takenBackTimer: ReturnType<typeof setTimeout> | undefined;
   // An answer counts only for the last load asked for.
   let loadNumber = 0;
   let lastSendIdTried: string | undefined;
@@ -170,6 +179,8 @@ function createChatVisit(
   let hasMissedDraftChange = false;
   // Another tab keeps another text under the same key, and the browser told so.
   let hasOwnText = false;
+  // A message that was put back below another tab's text, and may have arrived all the same.
+  let joined: { text: string; sendId: string; textElsewhere: Draft } | undefined;
   // Decisions with an answer that no read has confirmed yet.
   const answeredDecisions = new Map<string, { decision: Decision; answer: DecisionAnswer }>();
   // Decisions whose answer was lost, while the server may still store them.
@@ -216,6 +227,9 @@ function createChatVisit(
     cancelLoad();
     stopFollowing();
     stopLookingForAll();
+    // Nothing moves when the owner comes back.
+    clearTimeout(takenBackTimer);
+    change({ takenBack: [], arrivingKeys: [] });
   }
 
   function isFor(otherChatId: string | undefined) {
@@ -322,9 +336,9 @@ function createChatVisit(
   function showLoaded(loadedChatId: string, messages: ChatMessage[]) {
     mayMissChange = false;
     for (const { sendId } of messages) forgetTried(sendId);
-    const { sendId } = draft;
+    const sendId = joined && draft.text === joined.text ? joined.sendId : draft.sendId;
     const hasArrived = hasMessage(messages, sendId);
-    if (sendId !== undefined && hasArrived) forgetSentText(sendId);
+    if (sendId !== undefined && hasArrived) forgetArrived(sendId, messages);
     const wasFollowing = runningReplyId !== undefined;
     const followed = messages.find(({ id }) => id === runningReplyId);
     if (followed?.status === 'running') {
@@ -347,7 +361,7 @@ function createChatVisit(
     }
     change({
       state: 'loaded',
-      messages: messages.map(shownMessage),
+      messages: shownMessages(messages, screen.messages),
       connectionLost: false,
       text: draft.text,
       phase: 'idle',
@@ -358,12 +372,16 @@ function createChatVisit(
     const running = messages.find(({ status }) => status === 'running');
     if (running) follow(running.id, running.lastEventNumber ?? 0);
 
-    if (hasArrived && sendId === lastSendIdTried) countSent();
+    // It had been taken back, and comes from the box once more.
+    if (sendId !== undefined && hasArrived && sendId === lastSendIdTried) {
+      change({ takenBack: [], arrivingKeys: [sendId] });
+      countSent();
+    }
     if (isNewChat) latestOptions.current.onChatCreated(loadedChatId);
   }
 
   function showMessagesBefore(followed: ChatMessage, messages: ChatMessage[]) {
-    const before = messages.slice(0, messages.indexOf(followed)).map(shownMessage);
+    const before = shownMessages(messages.slice(0, messages.indexOf(followed)), screen.messages);
     // The stream may have given more of the text and steps than the load, but it gives no commands.
     const shownReply = screen.messages
       .filter(({ id }) => id === followed.id)
@@ -522,7 +540,7 @@ function createChatVisit(
     // Otherwise the read that comes next shows the reply and follows it.
     const canFollow = screen.state === 'loaded' && screen.phase === 'idle';
     if (!canFollow || screen.messages.some(({ id }) => id === replyId)) return;
-    change({ messages: [...screen.messages, startedReply(replyId)] });
+    change({ messages: [...screen.messages, startedReply(replyId, replyId)] });
     follow(replyId, 0);
   }
 
@@ -534,7 +552,7 @@ function createChatVisit(
 
   /** Only for a read that was asked for after the answers to the decisions. */
   function handleCommandsRead(messages: ChatMessage[]) {
-    const news = [...settleDecisions(messages), ...newWaitingCommands(messages)];
+    const news = [...settleDecisions(messages), ...newWaitingCommands()];
     // One line holds all that a read shows, because a second one would replace the first unheard.
     if (news.length > 0) change({ announcement: news.join('. ') });
   }
@@ -585,9 +603,9 @@ function createChatVisit(
     for (const commandId of lostDecisions.keys()) stopLookingFor(commandId);
   }
 
-  function newWaitingCommands(messages: ChatMessage[]): string[] {
+  function newWaitingCommands(): string[] {
     // One the owner has just decided is announced only if it still waits after that.
-    const waiting = waitingCommands(messages).filter(({ id }) => !screen.decisions[id]);
+    const waiting = waitingCommands(screen.messages).filter(({ id }) => !screen.decisions[id]);
     const hasNew = waiting.some(({ id }) => !announcedCommandIds.has(id));
     for (const { id } of waiting) announcedCommandIds.add(id);
     return hasNew ? [waitingAnnouncement(waiting.length)] : [];
@@ -624,6 +642,8 @@ function createChatVisit(
   }
 
   function setText(text: string) {
+    // The box is empty while its text stands in the chat, and the draft still holds that text.
+    if (screen.phase === 'sending') return;
     // A text tried before, unchanged or typed again, is still the same message.
     saveDraft({ text, sendId: triedSendIds.get(text), chatId: draft.chatId });
     change({ text, notice: undefined });
@@ -676,13 +696,12 @@ function createChatVisit(
     load();
   }
 
-  function takeMissedChangeOver(sendId: string) {
+  function takeMissedChangeOver() {
     if (!hasMissedDraftChange) return;
     hasMissedDraftChange = false;
-    hasOwnText = draft.text !== '' && draft.sendId !== sendId;
     const stored = drafts.read(draftKey);
     const isSame = stored.text === draft.text && stored.chatId === draft.chatId;
-    if (!hasOwnText && !isSame) takeDraftOver(stored);
+    if (!isSame) takeDraftOver(stored);
   }
 
   /** The browser may tell late, or not at all, that another tab changed or sent the text. */
@@ -699,6 +718,16 @@ function createChatVisit(
     if (draft.sendId === sendId) draft = { text: '' };
     // Another tab may have kept a newer text there.
     if (drafts.read(draftKey).sendId === sendId) drafts.clear(draftKey);
+  }
+
+  /** The message may lie in the box alone, or below a text of another tab. */
+  function forgetArrived(sendId: string, messages: ChatMessage[]) {
+    if (joined?.sendId === sendId) {
+      const { textElsewhere } = joined;
+      saveDraft(hasMessage(messages, textElsewhere.sendId) ? { text: '' } : textElsewhere);
+    }
+    joined = undefined;
+    forgetSentText(sendId);
   }
 
   function moveDraftToMadeChat(madeChatId: string) {
@@ -753,7 +782,7 @@ function createChatVisit(
     // Kept before the request leaves, so that a try after a reload is known as the same message.
     saveDraft({ ...draft, sendId });
     triedSendIds.set(text, sendId);
-    change({ phase: 'sending', notice: undefined });
+    showSent(text, sendId);
     if (chatId === undefined) {
       const made = await api.createChat();
       if (!made.ok) {
@@ -770,7 +799,7 @@ function createChatVisit(
     if (draftKey === NEW_CHAT) drafts.keepMadeChat(chatId, { text, sendId });
     const answer = await api.sendMessage(chatId, text, sendId);
     if (answer.ok) {
-      handleAccepted(chatId, text, sendId, answer.value);
+      handleAccepted(chatId, sendId, answer.value);
       return;
     }
     const { failure } = answer;
@@ -781,7 +810,72 @@ function createChatVisit(
     handleNotSent(failure, sendId);
   }
 
-  function handleAccepted(sentTo: string, text: string, sendId: string, replyId: string) {
+  /** The message stands in the chat from the press. The draft keeps it until the server has it. */
+  function showSent(text: string, sendId: string) {
+    clearTimeout(takenBackTimer);
+    const sent: ShownMessage = {
+      ...startedReply(sendId, sendId),
+      role: 'user',
+      text,
+      status: null,
+    };
+    const reply = startedReply(replyKey(sendId), replyKey(sendId));
+    change({
+      phase: 'sending',
+      notice: undefined,
+      text: '',
+      messages: [...screen.messages, sent, reply],
+      takenBack: [],
+      arrivingKeys: [sent.key, reply.key],
+    });
+    countSent();
+  }
+
+  /**
+   * The message was not sent: it leaves the chat, and its words are in the box again. `messages` is
+   * what the server holds, when it was read.
+   */
+  function takeBack(sendId: string, messages: ChatMessage[] = []) {
+    const isOfSend = ({ key }: ShownMessage) => key === sendId || key === replyKey(sendId);
+    const takenBack = isOnScreen ? screen.messages.filter(isOfSend) : [];
+    putBackInBox(sendId, messages);
+    change({
+      phase: 'idle',
+      text: draft.text,
+      messages: screen.messages.filter((message) => !isOfSend(message)),
+      takenBack,
+      arrivingKeys: [],
+    });
+    if (takenBack.length === 0) return;
+    takenBackTimer = setTimeout(() => change({ takenBack: [] }), TAKEN_BACK_MILLISECONDS);
+  }
+
+  /** Another tab may have changed the draft meanwhile, also when the browser did not tell. */
+  function putBackInBox(sendId: string, messages: ChatMessage[]) {
+    const { text } = draft;
+    const stored = drafts.read(draftKey);
+    if (stored.text === text) {
+      if (stored.chatId !== draft.chatId) takeDraftOver(stored);
+      return;
+    }
+    if (stored.text === '' || hasMessage(messages, stored.sendId)) {
+      // Another tab clears a draft when its message has arrived, and this may be the same one.
+      mayMissChange = true;
+      saveDraft(draft);
+      return;
+    }
+    // Another tab may have put the same message back already.
+    if (`\n${stored.text}\n`.includes(`\n${text}\n`)) {
+      takeDraftOver(stored);
+      return;
+    }
+    const both = `${stored.text}\n${text}`;
+    chatId ??= stored.chatId;
+    saveDraft({ text: both, chatId: draft.chatId ?? stored.chatId });
+    joined = { text: both, sendId, textElsewhere: stored };
+  }
+
+  function handleAccepted(sentTo: string, sendId: string, replyId: string) {
     forgetSentText(sendId);
     const isNewChat = draftKey === NEW_CHAT;
     if (!isOnScreen) {
@@ -790,18 +884,15 @@ function createChatVisit(
       return;
     }
     if (isNewChat) moveDraftToMadeChat(sentTo);
-    else takeMissedChangeOver(sendId);
+    else takeMissedChangeOver();
     change({
       state: 'loaded',
-      messages: [
-        ...screen.messages,
-        { id: sendId, role: 'user', text, status: null, error: null, toolCalls: [], commands: [] },
-        startedReply(replyId),
-      ],
+      messages: screen.messages.map((message) =>
+        message.key === replyKey(sendId) ? { ...message, id: replyId } : message,
+      ),
       text: draft.text,
     });
     follow(replyId, 0);
-    countSent();
     // Another text that was tried may have arrived after a look that found nothing.
     if (triedSendIds.size > 0) mayMissChange = true;
     if (mayMissChange) load();
@@ -810,11 +901,9 @@ function createChatVisit(
   }
 
   function handleNotSent(failure: Failure, sendId: string) {
-    change({ phase: 'idle' });
+    takeBack(sendId);
     // The draft is kept with its sendId, and is looked at when its chat opens again.
     if (!isOnScreen) return;
-    takeMissedChangeOver(sendId);
-    const isStillHere = draft.sendId === sendId;
     if (failure.kind === 'login-ended') {
       giveUpCommandRead();
       keepCheckingDecisions();
@@ -822,14 +911,14 @@ function createChatVisit(
       return;
     }
     if (failure.kind === 'no-connection') {
-      if (isStillHere) change({ notice: { text: NO_CONNECTION } });
+      change({ notice: { text: NO_CONNECTION } });
       // The message may have arrived and only its answer was lost.
       mayMissChange = chatId !== undefined;
       load();
       return;
     }
     if (failure.status === 404 && draftKey === NEW_CHAT) forgetMadeChat();
-    if (isStillHere) change({ notice: refusalNotice(failure.sentence) });
+    change({ notice: refusalNotice(failure.sentence) });
     // A gateway may have lost the server's answer to a message that arrived.
     if (failure.status >= 500 && chatId !== undefined) mayMissChange = true;
     // Sending also ended the look for a message tried before.
@@ -840,11 +929,17 @@ function createChatVisit(
   async function handleConflict(sentTo: string, sentence: string, sendId: string) {
     const thisLoad = loadNumber;
     const answer = await api.readChat(sentTo);
-    change({ phase: 'idle' });
+    const hasArrived = answer.ok && hasMessage(answer.value, sendId);
+    if (hasArrived) {
+      forgetSentText(sendId);
+      change({ phase: 'idle', text: '' });
+    } else {
+      takeBack(sendId, answer.ok ? answer.value : []);
+    }
     if (!isOnScreen) return;
     // The owner left or the page was hidden meanwhile, so the answer may be old.
     const isOutdated = thisLoad !== loadNumber;
-    takeMissedChangeOver(sendId);
+    if (hasArrived) takeMissedChangeOver();
     if (answer.ok) {
       showLoaded(sentTo, answer.value);
       if (isOutdated) readAgain();
@@ -852,7 +947,7 @@ function createChatVisit(
     } else {
       handleNotLoaded(answer.failure);
     }
-    if (draft.sendId !== sendId) return;
+    if (hasArrived) return;
     const isReplyRunning = runningReplyId !== undefined;
     change({ notice: isReplyRunning ? { text: REPLY_RUNNING } : refusalNotice(sentence) });
   }
@@ -988,11 +1083,18 @@ function endAnnouncement(status: ReplyStatus | null | undefined) {
   return status === 'done' ? 'Reply finished' : 'Reply stopped';
 }
 
-function startedReply(id: string): ShownMessage {
+/** A reply is known by the message it answers, which has its sendId before the server answers. */
+function replyKey(sendId: string) {
+  return `reply-${sendId}`;
+}
+
+function startedReply(id: string, key: string): ShownMessage {
   return {
     id,
+    key,
     role: 'assistant',
     text: '',
+    readLength: 0,
     status: 'running',
     error: null,
     toolCalls: [],
@@ -1000,8 +1102,22 @@ function startedReply(id: string): ShownMessage {
   };
 }
 
-function shownMessage(message: ChatMessage): ShownMessage {
-  const { id, sendId, role, text, status, error, toolCalls, commands } = message;
-  // A message just sent is known only by its sendId, and must stay the same one after a load.
-  return { id: sendId ?? id, role, text, status, error, toolCalls, commands };
+/**
+ * `before` is what the page showed. A text that the load only repeats came from the stream, and its
+ * words may still flow.
+ */
+function shownMessages(messages: ChatMessage[], before: ShownMessage[]): ShownMessage[] {
+  return messages.map((message, at) => {
+    const { id, role, text, status, error, toolCalls, commands } = message;
+    const key = keyOf(message, messages[at - 1]);
+    const known = before.find((shown) => shown.key === key);
+    const readLength = known?.text === text ? known.readLength : text.length;
+    return { id, key, role, text, readLength, status, error, toolCalls, commands };
+  });
+}
+
+/** What follows a sent message at once is its reply. */
+function keyOf({ id, sendId }: ChatMessage, previous: ChatMessage | undefined) {
+  if (sendId !== null) return sendId;
+  return previous?.sendId ? replyKey(previous.sendId) : id;
 }

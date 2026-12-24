@@ -119,9 +119,11 @@ export type Drafts = {
 };
 
 export type ShownMessage = {
-  id: string;
+  id: string; // for a message just sent and its reply, one of the page's own until the server gives one
+  key: string; // stays the same from the press on Send, over the answer and every load
   role: ChatMessage['role'];
   text: string;
+  readLength: number; // how much of the text was read from the server and did not stream in
   status: ReplyStatus | 'end-not-saved' | null;
   error: string | null;
   toolCalls: ToolCall[];

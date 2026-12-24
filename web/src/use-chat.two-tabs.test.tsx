@@ -376,6 +376,15 @@ function shown(tab: Tab) {
   return tab.now.messages.filter(({ role }) => role === 'user').map(({ text }) => text);
 }
 
+/** The message on its way is the last one that is shown. */
+function sentLast(tab: Tab) {
+  return shown(tab).at(-1) ?? '';
+}
+
+function shownAsSent(tab: Tab) {
+  return tab.now.phase === 'sending' ? shown(tab).slice(0, -1) : shown(tab);
+}
+
 async function openTwoTabs(text: string) {
   chats.set('7', []);
   const first = createTab('7');
@@ -451,11 +460,16 @@ test('a change made elsewhere during a send is taken over once its answer is the
   isShuttingDown = true;
   await send(first);
   await type(second, 'Leeks and rice?');
-  expect(first.now).toMatchObject({ text: 'Leeks?', phase: 'sending' });
+  expect(first.now).toMatchObject({ text: '', phase: 'sending' });
+  expect(shown(first)).toEqual(['Leeks?']);
   await answer(first, 'send');
-  expect(first.now).toMatchObject({ text: 'Leeks and rice?', phase: 'idle', notice: undefined });
+  expect(first.now).toMatchObject({ text: 'Leeks and rice?\nLeeks?', phase: 'idle' });
+  expect(first.now.notice?.text).toMatch(/^Not sent/);
+  expect(shown(first)).toEqual([]);
+  expect(second.now.text).toBe('Leeks and rice?\nLeeks?');
 
   isShuttingDown = false;
+  await type(first, 'Leeks and rice?');
   await send(first);
   await type(second, 'And pie?');
   await answer(first, 'send');
@@ -472,7 +486,87 @@ test('a change made elsewhere while the owner was at another chat is taken over'
   await type(second, 'Leeks and rice?');
   await step(() => first.goTo('7'));
   await answer(first, 'send');
-  expect(first.now).toMatchObject({ text: 'Leeks and rice?', phase: 'idle' });
+  expect(first.now).toMatchObject({ text: 'Leeks and rice?\nLeeks?', phase: 'idle' });
+});
+
+test('a change made elsewhere before an answer that comes after leaving keeps both texts', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  isShuttingDown = true;
+  await send(first);
+  await step(() => first.goTo());
+  await type(second, 'Rice?');
+  await answer(first, 'send');
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?\nLeeks?' });
+  await step(() => first.goTo('7'));
+  expect(first.now.text).toBe('Rice?\nLeeks?');
+});
+
+test('a message that arrived leaves the text it was put back below', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  const lost = waiting(first, 'send');
+  reachServer(lost);
+  await step(() => giveAnswer(lost, noConnection));
+  expect(first.now.text).toBe('Rice?\nLeeks?');
+  expect(shown(first)).toEqual([]);
+  await answerAll();
+  expect(shown(first)).toEqual(['Leeks?']);
+  expect(first.now).toMatchObject({ text: 'Rice?', phase: 'running', notice: undefined });
+  expect(second.now.text).toBe('Rice?');
+});
+
+test('a message that arrived and was put back below another leaves a text typed on alone', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  const lost = waiting(first, 'send');
+  reachServer(lost);
+  await step(() => giveAnswer(lost, noConnection));
+  await type(first, 'Rice?\nLeeks? And pie?');
+  await answerAll();
+  expect(first.now.text).toBe('Rice?\nLeeks? And pie?');
+});
+
+test('a message two tabs could not send is put back once', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  isShuttingDown = true;
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  await answer(first, 'send');
+  await answer(second, 'send');
+  for (const tab of [first, second]) expect(tab.now.text).toBe('Rice?\nLeeks?');
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?\nLeeks?' });
+});
+
+test('a refused message is not put back below one that arrived from the other tab', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  const accepted = waiting(second, 'send');
+  reachServer(accepted);
+  await answer(first, 'send');
+  await answer(first, 'read');
+  expect(first.now.text).toBe('Leeks?');
+  expect(shown(first)).toEqual(['Rice?']);
+  expect(first.now.notice?.text).toMatch(/^Not sent: this chat has a reply running/);
+  await step(() => giveAnswer(accepted, accepted.answer ?? noConnection));
+  expect(shown(second)).toEqual(['Rice?']);
+  expect(second.now.text).toBe('Leeks?');
+});
+
+test('a message of another tab is not marked as sent here', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(second);
+  await answerAll();
+  expect(shown(first)).toEqual(['Leeks?']);
+  expect(first.now).toMatchObject({ sentCount: 0, arrivingKeys: [] });
+  expect(second.now).toMatchObject({
+    sentCount: 1,
+    arrivingKeys: ['send-1', 'reply-send-1'],
+  });
 });
 
 test('a message of the other tab shows also when this one sends before its load', async () => {
@@ -821,13 +915,14 @@ test.each(SEEDS)(
     }
 
     function check() {
-      for (const text of open.flatMap(shown)) seen.add(text);
+      // A message on its way stands in the chat too, and may still come back to the box.
+      const onTheirWay = open.filter(({ now }) => now.phase === 'sending').map(sentLast);
+      for (const text of open.flatMap(shownAsSent)) seen.add(text);
       const stored = storedTexts();
       const keys = ['new', ...chats.keys()];
       const keptDrafts = open.flatMap((tab) => keys.map((key) => tab.drafts.read(key).text));
-      const places = [...stored, ...open.map(({ now }) => now.text), ...keptDrafts].flatMap(
-        textsIn,
-      );
+      const inBoxes = open.map(({ now }) => now.text);
+      const places = [...stored, ...onTheirWay, ...inBoxes, ...keptDrafts].flatMap(textsIn);
       const sendIds = storedMessages().flatMap(({ sendId }) => sendId ?? []);
       const problems = {
         lost: [...written].filter((text) => !places.includes(text)),

@@ -82,6 +82,7 @@ afterEach(() => {
   // The page closes its dialog as it goes, so it goes before what jsdom lacks.
   cleanup();
   reload.mockReset();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   restore('showModal', showModal);
@@ -348,6 +349,210 @@ test('a message that was not sent stays in the field under the notice', async ()
   expect(field().value).toBe('Plan a picnic');
 });
 
+/** Answers a send only when the test says so. */
+function holdSend() {
+  let answer = (_answer: Answer<string>) => {};
+  api.sendMessage.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  return (given: Answer<string>) => act(async () => answer(given));
+}
+
+/** In short parts, because React draws nothing before each act ends. */
+async function wait(milliseconds: number) {
+  const end = performance.now() + milliseconds;
+  while (performance.now() < end) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+}
+
+function articles() {
+  return Array.from(document.querySelectorAll<HTMLElement>('article'));
+}
+
+function workingLine() {
+  return document.querySelector('.working-line');
+}
+
+test('a message stands in the new chat from the press, above the working line', async () => {
+  const answer = holdSend();
+  await openPage();
+  await sendText('Plan a picnic');
+  expect(shownMessages()).toEqual(['YouPlan a picnic', 'GengarWorking']);
+  expect(articles().map(({ dataset }) => dataset.arrived)).toEqual(['true', 'true']);
+  expect(field().value).toBe('');
+  expect(screen.queryByText('The reply keeps going while you are away.')).toBeNull();
+  await answer(ok('30'));
+  expect(shownMessages()).toEqual(['YouPlan a picnic', 'GengarWorking']);
+});
+
+test('a message and its reply stay the same elements from the press to the load after the end', async () => {
+  const answer = holdSend();
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  const atPress = articles().slice(2);
+  expect(atPress).toHaveLength(2);
+  const line = workingLine();
+  const areSame = () => articles().every((article, at) => at < 2 || article === atPress[at - 2]);
+
+  await answer(ok('30'));
+  expect(areSame()).toBe(true);
+  // The line does not start anew.
+  expect(workingLine()).toBe(line);
+  act(() => stream('30').onText('Water it less.'));
+  // The read that a waiting command asks for goes on until the end.
+  api.readChat.mockResolvedValue(noConnection);
+  await act(async () => stream('30').onCommandWaiting('5'));
+  const sendId = api.sendMessage.mock.calls[0]?.[2] ?? null;
+  api.readChat.mockResolvedValue(
+    ok([
+      message('user', 'Question 1'),
+      message('assistant', 'Answer 1'),
+      message('user', 'And in winter?', { id: '29', sendId }),
+      message('assistant', 'Water it less.', { id: '30' }),
+    ]),
+  );
+  const loadsBefore = api.readChat.mock.calls.length;
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  expect(areSame()).toBe(true);
+  await settle();
+  expect(api.readChat).toHaveBeenCalledTimes(loadsBefore + 1);
+  expect(areSame()).toBe(true);
+  expect(articles()).toHaveLength(4);
+});
+
+test('the first words of a sent reply are let out in steps', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  const text = 'Bread, cheese and a rug for the grass, and something to drink.';
+  act(() => stream('30').onText(text));
+  // The words have come, and none is on screen yet.
+  expect(shownMessages()[1]).toBe('GengarWorking');
+  expect(document.querySelector('.reply-markdown')?.matches(':empty')).toBe(true);
+
+  const steps = new Set<string>();
+  while (!shownMessages()[1]?.endsWith('drink.')) {
+    await wait(20);
+    steps.add(shownMessages()[1] ?? '');
+  }
+  expect(steps.size).toBeGreaterThan(3);
+  // The first word took the place of the line at once.
+  for (const step of steps) expect(step).toMatch(/^Gengar(Working|Bread.*)$/);
+});
+
+test('a running reply read from the server is whole at once', async () => {
+  api.readChat.mockResolvedValue(
+    ok([message('assistant', 'Bread, cheese and', { id: '30', status: 'running' })]),
+  );
+  await openPage('/chats/1');
+  expect(shownMessages()).toEqual(['GengarBread, cheese and']);
+  expect(document.querySelector('.reply-markdown-new')).toBeNull();
+  expect(articles()[0]?.dataset.arrived).toBeUndefined();
+});
+
+test.each<[string, () => void]>([
+  ['fails', () => stream('30').onFinished({ status: 'failed', saved: true })],
+  ['is stopped', () => stream('30').onFinished({ status: 'stopped', saved: true })],
+  ['loses its connection', () => stream('30').onConnection(false)],
+])('a reply that %s shows all its words at once', async (_, happen) => {
+  await openPage();
+  await sendText('Plan a picnic');
+  act(() => stream('30').onText('Bread, cheese and a rug.'));
+  api.readChat.mockResolvedValue(noConnection);
+  act(happen);
+  expect(shownMessages()[1]).toContain('GengarBread, cheese and a rug.');
+});
+
+test('Stop shows the words that came at once, before the reply has ended', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  await waitForButton();
+  act(() => stream('30').onText('Bread, cheese and a rug.'));
+  expect(shownMessages()[1]).toBe('GengarWorking');
+  await press(screen.getByRole('button', { name: 'Stop' }));
+  expect(shownMessages()[1]).toBe('GengarBread, cheese and a rug.');
+});
+
+test('the words of a reply that ends by itself still flow', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  act(() => stream('30').onText('Yes.'));
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  // The line stays until the word is there, though the reply has ended.
+  expect(shownMessages()[1]).toBe('GengarWorking');
+  await wait(550);
+  expect(shownMessages()[1]).toBe('GengarYes.');
+});
+
+test('a reply that ended without a word to show leaves no working line', async () => {
+  await openPage();
+  await sendText('Draw a rule');
+  act(() => stream('30').onText('---'));
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  expect(workingLine()).not.toBeNull();
+  await wait(600);
+  expect(workingLine()).toBeNull();
+  expect(document.querySelector('hr')).not.toBeNull();
+});
+
+test('a reply without words that is read from the server has no working line', async () => {
+  api.readChat.mockResolvedValue(ok([message('assistant', '---')]));
+  await openPage('/chats/1');
+  expect(document.querySelector('hr')).not.toBeNull();
+  expect(workingLine()).toBeNull();
+});
+
+test('a word of a running reply waits for its rest', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  vi.useFakeTimers();
+  act(() => stream('30').onText('Bread and che'));
+  for (let waits = 0; waits < 5; waits += 1) act(() => vi.advanceTimersByTime(40));
+  expect(shownMessages()[1]?.trim()).toBe('GengarBread and');
+});
+
+test('a connection that is lost stops the working line, above its sentence', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  const line = workingLine();
+  api.readChat.mockResolvedValue(noConnection);
+  act(() => stream('30').onConnection(false));
+  expect(workingLine()).toBe(line);
+  expect(line?.hasAttribute('data-still')).toBe(true);
+  expect(line?.nextElementSibling?.textContent).toMatch(/^Connection lost\./);
+});
+
+test('a message that was not sent fades out as the element it was, and is gone then', async () => {
+  const answer = holdSend();
+  await openPage();
+  await sendText('Plan a picnic');
+  const atPress = articles();
+  await answer({ ok: false, failure: { kind: 'refused', status: 400, sentence: 'Refused' } });
+  expect(field().value).toBe('Plan a picnic');
+  expect(articles()).toEqual(atPress);
+  for (const article of articles()) {
+    expect(article.matches('[data-leaving][inert]:not([data-arrived])')).toBe(true);
+  }
+  expect(screen.getByText('The reply keeps going while you are away.')).toBeDefined();
+  await wait(250);
+  expect(articles()).toEqual([]);
+});
+
+test('a message on its way is not shown in another chat', async () => {
+  const answer = holdSend();
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  const drawer = await openDrawer();
+  await press(drawer.getByRole('link', { name: /Build a kite/ }));
+  expect(shownMessages()).toEqual(['YouQuestion 2', 'GengarAnswer 2']);
+  await answer(ok('30'));
+  expect(shownMessages()).toEqual(['YouQuestion 2', 'GengarAnswer 2']);
+});
+
 test('a reply whose end was not saved offers a new chat', async () => {
   await openPage();
   await sendText('Plan a picnic');
@@ -496,7 +701,9 @@ test('only the reply that changed is parsed again', async () => {
   markdown.parsed = [];
 
   act(() => stream('30').onText('less.'));
-  expect(new Set(markdown.parsed)).toEqual(new Set(['Water it less.']));
+  await wait(700);
+  expect(markdown.parsed.at(-1)).toBe('Water it less.');
+  for (const parsed of markdown.parsed) expect('Water it less.').toContain(parsed);
   markdown.parsed = [];
   fireEvent.change(field(), { target: { value: 'Thank you' } });
   expect(markdown.parsed).toEqual([]);
