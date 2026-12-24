@@ -52,6 +52,7 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 ### Memory map
 
 - A page with me in the middle and my topics around me, linked where they relate. Tap one to see what Gengar knows, when it learned it and from which chat, and to correct or delete it. A deleted memory is not learned again from the same message.
+- "Export as md" downloads all memories as Markdown files in one zip: one file per topic, each memory with its dates and source chat, plus an index. A copy to read and keep; the Postgres tables (`memories`, their links and their history) stay the only source, and nothing is read back from it.
 - The same content as a list with search. The list is what a phone opens with when the map would be too crowded.
 
 ### First meeting
