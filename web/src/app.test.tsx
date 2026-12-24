@@ -2574,7 +2574,7 @@ function drawerDialog() {
   return document.querySelector('.chat-list-drawer') as HTMLElement;
 }
 
-/** The chat turns out gone while something covers the page. */
+/** Another tab deletes the open chat, and this one reads that it is gone. */
 async function findChatGone() {
   deleteElsewhere([kite]);
   await lookAtPage();
@@ -2591,7 +2591,7 @@ test('a gone chat is announced once the menu has closed', async () => {
   expect(heard).toEqual([[`${DELETED} The text you had not sent is gone too.`, false]]);
 });
 
-test("a gone chat stays announced when another chat's menu closes later", async () => {
+test("a gone chat is announced once another chat's menu has closed", async () => {
   isDesktop = true;
   await openPage('/chats/1');
   hasOpenedMenu = true;
@@ -2677,6 +2677,49 @@ test.each<[string, () => Promise<unknown>]>([
   expect(heard).toEqual([]);
 });
 
+test.each(['the drawer', "the bar's menu"])(
+  'a gone chat archived here is announced once %s has closed',
+  async (cover) => {
+    await openPage('/chats/1');
+    await archiveFromBar();
+    deleteElsewhere([kite]);
+    let heard: [string, boolean][];
+    if (cover === 'the drawer') {
+      heard = followStatusLine();
+      // Opening it reads the list.
+      await openDrawer();
+      await settle();
+      expect(heard).toEqual([]);
+      await press(drawerDialog());
+    } else {
+      await openMenu();
+      heard = followStatusLine();
+      await lookAtPage();
+    }
+    await settle();
+    expect(goneSentence()).not.toBeNull();
+    expect(heard).toEqual([[DELETED, false]]);
+    expect(listLines()).toBe('');
+  },
+);
+
+test('an Undo above the box answered behind the drawer is announced once it has closed', async () => {
+  await openPage('/chats/1');
+  await archiveFromBar();
+  const answerUndo = holdPutBack();
+  await press(undoButton());
+  await openDrawer();
+  const heard = followStatusLine();
+  deleteElsewhere([kite]);
+  await answerUndo(missing);
+  await settle();
+  expect(messageList().textContent).toContain(DELETED);
+  expect(heard).toEqual([]);
+  await press(drawerDialog());
+  expect(heard).toEqual([[DELETED, false]]);
+  expect(listLines()).toBe('');
+});
+
 test('the words of a chat that is still there do not wait for the drawer', async () => {
   await openPage('/chats/1');
   await sendText('And in winter?');
@@ -2685,7 +2728,7 @@ test('the words of a chat that is still there do not wait for the drawer', async
   expect(statusLine()).toBe('Reply finished');
 });
 
-test('a chat found gone again on a later visit is held back again', async () => {
+test('a chat found gone on a later visit is held back while the drawer covers it', async () => {
   await openPage('/chats/1');
   await findChatGone();
   expect(statusLine()).toBe(DELETED);

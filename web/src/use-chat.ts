@@ -179,7 +179,8 @@ function createChatVisit(
   let isOnScreen = false;
   let showChange = () => {};
   let runningReplyId: string | undefined;
-  // The last reply that Stop was pressed for here, also when the press got no answer.
+  // The reply that a Stop pressed here may have stopped: a refused press is forgotten, one that got
+  // no answer is kept.
   let replyIdStoppedHere: string | undefined;
   let closeStream = () => {};
   let loadTimer: ReturnType<typeof setTimeout> | undefined;

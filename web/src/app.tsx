@@ -102,7 +102,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     isOtherNoticeShown,
   });
 
-  useDeletedElsewhere(chatId, chat, list, listsReadRef, begunInList, isOtherNoticeShown);
+  const isNoticeUnheard = isOtherNoticeShown || isCovered;
+  useDeletedElsewhere(chatId, chat, list, listsReadRef, begunInList, isNoticeUnheard);
   const isGoneSaidByPage = isGone && chat.announcement !== '';
   const spokenByPage = useMemo(() => {
     if (chatId === undefined || !isGoneSaidByPage) return pageMoves.underWay;
@@ -541,7 +542,7 @@ function useDeletedElsewhere(
   { chats, archivedChats, moves, settleMove }: ReturnType<typeof useLoadedChats>,
   listsReadRef: RefObject<number>,
   begunInList: ReadonlySet<string>,
-  isOtherNoticeShown: boolean, // one that hides what the message box says of the move
+  isNoticeUnheard: boolean, // another one stands there, or a menu or the drawer covers it
 ) {
   const step = chatId === undefined ? undefined : moves[chatId]?.step;
   const seen = useRef({ chatId, step, listsRead: 0 });
@@ -556,7 +557,7 @@ function useDeletedElsewhere(
     if (hasMoveJustGone) {
       // A list says how a press ended only once, and has said so of a move that was done.
       const isToldByList = begunInList.has(chatId) && before.step !== 'done';
-      const isToldByNotice = !begunInList.has(chatId) && !isOtherNoticeShown;
+      const isToldByNotice = !begunInList.has(chatId) && !isNoticeUnheard;
       readAgain(isToldByList || isToldByNotice);
       return;
     }
@@ -564,16 +565,7 @@ function useDeletedElsewhere(
     // A row whose move is gone stands in the list until it is settled.
     const isListed = [...chats, ...archivedChats].some(({ id }) => id === chatId);
     if (!isListed || step === 'gone') readAgain();
-  }, [
-    chatId,
-    step,
-    chats,
-    archivedChats,
-    begunInList,
-    isOtherNoticeShown,
-    readAgain,
-    listsReadRef,
-  ]);
+  }, [chatId, step, chats, archivedChats, begunInList, isNoticeUnheard, readAgain, listsReadRef]);
 
   // The word of the move has been said by now, and its row closes.
   useEffect(() => {
