@@ -9,6 +9,7 @@ import {
   useContext,
   useLayoutEffect,
   useRef,
+  useState,
 } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -21,6 +22,9 @@ type MarkdownNode = { type: string; align?: unknown[] | null; children?: Markdow
 const mostTableCells = 5000;
 
 const InsideLink = createContext(false);
+
+/** When each fade of a piece began, by the name of its element. */
+const FadeStarts = createContext(new Map<string, number>());
 
 const components: Components = {
   // The page's own headings are the first two levels.
@@ -133,17 +137,20 @@ function mostCellsIn(piece: string): number {
 
 const MarkdownPiece = memo(function MarkdownPiece({ text, newFrom }: NewWords) {
   const fadingComponents = newFrom.map((from) => [fadingTag(from), FadingWords]);
+  const [fadeStarts] = useState(() => new Map<string, number>());
   return (
-    <Markdown
-      remarkPlugins={[remarkGfm, refuseLargeTables]}
-      // The way back from a footnote is an address inside the page, which is never a link.
-      remarkRehypeOptions={{ footnoteBackContent: () => '' }}
-      urlTransform={safeAddress}
-      rehypePlugins={newFrom.length > 0 ? [[markNewWords, newFrom]] : []}
-      components={{ ...components, ...Object.fromEntries(fadingComponents) }}
-    >
-      {text}
-    </Markdown>
+    <FadeStarts value={fadeStarts}>
+      <Markdown
+        remarkPlugins={[remarkGfm, refuseLargeTables]}
+        // The way back from a footnote is an address inside the page, which is never a link.
+        remarkRehypeOptions={{ footnoteBackContent: () => '' }}
+        urlTransform={safeAddress}
+        rehypePlugins={newFrom.length > 0 ? [[markNewWords, newFrom]] : []}
+        components={{ ...components, ...Object.fromEntries(fadingComponents) }}
+      >
+        {text}
+      </Markdown>
+    </FadeStarts>
   );
 }, looksTheSame);
 
@@ -153,8 +160,23 @@ function looksTheSame(before: NewWords, after: NewWords): boolean {
   return before.text === after.text && !endsFades;
 }
 
-function FadingWords({ children }: { children?: ReactNode }) {
-  return <span className="reply-markdown-new">{children}</span>;
+// Markdown moves words to another element when the bold or the link around them closes. There they
+// go on with their fade.
+function FadingWords({ node, children }: ExtraProps & { children?: ReactNode }) {
+  const fadeStarts = useContext(FadeStarts);
+  const [delay] = useState(() => {
+    const now = performance.now();
+    const name = node?.tagName ?? '';
+    const start = fadeStarts.get(name) ?? now;
+    fadeStarts.set(name, start);
+    return Math.round(start - now);
+  });
+  const style = delay < 0 ? { animationDelay: `${delay}ms` } : undefined;
+  return (
+    <span className="reply-markdown-new" style={style}>
+      {children}
+    </span>
+  );
 }
 
 // The library makes an element's key from its name. With the place in the name, words that fade
