@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { COMPACTION_NAME, type ContextUse, type ModelChoice, type ModelTotals } from './model.ts';
 
@@ -221,6 +222,8 @@ export type Store = {
     userMessageId: string;
     replyId: string;
     sessionId: string | undefined;
+    /** The id for the session this reply starts. Only in a chat without a session. */
+    newSessionId: string | undefined;
     /** What a new session has to be told: empty for a repeat and in a chat with a session. */
     earlier: EarlierMessage[];
     /** The lasting facts, oldest first. Empty for a repeat and in a chat with a session. */
@@ -239,6 +242,18 @@ export type Store = {
   ): Promise<ModelChoice & { replyId: string; sessionId: string }>;
   /** Ends the chat's session and marks the place. Every message stays. */
   clearChat(chatId: string): Promise<void>;
+  /** Takes the chat out of the main list. False when there is no such chat. */
+  archiveChat(chatId: string, now: Date): Promise<boolean>;
+  /** False when there is no such chat. */
+  unarchiveChat(chatId: string): Promise<boolean>;
+  /**
+   * Deletes the chat with all that belongs to it. What it cost stays, without the chat, and so do its
+   * sessions, until `forgetSession`. A chat with a running reply is refused.
+   */
+  deleteChat(chatId: string): Promise<void>;
+  /** The sessions of deleted chats, whose files may still be there. */
+  listLeftSessions(): Promise<string[]>;
+  forgetSession(sessionId: string): Promise<void>;
   appendReplyText(replyId: string, text: string): Promise<number>;
   startToolCall(input: {
     replyId: string;
@@ -316,6 +331,8 @@ export type Store = {
       replyId: string;
       chatId: string;
       sessionId: string | undefined;
+      /** The id for the session this reply starts. Only in a chat without a session. */
+      newSessionId: string | undefined;
       /** What a new session has to be told: empty in a chat with a session. */
       earlier: EarlierMessage[];
       /** The lasting facts, oldest first. Empty in a chat with a session. */
@@ -421,6 +438,7 @@ export function createStore(pool: Pool): Store {
             userMessageId: id,
             replyId,
             sessionId,
+            newSessionId: undefined,
             earlier: [],
             facts: [],
             files: [],
@@ -448,6 +466,7 @@ export function createStore(pool: Pool): Store {
           userMessageId,
           replyId,
           sessionId,
+          newSessionId: await insertNewSession(client, chatId, sessionId),
           earlier,
           facts,
           files: sentFiles,
@@ -495,6 +514,85 @@ export function createStore(pool: Pool): Store {
         await client.query('update chats set session_id = null where id = $1', [chatId]);
       });
     },
+    async archiveChat(chatId, now) {
+      const archived = await pool.query(
+        'update chats set archived_at = coalesce(archived_at, $2) where id = $1',
+        [chatId, now],
+      );
+      return archived.rowCount === 1;
+    },
+
+    async unarchiveChat(chatId) {
+      const unarchived = await pool.query('update chats set archived_at = null where id = $1', [
+        chatId,
+      ]);
+      return unarchived.rowCount === 1;
+    },
+
+    deleteChat(chatId) {
+      return inTransaction(pool, async (client) => {
+        // Before the chat, as when a command asks to wait, so the two cannot deadlock.
+        await client.query('select id from messages where chat_id = $1 order by id for update', [
+          chatId,
+        ]);
+        await lockChat(client, chatId);
+        // The end of a running reply brings its cost, which must be stored first.
+        await refuseBusyChat(client, chatId);
+        const { rows } = await client.query(
+          `select command from commands where chat_id = $1
+           union select input->>'command' from tool_calls
+             where name = 'Bash' and reply_id in (select id from messages where chat_id = $1)`,
+          [chatId],
+        );
+        // What it cost still counts in the credit, without the chat.
+        await client.query(
+          `insert into side_calls (kind, model, cost_usd, finished_at)
+           select 'reply', model, cost_usd, finished_at from messages
+           where chat_id = $1 and cost_usd is not null and finished_at is not null`,
+          [chatId],
+        );
+        await client.query('update side_calls set chat_id = null where chat_id = $1', [chatId]);
+        // Its newest session too, should the agent ever have named one the server did not choose.
+        await client.query(
+          `insert into chat_sessions (session_id, chat_id)
+           select session_id, id from chats where id = $1 and session_id is not null
+           on conflict do nothing`,
+          [chatId],
+        );
+        await client.query('update chat_sessions set chat_id = null where chat_id = $1', [chatId]);
+        await client.query('delete from commands where chat_id = $1', [chatId]);
+        for (const [table, column] of [
+          ['files', 'message_id'],
+          ['tool_calls', 'reply_id'],
+          ['reply_events', 'reply_id'],
+        ]) {
+          await client.query(
+            `delete from ${table} where ${column} in (select id from messages where chat_id = $1)`,
+            [chatId],
+          );
+        }
+        await client.query('delete from messages where chat_id = $1', [chatId]);
+        await client.query('delete from chats where id = $1', [chatId]);
+        await deleteUnusedExplanations(
+          client,
+          rows.map((row) => row.command),
+        );
+      });
+    },
+
+    async listLeftSessions() {
+      const { rows } = await pool.query(
+        'select session_id from chat_sessions where chat_id is null',
+      );
+      return rows.map((row) => row.session_id);
+    },
+
+    async forgetSession(sessionId) {
+      await pool.query('delete from chat_sessions where session_id = $1 and chat_id is null', [
+        sessionId,
+      ]);
+    },
+
     appendReplyText(replyId, text) {
       return inTransaction(pool, async (client) => {
         const eventNumber = await takeEventNumber(client, replyId);
@@ -581,7 +679,7 @@ export function createStore(pool: Pool): Store {
 
     async listChats() {
       const { rows } = await pool.query(
-        `select id, title, created_at, coalesce(
+        `select id, title, created_at, archived_at, coalesce(
            (select left(text, 80) from messages where chat_id = chats.id order by id limit 1), ''
          ) as first_words
          from chats order by id desc`,
@@ -591,6 +689,7 @@ export function createStore(pool: Pool): Store {
         title: row.title,
         firstWords: row.first_words,
         createdAt: row.created_at,
+        archivedAt: row.archived_at,
       }));
     },
 
@@ -647,10 +746,7 @@ export function createStore(pool: Pool): Store {
 
     saveTitleCall({ chatId, title, model, costUsd }) {
       return inTransaction(pool, async (client) => {
-        await client.query(
-          `insert into side_calls (chat_id, kind, model, cost_usd) values ($1, 'title', $2, $3)`,
-          [chatId, model, costUsd ?? null],
-        );
+        await insertSideCall(client, { chatId, kind: 'title', model, costUsd });
         if (title === undefined) return;
         await client.query('update chats set title = $2 where id = $1 and title is null', [
           chatId,
@@ -885,7 +981,9 @@ export function createStore(pool: Pool): Store {
         }
         const { earlier, facts } = await readNewSessionContext(client, chatId, sessionId);
         const replyId = await insertReply(client, chatId, { model, effort });
-        return { replyId, chatId, sessionId, model, effort, earlier, facts, command, input };
+        const newSessionId = await insertNewSession(client, chatId, sessionId);
+        const session = { sessionId, newSessionId, earlier, facts };
+        return { replyId, chatId, model, effort, command, input, ...session };
       });
     },
 
@@ -927,12 +1025,10 @@ export function createStore(pool: Pool): Store {
 
     saveExplanationCall({ chatId, command, explanation, model, costUsd }) {
       return inTransaction(pool, async (client) => {
-        await client.query(
-          `insert into side_calls (chat_id, kind, model, cost_usd)
-           values ($1, 'explanation', $2, $3)`,
-          [chatId, model, costUsd ?? null],
-        );
-        if (explanation === undefined) return;
+        const call = { chatId, kind: 'explanation', model, costUsd };
+        const hasChat = await insertSideCall(client, call);
+        // The text of a deleted chat's command must not come back.
+        if (explanation === undefined || !hasChat) return;
         // Another server may have saved one meanwhile.
         await client.query(
           `insert into explanations (command, explanation) values ($1, $2)
@@ -954,11 +1050,16 @@ export function createStore(pool: Pool): Store {
       return rows;
     },
 
-    async removeAlwaysAllowedCommand(alwaysAllowedCommandId) {
-      const { rowCount } = await pool.query('delete from allowed_commands where id = $1', [
-        alwaysAllowedCommandId,
-      ]);
-      return rowCount === 1;
+    removeAlwaysAllowedCommand(alwaysAllowedCommandId) {
+      return inTransaction(pool, async (client) => {
+        const { rows } = await client.query(
+          'delete from allowed_commands where id = $1 returning command',
+          [alwaysAllowedCommandId],
+        );
+        if (!rows[0]) return false;
+        await deleteUnusedExplanations(client, [rows[0].command]);
+        return true;
+      });
     },
 
     async useApproval({ chatId, replyId, callId, input, now }) {
@@ -1075,6 +1176,38 @@ function cleanJson(value: unknown): string {
   });
 }
 
+/** An explanation is shared by its text, so it stays while a chat or the always allowed list has the command. */
+async function deleteUnusedExplanations(client: PoolClient, commands: string[]): Promise<void> {
+  // Two at once would each still see the command that the other one is deleting.
+  await client.query('lock table explanations in share row exclusive mode');
+  await client.query(
+    `delete from explanations where command = any($1::text[])
+       and not exists (select from commands where command = explanations.command)
+       and not exists (select from allowed_commands where command = explanations.command)
+       and not exists (
+         select from tool_calls
+         where name = 'Bash' and input->>'command' = explanations.command
+       )`,
+    [commands],
+  );
+}
+
+/** Stored before the agent writes a file under it, so that a deleted chat leaves none behind. */
+async function insertNewSession(
+  client: PoolClient,
+  chatId: string,
+  sessionId: string | undefined,
+): Promise<string | undefined> {
+  if (sessionId !== undefined) return undefined;
+  const newSessionId = randomUUID();
+  await client.query('insert into chat_sessions (session_id, chat_id) values ($1, $2)', [
+    newSessionId,
+    chatId,
+  ]);
+  return newSessionId;
+}
+
+/** A chat with a new reply is in use again, so it leaves the archive. */
 async function insertReply(
   client: PoolClient,
   chatId: string,
@@ -1085,7 +1218,24 @@ async function insertReply(
      values ($1, 'assistant', 'running', $2, $3) returning id`,
     [chatId, model, effort],
   );
+  await client.query('update chats set archived_at = null where id = $1', [chatId]);
   return rows[0].id;
+}
+
+/** The cost counts also when the chat was deleted meanwhile. Says whether the chat is still there. */
+async function insertSideCall(
+  client: PoolClient,
+  call: { chatId: string; kind: string; model: string; costUsd: number | undefined },
+): Promise<boolean> {
+  const chat = await client.query('select id from chats where id = $1 for key share', [
+    call.chatId,
+  ]);
+  const chatId = chat.rows[0]?.id ?? null;
+  await client.query(
+    'insert into side_calls (chat_id, kind, model, cost_usd) values ($1, $2, $3, $4)',
+    [chatId, call.kind, call.model, call.costUsd ?? null],
+  );
+  return chatId !== null;
 }
 
 /** Gives the chat's session. The lock is held until the transaction ends. */

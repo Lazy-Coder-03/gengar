@@ -80,7 +80,10 @@ export type CommandGate = {
 
 /** Aborting `signal` is the request to stop. */
 export type ModelCall = ModelChoice & {
+  /** The session to go on with. */
   sessionId?: string;
+  /** The id for a new session, a UUID. */
+  newSessionId?: string;
   text: string;
   /** Sent before the text, in this order. */
   files?: ModelFile[];
@@ -320,6 +323,7 @@ export function agentOptions(
   };
   if (call.sideCallInstructions !== undefined) options.persistSession = false;
   if (call.sessionId !== undefined) options.resume = call.sessionId;
+  else if (call.newSessionId !== undefined) options.sessionId = call.newSessionId;
   if (input.commands === undefined || call.sideCallInstructions !== undefined) return options;
 
   const { workDirectory, secretDirectories } = input.commands;

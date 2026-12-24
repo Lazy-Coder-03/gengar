@@ -52,6 +52,8 @@ export type Replies = {
   approve(input: Approval): Promise<string>;
   /** Empties what the model holds of the chat. The next message starts a new session. */
   clear(chatId: string): Promise<void>;
+  /** Stops the chat's reply and deletes the chat. Nothing can start in it meanwhile. */
+  deleteChat(chatId: string): Promise<void>;
   /** False when the reply is not running here, or when its end could not be saved. */
   stop(replyId: string): Promise<boolean>;
   subscribe(replyId: string, listener: ReplyListener): () => void;
@@ -60,6 +62,7 @@ export type Replies = {
 };
 
 type RunningReply = {
+  chatId: string;
   stopRequest: AbortController;
   listeners: Set<ReplyListener>;
   /** Whether the end was saved. */
@@ -75,6 +78,7 @@ type ReplyStore = Pick<
   | 'startCompaction'
   | 'allowCommand'
   | 'clearChat'
+  | 'deleteChat'
   | 'appendReplyText'
   | 'startToolCall'
   | 'finishToolCall'
@@ -99,15 +103,15 @@ export function createReplies({
   now?: () => Date;
 }): Replies {
   const running = new Map<string, RunningReply>();
-  /** By chat, its newest start, compaction, approval or clear. */
+  /** By chat, its newest start, compaction, approval, clear or delete. */
   const changing = new Map<string, Promise<unknown>>();
   /** By chat, which has at most one reply stored as running. */
   const lostEnds = new Map<string, LostEnd>();
   let isShuttingDown = false;
 
   /**
-   * One start, compaction, approval or clear at a time in a chat. So a reply stored as running that
-   * is not in `running` has no start under way that could still run it.
+   * One start, compaction, approval, clear or delete at a time in a chat. So a reply stored as
+   * running that is not in `running` has no start under way that could still run it.
    */
   async function inTurn<T>(chatId: string, change: () => Promise<T>): Promise<T> {
     if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');
@@ -139,13 +143,13 @@ export function createReplies({
     const saved = await onFreeChat(chatId, () =>
       store.startReply({ chatId, text, sendId, files, refusal, ...choice }),
     );
-    const { replyId, sessionId, earlier, facts, files: sentFiles, isRepeat } = saved;
+    const { replyId, sessionId, newSessionId, earlier, facts, files: sentFiles, isRepeat } = saved;
     if (isRepeat) {
       if (!running.has(replyId)) await endLeftover(chatId, replyId);
       return replyId;
     }
     const callText = newSessionText({ facts, earlier, text });
-    const call = { ...choice, text: callText, files: sentFiles, sessionId };
+    const call = { ...choice, text: callText, files: sentFiles, sessionId, newSessionId };
     runStored({ chatId, replyId }, call);
     return replyId;
   }
@@ -160,9 +164,9 @@ export function createReplies({
   async function approveNow(approval: Approval): Promise<string> {
     const { chatId } = approval;
     const allowed = await allowOnFreeChat(approval);
-    const { replyId, sessionId, model, effort, facts, earlier } = allowed;
+    const { replyId, sessionId, newSessionId, model, effort, facts, earlier } = allowed;
     const text = newSessionText({ facts, earlier, text: allowedCommandText(allowed) });
-    runStored({ chatId, replyId }, { model, effort, sessionId, text });
+    runStored({ chatId, replyId }, { model, effort, sessionId, newSessionId, text });
     return replyId;
   }
 
@@ -194,7 +198,7 @@ export function createReplies({
     const commandGate = commandGateFor?.({ chatId, replyId });
     const wholeCall = { ...call, commandGate, signal: stopRequest.signal };
     const ended = run({ chatId, replyId }, wholeCall, stopRequest, listeners);
-    running.set(replyId, { stopRequest, listeners, ended });
+    running.set(replyId, { chatId, stopRequest, listeners, ended });
   }
 
   /** A chat that is busy with a reply no longer running here gets that reply ended first. */
@@ -265,6 +269,14 @@ export function createReplies({
     }
   }
 
+  async function deleteNow(chatId: string): Promise<void> {
+    const replyIds = [...running].filter(([, reply]) => reply.chatId === chatId).map(([id]) => id);
+    // Their ends bring what they cost, which must be stored before the chat goes.
+    await Promise.all(replyIds.map(stop));
+    await onFreeChat(chatId, () => store.deleteChat(chatId));
+    lostEnds.delete(chatId);
+  }
+
   async function stop(replyId: string): Promise<boolean> {
     const reply = running.get(replyId);
     if (!reply) return false;
@@ -280,6 +292,8 @@ export function createReplies({
     approve: (input) => inTurn(input.chatId, () => approveNow(input)),
 
     clear: (chatId) => inTurn(chatId, () => onFreeChat(chatId, () => store.clearChat(chatId))),
+
+    deleteChat: (chatId) => inTurn(chatId, () => deleteNow(chatId)),
 
     stop,
 

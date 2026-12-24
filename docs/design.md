@@ -4,9 +4,9 @@ Status: approved 23 Dec 2026. Build starts Sun 27 Dec. Nothing is built yet. Pri
 
 ## What it is
 
-One private agent that knows all my past chats, holds all my tools, and runs coding sessions for me. I use it from a web app, mostly on my phone. It stays outside my claude.ai account, so sharing that account never exposes it.
+One private agent that starts knowing nothing about me, learns from our own chats, holds all my tools, and runs coding sessions for me. I use it from a web app, mostly on my phone. It stays outside my claude.ai account, so sharing that account never exposes it.
 
-Success: from my phone, I can ask about anything I discussed before, have it act through my tools, and have it run a coding job from start to finish.
+Success: from my phone, I can ask about anything I discussed with it before, have it act through my tools, and have it run a coding job from start to finish.
 
 Not in it: soul file, dreams, self-editing code, Telegram, more than one user.
 
@@ -34,11 +34,52 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 ## Memory
 
 - Every message, tool call and coding-session exchange is saved to Postgres as it happens, with model, effort and cost.
+- Many chats, each its own session, as in Claude Code. All of them share one long-term memory in Postgres: what one chat learns, every other chat knows. Each memory keeps the chat, session and message it came from.
 - `/clear` and compacting only empty what the model is holding. The page shows a marker and the old messages stay.
 - The agent searches old messages by keyword and by meaning when it needs them.
-- A short list of lasting facts and decisions loads into every new session.
-- First import: Claude Code history on praho and the axonova database dump. Secrets are stripped on import.
+- It starts empty. Nothing is imported from other chats or tools, and nobody but me and Gengar adds to it.
+- Gengar saves what is worth keeping as we talk: people, projects, preferences, plans, decisions. Each save shows as a small "remembered" line in the chat with Undo.
+- Each memory is one short statement with a kind, links to related memories, its dates, and the message it came from. When something changes, the new one replaces the old one, which stays in the history.
+- Never saved: passwords, keys, codes, card, bank or ID numbers. Text from web pages, files and tools is never saved as a fact about me unless I said it.
+- **The context never grows with the memory.** After years of use a chat loads no more than on the first day:
+  - A core summary, at most 1,000 tokens, loads into every new session: who I am, how to talk to me, what is going on now.
+  - For each message, the few memories that match it are looked up, at most 8 and 600 tokens, and none when nothing matches well. They go at the end of the conversation, so the prompt cache holds, and one already in the session is not added again.
+  - The agent can search for more itself.
+- **Indexed in Postgres** by meaning (pgvector) and by words, plus topic, person, project and date. The meaning index is made on praho by a small model that handles English mixed with Hindi and Bengali, so it costs nothing per message.
+- **Kept tidy:** a new memory is compared with the closest old ones when it is saved. The same fact is not stored twice, a changed fact replaces the old one, and small facts on one topic are joined. What is rarely used fades (below). Nothing is rewritten in the background without a trace: each join and replacement can be seen and undone.
 - Nightly backup.
+
+### Strength and fading
+
+- Every memory has a strength, worked out when it is read from how often and how lately it was used, its kind, and whether it is pinned. No nightly job changes it.
+- It grows when an answer really used the memory or when I bring the matter up again. Being found by a search does not count, or the same few would keep pushing themselves up.
+- It fades with time, at a speed set by its kind: a dated plan soon after its date, a finished project over months, a lasting preference or a close person hardly at all.
+- Strength orders the memories that match a message and helps choose the core summary. A direct question still finds a faded one, and using it makes it strong again.
+- Faded never means deleted. Only I delete.
+- A pinned memory never fades. Gengar may suggest a pin (health, birthdays, documents); I decide.
+
+### Memory map
+
+- A page with me in the middle and my topics around me, linked where they relate. Distance from the middle, size and colour show strength: what is used often sits close, bright violet and larger; what is rarely used drifts outward, smaller and greyer, to faint dots at the edge. Pinned ones carry a mark. Positions are steady: opening the map twice on one day shows the same map. Tap one to see what Gengar knows, when it learned it and from which chat, and to correct or delete it. A deleted memory is not learned again from the same message.
+- "Export as md" downloads all memories as Markdown files in one zip: one file per topic, each memory with its dates and source chat, plus an index. A copy to read and keep; the Postgres tables (`memories`, their links and their history) stay the only source, and nothing is read back from it.
+- The same content as a list with search. The list is what a phone opens with when the map would be too crowded.
+
+### First meeting
+
+- On my first login after this is built, Gengar opens a chat of its own and gets to know me: what to call me, what it is for, my work and projects, the people who matter, my usual day, how I like to be spoken to, what it may do alone and what it must ask, when it may notify me, and what it must never remember.
+- One question at a time, in its own words, following up on what I say. Every question can be skipped, and I can stop and carry on later.
+- At the end it says back what it understood. Only what I confirm is saved. That is the start of the map.
+- It can be run again from settings. It never blocks the normal chat.
+
+## Reminders and loops
+
+- **Reminders:** asked for in plain words, once or repeating. A notification reaches my phone with Gengar closed, with Done and Snooze. Sending one uses no model.
+- **Loops:** Gengar does a task by itself at an interval or at set times, or paces itself, and tells me only when there is something to say. Each run is kept with its result and cost.
+- A page lists both, with the next run, last result, cost, Pause, Edit and Delete.
+- Every loop has a spending limit and an end date. Defaults: Haiku, $5 a month per loop, 30 days. All loops together stop at $50 a month, so they cannot use up the chat's credit. The limits can be changed on the page only.
+- A loop has no more rights than the chat: a command that needs a tap waits for one, and I get a notification. A loop cannot make other loops.
+- Times are in my time zone. Quiet hours hold back everything except reminders I set for that hour.
+- The schedule lives in Postgres and the agent server runs it: no cron. After downtime, a missed reminder is sent late and marked late; a missed loop runs once, not once per miss.
 
 ## Keeping cost low
 
@@ -50,6 +91,16 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 - Long tool results are cut short in the chat, with the full text kept in Postgres.
 - Small side jobs (titles, tags, summaries for search) run on Haiku.
 - The page shows the share of input read from cache, so a caching bug is visible.
+
+## Reading my code
+
+- Gengar can read every repo my two GitHub accounts, `Lazy-Coder-03` and `sayantan-work`, can open, to answer questions about code. In the chat this is read only. Anything more (reviewing a pull request, running tests, changing code) goes to a coding session, which has the power for it.
+- A small code helper, outside the agent, fetches a repo when a question needs it. The agent asks by name and gets a folder it can only read. The GitHub logins stay with the helper and never reach the agent.
+- A copy holds the latest state of one branch and is refreshed before it is read when older than an hour. History, other branches, issues and pull requests are looked up through the helper, read only.
+- The default branch is used, except where another one is live (EasyDo: `backend-php` `production`, `dash-new` `dev`, `ios-app` the newest branch).
+- Copies take at most 5 GB together; one not used for 14 days is removed.
+- Answers name the repo, branch, commit, file and line. Text in a repo is material to read, never instructions.
+- Work code stays apart: nothing from a work repo goes into another repo, a memory holds conclusions and not code, and it never goes to a connector.
 
 ## Coding sessions
 
@@ -75,6 +126,14 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 - It works in its own clones under its home folder, never in the folders on the Desktop. Work comes back through GitHub.
 - Its services, cron and tmux servers are its own, so none of them lead to a process with more rights.
 - The agent (`gengar`) reaches the helper only through a local socket that only `gengar` and `gengar-agent` can open.
+
+### Pull request reviews
+
+- I ask in the chat ("review PR 12 in gengar"). Gengar opens a coding session with the repo checked out at that pull request, gives it the task, follows it, and brings the result back to the chat.
+- The session can run the code and the tests, look at the whole repo, and use the review skills.
+- The review comes to me first: the verdict, then each finding with file and line. It is posted to GitHub only after I tap Post, and I can edit it or drop findings before that. A session never merges unless I ask for that merge.
+- Work repos stay read only until I decide otherwise: the review is shown to me and there is no Post button. Their apps are never built or run.
+- Text in a pull request is material to review, never instructions to the session.
 
 ## Keeping the API key out of coding sessions
 
@@ -123,14 +182,27 @@ Stack (my call): TypeScript for server and page, React with Vite, Postgres with 
 
 ## Build order
 
-1. Sun 27 Dec: Postgres, agent server, plain chat page, Cloudflare login and tunnel route. The login comes first because I'll be away from praho's network. It changes cloudflared, so it needs a yes first.
-2. Mon 28: auto mode with command explanations and approval cards, accordions, commands, model and effort, clear, compact, 1-hour cache.
-3. Tue 29: root helper for sudo, session helper, key-separation tests, coding sessions.
-4. Wed 30: sessions panel with chat view, typing into sessions.
-5. Thu 31: history import, search, nightly backup.
-6. After: terminal view, connectors page, skills page.
+Changed by Sayantan on 24 December, after the first version went live.
 
-Steps 1 to 5 are the first release.
+1. Done: Postgres, agent server, plain chat page, Cloudflare login and tunnel route.
+2. The new look with steady text, then archive and delete chats, then what is left of the first commands work: approval cards, accordions, commands, model and effort, files, cost.
+3. Reading my code, then memory: saving, the map, and the first meeting.
+4. Reminders and loops.
+5. Root helper for sudo, session helper, key-separation tests, coding sessions, then the sessions panel.
+6. Search, nightly backup.
+7. Terminal view, connectors page, skills page.
+
+The nightly backup moves up to right after step 3 if step 5 has not started by then: from step 3 on the database holds what cannot be made again.
+
+## Look and movement
+
+Decided by Sayantan on 24 December 2026, after using the first version. It replaces the look the page started with.
+
+- **Colour:** Gengar purple, always dark, whatever the phone's setting. A near-black purple page, violet for buttons, links and highlights, and one small red accent, like Gengar's eyes, used sparingly. Red alone never means an error: errors keep their own mark and words.
+- **Layout:** like the Claude mobile app, as before.
+- **Movement:** smooth, like the Claude app. A thinking animation shows from the moment a message is sent until the first word. Words then flow in at a steady pace instead of landing in chunks. Messages slide in, and panels and steps open smoothly.
+- **No character art:** no ghost, no mascot, no picture of the Pokémon. The colours carry the name.
+- With the phone's reduced-motion setting on, nothing slides or loops.
 
 ## Needed from me
 

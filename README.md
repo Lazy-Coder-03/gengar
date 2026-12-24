@@ -137,8 +137,11 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 |---|---|
 | `POST /api/chats` | 201 `{ id }` |
 | `GET /api/credit` | 200 `{ usedUsd, sizeUsd, cycleStart, cycleEnd }`, the [credit](#agent) used this cycle |
-| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, title, firstWords, createdAt }`. `title` is null until the chat has [one](#titles). `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message or its first one is files alone |
+| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, title, firstWords, createdAt, archivedAt }`. `archivedAt` is null unless the chat is [archived](#archiving). `title` is null until the chat has [one](#titles). `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message or its first one is files alone |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
+| `DELETE /api/chats/:id` | 204 once the chat is [deleted](#deleting) |
+| `POST /api/chats/:id/archive` | 204 once the chat is [archived](#archiving) |
+| `POST /api/chats/:id/unarchive` | 204 once it is out of the archive |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
 | `POST /api/chats/:id/compact` | 202 `{ replyId }`; see [Compacting](#compacting) |
 | `POST /api/chats/:id/clear` | 204 once the chat is [cleared](#clearing) |
@@ -257,6 +260,18 @@ After a chat's first whole reply Haiku gives it a title of a few words, at most 
 ### Clearing
 
 Clearing empties what the model holds of a chat and deletes nothing. The chat gets a message with role `clear` at that place, and the next message starts a new session that is told nothing from before it. A chat that is empty or was just cleared gets no second marker, so a page may ask again when no answer came.
+
+### Archiving
+
+An archived chat keeps everything and can be opened, read and written in. `archivedAt` only tells a page to leave it out of the main list. Every new reply in it, also one started by allowing a [command](#commands) or by [compacting](#compacting), takes it out of the archive.
+
+### Deleting
+
+Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files and commands, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
+
+Three things stay: the lasting facts, the always allowed commands, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
+
+The agent's own files of the chat are removed as well, from the folder in `GENGAR_CONFIG_DIRECTORY`. For this the server chooses the id of every session and stores it before the session starts, so sessions from before a [clear](#clearing) or from a reply that failed are found too. The server looks for them again at each later delete and once more at its next start, because an agent that was still exiting may write a last time. When the files cannot be removed, the chat is gone all the same, and the server logs it. A session from before the server stored these ids is known only if it was its chat's current one, so the file of one that was cleared or cut off by then stays.
 
 ### Compacting
 
@@ -522,7 +537,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file or fact does not exist |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, adding a [fact](#lasting-facts) to a full list, or stopping a reply that is not running |
+| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, adding a [fact](#lasting-facts) to a full list, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 500 | a failure on the server |
