@@ -307,9 +307,9 @@ A step is one tool call of a reply. The API calls it a tool call: it is an entry
 | `status` | `running`, `done`, `failed`, `interrupted` (the reply ended first) or `taken_back` (the Agent SDK withdrew the step, also after it had finished) |
 | `textPosition` | an index into the reply's `text` as a JavaScript string: `text.slice(0, textPosition)` came before the step |
 | `inputText` | the first 2,000 characters of the input's JSON text, so not always whole JSON |
-| `isInputCut` | true when `inputText` is not all of it |
+| `isInputCut` | true when `inputText` is not all of the stored input |
 | `result` | the first 2,000 characters of the result, or null when there is none |
-| `isResultCut` | true when `result` is not all of it |
+| `isResultCut` | true when `result` is not all of the stored result |
 
 Three limits hold for what is stored of a step:
 
@@ -317,7 +317,9 @@ Three limits hold for what is stored of a step:
 - An input nested deeper than 20 levels is stored as `{ "notStored": "too_deeply_nested" }`, and one whose JSON text is over 100,000 characters as `{ "notStored": "too_large" }`.
 - A result is cut to its first 130,000 characters, and a last line then says how many were left out: `[70000 characters left out]`.
 
-A step that is `taken_back` keeps the result it had. One taken back before it had a result has none.
+`isInputCut` and `isResultCut` compare with what is stored, not with what the tool was given or gave. So an input that was left out has `isInputCut` false, and is known by its `notStored` field.
+
+A step that is `taken_back` may have run, in part or in full, and its effects are not undone. It keeps the result it had. One taken back before it had a result has none, even when it ran.
 
 `GET /api/tool-calls/<id>` gives all that is stored of one step: `{ id, replyId, parentToolCallId, name, status, input, result }`. Here `input` is the value itself, not its JSON text, and `result` is all of the stored text, or null while the step runs, when it was `interrupted` and when it was `taken_back` before it had a result. The answer is the step as it is now.
 
