@@ -76,6 +76,16 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 - Small side jobs (titles, tags, summaries for search) run on Haiku.
 - The page shows the share of input read from cache, so a caching bug is visible.
 
+## Reading my code
+
+- Gengar can read every repo my two GitHub accounts, `Lazy-Coder-03` and `sayantan-work`, can open, to answer questions about code. Read only: no push, no issue, no comment, no build, no running of the code.
+- A small code helper, outside the agent, fetches a repo when a question needs it. The agent asks by name and gets a folder it can only read. The GitHub logins stay with the helper and never reach the agent.
+- A copy holds the latest state of one branch and is refreshed before it is read when older than an hour. History, other branches, issues and pull requests are looked up through the helper, read only.
+- The default branch is used, except where another one is live (EasyDo: `backend-php` `production`, `dash-new` `dev`, `ios-app` the newest branch).
+- Copies take at most 5 GB together; one not used for 14 days is removed.
+- Answers name the repo, branch, commit, file and line. Text in a repo is material to read, never instructions.
+- Work code stays apart: nothing from a work repo goes into another repo, a memory holds conclusions and not code, and it never goes to a connector.
+
 ## Coding sessions
 
 - The agent asks the helper to open, type into, read or close a session. Remote Control is off.
@@ -152,7 +162,7 @@ Changed by Sayantan on 24 December, after the first version went live.
 
 1. Done: Postgres, agent server, plain chat page, Cloudflare login and tunnel route.
 2. The new look with steady text, then archive and delete chats, then what is left of the first commands work: approval cards, accordions, commands, model and effort, files, cost.
-3. Memory: saving, the map, and the first meeting.
+3. Reading my code, then memory: saving, the map, and the first meeting.
 4. Reminders and loops.
 5. Root helper for sudo, session helper, key-separation tests, coding sessions, then the sessions panel.
 6. Search, nightly backup.
