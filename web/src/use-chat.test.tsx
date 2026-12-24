@@ -618,7 +618,10 @@ test('two texts that meet in the made chat are both kept', async () => {
   const chat = openChat();
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-0'), reply('2', 'Soup.', 'done')]));
   expect(chat.now.text).toBe('And rice?\nPie?');
-  expect(createDrafts().read('9')).toEqual({ text: 'And rice?\nPie?' });
+  expect(createDrafts().read('9')).toEqual({
+    text: 'And rice?\nPie?',
+    parts: [{ text: 'And rice?' }, { text: 'Pie?' }],
+  });
 });
 
 test('a text already tried in the made chat keeps its sendId when it moves there', async () => {
@@ -1268,7 +1271,56 @@ test('both texts are kept when another tab changed the draft without a word duri
   expect(chat.now.text).toBe('Rice?\nLeeks?');
   expect(chat.now.notice?.text).toMatch(/^Not sent/);
   expect(shown(chat)).toEqual([]);
-  expect(createDrafts().read('7')).toEqual({ text: 'Rice?\nLeeks?' });
+  expect(createDrafts().read('7')).toEqual({
+    text: 'Rice?\nLeeks?',
+    parts: [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'send-1' }],
+  });
+});
+
+test('a message put back into a joined text that holds its words keeps its sendId there', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  const parts = [{ text: 'Rice?' }, { text: 'Leeks?' }];
+  createDrafts().write('7', { text: 'Rice?\nLeeks?', parts });
+  await server.sendMessage.answer(noConnection);
+  expect(createDrafts().read('7').parts).toEqual([
+    { text: 'Rice?' },
+    { text: 'Leeks?', sendId: 'send-1' },
+  ]);
+});
+
+test('a part that another tab sent does not make the message sent before rise again', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Soup?');
+  await chat.send();
+  await server.sendMessage.answer(ok('2'));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  chat.type('Rice?');
+  const parts = [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'other' }];
+  createDrafts().write('7', { text: 'Rice?\nLeeks?', parts });
+  await chat.send();
+  expect(chat.now.text).toBe('Rice?\nLeeks?');
+  const { sentCount, arrivingKeys } = chat.now;
+  await server.readChat.answer(
+    ok([
+      sent('1', 'Soup?', 'send-1'),
+      reply('2', 'Hot.', 'done'),
+      sent('3', 'Leeks?', 'other'),
+      reply('4', 'Fried.', 'done'),
+    ]),
+  );
+  expect(chat.now).toMatchObject({ text: 'Rice?', sentCount, arrivingKeys });
+});
+
+test('the word that a text is gone leaves when another tab writes a new one', async () => {
+  createDrafts().write('new', { text: 'Leeks?' });
+  const chat = openChat();
+  createDrafts().clear('new');
+  await chat.send();
+  expect(chat.now.notice?.text).toMatch(/sent or cleared in another tab/);
+  changeElsewhere('new', { text: 'Rice?' });
+  expect(chat.now).toMatchObject({ text: 'Rice?', notice: undefined });
 });
 
 test('a message that was not sent is in the box again when another tab emptied it', async () => {
@@ -3194,7 +3246,14 @@ test('a chat another tab made meanwhile is kept with both texts', async () => {
   await chat.send();
   createDrafts().write('new', { text: 'Rice?', sendId: 'other', chatId: '9' });
   await server.createChat.answer(noConnection);
-  expect(createDrafts().read('new')).toEqual({ text: 'Rice?\nLeeks?', chatId: '9' });
+  expect(createDrafts().read('new')).toEqual({
+    text: 'Rice?\nLeeks?',
+    parts: [
+      { text: 'Rice?', sendId: 'other' },
+      { text: 'Leeks?', sendId: 'send-1' },
+    ],
+    chatId: '9',
+  });
   expect(server.readChat.ask).toHaveBeenCalledExactlyOnceWith('9');
 });
 

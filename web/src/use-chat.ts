@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cardKind, waitingCommands } from './command-card-state.ts';
+import { joinDrafts, withoutArrived } from './drafts.ts';
 import type {
   Answer,
   Api,
@@ -30,6 +31,8 @@ const NO_CONNECTION =
   'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
 const REPLY_RUNNING = 'Not sent: this chat has a reply running. Your message is still here.';
 const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
+const PART_ARRIVED =
+  'Not sent: a part of this message had already arrived. Only the rest is still here. Press Send to send it.';
 const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try again.';
 
 const DECISION_UNKNOWN =
@@ -179,8 +182,6 @@ function createChatVisit(
   let hasMissedDraftChange = false;
   // Another tab keeps another text under the same key, and the browser told so.
   let hasOwnText = false;
-  // A message that was put back below another tab's text, and may have arrived all the same.
-  let joined: { text: string; sendId: string; textElsewhere: Draft } | undefined;
   // Decisions with an answer that no read has confirmed yet.
   const answeredDecisions = new Map<string, { decision: Decision; answer: DecisionAnswer }>();
   // Decisions whose answer was lost, while the server may still store them.
@@ -336,9 +337,12 @@ function createChatVisit(
   function showLoaded(loadedChatId: string, messages: ChatMessage[]) {
     mayMissChange = false;
     for (const { sendId } of messages) forgetTried(sendId);
-    const sendId = joined && draft.text === joined.text ? joined.sendId : draft.sendId;
-    const hasArrived = hasMessage(messages, sendId);
-    if (sendId !== undefined && hasArrived) forgetArrived(sendId, messages);
+    const arrivedSendIds = sendIdsOf(messages);
+    const draftBefore = draft;
+    forgetArrived(arrivedSendIds);
+    const hasArrived = draft !== draftBefore;
+    const lastTried = messages.find(({ sendId }) => sendId === lastSendIdTried)?.sendId;
+    const hasLastArrived = !!lastTried && holdsMessage(draftBefore, lastTried);
     const wasFollowing = runningReplyId !== undefined;
     const followed = messages.find(({ id }) => id === runningReplyId);
     if (followed?.status === 'running') {
@@ -356,7 +360,7 @@ function createChatVisit(
 
     if (isNewChat) {
       // The text that waits in the made chat may have arrived too.
-      if (hasMessage(messages, drafts.read(loadedChatId).sendId)) drafts.clear(loadedChatId);
+      forgetStored(loadedChatId, arrivedSendIds);
       moveDraftToMadeChat(loadedChatId);
     }
     change({
@@ -365,7 +369,7 @@ function createChatVisit(
       connectionLost: false,
       text: draft.text,
       phase: 'idle',
-      notice: hasArrived ? undefined : withoutStopNotice(),
+      notice: hasLastArrived || (hasArrived && draft.text === '') ? undefined : withoutStopNotice(),
       announcement: wasFollowing ? endAnnouncement(followed?.status) : screen.announcement,
       commandRead: 'none',
     });
@@ -373,8 +377,8 @@ function createChatVisit(
     if (running) follow(running.id, running.lastEventNumber ?? 0);
 
     // It had been taken back, and comes from the box once more.
-    if (sendId !== undefined && hasArrived && sendId === lastSendIdTried) {
-      change({ takenBack: [], arrivingKeys: [sendId] });
+    if (hasLastArrived) {
+      change({ takenBack: [], arrivingKeys: [lastTried] });
       countSent();
     }
     if (isNewChat) latestOptions.current.onChatCreated(loadedChatId);
@@ -650,9 +654,14 @@ function createChatVisit(
   }
 
   function noteTried() {
-    if (draft.sendId !== undefined) triedSendIds.set(draft.text, draft.sendId);
-    // Another visit or tab tried a text, or made the new chat's chat for one.
-    if (draft.sendId !== undefined || draft.chatId !== undefined) mayMissChange = true;
+    for (const { text, sendId } of [draft, ...(draft.parts ?? [])]) {
+      if (sendId === undefined) continue;
+      triedSendIds.set(text, sendId);
+      // Another visit or tab may have tried it.
+      mayMissChange = true;
+    }
+    // Another visit or tab made the new chat's chat for a text.
+    if (draft.chatId !== undefined) mayMissChange = true;
     if (draftKey !== NEW_CHAT || draft.chatId === undefined) return;
     for (const { text, sendId } of drafts.textsTriedIn(draft.chatId))
       triedSendIds.set(text, sendId);
@@ -689,7 +698,10 @@ function createChatVisit(
     draft = { ...changed, sendId: changed.sendId ?? triedSendIds.get(changed.text) };
     hasOwnText = false;
     noteTried();
-    change({ text: draft.text, notice: draft.text === text ? screen.notice : undefined });
+    // What was joined above the message that was not sent may have gone out of the box.
+    const isSameMessage = draft.sendId !== undefined && draft.sendId === lastSendIdTried;
+    const isNoticeTrue = draft.text === text || isSameMessage;
+    change({ text: draft.text, notice: isNoticeTrue ? screen.notice : undefined });
     if (!isSent) return;
     // Another tab clears a draft when its message has arrived.
     mayMissChange = true;
@@ -715,23 +727,25 @@ function createChatVisit(
 
   function forgetSentText(sendId: string) {
     forgetTried(sendId);
-    if (draft.sendId === sendId) draft = { text: '' };
-    // Another tab may have kept a newer text there.
-    if (drafts.read(draftKey).sendId === sendId) drafts.clear(draftKey);
+    forgetArrived(new Set([sendId]));
   }
 
-  /** The message may lie in the box alone, or below a text of another tab. */
-  function forgetArrived(sendId: string, messages: ChatMessage[]) {
-    if (joined?.sendId === sendId) {
-      const { textElsewhere } = joined;
-      saveDraft(hasMessage(messages, textElsewhere.sendId) ? { text: '' } : textElsewhere);
-    }
-    joined = undefined;
-    forgetSentText(sendId);
+  function forgetArrived(arrivedSendIds: Set<string | null>) {
+    draft = withoutArrived(draft, arrivedSendIds);
+    forgetStored(draftKey, arrivedSendIds);
+  }
+
+  /** Another tab may have kept a newer text there, or joined its own with one that arrived. */
+  function forgetStored(chatKey: string, arrivedSendIds: Set<string | null>) {
+    const stored = drafts.read(chatKey);
+    const left = withoutArrived(stored, arrivedSendIds);
+    if (left === stored) return;
+    if (isEmptyDraft(left)) drafts.clear(chatKey);
+    else drafts.write(chatKey, left);
   }
 
   function moveDraftToMadeChat(madeChatId: string) {
-    const { text, sendId } = draft;
+    const { text } = draft;
     const stored = drafts.read(NEW_CHAT).text;
     // Another tab may have written a newer text there.
     if (stored === text || stored === '') drafts.clear(NEW_CHAT);
@@ -740,15 +754,15 @@ function createChatVisit(
     // The owner may have opened the made chat before, and left another text there.
     const kept = drafts.read(draftKey);
     if (text === '') draft = kept;
-    else if (kept.text === '') saveDraft({ text, sendId });
-    else saveDraft({ text: `${kept.text}\n${text}` });
+    else if (kept.text === '') saveDraft({ ...draft, chatId: undefined });
+    else saveDraft(joinDrafts(kept, draft));
     noteTried();
   }
 
   function forgetMadeChat() {
     if (chatId !== undefined) drafts.forgetMadeChat(chatId);
     chatId = undefined;
-    // A sendId leads to the chat made for it, which is gone.
+    // A sendId, of a part too, leads to the chat made for it, which is gone.
     triedSendIds.clear();
     mayMissChange = false;
     saveDraft({ text: draft.text });
@@ -797,6 +811,18 @@ function createChatVisit(
       if (isStoredTextUnchanged) saveDraft(draft);
     }
     if (draftKey === NEW_CHAT) drafts.keepMadeChat(chatId, { text, sendId });
+    // The server knows a joined text by its own sendId only, and would store that part twice.
+    if (draft.parts) {
+      const read = await api.readChat(chatId);
+      if (!read.ok) {
+        handleNotSent(read.failure, sendId);
+        return;
+      }
+      if (withoutArrived(draft, sendIdsOf(read.value)) !== draft) {
+        await handleConflict(chatId, { text: PART_ARRIVED }, sendId);
+        return;
+      }
+    }
     const answer = await api.sendMessage(chatId, text, sendId);
     if (answer.ok) {
       handleAccepted(chatId, sendId, answer.value);
@@ -804,7 +830,7 @@ function createChatVisit(
     }
     const { failure } = answer;
     if (failure.kind === 'refused' && failure.status === 409 && isOnScreen) {
-      await handleConflict(chatId, failure.sentence, sendId);
+      await handleConflict(chatId, refusalNotice(failure.sentence), sendId);
       return;
     }
     handleNotSent(failure, sendId);
@@ -831,14 +857,11 @@ function createChatVisit(
     countSent();
   }
 
-  /**
-   * The message was not sent: it leaves the chat, and its words are in the box again. `messages` is
-   * what the server holds, when it was read.
-   */
-  function takeBack(sendId: string, messages: ChatMessage[] = []) {
+  /** The message was not sent: it leaves the chat, and its words are in the box again. */
+  function takeBack(sendId: string) {
     const isOfSend = ({ key }: ShownMessage) => key === sendId || key === replyKey(sendId);
     const takenBack = isOnScreen ? screen.messages.filter(isOfSend) : [];
-    putBackInBox(sendId, messages);
+    putBackInBox();
     change({
       phase: 'idle',
       text: draft.text,
@@ -851,28 +874,29 @@ function createChatVisit(
   }
 
   /** Another tab may have changed the draft meanwhile, also when the browser did not tell. */
-  function putBackInBox(sendId: string, messages: ChatMessage[]) {
+  function putBackInBox() {
     const { text } = draft;
     const stored = drafts.read(draftKey);
     if (stored.text === text) {
       if (stored.chatId !== draft.chatId) takeDraftOver(stored);
       return;
     }
-    if (stored.text === '' || hasMessage(messages, stored.sendId)) {
+    if (stored.text === '') {
       // Another tab clears a draft when its message has arrived, and this may be the same one.
       mayMissChange = true;
       saveDraft(draft);
       return;
     }
+    const joined = joinDrafts(stored, draft);
     // Another tab may have put the same message back already.
-    if (`\n${stored.text}\n`.includes(`\n${text}\n`)) {
-      takeDraftOver(stored);
+    if (joined.text === stored.text) {
+      takeDraftOver({ ...joined, chatId: stored.chatId });
+      saveDraft(draft);
       return;
     }
-    const both = `${stored.text}\n${text}`;
     chatId ??= stored.chatId;
-    saveDraft({ text: both, chatId: draft.chatId ?? stored.chatId });
-    joined = { text: both, sendId, textElsewhere: stored };
+    saveDraft({ ...joined, chatId: draft.chatId ?? stored.chatId });
+    noteTried();
   }
 
   function handleAccepted(sentTo: string, sendId: string, replyId: string) {
@@ -926,7 +950,7 @@ function createChatVisit(
   }
 
   /** Only the loaded chat tells whether a running reply is the cause. */
-  async function handleConflict(sentTo: string, sentence: string, sendId: string) {
+  async function handleConflict(sentTo: string, notice: Notice, sendId: string) {
     const thisLoad = loadNumber;
     const answer = await api.readChat(sentTo);
     const hasArrived = answer.ok && hasMessage(answer.value, sendId);
@@ -934,7 +958,7 @@ function createChatVisit(
       forgetSentText(sendId);
       change({ phase: 'idle', text: '' });
     } else {
-      takeBack(sendId, answer.ok ? answer.value : []);
+      takeBack(sendId);
     }
     if (!isOnScreen) return;
     // The owner left or the page was hidden meanwhile, so the answer may be old.
@@ -947,9 +971,9 @@ function createChatVisit(
     } else {
       handleNotLoaded(answer.failure);
     }
-    if (hasArrived) return;
+    if (hasArrived || draft.text === '') return;
     const isReplyRunning = runningReplyId !== undefined;
-    change({ notice: isReplyRunning ? { text: REPLY_RUNNING } : refusalNotice(sentence) });
+    change({ notice: isReplyRunning ? { text: REPLY_RUNNING } : notice });
   }
 
   return {
@@ -1000,6 +1024,15 @@ function tooLongNotice(text: string): Notice | undefined {
 
 function refusalNotice(sentence: string): Notice {
   return { text: `Not sent. ${sentence}. Your message is still here.` };
+}
+
+/** The message is the draft itself, or one of its parts. */
+function holdsMessage(draft: Draft, sendId: string) {
+  return withoutArrived(draft, new Set([sendId])) !== draft;
+}
+
+function sendIdsOf(messages: ChatMessage[]) {
+  return new Set(messages.map(({ sendId }) => sendId));
 }
 
 function hasMessage(messages: ChatMessage[], sendId: string | undefined) {

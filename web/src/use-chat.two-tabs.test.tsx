@@ -496,7 +496,10 @@ test('a change made elsewhere before an answer that comes after leaving keeps bo
   await step(() => first.goTo());
   await type(second, 'Rice?');
   await answer(first, 'send');
-  expect(createDrafts().read('7')).toEqual({ text: 'Rice?\nLeeks?' });
+  expect(createDrafts().read('7')).toEqual({
+    text: 'Rice?\nLeeks?',
+    parts: [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'send-1' }],
+  });
   await step(() => first.goTo('7'));
   expect(first.now.text).toBe('Rice?\nLeeks?');
 });
@@ -528,6 +531,215 @@ test('a message that arrived and was put back below another leaves a text typed 
   expect(first.now.text).toBe('Rice?\nLeeks? And pie?');
 });
 
+/** The answer is lost on its way back, though the message is stored. */
+async function loseAnswer(tab: Tab) {
+  const lost = waiting(tab, 'send');
+  if (!lost.answer) reachServer(lost);
+  await step(() => giveAnswer(lost, noConnection));
+}
+
+/** The first tab's message has arrived without an answer, and lies below a text of the second. */
+async function openWithJoinedText() {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await loseAnswer(first);
+  for (const tab of [first, second]) expect(tab.now.text).toBe('Rice?\nLeeks?');
+  return { first, second };
+}
+
+async function reload(tab: Tab) {
+  for (const request of requests) if (request.tab === tab) request.isSettled = true;
+  await step(() => tab.close());
+  return createTab(tab.chatId);
+}
+
+/** Another chat is opened, and then this one again. */
+async function leaveAndComeBack(tab: Tab) {
+  await step(() => tab.goTo());
+  await step(() => tab.goTo('7'));
+  return tab;
+}
+
+test.each([
+  ['leaving', leaveAndComeBack],
+  ['a reload', reload],
+])('a joined message that arrived leaves the box after %s', async (_, happen) => {
+  const { first, second } = await openWithJoinedText();
+  const back = await happen(first);
+  await answerAll();
+  expect(shown(back)).toEqual(['Leeks?']);
+  for (const tab of [back, second]) expect(tab.now.text).toBe('Rice?');
+  await step(() => endReply(storedMessages()[1]?.id ?? '', 'done'));
+  await send(back);
+  await answerAll();
+  expect(storedTexts()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a joined message that arrived leaves the box when its answer came after leaving', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await step(() => first.goTo());
+  await loseAnswer(first);
+  await step(() => first.goTo('7'));
+  await answerAll();
+  for (const tab of [first, second]) expect(tab.now.text).toBe('Rice?');
+});
+
+test('a joined message that arrived leaves the box when only the other tab reads the chat', async () => {
+  const { first, second } = await openWithJoinedText();
+  await step(() => first.close());
+  await leaveAndComeBack(second);
+  await answer(second, 'read');
+  expect(shown(second)).toEqual(['Leeks?']);
+  expect(second.now.text).toBe('Rice?');
+});
+
+async function answerReads(tab: Tab) {
+  while (requests.some((each) => each.tab === tab && each.kind === 'read' && isWaiting(each))) {
+    await answer(tab, 'read');
+  }
+}
+
+test('a joined text that was sent and arrived without an answer leaves the box', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  await send(first);
+  await answerReads(first);
+  await loseAnswer(first);
+  expect(first.now.text).toBe('Rice?\nLeeks?');
+  await send(first);
+  await answerAll();
+  expect(storedTexts()).toEqual(['Rice?\nLeeks?']);
+  expect(shown(first)).toEqual(['Rice?\nLeeks?']);
+  expect(first.now.notice).toBeUndefined();
+  for (const tab of [first, second]) expect(tab.now.text).toBe('');
+});
+
+test('a joined text of which a part had arrived is not sent, in either tab', async () => {
+  const { first, second } = await openWithJoinedText();
+  await step(() => first.close());
+  await send(second);
+  await answerAll();
+  expect(storedTexts()).toEqual(['Leeks?']);
+  expect(shown(second)).toEqual(['Leeks?']);
+  expect(second.now.text).toBe('Rice?');
+  expect(second.now.notice?.text).toMatch(/^Not sent: this chat has a reply running/);
+});
+
+test('the rest of a joined text can be sent when the reply to the other part has ended', async () => {
+  const { first } = await openWithJoinedText();
+  await step(() => endReply(storedMessages()[1]?.id ?? '', 'done'));
+  await send(first);
+  await answerAll();
+  expect(first.now).toMatchObject({
+    text: 'Rice?',
+    phase: 'idle',
+    notice: {
+      text: 'Not sent: a part of this message had already arrived. Only the rest is still here. Press Send to send it.',
+    },
+  });
+  await send(first);
+  await answerAll();
+  expect(storedTexts()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a joined text of which both parts had arrived leaves the box without a notice', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  await loseAnswer(first);
+  await step(() => endReply(storedMessages()[1]?.id ?? '', 'done'));
+  await loseAnswer(second);
+  await send(first);
+  await answerAll();
+  expect(storedTexts()).toEqual(['Leeks?', 'Rice?']);
+  expect(first.now).toMatchObject({ text: '', notice: undefined });
+});
+
+test('a notice goes when both parts of a joined text arrive after it was not sent', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  const late = [waiting(first, 'send'), waiting(second, 'send')];
+  for (const request of late) await step(() => giveAnswer(request, noConnection));
+  await step(() => second.close());
+  await send(first);
+  await answerReads(first);
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  expect(first.now.notice?.text).toMatch(/^Not sent/);
+  for (const request of late) {
+    reachServer(request);
+    for (const { id } of storedMessages()) endReply(id, 'done');
+  }
+  await answerAll();
+  expect(first.now).toMatchObject({ text: '', notice: undefined });
+});
+
+test('a joined text shortened by hand to one part is still the message that was tried', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  await type(first, 'Rice?');
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?', sendId: 'send-2' });
+  await type(first, 'Rice?\nLeeks?');
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?\nLeeks?' });
+});
+
+test('a joined text shortened in the other tab is still the message that was tried', async () => {
+  const { second } = await openWithJoinedText();
+  await type(second, 'Leeks?');
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+});
+
+test.each([
+  [noConnection, /^Not sent: no connection/],
+  [refused(503, 'The server is shutting down'), /^Not sent. The server is shutting down/],
+])('a joined text is not sent while the chat cannot be read (%j)', async (failure, notice) => {
+  const { first } = await openWithJoinedText();
+  await answerReads(first);
+  await type(first, '');
+  createDrafts().write('7', {
+    text: 'Pie?\nSoup?',
+    parts: [{ text: 'Pie?' }, { text: 'Soup?', sendId: 'other' }],
+  });
+  const back = await reload(first);
+  await answerReads(back);
+  await step(() => endReply(storedMessages()[1]?.id ?? '', 'done'));
+  await answerReads(back);
+  await send(back);
+  await step(() => giveAnswer(waiting(back, 'read'), failure));
+  expect(back.now).toMatchObject({ text: 'Pie?\nSoup?', phase: 'idle' });
+  expect(back.now.notice?.text).toMatch(notice);
+  expect(storedTexts()).toEqual(['Leeks?']);
+});
+
+test.each([
+  ['is accepted', (tab: Tab) => answer(tab, 'send')],
+  ['arrives without an answer', loseAnswer],
+])("the other tab's message that %s after the join leaves both boxes", async (_, happen) => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  expect(first.now.text).toBe('Rice?\nLeeks?');
+  await happen(second);
+  await answerAll();
+  expect(shown(second)).toEqual(['Rice?']);
+  for (const tab of [first, second]) expect(tab.now.text).toBe('Leeks?');
+  // The first message was not sent, and is still known as the same one.
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  expect(first.now.notice?.text).toMatch(/^Not sent/);
+});
+
 test('a message two tabs could not send is put back once', async () => {
   const { first, second } = await openTwoTabs('Leeks?');
   isShuttingDown = true;
@@ -537,7 +749,13 @@ test('a message two tabs could not send is put back once', async () => {
   await answer(first, 'send');
   await answer(second, 'send');
   for (const tab of [first, second]) expect(tab.now.text).toBe('Rice?\nLeeks?');
-  expect(createDrafts().read('7')).toEqual({ text: 'Rice?\nLeeks?' });
+  expect(createDrafts().read('7')).toEqual({
+    text: 'Rice?\nLeeks?',
+    parts: [
+      { text: 'Rice?', sendId: 'send-2' },
+      { text: 'Leeks?', sendId: 'send-1' },
+    ],
+  });
 });
 
 test('a refused message is not put back below one that arrived from the other tab', async () => {
@@ -796,9 +1014,13 @@ function createRandom(seed: number) {
   };
 }
 
-/** Two texts that meet in a made chat are joined by a line break. */
+/** Two texts that meet in one box are joined by a line break. */
 function textsIn(text: string) {
   return [text, ...text.split('\n')];
+}
+
+function holdsLines(text: string, lines: string) {
+  return `\n${text}\n`.includes(`\n${lines}\n`);
 }
 
 // Seed 81 fails: a first message typed again in a second new chat can be stored in both (#49).
@@ -814,6 +1036,8 @@ test.each(SEEDS)(
     const written = new Set<string>();
     // Words the owner has seen arrive. Writing them again would be on purpose.
     const seen = new Set<string>();
+    // Lines of a joined text the owner changed. Such a text stays as it is, whatever arrives.
+    const changedByHand = new Set<string>();
     let textsMade = 0;
     chats.set('7', []);
     lastId = 7;
@@ -842,7 +1066,10 @@ test.each(SEEDS)(
     }
 
     async function write(tab: Tab, text: string) {
-      for (const replaced of textsIn(tab.now.text)) written.delete(replaced);
+      for (const other of written) if (holdsLines(tab.now.text, other)) written.delete(other);
+      if (text.includes('\n')) {
+        for (const line of textsIn(`${tab.now.text}\n${text}`)) changedByHand.add(line);
+      }
       if (text !== '') written.add(text);
       await replaceStored(tab, () => type(tab, text));
     }
@@ -922,10 +1149,10 @@ test.each(SEEDS)(
       const keys = ['new', ...chats.keys()];
       const keptDrafts = open.flatMap((tab) => keys.map((key) => tab.drafts.read(key).text));
       const inBoxes = open.map(({ now }) => now.text);
-      const places = [...stored, ...onTheirWay, ...inBoxes, ...keptDrafts].flatMap(textsIn);
+      const places = [...stored, ...onTheirWay, ...inBoxes, ...keptDrafts];
       const sendIds = storedMessages().flatMap(({ sendId }) => sendId ?? []);
       const problems = {
-        lost: [...written].filter((text) => !places.includes(text)),
+        lost: [...written].filter((text) => !places.some((place) => holdsLines(place, text))),
         textsTwice: stored.filter((text, at) => stored.indexOf(text) !== at),
         sendIdsTwice: sendIds.filter((id, at) => sendIds.indexOf(id) !== at),
         shownTwice: open.flatMap((tab) =>
@@ -971,6 +1198,30 @@ test.each(SEEDS)(
       }
     }
 
+    /** What a chat holds after a read is in no box, also when it was joined to another text. */
+    function checkBoxAndChats(tab: Tab) {
+      // A message that arrives after its page gave it up may meanwhile be part of another one.
+      const late = requests.filter(({ isLate }) => isLate).map(({ sendId }) => sendId);
+      const stored = storedMessages().filter(({ role }) => role === 'user');
+      const lateLines = stored
+        .filter(({ sendId }) => late.includes(sendId ?? undefined))
+        .flatMap(({ text }) => text.split('\n'));
+      const isChecked = (line: string) => !changedByHand.has(line) && !lateLines.includes(line);
+      const storedLines = storedTexts().flatMap((text) => text.split('\n'));
+      const problems = {
+        inBoxAndChat: tab.now.text
+          .split('\n')
+          .filter((line) => isChecked(line) && storedLines.includes(line)),
+        storedTwice: storedLines.filter(
+          (line, at) => isChecked(line) && storedLines.indexOf(line) !== at,
+        ),
+      };
+      expect(problems, history.slice(-60).join('\n')).toEqual({
+        inBoxAndChat: [],
+        storedTwice: [],
+      });
+    }
+
     for (let steps = 1; steps <= 500; steps += 1) {
       const index = random(2) === 0 ? 0 : 1;
       const action = random(100);
@@ -982,6 +1233,15 @@ test.each(SEEDS)(
       await settle();
       check();
       checkBoxes();
+      for (const tab of open) {
+        const { chatId } = tab;
+        if (!chatId) continue;
+        await step(() => tab.goTo());
+        await step(() => tab.goTo(chatId));
+      }
+      await settle();
+      check();
+      for (const tab of open) if (tab.chatId) checkBoxAndChats(tab);
     }
 
     // Once everything reached the server and a chat is opened again, it shows what it holds.
@@ -996,8 +1256,10 @@ test.each(SEEDS)(
       expect(tab.now.messages.map(({ role, text }) => [role, text])).toEqual(
         messages.map(({ role, text }) => [role, text]),
       );
+      checkBoxAndChats(tab);
       tab.close();
     }
+    check();
     // The new chat may still lead to the chat its last send made, but only once.
     for (let visits = 0; visits < 2; visits += 1) {
       const tab = createTab();
