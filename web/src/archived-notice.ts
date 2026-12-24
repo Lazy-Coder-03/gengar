@@ -40,7 +40,12 @@ export function useArchivedNotice(
       // The button had the focus and is gone. Whoever writes meanwhile keeps the focus.
       if (document.activeElement === document.body) focusMessageList(showedRing);
     }
-    if (goingOn.size < putBacks.size) setPutBacks(goingOn);
+    if (goingOn.size === putBacks.size) return;
+    // One that was pressed since this drawing stays.
+    setPutBacks((now) => {
+      const isOver = (id: string) => putBacks.get(id) === now.get(id) && !goingOn.has(id);
+      return new Map([...now].filter(([id]) => !isOver(id)));
+    });
   }, [putBacks, chats, archivedChats, moves, isResultShown, chatId, words, settleMoves, say]);
 
   const isArchived = chat !== undefined && chat.archivedAt !== null;
