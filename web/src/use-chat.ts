@@ -21,6 +21,8 @@ import type {
 const NEW_CHAT = 'new';
 const LONGEST_TEXT = 100_000;
 const LOAD_AGAIN_MILLISECONDS = 3_000;
+// After a read that still shows a command as waiting although the answer to its decision was lost.
+const LOOK_AGAIN_MILLISECONDS = [3_000, 10_000, 30_000];
 
 const NO_CONNECTION =
   'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
@@ -170,6 +172,11 @@ function createChatVisit(
   let hasOwnText = false;
   // Decisions with an answer that no read has confirmed yet.
   const answeredDecisions = new Map<string, { decision: Decision; answer: DecisionAnswer }>();
+  // Decisions whose answer was lost, while the server may still store them.
+  const lostDecisions = new Map<
+    string,
+    { decision: Decision; timers: ReturnType<typeof setTimeout>[] }
+  >();
   const announcedCommandIds = new Set<string>();
   // The last reply whose end was read again to see whether it used an allowed command.
   let replyIdReadAtEnd: string | undefined;
@@ -208,6 +215,7 @@ function createChatVisit(
     letDraftGo();
     cancelLoad();
     stopFollowing();
+    stopLookingForAll();
   }
 
   function isFor(otherChatId: string | undefined) {
@@ -289,6 +297,7 @@ function createChatVisit(
       return;
     }
     if (screen.state !== 'failed') loadLater();
+    else keepCheckingDecisions();
   }
 
   function handleChatGone() {
@@ -297,6 +306,7 @@ function createChatVisit(
       return;
     }
     stopFollowing();
+    stopLookingForAll();
     change({
       state: 'missing',
       messages: [],
@@ -461,16 +471,22 @@ function createChatVisit(
 
   /** Sends one press of Allow or Deny. Nothing sends it again but another press. */
   function decide(commandId: string, decision: Decision) {
-    const commands = screen.messages.flatMap((message) => message.commands);
-    const command = commands.find(({ id }) => id === commandId);
+    if (!isOnScreen) return;
+    const command = shownCommand(commandId);
     if (!command || screen.decisions[commandId]) return;
     if (decision === 'allow' && !canAllow(command, screen)) return;
 
+    stopLookingFor(commandId);
     const answer = api.decideCommand(commandId, decision);
     sentDecisions.set(commandId, { chatId, decision, answer });
     // Emptied, so that the same words are announced anew when they come for another command.
     change({ commandNotices: without(screen.commandNotices, commandId), announcement: '' });
     waitForDecision(commandId, decision, answer);
+  }
+
+  function shownCommand(commandId: string) {
+    const commands = screen.messages.flatMap((message) => message.commands);
+    return commands.find(({ id }) => id === commandId);
   }
 
   /** The owner may come back to a chat before the answer to a decision made there. */
@@ -489,7 +505,8 @@ function createChatVisit(
     const answer = await sentAnswer;
     sentDecisions.delete(commandId);
     if (!answer.ok && isSurelyNotStored(answer.failure)) {
-      endDecision(commandId, stillWaitsNotice(decision, answer, false));
+      const isWaiting = shownCommand(commandId)?.status === 'waiting';
+      endDecision(commandId, isWaiting ? stillWaitsNotice(decision, answer, false) : undefined);
       if (isOnScreen && answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
       return;
     }
@@ -531,6 +548,7 @@ function createChatVisit(
       const command = commands.find(({ id }) => id === commandId);
       if (command?.status === 'waiting') {
         endDecision(commandId, stillWaitsNotice(decision, answer, isReplyRunning));
+        if (mayStillBeStored(answer)) lookAgainFor(commandId, decision);
       } else if (isConflict(answer)) {
         endDecision(commandId, ALREADY_DECIDED);
       } else {
@@ -540,15 +558,36 @@ function createChatVisit(
     }
     answeredDecisions.clear();
 
-    // What was said of a command while it waited is no longer true.
-    for (const { id, status } of commands) {
-      if (status !== 'waiting' && screen.commandNotices[id] !== ALREADY_DECIDED) endDecision(id);
+    // What was said of a command while it waited is no longer true. A decision still on its way ends
+    // here too, because the read shows the command.
+    for (const command of commands) {
+      if (command.status === 'waiting') continue;
+      const lost = lostDecisions.get(command.id);
+      if (lost && isStored(command, lost.decision))
+        stored.add(DECISION_WORDS[lost.decision].stored);
+      stopLookingFor(command.id);
+      if (screen.commandNotices[command.id] !== ALREADY_DECIDED) endDecision(command.id);
     }
     return stored;
   }
 
+  function lookAgainFor(commandId: string, decision: Decision) {
+    const timers = LOOK_AGAIN_MILLISECONDS.map((wait) => setTimeout(readAgain, wait));
+    lostDecisions.set(commandId, { decision, timers });
+  }
+
+  function stopLookingFor(commandId: string) {
+    for (const timer of lostDecisions.get(commandId)?.timers ?? []) clearTimeout(timer);
+    lostDecisions.delete(commandId);
+  }
+
+  function stopLookingForAll() {
+    for (const commandId of lostDecisions.keys()) stopLookingFor(commandId);
+  }
+
   function newWaitingCommands(messages: ChatMessage[]): string[] {
-    const waiting = waitingCommands(messages);
+    // One the owner has just decided is announced only if it still waits after that.
+    const waiting = waitingCommands(messages).filter(({ id }) => !screen.decisions[id]);
     const hasNew = waiting.some(({ id }) => !announcedCommandIds.has(id));
     for (const { id } of waiting) announcedCommandIds.add(id);
     return hasNew ? [waitingAnnouncement(waiting.length)] : [];
@@ -556,8 +595,8 @@ function createChatVisit(
 
   function showDecisionsUnknown() {
     for (const [commandId, { answer }] of answeredDecisions) {
-      // Stored for sure, or shown as decided by a read before the answer.
-      if (answer.ok || !screen.decisions[commandId]) continue;
+      // It arrived for sure, or a read before the answer showed the command as decided.
+      if (answer.ok || isConflict(answer) || !screen.decisions[commandId]) continue;
       change({ commandNotices: { ...screen.commandNotices, [commandId]: DECISION_UNKNOWN } });
     }
   }
@@ -889,6 +928,13 @@ function canAllow(command: Command, { phase, decisions }: Screen) {
 function isSurelyNotStored(failure: Failure) {
   if (failure.kind !== 'refused') return failure.kind === 'login-ended';
   return failure.status >= 400 && failure.status < 500 && failure.status !== 409;
+}
+
+/** A gateway or the page can give up on a request that the server still carries out. */
+function mayStillBeStored(answer: DecisionAnswer) {
+  if (answer.ok) return false;
+  const { failure } = answer;
+  return failure.kind === 'no-connection' || (failure.kind === 'refused' && failure.status >= 500);
 }
 
 function isConflict(answer: DecisionAnswer) {
