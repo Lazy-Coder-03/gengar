@@ -61,7 +61,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }, []);
   const login = useEndedLogin();
   const { hideNotice } = login;
-  const { chatId, openChat, openNewChat, replaceWithChat, forgetLastChat } = useChatAddress();
+  const { chatId, openChat, openNewChat, replaceWithChat, forgetLastChat } =
+    useChatAddress(leaveByHistory);
   const { listApi, listsReadRef } = useCountedLists(api);
   const list = useLoadedChats(listApi, login.handleEnded);
   const chat = useChat(chatId, {
@@ -116,20 +117,6 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     if (window.matchMedia(WIDE).matches) focusMessageField();
   }, []);
 
-  // Back can change the chat while the drawer is open.
-  useEffect(() => {
-    function leaveChat() {
-      setIsDrawerOpen(false);
-      closeMenu();
-      hideNotice();
-      settleOnLeavingChat();
-      // The column stays in view, and its list is still heard.
-      if (isDrawerOpen) takeOverFromList();
-    }
-    window.addEventListener('popstate', leaveChat);
-    return () => window.removeEventListener('popstate', leaveChat);
-  }, [closeMenu, hideNotice, settleOnLeavingChat, isDrawerOpen, takeOverFromList]);
-
   useEffect(() => {
     if (isGone) forgetLastChat();
   }, [isGone, forgetLastChat]);
@@ -158,6 +145,16 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     const lost = barFocusRef.current;
     if (isGone && lost) focusMessageList(lost.showedRing);
   }, [isGone]);
+
+  // Back can change the chat while the drawer is open.
+  function leaveByHistory() {
+    setIsDrawerOpen(false);
+    closeMenu();
+    hideNotice();
+    settleOnLeavingChat();
+    // The column stays in view, and its list is still heard.
+    if (isDrawerOpen) takeOverFromList();
+  }
 
   // Whatever asks the server again hides the notice of an ended login. A login that is still refused
   // brings it back.

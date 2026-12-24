@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 
 const LAST_CHAT = 'gengar.lastChat';
 
@@ -7,12 +7,19 @@ export function isChatId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9]{1,18}$/.test(value);
 }
 
-/** The chat the page's address names. Without one the page shows the new chat. */
-export function useChatAddress() {
+/**
+ * The chat the page's address names. Without one the page shows the new chat. `onBackOrForward` is
+ * called while the chat that is left still stands.
+ */
+export function useChatAddress(onBackOrForward?: () => void) {
   const [chatId, setChatId] = useState(chatAtPageLoad);
+  const tellOfBackOrForward = useEffectEvent(() => onBackOrForward?.());
 
   useEffect(() => {
+    // The page has one listener for both. A browser lets React draw between two, and drawing puts a
+    // new listener in the place of the second, which is then never called.
     function followAddress() {
+      tellOfBackOrForward();
       setChatId(chatFromAddress());
     }
     window.addEventListener('popstate', followAddress);

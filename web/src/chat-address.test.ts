@@ -191,3 +191,18 @@ test('a page that is gone no longer follows the address', async () => {
   unmount();
   expect(removed).toHaveBeenCalledWith('popstate', listener);
 });
+
+test('Back is told while the chat that is left still stands', async () => {
+  history.pushState(null, '', '/chats/7');
+  const seen: (string | undefined)[] = [];
+  const { result: page, unmount } = renderHook(() => {
+    const address = useChatAddress(() => seen.push(address.chatId));
+    return address;
+  });
+  act(() => page.current.openChat('8'));
+  expect(seen).toEqual([]);
+  await goBack();
+  await waitFor(() => expect(page.current.chatId).toBe('7'));
+  expect(seen).toEqual(['8']);
+  unmount();
+});
