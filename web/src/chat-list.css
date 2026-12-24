@@ -65,7 +65,14 @@
 .chat-list-chat-name {
   flex: 1;
   min-width: 0;
+}
+
+/* The element that takes its direction from the name cuts it, so that any name keeps its
+   beginning. A short one from right to left stays at the left with the others. */
+.chat-list-chat-name bdi {
+  display: block;
   overflow: hidden;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

@@ -267,6 +267,15 @@ test('the foot is a row of 44 px under a line of 1 px', () => {
   expect(button).toContain('min-height: 44px;');
 });
 
+test('a name from right to left is cut at its end, on the element that sets its direction', () => {
+  const stylesheet = readFileSync(join(import.meta.dirname, 'chat-list.css'), 'utf8');
+  const name = /\n\.chat-list-chat-name bdi \{([^}]*)\}/.exec(stylesheet)?.[1];
+  expect(name).toContain('display: block;');
+  expect(name).toContain('overflow: hidden;');
+  expect(name).toContain('text-overflow: ellipsis;');
+  expect(name).toContain('white-space: nowrap;');
+});
+
 test('a press on Archived asks for the view', () => {
   const onViewChange = vi.fn();
   render(list({ onViewChange }));
