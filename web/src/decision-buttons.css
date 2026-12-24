@@ -44,16 +44,14 @@
 }
 
 /* Hover and pressed go one step towards the text colour. A phone keeps the hover colour after a
-   tap, as if still pressed. */
+   tap, as if still pressed. The fade stays the base one: a button can become ready under a mouse. */
 @media (hover: hover) {
   .decision-buttons-button[data-decision="allow"][aria-disabled="false"]:hover {
     background: color-mix(in srgb, var(--color-link) 85%, var(--color-text));
-    transition: background-color var(--motion-instant);
   }
 
   .decision-buttons-button[data-decision="deny"][aria-disabled="false"]:hover {
     background: var(--color-surface);
-    transition: background-color var(--motion-instant);
   }
 }
 

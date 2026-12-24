@@ -66,3 +66,15 @@ test('the row under the buttons has room for two lines, and never less than 44 p
   expect(sentence).toContain('min-height: max(44px, 3rem);');
   expect(sentence).toContain('color: var(--color-text-muted);');
 });
+
+// A button can become ready under a resting mouse, and its words must then fade with its fill.
+test('a hover leaves the fade of the fill and the words as it is', () => {
+  for (const decision of ['allow', 'deny']) {
+    const ready = `.decision-buttons-button[data-decision="${decision}"][aria-disabled="false"]`;
+    expect(declared(`${ready}:hover`)).toContain('background:');
+    expect(declared(`${ready}:hover`)).not.toContain('transition');
+    expect(declared(`${ready}:active`)).toContain(
+      'transition: background-color var(--motion-instant);',
+    );
+  }
+});
