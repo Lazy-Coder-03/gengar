@@ -84,7 +84,6 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     if (window.matchMedia(WIDE).matches) focusMessageField();
   }, []);
 
-  const { leaveList } = moves;
   // Back can change the chat while the drawer is open.
   useEffect(() => {
     function leaveChat() {
@@ -92,11 +91,10 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       closeMenu();
       hideNotice();
       settleMoves();
-      leaveList();
     }
     window.addEventListener('popstate', leaveChat);
     return () => window.removeEventListener('popstate', leaveChat);
-  }, [closeMenu, hideNotice, settleMoves, leaveList]);
+  }, [closeMenu, hideNotice, settleMoves]);
 
   useEffect(() => {
     if (chat.state === 'missing') forgetLastChat();
@@ -120,7 +118,6 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setIsDrawerOpen(false);
     closeMenu();
     settleMoves();
-    leaveList();
   }
 
   function showListView(view: ChatListView) {

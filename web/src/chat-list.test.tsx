@@ -620,6 +620,11 @@ function LiveList({ api, ...props }: LiveProps) {
         ...props,
       })}
       {menu && (
+        <button type="button" onClick={() => setMenu(undefined)}>
+          Close it
+        </button>
+      )}
+      {menu && (
         <button
           type="button"
           onClick={() => {
@@ -999,4 +1004,18 @@ test('a press on a busy Undo takes nothing from the line', async () => {
   expect(said()).toBe('Archived');
   await press(undoIn('Fix the gate'));
   expect(said()).toBe('Archived');
+});
+
+test('the words of the list wait for an open menu to close and are not said twice', async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  await press(menuOf('A soup for six'));
+  await answer(0);
+  expect(said()).toBe('');
+  await press(screen.getByRole('button', { name: 'Close it' }));
+  expect(said()).toBe('Archived');
+
+  await press(menuOf('A soup for six'));
+  await press(screen.getByRole('button', { name: 'Close it' }));
+  expect(said()).toBe('');
 });

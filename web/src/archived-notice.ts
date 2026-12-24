@@ -85,20 +85,16 @@ export function useMovesUnderWay(
 
   const pressInList = useCallback(
     (chatId: string, act: Act) => {
-      if (moves[chatId]?.step === 'asking') return;
       // What an earlier press in the chat would still say or focus belongs to the list now.
       setUnderWay((before) => new Map([...before].filter(([id]) => id !== chatId)));
       setBegunInList((before) => new Set(before).add(chatId));
       if (act === 'archive') archive(chatId);
       else putBack(chatId);
     },
-    [moves, archive, putBack],
+    [archive, putBack],
   );
 
-  /** The list is out of sight and cannot be heard, so the notice may tell again. */
-  const leaveList = useCallback(() => setBegunInList(new Set()), []);
-
-  return { underWay, begunInList, press, pressInList, leaveList };
+  return { underWay, begunInList, press, pressInList };
 }
 
 /** Says and does what the end of a press in the open chat asks for. */

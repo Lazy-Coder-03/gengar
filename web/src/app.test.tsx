@@ -1723,6 +1723,9 @@ test('a failure of a row is said by the list alone', async () => {
   expect(listLines()).toBe('Not archived: no connection to the server.');
   expect(document.querySelector('.ledge-notice')?.getAttribute('aria-live')).toBe('off');
   // Try again of the notice is the page's press, and the list says nothing of it.
+  api.archiveChat.mockResolvedValueOnce(noConnection);
+  await press(noticeButton('Try again'));
+  expect(document.querySelector('.ledge-notice')?.getAttribute('aria-live')).toBeNull();
   const answer = holdArchive();
   await press(noticeButton('Try again'));
   await answer(ok(undefined));
@@ -1773,5 +1776,39 @@ test.each<[string, () => Promise<unknown>]>([
   await archiveFromRow(list, 'Repot the fern');
   expect(column().queryByRole('button', { name: 'Undo', hidden: true })).not.toBeNull();
   await doElsewhere();
+  // The Archived view shows no main rows, so it is left again before they are read.
+  const back = column().queryByRole('button', { name: 'Back' });
+  if (back) await press(back);
   expect(column().queryByRole('button', { name: 'Undo', hidden: true })).toBeNull();
+});
+
+test("a row's Try again is the list's press also after one from the bar", async () => {
+  api.archiveChat.mockResolvedValueOnce(noConnection);
+  await openPage('/chats/1');
+  await archiveFromBar();
+  await press(column().getByRole('button', { name: 'Try again' }));
+  expect(listLines()).toBe('Archived');
+  expect(statusLine()).toBe('');
+});
+
+test("a row's menu closes with the drawer it was opened in", async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  hasOpenedMenu = true;
+  await press(rowMenu(drawer, 'Build a kite'));
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog', { name: 'Chat list' });
+  // As the browser reports a drawer that it closed.
+  dialog.open = false;
+  await act(async () => void fireEvent(dialog, new Event('close')));
+  expect(document.querySelector('.chat-menu[open]')).toBeNull();
+});
+
+test("a press on a row's menu takes its failure away", async () => {
+  api.archiveChat.mockResolvedValueOnce(noConnection);
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Build a kite');
+  expect(column().queryByRole('button', { name: 'Try again' })).not.toBeNull();
+  hasOpenedMenu = true;
+  await press(rowMenu(column(), 'Build a kite'));
+  expect(column().queryByRole('button', { name: 'Try again', hidden: true })).toBeNull();
 });
