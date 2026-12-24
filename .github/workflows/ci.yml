@@ -42,6 +42,7 @@ jobs:
       - run: shellcheck --external-sources scripts/*.sh deploy/praho/*.sh
       - run: npm ci
       - run: npm run check
+      - run: npx tsc -p deploy/praho/sandbox-check
 
   browser:
     runs-on: ubuntu-latest
@@ -77,7 +78,7 @@ jobs:
   # Runs the praho setup for real, on this throwaway machine.
   praho-setup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
