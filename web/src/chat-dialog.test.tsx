@@ -310,3 +310,97 @@ test('a held Escape or Space goes no further than the dialog, and other keys do'
   expect(fireEvent.keyDown(field, { key: ' ', repeat: true })).toBe(false);
   expect(fireEvent.keyDown(field, { key: 'Backspace', repeat: true })).toBe(true);
 });
+
+test('a tap made within 400 ms presses nothing when a busy page hears it later', () => {
+  openDialog();
+  const madeAt = performance.now() + 150;
+  pass(700);
+  const click = createEvent.click(button('Inside'));
+  Object.defineProperty(click, 'timeStamp', { value: madeAt });
+  fireEvent(button('Inside'), click);
+  expect(onPress).not.toHaveBeenCalled();
+});
+
+test('a tap made before the dialog opened presses nothing in it', () => {
+  pass(1000);
+  const madeAt = performance.now() - 50;
+  openDialogAndWait();
+  const click = createEvent.click(button('Inside'));
+  Object.defineProperty(click, 'timeStamp', { value: madeAt });
+  fireEvent(button('Inside'), click);
+  expect(onPress).not.toHaveBeenCalled();
+});
+
+test('a press begun within 400 ms presses nothing, however late it ends', () => {
+  openDialog();
+  pass(399);
+  fireEvent.pointerDown(button('Inside'));
+  pass(5000);
+  fireEvent.click(button('Inside'), { detail: 1 });
+  expect(onPress).not.toHaveBeenCalled();
+
+  fireEvent.pointerDown(button('Inside'));
+  fireEvent.click(button('Inside'), { detail: 1 });
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('a click that follows no pointer press is not judged by an older one', () => {
+  openDialog();
+  fireEvent.pointerDown(button('Inside'));
+  pass(400);
+  // A screen reader's click, a script's and a key's have the detail 0.
+  fireEvent.click(button('Inside'), { detail: 0 });
+  expect(onPress).toHaveBeenCalledTimes(1);
+
+  // The older press ends here, and what comes after it stands for itself.
+  fireEvent.click(button('Inside'), { detail: 1 });
+  expect(onPress).toHaveBeenCalledTimes(1);
+  fireEvent.click(button('Inside'), { detail: 1 });
+  expect(onPress).toHaveBeenCalledTimes(2);
+});
+
+test('a new Enter within 400 ms reaches nothing, not even what acts on the key', () => {
+  openDialogAndWait();
+  pressEnter(button('Done'), false);
+  pass(399);
+  pressEnter(button('Behind'), false);
+  expect(onKeyBehind).not.toHaveBeenCalled();
+  pass(1);
+  pressEnter(button('Behind'), false);
+  expect(onKeyBehind).toHaveBeenCalledTimes(1);
+  expect(onPressBehind).toHaveBeenCalledTimes(1);
+});
+
+test('an Enter that goes down within 400 ms and is held presses nothing later', () => {
+  openDialogAndWait();
+  fireEvent.click(button('Done'));
+  pass(100);
+  pressEnter(button('Behind'), false);
+  pass(700);
+  pressEnter(button('Behind'), true);
+  expect(onKeyBehind).not.toHaveBeenCalled();
+  expect(onPressBehind).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['isComposing', { isComposing: true }],
+  // Safari tells it only by this key code.
+  ['the key code 229', { keyCode: 229 }],
+])('an Enter that ends a word of an input method is kept, told by %s', (_, composing) => {
+  openDialogAndWait();
+  fireEvent.click(button('Done'));
+  const field = screen.getByRole('textbox', { name: 'Field' });
+  expect(fireEvent.keyDown(field, { key: 'Enter', ...composing })).toBe(true);
+  // Held on, it no longer belongs to the word.
+  pass(700);
+  expect(fireEvent.keyDown(field, { key: 'Enter', repeat: true })).toBe(false);
+});
+
+test('a new Space or Escape within 400 ms is left to the browser', () => {
+  openDialogAndWait();
+  fireEvent.click(button('Done'));
+  const field = screen.getByRole('textbox', { name: 'Field' });
+  expect(fireEvent.keyDown(field, { key: 'Escape' })).toBe(true);
+  expect(fireEvent.keyDown(field, { key: ' ' })).toBe(true);
+  expect(fireEvent.keyDown(field, { key: ' ', repeat: true })).toBe(true);
+});
