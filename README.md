@@ -93,6 +93,7 @@ This has consequences:
 
 - A command with sudo cannot run yet, and cannot be allowed.
 - A command on a protected service can be allowed, but then fails in the sandbox, until Gengar has a root helper.
+- Commands share the service's limits with the server: its memory and its 256 tasks (processes and threads). What a command writes to the disk is not limited.
 - Background commands are off. A command ends with its time limit at the latest.
 - The sandbox leaves empty files of its own in the work folder, such as `package.json` and `.npmrc`.
 - A very long output reaches the model as its first 2 KB and the path of a file under the config folder that holds all of it.
