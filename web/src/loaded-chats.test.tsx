@@ -9,43 +9,75 @@ function chat(id: string, firstWords: string): ChatSummary {
   return { id, title: null, firstWords, createdAt, archivedAt: null };
 }
 
+function archived(chat: ChatSummary): ChatSummary {
+  return { ...chat, archivedAt: '2026-12-24T10:00:00.000Z' };
+}
+
 const garden = chat('1', 'Plan the garden');
 const gate = chat('2', 'Fix the gate');
+const shed = chat('3', 'Sort the shed');
 
 const lost: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
 const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
+const done: Answer<undefined> = { ok: true, value: undefined };
+
+function refused(status: number, sentence: string): Answer<never> {
+  return { ok: false, failure: { kind: 'refused', status, sentence } };
+}
+
+const noSuchChat = refused(404, 'This chat does not exist');
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
+function ids(chats: ChatSummary[]): string[] {
+  return chats.map(({ id }) => id);
+}
+
 function loaded(...chats: ChatSummary[]): Answer<ChatSummary[]> {
   return { ok: true, value: chats };
 }
 
-// Each load waits until the test answers it, so that the order of answers is the test's choice.
+type Resolve<Value> = (answer: Answer<Value>) => void;
+
+// Each request waits until the test answers it, so that the order of answers is the test's choice.
 function setUp(strict = false) {
-  const waiting: ((answer: Answer<ChatSummary[]>) => void)[] = [];
+  const waiting: Resolve<ChatSummary[]>[] = [];
   const listChats = vi.fn(
     () => new Promise<Answer<ChatSummary[]>>((resolve) => waiting.push(resolve)),
   );
-  const api = { listChats } as unknown as Api;
+  const waitingMoves: Resolve<undefined>[] = [];
+  const askToMove = () => new Promise<Answer<undefined>>((resolve) => waitingMoves.push(resolve));
+  const archiveChat = vi.fn(askToMove);
+  const unarchiveChat = vi.fn(askToMove);
+  const api = { listChats, archiveChat, unarchiveChat } as unknown as Api;
   const onLoginEnded = vi.fn();
   // A new function at every render, as a caller that writes it inline passes.
   const view = renderHook(() => useLoadedChats(api, () => onLoginEnded()), {
     wrapper: strict ? StrictMode : undefined,
   });
+  const { result, unmount } = view;
 
   const answer = async (load: number, value: Answer<ChatSummary[]>) => {
     await act(async () => waiting[load]?.(value));
   };
+  // Archive and put back count together, in the order of their presses.
+  const answerMove = async (move: number, value: Answer<undefined>) => {
+    await act(async () => waitingMoves[move]?.(value));
+  };
   const reload = () => {
     act(() => {
-      view.result.current.reload();
+      result.current.reload();
     });
   };
-  return { listChats, onLoginEnded, answer, reload, result: view.result, unmount: view.unmount };
+  const archive = (chatId: string) => act(() => result.current.archive(chatId));
+  const putBack = (chatId: string) => act(() => result.current.putBack(chatId));
+  const settleMoves = () => act(() => result.current.settleMoves());
+  const requests = { listChats, archiveChat, unarchiveChat };
+  const presses = { reload, archive, putBack, settleMoves };
+  return { ...requests, ...presses, onLoginEnded, answer, answerMove, result, unmount };
 }
 
 test('it loads at once', () => {
@@ -56,12 +88,11 @@ test('it loads at once', () => {
 
 test('archived chats are kept apart from the main list', async () => {
   const { answer, result } = setUp();
-  const archived = { ...chat('3', 'Sort the shed'), archivedAt: '2026-12-24T10:00:00.000Z' };
-  await answer(0, loaded(garden, archived, gate));
+  await answer(0, loaded(garden, archived(shed), gate));
   expect(result.current).toMatchObject({
     status: 'loaded',
     chats: [garden, gate],
-    archivedChats: [archived],
+    archivedChats: [archived(shed)],
     refreshFailed: false,
   });
 });
@@ -75,8 +106,7 @@ test('a chat with a title and no first words is listed', async () => {
 
 test('a chat with neither is left out', async () => {
   const { answer, result } = setUp();
-  const archived = { ...chat('4', ''), archivedAt: '2026-12-24T10:00:00.000Z' };
-  await answer(0, loaded(garden, chat('3', ''), archived));
+  await answer(0, loaded(garden, chat('3', ''), archived(chat('4', ''))));
   expect(result.current).toMatchObject({ chats: [garden], archivedChats: [] });
 });
 
@@ -225,4 +255,329 @@ test('a page that is gone reads nothing', () => {
   see('visible');
   fireEvent(window, new FocusEvent('focus'));
   expect(listChats).toHaveBeenCalledTimes(1);
+});
+
+test('an archive is done only after the answer', async () => {
+  const { answer, answerMove, archive, settleMoves, archiveChat, listChats, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  expect(result.current.moves).toEqual({});
+  archive('1');
+  expect(archiveChat.mock.calls).toEqual([['1']]);
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'asking' } });
+  expect(result.current.chats).toEqual([garden, gate]);
+
+  await answerMove(0, done);
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
+  expect(ids(result.current.chats)).toEqual(['1', '2']);
+  expect(result.current.chats[0]?.archivedAt).not.toBeNull();
+  expect(result.current.archivedChats).toEqual([]);
+
+  settleMoves();
+  expect(result.current.moves).toEqual({});
+  expect(result.current.chats).toEqual([gate]);
+  expect(ids(result.current.archivedChats)).toEqual(['1']);
+  expect(archiveChat).toHaveBeenCalledTimes(1);
+  expect(listChats).toHaveBeenCalledTimes(1);
+});
+
+test('a chat put back from the archive stays there until the moves are settled', async () => {
+  const { answer, answerMove, putBack, settleMoves, unarchiveChat, result } = setUp();
+  await answer(0, loaded(garden, archived(shed)));
+  putBack('3');
+  expect(unarchiveChat.mock.calls).toEqual([['3']]);
+  expect(result.current.moves).toEqual({ 3: { act: 'put-back', step: 'asking' } });
+  await answerMove(0, done);
+  expect(result.current.moves).toEqual({ 3: { act: 'put-back', step: 'done' } });
+  expect(result.current).toMatchObject({ chats: [garden], archivedChats: [shed] });
+  settleMoves();
+  expect(result.current).toMatchObject({ chats: [garden, shed], archivedChats: [], moves: {} });
+});
+
+test('Undo of a put back leaves the chat in the archive', async () => {
+  const { answer, answerMove, archive, putBack, archiveChat, result } = setUp();
+  await answer(0, loaded(archived(shed)));
+  putBack('3');
+  await answerMove(0, done);
+  archive('3');
+  expect(archiveChat.mock.calls).toEqual([['3']]);
+  expect(result.current.moves).toEqual({ 3: { act: 'archive', step: 'asking' } });
+  expect(ids(result.current.archivedChats)).toEqual(['3']);
+  await answerMove(1, done);
+  expect(result.current.moves).toEqual({});
+  expect(ids(result.current.archivedChats)).toEqual(['3']);
+  expect(result.current.archivedChats[0]?.archivedAt).not.toBeNull();
+});
+
+test('a second press while asking sends nothing', async () => {
+  const { answer, answerMove, archive, putBack, archiveChat, unarchiveChat, result } = setUp();
+  await answer(0, loaded(garden));
+  act(() => {
+    result.current.archive('1');
+    result.current.archive('1');
+  });
+  archive('1');
+  putBack('1');
+  expect(archiveChat).toHaveBeenCalledTimes(1);
+  expect(unarchiveChat).not.toHaveBeenCalled();
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'asking' } });
+
+  await answerMove(0, done);
+  putBack('1');
+  expect(unarchiveChat).toHaveBeenCalledTimes(1);
+});
+
+test('three archived chats are put back in any order', async () => {
+  const { answer, answerMove, archive, putBack, archiveChat, unarchiveChat, result } = setUp();
+  await answer(0, loaded(garden, gate, shed));
+  archive('1');
+  archive('2');
+  archive('3');
+  await answerMove(2, done);
+  await answerMove(0, done);
+  expect(result.current.moves[2]).toEqual({ act: 'archive', step: 'asking' });
+  await answerMove(1, done);
+
+  putBack('2');
+  putBack('3');
+  putBack('1');
+  expect(ids(result.current.chats)).toEqual(['1', '2', '3']);
+  await answerMove(4, done);
+  expect(Object.keys(result.current.moves)).toEqual(['1', '2']);
+  await answerMove(5, done);
+  await answerMove(3, done);
+  expect(archiveChat.mock.calls).toEqual([['1'], ['2'], ['3']]);
+  expect(unarchiveChat.mock.calls).toEqual([['2'], ['3'], ['1']]);
+  expect(result.current).toMatchObject({ chats: [garden, gate, shed], archivedChats: [] });
+  expect(result.current.moves).toEqual({});
+});
+
+test('an hour changes no move', async () => {
+  vi.useFakeTimers();
+  const { answer, answerMove, archive, result } = setUp();
+  await answer(0, loaded(garden, gate, shed));
+  archive('1');
+  archive('2');
+  archive('3');
+  await answerMove(0, done);
+  await answerMove(1, lost);
+  const { moves } = result.current;
+  expect(Object.values(moves).map(({ step }) => step)).toEqual(['done', 'failed', 'asking']);
+  await act(async () => vi.advanceTimersByTime(3_600_000));
+  expect(result.current.moves).toEqual(moves);
+  expect(ids(result.current.chats)).toEqual(['1', '2', '3']);
+});
+
+test.each([
+  ['no connection', lost],
+  ['a server error', refused(503, 'The server answered 503')],
+  ['a 2xx that was not read', refused(200, 'The server answered 200')],
+  ['a refusal', refused(400, 'The chat id is not a number')],
+])('a failed move keeps its failure and reads the list: %s', async (_name, failed) => {
+  const { answer, answerMove, archive, listChats, onLoginEnded, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  await answerMove(0, failed);
+  const failure = failed.ok ? undefined : failed.failure;
+  const failedMove = { 1: { act: 'archive', step: 'failed', failure } };
+  expect(result.current.moves).toEqual(failedMove);
+  expect(listChats).toHaveBeenCalledTimes(2);
+  await answer(1, loaded(garden, gate));
+  expect(result.current.moves).toEqual(failedMove);
+  expect(result.current.chats).toEqual([garden, gate]);
+  expect(onLoginEnded).not.toHaveBeenCalled();
+});
+
+test('a list that shows the chat archived ends the failure', async () => {
+  const { answer, answerMove, archive, settleMoves, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  await answerMove(0, lost);
+  await answer(1, loaded(archived(garden), gate));
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
+  expect(result.current).toMatchObject({ chats: [archived(garden), gate], archivedChats: [] });
+  settleMoves();
+  expect(result.current).toMatchObject({ chats: [gate], archivedChats: [archived(garden)] });
+});
+
+test('an Undo that failed keeps the chat in its place until a list shows it back', async () => {
+  const { answer, answerMove, archive, putBack, reload, result } = setUp();
+  await answer(0, loaded(garden));
+  archive('1');
+  await answerMove(0, done);
+  putBack('1');
+  await answerMove(1, lost);
+  await answer(1, loaded(archived(garden)));
+  expect(result.current.moves[1]).toMatchObject({ act: 'put-back', step: 'failed' });
+  expect(result.current).toMatchObject({ chats: [archived(garden)], archivedChats: [] });
+  reload();
+  await answer(2, loaded(garden));
+  expect(result.current).toMatchObject({ chats: [garden], archivedChats: [] });
+  expect(result.current.moves).toEqual({});
+});
+
+test('an ended login is told', async () => {
+  const { answer, answerMove, archive, listChats, onLoginEnded, result } = setUp();
+  await answer(0, loaded(garden));
+  archive('1');
+  await answerMove(0, loginEnded);
+  expect(onLoginEnded).toHaveBeenCalledTimes(1);
+  const failure = { kind: 'login-ended' };
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'failed', failure } });
+  expect(listChats).toHaveBeenCalledTimes(2);
+});
+
+test('a chat that is gone is gone', async () => {
+  const { answer, answerMove, archive, settleMoves, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  await answerMove(0, noSuchChat);
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'gone' } });
+  await answer(1, loaded(gate));
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'gone' } });
+  expect(ids(result.current.chats).toSorted()).toEqual(['1', '2']);
+  settleMoves();
+  expect(result.current).toMatchObject({ chats: [gate], archivedChats: [], moves: {} });
+});
+
+test('a chat that is gone leaves also when no list came after it', async () => {
+  const { answer, answerMove, archive, settleMoves, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  await answerMove(0, noSuchChat);
+  await answer(1, lost);
+  settleMoves();
+  expect(result.current.chats).toEqual([gate]);
+});
+
+test('a chat deleted elsewhere after its move is gone', async () => {
+  const { answer, answerMove, archive, reload, settleMoves, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  await answerMove(0, done);
+  reload();
+  await answer(1, loaded(gate));
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'gone' } });
+  expect(ids(result.current.chats).toSorted()).toEqual(['1', '2']);
+  settleMoves();
+  expect(result.current).toMatchObject({ chats: [gate], archivedChats: [] });
+});
+
+test('Try again asks again', async () => {
+  const { answer, answerMove, archive, archiveChat, result } = setUp();
+  await answer(0, loaded(garden));
+  archive('1');
+  await answerMove(0, lost);
+  archive('1');
+  expect(archiveChat.mock.calls).toEqual([['1'], ['1']]);
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'asking' } });
+  await answerMove(1, done);
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
+});
+
+test('an older list undoes no archive', async () => {
+  const { answer, answerMove, archive, reload, listChats, result } = setUp();
+  await answer(0, loaded(garden));
+  reload();
+  archive('1');
+  await answerMove(0, done);
+  await answer(1, loaded(garden, gate));
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
+  expect(ids(result.current.chats)).toEqual(['1']);
+  expect(result.current.chats[0]?.archivedAt).not.toBeNull();
+
+  // What the dropped list was asked for is still wanted.
+  expect(listChats).toHaveBeenCalledTimes(3);
+  await answer(2, loaded(archived(garden), gate));
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
+  expect(result.current.chats).toEqual([archived(garden), gate]);
+});
+
+test('a list read while a move is asked for does not end the move', async () => {
+  const { answer, answerMove, archive, reload, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  archive('2');
+  reload();
+  // The server has the first one already, and not the second one yet.
+  await answer(1, loaded(archived(garden), gate));
+  expect(result.current.moves).toEqual({
+    1: { act: 'archive', step: 'asking' },
+    2: { act: 'archive', step: 'asking' },
+  });
+  expect(ids(result.current.chats)).toEqual(['1', '2']);
+  await answerMove(1, done);
+  await answerMove(0, done);
+  expect(Object.values(result.current.moves).map(({ step }) => step)).toEqual(['done', 'done']);
+  expect(ids(result.current.chats)).toEqual(['1', '2']);
+});
+
+test('a list read while a move was asked for is read again after it', async () => {
+  const { answer, answerMove, archive, reload, listChats, result } = setUp();
+  await answer(0, loaded(garden));
+  archive('1');
+  // A message put the chat back after the archive, and its list overtakes the archive's answer.
+  reload();
+  await answer(1, loaded(garden));
+  await answerMove(0, done);
+  expect(listChats).toHaveBeenCalledTimes(3);
+  await answer(2, loaded(garden));
+  expect(result.current).toMatchObject({ chats: [garden], archivedChats: [] });
+  expect(result.current.moves).toEqual({});
+});
+
+test('a list that shows the chat put back elsewhere ends the archive', async () => {
+  const { answer, answerMove, archive, reload, result } = setUp();
+  await answer(0, loaded(garden));
+  archive('1');
+  await answerMove(0, done);
+  reload();
+  await answer(1, loaded(garden));
+  expect(result.current).toMatchObject({ chats: [garden], archivedChats: [] });
+  expect(result.current.moves).toEqual({});
+});
+
+test('a chat archived before the list has loaded has its Undo in the main list', async () => {
+  const { answer, answerMove, archive, settleMoves, result } = setUp();
+  archive('1');
+  await answerMove(0, done);
+  await answer(0, loaded(garden));
+  expect(result.current).toMatchObject({ status: 'loading', chats: [] });
+  await answer(1, loaded(archived(garden)));
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
+  expect(result.current).toMatchObject({ chats: [archived(garden)], archivedChats: [] });
+  settleMoves();
+  expect(result.current).toMatchObject({ chats: [], archivedChats: [archived(garden)] });
+});
+
+test('a chat put back before the list has loaded has its Undo in the archive', async () => {
+  const { answer, answerMove, putBack, result } = setUp();
+  putBack('1');
+  await answerMove(0, done);
+  await answer(1, loaded(garden));
+  expect(result.current.moves).toEqual({ 1: { act: 'put-back', step: 'done' } });
+  expect(result.current).toMatchObject({ chats: [], archivedChats: [garden] });
+});
+
+test('a chat without a name to be listed by is not taken for gone', async () => {
+  const { answer, answerMove, archive, result } = setUp();
+  const unnamed = chat('4', '');
+  await answer(0, loaded(unnamed));
+  archive('4');
+  await answerMove(0, lost);
+  await answer(1, loaded(archived(unnamed)));
+  expect(result.current.moves).toEqual({ 4: { act: 'archive', step: 'done' } });
+});
+
+test('settling leaves a move that is still asked for, and lets go of a failed one', async () => {
+  const { answer, answerMove, archive, settleMoves, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  archive('2');
+  await answerMove(1, lost);
+  settleMoves();
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'asking' } });
+  expect(result.current.chats).toEqual([garden, gate]);
+  await answerMove(0, done);
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
+  expect(ids(result.current.chats)).toEqual(['1', '2']);
 });
