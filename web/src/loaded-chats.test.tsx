@@ -5,7 +5,8 @@ import { useLoadedChats } from './loaded-chats.ts';
 import type { Answer, Api, ChatSummary } from './types.ts';
 
 function chat(id: string, firstWords: string): ChatSummary {
-  return { id, firstWords, createdAt: '2026-12-24T09:00:00.000Z' };
+  const createdAt = '2026-12-24T09:00:00.000Z';
+  return { id, title: null, firstWords, createdAt, archivedAt: null };
 }
 
 const garden = chat('1', 'Plan the garden');
@@ -48,14 +49,30 @@ test('it loads at once', () => {
   expect(result.current).toMatchObject({ status: 'loading', chats: [], refreshFailed: false });
 });
 
-test('it gives the chats that have first words', async () => {
+test('archived chats are kept apart from the main list', async () => {
   const { answer, result } = setUp();
-  await answer(0, loaded(garden, chat('3', ''), gate));
+  const archived = { ...chat('3', 'Sort the shed'), archivedAt: '2026-12-24T10:00:00.000Z' };
+  await answer(0, loaded(garden, archived, gate));
   expect(result.current).toMatchObject({
     status: 'loaded',
     chats: [garden, gate],
+    archivedChats: [archived],
     refreshFailed: false,
   });
+});
+
+test('a chat with a title and no first words is listed', async () => {
+  const { answer, result } = setUp();
+  const titled = { ...chat('3', ''), title: 'Seed catalogue' };
+  await answer(0, loaded(titled));
+  expect(result.current.chats).toEqual([titled]);
+});
+
+test('a chat with neither is left out', async () => {
+  const { answer, result } = setUp();
+  const archived = { ...chat('4', ''), archivedAt: '2026-12-24T10:00:00.000Z' };
+  await answer(0, loaded(garden, chat('3', ''), archived));
+  expect(result.current).toMatchObject({ chats: [garden], archivedChats: [] });
 });
 
 test('a first load that fails is failed, and another try shows loading again', async () => {

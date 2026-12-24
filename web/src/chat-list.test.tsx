@@ -7,7 +7,8 @@ import type { ChatSummary } from './types.ts';
 const NOW = new Date(2026, 11, 24, 18, 0);
 
 function chat(id: string, firstWords: string, created: Date): ChatSummary {
-  return { id, firstWords, createdAt: created.toISOString() };
+  const createdAt = created.toISOString();
+  return { id, title: null, firstWords, createdAt, archivedAt: null };
 }
 
 const garden = chat('1', 'Plan the garden', new Date(2026, 11, 24, 9, 5));
@@ -72,6 +73,21 @@ test('the rows are newest first and each links to its chat', () => {
     '/chats/2',
     '/chats/3',
   ]);
+});
+
+test('a row shows the title before the first words', () => {
+  render(list({ chats: [{ ...garden, title: 'Spring beds' }] }));
+  expect(rowTexts()).toEqual(['Spring beds']);
+});
+
+test('the name in a row is set apart from the direction of the text around it', () => {
+  render(list({ chats: [{ ...garden, title: 'Spring beds' }] }));
+  expect(screen.getByRole('link').querySelector('bdi')?.textContent).toBe('Spring beds');
+});
+
+test('a row of first words that the server cut ends with …', () => {
+  render(list({ chats: [{ ...garden, firstWords: 'a'.repeat(80) }] }));
+  expect(rowTexts()).toEqual([`${'a'.repeat(80)}…`]);
 });
 
 test('a chat from today shows the time', () => {

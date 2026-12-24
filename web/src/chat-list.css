@@ -61,7 +61,7 @@
   font-weight: 500;
 }
 
-.chat-list-first-words {
+.chat-list-chat-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;

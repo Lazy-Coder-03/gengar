@@ -47,8 +47,10 @@ function rejectOnAbort(signal: AbortSignal | null | undefined): Promise<never> {
 
 const chat: ChatSummary = {
   id: '7',
+  title: 'Leek supper',
   firstWords: 'What can I cook',
   createdAt: '2026-01-05T09:30:00.000Z',
+  archivedAt: null,
 };
 const message: ChatMessage = {
   id: '2',

@@ -1,5 +1,6 @@
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
+import { chatName } from './chat-name.ts';
 import type { ChatSummary } from './types.ts';
 import './chat-list.css';
 
@@ -85,7 +86,9 @@ function Rows({ chats, openChatId, onOpenChat }: RowsProps) {
             aria-current={chat.id === openChatId ? 'page' : undefined}
             onClick={(event) => openHere(event, chat.id)}
           >
-            <span className="chat-list-first-words">{chat.firstWords}</span>
+            <span className="chat-list-chat-name">
+              <bdi>{chatName(chat)}</bdi>
+            </span>
             <time className="chat-list-date" dateTime={chat.createdAt}>
               {shownDate(chat.createdAt)}
             </time>

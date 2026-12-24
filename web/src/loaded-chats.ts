@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ownName } from './chat-name.ts';
 import type { Api, ChatSummary } from './types.ts';
 
 type LoadedChats = {
   status: 'loading' | 'loaded' | 'failed';
-  chats: ChatSummary[];
+  chats: ChatSummary[]; // without the archived ones
+  archivedChats: ChatSummary[];
   refreshFailed: boolean;
 };
 
@@ -11,6 +13,7 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
   const [list, setList] = useState<LoadedChats>({
     status: 'loading',
     chats: [],
+    archivedChats: [],
     refreshFailed: false,
   });
   const newestLoad = useRef(0);
@@ -34,9 +37,11 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
     if (load !== newestLoad.current) return;
 
     if (answer.ok) {
-      // A chat without a message has nothing to be listed by.
-      const chats = answer.value.filter((chat) => chat.firstWords !== '');
-      setList({ status: 'loaded', chats, refreshFailed: false });
+      // A chat without a title or first words has nothing to be listed by.
+      const listed = answer.value.filter((chat) => ownName(chat) !== undefined);
+      const chats = listed.filter((chat) => chat.archivedAt === null);
+      const archivedChats = listed.filter((chat) => chat.archivedAt !== null);
+      setList({ status: 'loaded', chats, archivedChats, refreshFailed: false });
       return;
     }
     if (answer.failure.kind === 'login-ended') loginEndedRef.current();

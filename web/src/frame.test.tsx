@@ -35,6 +35,12 @@ test('the bar names the chat in the only level one heading', () => {
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Plan the garden');
 });
 
+test('the title stands in a bdi', () => {
+  render(frame());
+  const heading = screen.getByRole('heading', { level: 1 });
+  expect(heading.querySelector('bdi')?.textContent).toBe('Plan the garden');
+});
+
 test('a new chat is headed New chat', () => {
   render(frame({ title: '', isNewChat: true }));
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('New chat');

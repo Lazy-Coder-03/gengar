@@ -1,4 +1,10 @@
-export type ChatSummary = { id: string; firstWords: string; createdAt: string };
+export type ChatSummary = {
+  id: string;
+  title: string | null; // null until the server has made one
+  firstWords: string; // empty when the chat has no message or its first one is files alone
+  createdAt: string;
+  archivedAt: string | null;
+};
 
 export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
 
