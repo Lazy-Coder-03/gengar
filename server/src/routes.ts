@@ -77,7 +77,7 @@ const eventNumberSchema = { type: 'string', pattern: '^[0-9]{1,18}$' };
 
 const VALIDATION_ERRORS: Record<string, string> = {
   params: 'An id must be a number of 1 to 18 digits',
-  body: `A message must be { text, sendId, files?, model?, effort? }: a text of up to 100,000 characters with no NUL character, empty only when there are files, at most ${FILES_PER_MESSAGE_LIMIT} files as { id, name } with a name of 1 to 255 characters and no control character, a sendId of 1 to 64 letters, digits or "-", a model of ${either(MODEL_NAMES)}, and an effort of ${either(EFFORTS)}`,
+  body: `A message must be { text, sendId, files?, model?, effort? }: a text of up to 100,000 characters with no NUL character, empty only when there are files, at most ${FILES_PER_MESSAGE_LIMIT} files as { id, name } with the id its upload gave, as a string, and a name of 1 to 255 characters and no control character, a sendId of 1 to 64 letters, digits or "-", a model of ${either(MODEL_NAMES)}, and an effort of ${either(EFFORTS)}`,
   querystring: 'An event number must be 0 or a whole number above it',
   headers: 'An event number must be 0 or a whole number above it',
 };

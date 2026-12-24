@@ -291,7 +291,7 @@ databaseTest('checks what a message may be', async () => {
   const withNul = await post(app, path, { text: 'Hello\0', sendId });
   expect(withNul.json()).toEqual({
     error:
-      'A message must be { text, sendId, files?, model?, effort? }: a text of up to 100,000 characters with no NUL character, empty only when there are files, at most 5 files as { id, name } with a name of 1 to 255 characters and no control character, a sendId of 1 to 64 letters, digits or "-", a model of sonnet, opus, haiku or fable, and an effort of low, medium, high, xhigh or max',
+      'A message must be { text, sendId, files?, model?, effort? }: a text of up to 100,000 characters with no NUL character, empty only when there are files, at most 5 files as { id, name } with the id its upload gave, as a string, and a name of 1 to 255 characters and no control character, a sendId of 1 to 64 letters, digits or "-", a model of sonnet, opus, haiku or fable, and an effort of low, medium, high, xhigh or max',
   });
   const noBody = await post(app, path);
   expect(noBody.statusCode).toBe(400);
@@ -1284,7 +1284,7 @@ const fileHeaders = {
 
 databaseTest('a file of exactly the limit is stored and reads back', async () => {
   const { app } = open(createScriptedModel(), () => 'There is no key yet');
-  // Only the chat routes take bytes as a body.
+  // Only the file routes take bytes as a body.
   expect(app.hasContentTypeParser('application/octet-stream')).toBe(false);
   const bytes = Buffer.alloc(FILE_BYTES_LIMIT, 0xff);
   bytes.write('%PDF-1.7\n');
@@ -1513,10 +1513,10 @@ databaseTest('a message with an unknown file or too much text in files is refuse
   const model = createScriptedModel();
   const { app } = open(model);
   const chatId = await createChat(app);
-  const halfLimit = Buffer.alloc(200_001, 'a');
+  const overHalfLimitBytes = Buffer.alloc(200_001, 'a');
   const large = [
-    { id: await uploadedId(app, halfLimit), name: 'one.txt' },
-    { id: await uploadedId(app, halfLimit), name: 'two.txt' },
+    { id: await uploadedId(app, overHalfLimitBytes), name: 'one.txt' },
+    { id: await uploadedId(app, overHalfLimitBytes), name: 'two.txt' },
   ];
   const refusals = [
     [

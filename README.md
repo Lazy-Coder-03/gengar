@@ -101,7 +101,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 |---|---|
 | `POST /api/chats` | 201 `{ id }` |
 | `GET /api/credit` | 200 `{ usedUsd, sizeUsd, cycleStart, cycleEnd }`, the [credit](#agent) used this cycle |
-| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }` |
+| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }`. `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message or its first one is files alone |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
 | `POST /api/chats/:id/compact` | 202 `{ replyId }`; see [Compacting](#compacting) |
@@ -149,7 +149,7 @@ A message whose files cannot be taken is refused, and nothing is stored:
 | 413 | `The text files of one message may be at most 400,000 bytes together` |
 | 413 | `The PDF files of a chat may be at most 14 MiB together. Clearing the chat makes room` |
 
-The 409 also comes when a message lists one file twice. The PDF files count from the chat's last [clear](#clearing) on.
+The 409 also comes when a message lists one file twice, or when a file was removed because it was not sent within 24 hours. The page uploads the file again and sends the new id. The PDF files count from the chat's last [clear](#clearing) on.
 
 A chat whose first replies ended before a session was saved starts a new session with the next message. That session is told the earlier messages with the names of their files, not the content.
 

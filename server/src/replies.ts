@@ -249,7 +249,8 @@ function withEarlierMessages(earlier: EarlierMessage[], text: string): string {
     'This chat goes on from these earlier messages:',
     ...earlier.map(earlierMessageText),
     "The user's new message:",
-    text,
+    // Only its files can stand in for its words, and they come before this text.
+    text.trim() === '' ? '[the attached files, without words]' : text,
   ].join('\n\n');
 }
 
@@ -257,7 +258,9 @@ function withEarlierMessages(earlier: EarlierMessage[], text: string): string {
 function earlierMessageText({ role, text, fileNames }: EarlierMessage): string {
   const speaker = role === 'user' ? 'User' : 'You';
   if (fileNames.length === 0) return `${speaker}: ${text}`;
-  const files = `[files, content not included here: ${fileNames.join(', ')}]`;
+  // Quoted, so a name someone else gave cannot read as the user's own words.
+  const names = fileNames.map((name) => JSON.stringify(name)).join(', ');
+  const files = `[files, content not included here: ${names}]`;
   return text === '' ? `${speaker}: ${files}` : `${speaker}: ${files} ${text}`;
 }
 
