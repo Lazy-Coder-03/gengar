@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { cardKind, waitingCommands } from './command-card-state.ts';
 import type {
+  Answer,
   Api,
   ChatMessage,
+  Command,
+  Decision,
   Draft,
   Drafts,
   Failure,
@@ -24,6 +28,15 @@ const REPLY_RUNNING = 'Not sent: this chat has a reply running. Your message is 
 const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
 const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try again.';
 
+const DECISION_UNKNOWN =
+  'No connection to the server. It is not known whether your decision arrived. This page keeps checking.';
+const ALREADY_DECIDED = 'This had already been decided.';
+const CHAT_BUSY = 'This chat already has a reply running';
+const DECISION_WORDS = {
+  allow: { button: 'Allow', refused: 'Not allowed', stored: 'Command allowed' },
+  deny: { button: 'Deny', refused: 'Not denied', stored: 'Command denied' },
+};
+
 type ChatOptions = {
   api: Api;
   openReplyStream: OpenReplyStream;
@@ -35,7 +48,13 @@ type ChatOptions = {
   onLoginEnded(): void;
 };
 
-type Announcement = '' | 'Replying' | 'Reply finished' | 'Reply stopped' | 'Connection lost';
+type DecisionAnswer = Answer<string | undefined>;
+
+// By command id. Kept outside the visits, so that coming back to a chat finds them.
+type SentDecisions = Map<
+  string,
+  { chatId: string | undefined; decision: Decision; answer: Promise<DecisionAnswer> }
+>;
 
 type Screen = {
   state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing';
@@ -44,9 +63,12 @@ type Screen = {
   text: string;
   phase: LedgePhase;
   notice: Notice | undefined;
-  announcement: Announcement;
+  announcement: string;
   // The look for a command the running reply told of, which no load has shown yet.
   commandRead: 'none' | 'reading' | 'failed';
+  // By command id, from the press until a read shows what came of it.
+  decisions: Record<string, Decision>;
+  commandNotices: Record<string, string>;
 };
 
 type ChatVisit = ReturnType<typeof createChatVisit>;
@@ -63,9 +85,11 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   const [sentCount, setSentCount] = useState(0);
   const countSent = () => setSentCount((count) => count + 1);
 
+  const [sentDecisions] = useState<SentDecisions>(() => new Map());
+
   const [open, setOpen] = useState(() => ({
     chatId,
-    visit: createChatVisit(chatId, latestOptions, countSent),
+    visit: createChatVisit(chatId, latestOptions, countSent, sentDecisions),
     // Visits whose message was still on its way when the owner left. Coming back goes on with them.
     sending: [] as ChatVisit[],
   }));
@@ -73,7 +97,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   if (open.chatId !== chatId) {
     const sending = [open.visit, ...open.sending].filter((visit) => visit.isSending());
     const known = [open.visit, ...sending].find((visit) => visit.isFor(chatId));
-    const visit = known ?? createChatVisit(chatId, latestOptions, countSent);
+    const visit = known ?? createChatVisit(chatId, latestOptions, countSent, sentDecisions);
     setOpen({ chatId, visit, sending });
   }
 
@@ -95,6 +119,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     stop: visit.stop,
     retryLoad: visit.retryLoad,
     retryCommandRead: visit.retryCommandRead,
+    decide: visit.decide,
   };
 }
 
@@ -107,6 +132,7 @@ function createChatVisit(
   openedChatId: string | undefined,
   latestOptions: { readonly current: ChatOptions },
   countSent: () => void,
+  sentDecisions: SentDecisions,
 ) {
   const { api, drafts } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
@@ -123,6 +149,8 @@ function createChatVisit(
     notice: undefined,
     announcement: '',
     commandRead: 'none',
+    decisions: {},
+    commandNotices: {},
   };
   let isOnScreen = false;
   let showChange = () => {};
@@ -140,7 +168,13 @@ function createChatVisit(
   let hasMissedDraftChange = false;
   // Another tab keeps another text under the same key, and the browser told so.
   let hasOwnText = false;
+  // Decisions with an answer that no read has confirmed yet.
+  const answeredDecisions = new Map<string, { decision: Decision; answer: DecisionAnswer }>();
+  const announcedCommandIds = new Set<string>();
+  // The last reply whose end was read again to see whether it used an allowed command.
+  let replyIdReadAtEnd: string | undefined;
   noteTried();
+  waitForSentDecisions();
 
   function change(changes: Partial<Screen>) {
     screen = { ...screen, ...changes };
@@ -190,8 +224,12 @@ function createChatVisit(
     const loadedChatId = chatId;
     const answer = await api.readChat(loadedChatId);
     if (thisLoad !== loadNumber) return;
-    if (answer.ok) showLoaded(loadedChatId, answer.value);
-    else handleNotLoaded(answer.failure);
+    if (answer.ok) {
+      showLoaded(loadedChatId, answer.value);
+      handleCommandsRead(answer.value);
+    } else {
+      handleNotLoaded(answer.failure);
+    }
   }
 
   function cancelLoad() {
@@ -244,7 +282,9 @@ function createChatVisit(
     }
     if (screen.state === 'loading') change({ state: 'failed' });
     giveUpCommandRead();
+    showDecisionsUnknown();
     if (failure.kind === 'login-ended') {
+      keepCheckingDecisions();
       latestOptions.current.onLoginEnded();
       return;
     }
@@ -264,6 +304,8 @@ function createChatVisit(
       connectionLost: false,
       announcement: '',
       commandRead: 'none',
+      decisions: {},
+      commandNotices: {},
     });
   }
 
@@ -326,17 +368,21 @@ function createChatVisit(
     change({ phase: 'running', announcement: 'Replying' });
     closeStream = latestOptions.current.openReplyStream(replyId, afterEventNumber, {
       onText: (text) => changeReply(replyId, (reply) => ({ ...reply, text: reply.text + text })),
-      onToolCall: (toolCall) =>
+      onToolCall(toolCall) {
         changeReply(replyId, (reply) => ({
           ...reply,
           toolCalls: withToolCall(reply.toolCalls, toolCall),
-        })),
+        }));
+        const isCommandStart = toolCall.name === 'Bash' && toolCall.status === 'running';
+        if (isCommandStart && mayUseCommand()) readAgain();
+      },
       onCommandWaiting: readNewCommand,
       onFinished: (end) => finishReply(replyId, end),
       onConnection: handleConnection,
       onLoginEnded() {
         cancelLoad();
         giveUpCommandRead();
+        keepCheckingDecisions();
         latestOptions.current.onLoginEnded();
       },
     });
@@ -371,6 +417,11 @@ function createChatVisit(
       notice: withoutStopNotice(),
       announcement: endAnnouncement(status),
     });
+    // Once for each reply: one whose end was not saved is followed again by the read, and ends again.
+    if (mayUseCommand() && replyIdReadAtEnd !== replyId) {
+      replyIdReadAtEnd = replyId;
+      mayMissChange = true;
+    }
     if (mayMissChange) load();
   }
 
@@ -404,6 +455,124 @@ function createChatVisit(
   // It says to press Stop, which is wrong once the reply has ended.
   function withoutStopNotice() {
     return screen.notice?.text === NOT_STOPPED ? undefined : screen.notice;
+  }
+
+  // Decisions about commands
+
+  /** Sends one press of Allow or Deny. Nothing sends it again but another press. */
+  function decide(commandId: string, decision: Decision) {
+    const commands = screen.messages.flatMap((message) => message.commands);
+    const command = commands.find(({ id }) => id === commandId);
+    if (!command || screen.decisions[commandId]) return;
+    if (decision === 'allow' && !canAllow(command, screen)) return;
+
+    const answer = api.decideCommand(commandId, decision);
+    sentDecisions.set(commandId, { chatId, decision, answer });
+    // Emptied, so that the same words are announced anew when they come for another command.
+    change({ commandNotices: without(screen.commandNotices, commandId), announcement: '' });
+    waitForDecision(commandId, decision, answer);
+  }
+
+  /** The owner may come back to a chat before the answer to a decision made there. */
+  function waitForSentDecisions() {
+    for (const [commandId, sent] of sentDecisions) {
+      if (sent.chatId === openedChatId) waitForDecision(commandId, sent.decision, sent.answer);
+    }
+  }
+
+  async function waitForDecision(
+    commandId: string,
+    decision: Decision,
+    sentAnswer: Promise<DecisionAnswer>,
+  ) {
+    change({ decisions: { ...screen.decisions, [commandId]: decision } });
+    const answer = await sentAnswer;
+    sentDecisions.delete(commandId);
+    if (!answer.ok && isSurelyNotStored(answer.failure)) {
+      endDecision(commandId, stillWaitsNotice(decision, answer, false));
+      if (isOnScreen && answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
+      return;
+    }
+    answeredDecisions.set(commandId, { decision, answer });
+    // Coming back reads the chat, because the command still waits in what was shown last.
+    if (!isOnScreen) return;
+    if (answer.ok && answer.value !== undefined) showAllowedReply(answer.value);
+    readAgain();
+  }
+
+  function showAllowedReply(replyId: string) {
+    countSent();
+    // Otherwise the read that comes next shows the reply and follows it.
+    const canFollow = screen.state === 'loaded' && screen.phase === 'idle';
+    if (!canFollow || screen.messages.some(({ id }) => id === replyId)) return;
+    change({ messages: [...screen.messages, startedReply(replyId)] });
+    follow(replyId, 0);
+  }
+
+  function endDecision(commandId: string, notice?: string) {
+    const commandNotices = without(screen.commandNotices, commandId);
+    if (notice !== undefined) commandNotices[commandId] = notice;
+    change({ decisions: without(screen.decisions, commandId), commandNotices });
+  }
+
+  /** Only for a read that was asked for after the answers to the decisions. */
+  function handleCommandsRead(messages: ChatMessage[]) {
+    const news = [...settleDecisions(messages), ...newWaitingCommands(messages)];
+    // One line holds all that a read shows, because a second one would replace the first unheard.
+    if (news.length > 0) change({ announcement: news.join('. ') });
+  }
+
+  /** Ends what the read decides, and gives the words for the owner's own decisions it shows. */
+  function settleDecisions(messages: ChatMessage[]): Set<string> {
+    const commands = messages.flatMap((message) => message.commands);
+    const isReplyRunning = messages.some(({ status }) => status === 'running');
+    const stored = new Set<string>();
+    for (const [commandId, { decision, answer }] of answeredDecisions) {
+      const command = commands.find(({ id }) => id === commandId);
+      if (command?.status === 'waiting') {
+        endDecision(commandId, stillWaitsNotice(decision, answer, isReplyRunning));
+      } else if (isConflict(answer)) {
+        endDecision(commandId, ALREADY_DECIDED);
+      } else {
+        endDecision(commandId);
+        if (command && isStored(command, decision)) stored.add(DECISION_WORDS[decision].stored);
+      }
+    }
+    answeredDecisions.clear();
+
+    // What was said of a command while it waited is no longer true.
+    for (const { id, status } of commands) {
+      if (status !== 'waiting' && screen.commandNotices[id] !== ALREADY_DECIDED) endDecision(id);
+    }
+    return stored;
+  }
+
+  function newWaitingCommands(messages: ChatMessage[]): string[] {
+    const waiting = waitingCommands(messages);
+    const hasNew = waiting.some(({ id }) => !announcedCommandIds.has(id));
+    for (const { id } of waiting) announcedCommandIds.add(id);
+    return hasNew ? [waitingAnnouncement(waiting.length)] : [];
+  }
+
+  function showDecisionsUnknown() {
+    for (const [commandId, { answer }] of answeredDecisions) {
+      // Stored for sure, or shown as decided by a read before the answer.
+      if (answer.ok || !screen.decisions[commandId]) continue;
+      change({ commandNotices: { ...screen.commandNotices, [commandId]: DECISION_UNKNOWN } });
+    }
+  }
+
+  /** An ended login stops every other look at the chat, but would leave a decision unknown. */
+  function keepCheckingDecisions() {
+    if (answeredDecisions.size > 0) loadLater();
+  }
+
+  /** No event tells that a reply used an allowed command. */
+  function mayUseCommand() {
+    if (Object.values(screen.decisions).includes('allow')) return true;
+    return screen.messages.some(({ commands }) =>
+      commands.some(({ status }) => status === 'allowed'),
+    );
   }
 
   // The text in the box
@@ -588,15 +757,7 @@ function createChatVisit(
       messages: [
         ...screen.messages,
         { id: sendId, role: 'user', text, status: null, error: null, toolCalls: [], commands: [] },
-        {
-          id: replyId,
-          role: 'assistant',
-          text: '',
-          status: 'running',
-          error: null,
-          toolCalls: [],
-          commands: [],
-        },
+        startedReply(replyId),
       ],
       text: draft.text,
     });
@@ -617,6 +778,7 @@ function createChatVisit(
     const isStillHere = draft.sendId === sendId;
     if (failure.kind === 'login-ended') {
       giveUpCommandRead();
+      keepCheckingDecisions();
       latestOptions.current.onLoginEnded();
       return;
     }
@@ -647,6 +809,7 @@ function createChatVisit(
     if (answer.ok) {
       showLoaded(sentTo, answer.value);
       if (isOutdated) readAgain();
+      else handleCommandsRead(answer.value);
     } else {
       handleNotLoaded(answer.failure);
     }
@@ -668,6 +831,7 @@ function createChatVisit(
     stop,
     retryLoad,
     retryCommandRead,
+    decide,
   };
 }
 
@@ -712,6 +876,51 @@ function hasWaitingCommand(messages: ShownMessage[]) {
   return messages.some(({ commands }) => commands.some(({ status }) => status === 'waiting'));
 }
 
+/** The owner reads what a command does before allowing it, and one reply runs at a time. */
+function canAllow(command: Command, { phase, decisions }: Screen) {
+  if (command.explanation === null || cardKind(command) !== 'waiting') return false;
+  return phase === 'idle' && Object.keys(decisions).length === 0;
+}
+
+/**
+ * A conflict may come from a decision stored before. A gateway's failure, or a success with an
+ * answer that cannot be read, may hide one that was stored.
+ */
+function isSurelyNotStored(failure: Failure) {
+  if (failure.kind !== 'refused') return failure.kind === 'login-ended';
+  return failure.status >= 400 && failure.status < 500 && failure.status !== 409;
+}
+
+function isConflict(answer: DecisionAnswer) {
+  return !answer.ok && answer.failure.kind === 'refused' && answer.failure.status === 409;
+}
+
+function isStored({ status }: Command, decision: Decision) {
+  if (decision === 'deny') return status === 'denied';
+  return status === 'allowed' || status === 'used';
+}
+
+/** An ended login has a notice of its own, on the ledge. */
+function stillWaitsNotice(decision: Decision, answer: DecisionAnswer, isReplyRunning: boolean) {
+  const { button, refused } = DECISION_WORDS[decision];
+  if (answer.ok || answer.failure.kind === 'no-connection') {
+    return `${refused}: your decision did not arrive. Press ${button} to try again.`;
+  }
+  if (answer.failure.kind === 'login-ended') return undefined;
+  const sentence = isConflict(answer) && isReplyRunning ? CHAT_BUSY : answer.failure.sentence;
+  return `${refused}. ${sentence}. The command still waits.`;
+}
+
+function waitingAnnouncement(count: number) {
+  if (count === 1) return 'A command waits for your decision';
+  return `${count} commands wait for your decision`;
+}
+
+function without<Value>(record: Record<string, Value>, key: string): Record<string, Value> {
+  const { [key]: _left, ...others } = record;
+  return others;
+}
+
 /** A step keeps its place when it changes. */
 function withToolCall(toolCalls: ToolCall[], changed: ToolCall): ToolCall[] {
   if (!toolCalls.some(({ id }) => id === changed.id)) return [...toolCalls, changed];
@@ -728,9 +937,21 @@ function hasReplyEnded(failure: Failure) {
 }
 
 /** A reply that is gone from its chat has no status, and nothing to tell. */
-function endAnnouncement(status: ReplyStatus | null | undefined): Announcement {
+function endAnnouncement(status: ReplyStatus | null | undefined) {
   if (!status) return '';
   return status === 'done' ? 'Reply finished' : 'Reply stopped';
+}
+
+function startedReply(id: string): ShownMessage {
+  return {
+    id,
+    role: 'assistant',
+    text: '',
+    status: 'running',
+    error: null,
+    toolCalls: [],
+    commands: [],
+  };
 }
 
 function shownMessage(message: ChatMessage): ShownMessage {

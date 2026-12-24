@@ -1,7 +1,14 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createDrafts } from './drafts.ts';
-import type { Answer, ChatMessage, Command, Drafts, ReplyStreamListener } from './types.ts';
+import type {
+  Answer,
+  ChatMessage,
+  Command,
+  Decision,
+  Drafts,
+  ReplyStreamListener,
+} from './types.ts';
 import { useChat } from './use-chat.ts';
 
 const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
@@ -9,7 +16,7 @@ const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection
 /** A request waits for the test to let it reach the server, and then to give its answer back. */
 type Request = {
   tab: Tab;
-  kind: 'read' | 'create' | 'send' | 'stop';
+  kind: 'read' | 'create' | 'send' | 'stop' | 'decide';
   sendId: string | undefined;
   reach(): Answer<unknown>;
   settle(answer: Answer<unknown>): void;
@@ -180,6 +187,35 @@ function endReply(replyId: string, status: 'done' | 'stopped') {
   return ok(undefined);
 }
 
+function decideCommand(commandId: string, decision: Decision) {
+  const messages = [...chats.values()].find((stored) =>
+    stored.some(({ commands }) => commands.some(({ id }) => id === commandId)),
+  );
+  const command = messages?.flatMap(({ commands }) => commands).find(({ id }) => id === commandId);
+  if (!messages || !command) return refused(404, 'This command does not exist');
+  if (command.status !== 'waiting') {
+    return refused(409, 'This command no longer waits for a decision');
+  }
+  if (decision === 'deny') {
+    storeStatus(messages, commandId, 'denied');
+    return ok(undefined);
+  }
+  if (messages.some(({ status }) => status === 'running')) return refused(409, 'Already running');
+  storeStatus(messages, commandId, 'allowed');
+  const answer = message('assistant', '', null);
+  messages.push(answer);
+  return ok(answer.id);
+}
+
+/** A page that has read the command keeps the status it read. */
+function storeStatus(messages: ChatMessage[], commandId: string, status: string) {
+  for (const stored of messages) {
+    stored.commands = stored.commands.map((command) =>
+      command.id === commandId ? { ...command, status } : command,
+    );
+  }
+}
+
 function storedMessages() {
   return [...chats.values()].flat();
 }
@@ -240,7 +276,7 @@ function createTab(chatId?: string): Tab {
       createChat: () => ask('create', createChat),
       sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId), sendId),
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
-      decideCommand: () => Promise.reject(new Error('No test here decides a command')),
+      decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
     },
     openReplyStream(replyId, _after, listener) {
       const stream = { tab, replyId, listener, isClosed: false, isLost: false };
@@ -512,11 +548,10 @@ test('the made chat known from another tab is used, and left when it is gone', a
   expect(first.chatId).not.toBe(made);
 });
 
-test('a command decided in one tab shows so in the other once that is looked at', async () => {
-  const asked = message('assistant', 'Asked.', null);
-  const command: Command = {
-    id: '1',
-    replyId: asked.id,
+function waitingCommand(id: string, replyId: string): Command {
+  return {
+    id,
+    replyId,
     askedByToolCallId: null,
     command: 'rm old.txt',
     timeout: null,
@@ -527,11 +562,16 @@ test('a command decided in one tab shows so in the other once that is looked at'
     warning: null,
     cannotRunMessage: null,
     canAlwaysAllow: true,
-    explanation: null,
+    explanation: 'Deletes old.txt.',
     usedByToolCallId: null,
     createdAt: '2026-01-05T09:30:00.000Z',
     decidedAt: null,
   };
+}
+
+test('a command decided in one tab shows so in the other once that is looked at', async () => {
+  const asked = message('assistant', 'Asked.', null);
+  const command = { ...waitingCommand('1', asked.id), explanation: null };
   chats.set('7', [{ ...asked, status: 'done', commands: [command] }]);
   const tab = createTab('7');
   await answerAll();
@@ -548,6 +588,100 @@ test('a command decided in one tab shows so in the other once that is looked at'
   expect(streams.filter(({ isClosed }) => !isClosed).map(({ replyId }) => replyId)).toEqual([
     running.id,
   ]);
+});
+
+/** Two tabs at a chat with one command that waits. */
+async function openTwoTabsWithCommand() {
+  const asked = message('assistant', 'Asked.', null);
+  chats.set('7', [{ ...asked, status: 'done', commands: [waitingCommand('1', asked.id)] }]);
+  const first = createTab('7');
+  const second = createTab('7');
+  await answerAll();
+  return { first, second };
+}
+
+const decide = (tab: Tab, decision: Decision) => step(() => tab.now.decide('1', decision));
+
+function shownStatus(tab: Tab) {
+  return tab.now.messages[0]?.commands[0]?.status;
+}
+
+function followedReplies(tab: Tab) {
+  return streams
+    .filter((stream) => stream.tab === tab && !stream.isClosed)
+    .map(({ replyId }) => replyId);
+}
+
+const ALREADY_DECIDED = { 1: 'This had already been decided.' };
+
+test('a command decided in another tab shows as decided', async () => {
+  const { first, second } = await openTwoTabsWithCommand();
+  await decide(first, 'allow');
+  await answerAll();
+  expect(shownStatus(second)).toBe('waiting');
+
+  await decide(second, 'deny');
+  await answer(second, 'decide');
+  expect(second.now.decisions).toEqual({ 1: 'deny' });
+  expect(second.now.commandNotices).toEqual({});
+  await answerAll();
+  expect(shownStatus(second)).toBe('allowed');
+  expect(second.now.decisions).toEqual({});
+  expect(second.now.commandNotices).toEqual(ALREADY_DECIDED);
+  expect(second.now.announcement).toBe('Replying');
+  const replyId = storedMessages().at(-1)?.id;
+  expect(followedReplies(second)).toEqual([replyId]);
+  expect(followedReplies(first)).toEqual([replyId]);
+
+  // It stays over the reads that follow, until the chat is opened again.
+  await step(() => endReply(`${replyId}`, 'done'));
+  await answerAll();
+  expect(second.now.commandNotices).toEqual(ALREADY_DECIDED);
+  await step(() => second.goTo());
+  await step(() => second.goTo('7'));
+  await answerAll();
+  expect(shownStatus(second)).toBe('allowed');
+  expect(second.now.commandNotices).toEqual({});
+});
+
+test('two tabs that allow one command start one reply', async () => {
+  const { first, second } = await openTwoTabsWithCommand();
+  await decide(first, 'allow');
+  await decide(second, 'allow');
+  await answerAll();
+  expect(storedMessages()).toHaveLength(2);
+  expect(first.now.decisions).toEqual({});
+  expect(first.now.commandNotices).toEqual({});
+  expect(first.now.announcement).toBe('Command allowed');
+  expect(second.now.decisions).toEqual({});
+  expect(second.now.commandNotices).toEqual(ALREADY_DECIDED);
+  expect(followedReplies(second)).toEqual(followedReplies(first));
+});
+
+test('allowing while a reply started elsewhere follows that reply', async () => {
+  const { second } = await openTwoTabsWithCommand();
+  // From another device, so nothing in this browser tells of it.
+  const running = message('assistant', '', null);
+  chats.get('7')?.push(message('user', 'Leeks?', 'send-elsewhere'), running);
+  await decide(second, 'allow');
+  await answerAll();
+  expect(shownStatus(second)).toBe('waiting');
+  expect(second.now.phase).toBe('running');
+  expect(followedReplies(second)).toEqual([running.id]);
+  expect(second.now.decisions).toEqual({});
+  expect(second.now.commandNotices).toEqual({
+    1: 'Not allowed. This chat already has a reply running. The command still waits.',
+  });
+});
+
+test('a conflict that no reply explains gives the sentence of the server', async () => {
+  const { first } = await openTwoTabsWithCommand();
+  await decide(first, 'allow');
+  await step(() => giveAnswer(waiting(first, 'decide'), refused(409, 'It cannot run')));
+  await answerAll();
+  expect(first.now.commandNotices).toEqual({
+    1: 'Not allowed. It cannot run. The command still waits.',
+  });
 });
 
 test('a storage cleared as a whole gets the text back', async () => {
