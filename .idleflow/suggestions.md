@@ -1,0 +1,1 @@
+- declined: DIFF_LIMIT -> 2200 (20261224-123005-new-look, 2026-12-24)

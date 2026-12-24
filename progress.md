@@ -33,6 +33,16 @@ working session or idleflow run.
 ## Log
 
 <!-- progress start -->
+## 2026-12-24 — New look and steady text (run 20261224-123005-new-look, Lazy-Coder-03)
+
+- Merged to `main`: the dark violet look and the icon (#122, `web/src/tokens.css`, `web/src/ledge.css`, `web/public/`), and words that flow at an even pace (#125, `web/src/use-paced-text.ts`, `web/src/reply-markdown.tsx`).
+- In review: #128, the message in the chat from the press, the working line, the text flow connected, and drafts in two tabs that keep their parts (`web/src/working-line.tsx`, `web/src/use-chat.ts`); and #127, the gliding list and the first tap after a slide (#119, `web/src/message-list.tsx`).
+- Measured in Chrome: 290 characters in 25 steps of at most 20, where before there were 5 jumps of up to 59; no frame over 50 ms on a long reply with the processor slowed 4 times. Not tested: Safari, a real phone.
+- Issue #123 asks for the look to be put live. A second issue follows once #128 and #127 are merged.
+- Open from the reviews: #124 (stars of unfinished bold show for a moment) and #126 (two new chats made at once).
+- Ticked: nothing. The older log lines that name the lamp stay as they are.
+- Next: the page half of #110 (archive and delete), the command card (run 20261224-102843-steps-and-cards-page, parked, tasks T6 to T8), then #96, then #116.
+
 ## 2026-12-24 — Command approval, the server half (#27) (run 20261224-065332-command-approval-server, Lazy-Coder-03)
 
 - Merged to `main`, eight of nine tasks: the command rules (`server/src/command-rules.ts`), the gate before each command (`server/src/command-gate.ts`), waiting commands and approvals used once in the store with migration `0009` (`server/src/store.ts`), Allow as a new reply (`server/src/replies.ts`), the decision and "always allow" routes (`server/src/routes.ts`, `README.md`), the agent's command options and bounded tool calls (`server/src/model.ts`), and the sandbox settings with the CI proof that the key cannot be read in the service unit (`server/src/sandbox.ts`, `deploy/praho/`, `.github/workflows/ci.yml`).
