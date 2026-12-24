@@ -127,8 +127,9 @@ function useKeptFocus() {
   useLayoutEffect(() => {
     const lost = lostRef.current;
     const row = rowRef.current;
-    if (!lost || !row) return;
     lostRef.current = null;
+    // Removing the focused control leaves the focus on the body. Anywhere else, the owner has it.
+    if (!lost || !row || document.activeElement !== document.body) return;
     const successor = row.querySelector<HTMLElement>(
       `[data-place="${lost.place}"] :is(a, button, [tabindex])`,
     );

@@ -976,3 +976,27 @@ test('the rows of the Archived view have no menu yet', () => {
   render(archivedView({ archivedChats: [archived(gate)] }));
   expect(screen.queryByRole('button', { name: /Menu for/ })).toBeNull();
 });
+
+test('the focus handed on shows a ring only where the old control did', async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  menuOf('Fix the gate').focus();
+  const showedRing = menuOf('Fix the gate').matches(':focus-visible');
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  await answer(0);
+  expect(focus.mock.calls).toEqual([[{ focusVisible: showedRing }]]);
+  focus.mockRestore();
+});
+
+test('a press on a busy Undo takes nothing from the line', async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0);
+  await archive('A soup for six');
+  waitForUndo();
+  await press(undoIn('Fix the gate'));
+  await answer(1);
+  expect(said()).toBe('Archived');
+  await press(undoIn('Fix the gate'));
+  expect(said()).toBe('Archived');
+});
