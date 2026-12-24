@@ -751,6 +751,22 @@ test('messages taken back: an aborted message replaces earlier ones too', async 
   expect(pieces).toStrictEqual([readStarted, takenBack('call-1')]);
 });
 
+test('messages taken back: a uuid that two messages share names the calls of both', async () => {
+  const bashResult = { ...readResult, tool_use_id: 'call-2' };
+  const starts = [readMessage, { ...bashMessage, uuid: 'read-start' }];
+  const results = [readResultMessage, { ...userMessage([bashResult]), uuid: 'read-result' }];
+  for (const uuid of ['read-start', 'read-result']) {
+    const refusal = {
+      type: 'system',
+      subtype: 'model_refusal_fallback',
+      retracted_message_uuids: [uuid],
+    };
+    const model = modelSending(...starts, ...results, refusal, successResult);
+    const { pieces } = await readReply(model, callWith());
+    expect(pieces.slice(4)).toStrictEqual([takenBack('call-1'), takenBack('call-2')]);
+  }
+});
+
 test('messages taken back: a refusal that names none yields nothing', async () => {
   const refusal = { type: 'system', subtype: 'model_refusal_fallback' };
   const model = modelSending(readMessage, refusal, successResult);

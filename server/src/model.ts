@@ -425,11 +425,19 @@ function startedToolCalls(message: SDKAssistantMessage, seen: SeenToolCalls): To
     started.push(call);
     seen.started.add(block.id);
   }
-  seen.byMessage.set(
-    message.uuid,
-    started.map(({ callId }) => callId),
-  );
+  addMessageCalls(message.uuid, started, seen);
   return started;
+}
+
+function addMessageCalls(
+  uuid: string,
+  calls: (ToolCallStarted | ToolCallFinished)[],
+  seen: SeenToolCalls,
+) {
+  // Added to those already there, so a second message with the same uuid hides none.
+  const callIds = seen.byMessage.get(uuid) ?? [];
+  for (const { callId } of calls) callIds.push(callId);
+  seen.byMessage.set(uuid, callIds);
 }
 
 function boundedInput(input: unknown): unknown {
@@ -468,12 +476,7 @@ function finishedToolCalls(
       result: boundedResult(resultText(block.content)),
     });
   }
-  if (message.uuid !== undefined) {
-    seen.byMessage.set(
-      message.uuid,
-      finished.map(({ callId }) => callId),
-    );
-  }
+  if (message.uuid !== undefined) addMessageCalls(message.uuid, finished, seen);
   return finished;
 }
 
