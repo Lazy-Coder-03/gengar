@@ -239,6 +239,22 @@ databaseTest('checks what a message may be', async () => {
   const chatId = await createChat(app);
   const path = `/api/chats/${chatId}/messages`;
   const sendId = 'send-1';
+  const wrongFiles = [
+    '1',
+    { id: '1' },
+    { name: 'a.txt' },
+    { id: 1, name: 'a.txt' },
+    { id: '', name: 'a.txt' },
+    { id: '1a', name: 'a.txt' },
+    { id: '1'.repeat(19), name: 'a.txt' },
+    { id: '1', name: '' },
+    { id: '1', name: 'a'.repeat(256) },
+    { id: '1', name: 'a\0.txt' },
+    { id: '1', name: 'a\u001f.txt' },
+    { id: '1', name: 'a\u007f.txt' },
+    { id: '1', name: 'a.txt\n' },
+    { id: '1', name: 'a.txt', other: 'value' },
+  ];
   const wrongBodies = [
     undefined,
     {},
@@ -260,6 +276,11 @@ databaseTest('checks what a message may be', async () => {
     { text: 'Hello', sendId: 'send_1' },
     { text: 'Hello', sendId: 'send-1\n' },
     { text: 'Hello', sendId: 'a'.repeat(65) },
+    { text: '', sendId, files: [] },
+    { text: 'Hello', sendId, files: { id: '1', name: 'a.txt' } },
+    { text: 'Hello', sendId, files: null },
+    { text: 'Hello', sendId, files: Array(6).fill({ id: '1', name: 'a.txt' }) },
+    ...wrongFiles.map((file) => ({ text: 'Hello', sendId, files: [file] })),
   ];
   for (const payload of wrongBodies) {
     const headers = { origin, 'content-type': 'application/json' };
@@ -270,7 +291,7 @@ databaseTest('checks what a message may be', async () => {
   const withNul = await post(app, path, { text: 'Hello\0', sendId });
   expect(withNul.json()).toEqual({
     error:
-      'A message must be { text, sendId, model?, effort? }: a text of 1 to 100,000 characters with no NUL character, a sendId of 1 to 64 letters, digits or "-", a model of sonnet, opus, haiku or fable, and an effort of low, medium, high, xhigh or max',
+      'A message must be { text, sendId, files?, model?, effort? }: a text of up to 100,000 characters with no NUL character, empty only when there are files, at most 5 files as { id, name } with the id its upload gave, as a string, and a name of 1 to 255 characters and no control character, a sendId of 1 to 64 letters, digits or "-", a model of sonnet, opus, haiku or fable, and an effort of low, medium, high, xhigh or max',
   });
   const noBody = await post(app, path);
   expect(noBody.statusCode).toBe(400);
@@ -1309,7 +1330,7 @@ const fileHeaders = {
 
 databaseTest('a file of exactly the limit is stored and reads back', async () => {
   const { app } = open(createScriptedModel(), () => 'There is no key yet');
-  // Only the chat routes take bytes as a body.
+  // Only the file routes take bytes as a body.
   expect(app.hasContentTypeParser('application/octet-stream')).toBe(false);
   const bytes = Buffer.alloc(FILE_BYTES_LIMIT, 0xff);
   bytes.write('%PDF-1.7\n');
@@ -1444,4 +1465,118 @@ databaseTest('a failed upload logs nothing of the file', async () => {
   expect(failed.statusCode).toBe(500);
   expect(failed.json()).toEqual({ error: 'Something went wrong on the server' });
   expect(log.mock.calls).toEqual([['A chat request failed (Error)']]);
+});
+
+async function uploadedId(app: FastifyInstance, bytes: Buffer | string): Promise<string> {
+  const saved = await upload(app, bytes);
+  expect(saved.statusCode).toBe(201);
+  return saved.json().id;
+}
+
+databaseTest('files reach the model with their message and stay readable', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const path = `/api/chats/${chatId}`;
+  const pdf = '%PDF-1.7\nLeeks';
+  const pdfId = await uploadedId(app, pdf);
+  const textId = await uploadedId(app, 'Leeks and potatoes');
+  // The longest name there may be, counted in characters.
+  const longName = '\u{1F96C}'.repeat(255);
+  const sent = await post(app, `${path}/messages`, {
+    text: 'What is in these?',
+    sendId: 'send-1',
+    files: [
+      { id: `00${textId}`, name: longName },
+      { id: pdfId, name: 'leeks.pdf' },
+    ],
+  });
+  expect(sent.statusCode).toBe(202);
+  await untilFinished(sent.json().replyId);
+  expect(model.calls).toHaveLength(1);
+  expect(model.calls[0]).toMatchObject({ text: 'What is in these?' });
+  expect(model.calls[0]?.files).toEqual([
+    { name: 'leeks.pdf', mediaType: 'application/pdf', bytes: Buffer.from(pdf) },
+    { name: longName, mediaType: 'text/plain', bytes: Buffer.from('Leeks and potatoes') },
+  ]);
+
+  expect((await post(app, `${path}/clear`)).statusCode).toBe(204);
+  for (const reader of [app, open().app]) {
+    const { messages } = (await reader.inject(path)).json();
+    expect(messages[0]).toMatchObject({ role: 'user', text: 'What is in these?' });
+    expect(messages[0].files).toEqual([
+      { id: pdfId, name: 'leeks.pdf', mediaType: 'application/pdf', sizeBytes: 14 },
+      { id: textId, name: longName, mediaType: 'text/plain', sizeBytes: 18 },
+    ]);
+    expect((await reader.inject(`/api/files/${pdfId}`)).body).toBe(pdf);
+    expect((await reader.inject(`/api/files/${textId}`)).body).toBe('Leeks and potatoes');
+  }
+});
+
+databaseTest('a message can be files alone', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const files = [];
+  for (const name of ['1.txt', '2.txt', '3.txt', '4.txt', '5.txt']) {
+    files.push({ id: await uploadedId(app, name), name });
+  }
+  const message = { text: '', sendId: 'send-1', files };
+  const sent = await post(app, `/api/chats/${chatId}/messages`, message);
+  expect(sent.statusCode).toBe(202);
+  await untilFinished(sent.json().replyId);
+  expect(model.calls[0]?.text).toBe('');
+  expect(model.calls[0]?.files).toHaveLength(5);
+  const { messages } = (await app.inject(`/api/chats/${chatId}`)).json();
+  expect(messages[0]).toMatchObject({ role: 'user', text: '', files });
+});
+
+databaseTest(
+  'a repeated send with files gives the first reply, other files are refused',
+  async () => {
+    const model = createScriptedModel();
+    const { app } = open(model);
+    const chatId = await createChat(app);
+    const file = { id: await uploadedId(app, 'Leeks'), name: 'leeks.txt' };
+    const otherFile = { id: await uploadedId(app, 'Leeks'), name: 'leeks.txt' };
+    const sendFiles = (files: object[]) =>
+      post(app, `/api/chats/${chatId}/messages`, { text: 'Hello', sendId: 'send-1', files });
+    const first = await sendFiles([file]);
+    const { replyId } = first.json();
+    await untilFinished(replyId);
+
+    const repeated = await sendFiles([file]);
+    expect([repeated.statusCode, repeated.json()]).toEqual([202, { replyId }]);
+    const refused = await sendFiles([otherFile]);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toEqual({ error: 'This sendId was already used for another message' });
+    expect(await store.readChat(chatId)).toHaveLength(2);
+    expect(model.calls).toHaveLength(1);
+  },
+);
+
+databaseTest('a message with an unknown file or too much text in files is refused', async () => {
+  const model = createScriptedModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const overHalfLimitBytes = Buffer.alloc(200_001, 'a');
+  const large = [
+    { id: await uploadedId(app, overHalfLimitBytes), name: 'one.txt' },
+    { id: await uploadedId(app, overHalfLimitBytes), name: 'two.txt' },
+  ];
+  const refusals = [
+    [
+      [{ id: '999', name: 'leeks.txt' }],
+      409,
+      'A file of this message does not exist or already belongs to a message',
+    ],
+    [large, 413, 'The text files of one message may be at most 400,000 bytes together'],
+  ] as const;
+  for (const [files, status, error] of refusals) {
+    const message = { text: 'Hello', sendId: 'send-1', files };
+    const refused = await post(app, `/api/chats/${chatId}/messages`, message);
+    expect([refused.statusCode, refused.json()]).toEqual([status, { error }]);
+  }
+  expect(await store.readChat(chatId)).toEqual([]);
+  expect(model.calls).toHaveLength(0);
 });

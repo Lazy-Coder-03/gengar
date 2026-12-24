@@ -74,6 +74,7 @@ everything outside the markers.
 
 ## Recent runs
 <!-- idleflow:generated runs -->
+- 2026-12-24 Lazy-Coder-03: run `20261224-052715-file-upload-server`, 5 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-032627-steps-server`, 5 task(s) merged
 - 2026-12-23 Lazy-Coder-03: run `20261223-230211-chat-page`, 2 task(s) merged
 - 2026-12-23 Lazy-Coder-03: run `20261223-213807-agent-server`, 1 task(s) merged

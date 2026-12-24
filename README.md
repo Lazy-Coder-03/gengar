@@ -111,9 +111,9 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 |---|---|
 | `POST /api/chats` | 201 `{ id }` |
 | `GET /api/credit` | 200 `{ usedUsd, sizeUsd, cycleStart, cycleEnd }`, the [credit](#agent) used this cycle |
-| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }` |
+| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }`. `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message or its first one is files alone |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
-| `POST /api/chats/:id/messages` | takes `{ text, sendId, model?, effort? }`; 202 `{ replyId }` |
+| `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
 | `POST /api/chats/:id/compact` | 202 `{ replyId }`; see [Compacting](#compacting) |
 | `POST /api/chats/:id/clear` | 204 once the chat is [cleared](#clearing) |
 | `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
@@ -139,9 +139,29 @@ The last call answers 409 here, because the reply in development mode has ended 
 
 ### Sending
 
-`text` is 1 to 100,000 characters with no NUL character. `sendId` is an id the page makes for each message: 1 to 64 letters, digits or `-`, such as a UUID. A page that gets no answer sends the same message again with the same `sendId`. The repeat stores nothing and gives the first `replyId` again, also after that reply has ended. A `sendId` is never used for another message in the same chat: with a different `text` it is refused with 409, and nothing is stored. The same `sendId` in another chat is a new message.
+`text` is up to 100,000 characters with no NUL character. It is always there, and may be empty only when the message has files. `sendId` is an id the page makes for each message: 1 to 64 letters, digits or `-`, such as a UUID. A page that gets no answer sends the same message again with the same `sendId`. The repeat stores nothing and gives the first `replyId` again, also after that reply has ended. A `sendId` is never used for another message in the same chat: a repeat has the same `text` and the same file ids, and with another `text` or other files it is refused with 409, and nothing is stored. The same `sendId` in another chat is a new message.
 
 `model` is `sonnet`, `opus`, `haiku` or `fable`, and `effort` is `low`, `medium`, `high`, `xhigh` or `max`. Left out, they are `sonnet` and `medium`. They hold for this message only and are saved with its reply, so a page that keeps the last choice sends it each time. A repeat gives the first reply again, whatever model or effort it names. Each model name stands for the newest model of its line that the Agent SDK knows.
+
+`files` names up to 5 [uploaded files](#files), each as `{ "id": "1", "name": "leeks.pdf" }`. The name is 1 to 255 characters with no control character, and is the one the chat shows. The model gets the files before the text, in the order they were uploaded:
+
+```
+curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"text":"What is in this?","sendId":"0b8f6c1e-52d3-4f0a-9a57-3c1d2e4f5a6b","files":[{"id":"1","name":"leeks.pdf"}]}' \
+  http://127.0.0.1:4310/api/chats/1/messages
+```
+
+A message whose files cannot be taken is refused, and nothing is stored:
+
+| Code | `error` |
+|---|---|
+| 409 | `A file of this message does not exist or already belongs to a message` |
+| 413 | `The text files of one message may be at most 400,000 bytes together` |
+| 413 | `The PDF files of a chat may be at most 14 MiB together. Clearing the chat makes room` |
+
+The 409 also comes when a message lists one file twice, or when a file was removed because it was not sent within 24 hours. The page uploads the file again and sends the new id. The PDF files count from the chat's last [clear](#clearing) on.
+
+A chat whose first replies ended before a session was saved starts a new session with the next message. That session is told the earlier messages with the names of their files, not the content.
 
 ### Files
 
@@ -172,6 +192,8 @@ A file that cannot be taken is refused and not stored:
 A page checks a file's size against 7 MiB before it uploads, because the server's refusal of a larger body can arrive as a broken connection.
 
 A file that no message has is kept for 24 hours. The first upload after that removes it. A page that gets no answer uploads the file again and uses the new id; the first copy is removed in the same way.
+
+Once sent, a file belongs to its message and cannot be sent with another. After a reply that failed, the file is uploaded again to be sent again. A PDF that the API cannot read is removed from what the model gets, and the model says so in its reply. When every message in a chat fails with `The model refused this request. If it happens again, clear the chat`, the chat is too long, and [clearing](#clearing) it helps.
 
 `GET /api/files/<id>` gives the exact bytes with the stored type, and `text/plain; charset=utf-8` for text. A file can hold markup or scripts from anywhere, so the answer carries headers that keep it from running as a page on the server's address:
 
@@ -331,8 +353,8 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 402 | sending a new message or compacting once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step or file does not exist |
-| 409 | sending, compacting or clearing while the chat has a reply running, compacting a chat with nothing to compact, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |
-| 413 | a message body over 2 MiB, or a [file](#files) over a limit |
+| 409 | sending, compacting or clearing while the chat has a reply running, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, or stopping a reply that is not running |
+| 413 | a message body over 2 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 500 | a failure on the server |
 | 503 | the agent cannot reply, the server is shutting down, or the login cannot be checked |
