@@ -39,25 +39,25 @@ export function ignoreHeldEnter(event: KeyboardEvent) {
  * place gets it, with the ring only when the old one showed it.
  */
 function useKeptFocus() {
-  const rowRef = useRef<HTMLDivElement>(null);
+  const lineRef = useRef<HTMLDivElement>(null);
   const lostRef = useRef<{ place: string; showedRing: boolean }>(null);
 
   // React runs what this returns while the part is still in the page.
-  const notePart = useCallback((part: HTMLElement | null) => {
-    if (!part) return;
+  const rememberFocusOnRemoval = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
     return () => {
       const focused = document.activeElement;
-      if (!focused || !part.contains(focused)) return;
+      if (!focused || !element.contains(focused)) return;
       const showedRing = focused.matches(':focus-visible');
-      lostRef.current = { place: part.dataset.place ?? '', showedRing };
+      lostRef.current = { place: element.dataset.place ?? '', showedRing };
     };
   }, []);
 
   useLayoutEffect(() => {
     const lost = lostRef.current;
-    const row = rowRef.current;
+    const row = lineRef.current;
     lostRef.current = null;
-    // A removed control leaves the focus on the body. React's development mode also runs the note
+    // A removed control leaves the focus on the body. React's development mode also runs this
     // for a part that stays, and then the owner may have the focus elsewhere by now.
     if (!lost || !row || document.activeElement !== document.body) return;
     const successor = row.querySelector<HTMLElement>(
@@ -68,7 +68,7 @@ function useKeptFocus() {
     target?.focus({ focusVisible: lost.showedRing });
   });
 
-  return { rowRef, notePart };
+  return { lineRef, rememberFocusOnRemoval };
 }
 
 type UndoButtonProps = {
@@ -139,32 +139,34 @@ type RowProps = {
   onOpenMenu(): void;
   onMove(chatId: string, act: Act): void;
   // When a press last took a failure away, and the rows below moved up.
-  failureLeftAtRef: RefObject<number>;
+  failureRemovedAtRef: RefObject<number>;
 };
 
 function Row(props: RowProps) {
   const { chat, move, isReloading, hasMenu } = props;
   const sentenceId = useId();
-  const { rowRef, notePart } = useKeptFocus();
+  const { lineRef, rememberFocusOnRemoval } = useKeptFocus();
 
   const isGone = move?.step === 'gone';
   // A page about to load anew does not say that the move failed.
   const isAsked = move?.step === 'asking' || (move?.step === 'failed' && isReloading);
   // In the main list: archived from here, or on its way back.
-  const isMoved = move?.act === 'put-back' || (move?.act === 'archive' && move.step === 'done');
+  const isUndoRow = move?.act === 'put-back' || (move?.act === 'archive' && move.step === 'done');
   const failure = move?.step === 'failed' && !isReloading ? move.failure : undefined;
   // When the row last swapped its controls.
-  const [swap, setSwap] = useState({ isMoved, at: Number.NEGATIVE_INFINITY });
-  if (swap.isMoved !== isMoved) setSwap({ isMoved, at: performance.now() });
+  const [lastSwap, setLastSwap] = useState({ isUndoRow, at: Number.NEGATIVE_INFINITY });
+  if (lastSwap.isUndoRow !== isUndoRow) setLastSwap({ isUndoRow, at: performance.now() });
 
-  function isHeld() {
-    return isPressTooSoonAfter(swap.at) || isPressTooSoonAfter(props.failureLeftAtRef.current);
+  function isTooSoon() {
+    return (
+      isPressTooSoonAfter(lastSwap.at) || isPressTooSoonAfter(props.failureRemovedAtRef.current)
+    );
   }
 
   function openHere(event: MouseEvent) {
     // While the chat is being moved, or just after what is here changed, a press opens nothing and
     // leaves the drawer as it is.
-    if (isAsked || isHeld()) {
+    if (isAsked || isTooSoon()) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -176,42 +178,47 @@ function Row(props: RowProps) {
   }
 
   function openMenu() {
-    if (!isHeld()) props.onOpenMenu();
+    if (!isTooSoon()) props.onOpenMenu();
   }
 
   function moveChat(act: Act) {
-    if (failure) props.failureLeftAtRef.current = performance.now();
+    if (failure) props.failureRemovedAtRef.current = performance.now();
     props.onMove(chat.id, act);
   }
 
   function retry(button: HTMLElement, act: Act) {
-    if (isHeld()) return;
+    if (isTooSoon()) return;
     // Try again leaves with the failure, and would take the focus with it.
     if (document.activeElement === button) {
-      const successor = rowRef.current?.querySelector<HTMLElement>('[data-place="end"] button');
+      const successor = lineRef.current?.querySelector<HTMLElement>('[data-place="end"] button');
       successor?.focus({ focusVisible: button.matches(':focus-visible') });
     }
     moveChat(act);
   }
 
-  function row() {
+  function lineContents() {
     if (isGone) return <p className="chat-list-gone">{DELETED}</p>;
-    const part = isMoved ? 'moved' : 'listed';
+    const part = isUndoRow ? 'undo' : 'listed';
     return (
       <>
-        <div key={`start ${part}`} className="chat-list-start" data-place="start" ref={notePart}>
-          {isMoved ? movedWords() : link()}
+        <div
+          key={`start ${part}`}
+          className="chat-list-start"
+          data-place="start"
+          ref={rememberFocusOnRemoval}
+        >
+          {isUndoRow ? movedWords() : link()}
         </div>
         {hasMenu && (
           // biome-ignore lint/a11y/noStaticElementInteractions: it only stops a held Enter
           <div
             key={`end ${part}`}
-            className={isMoved ? 'chat-list-end chat-list-end-undo' : 'chat-list-end'}
+            className={isUndoRow ? 'chat-list-end chat-list-end-undo' : 'chat-list-end'}
             data-place="end"
-            ref={notePart}
+            ref={rememberFocusOnRemoval}
             onKeyDown={ignoreHeldEnter}
           >
-            {isMoved ? undoButton() : menuButton()}
+            {isUndoRow ? undoButton() : menuButton()}
           </div>
         )}
       </>
@@ -278,16 +285,16 @@ function Row(props: RowProps) {
 
   function undoButton() {
     function undo() {
-      if (!isHeld()) moveChat('put-back');
+      if (!isTooSoon()) moveChat('put-back');
     }
 
     return <UndoButton isAsked={isAsked} describedBy={sentenceId} onUndo={undo} />;
   }
 
   return (
-    <li className="chat-list-item" data-open={(props.isOpen && !isMoved && !isGone) || undefined}>
-      <div className="chat-list-line" ref={rowRef}>
-        {row()}
+    <li className="chat-list-item" data-open={(props.isOpen && !isUndoRow && !isGone) || undefined}>
+      <div className="chat-list-line" ref={lineRef}>
+        {lineContents()}
       </div>
       {move && failure && (
         <RowFailure
@@ -304,33 +311,34 @@ export type RowsProps = Pick<
   'chats' | 'openChatId' | 'onOpenChat' | 'isReloading' | 'menuOpener'
 > & {
   // The rows of the Archived view have no menu, and so show no move.
-  menus?: { listId: string; moves: Record<string, Move> } & Pick<
-    ChatListProps,
-    'onMove' | 'onOpenMenu'
-  >;
+  rowActions?: {
+    listId: string;
+    moves: Record<string, Move>;
+    onOpenMenu(chat: ChatSummary, opener: string): void;
+  } & Pick<ChatListProps, 'onMove'>;
 };
 
-export function Rows({ chats, openChatId, menuOpener, menus, ...props }: RowsProps) {
-  const failureLeftAtRef = useRef(Number.NEGATIVE_INFINITY);
+export function Rows({ chats, openChatId, menuOpener, rowActions, ...props }: RowsProps) {
+  const failureRemovedAtRef = useRef(Number.NEGATIVE_INFINITY);
   const newestFirst = chats.toSorted((one, other) => other.createdAt.localeCompare(one.createdAt));
 
   return (
     <ul className="chat-list-rows">
       {newestFirst.map((chat) => {
-        const opener = `${menus?.listId} ${chat.id}`;
+        const opener = `${rowActions?.listId} ${chat.id}`;
         return (
           <Row
             key={chat.id}
             chat={chat}
             isOpen={chat.id === openChatId}
-            move={menus?.moves[chat.id]}
+            move={rowActions?.moves[chat.id]}
             isReloading={props.isReloading}
-            hasMenu={menus !== undefined}
+            hasMenu={rowActions !== undefined}
             isMenuOpen={menuOpener === opener}
             onOpenChat={props.onOpenChat}
-            onOpenMenu={() => menus?.onOpenMenu(chat, opener, menus.onMove)}
-            onMove={(chatId, act) => menus?.onMove(chatId, act)}
-            failureLeftAtRef={failureLeftAtRef}
+            onOpenMenu={() => rowActions?.onOpenMenu(chat, opener)}
+            onMove={(chatId, act) => rowActions?.onMove(chatId, act)}
+            failureRemovedAtRef={failureRemovedAtRef}
           />
         );
       })}

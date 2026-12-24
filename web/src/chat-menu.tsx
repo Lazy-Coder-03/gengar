@@ -37,7 +37,7 @@ export function ChatMenuButton({ label, isOpen, isDisabled, onOpen }: ChatMenuBu
 }
 
 // Behind an open drawer the message list takes no focus.
-function placeWithoutItsButton() {
+function focusTargetWithoutButton() {
   const inDrawer = '.chat-list-drawer[open] :is(.chat-list-new, .chat-list-back)';
   return (
     document.querySelector<HTMLElement>(inDrawer) ??
@@ -73,7 +73,7 @@ export function ChatMenu({ open, chat, onArchive, onPutBack, onClose }: ChatMenu
       open={open}
       label={chat.name}
       className="chat-menu"
-      focusAfterClose={placeWithoutItsButton}
+      focusAfterClose={focusTargetWithoutButton}
       onClose={onClose}
     >
       <div className="chat-menu-head">

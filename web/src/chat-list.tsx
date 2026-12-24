@@ -69,7 +69,7 @@ function LoadFailure({ onRetry }: { onRetry(): void }) {
   );
 }
 
-type ListContentsProps = ChatListProps & Pick<RowsProps, 'menus'> & { emptySentence: string };
+type ListContentsProps = ChatListProps & Pick<RowsProps, 'rowActions'> & { emptySentence: string };
 
 function ListContents(props: ListContentsProps) {
   if (props.status === 'loading') return <SkeletonRows />;
@@ -86,7 +86,7 @@ function ListContents(props: ListContentsProps) {
           onOpenChat={props.onOpenChat}
           isReloading={props.isReloading}
           menuOpener={props.menuOpener}
-          menus={props.menus}
+          rowActions={props.rowActions}
         />
       )}
     </>
@@ -164,7 +164,7 @@ export function ChatList(props: ChatListProps) {
       <ListContents
         key="chats"
         {...props}
-        menus={{ listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu }}
+        rowActions={{ listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu }}
         emptySentence={mainEmptySentence(props.archivedChats)}
         onRetry={retry}
       />
