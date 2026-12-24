@@ -11,6 +11,7 @@ import type {
   ReplyEnd,
   ReplyStatus,
   ShownMessage,
+  ToolCall,
 } from './types.ts';
 
 const NEW_CHAT = 'new';
@@ -283,6 +284,11 @@ function createChatVisit(
     change({ phase: 'running', announcement: 'Replying' });
     closeStream = latestOptions.current.openReplyStream(replyId, afterEventNumber, {
       onText: (text) => changeReply(replyId, (reply) => ({ ...reply, text: reply.text + text })),
+      onToolCall: (toolCall) =>
+        changeReply(replyId, (reply) => ({
+          ...reply,
+          toolCalls: withToolCall(reply.toolCalls, toolCall),
+        })),
       onFinished: (end) => finishReply(replyId, end),
       onConnection: handleConnection,
       onLoginEnded() {
@@ -313,6 +319,7 @@ function createChatVisit(
       ...reply,
       status: saved ? status : 'end-not-saved',
       error: error ?? null,
+      toolCalls: reply.toolCalls.map(cutOffIfRunning),
     }));
     change({
       phase: 'idle',
@@ -536,8 +543,16 @@ function createChatVisit(
       state: 'loaded',
       messages: [
         ...screen.messages,
-        { id: sendId, role: 'user', text, status: null, error: null },
-        { id: replyId, role: 'assistant', text: '', status: 'running', error: null },
+        { id: sendId, role: 'user', text, status: null, error: null, toolCalls: [], commands: [] },
+        {
+          id: replyId,
+          role: 'assistant',
+          text: '',
+          status: 'running',
+          error: null,
+          toolCalls: [],
+          commands: [],
+        },
       ],
       text: draft.text,
     });
@@ -640,6 +655,17 @@ function hasMessage(messages: ChatMessage[], sendId: string | undefined) {
   return messages.some((message) => message.sendId === sendId);
 }
 
+/** A step keeps its place when it changes. */
+function withToolCall(toolCalls: ToolCall[], changed: ToolCall): ToolCall[] {
+  if (!toolCalls.some(({ id }) => id === changed.id)) return [...toolCalls, changed];
+  return toolCalls.map((toolCall) => (toolCall.id === changed.id ? changed : toolCall));
+}
+
+/** No event tells of a step that its reply's end cut off. */
+function cutOffIfRunning(toolCall: ToolCall): ToolCall {
+  return toolCall.status === 'running' ? { ...toolCall, status: 'interrupted' } : toolCall;
+}
+
 function hasReplyEnded(failure: Failure) {
   return failure.kind === 'refused' && (failure.status === 409 || failure.status === 404);
 }
@@ -650,7 +676,8 @@ function endAnnouncement(status: ReplyStatus | null | undefined): Announcement {
   return status === 'done' ? 'Reply finished' : 'Reply stopped';
 }
 
-function shownMessage({ id, role, text, status, error, sendId }: ChatMessage): ShownMessage {
+function shownMessage(message: ChatMessage): ShownMessage {
+  const { id, sendId, role, text, status, error, toolCalls, commands } = message;
   // A message just sent is known only by its sendId, and must stay the same one after a load.
-  return { id: sendId ?? id, role, text, status, error };
+  return { id: sendId ?? id, role, text, status, error, toolCalls, commands };
 }

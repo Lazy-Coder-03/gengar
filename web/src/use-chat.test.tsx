@@ -1,7 +1,14 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createDrafts } from './drafts.ts';
-import type { Answer, ChatMessage, Draft, ReplyStreamListener } from './types.ts';
+import type {
+  Answer,
+  ChatMessage,
+  Command,
+  Draft,
+  ReplyStreamListener,
+  ToolCall,
+} from './types.ts';
 import { useChat } from './use-chat.ts';
 
 const NO_CONNECTION_NOTICE =
@@ -152,6 +159,8 @@ function sent(id: string, text: string, sendId: string | null = null): ChatMessa
     lastEventNumber: null,
     sendId,
     createdAt: '2026-01-05T09:30:00.000Z',
+    toolCalls: [],
+    commands: [],
   };
 }
 
@@ -200,11 +209,12 @@ test('a chat loads its messages', async () => {
   expect(chat.now).toMatchObject({ state: 'loading', chatKey: '7', messages: [], phase: 'idle' });
   expect(server.readChat.ask).toHaveBeenCalledExactlyOnceWith('7');
   const failed = { ...reply('2', '', 'failed'), error: 'The model is busy' };
+  const none = { toolCalls: [], commands: [] };
   await server.readChat.answer(ok([sent('1', 'Leeks?'), failed]));
   expect(chat.now).toMatchObject({ state: 'loaded', phase: 'idle', announcement: '' });
   expect(chat.now.messages).toEqual([
-    { id: '1', role: 'user', text: 'Leeks?', status: null, error: null },
-    { id: '2', role: 'assistant', text: '', status: 'failed', error: 'The model is busy' },
+    { id: '1', role: 'user', text: 'Leeks?', status: null, error: null, ...none },
+    { id: '2', role: 'assistant', text: '', status: 'failed', error: 'The model is busy', ...none },
   ]);
   expect(openStreams()).toHaveLength(0);
   expect(chat.now.sentCount).toBe(0);
@@ -1682,6 +1692,115 @@ test('the end of a reply also ends a lost connection', async () => {
   expect(chat.now).toMatchObject({ phase: 'idle', connectionLost: false });
   await server.readChat.answer(ok([]));
   expect(shown(chat)).toEqual(['Make ']);
+});
+
+// Steps and commands
+
+function step(id: string, status: string, changes: Partial<ToolCall> = {}): ToolCall {
+  return {
+    id,
+    parentToolCallId: null,
+    name: 'Bash',
+    status,
+    textPosition: 0,
+    inputText: '{"command":"rm old.txt"}',
+    isInputCut: false,
+    result: null,
+    isResultCut: false,
+    ...changes,
+  };
+}
+
+function command(id: string, status: string, replyId = '2'): Command {
+  return {
+    id,
+    replyId,
+    askedByToolCallId: null,
+    command: 'rm old.txt',
+    timeout: null,
+    status,
+    isSudo: false,
+    protectedService: null,
+    waitsBecause: 'delete',
+    warning: null,
+    cannotRunMessage: null,
+    canAlwaysAllow: true,
+    explanation: null,
+    usedByToolCallId: null,
+    createdAt: '2026-01-05T09:30:00.000Z',
+    decidedAt: null,
+  };
+}
+
+test('a loaded reply shows its steps and commands', async () => {
+  const toolCalls = [step('4', 'failed'), step('5', 'a status of a newer server')];
+  const commands = [command('1', 'denied'), command('3', 'waiting')];
+  const chat = await openLoaded('7', [
+    sent('1', 'Leeks?'),
+    { ...reply('2', 'Soup.', 'done'), toolCalls, commands },
+  ]);
+  expect(chat.now.messages[0]).toMatchObject({ toolCalls: [], commands: [] });
+  expect(chat.now.messages[1]).toMatchObject({ toolCalls, commands });
+});
+
+test('a later event replaces the step', async () => {
+  const chat = await openLoaded('7', [
+    { ...reply('2', 'Make ', 'running', 2), toolCalls: [step('4', 'running')] },
+  ]);
+  emit((listener) => listener.onToolCall(step('5', 'running', { parentToolCallId: '4' })));
+  const ended = step('4', 'done', { result: 'removed' });
+  emit((listener) => listener.onToolCall(ended));
+  expect(chat.now.messages[0]).toMatchObject({
+    text: 'Make ',
+    toolCalls: [ended, step('5', 'running', { parentToolCallId: '4' })],
+  });
+});
+
+test('a step goes only to the reply that is followed', async () => {
+  const chat = await openLoaded('7', [
+    { ...reply('2', 'Soup.', 'done'), toolCalls: [step('4', 'done')] },
+  ]);
+  chat.type('And rice?');
+  await chat.send();
+  await server.sendMessage.answer(ok('6'));
+  expect(chat.now.messages.slice(1)).toMatchObject([
+    { role: 'user', toolCalls: [], commands: [] },
+    { role: 'assistant', toolCalls: [], commands: [] },
+  ]);
+  emit((listener) => listener.onToolCall(step('8', 'running')));
+  const stepIds = chat.now.messages.map(({ toolCalls }) => toolCalls.map(({ id }) => id));
+  expect(stepIds).toEqual([['4'], [], ['8']]);
+});
+
+test.each([true, false])(
+  'a step still running at the end is cut off (end saved: %s)',
+  async (saved) => {
+    const chat = await openLoaded('7', [reply('2', '', 'running')]);
+    for (const status of ['done', 'failed', 'taken_back', 'running'])
+      emit((listener) => listener.onToolCall(step(status, status)));
+    emit((listener) => listener.onFinished({ status: 'done', saved }));
+    const statuses = chat.now.messages[0]?.toolCalls.map(({ status }) => status);
+    expect(statuses).toEqual(['done', 'failed', 'taken_back', 'interrupted']);
+  },
+);
+
+test('a cleared chat loads', async () => {
+  const cleared: ChatMessage = { ...sent('3', ''), role: 'clear' };
+  const chat = await openLoaded('7', [
+    sent('1', 'Leeks?'),
+    reply('2', 'Soup.', 'done'),
+    cleared,
+    sent('4', 'Rice?'),
+    reply('5', 'Fry ', 'running'),
+  ]);
+  expect(chat.now.messages.map(({ role }) => role)).toEqual([
+    'user',
+    'assistant',
+    'clear',
+    'user',
+    'assistant',
+  ]);
+  expect(stream().replyId).toBe('5');
 });
 
 // Another chat

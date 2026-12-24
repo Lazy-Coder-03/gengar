@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createReplyStreams } from './reply-stream.ts';
-import type { Answer } from './types.ts';
+import type { Answer, ToolCall } from './types.ts';
 
 let connections: FakeEventSource[] = [];
 
@@ -33,8 +33,9 @@ class FakeEventSource extends EventTarget {
     );
   }
 
-  toolCall(kind: 'started' | 'finished', number: number) {
-    this.give(new MessageEvent(`tool_call_${kind}`, { data: '{}', lastEventId: `${number}` }));
+  toolCall(kind: 'started' | 'finished', number: number, step: object = {}) {
+    const data = JSON.stringify(step);
+    this.give(new MessageEvent(`tool_call_${kind}`, { data, lastEventId: `${number}` }));
   }
 
   finished(lastEventId: string, payload: object) {
@@ -59,6 +60,7 @@ const noConnection: Answer<undefined> = { ok: false, failure: { kind: 'no-connec
 const checkLogin = vi.fn<() => Promise<Answer<undefined>>>();
 const listener = {
   onText: vi.fn(),
+  onToolCall: vi.fn(),
   onFinished: vi.fn(),
   onConnection: vi.fn(),
   onLoginEnded: vi.fn(),
@@ -204,6 +206,38 @@ test.each(['started', 'finished'] as const)('a tool call that %s counts', async 
     error: 'The end was lost',
     saved: false,
   });
+});
+
+const step: ToolCall = {
+  id: '4',
+  parentToolCallId: null,
+  name: 'Bash',
+  status: 'running',
+  textPosition: 4,
+  inputText: '{"command":"rm old.txt"}',
+  isInputCut: false,
+  result: null,
+  isResultCut: false,
+};
+
+test('a step event is passed on', () => {
+  openStream();
+  current().open();
+  current().toolCall('started', 1, step);
+  const ended = { ...step, status: 'done', result: 'removed' };
+  current().toolCall('finished', 2, ended);
+  expect(listener.onToolCall.mock.calls).toEqual([[step], [ended]]);
+});
+
+test('a step that comes again is skipped', async () => {
+  openStream();
+  current().open();
+  current().toolCall('started', 1, step);
+  current().drop();
+  await vi.advanceTimersByTimeAsync(1000);
+  current().open();
+  current().toolCall('started', 1, step);
+  expect(listener.onToolCall).toHaveBeenCalledOnce();
 });
 
 test('a try that does not open within 20 seconds is a drop', async () => {

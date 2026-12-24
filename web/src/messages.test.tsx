@@ -13,7 +13,16 @@ afterEach(() => {
 });
 
 function reply(changes: Partial<ShownMessage> = {}): ShownMessage {
-  return { id: '2', role: 'assistant', text: '', status: 'done', error: null, ...changes };
+  return {
+    id: '2',
+    role: 'assistant',
+    text: '',
+    status: 'done',
+    error: null,
+    toolCalls: [],
+    commands: [],
+    ...changes,
+  };
 }
 
 function renderStatus(

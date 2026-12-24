@@ -117,7 +117,8 @@ function message(
 ): ChatMessage {
   const status = role === 'assistant' ? 'done' : null;
   const rest = { status, error: null, lastEventNumber: null, sendId: null, createdAt } as const;
-  return { id: `${role} ${text}`, role, text, ...rest, ...changes };
+  const none = { toolCalls: [], commands: [] };
+  return { id: `${role} ${text}`, role, text, ...rest, ...none, ...changes };
 }
 
 function openStream(replyId: string, _after: number, listener: ReplyStreamListener) {

@@ -2,15 +2,49 @@ export type ChatSummary = { id: string; firstWords: string; createdAt: string };
 
 export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
 
+// One tool call of a reply. The README calls it a step.
+export type ToolCall = {
+  id: string;
+  parentToolCallId: string | null;
+  name: string;
+  status: string; // running, done, failed, interrupted or taken_back
+  textPosition: number; // the reply's text before this index came before the step
+  inputText: string;
+  isInputCut: boolean;
+  result: string | null;
+  isResultCut: boolean;
+};
+
+export type Command = {
+  id: string;
+  replyId: string;
+  askedByToolCallId: string | null;
+  command: string;
+  timeout: number | null; // milliseconds
+  status: string; // waiting, allowed, denied, used or always_allowed
+  isSudo: boolean;
+  protectedService: string | null;
+  waitsBecause: string | null;
+  warning: string | null;
+  cannotRunMessage: string | null;
+  canAlwaysAllow: boolean;
+  explanation: string | null;
+  usedByToolCallId: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+};
+
 export type ChatMessage = {
   id: string;
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'clear'; // clear marks where the chat was cleared
   text: string;
   status: ReplyStatus | null;
   error: string | null;
   lastEventNumber: number | null;
   sendId: string | null; // null on replies and older messages
   createdAt: string;
+  toolCalls: ToolCall[];
+  commands: Command[];
 };
 
 export type Failure =
@@ -37,6 +71,7 @@ export type ReplyEnd = {
 
 export type ReplyStreamListener = {
   onText(text: string): void;
+  onToolCall(toolCall: ToolCall): void; // a step that began, or one that changed
   onFinished(end: ReplyEnd): void;
   onConnection(connected: boolean): void;
   onLoginEnded(): void;
@@ -80,10 +115,12 @@ export type Drafts = {
 
 export type ShownMessage = {
   id: string;
-  role: 'user' | 'assistant';
+  role: ChatMessage['role'];
   text: string;
   status: ReplyStatus | 'end-not-saved' | null;
   error: string | null;
+  toolCalls: ToolCall[];
+  commands: Command[];
 };
 
 export type LedgePhase = 'idle' | 'sending' | 'running' | 'stopping';

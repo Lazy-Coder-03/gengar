@@ -141,6 +141,8 @@ function message(role: ChatMessage['role'], text: string, sendId: string | null)
     lastEventNumber: role === 'assistant' ? 0 : null,
     sendId,
     createdAt: '2026-01-05T09:30:00.000Z',
+    toolCalls: [],
+    commands: [],
   };
 }
 
