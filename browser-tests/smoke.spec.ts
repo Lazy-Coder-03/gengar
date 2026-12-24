@@ -1,15 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './page-test.ts';
 
-test('the page loads under its policy', async ({ page }) => {
-  const violations: string[] = [];
-  await page.exposeFunction('reportViolation', (blocked: string) => violations.push(blocked));
-  await page.addInitScript(() => {
-    document.addEventListener('securitypolicyviolation', (event) => {
-      Reflect.get(window, 'reportViolation')(`${event.violatedDirective} ${event.blockedURI}`);
-    });
-  });
-
+test('the page loads under its policy', async ({ page, violations }) => {
   const response = await page.goto('/');
   expect(response?.status()).toBe(200);
   expect(response?.headers()['content-security-policy']).toContain("default-src 'none'");
@@ -25,6 +18,8 @@ test('the page loads under its policy', async ({ page }) => {
   });
   await expect.poll(() => violations).not.toEqual([]);
   expect(violations).toEqual(['script-src-elem inline']);
+  // Caused on purpose, so it does not fail this test.
+  violations.length = 0;
 });
 
 test('a reply is still running after its first words', async ({ request }) => {
