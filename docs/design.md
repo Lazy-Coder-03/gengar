@@ -132,6 +132,16 @@ Stack (my call): TypeScript for server and page, React with Vite, Postgres with 
 
 Steps 1 to 5 are the first release.
 
+## Look and movement
+
+Decided by Sayantan on 24 December 2026, after using the first version. It replaces the look the page started with.
+
+- **Colour:** Gengar purple, always dark, whatever the phone's setting. A near-black purple page, violet for buttons, links and highlights, and one small red accent, like Gengar's eyes, used sparingly. Red alone never means an error: errors keep their own mark and words.
+- **Layout:** like the Claude mobile app, as before.
+- **Movement:** smooth, like the Claude app. A thinking animation shows from the moment a message is sent until the first word. Words then flow in at a steady pace instead of landing in chunks. Messages slide in, and panels and steps open smoothly.
+- **No character art:** no ghost, no mascot, no picture of the Pokémon. The colours carry the name.
+- With the phone's reduced-motion setting on, nothing slides or loops.
+
 ## Needed from me
 
 - Claim the API credit and link a personal Console organization (the link can't be changed later without support).
