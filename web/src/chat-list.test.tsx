@@ -1044,10 +1044,14 @@ test('a second tap after Try again meets nothing in the rows that moved up', asy
   const { api, answer } = await renderLive({ onOpenChat });
   await archive('Plan the garden');
   await archive('A soup for six');
+  await archive('Fix the gate');
   await answer(0, noConnection);
   await answer(1);
+  await answer(2, noConnection);
   waitForUndo();
-  await press(screen.getByRole('button', { name: 'Try again' }));
+  await press(within(rowOf('Plan the garden')).getByRole('button', { name: 'Try again' }));
+  await press(within(rowOf('Fix the gate')).getByRole('button', { name: 'Try again' }));
+  expect(api.archiveChat).toHaveBeenCalledTimes(4);
   await press(within(rowOf('Fix the gate')).getByRole('link'));
   await press(menuOf('Fix the gate'));
   await press(undoIn('A soup for six'));

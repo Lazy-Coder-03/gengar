@@ -1861,3 +1861,18 @@ test('a chat once archived from its row is told of like any other on a later vis
   expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
   expect(document.querySelector('.ledge-notice')?.getAttribute('aria-live')).toBeNull();
 });
+
+test('the column keeps its own voice through Back, and nothing is said twice', async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(column(), 'Repot the fern');
+  await goTo('/chats/1');
+  await answer(ok(undefined));
+  expect(listLines()).toBe('Archived');
+  expect(statusLine()).toBe('');
+
+  // A move that had ended before the drawer closed was said by its list.
+  await archiveFromRow(await openDrawer(), 'Build a kite');
+  await press(screen.getByRole('dialog', { name: 'Chat list' }));
+  expect(statusLine()).toBe('');
+});
