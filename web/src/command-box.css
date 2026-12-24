@@ -32,9 +32,10 @@
 }
 
 /* Marks where a real line starts: one led by 2 blanks would look like the wrapped rest of the line
-   above. A shadow adds no height, so the limits above stay whole lines. */
+   above. The margin takes the border's height back, so the limits above stay whole lines. */
 .command-box-line + .command-box-line {
-  box-shadow: inset 0 1px 0 var(--color-line);
+  margin-top: -1px;
+  border-top: 1px solid var(--color-line);
 }
 
 /* Its line reaches from edge to edge of the box. */

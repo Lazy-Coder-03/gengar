@@ -32,7 +32,8 @@ test('the wrapped rest of a line is set in by 2 characters', () => {
 
 test('a rule that adds no height stands between two lines of the command', () => {
   const next = declared('.command-box-line + .command-box-line');
-  expect(next.trim()).toBe('box-shadow: inset 0 1px 0 var(--color-line);');
+  expect(next).toContain('margin-top: -1px;');
+  expect(next).toContain('border-top: 1px solid var(--color-line);');
   expect(declared('.command-box-line')).not.toMatch(/border|margin|padding-(?:top|bottom)/);
 });
 
