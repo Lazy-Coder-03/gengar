@@ -131,6 +131,45 @@ set_up_database() {
     finish_database
 }
 
+install_sandbox_packages() {
+  # needrestart would otherwise restart other services after the install.
+  NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive \
+    apt-get install --yes --quiet=2 --no-install-recommends --no-upgrade bubblewrap socat
+}
+
+set_up_sandbox_packages() {
+  if command -v bwrap >/dev/null && command -v socat >/dev/null; then return; fi
+  change "install the packages bubblewrap and socat, which run the agent's commands in a sandbox" \
+    install_sandbox_packages
+}
+
+write_sandbox_profile() {
+  local new_file
+  new_file=$(mktemp)
+  temporary_paths+=("$new_file")
+  cat >"$new_file" <<'PROFILE'
+# Lets bwrap make the user namespace its sandbox needs. Every other program stays restricted.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+PROFILE
+  # Loaded first, so a profile that does not load is not left there as if it were done.
+  apparmor_parser --replace --skip-cache "$new_file"
+  install --mode 644 "$new_file" "$sandbox_profile"
+}
+
+set_up_sandbox_profile() {
+  local restricted
+  # A kernel without this setting does not restrict user namespaces.
+  restricted=$(sysctl --values --ignore kernel.apparmor_restrict_unprivileged_userns)
+  if [[ $restricted != 1 || -e $sandbox_profile ]]; then return; fi
+  change "write the AppArmor profile $sandbox_profile, which lets bwrap make a user namespace" \
+    write_sandbox_profile
+}
+
 settings() {
   cat <<SETTINGS
 GENGAR_PUBLIC_URL=$public_url
@@ -292,6 +331,8 @@ main() {
   set_up_directory "$install_directory" root 755
   set_up_role
   set_up_database
+  set_up_sandbox_packages
+  set_up_sandbox_profile
   set_up_release
   set_up_settings
   set_up_unit
