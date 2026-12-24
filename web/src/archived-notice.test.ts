@@ -170,6 +170,7 @@ test('a Put back pressed while another one ends is not forgotten', () => {
     putBack: vi.fn(),
     settleMoves: vi.fn(),
     settleMove: vi.fn(),
+    releaseFailedMove: vi.fn(),
   };
   const { result, rerender } = renderHook(
     ({ chatId, list }) => {
@@ -230,6 +231,7 @@ test('a finished Put back settles its own chat only', () => {
     putBack: vi.fn(),
     settleMoves: vi.fn(),
     settleMove: vi.fn(),
+    releaseFailedMove: vi.fn(),
   };
   const status = { words: '', say: vi.fn() };
   const { result, rerender } = renderHook(

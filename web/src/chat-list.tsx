@@ -3,14 +3,12 @@ import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter, Rows, type RowsProps } from './chat-list-rows.tsx';
 import { useListStatusLine } from './chat-list-voice.ts';
-import type { Act, Move } from './loaded-chats.ts';
+import type { Act, ChatListView, Move } from './loaded-chats.ts';
 import type { ChatSummary } from './types.ts';
 import './chat-list.css';
 
 // From this width the list is a column of the page.
 const WIDE = '(min-width: 900px)';
-
-export type ChatListView = 'chats' | 'archived';
 
 export type ChatListProps = {
   status: 'loading' | 'loaded' | 'failed';
@@ -69,7 +67,7 @@ function LoadFailure({ onRetry }: { onRetry(): void }) {
   );
 }
 
-type ListContentsProps = ChatListProps & Pick<RowsProps, 'rowActions'> & { emptySentence: string };
+type ListContentsProps = ChatListProps & Pick<RowsProps, 'rowMenus' | 'emptySentence'>;
 
 function ListContents(props: ListContentsProps) {
   if (props.status === 'loading') return <SkeletonRows />;
@@ -77,18 +75,15 @@ function ListContents(props: ListContentsProps) {
   return (
     <>
       {props.refreshFailed && <LoadFailure onRetry={props.onRetry} />}
-      {props.chats.length === 0 ? (
-        <p className="chat-list-empty">{props.emptySentence}</p>
-      ) : (
-        <Rows
-          chats={props.chats}
-          openChatId={props.openChatId}
-          onOpenChat={props.onOpenChat}
-          isReloading={props.isReloading}
-          menuOpener={props.menuOpener}
-          rowActions={props.rowActions}
-        />
-      )}
+      <Rows
+        chats={props.chats}
+        openChatId={props.openChatId}
+        onOpenChat={props.onOpenChat}
+        isReloading={props.isReloading}
+        menuOpener={props.menuOpener}
+        rowMenus={props.rowMenus}
+        emptySentence={props.emptySentence}
+      />
     </>
   );
 }
@@ -126,9 +121,18 @@ export function ChatList(props: ChatListProps) {
   }
 
   function showChats() {
+    say('');
     flushSync(() => props.onViewChange('chats'));
     archivedRef.current?.focus();
   }
+
+  const sharedRowMenus = { listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu };
+  // A page behind an open menu is not heard, so the words wait until it has closed.
+  const statusLine = (
+    <p className="visually-hidden" role="status">
+      {props.menuOpener === undefined && <span key={said.count}>{said.words}</span>}
+    </p>
+  );
 
   if (props.view === 'archived') {
     return (
@@ -148,9 +152,11 @@ export function ChatList(props: ChatListProps) {
           key="archived"
           {...props}
           chats={props.archivedChats}
+          rowMenus={{ ...sharedRowMenus, menuAct: 'put-back' }}
           emptySentence="No archived chats. Archive one from its menu to take it out of the list."
           onRetry={retry}
         />
+        {statusLine}
       </nav>
     );
   }
@@ -164,14 +170,11 @@ export function ChatList(props: ChatListProps) {
       <ListContents
         key="chats"
         {...props}
-        rowActions={{ listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu }}
+        rowMenus={{ ...sharedRowMenus, menuAct: 'archive' }}
         emptySentence={mainEmptySentence(props.archivedChats)}
         onRetry={retry}
       />
-      {/* A page behind an open menu is not heard, so the words wait until it has closed. */}
-      <p className="visually-hidden" role="status">
-        {props.menuOpener === undefined && <span key={said.count}>{said.words}</span>}
-      </p>
+      {statusLine}
       <div className="chat-list-foot">
         <button
           ref={archivedRef}

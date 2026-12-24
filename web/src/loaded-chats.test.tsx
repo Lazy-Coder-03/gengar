@@ -74,10 +74,11 @@ function setUp(strict = false) {
   };
   const archive = (chatId: string) => act(() => result.current.archive(chatId));
   const putBack = (chatId: string) => act(() => result.current.putBack(chatId));
-  const settleMoves = () => act(() => result.current.settleMoves());
+  const settleMoves = (view: 'chats' | 'archived') => act(() => result.current.settleMoves(view));
   const settleMove = (chatId: string) => act(() => result.current.settleMove(chatId));
   const requests = { listChats, archiveChat, unarchiveChat };
-  const presses = { reload, archive, putBack, settleMoves, settleMove };
+  const releaseFailedMove = (chatId: string) => act(() => result.current.releaseFailedMove(chatId));
+  const presses = { reload, archive, putBack, settleMoves, settleMove, releaseFailedMove };
   return { ...requests, ...presses, onLoginEnded, answer, answerMove, result, unmount };
 }
 
@@ -294,7 +295,7 @@ test('an archive is done only after the answer', async () => {
   expect(result.current.chats[0]?.archivedAt).not.toBeNull();
   expect(result.current.archivedChats).toEqual([]);
 
-  settleMoves();
+  settleMoves('chats');
   expect(result.current.moves).toEqual({});
   expect(result.current.chats).toEqual([gate]);
   expect(ids(result.current.archivedChats)).toEqual(['1']);
@@ -311,7 +312,7 @@ test('a chat put back from the archive stays there until the moves are settled',
   await answerMove(0, done);
   expect(result.current.moves).toEqual({ 3: { act: 'put-back', step: 'done' } });
   expect(result.current).toMatchObject({ chats: [garden], archivedChats: [shed] });
-  settleMoves();
+  settleMoves('archived');
   expect(result.current).toMatchObject({ chats: [garden, shed], archivedChats: [], moves: {} });
 });
 
@@ -417,7 +418,7 @@ test('a list that shows the chat archived ends the failure', async () => {
   await answer(1, loaded(archived(garden), gate));
   expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
   expect(result.current).toMatchObject({ chats: [archived(garden), gate], archivedChats: [] });
-  settleMoves();
+  settleMoves('chats');
   expect(result.current).toMatchObject({ chats: [gate], archivedChats: [archived(garden)] });
 });
 
@@ -467,7 +468,7 @@ test('a chat that is gone is gone', async () => {
   await answer(1, loaded(gate));
   expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'gone' } });
   expect(ids(result.current.chats).toSorted()).toEqual(['1', '2']);
-  settleMoves();
+  settleMoves('chats');
   expect(result.current).toMatchObject({ chats: [gate], archivedChats: [], moves: {} });
 });
 
@@ -477,7 +478,7 @@ test('a chat that is gone leaves also when no list came after it', async () => {
   archive('1');
   await answerMove(0, noSuchChat);
   await answer(1, lost);
-  settleMoves();
+  settleMoves('chats');
   expect(result.current.chats).toEqual([gate]);
 });
 
@@ -490,7 +491,7 @@ test('a chat deleted elsewhere after its move is gone', async () => {
   await answer(1, loaded(gate));
   expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'gone' } });
   expect(ids(result.current.chats).toSorted()).toEqual(['1', '2']);
-  settleMoves();
+  settleMoves('chats');
   expect(result.current).toMatchObject({ chats: [gate], archivedChats: [] });
 });
 
@@ -587,7 +588,7 @@ test('a chat archived before the list has loaded has its Undo in the main list',
   await answer(1, loaded(archived(garden)));
   expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
   expect(result.current).toMatchObject({ chats: [archived(garden)], archivedChats: [] });
-  settleMoves();
+  settleMoves('chats');
   expect(result.current).toMatchObject({ chats: [], archivedChats: [archived(garden)] });
 });
 
@@ -616,7 +617,7 @@ test('settling leaves a move that is still asked for, and lets go of a failed on
   archive('1');
   archive('2');
   await answerMove(1, lost);
-  settleMoves();
+  settleMoves('chats');
   expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'asking' } });
   expect(result.current.chats).toEqual([garden, gate]);
   await answerMove(0, done);
@@ -756,7 +757,7 @@ async function playInRandomOrder(seed: number, elsewhere: boolean) {
     else if (choice < 4) result.current.putBack(chatId);
     else if (choice < 5) result.current.reload();
     else if (choice < 6) {
-      if (random(2) === 0) result.current.settleMoves();
+      if (random(2) === 0) result.current.settleMoves(random(2) === 0 ? 'chats' : 'archived');
       else result.current.settleMove(chatId);
     } else if (choice < 7) sendMessage(chatId);
     else if (choice < 10) onItsWay[random(onItsWay.length || 1)]?.arrive();
@@ -811,7 +812,10 @@ async function playInRandomOrder(seed: number, elsewhere: boolean) {
     const expected = isAsWanted ? 'done' : 'failed';
     expect(step, `${note}, chat ${chatId}`).toBe(onServer ? expected : 'gone');
   }
-  act(() => result.current.settleMoves());
+  act(() => {
+    result.current.settleMoves('chats');
+    result.current.settleMoves('archived');
+  });
   const onServer = [...chats.values()];
   const { main, archive } = listsNow();
   expect(main, note).toEqual(ids(onServer.filter(({ archivedAt }) => archivedAt === null)));
@@ -825,4 +829,32 @@ test.each([
   ['with other tabs and late requests', true],
 ])('page and server agree after any order of events, %s', async (_name, elsewhere) => {
   for (let seed = 1; seed <= 100; seed += 1) await playInRandomOrder(seed, elsewhere);
+});
+
+test('settling one list leaves the moves of the other', async () => {
+  const { answer, answerMove, archive, putBack, settleMoves, result } = setUp();
+  await answer(0, loaded(garden, gate, archived(shed)));
+  archive('1');
+  putBack('3');
+  await answerMove(0, done);
+  await answerMove(1, done);
+  settleMoves('archived');
+  expect(Object.keys(result.current.moves)).toEqual(['1']);
+  settleMoves('chats');
+  expect(result.current.moves).toEqual({});
+});
+
+test('a failed move that is released goes with its chat to the list it belongs in', async () => {
+  const { answer, answerMove, archive, putBack, releaseFailedMove, result } = setUp();
+  await answer(0, loaded(archived(shed)));
+  putBack('3');
+  await answerMove(0, done);
+  archive('3');
+  releaseFailedMove('3');
+  // Still asked for, so it stays.
+  expect(ids(result.current.archivedChats)).toEqual(['3']);
+  await answerMove(1, lost);
+  releaseFailedMove('3');
+  expect(ids(result.current.chats)).toEqual(['3']);
+  expect(result.current.moves['3']).toMatchObject({ act: 'archive', step: 'failed' });
 });

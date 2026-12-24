@@ -565,8 +565,8 @@ function refused(status: number, sentence: string): Answer<never> {
 }
 
 // A server whose archive and put back are answered only when the test says so.
-function fakeServer() {
-  let stored = [gate, soup, garden];
+function fakeServer(chats = [gate, soup, garden]) {
+  let stored = chats;
   const waiting: ((answer: Answer<undefined>) => void)[] = [];
   function ask(chatId: string, archivedAt: string | null) {
     return new Promise<Answer<undefined>>((resolve) => {
@@ -595,13 +595,14 @@ type LiveProps = Partial<ComponentProps<typeof ChatList>> & {
   api: ReturnType<typeof fakeServer>['api'];
 };
 
-// The list with the moves of a loaded page. "Archive it" stands for the Archive of the row's menu.
+// The list with the moves of a loaded page. "Archive it" and "Put it back" stand for the act of the
+// row's menu.
 function LiveList({ api, ...props }: LiveProps) {
   const loaded = useLoadedChats(api as unknown as Api, () => {});
-  const [menu, setMenu] = useState<{ opener: string; archive(): void }>();
+  const [menu, setMenu] = useState<{ opener: string; label: string; act(): void }>();
   return (
     <>
-      <ChatListDrawer open={props.view !== 'archived'} onClose={loaded.settleMoves}>
+      <ChatListDrawer open={props.view !== 'archived'} onClose={() => loaded.settleMoves('chats')}>
         {null}
       </ChatListDrawer>
       {list({
@@ -615,7 +616,13 @@ function LiveList({ api, ...props }: LiveProps) {
         menuOpener: menu?.opener,
         onOpenMenu: (chosen, opener, move) => {
           if (loaded.moves[chosen.id]?.step === 'failed') loaded.settleMove(chosen.id);
-          setMenu({ opener, archive: () => move(chosen.id, 'archive') });
+          const isArchived = chosen.archivedAt !== null;
+          const label = isArchived ? 'Put it back' : 'Archive it';
+          setMenu({
+            opener,
+            label,
+            act: () => move(chosen.id, isArchived ? 'put-back' : 'archive'),
+          });
         },
         ...props,
       })}
@@ -629,23 +636,26 @@ function LiveList({ api, ...props }: LiveProps) {
           type="button"
           onClick={() => {
             setMenu(undefined);
-            menu.archive();
+            menu.act();
           }}
         >
-          Archive it
+          {menu.label}
         </button>
       )}
-      <button type="button" onClick={loaded.settleMoves}>
+      <button type="button" onClick={() => loaded.settleMoves(props.view ?? 'chats')}>
         Elsewhere
       </button>
     </>
   );
 }
 
-async function renderLive(props: Partial<ComponentProps<typeof ChatList>> = {}) {
+async function renderLive(
+  props: Partial<ComponentProps<typeof ChatList>> = {},
+  stored?: ChatSummary[],
+) {
   fakeModalDialog();
   fakeWidth();
-  const server = fakeServer();
+  const server = fakeServer(stored);
   const view = render(
     <StrictMode>
       <LiveList api={server.api} {...props} />
@@ -670,7 +680,7 @@ function rowOf(name: string): HTMLElement {
 }
 
 function undoIn(name: string): HTMLElement {
-  return within(rowOf(name)).getByRole('button', { name: /Undo|Putting back/ });
+  return within(rowOf(name)).getByRole('button', { name: /Undo|Putting back|Archiving/ });
 }
 
 /** Undo takes no press for 400 ms after it appears. */
@@ -809,6 +819,7 @@ test('three Undo rows stay for an hour', async () => {
   expect(rowTexts()).toEqual(['Fix the gate']);
   expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(2);
   fireEvent.click(screen.getByRole('button', { name: 'Elsewhere' }));
+  waitForRowsToClose();
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   expect(rowTexts()).toEqual(['Fix the gate']);
 });
@@ -865,6 +876,7 @@ test('a chat already deleted says so without a button', async () => {
   expect(said()).toBe('This chat was already deleted.');
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New chat' }));
   fireEvent.click(screen.getByRole('button', { name: 'Elsewhere' }));
+  waitForRowsToClose();
   expect(document.querySelector('.chat-list-gone')).toBeNull();
 });
 
@@ -977,11 +989,6 @@ test('of two lists only the pressed one speaks', async () => {
   expect(lines).toEqual(['', 'Archived']);
 });
 
-test('the rows of the Archived view have no menu yet', () => {
-  render(archivedView({ archivedChats: [archived(gate)] }));
-  expect(screen.queryByRole('button', { name: /Menu for/ })).toBeNull();
-});
-
 test('the focus handed on shows a ring only where the old control did', async () => {
   const { answer } = await renderLive();
   await archive('Fix the gate');
@@ -1061,4 +1068,133 @@ test('a second tap after Try again meets nothing in the rows that moved up', asy
   waitForUndo();
   await press(within(rowOf('Fix the gate')).getByRole('link'));
   expect(onOpenChat).toHaveBeenCalledWith('2');
+});
+
+/** The Archived view with two chats in it. */
+function renderArchive(props: Partial<ComponentProps<typeof ChatList>> = {}) {
+  return renderLive({ view: 'archived', ...props }, [archived(gate), archived(soup)]);
+}
+
+async function putBack(name: string) {
+  fireEvent.click(menuOf(name));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Put it back' })));
+}
+
+function sentenceOf(name: string): string | null | undefined {
+  return rowOf(name).querySelector('.chat-list-moved')?.textContent;
+}
+
+/** A row that leaves closes over `feedback`. */
+function waitForRowsToClose() {
+  act(() => vi.advanceTimersByTime(180));
+}
+
+test('a row put back from the Archived view has its Undo', async () => {
+  const { api, answer } = await renderArchive();
+  await putBack('Fix the gate');
+  expect(rowOf('Fix the gate').textContent).toContain('Putting back');
+  await answer(0);
+  expect(sentenceOf('Fix the gate')).toBe('Put back:Fix the gate');
+  expect(said()).toBe('Put back');
+
+  waitForUndo();
+  await press(undoIn('Fix the gate'));
+  expect(api.archiveChat.mock.calls).toEqual([['2']]);
+  expect(undoIn('Fix the gate').textContent).toContain('Archiving');
+  await answer(1);
+  expect(menuOf('Fix the gate')).toBeDefined();
+  expect(said()).toBe('Archived');
+});
+
+test.each<[string, Answer<never>, string]>([
+  ['no connection', noConnection, 'Not put back: no connection to the server.'],
+  ['refused', refused(500, 'It broke'), 'Not put back. It broke.'],
+])('a put back that failed says so under its row: %s', async (_, failed, sentence) => {
+  const { api, answer } = await renderArchive();
+  await putBack('Fix the gate');
+  await answer(0, failed);
+  expect(rowOf('Fix the gate').textContent).toContain(sentence);
+  expect(said()).toBe(sentence);
+  waitForUndo();
+  await press(within(rowOf('Fix the gate')).getByRole('button', { name: 'Try again' }));
+  expect(api.unarchiveChat).toHaveBeenCalledTimes(2);
+});
+
+test('an Undo that failed in the Archived view stays an Undo row', async () => {
+  const { answer } = await renderArchive();
+  await putBack('Fix the gate');
+  await answer(0);
+  waitForUndo();
+  await press(undoIn('Fix the gate'));
+  await answer(1, noConnection);
+  expect(sentenceOf('Fix the gate')).toBe('Put back:Fix the gate');
+  expect(said()).toBe('Not archived: no connection to the server.');
+});
+
+test('the Archived view tells how an archive asked before it was opened ended', async () => {
+  const server = fakeServer();
+  fakeModalDialog();
+  fakeWidth();
+  const onViewChange = vi.fn();
+  const view = render(<LiveList api={server.api} view="chats" onViewChange={onViewChange} />);
+  await act(async () => {});
+  await archive('Fix the gate');
+  view.rerender(<LiveList api={server.api} view="archived" onViewChange={onViewChange} />);
+  await server.answer(0);
+  expect(said()).toBe('Archived');
+});
+
+test('a row that leaves stays as it was until it has closed', async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0);
+  await press(screen.getByRole('button', { name: 'Elsewhere' }));
+  const row = rowOf('Fix the gate');
+  expect(row.hasAttribute('inert')).toBe(true);
+  expect(row.hasAttribute('data-leaving')).toBe(true);
+  expect(sentenceOf('Fix the gate')).toBe('Archived:Fix the gate');
+  waitForRowsToClose();
+  expect(screen.queryByText('Fix the gate')).toBeNull();
+});
+
+test('a closing row takes no press', async () => {
+  const onOpenChat = vi.fn();
+  const { api, answer } = await renderLive({ onOpenChat });
+  await archive('Fix the gate');
+  await answer(0);
+  waitForUndo();
+  await press(screen.getByRole('button', { name: 'Elsewhere' }));
+  await press(undoIn('Fix the gate'));
+  expect(api.unarchiveChat).not.toHaveBeenCalled();
+  // The row below moves up under the pointer.
+  await press(screen.getByRole('link', { name: /soup/ }));
+  await press(menuOf('A soup for six'));
+  expect(onOpenChat).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Archive it' })).toBeNull();
+  waitForUndo();
+  await press(screen.getByRole('link', { name: /soup/ }));
+  expect(onOpenChat).toHaveBeenCalledWith('3');
+});
+
+test('the last row closes before the empty sentence shows', async () => {
+  const { answer } = await renderLive({}, [gate]);
+  await archive('Fix the gate');
+  await answer(0);
+  await press(screen.getByRole('button', { name: 'Elsewhere' }));
+  expect(screen.queryByText(/No chats here/)).toBeNull();
+  waitForRowsToClose();
+  expect(screen.getByText(/No chats here/)).toBeDefined();
+});
+
+test('the focus in a row that leaves goes to the top of the list', async () => {
+  const { answer } = await renderArchive();
+  await putBack('Fix the gate');
+  await answer(0);
+  undoIn('Fix the gate').focus();
+  await act(async () =>
+    screen
+      .getByRole('button', { name: 'Elsewhere' })
+      .dispatchEvent(new MouseEvent('click', { bubbles: true })),
+  );
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
 });

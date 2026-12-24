@@ -78,7 +78,7 @@ test('a name from right to left is cut at its end, on the element that sets its 
 });
 
 test("the open chat's background is on the whole row", () => {
-  expect(declared('.chat-list-item[data-open] > .chat-list-line')).toContain(
+  expect(declared('.chat-list-item[data-open] .chat-list-line')).toContain(
     'background: var(--color-selected);',
   );
   expect(declared('.chat-list-row[aria-current="page"]')).not.toContain('background');
@@ -120,8 +120,12 @@ test("an Undo row's word gives way before the name, and Archiving before it too"
   expect(moved).toContain('align-content: flex-end;');
   expect(moved).toContain('height: 1.5rem;');
   expect(declared('.chat-list-moved bdi')).toContain('flex: 1 1 3rem;');
+});
+
+test('the word for a move under way has room beside the name, also with large text', () => {
+  // At 390 px with text of double size, "Putting back" wraps out of sight beside a wider name.
   expect(declared('.chat-list-row[aria-disabled="true"] .chat-list-chat-name')).toContain(
-    'flex-basis: 3rem;',
+    'flex-basis: 2.5rem;',
   );
 });
 
@@ -138,4 +142,17 @@ test('neighbouring Undo buttons stand apart, and have an edge in forced colours'
   expect(undo).toContain('background-clip: padding-box;');
   expect(undo).toContain('padding: 0 3px;');
   expect(undo).toContain('line-height: calc(1.5rem - 2px);');
+});
+
+test('a row that leaves closes over feedback', () => {
+  const leaving = declared('.chat-list-item[data-leaving]');
+  expect(leaving).toContain('grid-template-rows: minmax(0, 0fr);');
+  expect(leaving).toContain('animation: chat-list-row-closes var(--motion-feedback);');
+  expect(usualRules).toContain(
+    '@keyframes chat-list-row-closes { from { grid-template-rows: minmax(0, 1fr); } }',
+  );
+  // What the row holds keeps its size and is cut off from below.
+  const clip = declared('.chat-list-item[data-leaving] > .chat-list-clip');
+  expect(clip).toContain('min-height: 0;');
+  expect(clip).toContain('overflow: hidden;');
 });
