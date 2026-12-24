@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { endOfMove, failureSentence } from './archived-notice.ts';
+import { DELETED, DONE, endOfMove, failureSentence, NOT_DONE } from './archived-notice.ts';
 import type { Act, Move } from './loaded-chats.ts';
 import type { ChatSummary, Failure } from './types.ts';
-
-export const NOT_DONE = { archive: 'Not archived', 'put-back': 'Not put back' };
-export const DONE = { archive: 'Archived', 'put-back': 'Put back' };
-export const DELETED = 'This chat was already deleted.';
 
 type SpokenList = {
   chats: ChatSummary[];

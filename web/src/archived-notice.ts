@@ -3,13 +3,17 @@ import type { Act, Move, useLoadedChats } from './loaded-chats.ts';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary, Failure, Notice } from './types.ts';
 
+export const NOT_DONE = { archive: 'Not archived', 'put-back': 'Not put back' };
+export const DONE = { archive: 'Archived', 'put-back': 'Put back' };
+export const DELETED = 'This chat was already deleted.';
+
 const ARCHIVED = 'This chat is archived. A new message puts it back in the list.';
 const ARCHIVED_HERE = 'Archived. A new message puts this chat back in the list.';
 
 // Said on the status line, far from where the focus is, so it tells where Undo stands.
 const ARCHIVED_SAID = 'Archived. Undo is above the message box.';
 
-const PUT_BACK = 'Put back';
+const PUT_BACK = 'Put back'; // the button
 const UNDO = 'Undo';
 
 type StatusLine = { words: string; say(words: string): void };
@@ -54,7 +58,7 @@ export function useMovesUnderWay(
       if (settles) settleMove(id);
       if (id !== chatId || end === 'given-up') continue;
       const statusLine = { words, say };
-      const archivedWords = isOtherNoticeShown ? 'Archived' : ARCHIVED_SAID;
+      const archivedWords = isOtherNoticeShown ? DONE.archive : ARCHIVED_SAID;
       answerOwner(pressed, end, hasFailed, statusLine, archivedWords, archiveEndedAt);
     }
     if (goingOn.size === underWay.size) return;
@@ -118,7 +122,8 @@ function answerOwner(
   archiveEndedAt: RefObject<number>,
 ) {
   // Words that came since the press, such as Replying, are newer than the press.
-  if (end === 'done' && words === '') say(pressed.act === 'archive' ? archivedWords : PUT_BACK);
+  if (end === 'done' && words === '')
+    say(pressed.act === 'archive' ? archivedWords : DONE['put-back']);
   if (pressed.act === 'put-back') {
     // The button had the focus and is gone. Whoever writes meanwhile keeps the focus.
     if (document.activeElement === document.body) focusMessageList(pressed.showedRing);
@@ -238,7 +243,7 @@ type NoticeInput = {
 
 export function noticeOfArchivedChat(input: NoticeInput): Notice | undefined {
   const { isArchived, move } = input;
-  if (move?.step === 'gone') return { text: 'This chat was already deleted.', tone: 'plain' };
+  if (move?.step === 'gone') return { text: DELETED, tone: 'plain' };
   // The page is about to load anew, so it does not say that the move failed.
   const isAsked = move?.step === 'asking' || (move?.step === 'failed' && input.isReloading);
   // Also for a chat that a list shows archived already: no Undo before the answer.
@@ -284,11 +289,11 @@ function actionOf(label: string, onPress: (label: string) => void) {
 
 function notArchivedNotice(failure: Failure, onArchive: NoticeInput['onArchive']): Notice {
   const tryAgain = actionOf('Try again', (label) => onArchive(label, failure));
-  return failureNotice('Not archived', failure, tryAgain);
+  return failureNotice(NOT_DONE.archive, failure, tryAgain);
 }
 
 function notPutBackNotice(failure: Failure, onPutBack: NoticeInput['onPutBack']): Notice {
-  return failureNotice('Not put back', failure, actionOf('Try again', onPutBack));
+  return failureNotice(NOT_DONE['put-back'], failure, actionOf('Try again', onPutBack));
 }
 
 function failureNotice(notDone: string, failure: Failure, tryAgain: Notice['action']): Notice {

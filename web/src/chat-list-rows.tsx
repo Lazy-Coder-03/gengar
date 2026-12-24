@@ -9,9 +9,8 @@ import {
   useState,
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
-import { failureSentence } from './archived-notice.ts';
+import { DELETED, failureSentence, NOT_DONE } from './archived-notice.ts';
 import type { ChatListProps } from './chat-list.tsx';
-import { DELETED, NOT_DONE } from './chat-list-voice.ts';
 import { ChatMenuButton } from './chat-menu.tsx';
 import { chatName } from './chat-name.ts';
 import type { Act, Move } from './loaded-chats.ts';
