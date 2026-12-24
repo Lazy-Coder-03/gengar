@@ -70,9 +70,8 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
       setList((before) => withMoveAsked(before, chatId, act));
 
       const answeredBefore = answeredLoad.current;
-      const answer = await (act === 'archive'
-        ? api.archiveChat(chatId)
-        : api.unarchiveChat(chatId));
+      const ask = act === 'archive' ? api.archiveChat : api.unarchiveChat;
+      const answer = await ask(chatId);
       askingChatIds.current.delete(chatId);
       setList((before) => withMoveAnswered(before, chatId, answer));
 
