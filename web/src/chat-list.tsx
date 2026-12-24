@@ -1,4 +1,5 @@
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { chatName } from './chat-name.ts';
 import type { ChatSummary } from './types.ts';
@@ -7,9 +8,14 @@ import './chat-list.css';
 // From this width the list is a column of the page.
 const WIDE = '(min-width: 900px)';
 
+export type ChatListView = 'chats' | 'archived';
+
 type ChatListProps = {
   status: 'loading' | 'loaded' | 'failed';
   chats: ChatSummary[];
+  archivedChats: ChatSummary[];
+  view: ChatListView;
+  onViewChange(view: ChatListView): void;
   refreshFailed: boolean;
   openChatId?: string;
   onOpenChat(chatId: string): void;
@@ -99,14 +105,16 @@ function Rows({ chats, openChatId, onOpenChat }: RowsProps) {
   );
 }
 
-function ListContents(props: ChatListProps) {
+type ListContentsProps = ChatListProps & { emptySentence: string };
+
+function ListContents(props: ListContentsProps) {
   if (props.status === 'loading') return <SkeletonRows />;
   if (props.status === 'failed') return <LoadFailure onRetry={props.onRetry} />;
   return (
     <>
       {props.refreshFailed && <LoadFailure onRetry={props.onRetry} />}
       {props.chats.length === 0 ? (
-        <p className="chat-list-empty">No chats yet. Your first message starts one.</p>
+        <p className="chat-list-empty">{props.emptySentence}</p>
       ) : (
         <Rows chats={props.chats} openChatId={props.openChatId} onOpenChat={props.onOpenChat} />
       )}
@@ -114,13 +122,49 @@ function ListContents(props: ChatListProps) {
   );
 }
 
+function mainEmptySentence(archivedChats: ChatSummary[]): string {
+  if (archivedChats.length === 0) return 'No chats yet. Your first message starts one.';
+  return 'No chats here. Your archived chats are under Archived, below.';
+}
+
 export function ChatList(props: ChatListProps) {
   const newChatRef = useRef<HTMLButtonElement>(null);
+  const archivedRef = useRef<HTMLButtonElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
 
   function retry() {
     // "Try again" leaves the page while the list loads, and would take the focus with it.
-    newChatRef.current?.focus();
+    const stays = props.view === 'archived' ? backRef : newChatRef;
+    stays.current?.focus();
     props.onRetry();
+  }
+
+  // The pressed button leaves with its view, so the other view is drawn first and takes the focus.
+  function showArchived() {
+    flushSync(() => props.onViewChange('archived'));
+    backRef.current?.focus();
+  }
+
+  function showChats() {
+    flushSync(() => props.onViewChange('chats'));
+    archivedRef.current?.focus();
+  }
+
+  if (props.view === 'archived') {
+    return (
+      <nav className="chat-list" aria-label="Chats">
+        <button ref={backRef} type="button" className="chat-list-back" onClick={showChats}>
+          Back
+        </button>
+        <h2 className="chat-list-heading">Archived</h2>
+        <ListContents
+          {...props}
+          chats={props.archivedChats}
+          emptySentence="No archived chats. Archive one from its menu to take it out of the list."
+          onRetry={retry}
+        />
+      </nav>
+    );
   }
 
   return (
@@ -129,13 +173,29 @@ export function ChatList(props: ChatListProps) {
       <button ref={newChatRef} type="button" className="chat-list-new" onClick={props.onNewChat}>
         New chat
       </button>
-      <ListContents {...props} onRetry={retry} />
+      <ListContents
+        {...props}
+        emptySentence={mainEmptySentence(props.archivedChats)}
+        onRetry={retry}
+      />
+      <div className="chat-list-foot">
+        <button
+          ref={archivedRef}
+          type="button"
+          className="chat-list-archived"
+          onClick={showArchived}
+        >
+          Archived
+        </button>
+      </div>
     </nav>
   );
 }
 
-function focusColumnNewChat() {
-  const buttons = Array.from(document.querySelectorAll<HTMLElement>('.chat-list-new'));
+// New chat, or Back where the column shows the Archived view.
+function focusColumnTop() {
+  const selector = '.chat-list-new, .chat-list-back';
+  const buttons = Array.from(document.querySelectorAll<HTMLElement>(selector));
   buttons.find((button) => !button.closest('dialog'))?.focus();
 }
 
@@ -159,7 +219,7 @@ export function ChatListDrawer({ open, onClose, children }: ChatListDrawerProps)
       dialog.close();
       // A wide window hides the glyph that opened the drawer, and a hidden button takes no focus.
       if (window.matchMedia(WIDE).matches) {
-        focusColumnNewChat();
+        focusColumnTop();
         return;
       }
       if (before instanceof HTMLElement) before.focus();

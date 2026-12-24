@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, StrictMode, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -20,6 +22,9 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
     <ChatList
       status="loaded"
       chats={[gate, soup, garden]}
+      archivedChats={[]}
+      view="chats"
+      onViewChange={() => {}}
       refreshFailed={false}
       onOpenChat={() => {}}
       onNewChat={() => {}}
@@ -225,6 +230,132 @@ test.each([
   expect(document.activeElement).toBe(screen.getAllByRole('button', { name: 'New chat' })[1]);
 });
 
+function archived(summary: ChatSummary): ChatSummary {
+  return { ...summary, archivedAt: NOW.toISOString() };
+}
+
+function archivedView(props: Partial<ComponentProps<typeof ChatList>> = {}) {
+  return list({ view: 'archived', chats: [], ...props });
+}
+
+function footButton(): HTMLElement {
+  return screen.getByRole('button', { name: 'Archived' });
+}
+
+test('Archived stands at the foot of an empty list too', () => {
+  render(list({ chats: [] }));
+  const navigation = screen.getByRole('navigation', { name: 'Chats' });
+  expect(navigation.lastElementChild?.contains(footButton())).toBe(true);
+  // A press on it must not close the drawer as a row does.
+  expect(footButton().closest('.chat-list-row')).toBeNull();
+});
+
+test.each([
+  ['loading', { status: 'loading' as const, chats: [] }],
+  ['not loaded', { status: 'failed' as const, chats: [] }],
+])('Archived stands at the foot of a list that is %s', (_, props) => {
+  render(list(props));
+  expect(footButton()).toBeDefined();
+});
+
+test('the foot is a row of 44 px under a line of 1 px', () => {
+  // jsdom has no layout, so this reads the stylesheet itself.
+  const stylesheet = readFileSync(join(import.meta.dirname, 'chat-list.css'), 'utf8');
+  const foot = /\n\.chat-list-foot \{([^}]*)\}/.exec(stylesheet)?.[1];
+  expect(foot).toContain('border-top: 1px solid var(--color-line);');
+  const button = /\n\.chat-list-archived \{([^}]*)\}/.exec(stylesheet)?.[1];
+  expect(button).toContain('min-height: 44px;');
+});
+
+test('a press on Archived asks for the view', () => {
+  const onViewChange = vi.fn();
+  render(list({ onViewChange }));
+  fireEvent.click(footButton());
+  expect(onViewChange).toHaveBeenCalledWith('archived');
+});
+
+test('the view has Back, the heading Archived and nothing of the main list', () => {
+  const onViewChange = vi.fn();
+  render(list({ view: 'archived', archivedChats: [archived(gate)], onViewChange }));
+  expect(screen.getByRole('heading', { level: 2, name: 'Archived' })).toBeDefined();
+  expect(rowTexts()).toEqual(['Fix the gate']);
+  expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Archived' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(onViewChange).toHaveBeenCalledWith('chats');
+});
+
+test('the view lists archived chats newest first', () => {
+  render(archivedView({ archivedChats: [gate, soup, garden].map(archived), openChatId: '2' }));
+  expect(rowTexts()).toEqual(['Plan the garden', 'Fix the gate', 'A soup for six']);
+  expect(dateOf(/gate/)).toBe(formatted(gate, { day: 'numeric', month: 'short' }));
+  expect(screen.getByRole('link', { name: /gate/ }).getAttribute('aria-current')).toBe('page');
+});
+
+test('a slow load shows grey rows after 300 ms', () => {
+  const { container } = render(archivedView({ status: 'loading' }));
+  act(() => vi.advanceTimersByTime(299));
+  expect(skeletonRows(container)).toBe(0);
+  expect(screen.queryByText(/No archived chats/)).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  expect(skeletonRows(container)).toBe(5);
+});
+
+test('no archived chats says how to archive one', () => {
+  render(list({ view: 'archived' }));
+  const sentence = 'No archived chats. Archive one from its menu to take it out of the list.';
+  expect(screen.getByText(sentence).className).toBe('chat-list-empty');
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
+test('a list that did not load offers Try again', () => {
+  const onRetry = vi.fn();
+  render(archivedView({ status: 'failed', onRetry }));
+  expect(failureLine()?.textContent).toBe('The chat list did not load.');
+  expect(screen.queryByText(/No archived chats/)).toBeNull();
+  const retry = screen.getByRole('button', { name: 'Try again' });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(onRetry).toHaveBeenCalledTimes(1);
+  // The view has no New chat, so Back takes the focus.
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
+});
+
+test('a failed reread stands above the rows', () => {
+  render(archivedView({ archivedChats: [archived(gate)], refreshFailed: true }));
+  expect(rowTexts()).toEqual(['Fix the gate']);
+  const line = failureLine() as HTMLElement;
+  expect(line.compareDocumentPosition(screen.getByRole('list'))).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+});
+
+test('a main list of archived chats points to Archived', () => {
+  render(list({ chats: [], archivedChats: [archived(gate)] }));
+  const sentence = 'No chats here. Your archived chats are under Archived, below.';
+  expect(screen.getByText(sentence)).toBeDefined();
+  expect(screen.queryByText(/No chats yet/)).toBeNull();
+});
+
+function SwitchingList() {
+  const [view, setView] = useState<ComponentProps<typeof ChatList>['view']>('chats');
+  return list({ view, onViewChange: setView });
+}
+
+test('Archived gives the focus to Back', () => {
+  render(<SwitchingList />);
+  footButton().focus();
+  fireEvent.click(footButton());
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
+});
+
+test('Back gives the focus to Archived', () => {
+  render(<SwitchingList />);
+  fireEvent.click(footButton());
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(document.activeElement).toBe(footButton());
+});
+
 // jsdom has no modal dialog: these do what the browser does that the drawer relies on.
 function fakeModalDialog() {
   const showModal = vi.fn(function show(this: HTMLDialogElement) {
@@ -252,7 +383,9 @@ function fakeWidth() {
   return { matchMedia, widen };
 }
 
-function Opener({ onClose }: { onClose?: () => void }) {
+type OpenerProps = { onClose?: () => void; columnView?: 'chats' | 'archived' };
+
+function Opener({ onClose, columnView = 'chats' }: OpenerProps) {
   const [open, setOpen] = useState(false);
   const close = () => {
     onClose?.();
@@ -267,17 +400,17 @@ function Opener({ onClose }: { onClose?: () => void }) {
         {list({ status: 'failed', chats: [gate] })}
         {list()}
       </ChatListDrawer>
-      <div data-testid="column">{list()}</div>
+      <div data-testid="column">{list({ view: columnView })}</div>
     </>
   );
 }
 
-function openDrawer(onClose?: () => void) {
+function openDrawer(onClose?: () => void, columnView?: 'chats' | 'archived') {
   const showModal = fakeModalDialog();
   const width = fakeWidth();
   const view = render(
     <StrictMode>
-      <Opener onClose={onClose} />
+      <Opener onClose={onClose} columnView={columnView} />
     </StrictMode>,
   );
   const glyph = screen.getByRole('button', { name: 'Glyph' });
@@ -382,6 +515,13 @@ test('widening hands the focus to New chat of the column, as the glyph is gone',
   widen(true);
   const column = screen.getByTestId('column');
   expect(document.activeElement).toBe(column.querySelector('.chat-list-new'));
+});
+
+test('widening hands the focus to Back of a column that shows the Archived view', () => {
+  const { widen } = openDrawer(undefined, 'archived');
+  widen(true);
+  const column = screen.getByTestId('column');
+  expect(document.activeElement).toBe(column.querySelector('.chat-list-back'));
 });
 
 test('a change to a narrow window leaves the drawer open', () => {
