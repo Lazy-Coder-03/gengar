@@ -343,6 +343,7 @@ This is from the reply with `GENGAR_DEV_REPLY_STEPS=1`, with events 3 to 14 left
 - `text` holds the next piece of the reply.
 - `tool_call_started` holds a [step](#steps) that has begun, with `status` `running`.
 - `tool_call_finished` holds the same step again, now `done` or `failed`, with its result.
+- `command_waiting` holds `{ commandId }`: the id of a command that now waits for the user to allow or deny it. It comes once, in the reply that first asked. The same command asked for again while it waits, one stored after its reply ended, and a decision give no event, so the command may no longer wait when a page reads the event again.
 - `finished` is the last event, and the stream ends after it. Its `status` is `done`, `stopped`, `failed` or `interrupted`. A failed reply also has an `error` sentence.
 - Lines that start with `:` are comments. One opens the stream, and one follows every 15 seconds while nothing else is sent.
 
