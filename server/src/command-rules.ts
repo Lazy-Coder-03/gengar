@@ -17,11 +17,33 @@ const DELETE_WORD =
 const SEND_WORD = /\b(?:mail|mailx|sendmail|msmtp|mutt)\b/i;
 
 // One command ends here, so `git -C repo status && npm run clean` is no `git clean`. The `|` of the
-// redirection `>|` ends nothing.
-const COMMAND_END = /&&|(?<!>)\||[;\n]/;
+// redirection `>|` ends nothing, and neither does a separator after a backslash.
+const COMMAND_END = /&&|(?<![\\>])\||(?<!\\)[;\n]/;
 
 // Alone or in a group such as `-df`. The upper case `-F` means something else to git.
 const GIT_FORCE_FLAG = /\s(?:-[a-z]*f|--force|--discard-changes)/;
+
+// A word that starts with a dot, or ends in a slash or a file extension, is a path, and checkout
+// drops the changes to it. A file without an extension, such as `Makefile`, reads like a branch and
+// is missed.
+const GIT_CHECKOUT_PATH = /\s(?:--(?![\w-])|[.:*]|[^\s-]\S*(?:\/|\.[a-z]\w*)(?=\s|$))/i;
+
+// The git calls that can lose work: the subcommand, and what the text from there on holds. An upper
+// case flag forces what its lower case form refuses, so `branch -D` counts and `branch -d` does not.
+const GIT_DELETES: [subcommand: string, pattern: RegExp][] = [
+  ['clean', /clean/i],
+  ['restore', /restore/i],
+  ['reset', /--(?:hard|merge)/i],
+  ['stash', /stash\s+(?:drop|clear)/i],
+  ['checkout', GIT_CHECKOUT_PATH],
+  ['checkout', GIT_FORCE_FLAG],
+  ['checkout', /\s-[a-z]*B/],
+  ['switch', GIT_FORCE_FLAG],
+  ['switch', /\s-[a-z]*C/],
+  ['branch', GIT_FORCE_FLAG],
+  ['branch', /\s-[a-z]*[DMC]/],
+  ['worktree', GIT_FORCE_FLAG],
+];
 
 /**
  * Which commands wait for a person. It only reads the text and never runs it. The rules can be
@@ -62,22 +84,10 @@ function hasGitDelete(text: string): boolean {
 }
 
 function isGitDelete(command: string): boolean {
-  // A long text can hold thousands of commands, and most do not call git.
+  // Most commands do not call git. This also leaves out other programs, such as `git2>x clean`.
   if (!/\bgit\b/i.test(command)) return false;
 
-  return (
-    hasGitCall(command, 'clean', /clean/i) ||
-    hasGitCall(command, 'restore', /restore/i) ||
-    hasGitCall(command, 'reset', /--hard/i) ||
-    // A path drops the changes to it. `checkout --track` and `checkout .gitignore` do not count.
-    hasGitCall(command, 'checkout', /\s(?:(?:--|\.\.?)(?![\w.-])|:)/) ||
-    hasGitCall(command, 'checkout', GIT_FORCE_FLAG) ||
-    hasGitCall(command, 'switch', GIT_FORCE_FLAG) ||
-    hasGitCall(command, 'branch', GIT_FORCE_FLAG) ||
-    hasGitCall(command, 'stash', /stash\s+(?:drop|clear)/i) ||
-    // `branch -d` refuses to drop work that is not merged, so only the upper case counts.
-    hasGitCall(command, 'branch', /\s-[a-z]*D/)
-  );
+  return GIT_DELETES.some(([subcommand, pattern]) => hasGitCall(command, subcommand, pattern));
 }
 
 /** Whether git runs this subcommand, with the pattern in the command from there on. */
