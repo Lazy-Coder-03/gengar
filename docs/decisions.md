@@ -51,3 +51,4 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-24 | The PDFs of a chat since its last clear are held to 14 MiB together | The agent reads all of a session's PDFs back into memory: 327 MB at 14 MiB, 502 MB at 21 MiB, 813 MB at 35 MiB, against `MemoryHigh=1G` for the service |
 | 2026-12-24 | A saved file is served as a download with a sandbox policy | It can hold markup or scripts from anywhere, and so it never runs as a page on the server's address |
 | 2026-12-24 | A new session is told the names of earlier files, not their content | The content would cost up to 4,784 tokens for each picture and about 1,500 to 4,600 for each PDF page, again at every new session |
+| 2026-12-24 | A PDF's pages are not counted at the upload | A count needs a PDF parser, a new package. The API refuses more than 100 pages on some models; the agent then removes the file and the model says so in its reply |

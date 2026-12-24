@@ -37,9 +37,9 @@ working session or idleflow run.
 
 - Landed on `step-2/file-upload`: the type and size check by bytes (`server/src/file-check.ts`), files kept with their message under migration `0006` (`server/migrations/0006_files.sql`, `server/src/store.ts`), files given to the model before the text (`server/src/model.ts`), upload and read back (`server/src/routes.ts`, `README.md`), and a message that names its files (`server/src/routes.ts`, `server/src/replies.ts`).
 - Ticked: nothing. The page half of #13 is in `web/`, which this run left out, and no milestone box is about uploads.
-- Nothing is merged to `main`, and the branch has no upstream. `npm run check` with the database passed with 474 tests.
-- Not settled: a PDF the API refuses gets its reason from the model's reply, not as a refusal (plan Q5; acceptance line 2 of #13 does not hold for that case).
-- Next: push `step-2/file-upload`, then the page half of #13 in `web/`.
+- Nothing is merged to `main`. `npm run check` with the database passed with 474 tests.
+- A PDF the API refuses gets its reason from the model's reply, not as a refusal at the upload (`docs/decisions.md`).
+- Next: the page half of #13 in `web/`.
 
 ## 2026-12-24 — Tool steps from the model to the page's routes (server half of #9) (run 20261224-032627-steps-server, Lazy-Coder-03)
 
