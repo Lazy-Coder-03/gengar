@@ -82,6 +82,12 @@ const VALIDATION_ERRORS: Record<string, string> = {
   headers: 'An event number must be 0 or a whole number above it',
 };
 
+/** The answers hold private text and what tools returned. */
+const ANSWER_HEADERS = {
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+};
+
 type WithId = { Params: { id: string } };
 type MessageBody = {
   text: string;
@@ -118,6 +124,10 @@ export function addChatRoutes(
 
   app.register(async (routes) => {
     routes.setErrorHandler(sendError);
+    // Runs last on every answer of this group, also on an error or a refused login.
+    routes.addHook('onSend', async (_request, reply) => {
+      reply.headers(ANSWER_HEADERS);
+    });
 
     routes.post('/api/chats', async (_request, reply) => {
       return reply.code(201).send({ id: await store.createChat() });
@@ -211,10 +221,7 @@ export function addChatRoutes(
           loginExpiresAt: request.loginExpiresAt,
           pageLeft: pageLeft.signal,
         });
-        return reply
-          .header('content-type', 'text/event-stream')
-          .header('cache-control', 'no-store')
-          .send(Readable.from(events));
+        return reply.header('content-type', 'text/event-stream').send(Readable.from(events));
       },
     );
 
