@@ -68,8 +68,8 @@ function reply(...commands: Command[]): ShownMessage {
 
 test('one request is out at a time, those that cannot run last', async () => {
   const noHelper = command('4', { cannotRunMessage: 'Gengar has no sudo helper yet' });
-  line.show('7', [reply(noHelper, command('5')), reply(command('6'))]);
-  line.show('7', [reply(noHelper, command('5')), reply(command('6'))]);
+  line.show('7', [noHelper, command('5'), command('6')]);
+  line.show('7', [noHelper, command('5'), command('6')]);
   expect(asked()).toEqual(['5']);
   await answer(failed);
   expect(asked()).toEqual(['5', '6']);
@@ -78,18 +78,18 @@ test('one request is out at a time, those that cannot run last', async () => {
 });
 
 test('a command is asked for once, and again only when the owner asks', async () => {
-  const messages = [reply(command('5'))];
-  line.show('7', messages);
+  const commands = [command('5')];
+  line.show('7', commands);
   line.askAgain('5');
   await answer(failed);
   line.show('7', []);
-  line.show('7', messages);
+  line.show('7', commands);
   expect(asked()).toEqual(['5']);
   line.askAgain('5');
   line.askAgain('5');
   expect(asked()).toEqual(['5', '5']);
   await answer({ ok: true, value: 'Deletes old.txt.' });
-  line.show('7', messages);
+  line.show('7', commands);
   line.askAgain('5');
   expect(asked()).toEqual(['5', '5']);
 });
@@ -97,21 +97,38 @@ test('a command is asked for once, and again only when the owner asks', async ()
 test('a chat that is gone gets no request and no answer, also when it is shown again', async () => {
   const heard = vi.fn();
   line.follow(heard);
-  const messages = [reply(command('5'), command('6'))];
-  line.show('7', messages);
+  const commands = [command('5'), command('6')];
+  line.show('7', commands);
   line.dropChat('7');
   expect(line.read()).toEqual({});
   await answer({ ok: true, value: 'Deletes old.txt.' });
-  line.show('7', messages);
+  line.show('7', commands);
   expect(asked()).toEqual(['5']);
   expect(heard).not.toHaveBeenCalled();
   expect(line.read()).toEqual({});
-  expect(line.withTexts(messages)).toEqual(messages);
+  expect(line.withTexts([reply(...commands)])).toEqual([reply(...commands)]);
+});
+
+test('a deleted chat leaves nothing behind', async () => {
+  line.show('7', [command('5'), command('6')]);
+  await answer({ ok: true, value: 'Deletes old.txt.' });
+  await answer(failed);
+  line.show('8', [command('8'), command('9')]);
+  await answer({ ok: true, value: 'Deletes new.txt.' });
+  await answer(failed);
+  line.dropChat('7');
+  expect(line.read()).toEqual({ 9: { kind: 'none' } });
+  const [ofDeleted, ofOther] = line.withTexts([reply(command('5')), reply(command('8'))]);
+  expect(ofDeleted).toEqual(reply(command('5')));
+  expect(ofOther?.commands[0]?.explanation).toBe('Deletes new.txt.');
 });
 
 test('a text that came fills only its own command, and the other messages stay the same', async () => {
   const messages = [reply(command('5'), command('6')), reply(command('8'))];
-  line.show('7', messages);
+  line.show(
+    '7',
+    messages.flatMap(({ commands }) => commands),
+  );
   await answer({ ok: true, value: 'Deletes old.txt.' });
   const [first, second] = line.withTexts(messages);
   expect(first?.commands.map(({ explanation }) => explanation)).toEqual(['Deletes old.txt.', null]);

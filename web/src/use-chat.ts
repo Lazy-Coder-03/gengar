@@ -29,6 +29,8 @@ const LOOK_AGAIN_MILLISECONDS = [3_000, 10_000, 30_000];
 // 100 ms more than the motion token `exit`, because a slow phone draws the first frame late.
 const TAKEN_BACK_MILLISECONDS = 300;
 const EXPLANATION_ANNOUNCED_MILLISECONDS = 1_000;
+const EXPLANATION_READY = 'Explanation ready';
+const NO_EXPLANATION = 'No explanation';
 
 const NO_CONNECTION =
   'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
@@ -274,6 +276,7 @@ function createChatVisit(
     // Nobody told of changes made while the owner was at another chat.
     hasMissedDraftChange = true;
     change({ messages: explanationLine.withTexts(screen.messages) });
+    showToLine();
     if (hasWaitingCommand(screen.messages)) mayMissChange = true;
   }
 
@@ -286,7 +289,7 @@ function createChatVisit(
     clearLaterReads();
     letExplanationsGo();
     explanationLine.show(chatId, []);
-    clearTimeout(explanationAnnouncedTimer);
+    endExplanationAnnouncement();
     // Nothing moves when the owner comes back.
     clearTimeout(takenBackTimer);
     change({ takenBack: [], arrivingKeys: [] });
@@ -387,8 +390,8 @@ function createChatVisit(
   function handleChatGone(goneChatId: string) {
     const isNewChat = draftKey === NEW_CHAT;
     // A first message on its way gets the same answer, and needs the chat's id until then.
-    if (isNewChat && screen.phase === 'sending') return;
-    explanationLine.dropChat(goneChatId);
+    if (isNewChat && screen.phase === 'sending' && goneChatId === chatId) return;
+    forgetCommandsOf(goneChatId);
     const texts = [draft.text, drafts.read(goneChatId).text];
     drafts.clear(goneChatId);
     drafts.forgetMadeChat(goneChatId);
@@ -401,9 +404,6 @@ function createChatVisit(
 
     cancelLoad();
     stopFollowing();
-    for (const [commandId, lost] of lostDecisions) {
-      if (lost.chatId === goneChatId) stopLookingFor(commandId);
-    }
     clearTimeout(takenBackTimer);
     // Another tab that does not know yet may still write a text.
     letDraftGo();
@@ -428,6 +428,16 @@ function createChatVisit(
       decisions: {},
       commandNotices: {},
     });
+  }
+
+  function forgetCommandsOf(goneChatId: string) {
+    explanationLine.dropChat(goneChatId);
+    for (const [commandId, sent] of sentDecisions) {
+      if (sent.chatId === goneChatId) sentDecisions.delete(commandId);
+    }
+    for (const [commandId, lost] of lostDecisions) {
+      if (lost.chatId === goneChatId) stopLookingFor(commandId);
+    }
   }
 
   /**
@@ -638,6 +648,7 @@ function createChatVisit(
     // Emptied, so that the same words are announced anew when they come for another command.
     change({ commandNotices: without(screen.commandNotices, commandId), announcement: '' });
     waitForDecision(commandId, decision, answer);
+    showToLine();
   }
 
   function shownCommand(commandId: string) {
@@ -659,19 +670,21 @@ function createChatVisit(
   ) {
     change({ decisions: { ...screen.decisions, [commandId]: decision } });
     const answer = await sentAnswer;
-    sentDecisions.delete(commandId);
+    // Another visit has heard the answer before this one, or the chat was found gone meanwhile.
+    const isHeardOrGone = !sentDecisions.delete(commandId);
     if (!answer.ok && isSurelyNotStored(answer.failure)) {
       // A chat that has not loaded again shows no command yet. The read ends a notice that is wrong.
       const status = shownCommand(commandId)?.status ?? 'waiting';
       const isOver = isGone(screen) || status !== 'waiting';
       endDecision(commandId, isOver ? undefined : stillWaitsNotice(decision, answer, false));
+      if (isOnScreen) showToLine();
       if (isOnScreen && answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
       // The command may have gone with its chat, and only a read of the chat tells.
       if (isNotFound(answer.failure)) readAgain();
       return;
     }
     answeredDecisions.set(commandId, { decision, answer });
-    if (mayStillBeStored(answer)) noteLost(commandId, decision);
+    if (!isHeardOrGone && mayStillBeStored(answer)) noteLost(commandId, decision);
     // Coming back reads the chat, because the command still waits in what was shown last.
     if (!isOnScreen) return;
     if (answer.ok && answer.value !== undefined) showAllowedReply(answer.value);
@@ -695,8 +708,8 @@ function createChatVisit(
 
   /** Only for a read that was asked for after the answers to the decisions. */
   function handleCommandsRead(messages: ChatMessage[]) {
-    explanationLine.show(chatId, screen.messages);
     const news = [...settleDecisions(messages), ...newWaitingCommands()];
+    showToLine();
     // One line holds all that a read shows, because a second one would replace the first unheard.
     if (news.length > 0) change({ announcement: news.join('. ') });
   }
@@ -790,6 +803,13 @@ function createChatVisit(
 
   // Explanations of commands
 
+  /** Without the commands just decided, because nobody waits for their explanations. */
+  function showToLine() {
+    const commands = screen.messages.flatMap((message) => message.commands);
+    const undecided = commands.filter(({ id }) => !screen.decisions[id]);
+    explanationLine.show(chatId, undecided);
+  }
+
   function askExplanation(commandId: string) {
     if (!isOnScreen || shownCommand(commandId)?.status !== 'waiting') return;
     // Emptied, so that the same words are announced anew.
@@ -804,20 +824,27 @@ function createChatVisit(
     // A read may have shown a decision, or the text itself, before this answer.
     if (command?.status === 'waiting' && command.explanation === null) {
       const hasCome = answer.ok && hasWords(answer.value);
-      announceExplanation(hasCome ? 'Explanation ready' : 'No explanation');
+      announceExplanation(hasCome ? EXPLANATION_READY : NO_EXPLANATION);
     }
     if (answer.ok) return;
     if (answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
     if (command && isNotFound(answer.failure)) readAgain();
   }
 
-  /** The next card may get the same words, which are heard again only when they were gone. */
   function announceExplanation(words: string) {
     change({ announcement: words });
     clearTimeout(explanationAnnouncedTimer);
-    explanationAnnouncedTimer = setTimeout(() => {
-      if (screen.announcement === words) change({ announcement: '' });
-    }, EXPLANATION_ANNOUNCED_MILLISECONDS);
+    explanationAnnouncedTimer = setTimeout(
+      endExplanationAnnouncement,
+      EXPLANATION_ANNOUNCED_MILLISECONDS,
+    );
+  }
+
+  /** The next card may get the same words, which are heard again only when they were gone. */
+  function endExplanationAnnouncement() {
+    clearTimeout(explanationAnnouncedTimer);
+    const isOfExplanation = [EXPLANATION_READY, NO_EXPLANATION].includes(screen.announcement);
+    if (isOfExplanation) change({ announcement: '' });
   }
 
   // The text in the box

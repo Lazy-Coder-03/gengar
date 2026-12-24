@@ -1,6 +1,6 @@
-import { cardKind, waitingCommands } from './command-card-state.ts';
+import { cardKind } from './command-card-state.ts';
 import type { ExplanationState } from './explanation-state.ts';
-import type { Answer, Api, Command, Failure, ShownMessage } from './types.ts';
+import type { Answer, Api, Command, Failure } from './types.ts';
 
 type AnswerListener = (commandId: string, answer: Answer<string>) => void;
 
@@ -18,7 +18,8 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
   };
   // The one request that waits for its answer, also after its chat was left or deleted.
   let out: { chatId: string | undefined; commandId: string } | undefined;
-  const askedIds = new Set<string>();
+  // The chat of each command asked for.
+  const askedChatIds = new Map<string, string | undefined>();
   const failures = new Map<string, ExplanationState>();
   // A read asked for before an explanation was stored does not have it yet.
   const texts = new Map<string, string>();
@@ -34,7 +35,7 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
     };
   }
 
-  /** Whoever shows the chat hears of every answer, also of one for a chat that was left. */
+  /** An answer is told to whoever shows a chat now, also when the chat it was asked for was left. */
   function follow(listener: AnswerListener) {
     tellAnswer = listener;
     return () => {
@@ -43,29 +44,37 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
   }
 
   /** Takes the place of what was shown before, so what is no longer there leaves the line. */
-  function show(chatId: string | undefined, messages: ShownMessage[]) {
-    const commands = messages.flatMap((message) => message.commands);
+  function show(chatId: string | undefined, commands: Command[]) {
+    const waiting = commands.filter((command) => cardKind(command) === 'waiting');
     const cannotRun = commands.filter((command) => cardKind(command) === 'cannot-run');
-    shown = { chatId, commands: [...waitingCommands(messages), ...cannotRun] };
+    shown = { chatId, commands: [...waiting, ...cannotRun] };
     askNext();
   }
 
   function askAgain(commandId: string) {
     if (!failures.delete(commandId)) return;
-    askedIds.delete(commandId);
+    askedChatIds.delete(commandId);
     askNext();
   }
 
-  /** Nothing more is asked for a chat that is gone, and an answer still to come is dropped. */
-  function dropChat(chatId: string) {
-    goneChatIds.add(chatId);
+  /**
+   * Nothing more is asked for a chat that is gone, what came for it is forgotten, and an answer
+   * still to come is dropped.
+   */
+  function dropChat(goneChatId: string) {
+    goneChatIds.add(goneChatId);
+    for (const [commandId, chatId] of askedChatIds) {
+      if (chatId !== goneChatId) continue;
+      failures.delete(commandId);
+      texts.delete(commandId);
+    }
     showStates();
   }
 
   function commandsInLine() {
     if (goneChatIds.has(shown.chatId)) return [];
     return shown.commands.filter(
-      ({ id, explanation }) => explanation === null && !askedIds.has(id),
+      ({ id, explanation }) => explanation === null && !askedChatIds.has(id),
     );
   }
 
@@ -77,7 +86,7 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
     }
     const asked = { chatId: shown.chatId, commandId: next.id };
     out = asked;
-    askedIds.add(asked.commandId);
+    askedChatIds.set(asked.commandId, asked.chatId);
     showStates();
     const answer = await explainCommand(asked.commandId);
     out = undefined;
