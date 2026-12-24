@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createDrafts } from './drafts.ts';
+import { createDrafts, joinDrafts, withoutArrived } from './drafts.ts';
 
 beforeEach(() => {
   localStorage.clear();
@@ -52,6 +52,87 @@ test.each([
 ])('ids the server never takes are left out and the text stays: %j', (ids) => {
   localStorage.setItem('gengar.draft.new', JSON.stringify({ text: 'Leeks?', ...ids }));
   expect(createDrafts().read('new')).toEqual({ text: 'Leeks?' });
+});
+
+const parts = [
+  { text: 'Pie?', sendId: 'send-1' },
+  { text: 'Rice?\nLeeks?', sendId: 'send-3', parts: [{ text: 'Rice?' }, { text: 'Leeks?' }] },
+];
+
+test('a joined draft survives a reload with its parts', () => {
+  const draft = { text: 'Pie?\nRice?\nLeeks?', sendId: 'send-2', parts };
+  createDrafts().write('7', draft);
+  expect(createDrafts().read('7')).toEqual(draft);
+});
+
+test('an id the server never takes is left out of a part too', () => {
+  const stored = {
+    text: 'Pie?\nRice?',
+    parts: [{ text: 'Pie?', sendId: 'a b' }, { text: 'Rice?' }],
+  };
+  localStorage.setItem('gengar.draft.7', JSON.stringify(stored));
+  expect(createDrafts().read('7')).toEqual({
+    text: 'Pie?\nRice?',
+    parts: [{ text: 'Pie?' }, { text: 'Rice?' }],
+  });
+});
+
+test.each([
+  [7],
+  [[]],
+  [[{ text: 'Pie?\nRice?' }]],
+  [[{ text: 'Pie?' }, null]],
+  [[{ text: 'Pie?' }, { text: 7 }]],
+  [[{ text: 'Pie?' }, { text: 'Leeks?' }]],
+])('parts that do not make up the text are left out: %j', (stored) => {
+  localStorage.setItem('gengar.draft.7', JSON.stringify({ text: 'Pie?\nRice?', parts: stored }));
+  expect(createDrafts().read('7')).toEqual({ text: 'Pie?\nRice?' });
+});
+
+test('two drafts are joined, each as a part', () => {
+  const above = { text: 'Rice?', sendId: 'send-2', chatId: '9' };
+  const below = { text: 'Leeks?', sendId: 'send-1', chatId: '9' };
+  expect(joinDrafts(above, below)).toEqual({
+    text: 'Rice?\nLeeks?',
+    parts: [
+      { text: 'Rice?', sendId: 'send-2' },
+      { text: 'Leeks?', sendId: 'send-1' },
+    ],
+  });
+});
+
+test('a text that both drafts hold is joined once', () => {
+  const rice = { text: 'Rice?', sendId: 'send-2' };
+  const leeks = { text: 'Leeks?', sendId: 'send-1' };
+  const both = { ...joinDrafts(rice, leeks), sendId: 'send-3' };
+  expect(joinDrafts(both, leeks)).toEqual(both);
+  expect(joinDrafts(leeks, both)).toEqual(both);
+  expect(joinDrafts(both, both)).toEqual(both);
+  // The same words typed again have no id, and the ones that were tried do.
+  expect(joinDrafts({ text: 'Leeks?' }, leeks)).toEqual(leeks);
+  expect(joinDrafts(leeks, { text: 'Leeks?' })).toEqual(leeks);
+  expect(joinDrafts(joinDrafts({ text: 'Pie?' }, leeks), both)).toEqual({
+    text: 'Pie?\nRice?\nLeeks?',
+    parts: [{ text: 'Pie?' }, both],
+  });
+});
+
+test('what has arrived goes out of a joined draft', () => {
+  const draft = { text: 'Pie?\nRice?\nLeeks?', sendId: 'send-2', chatId: '9', parts };
+  expect(withoutArrived(draft, new Set(['other']))).toBe(draft);
+  expect(withoutArrived(draft, new Set(['send-2']))).toEqual({ text: '' });
+  expect(withoutArrived(draft, new Set(['send-1', 'send-3']))).toEqual({ text: '' });
+  expect(withoutArrived(draft, new Set(['send-3']))).toEqual({
+    text: 'Pie?',
+    sendId: 'send-1',
+    chatId: '9',
+  });
+  expect(withoutArrived(draft, new Set(['send-1']))).toEqual({ ...parts[1], chatId: '9' });
+  const three = joinDrafts({ text: 'Soup?', sendId: 'send-4' }, draft);
+  expect(withoutArrived(three, new Set(['send-1']))).toEqual({
+    text: 'Soup?\nRice?\nLeeks?',
+    parts: [{ text: 'Soup?', sendId: 'send-4' }, parts[1]],
+  });
 });
 
 test('a write the storage refuses is kept in the page', () => {

@@ -89,9 +89,13 @@ export type OpenReplyStream = (
   listener: ReplyStreamListener,
 ) => () => void;
 
-export type Draft = {
+export type DraftPart = {
   text: string;
   sendId?: string; // this exact text was tried
+  parts?: DraftPart[]; // the texts of two tabs it was joined from, top to bottom
+};
+
+export type Draft = DraftPart & {
   chatId?: string; // the chat a new chat's first send made
 };
 
