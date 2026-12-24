@@ -386,6 +386,8 @@ function createChatVisit(
   function showLoaded(loadedChatId: string, messages: ChatMessage[]) {
     mayMissChange = false;
     isTextClearedElsewhere = false;
+    // The chat is there, so what was told is not true.
+    isGoneTold = false;
     for (const { sendId } of messages) forgetTried(sendId);
     const arrivedSendIds = sendIdsOf(messages);
     const draftBefore = draft;
@@ -581,6 +583,8 @@ function createChatVisit(
       const isWaiting = shownCommand(commandId)?.status === 'waiting';
       endDecision(commandId, isWaiting ? stillWaitsNotice(decision, answer, false) : undefined);
       if (isOnScreen && answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
+      // The command may have gone with its chat, and only a read of the chat tells.
+      if (isNotFound(answer.failure)) readAgain();
       return;
     }
     answeredDecisions.set(commandId, { decision, answer });
@@ -1144,6 +1148,10 @@ function mayStillBeStored(answer: DecisionAnswer) {
   if (answer.ok) return false;
   const { failure } = answer;
   return failure.kind === 'no-connection' || (failure.kind === 'refused' && failure.status >= 500);
+}
+
+function isNotFound(failure: Failure) {
+  return failure.kind === 'refused' && failure.status === 404;
 }
 
 function isConflict(answer: DecisionAnswer) {
