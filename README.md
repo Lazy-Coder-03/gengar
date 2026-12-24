@@ -96,7 +96,7 @@ Every answer for the page and its files carries three headers:
 
 ## Routes
 
-Bodies are JSON. Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. A request that changes something needs the page's own `Origin` header.
+Bodies are JSON. Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. A request that changes something needs the page's own `Origin` header. Every answer of these routes has `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, errors and the event stream included. An address or method not listed here gets a plain 404 without them.
 
 | Route | Answer |
 |---|---|
