@@ -372,7 +372,7 @@ function useIsEnding(hasEndedUnseen: boolean) {
   return hasEndedUnseen && !isOver;
 }
 
-type ShownList = {
+type PageState = {
   // The view the list is at, also while its drawer is shut.
   listView: ChatListView;
   isDrawerOpen: boolean;
@@ -389,8 +389,8 @@ type ShownList = {
  *
  * - Another view is chosen in the list: the view that is left settles (`settleViewLeft`).
  * - The drawer closes: the view in sight settles (`settleShownView`).
- * - With the list out of sight, only what is done in the main list settles. A failure there, and
- *   all of the Archived view, waits to be seen.
+ * - With the list out of sight, `settleShownView` settles only the done moves of the main list. A
+ *   failure there, and all of the Archived view, waits to be seen.
  * - The chat on screen is left, by another chat, New chat or the browser's Back: as above, and its
  *   own move settles if it was pressed on the page, because the message box has told how it ended
  *   (`settleOnLeavingChat`). A failure that another notice kept out of the message box stays.
@@ -400,9 +400,9 @@ type ShownList = {
  * Two cases are elsewhere: a Put back pressed on the page settles as it ends
  * (`useMovesUnderWay`), and a press on a row's menu settles that row's failure (`openRowMenu`).
  */
-function useSettledRows(list: ReturnType<typeof useLoadedChats>, shown: ShownList) {
+function useSettledRows(list: ReturnType<typeof useLoadedChats>, page: PageState) {
   const { chats, archivedChats, moves, settleMoves, settleMove, releaseFailedMove } = list;
-  const { listView, isDrawerOpen, chatId, begunInList, isOtherNoticeShown } = shown;
+  const { listView, isDrawerOpen, chatId, begunInList, isOtherNoticeShown } = page;
 
   const settleViewLeft = useCallback(() => settleMoves(listView), [listView, settleMoves]);
 
