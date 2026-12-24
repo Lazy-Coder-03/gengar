@@ -5,6 +5,7 @@ import type { ChatSummary, Failure, Notice } from './types.ts';
 
 export const NOT_DONE = { archive: 'Not archived', 'put-back': 'Not put back' };
 export const DONE = { archive: 'Archived', 'put-back': 'Put back' };
+export const UNDER_WAY = { archive: 'Archiving', 'put-back': 'Putting back' };
 export const DELETED = 'This chat was already deleted.';
 
 const ARCHIVED = 'This chat is archived. A new message puts it back in the list.';
@@ -260,7 +261,7 @@ export function noticeOfArchivedChat(input: NoticeInput): Notice | undefined {
   const label = input.wasArchivedHere ? UNDO : PUT_BACK;
   if (move?.act === 'put-back' && isAsked) {
     const pressedLabel = input.pressedLabel ?? label;
-    const action = { ...actionOf(pressedLabel, input.onPutBack), busyWord: 'Putting back' };
+    const action = { ...actionOf(pressedLabel, input.onPutBack), busyWord: UNDER_WAY['put-back'] };
     return { text, tone: 'plain', action };
   }
   if (!isArchived) return undefined;
@@ -280,10 +281,10 @@ export function noticeOfArchivedChat(input: NoticeInput): Notice | undefined {
 function archivingNotice({ retriedFailure, onArchive, onPutBack }: NoticeInput): Notice {
   if (!retriedFailure) {
     const action = actionOf(UNDO, onPutBack);
-    return { text: ARCHIVED_HERE, textWhileAsked: 'Archiving', tone: 'plain', action };
+    return { text: ARCHIVED_HERE, textWhileAsked: UNDER_WAY.archive, tone: 'plain', action };
   }
   const notice = notArchivedNotice(retriedFailure, onArchive);
-  const action = notice.action && { ...notice.action, busyWord: 'Archiving' };
+  const action = notice.action && { ...notice.action, busyWord: UNDER_WAY.archive };
   return { ...notice, action };
 }
 

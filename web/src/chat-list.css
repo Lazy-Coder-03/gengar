@@ -40,6 +40,26 @@
   list-style: none;
 }
 
+/* A row that leaves gives its room back by its height. What it holds stands still and is cut off,
+   and the rows below move up. */
+.chat-list-item[data-leaving] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 0fr);
+  animation: chat-list-row-closes var(--motion-feedback);
+}
+
+.chat-list-item[data-leaving] > .chat-list-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes chat-list-row-closes {
+  from {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
 .chat-list-line {
   display: flex;
   align-items: center;
@@ -47,7 +67,7 @@
   border-radius: var(--radius-8);
 }
 
-.chat-list-item[data-open] > .chat-list-line {
+.chat-list-item[data-open] .chat-list-line {
   background: var(--color-selected);
 }
 

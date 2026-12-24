@@ -84,7 +84,7 @@ The page is a chat with a list of all chats: a column from 900 px, a drawer belo
 - A list that stands at its end follows the reply. Scrolling up stops that, and so does a finger held on it while more comes. Go to latest leads back to the end.
 - Nothing in a reply runs or loads by itself. HTML shows as text, and an image becomes a link to its address.
 - Text not sent yet is kept in the browser, for each chat and for the new chat. Send shows the message in the chat at once. If it was not sent, it goes back into the box, and a repeated try never sends it twice.
-- Each row of the list and the title of the open chat have a menu with Archive. An archived chat is under Archived, at the foot of the list, and a new message puts it back. Its row offers Undo until the drawer closes, a chat is opened, New chat is pressed or Archived is opened.
+- Each row of the list and the title of the open chat have a menu with Archive. An archived chat is under Archived, at the foot of the list, and a new message puts it back. Its row offers Undo until the drawer closes, a chat is opened, New chat is pressed or Archived is opened. The menu of a row under Archived has Put back, and that row offers Undo until the view is left. A row that leaves either list closes up.
 - The bare address leads to the chat last open in that browser. After New chat it stays the new chat.
 - When the login has ended, the page reloads once to log in again. If the login is still refused, it says so beside a button that reloads.
 

@@ -3,13 +3,14 @@ import {
   type MouseEvent,
   type RefObject,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
-import { DELETED, failureSentence, NOT_DONE } from './archived-notice.ts';
+import { DELETED, DONE, failureSentence, NOT_DONE, UNDER_WAY } from './archived-notice.ts';
 import type { ChatListProps } from './chat-list.tsx';
 import { ChatMenuButton } from './chat-menu.tsx';
 import { chatName } from './chat-name.ts';
@@ -27,6 +28,16 @@ function shownDate(createdAt: string): string {
     options = { day: 'numeric', month: 'short' };
   }
   return new Intl.DateTimeFormat(undefined, options).format(created);
+}
+
+// As long as the motion token `feedback`.
+const ROW_CLOSES_MILLISECONDS = 180;
+
+const OPPOSITE = { archive: 'put-back', 'put-back': 'archive' } as const;
+
+// The button that a list keeps at its top: New chat, or Back in the Archived view.
+function listTopButton(row: Element) {
+  return row.closest('nav')?.querySelector<HTMLElement>('.chat-list-new, .chat-list-back');
 }
 
 // A held Enter clicks again and again, and the focus lands on the button that leads back.
@@ -64,7 +75,7 @@ function useKeptFocus() {
       `[data-place="${lost.place}"] :is(a, button, [tabindex])`,
     );
     // A chat that is gone leaves nothing in its row.
-    const target = successor ?? row.closest('nav')?.querySelector<HTMLElement>('.chat-list-new');
+    const target = successor ?? listTopButton(row);
     target?.focus({ focusVisible: lost.showedRing });
   });
 
@@ -73,11 +84,12 @@ function useKeptFocus() {
 
 type UndoButtonProps = {
   isAsked: boolean;
+  busyWord: string;
   describedBy: string;
   onUndo(): void;
 };
 
-function UndoButton({ isAsked, describedBy, onUndo }: UndoButtonProps) {
+function UndoButton({ isAsked, busyWord, describedBy, onUndo }: UndoButtonProps) {
   function undo() {
     if (!isAsked) onUndo();
   }
@@ -95,7 +107,7 @@ function UndoButton({ isAsked, describedBy, onUndo }: UndoButtonProps) {
           <span className="chat-list-before-wait" aria-hidden="true">
             Undo
           </span>
-          <span className="chat-list-after-wait">Putting back</span>
+          <span className="chat-list-after-wait">{busyWord}</span>
         </span>
       ) : (
         'Undo'
@@ -128,12 +140,13 @@ function RowFailure({ sentence, onRetry }: RowFailureProps) {
   );
 }
 
-function rowState(move: Move | undefined, isReloading: boolean) {
+// `menuAct` is what the menu of a row does: Archive in the main list, Put back in the Archived view.
+function rowState(move: Move | undefined, menuAct: Act, isReloading: boolean) {
   const isGone = move?.step === 'gone';
   // A page about to load anew does not say that the move failed.
   const isAsked = move?.step === 'asking' || (move?.step === 'failed' && isReloading);
-  // In the main list: archived from here, or on its way back.
-  const isUndoRow = move?.act === 'put-back' || (move?.act === 'archive' && move.step === 'done');
+  // Moved out of this list from here, or on its way back.
+  const isUndoRow = move !== undefined && (move.act !== menuAct || move.step === 'done');
   const failure = move?.step === 'failed' && !isReloading ? move.failure : undefined;
   return { isGone, isAsked, isUndoRow, failure };
 }
@@ -144,7 +157,7 @@ type ListedRowProps = {
   chat: ChatSummary;
   isOpen: boolean;
   isAsked: boolean;
-  hasMenu: boolean;
+  menuAct: Act;
   isMenuOpen: boolean;
   onOpen(event: MouseEvent): void;
   onOpenMenu(): void;
@@ -162,13 +175,13 @@ function ListedRow(props: ListedRowProps) {
     );
   }
 
-  function archivingInPlaceOfDate() {
+  function underWayInPlaceOfDate() {
     return (
       <span className="chat-list-date chat-list-swap">
         <time className="chat-list-before-wait" dateTime={chat.createdAt} aria-hidden="true">
           {shownDate(chat.createdAt)}
         </time>
-        <span className="chat-list-after-wait">Archiving</span>
+        <span className="chat-list-after-wait">{UNDER_WAY[props.menuAct]}</span>
       </span>
     );
   }
@@ -187,26 +200,24 @@ function ListedRow(props: ListedRowProps) {
             <span className="chat-list-chat-name">
               <bdi>{chatName(chat)}</bdi>
             </span>
-            {isAsked ? archivingInPlaceOfDate() : date()}
+            {isAsked ? underWayInPlaceOfDate() : date()}
           </span>
         </a>
       </div>
-      {props.hasMenu && (
-        // biome-ignore lint/a11y/noStaticElementInteractions: it only stops a held Enter
-        <div
-          className="chat-list-end"
-          data-place="end"
-          ref={rememberFocusOnRemoval}
-          onKeyDown={ignoreHeldEnter}
-        >
-          <ChatMenuButton
-            label={`Menu for ${chatName(chat)}`}
-            isOpen={props.isMenuOpen}
-            isDisabled={isAsked}
-            onOpen={props.onOpenMenu}
-          />
-        </div>
-      )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: it only stops a held Enter */}
+      <div
+        className="chat-list-end"
+        data-place="end"
+        ref={rememberFocusOnRemoval}
+        onKeyDown={ignoreHeldEnter}
+      >
+        <ChatMenuButton
+          label={`Menu for ${chatName(chat)}`}
+          isOpen={props.isMenuOpen}
+          isDisabled={isAsked}
+          onOpen={props.onOpenMenu}
+        />
+      </div>
     </>
   );
 }
@@ -214,18 +225,19 @@ function ListedRow(props: ListedRowProps) {
 type UndoRowProps = {
   chat: ChatSummary;
   isAsked: boolean;
+  menuAct: Act;
   onUndo(): void;
   rememberFocusOnRemoval: ElementRef;
 };
 
-function UndoRow({ chat, isAsked, onUndo, rememberFocusOnRemoval }: UndoRowProps) {
+function UndoRow({ chat, isAsked, menuAct, onUndo, rememberFocusOnRemoval }: UndoRowProps) {
   const sentenceId = useId();
 
   return (
     <>
       <div className="chat-list-start" data-place="start" ref={rememberFocusOnRemoval}>
         <span className="chat-list-moved" id={sentenceId} tabIndex={-1}>
-          <span className="chat-list-moved-word">Archived:</span>
+          <span className="chat-list-moved-word">{DONE[menuAct]}:</span>
           <bdi>{chatName(chat)}</bdi>
         </span>
       </div>
@@ -236,7 +248,12 @@ function UndoRow({ chat, isAsked, onUndo, rememberFocusOnRemoval }: UndoRowProps
         ref={rememberFocusOnRemoval}
         onKeyDown={ignoreHeldEnter}
       >
-        <UndoButton isAsked={isAsked} describedBy={sentenceId} onUndo={onUndo} />
+        <UndoButton
+          isAsked={isAsked}
+          busyWord={UNDER_WAY[OPPOSITE[menuAct]]}
+          describedBy={sentenceId}
+          onUndo={onUndo}
+        />
       </div>
     </>
   );
@@ -246,31 +263,54 @@ type RowProps = {
   chat: ChatSummary;
   isOpen: boolean;
   move?: Move;
+  menuAct: Act;
+  // The list no longer holds the chat, and the row is closing.
+  isLeaving: boolean;
   isReloading: boolean;
-  hasMenu: boolean;
   isMenuOpen: boolean;
   onOpenChat(chatId: string): void;
   onOpenMenu(): void;
   onMove(chatId: string, act: Act): void;
-  // When a press last took a failure away, and the rows below moved up.
-  failureRemovedAtRef: RefObject<number>;
+  onClosed(chatId: string): void;
+  // When rows last moved up: one began to close, or a press took a failure away.
+  rowsMovedAtRef: RefObject<number>;
 };
 
-function Row(props: RowProps) {
-  const { chat, move } = props;
-  const { lineRef, rememberFocusOnRemoval } = useKeptFocus();
+/** A leaving row is gone once it has closed. Its focus goes to the top of the list at once. */
+function useClosingRow({ chat, isLeaving, onClosed, rowsMovedAtRef }: RowProps) {
+  const itemRef = useRef<HTMLLIElement>(null);
 
-  const { isGone, isAsked, isUndoRow, failure } = rowState(move, props.isReloading);
+  useLayoutEffect(() => {
+    const row = itemRef.current;
+    if (!isLeaving || !row) return;
+    rowsMovedAtRef.current = performance.now();
+    const focused = document.activeElement;
+    if (!focused || !row.contains(focused)) return;
+    listTopButton(row)?.focus({ focusVisible: focused.matches(':focus-visible') });
+  }, [isLeaving, rowsMovedAtRef]);
+
+  useEffect(() => {
+    if (!isLeaving) return;
+    const timer = setTimeout(() => onClosed(chat.id), ROW_CLOSES_MILLISECONDS);
+    return () => clearTimeout(timer);
+  }, [isLeaving, chat.id, onClosed]);
+
+  return itemRef;
+}
+
+function Row(props: RowProps) {
+  const { chat, move, menuAct } = props;
+  const { lineRef, rememberFocusOnRemoval } = useKeptFocus();
+  const itemRef = useClosingRow(props);
+
+  const { isGone, isAsked, isUndoRow, failure } = rowState(move, menuAct, props.isReloading);
   // When the row last swapped its controls.
   const [lastSwap, setLastSwap] = useState({ isUndoRow, at: Number.NEGATIVE_INFINITY });
   if (lastSwap.isUndoRow !== isUndoRow) setLastSwap({ isUndoRow, at: performance.now() });
 
   function isTooSoon() {
-    return (
-      isPressTooSoonAfter(lastSwap.at) || isPressTooSoonAfter(props.failureRemovedAtRef.current)
-    );
+    return isPressTooSoonAfter(lastSwap.at) || isPressTooSoonAfter(props.rowsMovedAtRef.current);
   }
-
   function openHere(event: MouseEvent) {
     // While the chat is being moved, or just after what is here changed, a press opens nothing and
     // leaves the drawer as it is.
@@ -290,7 +330,7 @@ function Row(props: RowProps) {
   }
 
   function moveChat(act: Act) {
-    if (failure) props.failureRemovedAtRef.current = performance.now();
+    if (failure) props.rowsMovedAtRef.current = performance.now();
     props.onMove(chat.id, act);
   }
 
@@ -305,7 +345,7 @@ function Row(props: RowProps) {
   }
 
   function undo() {
-    if (!isTooSoon()) moveChat('put-back');
+    if (!isTooSoon()) moveChat(OPPOSITE[menuAct]);
   }
 
   function lineContents() {
@@ -315,6 +355,7 @@ function Row(props: RowProps) {
         <UndoRow
           chat={chat}
           isAsked={isAsked}
+          menuAct={menuAct}
           onUndo={undo}
           rememberFocusOnRemoval={rememberFocusOnRemoval}
         />
@@ -325,7 +366,7 @@ function Row(props: RowProps) {
         chat={chat}
         isOpen={props.isOpen}
         isAsked={isAsked}
-        hasMenu={props.hasMenu}
+        menuAct={menuAct}
         isMenuOpen={props.isMenuOpen}
         onOpen={openHere}
         onOpenMenu={openMenu}
@@ -335,53 +376,102 @@ function Row(props: RowProps) {
   }
 
   return (
-    <li className="chat-list-item" data-open={(props.isOpen && !isUndoRow && !isGone) || undefined}>
-      <div className="chat-list-line" ref={lineRef}>
-        {lineContents()}
+    <li
+      ref={itemRef}
+      className="chat-list-item"
+      data-open={(props.isOpen && !isUndoRow && !isGone) || undefined}
+      data-leaving={props.isLeaving || undefined}
+      inert={props.isLeaving}
+    >
+      <div className="chat-list-clip">
+        <div className="chat-list-line" ref={lineRef}>
+          {lineContents()}
+        </div>
+        {move && failure && (
+          <RowFailure
+            sentence={failureSentence(NOT_DONE[move.act], failure)}
+            onRetry={
+              failure.kind === 'login-ended' ? undefined : (button) => retry(button, move.act)
+            }
+          />
+        )}
       </div>
-      {move && failure && (
-        <RowFailure
-          sentence={failureSentence(NOT_DONE[move.act], failure)}
-          onRetry={failure.kind === 'login-ended' ? undefined : (button) => retry(button, move.act)}
-        />
-      )}
     </li>
   );
+}
+
+type LeavingRow = { chat: ChatSummary; move?: Move };
+
+/** A row whose chat the list no longer holds is kept, as it was last drawn, until it has closed. */
+function useLeavingRows(chats: ChatSummary[], moves: Record<string, Move>) {
+  const [drawn, setDrawn] = useState(() => ({
+    chats,
+    moves,
+    leaving: new Map<string, LeavingRow>(),
+  }));
+  if (drawn.chats !== chats || drawn.moves !== moves) {
+    const leaving = new Map(drawn.leaving);
+    for (const chat of drawn.chats) leaving.set(chat.id, { chat, move: drawn.moves[chat.id] });
+    for (const chat of chats) leaving.delete(chat.id);
+    setDrawn({ chats, moves, leaving });
+  }
+
+  const removeRow = useCallback((chatId: string) => {
+    setDrawn((before) => {
+      const leaving = new Map(before.leaving);
+      leaving.delete(chatId);
+      return { ...before, leaving };
+    });
+  }, []);
+
+  return { leaving: drawn.leaving, removeRow };
 }
 
 export type RowsProps = Pick<
   ChatListProps,
   'chats' | 'openChatId' | 'onOpenChat' | 'isReloading' | 'menuOpener'
 > & {
-  // The rows of the Archived view have no menu, and so show no move.
-  rowActions?: {
+  emptySentence: string;
+  rowActions: {
     listId: string;
+    menuAct: Act;
     moves: Record<string, Move>;
     onOpenMenu(chat: ChatSummary, opener: string): void;
   } & Pick<ChatListProps, 'onMove'>;
 };
 
 export function Rows({ chats, openChatId, menuOpener, rowActions, ...props }: RowsProps) {
-  const failureRemovedAtRef = useRef(Number.NEGATIVE_INFINITY);
-  const newestFirst = chats.toSorted((one, other) => other.createdAt.localeCompare(one.createdAt));
+  const rowsMovedAtRef = useRef(Number.NEGATIVE_INFINITY);
+  const { leaving, removeRow } = useLeavingRows(chats, rowActions.moves);
+  // The last row closes too before the sentence takes the place of the rows.
+  if (chats.length === 0 && leaving.size === 0) {
+    return <p className="chat-list-empty">{props.emptySentence}</p>;
+  }
+
+  const listed = chats.map((chat) => ({ chat, move: rowActions.moves[chat.id] }));
+  const newestFirst = [...listed, ...leaving.values()].toSorted((one, other) =>
+    other.chat.createdAt.localeCompare(one.chat.createdAt),
+  );
 
   return (
     <ul className="chat-list-rows">
-      {newestFirst.map((chat) => {
-        const opener = `${rowActions?.listId} ${chat.id}`;
+      {newestFirst.map(({ chat, move }) => {
+        const opener = `${rowActions.listId} ${chat.id}`;
         return (
           <Row
             key={chat.id}
             chat={chat}
             isOpen={chat.id === openChatId}
-            move={rowActions?.moves[chat.id]}
+            move={move}
+            menuAct={rowActions.menuAct}
+            isLeaving={leaving.has(chat.id)}
             isReloading={props.isReloading}
-            hasMenu={rowActions !== undefined}
             isMenuOpen={menuOpener === opener}
             onOpenChat={props.onOpenChat}
-            onOpenMenu={() => rowActions?.onOpenMenu(chat, opener)}
-            onMove={(chatId, act) => rowActions?.onMove(chatId, act)}
-            failureRemovedAtRef={failureRemovedAtRef}
+            onOpenMenu={() => rowActions.onOpenMenu(chat, opener)}
+            onMove={rowActions.onMove}
+            onClosed={removeRow}
+            rowsMovedAtRef={rowsMovedAtRef}
           />
         );
       })}
