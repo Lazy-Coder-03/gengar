@@ -55,5 +55,18 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
     reload();
   }, [reload]);
 
+  // Another tab may have changed the chats while this one was not looked at.
+  useEffect(() => {
+    function handleVisibility() {
+      if (document.visibilityState === 'visible') reload();
+    }
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', reload);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', reload);
+    };
+  }, [reload]);
+
   return { ...list, reload };
 }

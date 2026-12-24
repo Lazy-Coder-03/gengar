@@ -1,6 +1,6 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, renderHook } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { useLoadedChats } from './loaded-chats.ts';
 import type { Answer, Api, ChatSummary } from './types.ts';
 
@@ -12,8 +12,13 @@ function chat(id: string, firstWords: string): ChatSummary {
 const garden = chat('1', 'Plan the garden');
 const gate = chat('2', 'Fix the gate');
 
-const lost: Answer<ChatSummary[]> = { ok: false, failure: { kind: 'no-connection' } };
-const loginEnded: Answer<ChatSummary[]> = { ok: false, failure: { kind: 'login-ended' } };
+const lost: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
+const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 function loaded(...chats: ChatSummary[]): Answer<ChatSummary[]> {
   return { ok: true, value: chats };
@@ -40,7 +45,7 @@ function setUp(strict = false) {
       view.result.current.reload();
     });
   };
-  return { listChats, onLoginEnded, answer, reload, result: view.result };
+  return { listChats, onLoginEnded, answer, reload, result: view.result, unmount: view.unmount };
 }
 
 test('it loads at once', () => {
@@ -179,4 +184,45 @@ test('the list loads in strict mode, which runs the first load twice', async () 
   expect(listChats).toHaveBeenCalledTimes(2);
   await answer(1, loaded(garden));
   expect(result.current.status).toBe('loaded');
+});
+
+function see(state: DocumentVisibilityState) {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+  fireEvent(document, new Event('visibilitychange'));
+}
+
+test('the list is read again when the page is seen again', async () => {
+  const { answer, listChats, result } = setUp();
+  await answer(0, loaded(garden));
+  see('hidden');
+  expect(listChats).toHaveBeenCalledTimes(1);
+  see('visible');
+  expect(listChats).toHaveBeenCalledTimes(2);
+  await answer(1, loaded(gate));
+  expect(result.current.chats).toEqual([gate]);
+});
+
+test('the list is read again when the window gets the focus', async () => {
+  const { answer, listChats, result } = setUp();
+  await answer(0, loaded(garden));
+  fireEvent(window, new FocusEvent('focus'));
+  expect(listChats).toHaveBeenCalledTimes(2);
+  await answer(1, loaded(gate));
+  expect(result.current.chats).toEqual([gate]);
+});
+
+test('a list whose answer never comes is asked for anew when the page is seen again', async () => {
+  const { answer, result } = setUp();
+  see('hidden');
+  see('visible');
+  await answer(1, loaded(garden));
+  expect(result.current).toMatchObject({ status: 'loaded', chats: [garden] });
+});
+
+test('a page that is gone reads nothing', () => {
+  const { listChats, unmount } = setUp();
+  unmount();
+  see('visible');
+  fireEvent(window, new FocusEvent('focus'));
+  expect(listChats).toHaveBeenCalledTimes(1);
 });
