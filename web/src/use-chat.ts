@@ -70,6 +70,13 @@ type SentDecisions = Map<
   { chatId: string | undefined; decision: Decision; answer: Promise<DecisionAnswer> }
 >;
 
+// By command id. The answer was lost, while the server may still store the decision. Kept outside the
+// visits too, because the owner may leave the chat before its later reads are made.
+type LostDecisions = Map<
+  string,
+  { chatId: string | undefined; decision: Decision; readTimes: number[] }
+>;
+
 type Screen = {
   // A chat that is gone was deleted when it had loaded in this stay, and is missing otherwise.
   state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing' | 'deleted';
@@ -107,10 +114,13 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   const countSent = () => setSentCount((count) => count + 1);
 
   const [sentDecisions] = useState<SentDecisions>(() => new Map());
+  const [lostDecisions] = useState<LostDecisions>(() => new Map());
+  const createVisit = () =>
+    createChatVisit(chatId, latestOptions, countSent, sentDecisions, lostDecisions);
 
   const [open, setOpen] = useState(() => ({
     chatId,
-    visit: createChatVisit(chatId, latestOptions, countSent, sentDecisions),
+    visit: createVisit(),
     // Visits whose message was still on its way when the owner left. Coming back goes on with them.
     sending: [] as ChatVisit[],
   }));
@@ -118,7 +128,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   if (open.chatId !== chatId) {
     const sending = [open.visit, ...open.sending].filter((visit) => visit.isSending());
     const known = [open.visit, ...sending].find((visit) => visit.isFor(chatId));
-    const visit = known ?? createChatVisit(chatId, latestOptions, countSent, sentDecisions);
+    const visit = known ?? createVisit();
     setOpen({ chatId, visit, sending });
   }
 
@@ -162,6 +172,7 @@ function createChatVisit(
   latestOptions: { readonly current: ChatOptions },
   countSent: () => void,
   sentDecisions: SentDecisions,
+  lostDecisions: LostDecisions,
 ) {
   const { api, drafts } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
@@ -214,11 +225,8 @@ function createChatVisit(
   let hasOwnText = false;
   // Decisions with an answer that no read has confirmed yet.
   const answeredDecisions = new Map<string, { decision: Decision; answer: DecisionAnswer }>();
-  // Decisions whose answer was lost, while the server may still store them.
-  const lostDecisions = new Map<
-    string,
-    { decision: Decision; timers: ReturnType<typeof setTimeout>[] }
-  >();
+  // The later reads for lost decisions, while the owner is at this chat.
+  let laterReadTimers: ReturnType<typeof setTimeout>[] = [];
   const announcedCommandIds = new Set<string>();
   // The last reply whose end was read again to see whether it used an allowed command.
   let replyIdReadAtEnd: string | undefined;
@@ -241,6 +249,7 @@ function createChatVisit(
     isOnScreen = true;
     followDraft();
     document.addEventListener('visibilitychange', handleVisibility);
+    setLaterReads();
     // The answer to a message on its way tells more than a load would.
     if (screen.phase !== 'sending') {
       load();
@@ -257,7 +266,7 @@ function createChatVisit(
     letDraftGo();
     cancelLoad();
     stopFollowing();
-    stopLookingForAll();
+    clearLaterReads();
     // Nothing moves when the owner comes back.
     clearTimeout(takenBackTimer);
     change({ takenBack: [], arrivingKeys: [] });
@@ -371,7 +380,9 @@ function createChatVisit(
 
     cancelLoad();
     stopFollowing();
-    stopLookingForAll();
+    for (const [commandId, lost] of lostDecisions) {
+      if (lost.chatId === goneChatId) stopLookingFor(commandId);
+    }
     clearTimeout(takenBackTimer);
     // Another tab that does not know yet may still write a text.
     letDraftGo();
@@ -600,7 +611,6 @@ function createChatVisit(
     if (!command || screen.decisions[commandId]) return;
     if (decision === 'allow' && !canAllow(command, screen)) return;
 
-    stopLookingFor(commandId);
     const answer = api.decideCommand(commandId, decision);
     sentDecisions.set(commandId, { chatId, decision, answer });
     // Emptied, so that the same words are announced anew when they come for another command.
@@ -629,14 +639,17 @@ function createChatVisit(
     const answer = await sentAnswer;
     sentDecisions.delete(commandId);
     if (!answer.ok && isSurelyNotStored(answer.failure)) {
-      const isWaiting = shownCommand(commandId)?.status === 'waiting';
-      endDecision(commandId, isWaiting ? stillWaitsNotice(decision, answer, false) : undefined);
+      // A chat that has not loaded again shows no command yet. The read ends a notice that is wrong.
+      const status = shownCommand(commandId)?.status ?? 'waiting';
+      const isOver = isGone(screen) || status !== 'waiting';
+      endDecision(commandId, isOver ? undefined : stillWaitsNotice(decision, answer, false));
       if (isOnScreen && answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
       // The command may have gone with its chat, and only a read of the chat tells.
       if (isNotFound(answer.failure)) readAgain();
       return;
     }
     answeredDecisions.set(commandId, { decision, answer });
+    if (mayStillBeStored(answer)) noteLost(commandId, decision);
     // Coming back reads the chat, because the command still waits in what was shown last.
     if (!isOnScreen) return;
     if (answer.ok && answer.value !== undefined) showAllowedReply(answer.value);
@@ -674,7 +687,10 @@ function createChatVisit(
       const command = commands.find(({ id }) => id === commandId);
       if (command?.status === 'waiting') {
         endDecision(commandId, stillWaitsNotice(decision, answer, isReplyRunning));
-        if (mayStillBeStored(answer)) lookAgainFor(commandId, decision);
+        if (mayStillBeStored(answer)) {
+          noteLost(commandId, decision);
+          setLaterReads();
+        }
       } else if (isConflict(answer)) {
         endDecision(commandId, ALREADY_DECIDED);
       } else {
@@ -697,18 +713,27 @@ function createChatVisit(
     return stored;
   }
 
-  function lookAgainFor(commandId: string, decision: Decision) {
-    const timers = LOOK_AGAIN_MILLISECONDS.map((wait) => setTimeout(readAgain, wait));
-    lostDecisions.set(commandId, { decision, timers });
+  function noteLost(commandId: string, decision: Decision) {
+    // Counted from now. The first read that still shows the command as waiting counts anew.
+    const readTimes = LOOK_AGAIN_MILLISECONDS.map((wait) => Date.now() + wait);
+    lostDecisions.set(commandId, { chatId, decision, readTimes });
+  }
+
+  /** Those that came due while the owner was away are made up for by the read on coming back. */
+  function setLaterReads() {
+    clearLaterReads();
+    const ofThisChat = [...lostDecisions.values()].filter((lost) => lost.chatId === chatId);
+    const waits = ofThisChat.flatMap(({ readTimes }) => readTimes.map((time) => time - Date.now()));
+    laterReadTimers = waits.filter((wait) => wait > 0).map((wait) => setTimeout(readAgain, wait));
+  }
+
+  function clearLaterReads() {
+    for (const timer of laterReadTimers) clearTimeout(timer);
   }
 
   function stopLookingFor(commandId: string) {
-    for (const timer of lostDecisions.get(commandId)?.timers ?? []) clearTimeout(timer);
-    lostDecisions.delete(commandId);
-  }
-
-  function stopLookingForAll() {
-    for (const commandId of lostDecisions.keys()) stopLookingFor(commandId);
+    if (!lostDecisions.delete(commandId)) return;
+    if (isOnScreen) setLaterReads();
   }
 
   function newWaitingCommands(): string[] {
