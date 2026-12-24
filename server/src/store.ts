@@ -32,13 +32,15 @@ export type ChatMessage = {
   usage: Omit<ModelTotals, 'costUsd'> | null;
   /** What the model's session held at the end of the reply. */
   contextUse: ContextUse | null;
-  /** The last event already in `text` and `toolCalls`. */
+  /** The last event already in `text`, `toolCalls` and `commands`. */
   lastEventNumber: number | null;
   /** The id the page gave a user message. Null on all others, and on messages stored without one. */
   sendId: string | null;
   createdAt: Date;
   /** In the order they were saved. */
   toolCalls: ToolCallSummary[];
+  /** The commands this reply asked for that the server itself decided on, oldest first. */
+  commands: Command[];
   /** The files sent with a user message, in the order they were saved. Empty on all others. */
   files: FileSummary[];
 };
@@ -96,6 +98,37 @@ export const TOOL_CALL_SUMMARY_COLUMNS = `
 /** Why a command waits for the user's decision. */
 export type WaitsBecause = 'sudo' | 'protected_service' | 'delete' | 'send' | 'asked_by_agent';
 
+export type Command = {
+  id: string;
+  /** The reply that asked for it. An allowed command is used by a later one. */
+  replyId: string;
+  command: string;
+  status: 'waiting' | 'allowed' | 'denied' | 'used' | 'always_allowed';
+  isSudo: boolean;
+  protectedService: string | null;
+  /** Null for a command that ran without asking. */
+  waitsBecause: WaitsBecause | null;
+  /** A sentence for the page. */
+  warning: string | null;
+  /** A sentence for the page. */
+  cannotRunMessage: string | null;
+  canAlwaysAllow: boolean;
+  explanation: string | null;
+  /** The tool call that used it. Null when it is not used, or when that call was never stored. */
+  usedByToolCallId: string | null;
+  createdAt: Date;
+  decidedAt: Date | null;
+};
+
+/** A command text that runs without asking, in every chat. */
+export type AlwaysAllowedCommand = { id: string; command: string; createdAt: Date };
+
+/** A `Command` as the database gives it inside JSON. */
+type CommandRow = Omit<
+  Command,
+  'warning' | 'cannotRunMessage' | 'canAlwaysAllow' | 'createdAt' | 'decidedAt'
+> & { createdAt: string; decidedAt: string | null };
+
 type EventKind =
   'text' | 'tool_call_started' | 'tool_call_finished' | 'command_waiting' | 'finished';
 
@@ -125,7 +158,15 @@ export class FileNotFreeError extends Error {}
 export class FilesTooLargeError extends Error {}
 export class CommandNotFoundError extends Error {}
 /** The command was allowed or denied before. */
-export class CommandDecidedError extends Error {}
+export class CommandDecidedError extends Error {
+  /** The reply of its chat stored as running, which the lost answer to an approval can leave. */
+  readonly runningReplyId: string | undefined;
+
+  constructor(message: string, runningReplyId?: string) {
+    super(message);
+    this.runningReplyId = runningReplyId;
+  }
+}
 /** Its message is for the page. */
 export class CommandCannotRunError extends Error {}
 
@@ -258,6 +299,8 @@ export type Store = {
    */
   allowCommand(input: {
     commandId: string;
+    /** The command's own chat. In another one it does not exist. */
+    chatId: string;
     /** Also lets the same command text run without asking from now on, in every chat. */
     alwaysAllow: boolean;
     /** Why no paid call may start. */
@@ -278,6 +321,12 @@ export type Store = {
     }
   >;
   denyCommand(commandId: string, now: Date): Promise<void>;
+  /** Undefined when there is no such command. */
+  chatOfCommand(commandId: string): Promise<string | undefined>;
+  /** Oldest first. */
+  listAlwaysAllowedCommands(): Promise<AlwaysAllowedCommand[]>;
+  /** The command text waits again from now on. False when there is no such entry. */
+  removeAlwaysAllowedCommand(alwaysAllowedCommandId: string): Promise<boolean>;
   /** True when the user allowed this input in this chat a moment ago. Each approval counts once. */
   useApproval(input: {
     chatId: string;
@@ -603,7 +652,8 @@ export function createStore(pool: Pool): Store {
     async readChat(chatId) {
       const chat = await pool.query('select id from chats where id = $1', [chatId]);
       if (!chat.rows[0]) return undefined;
-      // One statement, so a reply's text, event number and tool calls are from the same moment.
+      // One statement, so a reply's text, event number, tool calls and commands are from the same
+      // moment.
       const messages = await pool.query(
         `select id, role, text, status, error, model, effort, cost_usd, input_tokens, output_tokens,
            cache_read_tokens, cache_write_tokens, context_use, send_id, created_at,
@@ -613,13 +663,31 @@ export function createStore(pool: Pool): Store {
               select ${TOOL_CALL_SUMMARY_COLUMNS} from tool_calls where reply_id = messages.id
             ) as summary
            ) as tool_calls,
+           coalesce(reply_commands.commands, '[]') as commands,
            (select coalesce(json_agg(json_build_object(
               'id', id::text, 'name', name, 'mediaType', media_type,
               'sizeBytes', octet_length(bytes)
             ) order by id), '[]')
             from files where message_id = messages.id
            ) as files
-         from messages where chat_id = $1 order by id`,
+         from messages
+         -- Grouped once, because a search for each message would read all commands of the chat.
+         left join (
+           select reply_id, json_agg(json_build_object(
+             'id', id::text, 'replyId', reply_id::text, 'command', command, 'status', status,
+             'isSudo', is_sudo, 'protectedService', protected_service,
+             'waitsBecause', waits_because, 'explanation', explanation,
+             'usedByToolCallId', (
+               select tool_calls.id::text from tool_calls
+               where tool_calls.reply_id = used_by_reply_id
+                 and tool_calls.call_id = used_by_call_id
+               order by tool_calls.id limit 1
+             ),
+             'createdAt', created_at, 'decidedAt', decided_at
+           ) order by id) as commands
+           from commands where chat_id = $1 group by reply_id
+         ) as reply_commands on reply_commands.reply_id = messages.id
+         where chat_id = $1 order by id`,
         [chatId],
       );
       return messages.rows.map((row) => ({
@@ -645,6 +713,7 @@ export function createStore(pool: Pool): Store {
         sendId: row.send_id,
         createdAt: row.created_at,
         toolCalls: row.tool_calls,
+        commands: row.commands.map(shownCommand),
         files: row.files,
       }));
     },
@@ -739,11 +808,15 @@ export function createStore(pool: Pool): Store {
       });
     },
 
-    allowCommand({ commandId, alwaysAllow, refusal, now }) {
+    allowCommand({ commandId, chatId, alwaysAllow, refusal, now }) {
       return inTransaction(pool, async (client) => {
-        const found = await client.query('select chat_id from commands where id = $1', [commandId]);
-        if (!found.rows[0]) throw new CommandNotFoundError(`Command ${commandId} does not exist`);
-        const chatId: string = found.rows[0].chat_id;
+        const found = await client.query('select id from commands where id = $1 and chat_id = $2', [
+          commandId,
+          chatId,
+        ]);
+        if (!found.rows[0]) {
+          throw new CommandNotFoundError(`Command ${commandId} does not exist in chat ${chatId}`);
+        }
         const sessionId = await lockChat(client, chatId);
         const { rows } = await client.query(
           `select commands.status, command, input, is_sudo, protected_service, model, effort
@@ -752,7 +825,9 @@ export function createStore(pool: Pool): Store {
           [commandId],
         );
         const { status, command, input, model, effort } = rows[0];
-        if (status !== 'waiting') throw commandDecidedError(commandId, status);
+        if (status !== 'waiting') {
+          throw commandDecidedError(commandId, status, await readRunningReplyId(client, chatId));
+        }
         if (rows[0].is_sudo) {
           throw new CommandCannotRunError('The server cannot run commands with sudo');
         }
@@ -790,6 +865,25 @@ export function createStore(pool: Pool): Store {
       const { rows } = await pool.query('select status from commands where id = $1', [commandId]);
       if (!rows[0]) throw new CommandNotFoundError(`Command ${commandId} does not exist`);
       throw commandDecidedError(commandId, rows[0].status);
+    },
+
+    async chatOfCommand(commandId) {
+      const { rows } = await pool.query('select chat_id from commands where id = $1', [commandId]);
+      return rows[0]?.chat_id;
+    },
+
+    async listAlwaysAllowedCommands() {
+      const { rows } = await pool.query(
+        'select id, command, created_at as "createdAt" from allowed_commands order by id',
+      );
+      return rows;
+    },
+
+    async removeAlwaysAllowedCommand(alwaysAllowedCommandId) {
+      const { rowCount } = await pool.query('delete from allowed_commands where id = $1', [
+        alwaysAllowedCommandId,
+      ]);
+      return rowCount === 1;
     },
 
     async useApproval({ chatId, replyId, callId, input, now }) {
@@ -834,10 +928,29 @@ export function createStore(pool: Pool): Store {
   };
 }
 
-function commandDecidedError(commandId: string, status: string): CommandDecidedError {
-  return new CommandDecidedError(
-    `Command ${commandId} is ${status}, only a waiting one can change`,
-  );
+function shownCommand({ createdAt, decidedAt, ...row }: CommandRow): Command {
+  const { isSudo, protectedService } = row;
+  const warning =
+    protectedService === null
+      ? null
+      : `This command touches ${protectedService}, a protected service`;
+  return {
+    ...row,
+    warning,
+    cannotRunMessage: isSudo ? 'Gengar has no sudo helper yet' : null,
+    canAlwaysAllow: !isSudo && protectedService === null,
+    createdAt: new Date(createdAt),
+    decidedAt: decidedAt === null ? null : new Date(decidedAt),
+  };
+}
+
+function commandDecidedError(
+  commandId: string,
+  status: string,
+  runningReplyId?: string,
+): CommandDecidedError {
+  const message = `Command ${commandId} is ${status}, only a waiting one can change`;
+  return new CommandDecidedError(message, runningReplyId);
 }
 
 /** The agent words the `description` anew each time it asks. */
@@ -910,11 +1023,18 @@ async function lockChat(client: PoolClient, chatId: string): Promise<string | un
 }
 
 async function refuseBusyChat(client: PoolClient, chatId: string) {
+  const replyId = await readRunningReplyId(client, chatId);
+  if (replyId !== undefined) {
+    throw new ChatBusyError(`Chat ${chatId} already has a reply running`, replyId);
+  }
+}
+
+async function readRunningReplyId(client: PoolClient, chatId: string): Promise<string | undefined> {
   const { rows } = await client.query(
     "select id from messages where chat_id = $1 and status = 'running'",
     [chatId],
   );
-  if (rows[0]) throw new ChatBusyError(`Chat ${chatId} already has a reply running`, rows[0].id);
+  return rows[0]?.id;
 }
 
 async function attachFiles(
