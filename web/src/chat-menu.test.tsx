@@ -38,9 +38,7 @@ type Chat = ComponentProps<typeof ChatMenu>['chat'];
 
 const kite: Chat = { id: '2', name: 'Build a kite', isArchived: false };
 
-type PageProps = { chat?: Chat; canDelete?: boolean };
-
-function Page({ chat = kite, canDelete = false }: PageProps) {
+function Page({ chat = kite }: { chat?: Chat }) {
   const [menu, setMenu] = useState({ isOpen: false, isMade: false });
   return (
     <>
@@ -56,7 +54,7 @@ function Page({ chat = kite, canDelete = false }: PageProps) {
           chat={chat}
           onArchive={onArchive}
           onPutBack={onPutBack}
-          onDelete={canDelete ? onDelete : undefined}
+          onDelete={onDelete}
           onClose={() => setMenu({ isOpen: false, isMade: true })}
         />
       )}
@@ -80,8 +78,8 @@ function pass(milliseconds: number) {
   act(() => vi.advanceTimersByTime(milliseconds));
 }
 
-function openMenu(chat?: Chat, canDelete?: boolean) {
-  render(<Page chat={chat} canDelete={canDelete} />, { wrapper: StrictMode });
+function openMenu(chat?: Chat) {
+  render(<Page chat={chat} />, { wrapper: StrictMode });
   fireEvent.click(menuButton());
   pass(400);
 }
@@ -105,6 +103,7 @@ test('the menu names the chat and starts at Archive', () => {
   expect([...dialog().querySelectorAll('button')].map((one) => one.textContent)).toEqual([
     'Close',
     'Archive',
+    'Delete',
   ]);
   expect(document.activeElement).toBe(button('Archive'));
 });
@@ -184,7 +183,7 @@ test.each([
   ['Archive', kite],
   ['Put back', { ...kite, isArchived: true }],
 ])('Delete stands apart and asks once, under %s', (act, chat) => {
-  openMenu(chat, true);
+  openMenu(chat);
   const line = screen.getByRole('separator');
   expect(line.previousElementSibling).toBe(button(act));
   expect(line.nextElementSibling).toBe(button('Delete'));
@@ -199,7 +198,7 @@ test.each([
 });
 
 test('a held Enter does not reach Delete', () => {
-  render(<Page canDelete />, { wrapper: StrictMode });
+  render(<Page />, { wrapper: StrictMode });
   menuButton().focus();
   pressEnter(false);
   function hold() {
@@ -216,12 +215,6 @@ test('a held Enter does not reach Delete', () => {
   expect(dialog().open).toBe(false);
   expect(onArchive).toHaveBeenCalledTimes(1);
   expect(onDelete).not.toHaveBeenCalled();
-});
-
-test('a menu without onDelete has no Delete', () => {
-  openMenu();
-  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
-  expect(screen.queryByRole('separator')).toBeNull();
 });
 
 test('a second tap right after the press that opened it does nothing in it', () => {

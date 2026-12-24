@@ -7,6 +7,7 @@ export const NOT_DONE = { archive: 'Not archived', 'put-back': 'Not put back' };
 export const DONE = { archive: 'Archived', 'put-back': 'Put back' };
 export const UNDER_WAY = { archive: 'Archiving', 'put-back': 'Putting back' };
 export const DELETED = 'This chat was already deleted.';
+export const DELETED_HERE = 'Chat deleted';
 
 const ARCHIVED = 'This chat is archived. A new message puts it back in the list.';
 const ARCHIVED_HERE = 'Archived. A new message puts this chat back in the list.';

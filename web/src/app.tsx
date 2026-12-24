@@ -10,9 +10,14 @@ import {
   useState,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { focusMessageList, useArchivedNotice, useMovesUnderWay } from './archived-notice.ts';
+import {
+  DELETED_HERE,
+  focusMessageList,
+  useArchivedNotice,
+  useMovesUnderWay,
+} from './archived-notice.ts';
 import { useChatAddress } from './chat-address.ts';
-import { ChatList, ChatListDrawer } from './chat-list.tsx';
+import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.tsx';
 import { chatName, firstWordsOf, ownName } from './chat-name.ts';
 import { DeleteQuestion } from './delete-question.tsx';
@@ -48,7 +53,12 @@ type ChatMenuState = {
   opener: string;
   // Archive or Put back, as whoever opened the menu does it.
   moveChat(act: Act): void;
+  // Tells of a delete in the list whose row opened the menu. The bar has none.
+  tellDeleted?: RowMenuActs['tellDeleted'];
 };
+
+// What the question keeps of the menu it was asked in, also after it has closed.
+type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'tellDeleted'> & { wasDrawerOpen: boolean };
 
 // A chat that was deleted here, and whether Delete showed the focus ring when it was pressed.
 type DeletedChat = { chatId: string; showedRing: boolean };
@@ -101,8 +111,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onLoginEnded: login.handleEnded,
   });
   const { askedChatId } = deletion;
-  // The name and the sentences stay after the question has closed, as the menu does.
-  const [askedName, setAskedName] = useState<string>();
+  // This and the sentences stay after the question has closed, as the menu does.
+  const [asked, setAsked] = useState<AskedInMenu>();
   const isAskedChatOpen = askedChatId !== undefined && askedChatId === chatId;
   const whatElseGoes = useWhatElseGoes(chat, isAskedChatOpen && deletion.phase !== 'deleting');
   const deleteShowedRingRef = useRef(false);
@@ -177,7 +187,14 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   const finishDelete = useEffectEvent((deleted: DeletedChat) => {
     chat.dropDeletedChat(deleted.chatId);
-    say('Chat deleted');
+    // The list that it was asked in tells, unless that is out of sight by now.
+    const isDrawerAsBefore = asked?.wasDrawerOpen === isDrawerOpen;
+    const isListInSight = isDrawerOpen || window.matchMedia(WIDE).matches;
+    if (asked?.tellDeleted && isDrawerAsBefore && isListInSight) {
+      asked.tellDeleted(deleted.showedRing);
+      return;
+    }
+    say(DELETED_HERE);
     focusAfterDelete(deleted.showedRing);
   });
   // Once the question has closed: the page behind it takes no focus and is not heard.
@@ -241,7 +258,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     });
   }
 
-  function openRowMenu(row: ChatSummary, opener: string, moveChat: (id: string, act: Act) => void) {
+  function openRowMenu(row: ChatSummary, opener: string, acts: RowMenuActs) {
     // A press on the row's menu takes its failure away.
     if (list.moves[row.id]?.step === 'failed') settleMove(row.id);
     setMenu({
@@ -249,15 +266,18 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       ownName: ownName(row),
       isOpen: true,
       opener,
-      moveChat: (act) => moveChat(row.id, act),
+      moveChat: (act) => acts.moveChat(row.id, act),
+      tellDeleted: acts.tellDeleted,
     });
   }
 
-  function askToDelete(asked: ChatMenuState) {
+  function askToDelete({ chat: { id }, ownName, tellDeleted }: ChatMenuState) {
     // The open question would go on under another chat's name.
     if (askedChatId !== undefined) return;
-    setAskedName(asked.ownName);
-    deletion.ask(asked.chat.id);
+    setAsked({ ownName, tellDeleted, wasDrawerOpen: isDrawerOpen });
+    setDeletedChat(undefined);
+    whatElseGoes.startAnew(drafts.read(id).text.trim() !== '');
+    deletion.ask(id);
   }
 
   function confirmDelete() {
@@ -443,19 +463,20 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
           chat={menu.chat}
           onArchive={() => menu.moveChat('archive')}
           onPutBack={() => menu.moveChat('put-back')}
-          onDelete={menu.opener === BAR ? () => askToDelete(menu) : undefined}
+          onDelete={() => askToDelete(menu)}
           onClose={closeMenu}
         />
       )}
       <DeleteQuestion
         open={askedChatId !== undefined}
-        name={askedName}
-        extraSentences={whatElseGoes}
+        name={asked?.ownName}
+        extraSentences={whatElseGoes.sentences}
         // The page is about to load anew, so it does not say that the delete failed.
         phase={login.isReloading && deletion.phase === 'failed' ? 'deleting' : deletion.phase}
         failureSentence={deletion.failureSentence}
         keepWord={deletion.keepWord}
-        focusAfterClose={focusTargetWithoutButton}
+        // After a delete `finishDelete` moves the focus, and knows whether to show the ring.
+        focusAfterClose={() => (deletedChat ? null : focusTargetWithoutButton())}
         onDelete={confirmDelete}
         onKeep={deletion.keep}
       />
@@ -681,8 +702,9 @@ function useLastListed(chatId: string | undefined, listedNow: ChatSummary | unde
 }
 
 /**
- * What else is deleted with the open chat. While `isTold` is false, with no question about the open
- * chat or while it deletes, it stays as it was last.
+ * What else is deleted with the chat that is asked about. `startAnew` begins a question with what is
+ * known of a chat that is not open. While `isTold` is false, with no question about the open chat or
+ * while it deletes, it stays as it was last.
  */
 function useWhatElseGoes({ phase, state, text }: ReturnType<typeof useChat>, isTold: boolean) {
   const isReplyRunning = phase !== 'idle';
@@ -695,7 +717,8 @@ function useWhatElseGoes({ phase, state, text }: ReturnType<typeof useChat>, isT
   const sentences: string[] = [];
   if (last.isReplyRunning) sentences.push('The reply that is running is stopped first.');
   if (last.hasUnsentText) sentences.push('The text you have not sent goes too.');
-  return sentences;
+  const startAnew = (hasUnsentText: boolean) => setLast({ isReplyRunning: false, hasUnsentText });
+  return { sentences, startAnew };
 }
 
 /** The page has one status line. What the page says stands in it until the chat says something else. */

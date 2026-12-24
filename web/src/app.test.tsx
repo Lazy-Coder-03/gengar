@@ -3148,15 +3148,6 @@ test('the question keeps the name the chat had when its menu opened', async () =
   expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
 });
 
-test("a row's menu has no Delete yet", async () => {
-  await openPage('/chats/1');
-  hasOpenedMenu = true;
-  await press(rowMenu(column(), 'Repot the fern'));
-  const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
-  expect(menu.getByRole('button', { name: 'Archive' })).toBeDefined();
-  expect(menu.queryByRole('button', { name: 'Delete' })).toBeNull();
-});
-
 test('deleted from the bar, the page shows the new chat', async () => {
   isDesktop = true;
   await openPage('/chats/2');
@@ -3666,4 +3657,434 @@ test('a made chat deleted from the bar leaves the text of the new chat untied', 
     text: 'Plan a picnic',
   });
   expect(statusLine()).toBe('Chat deleted');
+});
+
+// Deleted from a row of the chat list
+
+type List = ReturnType<typeof within>;
+
+/** The list in sight: the drawer, opened for it, or the column. */
+async function listInSight() {
+  return isDesktop ? column() : await openDrawer();
+}
+
+/** Asks from a row, deletes, and gives the answer. */
+async function deleteFromRow(list: List, name: string, id: string, given = ok(undefined)) {
+  await actFromRow(list, name, 'Delete');
+  const answer = holdDelete(id);
+  await pressDeleteInQuestion();
+  await answer(given);
+}
+
+/** Every word of the three lines from now on, with whether the question was open then. */
+function followLines() {
+  const heard: [string, string, boolean][] = [];
+  const lines = {
+    page: '.frame > [role="status"]',
+    column: '.frame-column .chat-list > [role="status"]',
+    drawer: '.chat-list-drawer .chat-list > [role="status"]',
+  };
+  for (const [place, selector] of Object.entries(lines)) {
+    const line = document.querySelector(selector) as HTMLElement;
+    const observer = new MutationObserver(() => {
+      if (line.textContent) heard.push([place, line.textContent, questionDialog() !== null]);
+    });
+    observer.observe(line, { childList: true, characterData: true, subtree: true });
+  }
+  return heard;
+}
+
+/** Lets a test widen the window past 900 px, which jsdom cannot. */
+function widthThatChanges() {
+  const queries: (EventTarget & { matches: boolean })[] = [];
+  vi.stubGlobal('matchMedia', (query: string) => {
+    const matches = query === '(min-width: 900px)' && isDesktop;
+    const watched = Object.assign(new EventTarget(), { matches });
+    queries.push(watched);
+    return watched;
+  });
+  return (isWide: boolean) => {
+    isDesktop = isWide;
+    act(() => {
+      for (const query of queries) {
+        query.matches = isWide;
+        query.dispatchEvent(Object.assign(new Event('change'), { matches: isWide }));
+      }
+    });
+  };
+}
+
+test.each<[string, boolean, string, string]>([
+  ['the drawer', false, 'chats', 'Build a kite'],
+  ['the column', true, 'chats', 'Build a kite'],
+  ['the drawer, Archived', false, 'archived', 'Paint the shelf'],
+  ['the column, Archived', true, 'archived', 'Paint the shelf'],
+])('Delete from a row asks about that chat: %s', async (_, isWide, view, name) => {
+  isDesktop = isWide;
+  api.listChats.mockResolvedValue(ok([...chats, shelf, bench]));
+  await openPage('/chats/1');
+  const list = await listInSight();
+  if (view === 'archived') await press(list.getByRole('button', { name: 'Archived' }));
+  const listsRead = api.listChats.mock.calls.length;
+  rowMenu(list, name).focus();
+  await actFromRow(list, name, 'Delete');
+  expect(questionDialog()?.getAttribute('aria-label')).toBe(`Delete “${name}”?`);
+  expect(document.activeElement).toBe(question().getByRole('button', { name: 'Keep' }));
+
+  await press(question().getByRole('button', { name: 'Keep' }));
+  expect(questionDialog()).toBeNull();
+  expect(document.activeElement).toBe(rowMenu(list, name));
+  expect(drawerIsOpen()).toBe(!isWide);
+  expect(api.deleteChat).not.toHaveBeenCalled();
+  expect(api.listChats).toHaveBeenCalledTimes(listsRead);
+});
+
+test("Delete in a row's menu takes the row's failure away", async () => {
+  api.archiveChat.mockResolvedValue(noConnection);
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await actFromRow(drawer, 'Build a kite', 'Archive');
+  expect(drawer.getByRole('button', { name: 'Try again' })).toBeDefined();
+  await actFromRow(drawer, 'Build a kite', 'Delete');
+  await press(question().getByRole('button', { name: 'Keep' }));
+  expect(drawer.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ['Keep', () => press(question().getByRole('button', { name: 'Keep' }))],
+  ['Delete', () => pressDeleteInQuestion()],
+])('a second tap after the question presses no row: %s', async (_, closeQuestion) => {
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await actFromRow(drawer, 'Build a kite', 'Delete');
+  api.deleteChat.mockImplementation(async () => {
+    serverWithout('2');
+    return ok(undefined);
+  });
+  await closeQuestion();
+  expect(questionDialog()).toBeNull();
+  await press(drawer.getByRole('link', { name: /Repot the fern/ }));
+  await press(rowMenu(drawer, 'Repot the fern'));
+  await press(drawer.getByRole('button', { name: 'New chat' }));
+  expect(drawerIsOpen()).toBe(true);
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(document.querySelector('.chat-menu[open]')).toBeNull();
+});
+
+test('a row deletes its own chat once and leaves the open one', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: 'And in winter?' } });
+  await actFromRow(column(), 'Build a kite', 'Delete');
+  // The list is read anew behind the question, in another order.
+  api.listChats.mockResolvedValue(ok([...chats].reverse()));
+  await lookAtPage();
+  const answer = holdDelete('2');
+  await wait(850);
+  const button = question().getByRole('button', { name: 'Delete' });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await settle();
+  await answer(ok(undefined));
+  await wait(250);
+  expect(api.deleteChat.mock.calls).toEqual([['2']]);
+  expect(column().queryByRole('link', { name: /Build a kite/ })).toBeNull();
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
+  expect(field().value).toBe('And in winter?');
+});
+
+test("deleted from the drawer, only the drawer's list says so", async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  const heard = followLines();
+  await deleteFromRow(drawer, 'Build a kite', '2');
+  await wait(250);
+  expect(heard).toEqual([['drawer', 'Chat deleted', false]]);
+  expect(drawerIsOpen()).toBe(true);
+  expect(document.activeElement).toBe(rowMenu(drawer, 'Repot the fern'));
+});
+
+test('deleted from the column, only the column says so', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  const heard = followLines();
+  await deleteFromRow(column(), 'Build a kite', '2', missing);
+  await wait(250);
+  expect(heard).toEqual([['column', 'Chat deleted', false]]);
+  expect(document.activeElement).toBe(rowMenu(column(), 'Repot the fern'));
+});
+
+test.each([true, false])(
+  'the focus after a delete from a row moves once, with the ring of Delete: %s',
+  async (showedRing) => {
+    await openPage('/chats/1');
+    const drawer = await openDrawer();
+    await actFromRow(drawer, 'Build a kite', 'Delete');
+    const answer = holdDelete('2');
+    // jsdom does not know how the focus came.
+    const find = document.querySelector.bind(document);
+    vi.spyOn(document, 'querySelector').mockImplementation((selector: string) => {
+      if (!selector.endsWith(':focus-visible')) return find(selector);
+      return showedRing ? find(selector.replace(':focus-visible', '')) : null;
+    });
+    await pressDeleteInQuestion();
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    // As in a browser, where the closing row is inert and takes no focus.
+    rowMenu(drawer, 'Build a kite').setAttribute('disabled', '');
+    await answer(ok(undefined));
+    const moves = focus.mock.contexts.map((target, index) => [target, focus.mock.calls[index]]);
+    expect(moves.slice(1)).toEqual([
+      [rowMenu(drawer, 'Repot the fern'), [{ focusVisible: showedRing }]],
+    ]);
+  },
+);
+
+test('the open chat deleted from the drawer leaves the drawer open', async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  const heard = followLines();
+  const push = vi.spyOn(history, 'pushState');
+  await deleteFromRow(drawer, 'Repot the fern', '1');
+  expect(drawerIsOpen()).toBe(true);
+  expect(document.location.pathname).toBe('/');
+  expect(push).not.toHaveBeenCalled();
+  expect(title()).toBe('New chat');
+  expect(shownMessages()).toEqual([]);
+  expect(document.activeElement).toBe(rowMenu(drawer, 'Build a kite'));
+  await wait(250);
+  expect(heard).toEqual([['drawer', 'Chat deleted', false]]);
+  expect(drawer.queryByRole('link', { name: /Repot the fern/ })).toBeNull();
+});
+
+test('the open chat deleted from the Archived view leaves no Undo', async () => {
+  api.archiveChat.mockImplementation(async () => {
+    api.listChats.mockResolvedValue(ok([archivedFern, kite]));
+    return ok(undefined);
+  });
+  await openPage('/chats/1');
+  await archiveFromBar();
+  expect(undoButton()).toBeDefined();
+  const drawer = await openDrawer();
+  await press(drawer.getByRole('button', { name: 'Archived' }));
+  const heard = followLines();
+  await deleteFromRow(drawer, 'Repot the fern', '1');
+  expect(document.activeElement).toBe(drawer.getByRole('button', { name: 'Back' }));
+  await wait(450);
+  expect(drawerIsOpen()).toBe(true);
+  expect(title()).toBe('New chat');
+  expect(ledgeNotice()).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Undo', hidden: true })).toBeNull();
+  expect(heard).toEqual([['drawer', 'Chat deleted', false]]);
+});
+
+test("a delete from a row drops that chat's stored text", async () => {
+  const kept = { 'gengar.draft.1': 'And in winter?', 'gengar.draft.new': 'Plan a picnic' };
+  for (const [key, text] of Object.entries(kept)) {
+    localStorage.setItem(key, JSON.stringify({ text }));
+  }
+  localStorage.setItem('gengar.draft.2', JSON.stringify({ text: 'And the tail?' }));
+  const firstSends = [
+    { sendId: 'a', chatId: '1', text: 'Repot the fern' },
+    { sendId: 'b', chatId: '2', text: 'Build a kite' },
+  ];
+  localStorage.setItem('gengar.firstSends', JSON.stringify(firstSends));
+  await openPage('/chats/1');
+  await deleteFromRow(await openDrawer(), 'Build a kite', '2');
+  expect(localStorage.getItem('gengar.draft.2')).toBeNull();
+  expect(JSON.parse(localStorage.getItem('gengar.firstSends') ?? '')).toEqual([firstSends[0]]);
+  for (const [key, text] of Object.entries(kept)) {
+    expect(JSON.parse(localStorage.getItem(key) ?? '')).toMatchObject({ text });
+  }
+  expect(field().value).toBe('And in winter?');
+});
+
+test('the question from a row tells nothing of the open chat', async () => {
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  fireEvent.change(field(), { target: { value: 'And in spring?' } });
+  // A question before has told both.
+  await askToDelete();
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(true);
+  expect(isToldInQuestion(TEXT_GOES)).toBe(true);
+  await press(question().getByRole('button', { name: 'Keep' }));
+  await waitForButton();
+  await actFromRow(await openDrawer(), 'Build a kite', 'Delete');
+  expect(question().queryByText(REPLY_STOPS)).toBeNull();
+  expect(question().queryByText(TEXT_GOES)).toBeNull();
+});
+
+test.each([
+  ['And the tail?', true],
+  ['  ', false],
+])('the question from a row tells of the text kept for that chat: "%s"', async (text, isTold) => {
+  localStorage.setItem('gengar.draft.2', JSON.stringify({ text }));
+  await openPage('/chats/1');
+  await actFromRow(await openDrawer(), 'Build a kite', 'Delete');
+  expect(question().queryByText(TEXT_GOES) !== null).toBe(isTold);
+});
+
+test('the question from the row of the open chat tells of its reply and text', async () => {
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  fireEvent.change(field(), { target: { value: 'And in spring?' } });
+  await actFromRow(await openDrawer(), 'Repot the fern', 'Delete');
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(true);
+  expect(isToldInQuestion(TEXT_GOES)).toBe(true);
+});
+
+// The owner went on before the answer to a delete from a row
+
+const waysToShutTheDrawer: [string, (widen: (isWide: boolean) => void) => Promise<unknown>][] = [
+  ['Back during a delete from a row', () => goTo('/chats/2')],
+  ['a drawer shut by a wider window', async (widen) => widen(true)],
+];
+
+test.each(
+  waysToShutTheDrawer.flatMap(([name, shut]) => [
+    [name, 'chats', shut] as const,
+    [name, 'archived', shut] as const,
+  ]),
+)('%s is told by the page: from %s', async (name, view, shut) => {
+  const widen = widthThatChanges();
+  const isFromArchive = view === 'archived';
+  const row = isFromArchive ? 'Paint the shelf' : 'Repot the fern';
+  const id = isFromArchive ? '4' : '1';
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  if (isFromArchive) await press(drawer.getByRole('button', { name: 'Archived' }));
+  await actFromRow(drawer, row, 'Delete');
+  const answer = holdDelete(id);
+  await pressDeleteInQuestion();
+  await shut(widen);
+  expect(document.querySelector('.chat-list-drawer[open]')).toBeNull();
+  expect(questionDialog()?.getAttribute('aria-label')).toBe(`Delete “${row}”?`);
+  const heard = followLines();
+  await answer(ok(undefined));
+
+  expect(questionDialog()).toBeNull();
+  expect(document.activeElement).toBe(isDesktop ? field() : chatListButton());
+  await wait(250);
+  expect(heard).toEqual([['page', 'Chat deleted', false]]);
+  expect(screen.queryByRole('link', { name: new RegExp(row), hidden: true })).toBeNull();
+  expect(api.deleteChat.mock.calls).toEqual([[id]]);
+  const isBack = name.startsWith('Back');
+  if (isBack) expect(document.location.pathname).toBe('/chats/2');
+  else expect(document.location.pathname).toBe(isFromArchive ? '/chats/1' : '/');
+});
+
+test('a column hidden by a narrower window leaves it to the page to tell', async () => {
+  isDesktop = true;
+  const widen = widthThatChanges();
+  await openPage('/chats/1');
+  await actFromRow(column(), 'Build a kite', 'Delete');
+  const answer = holdDelete('2');
+  await pressDeleteInQuestion();
+  widen(false);
+  const heard = followLines();
+  await answer(ok(undefined));
+  expect(heard).toEqual([['page', 'Chat deleted', false]]);
+  expect(document.activeElement).toBe(chatListButton());
+});
+
+test('Back to the chat during its delete from the column ends at the new chat', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await actFromRow(column(), 'Build a kite', 'Delete');
+  const answer = holdDelete('2');
+  await pressDeleteInQuestion();
+  await goTo('/chats/2');
+  const heard = followLines();
+  await answer(ok(undefined));
+  expect(document.location.pathname).toBe('/');
+  expect(title()).toBe('New chat');
+  expect(heard).toEqual([['column', 'Chat deleted', false]]);
+  expect(document.activeElement).toBe(rowMenu(column(), 'Repot the fern'));
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ['the drawer as it was', async () => {}],
+  ['the drawer shut by Back', () => goTo('/chats/2')],
+])('a failed delete from a row stands in the question, with %s', async (_, goOn) => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await actFromRow(drawer, 'Build a kite', 'Delete');
+  const heard = followLines();
+  const answer = holdDelete('2');
+  await pressDeleteInQuestion();
+  await goOn();
+  const wasDrawerOpen = document.querySelector('.chat-list-drawer[open]') !== null;
+  await answer(noConnection);
+  expect(question().getByRole('alert').textContent).toContain('The chat may already be deleted.');
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Build a kite”?');
+
+  // The delete had worked, which the list tells.
+  serverWithout('2');
+  const listsRead = api.listChats.mock.calls.length;
+  await waitForButton();
+  await press(question().getByRole('button', { name: 'Close' }));
+  expect(api.listChats.mock.calls.length).toBeGreaterThan(listsRead);
+  await wait(250);
+  expect(column().queryByRole('link', { name: /Build a kite/, hidden: true })).toBeNull();
+  expect(api.deleteChat).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('.chat-list-drawer[open]') !== null).toBe(wasDrawerOpen);
+  expect(heard.filter(([, words]) => words === 'Chat deleted')).toEqual([]);
+});
+
+test('a second try from a row that works is told by its list', async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  const heard = followLines();
+  await deleteFromRow(drawer, 'Build a kite', '2', noConnection);
+  const answer = holdDelete('2');
+  await pressDeleteInQuestion();
+  await answer(missing);
+  expect(heard).toEqual([['drawer', 'Chat deleted', false]]);
+  expect(document.activeElement).toBe(rowMenu(drawer, 'Repot the fern'));
+});
+
+test('a delete in the Archived view keeps a failure of the main list', async () => {
+  isDesktop = true;
+  api.listChats.mockResolvedValue(ok([...chats, shelf, bench]));
+  await openPage('/chats/1');
+  const answerArchive = holdArchive();
+  await archiveFromRow(column(), 'Build a kite');
+  await press(column().getByRole('button', { name: 'Archived' }));
+  await answerArchive(noConnection);
+  await deleteFromRow(column(), 'Paint the shelf', '4');
+  expect(document.activeElement).toBe(rowMenu(column(), 'Oil the bench'));
+  api.listChats.mockResolvedValue(ok([...chats, bench]));
+  await waitForButton();
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(column().queryByRole('button', { name: 'Try again' })).not.toBeNull();
+  expect(column().getByRole('link', { name: /Build a kite/ })).toBeDefined();
+});
+
+test('no answer brings the row back, of a list asked for before the delete', async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await actFromRow(drawer, 'Build a kite', 'Delete');
+  const answer = holdDelete('2');
+  await pressDeleteInQuestion();
+  const answerList = holdNext(api.listChats);
+  await lookAtPage();
+  await answer(ok(undefined));
+  await answerList(ok(chats));
+  await wait(250);
+  expect(drawer.queryByRole('link', { name: /Build a kite/ })).toBeNull();
+  expect(drawer.getByRole('link', { name: /Repot the fern/ })).toBeDefined();
+});
+
+test('a question kept after a delete still finds a place for the focus', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await deleteFromRow(column(), 'Build a kite', '2');
+  await waitForButton();
+  await askToDelete();
+  serverWithout('1');
+  await lookAtPage();
+  await press(question().getByRole('button', { name: 'Keep' }));
+  expect(document.activeElement).toBe(messageList());
 });

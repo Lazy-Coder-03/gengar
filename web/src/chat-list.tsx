@@ -1,7 +1,8 @@
 import { type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
-import { ignoreHeldEnter, Rows, type RowsProps } from './chat-list-rows.tsx';
+import { DELETED_HERE } from './archived-notice.ts';
+import { focusAfterDeletedRow, ignoreHeldEnter, Rows, type RowsProps } from './chat-list-rows.tsx';
 import { useListStatusLine } from './chat-list-voice.ts';
 import type { Act, ChatListView, Move } from './loaded-chats.ts';
 import type { ChatSummary } from './types.ts';
@@ -9,6 +10,13 @@ import './chat-list.css';
 
 // From this width the list is a column of the page.
 const WIDE = '(min-width: 900px)';
+
+// What the list that a menu was opened in does for it.
+export type RowMenuActs = {
+  moveChat(chatId: string, act: Act): void;
+  // Says that the row's chat was deleted, and moves the focus on from the row.
+  tellDeleted(showedRing: boolean): void;
+};
 
 export type ChatListProps = {
   status: 'loading' | 'loaded' | 'failed';
@@ -26,7 +34,7 @@ export type ChatListProps = {
   // Names the row button whose menu is open.
   menuOpener?: string;
   onMove(chatId: string, act: Act): void;
-  onOpenMenu(chat: ChatSummary, opener: string, moveChat: (chatId: string, act: Act) => void): void;
+  onOpenMenu(chat: ChatSummary, opener: string, acts: RowMenuActs): void;
   onOpenChat(chatId: string): void;
   onNewChat(): void;
   onRetry(): void;
@@ -97,13 +105,20 @@ export function ChatList(props: ChatListProps) {
   const newChatRef = useRef<HTMLButtonElement>(null);
   const archivedRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLElement>(null);
   const listId = useId();
   const { said, say, moveChat } = useListStatusLine(props);
 
   function openMenu(chat: ChatSummary, opener: string) {
     // What was said before would be read out again as the menu closes.
     say('');
-    props.onOpenMenu(chat, opener, moveChat);
+    props.onOpenMenu(chat, opener, {
+      moveChat,
+      tellDeleted(showedRing) {
+        say(DELETED_HERE);
+        if (listRef.current) focusAfterDeletedRow(listRef.current, chat, showedRing);
+      },
+    });
   }
 
   function retry() {
@@ -136,7 +151,7 @@ export function ChatList(props: ChatListProps) {
 
   if (props.view === 'archived') {
     return (
-      <nav className="chat-list" aria-label="Chats">
+      <nav ref={listRef} className="chat-list" aria-label="Chats">
         <button
           ref={backRef}
           type="button"
@@ -162,7 +177,7 @@ export function ChatList(props: ChatListProps) {
   }
 
   return (
-    <nav className="chat-list" aria-label="Chats">
+    <nav ref={listRef} className="chat-list" aria-label="Chats">
       <p className="chat-list-name">Gengar</p>
       <button ref={newChatRef} type="button" className="chat-list-new" onClick={props.onNewChat}>
         New chat

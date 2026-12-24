@@ -377,3 +377,87 @@ test('Delete stands still when the reply ends under the open question', async ({
     await expect(question).toBeHidden();
   }
 });
+
+/** Asks from the row's menu, deletes and waits until the row has closed. */
+async function deleteFromRow(page: Page, list: Locator, name: string, isByKey: boolean) {
+  await pressInRowMenu(page, list, name, 'Delete');
+  const question = page.getByRole('alertdialog', { name: `Delete “${name}”?` });
+  const deleteButton = question.getByRole('button', { name: 'Delete' });
+  await expect(deleteButton).toHaveAttribute('aria-disabled', 'false');
+  if (isByKey) {
+    await page.keyboard.press('Tab');
+    await expect(deleteButton).toBeFocused();
+    await page.keyboard.press('Enter');
+  } else if (test.info().project.name === 'phone') await deleteButton.tap();
+  else await deleteButton.click();
+  await expect(question).toBeHidden();
+  await expect(list.locator('.chat-list-item', { hasText: name })).toHaveCount(0);
+  // The question has faded and no press is dropped any more.
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+}
+
+function showsRing(control: Locator) {
+  return control.evaluate((element) => element.matches(':focus-visible'));
+}
+
+test('chats are deleted from their rows, and the focus follows', async ({ page, request }) => {
+  const size = test.info().project.name;
+  const oldest = await makeChat(request, `Wax the sledge, ${size}`);
+  const middle = await makeChat(request, `Twine the beans, ${size}`);
+  const newest = await makeChat(request, `Rake the moss, ${size}`);
+  const deletes: string[] = [];
+  page.on('request', (sent) => {
+    if (sent.method() === 'DELETE') deletes.push(new URL(sent.url()).pathname);
+  });
+  await page.goto('/');
+  const list = await openChatList(page);
+  await expect(list.locator(`a[href="/chats/${middle}"]`)).toBeVisible();
+
+  await deleteFromRow(page, list, `Twine the beans, ${size}`, false);
+  const nextRow = list.locator('.chat-list-item', {
+    has: page.locator(`a[href="/chats/${oldest}"]`),
+  });
+  const nextMenu = nextRow.locator('.chat-menu-button');
+  await expect(nextMenu).toBeFocused();
+  await expectTarget(nextMenu);
+  expect(await showsRing(nextMenu)).toBe(false);
+  await expect(list).toBeVisible();
+  await expect(list.locator('[role="status"]')).toHaveText('Chat deleted');
+  await expect(page.locator('.frame > [role="status"]')).toHaveText('');
+  await expect(page).toHaveURL('/');
+  expect(deletes).toEqual([`/api/chats/${middle}`]);
+  expect((await request.get(`/api/chats/${middle}`)).status()).toBe(404);
+  expect((await request.get(`/api/chats/${oldest}`)).status()).toBe(200);
+
+  await deleteFromRow(page, list, `Rake the moss, ${size}`, true);
+  await expect(nextMenu).toBeFocused();
+  expect(await showsRing(nextMenu)).toBe(true);
+  expect(deletes).toEqual([`/api/chats/${middle}`, `/api/chats/${newest}`]);
+  expect(await sidewaysScroll(page)).toBe(0);
+});
+
+test('the open chat is deleted from the Archived view, which stays', async ({ page, request }) => {
+  const size = test.info().project.name;
+  const name = `Stake the peas, ${size}`;
+  const chatId = await makeChat(request, name);
+  await page.goto(`/chats/${chatId}`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+  const menu = await openBarMenu(page);
+  await menu.getByRole('button', { name: 'Archive' }).click();
+  await expect(page.getByText(ARCHIVED_HERE)).toBeVisible();
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  const list = await openChatList(page);
+  await list.getByRole('button', { name: 'Archived', exact: true }).click();
+  await expect(list.locator(`a[href="/chats/${chatId}"]`)).toBeVisible();
+
+  await deleteFromRow(page, list, name, false);
+  await expect(list.getByRole('heading', { name: 'Archived' })).toBeVisible();
+  // Other tests may have left chats here. Without one the focus goes to Back.
+  const focused = list.locator('.chat-menu-button:focus, .chat-list-back:focus');
+  await expect(focused).toHaveCount(1);
+  await expectTarget(focused);
+  await expect(page).toHaveURL('/');
+  await expect(page.locator('h1')).toHaveText('New chat');
+  await expect(page.getByText(ARCHIVED_HERE)).toHaveCount(0);
+  expect((await request.get(`/api/chats/${chatId}`)).status()).toBe(404);
+});
