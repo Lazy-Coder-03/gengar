@@ -33,6 +33,12 @@ create_test_database() {
   docker exec "$container" createdb --host 127.0.0.1 --username gengar gengar_test
 }
 
+# The tests save often, and nothing in here has to outlive a crash, so no save waits for the disk.
+save_without_waiting() {
+  docker exec "$container" psql --host 127.0.0.1 --username gengar --dbname gengar --quiet \
+    --command 'alter system set fsync = off' --command 'select pg_reload_conf()' >/dev/null
+}
+
 start() {
   local found
   found=$(find_container)
@@ -49,6 +55,7 @@ start() {
       pgvector/pgvector:pg16 >/dev/null
   fi
   wait_until_ready
+  save_without_waiting
   create_test_database
   echo "$container is ready on 127.0.0.1:55432"
 }
