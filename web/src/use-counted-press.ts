@@ -40,11 +40,11 @@ function isOutOfSight(button: HTMLElement) {
   return middle < list.top || middle > list.bottom;
 }
 
-// Calls `look` whenever the button may have moved, until the signal.
+// Calls `restartIfMoved` whenever the button may have moved, until the signal.
 function followMoves(
   button: HTMLElement,
   signal: AbortSignal,
-  look: (isOwnersScroll: boolean) => void,
+  restartIfMoved: (isOwnersScroll: boolean) => void,
 ) {
   let pageChangedAt = Number.NEGATIVE_INFINITY;
 
@@ -59,17 +59,21 @@ function followMoves(
 
   function handlePageChange() {
     notePageChange();
-    look(false);
+    restartIfMoved(false);
   }
 
   function handleScroll() {
-    look(performance.now() - pageChangedAt > PAGE_SCROLLS_WITHIN_MILLISECONDS);
+    const isOwnersScroll = performance.now() - pageChangedAt > PAGE_SCROLLS_WITHIN_MILLISECONDS;
+    restartIfMoved(isOwnersScroll);
   }
 
   // A scroll does not bubble.
   document.addEventListener('scroll', handleScroll, { capture: true, signal });
   // A button such as "Go to latest" scrolls the list without a change of any size.
   document.addEventListener('click', notePageChange, { capture: true, signal });
+  // What slides in changes no size and scrolls nothing, so only the end of its movement tells.
+  document.addEventListener('animationend', () => restartIfMoved(false), { signal });
+  document.addEventListener('transitionend', () => restartIfMoved(false), { signal });
 
   // The page moves along with the visible part in a listener of its own. By the next frame it has.
   const viewport = window.visualViewport;
@@ -125,7 +129,7 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
   }
 
   // Remembers where the button stands, and says whether anything but the owner's scroll moved it.
-  function wasMoved(isOwnersScroll: boolean) {
+  function updatePlaceAndCheckMove(isOwnersScroll: boolean) {
     if (!buttonRef.current) return false;
     const before = place.current;
     const now = placeOf(buttonRef.current);
@@ -154,12 +158,12 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
   // Without `flushSync` the browser would paint the button once more as ready.
   const restartBeforePaint = useEffectEvent(() => flushSync(restartWait));
 
-  const look = useEffectEvent((isOwnersScroll: boolean) => {
-    if (wasMoved(isOwnersScroll)) restartBeforePaint();
+  const restartIfMoved = useEffectEvent((isOwnersScroll: boolean) => {
+    if (updatePlaceAndCheckMove(isOwnersScroll)) restartBeforePaint();
   });
 
   const beginPointerPress = useEffectEvent((event: PointerEvent) => {
-    look(false);
+    restartIfMoved(false);
     // VoiceOver on an iPhone names the wrong element here. Its events have no size.
     const isFromScreenReader = event.width === 0 && event.height === 0;
     const isOnButton = isFromScreenReader || event.target === buttonRef.current;
@@ -172,7 +176,7 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     place.current = placeOf(button);
     const listening = new AbortController();
     const { signal } = listening;
-    followMoves(button, signal, (isOwnersScroll) => look(isOwnersScroll));
+    followMoves(button, signal, (isOwnersScroll) => restartIfMoved(isOwnersScroll));
 
     // What hid the page or lay over the button is gone, and a tap meant for it can still come. A
     // small window over the page leaves it visible, so the focus counts too.
@@ -214,7 +218,7 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
 
   function press() {
     // The page may have moved the button without an event yet.
-    if (wasMoved(false)) {
+    if (updatePlaceAndCheckMove(false)) {
       restartWait();
       return;
     }
