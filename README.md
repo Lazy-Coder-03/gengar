@@ -355,7 +355,7 @@ The input of a command may have three members: `command`, up to 10,000 character
 
 The first request for a text makes a paid call to Haiku, and takes some seconds. The answer is stored for this exact text, so every later request gets it at once, from any chat, also while the agent cannot reply. The call sees only the command: not the chat, not the agent's `description`, and not the `timeout`. One explanation is made at a time.
 
-A page offers Allow only once the explanation has come or was refused, so that a person can read it first. After a 502 it asks again only when the person wants it to, because each try is paid. A stored explanation stays: after a change of the instructions, a migration has to empty the table `explanations`.
+A page offers Allow only once the explanation has come, so that a person can read it first. When none came, it offers to ask again, and Deny. After a 502 it asks again only when the person wants it to, because each try is paid. A stored explanation stays: after a change of the instructions, a migration has to empty the table `explanations`.
 
 An explanation can be wrong, because the command itself can try to mislead the model. So a page always shows the exact command with it, shows the explanation as text and not as Markdown, and says so when there is none. In development mode the explanation is the invented reply.
 
