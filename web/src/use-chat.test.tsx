@@ -105,6 +105,8 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
         api: {
           checkLogin: () => Promise.reject(new Error('Only the stream checks the login')),
           listChats: () => Promise.reject(new Error('Only the chat list reads the chats')),
+          archiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
+          unarchiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
           readChat: server.readChat.ask,
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
@@ -1619,6 +1621,8 @@ test('what the page does at an ended login is taken from its last drawing', asyn
         api: {
           checkLogin: vi.fn(),
           listChats: vi.fn(),
+          archiveChat: vi.fn(),
+          unarchiveChat: vi.fn(),
           readChat: server.readChat.ask,
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,

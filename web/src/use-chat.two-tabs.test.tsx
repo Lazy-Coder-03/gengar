@@ -272,6 +272,8 @@ function createTab(chatId?: string): Tab {
     api: {
       checkLogin: () => Promise.reject(new Error('Only the stream checks the login')),
       listChats: () => Promise.reject(new Error('Only the chat list reads the chats')),
+      archiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
+      unarchiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
       readChat: (id) => ask('read', () => readChat(id)),
       createChat: () => ask('create', createChat),
       sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId), sendId),

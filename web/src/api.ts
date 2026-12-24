@@ -9,6 +9,8 @@ export function createApi(): Api {
     listChats: () => ask('GET', '/api/chats', (text) => promised(text, 'chats')),
     readChat: (chatId) => ask('GET', `/api/chats/${chatId}`, (text) => promised(text, 'messages')),
     createChat: () => ask('POST', '/api/chats', (text) => promised(text, 'id')),
+    archiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/archive`, expectNoBody),
+    unarchiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/unarchive`, expectNoBody),
     sendMessage: (chatId, text, sendId) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
         text,
@@ -28,6 +30,11 @@ export function createApi(): Api {
 /** Another page than the server's own, such as a proxy's, does not prove the login. */
 function expectOk(text: string): undefined {
   if (JSON.parse(text).ok !== true) throw new Error('The answer is not ok');
+}
+
+/** `ask` takes any 2xx for success, and these routes say done with an empty one. */
+function expectNoBody(text: string): undefined {
+  if (text !== '') throw new Error('The answer has a body');
 }
 
 function promised(text: string, field: string) {

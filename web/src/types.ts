@@ -61,6 +61,8 @@ export type Api = {
   listChats(): Promise<Answer<ChatSummary[]>>;
   readChat(chatId: string): Promise<Answer<ChatMessage[]>>;
   createChat(): Promise<Answer<string>>; // the chat id
+  archiveChat(chatId: string): Promise<Answer<undefined>>;
+  unarchiveChat(chatId: string): Promise<Answer<undefined>>;
   sendMessage(chatId: string, text: string, sendId: string): Promise<Answer<string>>; // the reply id
   stopReply(replyId: string): Promise<Answer<undefined>>;
   // The id of the reply that an allow started, and nothing for a deny.

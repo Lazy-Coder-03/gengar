@@ -126,6 +126,30 @@ test.each(routes)('$name calls its route without a body', async (route) => {
   expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
 });
 
+const moves = [
+  { name: 'archiveChat', move: 'archive' },
+  { name: 'unarchiveChat', move: 'unarchive' },
+] as const;
+
+test.each(moves)('archive and put back answer without a value: $name', async ({ name, move }) => {
+  answerWith(204);
+  expect(await createApi()[name]('7')).toEqual({ ok: true, value: undefined });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe(`/api/chats/7/${move}`);
+  expect(options?.method).toBe('POST');
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test.each(moves)('an answer with a body is not taken for done: $name', async ({ name }) => {
+  answerWith(200, { ok: true });
+  expect(await createApi()[name]('7')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
 test('sendMessage sends the text and its sendId as JSON', async () => {
   answerWith(202, { replyId: '3' });
   expect(await createApi().sendMessage('7', 'Leeks?', 'send-1')).toEqual({ ok: true, value: '3' });
