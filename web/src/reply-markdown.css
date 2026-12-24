@@ -2,6 +2,17 @@
   overflow-wrap: break-word;
 }
 
+/* A new word fades in where it stays. */
+.reply-markdown-new {
+  animation: reply-markdown-word var(--motion-word);
+}
+
+@keyframes reply-markdown-word {
+  from {
+    opacity: 0;
+  }
+}
+
 .reply-markdown :is(p, ul, ol, blockquote, pre) {
   margin: 0 0 var(--space-12);
 }

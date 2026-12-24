@@ -1,14 +1,28 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
+import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ReplyMarkdown } from './reply-markdown.tsx';
+import { usePacedText } from './use-paced-text.ts';
 
 // The library starts each plugin once per parse, so the calls count the parses.
 vi.mock('remark-gfm', async (importOriginal) => {
   const original = await importOriginal<typeof import('remark-gfm')>();
   return { default: vi.fn(original.default) };
+});
+
+// The calls tell which pieces were drawn.
+vi.mock('react-markdown', async (importOriginal) => {
+  const original = await importOriginal<typeof import('react-markdown')>();
+  return { default: vi.fn(original.default) };
+});
+
+// What it returned tells how much of an arriving reply was let out.
+vi.mock('./use-paced-text.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./use-paced-text.ts')>();
+  return { ...original, usePacedText: vi.fn(original.usePacedText) };
 });
 
 // React reports a wrong tree, such as a link inside a link, only on the console.
@@ -477,4 +491,243 @@ test('the limit for tables is for all of a reply together', () => {
 test('numbers in table columns line up', () => {
   const styles = readFileSync(join(import.meta.dirname, 'reply-markdown.css'), 'utf8');
   expect(styles).toMatch(/:is\(th, td\) \{[^}]*font-variant-numeric: tabular-nums;/);
+});
+
+describe('words that flow', () => {
+  const flowing = { readLength: 0, isArriving: true, endsAtOnce: false };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function pass(milliseconds: number) {
+    for (let passed = 0; passed < milliseconds; passed += 10) {
+      act(() => vi.advanceTimersByTime(10));
+    }
+  }
+
+  function fading(reply: HTMLElement): (string | null)[] {
+    return [...reply.querySelectorAll('.reply-markdown-new')].map((word) => word.textContent);
+  }
+
+  function drawnPieces(): unknown[] {
+    return vi.mocked(Markdown).mock.calls.map(([props]) => props.children);
+  }
+
+  test('what one drawing adds is one span, in its place in the text', () => {
+    const { container } = render(<ReplyMarkdown text="Leeks grow slowly here." {...flowing} />);
+    pass(60);
+    expect(container.innerHTML).toBe(
+      '<div class="reply-markdown"><p><span class="reply-markdown-new">Leeks</span></p></div>',
+    );
+    pass(40);
+    expect(fading(container)).toEqual(['Leeks ', 'grow slowly']);
+  });
+
+  test('a later drawing does not start the fade of a word again', () => {
+    const { container } = render(<ReplyMarkdown text="Leeks grow slowly here." {...flowing} />);
+    pass(100);
+    const grow = container.querySelectorAll('.reply-markdown-new')[1];
+    pass(200);
+    expect(fading(container)[0]).toBe('grow slowly ');
+    expect(container.querySelector('.reply-markdown-new')).toBe(grow);
+    expect(container.textContent).toBe('Leeks grow slowly here.');
+  });
+
+  test('after the fade the words are plain text', () => {
+    const { container } = render(<ReplyMarkdown text="Leeks grow slowly here." {...flowing} />);
+    pass(1000);
+    expect(container.innerHTML).toBe(
+      '<div class="reply-markdown"><p>Leeks grow slowly here.</p></div>',
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test.each([
+    ['a code block', 'one\n\n```js\nlet js = 1;\n', 'pre > code'],
+    ['a code block in a list', '- one\n\n  ```js\n  let js = 1;\n', 'li > pre > code'],
+    ['a table', '| a | b |\n|---|---|\n| let js | 2 |\n', 'td'],
+    ['inline code', 'one `let js` ', 'p > code'],
+    ['bold text', 'one **let js** ', 'p > strong'],
+    ['a link', 'one [let js](https://a.example/js) ', 'p > a'],
+    ['a bare address', 'let https://a.example/js ', 'p > a'],
+    ['text after a sign', 'one \\* &lt; &amp; let js ', 'p'],
+  ])('words fade in the shape they have: %s', (_, text, place) => {
+    const { container } = render(<ReplyMarkdown text={text} {...flowing} isArriving={false} />);
+    let wordsFaded = '';
+    for (let step = 0; step < 100; step += 1) {
+      pass(10);
+      const words = container.querySelectorAll(`${place} > .reply-markdown-new`);
+      const shown = [...words].map((word) => word.textContent).join('');
+      if (shown.includes('js')) wordsFaded = shown;
+    }
+    expect(wordsFaded).toMatch(/js/);
+    expect(fading(container)).toEqual([]);
+  });
+
+  test('a finished piece is drawn once more at most, and one without new words never', () => {
+    const read = 'First piece.\n\n';
+    const { container, rerender } = render(
+      <ReplyMarkdown text={read} {...flowing} readLength={read.length} />,
+    );
+    vi.mocked(Markdown).mockClear();
+    const text = `${read}Second piece here.\n\nThird piece that goes on for a while longer.`;
+    rerender(<ReplyMarkdown text={text} {...flowing} readLength={read.length} />);
+    pass(1500);
+    expect(fading(container)).toEqual([]);
+    const drawn = drawnPieces();
+    expect(drawn.filter((piece) => piece === 'First piece.')).toHaveLength(1);
+    expect(drawn.filter((piece) => piece === 'Second piece here.')).toHaveLength(2);
+    expect(drawn.at(-1)).toBe('Third piece that goes on for a while longer.');
+  });
+
+  test('a piece without new words keeps its props while others change', () => {
+    const read = 'First piece.\n\nSecond piece.\n\nThird';
+    const { rerender } = render(
+      <ReplyMarkdown text={read} {...flowing} readLength={read.length} />,
+    );
+    vi.mocked(Markdown).mockClear();
+    const text = `${read} piece that goes on for a while longer.`;
+    rerender(<ReplyMarkdown text={text} {...flowing} readLength={read.length} />);
+    pass(1500);
+    expect(drawnPieces().length).toBeGreaterThan(4);
+    for (const piece of drawnPieces()) expect(piece).toMatch(/^Third/);
+  });
+
+  test('onShown tells when there is a word on screen, and only when that changes', () => {
+    const onShown = vi.fn();
+    const draw = (text: string) => <ReplyMarkdown text={text} {...flowing} onShown={onShown} />;
+    const { container, rerender } = render(draw(''));
+    rerender(draw('Lee'));
+    pass(100);
+    expect(onShown).not.toHaveBeenCalled();
+    onShown.mockImplementation(() => expect(container.textContent).toMatch(/^Leeks/));
+    rerender(draw('Leeks grow slowly.'));
+    pass(600);
+    expect(onShown.mock.calls).toEqual([[true]]);
+    onShown.mockReset();
+    rerender(draw(''));
+    expect(onShown.mock.calls).toEqual([[false]]);
+  });
+
+  test('onShown does not take an empty code block for a word', () => {
+    const onShown = vi.fn();
+    render(<ReplyMarkdown text={'```\n'} {...flowing} onShown={onShown} endsAtOnce />);
+    expect(onShown).not.toHaveBeenCalled();
+  });
+
+  test('without the optional props a reply is whole at once, and nothing fades', () => {
+    const { container, rerender } = render(<ReplyMarkdown text="one" />);
+    rerender(<ReplyMarkdown text="one two **three** four" />);
+    expect(container.innerHTML).toBe(
+      '<div class="reply-markdown"><p>one two <strong>three</strong> four</p></div>',
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('a reply too complex to format flows as plain text', () => {
+    const text = `${'*'.repeat(201)} one two`;
+    const { container } = render(<ReplyMarkdown text={text} {...flowing} />);
+    pass(1500);
+    expectPlainText(container, text);
+  });
+
+  const difficultLines = [
+    ...['words go on', 'word *em* **b**ly', '**open words', 'close**', '`code', 'code`', 'two  '],
+    ...[
+      '\\*',
+      'a &amp; b &lt;c',
+      '- item',
+      '* star',
+      '1. one',
+      '1) other',
+      '-',
+      '- a\n  - b\n\n    c',
+    ],
+    ...['  - nested', '  two', '- [ ] task', '```', '```js', '~~~', '  ```', '- ```', '> ```'],
+    ...['> quote', '> - q', '# head', '---', '===', '| a | b |', '|---|---|', '| 1 word | 2 |'],
+    ...[
+      '<!-- c',
+      '-->',
+      '<div>',
+      '<b>x y</b>',
+      '[l](https://a.example/b?c=d)',
+      '![i](https://a.b)',
+    ],
+    ...['[r]', '[^1]', '[r]: https://b.example', '[^1]: note', 'www.a.example', '😀 e\u0301'],
+  ];
+
+  // The same numbers in every run (mulberry32).
+  function numbersFrom(seed: number): (below: number) => number {
+    let state = seed;
+    return (below) => {
+      state = (state + 0x6d2b79f5) | 0;
+      let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+      return ((mixed ^ (mixed >>> 14)) >>> 0) % below;
+    };
+  }
+
+  function withoutSpans(reply: HTMLElement): string {
+    const copy = reply.cloneNode(true) as HTMLElement;
+    for (const word of copy.querySelectorAll('.reply-markdown-new')) {
+      word.replaceWith(...word.childNodes);
+    }
+    return copy.innerHTML;
+  }
+
+  function expectNoSpanInsideWord(reply: HTMLElement, text: string) {
+    for (const word of reply.querySelectorAll('.reply-markdown-new')) {
+      const neighbour = word.previousSibling;
+      // Both parts of `**bold**ly` can fade together.
+      if (neighbour instanceof Element && neighbour.querySelector('.reply-markdown-new')) continue;
+      const before = neighbour?.textContent ?? '';
+      const joined = before.slice(-1) + (word.textContent ?? '').slice(0, 1);
+      expect(joined, JSON.stringify(text)).not.toMatch(/^[\p{L}\p{N}]{2}$/u);
+      expect(word.children).toHaveLength(0);
+    }
+  }
+
+  test('made-up texts cut anywhere look at each step as they do drawn whole', () => {
+    const pick = numbersFrom(109);
+    let fadingSteps = 0;
+    for (let count = 0; count < 50; count += 1) {
+      let text = '';
+      for (let line = 2 + pick(8); line > 0; line -= 1) {
+        text += difficultLines[pick(difficultLines.length)] + '\n'.repeat(1 + pick(2));
+      }
+      const flown = render(<ReplyMarkdown text="" {...flowing} />);
+      const whole = render(<ReplyMarkdown text="" />);
+      const compare = () => {
+        const shown = vi.mocked(usePacedText).mock.results.at(-1)?.value.shown;
+        whole.rerender(<ReplyMarkdown text={shown} />);
+        expect(withoutSpans(flown.container), JSON.stringify(shown)).toBe(
+          whole.container.innerHTML,
+        );
+        expectNoSpanInsideWord(flown.container, shown);
+        if (flown.container.querySelector('.reply-markdown-new')) fadingSteps += 1;
+      };
+      let length = 0;
+      while (length < text.length) {
+        length = Math.min(text.length, length + 1 + pick(40));
+        flown.rerender(<ReplyMarkdown text={text.slice(0, length)} {...flowing} />);
+        for (let step = pick(5); step > 0; step -= 1) {
+          vi.mocked(usePacedText).mockClear();
+          act(() => vi.advanceTimersByTime(40));
+          if (vi.mocked(usePacedText).mock.results.length > 0) compare();
+        }
+      }
+      flown.rerender(<ReplyMarkdown text={text} {...flowing} isArriving={false} />);
+      for (let step = 0; step < 25; step += 1) act(() => vi.advanceTimersByTime(40));
+      whole.rerender(<ReplyMarkdown text={text} />);
+      expect(flown.container.innerHTML, JSON.stringify(text)).toBe(whole.container.innerHTML);
+      flown.unmount();
+      whole.unmount();
+    }
+    expect(fadingSteps).toBeGreaterThan(150);
+  });
 });

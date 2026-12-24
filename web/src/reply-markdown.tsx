@@ -7,6 +7,8 @@ import {
   memo,
   type ReactNode,
   useContext,
+  useLayoutEffect,
+  useRef,
 } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -40,39 +42,79 @@ const components: Components = {
   table: TableBox,
 };
 
+type ReplyMarkdownProps = {
+  text: string;
+  /** How much of the text was read from the server. Left out, all of it is whole at once. */
+  readLength?: number;
+  isArriving?: boolean;
+  /** Shows what still waits: after Stop, a failure or a lost connection. */
+  endsAtOnce?: boolean;
+  /** Tells when the reply gets its first word on screen, or has none again. */
+  onShown?: (hasText: boolean) => void;
+};
+
 // A reply can repeat text from anywhere, so nothing in it may run or load by itself.
-export const ReplyMarkdown = memo(function ReplyMarkdown(props: { text: string }) {
-  const text = usePacedText(props.text);
+export const ReplyMarkdown = memo(function ReplyMarkdown(props: ReplyMarkdownProps) {
+  const { readLength = props.text.length, isArriving = false, endsAtOnce = false } = props;
+  const input = { readLength, isArriving, endsAtOnce };
+  const { shown: text, newFrom } = usePacedText(props.text, input);
+  const box = useTellShown(text, props.onShown);
   if (hasLongRunOfMarks(text) || opensManyLevels(text)) {
     return (
-      <div className="reply-markdown">
+      <div ref={box} className="reply-markdown">
         <PlainText text={text} />
       </div>
     );
   }
   return (
-    <div className="reply-markdown">
+    <div ref={box} className="reply-markdown">
       <PlainTextOnFailure text={text}>
-        <Pieces text={text} />
+        <Pieces text={text} newFrom={newFrom} />
       </PlainTextOnFailure>
     </div>
   );
 });
 
+// Markdown can turn the first text into marks alone, so what was drawn is what counts.
+function useTellShown(text: string, onShown: ReplyMarkdownProps['onShown']) {
+  const box = useRef<HTMLDivElement>(null);
+  const hadText = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new text changes what is in the box.
+  useLayoutEffect(() => {
+    const hasText = (box.current?.textContent ?? '').trim() !== '';
+    if (hasText === hadText.current) return;
+    hadText.current = hasText;
+    onShown?.(hasText);
+  }, [text, onShown]);
+  return box;
+}
+
+type NewWords = { text: string; newFrom: number[] };
+
+const nothingNew: number[] = [];
+
 // Text arrives many times a second, and drawing all of a long reply each time would stop the page.
-function Pieces({ text }: { text: string }) {
+function Pieces({ text, newFrom }: NewWords) {
   const pieces = markdownPieces(text);
   // The limit for tables is for the whole reply, so one that may go over it is drawn whole.
   const mostCells = pieces.reduce((sum, piece) => sum + mostCellsIn(piece), 0);
   const drawnPieces = mostCells > mostTableCells ? [text] : pieces;
-  return drawnPieces.map((piece, index) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: a piece keeps its place while the text grows.
-    <Fragment key={index}>
-      {/* Drawn whole, a reply has this between its blocks too. */}
-      {index > 0 && '\n'}
-      <MarkdownPiece text={piece} />
-    </Fragment>
-  ));
+  let end = 0;
+  return drawnPieces.map((piece, index) => {
+    // Between two pieces are only blank lines.
+    const start = text.indexOf(piece, end);
+    end = start + piece.length;
+    const newInPiece = newFrom.filter((from) => from >= start && from < end);
+    const newFromStart = newInPiece.map((from) => from - start);
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: a piece keeps its place while the text grows.
+      <Fragment key={index}>
+        {/* Drawn whole, a reply has this between its blocks too. */}
+        {index > 0 && '\n'}
+        <MarkdownPiece text={piece} newFrom={newFromStart.length > 0 ? newFromStart : nothingNew} />
+      </Fragment>
+    );
+  });
 }
 
 /** Never less than the tables in it have. The line under a header has a mark between two columns. */
@@ -87,19 +129,134 @@ function mostCellsIn(piece: string): number {
   return mostColumns * lines.length;
 }
 
-const MarkdownPiece = memo(function MarkdownPiece({ text }: { text: string }) {
+const MarkdownPiece = memo(function MarkdownPiece({ text, newFrom }: NewWords) {
+  const fadingComponents = newFrom.map((from) => [fadingTag(from), FadingWords]);
   return (
     <Markdown
       remarkPlugins={[remarkGfm, refuseLargeTables]}
       // The way back from a footnote is an address inside the page, which is never a link.
       remarkRehypeOptions={{ footnoteBackContent: () => '' }}
       urlTransform={safeAddress}
-      components={components}
+      rehypePlugins={newFrom.length > 0 ? [[markNewWords, newFrom]] : []}
+      components={{ ...components, ...Object.fromEntries(fadingComponents) }}
     >
       {text}
     </Markdown>
   );
-});
+}, looksTheSame);
+
+// Without new words a piece is drawn once more, when all its fades are over.
+function looksTheSame(before: NewWords, after: NewWords): boolean {
+  const endsFades = before.newFrom.length > 0 && after.newFrom.length === 0;
+  return before.text === after.text && !endsFades;
+}
+
+function FadingWords({ children }: { children?: ReactNode }) {
+  return <span className="reply-markdown-new">{children}</span>;
+}
+
+// The library makes an element's key from its name. With the place in the name, words that fade
+// keep their element when the ones before them are joined to the text.
+function fadingTag(from: number): string {
+  return `new-words-${from}`;
+}
+
+type ReplyNode = {
+  type: string;
+  tagName?: string;
+  properties?: object;
+  value?: string;
+  children?: ReplyNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } } | undefined;
+};
+/** A part of the Markdown. */
+type Part = { source: string; start: number; end: number };
+
+/** Puts the words from each place in `newFrom` on into an element of their own. */
+function markNewWords(newFrom: number[]) {
+  return (tree: { children: ReplyNode[] }, file: object) => {
+    const source = String(file);
+    tree.children = withNewWords(tree.children, { source, start: 0, end: source.length }, newFrom);
+  };
+}
+
+function withNewWords(nodes: ReplyNode[], part: Part, newFrom: number[]): ReplyNode[] {
+  let place = part.start;
+  return nodes.flatMap((node) => {
+    // Some nodes do not know their place. They come after the one before, inside the parent.
+    const start = node.position?.start.offset ?? place;
+    const end = node.position?.end.offset;
+    const ofNode = { source: part.source, start, end: end ?? part.end };
+    if (node.children) {
+      if (node.tagName === 'code') ofNode.start += openingFenceLength(ofNode);
+      node.children = withNewWords(node.children, ofNode, newFrom);
+    }
+    const runs = node.value === undefined ? undefined : textRuns(node.value, ofNode, newFrom);
+    place = end ?? runs?.end ?? start;
+    return runs?.nodes ?? node;
+  });
+}
+
+function openingFenceLength({ source, start }: Part): number {
+  const line = source.slice(start, source.indexOf('\n', start) + 1);
+  return /^(?:`{3,}[^`]*|~{3,}.*)\n$/.test(line) ? line.length : 0;
+}
+
+/**
+ * Cuts a text where new words start. The Markdown can hold more than the text shows: signs before a
+ * character, marks at the start of a line. A text that is not found in it stays as it is.
+ */
+function textRuns(text: string, part: Part, newFrom: number[]) {
+  const { source, end } = part;
+  // What is only blank can stand where no element may, as between the rows of a table.
+  if (end <= (newFrom[0] ?? 0) || text.trim() === '') return undefined;
+
+  const runs: { from: number | undefined; text: string }[] = [];
+  let place = part.start;
+  let index = 0;
+  while (index < text.length) {
+    if (place >= end) {
+      const rest = text.slice(index);
+      const lastRun = runs.at(-1);
+      if (rest.trim() !== '' || !lastRun) return undefined;
+      // A code block always ends with a new line.
+      lastRun.text += rest;
+      break;
+    }
+    const entity = entityAt(source, place);
+    const isEntity = entity !== undefined && !text.startsWith(entity, index);
+    if (!isEntity && !showsAs(source.charAt(place), text.charAt(index))) {
+      place += 1;
+      continue;
+    }
+    const character = isEntity
+      ? String.fromCodePoint(text.codePointAt(index) ?? 0)
+      : text.charAt(index);
+    const from = newFrom.findLast((start) => start <= place);
+    const run = runs.at(-1);
+    if (run && run.from === from) run.text += character;
+    else runs.push({ from, text: character });
+    place += isEntity ? entity.length : 1;
+    index += character.length;
+  }
+  return { nodes: runs.map(runNode), end: place };
+}
+
+// A sign written by its name or number, such as `&lt;`.
+function entityAt(source: string, place: number): string | undefined {
+  if (source.charAt(place) !== '&') return undefined;
+  return /^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/i.exec(source.slice(place, place + 40))?.[0];
+}
+
+function showsAs(inSource: string, inText: string): boolean {
+  return inSource === inText || (/\s/.test(inSource) && /\s/.test(inText));
+}
+
+function runNode({ from, text }: { from: number | undefined; text: string }): ReplyNode {
+  const node: ReplyNode = { type: 'text', value: text };
+  if (from === undefined || text.trim() === '') return node;
+  return { type: 'element', tagName: fadingTag(from), properties: {}, children: [node] };
+}
 
 function PlainText({ text }: { text: string }) {
   return (
