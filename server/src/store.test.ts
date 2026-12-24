@@ -2259,6 +2259,13 @@ databaseTest.each(REPLACED_CHARACTERS)(
   },
 );
 
+databaseTest('an approval is used once by a call without an input', async () => {
+  const { chatId, replyId } = await allowedCommand({ input: undefined });
+  const use = { chatId, replyId, callId: 'call-2', input: undefined, now: decisionTime };
+  expect(await store.useApproval(use)).toBe(true);
+  expect(await store.useApproval(use)).toBe(false);
+});
+
 databaseTest('an approval is used once within five minutes', async () => {
   expect(APPROVAL_MILLISECONDS).toBe(5 * 60 * 1000);
   const { chatId, commandId, replyId } = await allowedCommand();
