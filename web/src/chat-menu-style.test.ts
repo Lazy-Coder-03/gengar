@@ -66,7 +66,7 @@ test('the desktop menu is anchored to the open button and flips', () => {
   expect(look).toContain('border-radius: var(--radius-8);');
   expect(look).toContain('border-width: 1px;');
   expect(look).toContain('opacity: 0;');
-  expect(moving(look)).toEqual([
+  expect(moving(declared('.chat-menu[open]', desktopRules))).toEqual([
     'opacity var(--motion-feedback)',
     'transform var(--motion-feedback)',
   ]);
@@ -109,4 +109,16 @@ test('the dots are seen with forced colours, and every button is a target of 44 
   expect(declared('.chat-menu-button')).toContain('height: 44px;');
   expect(declared('.chat-menu-close')).toContain('min-height: 44px;');
   expect(declared('.chat-menu-act')).toContain('min-height: 48px;');
+});
+
+test('the desktop menu fades out over exit, in place', () => {
+  const closed = declared('.chat-menu', desktopRules);
+  expect(closed).toContain('transform: none;');
+  expect(moving(closed)).toEqual(['opacity var(--motion-exit)']);
+});
+
+test("the act's focus ring stands clear of the name, and the mark of a cut name of its edge", () => {
+  expect(declared('.chat-menu-act')).toContain('margin-top: var(--space-4);');
+  expect(declared('.chat-menu-name bdi')).toContain('padding-left: 1em;');
+  expect(declared('.chat-menu-name bdi')).toContain('margin-left: calc(var(--space-4) - 1em);');
 });

@@ -95,7 +95,8 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   /* Kept left of a name from right to left, the mark of the cut reaches past the text. */
-  padding-left: var(--space-4);
+  margin-left: calc(var(--space-4) - 1em);
+  padding-left: 1em;
   overflow-wrap: anywhere;
   text-align: left;
 }
@@ -123,6 +124,8 @@
   display: block;
   width: 100%;
   min-height: 48px;
+  /* Its focus ring would else run through the name above. */
+  margin-top: var(--space-4);
   padding: 0 var(--space-12);
   color: var(--color-text);
   text-align: left;
@@ -158,12 +161,11 @@
     border-width: 1px;
     border-radius: var(--radius-8);
     opacity: 0;
-    transform: translateY(calc(-1 * var(--space-8)));
+    transform: none;
     transition:
-      opacity var(--motion-feedback),
-      transform var(--motion-feedback),
-      overlay var(--motion-feedback) allow-discrete,
-      display var(--motion-feedback) allow-discrete;
+      opacity var(--motion-exit),
+      overlay var(--motion-exit) allow-discrete,
+      display var(--motion-exit) allow-discrete;
   }
 
   .chat-menu[open] {
