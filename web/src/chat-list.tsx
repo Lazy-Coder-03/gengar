@@ -2,7 +2,7 @@ import { type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } f
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter, Rows, type RowsProps } from './chat-list-rows.tsx';
-import { useSpokenEnds } from './chat-list-voice.ts';
+import { useListStatusLine } from './chat-list-voice.ts';
 import type { Act, Move } from './loaded-chats.ts';
 import type { ChatSummary } from './types.ts';
 import './chat-list.css';
@@ -21,14 +21,14 @@ export type ChatListProps = {
   refreshFailed: boolean;
   openChatId?: string;
   moves: Record<string, Move>;
-  // The chats whose latest press was outside the list.
-  pressedOutside: ReadonlyMap<string, unknown>;
+  // The chats whose move the page tells the end of, so this list stays silent for them.
+  spokenByPage: ReadonlyMap<string, unknown>;
   // While the page loads anew for a login, no failure is told.
   isReloading: boolean;
   // Names the row button whose menu is open.
   menuOpener?: string;
   onMove(chatId: string, act: Act): void;
-  onOpenMenu(chat: ChatSummary, opener: string, move: (chatId: string, act: Act) => void): void;
+  onOpenMenu(chat: ChatSummary, opener: string, moveChat: (chatId: string, act: Act) => void): void;
   onOpenChat(chatId: string): void;
   onNewChat(): void;
   onRetry(): void;
@@ -103,12 +103,12 @@ export function ChatList(props: ChatListProps) {
   const archivedRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
-  const { said, say, move } = useSpokenEnds(props);
+  const { said, say, moveChat } = useListStatusLine(props);
 
   function openMenu(chat: ChatSummary, opener: string) {
     // What was said before would be read out again as the menu closes.
     say('');
-    props.onOpenMenu(chat, opener, move);
+    props.onOpenMenu(chat, opener, moveChat);
   }
 
   function retry() {
@@ -164,7 +164,7 @@ export function ChatList(props: ChatListProps) {
       <ListContents
         key="chats"
         {...props}
-        menus={{ listId, moves: props.moves, onMove: move, onOpenMenu: openMenu }}
+        menus={{ listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu }}
         emptySentence={mainEmptySentence(props.archivedChats)}
         onRetry={retry}
       />

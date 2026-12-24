@@ -28,7 +28,11 @@ type Press = {
   showedRing: boolean;
 };
 
-/** The moves begun from the open chat, by chat: what is said and done as each ends. */
+/**
+ * The moves a press has asked for, by chat, and who tells how each ends. `underWay` holds the presses
+ * the page answers: from the open chat, or taken over from a drawer that closed. `begunInList` holds
+ * those a list answers, and each list keeps its own presses in `pressedHereRef`.
+ */
 export function useMovesUnderWay(
   chatId: string | undefined,
   { chats, archivedChats, moves, archive, putBack, settleMove }: LoadedList,

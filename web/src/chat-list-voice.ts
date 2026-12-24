@@ -3,11 +3,11 @@ import { DELETED, DONE, endOfMove, failureSentence, NOT_DONE } from './archived-
 import type { Act, Move } from './loaded-chats.ts';
 import type { ChatSummary, Failure } from './types.ts';
 
-type SpokenList = {
+type ListStatusLineProps = {
   chats: ChatSummary[];
   archivedChats: ChatSummary[];
   moves: Record<string, Move>;
-  pressedOutside: ReadonlyMap<string, unknown>;
+  spokenByPage: ReadonlyMap<string, unknown>;
   isReloading: boolean;
   onMove(chatId: string, act: Act): void;
 };
@@ -18,8 +18,8 @@ type OwnPress = { act: Act; saidFailure?: Failure };
  * The status line of one list. It tells how the presses made in this list ended, and no other: the
  * column and the drawer are two lists on one page.
  */
-export function useSpokenEnds(props: SpokenList) {
-  const { chats, archivedChats, moves, pressedOutside, isReloading } = props;
+export function useListStatusLine(props: ListStatusLineProps) {
+  const { chats, archivedChats, moves, spokenByPage, isReloading } = props;
   // By chat id.
   const pressedHereRef = useRef(new Map<string, OwnPress>());
   // A count, so that the same word said twice is heard twice.
@@ -32,7 +32,7 @@ export function useSpokenEnds(props: SpokenList) {
     const everyChat = [...chats, ...archivedChats];
     for (const [chatId, pressed] of pressedHereRef.current) {
       const move = moves[chatId];
-      if (pressedOutside.has(chatId)) {
+      if (spokenByPage.has(chatId)) {
         pressedHereRef.current.delete(chatId);
         continue;
       }
@@ -43,19 +43,21 @@ export function useSpokenEnds(props: SpokenList) {
         continue;
       }
       const chat = everyChat.find(({ id }) => id === chatId);
-      const end = endOfMove(pressed.act, chat, move, false);
+      // It matters only for a chat that no list holds, and the chat of a pressed row is in one.
+      const hasFailed = false;
+      const end = endOfMove(pressed.act, chat, move, hasFailed);
       if (!end) continue;
       pressedHereRef.current.delete(chatId);
       if (end === 'done') say(DONE[pressed.act]);
       if (end === 'gone') say(DELETED);
     }
-  }, [chats, archivedChats, moves, pressedOutside, isReloading, say]);
+  }, [chats, archivedChats, moves, spokenByPage, isReloading, say]);
 
-  function move(chatId: string, act: Act) {
+  function moveChat(chatId: string, act: Act) {
     pressedHereRef.current.set(chatId, { act });
     say('');
     props.onMove(chatId, act);
   }
 
-  return { said, say, move };
+  return { said, say, moveChat };
 }

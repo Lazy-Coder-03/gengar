@@ -26,7 +26,7 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
       onViewChange={() => {}}
       refreshFailed={false}
       moves={{}}
-      pressedOutside={new Map()}
+      spokenByPage={new Map()}
       isReloading={false}
       onMove={() => {}}
       onOpenMenu={() => {}}
@@ -950,7 +950,7 @@ test('a page about to load anew says it is being done and not that it failed', a
 });
 
 test('the list says nothing of a press made elsewhere', async () => {
-  const { answer } = await renderLive({ pressedOutside: new Map([['2', true]]) });
+  const { answer } = await renderLive({ spokenByPage: new Map([['2', true]]) });
   await archive('Fix the gate');
   await answer(0);
   expect(said()).toBe('');

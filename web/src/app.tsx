@@ -33,7 +33,7 @@ type ChatMenuState = {
   // Which button opened it: the bar's, or one row of one list.
   opener: string;
   // Archive or Put back, as whoever opened the menu does it.
-  move(act: Act): void;
+  moveChat(act: Act): void;
 };
 
 // The opener of the bar's menu button. A row's names its list and its chat.
@@ -70,11 +70,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const statusLine = useStatusLine(chat.chatKey, chat.announcement);
   // The message box shows one notice, and these come before the archived one.
   const otherNotice = login.notice ?? chat.notice;
-  const moves = useMovesUnderWay(chatId, list, statusLine, otherNotice !== undefined);
+  const pageMoves = useMovesUnderWay(chatId, list, statusLine, otherNotice !== undefined);
   const archivedNotice = useArchivedNotice(
     chatId,
     list,
-    moves,
+    pageMoves,
     statusLine.words,
     login.isReloading,
   );
@@ -84,7 +84,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     if (window.matchMedia(WIDE).matches) focusMessageField();
   }, []);
 
-  const { takeOverFromList } = moves;
+  const { takeOverFromList } = pageMoves;
   // Back can change the chat while the drawer is open.
   useEffect(() => {
     function leaveChat() {
@@ -142,27 +142,27 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       chat: { id, name: chatName(namedBy), isArchived },
       isOpen: true,
       opener: BAR,
-      move(act) {
+      moveChat(act) {
         hideNotice();
-        moves.press(id, { act });
+        pageMoves.press(id, { act });
       },
     });
   }
 
-  function openRowMenu(row: ChatSummary, opener: string, move: (id: string, act: Act) => void) {
+  function openRowMenu(row: ChatSummary, opener: string, moveChat: (id: string, act: Act) => void) {
     // A press on the row's menu takes its failure away.
     if (list.moves[row.id]?.step === 'failed') settleMove(row.id);
     setMenu({
       chat: { id: row.id, name: chatName(row), isArchived: Boolean(row.archivedAt) },
       isOpen: true,
       opener,
-      move: (act) => move(row.id, act),
+      moveChat: (act) => moveChat(row.id, act),
     });
   }
 
   function moveFromList(id: string, act: Act) {
     hideNotice();
-    moves.pressInList(id, act);
+    pageMoves.pressInList(id, act);
   }
 
   function startNewChat() {
@@ -254,7 +254,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       refreshFailed={list.refreshFailed && !login.isReloading}
       openChatId={chatId}
       moves={list.moves}
-      pressedOutside={moves.underWay}
+      spokenByPage={pageMoves.underWay}
       isReloading={login.isReloading}
       menuOpener={menu?.isOpen ? menu.opener : undefined}
       onMove={moveFromList}
@@ -308,8 +308,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         <ChatMenu
           open={menu.isOpen}
           chat={menu.chat}
-          onArchive={() => menu.move('archive')}
-          onPutBack={() => menu.move('put-back')}
+          onArchive={() => menu.moveChat('archive')}
+          onPutBack={() => menu.moveChat('put-back')}
           onClose={closeMenu}
         />
       )}
