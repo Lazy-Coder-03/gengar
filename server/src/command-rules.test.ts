@@ -42,6 +42,7 @@ describe('commands that wait', () => {
     '/usr/bin/sudo ls',
     'echo $(sudo ls)',
     'cd /srv;sudo ls',
+    'sh -c"sudo ls"',
   ])('sudo: %s', (command) => {
     expect(kindOfCommand(command)).toStrictEqual({
       isSudo: true,
@@ -107,6 +108,7 @@ describe('commands that wait', () => {
     'MAIL someone@example.com',
     '/usr/sbin/sendmail someone@example.com',
     'cat report.txt|mail someone@example.com',
+    'sh -c"mail someone@example.com"',
   ])('send: %s', (command) => {
     expect(kindOfCommand(command)).toStrictEqual({
       isSudo: false,
@@ -135,6 +137,7 @@ describe('commands that wait', () => {
     ['delete', '"r"m notes.md'],
     ['delete', "r'm' notes.md"],
     ['delete', 'r\\\nm notes.md'],
+    ['delete', 'r\\\nmd\\\nir reports'],
     ['delete', "$'rm' notes.md"],
     ['delete', "r$'m' notes.md"],
     ['delete', 'r$"m" notes.md'],
