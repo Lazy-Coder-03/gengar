@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { applyMigrations } from './migrate.ts';
 import {
   createAgentModel,
   createScriptedModel,
@@ -14,12 +15,20 @@ import { createReplies, ShuttingDownError } from './replies.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
+  CommandCannotRunError,
+  CommandDecidedError,
+  createStore,
   type EarlierMessage,
+  PaidCallRefusedError,
   ReplyEndedError,
   type ReplyEvent,
   type ReplyStatus,
   type Store,
 } from './store.ts';
+import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
+
+const url = testDatabaseUrlFrom(process.env);
+const databaseTest = test.skipIf(url === undefined);
 
 const NOT_SAVED = 'The reply could not be saved';
 const totals = {
@@ -62,6 +71,11 @@ type StartInput = Pick<Parameters<Store['startReply']>[0], 'chatId' | 'sendId'>;
 type StartToolCallInput = Parameters<Store['startToolCall']>[0];
 type FinishToolCallInput = Parameters<Store['finishToolCall']>[0];
 type FinishInput = Parameters<Store['finishReply']>[0];
+type AllowInput = Parameters<Store['allowCommand']>[0];
+
+// The quotes and the line break show that the model is told the exact text.
+const command = 'rm "old list.txt"\nrm b.txt';
+const commandInput = { command, timeout: 1000 };
 
 // Keeps replies in memory by the rules of the real store. `calls` counts every write from 1.
 function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = {}) {
@@ -156,6 +170,30 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       replies.set(replyId, { chatId, sendId: '', text: '', status: 'running', events: [] });
       const choice = { model: 'opus', effort: 'low' } as const;
       return { replyId, sessionId: sessionIds.get(chatId) ?? '', ...choice };
+    },
+    /** Allows the one command there is, which waits in chat 1. */
+    async allowCommand(_input: AllowInput) {
+      await write('allowCommand');
+      const chatId = '1';
+      for (const [replyId, reply] of replies) {
+        if (reply.chatId === chatId && reply.status === 'running') {
+          throw new ChatBusyError('Busy', replyId);
+        }
+      }
+      const replyId = String(replies.size + 1);
+      replies.set(replyId, { chatId, sendId: '', text: '', status: 'running', events: [] });
+      const choice = { model: 'opus', effort: 'low' } as const;
+      const sessionId = sessionIds.get(chatId) || undefined;
+      return {
+        replyId,
+        chatId,
+        sessionId,
+        ...choice,
+        earlier,
+        facts,
+        command,
+        input: commandInput,
+      };
     },
     async clearChat(chatId: string) {
       await write('clearChat');
@@ -1142,6 +1180,160 @@ test('a compaction can be stopped', async () => {
   expect(reply(store, replyId).status).toBe('stopped');
 });
 
+const approval = { commandId: '7', chatId: '1', alwaysAllow: false };
+const allowedText = [
+  String.raw`On the page the user allowed this command to run once: "rm \"old list.txt\"\nrm b.txt".`,
+  'Run it now with exactly this input, to which only a `description` may be added:',
+  String.raw`{"command":"rm \"old list.txt\"\nrm b.txt","timeout":1000}`,
+].join(' ');
+
+test('an allowed command goes on in a new reply', async () => {
+  const store = createMemoryStore();
+  store.addChat('1', 'session-7');
+  const allowCommand = vi.spyOn(store, 'allowCommand');
+  const model = createScriptedModel({ pieces: ['Removed'], end: { totals } });
+  const now = new Date('2026-12-24T12:00:00.000Z');
+  const replies = createReplies({ store, model, now: () => now });
+  expect(await replies.approve({ ...approval, alwaysAllow: true })).toBe('1');
+  await vi.runAllTimersAsync();
+  expect(allowCommand.mock.calls).toEqual([[{ commandId: '7', alwaysAllow: true, now }]]);
+  const choice = { model: 'opus', effort: 'low' };
+  expect(model.calls).toEqual([
+    { ...choice, sessionId: 'session-7', text: allowedText, signal: expect.any(AbortSignal) },
+  ]);
+  expect(reply(store, '1')).toMatchObject({ text: 'Removed', status: 'done' });
+
+  store.addChat('1');
+  store.addFacts('My cat is called Pepper');
+  store.addEarlier({ role: 'user', text: 'Tidy up', fileNames: [] });
+  expect(await replies.approve(approval)).toBe('2');
+  await vi.runAllTimersAsync();
+  expect(model.calls[1]).toMatchObject({ ...choice, sessionId: undefined });
+  expect(model.calls[1]?.text).toBe(`Lasting facts and decisions the user has saved:
+- My cat is called Pepper
+
+This chat goes on from these earlier messages:
+
+User: Tidy up
+
+The user's new message:
+
+${allowedText}`);
+  expectLifecycleRules(store);
+});
+
+test('a refused approval calls no model', async () => {
+  const store = createMemoryStore();
+  const model = createScriptedModel({ pauseMilliseconds: 1_000 });
+  const replies = open(store, model);
+  const allowCommand = vi.spyOn(store, 'allowCommand');
+  for (const error of [
+    new CommandDecidedError('It is denied'),
+    new CommandCannotRunError('It needs sudo'),
+    new PaidCallRefusedError('No credit'),
+  ]) {
+    allowCommand.mockRejectedValueOnce(error);
+    await expect(replies.approve({ ...approval, refusal: 'No credit' })).rejects.toBe(error);
+    expect(allowCommand.mock.lastCall?.[0]).toMatchObject({ refusal: 'No credit' });
+  }
+  expect(model.calls).toEqual([]);
+
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await expect(replies.approve(approval)).rejects.toBeInstanceOf(ChatBusyError);
+  expect(reply(store, '1').status).toBe('running');
+  await replies.stopAll();
+  const callsBefore = store.calls.length;
+  await expect(replies.approve(approval)).rejects.toBeInstanceOf(ShuttingDownError);
+  expect(store.calls).toHaveLength(callsBefore);
+  expect(model.calls).toHaveLength(1);
+});
+
+test('an approval waits for a start before it and is then refused', async () => {
+  const store = createMemoryStore();
+  store.makeSlow(50);
+  const replies = open(store, createScriptedModel({ pieces: ['One'] }));
+  const starting = replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  const refused = expect(replies.approve(approval)).rejects.toBeInstanceOf(ChatBusyError);
+  await vi.advanceTimersByTimeAsync(40);
+  expect(store.calls).toEqual(['startReply']);
+  await vi.runAllTimersAsync();
+  await starting;
+  await refused;
+  expect(store.calls).toContain('allowCommand');
+  expect(reply(store, '1')).toMatchObject({ status: 'done', text: 'One' });
+});
+
+test('allow after a lost end', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // Both saves of the end fail.
+  const store = createMemoryStore({ failAtCalls: [3, 4] });
+  const model = createScriptedModel({ pieces: ['One'], end: { totals } });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Tidy up', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').status).toBe('running');
+
+  expect(await replies.approve(approval)).toBe('2');
+  expect(reply(store, '1')).toMatchObject({ status: 'done', text: 'One' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '2').status).toBe('done');
+  expect(model.calls.map(({ sessionId }) => sessionId)).toEqual([undefined, 'scripted-session']);
+  expectLifecycleRules(store);
+});
+
+databaseTest('allow after a restart tells the new session the chat', async () => {
+  vi.useRealTimers();
+  const { pool, drop } = await createTestSchema(url ?? '');
+  try {
+    await applyMigrations(pool);
+    const store = createStore(pool);
+    await store.addFact('My cat is called Pepper');
+    const chatId = await store.createChat();
+    const message = { chatId, text: 'Tidy up', sendId: randomUUID() };
+    const asking = await store.startReply({ ...message, model: 'opus', effort: 'low' });
+    await store.appendReplyText(asking.replyId, 'I will remove the old list.');
+    const added = await store.addWaitingCommand({
+      chatId,
+      replyId: asking.replyId,
+      callId: 'call-1',
+      input: { ...commandInput, description: 'Remove the old list' },
+      command,
+      isSudo: false,
+      protectedService: null,
+      waitsBecause: 'delete',
+    });
+    if ('refused' in added) throw new Error(added.refused);
+    await store.markRunningRepliesInterrupted();
+
+    const model = createScriptedModel({ pieces: ['Removed'] });
+    const replies = createReplies({ store, model });
+    const replyId = await replies.approve({ ...added, chatId, alwaysAllow: false });
+    await vi.waitFor(
+      async () => expect((await store.readReply(replyId))?.status).toBe('done'),
+      3_000,
+    );
+    expect(model.calls).toMatchObject([{ model: 'opus', effort: 'low', sessionId: undefined }]);
+    expect(model.calls[0]?.text).toBe(`Lasting facts and decisions the user has saved:
+- My cat is called Pepper
+
+This chat goes on from these earlier messages:
+
+User: Tidy up
+
+You: I will remove the old list.
+
+The user's new message:
+
+${allowedText}`);
+    // The input the model is told is the one that was allowed, and the clock is the real one.
+    const input = JSON.parse(model.calls[0]?.text.split('may be added: ')[1] ?? '');
+    const use = { chatId, replyId, callId: 'call-2', input, now: new Date() };
+    expect(await store.useApproval(use)).toBe(true);
+  } finally {
+    await drop();
+  }
+});
+
 test('a clear waits for a start before it and is then refused', async () => {
   const store = createMemoryStore();
   store.makeSlow(50);
@@ -1350,7 +1542,10 @@ function expectLifecycleRules(store: MemoryStore) {
   expect(new Set(runningChats).size).toBe(runningChats.length);
 }
 
-/** Every finish follows its start, once, or twice when it is taken back, and a call stands where the text was when it started. */
+/**
+ * Every finish follows its start, once, or twice when it is taken back, and a call stands where the
+ * text was when it started.
+ */
 function expectToolCallRules(store: MemoryStore, saved: SavedReply) {
   const startedIds: string[] = [];
   const finishedStatuses = new Map<string, string>();

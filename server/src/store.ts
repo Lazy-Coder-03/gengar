@@ -39,6 +39,8 @@ export type ChatMessage = {
   createdAt: Date;
   /** In the order they were saved. */
   toolCalls: ToolCallSummary[];
+  /** The commands this reply asked for that the server itself decided on, oldest first. */
+  commands: Command[];
   /** The files sent with a user message, in the order they were saved. Empty on all others. */
   files: FileSummary[];
 };
@@ -95,6 +97,37 @@ export const TOOL_CALL_SUMMARY_COLUMNS = `
 
 /** Why a command waits for the user's decision. */
 export type WaitsBecause = 'sudo' | 'protected_service' | 'delete' | 'send' | 'asked_by_agent';
+
+export type Command = {
+  id: string;
+  /** The reply that asked for it. An allowed command is used by a later one. */
+  replyId: string;
+  command: string;
+  status: 'waiting' | 'allowed' | 'denied' | 'used' | 'always_allowed';
+  isSudo: boolean;
+  protectedService: string | null;
+  /** Null for a command that ran without asking. */
+  waitsBecause: WaitsBecause | null;
+  /** A sentence for the page. */
+  warning: string | null;
+  /** A sentence for the page. */
+  cannotRunBecause: string | null;
+  canAlwaysAllow: boolean;
+  explanation: string | null;
+  /** The tool call that used it. Null when it is not used, or when that call was never stored. */
+  usedByToolCallId: string | null;
+  createdAt: Date;
+  decidedAt: Date | null;
+};
+
+/** A command text that runs without asking, in every chat. */
+export type AllowedCommand = { id: string; command: string; createdAt: Date };
+
+/** A `Command` as the database gives it inside JSON. */
+type CommandRow = Omit<
+  Command,
+  'warning' | 'cannotRunBecause' | 'canAlwaysAllow' | 'createdAt' | 'decidedAt'
+> & { createdAt: string; decidedAt: string | null };
 
 type EventKind =
   'text' | 'tool_call_started' | 'tool_call_finished' | 'command_waiting' | 'finished';
@@ -278,6 +311,12 @@ export type Store = {
     }
   >;
   denyCommand(commandId: string, now: Date): Promise<void>;
+  /** Undefined when there is no such command. */
+  chatOfCommand(commandId: string): Promise<string | undefined>;
+  /** Oldest first. */
+  listAllowedCommands(): Promise<AllowedCommand[]>;
+  /** The command text waits again from now on. False when there is no such entry. */
+  removeAllowedCommand(allowedCommandId: string): Promise<boolean>;
   /** True when the user allowed this input in this chat a moment ago. Each approval counts once. */
   useApproval(input: {
     chatId: string;
@@ -603,7 +642,8 @@ export function createStore(pool: Pool): Store {
     async readChat(chatId) {
       const chat = await pool.query('select id from chats where id = $1', [chatId]);
       if (!chat.rows[0]) return undefined;
-      // One statement, so a reply's text, event number and tool calls are from the same moment.
+      // One statement, so a reply's text, event number, tool calls and commands are from the same
+      // moment.
       const messages = await pool.query(
         `select id, role, text, status, error, model, effort, cost_usd, input_tokens, output_tokens,
            cache_read_tokens, cache_write_tokens, context_use, send_id, created_at,
@@ -613,6 +653,20 @@ export function createStore(pool: Pool): Store {
               select ${TOOL_CALL_SUMMARY_COLUMNS} from tool_calls where reply_id = messages.id
             ) as summary
            ) as tool_calls,
+           (select coalesce(json_agg(json_build_object(
+              'id', id::text, 'replyId', reply_id::text, 'command', command, 'status', status,
+              'isSudo', is_sudo, 'protectedService', protected_service,
+              'waitsBecause', waits_because, 'explanation', explanation,
+              'usedByToolCallId', (
+                select tool_calls.id::text from tool_calls
+                where tool_calls.reply_id = used_by_reply_id 
+                  and tool_calls.call_id = used_by_call_id
+                order by tool_calls.id limit 1
+              ),
+              'createdAt', created_at, 'decidedAt', decided_at
+            ) order by id), '[]')
+            from commands where chat_id = $1 and reply_id = messages.id
+           ) as commands,
            (select coalesce(json_agg(json_build_object(
               'id', id::text, 'name', name, 'mediaType', media_type,
               'sizeBytes', octet_length(bytes)
@@ -645,6 +699,7 @@ export function createStore(pool: Pool): Store {
         sendId: row.send_id,
         createdAt: row.created_at,
         toolCalls: row.tool_calls,
+        commands: row.commands.map(shownCommand),
         files: row.files,
       }));
     },
@@ -792,6 +847,25 @@ export function createStore(pool: Pool): Store {
       throw commandDecidedError(commandId, rows[0].status);
     },
 
+    async chatOfCommand(commandId) {
+      const { rows } = await pool.query('select chat_id from commands where id = $1', [commandId]);
+      return rows[0]?.chat_id;
+    },
+
+    async listAllowedCommands() {
+      const { rows } = await pool.query(
+        'select id, command, created_at as "createdAt" from allowed_commands order by id',
+      );
+      return rows;
+    },
+
+    async removeAllowedCommand(allowedCommandId) {
+      const { rowCount } = await pool.query('delete from allowed_commands where id = $1', [
+        allowedCommandId,
+      ]);
+      return rowCount === 1;
+    },
+
     async useApproval({ chatId, replyId, callId, input, now }) {
       const comparedInput = withoutDescription(input);
       if (!isStoredUnchanged(comparedInput)) return false;
@@ -831,6 +905,22 @@ export function createStore(pool: Pool): Store {
       );
       return rowCount === 1;
     },
+  };
+}
+
+function shownCommand({ createdAt, decidedAt, ...row }: CommandRow): Command {
+  const { isSudo, protectedService } = row;
+  const warning =
+    protectedService === null
+      ? null
+      : `This command touches ${protectedService}, a protected service`;
+  return {
+    ...row,
+    warning,
+    cannotRunBecause: isSudo ? 'Gengar has no sudo helper yet' : null,
+    canAlwaysAllow: !isSudo && protectedService === null,
+    createdAt: new Date(createdAt),
+    decidedAt: decidedAt === null ? null : new Date(decidedAt),
   };
 }
 

@@ -531,6 +531,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       sendId: input.sendId,
       createdAt,
       toolCalls: [],
+      commands: [],
       files: [],
     },
     {
@@ -548,6 +549,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       sendId: null,
       createdAt,
       toolCalls: [],
+      commands: [],
       files: [],
     },
   ]);
@@ -2407,6 +2409,129 @@ databaseTest('always allow keeps a long command once', async () => {
   }
   expect((await readAllTables()).allowedCommands).toMatchObject([{ command }]);
   expect(await store.useAllowedCommand(use)).toBe(true);
+});
+
+databaseTest('always allow is listed and undone', async () => {
+  expect(await store.listAllowedCommands()).toEqual([]);
+  const { commandId } = await waitingCommand();
+  await store.allowCommand({ commandId, alwaysAllow: true, now: decisionTime });
+  const other = await waitingCommand({ input: { command: 'rm b.txt' }, command: 'rm b.txt' });
+  await store.allowCommand({ ...other, alwaysAllow: true, now: decisionTime });
+  // A changed row lies after the others, so the list is not in order by chance.
+  await pool.query("update allowed_commands set created_at = now() where command = 'rm old.txt'");
+  const [first, second, ...rest] = await store.listAllowedCommands();
+  expect(first).toEqual({
+    id: expect.any(String),
+    command: 'rm old.txt',
+    createdAt: expect.any(Date),
+  });
+  expect(second?.command).toBe('rm b.txt');
+  expect(rest).toEqual([]);
+
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  const use = { chatId, replyId, callId: 'call-2', input: commandInput, command: 'rm old.txt' };
+  expect(await store.useAllowedCommand(use)).toBe(true);
+  expect(await store.removeAllowedCommand(first?.id ?? '')).toBe(true);
+  expect(await store.useAllowedCommand(use)).toBe(false);
+  expect(await store.listAllowedCommands()).toEqual([second]);
+  expect(await store.removeAllowedCommand(first?.id ?? '')).toBe(false);
+});
+
+databaseTest('a read chat holds its commands', async () => {
+  const chatId = await store.createChat();
+  const askingId = await startReplyIn(chatId);
+  const longCommand = `rm ${'x'.repeat(SHOWN_CHARACTERS)}`;
+  const request = { ...commandIn(chatId, askingId), input: { command: longCommand } };
+  const allowedId = await addWaiting({ ...request, command: longCommand });
+  const sudoId = await addWaiting({ ...request, ...sudoRequest });
+  const protectedId = await addWaiting({ ...request, ...protectedRequest });
+  // The same call id in the reply that asked is another step.
+  const step = { name: 'Bash', input: request.input, textPosition: 0, callId: 'call-2' };
+  await store.startToolCall({ ...step, replyId: askingId });
+  await store.finishReply({ replyId: askingId, status: 'done' });
+  await store.denyCommand(protectedId, decisionTime);
+  async function readCommands() {
+    const messages = (await store.readChat(chatId)) ?? [];
+    return messages.map((message) => message.commands);
+  }
+
+  const waiting = {
+    id: allowedId,
+    replyId: askingId,
+    command: longCommand,
+    status: 'waiting',
+    isSudo: false,
+    protectedService: null,
+    waitsBecause: 'delete',
+    warning: null,
+    cannotRunBecause: null,
+    canAlwaysAllow: true,
+    explanation: null,
+    usedByToolCallId: null,
+    createdAt: (await readCommand(allowedId)).created_at,
+    decidedAt: null,
+  };
+  const others = [
+    {
+      ...waiting,
+      id: sudoId,
+      command: 'sudo reboot',
+      isSudo: true,
+      waitsBecause: 'sudo',
+      cannotRunBecause: 'Gengar has no sudo helper yet',
+      canAlwaysAllow: false,
+      createdAt: (await readCommand(sudoId)).created_at,
+    },
+    {
+      ...waiting,
+      id: protectedId,
+      command: 'docker stop n8n',
+      status: 'denied',
+      protectedService: 'n8n',
+      waitsBecause: 'protected_service',
+      warning: 'This command touches n8n, a protected service',
+      canAlwaysAllow: false,
+      createdAt: (await readCommand(protectedId)).created_at,
+      decidedAt: decisionTime,
+    },
+  ];
+  expect(await readCommands()).toEqual([[], [waiting, ...others]]);
+
+  const decision = { commandId: allowedId, alwaysAllow: true, now: decisionTime };
+  const { replyId } = await store.allowCommand(decision);
+  const allowed = { ...waiting, status: 'allowed', decidedAt: decisionTime };
+  expect(await readCommands()).toEqual([[], [allowed, ...others], []]);
+
+  const use = { chatId, replyId, callId: 'call-2', input: request.input, now: decisionTime };
+  expect(await store.useApproval(use)).toBe(true);
+  const used = { ...allowed, status: 'used' };
+  expect(await readCommands()).toEqual([[], [used, ...others], []]);
+
+  // Another step of the reply, which used nothing.
+  await store.startToolCall({ ...step, replyId, callId: 'call-1' });
+  const { toolCallId } = await store.startToolCall({ ...step, replyId });
+  await store.useAllowedCommand({ ...use, callId: 'call-3', command: longCommand });
+  const alwaysAllowed = {
+    ...waiting,
+    id: expect.any(String),
+    replyId,
+    status: 'always_allowed',
+    waitsBecause: null,
+    createdAt: expect.any(Date),
+  };
+  expect(await readCommands()).toEqual([
+    [],
+    [{ ...used, usedByToolCallId: toolCallId }, ...others],
+    [alwaysAllowed],
+  ]);
+});
+
+databaseTest('the chat of a command is found by its id', async () => {
+  await store.createChat();
+  const { chatId, commandId } = await waitingCommand();
+  expect(await store.chatOfCommand(commandId)).toBe(chatId);
+  expect(await store.chatOfCommand('999')).toBeUndefined();
 });
 
 databaseTest('denying a command turns only a waiting one to denied', async () => {

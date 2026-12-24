@@ -830,6 +830,7 @@ function openWithOneReply() {
   const replies: Replies = {
     start: async () => '1',
     compact: async () => '1',
+    approve: async () => '1',
     clear: async () => {},
     stop: async () => true,
     subscribe: (_id, listener) => {
