@@ -245,10 +245,10 @@ describe('where it is cut', () => {
 
   test('after a long word was let out at once, the next words flow on', () => {
     const drawings = play([
-      { at: 0, text: 'a'.repeat(3000) },
-      { at: 1000, text: ' and more ' },
+      { at: 0, text: 'a'.repeat(800) },
+      { at: 930, text: ' and more ' },
     ]);
-    expect(drawings.at(-1)?.at).toBeLessThanOrEqual(1200);
+    expect(drawings.at(-1)?.at).toBeLessThanOrEqual(1000);
   });
 
   test('half of a character at the end of a group is not shown', () => {

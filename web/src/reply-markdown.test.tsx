@@ -572,10 +572,12 @@ describe('words that flow', () => {
   test.each([
     ['the language of a code block is not its text', '```js\n', 'js x', ['js x\n']],
     ['a word of a bare address comes again after it', 'b www.a.example ', 'a now', ['a now']],
+    ['the same after a bracket that is not closed', '[b www.a.example ', 'a now', ['a now']],
     ['a heading that no Markdown holds', 'a[^1]\n\n', '[^1]: Fog', ['Fog ']],
     ['a sign that is no name', 'a ', '&foo; b', ['&foo; b']],
     ['a line break in inline code', 'a ', '`b\nc`', ['b c']],
     ['two pieces that are the same', 'ab\n\n', 'ab', ['ab']],
+    ['the end of a piece and the next piece', 'a', ' b\n\nc d', ['b', 'c d']],
     ['the rows of a table', '| a |\n|---|\n', '| b |\n', ['b']],
   ])('only new words fade: %s', (_, read, added, expected) => {
     const props = { ...flowing, readLength: read.length };

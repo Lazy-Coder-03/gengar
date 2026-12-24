@@ -104,8 +104,10 @@ function Pieces({ text, newFrom }: NewWords) {
     // Between two pieces are only blank lines.
     const start = text.indexOf(piece, end);
     end = start + piece.length;
-    const newInPiece = newFrom.filter((from) => from >= start && from < end);
+    const newInPiece = newFrom.filter((from) => from > start && from < end);
     const newFromStart = newInPiece.map((from) => from - start);
+    // All of the text after the first new word is new.
+    if ((newFrom[0] ?? Infinity) <= start) newFromStart.unshift(0);
     return (
       // biome-ignore lint/suspicious/noArrayIndexKey: a piece keeps its place while the text grows.
       <Fragment key={index}>
