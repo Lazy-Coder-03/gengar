@@ -436,7 +436,11 @@ const commandInput = { command: 'ls /srv/notes', description: 'List the notes' }
 
 /** What the agent's hook answers to one tool call. */
 async function hookAnswer(commandGate?: CommandGate, toolName = 'Bash') {
-  const hook = commandOptions(commandGate).hooks?.PreToolUse?.[0]?.hooks[0];
+  return hookAnswerFrom(commandOptions(commandGate), toolName);
+}
+
+async function hookAnswerFrom(options: Options | undefined, toolName = 'Bash') {
+  const hook = options?.hooks?.PreToolUse?.[0]?.hooks[0];
   if (hook === undefined) throw new Error('There is no hook');
   const answer = await hook(
     {
@@ -454,6 +458,14 @@ async function hookAnswer(commandGate?: CommandGate, toolName = 'Bash') {
   // As the agent gets it: without the members that are undefined.
   return JSON.parse(JSON.stringify(answer));
 }
+
+test("a reply's own gate decides about its commands", async () => {
+  const { query, optionsSeen } = createFakeQuery(async function* () {});
+  const gate = gateWith();
+  await readReply(agentModelWith(query, { commands }), callWith({ commandGate: gate }));
+  await hookAnswerFrom(optionsSeen[0]);
+  expect(gate.before).toHaveBeenCalledExactlyOnceWith({ callId: 'call-1', input: commandInput });
+});
 
 function denial(reason: unknown) {
   return {
