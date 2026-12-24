@@ -3061,14 +3061,57 @@ test('a first message accepted after the owner left tells that the chat list cha
   expect(chat.onChatCreated).not.toHaveBeenCalled();
 });
 
-test('a later message accepted after the owner left changes no chat list', async () => {
+test('an accepted message tells that the list changed, also after leaving', async () => {
   const chat = await openLoaded('7');
   chat.type('Leeks?');
   await chat.send();
-  chat.goTo('8');
-  await server.sendMessage.answer(ok('2'));
+  // The server takes a chat out of the archive only once it has the message.
   expect(chat.onChatListChanged).not.toHaveBeenCalled();
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.onChatListChanged).toHaveBeenCalledTimes(1);
+
+  emit(({ onFinished }) => onFinished({ status: 'done', saved: true }));
+  chat.type('And onions?');
+  await chat.send();
+  chat.goTo('8');
+  await server.sendMessage.answer(ok('4'));
+  expect(chat.onChatListChanged).toHaveBeenCalledTimes(2);
 });
+
+test.each([noConnection, loginEnded, refused(400, 'Refused'), refused(409, 'Refused')])(
+  'a refused message tells nothing: %j',
+  async (answer) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send();
+    await server.sendMessage.answer(answer);
+    if (server.readChat.waiting.length > 0) await server.readChat.answer(ok([]));
+    expect(chat.onChatListChanged).not.toHaveBeenCalled();
+  },
+);
+
+test('a message that arrived without its answer tells that the list changed', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  expect(chat.onChatListChanged).not.toHaveBeenCalled();
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Soup.', 'done')]));
+  expect(chat.onChatListChanged).toHaveBeenCalledTimes(1);
+});
+
+test.each(['here', 'at another chat'])(
+  'a 409 for a message that did arrive tells that the list changed, with the owner %s',
+  async (place) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send();
+    await server.sendMessage.answer(refused(409, 'any sentence'));
+    if (place === 'at another chat') chat.goTo('8');
+    await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Soup.', 'done')]));
+    expect(chat.onChatListChanged).toHaveBeenCalledTimes(1);
+  },
+);
 
 test('a chat left while a refusal is looked at does not follow its reply', async () => {
   const chat = await openLoaded('7');
