@@ -33,8 +33,8 @@ const missing: Answer<never> = {
 
 const createdAt = '2026-01-05T09:30:00.000Z';
 const chats: ChatSummary[] = [
-  { id: '1', firstWords: 'Repot the fern', createdAt },
-  { id: '2', firstWords: 'Build a kite', createdAt },
+  { id: '1', title: null, firstWords: 'Repot the fern', createdAt, archivedAt: null },
+  { id: '2', title: null, firstWords: 'Build a kite', createdAt, archivedAt: null },
 ];
 
 const reload = vi.fn();
@@ -106,6 +106,8 @@ function fakeApi() {
       ok([message('user', `Question ${chatId}`), message('assistant', `Answer ${chatId}`)]),
     ),
     createChat: vi.fn<Api['createChat']>(async () => ok('3')),
+    archiveChat: vi.fn<Api['archiveChat']>(async () => ok(undefined)),
+    unarchiveChat: vi.fn<Api['unarchiveChat']>(async () => ok(undefined)),
     sendMessage: vi.fn<Api['sendMessage']>(async () => ok('30')),
     stopReply: vi.fn<Api['stopReply']>(async () => ok(undefined)),
     decideCommand: vi.fn<Api['decideCommand']>(async () => ok(undefined)),
@@ -299,16 +301,27 @@ test('a first message accepted after the owner left loads the chat list again', 
   expect(document.location.pathname).toBe('/chats/2');
 });
 
-test('the title is the first message, cut as the list cuts it, until the list has it', async () => {
+test('the bar names the chat by its first message until the list has it', async () => {
   // Emoji count as one character each on the server.
   const text = `${'🥕'.repeat(79)}bcd`;
   await openPage();
   await sendText(text);
-  expect(title()).toBe(`${'🥕'.repeat(79)}b`);
+  expect(title()).toBe(`${'🥕'.repeat(79)}b…`);
 
-  api.listChats.mockResolvedValue(ok([{ id: '3', firstWords: 'From the list', createdAt }]));
+  const listed = { id: '3', title: 'From the list', firstWords: text, createdAt, archivedAt: null };
+  api.listChats.mockResolvedValue(ok([listed]));
   await openDrawer();
   expect(title()).toBe('From the list');
+});
+
+test('an archived chat opened by its address is named by its title and is in no row', async () => {
+  const archivedAt = '2026-01-06T09:30:00.000Z';
+  const archived = { id: '1', title: 'Fern care', firstWords: 'Repot', createdAt, archivedAt };
+  api.listChats.mockResolvedValue(ok([archived]));
+  await openPage('/chats/1');
+  expect(title()).toBe('Fern care');
+  expect(screen.queryByRole('link', { name: /Fern care/ })).toBeNull();
+  expect(screen.getByText('Question 1')).toBeDefined();
 });
 
 test('a chat that is not loaded or does not exist is headed Chat', async () => {

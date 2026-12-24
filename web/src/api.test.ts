@@ -47,8 +47,10 @@ function rejectOnAbort(signal: AbortSignal | null | undefined): Promise<never> {
 
 const chat: ChatSummary = {
   id: '7',
+  title: 'Leek supper',
   firstWords: 'What can I cook',
   createdAt: '2026-01-05T09:30:00.000Z',
+  archivedAt: null,
 };
 const message: ChatMessage = {
   id: '2',
@@ -124,6 +126,30 @@ test.each(routes)('$name calls its route without a body', async (route) => {
   });
   expect(options?.body).toBeUndefined();
   expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+const moves = [
+  { name: 'archiveChat', move: 'archive' },
+  { name: 'unarchiveChat', move: 'unarchive' },
+] as const;
+
+test.each(moves)('archive and put back answer without a value: $name', async ({ name, move }) => {
+  answerWith(204);
+  expect(await createApi()[name]('7')).toEqual({ ok: true, value: undefined });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe(`/api/chats/7/${move}`);
+  expect(options?.method).toBe('POST');
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test.each(moves)('an answer with a body is not taken for done: $name', async ({ name }) => {
+  answerWith(200, { ok: true });
+  expect(await createApi()[name]('7')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
 });
 
 test('sendMessage sends the text and its sendId as JSON', async () => {

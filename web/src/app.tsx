@@ -2,6 +2,7 @@ import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'r
 import { flushSync } from 'react-dom';
 import { useChatAddress } from './chat-address.ts';
 import { ChatList, ChatListDrawer } from './chat-list.tsx';
+import { firstWordsOf, ownName } from './chat-name.ts';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
 import { useLoadedChats } from './loaded-chats.ts';
@@ -14,9 +15,6 @@ import { useChat } from './use-chat.ts';
 
 // From this width the page has its desktop layout.
 const WIDE = '(min-width: 900px)';
-
-// The server cuts the first words of the chat list to this length.
-const LONGEST_FIRST_WORDS = 80;
 
 // Within this time after a reply's end all its words are on screen.
 const LAST_WORDS_MILLISECONDS = 500;
@@ -153,7 +151,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     return <ChatState key="state" state={state} onRetry={retryLoad} onNewChat={startNewChat} />;
   }
 
-  const listedChat = list.chats.find(({ id }) => id === chatId);
+  // An archived chat is in no row of the list, but it still opens by its address.
+  const listedChat = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
+  // Until the list has the chat, its first message names it.
+  const firstMessage = chat.messages.find(({ role }) => role === 'user');
+  const namedBy = listedChat ?? { title: null, firstWords: firstWordsOf(firstMessage?.text ?? '') };
   // While the page reloads for a new login, no failure is shown.
   let listStatus = list.status;
   if (login.isReloading && listStatus === 'failed') listStatus = 'loading';
@@ -172,7 +174,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   return (
     <>
       <Frame
-        title={listedChat?.firstWords ?? firstWords(chat.messages)}
+        title={ownName(namedBy)}
         isNewChat={chatId === undefined}
         announcement={chat.announcement}
         chatListColumn={chatList}
@@ -200,15 +202,6 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       </ChatListDrawer>
     </>
   );
-}
-
-/** The title until the list has the chat, cut as the list does it, so that it does not change then. */
-function firstWords(messages: ShownMessage[]) {
-  const first = messages.find(({ role }) => role === 'user');
-  if (!first) return undefined;
-  // The server counts characters, of which an emoji is one with a length of two.
-  const characters = [...first.text.slice(0, 2 * LONGEST_FIRST_WORDS)];
-  return characters.slice(0, LONGEST_FIRST_WORDS).join('');
 }
 
 type ReplyProps = {
