@@ -87,6 +87,9 @@ describe('commands that wait', () => {
     'git>git.log clean -fd',
     'git &>git.log clean -fd',
     'git < /dev/null clean -fd',
+    'git {clean,-fd}',
+    '{git,clean,-fd}',
+    'sh -c"rm notes.md"',
   ])('delete: %s', (command) => {
     expect(kindOfCommand(command)).toStrictEqual({
       isSudo: false,
@@ -156,9 +159,13 @@ describe('commands that wait', () => {
   test.each([
     ['sudo', '# old\\\nsudo ls'],
     ['protected_service', '# old\\\ndocker ps'],
+    ['sudo', '# old\\\ns\\udo ls'],
+    ['protected_service', '# old\\\ndock\\er ps'],
     ['delete', '# old\\\nrm notes.md'],
+    ['delete', '# old\\\nr\\m notes.md'],
     ['delete', '# old\\\ngit clean -fd'],
     ['send', '# old\\\nmail someone@example.com'],
+    ['send', '# old\\\nma\\il someone@example.com'],
   ])('%s, after a comment: %j', (waitsBecause, command) => {
     expect(kindOfCommand(command).waitsBecause).toBe(waitsBecause);
   });

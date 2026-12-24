@@ -24,8 +24,9 @@ export function kindOfCommand(command: string): {
   waitsBecause: 'sudo' | 'protected_service' | 'delete' | 'send' | null;
 } {
   // The shell runs `r\m` as `rm`. The text as written counts too, since removing quotes can join
-  // words that were apart.
-  const texts = [command, withoutQuotes(command)];
+  // words that were apart. A backslash at a line end joins two lines, but not after a comment.
+  const joinedLines = command.replaceAll('\\\n', '');
+  const texts = [command, withoutQuotes(command), withoutQuotes(joinedLines)];
   const isSudo = texts.some((text) => SUDO_WORD.test(text));
   const lowerCaseTexts = texts.map((text) => text.toLowerCase());
   const protectedService =
@@ -43,13 +44,14 @@ export function kindOfCommand(command: string): {
   return { isSudo, protectedService, waitsBecause: null };
 }
 
-/** The text without quotes, the `$` of `$'...'`, backslashes, and line ends after a backslash. */
-function withoutQuotes(command: string): string {
-  return command.replace(/\\\n?|\$?["']/g, '');
+/** The text without quotes, the `$` of `$'...'`, and backslashes. */
+function withoutQuotes(text: string): string {
+  return text.replace(/\\|\$?["']/g, '');
 }
 
 function hasGitClean(text: string): boolean {
-  if (/\bgit\s+clean\b/i.test(text)) return true;
+  // Anything but a word between the two also finds `{git,clean,-fd}`.
+  if (/\bgit\W+clean\b/i.test(text)) return true;
 
   // An option such as `-C <folder>`, or a redirection, can stand between the two words. Two
   // searches instead of one pattern, which would read the rest of the text again for every `git`.
