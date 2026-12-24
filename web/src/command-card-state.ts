@@ -27,11 +27,11 @@ export function allowBlockedSentence(input: AllowInput): string | undefined {
 export function whyItWaits(waitsBecause: string | null): string | undefined {
   switch (waitsBecause) {
     case 'delete':
-      return 'It waits because it may delete files or lose work.';
+      return 'It waits because it may delete files or lose work. It may do more than that.';
     case 'send':
       return 'It waits because it may send mail.';
     case 'sudo':
-      return 'It waits because it asks for administrator rights.';
+      return 'It waits because it asks for administrator rights. It may do more than that.';
     case 'asked_by_agent':
       return 'It waits because Gengar’s own check left the decision to you.';
     case 'protected_service': // the card's warning says it
@@ -93,7 +93,7 @@ export function decidedLine(
 
 function usedOutcome(usedBy: ToolCall | undefined, isReplyRunning: boolean): string {
   if (usedBy?.status === 'done') return 'It ran.';
-  if (usedBy?.status === 'failed') return 'It failed, and may not have run at all.';
+  if (usedBy?.status === 'failed') return 'It failed. It may have run in part, or not at all.';
   // A step still running after its reply has ended was cut off.
   if (usedBy?.status === 'running' && isReplyRunning) return 'Gengar is working on it.';
   return 'It is not known whether it ran.';

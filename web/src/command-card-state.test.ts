@@ -119,9 +119,9 @@ test.each([
 );
 
 test.each([
-  ['delete', 'It waits because it may delete files or lose work.'],
+  ['delete', 'It waits because it may delete files or lose work. It may do more than that.'],
   ['send', 'It waits because it may send mail.'],
-  ['sudo', 'It waits because it asks for administrator rights.'],
+  ['sudo', 'It waits because it asks for administrator rights. It may do more than that.'],
   ['asked_by_agent', 'It waits because Gengar’s own check left the decision to you.'],
   ['protected_service', undefined],
   [null, undefined],
@@ -171,8 +171,8 @@ test.each([
   ['used', 'running', NO_REPLY_RUNS, ALLOWED, NOT_KNOWN],
   ['used', 'done', NO_REPLY_RUNS, ALLOWED, 'It ran.'],
   ['used', 'done', REPLY_RUNS, ALLOWED, 'It ran.'],
-  ['used', 'failed', NO_REPLY_RUNS, ALLOWED, 'It failed, and may not have run at all.'],
-  ['used', 'failed', REPLY_RUNS, ALLOWED, 'It failed, and may not have run at all.'],
+  ['used', 'failed', NO_REPLY_RUNS, ALLOWED, 'It failed. It may have run in part, or not at all.'],
+  ['used', 'failed', REPLY_RUNS, ALLOWED, 'It failed. It may have run in part, or not at all.'],
   ['used', 'interrupted', REPLY_RUNS, ALLOWED, NOT_KNOWN],
   ['used', 'taken_back', NO_REPLY_RUNS, ALLOWED, NOT_KNOWN],
   ['used', 'queued', REPLY_RUNS, ALLOWED, NOT_KNOWN],
