@@ -48,7 +48,8 @@ export function markdownPieces(text: string): string[] {
     // The address of a link or a footnote is used anywhere in the text, so it has to stay whole.
     if (line.includes(']:')) return [text];
 
-    const marker = listMarker.exec(line)?.[0];
+    const isDividingLine = isDivider(line);
+    const marker = isDividingLine ? undefined : listMarker.exec(line)?.[0];
     const isIndented = /^[ \t]/.test(line);
     // A list goes on over a blank line with its next item.
     if (isAfterBlank && !isIndented && !(marker && hasList) && start > pieceStart) {
@@ -89,6 +90,7 @@ export function markdownPieces(text: string): string[] {
       hasList = true;
     } else if (!isIndented) {
       itemIndentation = undefined;
+      if (isDividingLine) hasList = false;
     }
   }
   const rest = text.slice(pieceStart);
@@ -96,6 +98,11 @@ export function markdownPieces(text: string): string[] {
   if (hasUnreadLines && rest.includes(']:')) return [text];
   pieces.push(rest);
   return pieces;
+}
+
+// `- - -` begins like a list item.
+function isDivider(line: string): boolean {
+  return /^(?:-{3,}|\*{3,}|_{3,})$/.test(line.replace(/[ \t]/g, ''));
 }
 
 // A tab goes on to the next multiple of four.
