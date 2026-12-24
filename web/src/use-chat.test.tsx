@@ -1424,6 +1424,24 @@ test('a first message on its way goes with its made chat deleted here', async ()
   expect(second?.[2]).not.toBe(first?.[2]);
 });
 
+test('the same message can be sent again after its chat was deleted', async () => {
+  const chat = await sendFirstMessage();
+  const sendId = server.sendMessage.ask.mock.calls[0]?.[2];
+  act(() => chat.now.dropDeletedChat('9'));
+  // Another tab had taken the message over, with its id.
+  changeElsewhere('new', { text: 'Leeks?', sendId });
+  await chat.send();
+  await server.createChat.answer(ok('10'));
+  expect(server.sendMessage.ask.mock.calls[1]).toEqual(['10', 'Leeks?', sendId]);
+
+  // The dropped one is answered first, and still counts no more.
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.onChatCreated).not.toHaveBeenCalled();
+  expect(chat.now.phase).toBe('sending');
+  await server.sendMessage.answer(ok('4'));
+  expect(chat.onChatCreated.mock.calls).toEqual([['10']]);
+});
+
 test('a joined text that is being checked is not sent to its made chat deleted here', async () => {
   const parts = [{ text: 'Leeks?', sendId: 'send-0' }, { text: 'Rice?' }];
   createDrafts().write('new', { text: 'Leeks?\nRice?', parts, chatId: '9' });

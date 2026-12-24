@@ -200,8 +200,10 @@ function createChatVisit(
   // Another tab emptied the box: the text was sent or cleared there, or its chat was found gone.
   let isTextClearedElsewhere = false;
   let lastSendIdTried: string | undefined;
-  // Messages that went with their chat, which was deleted here before their answer came.
-  const droppedSendIds = new Set<string>();
+  // Counts the sends, because a message that is sent again keeps its sendId.
+  let sendNumber = 0;
+  // Sends that went with their chat, which was deleted here before their answer came.
+  const droppedSends = new Set<number>();
   // Each text tried and not known to have arrived. Typed again, it is still the same message.
   const triedSendIds = new Map<string, string>();
   // A message may have arrived, or a command changed, that no load has shown yet.
@@ -404,7 +406,7 @@ function createChatVisit(
     const isMadeChat = draftKey === NEW_CHAT && deletedChatId === chatId;
     const isOnItsWay = isMadeChat && screen.phase === 'sending';
     if (isOnItsWay && lastSendIdTried !== undefined) {
-      droppedSendIds.add(lastSendIdTried);
+      droppedSends.add(sendNumber);
       forgetSentText(lastSendIdTried);
       change({ phase: 'idle', messages: [], arrivingKeys: [], text: draft.text });
     }
@@ -901,6 +903,8 @@ function createChatVisit(
     const { text } = draft;
     const sendId = draft.sendId ?? latestOptions.current.newSendId();
     lastSendIdTried = sendId;
+    sendNumber += 1;
+    const thisSend = sendNumber;
     // The server knows a repeated message only within its chat.
     if (draftKey === NEW_CHAT) {
       chatId = drafts.madeChat(sendId) ?? chatId;
@@ -927,33 +931,33 @@ function createChatVisit(
     // The server knows a joined text by its own sendId only, and would store that part twice.
     if (draft.parts) {
       const read = await api.readChat(chatId);
-      if (isSendOver(sendId)) return;
+      if (isSendOver(thisSend)) return;
       if (!read.ok) {
         handleNotSent(read.failure, sendId, chatId);
         return;
       }
       if (withoutArrived(draft, sendIdsOf(read.value)) !== draft) {
-        await handleConflict(chatId, { text: PART_ARRIVED }, sendId);
+        await handleConflict(chatId, { text: PART_ARRIVED }, sendId, thisSend);
         return;
       }
     }
     const answer = await api.sendMessage(chatId, text, sendId);
-    if (isSendOver(sendId)) return;
+    if (isSendOver(thisSend)) return;
     if (answer.ok) {
       handleAccepted(chatId, sendId, answer.value);
       return;
     }
     const { failure } = answer;
     if (failure.kind === 'refused' && failure.status === 409 && isOnScreen) {
-      await handleConflict(chatId, refusalNotice(failure.sentence), sendId);
+      await handleConflict(chatId, refusalNotice(failure.sentence), sendId, thisSend);
       return;
     }
     handleNotSent(failure, sendId, chatId);
   }
 
   /** During any request of a send its chat can turn out gone, or be deleted here. */
-  function isSendOver(sendId: string) {
-    return isGone(screen) || droppedSendIds.has(sendId);
+  function isSendOver(thisSend: number) {
+    return isGone(screen) || droppedSends.has(thisSend);
   }
 
   /** The message stands in the chat from the press. The draft keeps it until the server has it. */
@@ -1078,10 +1082,10 @@ function createChatVisit(
   }
 
   /** Only the loaded chat tells whether a running reply is the cause. */
-  async function handleConflict(sentTo: string, notice: Notice, sendId: string) {
+  async function handleConflict(sentTo: string, notice: Notice, sendId: string, thisSend: number) {
     const thisLoad = loadNumber;
     const answer = await api.readChat(sentTo);
-    if (isSendOver(sendId)) return;
+    if (isSendOver(thisSend)) return;
     if (!answer.ok && isChatGone(answer.failure)) {
       handleNotSent(answer.failure, sendId, sentTo);
       return;
