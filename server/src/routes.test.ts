@@ -1761,7 +1761,7 @@ databaseTest('a decision that is refused', async () => {
   const credit = { ...enoughCredit, whyUsedUp: async () => usedUp };
   const { app } = open(model, () => whyNotSent, credit);
   const chatId = await createChat(app);
-  const plainId = await addWaiting(chatId, 'rm old.txt');
+  const ordinaryId = await addWaiting(chatId, 'rm old.txt');
   const sudoId = await addWaiting(chatId, 'sudo rm old.txt', { isSudo: true });
   const serviceId = await addWaiting(chatId, 'docker rm web', { protectedService: 'docker' });
   const before = await store.readChat(chatId);
@@ -1793,7 +1793,7 @@ databaseTest('a decision that is refused', async () => {
   ];
   const notADecision =
     'A decision must be { decision, alwaysAllow? }: a decision of allow or deny, and an alwaysAllow of true or false, which only goes with allow';
-  for (const body of wrongBodies) await expectRefused(plainId, body, 400, notADecision);
+  for (const body of wrongBodies) await expectRefused(ordinaryId, body, 400, notADecision);
 
   await expectRefused('999', allow, 404, 'This command does not exist');
   await expectRefused('999', { decision: 'deny' }, 404, 'This command does not exist');
@@ -1805,9 +1805,9 @@ databaseTest('a decision that is refused', async () => {
   await expectRefused(serviceId, allowAlways, 409, notAlways);
 
   usedUp = 'Used up';
-  await expectRefused(plainId, allow, 402, 'Used up');
+  await expectRefused(ordinaryId, allow, 402, 'Used up');
   whyNotSent = 'There is no key yet';
-  await expectRefused(plainId, allow, 503, 'There is no key yet');
+  await expectRefused(ordinaryId, allow, 503, 'There is no key yet');
   expect(model.calls).toHaveLength(0);
 
   // Denying calls no model, so neither refusal holds for it.
