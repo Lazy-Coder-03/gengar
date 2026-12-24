@@ -1,5 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createCommandGate } from './command-gate.ts';
+import { applyMigrations } from './migrate.ts';
+import { createStore } from './store.ts';
+import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
+
+const url = testDatabaseUrlFrom(process.env);
+const databaseTest = test.skipIf(url === undefined);
 
 // Every command here is only read as text. No test runs one.
 
@@ -259,4 +266,44 @@ describe('every doubt is a no', () => {
     expect(sentence).toContain('Nothing was stored for a decision.');
     expectNoStoreCall(store);
   });
+});
+
+databaseTest('with the real store, an allowed command runs once and then waits again', async () => {
+  const { pool, drop } = await createTestSchema(url ?? '');
+  try {
+    await applyMigrations(pool);
+    const store = createStore(pool);
+    const chatId = await store.createChat();
+    const asking = await store.startReply({
+      chatId,
+      text: 'Delete my notes',
+      sendId: randomUUID(),
+      model: 'sonnet',
+      effort: 'medium',
+    });
+    const input = { command: 'rm notes.md', description: 'Delete the notes', timeout: 1000 };
+    const askingGate = createCommandGate({
+      store,
+      chatId,
+      replyId: asking.replyId,
+      now: () => now,
+    });
+    expect(await askingGate.before({ callId, input })).toStrictEqual({ verdict: 'wait' });
+    await askingGate.wait({ callId, input });
+    await store.finishReply({ replyId: asking.replyId, status: 'done' });
+
+    const { rows } = await pool.query('select id, waits_because from commands');
+    expect(rows).toEqual([{ id: expect.any(String), waits_because: 'delete' }]);
+    const commandId = rows[0].id;
+    const { replyId } = await store.allowCommand({ commandId, chatId, alwaysAllow: false, now });
+
+    const gate = createCommandGate({ store, chatId, replyId, now: () => now });
+    const reworded = { ...input, description: 'Remove the notes' };
+    expect(await gate.before({ callId: 'call-2', input: reworded })).toStrictEqual({
+      verdict: 'run',
+    });
+    expect(await gate.before({ callId: 'call-3', input })).toStrictEqual({ verdict: 'wait' });
+  } finally {
+    await drop();
+  }
 });
