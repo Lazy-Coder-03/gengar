@@ -1,0 +1,71 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+
+// jsdom has no layout, so these read the stylesheets themselves.
+function readStylesheet(name: string): string {
+  return readFileSync(join(import.meta.dirname, name), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ');
+}
+
+const waiting = readStylesheet('command-card.css');
+const decided = readStylesheet('decided-command.css');
+
+// What the first rule written with exactly this selector declares.
+function declared(stylesheet: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(stylesheet)?.[1] ?? '';
+}
+
+const CARDS = [
+  ['command-card', waiting],
+  ['decided-command', decided],
+] as const;
+
+test.each(CARDS)('%s takes its colours from the tokens', (_, stylesheet) => {
+  const colours = [...stylesheet.matchAll(/[ ;{](?:color|background(?:-color)?): ([^;]*);/g)];
+  expect(colours.length).toBeGreaterThan(0);
+  for (const [, value] of colours)
+    expect(value).toMatch(/^(?:var\(--color-[a-z-]+\)|transparent)$/);
+  expect(stylesheet).not.toMatch(/#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch|color-mix)\(/i);
+});
+
+// The token is 0 ms with reduced motion. A slide would carry Allow under a finger.
+test.each(CARDS)('%s fades in at its full height, and nothing slides', (name, stylesheet) => {
+  expect(declared(stylesheet, `.${name}`)).toContain(
+    `animation: ${name}-fade var(--motion-feedback);`,
+  );
+  expect(stylesheet).toContain(`@keyframes ${name}-fade { from { opacity: 0; } }`);
+  expect(stylesheet.match(/@keyframes/g)).toHaveLength(1);
+  expect(stylesheet).not.toMatch(/transform|translate|grid-template-rows|max-height/);
+});
+
+test.each(CARDS)('the parts of %s stand 12 px apart', (name, stylesheet) => {
+  expect(declared(stylesheet, `.${name}`)).toContain('gap: var(--space-12);');
+});
+
+test('the buttons stand 16 px under what is above them', () => {
+  expect(declared(waiting, '.command-card > .decision-buttons')).toContain(
+    'margin-top: var(--space-4);',
+  );
+});
+
+test('the warning and the notice are in danger', () => {
+  const shared = declared(waiting, '.command-card-warning, .command-card-notice');
+  expect(shared).toContain('color: var(--color-danger);');
+  expect(declared(waiting, '.command-card-warning')).toContain('font-weight: 500;');
+});
+
+test('what was decided is heavier than what came of it, and its warning is quiet', () => {
+  expect(declared(decided, '.decided-command-heading')).toContain('font: var(--font-body);');
+  expect(declared(decided, '.decided-command-decision')).toContain('font-weight: 700;');
+  expect(declared(decided, '.decided-command-warning')).toContain(
+    'color: var(--color-text-muted);',
+  );
+  expect(decided).not.toContain('--color-danger');
+});
+
+test('the line of the explanation is 44 px high', () => {
+  expect(declared(decided, '.decided-command-explanation-line')).toContain('min-height: 44px;');
+});
