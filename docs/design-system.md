@@ -6,7 +6,7 @@ The lasting record of how this product looks and behaves on screen. A run that t
 
 - **Who and when:** one person, the owner, mostly on a phone and one-handed, between other things. They ask, pocket the phone, and come back to see whether it is done and what it said.
 - **Feel:** dusky, quick. A dark room where something answers at once. Movement shows where a thing came from or that work is running, then stops.
-- **Signature: the working line.** While Gengar works, three short violet strokes write themselves where the reply will stand, and a small red point runs ahead of them. The first real words take their place. The app icon is the same strokes and point, at rest.
+- **Signature: the working line.** While Gengar works, three short violet strokes write themselves where the reply will stand, and a small red point runs ahead of them. The first real words take their place. The app icon is the same strokes and point, at rest. The line is not built yet: until then the word **Working** stands in its place.
 - **What it refuses:** a ghost, a mascot, a face or any picture of the character; any other product's brand; sparkle marks; gradients; frosted panels; glow as decoration; greetings and suggested prompts; boxes inside boxes.
 
 **Platform:** browser, phone first, installable to the home screen. One theme, dark, whatever the device's setting.
@@ -100,48 +100,20 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 | Token | Value | Use |
 |---|---|---|
 | `instant` | 100 ms linear | hover and pressed colour |
-| `feedback` | 180 ms `cubic-bezier(0.2, 0, 0, 1)` | Send lighting, the message box's edge, a notice growing or closing, a status line, a card or explanation fading in, an entry that is removed |
-| `arrive` | 280 ms `cubic-bezier(0.05, 0.7, 0.1, 1)` | a sent message and the reply's first row |
+| `feedback` | 180 ms `cubic-bezier(0.2, 0, 0, 1)` | Send lighting, the message box's edge, a notice growing or closing, a sent message arriving, a card or explanation fading in, an entry that is removed |
+| `arrive` | 280 ms `cubic-bezier(0.05, 0.7, 0.1, 1)` | no use yet |
 | `transition` | 280 ms `cubic-bezier(0.2, 0, 0, 1)` | the drawer in, a chat fading in, an opened part |
-| `exit` | 200 ms `cubic-bezier(0.4, 0, 1, 1)` | the drawer out, a part closing, a message taken back |
-| `word` | 240 ms `cubic-bezier(0.2, 0, 0.4, 1)` | a new word fading in |
-| `work` | 2000 ms linear, repeating | the working line, the only loop |
+| `exit` | 200 ms `cubic-bezier(0.4, 0, 1, 1)` | the drawer out, a part closing |
+| `word` | 240 ms `cubic-bezier(0.2, 0, 0.4, 1)` | no use yet |
+| `work` | 2000 ms linear, repeating | no use yet |
 
 - Only `transform` and `opacity` move, except the height of a notice, of opened parts and of an entry that is removed. In those the contents stand still and are uncovered.
 - **Commands and cards never slide**, are never uncovered bit by bit on their own, and Deny and Allow never change place or size. A command's box opens at once, and a card fades in at its full height. A list that holds decision buttons never glides, whether they are in view or not: it places itself at once. A glide would carry Allow under a finger, and would look like the owner scrolling.
 - Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision.
 
-**The working line.** 70 by 24 px, so exactly one line of text, at the reply's left edge. Three strokes in `link`, 4 px high, ends rounded by 2, centred in the line, 16, 10 and 20 px long at 0, 24 and 42. One round point in `point`, 6 px across, always 2 px ahead of the stroke being written. One round of `work`:
+Streamed text appears as it comes, with no typing effect, cursor or fade. Nothing loops.
 
-| Part of 2000 ms | Strokes | Point (its left edge) |
-|---|---|---|
-| 0 to 18 % | first grows from its left end | 2 to 18 |
-| 18 to 24 % | still | 18 to 26 |
-| 24 to 36 % | second grows | 26 to 36 |
-| 36 to 42 % | still | 36 to 44 |
-| 42 to 62 % | third grows | 44 to 64 |
-| 62 to 78 % | all still | rests at 64 |
-| 78 to 90 % | all fade out | fades out |
-| 90 to 100 % | none | fades in at 2 |
-
-Each part eases with `cubic-bezier(0.3, 0, 0.3, 1)`, strokes by `scaleX`, the point by `translateX`. No glow.
-
-- **It shows** while a reply is being sent or runs and its last part is not text: from the press on Send to the first word, while a step runs, and between steps. Never while words arrive, never as a guess.
-- **Connection lost:** it stands still with all three strokes whole in `text-muted` and no point, and a sentence under it says what is the matter.
-- **Reduced motion:** it stands still, strokes in `link`, the point at 64, and **Working** in `text-muted` 12 px to its right. Without that setting the word is there for a screen reader only.
-- With forced colours, strokes and point are `CanvasText`.
-
-**Text flow.** What arrives is let out word by word and stays a little behind.
-
-- Pace in characters a second: starts at 240, and goes towards what waits divided by 0.6 s, never under 120. It rises with a time constant of 250 ms and falls with one of 600 ms, so groups from the server do not show as a pulse. A steady stream is about 0.6 s behind. No character waits longer than 1 s: what would is let out at once.
-- Only whole words (`Intl.Segmenter`, `word`), with the marks and blanks after them. The last word waits until something follows it, at most 300 ms.
-- A drawing at most every 40 ms, holding all words due. After a drawing that took 50 ms or more, the next waits twice as long as it took; the pace makes up for it.
-- A new word fades from 0 to 1 in its final place over `word`. No movement, no cursor, no highlight.
-- When the reply ends by itself, the rest comes evenly within 500 ms. Stop, a failure, a lost connection and a hidden tab show all of it at once. Status line, Send and Stop never wait for text.
-- Text read from the server is whole at once.
-- **Reduced motion:** the same pace, no fade.
-
-**Reduced motion** for the rest: messages, notices and opened parts appear at once; the drawer and chats change by a 100 ms fade; the list never glides. Skeletons never move in either setting.
+**Reduced motion:** messages, notices and opened parts appear at once; the drawer and chats change by a 100 ms fade; the list never glides. Skeletons never move in either setting.
 
 ## Components
 
@@ -149,10 +121,9 @@ Files are in `web/src/`. No component library.
 
 - **Message box** (`ledge.tsx`; "the ledge" in older specs) — a `surface` box, radius 14, 1 px edge, in the reading column: the field, its notice and the main button. Its edge is `edge` at rest, `link` while a message is sent or a reply runs, and dashed `text-muted` when the connection is lost. With the focus in the field the ring is on the box and not on the field: 2 px over the edge, `link` while a message is sent or a reply runs, else `text-muted`, and dashed when the connection is lost.
 - **Main button** — Send, Sending, Stop, Stopping, always 96 by 44 in the same place. Send is filled `link` when it can be pressed; every other state is `selected`.
-- **Sent message** — the owner's words as plain text on `sent`, to the right, at most 85 % wide. It stands in the chat from the press on Send.
+- **Sent message** — the owner's words as plain text on `sent`, to the right, at most 85 % wide.
 - **Reply** — Markdown straight on the page at full column width, no bubble, no avatar, no name. A link whose text does not name its site is followed by the host, or by who gets the mail, in brackets in `text-muted`. A reply too complex to format shows as plain text under one sentence in `text-muted`.
-- **Working line** — see Motion.
-- **Status line** — one sentence under a reply: stopped, failed, cut off, connection lost.
+- **Status line** — one sentence under a reply: working, stopped, failed, cut off, connection lost.
 - **Notice** — why something did not happen, beside the control it concerns, with the alert mark. Used in place of toasts.
 - **Chat list** — name, New chat, rows. One component, in a modal `<dialog>` below 900 px and in a column above.
 - **Step line** — one line in plain words for neighbouring steps of the same kind, or for a run of more than three such lines; full width, 44 px, `text-muted`. Closed when the reply has ended.
