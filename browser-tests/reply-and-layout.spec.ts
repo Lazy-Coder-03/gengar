@@ -130,7 +130,7 @@ test('larger text is not cut off sideways on a phone', async ({ page }) => {
 
   const cutOff = await page.evaluate(() => {
     // Hidden words are cut off by design, and a long title ends in an ellipsis.
-    const byDesign = '.visually-hidden, .frame-title';
+    const byDesign = '.visually-hidden, .frame-title bdi';
     const found: string[] = [];
     for (const element of document.querySelectorAll<HTMLElement>('#root *')) {
       if (!element.checkVisibility() || element.matches(byDesign)) continue;
