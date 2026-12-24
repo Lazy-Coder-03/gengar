@@ -78,6 +78,8 @@ const refusedInputs: [name: string, input: unknown][] = [
   ['U+00A0', { command: 'echo done\u00a0#; ls' }],
   ['U+3000', { command: 'ls \u3000' }],
   ['U+2800', { command: 'ls \u2800' }],
+  ['U+FFFC', { command: 'ls \ufffc' }],
+  ['U+1D159', { command: 'ls \u{1d159}' }],
   ['U+202E in the description', { command: 'ls', description: 'List \u202efiles' }],
   ['U+2028', { command: 'ls \u2028' }],
   ['U+2029', { command: 'ls \u2029' }],
