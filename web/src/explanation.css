@@ -51,7 +51,7 @@
 }
 
 .explanation-ask-again:active {
-  background: var(--color-selected);
+  background: var(--color-line);
 }
 
 /* A phone keeps the hover colour after a tap, as if still pressed. */

@@ -60,7 +60,8 @@
 
 .message-list-latest.quiet-button {
   position: absolute;
-  bottom: var(--space-12);
+  /* 12 px above the message box, which has 8 px of the page over it. */
+  bottom: var(--space-4);
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;

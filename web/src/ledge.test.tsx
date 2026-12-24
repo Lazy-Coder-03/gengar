@@ -52,8 +52,8 @@ function mainButton() {
   return button;
 }
 
-function lamp() {
-  return document.querySelector('form')?.dataset.lamp;
+function state() {
+  return document.querySelector('form')?.dataset.state;
 }
 
 function cannotPress() {
@@ -69,18 +69,18 @@ test.each(['', '  \n '])('empty or only spaces (%j): Send cannot be pressed', (t
   expect(mainButton().textContent).toBe('Send');
   expect(cannotPress()).toBe(true);
   expect(mainButton().disabled).toBe(false);
-  expect(lamp()).toBe('out');
+  expect(state()).toBe('out');
   expect(field().placeholder).toBe('Write a message');
   expect(field().readOnly).toBe(false);
   fireEvent.click(mainButton());
   expect(props.onSend).not.toHaveBeenCalled();
 });
 
-test('text ready: the lamp is on Send and a press sends', () => {
+test('text ready: the state is ready and a press sends', () => {
   const { props } = renderLedge({ text: 'hello' });
   expect(mainButton().textContent).toBe('Send');
   expect(cannotPress()).toBe(false);
-  expect(lamp()).toBe('send');
+  expect(state()).toBe('ready');
   expect(field().readOnly).toBe(false);
   // The stylesheet sizes the field from this copy of its text.
   expect(field().parentElement?.dataset.text).toBe('hello');
@@ -91,7 +91,7 @@ test('text ready: the lamp is on Send and a press sends', () => {
 test('sending: the word changes after 200 ms and the field is read-only', () => {
   const { props, change } = renderLedge({ text: 'hello' });
   change({ phase: 'sending' });
-  expect(lamp()).toBe('sending');
+  expect(state()).toBe('sending');
   expect(cannotPress()).toBe(true);
   expect(field().readOnly).toBe(true);
   expect(field().value).toBe('hello');
@@ -124,41 +124,41 @@ test('a send answered at once leaves no word behind for the next', () => {
   expect(mainButton().textContent).toBe('Sending');
 });
 
-test('reply running: Stop, the lamp runs, the field takes the next message', () => {
+test('reply running: Stop, and the field takes the next message', () => {
   const { props } = renderLedge({ phase: 'running' });
   expect(mainButton().textContent).toBe('Stop');
   expect(cannotPress()).toBe(false);
-  expect(lamp()).toBe('running');
+  expect(state()).toBe('running');
   expect(field().readOnly).toBe(false);
   fireEvent.click(mainButton());
   expect(props.onStop).toHaveBeenCalledOnce();
 });
 
-test('stopping: cannot be pressed and the lamp still runs', () => {
+test('stopping: cannot be pressed, and the reply still counts as running', () => {
   const { props } = renderLedge({ phase: 'stopping', text: 'next' });
   expect(mainButton().textContent).toBe('Stopping');
   expect(cannotPress()).toBe(true);
-  expect(lamp()).toBe('running');
+  expect(state()).toBe('running');
   expect(field().readOnly).toBe(false);
   fireEvent.click(mainButton());
   expect(props.onStop).not.toHaveBeenCalled();
   expect(props.onSend).not.toHaveBeenCalled();
 });
 
-test('connection lost while running: Stop, and the lamp holds still', () => {
+test('connection lost while running: Stop, and the state is lost', () => {
   renderLedge({ phase: 'running', connectionLost: true });
   expect(mainButton().textContent).toBe('Stop');
   expect(cannotPress()).toBe(false);
-  expect(lamp()).toBe('lost');
+  expect(state()).toBe('lost');
   expect(field().readOnly).toBe(false);
 });
 
-test('not sent: the text is kept under the notice and the lamp is back on Send', () => {
+test('not sent: the text is kept under the notice and Send is ready again', () => {
   const { change } = renderLedge({ text: 'hello', phase: 'sending' });
   change({ phase: 'idle', notice: { text: 'Not sent.' } });
   expect(screen.getByRole('alert').textContent).toBe('Not sent.');
   expect(mainButton().textContent).toBe('Send');
-  expect(lamp()).toBe('send');
+  expect(state()).toBe('ready');
   expect(field().value).toBe('hello');
 });
 
@@ -166,7 +166,7 @@ test('cannot send: Send cannot be pressed and the field stays editable', () => {
   const { props } = renderLedge({ text: 'hello', canSend: false });
   expect(mainButton().textContent).toBe('Send');
   expect(cannotPress()).toBe(true);
-  expect(lamp()).toBe('out');
+  expect(state()).toBe('out');
   expect(field().readOnly).toBe(false);
   fireEvent.click(mainButton());
   expect(props.onSend).not.toHaveBeenCalled();
@@ -270,12 +270,12 @@ test('focus stays on Stop when it is pressed', () => {
 
 test.each<[Partial<Props>, string]>([
   [{ phase: 'idle' }, 'out'],
-  [{ phase: 'idle', text: 'hello' }, 'send'],
+  [{ phase: 'idle', text: 'hello' }, 'ready'],
   [{ phase: 'sending', text: 'hello' }, 'sending'],
   [{ phase: 'stopping' }, 'lost'],
-])('without a connection, %j has the lamp %s', (changes, place) => {
+])('without a connection, %j has the state %s', (changes, expected) => {
   renderLedge({ ...changes, connectionLost: true });
-  expect(lamp()).toBe(place);
+  expect(state()).toBe(expected);
 });
 
 test('focus stays in the field after a send', () => {
@@ -292,10 +292,25 @@ test('focus stays on a button that cannot be pressed', () => {
   expect(document.activeElement).toBe(mainButton());
 });
 
-test('focus stays in the field: a press anywhere on the ledge focuses it', () => {
-  renderLedge({ notice: { text: 'Not sent.' } });
+test('the copy behind an empty field has the placeholder, so the field grows with it', () => {
+  renderLedge({ text: '' });
+  expect(field().parentElement?.dataset.text).toBe(field().placeholder);
+});
+
+test('a press beside the box leaves the focus where it is', () => {
+  renderLedge();
   const form = document.querySelector('form') as HTMLFormElement;
   expect(fireEvent.mouseDown(form)).toBe(false);
+  expect(document.activeElement).not.toBe(field());
+  field().focus();
+  expect(fireEvent.mouseDown(form)).toBe(false);
+  expect(document.activeElement).toBe(field());
+});
+
+test('focus stays in the field: a press anywhere in the box focuses it', () => {
+  renderLedge({ notice: { text: 'Not sent.' } });
+  const box = document.querySelector('.ledge-column') as HTMLElement;
+  expect(fireEvent.mouseDown(box)).toBe(false);
   expect(document.activeElement).toBe(field());
   field().blur();
   fireEvent.mouseDown(screen.getByText('Not sent.'));

@@ -40,7 +40,7 @@ test('Allow is filled, and Deny has a border', () => {
   expect(allow).toContain('background: var(--color-link);');
   expect(allow).toContain('color: var(--color-page);');
   const deny = declared('.decision-buttons-button[data-decision="deny"]');
-  expect(deny).toContain('border: 1px solid var(--color-text-muted);');
+  expect(deny).toContain('border: 1px solid var(--color-edge);');
   expect(deny).toContain('background: transparent;');
   expect(deny).toContain('color: var(--color-text);');
 });
@@ -65,6 +65,15 @@ test('the row under the buttons has room for two lines, and never less than 44 p
   const sentence = declared('.decision-buttons-sentence');
   expect(sentence).toContain('min-height: max(44px, 3rem);');
   expect(sentence).toContain('color: var(--color-text-muted);');
+});
+
+test('Allow gets lighter and Deny goes one step up under a hover and a press', () => {
+  const allow = '.decision-buttons-button[data-decision="allow"][aria-disabled="false"]';
+  expect(declared(`${allow}:hover`)).toContain('var(--color-link) 85%, var(--color-text)');
+  expect(declared(`${allow}:active`)).toContain('var(--color-link) 75%, var(--color-text)');
+  const deny = '.decision-buttons-button[data-decision="deny"][aria-disabled="false"]';
+  expect(declared(`${deny}:hover`)).toContain('background: var(--color-selected);');
+  expect(declared(`${deny}:active`)).toContain('background: var(--color-line);');
 });
 
 // A button can become ready under a resting mouse, and its words must then fade with its fill.

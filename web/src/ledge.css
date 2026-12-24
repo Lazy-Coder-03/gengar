@@ -1,108 +1,63 @@
 .ledge {
-  --color-focus-ring: var(--color-ledge-text);
-  position: relative;
   /* The page sets --safe-area-bottom to 0px while the on-screen keyboard is open. */
-  padding: var(--space-12) calc(var(--space-16) + env(safe-area-inset-right))
+  padding: var(--space-8) calc(var(--space-16) + env(safe-area-inset-right))
     calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)))
     calc(var(--space-16) + env(safe-area-inset-left));
-  border-top: 3px solid var(--color-ledge-edge);
-  background: var(--color-ledge);
-  color: var(--color-ledge-text);
-  cursor: text;
+  background: var(--color-page);
 }
 
-/* The chat list's column lies between the ledge and the left edge of the screen. */
+/* The chat list's column lies between the message box and the left edge of the screen. */
 @media (min-width: 900px) {
   .ledge {
     padding-left: var(--space-16);
   }
 }
 
+/* The box itself, as wide as the column of the messages above it. */
 .ledge-column {
   max-width: 600px;
   margin: 0 auto;
-}
-
-/* The strip lies over the top edge and clips the band to it. */
-.ledge-lamp {
-  position: absolute;
-  top: -3px;
-  left: 0;
-  right: 0;
-  height: 3px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--color-lamp) 60%, var(--color-ledge));
-  opacity: 0;
-  /* The colour changes once the strip is dark, so a lost connection's end shows no flash. */
+  /* 6 px with the border. */
+  padding: 5px;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-14);
+  background: var(--color-surface);
+  cursor: text;
+  /* Set before there is a ring, so that the ring comes in its colour and does not fade to it. */
+  outline-color: var(--color-text-muted);
+  outline-offset: -1px;
   transition:
-    opacity var(--motion-feedback),
-    background-color 0s 180ms;
+    border-color var(--motion-feedback),
+    outline-color var(--motion-feedback);
 }
 
-.ledge-lamp-band {
-  display: none;
-  width: 40%;
-  height: 100%;
-  background: var(--color-lamp);
+.ledge[data-state="sending"] .ledge-column,
+.ledge[data-state="running"] .ledge-column {
+  border-color: var(--color-link);
+  outline-color: var(--color-link);
 }
 
-/* Lit from the right, where the button is. The three states share the rule, so it lights once. */
-.ledge[data-lamp="sending"] .ledge-lamp,
-.ledge[data-lamp="running"] .ledge-lamp,
-.ledge[data-lamp="lost"] .ledge-lamp {
-  opacity: 1;
-  transition: opacity var(--motion-feedback);
-  transform-origin: right;
-  animation: ledge-lamp-light var(--motion-feedback);
+.ledge[data-state="lost"] .ledge-column {
+  border-style: dashed;
+  border-color: var(--color-text-muted);
 }
 
-.ledge[data-lamp="running"] .ledge-lamp-band {
-  display: block;
-  animation: ledge-lamp-run var(--motion-lamp-run) infinite;
+/* The field fills the box, so the box has the ring for it. */
+.ledge-column:has(.ledge-field:focus-visible) {
+  outline-style: solid;
+  outline-width: 2px;
 }
 
-.ledge[data-lamp="lost"] .ledge-lamp {
-  background: transparent;
-}
-
-.ledge[data-lamp="lost"] .ledge-lamp-band {
-  display: block;
-  width: calc(100% / 3);
-}
-
-@keyframes ledge-lamp-light {
-  from {
-    transform: scaleX(0);
-  }
-}
-
-/* The band is 40 % of the strip, so 250 % of its own width takes it past the far end. */
-@keyframes ledge-lamp-run {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(250%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ledge[data-lamp="sending"] .ledge-lamp,
-  .ledge[data-lamp="running"] .ledge-lamp {
-    background: var(--color-lamp);
-  }
-
-  .ledge[data-lamp="running"] .ledge-lamp-band {
-    display: none;
-  }
+/* The dashes of the edge would show in the gaps of the ring. */
+.ledge[data-state="lost"] .ledge-column:has(.ledge-field:focus-visible) {
+  border-color: transparent;
+  outline-style: dashed;
 }
 
 .ledge-notice {
   display: grid;
   grid-template-rows: 1fr;
-  /* Takes back the room for the focus ring, so the mark starts where the text below does. */
-  margin-inline: calc(-1 * var(--space-4));
-  color: var(--color-ledge-danger);
+  color: var(--color-danger);
   animation: ledge-notice-grow var(--motion-feedback);
 }
 
@@ -121,13 +76,14 @@
   overflow: hidden;
 }
 
-/* The padding keeps the action's focus ring inside what is clipped while the notice grows. */
+/* The padding at the sides is the field's, so the mark starts where the text below does. All of it
+   keeps the action's focus ring inside what is clipped. */
 .ledge-notice-content {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
-  padding: var(--space-4) var(--space-4) var(--space-8);
+  padding: var(--space-4) var(--space-8) var(--space-8);
 }
 
 .ledge-notice-content svg {
@@ -156,15 +112,13 @@
 .ledge-row {
   display: flex;
   align-items: flex-end;
-  gap: var(--space-12);
+  gap: var(--space-8);
 }
 
 .ledge-grow {
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr);
-  /* Takes back the field's side padding, so the text starts at the shared left edge. */
-  margin-left: calc(-1 * var(--space-8));
 }
 
 /* The field and the copy of its text share one cell, so the copy's height is the field's. */
@@ -190,31 +144,31 @@
   width: 100%;
   margin: 0;
   border: 0;
-  border-radius: var(--radius-8);
   background: transparent;
-  color: var(--color-ledge-text);
+  color: var(--color-text);
   resize: none;
   overflow-y: auto;
 }
 
-/* The field's padding already keeps the ring away from the text. */
+/* The ring is on the box. */
 .ledge-field:focus-visible {
-  outline-offset: 0;
+  outline: none;
 }
 
 .ledge-field::placeholder {
-  color: var(--color-ledge-muted);
+  color: var(--color-text-muted);
 }
 
 .ledge-button {
+  position: relative;
   flex: none;
   /* 96 by 44 at the default text size, and larger with the word in it. */
   width: 6rem;
   height: 2.75rem;
   border: 0;
   border-radius: var(--radius-8);
-  background: var(--color-ledge-quiet);
-  color: var(--color-ledge-text);
+  background: var(--color-selected);
+  color: var(--color-text);
   font: var(--font-body);
   font-weight: 700;
   cursor: pointer;
@@ -223,47 +177,48 @@
     color var(--motion-feedback);
 }
 
-.ledge[data-lamp="send"] .ledge-button {
-  background: var(--color-lamp);
-  color: var(--color-on-lamp);
+/* The glow of a Send that is ready, on a layer of its own so that only its opacity changes. */
+.ledge-button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--color-link) 45%, transparent);
+  opacity: 0;
+  transition: opacity var(--motion-feedback);
+}
+
+.ledge[data-state="ready"] .ledge-button {
+  background: var(--color-link);
+  color: var(--color-page);
+}
+
+.ledge[data-state="ready"] .ledge-button::before {
+  opacity: 1;
 }
 
 .ledge-button[aria-disabled="true"] {
-  color: var(--color-ledge-muted);
+  color: var(--color-text-muted);
   cursor: default;
 }
 
-/* The shared quiet button has the page's colours, which do not suit the ledge. */
-.ledge .quiet-button {
-  background: var(--color-ledge-quiet);
-  color: var(--color-ledge-text);
-}
-
-/* Hover and pressed go one step towards the ledge's text colour. */
+/* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .ledge .ledge-button[aria-disabled="false"]:hover {
-    background: color-mix(in srgb, var(--color-ledge-quiet) 85%, var(--color-ledge-text));
+    background: var(--color-line);
     transition: background-color var(--motion-instant);
   }
 
-  .ledge[data-lamp="send"] .ledge-button:hover {
-    background: color-mix(in srgb, var(--color-lamp) 85%, var(--color-ledge-text));
-  }
-
-  .ledge .quiet-button:hover {
-    background: color-mix(in srgb, var(--color-ledge-quiet) 85%, var(--color-ledge-text));
+  .ledge[data-state="ready"] .ledge-button:hover {
+    background: color-mix(in srgb, var(--color-link) 85%, var(--color-text));
   }
 }
 
 .ledge .ledge-button[aria-disabled="false"]:active {
-  background: color-mix(in srgb, var(--color-ledge-quiet) 75%, var(--color-ledge-text));
+  background: var(--color-line);
   transition: background-color var(--motion-instant);
 }
 
-.ledge[data-lamp="send"] .ledge-button:active {
-  background: color-mix(in srgb, var(--color-lamp) 75%, var(--color-ledge-text));
-}
-
-.ledge .quiet-button:active {
-  background: color-mix(in srgb, var(--color-ledge-quiet) 75%, var(--color-ledge-text));
+.ledge[data-state="ready"] .ledge-button:active {
+  background: color-mix(in srgb, var(--color-link) 75%, var(--color-text));
 }

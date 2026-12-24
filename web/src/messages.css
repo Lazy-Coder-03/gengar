@@ -11,7 +11,7 @@
   margin-top: var(--space-32);
   margin-left: auto;
   padding: var(--space-8) var(--space-12);
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-14);
   background: var(--color-sent);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -88,7 +88,7 @@
   width: 60%;
   height: 2.5rem;
   margin-left: auto;
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-14);
 }
 
 .messages-skeleton-line {

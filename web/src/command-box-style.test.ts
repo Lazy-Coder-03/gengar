@@ -61,4 +61,6 @@ test('the foot is under a line, and its button is 44 px high', () => {
   const button = declared('.command-box-show-whole');
   expect(button).toContain('min-height: 44px;');
   expect(button).toContain('color: var(--color-link);');
+  expect(declared('.command-box-show-whole:hover')).toContain('var(--color-selected)');
+  expect(declared('.command-box-show-whole:active')).toContain('var(--color-line)');
 });

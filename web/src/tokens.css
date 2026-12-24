@@ -1,26 +1,20 @@
 /* The names and values of docs/design-system.md, and the base rules every screen stands on. */
 
 :root {
-  --color-page: #f4f8f9;
-  --color-surface: #e7eff2;
-  --color-selected: #d4e3e7;
-  --color-line: #c9d5d8;
-  --color-text: #122125;
-  --color-text-muted: #4a5d63;
-  --color-link: #105a6f;
-  --color-danger: #aa2a2c;
-  --color-sent: #c9e6ec;
-  --color-ledge: #083540;
-  --color-ledge-edge: #083540;
-  --color-ledge-text: #eef5f7;
-  --color-ledge-muted: #a6c0c7;
-  --color-ledge-danger: #fdb1aa;
-  --color-ledge-quiet: #204a55;
-  --color-lamp: #f4be4f;
-  --color-on-lamp: #122125;
-  --color-scrim: rgb(8 20 24 / 0.5);
-  /* The ledge sets this to its own text colour: a link's colour hardly shows on it. */
-  --color-focus-ring: var(--color-link);
+  color-scheme: dark;
+
+  --color-page: #110c19;
+  --color-surface: #1b1428;
+  --color-selected: #2a1f3d;
+  --color-line: #3a2d52;
+  --color-edge: #836fa6;
+  --color-sent: #3a295c;
+  --color-text: #ece8f3;
+  --color-text-muted: #b3a8c6;
+  --color-link: #b896f4;
+  --color-danger: #f7c55c;
+  --color-point: #e8364e;
+  --color-scrim: rgb(6 3 10 / 0.64);
 
   --space-4: 4px;
   --space-8: 8px;
@@ -33,6 +27,7 @@
   --radius-0: 0;
   --radius-4: 4px;
   --radius-8: 8px;
+  --radius-14: 14px;
 
   --font-family-text: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
   --font-family-code: ui-monospace, "Roboto Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -45,37 +40,19 @@
 
   --motion-instant: 100ms linear;
   --motion-feedback: 180ms cubic-bezier(0.2, 0, 0, 1);
+  --motion-arrive: 280ms cubic-bezier(0.05, 0.7, 0.1, 1);
   --motion-transition: 280ms cubic-bezier(0.2, 0, 0, 1);
   --motion-exit: 200ms cubic-bezier(0.4, 0, 1, 1);
-  --motion-lamp-run: 2400ms linear;
+  --motion-word: 240ms cubic-bezier(0.2, 0, 0.4, 1);
+  --motion-work: 2000ms linear;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-page: #0d1518;
-    --color-surface: #141f23;
-    --color-selected: #1f2e33;
-    --color-line: #2d3b3f;
-    --color-text: #e1e8e9;
-    --color-text-muted: #a0b0b3;
-    --color-link: #86cfdc;
-    --color-danger: #f5968f;
-    --color-sent: #17323a;
-    --color-ledge: #082931;
-    --color-ledge-edge: #517c87;
-    --color-ledge-text: #e7eef0;
-    --color-ledge-muted: #9cb6bd;
-    --color-ledge-danger: #fba8a0;
-    --color-ledge-quiet: #1f3e47;
-    --color-lamp: #ecb84e;
-    --color-on-lamp: #0b181c;
-  }
-}
-
-/* A notice and a sent message appear at once; what slides otherwise fades in 100 ms. */
+/* A notice, a sent message and a new word appear at once; what slides otherwise fades in 100 ms. */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-feedback: 0ms linear;
+    --motion-arrive: 0ms linear;
+    --motion-word: 0ms linear;
     --motion-transition: 100ms linear;
     --motion-exit: 100ms linear;
   }
@@ -113,7 +90,7 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-focus-ring);
+  outline: 2px solid var(--color-link);
   outline-offset: 2px;
 }
 
