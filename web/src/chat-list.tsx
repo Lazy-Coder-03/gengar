@@ -157,7 +157,9 @@ export function ChatList(props: ChatListProps) {
           Back
         </button>
         <h2 className="chat-list-heading">Archived</h2>
+        {/* A key for each view, or the next one opens scrolled as this one was left. */}
         <ListContents
+          key="archived"
           {...props}
           chats={props.archivedChats}
           emptySentence="No archived chats. Archive one from its menu to take it out of the list."
@@ -174,6 +176,7 @@ export function ChatList(props: ChatListProps) {
         New chat
       </button>
       <ListContents
+        key="chats"
         {...props}
         emptySentence={mainEmptySentence(props.archivedChats)}
         onRetry={retry}

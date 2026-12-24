@@ -346,10 +346,21 @@ test('a main list of archived chats points to Archived', () => {
   expect(screen.queryByText(/No chats yet/)).toBeNull();
 });
 
-function SwitchingList() {
+function SwitchingList(props: Partial<ComponentProps<typeof ChatList>>) {
   const [view, setView] = useState<ComponentProps<typeof ChatList>['view']>('chats');
-  return list({ view, onViewChange: setView });
+  return list({ ...props, view, onViewChange: setView });
 }
+
+// The rows are what scrolls, so an element kept from the other view would keep its place.
+test('each view draws its rows in a list of its own, which starts at the top', () => {
+  render(<SwitchingList archivedChats={[archived(gate)]} />);
+  const mainRows = screen.getByRole('list');
+  fireEvent.click(footButton());
+  const archivedRows = screen.getByRole('list');
+  expect(archivedRows).not.toBe(mainRows);
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(screen.getByRole('list')).not.toBe(archivedRows);
+});
 
 test('Archived gives the focus to Back', () => {
   render(<SwitchingList />);
