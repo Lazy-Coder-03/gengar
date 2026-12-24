@@ -30,7 +30,9 @@ export TEST_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar_test
 
 `npm start` stops with an error when `GENGAR_DATABASE_URL` is missing, or when the page has not been built. Without `TEST_DATABASE_URL`, `npm test` skips the database tests; on CI they fail instead.
 
-The browser tests in `browser-tests/` run on GitHub Actions only, in the CI job `browser`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size and a desktop's. `npm run check` type-checks and lints them.
+The browser tests in `browser-tests/` run on GitHub Actions only, in the CI job `browser`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size and a desktop's. They send, stop and reopen chats, cut requests off, open the chat list and read a hostile reply, and each fails when the page does something its `Content-Security-Policy` forbids. `npm run check` type-checks and lints them.
+
+The page's own tests lie beside its source in `web/src` and run with `npm test`, in jsdom with a fake server.
 
 ## Login
 
@@ -76,6 +78,14 @@ Outside development mode the server does not start while either is set.
 
 ## Page
 
+The page is a chat with a list of all chats: a column from 900 px, a drawer below that.
+
+- A reply appears as it is written, as Markdown. It runs on while the page is closed, and opening the chat again shows the rest. Stop ends it.
+- Nothing in a reply runs or loads by itself. HTML shows as text, and an image becomes a link to its address.
+- Text not sent yet is kept in the browser, for each chat and for the new chat. It leaves the box once the server has accepted the message, and a repeated try never sends it twice.
+- The bare address leads to the chat last open in that browser. After New chat it stays the new chat.
+- When the login has ended, the page reloads once to log in again. If the login is still refused, it says so beside a button that reloads.
+
 The server serves the built page from `web/dist` on its own address, behind the same login as the routes:
 
 | Address | For |
@@ -95,7 +105,7 @@ Every answer for the page and its files carries three headers:
 
 ## Routes
 
-Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. A request that changes something needs the page's own `Origin` header.
+Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. A request that changes something needs the page's own `Origin` header. Every answer of these routes has `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, errors and the event stream included. An address or method not listed here gets a plain 404 without them.
 
 | Route | Answer |
 |---|---|
