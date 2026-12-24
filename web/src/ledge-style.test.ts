@@ -116,10 +116,17 @@ test('the busy word shows after 200 ms', () => {
 
 test('the busy word changes no size', () => {
   expect(declared('.ledge-notice[data-tone="plain"] .quiet-button')).toBe(
-    ' min-width: 6.5rem; padding: 0 var(--space-4); ',
+    ' padding: 0 var(--space-4); ',
   );
+  expect(declared('.ledge-notice .quiet-button')).toContain('min-width: 6.5rem;');
   expect(declared('.ledge-notice .quiet-button')).toContain('position: relative;');
   expect(declared('.ledge-notice-busy-word')).toContain('position: absolute;');
+});
+
+test('the button has one place in every notice, however many lines the sentence takes', () => {
+  const button = declared('.ledge-notice .quiet-button');
+  expect(button).toContain('margin-left: auto;');
+  expect(button).toContain('align-self: flex-end;');
 });
 
 test('a busy button does not answer the pointer', () => {

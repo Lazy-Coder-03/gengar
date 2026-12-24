@@ -100,13 +100,17 @@
   min-width: 60%;
 }
 
+/* Wide enough for a busy word, and at the bottom right whatever the sentence, so that the button
+   stays in its place when a press changes the notice. */
 .ledge-notice .quiet-button {
   position: relative;
+  align-self: flex-end;
+  min-width: 6.5rem;
+  margin-left: auto;
 }
 
-/* Wide enough for a busy word from the start, so that a press moves nothing. */
+/* The busy word needs the room of the padding. */
 .ledge-notice[data-tone="plain"] .quiet-button {
-  min-width: 6.5rem;
   padding: 0 var(--space-4);
 }
 

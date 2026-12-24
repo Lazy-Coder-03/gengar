@@ -193,6 +193,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         chatListColumn={chatList}
         ledge={
           <Ledge
+            chatKey={chat.chatKey}
             text={chat.text}
             onTextChange={changeText}
             phase={chat.phase}

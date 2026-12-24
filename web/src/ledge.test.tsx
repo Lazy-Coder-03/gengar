@@ -23,6 +23,7 @@ afterEach(() => {
 
 function renderLedge(changes: Partial<Props> = {}) {
   const props: Props = {
+    chatKey: '1',
     text: '',
     onTextChange: vi.fn(),
     phase: 'idle',
@@ -413,6 +414,26 @@ test('a busy button takes no press', () => {
   expect(button.querySelector('.ledge-notice-busy-word')?.textContent).toBe('Putting back');
   fireEvent.click(button);
   expect(onPress).not.toHaveBeenCalled();
+});
+
+test('the same words for another chat are a new notice, which does not grow', () => {
+  const { change } = renderLedge({ notice: archived });
+  const notice = () => document.querySelector<HTMLElement>('.ledge-notice');
+  const first = notice();
+  change({ text: 'Hi' });
+  expect(notice()).toBe(first);
+  expect(first?.dataset.inPlace).toBeUndefined();
+  change({ chatKey: '2', notice: { ...archived } });
+  // A status is read out for what comes into it, and the same element stays unsaid.
+  expect(notice()).not.toBe(first);
+  expect(region().contains(notice())).toBe(true);
+  expect(notice()?.dataset.inPlace).toBe('true');
+});
+
+test('a notice that comes with another chat grows', () => {
+  const { change } = renderLedge();
+  change({ chatKey: '2', notice: archived });
+  expect(document.querySelector<HTMLElement>('.ledge-notice')?.dataset.inPlace).toBeUndefined();
 });
 
 test('the button keeps the focus when it gets busy and when its try fails', () => {
