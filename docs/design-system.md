@@ -107,7 +107,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 | `word` | 240 ms `cubic-bezier(0.2, 0, 0.4, 1)` | the words one drawing adds to a reply, fading in |
 | `work` | 2000 ms linear, repeating | the working line, the only loop |
 
-- Only `transform` and `opacity` move, except the height of a notice, of opened parts and of an entry that is removed. In those the contents stand still and are uncovered.
+- Only `transform` and `opacity` move, except the height of a notice, of opened parts, of an entry that is removed and of a message taken back. In those the contents stand still and are uncovered.
 - **Commands and cards never slide**, are never uncovered bit by bit on their own, and Deny and Allow never change place or size. A command's box opens at once, and a card fades in at its full height. A list that holds decision buttons never glides, whether they are in view or not: it places itself at once. A glide would carry Allow under a finger, and would look like the owner scrolling.
 - Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision.
 

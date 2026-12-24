@@ -60,6 +60,25 @@ test('a message taken back fades out, and is gone when that is over', () => {
   expect(tokens).toContain(`--motion-exit: ${milliseconds}ms cubic-bezier`);
 });
 
+test('a message taken back gives its room back while it fades', () => {
+  const room = '.messages-room:has(> .messages-message[data-leaving])';
+  // Its margin and padding would keep their height in a row that cannot get smaller than they are.
+  expect(declared(room)).toContain('grid-template-rows: minmax(0, 0fr);');
+  expect(declared(room)).toContain('align-items: start;');
+  expect(declared(room)).toContain('overflow: hidden;');
+  expect(declared(room)).toContain('animation: messages-give-room-back var(--motion-exit);');
+  expect(stylesheet).toContain(
+    '@keyframes messages-give-room-back { from { grid-template-rows: minmax(0, 1fr); } }',
+  );
+  // At once where the movement is not wanted, and where it would carry a decision button.
+  expect(stylesheet).toContain(
+    `@media (prefers-reduced-motion: reduce) { ${room} { animation: none; } }`,
+  );
+  expect(declared(`.message-list-contents:has(.decision-buttons) ${room}`)).toBe(
+    ' animation: none; ',
+  );
+});
+
 test('a status line fades in without sliding', () => {
   expect(declared('.messages-status, .messages-failure')).toContain(
     'animation: messages-status-fade var(--motion-feedback);',
