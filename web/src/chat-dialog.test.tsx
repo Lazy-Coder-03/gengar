@@ -344,6 +344,24 @@ test('a press begun within 400 ms presses nothing, however late it ends', () => 
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 
+test('a press begun within 400 ms and let go elsewhere spoils no later one', () => {
+  openDialog();
+  fireEvent.pointerDown(button('Inside'));
+  pass(400);
+  fireEvent.pointerDown(button('Inside'));
+  fireEvent.click(button('Inside'), { detail: 1 });
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('an early press is noticed on a control that keeps it to itself', () => {
+  openDialog();
+  button('Inside').addEventListener('pointerdown', (event) => event.stopPropagation());
+  fireEvent.pointerDown(button('Inside'));
+  pass(400);
+  fireEvent.click(button('Inside'), { detail: 1 });
+  expect(onPress).not.toHaveBeenCalled();
+});
+
 test('a click that follows no pointer press is not judged by an older one', () => {
   openDialog();
   fireEvent.pointerDown(button('Inside'));
