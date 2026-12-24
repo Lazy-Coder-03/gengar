@@ -426,16 +426,43 @@ test('a press on Keep begun while it deletes and let go elsewhere spoils no late
   expect(onKeep).toHaveBeenCalledTimes(1);
 });
 
-test('a failure is brought into view, and the focus stays', () => {
+test.each([
+  ['Tab', () => fireEvent.keyDown(button('Keep'), { key: 'Tab' })],
+  ['Escape', () => fireEvent.keyDown(button('Keep'), { key: 'Escape' })],
+  ['a finger let go elsewhere', () => fireEvent.pointerDown(button('Keep'))],
+])("a screen reader's click on Close counts after %s on Keep while it deleted", (_, begin) => {
+  const { rerender } = openDeleting();
+  pass(1000);
+  begin();
+  rerender(<Page phase="failed" failureSentence="Not deleted." keepWord="Close" />);
+  fireEvent.click(button('Close'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test('a press on Keep begun while it deletes spoils none in the next question', () => {
+  const { rerender } = openDeleting();
+  pass(1000);
+  holdKey(button('Keep'), ' ');
+  rerender(<Page phase="deleting" open={false} />);
+  rerender(<Page open />);
+  pass(400);
+  fireEvent.click(button('Keep'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test('a failure is brought into view from its start, and the focus stays', () => {
   const { pressed, rerender } = openDeleting();
-  vi.spyOn(question(), 'scrollHeight', 'get').mockReturnValue(420);
-  expect(question().scrollTop).toBe(0);
+  const alert = screen.getByRole('alert');
+  question().getBoundingClientRect = () => new DOMRect(0, 16, 400, 268);
+  alert.getBoundingClientRect = () => new DOMRect(0, 316, 366, 288);
   for (const time of ['first', 'second']) {
+    question().scrollTop = 50;
     rerender(<Page phase="failed" failureSentence="Not deleted." />);
-    expect(question().scrollTop, time).toBe(420);
+    // A browser goes no further than the end, where a failure that fits is whole in sight.
+    expect(question().scrollTop, time).toBe(350);
     expect(document.activeElement).toBe(pressed);
-    question().scrollTop = 0;
+    question().scrollTop = 50;
     rerender(<Page phase="deleting" />);
-    expect(question().scrollTop).toBe(0);
+    expect(question().scrollTop).toBe(50);
   }
 });

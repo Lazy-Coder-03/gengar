@@ -1,4 +1,13 @@
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { ChatDialog } from './chat-dialog.tsx';
 import { useCountedPress } from './use-counted-press.ts';
@@ -45,8 +54,8 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
   const descriptionId = useId();
   const keepRef = useRef<HTMLButtonElement>(null);
   const failureRef = useRef<HTMLDivElement>(null);
-  // Whether the last press on Keep went down while it could not be pressed.
-  const isKeepPressSpoiled = useRef(false);
+  // What went down on Keep while it could not be pressed, and whose click is still to come.
+  const spoiledKeepPress = useRef<'pointer' | 'key'>(undefined);
   const [isShown, setIsShown] = useState(false);
   const [isClosedByBrowser, setIsClosedByBrowser] = useState(false);
   const isDeleting = phase === 'deleting';
@@ -56,6 +65,7 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
   // first press would then be taken for one on a button that moved. This runs after the dialog was
   // shown and before the browser paints.
   useLayoutEffect(() => {
+    spoiledKeepPress.current = undefined;
     setIsShown(open);
   }, [open]);
 
@@ -69,20 +79,30 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
     if (isDialogOpen) keepRef.current?.focus();
   }, [isDialogOpen]);
 
-  // It is the last thing in the question, which may be higher than the screen.
+  // The question may be higher than the screen. The failure is the last thing in it, so the browser
+  // stops at the end, or at the start of a sentence that is higher than the question itself.
   useLayoutEffect(() => {
-    const dialog = failureRef.current?.closest('dialog');
-    if (phase === 'failed' && dialog) dialog.scrollTop = dialog.scrollHeight;
+    const failure = failureRef.current;
+    const dialog = failure?.closest('dialog');
+    if (phase !== 'failed' || !failure || !dialog) return;
+    dialog.scrollTop += failure.getBoundingClientRect().top - dialog.getBoundingClientRect().top;
   }, [phase]);
 
-  function noteKeepPress() {
-    isKeepPressSpoiled.current = isDeleting;
+  function noteKeepPointer() {
+    spoiledKeepPress.current = isDeleting ? 'pointer' : undefined;
+  }
+
+  function noteKeepKey(event: KeyboardEvent) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    spoiledKeepPress.current = isDeleting ? 'key' : undefined;
   }
 
   // A press that began while it deleted would close the question before its failure is read.
-  function pressKeep() {
-    const isSpoiled = isKeepPressSpoiled.current;
-    isKeepPressSpoiled.current = false;
+  function pressKeep(event: MouseEvent) {
+    // A click without a pointer has the detail 0. Without a key too, it is a screen reader's.
+    const pressedBy = event.detail > 0 ? 'pointer' : 'key';
+    const isSpoiled = spoiledKeepPress.current === pressedBy;
+    spoiledKeepPress.current = undefined;
     if (!isDeleting && !isSpoiled) onKeep();
   }
 
@@ -137,8 +157,8 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
             className="delete-question-button"
             data-act="keep"
             aria-disabled={isDeleting}
-            onPointerDown={noteKeepPress}
-            onKeyDown={noteKeepPress}
+            onPointerDown={noteKeepPointer}
+            onKeyDown={noteKeepKey}
             onClick={pressKeep}
           >
             {props.keepWord}
