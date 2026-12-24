@@ -118,7 +118,9 @@ test('the desktop menu fades out over exit, in place', () => {
 });
 
 test("the act's focus ring stands clear of the name, and the mark of a cut name of its edge", () => {
+  // Turned to the left, a name from right to left pushes the mark of its cut out of the box.
+  const name = declared('.chat-menu-name bdi');
+  expect(name).toContain('width: fit-content;');
+  expect(name).not.toContain('text-align');
   expect(declared('.chat-menu-act')).toContain('margin-top: var(--space-4);');
-  expect(declared('.chat-menu-name bdi')).toContain('padding-left: 1em;');
-  expect(declared('.chat-menu-name bdi')).toContain('margin-left: calc(var(--space-4) - 1em);');
 });
