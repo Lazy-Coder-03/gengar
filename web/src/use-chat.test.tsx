@@ -3299,7 +3299,7 @@ test('a conflict over a message that arrived takes over what another tab wrote',
   expect(keys(chat)).toEqual(keysAtPress);
 });
 
-test('a message taken back fades out for 200 ms, and its reply with it', async () => {
+test('a message taken back fades out and is gone after 300 ms, and its reply with it', async () => {
   const chat = await openLoaded('7', [sent('1', 'Hello'), reply('2', 'Hi.', 'done')]);
   chat.type('Leeks?');
   await chat.send();
@@ -3307,7 +3307,7 @@ test('a message taken back fades out for 200 ms, and its reply with it', async (
   await server.sendMessage.answer(refused(400, 'Refused'));
   expect(shown(chat)).toEqual(['Hello', 'Hi.']);
   expect(chat.now.takenBack.map(({ key }) => key)).toEqual(keysAtPress.slice(2));
-  await wait(199);
+  await wait(299);
   expect(chat.now.takenBack).toHaveLength(2);
   await wait(1);
   expect(chat.now.takenBack).toEqual([]);

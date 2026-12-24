@@ -186,12 +186,24 @@ function letGo(list: HTMLElement, position: Position, pointer: string) {
   if (goesOn) goToEnd(list, position);
 }
 
+// The end of a touch that was never told would hold the list for good.
+function forgetTouchesBut(down: string[], { heldBy }: Position) {
+  for (const pointer of heldBy) {
+    if (pointer.startsWith('touch') && !down.includes(pointer)) heldBy.delete(pointer);
+  }
+}
+
 // Calls back for what the owner does to the list with a finger, a mouse, a wheel or a key, until
 // the signal.
 function followOwner(
   list: HTMLElement,
   signal: AbortSignal,
-  owner: { hold(pointer: string): void; letGo(pointer: string): void; takeOver(): void },
+  owner: {
+    hold(pointer: string): void;
+    letGo(pointer: string): void;
+    forgetTouchesBut(down: string[]): void;
+    takeOver(): void;
+  },
 ) {
   list.addEventListener('wheel', owner.takeOver, { passive: true, signal });
   list.addEventListener('keydown', owner.takeOver, { signal });
@@ -222,6 +234,7 @@ function followOwner(
   list.addEventListener(
     'touchstart',
     (event) => {
+      owner.forgetTouchesBut(Array.from(event.touches, ({ identifier }) => `touch ${identifier}`));
       for (const touch of event.changedTouches) owner.hold(`touch ${touch.identifier}`);
       // Text that is drawn anew under the finger takes the end of the touch out of the page with
       // it, so the touched element itself is listened to. The listeners go with the element.
@@ -330,6 +343,7 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
     followOwner(list, signal, {
       hold: (pointer) => update((_, position) => hold(list, position, pointer)),
       letGo: (pointer) => update((_, position) => letGo(list, position, pointer)),
+      forgetTouchesBut: (down) => forgetTouchesBut(down, positionRef.current),
       takeOver: () => update(endGlideForOwner),
     });
     document.addEventListener('visibilitychange', () => update(settle), { signal });

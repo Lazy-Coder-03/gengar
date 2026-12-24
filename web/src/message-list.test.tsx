@@ -772,9 +772,12 @@ test('a list that is gone neither glides nor listens', () => {
 
 type Pointer = { name: string; down(target?: Element): void; up(target?: Element): void };
 
-function touch(type: string, target: Element) {
+function touch(type: string, target: Element, identifier = 0, others: number[] = []) {
   const event = new Event(type, { bubbles: true });
-  fireEvent(target, Object.assign(event, { changedTouches: [{ identifier: 0 }] }));
+  const changedTouches = [{ identifier }];
+  const touches = others.map((other) => ({ identifier: other }));
+  if (type === 'touchstart') touches.push({ identifier });
+  fireEvent(target, Object.assign(event, { changedTouches, touches }));
 }
 
 const mouse: Pointer = {
@@ -900,11 +903,29 @@ test('a finger that scrolls holds the list until it comes up', () => {
 test('the first of two fingers that comes up does not let go of the list', () => {
   openAtEnd();
   finger.down();
-  const second = new Event('touchstart', { bubbles: true });
-  fireEvent(list(), Object.assign(second, { changedTouches: [{ identifier: 1 }] }));
+  touch('touchstart', list(), 1, [0]);
   finger.up();
   textComes(24);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a second finger does not let go of the first', () => {
+  openAtEnd();
+  finger.down();
+  touch('touchstart', list(), 1, [0]);
+  touch('touchend', list(), 1, [0]);
+  textComes(24);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a finger that came up unseen lets go with the next tap', () => {
+  openAtEnd();
+  finger.down();
+  touch('touchstart', list(), 1);
+  touch('touchend', list(), 1);
+  textComes(24);
+  drawFrames();
+  expect(list().scrollTop).toBe(end());
 });
 
 test('a finger on words that are drawn anew lets go of the list all the same', () => {

@@ -49,15 +49,16 @@ test('its reply rises 12 px, 80 ms later, and at once with reduced motion', () =
   );
 });
 
-test('a message taken back fades out, and is gone when that is over', () => {
+test('a message taken back fades out, and is gone soon after that is over', () => {
   expect(declared('.messages-message[data-leaving]')).toContain(
     'animation: messages-leave var(--motion-exit) forwards;',
   );
   expect(stylesheet).toContain('@keyframes messages-leave { to { opacity: 0; } }');
   const component = readFileSync(join(import.meta.dirname, 'use-chat.ts'), 'utf8');
   const tokens = readFileSync(join(import.meta.dirname, 'tokens.css'), 'utf8');
-  const milliseconds = /TAKEN_BACK_MILLISECONDS = (\d+);/.exec(component)?.[1];
-  expect(tokens).toContain(`--motion-exit: ${milliseconds}ms cubic-bezier`);
+  const milliseconds = Number(/TAKEN_BACK_MILLISECONDS = (\d+);/.exec(component)?.[1]);
+  // The fade starts with the first frame after the timer, which a slow phone draws late.
+  expect(tokens).toContain(`--motion-exit: ${milliseconds - 100}ms cubic-bezier`);
 });
 
 test('a message taken back gives its room back while it fades', () => {

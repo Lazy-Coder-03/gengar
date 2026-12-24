@@ -24,8 +24,8 @@ const LONGEST_TEXT = 100_000;
 const LOAD_AGAIN_MILLISECONDS = 3_000;
 // After a read that still shows a command as waiting although the answer to its decision was lost.
 const LOOK_AGAIN_MILLISECONDS = [3_000, 10_000, 30_000];
-// As long as the motion token `exit`.
-const TAKEN_BACK_MILLISECONDS = 200;
+// 100 ms more than the motion token `exit`, because a slow phone draws the first frame late.
+const TAKEN_BACK_MILLISECONDS = 300;
 
 const NO_CONNECTION =
   'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
