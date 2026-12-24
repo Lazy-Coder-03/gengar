@@ -172,7 +172,8 @@ test('a Put back pressed while another one ends is not forgotten', () => {
   };
   const { result, rerender } = renderHook(
     ({ chatId, list }) => {
-      return useArchivedNotice(chatId, list, useMovesUnderWay(chatId, list, status), false);
+      const underWay = useMovesUnderWay(chatId, list, status);
+      return useArchivedNotice(chatId, list, underWay, status.words, false);
     },
     { initialProps: { chatId: '4', list } },
   );

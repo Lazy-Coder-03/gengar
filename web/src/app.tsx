@@ -62,7 +62,13 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const { settleMoves } = list;
   const statusLine = useStatusLine(chat.chatKey, chat.announcement);
   const moves = useMovesUnderWay(chatId, list, statusLine);
-  const archivedNotice = useArchivedNotice(chatId, list, moves, login.isReloading);
+  const archivedNotice = useArchivedNotice(
+    chatId,
+    list,
+    moves,
+    statusLine.words,
+    login.isReloading,
+  );
 
   // On a phone the keyboard would cover a reply that is being read.
   useEffect(() => {
