@@ -207,17 +207,19 @@ describe('a command that waits', () => {
       command,
       ...kind,
     });
-    expect(sentence).toContain('The command has not run');
-    expect(sentence).toContain('waits for a decision in the page');
-    expect(sentence).toContain('Do not try it in another form');
-    expect(sentence.includes('cannot run until a sudo helper exists')).toBe(kind.isSudo);
+    const whenItCanRun = kind.isSudo
+      ? 'It uses sudo, so it cannot run until a sudo helper exists.'
+      : 'It can be allowed only after this reply ends, and an approval covers one run.';
+    expect(sentence).toBe(
+      `The command has not run in this call. It waits for a decision in the page. ${whenItCanRun} Do not make the call again now, and do not try it in another form. Say what waits and end the reply.`,
+    );
   });
 
   test('too many waiting commands: the sentence says that this one is not stored', async () => {
     const { gate, store } = open();
     store.addWaitingCommand.mockResolvedValue({ refused: 'too_many_waiting' });
     expect(await gate.wait({ callId, input: { command: 'sudo ls' } })).toBe(
-      'The command has not run and was not stored for a decision, because too many commands wait already. Do not try it in another form.',
+      'The command has not run in this call and was not stored for a decision, because too many commands wait already. Do not try it in another form.',
     );
   });
 });
@@ -233,7 +235,8 @@ describe('every doubt is a no', () => {
       store[method].mockRejectedValue(failure);
       expect(await gate.before({ callId, input: { command: 'ls' } })).toStrictEqual({
         verdict: 'refuse',
-        message: 'The command was not run, because the server could not check it.',
+        message:
+          'The command was not run, because the server could not check it. Do not try it in another form.',
       });
       expect(loggedErrors.mock.calls).toEqual([['A command could not be checked (TypeError)']]);
     },
@@ -243,7 +246,7 @@ describe('every doubt is a no', () => {
     const { gate, store } = open();
     store.addWaitingCommand.mockRejectedValue(failure);
     expect(await gate.wait({ callId, input: { command: 'sudo ls' } })).toBe(
-      'The command has not run and was not stored for a decision, because the server failed.',
+      'The command has not run in this call and was not stored for a decision, because the server failed. Do not try it in another form.',
     );
     expect(loggedErrors.mock.calls).toEqual([['A waiting command was not stored (TypeError)']]);
   });

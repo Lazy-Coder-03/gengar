@@ -52,7 +52,8 @@ export function createCommandGate({
         console.error(`A command could not be checked (${errorKind(error)})`);
         return {
           verdict: 'refuse',
-          message: 'The command was not run, because the server could not check it.',
+          message:
+            'The command was not run, because the server could not check it. Do not try it in another form.',
         };
       }
       return { verdict: waitsBecause === null ? 'check' : 'wait' };
@@ -76,16 +77,17 @@ export function createCommandGate({
           waitsBecause: waitsBecause ?? 'asked_by_agent',
         });
         if ('refused' in added) {
-          return 'The command has not run and was not stored for a decision, because too many commands wait already. Do not try it in another form.';
+          return 'The command has not run in this call and was not stored for a decision, because too many commands wait already. Do not try it in another form.';
         }
       } catch (error) {
         console.error(`A waiting command was not stored (${errorKind(error)})`);
-        return 'The command has not run and was not stored for a decision, because the server failed.';
+        return 'The command has not run in this call and was not stored for a decision, because the server failed. Do not try it in another form.';
       }
-      const sentence =
-        'The command has not run. It waits for a decision in the page. Do not try it in another form.';
-      if (isSudo) return `${sentence} It uses sudo, so it cannot run until a sudo helper exists.`;
-      return sentence;
+      // The store allows no command while a reply of the chat runs.
+      const whenItCanRun = isSudo
+        ? 'It uses sudo, so it cannot run until a sudo helper exists.'
+        : 'It can be allowed only after this reply ends, and an approval covers one run.';
+      return `The command has not run in this call. It waits for a decision in the page. ${whenItCanRun} Do not make the call again now, and do not try it in another form. Say what waits and end the reply.`;
     },
   };
 }
