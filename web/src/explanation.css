@@ -1,0 +1,57 @@
+.explanation {
+  font: var(--font-body);
+}
+
+.explanation-text,
+.explanation-note {
+  margin: 0;
+}
+
+/* A model wrote it: its marks and its writing direction stay inside it. */
+.explanation-text {
+  color: var(--color-text);
+  unicode-bidi: isolate;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  animation: explanation-fade var(--motion-feedback);
+}
+
+@keyframes explanation-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.explanation-note {
+  color: var(--color-text-muted);
+}
+
+.explanation-text + .explanation-note {
+  margin-top: var(--space-4);
+}
+
+/* The words start at the column's edge, and the hover colour outside it. */
+.explanation-ask-again {
+  min-height: 44px;
+  margin-left: calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.explanation-ask-again:active {
+  background: var(--color-selected);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .explanation-ask-again:hover {
+    background: var(--color-selected);
+  }
+}
