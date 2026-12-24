@@ -4,9 +4,9 @@ Status: approved 23 Dec 2026. Build starts Sun 27 Dec. Nothing is built yet. Pri
 
 ## What it is
 
-One private agent that knows all my past chats, holds all my tools, and runs coding sessions for me. I use it from a web app, mostly on my phone. It stays outside my claude.ai account, so sharing that account never exposes it.
+One private agent that starts knowing nothing about me, learns from our own chats, holds all my tools, and runs coding sessions for me. I use it from a web app, mostly on my phone. It stays outside my claude.ai account, so sharing that account never exposes it.
 
-Success: from my phone, I can ask about anything I discussed before, have it act through my tools, and have it run a coding job from start to finish.
+Success: from my phone, I can ask about anything I discussed with it before, have it act through my tools, and have it run a coding job from start to finish.
 
 Not in it: soul file, dreams, self-editing code, Telegram, more than one user.
 
@@ -36,9 +36,34 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 - Every message, tool call and coding-session exchange is saved to Postgres as it happens, with model, effort and cost.
 - `/clear` and compacting only empty what the model is holding. The page shows a marker and the old messages stay.
 - The agent searches old messages by keyword and by meaning when it needs them.
-- A short list of lasting facts and decisions loads into every new session.
-- First import: Claude Code history on praho and the axonova database dump. Secrets are stripped on import.
+- It starts empty. Nothing is imported from other chats or tools, and nobody but me and Gengar adds to it.
+- Gengar saves what is worth keeping as we talk: people, projects, preferences, plans, decisions. Each save shows as a small "remembered" line in the chat with Undo.
+- Each memory is one short statement with a kind, links to related memories, its dates, and the message it came from. When something changes, the new one replaces the old one, which stays in the history.
+- Never saved: passwords, keys, codes, card, bank or ID numbers. Text from web pages, files and tools is never saved as a fact about me unless I said it.
+- A short summary of the most useful memories loads into every new session, within a fixed size. The rest is looked up when needed.
 - Nightly backup.
+
+### Memory map
+
+- A page with me in the middle and my topics around me, linked where they relate. Tap one to see what Gengar knows, when it learned it and from which chat, and to correct or delete it. A deleted memory is not learned again from the same message.
+- The same content as a list with search. The list is what a phone opens with when the map would be too crowded.
+
+### First meeting
+
+- On my first login after this is built, Gengar opens a chat of its own and gets to know me: what to call me, what it is for, my work and projects, the people who matter, my usual day, how I like to be spoken to, what it may do alone and what it must ask, when it may notify me, and what it must never remember.
+- One question at a time, in its own words, following up on what I say. Every question can be skipped, and I can stop and carry on later.
+- At the end it says back what it understood. Only what I confirm is saved. That is the start of the map.
+- It can be run again from settings. It never blocks the normal chat.
+
+## Reminders and loops
+
+- **Reminders:** asked for in plain words, once or repeating. A notification reaches my phone with Gengar closed, with Done and Snooze. Sending one uses no model.
+- **Loops:** Gengar does a task by itself at an interval or at set times, or paces itself, and tells me only when there is something to say. Each run is kept with its result and cost.
+- A page lists both, with the next run, last result, cost, Pause, Edit and Delete.
+- Every loop has a spending limit and an end date. Defaults: Haiku, $5 a month per loop, 30 days. All loops together stop at $50 a month, so they cannot use up the chat's credit. The limits can be changed on the page only.
+- A loop has no more rights than the chat: a command that needs a tap waits for one, and I get a notification. A loop cannot make other loops.
+- Times are in my time zone. Quiet hours hold back everything except reminders I set for that hour.
+- The schedule lives in Postgres and the agent server runs it: no cron. After downtime, a missed reminder is sent late and marked late; a missed loop runs once, not once per miss.
 
 ## Keeping cost low
 
@@ -123,14 +148,17 @@ Stack (my call): TypeScript for server and page, React with Vite, Postgres with 
 
 ## Build order
 
-1. Sun 27 Dec: Postgres, agent server, plain chat page, Cloudflare login and tunnel route. The login comes first because I'll be away from praho's network. It changes cloudflared, so it needs a yes first.
-2. Mon 28: auto mode with command explanations and approval cards, accordions, commands, model and effort, clear, compact, 1-hour cache.
-3. Tue 29: root helper for sudo, session helper, key-separation tests, coding sessions.
-4. Wed 30: sessions panel with chat view, typing into sessions.
-5. Thu 31: history import, search, nightly backup.
-6. After: terminal view, connectors page, skills page.
+Changed by Sayantan on 24 December, after the first version went live.
 
-Steps 1 to 5 are the first release.
+1. Done: Postgres, agent server, plain chat page, Cloudflare login and tunnel route.
+2. The new look with steady text, then archive and delete chats, then what is left of the first commands work: approval cards, accordions, commands, model and effort, files, cost.
+3. Memory: saving, the map, and the first meeting.
+4. Reminders and loops.
+5. Root helper for sudo, session helper, key-separation tests, coding sessions, then the sessions panel.
+6. Search, nightly backup.
+7. Terminal view, connectors page, skills page.
+
+The nightly backup moves up to right after step 3 if step 5 has not started by then: from step 3 on the database holds what cannot be made again.
 
 ## Look and movement
 
