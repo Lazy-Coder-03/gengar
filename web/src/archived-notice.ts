@@ -5,6 +5,9 @@ import type { ChatSummary, Failure, Notice } from './types.ts';
 const ARCHIVED = 'This chat is archived. A new message puts it back in the list.';
 const ARCHIVED_HERE = 'Archived. A new message puts this chat back in the list.';
 
+// Said on the status line, far from where the focus is, so it tells where Undo stands.
+const ARCHIVED_SAID = 'Archived. Undo is above the message box.';
+
 const PUT_BACK = 'Put back';
 const UNDO = 'Undo';
 
@@ -43,7 +46,8 @@ export function useMovesUnderWay(
     const goingOn = new Map(underWay);
     for (const [id, pressed] of underWay) {
       const listed = everyChat.find((one) => one.id === id);
-      const end = endOfMove(pressed.act, listed, moves[id]);
+      const hasShownFailure = shownFailure.current === pressed;
+      const end = endOfMove(pressed.act, listed, moves[id], hasShownFailure);
       const isFailureShown = moves[id]?.step === 'failed' && id === chatId;
       if (isFailureShown) shownFailure.current = pressed;
       // A chat that was put back goes to the main list. An archived one keeps its place for now.
@@ -53,11 +57,11 @@ export function useMovesUnderWay(
       if (settles) settleMoves();
       if (id !== chatId || end === 'given-up') continue;
       // Words that came since the press, such as Replying, are newer than the press.
-      if (end === 'done' && words === '') say(pressed.act === 'archive' ? 'Archived' : PUT_BACK);
+      if (end === 'done' && words === '') say(pressed.act === 'archive' ? ARCHIVED_SAID : PUT_BACK);
       if (pressed.act === 'put-back') {
         // The button had the focus and is gone. Whoever writes meanwhile keeps the focus.
         if (document.activeElement === document.body) focusMessageList(pressed.showedRing);
-      } else if (end === 'done' && (pressed.retriedFailure || shownFailure.current === pressed)) {
+      } else if (end === 'done' && (pressed.retriedFailure || hasShownFailure)) {
         // Undo stands where Try again was, where a second Enter would take the archive back.
         archiveEndedAt.current = performance.now();
         if (isOnNoticeOrNowhere()) focusMessageList(noticeButtonShowsRing());
@@ -86,16 +90,23 @@ export function useMovesUnderWay(
     [moves, say, archive, putBack],
   );
 
-  return { underWay, press };
+  return { underWay, press, words };
 }
 
 /** How a move ended, and nothing while it is asked or its failure is shown. */
-function endOfMove(act: Act, chat: ChatSummary | undefined, move: Move | undefined) {
+function endOfMove(
+  act: Act,
+  chat: ChatSummary | undefined,
+  move: Move | undefined,
+  hasShownFailure: boolean,
+) {
   if (move?.step === 'gone') return 'gone';
   if (move?.step === 'asking') return undefined;
   // The list can show it before an answer does, when the answer was lost.
   const isListedSo = act === 'archive' ? Boolean(chat?.archivedAt) : chat?.archivedAt === null;
   if (move?.step === 'done' || isListedSo) return 'done';
+  // A put back that worked leaves no move for a chat that the list, not loaded, never had.
+  if (act === 'put-back' && !chat && !move && !hasShownFailure) return 'done';
   // The owner went on after a failure.
   return move ? undefined : 'given-up';
 }
@@ -104,14 +115,18 @@ function endOfMove(act: Act, chat: ChatSummary | undefined, move: Move | undefin
 export function useArchivedNotice(
   chatId: string | undefined,
   { chats, archivedChats, moves }: LoadedList,
-  { underWay, press }: ReturnType<typeof useMovesUnderWay>,
+  { underWay, press, words }: ReturnType<typeof useMovesUnderWay>,
   isReloading: boolean,
 ): Notice | undefined {
   const chat = [...chats, ...archivedChats].find(({ id }) => id === chatId);
   // The list may not have loaded, and a move's failure is shown all the same.
   const move = chatId ? moves[chatId] : undefined;
   const wasArchivedHere = useWasArchivedHere(chat, chatId, move);
-  const isArchived = chat !== undefined && chat.archivedAt !== null;
+  // The list may not have loaded, and then the move tells.
+  const isMovedToArchive = move?.act === 'archive' ? move.step === 'done' : move?.step === 'failed';
+  const isArchived = chat ? chat.archivedAt !== null : isMovedToArchive;
+  // Other words came since the press, and then nothing on the line tells of the archive.
+  const isStatusLineFree = words === '' || words === ARCHIVED_SAID;
   const pressed = chatId ? underWay.get(chatId) : undefined;
   const pressedLabel = pressed?.pressedLabel;
   const retriedFailure = pressed?.retriedFailure;
@@ -129,6 +144,7 @@ export function useArchivedNotice(
     return noticeOfArchivedChat({
       isArchived,
       wasArchivedHere,
+      isStatusLineFree,
       move,
       isReloading,
       pressedLabel,
@@ -136,7 +152,17 @@ export function useArchivedNotice(
       onArchive,
       onPutBack,
     });
-  }, [chatId, isArchived, wasArchivedHere, move, isReloading, pressedLabel, retriedFailure, press]);
+  }, [
+    chatId,
+    isArchived,
+    wasArchivedHere,
+    isStatusLineFree,
+    move,
+    isReloading,
+    pressedLabel,
+    retriedFailure,
+    press,
+  ]);
 }
 
 /** Whether this page has archived the chat since it was opened, and it has not come back since. */
@@ -157,6 +183,7 @@ function useWasArchivedHere(
 type NoticeInput = {
   isArchived: boolean;
   wasArchivedHere: boolean;
+  isStatusLineFree: boolean;
   move: Move | undefined;
   isReloading: boolean;
   pressedLabel: string | undefined;
@@ -188,7 +215,12 @@ export function noticeOfArchivedChat(chat: NoticeInput): Notice | undefined {
     return notPutBackNotice(move.failure, chat.onPutBack);
   }
   const action = actionOf(label, chat.onPutBack);
-  return { text, tone: 'plain', action, isSaidByStatusLine: chat.wasArchivedHere };
+  return {
+    text,
+    tone: 'plain',
+    action,
+    isSaidByStatusLine: chat.wasArchivedHere && chat.isStatusLineFree,
+  };
 }
 
 /** A first try takes the room of its result. One after a failure keeps the failure's sentence. */

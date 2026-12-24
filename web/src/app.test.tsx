@@ -1246,6 +1246,7 @@ test('a reply too costly to draw leaves the page working, and typing does not tr
 });
 
 const ARCHIVED_HERE = 'Archived. A new message puts this chat back in the list.';
+const ARCHIVED_SAID = 'Archived. Undo is above the message box.';
 
 const archivedFern: ChatSummary = { ...(chats[0] as ChatSummary), archivedAt: createdAt };
 
@@ -1311,7 +1312,7 @@ test('archived from the bar, the chat stays open with Undo', async () => {
 
   await answer(ok(undefined));
   expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
-  expect(statusLine()).toBe('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
   expect(title()).toBe('Repot the fern');
   expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
   expect(document.activeElement).toBe(menuButton());
@@ -1397,7 +1398,7 @@ test.each<[Answer<never>, string]>([
 
   await answer(ok(undefined));
   expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
-  expect(statusLine()).toBe('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
   // Undo stands where Try again was: a second Enter or tap must not take the archive back.
   expect(document.activeElement).toBe(messageList());
   await press(undoButton());
@@ -1413,7 +1414,7 @@ test('an archive whose answer was lost ends when the list shows the chat archive
   api.listChats.mockResolvedValue(ok([archivedFern, chats[1] as ChatSummary]));
   await archiveFromBar();
   expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
-  expect(statusLine()).toBe('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
 });
 
 test('an archive of a chat that was deleted meanwhile says so', async () => {
@@ -1450,7 +1451,7 @@ test('two archives answered the other way round each end on their own', async ()
   const answerKite = holdArchive();
   await archiveFromBar();
   await answerKite(ok(undefined));
-  expect(statusLine()).toBe('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
   expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
   field().focus();
   await answerFern(ok(undefined));
@@ -1500,11 +1501,35 @@ test('a second try to archive leaves the focus with an owner who writes', async 
   expect(document.activeElement).toBe(field());
 });
 
-test('an archive is said though the list did not load', async () => {
+test('an archive has its Undo though the list did not load', async () => {
   api.listChats.mockResolvedValue(noConnection);
   await openPage('/chats/1');
   await archiveFromBar();
-  expect(statusLine()).toBe('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
+  expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
+
+  api.unarchiveChat.mockResolvedValueOnce(noConnection);
+  await press(undoButton());
+  expect(ledgeNotice()).toBe('Not put back: no connection to the server.Try again');
+  const notice = document.querySelector<HTMLElement>('.ledge-notice') as HTMLElement;
+  await press(within(notice).getByRole('button', { name: 'Try again' }));
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('Put back');
+});
+
+test('the notice tells of an archive itself when the status line has other words', async () => {
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  await waitForButton();
+  const answer = holdArchive();
+  await archiveFromBar();
+  await act(async () => stream('30').onFinished({ status: 'done', saved: true }));
+  expect(statusLine()).toBe('Reply finished');
+  api.listChats.mockResolvedValue(ok([archivedFern, chats[1] as ChatSummary]));
+  await answer(ok(undefined));
+  expect(statusLine()).toBe('Reply finished');
+  expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
+  expect(liveness()).toBeNull();
 });
 
 test('an archive of a chat that another device had archived already is said', async () => {
@@ -1513,7 +1538,7 @@ test('an archive of a chat that another device had archived already is said', as
   api.listChats.mockResolvedValue(ok([archivedFern, chats[1] as ChatSummary]));
   await act(async () => void window.dispatchEvent(new Event('focus')));
   await press(menu.getByRole('button', { name: 'Archive' }));
-  expect(statusLine()).toBe('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
 });
 
 test('Archive takes the notice of an ended login out of the way', async () => {
@@ -1550,7 +1575,7 @@ test('Archiving stands in the notice until the answer, and Archived is said once
 
   await answer(ok(undefined));
   expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
-  expect(statusLine()).toBe('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
   // The status line has said it, so the notice does not.
   expect(liveness()).toBe('off');
 });
@@ -1565,7 +1590,7 @@ test('a press on Undo while the archive is asked starts nothing', async () => {
   await press(undoButton());
   await answer(ok(undefined));
   expect(api.unarchiveChat).not.toHaveBeenCalled();
-  expect(statusLine()).toBe('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
 });
 
 test('a Put back in the menu while the archive is asked starts nothing', async () => {
@@ -1577,7 +1602,7 @@ test('a Put back in the menu while the archive is asked starts nothing', async (
   await press(menu.getByRole('button', { name: 'Put back' }));
   await answer(ok(undefined));
   expect(api.unarchiveChat).not.toHaveBeenCalled();
-  expect(statusLine()).toBe('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
 });
 
 test('an Archive in the menu while the put back is asked starts nothing', async () => {

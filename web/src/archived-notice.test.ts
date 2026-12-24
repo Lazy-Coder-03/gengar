@@ -16,6 +16,7 @@ function noticeOf(
   const notice = noticeOfArchivedChat({
     isArchived,
     wasArchivedHere,
+    isStatusLineFree: true,
     move,
     isReloading,
     pressedLabel: isFromMenu ? undefined : 'Try again',
