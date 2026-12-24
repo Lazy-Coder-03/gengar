@@ -10,6 +10,9 @@ import './message-list.css';
 
 // Closer to the end than this counts as being at it.
 const AT_END_PIXELS = 64;
+// In this time a glide goes 63 % of the way that is left.
+const GLIDE_MILLISECONDS = 80;
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 // What the list remembers about the chat on screen between renders.
 type Position = {
@@ -17,6 +20,12 @@ type Position = {
   sentCount: number;
   isOpened: boolean;
   isFollowing: boolean;
+  // The fingers and mouse buttons that are down on the list. Nothing moves it meanwhile.
+  heldBy: Set<string>;
+  // Something would have moved the list while it was held.
+  isBehind: boolean;
+  // The frame of the next step while the list glides to its end.
+  glideFrame?: number;
   // Where the list was when last read or set, and how far down it could go then.
   lastScrollTop: number;
   lastEnd: number;
@@ -25,12 +34,14 @@ type Position = {
   seenViewHeight: number;
 };
 
-function unopened(chatKey: string, sentCount: number): Position {
+function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()): Position {
   return {
     chatKey,
     sentCount,
     isOpened: false,
     isFollowing: false,
+    heldBy,
+    isBehind: false,
     lastScrollTop: 0,
     lastEnd: 0,
     seenContentsHeight: 0,
@@ -67,9 +78,73 @@ function scrollList(list: HTMLElement, position: Position, top: number) {
   rememberPlace(list, position);
 }
 
+function stopGlide(position: Position) {
+  if (position.glideFrame) cancelAnimationFrame(position.glideFrame);
+  position.glideFrame = undefined;
+}
+
+// The owner took over, so the place decides whether the list still follows.
+function endGlideForOwner(list: HTMLElement, position: Position) {
+  if (!position.glideFrame) return;
+  stopGlide(position);
+  if (pixelsBelow(list) > AT_END_PIXELS) position.isFollowing = false;
+}
+
+// A glide would carry Allow under a finger, also from below the view, and look to the button like
+// the owner scrolling.
+function holdsDecisionButtons(list: HTMLElement) {
+  return list.querySelector('.decision-buttons') !== null;
+}
+
+function mustPlaceAtOnce(list: HTMLElement) {
+  if (holdsDecisionButtons(list) || document.hidden) return true;
+  if (window.matchMedia(REDUCED_MOTION).matches) return true;
+  return pixelsBelow(list) > list.clientHeight;
+}
+
+function placeAtEnd(list: HTMLElement, position: Position) {
+  stopGlide(position);
+  scrollList(list, position, list.scrollHeight);
+}
+
 function goToEnd(list: HTMLElement, position: Position) {
   position.isFollowing = true;
-  scrollList(list, position, list.scrollHeight);
+  if (position.heldBy.size > 0) {
+    position.isBehind = true;
+    return;
+  }
+  if (mustPlaceAtOnce(list) || pixelsBelow(list) < 1) {
+    placeAtEnd(list, position);
+    return;
+  }
+  rememberPlace(list, position);
+  if (position.glideFrame) return;
+  askForStep(list, position, performance.now());
+}
+
+function askForStep(list: HTMLElement, position: Position, steppedAt: number) {
+  position.glideFrame = requestAnimationFrame((now) => {
+    takeStep(list, position, now - steppedAt);
+    if (position.glideFrame) askForStep(list, position, now);
+  });
+}
+
+// Goes a part of the way that is left, which depends on the time and not on the number of frames.
+function takeStep(list: HTMLElement, position: Position, passedMilliseconds: number) {
+  // Ends the glide when the owner has scrolled.
+  noteScroll(list, position);
+  if (!position.glideFrame) return;
+  if (mustPlaceAtOnce(list)) {
+    placeAtEnd(list, position);
+    return;
+  }
+  const before = placeOf(list);
+  // The time of a frame can lie before the moment that asked for it.
+  const part = 1 - Math.exp(-Math.max(passedMilliseconds, 0) / GLIDE_MILLISECONDS);
+  // A browser that keeps whole pixels would take less for nothing.
+  scrollList(list, position, before + Math.max(pixelsBelow(list) * part, 1));
+  const hasMoved = placeOf(list) > before;
+  if (!hasMoved || pixelsBelow(list) < 1) placeAtEnd(list, position);
 }
 
 // Reads what the owner did since the last look. The list only scrolls itself down, and the browser
@@ -78,6 +153,8 @@ function noteScroll(list: HTMLElement, position: Position) {
   const top = placeOf(list);
   // A bounce past the end, or contents that shrank, leave the old position beyond the old or new end.
   const previousTop = Math.min(position.lastScrollTop, position.lastEnd);
+  // Such as by the scrollbar. The glide itself remembers where it went.
+  if (Math.abs(top - previousTop) >= 1) endGlideForOwner(list, position);
   const below = pixelsBelow(list);
   // The end as it is, or as it was before text arrived that the owner had not seen.
   const reachedEnd = below <= AT_END_PIXELS || position.lastEnd - top <= AT_END_PIXELS;
@@ -89,7 +166,84 @@ function noteScroll(list: HTMLElement, position: Position) {
   } else if (top > previousTop && reachedEnd) {
     position.isFollowing = true;
   }
+  if (!position.isFollowing) stopGlide(position);
   rememberPlace(list, position);
+}
+
+function hold(list: HTMLElement, position: Position, pointer: string) {
+  position.heldBy.add(pointer);
+  noteScroll(list, position);
+  endGlideForOwner(list, position);
+}
+
+function letGo(list: HTMLElement, position: Position, pointer: string) {
+  if (!position.heldBy.delete(pointer)) return;
+  noteScroll(list, position);
+  if (pixelsBelow(list) > AT_END_PIXELS) position.isFollowing = false;
+  // With decision buttons the list waits for the next text: the finger may come down again.
+  const goesOn = position.isBehind && position.isFollowing && !holdsDecisionButtons(list);
+  position.isBehind = false;
+  if (goesOn) goToEnd(list, position);
+}
+
+// The end of a touch that was never told would hold the list for good.
+function forgetTouchesBut(down: string[], { heldBy }: Position) {
+  for (const pointer of heldBy) {
+    if (pointer.startsWith('touch') && !down.includes(pointer)) heldBy.delete(pointer);
+  }
+}
+
+// Calls back for what the owner does to the list with a finger, a mouse, a wheel or a key, until
+// the signal.
+function followOwner(
+  list: HTMLElement,
+  signal: AbortSignal,
+  owner: {
+    hold(pointer: string): void;
+    letGo(pointer: string): void;
+    forgetTouchesBut(down: string[]): void;
+    takeOver(): void;
+  },
+) {
+  list.addEventListener('wheel', owner.takeOver, { passive: true, signal });
+  list.addEventListener('keydown', owner.takeOver, { signal });
+
+  // A finger that scrolls ends its pointer events while it is still down, so fingers are followed
+  // by their touch events.
+  function handlePointerDown(event: PointerEvent) {
+    if (event.pointerType !== 'touch') owner.hold(`pointer ${event.pointerId}`);
+  }
+  function handlePointerEnd(event: PointerEvent) {
+    owner.letGo(`pointer ${event.pointerId}`);
+  }
+  list.addEventListener('pointerdown', handlePointerDown, { signal });
+  window.addEventListener('pointerup', handlePointerEnd, { signal });
+  window.addEventListener('pointercancel', handlePointerEnd, { signal });
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      // It came up where the page was not told, such as over a menu of the browser.
+      if (event.buttons === 0) handlePointerEnd(event);
+    },
+    { signal },
+  );
+
+  function handleTouchEnd(event: TouchEvent) {
+    for (const touch of event.changedTouches) owner.letGo(`touch ${touch.identifier}`);
+  }
+  list.addEventListener(
+    'touchstart',
+    (event) => {
+      owner.forgetTouchesBut(Array.from(event.touches, ({ identifier }) => `touch ${identifier}`));
+      for (const touch of event.changedTouches) owner.hold(`touch ${touch.identifier}`);
+      // Text that is drawn anew under the finger takes the end of the touch out of the page with
+      // it, so the touched element itself is listened to. The listeners go with the element.
+      const touched = event.target as HTMLElement;
+      touched.addEventListener('touchend', handleTouchEnd);
+      touched.addEventListener('touchcancel', handleTouchEnd);
+    },
+    { passive: true, signal },
+  );
 }
 
 // The owner's last message goes to the top; the browser stops at the end when less follows.
@@ -101,6 +255,25 @@ function openAtLastSent(list: HTMLElement, position: Position) {
   scrollList(list, position, last.offsetTop);
   rememberSize(list, position);
   position.isFollowing = pixelsBelow(list) <= AT_END_PIXELS;
+}
+
+// A hidden page draws no frames and is not told that a finger came up. When it is shown again, what
+// came meanwhile is there at once.
+function settle(list: HTMLElement, position: Position) {
+  for (const pointer of position.heldBy) letGo(list, position, pointer);
+  noteScroll(list, position);
+  const isLate = position.isFollowing && hasNewSize(list, position);
+  if (position.glideFrame || isLate) placeAtEnd(list, position);
+}
+
+// Text glides in. The message box that grows, or the keyboard, takes the text along at once, or it
+// would cover the last line meanwhile.
+function followNewSize(list: HTMLElement, position: Position) {
+  const viewShrankBy = position.seenViewHeight - list.clientHeight;
+  if (viewShrankBy > 0 && position.heldBy.size === 0) {
+    scrollList(list, position, placeOf(list) + viewShrankBy);
+  }
+  goToEnd(list, position);
 }
 
 function isAwayFromEnd(list: HTMLElement, position: Position) {
@@ -121,7 +294,8 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
     const list = listRef.current;
     if (!list) return;
     if (positionRef.current.chatKey !== chatKey) {
-      positionRef.current = unopened(chatKey, sentCount);
+      stopGlide(positionRef.current);
+      positionRef.current = unopened(chatKey, sentCount, positionRef.current.heldBy);
     }
     const position = positionRef.current;
     if (sentCount > position.sentCount) {
@@ -148,7 +322,7 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
       // The owner may have scrolled up and the event of it not yet arrived.
       noteScroll(list, position);
       // The first call comes with nothing changed, and must not move a list just opened.
-      if (position.isFollowing && hasNewSize(list, position)) goToEnd(list, position);
+      if (position.isFollowing && hasNewSize(list, position)) followNewSize(list, position);
       rememberSize(list, position);
       setIsAway(isAwayFromEnd(list, position));
     });
@@ -156,6 +330,28 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
     observer.observe(contents);
     return () => observer.disconnect();
   }, [chatKey]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const listening = new AbortController();
+    const { signal } = listening;
+    const update = (change: (list: HTMLElement, position: Position) => void) => {
+      change(list, positionRef.current);
+      setIsAway(isAwayFromEnd(list, positionRef.current));
+    };
+    followOwner(list, signal, {
+      hold: (pointer) => update((_, position) => hold(list, position, pointer)),
+      letGo: (pointer) => update((_, position) => letGo(list, position, pointer)),
+      forgetTouchesBut: (down) => forgetTouchesBut(down, positionRef.current),
+      takeOver: () => update(endGlideForOwner),
+    });
+    document.addEventListener('visibilitychange', () => update(settle), { signal });
+    return () => {
+      listening.abort();
+      stopGlide(positionRef.current);
+    };
+  }, []);
 
   function handleScroll() {
     const list = listRef.current;

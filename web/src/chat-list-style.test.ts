@@ -1,0 +1,65 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+
+// jsdom has no layout and applies no media query, so these read the stylesheet itself.
+const stylesheet = readFileSync(join(import.meta.dirname, 'chat-list.css'), 'utf8')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\s+/g, ' ');
+
+const [usualRules = '', reducedMotionRules = ''] = stylesheet.split(
+  '@media (prefers-reduced-motion: reduce)',
+);
+
+// What the first rule written with exactly this selector declares.
+function declared(selector: string, rules = usualRules): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(rules)?.[1] ?? '';
+}
+
+// The properties that change over time, without the two that only keep the drawer drawn meanwhile.
+function moving(rule: string): string[] {
+  const transition = /transition: ([^;]*);/.exec(rule)?.[1] ?? '';
+  return transition.split(', ').filter((part) => !part.endsWith('allow-discrete'));
+}
+
+test.each([
+  ['opens', '.chat-list-drawer[open]', 'translateX(0)', '--motion-transition'],
+  ['closes', '.chat-list-drawer', 'translateX(-100%)', '--motion-exit'],
+])('the drawer %s by its place alone', (_, selector, place, motion) => {
+  expect(declared(selector)).toContain(`transform: ${place};`);
+  expect(moving(declared(selector))).toEqual([`transform var(${motion})`]);
+});
+
+test('the scrim fades with the drawer', () => {
+  expect(declared('.chat-list-drawer[open]::backdrop')).toContain('opacity: 1;');
+  expect(moving(declared('.chat-list-drawer[open]::backdrop'))).toEqual([
+    'opacity var(--motion-transition)',
+  ]);
+  expect(declared('.chat-list-drawer::backdrop')).toContain('opacity: 0;');
+  expect(moving(declared('.chat-list-drawer::backdrop'))).toEqual(['opacity var(--motion-exit)']);
+});
+
+test('the drawer starts from the left edge and the scrim from nothing', () => {
+  expect(usualRules).toContain(
+    '@starting-style { .chat-list-drawer[open] { transform: translateX(-100%); } .chat-list-drawer[open]::backdrop { opacity: 0; } }',
+  );
+});
+
+test('with reduced motion the drawer stands still and fades', () => {
+  const closed = declared('.chat-list-drawer', reducedMotionRules);
+  const open = declared('.chat-list-drawer[open]', reducedMotionRules);
+  expect(closed).toContain('transform: none;');
+  expect(closed).toContain('opacity: 0;');
+  expect(moving(closed)).toEqual(['opacity var(--motion-exit)']);
+  expect(open).toContain('transform: none;');
+  expect(open).toContain('opacity: 1;');
+  expect(moving(open)).toEqual(['opacity var(--motion-transition)']);
+  expect(reducedMotionRules).toContain(
+    '@starting-style { .chat-list-drawer[open] { transform: none; opacity: 0; } }',
+  );
+  const tokens = readFileSync(join(import.meta.dirname, 'tokens.css'), 'utf8');
+  const reducedTokens = tokens.split('@media (prefers-reduced-motion: reduce)')[1];
+  expect(reducedTokens).toContain('--motion-transition: 100ms linear;');
+  expect(reducedTokens).toContain('--motion-exit: 100ms linear;');
+});

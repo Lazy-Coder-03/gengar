@@ -86,7 +86,7 @@ test('a sent message keeps its line breaks and is not read as Markdown', () => {
 test('only a message just sent is marked as arriving, and only one taken back as leaving', () => {
   const role = 'assistant';
   const { container, rerender } = render(<Message role={role}>Hi.</Message>);
-  const article = container.firstElementChild as HTMLElement;
+  const article = container.querySelector('article') as HTMLElement;
   expect(article.dataset).toMatchObject({ role: 'assistant' });
   expect(article.matches('[data-arrived], [data-leaving], [inert]')).toBe(false);
   rerender(
@@ -102,6 +102,8 @@ test('only a message just sent is marked as arriving, and only one taken back as
     </Message>,
   );
   expect(article.matches('[data-leaving][inert]:not([data-arrived])')).toBe(true);
+  // The room is what gets smaller.
+  expect(article.matches('.messages-room > article')).toBe(true);
 });
 
 function isWorking(container: HTMLElement) {

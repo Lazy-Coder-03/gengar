@@ -18,16 +18,19 @@ type MessageProps = {
 export function Message(props: MessageProps) {
   const { role, isArriving = false, isLeaving = false, children } = props;
   return (
-    <article
-      className="messages-message"
-      data-role={role}
-      data-arrived={isArriving || undefined}
-      data-leaving={isLeaving || undefined}
-      inert={isLeaving}
-    >
-      <h2 className="visually-hidden">{role === 'user' ? 'You' : 'Gengar'}</h2>
-      {children}
-    </article>
+    // The room it takes in the list, which it gives back while it leaves.
+    <div className="messages-room">
+      <article
+        className="messages-message"
+        data-role={role}
+        data-arrived={isArriving || undefined}
+        data-leaving={isLeaving || undefined}
+        inert={isLeaving}
+      >
+        <h2 className="visually-hidden">{role === 'user' ? 'You' : 'Gengar'}</h2>
+        {children}
+      </article>
+    </div>
   );
 }
 

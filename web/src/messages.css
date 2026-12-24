@@ -32,6 +32,22 @@
   animation: messages-leave var(--motion-exit) forwards;
 }
 
+/* Meanwhile its room closes, so what is above follows without a jump. The message stands still and
+   is cut off. The row can get smaller than the message's margin and padding. */
+.messages-room:has(> .messages-message[data-leaving]) {
+  display: grid;
+  grid-template-rows: minmax(0, 0fr);
+  align-items: start;
+  overflow: hidden;
+  animation: messages-give-room-back var(--motion-exit);
+}
+
+/* Deny and Allow are moved once, not in every frame. */
+.message-list-contents:has(.decision-buttons)
+  .messages-room:has(> .messages-message[data-leaving]) {
+  animation: none;
+}
+
 @keyframes messages-arrive {
   from {
     opacity: 0;
@@ -52,6 +68,18 @@
   }
 }
 
+@keyframes messages-give-room-back {
+  from {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .messages-room:has(> .messages-message[data-leaving]) {
+    animation: none;
+  }
+}
+
 /* Without the movement the delay would only keep the reply away. */
 @media (prefers-reduced-motion: reduce) {
   .messages-message[data-role="assistant"][data-arrived] {
@@ -59,7 +87,7 @@
   }
 }
 
-.messages-message:first-child {
+.messages-room:first-child > .messages-message {
   margin-top: 0;
 }
 

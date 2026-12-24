@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { DecisionButtons } from './decision-buttons.tsx';
 import { MessageList } from './message-list.tsx';
 
 // jsdom has no layout: the tests say how tall the view and its contents are.
@@ -8,6 +9,14 @@ let viewHeight = 0;
 let contentsHeight = 0;
 // How far past the end a browser reports the position while it bounces.
 let bounce = 0;
+// The browser keeps the position in whole pixels.
+let keepsWholePixels = false;
+let isMotionReduced = false;
+let isHidden = false;
+let frameMilliseconds = 16;
+// Where Deny and Allow stand in the contents.
+let buttonsTop = 0;
+const onDecide = vi.fn();
 const scrollTops = new WeakMap<Element, number>();
 
 class FakeResizeObserver {
@@ -30,8 +39,24 @@ beforeEach(() => {
   viewHeight = 400;
   contentsHeight = 1000;
   bounce = 0;
+  keepsWholePixels = false;
+  isMotionReduced = false;
+  isHidden = false;
+  frameMilliseconds = 16;
+  buttonsTop = 1300;
+  onDecide.mockReset();
   FakeResizeObserver.live.clear();
+  vi.useFakeTimers();
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)' && isMotionReduced,
+  }));
+  vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => {
+    const now = performance.now();
+    return setTimeout(() => draw(performance.now()), frameMilliseconds - (now % frameMilliseconds));
+  });
+  vi.stubGlobal('cancelAnimationFrame', (frame: number) => clearTimeout(frame));
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => isHidden);
   const prototype = HTMLElement.prototype;
   vi.spyOn(prototype, 'clientHeight', 'get').mockImplementation(() => viewHeight);
   vi.spyOn(prototype, 'scrollHeight', 'get').mockImplementation(() =>
@@ -55,28 +80,50 @@ beforeEach(() => {
     },
     set(this: HTMLElement, top: number) {
       const end = Math.max(contentsHeight - viewHeight, 0) + bounce;
-      scrollTops.set(this, Math.min(Math.max(top, 0), end));
+      const place = Math.min(Math.max(top, 0), end);
+      scrollTops.set(this, keepsWholePixels ? Math.floor(place) : place);
     },
+  });
+  vi.spyOn(prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === list()) return new DOMRect(0, 0, 390, viewHeight);
+    const contentsTop = -list().scrollTop;
+    if (this === list().firstElementChild) return new DOMRect(0, contentsTop, 390, contentsHeight);
+    return new DOMRect(16, contentsTop + buttonsTop, 104, 48);
   });
 });
 
 afterEach(() => {
+  // A glide on its way ends with the list, so the list goes before what jsdom lacks.
+  cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLElement.prototype, 'offsetTop');
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollTop');
 });
 
-type Shown = { chatKey?: string; sentCount?: number; sentTops?: number[] };
+type Shown = { chatKey?: string; sentCount?: number; sentTops?: number[]; canDecide?: boolean };
 
-function view({ chatKey = '1', sentCount = 0, sentTops = [100, 500] }: Shown) {
+function view(shown: Shown) {
+  const { chatKey = '1', sentCount = 0, sentTops = [100, 500], canDecide = false } = shown;
   return (
     <StrictMode>
       <MessageList chatKey={chatKey} sentCount={sentCount}>
         {sentTops.map((top) => (
           <article key={top} data-role="user" data-top={top} />
         ))}
-        <article data-role="assistant" data-top="900" />
+        <article data-role="assistant" data-top="900">
+          <p>Leeks like a deep soil.</p>
+          {canDecide && (
+            <DecisionButtons
+              canAllow
+              rowSentence={undefined}
+              pending={undefined}
+              describedBy="command"
+              onDecide={onDecide}
+            />
+          )}
+        </article>
       </MessageList>
     </StrictMode>
   );
@@ -95,15 +142,42 @@ function latestShows() {
 }
 
 /** The browser tells of a change of size: of the view, or of what it holds. */
-function resize() {
+function tellOfSize() {
   act(() => {
     for (const observer of FakeResizeObserver.live) observer.callback();
   });
 }
 
+/** One frame: the event of the last scroll, and then what asked for the frame. */
+function drawFrame() {
+  fireEvent.scroll(list());
+  act(() => vi.advanceTimersByTime(frameMilliseconds));
+}
+
+/** The place of the list in each frame until it asks for no more. */
+function drawFrames() {
+  const places: number[] = [];
+  while (vi.getTimerCount() > 0 && places.length < 1000) {
+    drawFrame();
+    places.push(list().scrollTop);
+  }
+  return places;
+}
+
+/** A change of size, and time for the list to come to rest. */
+function resize() {
+  tellOfSize();
+  drawFrames();
+}
+
 function ownerScrollsTo(top: number) {
   list().scrollTop = top;
   fireEvent.scroll(list());
+}
+
+function textComes(height = 100) {
+  contentsHeight += height;
+  tellOfSize();
 }
 
 function textArrives(height = 100) {
@@ -217,6 +291,7 @@ test("follows only at the end: its own scrolling is not taken for the owner's", 
 test('follows only at the end: a scroll up right after a send counts', () => {
   const { rerender } = render(view({}));
   rerender(view({ sentCount: 1 }));
+  drawFrames();
   list().scrollTop = 550;
   textArrives();
   expect(list().scrollTop).toBe(550);
@@ -347,6 +422,7 @@ test('"Go to latest" leaves the focus in a field that has it', () => {
   const field = screen.getByRole('textbox');
   field.focus();
   fireEvent.click(latest());
+  drawFrames();
   expect(document.activeElement).toBe(field);
   expect(list().scrollTop).toBe(end());
 });
@@ -437,8 +513,9 @@ test('Go to latest', () => {
   expect(latestShows()).toBe(true);
   latest().focus();
   fireEvent.click(latest());
-  expect(list().scrollTop).toBe(end());
   expect(latestShows()).toBe(false);
+  drawFrames();
+  expect(list().scrollTop).toBe(end());
   expect(document.activeElement).toBe(list());
   textArrives();
   expect(list().scrollTop).toBe(end());
@@ -478,4 +555,513 @@ test('the contents are new for each chat, so that the chat fades in', () => {
   expect(list().firstElementChild).toBe(first);
   rerender(view({ chatKey: '2' }));
   expect(list().firstElementChild).not.toBe(first);
+});
+
+/** A list that has begun to glide down 300 px. */
+function glide() {
+  openAtEnd();
+  textComes(300);
+  drawFrame();
+  drawFrame();
+  expect(list().scrollTop).toBeGreaterThan(600);
+  expect(list().scrollTop).toBeLessThan(end() - 100);
+}
+
+test.each([16, 8])('new text glides in with a frame every %d ms', (milliseconds) => {
+  frameMilliseconds = milliseconds;
+  openAtEnd();
+  textComes(200);
+  expect(list().scrollTop).toBe(600);
+  const places = drawFrames();
+  // In 80 ms it goes 63 % of the way, however many frames that takes.
+  expect(places[80 / milliseconds - 1]).toBeCloseTo(600 + 200 * (1 - Math.exp(-1)), 0);
+  const steps = places.map((place, index) => place - (places[index - 1] ?? 600));
+  for (const step of steps.slice(0, -1)) expect(step).toBeGreaterThanOrEqual(1);
+  expect(places.at(-1)).toBe(end());
+  // `drawFrames` ends when no more frame is asked for.
+  expect(places.length).toBeLessThan(80);
+});
+
+test.each([16, 8])(
+  'the glide lands where the browser keeps whole pixels, with a frame every %d ms',
+  (milliseconds) => {
+    frameMilliseconds = milliseconds;
+    keepsWholePixels = true;
+    openAtEnd();
+    textComes(200);
+    const places = drawFrames();
+    expect(places.at(-1)).toBe(end());
+    expect(new Set(places).size).toBe(places.length);
+  },
+);
+
+test('the glide lands at once where a step of 1 px moves nothing', () => {
+  openAtEnd();
+  textComes(200);
+  // A page zoomed far out: the position is kept in steps of 4 px.
+  const keep = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTop');
+  Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+    ...keep,
+    set(this: HTMLElement, top: number) {
+      keep?.set?.call(this, Math.floor(top / 4) * 4);
+    },
+  });
+  expect(drawFrames().at(-1)).toBe(end());
+});
+
+test('more text on the way goes into the same glide', () => {
+  glide();
+  const before = list().scrollTop;
+  textComes(100);
+  expect(list().scrollTop).toBe(before);
+  // The frame of the glide and none beside it.
+  expect(vi.getTimerCount()).toBe(1);
+  drawFrames();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('a send and "Go to latest" glide too', () => {
+  const { rerender } = render(view({}));
+  rerender(view({ sentCount: 1 }));
+  expect(list().scrollTop).toBe(500);
+  expect(drawFrames().length).toBeGreaterThan(5);
+  expect(list().scrollTop).toBe(end());
+  ownerScrollsTo(300);
+  fireEvent.click(latest());
+  expect(list().scrollTop).toBe(300);
+  expect(drawFrames().length).toBeGreaterThan(5);
+  expect(list().scrollTop).toBe(end());
+});
+
+test('it goes at once from more than one view away, and glides from one view away', () => {
+  render(view({}));
+  ownerScrollsTo(end() - 401);
+  fireEvent.click(latest());
+  expect(list().scrollTop).toBe(end());
+  expect(vi.getTimerCount()).toBe(0);
+  ownerScrollsTo(end() - 400);
+  fireEvent.click(latest());
+  expect(list().scrollTop).toBe(end() - 400);
+});
+
+test('a glide that gets more than one view behind is at the end in its next frame', () => {
+  glide();
+  textComes(400);
+  drawFrame();
+  expect(list().scrollTop).toBe(end());
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('with reduced motion it goes at once', () => {
+  isMotionReduced = true;
+  const { rerender } = openAtEnd();
+  textComes();
+  expect(list().scrollTop).toBe(end());
+  ownerScrollsTo(300);
+  fireEvent.click(latest());
+  expect(list().scrollTop).toBe(end());
+  ownerScrollsTo(300);
+  rerender(view({ sentCount: 1 }));
+  expect(list().scrollTop).toBe(end());
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('in a hidden tab it goes at once', () => {
+  openAtEnd();
+  isHidden = true;
+  textComes();
+  expect(list().scrollTop).toBe(end());
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a tab that is hidden ends the glide at the end of the list', () => {
+  glide();
+  isHidden = true;
+  fireEvent(document, new Event('visibilitychange'));
+  expect(list().scrollTop).toBe(end());
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('text that came while the tab was hidden is there at once when it is shown', () => {
+  openAtEnd();
+  // A hidden page is not told of changes of size.
+  contentsHeight += 200;
+  fireEvent(document, new Event('visibilitychange'));
+  expect(list().scrollTop).toBe(end());
+  tellOfSize();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a tab that is shown again leaves a list where it was opened', () => {
+  render(view({ sentTops: [100, 560] }));
+  resize();
+  fireEvent(document, new Event('visibilitychange'));
+  expect(list().scrollTop).toBe(560);
+});
+
+test('what makes the view smaller takes the text along at once, and the rest glides', () => {
+  openAtEnd();
+  viewHeight -= 24;
+  textComes(100);
+  expect(list().scrollTop).toBe(624);
+  drawFrames();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('another chat ends the glide of the last one', () => {
+  const { rerender } = openAtEnd();
+  textComes(300);
+  rerender(view({ chatKey: '2', sentTops: [100, 300] }));
+  expect(vi.getTimerCount()).toBe(0);
+  expect(list().scrollTop).toBe(300);
+});
+
+test('a send goes to the end right after a scroll up whose event has not arrived', () => {
+  const { rerender } = openAtEnd();
+  list().scrollTop = 300;
+  rerender(view({ sentCount: 1 }));
+  drawFrames();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('a glide gives way to a scroll whose event has not arrived', () => {
+  glide();
+  const place = list().scrollTop - 50;
+  list().scrollTop = place;
+  act(() => vi.advanceTimersByTime(frameMilliseconds));
+  expect(list().scrollTop).toBe(place);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a glide gives way to a scroll up of less than a pixel', () => {
+  glide();
+  ownerScrollsTo(list().scrollTop - 0.5);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a scroll up just before the tab was hidden stays', () => {
+  openAtEnd();
+  list().scrollTop = 300;
+  contentsHeight += 100;
+  fireEvent(document, new Event('visibilitychange'));
+  expect(list().scrollTop).toBe(300);
+});
+
+test('a view that grows with the text leaves the list where it is until the glide', () => {
+  openAtEnd();
+  viewHeight += 24;
+  textComes(100);
+  expect(list().scrollTop).toBe(600);
+});
+
+test('a list that is gone neither glides nor listens', () => {
+  const listen = vi.spyOn(EventTarget.prototype, 'addEventListener');
+  const { unmount } = openAtEnd();
+  textComes(200);
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
+  // Not those of React, which listens on its own root and never lets go of it.
+  const ours = listen.mock.calls.filter(([type], index) => {
+    const target = listen.mock.contexts[index];
+    return target === window ? /^pointer/.test(type) : type === 'visibilitychange';
+  });
+  const signals = ours.map(([, , options]) => (options as AddEventListenerOptions).signal);
+  expect(signals.length).toBeGreaterThan(0);
+  expect(signals.every((signal) => signal?.aborted)).toBe(true);
+});
+
+type Pointer = { name: string; down(target?: Element): void; up(target?: Element): void };
+
+function touch(type: string, target: Element, identifier = 0, others: number[] = []) {
+  const event = new Event(type, { bubbles: true });
+  const changedTouches = [{ identifier }];
+  const touches = others.map((other) => ({ identifier: other }));
+  if (type === 'touchstart') touches.push({ identifier });
+  fireEvent(target, Object.assign(event, { changedTouches, touches }));
+}
+
+const mouse: Pointer = {
+  name: 'mouse button',
+  down: (target = list()) => fireEvent.pointerDown(target, { pointerId: 1, pointerType: 'mouse' }),
+  up: (target = document.body) => fireEvent.pointerUp(target, { pointerId: 1 }),
+};
+const finger: Pointer = {
+  name: 'finger',
+  down: (target = list()) => {
+    fireEvent.pointerDown(target, { pointerId: 2, pointerType: 'touch' });
+    touch('touchstart', target);
+  },
+  up: (target = list()) => touch('touchend', target),
+};
+const pointers = [mouse, finger];
+
+test.each(pointers)('a $name that goes down ends the glide', ({ down }) => {
+  glide();
+  const place = list().scrollTop;
+  down();
+  expect(vi.getTimerCount()).toBe(0);
+  textComes();
+  expect(drawFrames()).toEqual([]);
+  expect(list().scrollTop).toBe(place);
+});
+
+test.each(pointers)('text that comes under a resting $name moves nothing', ({ down }) => {
+  const { rerender } = openAtEnd();
+  down();
+  textComes();
+  viewHeight -= 24;
+  tellOfSize();
+  rerender(view({ sentCount: 1 }));
+  expect(list().scrollTop).toBe(600);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each(pointers)('a $name that comes up near the end lets the list follow', ({ down, up }) => {
+  openAtEnd();
+  down();
+  textComes(64);
+  up();
+  expect(drawFrames().length).toBeGreaterThan(5);
+  expect(list().scrollTop).toBe(end());
+});
+
+test.each(pointers)('a $name that comes up far from the end does not', ({ down, up }) => {
+  openAtEnd();
+  down();
+  textComes(65);
+  expect(latestShows()).toBe(false);
+  up();
+  expect(latestShows()).toBe(true);
+  textArrives();
+  expect(list().scrollTop).toBe(600);
+});
+
+test.each(pointers)('a $name that pulled the list up a little stops it', ({ down, up }) => {
+  openAtEnd();
+  down();
+  ownerScrollsTo(580);
+  textComes(24);
+  up();
+  textArrives();
+  expect(list().scrollTop).toBe(580);
+});
+
+test('a press on a list at rest does not move it', () => {
+  render(view({ sentTops: [100, 560] }));
+  resize();
+  mouse.down();
+  mouse.up();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(list().scrollTop).toBe(560);
+});
+
+test('a press far from the end does not move the list with a later one', () => {
+  openAtEnd();
+  mouse.down();
+  textComes(200);
+  mouse.up();
+  ownerScrollsTo(end() - 60);
+  mouse.down();
+  mouse.up();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(list().scrollTop).toBe(end() - 60);
+});
+
+test('a finger that stays down while another chat opens holds that one too', () => {
+  const { rerender } = openAtEnd();
+  finger.down();
+  rerender(view({ chatKey: '2', sentTops: [100, 560] }));
+  tellOfSize();
+  textComes();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(list().scrollTop).toBe(560);
+});
+
+test.each<[string, () => void, () => void]>([
+  ['mouse button', mouse.down, () => fireEvent.pointerCancel(document.body, { pointerId: 1 })],
+  ['finger', finger.down, () => touch('touchcancel', list())],
+])('a %s that the browser takes away lets go of the list', (_, down, cancel) => {
+  openAtEnd();
+  down();
+  textComes(24);
+  cancel();
+  drawFrames();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('a finger that scrolls holds the list until it comes up', () => {
+  openAtEnd();
+  finger.down();
+  // The browser takes the finger over to scroll, and it is still down.
+  fireEvent.pointerCancel(list(), { pointerId: 2, pointerType: 'touch' });
+  textComes(24);
+  expect(vi.getTimerCount()).toBe(0);
+  finger.up();
+  expect(vi.getTimerCount()).toBe(1);
+});
+
+test('the first of two fingers that comes up does not let go of the list', () => {
+  openAtEnd();
+  finger.down();
+  touch('touchstart', list(), 1, [0]);
+  finger.up();
+  textComes(24);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a second finger does not let go of the first', () => {
+  openAtEnd();
+  finger.down();
+  touch('touchstart', list(), 1, [0]);
+  touch('touchend', list(), 1, [0]);
+  textComes(24);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a finger that came up unseen lets go with the next tap', () => {
+  openAtEnd();
+  finger.down();
+  touch('touchstart', list(), 1);
+  touch('touchend', list(), 1);
+  textComes(24);
+  drawFrames();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('a finger on words that are drawn anew lets go of the list all the same', () => {
+  openAtEnd();
+  const words = screen.getByText('Leeks like a deep soil.');
+  finger.down(words);
+  const place = words.parentElement as Element;
+  words.remove();
+  textComes(24);
+  finger.up(words);
+  drawFrames();
+  expect(list().scrollTop).toBe(end());
+  // React takes it out itself when the test ends.
+  place.append(words);
+});
+
+test('a mouse button that came up unseen lets go with the next move of the mouse', () => {
+  openAtEnd();
+  mouse.down();
+  fireEvent.pointerMove(document.body, { pointerId: 1, buttons: 1 });
+  textComes(24);
+  expect(vi.getTimerCount()).toBe(0);
+  fireEvent.pointerMove(document.body, { pointerId: 1, buttons: 0 });
+  drawFrames();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('a finger that was down when the tab was hidden does not hold the list later', () => {
+  openAtEnd();
+  finger.down();
+  fireEvent(document, new Event('visibilitychange'));
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
+test.each<[string, () => void]>([
+  ['a wheel', () => fireEvent.wheel(list(), { deltaY: 10 })],
+  ['a key', () => fireEvent.keyDown(list(), { key: 'ArrowDown' })],
+  ['the scrollbar pulled down', () => ownerScrollsTo(list().scrollTop + 20)],
+  ['the scrollbar pulled up', () => ownerScrollsTo(list().scrollTop - 20)],
+])('%s ends the glide, and far from the end the list no longer follows', (_, scroll) => {
+  glide();
+  scroll();
+  const place = list().scrollTop;
+  expect(vi.getTimerCount()).toBe(0);
+  expect(latestShows()).toBe(true);
+  textArrives();
+  expect(list().scrollTop).toBe(place);
+});
+
+test('a wheel close to the end ends the glide, and the next text starts it again', () => {
+  openAtEnd();
+  textComes(24);
+  fireEvent.wheel(list(), { deltaY: 10 });
+  expect(vi.getTimerCount()).toBe(0);
+  textArrives(24);
+  expect(list().scrollTop).toBe(end());
+});
+
+// What would carry Deny and Allow, each with less than one view to go.
+type Shows = (shown: Shown) => void;
+const movements: [string, (show: Shows) => void][] = [
+  ['new text', () => textComes(200)],
+  ['a send', (show) => show({ sentCount: 1, sentTops: [100, 500, 1050], canDecide: true })],
+  ['"Go to latest"', () => fireEvent.click(latest())],
+];
+
+/** A list with Deny and Allow in it for so long that they can be pressed. */
+function openWithReadyButtons(movement: string) {
+  const { rerender } = openAtEnd({ canDecide: true });
+  if (movement !== 'new text') ownerScrollsTo(end() - 300);
+  tellOfSize();
+  while (allow().getAttribute('aria-disabled') === 'true') drawFrame();
+  return (shown: Shown) => rerender(view(shown));
+}
+
+function allow() {
+  return screen.getByRole('button', { name: 'Allow' });
+}
+
+function tapAllow() {
+  fireEvent.pointerDown(allow(), { pointerId: 2, pointerType: 'touch' });
+  fireEvent.pointerUp(allow(), { pointerId: 2, pointerType: 'touch' });
+  fireEvent.click(allow(), { detail: 1 });
+}
+
+describe.each([
+  ['in view', 850],
+  ['below the view', 980],
+])('with decision buttons %s nothing glides', (_, top) => {
+  test.each(movements)('%s is at the end in the same task', (movement, move) => {
+    buttonsTop = top;
+    const show = openWithReadyButtons(movement);
+    move(show);
+    expect(list().scrollTop).toBe(end());
+    for (let frame = 0; frame < 5; frame += 1) drawFrame();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test.each(movements)('a press within 800 ms of %s sends nothing', async (movement, move) => {
+    buttonsTop = top;
+    const show = openWithReadyButtons(movement);
+    // A browser tells of a new message before the next frame.
+    await act(async () => move(show));
+    let milliseconds = 0;
+    while (milliseconds < 768) {
+      drawFrame();
+      milliseconds += frameMilliseconds;
+      tapAllow();
+    }
+    expect(onDecide).not.toHaveBeenCalled();
+    for (let frame = 0; frame < 5; frame += 1) drawFrame();
+    tapAllow();
+    expect(onDecide).toHaveBeenCalledTimes(1);
+  });
+});
+
+test('decision buttons that come into a gliding list are never seen to glide', () => {
+  const { rerender } = openAtEnd();
+  textComes(300);
+  drawFrame();
+  rerender(view({ canDecide: true }));
+  drawFrame();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('a finger that comes up does not move a list with decision buttons', () => {
+  const show = openWithReadyButtons('new text');
+  finger.down();
+  textComes(24);
+  finger.up();
+  expect(list().scrollTop).toBe(600);
+  for (let frame = 0; frame < 5; frame += 1) drawFrame();
+  expect(list().scrollTop).toBe(600);
+  // It still follows, with the next text.
+  show({ canDecide: false });
+  textArrives(24);
+  expect(list().scrollTop).toBe(end());
 });

@@ -107,11 +107,11 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 | `word` | 240 ms `cubic-bezier(0.2, 0, 0.4, 1)` | the words one drawing adds to a reply, fading in |
 | `work` | 2000 ms linear, repeating | the working line, the only loop |
 
-- Only `transform` and `opacity` move, except the height of a notice, of opened parts and of an entry that is removed. In those the contents stand still and are uncovered.
+- Only `transform` and `opacity` move, except the height of a notice, of opened parts, of an entry that is removed and of a message taken back. In those the contents stand still and are uncovered.
 - **Commands and cards never slide**, are never uncovered bit by bit on their own, and Deny and Allow never change place or size. A command's box opens at once, and a card fades in at its full height. A list that holds decision buttons never glides, whether they are in view or not: it places itself at once. A glide would carry Allow under a finger, and would look like the owner scrolling.
 - Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision.
 
-**From Send to the reply.** The press takes the words out of the message box and puts them in the chat: they rise 24 px and fade in over `arrive`. The reply's row with the working line follows 80 ms later and rises 12 px. When the server accepts, nothing on the page moves. A message that was not sent fades out over `exit`, and its words are back in the box at once, below a text that another tab wrote meanwhile.
+**From Send to the reply.** The press takes the words out of the message box and puts them in the chat: they rise 24 px and fade in over `arrive`. The reply's row with the working line follows 80 ms later and rises 12 px. When the server accepts, nothing on the page moves. A message that was not sent fades out over `exit` and gives its room back meanwhile, so what is above follows without a jump, but at once in a list that holds decision buttons. Its words are back in the box at once, below a text that another tab wrote meanwhile.
 
 **The working line.** 70 by 24 px, so exactly one line of text, at the reply's left edge. Three strokes in `link`, 4 px high, ends rounded by 2, centred in the line, 16, 10 and 20 px long at 0, 24 and 42. One round point in `point`, 6 px across, always 2 px ahead of the stroke being written. One round of `work`:
 
@@ -143,14 +143,21 @@ Each part eases with `cubic-bezier(0.3, 0, 0.3, 1)`, strokes by `scaleX`, the po
 - Text read from the server is whole at once, and so is a text that gets shorter or changes before its end.
 - **Reduced motion:** the same pace, no fade.
 
-**Reduced motion** for the rest: messages, notices and opened parts appear at once; the drawer and chats change by a 100 ms fade; the list never glides. Skeletons never move in either setting.
+**The list follows** (`message-list.tsx`) while it stands at its end, at most 64 px above it.
+
+- New text, a sent message and Go to latest make it glide to the end: in each frame `1 - e^(-t / 80 ms)` of the way that is left, at least 1 px, until less than 1 px is left. It only ever goes down.
+- At once: from more than one view away, in a hidden tab, with reduced motion, and while the list holds decision buttons. What makes the view smaller, such as a notice or the keyboard, also takes the text along at once.
+- A wheel, a key or a pull at the scrollbar ends the glide. More than 64 px from the end the list then no longer follows.
+- While a finger or a mouse button is down on the list, nothing moves it. When it comes up, the place decides: near the end the list goes on, further away or pulled up it stays. A chat that opens is placed at the owner's last message all the same.
+
+**Reduced motion** for the rest: messages, notices and opened parts appear at once, and a message taken back gives its room back at once; the drawer and chats change by a 100 ms fade; the list never glides. Skeletons never move in either setting.
 
 ## Components
 
 Files are in `web/src/`. No component library.
 
 - **Message box** (`ledge.tsx`; "the ledge" in older specs) — a `surface` box, radius 14, 1 px edge, in the reading column: the field, its notice and the main button. Its edge is `edge` at rest, `link` while a message is sent or a reply runs, and dashed `text-muted` when the connection is lost. With the focus in the field the ring is on the box and not on the field: 2 px over the edge, `link` while a message is sent or a reply runs, else `text-muted`, and dashed when the connection is lost.
-- **Main button** — Send, Sending, Stop, Stopping, always 96 by 44 in the same place. Send is filled `link` when it can be pressed; every other state is `selected`.
+- **Main button** — Send, Sending, Stop, Stopping, always 96 by 44 in the same place. When large text leaves no room beside it for a word of the placeholder, it stands under the field, at the right. Send is filled `link` when it can be pressed; every other state is `selected`.
 - **Sent message** — the owner's words as plain text on `sent`, to the right, at most 85 % wide. It stands in the chat from the press on Send.
 - **Reply** — Markdown straight on the page at full column width, no bubble, no avatar, no name. A link whose text does not name its site is followed by the host, or by who gets the mail, in brackets in `text-muted`. A reply too complex to format shows as plain text under one sentence in `text-muted`.
 - **Working line** (`working-line.tsx`) — see Motion.
@@ -170,7 +177,7 @@ Files are in `web/src/`. No component library.
 
 Every control: hover and pressed go one step up in background (none, `selected`, `line`), and a link in a reply has `selected` for both; focus-visible is a 2 px ring in `link`, 2 px away, but for the message field; a control that cannot be used keeps its text above 4.5:1. An edge or fill known only by colour also has a word: Send, Stop, Deny, Allow.
 
-**Deciding:** Allow can be pressed only once the whole command was shown, its explanation has come, and no reply runs. Deny waits for nothing. No press counts for 800 ms after a decision button appears, becomes pressable or moves by itself, and it looks not pressable then. Text that flows in above a card and moves it starts the 800 ms again. So does what uncovers the button: the page is shown again, the window gets the focus, or a dialog closes. A key on a decision button that is out of sight only scrolls to it, and the 800 ms start then. A decision shows only once the server has it, and a lost answer is read back, never guessed. The agent's own note about a command is never on the card.
+**Deciding:** Allow can be pressed only once the whole command was shown, its explanation has come, and no reply runs. Deny waits for nothing. No press counts for 800 ms after a decision button appears, becomes pressable or moves by itself, and it looks not pressable then. Text that flows in above a card and moves it starts the 800 ms again, and so does the end of a slide that carried it. So does what uncovers the button: the page is shown again, the window gets the focus, or a dialog closes. A key on a decision button that is out of sight only scrolls to it, and the 800 ms start then. A decision shows only once the server has it, and a lost answer is read back, never guessed. The agent's own note about a command is never on the card.
 
 **Copy:** plain sentences: what happened, then what to do. Buttons name the act and keep that name throughout. The page calls things "chat", "message", "reply", "command" and "step", and says "cut off" and "taken back" for steps that did not end.
 

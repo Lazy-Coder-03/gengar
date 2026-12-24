@@ -81,6 +81,7 @@ Outside development mode the server does not start while either is set.
 The page is a chat with a list of all chats: a column from 900 px, a drawer below that.
 
 - A reply appears as it is written, as Markdown. It runs on while the page is closed, and opening the chat again shows the rest. Stop ends it.
+- A list that stands at its end follows the reply. Scrolling up stops that, and so does a finger held on it while more comes. Go to latest leads back to the end.
 - Nothing in a reply runs or loads by itself. HTML shows as text, and an image becomes a link to its address.
 - Text not sent yet is kept in the browser, for each chat and for the new chat. Send shows the message in the chat at once. If it was not sent, it goes back into the box, and a repeated try never sends it twice.
 - The bare address leads to the chat last open in that browser. After New chat it stays the new chat.

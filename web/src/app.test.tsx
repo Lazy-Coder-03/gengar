@@ -538,7 +538,7 @@ test('a message that was not sent fades out as the element it was, and is gone t
     expect(article.matches('[data-leaving][inert]:not([data-arrived])')).toBe(true);
   }
   expect(screen.getByText('The reply keeps going while you are away.')).toBeDefined();
-  await wait(250);
+  await wait(350);
   expect(articles()).toEqual([]);
 });
 

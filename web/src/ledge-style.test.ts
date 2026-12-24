@@ -162,6 +162,13 @@ test('the button and one line of the field grow with the size of the text', () =
   expect(field).toContain('padding: calc((2.75rem - 1.5rem) / 2) var(--space-8);');
 });
 
+test('the button drops under the field, to the right, when the placeholder has no room beside it', () => {
+  expect(declared('.ledge-row')).toContain('flex-wrap: wrap;');
+  // The longest word of the placeholder and the padding on both of its sides.
+  expect(declared('.ledge-grow')).toContain('flex: 1 1 calc(4.25rem + 2 * var(--space-8));');
+  expect(declared('.ledge-button')).toContain('margin-left: auto;');
+});
+
 test('typed text wraps anywhere, and the placeholder only between words', () => {
   expect(declared('.ledge-field, .ledge-grow::after')).toContain('overflow-wrap: anywhere;');
   // The copy sizes the field, so it has to break where the field does.

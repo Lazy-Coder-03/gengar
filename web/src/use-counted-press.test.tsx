@@ -505,6 +505,55 @@ test.each([-BUTTON_HEIGHT / 2, LIST_HEIGHT - BUTTON_HEIGHT / 2])(
   },
 );
 
+const ENDS = [
+  ['animation', fireEvent.animationEnd],
+  ['transition', fireEvent.transitionEnd],
+] as const;
+
+test.each(ENDS)('the first tap after a slide by %s and 800 ms of rest counts', (_, tellOfEnd) => {
+  render(page());
+  // What holds the button slides in, and only its end tells of it.
+  top -= 16;
+  wait(200);
+  tellOfEnd(button().parentElement as Element);
+  wait(799);
+  expect(isReady()).toBe(false);
+  wait(1);
+  expect(isReady()).toBe(true);
+  tap();
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test.each(ENDS)('no tap counts while a ready button slides by %s', (_, tellOfEnd) => {
+  renderReady();
+  for (let step = 0; step < 4; step += 1) {
+    top += 4;
+    tap();
+    wait(50);
+  }
+  top += 4;
+  tellOfEnd(button().parentElement as Element);
+  expectWaitStartedAgain();
+});
+
+test.each(ENDS)(
+  'a list that slid by %s with its button in it starts the wait again',
+  (_, tellOfEnd) => {
+    renderReady();
+    moveContents(16);
+    tellOfEnd(document.querySelector('.message-list') as Element);
+    expectWaitStartedAgain();
+  },
+);
+
+test.each(ENDS)('a ready button that stood still stays ready when some %s ends', (_, tellOfEnd) => {
+  renderReady();
+  tellOfEnd(button());
+  expect(isReady()).toBe(true);
+  tap();
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
 test('a double tap counts once', () => {
   renderReady();
   tap();
