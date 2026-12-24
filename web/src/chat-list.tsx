@@ -1,4 +1,11 @@
-import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { chatName } from './chat-name.ts';
@@ -127,6 +134,11 @@ function mainEmptySentence(archivedChats: ChatSummary[]): string {
   return 'No chats here. Your archived chats are under Archived, below.';
 }
 
+// A held Enter clicks again and again, and the focus lands on the button that leads back.
+function ignoreHeldEnter(event: KeyboardEvent) {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault();
+}
+
 export function ChatList(props: ChatListProps) {
   const newChatRef = useRef<HTMLButtonElement>(null);
   const archivedRef = useRef<HTMLButtonElement>(null);
@@ -153,7 +165,13 @@ export function ChatList(props: ChatListProps) {
   if (props.view === 'archived') {
     return (
       <nav className="chat-list" aria-label="Chats">
-        <button ref={backRef} type="button" className="chat-list-back" onClick={showChats}>
+        <button
+          ref={backRef}
+          type="button"
+          className="chat-list-back"
+          onClick={showChats}
+          onKeyDown={ignoreHeldEnter}
+        >
           Back
         </button>
         <h2 className="chat-list-heading">Archived</h2>
@@ -187,6 +205,7 @@ export function ChatList(props: ChatListProps) {
           type="button"
           className="chat-list-archived"
           onClick={showArchived}
+          onKeyDown={ignoreHeldEnter}
         >
           Archived
         </button>

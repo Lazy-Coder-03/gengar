@@ -362,6 +362,16 @@ test('each view draws its rows in a list of its own, which starts at the top', (
   expect(screen.getByRole('list')).not.toBe(archivedRows);
 });
 
+// A browser clicks again for each repeat of a held Enter, unless the keydown is prevented.
+test.each(['Archived', 'Back'])('a held Enter on %s does not click again', (name) => {
+  render(<SwitchingList />);
+  if (name === 'Back') fireEvent.click(footButton());
+  const button = screen.getByRole('button', { name });
+  expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true);
+  expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(button, { key: 'Tab', repeat: true })).toBe(true);
+});
+
 test('Archived gives the focus to Back', () => {
   render(<SwitchingList />);
   footButton().focus();
