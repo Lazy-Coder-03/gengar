@@ -82,6 +82,8 @@ The agent has one tool, `Bash`, which runs a command. It runs in the work folder
 
 Before each command the server decides whether it runs, is refused or [waits for the user](#which-commands-wait). It leaves the others to the auto mode of the Agent SDK, which lets some run at once, such as `ls`, and checks the rest with a model call. That check is paid, and its cost is part of the reply's cost. When it says no, the command does not run and does not wait for the user either.
 
+Auto mode also checks a command that the user allowed or always allows, when it writes a file that the Agent SDK holds as sensitive, such as `.git/config` or `.claude/settings.json` in the work folder. When the check says no or gives no answer, the command does not run. An approval for one run is used up all the same, so the command needs a new decision.
+
 Every command runs in the Agent SDK's sandbox, also one that was allowed. Without a sandbox no command runs. In it:
 
 - A command writes only in the work folder and in its temp folder, `$TMPDIR`.
@@ -369,7 +371,7 @@ The input of a command may have three members: `command`, up to 10,000 character
 
 `POST /api/commands/<id>/decision` takes one of these:
 
-- `{ "decision": "allow" }` allows the command once. It answers with the `replyId` of a new reply, in which the agent runs the command. That reply is a paid model call with the model and effort of the reply that asked, and has no message before it. So the step that uses the command is in a later reply than the command's own `replyId`.
+- `{ "decision": "allow" }` allows the command once. It answers with the `replyId` of a new reply, in which the agent runs the command, unless [auto mode's check](#running-commands) refuses it. That reply is a paid model call with the model and effort of the reply that asked, and has no message before it. So the step that uses the command is in a later reply than the command's own `replyId`.
 - `{ "decision": "allow", "alwaysAllow": true }` does the same, and [always allows](#always-allow) the text from then on.
 - `{ "decision": "deny" }` denies the command. It covers this request only: the agent can ask again, and an always allowed text stays allowed. It calls no model, and also works while the chat has a reply running, the credit is used up or the agent cannot reply.
 
@@ -390,7 +392,7 @@ A page that gets no answer reads the chat again, which shows the command's `stat
 
 An approval covers the exact input the agent asked with, apart from its `description`, in the same chat, for one run within 5 minutes of `decidedAt`. After that the command no longer runs, its `status` stays `allowed`, and it cannot be allowed again. When the agent makes the call again, it is a new command with its own `id`, unless it no longer has to wait.
 
-A `used` or `always_allowed` command may not have run when it has no finished step: `usedByToolCallId` is null, or that step is not `done` or `failed`.
+A `used` or `always_allowed` command may not have run when it has no finished step: `usedByToolCallId` is null, or that step is not `done` or `failed`. One that [auto mode's check](#running-commands) refused did not run either, and its step is `failed`.
 
 ##### Always allow
 
