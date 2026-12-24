@@ -1305,8 +1305,8 @@ test('archived from the bar, the chat stays open with Undo', async () => {
   await archiveFromBar();
   expect(api.archiveChat).toHaveBeenCalledExactlyOnceWith('1');
   expect(drawerIsOpen()).toBe(false);
-  // Nothing is said or shown before the server has it.
-  expect(ledgeNotice()).toBeNull();
+  // Nothing says Archived before the server has it.
+  expect(ledgeNotice()).toContain('Archiving');
   expect(statusLine()).toBe('');
 
   await answer(ok(undefined));
@@ -1523,4 +1523,89 @@ test('Archive takes the notice of an ended login out of the way', async () => {
   expect(loginNotice()).not.toBeNull();
   await archiveFromBar();
   expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
+});
+
+/** What the status region of the message box holds, the hidden parts with it. */
+function ledgeRegion() {
+  return document.querySelector('.ledge [role="status"]') as HTMLElement;
+}
+
+function liveness() {
+  return document.querySelector('.ledge-notice:not([data-closing])')?.getAttribute('aria-live');
+}
+
+/** Another tab has moved chat 1, and this one reads the list as its window gets the focus. */
+async function readList(first: ChatSummary) {
+  api.listChats.mockResolvedValue(ok([first, chats[1] as ChatSummary]));
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+}
+
+test('Archiving stands in the notice until the answer, and Archived is said once', async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromBar();
+  expect(ledgeRegion().textContent).toContain('Archiving');
+  expect(liveness()).toBeNull();
+  expect(statusLine()).toBe('');
+
+  await answer(ok(undefined));
+  expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
+  expect(statusLine()).toBe('Archived');
+  // The status line has said it, so the notice does not.
+  expect(liveness()).toBe('off');
+});
+
+test('a press on Undo while the archive is asked starts nothing', async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromBar();
+  await readList(archivedFern);
+  await press(undoButton());
+  await answer(ok(undefined));
+  expect(api.unarchiveChat).not.toHaveBeenCalled();
+  expect(statusLine()).toBe('Archived');
+});
+
+test('a Put back in the menu while the archive is asked starts nothing', async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromBar();
+  await readList(archivedFern);
+  const menu = await openMenu();
+  await press(menu.getByRole('button', { name: 'Put back' }));
+  await answer(ok(undefined));
+  expect(api.unarchiveChat).not.toHaveBeenCalled();
+  expect(statusLine()).toBe('Archived');
+});
+
+test('an Archive in the menu while the put back is asked starts nothing', async () => {
+  await openArchived();
+  const answer = holdPutBack();
+  await press(putBackButton());
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  const menu = await openMenu();
+  await press(menu.getByRole('button', { name: 'Archive' }));
+  await answer(ok(undefined));
+  expect(api.archiveChat).not.toHaveBeenCalled();
+  expect(statusLine()).toBe('Put back');
+});
+
+test('Undo that a list puts in the place of Try again takes no press at once', async () => {
+  await openPage('/chats/1');
+  api.archiveChat.mockResolvedValue(noConnection);
+  await archiveFromBar();
+  screen.getByRole('button', { name: 'Try again' }).focus();
+  await readList(archivedFern);
+  expect(document.activeElement).toBe(messageList());
+  await press(undoButton());
+  expect(api.unarchiveChat).not.toHaveBeenCalled();
+});
+
+test('an archive made elsewhere after the chat was put back offers Put back', async () => {
+  await openPage('/chats/1');
+  await archiveFromBar();
+  await readList(chats[0] as ChatSummary);
+  await readList(archivedFern);
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
 });

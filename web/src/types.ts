@@ -147,6 +147,9 @@ export type LedgePhase = 'idle' | 'sending' | 'running' | 'stopping';
 export type Notice = {
   text: string;
   tone?: 'plain'; // tells how things are, and not that something went wrong
+  // Stands for an act that has no result yet. `text` and the button are hidden and keep their room.
+  textWhileAsked?: string;
+  isSaidByStatusLine?: boolean;
   // With a busy word the act is under way: the button takes no press and soon shows the word.
   action?: { label: string; onPress(): void; busyWord?: string };
 };

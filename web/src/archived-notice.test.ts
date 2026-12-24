@@ -77,7 +77,8 @@ test('a page that is about to load anew tells no failure', () => {
   const words = [ARCHIVED, 'plain', 'Try again', 'Putting back'];
   expect(noticeOf(true, failed({ kind: 'login-ended' }), { isReloading: true })).toEqual(words);
   const archive = notArchived({ kind: 'login-ended' });
-  expect(noticeOf(false, archive, { isReloading: true })).toBeUndefined();
+  const asked = [ARCHIVED_HERE, 'plain', 'Undo', undefined];
+  expect(noticeOf(false, archive, { isReloading: true })).toEqual(asked);
 });
 
 const here = { wasArchivedHere: true };
@@ -99,7 +100,13 @@ test.each<[string, boolean, Move | undefined, Parameters<typeof noticeOf>[2], un
     { wasArchivedHere: true, isFromMenu: true },
     [ARCHIVED_HERE, 'plain', 'Undo', 'Putting back'],
   ],
-  ['a first try to archive', false, { act: 'archive', step: 'asking' }, here, undefined],
+  [
+    'a first try to archive',
+    false,
+    { act: 'archive', step: 'asking' },
+    here,
+    [ARCHIVED_HERE, 'plain', 'Undo', undefined],
+  ],
   [
     'a second try to archive',
     false,
