@@ -347,7 +347,7 @@ The server reads the text of a command and never runs it to find out. The first 
 
 Upper and lower case count the same, except in the options of git, and a word is also found in quotes, after a slash or in a file name such as `rm-old.txt`. So some harmless commands wait. The rules can be evaded, for example with a variable or encoded text; the sandbox and the Agent SDK's own check are what hold then.
 
-The input of a command may have three members: `command`, up to 10,000 characters; `description`, up to 1,000 characters; and `timeout`, a finite number. An input with anything else is refused, and does not wait. So is an empty or blank `command`, and a `command` or `description` with a character that a page does not show clearly: a control character other than newline and tab, an invisible one, or a blank other than the plain space.
+The input of a command may have three members: `command`, up to 10,000 characters; `description`, up to 1,000 characters; and `timeout`, a finite number. An input with anything else is refused, and does not wait. So is an empty or blank `command`, and a `command` or `description` with a character that a page does not show clearly: a control character other than newline and tab, an invisible, a private-use or an unassigned one, or a blank other than the plain space.
 
 ##### Explaining
 
