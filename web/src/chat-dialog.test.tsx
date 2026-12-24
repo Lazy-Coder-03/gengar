@@ -150,7 +150,7 @@ test('the focus goes where it is told when the button takes none any more', () =
 });
 
 test('the focus goes where it is told when no button had it, as after a tap in Safari', () => {
-  render(<Page />);
+  render(<Page isTakenAway />);
   fireEvent.click(button('Open'));
   pass(400);
   fireEvent.click(button('Done'));
