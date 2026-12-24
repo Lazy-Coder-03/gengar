@@ -88,12 +88,12 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 ## Shape and depth
 
-- Radius: 0 for the drawer, 4 for inline code and skeletons, 8 for buttons, rows and code blocks, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
+- Radius: 0 for what is attached to the screen's edge (the drawer, the chat menu on a phone), 4 for inline code and skeletons, 8 for buttons, rows, code blocks and the chat menu from 900 px, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
 - Depth by surface colour only. No shadows, no blur. The scrim is the one overlay.
 - **One glow** (`neon-glow`), because it shows a state: around Send while a message is ready, `0 0 18px` of `link` at 45 %. Nothing else glows.
-- Borders: 1 px `edge` around the message box, New chat, Deny and a dialog about a chat, and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the chat list and of a command box.
+- Borders: 1 px `edge` around the message box, New chat, Deny and a dialog about a chat (at the top only for a sheet), and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the chat list and of a command box.
 - A command card is two rules and no fill, so the command box in it is the only box and the command gets the full column.
-- Icons: only the chat list glyph and the alert mark, drawn as inline SVG with round 2 px strokes. Every other control is a word: what folds says Show or Hide. A later icon set needs its own decision.
+- Icons: only the chat list glyph and the alert mark, drawn as inline SVG with round 2 px strokes, and three filled dots of radius 1.75 in `text-muted` for the menu of one chat. Every other control is a word: what folds says Show or Hide. A later icon set needs its own decision.
 
 ## Motion
 
@@ -164,6 +164,7 @@ Files are in `web/src/`. No component library.
 - **Working line** (`working-line.tsx`) — see Motion.
 - **Status line** — one sentence under a reply: stopped, failed, cut off, connection lost.
 - **Notice** — why something did not happen, beside the control it concerns, with the alert mark. A plain one tells how the chat stands, such as archived, in `text` without the mark; a button whose act is under way says so after 200 ms. Used in place of toasts.
+- **Chat menu** (`chat-menu.tsx`) — the three dots after the title, and their dialog: the chat's name, Close, and Archive or Put back. A sheet at the bottom edge below 900 px; from there 240 wide at its button, without a scrim.
 - **Chat list** — name, New chat, rows, and at the foot the row button Archived, which puts the Archived view (Back, its heading, the archived rows) in the same panel. One component, in a modal `<dialog>` below 900 px and in a column above.
 - **Step line** — one line in plain words for neighbouring steps of the same kind, or for a run of more than three such lines; full width, 44 px, `text-muted`. Closed when the reply has ended.
 - **Text block** — what a step was given or gave: `code` on `surface`, 12 lines, then Show all in place. Never scrolls inside the list.

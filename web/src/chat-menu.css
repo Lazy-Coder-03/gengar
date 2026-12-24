@@ -1,0 +1,237 @@
+.chat-menu-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.chat-menu-button[aria-expanded="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+/* A sheet at the bottom edge, within reach of a thumb. It leaves faster than it arrives. */
+.chat-menu {
+  position: fixed;
+  inset: auto 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: calc(100% - var(--space-48));
+  margin: 0;
+  padding: var(--space-8) calc(var(--space-8) + env(safe-area-inset-right))
+    calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)))
+    calc(var(--space-8) + env(safe-area-inset-left));
+  border-width: 1px 0 0;
+  border-radius: var(--radius-0);
+  font: var(--font-body);
+  transform: translateY(100%);
+  transition:
+    transform var(--motion-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.chat-menu[open] {
+  transform: translateY(0);
+  transition:
+    transform var(--motion-transition),
+    overlay var(--motion-transition) allow-discrete,
+    display var(--motion-transition) allow-discrete;
+}
+
+.chat-menu::backdrop {
+  opacity: 0;
+  transition:
+    opacity var(--motion-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.chat-menu[open]::backdrop {
+  opacity: 1;
+  transition:
+    opacity var(--motion-transition),
+    overlay var(--motion-transition) allow-discrete,
+    display var(--motion-transition) allow-discrete;
+}
+
+@starting-style {
+  .chat-menu[open] {
+    transform: translateY(100%);
+  }
+
+  .chat-menu[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.chat-menu-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding-left: var(--space-12);
+}
+
+.chat-menu-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-weight: 700;
+}
+
+/* The element that takes its direction from the name cuts it, after two lines. */
+.chat-menu-name bdi {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.chat-menu-close,
+.chat-menu-act {
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  font: var(--font-body);
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.chat-menu-close {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-12);
+  color: var(--color-link);
+  font-weight: 500;
+}
+
+.chat-menu-act {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 var(--space-12);
+  color: var(--color-text);
+  text-align: left;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .chat-menu-button:hover,
+  .chat-menu-close:hover,
+  .chat-menu-act:hover {
+    background: var(--color-selected);
+    color: var(--color-text);
+  }
+
+  .chat-menu-close:hover {
+    color: var(--color-link);
+  }
+}
+
+.chat-menu-button:active,
+.chat-menu-close:active,
+.chat-menu-act:active {
+  background: var(--color-line);
+}
+
+/* A small panel at its button, or in the middle where the browser cannot place it there. */
+@media (min-width: 900px) {
+  .chat-menu {
+    inset: 0;
+    width: 15rem;
+    margin: auto;
+    padding: var(--space-8);
+    border-width: 1px;
+    border-radius: var(--radius-8);
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--space-8)));
+    transition:
+      opacity var(--motion-feedback),
+      transform var(--motion-feedback),
+      overlay var(--motion-feedback) allow-discrete,
+      display var(--motion-feedback) allow-discrete;
+  }
+
+  .chat-menu[open] {
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity var(--motion-feedback),
+      transform var(--motion-feedback),
+      overlay var(--motion-feedback) allow-discrete,
+      display var(--motion-feedback) allow-discrete;
+  }
+
+  .chat-menu::backdrop,
+  .chat-menu[open]::backdrop {
+    background: transparent;
+  }
+
+  @starting-style {
+    .chat-menu[open] {
+      opacity: 0;
+      transform: translateY(calc(-1 * var(--space-8)));
+    }
+  }
+
+  @supports (anchor-name: --chat-menu) {
+    .chat-menu-button[aria-expanded="true"] {
+      anchor-name: --chat-menu;
+    }
+
+    .chat-menu {
+      position-anchor: --chat-menu;
+      inset: anchor(bottom) auto auto anchor(left);
+      margin: var(--space-4) 0;
+      position-try-fallbacks:
+        flip-block,
+        flip-inline,
+        flip-block flip-inline;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-menu {
+    opacity: 0;
+    transform: none;
+    transition:
+      opacity var(--motion-exit),
+      overlay var(--motion-exit) allow-discrete,
+      display var(--motion-exit) allow-discrete;
+  }
+
+  .chat-menu[open] {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity var(--motion-transition),
+      overlay var(--motion-transition) allow-discrete,
+      display var(--motion-transition) allow-discrete;
+  }
+
+  @starting-style {
+    .chat-menu[open] {
+      transform: none;
+      opacity: 0;
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  .chat-menu-button svg {
+    fill: CanvasText;
+  }
+}
