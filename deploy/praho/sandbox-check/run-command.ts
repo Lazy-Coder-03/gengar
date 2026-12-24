@@ -1,9 +1,10 @@
 // Runs one command through the Agent SDK, as the agent does, from inside a systemd unit.
 // The command comes from stand-in-api.ts, which also stores its result.
 import { mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { type Options, query } from '@anthropic-ai/claude-agent-sdk';
 import { readApiKey } from '../../../server/src/api-key.ts';
+import { commandsFrom } from '../../../server/src/command-settings.ts';
 import { agentOptions, type CommandGate, type CommandVerdict } from '../../../server/src/model.ts';
 
 // A sandbox that hangs must not hold the whole check.
@@ -21,10 +22,12 @@ if (!STATE_DIRECTORY || !CREDENTIALS_DIRECTORY || !apiKey || !PATH) {
 }
 
 const folder = join(STATE_DIRECTORY, 'sandbox-check');
-const workDirectory = join(folder, 'work');
 const configDirectory = join(folder, 'config');
-mkdirSync(workDirectory, { recursive: true });
+mkdirSync(join(folder, 'work'), { recursive: true });
 mkdirSync(configDirectory, { recursive: true });
+// The server's own function, so the probes test the folders that the server hides.
+const commands = commandsFrom(configDirectory, CREDENTIALS_DIRECTORY);
+if (commands === undefined) throw new Error('The agent of the check has no commands');
 
 async function verdictOfMode(): Promise<CommandVerdict> {
   if (mode === 'wait') return { verdict: 'wait' };
@@ -45,11 +48,7 @@ const releaseOptions = agentOptions(
     configDirectory,
     path: PATH,
     home: folder,
-    // As in main.ts: the credentials of every unit are in one folder.
-    commands: {
-      workDirectory,
-      secretDirectories: [resolve(CREDENTIALS_DIRECTORY, '..'), '/etc/gengar'],
-    },
+    commands,
   },
   {
     text: 'Run it',
