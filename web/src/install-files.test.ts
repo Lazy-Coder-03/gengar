@@ -14,21 +14,25 @@ function attribute(selector: string, name: string): string | null | undefined {
   return readPage().querySelector(selector)?.getAttribute(name);
 }
 
+// The first chunk of a PNG begins at byte 12 with its name, then the width and the height.
+function sizeOfPng(name: string): string {
+  const file = readFileSync(join(publicFolder, name));
+  expect(file.toString('latin1', 1, 4)).toBe('PNG');
+  expect(file.toString('latin1', 12, 16)).toBe('IHDR');
+  return `${file.readUInt32BE(16)}x${file.readUInt32BE(20)}`;
+}
+
 test('the page reaches the screen edges and can still be zoomed', () => {
   const viewport = attribute('meta[name="viewport"]', 'content');
   expect(viewport).toContain('viewport-fit=cover');
   expect(viewport).not.toMatch(/maximum-scale|minimum-scale|user-scalable/);
 });
 
-test('the page follows the phone into light and dark', () => {
-  expect(attribute('meta[name="color-scheme"]', 'content')).toBe('light dark');
-  const themeColors = readPage().querySelectorAll('meta[name="theme-color"]');
-  expect(
-    [...themeColors].map((tag) => [tag.getAttribute('media'), tag.getAttribute('content')]),
-  ).toEqual([
-    ['(prefers-color-scheme: light)', '#f4f8f9'],
-    ['(prefers-color-scheme: dark)', '#0d1518'],
-  ]);
+test('the browser around the page is dark whatever the setting of the device', () => {
+  expect(attribute('meta[name="color-scheme"]', 'content')).toBe('dark');
+  expect(readPage().querySelectorAll('meta[name="theme-color"]')).toHaveLength(1);
+  expect(attribute('meta[name="theme-color"]', 'content')).toBe('#110c19');
+  expect(attribute('meta[name="theme-color"]', 'media')).toBeNull();
 });
 
 test('the page links the manifest, fetched with the login, and both icons', () => {
@@ -57,8 +61,8 @@ test('the manifest installs Gengar as its own window, with icons that exist', ()
     short_name: 'Gengar',
     display: 'standalone',
     start_url: '/',
-    background_color: '#083540',
-    theme_color: '#083540',
+    background_color: '#110c19',
+    theme_color: '#110c19',
   });
   expect(manifest.icons.map((icon) => [icon.sizes, icon.purpose ?? 'any'])).toEqual([
     ['192x192', 'any'],
@@ -67,6 +71,16 @@ test('the manifest installs Gengar as its own window, with icons that exist', ()
   ]);
   for (const icon of manifest.icons) {
     expect(icon.type).toBe('image/png');
-    expect(existsSync(join(publicFolder, icon.src))).toBe(true);
+    expect(sizeOfPng(icon.src)).toBe(icon.sizes);
   }
+});
+
+test('the icon of an iPhone is 180 px wide and high', () => {
+  expect(sizeOfPng('apple-touch-icon.png')).toBe('180x180');
+});
+
+test('the icon in the browser has the violet and the red of the page', () => {
+  const icon = readFileSync(join(publicFolder, 'favicon.svg'), 'utf8');
+  const fills = [...icon.matchAll(/fill="([^"]+)"/g)].map(([, fill]) => fill);
+  expect(fills).toEqual(['#110c19', '#b896f4', '#b896f4', '#e8364e']);
 });
