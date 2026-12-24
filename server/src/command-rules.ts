@@ -20,6 +20,9 @@ const SEND_WORD = /\b(?:mail|mailx|sendmail|msmtp|mutt)\b/i;
 // redirection `>|` ends nothing.
 const COMMAND_END = /&&|(?<!>)\||[;\n]/;
 
+// Alone or in a group such as `-df`. The upper case `-F` means something else to git.
+const GIT_FORCE_FLAG = /\s(?:-[a-z]*f|--force|--discard-changes)/;
+
 /**
  * Which commands wait for a person. It only reads the text and never runs it. The rules can be
  * evaded, for example with a variable or encoded text; the sandbox and auto mode are what hold then.
@@ -65,12 +68,15 @@ function isGitDelete(command: string): boolean {
   return (
     hasGitCall(command, 'clean', /clean/i) ||
     hasGitCall(command, 'restore', /restore/i) ||
-    hasGitCall(command, 'reset', /--hard\b/i) ||
-    // `checkout -- <file>` and `checkout .` drop changes. `checkout --track` does not.
-    hasGitCall(command, 'checkout', /\s(?:--|\.)(?![\w./-])/) ||
-    hasGitCall(command, 'stash', /stash\s+(?:drop|clear)\b/i) ||
+    hasGitCall(command, 'reset', /--hard/i) ||
+    // A path drops the changes to it. `checkout --track` and `checkout .gitignore` do not count.
+    hasGitCall(command, 'checkout', /\s(?:(?:--|\.\.?)(?![\w.-])|:)/) ||
+    hasGitCall(command, 'checkout', GIT_FORCE_FLAG) ||
+    hasGitCall(command, 'switch', GIT_FORCE_FLAG) ||
+    hasGitCall(command, 'branch', GIT_FORCE_FLAG) ||
+    hasGitCall(command, 'stash', /stash\s+(?:drop|clear)/i) ||
     // `branch -d` refuses to drop work that is not merged, so only the upper case counts.
-    hasGitCall(command, 'branch', /\s-D/)
+    hasGitCall(command, 'branch', /\s-[a-z]*D/)
   );
 }
 
