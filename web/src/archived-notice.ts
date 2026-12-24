@@ -1,6 +1,11 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Act, Move, useLoadedChats } from './loaded-chats.ts';
+import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary, Failure, Notice } from './types.ts';
+
+export const NOT_DONE = { archive: 'Not archived', 'put-back': 'Not put back' };
+export const DONE = { archive: 'Archived', 'put-back': 'Put back' };
+export const DELETED = 'This chat was already deleted.';
 
 const ARCHIVED = 'This chat is archived. A new message puts it back in the list.';
 const ARCHIVED_HERE = 'Archived. A new message puts this chat back in the list.';
@@ -8,11 +13,8 @@ const ARCHIVED_HERE = 'Archived. A new message puts this chat back in the list.'
 // Said on the status line, far from where the focus is, so it tells where Undo stands.
 const ARCHIVED_SAID = 'Archived. Undo is above the message box.';
 
-const PUT_BACK = 'Put back';
+const PUT_BACK = 'Put back'; // the button
 const UNDO = 'Undo';
-
-// For this long after Undo has taken the place of Try again, a press on it does nothing.
-const IGNORE_UNDO_MILLISECONDS = 400;
 
 type StatusLine = { words: string; say(words: string): void };
 
@@ -26,21 +28,24 @@ type Press = {
   showedRing: boolean;
 };
 
-/** The moves begun from the open chat, by chat: what is said and done as each ends. */
+/**
+ * The moves a press has asked for, by chat, and who tells how each ends. `underWay` holds the presses
+ * the page answers: from the open chat, or taken over from a drawer that closed. `begunInList` holds
+ * those a list answers, and each list keeps its own presses in `pressedHereRef`.
+ */
 export function useMovesUnderWay(
   chatId: string | undefined,
-  { chats, archivedChats, moves, archive, putBack, settleMoves }: LoadedList,
+  { chats, archivedChats, moves, archive, putBack, settleMove }: LoadedList,
   { words, say }: StatusLine,
   isOtherNoticeShown: boolean, // one that stands where the archived notice would
 ) {
   // By chat id. The owner can go on to another chat, and move that too, before the answer.
   const [underWay, setUnderWay] = useState(() => new Map<string, Press>());
+  // The chats whose latest press was in the chat list, which says itself how that one ends.
+  const [begunInList, setBegunInList] = useState<ReadonlySet<string>>(() => new Set());
   const archiveEndedAt = useRef(Number.NEGATIVE_INFINITY);
   // The presses whose move has failed, also while another chat was open.
   const failedPresses = useRef(new WeakSet<Press>());
-  const move = chatId ? moves[chatId] : undefined;
-  // A settling of the moves would take it off the screen.
-  const isResultShown = move?.step === 'failed' || move?.step === 'gone';
 
   useEffect(() => {
     const everyChat = [...chats, ...archivedChats];
@@ -52,12 +57,12 @@ export function useMovesUnderWay(
       const end = endOfMove(pressed.act, listed, moves[id], hasFailed);
       // A chat that was put back goes to the main list. An archived one keeps its place for now.
       const settles = end === 'done' && pressed.act === 'put-back' && moves[id] !== undefined;
-      if (!end || (settles && isResultShown)) continue;
+      if (!end) continue;
       goingOn.delete(id);
-      if (settles) settleMoves();
+      if (settles) settleMove(id);
       if (id !== chatId || end === 'given-up') continue;
       const statusLine = { words, say };
-      const archivedWords = isOtherNoticeShown ? 'Archived' : ARCHIVED_SAID;
+      const archivedWords = isOtherNoticeShown ? DONE.archive : ARCHIVED_SAID;
       answerOwner(pressed, end, hasFailed, statusLine, archivedWords, archiveEndedAt);
     }
     if (goingOn.size === underWay.size) return;
@@ -66,27 +71,17 @@ export function useMovesUnderWay(
       const isOver = (id: string) => underWay.get(id) === now.get(id) && !goingOn.has(id);
       return new Map([...now].filter(([id]) => !isOver(id)));
     });
-  }, [
-    underWay,
-    chats,
-    archivedChats,
-    moves,
-    isResultShown,
-    chatId,
-    words,
-    isOtherNoticeShown,
-    settleMoves,
-    say,
-  ]);
+  }, [underWay, chats, archivedChats, moves, chatId, words, isOtherNoticeShown, settleMove, say]);
 
   const press = useCallback(
     (chatId: string, pressed: Omit<Press, 'showedRing'>) => {
       // The server would not hear the opposite act, and the page would say it was done.
       if (moves[chatId]?.step === 'asking') return;
-      const sinceArchived = performance.now() - archiveEndedAt.current;
-      if (pressed.pressedLabel === UNDO && sinceArchived < IGNORE_UNDO_MILLISECONDS) return;
+      // Undo can take the place of Try again.
+      if (pressed.pressedLabel === UNDO && isPressTooSoonAfter(archiveEndedAt.current)) return;
       const kept = { ...pressed, showedRing: noticeButtonShowsRing() };
       say('');
+      setBegunInList((before) => new Set([...before].filter((id) => id !== chatId)));
       setUnderWay((before) => new Map(before).set(chatId, kept));
       if (pressed.act === 'archive') archive(chatId);
       else putBack(chatId);
@@ -94,7 +89,31 @@ export function useMovesUnderWay(
     [moves, say, archive, putBack],
   );
 
-  return { underWay, press };
+  const pressInList = useCallback(
+    (chatId: string, act: Act) => {
+      // What an earlier press in the chat would still say or focus belongs to the list now.
+      setUnderWay((before) => new Map([...before].filter(([id]) => id !== chatId)));
+      setBegunInList((before) => new Set(before).add(chatId));
+      // The line may still point to an Undo that this press takes away.
+      say('');
+      if (act === 'archive') archive(chatId);
+      else putBack(chatId);
+    },
+    [say, archive, putBack],
+  );
+
+  /** For a drawer that closes: its list is heard no more, so the page tells how each move ends. */
+  const takeOverFromList = useCallback(() => {
+    const takenOver = new Map<string, Press>();
+    for (const chatId of begunInList) {
+      const move = moves[chatId];
+      if (move?.step === 'asking') takenOver.set(chatId, { act: move.act, showedRing: false });
+    }
+    setUnderWay((before) => new Map([...before, ...takenOver]));
+    setBegunInList(new Set());
+  }, [begunInList, moves]);
+
+  return { underWay, begunInList, press, pressInList, takeOverFromList };
 }
 
 /** Says and does what the end of a press in the open chat asks for. */
@@ -107,7 +126,8 @@ function answerOwner(
   archiveEndedAt: RefObject<number>,
 ) {
   // Words that came since the press, such as Replying, are newer than the press.
-  if (end === 'done' && words === '') say(pressed.act === 'archive' ? archivedWords : PUT_BACK);
+  if (end === 'done' && words === '')
+    say(pressed.act === 'archive' ? archivedWords : DONE['put-back']);
   if (pressed.act === 'put-back') {
     // The button had the focus and is gone. Whoever writes meanwhile keeps the focus.
     if (document.activeElement === document.body) focusMessageList(pressed.showedRing);
@@ -119,7 +139,7 @@ function answerOwner(
 }
 
 /** How a move ended, and nothing while it is asked or its failure is shown. */
-function endOfMove(
+export function endOfMove(
   act: Act,
   chat: ChatSummary | undefined,
   move: Move | undefined,
@@ -140,7 +160,7 @@ function endOfMove(
 export function useArchivedNotice(
   chatId: string | undefined,
   { chats, archivedChats, moves }: LoadedList,
-  { underWay, press }: ReturnType<typeof useMovesUnderWay>,
+  { underWay, begunInList, press }: ReturnType<typeof useMovesUnderWay>,
   statusWords: string,
   isReloading: boolean,
 ): Notice | undefined {
@@ -158,6 +178,8 @@ export function useArchivedNotice(
   const pressed = chatId ? underWay.get(chatId) : undefined;
   const pressedLabel = pressed?.pressedLabel;
   const retriedFailure = pressed?.retriedFailure;
+  // With no move left, the list has nothing to say of the chat.
+  const isSaidByList = chatId !== undefined && begunInList.has(chatId) && move !== undefined;
 
   // One object until its words change, because the message box tells notices apart by identity.
   return useMemo(() => {
@@ -169,7 +191,7 @@ export function useArchivedNotice(
     function onPutBack(label: string) {
       press(id, { act: 'put-back', pressedLabel: label });
     }
-    return noticeOfArchivedChat({
+    const notice = noticeOfArchivedChat({
       isArchived,
       wasArchivedHere,
       isStatusLineFree,
@@ -180,6 +202,8 @@ export function useArchivedNotice(
       onArchive,
       onPutBack,
     });
+    // One voice for one press: the line of the list speaks of it.
+    return notice && isSaidByList ? { ...notice, isSaidByStatusLine: true } : notice;
   }, [
     chatId,
     isArchived,
@@ -190,6 +214,7 @@ export function useArchivedNotice(
     pressedLabel,
     retriedFailure,
     press,
+    isSaidByList,
   ]);
 }
 
@@ -222,7 +247,7 @@ type NoticeInput = {
 
 export function noticeOfArchivedChat(input: NoticeInput): Notice | undefined {
   const { isArchived, move } = input;
-  if (move?.step === 'gone') return { text: 'This chat was already deleted.', tone: 'plain' };
+  if (move?.step === 'gone') return { text: DELETED, tone: 'plain' };
   // The page is about to load anew, so it does not say that the move failed.
   const isAsked = move?.step === 'asking' || (move?.step === 'failed' && input.isReloading);
   // Also for a chat that a list shows archived already: no Undo before the answer.
@@ -268,19 +293,24 @@ function actionOf(label: string, onPress: (label: string) => void) {
 
 function notArchivedNotice(failure: Failure, onArchive: NoticeInput['onArchive']): Notice {
   const tryAgain = actionOf('Try again', (label) => onArchive(label, failure));
-  return failureNotice('Not archived', failure, tryAgain);
+  return failureNotice(NOT_DONE.archive, failure, tryAgain);
 }
 
 function notPutBackNotice(failure: Failure, onPutBack: NoticeInput['onPutBack']): Notice {
-  return failureNotice('Not put back', failure, actionOf('Try again', onPutBack));
+  return failureNotice(NOT_DONE['put-back'], failure, actionOf('Try again', onPutBack));
 }
 
 function failureNotice(notDone: string, failure: Failure, tryAgain: Notice['action']): Notice {
-  if (failure.kind === 'login-ended') return { text: `${notDone}. Your login has ended.` };
-  if (failure.kind === 'no-connection') {
-    return { text: `${notDone}: no connection to the server.`, action: tryAgain };
-  }
-  return { text: `${notDone}. ${failure.sentence}.`, action: tryAgain };
+  const text = failureSentence(notDone, failure);
+  // Trying again without a login would only be refused.
+  if (failure.kind === 'login-ended') return { text };
+  return { text, action: tryAgain };
+}
+
+export function failureSentence(notDone: string, failure: Failure): string {
+  if (failure.kind === 'login-ended') return `${notDone}. Your login has ended.`;
+  if (failure.kind === 'no-connection') return `${notDone}: no connection to the server.`;
+  return `${notDone}. ${failure.sentence}.`;
 }
 
 function noticeButtonShowsRing() {

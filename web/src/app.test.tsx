@@ -1269,8 +1269,14 @@ async function archiveFromBar() {
   await waitForButton();
 }
 
+// The column of the page has its own Undo and Try again, in the chat's row.
+function noticeButton(name: string) {
+  const notice = document.querySelector<HTMLElement>('.ledge-notice:not([data-closing])');
+  return within(notice as HTMLElement).getByRole('button', { name });
+}
+
 function undoButton() {
-  return screen.getByRole('button', { name: 'Undo' });
+  return noticeButton('Undo');
 }
 
 /** Answers an archive only when the test says so. */
@@ -1317,7 +1323,7 @@ test('archived from the bar, the chat stays open with Undo', async () => {
   expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
   expect(document.activeElement).toBe(menuButton());
   // Its row keeps its place until the owner does something else.
-  expect(listed(/Repot the fern/)).toBe(true);
+  expect(column().getByRole('button', { name: 'Undo' })).toBeDefined();
 });
 
 test('Undo in the notice puts the chat back', async () => {
@@ -1327,7 +1333,7 @@ test('Undo in the notice puts the chat back', async () => {
   undoButton().focus();
   await press(undoButton());
   expect(api.unarchiveChat).toHaveBeenCalledExactlyOnceWith('1');
-  expect(screen.getByRole('button', { name: 'Putting back' })).toBeDefined();
+  expect(noticeButton('Putting back')).toBeDefined();
   expect(ledgeNotice()).toContain(ARCHIVED_HERE);
 
   await answer(ok(undefined));
@@ -1343,7 +1349,7 @@ test('an Undo that failed can be tried again', async () => {
   api.listChats.mockResolvedValue(ok([archivedFern, chats[1] as ChatSummary]));
   await press(undoButton());
   expect(ledgeNotice()).toBe('Not put back: no connection to the server.Try again');
-  await press(screen.getByRole('button', { name: 'Try again' }));
+  await press(noticeButton('Try again'));
   expect(ledgeNotice()).toBeNull();
   expect(statusLine()).toBe('Put back');
 });
@@ -1387,11 +1393,11 @@ test.each<[Answer<never>, string]>([
   expect(screen.getByRole('alert').textContent).toBe(`${sentence}Try again`);
   expect(statusLine()).toBe('');
 
-  const again = screen.getByRole('button', { name: 'Try again' });
+  const again = noticeButton('Try again');
   again.focus();
   const answer = holdArchive();
   await press(again);
-  const busy = screen.getByRole('button', { name: 'Archiving' });
+  const busy = noticeButton('Archiving');
   expect(busy).toBe(again);
   expect(document.activeElement).toBe(busy);
   expect(screen.getByRole('alert').textContent).toContain(sentence);
@@ -1495,7 +1501,7 @@ test('a second try to archive leaves the focus with an owner who writes', async 
   api.archiveChat.mockResolvedValueOnce(noConnection);
   await archiveFromBar();
   const answer = holdArchive();
-  await press(screen.getByRole('button', { name: 'Try again' }));
+  await press(noticeButton('Try again'));
   field().focus();
   await answer(ok(undefined));
   expect(document.activeElement).toBe(field());
@@ -1622,7 +1628,7 @@ test('Undo that a list puts in the place of Try again takes no press at once', a
   await openPage('/chats/1');
   api.archiveChat.mockResolvedValue(noConnection);
   await archiveFromBar();
-  screen.getByRole('button', { name: 'Try again' }).focus();
+  noticeButton('Try again').focus();
   await readList(archivedFern);
   expect(document.activeElement).toBe(messageList());
   await press(undoButton());
@@ -1656,5 +1662,218 @@ test('a put back that failed while another chat was open is never said', async (
   await goTo('/chats/2');
   await answer(noConnection);
   await goTo('/chats/1');
+  expect(statusLine()).toBe('');
+});
+
+function rowMenu(drawer: ReturnType<typeof within>, name: string) {
+  return drawer.getByRole('button', { name: `Menu for ${name}` });
+}
+
+/** Archives a chat through the menu of its row. */
+async function archiveFromRow(list: ReturnType<typeof within>, name: string) {
+  hasOpenedMenu = true;
+  await press(rowMenu(list, name));
+  await waitForButton();
+  const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
+  await press(menu.getByRole('button', { name: 'Archive' }));
+  // For a moment after the menu closed no press counts, and Undo waits as long.
+  await waitForButton();
+}
+
+function column() {
+  return within(document.querySelector<HTMLElement>('.frame-column') as HTMLElement);
+}
+
+/** What the lines of the two chat lists say. */
+function listLines() {
+  const lines = document.querySelectorAll('.chat-list > [role="status"]');
+  return Array.from(lines, (line) => line.textContent).join('');
+}
+
+test("a row's menu archives from the drawer, which stays open", async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await archiveFromRow(drawer, 'Build a kite');
+  expect(api.archiveChat.mock.calls).toEqual([['2']]);
+  expect(screen.getByRole('dialog', { name: 'Chat list' })).toBeDefined();
+  expect(drawer.getByRole('button', { name: 'Undo' })).toBeDefined();
+});
+
+test("the list says Archived and the page's line does not", async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(column(), 'Repot the fern');
+  const notice = () => document.querySelector('.ledge-notice');
+  // The line of the list speaks of it, so the notice of the open chat does not.
+  expect(notice()?.getAttribute('aria-live')).toBe('off');
+  await answer(ok(undefined));
+  expect(listLines()).toBe('Archived');
+  expect(statusLine()).toBe('');
+  expect(notice()?.getAttribute('aria-live')).toBe('off');
+  await waitForButton();
+  await press(column().getByRole('button', { name: 'Undo' }));
+  expect(listLines()).toBe('Put back');
+  expect(statusLine()).toBe('');
+});
+
+test('a failure of a row is said by the list alone', async () => {
+  api.archiveChat.mockResolvedValueOnce(noConnection);
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern');
+  expect(listLines()).toBe('Not archived: no connection to the server.');
+  expect(document.querySelector('.ledge-notice')?.getAttribute('aria-live')).toBe('off');
+  // Try again of the notice is the page's press, and the list says nothing of it.
+  api.archiveChat.mockResolvedValueOnce(noConnection);
+  await press(noticeButton('Try again'));
+  expect(document.querySelector('.ledge-notice')?.getAttribute('aria-live')).toBeNull();
+  const answer = holdArchive();
+  await press(noticeButton('Try again'));
+  await answer(ok(undefined));
+  expect(listLines()).not.toContain('Archived');
+  expect(statusLine()).toBe(ARCHIVED_SAID);
+});
+
+test('Undo in the row takes the notice away too', async () => {
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern');
+  expect(ledgeNotice()).toBe(`${ARCHIVED_HERE}Undo`);
+  await press(column().getByRole('button', { name: 'Undo' }));
+  expect(ledgeNotice()).toBeNull();
+  expect(api.unarchiveChat.mock.calls).toEqual([['1']]);
+  expect(column().getByRole('link', { name: /Repot the fern/ })).toBeDefined();
+});
+
+test('Undo in the notice gives the row back too', async () => {
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern');
+  await press(undoButton());
+  expect(column().queryByRole('button', { name: 'Undo' })).toBeNull();
+  expect(column().getByRole('link', { name: /Repot the fern/ })).toBeDefined();
+  expect(listLines()).not.toContain('Put back');
+});
+
+test("the bar's button and a row's are not both expanded", async () => {
+  await openPage('/chats/1');
+  hasOpenedMenu = true;
+  await press(column().getByRole('button', { name: 'Menu for Repot the fern' }));
+  expect(screen.getAllByRole('button', { expanded: true, hidden: true })).toHaveLength(1);
+  await waitForButton();
+  await press(screen.getByRole('button', { name: 'Close' }));
+  await waitForButton();
+  await press(menuButton());
+  expect(screen.getAllByRole('button', { expanded: true, hidden: true })).toEqual([menuButton()]);
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ['the drawer closes', async () => press(screen.getByRole('dialog', { name: 'Chat list' }))],
+  ['a chat opens', () => press(column().getByRole('link', { name: /Build a kite/ }))],
+  ['New chat is pressed', () => press(column().getByRole('button', { name: 'New chat' }))],
+  ['the Archived view opens', () => press(column().getByRole('button', { name: 'Archived' }))],
+  ['the browser goes back', () => goTo('/chats/2')],
+])('Undo rows go with the next thing done elsewhere: %s', async (what, doElsewhere) => {
+  await openPage('/chats/1');
+  const list = what === 'the drawer closes' ? await openDrawer() : column();
+  await archiveFromRow(list, 'Repot the fern');
+  expect(column().queryByRole('button', { name: 'Undo', hidden: true })).not.toBeNull();
+  await doElsewhere();
+  // The Archived view shows no main rows, so it is left again before they are read.
+  const back = column().queryByRole('button', { name: 'Back' });
+  if (back) await press(back);
+  expect(column().queryByRole('button', { name: 'Undo', hidden: true })).toBeNull();
+});
+
+test("a row's Try again is the list's press also after one from the bar", async () => {
+  api.archiveChat.mockResolvedValueOnce(noConnection);
+  await openPage('/chats/1');
+  await archiveFromBar();
+  await press(column().getByRole('button', { name: 'Try again' }));
+  expect(listLines()).toBe('Archived');
+  expect(statusLine()).toBe('');
+});
+
+test("a row's menu closes with the drawer it was opened in", async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  hasOpenedMenu = true;
+  await press(rowMenu(drawer, 'Build a kite'));
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog', { name: 'Chat list' });
+  // As the browser reports a drawer that it closed.
+  dialog.open = false;
+  await act(async () => void fireEvent(dialog, new Event('close')));
+  expect(document.querySelector('.chat-menu[open]')).toBeNull();
+});
+
+test("a press on a row's menu takes its failure away", async () => {
+  api.archiveChat.mockResolvedValueOnce(noConnection);
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Build a kite');
+  expect(column().queryByRole('button', { name: 'Try again' })).not.toBeNull();
+  hasOpenedMenu = true;
+  await press(rowMenu(column(), 'Build a kite'));
+  expect(column().queryByRole('button', { name: 'Try again', hidden: true })).toBeNull();
+});
+
+test('an archive that fails while the Archived view is open is shown after Back', async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(column(), 'Build a kite');
+  await press(column().getByRole('button', { name: 'Archived' }));
+  await answer(noConnection);
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(column().queryByRole('button', { name: 'Try again' })).not.toBeNull();
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ['the scrim', () => press(screen.getByRole('dialog', { name: 'Chat list' }))],
+  ['Back', () => goTo('/chats/1')],
+])('the page tells of an archive whose drawer was closed by %s', async (_, closeDrawer) => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(await openDrawer(), 'Repot the fern');
+  await closeDrawer();
+  await answer(ok(undefined));
+  expect(statusLine()).toBe(ARCHIVED_SAID);
+  expect(listLines()).toBe('');
+});
+
+test('the page tells of a failure whose drawer was closed before the answer', async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(await openDrawer(), 'Repot the fern');
+  await press(screen.getByRole('dialog', { name: 'Chat list' }));
+  await answer(noConnection);
+  expect(screen.getByRole('alert').getAttribute('aria-live')).toBeNull();
+  expect(listLines()).toBe('');
+});
+
+test("the page's line points to no Undo after Undo in the row", async () => {
+  await openPage('/chats/1');
+  await archiveFromBar();
+  await press(column().getByRole('button', { name: 'Undo' }));
+  expect(statusLine()).toBe('');
+});
+
+test('a chat once archived from its row is told of like any other on a later visit', async () => {
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern');
+  await goTo('/chats/2');
+  await goTo('/chats/1');
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+  expect(document.querySelector('.ledge-notice')?.getAttribute('aria-live')).toBeNull();
+});
+
+test('the column keeps its own voice through Back, and nothing is said twice', async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(column(), 'Repot the fern');
+  await goTo('/chats/1');
+  await answer(ok(undefined));
+  expect(listLines()).toBe('Archived');
+  expect(statusLine()).toBe('');
+
+  // A move that had ended before the drawer closed was said by its list.
+  await goTo('/chats/2');
+  await archiveFromRow(await openDrawer(), 'Build a kite');
+  await press(screen.getByRole('dialog', { name: 'Chat list' }));
   expect(statusLine()).toBe('');
 });

@@ -63,3 +63,79 @@ test('with reduced motion the drawer stands still and fades', () => {
   expect(reducedTokens).toContain('--motion-transition: 100ms linear;');
   expect(reducedTokens).toContain('--motion-exit: 100ms linear;');
 });
+
+test('the foot is a row of 44 px under a line of 1 px', () => {
+  expect(declared('.chat-list-foot')).toContain('border-top: 1px solid var(--color-line);');
+  expect(declared('.chat-list-archived')).toContain('min-height: 44px;');
+});
+
+test('a name from right to left is cut at its end, on the element that sets its direction', () => {
+  const name = declared('.chat-list-chat-name bdi');
+  expect(name).toContain('display: block;');
+  expect(name).toContain('overflow: hidden;');
+  expect(name).toContain('text-overflow: ellipsis;');
+  expect(name).toContain('white-space: nowrap;');
+});
+
+test("the open chat's background is on the whole row", () => {
+  expect(declared('.chat-list-item[data-open] > .chat-list-line')).toContain(
+    'background: var(--color-selected);',
+  );
+  expect(declared('.chat-list-row[aria-current="page"]')).not.toContain('background');
+});
+
+test('the date gives way before the name', () => {
+  // The date wraps under the name once the name has less than 8 rem, and the box cuts it off.
+  const text = declared('.chat-list-row-text');
+  expect(text).toContain('flex-wrap: wrap;');
+  expect(text).toContain('height: 1.5rem;');
+  expect(text).toContain('overflow: hidden;');
+  expect(declared('.chat-list-chat-name')).toContain('flex: 1 1 8rem;');
+});
+
+test.each([
+  ['.chat-list-before-wait', 'chat-list-goes'],
+  ['.chat-list-after-wait', 'chat-list-comes'],
+])('Archiving and Putting back show after 200 ms: %s', (selector, animation) => {
+  expect(declared(selector)).toContain(
+    `animation: ${animation} var(--motion-instant) 200ms backwards;`,
+  );
+});
+
+test('the old word is gone once the new one shows', () => {
+  expect(declared('.chat-list-before-wait')).toContain('opacity: 0;');
+  expect(declared('.chat-list-swap > *')).toContain('grid-area: 1 / 1;');
+});
+
+test('both controls of a row draw their ring inside it and can be hit', () => {
+  const ring = '.chat-list-row:focus-visible, .chat-list-line button:focus-visible';
+  expect(declared(ring)).toContain('outline-offset: -2px;');
+  expect(declared('.chat-list-row')).toContain('min-height: 44px;');
+  expect(declared('.chat-list-line')).toContain('min-height: 44px;');
+});
+
+test("an Undo row's word gives way before the name, and Archiving before it too", () => {
+  const moved = declared('.chat-list-moved');
+  expect(moved).toContain('flex-wrap: wrap-reverse;');
+  expect(moved).toContain('align-content: flex-end;');
+  expect(moved).toContain('height: 1.5rem;');
+  expect(declared('.chat-list-moved bdi')).toContain('flex: 1 1 3rem;');
+  expect(declared('.chat-list-row[aria-disabled="true"] .chat-list-chat-name')).toContain(
+    'flex-basis: 3rem;',
+  );
+});
+
+test('a failure has its room below, whatever the other failure rule says', () => {
+  expect(usualRules.indexOf('.chat-list-row-failure {')).toBeGreaterThan(
+    usualRules.indexOf('.chat-list-failure {'),
+  );
+  expect(declared('.chat-list-row-failure')).toContain('padding-bottom: var(--space-8);');
+});
+
+test('neighbouring Undo buttons stand apart, and have an edge in forced colours', () => {
+  const undo = declared('.chat-list-line .chat-list-end .chat-list-undo');
+  expect(undo).toContain('border: 1px solid transparent;');
+  expect(undo).toContain('background-clip: padding-box;');
+  expect(undo).toContain('padding: 0 3px;');
+  expect(undo).toContain('line-height: calc(1.5rem - 2px);');
+});

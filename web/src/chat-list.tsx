@@ -1,14 +1,9 @@
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
-import { chatName } from './chat-name.ts';
+import { ignoreHeldEnter, Rows, type RowsProps } from './chat-list-rows.tsx';
+import { useListStatusLine } from './chat-list-voice.ts';
+import type { Act, Move } from './loaded-chats.ts';
 import type { ChatSummary } from './types.ts';
 import './chat-list.css';
 
@@ -17,7 +12,7 @@ const WIDE = '(min-width: 900px)';
 
 export type ChatListView = 'chats' | 'archived';
 
-type ChatListProps = {
+export type ChatListProps = {
   status: 'loading' | 'loaded' | 'failed';
   chats: ChatSummary[];
   archivedChats: ChatSummary[];
@@ -25,22 +20,19 @@ type ChatListProps = {
   onViewChange(view: ChatListView): void;
   refreshFailed: boolean;
   openChatId?: string;
+  moves: Record<string, Move>;
+  // The chats whose move the page tells the end of, so this list stays silent for them.
+  spokenByPage: ReadonlyMap<string, unknown>;
+  // While the page loads anew for a login, no failure is told.
+  isReloading: boolean;
+  // Names the row button whose menu is open.
+  menuOpener?: string;
+  onMove(chatId: string, act: Act): void;
+  onOpenMenu(chat: ChatSummary, opener: string, moveChat: (chatId: string, act: Act) => void): void;
   onOpenChat(chatId: string): void;
   onNewChat(): void;
   onRetry(): void;
 };
-
-function shownDate(createdAt: string): string {
-  const created = new Date(createdAt);
-  const now = new Date();
-  let options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };
-  if (created.toDateString() === now.toDateString()) {
-    options = { hour: 'numeric', minute: '2-digit' };
-  } else if (created.getFullYear() === now.getFullYear()) {
-    options = { day: 'numeric', month: 'short' };
-  }
-  return new Intl.DateTimeFormat(undefined, options).format(created);
-}
 
 // A quick load passes without a flash of grey blocks.
 function SkeletonRows() {
@@ -77,42 +69,7 @@ function LoadFailure({ onRetry }: { onRetry(): void }) {
   );
 }
 
-type RowsProps = Pick<ChatListProps, 'chats' | 'openChatId' | 'onOpenChat'>;
-
-function Rows({ chats, openChatId, onOpenChat }: RowsProps) {
-  const newestFirst = chats.toSorted((one, other) => other.createdAt.localeCompare(one.createdAt));
-
-  function openHere(event: MouseEvent, chatId: string) {
-    // A press with a modifier key asks the browser for a new tab or window.
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    onOpenChat(chatId);
-  }
-
-  return (
-    <ul className="chat-list-rows">
-      {newestFirst.map((chat) => (
-        <li key={chat.id}>
-          <a
-            className="chat-list-row"
-            href={`/chats/${chat.id}`}
-            aria-current={chat.id === openChatId ? 'page' : undefined}
-            onClick={(event) => openHere(event, chat.id)}
-          >
-            <span className="chat-list-chat-name">
-              <bdi>{chatName(chat)}</bdi>
-            </span>
-            <time className="chat-list-date" dateTime={chat.createdAt}>
-              {shownDate(chat.createdAt)}
-            </time>
-          </a>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-type ListContentsProps = ChatListProps & { emptySentence: string };
+type ListContentsProps = ChatListProps & Pick<RowsProps, 'rowActions'> & { emptySentence: string };
 
 function ListContents(props: ListContentsProps) {
   if (props.status === 'loading') return <SkeletonRows />;
@@ -123,7 +80,14 @@ function ListContents(props: ListContentsProps) {
       {props.chats.length === 0 ? (
         <p className="chat-list-empty">{props.emptySentence}</p>
       ) : (
-        <Rows chats={props.chats} openChatId={props.openChatId} onOpenChat={props.onOpenChat} />
+        <Rows
+          chats={props.chats}
+          openChatId={props.openChatId}
+          onOpenChat={props.onOpenChat}
+          isReloading={props.isReloading}
+          menuOpener={props.menuOpener}
+          rowActions={props.rowActions}
+        />
       )}
     </>
   );
@@ -134,15 +98,18 @@ function mainEmptySentence(archivedChats: ChatSummary[]): string {
   return 'No chats here. Your archived chats are under Archived, below.';
 }
 
-// A held Enter clicks again and again, and the focus lands on the button that leads back.
-function ignoreHeldEnter(event: KeyboardEvent) {
-  if (event.key === 'Enter' && event.repeat) event.preventDefault();
-}
-
 export function ChatList(props: ChatListProps) {
   const newChatRef = useRef<HTMLButtonElement>(null);
   const archivedRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  const { said, say, moveChat } = useListStatusLine(props);
+
+  function openMenu(chat: ChatSummary, opener: string) {
+    // What was said before would be read out again as the menu closes.
+    say('');
+    props.onOpenMenu(chat, opener, moveChat);
+  }
 
   function retry() {
     // "Try again" leaves the page while the list loads, and would take the focus with it.
@@ -153,6 +120,7 @@ export function ChatList(props: ChatListProps) {
 
   // The pressed button leaves with its view, so the other view is drawn first and takes the focus.
   function showArchived() {
+    say('');
     flushSync(() => props.onViewChange('archived'));
     backRef.current?.focus();
   }
@@ -196,9 +164,14 @@ export function ChatList(props: ChatListProps) {
       <ListContents
         key="chats"
         {...props}
+        rowActions={{ listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu }}
         emptySentence={mainEmptySentence(props.archivedChats)}
         onRetry={retry}
       />
+      {/* A page behind an open menu is not heard, so the words wait until it has closed. */}
+      <p className="visually-hidden" role="status">
+        {props.menuOpener === undefined && <span key={said.count}>{said.words}</span>}
+      </p>
       <div className="chat-list-foot">
         <button
           ref={archivedRef}

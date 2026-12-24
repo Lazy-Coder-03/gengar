@@ -185,3 +185,27 @@ test('a second tap right after the press that opened it does nothing in it', () 
   expect(onArchive).not.toHaveBeenCalled();
   expect(dialog().open).toBe(true);
 });
+
+test('a button that cannot be used says so, keeps the focus and opens nothing', () => {
+  const onOpen = vi.fn();
+  render(<ChatMenuButton label="Menu for this chat" isOpen={false} isDisabled onOpen={onOpen} />);
+  fireEvent.click(menuButton());
+  expect(menuButton().getAttribute('aria-disabled')).toBe('true');
+  expect(menuButton().hasAttribute('disabled')).toBe(false);
+  expect(document.activeElement).toBe(menuButton());
+  expect(onOpen).not.toHaveBeenCalled();
+});
+
+test('a menu whose button went in an open drawer leaves the focus in the drawer', () => {
+  render(
+    <dialog open className="chat-list-drawer">
+      <button type="button" className="chat-list-new">
+        New chat
+      </button>
+    </dialog>,
+  );
+  openMenu();
+  menuButton().setAttribute('disabled', '');
+  fireEvent.click(button('Close'));
+  expect(document.activeElement?.className).toBe('chat-list-new');
+});
