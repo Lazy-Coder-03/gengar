@@ -255,3 +255,38 @@ test('a finished Put back settles its own chat only', () => {
   expect(list.settleMove).toHaveBeenCalledWith('4');
   expect(list.settleMoves).not.toHaveBeenCalled();
 });
+
+test("a gone move's notice leaves with the chat", () => {
+  const shelf: ChatSummary = {
+    id: '4',
+    title: 'Paint the shelf',
+    firstWords: '',
+    createdAt: '2026-12-24T09:00:00Z',
+    archivedAt: '2026-12-24T10:00:00Z',
+  };
+  const list = {
+    status: 'loaded' as const,
+    chats: [shelf],
+    archivedChats: [] as ChatSummary[],
+    moves: { 4: { act: 'archive', step: 'done' } } as Record<string, Move>,
+    refreshFailed: false,
+    reload: vi.fn(),
+    archive: vi.fn(),
+    putBack: vi.fn(),
+    settleMoves: vi.fn(),
+    settleMove: vi.fn(),
+    releaseFailedMove: vi.fn(),
+  };
+  const { result, rerender } = renderHook(
+    ({ list }) => {
+      const underWay = useMovesUnderWay('4', list, { words: '', say: vi.fn() }, false);
+      return useArchivedNotice('4', list, underWay, '', false);
+    },
+    { initialProps: { list } },
+  );
+  expect(result.current?.text).toBe(ARCHIVED_HERE);
+  rerender({ list: { ...list, moves: { 4: { act: 'put-back', step: 'gone' } } } });
+  expect(result.current).toMatchObject({ text: 'This chat was already deleted.', tone: 'plain' });
+  rerender({ list: { ...list, chats: [], moves: {} } });
+  expect(result.current).toBeUndefined();
+});

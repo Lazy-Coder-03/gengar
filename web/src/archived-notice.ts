@@ -129,10 +129,10 @@ function answerOwner(
   // Words that came since the press, such as Replying, are newer than the press.
   if (end === 'done' && words === '')
     say(pressed.act === 'archive' ? archivedWords : DONE['put-back']);
-  if (pressed.act === 'put-back') {
+  if (pressed.act === 'put-back' || end === 'gone') {
     // The button had the focus and is gone. Whoever writes meanwhile keeps the focus.
     if (document.activeElement === document.body) focusMessageList(pressed.showedRing);
-  } else if (end === 'done' && (pressed.retriedFailure || hasFailed)) {
+  } else if (pressed.retriedFailure || hasFailed) {
     // Undo stands where Try again was, where a second Enter would take the archive back.
     archiveEndedAt.current = performance.now();
     if (isOnNoticeOrNowhere()) focusMessageList(noticeButtonShowsRing());
@@ -324,6 +324,6 @@ function isOnNoticeOrNowhere() {
 }
 
 /** After a tap nothing had the focus, and the browser would draw a ring around the whole list. */
-function focusMessageList(focusVisible: boolean) {
+export function focusMessageList(focusVisible: boolean) {
   document.querySelector<HTMLElement>('.message-list')?.focus({ focusVisible });
 }
