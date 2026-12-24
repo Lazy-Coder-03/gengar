@@ -1,0 +1,68 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+
+// jsdom has no layout, so these read the stylesheet itself.
+const stylesheet = readFileSync(join(import.meta.dirname, 'decision-buttons.css'), 'utf8')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/\s+/g, ' ');
+
+// What the first rule written with exactly this selector declares.
+function declared(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(stylesheet)?.[1] ?? '';
+}
+
+test('the buttons stand at the two ends of a row of at most 360 px', () => {
+  const row = declared('.decision-buttons-row');
+  expect(row).toContain('display: flex;');
+  expect(row).toContain('justify-content: space-between;');
+  expect(row).toContain('max-width: 360px;');
+  expect(stylesheet).not.toMatch(/[ ;{]order:|reverse/);
+});
+
+test('with large text they stack 24 px apart', () => {
+  const row = declared('.decision-buttons-row');
+  expect(row).toContain('flex-wrap: wrap;');
+  expect(row).toContain('gap: var(--space-24);');
+});
+
+test('each button is 104 by 48 px and grows with the text', () => {
+  const button = declared('.decision-buttons-button');
+  expect(button).toContain('flex: none;');
+  expect(button).toContain('width: 6.5rem;');
+  expect(button).toContain('height: 3rem;');
+  expect(button).toContain('font-weight: 700;');
+});
+
+test('Allow is filled, and Deny has a border', () => {
+  const allow = declared('.decision-buttons-button[data-decision="allow"]');
+  expect(allow).toContain('background: var(--color-link);');
+  expect(allow).toContain('color: var(--color-page);');
+  const deny = declared('.decision-buttons-button[data-decision="deny"]');
+  expect(deny).toContain('border: 1px solid var(--color-text-muted);');
+  expect(deny).toContain('background: transparent;');
+  expect(deny).toContain('color: var(--color-text);');
+});
+
+test('a button that is not ready looks so at once, and one that becomes ready fades', () => {
+  const notReady = declared('.decision-buttons-row .decision-buttons-button[aria-disabled="true"]');
+  expect(notReady).toContain('background: var(--color-selected);');
+  expect(notReady).toContain('color: var(--color-text-muted);');
+  expect(notReady).toContain('transition: none;');
+  expect(declared('.decision-buttons-button')).toContain(
+    'transition: background-color var(--motion-feedback), color var(--motion-feedback);',
+  );
+});
+
+test('only a button that is ready answers a hover or a press', () => {
+  const selectors = stylesheet.match(/[^{}]*:(?:hover|active)/g) ?? [];
+  expect(selectors).toHaveLength(4);
+  for (const selector of selectors) expect(selector).toContain('[aria-disabled="false"]');
+});
+
+test('the row under the buttons has room for two lines, and never less than 44 px', () => {
+  const sentence = declared('.decision-buttons-sentence');
+  expect(sentence).toContain('min-height: max(44px, 3rem);');
+  expect(sentence).toContain('color: var(--color-text-muted);');
+});
