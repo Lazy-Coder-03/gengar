@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Api, Failure } from './types.ts';
+import { isChatGone } from './api.ts';
+import type { Answer, Api, Failure } from './types.ts';
 
 type ChatDeletionOptions = {
   api: Api;
@@ -13,6 +14,7 @@ type Question = {
   phase: 'asking' | 'deleting' | 'failed';
   failureSentence?: string; // with failed only
   keepWord: 'Keep' | 'Close';
+  mayBeDeleted: boolean; // the answer to an earlier try was lost
 };
 
 /** The question whether to delete a chat, from the ask to the answer of the server. */
@@ -35,7 +37,7 @@ export function useChatDeletion(options: ChatDeletionOptions) {
   const ask = useCallback(
     (chatId: string) => {
       if (questionRef.current?.phase === 'deleting') return;
-      change({ chatId, phase: 'asking', keepWord: 'Keep' });
+      change({ chatId, phase: 'asking', keepWord: 'Keep', mayBeDeleted: false });
     },
     [change],
   );
@@ -51,17 +53,22 @@ export function useChatDeletion(options: ChatDeletionOptions) {
   const confirm = useCallback(async () => {
     const asked = questionRef.current;
     if (!asked || asked.phase === 'deleting') return;
-    const { chatId, keepWord } = asked;
-    change({ chatId, phase: 'deleting', keepWord });
+    const { chatId, mayBeDeleted } = asked;
+    change({ ...asked, phase: 'deleting', failureSentence: undefined });
 
-    const answer = await api.deleteChat(chatId);
-    if (answer.ok || isAlreadyGone(answer.failure)) {
+    const answer = await answerToDelete(api, chatId);
+    if (answer.ok || isChatGone(answer.failure)) {
       change(undefined);
       optionsRef.current.onDeleted(chatId);
       return;
     }
-    const failureSentence = notDeletedSentence(answer.failure);
-    change({ chatId, phase: 'failed', failureSentence, keepWord: 'Close' });
+    change({
+      chatId,
+      phase: 'failed',
+      failureSentence: sentenceFor(answer.failure, mayBeDeleted),
+      keepWord: 'Close',
+      mayBeDeleted: mayBeDeleted || isAnswerLost(answer.failure),
+    });
     if (answer.failure.kind === 'login-ended') optionsRef.current.onLoginEnded();
   }, [api, change]);
 
@@ -76,24 +83,33 @@ export function useChatDeletion(options: ChatDeletionOptions) {
   };
 }
 
-/** Another tab deleted it, or an earlier try did whose answer was lost. */
-function isAlreadyGone(failure: Failure) {
-  return failure.kind === 'refused' && failure.status === 404;
+async function answerToDelete(api: Api, chatId: string): Promise<Answer<undefined>> {
+  try {
+    return await api.deleteChat(chatId);
+  } catch {
+    // It can break off after the server's answer, where the browser refuses storage. The question
+    // could then never be closed.
+    return { ok: false, failure: { kind: 'no-connection' } };
+  }
 }
 
-function notDeletedSentence(failure: Failure): string {
-  if (failure.kind === 'login-ended') return 'Not deleted. Your login has ended.';
-  if (failure.kind === 'no-connection' || !isRefusal(failure.status)) {
+function sentenceFor(failure: Failure, mayBeDeleted: boolean): string {
+  if (isAnswerLost(failure)) {
     return 'The server’s answer did not come. The chat may already be deleted. Press Delete to try again.';
   }
-  if (failure.status === 409) {
-    // The server's own sentence says that a reply is running, and by then it was stopped.
+  if (failure.kind === 'refused' && failure.status === 409) {
+    // The server's own sentence says that a reply is running, and by then it was stopped. It
+    // refuses so only while the chat exists, whatever came of an earlier try.
     return 'Not deleted: the reply that ran in this chat could not be saved. The chat is still here. Press Delete to try again.';
   }
-  return `Not deleted. ${failure.sentence}. The chat is still here.`;
+  const reason = failure.kind === 'refused' ? failure.sentence : 'Your login has ended';
+  if (mayBeDeleted) return `${reason}. The chat may already be deleted.`;
+  if (failure.kind === 'login-ended') return `Not deleted. ${reason}.`;
+  return `Not deleted. ${reason}. The chat is still here.`;
 }
 
-/** Any other status may hide a delete that was done: a gateway's 5xx, or a 2xx that was not read. */
-function isRefusal(status: number) {
-  return status >= 400 && status < 500;
+/** A gateway's 5xx or 404, or a 2xx that was not read, may hide a delete that was done. */
+function isAnswerLost(failure: Failure) {
+  if (failure.kind !== 'refused') return failure.kind === 'no-connection';
+  return failure.status < 400 || failure.status === 404 || failure.status >= 500;
 }

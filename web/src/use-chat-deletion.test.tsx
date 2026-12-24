@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createApi } from './api.ts';
 import type { Answer, Api } from './types.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
 
@@ -23,6 +24,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 // Each request waits until the test answers it.
@@ -134,6 +136,7 @@ test.each([
   ['500', refused(500, 'Something went wrong on the server')],
   ['502', refused(502, 'The server answered 502')],
   ['an unread 200', refused(200, 'The server answered 200')],
+  ['a 404 that is not the server’s own', refused(404, 'The server answered 404')],
 ])('a lost answer says the chat may be deleted: %s', async (_name, value) => {
   const { result, onDeleted, onLoginEnded } = await setUpAnswered(value);
   expect(result.current).toMatchObject({
@@ -242,4 +245,64 @@ test('an answer goes to the functions of the last render', async () => {
   await answer(0, done);
   expect(latest.onDeleted.mock.calls).toEqual([['7']]);
   expect(first.onDeleted).not.toHaveBeenCalled();
+});
+
+test('an ended login and Close go to the functions of the last render', async () => {
+  const { ask, keep, confirm, answer, rerender, ...first } = setUp();
+  const latest = { reloadList: vi.fn(), onDeleted: vi.fn(), onLoginEnded: vi.fn() };
+  ask('7');
+  confirm();
+  rerender(latest);
+  await answer(0, loginEnded);
+  keep();
+  expect(latest.onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(latest.reloadList).toHaveBeenCalledTimes(1);
+  expect(first.onLoginEnded).not.toHaveBeenCalled();
+  expect(first.reloadList).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['the server’s own', '{"error":"This chat does not exist"}', undefined],
+  ['a page in front of it', '<h1>Not found</h1>', LOST],
+])('a 404 is a deleted chat only from the server: %s', async (_name, body, sentence) => {
+  vi.stubGlobal('fetch', async () => new Response(body, { status: 404 }));
+  const onDeleted = vi.fn();
+  const options = { api: createApi(), reloadList: vi.fn(), onDeleted, onLoginEnded: vi.fn() };
+  const { result } = renderHook(() => useChatDeletion(options));
+  act(() => result.current.ask('7'));
+  await act(() => result.current.confirm());
+  expect(onDeleted).toHaveBeenCalledTimes(sentence ? 0 : 1);
+  expect(result.current.failureSentence).toBe(sentence);
+});
+
+const MAY_BE_DELETED = 'The chat may already be deleted.';
+
+test.each([
+  ['an ended login', loginEnded, `Your login has ended. ${MAY_BE_DELETED}`],
+  ['403', refused(403, 'Not from here'), `Not from here. ${MAY_BE_DELETED}`],
+])('a lost answer is remembered by later failures: %s', async (_name, value, sentence) => {
+  const { ask, confirm, answer, result } = await setUpAnswered(noConnection);
+  confirm();
+  await answer(1, busy);
+  expect(result.current.failureSentence).toContain('The chat is still here.');
+  confirm();
+  await answer(2, value);
+  expect(result.current.failureSentence).toBe(sentence);
+
+  // A new question, also one in place of the failed one, forgets it.
+  ask('7');
+  confirm();
+  await answer(3, value);
+  expect(result.current.failureSentence).toMatch(/^Not deleted\. /);
+});
+
+test('a request that breaks off ends as a lost answer', async () => {
+  const { ask, confirm, answer, deleteChat, onDeleted, result } = setUp();
+  deleteChat.mockRejectedValueOnce(new Error('The storage is refused'));
+  ask('7');
+  await act(() => result.current.confirm());
+  expect(result.current).toMatchObject({ phase: 'failed', failureSentence: LOST });
+  confirm();
+  await answer(0, noSuchChat);
+  expect(onDeleted.mock.calls).toEqual([['7']]);
 });
