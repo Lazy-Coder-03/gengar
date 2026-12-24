@@ -829,7 +829,9 @@ export function createStore(pool: Pool): Store {
           throw commandDecidedError(commandId, status, await readRunningReplyId(client, chatId));
         }
         if (rows[0].is_sudo) {
-          throw new CommandCannotRunError('The server cannot run commands with sudo');
+          throw new CommandCannotRunError(
+            'Gengar has no sudo helper yet, so this command cannot run',
+          );
         }
         if (alwaysAllow && rows[0].protected_service !== null) {
           throw new CommandCannotRunError(
