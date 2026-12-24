@@ -128,6 +128,120 @@ function RowFailure({ sentence, onRetry }: RowFailureProps) {
   );
 }
 
+function rowState(move: Move | undefined, isReloading: boolean) {
+  const isGone = move?.step === 'gone';
+  // A page about to load anew does not say that the move failed.
+  const isAsked = move?.step === 'asking' || (move?.step === 'failed' && isReloading);
+  // In the main list: archived from here, or on its way back.
+  const isUndoRow = move?.act === 'put-back' || (move?.act === 'archive' && move.step === 'done');
+  const failure = move?.step === 'failed' && !isReloading ? move.failure : undefined;
+  return { isGone, isAsked, isUndoRow, failure };
+}
+
+type ElementRef = (element: HTMLElement | null) => (() => void) | undefined;
+
+type ListedRowProps = {
+  chat: ChatSummary;
+  isOpen: boolean;
+  isAsked: boolean;
+  hasMenu: boolean;
+  isMenuOpen: boolean;
+  onOpen(event: MouseEvent): void;
+  onOpenMenu(): void;
+  rememberFocusOnRemoval: ElementRef;
+};
+
+function ListedRow(props: ListedRowProps) {
+  const { chat, isAsked, rememberFocusOnRemoval } = props;
+
+  function date() {
+    return (
+      <time className="chat-list-date" dateTime={chat.createdAt}>
+        {shownDate(chat.createdAt)}
+      </time>
+    );
+  }
+
+  function archivingInPlaceOfDate() {
+    return (
+      <span className="chat-list-date chat-list-swap">
+        <time className="chat-list-before-wait" dateTime={chat.createdAt} aria-hidden="true">
+          {shownDate(chat.createdAt)}
+        </time>
+        <span className="chat-list-after-wait">Archiving</span>
+      </span>
+    );
+  }
+
+  return (
+    <>
+      <div className="chat-list-start" data-place="start" ref={rememberFocusOnRemoval}>
+        <a
+          className="chat-list-row"
+          href={`/chats/${chat.id}`}
+          aria-current={props.isOpen ? 'page' : undefined}
+          aria-disabled={isAsked || undefined}
+          onClick={props.onOpen}
+        >
+          <span className="chat-list-row-text">
+            <span className="chat-list-chat-name">
+              <bdi>{chatName(chat)}</bdi>
+            </span>
+            {isAsked ? archivingInPlaceOfDate() : date()}
+          </span>
+        </a>
+      </div>
+      {props.hasMenu && (
+        // biome-ignore lint/a11y/noStaticElementInteractions: it only stops a held Enter
+        <div
+          className="chat-list-end"
+          data-place="end"
+          ref={rememberFocusOnRemoval}
+          onKeyDown={ignoreHeldEnter}
+        >
+          <ChatMenuButton
+            label={`Menu for ${chatName(chat)}`}
+            isOpen={props.isMenuOpen}
+            isDisabled={isAsked}
+            onOpen={props.onOpenMenu}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+type UndoRowProps = {
+  chat: ChatSummary;
+  isAsked: boolean;
+  onUndo(): void;
+  rememberFocusOnRemoval: ElementRef;
+};
+
+function UndoRow({ chat, isAsked, onUndo, rememberFocusOnRemoval }: UndoRowProps) {
+  const sentenceId = useId();
+
+  return (
+    <>
+      <div className="chat-list-start" data-place="start" ref={rememberFocusOnRemoval}>
+        <span className="chat-list-moved" id={sentenceId} tabIndex={-1}>
+          <span className="chat-list-moved-word">Archived:</span>
+          <bdi>{chatName(chat)}</bdi>
+        </span>
+      </div>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: it only stops a held Enter */}
+      <div
+        className="chat-list-end chat-list-end-undo"
+        data-place="end"
+        ref={rememberFocusOnRemoval}
+        onKeyDown={ignoreHeldEnter}
+      >
+        <UndoButton isAsked={isAsked} describedBy={sentenceId} onUndo={onUndo} />
+      </div>
+    </>
+  );
+}
+
 type RowProps = {
   chat: ChatSummary;
   isOpen: boolean;
@@ -143,16 +257,10 @@ type RowProps = {
 };
 
 function Row(props: RowProps) {
-  const { chat, move, isReloading, hasMenu } = props;
-  const sentenceId = useId();
+  const { chat, move } = props;
   const { lineRef, rememberFocusOnRemoval } = useKeptFocus();
 
-  const isGone = move?.step === 'gone';
-  // A page about to load anew does not say that the move failed.
-  const isAsked = move?.step === 'asking' || (move?.step === 'failed' && isReloading);
-  // In the main list: archived from here, or on its way back.
-  const isUndoRow = move?.act === 'put-back' || (move?.act === 'archive' && move.step === 'done');
-  const failure = move?.step === 'failed' && !isReloading ? move.failure : undefined;
+  const { isGone, isAsked, isUndoRow, failure } = rowState(move, props.isReloading);
   // When the row last swapped its controls.
   const [lastSwap, setLastSwap] = useState({ isUndoRow, at: Number.NEGATIVE_INFINITY });
   if (lastSwap.isUndoRow !== isUndoRow) setLastSwap({ isUndoRow, at: performance.now() });
@@ -196,99 +304,34 @@ function Row(props: RowProps) {
     moveChat(act);
   }
 
+  function undo() {
+    if (!isTooSoon()) moveChat('put-back');
+  }
+
   function lineContents() {
     if (isGone) return <p className="chat-list-gone">{DELETED}</p>;
-    const part = isUndoRow ? 'undo' : 'listed';
+    if (isUndoRow) {
+      return (
+        <UndoRow
+          chat={chat}
+          isAsked={isAsked}
+          onUndo={undo}
+          rememberFocusOnRemoval={rememberFocusOnRemoval}
+        />
+      );
+    }
     return (
-      <>
-        <div
-          key={`start ${part}`}
-          className="chat-list-start"
-          data-place="start"
-          ref={rememberFocusOnRemoval}
-        >
-          {isUndoRow ? movedWords() : link()}
-        </div>
-        {hasMenu && (
-          // biome-ignore lint/a11y/noStaticElementInteractions: it only stops a held Enter
-          <div
-            key={`end ${part}`}
-            className={isUndoRow ? 'chat-list-end chat-list-end-undo' : 'chat-list-end'}
-            data-place="end"
-            ref={rememberFocusOnRemoval}
-            onKeyDown={ignoreHeldEnter}
-          >
-            {isUndoRow ? undoButton() : menuButton()}
-          </div>
-        )}
-      </>
-    );
-  }
-
-  function movedWords() {
-    return (
-      <span className="chat-list-moved" id={sentenceId} tabIndex={-1}>
-        <span className="chat-list-moved-word">Archived:</span>
-        <bdi>{chatName(chat)}</bdi>
-      </span>
-    );
-  }
-
-  function link() {
-    return (
-      <a
-        className="chat-list-row"
-        href={`/chats/${chat.id}`}
-        aria-current={props.isOpen ? 'page' : undefined}
-        aria-disabled={isAsked || undefined}
-        onClick={openHere}
-      >
-        <span className="chat-list-row-text">
-          <span className="chat-list-chat-name">
-            <bdi>{chatName(chat)}</bdi>
-          </span>
-          {isAsked ? archivingInPlaceOfDate() : date()}
-        </span>
-      </a>
-    );
-  }
-
-  function date() {
-    return (
-      <time className="chat-list-date" dateTime={chat.createdAt}>
-        {shownDate(chat.createdAt)}
-      </time>
-    );
-  }
-
-  function archivingInPlaceOfDate() {
-    return (
-      <span className="chat-list-date chat-list-swap">
-        <time className="chat-list-before-wait" dateTime={chat.createdAt} aria-hidden="true">
-          {shownDate(chat.createdAt)}
-        </time>
-        <span className="chat-list-after-wait">Archiving</span>
-      </span>
-    );
-  }
-
-  function menuButton() {
-    return (
-      <ChatMenuButton
-        label={`Menu for ${chatName(chat)}`}
-        isOpen={props.isMenuOpen}
-        isDisabled={isAsked}
-        onOpen={openMenu}
+      <ListedRow
+        chat={chat}
+        isOpen={props.isOpen}
+        isAsked={isAsked}
+        hasMenu={props.hasMenu}
+        isMenuOpen={props.isMenuOpen}
+        onOpen={openHere}
+        onOpenMenu={openMenu}
+        rememberFocusOnRemoval={rememberFocusOnRemoval}
       />
     );
-  }
-
-  function undoButton() {
-    function undo() {
-      if (!isTooSoon()) moveChat('put-back');
-    }
-
-    return <UndoButton isAsked={isAsked} describedBy={sentenceId} onUndo={undo} />;
   }
 
   return (
