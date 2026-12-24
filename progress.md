@@ -33,6 +33,16 @@ working session or idleflow run.
 ## Log
 
 <!-- progress start -->
+## 2026-12-24 — Archive chats, the page (run 1 of 2 for #110) (run 20261224-150958-archive-page, Lazy-Coder-03)
+
+- Merged to `main`, seven of the eight tasks: chat names by title and a main list without archived chats (#131, `web/src/chat-name.ts`, `web/src/chat-list.tsx`, `web/src/frame.tsx`); the dialog that a chat's menu stands in, with its press guard (#132, `web/src/chat-dialog.tsx`); schemas that migrate side by side (#133, `server/src/migrate.ts`); archive and put back in the list's state (#134, `web/src/loaded-chats.ts`); the Archived view at the foot of the list (#135, `web/src/chat-list.tsx`, `web/src/app.tsx`); the archived notice above the message box (#136, `web/src/archived-notice.ts`); the menu beside the open chat's title (#137, `web/src/chat-menu.tsx`); the menu in each row, with Undo in the row (#138, `web/src/chat-list-rows.tsx`).
+- In review: #140, put back from the Archived view and rows that close (`web/src/app.tsx`, `browser-tests/archive-and-delete.spec.ts`). All its checks passed.
+- Checked: `npm run check` on the run branch passed with 2,881 tests. The browser spec `browser-tests/archive-and-delete.spec.ts` passed on GitHub Actions in #137 and #138.
+- Not live: the live page still runs commit `634ab66`. Issue #123 asks for a newer commit to be put live.
+- Open: when the drawer is closed and opened again before an answer, the row shows the result and a screen reader is not told. The screens were looked at in Chrome; a real screen reader, Safari and Firefox were not tried.
+- Ticked: nothing. No milestone box describes the archive.
+- Next: the delete half of #110 (its own run, plan ready), the command card (run 20261224-102843-steps-and-cards-page, tasks T6 to T8), then #96, then #116, then #111 to #115.
+
 ## 2026-12-24 — New look and steady text (run 20261224-123005-new-look, Lazy-Coder-03)
 
 - Merged to `main`: the dark violet look and the icon (#122, `web/src/tokens.css`, `web/src/ledge.css`, `web/public/`), and words that flow at an even pace (#125, `web/src/use-paced-text.ts`, `web/src/reply-markdown.tsx`).
