@@ -1,11 +1,11 @@
 import type { Pool, PoolClient } from 'pg';
-import { COMPACTION_NAME, type ModelChoice, type ModelTotals } from './model.ts';
+import { COMPACTION_NAME, type ContextUse, type ModelChoice, type ModelTotals } from './model.ts';
 
 export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
 
 export type ChatSummary = { id: string; firstWords: string; createdAt: Date };
 
-/** Only replies have a status, an error, a model, an effort, a cost, events and tool calls. */
+/** Only replies have a status, an error, a model, an effort, a cost, a context use, events and tool calls. */
 export type ChatMessage = {
   id: string;
   /** `clear` marks where the chat was cleared. It has no text. */
@@ -16,6 +16,8 @@ export type ChatMessage = {
   model: string | null;
   effort: string | null;
   costUsd: number | null;
+  /** What the model's session held at the end of the reply. */
+  contextUse: ContextUse | null;
   /** The last event already in `text` and `toolCalls`. */
   lastEventNumber: number | null;
   /** The id the page gave a user message. Null on all others, and on messages stored without one. */
@@ -135,6 +137,7 @@ export type Store = {
     status: 'done' | 'stopped' | 'failed';
     error?: string;
     session?: Session;
+    contextUse?: ContextUse;
   }): Promise<number>;
   markRunningRepliesInterrupted(): Promise<number>;
   listChats(): Promise<ChatSummary[]>;
@@ -280,10 +283,14 @@ export function createStore(pool: Pool): Store {
       });
     },
 
-    finishReply({ replyId, status, error, session }) {
+    finishReply({ replyId, status, error, session, contextUse }) {
       return inTransaction(pool, async (client) => {
         const eventNumber = await endReply(client, replyId, status, error);
         if (session) await saveSession(client, replyId, session);
+        if (contextUse) {
+          const saveUse = 'update messages set context_use = $2 where id = $1';
+          await client.query(saveUse, [replyId, cleanJson(contextUse)]);
+        }
         return eventNumber;
       });
     },
@@ -317,7 +324,7 @@ export function createStore(pool: Pool): Store {
       if (!chat.rows[0]) return undefined;
       // One statement, so a reply's text, event number and tool calls are from the same moment.
       const messages = await pool.query(
-        `select id, role, text, status, error, model, effort, cost_usd, send_id, created_at,
+        `select id, role, text, status, error, model, effort, cost_usd, context_use, send_id, created_at,
            case when role = 'assistant' then event_count end as last_event_number,
            (select coalesce(json_agg(summary order by summary.id::bigint), '[]')
             from (
@@ -336,6 +343,7 @@ export function createStore(pool: Pool): Store {
         model: row.model,
         effort: row.effort,
         costUsd: row.cost_usd === null ? null : Number(row.cost_usd),
+        contextUse: row.context_use,
         lastEventNumber: row.last_event_number,
         sendId: row.send_id,
         createdAt: row.created_at,

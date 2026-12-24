@@ -43,3 +43,4 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-24 | The server keeps no current model or effort for a chat; each message names its own | The last reply already holds the last choice, so there is one place to read it |
 | 2026-12-24 | Clearing a chat stores a marker among its messages and forgets the session | The marker shows where the model's knowledge starts, and the earlier messages told to a new session begin after it |
 | 2026-12-24 | A compaction is a step named `compact`, and one asked for is a reply without a message | Saving, stopping, cost and the event stream work as for any reply, and an automatic one shows in the same way |
+| 2026-12-24 | Each reply is saved with the context use the Agent SDK estimates at its end | It makes no API call and took 8 ms in a test. The page can show it and `/context` can list it without starting the agent |

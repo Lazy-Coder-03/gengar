@@ -486,7 +486,10 @@ databaseTest('a chat is read with its messages in order', async () => {
   const input = messageIn(chatId, 'Hello');
   const { replyId } = await store.startReply(input);
   await store.appendReplyText(replyId, 'Hi.');
-  await store.finishReply({ replyId, status: 'failed', error: 'The reply broke off', session });
+  const parts = [{ name: 'Messages', tokens: 10 }];
+  const contextUse = { tokens: 12, limitTokens: 400, compactsAtTokens: 360, parts };
+  const error = 'The reply broke off';
+  await store.finishReply({ replyId, status: 'failed', error, session, contextUse });
   await startReply();
 
   const createdAt = expect.any(Date);
@@ -500,6 +503,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       model: null,
       effort: null,
       costUsd: null,
+      contextUse: null,
       lastEventNumber: null,
       sendId: input.sendId,
       createdAt,
@@ -514,6 +518,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       model: 'sonnet',
       effort: 'medium',
       costUsd: totals.costUsd,
+      contextUse,
       lastEventNumber: 2,
       sendId: null,
       createdAt,
@@ -521,6 +526,16 @@ databaseTest('a chat is read with its messages in order', async () => {
     },
   ]);
   expect(await store.readChat('999')).toBeUndefined();
+});
+
+databaseTest('a part name Postgres refuses does not fail the end of a reply', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  const parts = [{ name: 'Mess\0ages \ud83d', tokens: 10 }];
+  const contextUse = { tokens: 10, limitTokens: 400, parts };
+  await store.finishReply({ replyId, status: 'done', session, contextUse });
+  const messages = await store.readChat(chatId);
+  expect(messages?.[1]).toMatchObject({ status: 'done', contextUse: { tokens: 10 } });
 });
 
 databaseTest('a message stored without a sendId is read with null', async () => {

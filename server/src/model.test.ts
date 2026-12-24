@@ -9,6 +9,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
+  type ContextUse,
   createAgentModel,
   createScriptedModel,
   type Model,
@@ -168,19 +169,43 @@ function waitForever(): Promise<never> {
 }
 
 // Stands in for the SDK's query, so no test starts the agent.
+const usageAnswer = {
+  totalTokens: 11_000,
+  rawMaxTokens: 400_000,
+  autoCompactThreshold: 367_000,
+  isAutoCompactEnabled: true,
+  categories: [
+    { name: 'System prompt', tokens: 1_000, kind: 'used', color: 'blue' },
+    { name: 'Messages', tokens: 10_000, kind: 'used', color: 'red' },
+    { name: 'Autocompact buffer', tokens: 33_000, kind: 'buffer', color: 'grey' },
+    { name: 'Free space', tokens: 356_000, kind: 'free', color: 'grey' },
+  ],
+};
+const contextUse: ContextUse = {
+  tokens: 11_000,
+  limitTokens: 400_000,
+  compactsAtTokens: 367_000,
+  parts: [
+    { name: 'System prompt', tokens: 1_000 },
+    { name: 'Messages', tokens: 10_000 },
+  ],
+};
+
 function createFakeQuery(script: Script, firstMessages: unknown[] = [initMessage]) {
   const optionsSeen: Options[] = [];
   const interrupted = Promise.withResolvers<void>();
   const interrupt = vi.fn(async () => interrupted.resolve());
+  const getContextUsage = vi.fn(async (_: { detail: string }): Promise<unknown> => usageAnswer);
   const query = vi.fn((input: { prompt: Prompt; options: Options }) => {
     optionsSeen.push(input.options);
     const send = async function* () {
       yield* firstMessages;
       yield* script({ prompt: input.prompt, interrupted: interrupted.promise });
     };
-    return Object.assign(send() as AsyncGenerator<SDKMessage, void>, { interrupt });
+    const messages = send() as AsyncGenerator<SDKMessage, void>;
+    return Object.assign(messages, { interrupt, getContextUsage });
   });
-  return { query, interrupt, optionsSeen };
+  return { query, interrupt, getContextUsage, optionsSeen };
 }
 
 // Receives messages whether or not anyone reads them, as the SDK does.
@@ -199,7 +224,11 @@ function createQueuedQuery() {
       });
     }
   }
-  const query = () => Object.assign(read(), { interrupt: async () => {} });
+  const query = () =>
+    Object.assign(read(), {
+      interrupt: async () => {},
+      getContextUsage: async () => usageAnswer,
+    });
   return { query, send };
 }
 
@@ -517,7 +546,8 @@ test.each([
   // The agent reports a success all the same.
   const model = modelSending(status, successResult);
   const { end } = await readReply(model, callWith({ text: '', isCompaction: true }));
-  expect(end).toEqual({ status: 'failed', error, sessionId: 'session-1', totals: opusTotals });
+  const known = { sessionId: 'session-1', totals: opusTotals, contextUse };
+  expect(end).toEqual({ status: 'failed', error, ...known });
   expect(log.mock.calls).toEqual([[logged]]);
 });
 
@@ -608,7 +638,78 @@ const endings: { name: string; messages: unknown[]; end: ModelEnd }[] = [
 ];
 
 test.each(endings)('maps each ending: $name', async ({ messages, end }) => {
-  expect((await readReply(modelSending(...messages), callWith())).end).toStrictEqual(end);
+  expect((await readReply(modelSending(...messages), callWith())).end).toStrictEqual({
+    ...end,
+    // Only a result tells of a session.
+    ...(end.sessionId !== undefined && { contextUse }),
+  });
+});
+
+test('the context use is asked for without an API call, while the agent still listens', async () => {
+  let isInputOpen = true;
+  let wasInputOpen: boolean | undefined;
+  const { query, getContextUsage } = createFakeQuery(async function* ({ prompt }) {
+    void (async () => {
+      for await (const _ of prompt);
+      isInputOpen = false;
+    })();
+    yield successResult;
+  });
+  getContextUsage.mockImplementation(async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    wasInputOpen = isInputOpen;
+    return { ...usageAnswer, isAutoCompactEnabled: false };
+  });
+  const { end } = await readReply(agentModelWith(query), callWith());
+  expect(end.contextUse).toEqual({ ...contextUse, compactsAtTokens: undefined });
+  expect(getContextUsage.mock.calls).toEqual([[{ detail: 'summary' }]]);
+  expect(wasInputOpen).toBe(true);
+});
+
+test('a stop just before or during the wait for the context use ends nothing', async () => {
+  useFakeStopTimer();
+  for (const stopsEarly of [true, false]) {
+    const stop = new AbortController();
+    const arrived = Promise.withResolvers<void>();
+    const { query, interrupt, getContextUsage, optionsSeen } = createFakeQuery(async function* () {
+      yield textFrame('Hel');
+      await arrived.promise;
+      yield successResult;
+    });
+    getContextUsage.mockImplementation(waitForever);
+    const reply = agentModelWith(query).reply(callWith({ signal: stop.signal }));
+    await reply.next();
+    const ending = reply.next();
+    if (stopsEarly) stop.abort();
+    await vi.advanceTimersByTimeAsync(4_600);
+    arrived.resolve();
+    await vi.advanceTimersByTimeAsync(100);
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(800);
+    expect(optionsSeen[0]?.abortController?.signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+    const status = stopsEarly ? 'stopped' : 'done';
+    expect((await ending).value).toMatchObject({ status, sessionId: 'session-1' });
+    expect(interrupt).toHaveBeenCalledTimes(stopsEarly ? 1 : 0);
+  }
+});
+
+test.each([
+  { name: 'fails', answer: () => Promise.reject(new Error(`Request with ${apiKey} failed`)) },
+  { name: 'never comes', answer: waitForever },
+  { name: 'has another shape', answer: async () => ({}) },
+  { name: 'has no sizes', answer: async () => ({ ...usageAnswer, totalTokens: undefined }) },
+])('a reply ends as it would when its context use $name', async ({ answer }) => {
+  useFakeStopTimer();
+  const { query, getContextUsage } = createFakeQuery(async function* () {
+    yield successResult;
+  });
+  getContextUsage.mockImplementation(answer);
+  const reading = readReply(agentModelWith(query), callWith());
+  await vi.advanceTimersByTimeAsync(1_000);
+  const { end } = await reading;
+  expect(end).toEqual({ status: 'done', sessionId: 'session-1', totals: opusTotals });
+  expect(vi.mocked(console.error).mock.calls).toEqual([['The agent did not tell its context use']]);
 });
 
 test('maps each ending: a query that throws at once or partway', async () => {
@@ -746,7 +847,7 @@ test('stop interrupts and keeps the cost', async () => {
 
   expect(await reply.next()).toEqual({
     done: true,
-    value: { status: 'stopped', sessionId: 'session-1', totals: opusTotals },
+    value: { status: 'stopped', sessionId: 'session-1', totals: opusTotals, contextUse },
   });
   expect(interrupt).toHaveBeenCalledTimes(1);
   expect(optionsSeen[0]?.abortController?.signal.aborted).toBe(false);
@@ -764,7 +865,7 @@ test('a stopped call that reports only zeros has no totals', async () => {
   stop.abort();
   expect(await reply.next()).toStrictEqual({
     done: true,
-    value: { status: 'stopped', sessionId: 'session-1' },
+    value: { status: 'stopped', sessionId: 'session-1', contextUse },
   });
 });
 
@@ -819,7 +920,7 @@ test('a result that arrived in time keeps its cost when the reader comes back la
   expect(await reply.next()).toEqual({ done: false, value: 'lo' });
   expect(await reply.next()).toEqual({
     done: true,
-    value: { status: 'stopped', sessionId: 'session-1', totals: opusTotals },
+    value: { status: 'stopped', sessionId: 'session-1', totals: opusTotals, contextUse },
   });
 });
 
