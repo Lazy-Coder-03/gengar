@@ -101,7 +101,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onLoginEnded: login.handleEnded,
   });
   const { askedChatId } = deletion;
-  // Both stay after the question has closed, as the menu does.
+  // The name and the sentences stay after the question has closed, as the menu does.
   const [askedName, setAskedName] = useState<string>();
   const isAskedChatOpen = askedChatId !== undefined && askedChatId === chatId;
   const whatElseGoes = useWhatElseGoes(chat, isAskedChatOpen && deletion.phase !== 'deleting');
@@ -681,8 +681,8 @@ function useLastListed(chatId: string | undefined, listedNow: ChatSummary | unde
 }
 
 /**
- * What else is deleted with the open chat. While `isTold` is false, because another chat is open or
- * the delete has stopped the reply, it stays as it was last.
+ * What else is deleted with the open chat. While `isTold` is false, with no question about the open
+ * chat or while it deletes, it stays as it was last.
  */
 function useWhatElseGoes({ phase, state, text }: ReturnType<typeof useChat>, isTold: boolean) {
   const isReplyRunning = phase !== 'idle';

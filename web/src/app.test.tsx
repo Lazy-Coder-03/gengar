@@ -2973,6 +2973,12 @@ function question() {
   return within(questionDialog() as HTMLElement);
 }
 
+/** Whether the question says a sentence of this chat. One that is over keeps only its room. */
+function isToldInQuestion(sentence: string) {
+  const line = question().queryByText(sentence);
+  return line !== null && line.dataset.over !== 'true';
+}
+
 /** Presses Delete in the bar's menu. For a moment after the question opened no press counts. */
 async function askToDelete() {
   const menu = await openMenu();
@@ -3036,8 +3042,8 @@ test.each(waysToKeep)('opening and closing the question sends nothing: %s', asyn
   await askToDelete();
   expect(document.querySelector('.chat-menu[open]')).toBeNull();
   expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
-  expect(question().queryByText(REPLY_STOPS)).toBeNull();
-  expect(question().queryByText(TEXT_GOES)).toBeNull();
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(false);
+  expect(isToldInQuestion(TEXT_GOES)).toBe(false);
 
   await wait(850);
   await close();
@@ -3087,23 +3093,25 @@ test('the question tells of a running reply and of an unsent text', async () => 
   await openPage('/chats/1');
   fireEvent.change(field(), { target: { value: '  ' } });
   await askToDelete();
-  expect(question().queryByText(TEXT_GOES)).toBeNull();
+  expect(isToldInQuestion(TEXT_GOES)).toBe(false);
   await press(question().getByRole('button', { name: 'Keep' }));
   await waitForButton();
 
   await sendText('And in winter?');
   await askToDelete();
-  expect(question().getByText(REPLY_STOPS)).toBeDefined();
-  expect(question().queryByText(TEXT_GOES)).toBeNull();
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(true);
+  expect(isToldInQuestion(TEXT_GOES)).toBe(false);
   // The reply can end while the question is open.
   act(() => stream('30').onFinished({ status: 'done', saved: true }));
-  expect(question().queryByText(REPLY_STOPS)).toBeNull();
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(false);
+  // Its room stays, so that nothing moves, and the next question has none.
+  expect(question().queryByText(REPLY_STOPS)).not.toBeNull();
   await press(question().getByRole('button', { name: 'Keep' }));
   await waitForButton();
 
   fireEvent.change(field(), { target: { value: 'And in spring?' } });
   await askToDelete();
-  expect(question().getByText(TEXT_GOES)).toBeDefined();
+  expect(isToldInQuestion(TEXT_GOES)).toBe(true);
   expect(question().queryByText(REPLY_STOPS)).toBeNull();
 });
 
@@ -3116,12 +3124,12 @@ test('what the question says stands still while it deletes and after Back', asyn
   await pressDeleteInQuestion();
   // The server stops the reply first.
   act(() => stream('30').onFinished({ status: 'stopped', saved: true }));
-  expect(question().getByText(REPLY_STOPS)).toBeDefined();
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(true);
   await goTo('/chats/2');
-  expect(question().getByText(REPLY_STOPS)).toBeDefined();
-  expect(question().getByText(TEXT_GOES)).toBeDefined();
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(true);
+  expect(isToldInQuestion(TEXT_GOES)).toBe(true);
   await answer(noConnection);
-  expect(question().getByText(TEXT_GOES)).toBeDefined();
+  expect(isToldInQuestion(TEXT_GOES)).toBe(true);
 });
 
 test('a chat without a name yet is asked about without one', async () => {
@@ -3540,6 +3548,64 @@ async function openMadeChatWithLostMessage() {
   expect(field().value).toBe('Plan a picnic');
 }
 
+/** Sends the new chat's first message, opens the chat made for it from the list and deletes it. */
+async function deleteMadeChatWhileSending() {
+  await openPage();
+  const answerSend = holdSend();
+  await sendText('Plan a picnic');
+  await press((await openDrawer()).getByRole('link', { name: /Plan a picnic/ }));
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(shownMessages()).toEqual(['YouPlan a picnic', 'GengarWorking']);
+  await askToDelete();
+  const answer = holdDelete('3');
+  await pressDeleteInQuestion();
+  await answer(ok(undefined));
+  return answerSend;
+}
+
+test.each<[string, Answer<string>]>([
+  ['202', ok('30')],
+  ['404', missing],
+  ['a lost one', noConnection],
+  ['a conflict', { ok: false, failure: { kind: 'refused', status: 409, sentence: 'Busy' } }],
+])('a late answer does not lead to the chat deleted here: %s', async (_, late) => {
+  const answerSend = await deleteMadeChatWhileSending();
+  expect(document.location.pathname).toBe('/');
+  expect(shownMessages()).toEqual([]);
+  expect(workingLine()).toBeNull();
+  expect(statusLine()).toBe('Chat deleted');
+  expect(field()).toMatchObject({ value: '', readOnly: false });
+  fireEvent.change(field(), { target: { value: 'Mend the kite' } });
+
+  await answerSend(late);
+  await settle();
+  expect(document.location.pathname).toBe('/');
+  expect(title()).toBe('New chat');
+  expect(shownMessages()).toEqual([]);
+  expect(field().value).toBe('Mend the kite');
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('Chat deleted');
+  expect(streams).toEqual({});
+  expect(localStorage.getItem('gengar.draft.3')).toBeNull();
+  expect(JSON.parse(localStorage.getItem('gengar.draft.new') ?? '')).toEqual({
+    text: 'Mend the kite',
+  });
+});
+
+test('a first message on its way stays when another chat is deleted here', async () => {
+  await openPage('/chats/1');
+  await askToDelete();
+  await goTo('/');
+  const answerSend = holdSend();
+  await sendText('Plan a picnic');
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await answer(ok(undefined));
+  expect(shownMessages()).toEqual(['YouPlan a picnic', 'GengarWorking']);
+  await answerSend(ok('30'));
+  expect(document.location.pathname).toBe('/chats/3');
+});
+
 test('a made chat that is gone leads back to the new chat with its text', async () => {
   await openMadeChatWithLostMessage();
   api.sendMessage.mockResolvedValue(missing);
@@ -3590,7 +3656,7 @@ test('a made chat deleted from the bar leaves the text of the new chat untied', 
   await openMadeChatWithLostMessage();
   await askToDelete();
   // The text is the new chat's, and stays.
-  expect(question().queryByText(TEXT_GOES)).toBeNull();
+  expect(isToldInQuestion(TEXT_GOES)).toBe(false);
   const answer = holdDelete('3');
   await pressDeleteInQuestion();
   await answer(ok(undefined));

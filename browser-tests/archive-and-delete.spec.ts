@@ -343,3 +343,37 @@ test('a question open over Back deletes its own chat and leaves the page there',
   expect((await request.get(`/api/chats/${chatId}`)).status()).toBe(404);
   expect((await request.get(`/api/chats/${before}`)).status()).toBe(200);
 });
+
+test('Delete stands still when the reply ends under the open question', async ({
+  page,
+  request,
+}) => {
+  const isPhone = test.info().project.name === 'phone';
+  // On the low screen the question scrolls.
+  const heights = isPhone ? [844, 320] : [800];
+  for (const height of heights) {
+    await page.setViewportSize({ width: isPhone ? 390 : 1280, height });
+    await page.goto(`/chats/${await makeChat(request, `Rake the leaves, ${height}`)}`);
+    const menu = await openBarMenu(page);
+    await menu.getByRole('button', { name: 'Delete' }).click();
+    const question = page.getByRole('alertdialog');
+    const sentence = question.getByText('The reply that is running is stopped first.');
+    await expect(sentence).toBeVisible();
+    const deleteButton = question.getByRole('button', { name: 'Delete' });
+    await expect(deleteButton).toHaveAttribute('aria-disabled', 'false');
+    const placeBefore = await deleteButton.boundingBox();
+    await deleteButton.evaluate((button) => {
+      new MutationObserver(() => button.setAttribute('data-waited-again', '')).observe(button, {
+        attributeFilter: ['aria-disabled'],
+      });
+    });
+
+    await expect(sentence).toBeHidden(REPLY_TIMEOUT);
+    await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+    expect(await deleteButton.boundingBox()).toEqual(placeBefore);
+    await expect(deleteButton).not.toHaveAttribute('data-waited-again');
+    await expect(question).not.toHaveAccessibleDescription(/The reply that is running/);
+    await question.getByRole('button', { name: 'Keep' }).click();
+    await expect(question).toBeHidden();
+  }
+});

@@ -1394,6 +1394,79 @@ test('a new chat loses its tie to a chat deleted here and keeps its text', async
   expect(chat.onChatCreated).not.toHaveBeenCalled();
 });
 
+/** The new chat with its first message on its way to chat 9, made for it. */
+async function sendFirstMessage() {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  expect(chat.now.phase).toBe('sending');
+  return chat;
+}
+
+test('a first message on its way goes with its made chat deleted here', async () => {
+  const chat = await sendFirstMessage();
+  act(() => chat.now.dropDeletedChat('9'));
+  expect(chat.now).toMatchObject({ state: 'new', phase: 'idle', text: '', messages: [] });
+  expect(createDrafts().read('new')).toEqual({ text: '' });
+
+  // The same words again are another message, in a chat of its own.
+  chat.type('Leeks?');
+  await chat.send();
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.now).toMatchObject({ phase: 'sending' });
+  expect(chat.onChatCreated).not.toHaveBeenCalled();
+  await server.createChat.answer(ok('10'));
+  await server.sendMessage.answer(ok('4'));
+  expect(chat.onChatCreated.mock.calls).toEqual([['10']]);
+  const [first, second] = server.sendMessage.ask.mock.calls;
+  expect(second?.[0]).toBe('10');
+  expect(second?.[2]).not.toBe(first?.[2]);
+});
+
+test('a joined text that is being checked is not sent to its made chat deleted here', async () => {
+  const parts = [{ text: 'Leeks?', sendId: 'send-0' }, { text: 'Rice?' }];
+  createDrafts().write('new', { text: 'Leeks?\nRice?', parts, chatId: '9' });
+  const chat = openChat();
+  await server.readChat.answer(ok([]));
+  await chat.send();
+  act(() => chat.now.dropDeletedChat('9'));
+  await server.readChat.answer(ok([]));
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+  expect(chat.now).toMatchObject({ phase: 'idle', text: '', messages: [] });
+});
+
+test('a refused first message says nothing of its made chat deleted while it was read', async () => {
+  const chat = await sendFirstMessage();
+  await server.sendMessage.answer(refused(409, 'any sentence'));
+  act(() => chat.now.dropDeletedChat('9'));
+  await server.readChat.answer(ok(lostMessage));
+  expect(chat.now).toMatchObject({ state: 'new', phase: 'idle', messages: [], notice: undefined });
+  expect(chat.onChatCreated).not.toHaveBeenCalled();
+});
+
+test("another tab's newer text for the new chat comes in place of the deleted message", async () => {
+  const chat = await sendFirstMessage();
+  changeElsewhere('new', { text: 'Beans?', chatId: '9' });
+  act(() => chat.now.dropDeletedChat('9'));
+  expect(chat.now).toMatchObject({ phase: 'idle', text: 'Beans?' });
+  expect(createDrafts().read('new')).toEqual({ text: 'Beans?' });
+});
+
+test('a first message on its way stays when another chat is deleted here', async () => {
+  const chat = await sendFirstMessage();
+  act(() => chat.now.dropDeletedChat('8'));
+  expect(chat.now.phase).toBe('sending');
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.onChatCreated.mock.calls).toEqual([['9']]);
+});
+
+test('a first message to a made chat deleted elsewhere comes back into the box', async () => {
+  const chat = await sendFirstMessage();
+  await server.sendMessage.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now).toMatchObject({ phase: 'idle', text: 'Leeks?' });
+});
+
 test('a made chat found gone after the owner left the new chat is not told', async () => {
   const chat = openChat();
   chat.type('Leeks?');
