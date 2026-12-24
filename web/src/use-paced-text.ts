@@ -9,10 +9,10 @@ const SECONDS_TO_SPEED_UP = 0.25;
 const SECONDS_TO_SLOW_DOWN = 0.6;
 
 const DRAWING_EVERY_MILLISECONDS = 40;
-// The text is looked at only every 40 ms, so each limit is that much, or twice that, under the time
-// it stands for: 1 s, 500 ms and 300 ms.
-const LONGEST_WAIT_MILLISECONDS = 920;
-const END_MILLISECONDS = 420;
+const LONGEST_WAIT_MILLISECONDS = 1000;
+const END_MILLISECONDS = 500;
+// A word gets this long to become whole, however slow the drawings are: the server's groups come
+// more than 100 ms apart.
 const LAST_WORD_MILLISECONDS = 260;
 
 const QUICK_MILLISECONDS = 50;
@@ -62,8 +62,16 @@ export function startFlow(shown: string): Flow {
   return showUpTo(flow, shown.length);
 }
 
-/** Takes in the text as it is now. Shows only what does not flow. */
-export function receive(flow: Flow, input: PacedInput & { text: string }, now: number): Flow {
+/**
+ * Takes in the text as it is now. Shows only what does not flow. The text is looked at only every
+ * `lookEvery` milliseconds, so what has a limit is due before it.
+ */
+export function receive(
+  flow: Flow,
+  input: PacedInput & { text: string },
+  now: number,
+  lookEvery = DRAWING_EVERY_MILLISECONDS,
+): Flow {
   const { readLength, isArriving } = input;
   const text = isArriving ? withoutHalfCharacter(input.text) : input.text;
   if (!text.startsWith(flow.text)) return showUpTo({ ...flow, text, isArriving }, text.length);
@@ -73,9 +81,10 @@ export function receive(flow: Flow, input: PacedInput & { text: string }, now: n
   if (hasGrown || isArriving !== flow.isArriving) {
     const group = { end: text.length, at: now };
     const groups = hasGrown ? [...flow.groups, group] : flow.groups;
-    next = { ...goOn(flow, now), text, isArriving, groups };
+    next = { ...advanceTo(flow, now), text, isArriving, groups };
     if (!isArriving) {
-      const paceToEnd = ((text.length - next.place) / END_MILLISECONDS) * 1000;
+      const milliseconds = Math.max(1, END_MILLISECONDS - 2 * lookEvery);
+      const paceToEnd = ((text.length - next.place) / milliseconds) * 1000;
       next.pace = Math.max(next.pace, paceToEnd);
     }
   }
@@ -84,28 +93,29 @@ export function receive(flow: Flow, input: PacedInput & { text: string }, now: n
 }
 
 /** Shows the words that are due by now. */
-export function letOut(flow: Flow, now: number): Flow {
-  const next = goOn(flow, now);
+export function letOut(flow: Flow, now: number, lookEvery = DRAWING_EVERY_MILLISECONDS): Flow {
+  const next = advanceTo(flow, now);
   const { text, shownLength, place, groups } = next;
-  const overdue = groups.findLast((group) => now - group.at >= LONGEST_WAIT_MILLISECONDS);
+  const longestWait = Math.max(LAST_WORD_MILLISECONDS, LONGEST_WAIT_MILLISECONDS - 2 * lookEvery);
+  const overdue = groups.findLast((group) => now - group.at >= longestWait);
   const overdueEnd = overdue?.end ?? 0;
 
-  const words = [next.wordStart];
-  let lastWord = next.wordStart;
-  let isLastWord = true;
+  const starts = [next.wordStart];
+  let lastStart = next.wordStart;
+  let isAtLastStart = true;
   for (const start of wordStarts(text, next.wordStart)) {
-    if (start > place && lastWord >= overdueEnd) {
-      isLastWord = false;
+    if (start > place && lastStart >= overdueEnd) {
+      isAtLastStart = false;
       break;
     }
-    words.push(start);
-    lastWord = start;
+    starts.push(start);
+    lastStart = start;
   }
 
   const lastCameAt = groups.at(-1)?.at ?? now;
   const isWordOver = !next.isArriving || now - lastCameAt >= LAST_WORD_MILLISECONDS;
-  const isLastWordDue = (place >= text.length && isWordOver) || lastWord < overdueEnd;
-  const dueEnd = isLastWord && isLastWordDue ? text.length : lastWord;
+  const isLastWordDue = (place >= text.length && isWordOver) || lastStart < overdueEnd;
+  const dueEnd = isAtLastStart && isLastWordDue ? text.length : lastStart;
 
   const stillFading = next.fading.filter((piece) => now - piece.at < FADE_MILLISECONDS);
   if (dueEnd <= shownLength) {
@@ -113,11 +123,11 @@ export function letOut(flow: Flow, now: number): Flow {
     return stillFading.length === 0 ? { ...next, fading: [] } : next;
   }
   // What only ends a word that is already on screen does not fade.
-  const from = words.find((start) => start >= shownLength && start < dueEnd);
+  const from = starts.find((start) => start >= shownLength && start < dueEnd);
   return {
     ...next,
     shownLength: dueEnd,
-    wordStart: lastWord,
+    wordStart: lastStart,
     place: Math.max(place, dueEnd),
     groups: groups.filter((group) => group.end > dueEnd),
     fading: from === undefined ? stillFading : [...stillFading, { from, at: now }],
@@ -136,7 +146,7 @@ function showUpTo(flow: Flow, end: number): Flow {
   };
 }
 
-function goOn(flow: Flow, now: number): Flow {
+function advanceTo(flow: Flow, now: number): Flow {
   const seconds = (now - (flow.at ?? now)) / 1000;
   let pace = flow.pace;
   // The end has one even pace.
@@ -222,7 +232,10 @@ export function usePacedText(text: string, input: PacedInput & { endsAtOnce: boo
   useLayoutEffect(() => {
     const now = performance.now();
     const arrived = { text, readLength, isArriving };
-    let flow = receive(flowNow.current ?? startFlow(drawn.shown), arrived, now);
+    const { milliseconds, endedAt } = drawing.current;
+    const waitAfterDrawing = Math.max(DRAWING_EVERY_MILLISECONDS, 2 * milliseconds);
+    const lookEvery = waitAfterDrawing + milliseconds;
+    let flow = receive(flowNow.current ?? startFlow(drawn.shown), arrived, now, lookEvery);
     const isAtOnce = endsAtOnce || document.visibilityState === 'hidden';
     const beginsAtOnce = isAtOnce && !wasAtOnce.current;
     wasAtOnce.current = isAtOnce;
@@ -243,7 +256,7 @@ export function usePacedText(text: string, input: PacedInput & { endsAtOnce: boo
     };
     const letOutAfter = (wait: number) => {
       timer = setTimeout(() => {
-        flow = letOut(flow, performance.now());
+        flow = letOut(flow, performance.now(), lookEvery);
         flowNow.current = flow;
         if (hasToDraw()) draw();
         else letOutAfter(DRAWING_EVERY_MILLISECONDS);
@@ -255,14 +268,13 @@ export function usePacedText(text: string, input: PacedInput & { endsAtOnce: boo
       if (hasToDraw()) draw();
     };
 
-    const { milliseconds, endedAt } = drawing.current;
     const slowWait = milliseconds < QUICK_MILLISECONDS ? 0 : endedAt + 2 * milliseconds - now;
     const isFlowing = flow.shownLength < flow.text.length || flow.fading.length > 0;
     if (hasToDraw()) {
       if (beginsAtOnce || slowWait <= 0) draw();
       else letOutAfter(slowWait);
     } else if (isFlowing) {
-      letOutAfter(endedAt + Math.max(DRAWING_EVERY_MILLISECONDS, 2 * milliseconds) - now);
+      letOutAfter(endedAt + waitAfterDrawing - now);
     }
 
     // A hidden tab can hold a timer back for a minute.

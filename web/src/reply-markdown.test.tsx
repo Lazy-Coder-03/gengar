@@ -575,6 +575,7 @@ describe('words that flow', () => {
     ['the same after a bracket that is not closed', '[b www.a.example ', 'a now', ['a now']],
     ['a heading that no Markdown holds', 'a[^1]\n\n', '[^1]: Fog', ['Fog ']],
     ['a sign that is no name', 'a ', '&foo; b', ['&foo; b']],
+    ['the name of a sign comes again after it', '&amp;', 'amp', ['amp']],
     ['a line break in inline code', 'a ', '`b\nc`', ['b c']],
     ['two pieces that are the same', 'ab\n\n', 'ab', ['ab']],
     ['the end of a piece and the next piece', 'a', ' b\n\nc d', ['b', 'c d']],

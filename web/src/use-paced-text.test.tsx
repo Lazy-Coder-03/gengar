@@ -121,6 +121,13 @@ describe('the pace', () => {
     expect(Math.max(...added.slice(1))).toBeLessThan(80);
   });
 
+  test('when drawings take longer than the end may, the next look shows the rest', () => {
+    const text = textOf(600);
+    let flow = receive(startFlow(''), { text, readLength: 0, isArriving: true }, 0);
+    flow = receive(flow, { text, readLength: 0, isArriving: false }, 10, 600);
+    expect(letOut(flow, 20, 600).shownLength).toBe(600);
+  });
+
   test('a pause of minutes does not let the next group out in one go', () => {
     const groups = [
       { at: 0, text: textOf(74) },
@@ -224,6 +231,12 @@ describe('where it is cut', () => {
 
   test('the last word of a reply that has ended is not held back', () => {
     expect(play([{ at: 0, text: 'Yes.' }], { endAt: 0 })[0]).toMatchObject({ at: 40 });
+  });
+
+  test('a reply that ends when only its last word waits shows it at the next look', () => {
+    let flow = receive(startFlow(''), { text: 'Leeks', readLength: 0, isArriving: true }, 0);
+    flow = receive(flow, { text: 'Leeks', readLength: 0, isArriving: false }, 80, 2100);
+    expect(letOut(flow, 90, 2100).shownLength).toBe(5);
   });
 
   test('a long last word keeps to the pace too', () => {
@@ -397,6 +410,62 @@ describe('on the page', () => {
       expect(wait).toBeGreaterThanOrEqual(Math.max(40, 2 * milliseconds));
     }
     expect(drawings.at(-1)?.shown).toBe(text);
+  });
+
+  test.each([5, 30, 45])('drawings of %i ms keep the limits of 1 s and 500 ms', (milliseconds) => {
+    drawingMilliseconds = milliseconds;
+    const text = textOf(6000);
+    const { drawings, rerender } = show({ ...flowing, text: '' });
+    const groups: { end: number; at: number }[] = [];
+    // A little at first, then much at once: the pace has to catch up.
+    for (let end = 10; end < text.length; end += groups.length < 10 ? 10 : 390) {
+      groups.push({ end, at: performance.now() });
+      rerender({ ...flowing, text: text.slice(0, end) });
+      pass(100);
+    }
+    const endedAt = performance.now();
+    rerender({ ...flowing, text, isArriving: false });
+    pass(1500);
+
+    const shownAt = (end: number) => {
+      return drawings.find((drawing) => drawing.shown.length >= end)?.endedAt ?? Infinity;
+    };
+    expect(Math.max(...groups.map(({ end, at }) => shownAt(end) - at))).toBeLessThanOrEqual(1000);
+    expect(shownAt(text.length) - endedAt).toBeLessThanOrEqual(500);
+  });
+
+  test.each([5, 30, 45])('drawings of %i ms let a burst out within 1 s', (milliseconds) => {
+    drawingMilliseconds = milliseconds;
+    const text = textOf(4000);
+    for (let offset = 0; offset < 150; offset += 25) {
+      const { drawings, rerender, unmount } = show({ ...flowing, text: textOf(60) });
+      pass(300 + offset);
+      const cameAt = performance.now();
+      rerender({ ...flowing, text });
+      pass(1500);
+      const last = drawings.at(-1);
+      expect(last?.shown).toBe(text);
+      expect((last?.endedAt ?? Infinity) - cameAt).toBeLessThanOrEqual(1000);
+      unmount();
+    }
+  });
+
+  test.each([45, 200])('drawings of %i ms cut no word that is arriving', (milliseconds) => {
+    drawingMilliseconds = milliseconds;
+    for (let offset = 0; offset < 700; offset += 50) {
+      const { drawings, rerender, unmount } = show({ ...flowing, text: '' });
+      rerender({ ...flowing, text: 'one two ' });
+      pass(offset);
+      rerender({ ...flowing, text: 'one two thr' });
+      pass(150);
+      rerender({ ...flowing, text: 'one two three' });
+      pass(offset);
+      rerender({ ...flowing, text: 'one two three', isArriving: false });
+      pass(1500);
+      expect(drawings.map((drawing) => drawing.shown)).not.toContain('one two thr');
+      expect(drawings.at(-1)?.shown).toBe('one two three');
+      unmount();
+    }
   });
 
   test('a quick drawing is followed by the next after 40 ms', () => {
