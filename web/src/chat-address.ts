@@ -7,6 +7,11 @@ export function isChatId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9]{1,18}$/.test(value);
 }
 
+/** One id for one chat, as the server reads it: 001 is chat 1, whose text and row go by 1. */
+function plainChatId(value: unknown): string | undefined {
+  return isChatId(value) ? BigInt(value).toString() : undefined;
+}
+
 /**
  * The chat the page's address names. Without one the page shows the new chat. `onBackOrForward` is
  * called while the chat that is left still stands.
@@ -68,7 +73,7 @@ function chatAtPageLoad(): string | undefined {
 
 function chatFromAddress(): string | undefined {
   const [, id] = location.pathname.match(/^\/chats\/([^/]*)$/) ?? [];
-  return isChatId(id) ? id : undefined;
+  return plainChatId(id);
 }
 
 function chatAddress(chatId: string) {
@@ -77,8 +82,7 @@ function chatAddress(chatId: string) {
 
 function readLastChat(): string | undefined {
   try {
-    const id = localStorage.getItem(LAST_CHAT);
-    return isChatId(id) ? id : undefined;
+    return plainChatId(localStorage.getItem(LAST_CHAT));
   } catch {
     // The browser refuses its storage, so no chat was kept.
     return undefined;

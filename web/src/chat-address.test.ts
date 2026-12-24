@@ -54,6 +54,25 @@ test('the longest chat id counts', () => {
   expect(loadPage('/chats/123456789012345678').current.chatId).toBe('123456789012345678');
 });
 
+test('/chats/001 is chat 1', () => {
+  const page = loadPage('/chats/001');
+  expect(page.current.chatId).toBe('1');
+  expect(localStorage.getItem(LAST_CHAT)).toBe('1');
+  const push = vi.spyOn(history, 'pushState');
+  act(() => page.current.openChat('1'));
+  expect(push).not.toHaveBeenCalled();
+});
+
+test('a last chat stored with leading zeros is the plain chat', () => {
+  localStorage.setItem(LAST_CHAT, '001');
+  history.pushState(null, '', '/');
+  // Without strict mode, which asks a second time and then reads the address.
+  const { result: page, unmount } = renderHook(() => useChatAddress());
+  expect(page.current.chatId).toBe('1');
+  expect(location.pathname).toBe('/chats/1');
+  unmount();
+});
+
 test('the bare address is replaced by the chat last open when the page loads', () => {
   localStorage.setItem(LAST_CHAT, '7');
   history.pushState(null, '', '/');
