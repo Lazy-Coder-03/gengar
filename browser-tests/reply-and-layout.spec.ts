@@ -98,6 +98,29 @@ test('the focus ring of the message field is on the message box', async ({ page 
   await expect(box).toHaveCSS('outline-style', 'none');
 });
 
+for (const { width, textSize } of [
+  { width: 360, textSize: '200%' },
+  { width: 320, textSize: '100%' },
+]) {
+  test(`the placeholder is whole at ${width} px with ${textSize} text`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    await page.goto('/');
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+
+    const field = page.getByRole('textbox', { name: 'Message' });
+    const cutOffPixels = await field.evaluate(
+      (element) => element.scrollWidth - element.clientWidth,
+    );
+    expect(cutOffPixels).toBeLessThanOrEqual(0);
+    const box = await placeOf(page.locator('.ledge-column'));
+    const send = await placeOf(page.getByRole('button', { name: 'Send', exact: true }));
+    expect(box.right - send.right).toBeCloseTo(6, 0);
+    expect(box.bottom - send.bottom).toBeCloseTo(6, 0);
+  });
+}
+
 test('larger text is not cut off sideways on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openChatWithReply(page, `A short answer with one long word: ${'leek'.repeat(40)}`);

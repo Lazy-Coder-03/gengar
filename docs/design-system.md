@@ -150,7 +150,7 @@ Each part eases with `cubic-bezier(0.3, 0, 0.3, 1)`, strokes by `scaleX`, the po
 Files are in `web/src/`. No component library.
 
 - **Message box** (`ledge.tsx`; "the ledge" in older specs) — a `surface` box, radius 14, 1 px edge, in the reading column: the field, its notice and the main button. Its edge is `edge` at rest, `link` while a message is sent or a reply runs, and dashed `text-muted` when the connection is lost. With the focus in the field the ring is on the box and not on the field: 2 px over the edge, `link` while a message is sent or a reply runs, else `text-muted`, and dashed when the connection is lost.
-- **Main button** — Send, Sending, Stop, Stopping, always 96 by 44 in the same place. Send is filled `link` when it can be pressed; every other state is `selected`.
+- **Main button** — Send, Sending, Stop, Stopping, always 96 by 44 in the same place. When large text leaves no room beside it for a word of the placeholder, it stands under the field, at the right. Send is filled `link` when it can be pressed; every other state is `selected`.
 - **Sent message** — the owner's words as plain text on `sent`, to the right, at most 85 % wide. It stands in the chat from the press on Send.
 - **Reply** — Markdown straight on the page at full column width, no bubble, no avatar, no name. A link whose text does not name its site is followed by the host, or by who gets the mail, in brackets in `text-muted`. A reply too complex to format shows as plain text under one sentence in `text-muted`.
 - **Working line** (`working-line.tsx`) — see Motion.
