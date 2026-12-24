@@ -157,6 +157,14 @@ test('the frame follows the visible area out of the clip of the body', () => {
   expect(rule).toContain('height: var(--app-height, 100dvh);');
 });
 
+test('a long title is cut where its direction starts, at the end of the name', () => {
+  const rule = styleRule('.frame-title bdi');
+  expect(rule).toContain('display: block;');
+  expect(rule).toContain('overflow: hidden;');
+  expect(rule).toContain('text-overflow: ellipsis;');
+  expect(rule).toContain('white-space: nowrap;');
+});
+
 test('the title has the width of the reading column at every text size', () => {
   expect(styleRule('.frame-bar-contents')).toContain(
     'max-width: calc(600px + 2 * var(--space-16));',
