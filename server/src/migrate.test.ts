@@ -51,10 +51,12 @@ databaseTest('migrations apply once on an empty database', async () => {
     '0009_commands.sql',
     '0010_call_index.sql',
     '0011_explanations.sql',
+    '0012_archive_and_delete.sql',
   ]);
   const tables = await tableNames();
   expect(tables).toEqual([
     'allowed_commands',
+    'chat_sessions',
     'chats',
     'commands',
     'explanations',
@@ -67,7 +69,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     'tool_calls',
   ]);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(11);
+  expect(recorded).toHaveLength(12);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
@@ -92,6 +94,7 @@ databaseTest('the session columns are added to chats that already exist', async 
     '0009_commands.sql',
     '0010_call_index.sql',
     '0011_explanations.sql',
+    '0012_archive_and_delete.sql',
   ]);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
@@ -99,6 +102,7 @@ databaseTest('the session columns are added to chats that already exist', async 
       id: '1',
       created_at: expect.any(Date),
       session_id: null,
+      archived_at: null,
       title: null,
       input_tokens: '0',
       output_tokens: '0',
@@ -139,6 +143,7 @@ databaseTest('new columns are added to tool calls that already exist', async () 
     '0009_commands.sql',
     '0010_call_index.sql',
     '0011_explanations.sql',
+    '0012_archive_and_delete.sql',
   ]);
   const after = await pool.query('select * from tool_calls order by id');
   const added = { text_position: 0, call_id: null };

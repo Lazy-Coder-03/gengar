@@ -10,6 +10,7 @@ import {
 import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
+import type { SessionFiles } from './session-files.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
@@ -103,6 +104,7 @@ const factSchema = {
 const NOT_A_FACT =
   'A fact must be { text }: 1 to 300 characters on one line, with no control character';
 const NO_SUCH_FACT = 'This fact does not exist';
+const NO_SUCH_CHAT = 'This chat does not exist';
 const NO_SUCH_STEP = 'This step does not exist';
 const NO_SUCH_COMMAND = 'This command does not exist';
 
@@ -152,12 +154,15 @@ export function addChatRoutes(
     replies,
     credit,
     explanations,
+    sessionFiles,
     whyAgentCannotSend,
   }: {
     store: Pick<
       Store,
       | 'createChat'
       | 'listChats'
+      | 'archiveChat'
+      | 'unarchiveChat'
       | 'readChat'
       | 'readReply'
       | 'readReplyEvents'
@@ -178,6 +183,7 @@ export function addChatRoutes(
     replies: Replies;
     credit: Credit;
     explanations: Explanations;
+    sessionFiles: SessionFiles;
     whyAgentCannotSend: () => string | undefined;
   },
 ) {
@@ -206,8 +212,38 @@ export function addChatRoutes(
       { schema: { params: idSchema } },
       async (request, reply) => {
         const messages = await store.readChat(request.params.id);
-        if (!messages) return reply.code(404).send({ error: 'This chat does not exist' });
+        if (!messages) return reply.code(404).send({ error: NO_SUCH_CHAT });
         return { messages };
+      },
+    );
+
+    routes.delete<WithId>(
+      '/api/chats/:id',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        await replies.deleteChat(plainId(request.params.id));
+        await sessionFiles.removeLeft();
+        return reply.code(204).send();
+      },
+    );
+
+    routes.post<WithId>(
+      '/api/chats/:id/archive',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const isArchived = await store.archiveChat(plainId(request.params.id), new Date());
+        if (!isArchived) return reply.code(404).send({ error: NO_SUCH_CHAT });
+        return reply.code(204).send();
+      },
+    );
+
+    routes.post<WithId>(
+      '/api/chats/:id/unarchive',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const isUnarchived = await store.unarchiveChat(plainId(request.params.id));
+        if (!isUnarchived) return reply.code(404).send({ error: NO_SUCH_CHAT });
+        return reply.code(204).send();
       },
     );
 
@@ -506,7 +542,7 @@ function sendError(error: FastifyError, _request: FastifyRequest, reply: Fastify
     return reply.code(400).send({ error: VALIDATION_ERRORS[error.validationContext] });
   }
   if (error instanceof ChatNotFoundError) {
-    return reply.code(404).send({ error: 'This chat does not exist' });
+    return reply.code(404).send({ error: NO_SUCH_CHAT });
   }
   if (error instanceof ChatBusyError) {
     return reply.code(409).send({ error: 'This chat already has a reply running' });

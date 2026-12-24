@@ -24,10 +24,16 @@ import {
 import { addPage } from './page.ts';
 import { createReplies } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
+import { createSessionFiles } from './session-files.ts';
 import { createStore } from './store.ts';
 import { createTitles } from './titles.ts';
 
-type Agent = { model: Model; whyAgentCannotSend: () => string | undefined };
+type Agent = {
+  model: Model;
+  /** Where the agent keeps its sessions. The scripted model keeps none. */
+  configDirectory?: string;
+  whyAgentCannotSend: () => string | undefined;
+};
 
 async function agentFrom(environment: Record<string, string | undefined>): Promise<Agent> {
   const refusal = whyAgentCannotStart(environment);
@@ -42,6 +48,7 @@ async function agentFrom(environment: Record<string, string | undefined>): Promi
   return {
     // Without a key every message is refused before the model is called.
     model: createAgentModel({ query, apiKey: apiKey ?? '', configDirectory, path, home }),
+    configDirectory,
     whyAgentCannotSend: () => whyAgentCannotSend({ apiKey, configDirectory }),
   };
 }
@@ -81,11 +88,13 @@ const credit = createCredit(store, creditSettingsFrom(process.env));
 const titles = createTitles({ store, ...agent, credit });
 const replies = createReplies({ store, model: agent.model, onReplyDone: titles.add });
 const explanations = createExplanations({ store, ...agent, credit });
+const sessionFiles = createSessionFiles({ store, configDirectory: agent.configDirectory });
 addChatRoutes(app, {
   store,
   replies,
   credit,
   explanations,
+  sessionFiles,
   whyAgentCannotSend: agent.whyAgentCannotSend,
 });
 addPage(app, join(import.meta.dirname, '../../web/dist'));
@@ -97,6 +106,8 @@ await applyMigrations(migrationPool);
 await migrationPool.end();
 // No reply survives a restart, so one still marked running was cut off.
 await store.markRunningRepliesInterrupted();
+// A delete may have been cut off before the files of its sessions were gone.
+await sessionFiles.removeLeft();
 
 app.addHook('onClose', async () => {
   // By now every reply has ended, so no chat is added any more.

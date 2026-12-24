@@ -77,6 +77,8 @@ type AllowInput = Parameters<Store['allowCommand']>[0];
 const command = 'rm "old list.txt"\nrm b.txt';
 const commandInput = { command, timeout: 1000 };
 
+const NEW_SESSION_ID = '6f1c0c5e-0000-4000-8000-000000000001';
+
 // Keeps replies in memory by the rules of the real store. `calls` counts every write from 1.
 function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = {}) {
   const { failAtCalls = [], error = new Error('The database is gone') } = options;
@@ -147,7 +149,14 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       for (const [replyId, reply] of replies) {
         if (reply.chatId === chatId && reply.sendId === sendId) {
           const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
-          return { ...known, earlier: [], facts: [], files: [], isRepeat: true };
+          return {
+            ...known,
+            newSessionId: undefined,
+            earlier: [],
+            facts: [],
+            files: [],
+            isRepeat: true,
+          };
         }
       }
       for (const [replyId, reply] of replies) {
@@ -158,7 +167,15 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       const replyId = String(replies.size + 1);
       replies.set(replyId, { chatId, sendId, text: '', status: 'running', events: [] });
       const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
-      return { ...known, earlier, facts, files: [], isRepeat: false };
+      const newSessionId = sessionId ? undefined : NEW_SESSION_ID;
+      return { ...known, newSessionId, earlier, facts, files: [], isRepeat: false };
+    },
+    async deleteChat(chatId: string) {
+      await write('deleteChat');
+      if (!sessionIds.delete(chatId)) throw new ChatNotFoundError();
+      for (const [replyId, reply] of replies) {
+        if (reply.chatId === chatId) replies.delete(replyId);
+      }
     },
     async startCompaction(chatId: string) {
       await write('startCompaction');
@@ -193,6 +210,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
         replyId,
         chatId,
         sessionId,
+        newSessionId: sessionId ? undefined : NEW_SESSION_ID,
         ...choice,
         earlier,
         facts,
@@ -346,7 +364,13 @@ test('stores the message before calling the model', async () => {
   const settings = { text: 'Hello', model: 'sonnet', effort: 'medium' };
   expect(startReply).toHaveBeenCalledWith({ chatId: '1', sendId: 'send-1', ...settings });
   expect(model.calls).toEqual([
-    { ...settings, files: [], sessionId: undefined, signal: expect.any(AbortSignal) },
+    {
+      ...settings,
+      files: [],
+      sessionId: undefined,
+      newSessionId: NEW_SESSION_ID,
+      signal: expect.any(AbortSignal),
+    },
   ]);
   expect(reply(store, '1').status).toBe('running');
   await vi.runAllTimersAsync();
@@ -1830,4 +1854,36 @@ test('a whole reply is told once it is saved, and no other end is', async () => 
   await vi.runAllTimersAsync();
   expect(store.finished).toHaveLength(4);
   expect(told).toEqual([3]);
+});
+
+test('deleting a chat stops its reply first and saves the end before the delete', async () => {
+  const store = createMemoryStore();
+  store.addChat('2');
+  const model = createScriptedModel({ pauseMilliseconds: 1000 });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await replies.start({ chatId: '2', text: 'Hello', sendId: 'send-2' });
+
+  const deleting = replies.deleteChat('1');
+  await vi.advanceTimersByTimeAsync(0);
+  await deleting;
+  expect(model.calls[0]?.signal.aborted).toBe(true);
+  expect(model.calls[1]?.signal.aborted).toBe(false);
+  expect(store.calls.slice(-2)).toEqual(['finishReply', 'deleteChat']);
+  expect([...store.replies.values()].map((left) => left.chatId)).toEqual(['2']);
+  await vi.runAllTimersAsync();
+});
+
+test('a message sent while its chat is deleted starts nothing', async () => {
+  const store = createMemoryStore();
+  store.makeSlow(50);
+  const model = createScriptedModel();
+  const replies = open(store, model);
+  const deleting = replies.deleteChat('1');
+  const sending = replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  const refused = expect(sending).rejects.toThrow(ChatNotFoundError);
+  await vi.runAllTimersAsync();
+  await deleting;
+  await refused;
+  expect(model.calls).toEqual([]);
 });

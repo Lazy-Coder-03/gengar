@@ -111,8 +111,11 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 |---|---|
 | `POST /api/chats` | 201 `{ id }` |
 | `GET /api/credit` | 200 `{ usedUsd, sizeUsd, cycleStart, cycleEnd }`, the [credit](#agent) used this cycle |
-| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, title, firstWords, createdAt }`. `title` is null until the chat has [one](#titles). `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message or its first one is files alone |
+| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, title, firstWords, createdAt, archivedAt }`. `archivedAt` is null unless the chat is [archived](#archiving). `title` is null until the chat has [one](#titles). `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message or its first one is files alone |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
+| `DELETE /api/chats/:id` | 204 once the chat is [deleted](#deleting) |
+| `POST /api/chats/:id/archive` | 204 once the chat is [archived](#archiving) |
+| `POST /api/chats/:id/unarchive` | 204 once it is out of the archive |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
 | `POST /api/chats/:id/compact` | 202 `{ replyId }`; see [Compacting](#compacting) |
 | `POST /api/chats/:id/clear` | 204 once the chat is [cleared](#clearing) |
@@ -231,6 +234,18 @@ After a chat's first whole reply Haiku gives it a title of a few words, at most 
 ### Clearing
 
 Clearing empties what the model holds of a chat and deletes nothing. The chat gets a message with role `clear` at that place, and the next message starts a new session that is told nothing from before it. A chat that is empty or was just cleared gets no second marker, so a page may ask again when no answer came.
+
+### Archiving
+
+An archived chat keeps everything and can be opened, read and written in. `archivedAt` only tells a page to leave it out of the main list. Every new reply in it, also one started by allowing a [command](#commands) or by [compacting](#compacting), takes it out of the archive.
+
+### Deleting
+
+Deleting cannot be undone. A reply that is running is stopped and saved first. Then the chat goes with its messages, steps, files and commands, and with every explanation of a command that no other chat has and that is not always allowed. A page that has the chat open in another tab gets 404 from then on.
+
+Three things stay: the lasting facts, the always allowed commands, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
+
+The agent's own files of the chat are removed as well, from the folder in `GENGAR_CONFIG_DIRECTORY`. For this the server chooses the id of every session and stores it before the session starts, so sessions from before a [clear](#clearing) or from a reply that failed are found too. When the files cannot be removed, the chat is gone all the same, the server logs it, and it tries again at the next delete and at its next start.
 
 ### Compacting
 
