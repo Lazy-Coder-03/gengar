@@ -125,7 +125,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       for (const [replyId, reply] of replies) {
         if (reply.chatId === chatId && reply.sendId === sendId) {
           const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
-          return { ...known, earlier: [], isRepeat: true };
+          return { ...known, earlier: [], files: [], isRepeat: true };
         }
       }
       for (const [replyId, reply] of replies) {
@@ -136,7 +136,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       const replyId = String(replies.size + 1);
       replies.set(replyId, { chatId, sendId, text: '', status: 'running', events: [] });
       const known = { userMessageId: '0', replyId, sessionId: sessionId || undefined };
-      return { ...known, earlier, isRepeat: false };
+      return { ...known, earlier, files: [], isRepeat: false };
     },
     async startCompaction(chatId: string) {
       await write('startCompaction');
@@ -1088,8 +1088,8 @@ test('a stop whose end was stored without an answer has stopped', async () => {
 test('without a session the model gets the earlier messages with the new one', async () => {
   const store = createMemoryStore();
   store.addEarlier(
-    { role: 'user', text: 'My cat is called Pepper' },
-    { role: 'assistant', text: 'A good' },
+    { role: 'user', text: 'My cat is called Pepper', fileNames: [] },
+    { role: 'assistant', text: 'A good', fileNames: [] },
   );
   const startReply = vi.spyOn(store, 'startReply');
   const model = createScriptedModel();

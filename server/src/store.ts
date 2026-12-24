@@ -27,9 +27,16 @@ export type ChatMessage = {
   createdAt: Date;
   /** In the order they were saved. */
   toolCalls: ToolCallSummary[];
+  /** The files sent with a user message, in the order they were saved. Empty on all others. */
+  files: FileSummary[];
 };
 
-export type EarlierMessage = { role: 'user' | 'assistant'; text: string };
+export type FileSummary = { id: string; name: string; mediaType: string; sizeBytes: number };
+
+/** A file of a message that is being sent, for the model. */
+export type SentFile = { name: string; mediaType: string; bytes: Buffer };
+
+export type EarlierMessage = { role: 'user' | 'assistant'; text: string; fileNames: string[] };
 
 /** The longest input and result text a summary holds. The rows keep all of it. */
 export const SHOWN_CHARACTERS = 2_000;
@@ -95,12 +102,32 @@ export class SendIdReusedError extends Error {}
 export class NothingToCompactError extends Error {}
 /** Its message is for the page. */
 export class PaidCallRefusedError extends Error {}
+/** A file that is unknown, listed twice or already sent with a message. */
+export class FileNotFreeError extends Error {}
+/** Its message is for the page. */
+export class FilesTooLargeError extends Error {}
 
 // One new message can be as long.
 const EARLIER_CHARACTERS = 100_000;
 
+/** The text files of one message together. */
+export const MESSAGE_TEXT_FILE_BYTES_LIMIT = 400_000;
+
+/** The PDF files of a chat since its last clear, because the agent keeps them all in memory. */
+export const CHAT_PDF_BYTES_LIMIT = 14 * 1024 * 1024;
+
+const UNSENT_FILE_HOURS = 24;
+
+// The messages of chat $1 that the model may still know.
+const IS_AFTER_LAST_CLEAR = `id > coalesce(
+  (select max(id) from messages where chat_id = $1 and role = 'clear'), 0
+)`;
+
 export type Store = {
   createChat(): Promise<string>;
+  /** Gives the new file's id. Also removes the files that were not sent within a day. */
+  saveFile(file: { mediaType: string; bytes: Buffer }, now: Date): Promise<string>;
+  readFile(fileId: string): Promise<{ mediaType: string; bytes: Buffer } | undefined>;
   /** A message sent again with its `sendId` stores nothing and gives the first ids again. */
   startReply(input: {
     chatId: string;
@@ -108,6 +135,8 @@ export type Store = {
     sendId: string;
     model: string;
     effort: string;
+    /** Saved files that no message has yet, with the names to give them. */
+    files?: { id: string; name: string }[];
     /** Why no paid call may start. A repeat is answered all the same. */
     refusal?: string;
   }): Promise<{
@@ -116,6 +145,8 @@ export type Store = {
     sessionId: string | undefined;
     /** What a new session has to be told: empty for a repeat and in a chat with a session. */
     earlier: EarlierMessage[];
+    /** In the order they were saved. Empty for a repeat. */
+    files: SentFile[];
     isRepeat: boolean;
   }>;
   /**
@@ -165,7 +196,29 @@ export function createStore(pool: Pool): Store {
       return rows[0].id;
     },
 
-    startReply({ chatId, text, sendId, model, effort, refusal }) {
+    async saveFile({ mediaType, bytes }, now) {
+      const latestExpiredCreationTime = new Date(
+        now.getTime() - UNSENT_FILE_HOURS * 60 * 60 * 1000,
+      );
+      await pool.query('delete from files where message_id is null and created_at <= $1', [
+        latestExpiredCreationTime,
+      ]);
+      const { rows } = await pool.query(
+        'insert into files (media_type, bytes, created_at) values ($1, $2, $3) returning id',
+        [mediaType, bytes, now],
+      );
+      return rows[0].id;
+    },
+
+    async readFile(fileId) {
+      const { rows } = await pool.query(
+        'select media_type as "mediaType", bytes from files where id = $1',
+        [fileId],
+      );
+      return rows[0];
+    },
+
+    startReply({ chatId, text, sendId, model, effort, files = [], refusal }) {
       return inTransaction(pool, async (client) => {
         // The lock makes a second start in the same chat wait, and then find this reply running.
         const sessionId = await lockChat(client, chatId);
@@ -173,18 +226,21 @@ export function createStore(pool: Pool): Store {
         // A message and its reply are stored together, so its reply is the next one in the chat.
         const repeated = await client.query(
           // The texts are compared here, because Postgres stores half a character as another one.
-          `select id, text = $3 as has_same_text, (select min(reply.id) from messages as reply
-             where reply.chat_id = $1 and reply.id > message.id
-           ) as reply_id
+          `select id, text = $3
+               and array(select id from files where message_id = message.id order by id)
+                 = array(select distinct unnest($4::bigint[]) order by 1) as is_same_message,
+             (select min(reply.id) from messages as reply
+               where reply.chat_id = $1 and reply.id > message.id
+             ) as reply_id
            from messages as message where chat_id = $1 and send_id = $2`,
-          [chatId, sendId, text],
+          [chatId, sendId, text, files.map((file) => file.id)],
         );
         if (repeated.rows[0]) {
-          const { id, reply_id: replyId, has_same_text: hasSameText } = repeated.rows[0];
-          if (!hasSameText) {
+          const { id, reply_id: replyId, is_same_message: isSameMessage } = repeated.rows[0];
+          if (!isSameMessage) {
             throw new SendIdReusedError(`Chat ${chatId} has another message with this sendId`);
           }
-          return { userMessageId: id, replyId, sessionId, earlier: [], isRepeat: true };
+          return { userMessageId: id, replyId, sessionId, earlier: [], files: [], isRepeat: true };
         }
 
         await refuseBusyChat(client, chatId);
@@ -195,12 +251,20 @@ export function createStore(pool: Pool): Store {
            values ($1, 'user', $2, $3) returning id`,
           [chatId, text, sendId],
         );
+        const userMessageId = userMessage.rows[0].id;
+        let sentFiles: SentFile[] = [];
+        if (files.length > 0) {
+          await attachFiles(client, userMessageId, files);
+          await refuseTooLargeFiles(client, chatId, userMessageId);
+          sentFiles = await readSentFiles(client, userMessageId);
+        }
         const replyId = await insertReply(client, chatId, { model, effort });
         return {
-          userMessageId: userMessage.rows[0].id,
+          userMessageId,
           replyId,
           sessionId,
           earlier,
+          files: sentFiles,
           isRepeat: false,
         };
       });
@@ -352,7 +416,13 @@ export function createStore(pool: Pool): Store {
             from (
               select ${TOOL_CALL_SUMMARY_COLUMNS} from tool_calls where reply_id = messages.id
             ) as summary
-           ) as tool_calls
+           ) as tool_calls,
+           (select coalesce(json_agg(json_build_object(
+              'id', id::text, 'name', name, 'mediaType', media_type,
+              'sizeBytes', octet_length(bytes)
+            ) order by id), '[]')
+            from files where message_id = messages.id
+           ) as files
          from messages where chat_id = $1 order by id`,
         [chatId],
       );
@@ -379,6 +449,7 @@ export function createStore(pool: Pool): Store {
         sendId: row.send_id,
         createdAt: row.created_at,
         toolCalls: row.tool_calls,
+        files: row.files,
       }));
     },
 
@@ -459,15 +530,74 @@ async function refuseBusyChat(client: PoolClient, chatId: string) {
   if (rows[0]) throw new ChatBusyError(`Chat ${chatId} already has a reply running`, rows[0].id);
 }
 
-/** The end of the chat up to the limit, from its last clear on, oldest first. Empty replies are left out. */
+async function attachFiles(
+  client: PoolClient,
+  messageId: string,
+  files: { id: string; name: string }[],
+): Promise<void> {
+  const attached = await client.query(
+    `update files set message_id = $1, name = sent.name
+     from unnest($2::bigint[], $3::text[]) as sent (id, name)
+     where files.id = sent.id and message_id is null`,
+    [messageId, files.map((file) => file.id), files.map((file) => cleanText(file.name))],
+  );
+  // An id listed twice changes one row, so it is missing from the count too.
+  if (attached.rowCount !== files.length) {
+    throw new FileNotFreeError('A file is unknown, listed twice or already sent');
+  }
+}
+
+async function refuseTooLargeFiles(
+  client: PoolClient,
+  chatId: string,
+  messageId: string,
+): Promise<void> {
+  // Only sizes are read here, so files that are refused never fill the memory.
+  const { rows } = await client.query(
+    `select
+       sum(octet_length(bytes)) filter (
+         where media_type = 'text/plain' and message_id = $2
+       ) as text_bytes,
+       sum(octet_length(bytes)) filter (where media_type = 'application/pdf') as pdf_bytes
+     from files where message_id in (
+       select id from messages where chat_id = $1 and ${IS_AFTER_LAST_CLEAR}
+     )`,
+    [chatId, messageId],
+  );
+  // A sum over no files is null, which counts as 0.
+  if (Number(rows[0].text_bytes) > MESSAGE_TEXT_FILE_BYTES_LIMIT) {
+    throw new FilesTooLargeError(
+      'The text files of one message may be at most 400,000 bytes together',
+    );
+  }
+  if (Number(rows[0].pdf_bytes) > CHAT_PDF_BYTES_LIMIT) {
+    throw new FilesTooLargeError(
+      'The PDF files of a chat may be at most 14 MiB together. Clearing the chat makes room',
+    );
+  }
+}
+
+async function readSentFiles(client: PoolClient, messageId: string): Promise<SentFile[]> {
+  const { rows } = await client.query(
+    'select name, media_type as "mediaType", bytes from files where message_id = $1 order by id',
+    [messageId],
+  );
+  return rows;
+}
+
+/**
+ * The end of the chat up to the limit, from its last clear on, oldest first. A message with neither
+ * text nor files is left out.
+ */
 async function readEarlierMessages(client: PoolClient, chatId: string): Promise<EarlierMessage[]> {
   const { rows } = await client.query(
-    `select role, right(text, ($2 - length_after)::int) as text from (
+    `select role, right(text, ($2 - length_after)::int) as text,
+       array(select name from files where message_id = message.id order by id) as "fileNames"
+     from (
        select id, role, text,
          sum(length(text)) over (order by id desc) - length(text) as length_after
-       from messages where chat_id = $1 and text <> '' and id > coalesce(
-         (select max(id) from messages where chat_id = $1 and role = 'clear'), 0
-       )
+       from messages where chat_id = $1 and ${IS_AFTER_LAST_CLEAR}
+         and (text <> '' or exists (select from files where message_id = messages.id))
      ) as message where length_after < $2 order by id`,
     [chatId, EARLIER_CHARACTERS],
   );

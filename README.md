@@ -172,7 +172,8 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
   "lastEventNumber": 1,
   "sendId": null,
   "createdAt": "2026-01-05T09:30:00.000Z",
-  "toolCalls": []
+  "toolCalls": [],
+  "files": []
 }
 ```
 
@@ -189,6 +190,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 | `lastEventNumber` | the reply's last saved event; `text` and `toolCalls` hold everything up to it |
 | `sendId` | the id the page sent with a user message, or null on a reply and on a message stored without one |
 | `toolCalls` | the reply's [steps](#steps), in the order they were saved |
+| `files` | the files sent with a user message, in the order they were saved, each `{ id, name, mediaType, sizeBytes }`. Empty on every other message |
 
 On a user message every field from `status` to `lastEventNumber` is null, and `toolCalls` is empty.
 
