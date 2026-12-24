@@ -4,7 +4,9 @@ import { act, render, screen, within } from '@testing-library/react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { markdownPieces } from './markdown-pieces.ts';
 import { ReplyMarkdown } from './reply-markdown.tsx';
+import { withMarksClosed } from './unfinished-marks.ts';
 import { usePacedText } from './use-paced-text.ts';
 
 // The library starts each plugin once per parse, so the calls count the parses.
@@ -538,18 +540,42 @@ describe('words that flow', () => {
     expect(container.textContent).toBe('Leeks grow slowly here.');
   });
 
-  test('words go on with their fade when the bold around them closes', () => {
-    const { container, rerender } = render(<ReplyMarkdown text="Dry **soil and " {...flowing} />);
+  test('words that will be bold are bold from their first moment, and no mark flashes', () => {
+    const text =
+      'Dry **soil and wind** hurt, so use `npm run water` or [the list](https://a.example/x) now.';
+    const { container, rerender } = render(<ReplyMarkdown text="" {...flowing} />);
+    for (let length = 3; length < text.length + 3; length += 3) {
+      rerender(<ReplyMarkdown text={text.slice(0, length)} {...flowing} />);
+      pass(30);
+      expect(container.textContent).not.toMatch(/[*`]|https/);
+      const bold = container.querySelector('strong')?.textContent ?? '';
+      if (container.textContent?.includes('soil')) expect(bold).toMatch(/^soil/);
+    }
+    rerender(<ReplyMarkdown text={text} {...flowing} isArriving={false} />);
+    pass(1000);
+    expect(container.querySelector('strong')?.textContent).toBe('soil and wind');
+    expect(container.querySelector('code')?.textContent).toBe('npm run water');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://a.example/x');
+  });
+
+  test('once the reply has ended, an open mark shows as it was written', () => {
+    const { container, rerender } = render(<ReplyMarkdown text="Dry **soil " {...flowing} />);
+    pass(500);
+    expect(container.querySelector('strong')?.textContent).toBe('soil');
+    rerender(<ReplyMarkdown text="Dry **soil " {...flowing} isArriving={false} />);
+    pass(1000);
+    expect(container.innerHTML).toBe('<div class="reply-markdown"><p>Dry **soil</p></div>');
+  });
+
+  test('words go on with their fade when the link around them closes', () => {
+    const { container, rerender } = render(<ReplyMarkdown text="Dry [soil and " {...flowing} />);
     pass(100);
-    expect(container.querySelector('strong')).toBeNull();
-    rerender(<ReplyMarkdown text="Dry **soil and wind** hurt. " {...flowing} />);
-    while (!container.querySelector('strong')) pass(5);
-    const inBold = [...container.querySelectorAll<HTMLElement>('strong .reply-markdown-new')];
-    expect(inBold[0]?.textContent).toMatch(/^soil/);
-    expect(parseInt(inBold[0]?.style.animationDelay ?? '', 10)).toBeLessThanOrEqual(-40);
-    // What came with the closing marks only begins.
-    expect(inBold.at(-1)?.textContent).toBe('wind');
-    expect(inBold.at(-1)?.style.animationDelay).toBe('');
+    expect(container.querySelector('a')).toBeNull();
+    rerender(<ReplyMarkdown text="Dry [soil and wind](https://a.example/x) hurt. " {...flowing} />);
+    while (!container.querySelector('a')) pass(5);
+    const inLink = [...container.querySelectorAll<HTMLElement>('a .reply-markdown-new')];
+    expect(inLink[0]?.textContent).toMatch(/^soil/);
+    expect(parseInt(inLink[0]?.style.animationDelay ?? '', 10)).toBeLessThanOrEqual(-40);
   });
 
   test('after the fade the words are plain text', () => {
@@ -737,7 +763,10 @@ describe('words that flow', () => {
       const whole = render(<ReplyMarkdown text="" />);
       const compare = () => {
         const shown = vi.mocked(usePacedText).mock.results.at(-1)?.value.shown;
-        whole.rerender(<ReplyMarkdown text={shown} />);
+        // The last piece is still written, so its open marks are drawn closed.
+        const lastPiece = markdownPieces(shown).at(-1) ?? '';
+        const before = shown.slice(0, shown.length - lastPiece.length);
+        whole.rerender(<ReplyMarkdown text={before + withMarksClosed(lastPiece)} />);
         expect(withoutSpans(flown.container), JSON.stringify(shown)).toBe(
           whole.container.innerHTML,
         );

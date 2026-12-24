@@ -139,6 +139,7 @@ Each part eases with `cubic-bezier(0.3, 0, 0.3, 1)`, strokes by `scaleX`, the po
 - Only whole words (`Intl.Segmenter`, `word`), with the marks and blanks after them; marks that open a word, as in `**bold**`, come with that word. The last word waits until something follows it, at most 300 ms. A browser without `Intl.Segmenter` cuts after a blank.
 - One drawing holds all words due. The next waits for the longer of 40 ms and twice the time the last one took, so a press is answered in between. This wait goes before the limits of 1 s, 500 ms and 300 ms.
 - The words one drawing adds fade from 0 to 1 together, in their final place, over `word`. No movement, no cursor, no highlight.
+- Bold, emphasis, strikethrough and inline code that are open at the end of what is shown are drawn closed, so no mark flashes and the words have their weight from the start. The address of a link waits until it is whole. Once the reply has ended, the text is drawn as it was written.
 - When the reply ends by itself, the rest comes evenly within 500 ms. Stop, a failure, a lost connection and a hidden tab show all of it at once, with no fade. Status line, Send and Stop never wait for text.
 - Text read from the server is whole at once, and so is a text that gets shorter or changes before its end.
 - **Reduced motion:** the same pace, no fade.

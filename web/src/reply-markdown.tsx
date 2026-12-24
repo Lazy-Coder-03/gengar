@@ -14,6 +14,7 @@ import {
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { markdownPieces } from './markdown-pieces.ts';
+import { withMarksClosed } from './unfinished-marks.ts';
 import { usePacedText } from './use-paced-text.ts';
 
 type ReplyElement = NonNullable<ExtraProps['node']>;
@@ -62,6 +63,7 @@ export const ReplyMarkdown = memo(function ReplyMarkdown(props: ReplyMarkdownPro
   const { readLength = props.text.length, isArriving = false, endsAtOnce = false } = props;
   const input = { readLength, isArriving, endsAtOnce };
   const { shown: text, newFrom } = usePacedText(props.text, input);
+  const isUnfinished = isArriving || text.length < props.text.length;
   const box = useTellShown(text, props.onShown);
   if (hasLongRunOfMarks(text) || opensManyLevels(text)) {
     return (
@@ -73,7 +75,7 @@ export const ReplyMarkdown = memo(function ReplyMarkdown(props: ReplyMarkdownPro
   return (
     <div ref={box} className="reply-markdown">
       <PlainTextOnFailure text={text}>
-        <Pieces text={text} newFrom={newFrom} />
+        <Pieces text={text} newFrom={newFrom} isUnfinished={isUnfinished} />
       </PlainTextOnFailure>
     </div>
   );
@@ -98,7 +100,7 @@ type NewWords = { text: string; newFrom: number[] };
 const nothingNew: number[] = [];
 
 // Text arrives many times a second, and drawing all of a long reply each time would stop the page.
-function Pieces({ text, newFrom }: NewWords) {
+function Pieces({ text, newFrom, isUnfinished }: NewWords & { isUnfinished: boolean }) {
   const pieces = markdownPieces(text);
   // The limit for tables is for the whole reply, so one that may go over it is drawn whole.
   const mostCells = pieces.reduce((sum, piece) => sum + mostCellsIn(piece), 0);
@@ -112,12 +114,16 @@ function Pieces({ text, newFrom }: NewWords) {
     const newFromStart = newInPiece.map((from) => from - start);
     // All of the text after the first new word is new.
     if ((newFrom[0] ?? Infinity) <= start) newFromStart.unshift(0);
+    const isStillWritten = isUnfinished && index === drawnPieces.length - 1;
     return (
       // biome-ignore lint/suspicious/noArrayIndexKey: a piece keeps its place while the text grows.
       <Fragment key={index}>
         {/* Drawn whole, a reply has this between its blocks too. */}
         {index > 0 && '\n'}
-        <MarkdownPiece text={piece} newFrom={newFromStart.length > 0 ? newFromStart : nothingNew} />
+        <MarkdownPiece
+          text={isStillWritten ? withMarksClosed(piece) : piece}
+          newFrom={newFromStart.length > 0 ? newFromStart : nothingNew}
+        />
       </Fragment>
     );
   });
