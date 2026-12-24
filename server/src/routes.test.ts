@@ -197,13 +197,14 @@ databaseTest('a chat is made, listed, written in and read', async () => {
   const read = await app.inject(`/api/chats/${chatId}`);
   expect(read.statusCode).toBe(200);
   expect(read.json().messages).toMatchObject([
-    { role: 'user', text: 'Hello there', status: null, sendId: 'send-1' },
+    { role: 'user', text: 'Hello there', status: null, sendId: 'send-1', files: [] },
     {
       id: replyId,
       role: 'assistant',
       text: 'This is a scripted reply.',
       status: 'done',
       sendId: null,
+      files: [],
     },
   ]);
 });

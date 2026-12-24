@@ -46,3 +46,6 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-24 | Each reply is saved with the context use the Agent SDK estimates at its end | It makes no API call and took 8 ms in a test. The page can show it and `/context` can list it without starting the agent |
 | 2026-12-24 | Once the server's own count reaches the credit, it refuses messages and compactions until the next cycle | What the API does then depends on the account, and it may bill more. The size and first day are settings |
 | 2026-12-24 | The agent compacts by itself at a window of 200,000 tokens | Every message reads the whole chat again. Left alone, the Agent SDK compacted only at 967,000 tokens |
+| 2026-12-24 | The bytes of files are kept in Postgres as `bytea` | One backup holds everything, and a file joins its message in the transaction that stores the message |
+| 2026-12-24 | A file that is not sent is removed by the first upload 24 hours or more after it | Nothing that was sent is touched, and no timer has to run |
+| 2026-12-24 | The PDFs of a chat since its last clear are held to 14 MiB together | The agent reads all of a session's PDFs back into memory: 327 MB at 14 MiB, 502 MB at 21 MiB, 813 MB at 35 MiB, against `MemoryHigh=1G` for the service |

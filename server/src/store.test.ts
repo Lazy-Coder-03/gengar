@@ -5,10 +5,15 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import { applyMigrations } from './migrate.ts';
 import type { ModelTotals } from './model.ts';
 import {
+  CHAT_PDF_BYTES_LIMIT,
   ChatBusyError,
   ChatNotFoundError,
   createStore,
+  FileNotFreeError,
+  FilesTooLargeError,
+  MESSAGE_TEXT_FILE_BYTES_LIMIT,
   NothingToCompactError,
+  PaidCallRefusedError,
   SendIdReusedError,
   SHOWN_CHARACTERS,
   type Store,
@@ -107,11 +112,13 @@ async function readAllTables() {
   const messages = await pool.query('select * from messages order by id');
   const toolCalls = await pool.query('select * from tool_calls order by id');
   const events = await pool.query('select * from reply_events order by reply_id, number');
+  const files = await pool.query('select * from files order by id');
   return {
     chats: chats.rows,
     messages: messages.rows,
     toolCalls: toolCalls.rows,
     events: events.rows,
+    files: files.rows,
   };
 }
 
@@ -310,8 +317,8 @@ databaseTest('a chat without a session gives its earlier messages, oldest first'
   const input = messageIn(chatId, 'And my dog Basil');
   const second = await store.startReply(input);
   const earlier = [
-    { role: 'user', text: 'My cat is called Pepper' },
-    { role: 'assistant', text: 'A good' },
+    { role: 'user', text: 'My cat is called Pepper', fileNames: [] },
+    { role: 'assistant', text: 'A good', fileNames: [] },
   ];
   expect(second.earlier).toEqual(earlier);
   expect((await store.startReply(input)).earlier).toEqual([]);
@@ -319,7 +326,10 @@ databaseTest('a chat without a session gives its earlier messages, oldest first'
   // A reply without a word says nothing. This one brings the session, which knows the rest.
   await store.finishReply({ replyId: second.replyId, status: 'failed', error: 'Refused' });
   const third = await store.startReply(messageIn(chatId, 'Who is Basil?'));
-  expect(third.earlier).toEqual([...earlier, { role: 'user', text: 'And my dog Basil' }]);
+  expect(third.earlier).toEqual([
+    ...earlier,
+    { role: 'user', text: 'And my dog Basil', fileNames: [] },
+  ]);
   await store.finishReply({ replyId: third.replyId, status: 'done', session });
   const fourth = await store.startReply(messageIn(chatId, 'And Pepper?'));
   expect(fourth).toMatchObject({ sessionId: 'session-1', earlier: [] });
@@ -347,7 +357,7 @@ databaseTest('a cleared chat keeps its messages and starts a new session', async
   // Without a session, only what came after the marker is told.
   await store.finishReply({ replyId: first.replyId, status: 'stopped' });
   const second = await store.startReply(messageIn(chatId, 'And Basil?'));
-  expect(second.earlier).toEqual([{ role: 'user', text: 'Who is Pepper?' }]);
+  expect(second.earlier).toEqual([{ role: 'user', text: 'Who is Pepper?', fileNames: [] }]);
   // A new session under the old name counts from zero.
   await store.finishReply({ replyId: second.replyId, status: 'done', session });
   expect(await readUsage('messages', second.replyId)).toEqual(totals);
@@ -510,6 +520,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       sendId: input.sendId,
       createdAt,
       toolCalls: [],
+      files: [],
     },
     {
       id: replyId,
@@ -526,6 +537,7 @@ databaseTest('a chat is read with its messages in order', async () => {
       sendId: null,
       createdAt,
       toolCalls: [],
+      files: [],
     },
   ]);
   expect(await store.readChat('999')).toBeUndefined();
@@ -1404,4 +1416,239 @@ databaseTest('operations leave no listeners on the connections they return', asy
   } finally {
     client.release();
   }
+});
+
+const uploadTime = new Date('2026-12-24T10:00:00.000Z');
+const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
+
+/** Saves an unsent file and gives it as a message names it. */
+async function saveTestFile(name: string, mediaType: string, content: string | number) {
+  const bytes = typeof content === 'number' ? Buffer.alloc(content, 'a') : Buffer.from(content);
+  return { id: await store.saveFile({ mediaType, bytes }, uploadTime), name };
+}
+
+type NamedFile = { id: string; name: string };
+
+/** Sends the files in a message of their own and ends its reply, so the next one can be sent. */
+async function sendFiles(chatId: string, files: NamedFile[], text = 'Look at this') {
+  const started = await store.startReply({ ...messageIn(chatId, text), files });
+  await store.finishReply({ replyId: started.replyId, status: 'stopped' });
+  return started;
+}
+
+databaseTest('a file is stored with its bytes unchanged', async () => {
+  const bytes = Buffer.from(Array.from({ length: 256 }, (_, index) => index));
+  const fileId = await store.saveFile({ mediaType: 'image/png', bytes }, uploadTime);
+  expect(await store.readFile(fileId)).toEqual({ mediaType: 'image/png', bytes });
+  expect(await store.readFile('999')).toBeUndefined();
+});
+
+databaseTest('files get their message and name when the message is stored', async () => {
+  const chatId = await store.createChat();
+  const recipe = await saveTestFile('recipe\0 \ud83d.txt', 'text/plain', 'Leeks');
+  const photo = await saveTestFile('photo.png', 'image/png', 'Invented pixels');
+  const unsent = await saveTestFile('unsent.txt', 'text/plain', 'Later');
+  const input = { ...messageIn(chatId), files: [photo, recipe] };
+  const started = await store.startReply(input);
+
+  const cleanedName = 'recipe\ufffd \ufffd.txt';
+  expect(started.files).toEqual([
+    { name: cleanedName, mediaType: 'text/plain', bytes: Buffer.from('Leeks') },
+    { name: 'photo.png', mediaType: 'image/png', bytes: Buffer.from('Invented pixels') },
+  ]);
+  const { files } = await readAllTables();
+  expect(files).toMatchObject([
+    { id: recipe.id, message_id: started.userMessageId, name: cleanedName },
+    { id: photo.id, message_id: started.userMessageId, name: 'photo.png' },
+    { id: unsent.id, message_id: null, name: null },
+  ]);
+  const messages = await store.readChat(chatId);
+  expect(messages?.map((message) => message.files)).toEqual([
+    [
+      { id: recipe.id, name: cleanedName, mediaType: 'text/plain', sizeBytes: 5 },
+      { id: photo.id, name: 'photo.png', mediaType: 'image/png', sizeBytes: 15 },
+    ],
+    [],
+  ]);
+});
+
+databaseTest('a file that is unknown, listed twice or already sent is refused', async () => {
+  const chatId = await store.createChat();
+  const sent = await saveTestFile('sent.txt', 'text/plain', 'Sent');
+  await sendFiles(await store.createChat(), [sent]);
+  const free = await saveTestFile('free.txt', 'text/plain', 'Free');
+  const before = await readAllTables();
+  for (const files of [
+    [free, { id: '999', name: 'unknown.txt' }],
+    [free, free],
+    [free, sent],
+  ]) {
+    const starting = store.startReply({ ...messageIn(chatId), files });
+    await expect(starting).rejects.toBeInstanceOf(FileNotFreeError);
+    expect(await readAllTables()).toEqual(before);
+  }
+});
+
+databaseTest('two messages at once cannot both get a file', async () => {
+  const file = await saveTestFile('one.txt', 'text/plain', 'One');
+  const chatIds = [await store.createChat(), await store.createChat()];
+  const attempts = await Promise.allSettled(chatIds.map((chatId) => sendFiles(chatId, [file])));
+  expect(attempts.map((attempt) => attempt.status).sort()).toEqual(['fulfilled', 'rejected']);
+  const refused = attempts.find((attempt) => attempt.status === 'rejected');
+  expect(refused?.reason).toBeInstanceOf(FileNotFreeError);
+  expect((await readAllTables()).messages).toHaveLength(2);
+});
+
+databaseTest('a repeat has the same files in any order', async () => {
+  const chatId = await store.createChat();
+  const first = await saveTestFile('first.txt', 'text/plain', 'First');
+  const second = await saveTestFile('second.txt', 'text/plain', 'Second');
+  const other = await saveTestFile('other.txt', 'text/plain', 'Other');
+  const input = { ...messageIn(chatId), files: [first, second] };
+  const { replyId } = await store.startReply(input);
+  await store.finishReply({ replyId, status: 'done' });
+  const withoutFiles = messageIn(chatId);
+  const plain = await store.startReply(withoutFiles);
+  await store.finishReply({ replyId: plain.replyId, status: 'done' });
+  const before = await readAllTables();
+
+  for (const files of [input.files, [second, first]]) {
+    const repeated = await store.startReply({ ...input, files });
+    expect(repeated).toMatchObject({ replyId, isRepeat: true, files: [] });
+  }
+  for (const files of [undefined, [first], [first, other], [first, second, other]]) {
+    const reused = store.startReply({ ...input, files });
+    await expect(reused).rejects.toBeInstanceOf(SendIdReusedError);
+  }
+  const filesAdded = store.startReply({ ...withoutFiles, files: [other] });
+  await expect(filesAdded).rejects.toBeInstanceOf(SendIdReusedError);
+  expect(await readAllTables()).toEqual(before);
+});
+
+databaseTest('files of a refused or undone start can be sent again', async () => {
+  const chatId = await store.createChat();
+  const files = [await saveTestFile('list.txt', 'text/plain', 'Tea')];
+  const { replyId } = await store.startReply(messageIn(chatId));
+  // Makes storing the reply fail, which comes after the files got their message.
+  await pool.query("alter table messages add check (model <> 'broken')");
+  const before = await readAllTables();
+
+  const whileBusy = store.startReply({ ...messageIn(chatId), files });
+  await expect(whileBusy).rejects.toBeInstanceOf(ChatBusyError);
+  expect(await readAllTables()).toEqual(before);
+  await store.finishReply({ replyId, status: 'done' });
+
+  const ended = await readAllTables();
+  const refused = store.startReply({ ...messageIn(chatId), files, refusal: 'No credit' });
+  await expect(refused).rejects.toBeInstanceOf(PaidCallRefusedError);
+  expect(await readAllTables()).toEqual(ended);
+  const undone = store.startReply({ ...messageIn(chatId), files, model: 'broken' });
+  await expect(undone).rejects.toThrow('check constraint');
+  expect(await readAllTables()).toEqual(ended);
+
+  const started = await store.startReply({ ...messageIn(chatId), files });
+  expect(started.files).toMatchObject([{ name: 'list.txt' }]);
+});
+
+databaseTest('the text files of one message have a limit together', async () => {
+  const chatId = await store.createChat();
+  const half = MESSAGE_TEXT_FILE_BYTES_LIMIT / 2;
+  const photo = await saveTestFile('photo.png', 'image/png', 10);
+  const fitting = [
+    await saveTestFile('one.txt', 'text/plain', half),
+    await saveTestFile('two.txt', 'text/plain', half),
+  ];
+  expect((await sendFiles(chatId, [...fitting, photo])).files).toHaveLength(3);
+
+  const tooLarge = [
+    await saveTestFile('three.txt', 'text/plain', half),
+    await saveTestFile('four.txt', 'text/plain', half + 1),
+  ];
+  const before = await readAllTables();
+  await expect(sendFiles(chatId, tooLarge)).rejects.toMatchObject({
+    constructor: FilesTooLargeError,
+    message: 'The text files of one message may be at most 400,000 bytes together',
+  });
+  expect(await readAllTables()).toEqual(before);
+});
+
+databaseTest('the PDF files of a chat have a limit together until it is cleared', async () => {
+  const chatId = await store.createChat();
+  const pdf = 'application/pdf';
+  await sendFiles(await store.createChat(), [await saveTestFile('elsewhere.pdf', pdf, 10)]);
+  await saveTestFile('unsent.pdf', pdf, 10);
+  const photo = await saveTestFile('photo.png', 'image/png', 10);
+  const large = await saveTestFile('large.pdf', pdf, CHAT_PDF_BYTES_LIMIT - 10);
+  await sendFiles(chatId, [photo, large]);
+  await sendFiles(chatId, [await saveTestFile('small.pdf', pdf, 10)]);
+
+  const oneByte = await saveTestFile('one-byte.pdf', pdf, 1);
+  const almostAll = await saveTestFile('almost-all.pdf', pdf, CHAT_PDF_BYTES_LIMIT - 1);
+  const messagesBefore = (await readAllTables()).messages;
+  await expect(sendFiles(chatId, [oneByte])).rejects.toMatchObject({
+    constructor: FilesTooLargeError,
+    message: 'The PDF files of a chat may be at most 14 MiB together. Clearing the chat makes room',
+  });
+  expect((await readAllTables()).messages).toEqual(messagesBefore);
+  const { rows } = await pool.query('select message_id, name from files where id = $1', [
+    oneByte.id,
+  ]);
+  expect(rows).toEqual([{ message_id: null, name: null }]);
+
+  await store.clearChat(chatId);
+  expect((await sendFiles(chatId, [oneByte, almostAll])).files).toHaveLength(2);
+});
+
+databaseTest('an unsent file is removed by the first upload a day later', async () => {
+  const saveAt = (milliseconds: number) => {
+    const time = new Date(uploadTime.getTime() + milliseconds);
+    return store.saveFile({ mediaType: 'text/plain', bytes: Buffer.from('New') }, time);
+  };
+  const sent = await saveTestFile('sent.txt', 'text/plain', 'Sent');
+  await sendFiles(await store.createChat(), [sent]);
+  const unsent = await saveTestFile('unsent.txt', 'text/plain', 'Unsent');
+
+  const almostADayLater = await saveAt(DAY_MILLISECONDS - 1);
+  expect(await store.readFile(unsent.id)).toBeDefined();
+  const aDayLater = await saveAt(DAY_MILLISECONDS);
+  expect(await store.readFile(unsent.id)).toBeUndefined();
+  expect(await store.readFile(almostADayLater)).toBeDefined();
+  await saveAt(100 * DAY_MILLISECONDS);
+  expect(await store.readFile(aDayLater)).toBeUndefined();
+  expect(await store.readFile(sent.id)).toBeDefined();
+});
+
+databaseTest('an upload does not remove an old file that is being sent', async () => {
+  const { userMessageId } = await store.startReply(messageIn(await store.createChat()));
+  const file = await saveTestFile('old.txt', 'text/plain', 'Old');
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    const attach = 'update files set message_id = $1, name = $2 where id = $3';
+    await other.query(attach, [userMessageId, file.name, file.id]);
+    const later = new Date(uploadTime.getTime() + DAY_MILLISECONDS);
+    const saving = store.saveFile({ mediaType: 'text/plain', bytes: Buffer.from('New') }, later);
+    await connectionBlockedBy(other);
+    await other.query('commit');
+    await saving;
+  } finally {
+    other.release(true);
+  }
+  expect(await store.readFile(file.id)).toBeDefined();
+});
+
+databaseTest('the earlier messages name their files', async () => {
+  const chatId = await store.createChat();
+  await sendFiles(chatId, [await saveTestFile('cleared.txt', 'text/plain', 'Old')]);
+  await store.clearChat(chatId);
+  const first = await saveTestFile('first.txt', 'text/plain', 'First');
+  const second = await saveTestFile('second.png', 'image/png', 'Second');
+  await sendFiles(chatId, [second, first], '');
+  await sendFiles(chatId, [], 'And now?');
+
+  const { earlier } = await store.startReply(messageIn(chatId));
+  expect(earlier).toEqual([
+    { role: 'user', text: '', fileNames: ['first.txt', 'second.png'] },
+    { role: 'user', text: 'And now?', fileNames: [] },
+  ]);
 });
