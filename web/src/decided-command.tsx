@@ -1,8 +1,9 @@
 import { useId, useState } from 'react';
 import { CommandBox } from './command-box.tsx';
-import { decidedLine, timeLimit } from './command-card-state.ts';
+import { decidedLine, hasWords, timeLimit } from './command-card-state.ts';
 import { Explanation } from './explanation.tsx';
 import type { Command, ToolCall } from './types.ts';
+import { bringIntoView } from './use-counted-press.ts';
 import './decided-command.css';
 
 // Closed at first: the decision is made, and the command itself stays in view.
@@ -50,12 +51,12 @@ export function DecidedCommand(props: DecidedCommandProps) {
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset is for form controls
-    <div className="decided-command" role="group" aria-labelledby={headingId}>
+    <div className="decided-command" role="group" aria-labelledby={headingId} tabIndex={-1}>
       <h3 id={headingId} className="decided-command-heading">
         <span className="decided-command-decision">{line.decision}</span> {line.outcome}
       </h3>
       {notice !== undefined && (
-        <p className="decided-command-sentence" role="alert">
+        <p key={notice} ref={bringIntoView} className="decided-command-notice" role="alert">
           {notice}
         </p>
       )}
@@ -68,8 +69,8 @@ export function DecidedCommand(props: DecidedCommandProps) {
       />
       {limit !== undefined && <p className="decided-command-sentence">{limit}</p>}
       {/* The server's sentence comes without a full stop. */}
-      {command.warning !== null && <p className="decided-command-warning">{command.warning}.</p>}
-      {command.explanation !== null && <StoredExplanation text={command.explanation} />}
+      {hasWords(command.warning) && <p className="decided-command-warning">{command.warning}.</p>}
+      {hasWords(command.explanation) && <StoredExplanation text={command.explanation} />}
     </div>
   );
 }

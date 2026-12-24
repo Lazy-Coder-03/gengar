@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { MessageList } from './message-list.tsx';
-import { useCountedPress } from './use-counted-press.ts';
+import { bringIntoView, useCountedPress } from './use-counted-press.ts';
 
 const LIST_HEIGHT = 600;
 const BUTTON_HEIGHT = 48;
@@ -413,6 +413,17 @@ test('panning a zoomed page by hand leaves the button ready', () => {
   });
   tap();
   expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('a list that brings something into view starts the wait again', () => {
+  HTMLElement.prototype.scrollIntoView = () => moveContents(-60);
+  renderReady();
+  // Long after any press or new size, so nothing else says that the page did it.
+  wait(5000);
+  act(() => bringIntoView(elsewhere()));
+  fireEvent.scroll(document.querySelector('.message-list') as Element);
+  expectWaitStartedAgain();
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });
 
 test('scrolling by hand does not', () => {

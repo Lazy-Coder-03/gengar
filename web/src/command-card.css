@@ -33,9 +33,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-.command-card-sentence {
+.command-card-sentence,
+.command-card-length {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.command-card-length {
+  color: var(--color-text-muted);
 }
 
 .command-card-warning,
@@ -48,6 +53,11 @@
 
 .command-card-warning {
   font-weight: 500;
+}
+
+/* At its full height from the first frame, so nothing slides. */
+.command-card-notice {
+  animation: command-card-fade var(--motion-feedback);
 }
 
 .command-card-warning svg,

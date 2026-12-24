@@ -1,11 +1,19 @@
 import { useId, useRef, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { CommandBox } from './command-box.tsx';
-import { allowBlockedSentence, cardKind, timeLimit, whyItWaits } from './command-card-state.ts';
+import {
+  allowBlockedSentence,
+  cardKind,
+  hasWords,
+  longCommandSentence,
+  timeLimit,
+  whyItWaits,
+} from './command-card-state.ts';
 import { DecisionButtons } from './decision-buttons.tsx';
 import { Explanation } from './explanation.tsx';
 import type { ExplanationState } from './explanation-state.ts';
 import type { Command, Decision } from './types.ts';
+import { bringIntoView } from './use-counted-press.ts';
 import './command-card.css';
 
 // Which of the waiting commands of the chat this is. The index counts from 0.
@@ -48,12 +56,17 @@ export function CommandCard(props: CommandCardProps) {
   const headingId = useId();
   const reasonId = useId();
   const warningId = useId();
+  const lengthId = useId();
   const kind = cardKind(command);
   const limit = timeLimit(command.timeout);
-  const reason = whyItWaits(command.waitsBecause);
+  const hasWarning = hasWords(command.warning);
+  // What can never be allowed does not wait for anything.
+  const reason = kind === 'waiting' ? whyItWaits(command.waitsBecause, hasWarning) : undefined;
+  const length = longCommandSentence(command.command);
+  const explanation = hasWords(command.explanation) ? command.explanation : null;
   const blockedSentence = allowBlockedSentence({
     isChatBusy,
-    hasExplanation: command.explanation !== null,
+    hasExplanation: explanation !== null,
     isCommandCut,
   });
 
@@ -79,7 +92,7 @@ export function CommandCard(props: CommandCardProps) {
         {kind === 'waiting' && place.count > 1 && <PlaceAmongWaiting {...place} />}
       </div>
       <Explanation
-        text={command.explanation}
+        text={explanation}
         state={props.explanation}
         commandIs="below"
         onAskAgain={askAgain}
@@ -97,12 +110,17 @@ export function CommandCard(props: CommandCardProps) {
           {reason}
         </p>
       )}
-      {command.warning !== null && (
+      {hasWarning && (
         <p id={warningId} className="command-card-warning">
           <AlertMark />
           <span className="command-card-words">
             {command.warning}. It could stop or change that service, and this page may depend on it.
           </span>
+        </p>
+      )}
+      {kind === 'waiting' && length !== undefined && (
+        <p id={lengthId} className="command-card-length">
+          {length}
         </p>
       )}
       {kind === 'waiting' && (
@@ -113,7 +131,7 @@ export function CommandCard(props: CommandCardProps) {
           rowSentence={blockedSentence}
           pending={pending}
           // A browser passes over the id of a part that is not there.
-          describedBy={`${reasonId} ${warningId}`}
+          describedBy={`${reasonId} ${warningId} ${lengthId}`}
           onDecide={props.onDecide}
         />
       )}
@@ -123,7 +141,8 @@ export function CommandCard(props: CommandCardProps) {
         </p>
       )}
       {notice !== undefined && (
-        <p className="command-card-notice" role="alert">
+        // Another notice is a new element, so it is told, fades in and comes into view as well.
+        <p key={notice} ref={bringIntoView} className="command-card-notice" role="alert">
           <AlertMark />
           <span className="command-card-words">{notice}</span>
         </p>

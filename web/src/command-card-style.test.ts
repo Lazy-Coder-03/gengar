@@ -57,6 +57,26 @@ test('the warning and the notice are in danger', () => {
   expect(declared(waiting, '.command-card-warning')).toContain('font-weight: 500;');
 });
 
+// Its height is there from the first frame, so nothing is uncovered.
+test('a notice fades in on both cards', () => {
+  expect(declared(waiting, '.command-card-notice')).toContain(
+    'animation: command-card-fade var(--motion-feedback);',
+  );
+  expect(declared(decided, '.decided-command-notice')).toContain(
+    'animation: decided-command-fade var(--motion-feedback);',
+  );
+});
+
+test('what was decided comes into view with its notice', () => {
+  expect(declared(decided, '.decided-command-notice')).toContain(
+    'scroll-margin-top: calc(4.5rem + var(--space-12));',
+  );
+});
+
+test('the length of the command is quiet', () => {
+  expect(declared(waiting, '.command-card-length')).toContain('color: var(--color-text-muted);');
+});
+
 test('what was decided is heavier than what came of it, and its warning is quiet', () => {
   expect(declared(decided, '.decided-command-heading')).toContain('font: var(--font-body);');
   expect(declared(decided, '.decided-command-decision')).toContain('font-weight: 700;');

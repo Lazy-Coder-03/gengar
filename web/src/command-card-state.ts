@@ -14,6 +14,11 @@ export function waitingCommands(messages: ShownMessage[]): Command[] {
   return commands.filter((command) => cardKind(command) === 'waiting');
 }
 
+/** Whether there is anything to read in a text of the server, which can be missing or blank. */
+export function hasWords(text: string | null | undefined): text is string {
+  return Boolean(text?.trim());
+}
+
 type AllowInput = { isChatBusy: boolean; hasExplanation: boolean; isCommandCut: boolean };
 
 /** Why Allow cannot be pressed, or nothing when it can. */
@@ -24,7 +29,8 @@ export function allowBlockedSentence(input: AllowInput): string | undefined {
   return undefined;
 }
 
-export function whyItWaits(waitsBecause: string | null): string | undefined {
+/** Why a command waits. The warning of a protected service is on the card, unless it is missing. */
+export function whyItWaits(waitsBecause: string | null, hasWarning = true): string | undefined {
   switch (waitsBecause) {
     case 'delete':
       return 'It waits because it may delete files or lose work. It may do more than that.';
@@ -34,7 +40,9 @@ export function whyItWaits(waitsBecause: string | null): string | undefined {
       return 'It waits because it asks for administrator rights. It may do more than that.';
     case 'asked_by_agent':
       return 'It waits because Gengar’s own check left the decision to you.';
-    case 'protected_service': // the card's warning says it
+    case 'protected_service':
+      if (!hasWarning) return 'It waits for your decision.';
+      return 'It may do more than the warning below names.';
     case null:
       return undefined;
     default:
@@ -42,8 +50,21 @@ export function whyItWaits(waitsBecause: string | null): string | undefined {
   }
 }
 
+// As many as a waiting card shows before it cuts the command.
+const LINES_SHOWN = 12;
+
+/**
+ * Said beside the buttons of a long command: they can stand far below its first lines, and once it
+ * is shown whole nothing else there tells its length.
+ */
+export function longCommandSentence(command: string): string | undefined {
+  const lines = command.replace(/\n$/, '').split('\n').length;
+  if (lines <= LINES_SHOWN) return undefined;
+  return `The command has ${new Intl.NumberFormat('en-US').format(lines)} lines.`;
+}
+
 export function timeLimit(timeout: number | null): string | undefined {
-  if (timeout === null) return undefined;
+  if (typeof timeout !== 'number') return undefined;
   if (!Number.isInteger(timeout) || timeout < 1000) return timeLimitIn('millisecond', timeout);
   if (timeout >= 120_000 && timeout % 60_000 === 0) return timeLimitIn('minute', timeout / 60_000);
   return timeLimitIn('second', timeout / 1000);

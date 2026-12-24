@@ -13,6 +13,7 @@
 }
 
 .decided-command-heading,
+.decided-command-notice,
 .decided-command-sentence,
 .decided-command-warning {
   margin: 0;
@@ -25,6 +26,12 @@
 
 .decided-command-decision {
   font-weight: 700;
+}
+
+/* When it is brought into view, up to three lines of what was decided come with it. */
+.decided-command-notice {
+  scroll-margin-top: calc(4.5rem + var(--space-12));
+  animation: decided-command-fade var(--motion-feedback);
 }
 
 /* The decision is made, so it only tells. */

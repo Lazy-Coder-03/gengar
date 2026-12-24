@@ -9,6 +9,7 @@ const ROW_HEIGHT = 20;
 const onDecide = vi.fn();
 const onAskExplanation = vi.fn();
 const onShowWholeCommand = vi.fn();
+const scrollIntoView = vi.fn();
 
 // jsdom has no layout: each line of a command is one row, and a box shows as many as it is given.
 function heightOf(element: HTMLElement) {
@@ -22,6 +23,8 @@ beforeEach(() => {
   onAskExplanation.mockReset();
   onShowWholeCommand.mockReset();
   vi.useFakeTimers();
+  scrollIntoView.mockReset();
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -38,6 +41,7 @@ beforeEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   };
 });
 
@@ -187,8 +191,12 @@ test('a protected service is warned of before the buttons', () => {
   expect(warning.textContent).toBe(PRINTER_WARNING);
   expect(warning.querySelector('svg')).not.toBeNull();
   expect(warning.nextElementSibling?.className).toBe('decision-buttons');
-  expect(descriptionOf('Allow')).toEqual([PRINTER_WARNING]);
-  expect(descriptionOf('Deny')).toEqual([PRINTER_WARNING]);
+  for (const name of ['Deny', 'Allow']) {
+    expect(descriptionOf(name)).toEqual([
+      'It may do more than the warning below names.',
+      PRINTER_WARNING,
+    ]);
+  }
 });
 
 test('the buttons are described by the reason, the warning and why Allow waits', () => {
@@ -226,6 +234,13 @@ test.each<[string, ExplanationState | undefined]>([
   expectAllowCounts();
 });
 
+test.each(['', ' \n '])('Allow waits for the explanation: one without words, %j', (text) => {
+  render(card({ explanation: text }));
+  expect(screen.getByText('The explanation is on its way.')).toBeTruthy();
+  expect(document.body.textContent).not.toContain('Written by a small model.');
+  expectAllowWaits('You can allow it once there is an explanation.');
+});
+
 test.each<ExplanationState>([
   { kind: 'none' },
   { kind: 'no-answer' },
@@ -255,6 +270,47 @@ test('Allow waits until the whole command is shown: a box without a size counts 
 // Markup alone runs no effect, so nothing has measured the box.
 test('Allow waits until the whole command is shown: it starts as cut', () => {
   expect(renderToStaticMarkup(card())).toContain('Show the whole command before you allow it.');
+});
+
+test('a long command says how long it is beside the buttons', () => {
+  const { rerender } = render(card({ ...PRINTER, command: LONG_COMMAND }));
+  const expectLength = () => {
+    const sentence = screen.getByText('The command has 13 lines.');
+    expect(sentence.previousElementSibling?.className).toBe('command-card-warning');
+    expect(sentence.nextElementSibling?.className).toBe('decision-buttons');
+    for (const name of ['Deny', 'Allow']) {
+      expect(descriptionOf(name)).toContain('The command has 13 lines.');
+    }
+  };
+  expectLength();
+  rerender(card({ ...PRINTER, command: LONG_COMMAND }, { isCommandWhole: true }));
+  expectLength();
+  rerender(card({ command: 'ls notes' }));
+  expect(screen.queryByText(/The command has/)).toBeNull();
+});
+
+// As a server that sends less than this page expects.
+test.each(['', '  ', null, undefined])('a missing warning leaves its part out: %j', (warning) => {
+  const missing = { warning, timeout: undefined } as unknown as Partial<Command>;
+  render(card({ ...PRINTER, ...missing }));
+  expect(document.querySelector('.command-card-warning')).toBeNull();
+  expect(document.querySelector('svg')).toBeNull();
+  expect(document.body.textContent).not.toContain('Time limit');
+  expect(descriptionOf('Allow')).toEqual(['It waits for your decision.']);
+});
+
+test('a notice is brought into view', () => {
+  const { rerender } = render(card({}, { pending: 'allow' }));
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  rerender(card({}, { notice: 'Not allowed. The command still waits.' }));
+  const first = screen.getByRole('alert');
+  expect(scrollIntoView.mock.contexts).toEqual([first]);
+  expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]]);
+  // Later drawings leave the list where the owner scrolled it.
+  rerender(card({}, { notice: 'Not allowed. The command still waits.', isChatBusy: true }));
+  expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  rerender(card({}, { notice: 'Not denied. The command still waits.' }));
+  expect(scrollIntoView).toHaveBeenCalledTimes(2);
 });
 
 test('Deny is offered at once', () => {
@@ -291,12 +347,14 @@ test('a command that cannot run has no buttons', () => {
     'It lists the files.Written by a small model. It can be wrong: what counts is the command below.',
     'ls notes',
     'Time limit: 90 seconds',
-    'It waits because it asks for administrator rights. It may do more than that.',
     PRINTER_WARNING,
     'Gengar has no sudo helper yet, so this command cannot be allowed. It has not run.',
   ]);
   expect(screen.queryAllByRole('button')).toHaveLength(0);
   expect(document.querySelector('.decision-buttons')).toBeNull();
+  // Its length belongs to the buttons.
+  render(card({ ...CANNOT_RUN, command: LONG_COMMAND }));
+  expect(screen.queryByText(/The command has/)).toBeNull();
 });
 
 test.each(['allowed', 'denied', 'used', 'something new'])(

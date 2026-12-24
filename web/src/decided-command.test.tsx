@@ -5,6 +5,7 @@ import type { Command, ToolCall } from './types.ts';
 
 const ROW_HEIGHT = 20;
 const onShowWholeCommand = vi.fn();
+const scrollIntoView = vi.fn();
 
 // jsdom has no layout: each line of a command is one row, and a box shows as many as it is given.
 function heightOf(element: HTMLElement) {
@@ -15,6 +16,8 @@ function heightOf(element: HTMLElement) {
 
 beforeEach(() => {
   onShowWholeCommand.mockReset();
+  scrollIntoView.mockReset();
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
   vi.useFakeTimers({ now: new Date(2026, 11, 25, 15, 0) });
   vi.stubGlobal(
     'ResizeObserver',
@@ -32,6 +35,7 @@ beforeEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   };
 });
 
@@ -211,6 +215,30 @@ test('a decided card keeps the time limit and the warning', () => {
     'ExplanationShow',
   ]);
   expect(document.querySelector('svg')).toBeNull();
+});
+
+// As a server that sends less than this page expects.
+test.each(['', '  ', undefined])('a missing warning leaves its part out: %j', (warning) => {
+  const missing = { warning, explanation: warning, timeout: undefined };
+  render(card(missing as unknown as Partial<Command>));
+  const parts = [...screen.getByRole('group').children].map((part) => part.textContent);
+  expect(parts).toEqual([`${ALLOWED} ${NOT_KNOWN}`, 'ls notes']);
+});
+
+test('a decided card can take the focus', () => {
+  render(card({}));
+  const group = screen.getByRole('group');
+  group.focus();
+  expect(document.activeElement).toBe(group);
+  expect(group.tabIndex).toBe(-1);
+});
+
+test('a notice is brought into view', () => {
+  const { rerender } = render(card({}));
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  rerender(card({}, { notice: 'This had already been decided.' }));
+  expect(scrollIntoView.mock.contexts).toEqual([screen.getByRole('alert')]);
+  expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]]);
 });
 
 test('a notice stands directly under the line and is told', () => {

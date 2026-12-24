@@ -40,6 +40,16 @@ function isOutOfSight(button: HTMLElement) {
   return middle < list.top || middle > list.bottom;
 }
 
+const BRINGS_INTO_VIEW = 'gengar-brings-into-view';
+
+// Shows an element that has just come. Decision buttons that this moves wait again: without the
+// event they would take it for a scroll of the owner.
+export function bringIntoView(element: HTMLElement | null) {
+  if (!element) return;
+  document.dispatchEvent(new Event(BRINGS_INTO_VIEW));
+  element.scrollIntoView({ block: 'nearest' });
+}
+
 // Calls `restartIfMoved` whenever the button may have moved, until the signal.
 function followMoves(
   button: HTMLElement,
@@ -71,6 +81,7 @@ function followMoves(
   document.addEventListener('scroll', handleScroll, { capture: true, signal });
   // A button such as "Go to latest" scrolls the list without a change of any size.
   document.addEventListener('click', notePageChange, { capture: true, signal });
+  document.addEventListener(BRINGS_INTO_VIEW, notePageChange, { signal });
   // What slides in changes no size and scrolls nothing, so only the end of its movement tells.
   document.addEventListener('animationend', () => restartIfMoved(false), { signal });
   document.addEventListener('transitionend', () => restartIfMoved(false), { signal });
