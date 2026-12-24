@@ -33,15 +33,15 @@ test('only the middle band scrolls', () => {
   expect(declared('.delete-question')).toContain('overflow-y: auto;');
 });
 
-test('the name stays in sight where the question scrolls, and takes half the screen at most', () => {
-  const heading = declared('.delete-question-heading');
-  expect(heading).toContain('position: sticky;');
-  expect(heading).toContain('top: calc(-1 * var(--space-16));');
+test('the name and the start stay in sight where the question scrolls, and take half the screen at most', () => {
+  const head = declared('.delete-question-head');
+  expect(head).toContain('position: sticky;');
+  expect(head).toContain('top: calc(-1 * var(--space-16));');
   // The sentences go by under it.
-  expect(heading).toContain('background: var(--color-surface);');
+  expect(head).toContain('background: var(--color-surface);');
   // A higher one would cover them for as long as they are there. The rest of its name scrolls.
-  expect(heading).toContain('max-height: 50dvh;');
-  expect(heading).toContain('overflow-y: auto;');
+  expect(head).toContain('max-height: 50dvh;');
+  expect(head).toContain('overflow-y: auto;');
 });
 
 test('an empty middle band shows nothing', () => {

@@ -19,7 +19,7 @@ import {
 import { useChatAddress } from './chat-address.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.tsx';
-import { chatName, firstWordsOf, ownName } from './chat-name.ts';
+import { chatName, firstWordsOf, nameKey, ownName } from './chat-name.ts';
 import { DeleteQuestion } from './delete-question.tsx';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
@@ -279,25 +279,36 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     });
   }
 
+  /** Once, as the question opens, and not with each new list, so that the question stands still. */
+  function startToTell(openedMenu: ChatMenuState) {
+    const { chat: menuChat } = openedMenu;
+    const everyChat = [...list.chats, ...list.archivedChats];
+    const listed = everyChat.find(({ id }) => id === menuChat.id);
+    // A list that came after the menu was opened can name the chat in another way.
+    const keys = [nameKey(openedMenu.ownName)];
+    if (listed) keys.push(nameKey(ownName(listed)));
+    const otherChats = everyChat.filter(({ id }) => id !== menuChat.id);
+    const isNameShared = otherChats.some((other) => keys.includes(nameKey(ownName(other))));
+    // The list may have lost the chat since the menu was opened, or have it only since then.
+    const createdAt = openedMenu.createdAt ?? listed?.createdAt;
+    return isNameShared && createdAt ? startSentenceOf(createdAt) : undefined;
+  }
+
   function askToDelete(openedMenu: ChatMenuState) {
     // The open question would go on under another chat's name.
     if (askedChatId !== undefined) return;
-    const { chat, createdAt, tellDeleted } = openedMenu;
-    const otherChats = [...list.chats, ...list.archivedChats].filter(({ id }) => id !== chat.id);
-    const isNameShared = otherChats.some((other) => ownName(other) === openedMenu.ownName);
-    // Once and not with each new list, so that the question stands still.
-    const startSentence = isNameShared && createdAt ? startSentenceOf(createdAt) : undefined;
+    const { chat: menuChat, tellDeleted } = openedMenu;
     setAsked({
       ownName: openedMenu.ownName,
-      startSentence,
+      startSentence: startToTell(openedMenu),
       tellDeleted,
       wasDrawerOpen: isDrawerOpen,
     });
     // The page's line may have told of the delete before, and the same words are not heard again.
     say('');
     setDeletedChat(undefined);
-    whatElseGoes.startAnew(drafts.read(chat.id).text.trim() !== '');
-    deletion.ask(chat.id);
+    whatElseGoes.startAnew(drafts.read(menuChat.id).text.trim() !== '');
+    deletion.ask(menuChat.id);
   }
 
   function confirmDelete() {
@@ -402,9 +413,6 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     );
   }
 
-  const questionSentences = [...whatElseGoes.sentences];
-  if (asked?.startSentence) questionSentences.unshift(asked.startSentence);
-
   // An archived chat is in no row of the main list, but it still opens by its address.
   const listedNow = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
   const listedChat = useLastListed(chatId, listedNow);
@@ -493,7 +501,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       <DeleteQuestion
         open={askedChatId !== undefined}
         name={asked?.ownName}
-        extraSentences={questionSentences}
+        startSentence={asked?.startSentence}
+        extraSentences={whatElseGoes.sentences}
         // The page is about to load anew, so it does not say that the delete failed.
         phase={login.isReloading && deletion.phase === 'failed' ? 'deleting' : deletion.phase}
         failureSentence={deletion.failureSentence}
@@ -752,7 +761,9 @@ function startSentenceOf(createdAt: string) {
   const day = new Intl.DateTimeFormat(undefined, dayOptions).format(created);
   const timeOptions: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' };
   const time = new Intl.DateTimeFormat(undefined, timeOptions).format(created);
-  return `This chat was started on ${day} at ${time}.`;
+  // No line ends between the digits and AM or PM.
+  const unbrokenTime = time.replaceAll(' ', '\u00a0');
+  return `This chat was started on ${day} at ${unbrokenTime}.`;
 }
 
 /** The page has one status line. What the page says stands in it until the chat says something else. */

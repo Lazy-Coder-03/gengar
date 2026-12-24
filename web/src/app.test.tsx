@@ -4089,7 +4089,16 @@ test('a question kept after a delete still finds a place for the focus', async (
   expect(document.activeElement).toBe(messageList());
 });
 
-const DATE_SENTENCE = /This chat was started on/;
+/** The sentence under the name that says when the chat was started. */
+function startInQuestion() {
+  return questionDialog()?.querySelector('.delete-question-head p')?.textContent;
+}
+
+/** The menu button of one row of the column, where names do not tell the rows apart. */
+function menuInColumnOf(address: string) {
+  const row = document.querySelector(`.frame-column a[href="${address}"]`)?.closest('li');
+  return row?.querySelector('.chat-menu-button') as HTMLElement;
+}
 
 /** `Build a kite` as it was started then, and another chat of that name. */
 function kitesOf(startedAt: Date, twinArchivedAt: string | null): ChatSummary[] {
@@ -4117,23 +4126,24 @@ test.each<[string, string, Date, string | null, Intl.DateTimeFormatOptions]>([
     if (from === 'the bar') await askToDelete();
     else {
       hasOpenedMenu = true;
-      const row = document.querySelector('.frame-column a[href="/chats/2"]')?.closest('li');
-      await press(
-        within(row as HTMLElement).getByRole('button', { name: 'Menu for Build a kite' }),
-      );
+      await press(menuInColumnOf('/chats/2'));
       await waitForButton();
       const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
       await press(menu.getByRole('button', { name: 'Delete' }));
     }
     const day = formatted(startedAt, { day: 'numeric', month: 'long', ...yearOption });
-    const time = formatted(startedAt, { hour: 'numeric', minute: '2-digit' });
+    // The time does not break between its digits and AM or PM.
+    const time = formatted(startedAt, { hour: 'numeric', minute: '2-digit' }).replace(
+      ' ',
+      '\u00a0',
+    );
     const sentence = `This chat was started on ${day} at ${time}.`;
-    expect(isToldInQuestion(sentence)).toBe(true);
+    expect(startInQuestion()).toBe(sentence);
 
     // It stands, though the other chat goes and this one gets a name of its own meanwhile.
     api.listChats.mockResolvedValue(ok([{ ...(kites[0] as ChatSummary), title: 'Kite plans' }]));
     await lookAtPage();
-    expect(isToldInQuestion(sentence)).toBe(true);
+    expect(startInQuestion()).toBe(sentence);
   },
 );
 
@@ -4142,12 +4152,55 @@ test.each(['its row', 'the bar'])('a name of its own brings no date: from %s', a
   await openPage('/chats/2');
   if (from === 'the bar') await askToDelete();
   else await actFromRow(column(), 'Build a kite', 'Delete');
-  expect(question().queryByText(DATE_SENTENCE)).toBeNull();
+  expect(startInQuestion()).toBeUndefined();
 
   // Nor does one come with a list that brings another chat of that name.
   api.listChats.mockResolvedValue(ok([...chats, { ...kite, id: '6' }]));
   await lookAtPage();
-  expect(question().queryByText(DATE_SENTENCE)).toBeNull();
+  expect(startInQuestion()).toBeUndefined();
+});
+
+test('a name that only looks the same brings the date', async () => {
+  isDesktop = true;
+  api.listChats.mockResolvedValue(ok([...chats, { ...bench, title: 'build  a ki\u200bte ' }]));
+  await openPage('/chats/1');
+  await actFromRow(column(), 'Build a kite', 'Delete');
+  expect(startInQuestion()).toContain('This chat was started on');
+  // The name itself is shown as it is.
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Build a kite”?');
+});
+
+test.each([
+  ['the first words', 'Build a kite', null],
+  ['a title the page did not know yet', 'Build a kite', 'Kite plans'],
+])('the bar tells the date of a list that came after its menu: %s', async (_, words, title) => {
+  api.readChat.mockResolvedValue(ok([message('user', words)]));
+  const answerList = holdNext(api.listChats);
+  // React's development mode reads the list twice, and only the last answer counts.
+  const answerLastList = holdNext(api.listChats);
+  await openPage('/chats/2');
+  const menu = await openMenu();
+  const twins = [kite, { ...kite, id: '6' }].map((one) => ({ ...one, title }));
+  await answerList(ok(twins));
+  await answerLastList(ok(twins));
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Build a kite”?');
+  expect(startInQuestion()).toContain('This chat was started on');
+});
+
+test('a chat that left the list under its open menu still has its date', async () => {
+  isDesktop = true;
+  const twin = { ...kite, id: '6', title: 'Build a kite', createdAt: '2020-03-04T09:30:00.000Z' };
+  api.listChats.mockResolvedValue(ok([...chats, twin]));
+  await openPage('/chats/1');
+  hasOpenedMenu = true;
+  await press(menuInColumnOf('/chats/6'));
+  await waitForButton();
+  api.listChats.mockResolvedValue(ok(chats));
+  await lookAtPage();
+  const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  expect(startInQuestion()).toContain('2020');
 });
 
 test('a second delete is told by the page too', async () => {

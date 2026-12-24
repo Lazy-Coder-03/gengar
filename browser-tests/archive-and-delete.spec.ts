@@ -492,3 +492,42 @@ test('the open chat is deleted from the Archived view, which stays', async ({ pa
   await expect(page.getByText(ARCHIVED_HERE)).toHaveCount(0);
   expect((await request.get(`/api/chats/${chatId}`)).status()).toBe(404);
 });
+
+test('the start of one of two chats of one name stays in sight on a low screen', async ({
+  page,
+  request,
+}) => {
+  test.skip(test.info().project.name !== 'phone', 'A desktop has more room');
+  const name = 'Clear the brambles behind the shed and burn what is dry';
+  await makeChat(request, name);
+  const chatId = await makeChat(request, name);
+  await page.setViewportSize({ width: 390, height: 320 });
+  await page.goto(`/chats/${chatId}`);
+  await expect(page.locator(`a[href="/chats/${chatId}"]`)).toHaveCount(2);
+  const menu = await openBarMenu(page);
+  await menu.getByRole('button', { name: 'Delete' }).tap();
+  const question = page.getByRole('alertdialog', { name: `Delete “${name}”?` });
+  await expect(question).toBeVisible();
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+
+  // It opens at its end, where the buttons are.
+  expect(await question.evaluate((dialog) => dialog.scrollTop)).toBeGreaterThan(0);
+  const start = question.getByText('This chat was started on');
+  const heading = await placeOf(question.getByRole('heading'));
+  const box = await start.boundingBox();
+  const frame = await question.boundingBox();
+  if (!box || !frame) throw new Error('The question is not drawn');
+  expect(box.y).toBeGreaterThanOrEqual(heading.bottom);
+  expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height);
+  // Nothing covers it, and its block does not cut it off.
+  for (const y of [box.y + 1, box.y + box.height - 1]) {
+    const isSeen = await start.evaluate(
+      (element, at) => document.elementFromPoint(at.x, at.y) === element,
+      { x: box.x + 5, y },
+    );
+    expect(isSeen).toBe(true);
+  }
+  await expect(question).toHaveAccessibleDescription(/^This chat was started on/);
+  await question.getByRole('button', { name: 'Keep' }).tap();
+  await expect(question).toBeHidden();
+});

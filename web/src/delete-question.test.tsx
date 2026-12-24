@@ -163,6 +163,29 @@ test('the sentences are the description', () => {
   expect(sentences.at(-1)?.querySelector('svg')).not.toBeNull();
 });
 
+const STARTED = 'This chat was started on 3 January at 14:05.';
+
+test('the start of the chat stands under its name, and is described first', () => {
+  openQuestion({ startSentence: STARTED, extraSentences: ['The text goes too.'] });
+  const head = question().querySelector('.delete-question-head') as HTMLElement;
+  expect(Array.from(head.children, (part) => part.textContent)).toEqual([
+    'Delete “Kite plans”?',
+    STARTED,
+  ]);
+  const ids = question().getAttribute('aria-describedby')?.split(' ') ?? [];
+  const described = ids.map((id) => document.getElementById(id)?.textContent);
+  expect(described).toHaveLength(2);
+  expect(described[0]).toBe(STARTED);
+  expect(described[1]).toMatch(/^Its messages, files, steps and commands/);
+  expect(described[1]).not.toContain(STARTED);
+});
+
+test('without a start the name stands alone', () => {
+  openQuestion();
+  expect(question().querySelector('.delete-question-head')?.children).toHaveLength(1);
+  expect(question().getAttribute('aria-describedby')).not.toContain(' ');
+});
+
 const REPLY_STOPS = 'The reply that is running is stopped first.';
 const TEXT_GOES = 'The text goes too.';
 
