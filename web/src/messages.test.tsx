@@ -289,6 +289,16 @@ test('a missing chat says so and offers "New chat"', () => {
   expect(onNewChat).toHaveBeenCalledTimes(1);
 });
 
+test('a deleted chat says so and offers New chat', () => {
+  const onNewChat = vi.fn();
+  const { container } = render(
+    <ChatState state="deleted" onRetry={() => {}} onNewChat={onNewChat} />,
+  );
+  expect(container.textContent).toBe('This chat was deleted.New chat');
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+  expect(onNewChat).toHaveBeenCalledTimes(1);
+});
+
 // Each of these buttons leaves the page on its press and would take the focus with it.
 test.each([
   [

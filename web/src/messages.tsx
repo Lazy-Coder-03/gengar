@@ -136,7 +136,7 @@ function SkeletonMessages() {
 }
 
 type ChatStateProps = {
-  state: 'new' | 'loading' | 'not-loaded' | 'missing';
+  state: 'new' | 'loading' | 'not-loaded' | 'missing' | 'deleted';
   onRetry(): void;
   onNewChat(): void;
 };
@@ -162,9 +162,10 @@ export function ChatState({ state, onRetry, onNewChat }: ChatStateProps) {
       </>
     );
   }
+  const sentence = state === 'deleted' ? 'This chat was deleted.' : 'This chat does not exist.';
   return (
     <>
-      <p className="messages-missing">This chat does not exist.</p>
+      <p className="messages-missing">{sentence}</p>
       <NewChatButton onNewChat={onNewChat} />
     </>
   );

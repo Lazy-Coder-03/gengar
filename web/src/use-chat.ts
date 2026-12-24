@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { isChatGone } from './api.ts';
 import { cardKind, waitingCommands } from './command-card-state.ts';
 import { joinDrafts, withoutArrived } from './drafts.ts';
 import type {
@@ -33,6 +34,7 @@ const REPLY_RUNNING = 'Not sent: this chat has a reply running. Your message is 
 const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
 const PART_ARRIVED =
   'Not sent: a part of this message had already arrived. Only the rest is still here. Press Send to send it.';
+const DELETED = 'This chat was deleted.';
 const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try again.';
 
 const DECISION_UNKNOWN =
@@ -65,7 +67,8 @@ type SentDecisions = Map<
 >;
 
 type Screen = {
-  state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing';
+  // A chat that is gone was deleted when it had loaded in this stay, and is missing otherwise.
+  state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing' | 'deleted';
   messages: ShownMessage[];
   // A message that was not sent and its reply, for as long as they fade out.
   takenBack: ShownMessage[];
@@ -124,12 +127,14 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     ...screen,
     chatKey: visit.chatKey,
     canSend: canSend(screen),
+    isGone: isGone(screen),
     notice: tooLongNotice(screen.text) ?? screen.notice,
     sentCount,
     setText: visit.setText,
     send: visit.send,
     stop: visit.stop,
     retryLoad: visit.retryLoad,
+    readAgain: visit.readAgain,
     retryCommandRead: visit.retryCommandRead,
     decide: visit.decide,
   };
@@ -174,6 +179,8 @@ function createChatVisit(
   let takenBackTimer: ReturnType<typeof setTimeout> | undefined;
   // An answer counts only for the last load asked for.
   let loadNumber = 0;
+  // Something else on the page has said already that the chat is gone.
+  let isGoneTold = false;
   let lastSendIdTried: string | undefined;
   // Each text tried and not known to have arrived. Typed again, it is still the same message.
   const triedSendIds = new Map<string, string>();
@@ -243,10 +250,15 @@ function createChatVisit(
 
   async function load() {
     cancelLoad();
-    if (chatId === undefined) return;
+    if (chatId === undefined || isGone(screen)) return;
     const thisLoad = loadNumber;
     const loadedChatId = chatId;
     const answer = await api.readChat(loadedChatId);
+    // Also when it comes late or after the owner left: a chat that was deleted never comes back.
+    if (!answer.ok && isChatGone(answer.failure)) {
+      handleChatGone(loadedChatId);
+      return;
+    }
     if (thisLoad !== loadNumber) return;
     if (answer.ok) {
       showLoaded(loadedChatId, answer.value);
@@ -272,8 +284,13 @@ function createChatVisit(
     load();
   }
 
-  /** Loads what may have changed, also when the reply ends or a message is sent meanwhile. */
-  function readAgain() {
+  /**
+   * Loads what may have changed, also when the reply ends or a message is sent meanwhile. With
+   * `goneIsTold` a chat found gone is shown so and not announced.
+   */
+  function readAgain(goneIsTold = false) {
+    if (!isOnScreen) return;
+    if (goneIsTold) isGoneTold = true;
     mayMissChange = true;
     // A load would end the sending on the page. The answer to the message asks for one instead.
     if (screen.phase === 'sending') cancelLoad();
@@ -300,10 +317,6 @@ function createChatVisit(
   }
 
   function handleNotLoaded(failure: Failure) {
-    if (failure.kind === 'refused' && failure.status === 404) {
-      handleChatGone();
-      return;
-    }
     if (screen.state === 'loading') change({ state: 'failed' });
     giveUpCommandRead();
     showDecisionsUnknown();
@@ -316,19 +329,41 @@ function createChatVisit(
     else keepCheckingDecisions();
   }
 
-  function handleChatGone() {
-    if (draftKey === NEW_CHAT) {
-      forgetMadeChat();
+  /**
+   * Only for an answer that `isChatGone` proves, to a request for this very chat: the text not sent
+   * to it is removed for good. The new chat keeps its text.
+   */
+  function handleChatGone(goneChatId: string) {
+    const isNewChat = draftKey === NEW_CHAT;
+    // A first message on its way gets the same answer, and needs the chat's id until then.
+    if (isNewChat && screen.phase === 'sending') return;
+    drafts.clear(goneChatId);
+    drafts.forgetMadeChat(goneChatId);
+    if (isNewChat) {
+      untieNewChatFrom(goneChatId);
       return;
     }
+    // The new chat was tied to another chat before it became this one.
+    if (goneChatId !== chatId || isGone(screen)) return;
+
+    cancelLoad();
     stopFollowing();
     stopLookingForAll();
+    clearTimeout(takenBackTimer);
+    // Another tab that does not know yet may still write a text.
+    letDraftGo();
+    draft = { text: '' };
+    const wasLoaded = screen.state === 'loaded';
     change({
-      state: 'missing',
+      state: wasLoaded ? 'deleted' : 'missing',
       messages: [],
+      takenBack: [],
+      arrivingKeys: [],
+      text: '',
       phase: 'idle',
+      notice: undefined,
       connectionLost: false,
-      announcement: '',
+      announcement: wasLoaded && !isGoneTold ? DELETED : '',
       commandRead: 'none',
       decisions: {},
       commandNotices: {},
@@ -649,7 +684,7 @@ function createChatVisit(
 
   function setText(text: string) {
     // The box is empty while its text stands in the chat, and the draft still holds that text.
-    if (screen.phase === 'sending') return;
+    if (screen.phase === 'sending' || isGone(screen)) return;
     // A text tried before, unchanged or typed again, is still the same message.
     saveDraft({ text, sendId: triedSendIds.get(text), chatId: draft.chatId });
     change({ text, notice: undefined });
@@ -761,13 +796,19 @@ function createChatVisit(
     noteTried();
   }
 
-  function forgetMadeChat() {
-    if (chatId !== undefined) drafts.forgetMadeChat(chatId);
+  /** A sendId, of a part too, leads to the chat made for it, so only the words are left. */
+  function untieNewChatFrom(goneChatId: string) {
+    // A later stay or another tab may have kept another text there.
+    const stored = drafts.read(NEW_CHAT);
+    if (stored.chatId === goneChatId) {
+      if (stored.text === '') drafts.clear(NEW_CHAT);
+      else drafts.write(NEW_CHAT, { text: stored.text });
+    }
+    if (chatId !== goneChatId) return;
     chatId = undefined;
-    // A sendId, of a part too, leads to the chat made for it, which is gone.
     triedSendIds.clear();
     mayMissChange = false;
-    saveDraft({ text: draft.text });
+    draft = { text: draft.text };
   }
 
   // Sending
@@ -816,8 +857,10 @@ function createChatVisit(
     // The server knows a joined text by its own sendId only, and would store that part twice.
     if (draft.parts) {
       const read = await api.readChat(chatId);
+      // A load may tell during any of these requests that the chat is gone.
+      if (isGone(screen)) return;
       if (!read.ok) {
-        handleNotSent(read.failure, sendId);
+        handleNotSent(read.failure, sendId, chatId);
         return;
       }
       if (withoutArrived(draft, sendIdsOf(read.value)) !== draft) {
@@ -826,6 +869,7 @@ function createChatVisit(
       }
     }
     const answer = await api.sendMessage(chatId, text, sendId);
+    if (isGone(screen)) return;
     if (answer.ok) {
       handleAccepted(chatId, sendId, answer.value);
       return;
@@ -835,7 +879,7 @@ function createChatVisit(
       await handleConflict(chatId, refusalNotice(failure.sentence), sendId);
       return;
     }
-    handleNotSent(failure, sendId);
+    handleNotSent(failure, sendId, chatId);
   }
 
   /** The message stands in the chat from the press. The draft keeps it until the server has it. */
@@ -932,10 +976,12 @@ function createChatVisit(
     if (isNewChat) latestOptions.current.onChatCreated(sentTo);
   }
 
-  function handleNotSent(failure: Failure, sendId: string) {
+  /** `sentTo` is missing when no chat could be made for the message. */
+  function handleNotSent(failure: Failure, sendId: string, sentTo?: string) {
     takeBack(sendId);
+    if (sentTo !== undefined && isChatGone(failure)) handleChatGone(sentTo);
     // The draft is kept with its sendId, and is looked at when its chat opens again.
-    if (!isOnScreen) return;
+    if (!isOnScreen || isGone(screen)) return;
     if (failure.kind === 'login-ended') {
       giveUpCommandRead();
       keepCheckingDecisions();
@@ -949,10 +995,10 @@ function createChatVisit(
       load();
       return;
     }
-    if (failure.status === 404 && draftKey === NEW_CHAT) forgetMadeChat();
     change({ notice: refusalNotice(failure.sentence) });
     // A gateway may have lost the server's answer to a message that arrived.
-    if (failure.status >= 500 && chatId !== undefined) mayMissChange = true;
+    const isFromGateway = failure.status >= 500 || failure.status === 404;
+    if (isFromGateway && chatId !== undefined) mayMissChange = true;
     // Sending also ended the look for a message tried before.
     if (mayMissChange) load();
   }
@@ -961,6 +1007,11 @@ function createChatVisit(
   async function handleConflict(sentTo: string, notice: Notice, sendId: string) {
     const thisLoad = loadNumber;
     const answer = await api.readChat(sentTo);
+    if (isGone(screen)) return;
+    if (!answer.ok && isChatGone(answer.failure)) {
+      handleNotSent(answer.failure, sendId, sentTo);
+      return;
+    }
     const hasArrived = answer.ok && hasMessage(answer.value, sendId);
     if (hasArrived) {
       forgetSentText(sendId);
@@ -997,6 +1048,7 @@ function createChatVisit(
     send,
     stop,
     retryLoad,
+    readAgain,
     retryCommandRead,
     decide,
   };
@@ -1010,6 +1062,10 @@ function nextNewChatKey() {
 
 function isEmptyDraft({ text, chatId }: Draft) {
   return text === '' && chatId === undefined;
+}
+
+function isGone({ state }: Screen) {
+  return state === 'missing' || state === 'deleted';
 }
 
 function canSend({ state, phase, text }: Screen) {
