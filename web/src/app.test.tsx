@@ -358,6 +358,17 @@ test('a reply whose end was not saved offers a new chat', async () => {
   expect(document.activeElement).toBe(field());
 });
 
+test('a chat whose last reply was not saved takes the next message', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  act(() => stream('30').onFinished({ status: 'failed', error: 'The disk is full', saved: false }));
+  await waitForButton();
+  api.sendMessage.mockResolvedValue(ok('31'));
+  await sendText('For six people');
+  expect(api.sendMessage).toHaveBeenLastCalledWith('3', 'For six people', expect.any(String));
+  expect(field().value).toBe('');
+});
+
 test('a chat that did not load is loaded again by Try again', async () => {
   api.readChat.mockResolvedValue(noConnection);
   await openPage('/chats/1');
