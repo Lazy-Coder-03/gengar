@@ -212,19 +212,34 @@ test('a tap that did not take the focus leaves it where it is', () => {
   expect(document.activeElement).toBe(document.body);
 });
 
+// A mutation observer is called after the page has changed and before the browser paints it.
+function nextChange(container: HTMLElement) {
+  return new Promise<void>((resolve) => {
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(container, { childList: true, subtree: true });
+  });
+}
+
 test('a cut is told before paint', async () => {
   const onCutChange = vi.fn();
   const container = document.createElement('div');
-  // Outside `act` the effects run when a browser runs them. A mutation observer is called after the
-  // command is in the page and before the browser paints it.
-  const isInPage = new Promise<void>((resolve) => {
-    new MutationObserver(() => resolve()).observe(container, { childList: true });
-  });
+  // Outside `act` the effects run when a browser runs them.
   const root = createRoot(container);
-  root.render(box({ command: linesOf(13), onCutChange }));
-  await isInPage;
+  const isDrawn = nextChange(container);
+  root.render(box({ command: 'a'.repeat(13 * 40), onCutChange }));
+  await isDrawn;
   expect(onCutChange.mock.calls).toEqual([[true]]);
   expect(container.textContent).toContain('More follows below.');
+
+  const isDrawnAgain = nextChange(container);
+  charactersInRow = 80;
+  for (const observer of FakeResizeObserver.live) observer.callback();
+  await isDrawnAgain;
+  expect(container.textContent).not.toContain('More follows below.');
+  expect(onCutChange.mock.calls).toEqual([[true], [false]]);
   root.unmount();
 });
 
@@ -248,6 +263,14 @@ test('an unmeasured box counts as cut', () => {
   changeWidth(40);
   expect(saysThatMoreFollows()).toBe(false);
   expect(onCutChange.mock.calls).toEqual([[true], [false]]);
+});
+
+test('shown whole, a box is not cut even when it cannot be measured', () => {
+  charactersInRow = 0;
+  const onCutChange = vi.fn();
+  render(box({ command: 'ls', isWhole: true, onCutChange }));
+  expect(saysThatMoreFollows()).toBe(false);
+  expect(onCutChange.mock.calls).toEqual([[false]]);
 });
 
 test('a box that has left the page watches nothing', () => {
