@@ -581,3 +581,184 @@ test('settling leaves a move that is still asked for, and lets go of a failed on
   expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
   expect(ids(result.current.chats)).toEqual(['1', '2']);
 });
+
+/** The same numbers for the same seed (mulberry32). */
+function randomNumbers(seed: number) {
+  let state = seed;
+  return (below: number) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) % below;
+  };
+}
+
+type RequestOnItsWay = {
+  kind: 'list' | 'move' | 'message';
+  chatId?: string;
+  arrive(): void; // the server does what is asked, once
+  answer(): void;
+  lose(): void;
+};
+
+// The server handles a request at one moment between the press and the answer, which the test picks.
+function setUpServer() {
+  const chats = new Map(
+    [garden, gate, archived(shed), archived(chat('4', 'Oil the hinges'))].map((one) => [
+      one.id,
+      one,
+    ]),
+  );
+  const onItsWay: RequestOnItsWay[] = [];
+
+  function send<Value>(
+    kind: RequestOnItsWay['kind'],
+    handle: () => Answer<Value>,
+    chatId?: string,
+  ): Promise<Answer<Value>> {
+    return new Promise((resolve) => {
+      let handled: Answer<Value> | undefined;
+      const arrive = () => {
+        handled ??= handle();
+        return handled;
+      };
+      const answer = () => resolve(arrive());
+      onItsWay.push({ kind, chatId, arrive, answer, lose: () => resolve(lost) });
+    });
+  }
+
+  function change(chatId: string, isArchived: boolean): Answer<undefined> {
+    const before = chats.get(chatId);
+    if (!before) return noSuchChat;
+    chats.set(chatId, isArchived ? archived(before) : { ...before, archivedAt: null });
+    return done;
+  }
+
+  const api = {
+    listChats: () => send('list', () => loaded(...chats.values())),
+    archiveChat: (id: string) => send('move', () => change(id, true), id),
+    unarchiveChat: (id: string) => send('move', () => change(id, false), id),
+  } as unknown as Api;
+  const sendMessage = (id: string) => send('message', () => change(id, false), id);
+  return { api, chats, onItsWay, change, sendMessage };
+}
+
+/**
+ * With `elsewhere`, other tabs change chats too, and a request whose answer was lost can reach the
+ * server late. The page learns of both when it is seen again, so it is seen again at the end.
+ */
+async function playInRandomOrder(seed: number, elsewhere: boolean) {
+  const random = randomNumbers(seed);
+  const server = setUpServer();
+  const { chats, onItsWay } = server;
+  const late: RequestOnItsWay[] = [];
+  const { result, unmount } = renderHook(() => useLoadedChats(server.api, () => {}));
+  const note = `seed ${seed}`;
+
+  function listsNow() {
+    return { main: ids(result.current.chats), archive: ids(result.current.archivedChats) };
+  }
+
+  function take(): RequestOnItsWay | undefined {
+    return onItsWay.splice(random(onItsWay.length || 1), 1)[0];
+  }
+
+  async function answerAll() {
+    while (onItsWay.length > 0) await act(async () => take()?.answer());
+  }
+
+  async function sendMessage(chatId: string) {
+    const answer = await server.sendMessage(chatId);
+    if (answer.ok) result.current.reload();
+  }
+
+  function leaveAndReturn() {
+    // The answers of the lists that were asked for never come.
+    const others = onItsWay.filter(({ kind }) => kind !== 'list');
+    onItsWay.splice(0, onItsWay.length, ...others);
+    see('hidden');
+    see('visible');
+  }
+
+  function doSomething() {
+    const chatId = String(1 + random(4));
+    const choice = random(elsewhere ? 15 : 13);
+    if (choice < 2) result.current.archive(chatId);
+    else if (choice < 4) result.current.putBack(chatId);
+    else if (choice < 5) result.current.reload();
+    else if (choice < 6) result.current.settleMoves();
+    else if (choice < 7) leaveAndReturn();
+    else if (choice < 8) sendMessage(chatId);
+    else if (choice < 9) onItsWay[random(onItsWay.length || 1)]?.arrive();
+    else if (choice < 12) take()?.answer();
+    else if (choice < 13) loseOne();
+    else if (choice < 14) server.change(chatId, random(2) === 0);
+    else if (random(4) === 0) chats.delete(chatId);
+  }
+
+  function loseOne() {
+    const request = take();
+    if (!request) return;
+    // The chat's own visit takes care of a message whose answer was lost.
+    if (request.kind === 'message') return request.answer();
+    request.lose();
+    if (elsewhere) late.push(request);
+  }
+
+  for (let step = 0; step < 40; step += 1) {
+    const before = { ...listsNow(), moves: result.current.moves };
+    await act(async () => doSomething());
+    const { main, archive } = listsNow();
+    const { moves } = result.current;
+
+    const asked = onItsWay.filter(({ kind }) => kind === 'move').map(({ chatId }) => chatId);
+    const asking = Object.keys(moves).filter((chatId) => moves[chatId]?.step === 'asking');
+    expect(asked.toSorted(), note).toEqual(asking.toSorted());
+    // A chat with a move stays in the list it was in, and no chat is in both.
+    const held = Object.keys(moves).filter((chatId) => before.moves[chatId]);
+    expect(
+      main.filter((id) => held.includes(id) && before.archive.includes(id)),
+      note,
+    ).toEqual([]);
+    expect(
+      archive.filter((id) => held.includes(id) && before.main.includes(id)),
+      note,
+    ).toEqual([]);
+    const wereListed = [...before.main, ...before.archive].filter((id) => held.includes(id));
+    expect([...main, ...archive], note).toEqual(expect.arrayContaining(wereListed));
+    expect(
+      main.filter((id) => archive.includes(id)),
+      note,
+    ).toEqual([]);
+  }
+
+  await answerAll();
+  for (const request of late) request.arrive();
+  if (elsewhere) act(leaveAndReturn);
+  // The owner presses Try again under the list.
+  else if (result.current.refreshFailed || result.current.status === 'failed') {
+    act(() => void result.current.reload());
+  }
+  await answerAll();
+
+  for (const [chatId, { act: wanted, step }] of Object.entries(result.current.moves)) {
+    const onServer = chats.get(chatId);
+    const isAsWanted = onServer && (onServer.archivedAt !== null) === (wanted === 'archive');
+    const expected = isAsWanted ? 'done' : 'failed';
+    expect(step, `${note}, chat ${chatId}`).toBe(onServer ? expected : 'gone');
+  }
+  act(() => result.current.settleMoves());
+  const onServer = [...chats.values()];
+  const { main, archive } = listsNow();
+  expect(main, note).toEqual(ids(onServer.filter(({ archivedAt }) => archivedAt === null)));
+  expect(archive, note).toEqual(ids(onServer.filter(({ archivedAt }) => archivedAt !== null)));
+  expect(result.current, note).toMatchObject({ status: 'loaded', moves: {} });
+  unmount();
+}
+
+test.each([
+  ['with this page alone', false],
+  ['with other tabs and late requests', true],
+])('page and server agree after any order of events, %s', async (_name, elsewhere) => {
+  for (let seed = 1; seed <= 100; seed += 1) await playInRandomOrder(seed, elsewhere);
+});
