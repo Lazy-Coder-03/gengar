@@ -15,6 +15,13 @@ export function createApi(): Api {
         sendId,
       }),
     stopReply: (replyId) => ask('POST', `/api/replies/${replyId}/stop`, () => undefined),
+    decideCommand: (commandId, decision) =>
+      ask(
+        'POST',
+        `/api/commands/${commandId}/decision`,
+        (answer) => (decision === 'allow' ? promised(answer, 'replyId') : undefined),
+        { decision },
+      ),
   };
 }
 

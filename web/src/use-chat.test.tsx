@@ -5,6 +5,7 @@ import type {
   Answer,
   ChatMessage,
   Command,
+  Decision,
   Draft,
   ReplyStreamListener,
   ToolCall,
@@ -68,6 +69,7 @@ function fakeServer() {
     createChat: fakeRoute<string>(),
     sendMessage: fakeRoute<string>(),
     stopReply: fakeRoute<undefined>(),
+    decideCommand: fakeRoute<string | undefined>(),
   };
 }
 
@@ -107,6 +109,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
           stopReply: server.stopReply.ask,
+          decideCommand: server.decideCommand.ask,
         },
         openReplyStream(replyId, after, listener) {
           const opened: FakeStream = { replyId, after, listener, isClosed: false };
@@ -141,6 +144,8 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
     stop: () => press(() => view.result.current.stop()),
     retryLoad: () => press(() => view.result.current.retryLoad()),
     retryCommandRead: () => press(() => view.result.current.retryCommandRead()),
+    decide: (id: string, decision: Decision) =>
+      press(() => view.result.current.decide(id, decision)),
   };
 }
 
@@ -1544,6 +1549,7 @@ test('what the page does at an ended login is taken from its last drawing', asyn
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
           stopReply: server.stopReply.ask,
+          decideCommand: server.decideCommand.ask,
         },
         openReplyStream: vi.fn(),
         drafts,
@@ -1934,7 +1940,7 @@ test.each(['on its way', 'failed'])(
     await server.readChat.answer(ok([endedWithCommand]));
     expect(shownCommands(chat)).toEqual(['1 waiting']);
     expect(chat.now).toMatchObject({ commandRead: 'none', phase: 'idle' });
-    expect(chat.now.announcement).toBe('Reply finished');
+    expect(chat.now.announcement).toBe('A command waits for your decision');
     await wait(60_000);
     expect(server.readChat.ask).toHaveBeenCalledTimes(3);
   },
@@ -2143,6 +2149,721 @@ test('coming back to a chat with a waiting command reads it, also after a send',
   await server.readChat.answer(ok([asked]));
   expect(shownCommands(chat)).toEqual(['1 waiting']);
 });
+
+// Decisions about commands
+
+const ALLOW_LOST = 'Not allowed: your decision did not arrive. Press Allow to try again.';
+const DENY_LOST = 'Not denied: your decision did not arrive. Press Deny to try again.';
+const DECISION_UNKNOWN =
+  'No connection to the server. It is not known whether your decision arrived. This page keeps checking.';
+const serverFailed = refused(500, 'Something went wrong on the server');
+
+/** A chat whose first reply asked for these commands. */
+function chatWith(...commands: Command[]) {
+  return [sent('1', 'Tidy up'), withCommands(reply('2', 'Asked.', 'done'), ...commands)];
+}
+
+/** A command the owner can allow. */
+function explained(id: string, status = 'waiting'): Command {
+  return { ...command(id, status), explanation: 'Deletes old.txt.' };
+}
+
+test('an allowed command starts a reply that is followed', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', 'allow');
+  expect(chat.now).toMatchObject({ phase: 'idle', sentCount: 0 });
+  expect(chat.now.decisions).toEqual({ 5: 'allow' });
+
+  await server.decideCommand.answer(ok('6'));
+  expect(chat.now.messages.at(-1)).toMatchObject({ id: '6', role: 'assistant', status: 'running' });
+  expect(chat.now).toMatchObject({ phase: 'running', sentCount: 1 });
+  expect(stream()).toMatchObject({ replyId: '6', after: 0 });
+  // The answer alone shows nothing as decided.
+  expect(shownCommands(chat)).toEqual(['5 waiting']);
+  expect(chat.now.decisions).toEqual({ 5: 'allow' });
+
+  emit((listener) => listener.onText('Removed.'));
+  const stored = chatWith(explained('5', 'allowed'));
+  await server.readChat.answer(ok([...stored, reply('6', '', 'running')]));
+  expect(shownCommands(chat)).toEqual(['5 allowed']);
+  expect(chat.now).toMatchObject({ phase: 'running' });
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({});
+  expect(shown(chat)).toEqual(['Tidy up', 'Asked.', 'Removed.']);
+  expect(streams).toHaveLength(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('a decision shows only once it is read', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'deny');
+  expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', 'deny');
+  await server.decideCommand.answer(ok(undefined));
+  expect(shownCommands(chat)).toEqual(['5 waiting']);
+  expect(chat.now.decisions).toEqual({ 5: 'deny' });
+
+  // It is known to have arrived, so a read that fails is only made again.
+  await server.readChat.answer(noConnection);
+  expect(chat.now.decisions).toEqual({ 5: 'deny' });
+  expect(chat.now.commandNotices).toEqual({});
+  await wait(3_000);
+  await server.readChat.answer(ok(chatWith(explained('5', 'denied'))));
+  expect(shownCommands(chat)).toEqual(['5 denied']);
+  expect(chat.now).toMatchObject({ phase: 'idle', sentCount: 0 });
+  expect(chat.now.decisions).toEqual({});
+  expect(openStreams()).toHaveLength(0);
+});
+
+// When a press counts
+
+test('allow is not sent while a reply runs', async () => {
+  const chat = await openLoaded('7', [...chatWith(explained('5')), reply('6', '', 'running')]);
+  await chat.decide('5', 'allow');
+  await chat.stop();
+  expect(chat.now.phase).toBe('stopping');
+  await chat.decide('5', 'allow');
+  expect(server.decideCommand.ask).not.toHaveBeenCalled();
+  expect(chat.now.decisions).toEqual({});
+});
+
+test('allow is not sent while a message is on its way', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  chat.type('Rice?');
+  await chat.send();
+  await chat.decide('5', 'allow');
+  expect(server.decideCommand.ask).not.toHaveBeenCalled();
+});
+
+test.each(['allow', 'deny'] as const)(
+  'allow is not sent while another decision is on its way: %s',
+  async (first) => {
+    const chat = await openLoaded('7', chatWith(explained('5'), explained('8')));
+    await chat.decide('5', first);
+    await chat.decide('8', 'allow');
+    await chat.decide('5', 'allow');
+    await chat.decide('5', 'deny');
+    expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', first);
+
+    // Also once it is answered, until a read shows it.
+    await server.decideCommand.answer(noConnection);
+    await chat.decide('8', 'allow');
+    expect(server.decideCommand.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('deny is sent while a reply runs', async () => {
+  const running = reply('6', '', 'running');
+  const chat = await openLoaded('7', [
+    ...chatWith(explained('5'), command('8', 'waiting')),
+    running,
+  ]);
+  // Neither another decision nor a missing explanation holds it back.
+  await chat.decide('5', 'deny');
+  await chat.decide('8', 'deny');
+  expect(server.decideCommand.ask.mock.calls).toEqual([
+    ['5', 'deny'],
+    ['8', 'deny'],
+  ]);
+  await server.decideCommand.answer(ok(undefined));
+  await server.decideCommand.answer(ok(undefined));
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(
+    ok([...chatWith(explained('5', 'denied'), command('8', 'denied')), running]),
+  );
+  expect(shownCommands(chat)).toEqual(['5 denied', '8 denied']);
+  expect(chat.now).toMatchObject({ phase: 'running' });
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.announcement).toBe('Command denied');
+});
+
+test('allow is not sent before the command is explained', async () => {
+  const chat = await openLoaded('7', chatWith(command('5', 'waiting')));
+  await chat.decide('5', 'allow');
+  expect(server.decideCommand.ask).not.toHaveBeenCalled();
+});
+
+test('allow is sent only for a command that waits and can run', async () => {
+  const noHelper = { ...explained('8'), cannotRunMessage: 'Gengar has no sudo helper yet' };
+  const others = ['allowed', 'denied', 'used', 'always_allowed', 'a status of a newer server'];
+  const commands = others.map((status, at) => explained(`${at + 10}`, status));
+  const chat = await openLoaded('7', chatWith(noHelper, ...commands));
+  for (const { id } of [noHelper, ...commands]) await chat.decide(id, 'allow');
+  await chat.decide('99', 'allow');
+  expect(server.decideCommand.ask).not.toHaveBeenCalled();
+});
+
+// Refused, lost and unknown
+
+test.each([
+  ['allow', refused(402, 'The credit is used up'), 'Not allowed. The credit is used up.'],
+  ['allow', refused(400, 'An id is wrong'), 'Not allowed. An id is wrong.'],
+  ['deny', refused(403, 'Another account'), 'Not denied. Another account.'],
+] as const)(
+  'a refused decision says so and can be pressed again: %s, %j',
+  async (decision, refusal, words) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', decision);
+    await server.decideCommand.answer(refusal);
+    expect(chat.now).toMatchObject({ phase: 'idle', notice: undefined });
+    expect(chat.now.decisions).toEqual({});
+    expect(chat.now.commandNotices).toEqual({ 5: `${words} The command still waits.` });
+    expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+
+    await chat.decide('5', decision);
+    expect(chat.now.decisions).toEqual({ 5: decision });
+    expect(chat.now.commandNotices).toEqual({});
+    expect(server.decideCommand.ask).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('a decision that finds the login ended leaves no notice', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({});
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test.each([noConnection, serverFailed, refused(202, 'The server answered 202')])(
+  'a lost answer reads the chat: %j',
+  async (lost) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'allow');
+    await server.decideCommand.answer(lost);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+    expect(chat.now.decisions).toEqual({ 5: 'allow' });
+    expect(chat.now.commandNotices).toEqual({});
+  },
+);
+
+test.each([noConnection, serverFailed])(
+  'a lost answer that was stored shows as decided: %j',
+  async (lost) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'allow');
+    await server.decideCommand.answer(lost);
+    const stored = chatWith(explained('5', 'allowed'));
+    await server.readChat.answer(ok([...stored, reply('6', 'Rem', 'running', 2)]));
+    expect(shownCommands(chat)).toEqual(['5 allowed']);
+    expect(chat.now).toMatchObject({ phase: 'running' });
+    expect(chat.now.decisions).toEqual({});
+    expect(chat.now.commandNotices).toEqual({});
+    expect(chat.now.announcement).toBe('Command allowed');
+    expect(stream()).toMatchObject({ replyId: '6', after: 2 });
+    expect(server.decideCommand.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each([
+  ['allow', noConnection, ALLOW_LOST],
+  ['deny', noConnection, DENY_LOST],
+  ['deny', ok(undefined), DENY_LOST],
+  [
+    'allow',
+    serverFailed,
+    'Not allowed. Something went wrong on the server. The command still waits.',
+  ],
+] as const)(
+  'a lost answer that was not stored asks to try again: %s, %j',
+  async (decision, lost, notice) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', decision);
+    await server.decideCommand.answer(lost);
+    await server.readChat.answer(ok(chatWith(explained('5'))));
+    expect(chat.now.decisions).toEqual({});
+    expect(chat.now.commandNotices).toEqual({ 5: notice });
+    expect(chat.now.announcement).toBe('');
+    expect(server.decideCommand.ask).toHaveBeenCalledTimes(1);
+
+    // Decided in another tab after that, so it no longer waits.
+    await hideAndShowPage();
+    await server.readChat.answer(ok(chatWith(explained('5', 'denied'))));
+    expect(chat.now.commandNotices).toEqual({});
+    // Another decision than the lost one is not announced as made here.
+    if (decision === 'allow') expect(chat.now.announcement).toBe('');
+  },
+);
+
+test('an unknown decision keeps checking', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(noConnection);
+  for (const failure of [noConnection, serverFailed, loginEnded]) {
+    await server.readChat.answer(failure);
+    expect(chat.now.decisions).toEqual({ 5: 'allow' });
+    expect(chat.now.commandNotices).toEqual({ 5: DECISION_UNKNOWN });
+    await chat.decide('5', 'allow');
+    await chat.decide('5', 'deny');
+    await wait(2_999);
+    expect(server.readChat.waiting).toHaveLength(0);
+    await wait(1);
+    expect(server.readChat.waiting).toHaveLength(1);
+  }
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({ 5: ALLOW_LOST });
+  expect(server.readChat.ask).toHaveBeenCalledTimes(5);
+  expect(server.decideCommand.ask).toHaveBeenCalledTimes(1);
+});
+
+test.each([noConnection, refused(504, 'The server answered 504')])(
+  'a decision stored after the first read is found by a later one: %j',
+  async (lost) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'allow');
+    await server.decideCommand.answer(lost);
+    await server.readChat.answer(ok(chatWith(explained('5'))));
+    const notices = chat.now.commandNotices;
+    expect(Object.keys(notices)).toEqual(['5']);
+
+    // Reads 3 and 10 seconds after the first, which change nothing.
+    for (const [index, seconds] of [3, 7].entries()) {
+      await wait(seconds * 1_000 - 1);
+      expect(server.readChat.ask).toHaveBeenCalledTimes(index + 2);
+      await wait(1);
+      expect(server.readChat.ask).toHaveBeenCalledTimes(index + 3);
+      await server.readChat.answer(ok(chatWith(explained('5'))));
+      expect(chat.now.commandNotices).toEqual(notices);
+      expect(chat.now.decisions).toEqual({});
+    }
+    await wait(20_000);
+    const stored = chatWith(explained('5', 'allowed'));
+    await server.readChat.answer(ok([...stored, reply('6', '', 'running')]));
+    expect(shownCommands(chat)).toEqual(['5 allowed']);
+    expect(chat.now.commandNotices).toEqual({});
+    expect(chat.now.announcement).toBe('Command allowed');
+    expect(stream().replyId).toBe('6');
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(5);
+    expect(server.decideCommand.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(['a new press', 'a read that shows it decided', 'the chat gone', 'leaving'])(
+  'the later reads for a lost decision end with %s',
+  async (end) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'deny');
+    await server.decideCommand.answer(noConnection);
+    await server.readChat.answer(ok(chatWith(explained('5'))));
+    if (end === 'a new press') await chat.decide('5', 'deny');
+    if (end === 'leaving') chat.goTo();
+    if (end === 'a read that shows it decided' || end === 'the chat gone') {
+      await wait(3_000);
+      const decided = ok(chatWith(explained('5', 'denied')));
+      const gone = refused(404, 'This chat does not exist');
+      await server.readChat.answer(end === 'the chat gone' ? gone : decided);
+    }
+    const readsBefore = server.readChat.ask.mock.calls.length;
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(readsBefore);
+  },
+);
+
+test('a refusal that was no lost answer is not looked at again', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(refused(409, 'It cannot run'));
+  // The decision arrived, so a read that fails does not make that unknown.
+  await server.readChat.answer(noConnection);
+  expect(chat.now.decisions).toEqual({ 5: 'allow' });
+  expect(chat.now.commandNotices).toEqual({});
+  await wait(3_000);
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  expect(chat.now.commandNotices).toEqual({
+    5: 'Not allowed. It cannot run. The command still waits.',
+  });
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
+test('a refusal that comes after the command was decided elsewhere leaves no notice', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  await hideAndShowPage();
+  await server.readChat.answer(ok(chatWith(explained('5', 'denied'))));
+  await server.decideCommand.answer(refused(403, 'Another account'));
+  expect(shownCommands(chat)).toEqual(['5 denied']);
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({});
+});
+
+test('a chat found gone after a decision leaves nothing to wait for', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  expect(chat.now.commandNotices).toEqual({ 5: DECISION_UNKNOWN });
+  await wait(3_000);
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now.state).toBe('missing');
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({});
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
+test('a login that ends elsewhere does not end the check of a decision', async () => {
+  const running = reply('6', '', 'running');
+  const chat = await openLoaded('7', [...chatWith(explained('5')), running]);
+  await chat.decide('5', 'deny');
+  await server.decideCommand.answer(noConnection);
+  emit((listener) => listener.onLoginEnded());
+  await server.readChat.answer(ok(chatWith(explained('5')))); // asked for before, so not used
+  await wait(3_000);
+  await server.readChat.answer(ok([...chatWith(explained('5')), reply('6', '', 'done')]));
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({ 5: DENY_LOST });
+
+  chat.type('Rice?');
+  await chat.decide('5', 'deny');
+  await chat.send();
+  await server.decideCommand.answer(noConnection);
+  await server.sendMessage.answer(loginEnded);
+  await wait(3_000);
+  await server.readChat.answer(ok(chatWith(explained('5', 'denied'))));
+  expect(chat.now).toMatchObject({ text: 'Rice?' });
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({});
+});
+
+test('a message sent while an allow is on its way finds the reply it started', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  chat.type('Rice?');
+  await chat.decide('5', 'allow');
+  await chat.send();
+  await server.decideCommand.answer(ok('6'));
+  // Following it now would end the sending on the page.
+  expect(chat.now).toMatchObject({ phase: 'sending' });
+  expect(chat.now.decisions).toEqual({ 5: 'allow' });
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+
+  await server.sendMessage.answer(refused(409, 'This chat already has a reply running'));
+  const stored = chatWith(explained('5', 'allowed'));
+  await server.readChat.answer(ok([...stored, reply('6', '', 'running')]));
+  expect(chat.now).toMatchObject({ phase: 'running', text: 'Rice?' });
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.notice).toEqual({ text: BUSY_NOTICE });
+  expect(shownCommands(chat)).toEqual(['5 allowed']);
+  expect(stream().replyId).toBe('6');
+});
+
+test('a read asked for before the answer does not say that a decision was lost', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  chat.type('Rice?');
+  await chat.decide('5', 'deny');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'any sentence'));
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  expect(chat.now.decisions).toEqual({ 5: 'deny' });
+  expect(chat.now.commandNotices).toEqual({});
+  await server.readChat.answer(ok(chatWith(explained('5', 'denied'))));
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({});
+  expect(chat.now.announcement).toBe('Command denied');
+});
+
+test.each(['running', 'done'] as const)(
+  'a read before the answer may show the decision and its reply, which is %s',
+  async (status) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'allow');
+    await hideAndShowPage();
+    const stored = [...chatWith(explained('5', 'allowed')), reply('6', 'Rem', status, 2)];
+    await server.readChat.answer(ok(stored));
+    expect(chat.now.decisions).toEqual({});
+
+    await server.decideCommand.answer(ok('6'));
+    expect(shown(chat)).toEqual(['Tidy up', 'Asked.', 'Rem']);
+    expect(streams).toHaveLength(status === 'running' ? 1 : 0);
+    await server.readChat.answer(ok(stored));
+    expect(chat.now.announcement).toBe('Command allowed');
+    expect(chat.now.commandNotices).toEqual({});
+  },
+);
+
+test('a decision that was read before its answer got lost is not unknown', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'deny');
+  await hideAndShowPage();
+  await server.readChat.answer(ok(chatWith(explained('5', 'denied'))));
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({});
+});
+
+test('a second press is not ended by what became of the first', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  expect(chat.now.commandNotices).toEqual({ 5: ALLOW_LOST });
+
+  await chat.decide('5', 'allow');
+  await hideAndShowPage();
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  expect(chat.now.decisions).toEqual({ 5: 'allow' });
+  expect(chat.now.commandNotices).toEqual({});
+});
+
+test('a failure of the server is told as it is, also while a reply runs', async () => {
+  const messages = [...chatWith(explained('5')), reply('6', '', 'running')];
+  const chat = await openLoaded('7', messages);
+  await chat.decide('5', 'deny');
+  await server.decideCommand.answer(serverFailed);
+  await server.readChat.answer(ok(messages));
+  expect(chat.now.commandNotices).toEqual({
+    5: 'Not denied. Something went wrong on the server. The command still waits.',
+  });
+});
+
+// The reply that uses the command
+
+test('the command that was allowed shows as used without a reload', async () => {
+  const running = reply('6', '', 'running');
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(ok('6'));
+  // The step begins during the read that shows the decision, which may be too old to show its use.
+  emit((listener) => listener.onToolCall(step('9', 'running')));
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(ok([...chatWith(explained('5', 'allowed')), running]));
+  expect(shownCommands(chat)).toEqual(['5 allowed']);
+
+  emit((listener) => listener.onToolCall(step('10', 'running', { name: 'Read' })));
+  emit((listener) => listener.onToolCall(step('9', 'done')));
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  emit((listener) => listener.onToolCall(step('11', 'running')));
+  expect(server.readChat.ask).toHaveBeenCalledTimes(4);
+  await server.readChat.answer(ok([...chatWith(explained('5', 'allowed')), running]));
+
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  const used = { ...explained('5', 'used'), usedByToolCallId: '9' };
+  await server.readChat.answer(ok([...chatWith(used), reply('6', '', 'done')]));
+  expect(chat.now.messages[1]?.commands).toEqual([used]);
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(5);
+});
+
+test('a step or an end is followed by no read when no command was allowed', async () => {
+  const running = reply('6', '', 'running');
+  await openLoaded('7', [...chatWith(explained('5'), command('8', 'used')), running]);
+  emit((listener) => listener.onToolCall(step('9', 'running')));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test('an end that was not saved is read once for an allowed command', async () => {
+  const messages = [...chatWith(explained('5', 'allowed')), reply('6', '', 'running')];
+  const chat = await openLoaded('7', messages);
+  emit((listener) => listener.onFinished({ status: 'done', saved: false }));
+  await server.readChat.answer(ok(messages));
+  // The server still holds it as running, so it is followed to the same end.
+  emit((listener) => listener.onFinished({ status: 'done', saved: false }));
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  expect(chat.now.messages.at(-1)?.status).toBe('end-not-saved');
+});
+
+// Announcements
+
+test('a waiting command is announced once', async () => {
+  const noHelper = { ...explained('4'), cannotRunMessage: 'Gengar has no sudo helper yet' };
+  const chat = await openLoaded('7', [
+    ...chatWith(noHelper, explained('5')),
+    reply('6', '', 'running'),
+  ]);
+  expect(chat.now.announcement).toBe('A command waits for your decision');
+  const second = withCommands(reply('6', '', 'running'), command('8', 'waiting', '6'));
+  emit((listener) => listener.onCommandWaiting('8'));
+  await server.readChat.answer(ok([...chatWith(noHelper, explained('5')), second]));
+  expect(chat.now.announcement).toBe('2 commands wait for your decision');
+
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await hideAndShowPage();
+  await server.readChat.answer(
+    ok([...chatWith(noHelper, explained('5')), { ...second, status: 'done' }]),
+  );
+  expect(chat.now.announcement).toBe('Reply finished');
+});
+
+test('a command that cannot be allowed is not announced', async () => {
+  const noHelper = { ...explained('4'), cannotRunMessage: 'Gengar has no sudo helper yet' };
+  const chat = await openLoaded('7', chatWith(noHelper));
+  expect(chat.now.announcement).toBe('');
+});
+
+test('a stored decision is announced', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5'), explained('8')));
+  await chat.decide('5', 'deny');
+  await server.decideCommand.answer(ok(undefined));
+  expect(chat.now.announcement).toBe('');
+  await server.readChat.answer(ok(chatWith(explained('5', 'denied'), explained('8'))));
+  expect(chat.now.announcement).toBe('Command denied');
+
+  // A screen reader says the same words again only when they were gone.
+  await chat.decide('8', 'deny');
+  expect(chat.now.announcement).toBe('');
+  await server.decideCommand.answer(ok(undefined));
+  await server.readChat.answer(
+    ok(chatWith(explained('5', 'denied'), explained('8', 'denied'), explained('9'))),
+  );
+  expect(chat.now.announcement).toBe('Command denied. A command waits for your decision');
+
+  await chat.decide('9', 'allow');
+  await server.decideCommand.answer(ok('6'));
+  await server.readChat.answer(
+    ok([...chatWith(explained('9', 'used')), reply('6', '', 'running')]),
+  );
+  expect(chat.now.announcement).toBe('Command allowed');
+});
+
+test('the other decision found after a lost answer is not announced as made here', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(ok(chatWith(explained('5', 'denied'))));
+  expect(chat.now).toMatchObject({ announcement: '' });
+  expect(chat.now.decisions).toEqual({});
+});
+
+// Leaving during a decision
+
+test('an answer for a chat that was left is dropped', async () => {
+  const answers = [ok('6'), noConnection, loginEnded, refused(402, 'any sentence')];
+  for (const answer of answers) {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'allow');
+    chat.goTo('8');
+    await server.readChat.answer(ok([sent('9', 'of chat 8')]));
+    const readsBefore = server.readChat.ask.mock.calls.length;
+    await server.decideCommand.answer(answer);
+    expect(shown(chat)).toEqual(['of chat 8']);
+    expect(chat.now).toMatchObject({ sentCount: 0 });
+    expect(chat.now.decisions).toEqual({});
+    expect(chat.now.commandNotices).toEqual({});
+    expect(chat.now.phase).toBe('idle');
+    expect(chat.onLoginEnded).not.toHaveBeenCalled();
+    expect(server.readChat.ask).toHaveBeenCalledTimes(readsBefore);
+    expect(openStreams()).toHaveLength(0);
+  }
+});
+
+test('a decision and a message answered after the chat was left are read on coming back', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  chat.type('Rice?');
+  await chat.decide('5', 'deny');
+  await chat.send();
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  await server.decideCommand.answer(ok(undefined));
+  chat.goTo('7');
+  expect(chat.now).toMatchObject({ phase: 'sending' });
+  expect(chat.now.decisions).toEqual({ 5: 'deny' });
+  await server.sendMessage.answer(refused(402, 'The credit is used up'));
+  await server.readChat.answer(ok(chatWith(explained('5', 'denied'))));
+  expect(chat.now).toMatchObject({ announcement: 'Command denied' });
+  expect(chat.now.decisions).toEqual({});
+});
+
+test('a decision is not sent for a chat that was left', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  const { decide } = chat.now;
+  chat.goTo('8');
+  await press(() => decide('5', 'allow'));
+  await press(() => decide('5', 'deny'));
+  expect(server.decideCommand.ask).not.toHaveBeenCalled();
+});
+
+test('a decision is still checked when its chat failed to load again', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  chat.goTo();
+  chat.goTo('7');
+  await server.readChat.answer(noConnection);
+  expect(chat.now.state).toBe('failed');
+  await server.decideCommand.answer(ok('6'));
+  await server.readChat.answer(noConnection);
+  await wait(3_000);
+  const stored = chatWith(explained('5', 'allowed'));
+  await server.readChat.answer(ok([...stored, reply('6', '', 'running')]));
+  expect(chat.now.state).toBe('loaded');
+  expect(chat.now.decisions).toEqual({});
+  expect(stream().replyId).toBe('6');
+});
+
+test('a command is not announced as waiting while its decision is on its way', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  chat.goTo();
+  chat.goTo('7');
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  expect(chat.now.announcement).toBe('');
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  expect(chat.now.announcement).toBe('A command waits for your decision');
+});
+
+test('an allow answered while its chat loads again starts a reply that is followed', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'allow');
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.goTo('7');
+  await server.decideCommand.answer(ok('6'));
+  await server.readChat.answer(noConnection); // asked for before the answer
+  const stored = chatWith(explained('5', 'allowed'));
+  await server.readChat.answer(ok([...stored, reply('6', '', 'running')]));
+  expect(chat.now).toMatchObject({ state: 'loaded', phase: 'running' });
+  expect(chat.now.decisions).toEqual({});
+  expect(shown(chat)).toEqual(['Tidy up', 'Asked.', '']);
+  expect(stream().replyId).toBe('6');
+});
+
+test.each(['on its way', 'answered'])(
+  'a decision stopped at any point is never taken as a yes (left while %s)',
+  async (state) => {
+    const before = chatWith(explained('5'));
+    const stored = [...chatWith(explained('5', 'allowed')), reply('6', '', 'running')];
+    const chat = await openLoaded('7', before);
+    await chat.decide('5', 'allow');
+    expect(shownCommands(chat)).toEqual(['5 waiting']);
+    if (state === 'answered') {
+      await server.decideCommand.answer(ok('6'));
+      expect(shownCommands(chat)).toEqual(['5 waiting']);
+    }
+
+    chat.goTo('8');
+    await wait(60_000);
+    expect(openStreams()).toHaveLength(0);
+    chat.goTo('7');
+    expect(shownCommands(chat)).toEqual([]);
+    if (state === 'answered') await server.readChat.answer(ok(stored)); // of the visit that ended
+    await server.readChat.answer(ok([])); // of chat 8
+    if (state === 'on its way') {
+      // It left before the server had the decision, so nothing can be pressed on what it shows.
+      await server.readChat.answer(ok(before));
+      expect(shownCommands(chat)).toEqual(['5 waiting']);
+      expect(chat.now.decisions).toEqual({ 5: 'allow' });
+      await chat.decide('5', 'allow');
+      await server.decideCommand.answer(noConnection);
+      expect(shownCommands(chat)).toEqual(['5 waiting']);
+    }
+    await server.readChat.answer(ok(stored));
+    expect(shownCommands(chat)).toEqual(['5 allowed']);
+    expect(chat.now).toMatchObject({ phase: 'running' });
+    expect(chat.now.decisions).toEqual({});
+    expect(chat.now.commandNotices).toEqual({});
+    expect(stream().replyId).toBe('6');
+    await wait(60_000);
+    expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', 'allow');
+  },
+);
 
 // Another chat
 
