@@ -294,7 +294,7 @@ An entry of `commands` is one command that waited for the user, or that ran beca
   "protectedService": null,
   "waitsBecause": "delete",
   "warning": null,
-  "cannotRunBecause": null,
+  "cannotRunMessage": null,
   "canAlwaysAllow": true,
   "explanation": null,
   "usedByToolCallId": null,
@@ -313,7 +313,7 @@ An entry of `commands` is one command that waited for the user, or that ran beca
 | `protectedService` | the name of the protected service the command touches, or null |
 | `waitsBecause` | `sudo`, `protected_service`, `delete`, `send` or `asked_by_agent`; null when `status` is `always_allowed` |
 | `warning` | a sentence that names the protected service, or null when there is none |
-| `cannotRunBecause` | why the command cannot be allowed, as a sentence, or null. Every sudo command has `Gengar has no sudo helper yet` |
+| `cannotRunMessage` | why the command cannot be allowed, as a sentence, or null. Every sudo command has `Gengar has no sudo helper yet` |
 | `canAlwaysAllow` | false for a sudo command and for one that touches a protected service |
 | `explanation` | always null; nothing writes one yet |
 | `usedByToolCallId` | the `id` of the [step](#steps) that used the command, or null when it is not used or that step was not saved |

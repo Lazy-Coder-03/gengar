@@ -32,7 +32,7 @@ export type ChatMessage = {
   usage: Omit<ModelTotals, 'costUsd'> | null;
   /** What the model's session held at the end of the reply. */
   contextUse: ContextUse | null;
-  /** The last event already in `text` and `toolCalls`. */
+  /** The last event already in `text`, `toolCalls` and `commands`. */
   lastEventNumber: number | null;
   /** The id the page gave a user message. Null on all others, and on messages stored without one. */
   sendId: string | null;
@@ -111,7 +111,7 @@ export type Command = {
   /** A sentence for the page. */
   warning: string | null;
   /** A sentence for the page. */
-  cannotRunBecause: string | null;
+  cannotRunMessage: string | null;
   canAlwaysAllow: boolean;
   explanation: string | null;
   /** The tool call that used it. Null when it is not used, or when that call was never stored. */
@@ -121,12 +121,12 @@ export type Command = {
 };
 
 /** A command text that runs without asking, in every chat. */
-export type AllowedCommand = { id: string; command: string; createdAt: Date };
+export type AlwaysAllowedCommand = { id: string; command: string; createdAt: Date };
 
 /** A `Command` as the database gives it inside JSON. */
 type CommandRow = Omit<
   Command,
-  'warning' | 'cannotRunBecause' | 'canAlwaysAllow' | 'createdAt' | 'decidedAt'
+  'warning' | 'cannotRunMessage' | 'canAlwaysAllow' | 'createdAt' | 'decidedAt'
 > & { createdAt: string; decidedAt: string | null };
 
 type EventKind =
@@ -324,9 +324,9 @@ export type Store = {
   /** Undefined when there is no such command. */
   chatOfCommand(commandId: string): Promise<string | undefined>;
   /** Oldest first. */
-  listAllowedCommands(): Promise<AllowedCommand[]>;
+  listAlwaysAllowedCommands(): Promise<AlwaysAllowedCommand[]>;
   /** The command text waits again from now on. False when there is no such entry. */
-  removeAllowedCommand(allowedCommandId: string): Promise<boolean>;
+  removeAlwaysAllowedCommand(alwaysAllowedCommandId: string): Promise<boolean>;
   /** True when the user allowed this input in this chat a moment ago. Each approval counts once. */
   useApproval(input: {
     chatId: string;
@@ -872,16 +872,16 @@ export function createStore(pool: Pool): Store {
       return rows[0]?.chat_id;
     },
 
-    async listAllowedCommands() {
+    async listAlwaysAllowedCommands() {
       const { rows } = await pool.query(
         'select id, command, created_at as "createdAt" from allowed_commands order by id',
       );
       return rows;
     },
 
-    async removeAllowedCommand(allowedCommandId) {
+    async removeAlwaysAllowedCommand(alwaysAllowedCommandId) {
       const { rowCount } = await pool.query('delete from allowed_commands where id = $1', [
-        allowedCommandId,
+        alwaysAllowedCommandId,
       ]);
       return rowCount === 1;
     },
@@ -937,7 +937,7 @@ function shownCommand({ createdAt, decidedAt, ...row }: CommandRow): Command {
   return {
     ...row,
     warning,
-    cannotRunBecause: isSudo ? 'Gengar has no sudo helper yet' : null,
+    cannotRunMessage: isSudo ? 'Gengar has no sudo helper yet' : null,
     canAlwaysAllow: !isSudo && protectedService === null,
     createdAt: new Date(createdAt),
     decidedAt: decidedAt === null ? null : new Date(decidedAt),

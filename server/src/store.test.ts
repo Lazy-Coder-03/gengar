@@ -2455,14 +2455,14 @@ databaseTest('always allow keeps a long command once', async () => {
 });
 
 databaseTest('always allow is listed and undone', async () => {
-  expect(await store.listAllowedCommands()).toEqual([]);
+  expect(await store.listAlwaysAllowedCommands()).toEqual([]);
   const asked = await waitingCommand();
   await store.allowCommand({ ...asked, alwaysAllow: true, now: decisionTime });
   const other = await waitingCommand({ input: { command: 'rm b.txt' }, command: 'rm b.txt' });
   await store.allowCommand({ ...other, alwaysAllow: true, now: decisionTime });
   // A changed row lies after the others, so the list is not in order by chance.
   await pool.query("update allowed_commands set created_at = now() where command = 'rm old.txt'");
-  const [first, second, ...rest] = await store.listAllowedCommands();
+  const [first, second, ...rest] = await store.listAlwaysAllowedCommands();
   expect(first).toEqual({
     id: expect.any(String),
     command: 'rm old.txt',
@@ -2475,10 +2475,10 @@ databaseTest('always allow is listed and undone', async () => {
   const replyId = await startReplyIn(chatId);
   const use = { chatId, replyId, callId: 'call-2', input: commandInput, command: 'rm old.txt' };
   expect(await store.useAllowedCommand(use)).toBe(true);
-  expect(await store.removeAllowedCommand(first?.id ?? '')).toBe(true);
+  expect(await store.removeAlwaysAllowedCommand(first?.id ?? '')).toBe(true);
   expect(await store.useAllowedCommand(use)).toBe(false);
-  expect(await store.listAllowedCommands()).toEqual([second]);
-  expect(await store.removeAllowedCommand(first?.id ?? '')).toBe(false);
+  expect(await store.listAlwaysAllowedCommands()).toEqual([second]);
+  expect(await store.removeAlwaysAllowedCommand(first?.id ?? '')).toBe(false);
 });
 
 databaseTest('a read chat holds its commands', async () => {
@@ -2508,7 +2508,7 @@ databaseTest('a read chat holds its commands', async () => {
     protectedService: null,
     waitsBecause: 'delete',
     warning: null,
-    cannotRunBecause: null,
+    cannotRunMessage: null,
     canAlwaysAllow: true,
     explanation: null,
     usedByToolCallId: null,
@@ -2522,7 +2522,7 @@ databaseTest('a read chat holds its commands', async () => {
       command: 'sudo reboot',
       isSudo: true,
       waitsBecause: 'sudo',
-      cannotRunBecause: 'Gengar has no sudo helper yet',
+      cannotRunMessage: 'Gengar has no sudo helper yet',
       canAlwaysAllow: false,
       createdAt: (await readCommand(sudoId)).created_at,
     },
