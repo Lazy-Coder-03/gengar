@@ -83,7 +83,8 @@ const factSchema = {
     text: {
       type: 'string',
       maxLength: 300,
-      pattern: '^[^\\u0000-\\u001F\\u007F]*$',
+      // Control characters, and the separators of lines and paragraphs.
+      pattern: '^[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]*$',
       // At least one character that can be seen.
       allOf: [{ pattern: '\\S' }],
     },

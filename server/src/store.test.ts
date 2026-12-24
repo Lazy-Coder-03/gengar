@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Socket } from 'node:net';
 import { Pool, type PoolClient } from 'pg';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { applyMigrations } from './migrate.ts';
 import type { ModelTotals } from './model.ts';
 import {
@@ -588,6 +588,35 @@ databaseTest('the list of facts takes no more than its limit, also from two at o
   }
   expect(await store.listFacts()).toHaveLength(FACTS_LIMIT);
   expect(await store.addFact('Fact 1')).toEqual(expect.any(String));
+});
+
+databaseTest('a fact with half a character is found again by its repeat', async () => {
+  const factId = await store.addFact('Leeks \ud83d');
+  expect(await store.addFact('Leeks \ud83d')).toBe(factId);
+});
+
+databaseTest('a first message does not wait for a fact that is being added', async () => {
+  const chatId = await store.createChat();
+  await store.addFact('Tea, not coffee');
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query("insert into facts (text) values ('Not stored yet')");
+    const added = store.addFact('Waits for its turn');
+    await vi.waitFor(async () => {
+      const { rows } = await pool.query(
+        "select 1 from pg_locks where relation = 'facts'::regclass and not granted",
+      );
+      expect(rows).toHaveLength(1);
+    });
+    const start = store.startReply(messageIn(chatId));
+    const late = new Promise((resolve) => setTimeout(resolve, 1000, 'It waited'));
+    expect(await Promise.race([start, late])).toMatchObject({ facts: ['Tea, not coffee'] });
+    await other.query('commit');
+    await added;
+  } finally {
+    other.release();
+  }
 });
 
 databaseTest('only a new session is given the facts', async () => {

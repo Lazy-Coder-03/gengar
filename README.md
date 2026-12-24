@@ -364,7 +364,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, file or fact does not exist |
 | 409 | sending, compacting or clearing while the chat has a reply running, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, adding a [fact](#lasting-facts) to a full list, or stopping a reply that is not running |
-| 413 | a message body over 2 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
+| 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 500 | a failure on the server |
 | 503 | the agent cannot reply, the server is shutting down, or the login cannot be checked |

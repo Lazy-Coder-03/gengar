@@ -1579,6 +1579,9 @@ databaseTest('what is not a fact is refused and nothing is stored', async () => 
     { text: '' },
     { text: ' \u00a0 ' },
     { text: 'Two\nlines' },
+    { text: 'Two\u0085lines' },
+    { text: 'Two\u2028lines' },
+    { text: 'Two\u2029lines' },
     { text: 'a'.repeat(301) },
     { text: 'Tea', id: '5' },
   ];

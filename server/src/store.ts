@@ -446,7 +446,9 @@ export function createStore(pool: Pool): Store {
 
     listFacts: () => readFacts(pool),
 
-    addFact(text) {
+    addFact(sentText) {
+      // As it is stored, so that a repeat finds it.
+      const text = cleanText(sentText);
       return inTransaction(pool, async (client) => {
         // Two at once would both find the same free place. Reading the list does not wait.
         await client.query('lock table facts in share row exclusive mode');
@@ -464,7 +466,7 @@ export function createStore(pool: Pool): Store {
     async changeFact(factId, text) {
       const { rowCount } = await pool.query('update facts set text = $2 where id = $1', [
         factId,
-        text,
+        cleanText(text),
       ]);
       return rowCount === 1;
     },
