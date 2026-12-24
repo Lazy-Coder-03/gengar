@@ -4,7 +4,8 @@ import type { Pool } from 'pg';
 
 const MIGRATIONS_DIRECTORY = join(import.meta.dirname, '../migrations');
 
-// Any fixed number works, as long as nothing else in this database locks the same one.
+// Any fixed number works, as long as nothing else in this database locks the same one. The schema
+// is the lock's other half, since the tests migrate many of them side by side.
 const MIGRATION_LOCK = 4310;
 
 export async function applyMigrations(
@@ -14,7 +15,9 @@ export async function applyMigrations(
   const fileNames = (await readdir(directory)).filter((name) => name.endsWith('.sql')).sort();
   const client = await pool.connect();
   try {
-    await client.query('select pg_advisory_lock($1)', [MIGRATION_LOCK]);
+    await client.query("select pg_advisory_lock($1, hashtext(coalesce(current_schema(), '')))", [
+      MIGRATION_LOCK,
+    ]);
     await client.query(
       `create table if not exists schema_migrations (
         name text primary key,
