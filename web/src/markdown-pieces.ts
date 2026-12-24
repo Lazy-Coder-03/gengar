@@ -26,7 +26,11 @@ export function markdownPieces(text: string): string[] {
   // How far a line is indented to belong to the list item before it, when that is certain.
   let itemIndentation: number | undefined;
 
+  // Set where the rest has to stay together, whatever it holds.
+  let hasUnreadLines = false;
+
   for (const line of text.split('\n')) {
+    if (hasUnreadLines) break;
     const start = lineStart;
     lineStart += line.length + 1;
 
@@ -64,10 +68,10 @@ export function markdownPieces(text: string): string[] {
       /^(?:[-+*]|1[.)])$/.test(marker ?? '');
     isAfterBlank = false;
 
-    if (longHtml.test(line)) break;
+    if (longHtml.test(line)) hasUnreadLines = true;
     if (/^ {0,3}</.test(line)) mayBeHtml = true;
     const opened = openedFence(line);
-    if (opened && mayBeHtml) break;
+    if (opened && mayBeHtml) hasUnreadLines = true;
     if (opened && opened.indentation === 0) {
       fence = opened;
       itemIndentation = undefined;
@@ -75,7 +79,7 @@ export function markdownPieces(text: string): string[] {
       // Inside a list item a fence ends with the item. One beside the list goes on, and which of the
       // two it is can be unclear.
       if (!hasList) fence = opened;
-      else if (itemIndentation === undefined || opened.indentation < itemIndentation) break;
+      else if (opened.indentation < (itemIndentation ?? Infinity)) hasUnreadLines = true;
     } else if (marker) {
       hasList = true;
       const spaces = /^ {1,4}(?=[^ \t])/.exec(line.slice(marker.length))?.[0].length;
@@ -87,7 +91,10 @@ export function markdownPieces(text: string): string[] {
       itemIndentation = undefined;
     }
   }
-  pieces.push(text.slice(pieceStart));
+  const rest = text.slice(pieceStart);
+  // The lines after an uncertain one were not looked at. An address among them needs the whole text.
+  if (hasUnreadLines && rest.includes(']:')) return [text];
+  pieces.push(rest);
   return pieces;
 }
 

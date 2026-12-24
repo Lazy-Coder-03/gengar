@@ -63,6 +63,11 @@ test.each([
 });
 
 test.each([
+  [
+    'a link whose address follows an uncertain fence',
+    'Read [the guide][g].\n\n1. Install:\n\n  ```\n  npm ci\n  ```\n\n[g]: https://a.example/guide',
+  ],
+  ['a footnote whose words follow HTML', 'One[^1].\n\n<!-- a -->\n\ntwo\n\n[^1]: Words'],
   ['a fence inside HTML', '</div>\n```js\n1.\n \n````\n\n````'],
   [
     'a fence after a line that ends a list item',

@@ -50,14 +50,11 @@ export const ReplyMarkdown = memo(function ReplyMarkdown(props: { text: string }
       </div>
     );
   }
-  const whole = <MarkdownPiece text={text} mostCells={mostTableCells} />;
   return (
     <div className="reply-markdown">
-      <Fallback text={text} instead={<PlainText text={text} />}>
-        <Fallback text={text} instead={whole}>
-          <Pieces text={text} />
-        </Fallback>
-      </Fallback>
+      <PlainTextOnFailure text={text}>
+        <Pieces text={text} />
+      </PlainTextOnFailure>
     </div>
   );
 });
@@ -65,32 +62,35 @@ export const ReplyMarkdown = memo(function ReplyMarkdown(props: { text: string }
 // Text arrives many times a second, and drawing all of a long reply each time would stop the page.
 function Pieces({ text }: { text: string }) {
   const pieces = markdownPieces(text);
-  const canHoldTable = pieces.map(hasTableRule);
-  const tableCount = canHoldTable.filter(Boolean).length;
-  // The limit is for the whole reply. When a piece goes over its share, the reply is drawn whole.
-  // A changed share draws every table again, so it changes only when their number doubles.
-  const share = mostTableCells / 2 ** Math.ceil(Math.log2(Math.max(tableCount, 1)));
-  return pieces.map((piece, index) => (
+  // The limit for tables is for the whole reply, so one that may go over it is drawn whole.
+  const mostCells = pieces.reduce((sum, piece) => sum + mostCellsIn(piece), 0);
+  const drawnPieces = mostCells > mostTableCells ? [text] : pieces;
+  return drawnPieces.map((piece, index) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: a piece keeps its place while the text grows.
     <Fragment key={index}>
       {/* Drawn whole, a reply has this between its blocks too. */}
       {index > 0 && '\n'}
-      <MarkdownPiece text={piece} mostCells={canHoldTable[index] ? share : mostTableCells} />
+      <MarkdownPiece text={piece} />
     </Fragment>
   ));
 }
 
-// Looks for the line under a table's header. Other lines can match too, which only lowers the share.
-function hasTableRule(piece: string): boolean {
-  return piece.split('\n').some((line) => /-:?\|?$/.test(line.replace(/[ \t]/g, '')));
+/** Never less than the tables in it have. The line under a header has a mark between two columns. */
+function mostCellsIn(piece: string): number {
+  const lines = piece.split('\n');
+  let mostColumns = 0;
+  for (const line of lines) {
+    // Other lines can end like this too, which only makes the number larger.
+    if (!/-:?\|?$/.test(line.replace(/\s/g, ''))) continue;
+    mostColumns = Math.max(mostColumns, line.split('|').length);
+  }
+  return mostColumns * lines.length;
 }
 
-type MarkdownPieceProps = { text: string; mostCells: number };
-
-const MarkdownPiece = memo(function MarkdownPiece({ text, mostCells }: MarkdownPieceProps) {
+const MarkdownPiece = memo(function MarkdownPiece({ text }: { text: string }) {
   return (
     <Markdown
-      remarkPlugins={[remarkGfm, [refuseLargeTables, mostCells]]}
+      remarkPlugins={[remarkGfm, refuseLargeTables]}
       // The way back from a footnote is an address inside the page, which is never a link.
       remarkRehypeOptions={{ footnoteBackContent: () => '' }}
       urlTransform={safeAddress}
@@ -114,10 +114,7 @@ function PlainText({ text }: { text: string }) {
 
 type Attempt = { text: string; failed: boolean };
 
-type FallbackProps = { text: string; instead: ReactNode; children: ReactNode };
-
-/** Shows `instead` when its children cannot be drawn. */
-class Fallback extends Component<FallbackProps, Attempt> {
+class PlainTextOnFailure extends Component<{ text: string; children: ReactNode }, Attempt> {
   override state: Attempt = { text: this.props.text, failed: false };
 
   static getDerivedStateFromError(): Partial<Attempt> {
@@ -130,7 +127,7 @@ class Fallback extends Component<FallbackProps, Attempt> {
   }
 
   override render() {
-    return this.state.failed ? this.props.instead : this.props.children;
+    return this.state.failed ? <PlainText text={this.props.text} /> : this.props.children;
   }
 }
 
@@ -158,9 +155,9 @@ function opensManyLevels(text: string): boolean {
 }
 
 // Every row is filled up to the header's width, so a short text can make a huge table.
-function refuseLargeTables(mostCells: number) {
+function refuseLargeTables() {
   return (tree: MarkdownNode) => {
-    if (countTableCells(tree) > mostCells) throw new Error('The tables are too large to draw');
+    if (countTableCells(tree) > mostTableCells) throw new Error('The tables are too large to draw');
   };
 }
 

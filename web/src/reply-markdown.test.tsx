@@ -458,6 +458,15 @@ test('a long run of spaces after a dash is drawn quickly', () => {
   expect(performance.now() - startedAt).toBeLessThan(2000);
 });
 
+test('a reply near the limit for tables keeps its elements while more arrives', () => {
+  const text = `one\n\n${'---\n\n'.repeat(16)}${tableOf(40, 90)}\n\n${tableOf(4, 90)}\n\n`;
+  const { container, rerender } = render(<ReplyMarkdown text={text} />);
+  const first = container.querySelector('p');
+  rerender(<ReplyMarkdown text={`${text}two`} />);
+  expect(container.querySelector('p')).toBe(first);
+  expect(container.querySelectorAll('table')).toHaveLength(2);
+});
+
 test('the limit for tables is for all of a reply together', () => {
   vi.mocked(console.error).mockImplementation(() => {});
   const tables = `${tableOf(50, 60)}\n\n${tableOf(50, 60)}`;
