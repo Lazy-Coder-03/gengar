@@ -1,0 +1,167 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { useChatAddress } from './chat-address.ts';
+
+const LAST_CHAT = 'gengar.lastChat';
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// The history of the test's window goes on from the test before, so each load adds its own entry.
+function loadPage(address: string) {
+  history.pushState(null, '', address);
+  return renderHook(() => useChatAddress(), { reactStrictMode: true }).result;
+}
+
+async function goBack() {
+  const address = location.pathname;
+  history.back();
+  await waitFor(() => expect(location.pathname).not.toBe(address));
+}
+
+test('the address of a chat is that chat, and it becomes the chat last open', () => {
+  const page = loadPage('/chats/7');
+  expect(page.current.chatId).toBe('7');
+  expect(localStorage.getItem(LAST_CHAT)).toBe('7');
+});
+
+test('the bare address is the new chat when no chat was open before', () => {
+  const page = loadPage('/');
+  expect(page.current.chatId).toBeUndefined();
+  expect(location.pathname).toBe('/');
+});
+
+test.each([
+  '/chats/',
+  '/chats/abc',
+  '/chats/7/events',
+  '/chats/1234567890123456789',
+  '/old/chats/7',
+  '/chats/7%2f8',
+])('%s names no chat, and does not lead to the chat last open', (address) => {
+  localStorage.setItem(LAST_CHAT, '7');
+  const page = loadPage(address);
+  expect(page.current.chatId).toBeUndefined();
+  expect(location.pathname).toBe(address);
+});
+
+test('the longest chat id counts', () => {
+  expect(loadPage('/chats/123456789012345678').current.chatId).toBe('123456789012345678');
+});
+
+test('the bare address is replaced by the chat last open when the page loads', () => {
+  localStorage.setItem(LAST_CHAT, '7');
+  history.pushState(null, '', '/');
+  const entries = history.length;
+  const { result: page } = renderHook(() => useChatAddress(), { reactStrictMode: true });
+  expect(page.current.chatId).toBe('7');
+  expect(location.pathname).toBe('/chats/7');
+  expect(history.length).toBe(entries);
+});
+
+test.each(['', 'abc', '../replies/2', '1234567890123456789', '7 ', '{"id":"7"}'])(
+  'a stored last chat that reads %j counts as none',
+  (stored) => {
+    localStorage.setItem(LAST_CHAT, stored);
+    const page = loadPage('/');
+    expect(page.current.chatId).toBeUndefined();
+    expect(location.pathname).toBe('/');
+  },
+);
+
+test('opening a chat adds a history entry, so Back goes to the chat before', async () => {
+  const page = loadPage('/chats/7');
+  const push = vi.spyOn(history, 'pushState');
+  act(() => page.current.openChat('8'));
+  expect(page.current.chatId).toBe('8');
+  expect(location.pathname).toBe('/chats/8');
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(localStorage.getItem(LAST_CHAT)).toBe('8');
+
+  await goBack();
+  await waitFor(() => expect(page.current.chatId).toBe('7'));
+  expect(localStorage.getItem(LAST_CHAT)).toBe('7');
+});
+
+test('opening the chat that is open already adds no history entry', () => {
+  const page = loadPage('/chats/7');
+  const push = vi.spyOn(history, 'pushState');
+  act(() => page.current.openChat('7'));
+  expect(push).not.toHaveBeenCalled();
+  act(() => page.current.openNewChat());
+  act(() => page.current.openNewChat());
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+test('opening the new chat adds a history entry and forgets the last chat', async () => {
+  const page = loadPage('/chats/7');
+  act(() => page.current.openNewChat());
+  expect(page.current.chatId).toBeUndefined();
+  expect(location.pathname).toBe('/');
+  expect(localStorage.getItem(LAST_CHAT)).toBeNull();
+
+  await goBack();
+  await waitFor(() => expect(page.current.chatId).toBe('7'));
+});
+
+test('Back to the new chat stays there', async () => {
+  const page = loadPage('/');
+  act(() => page.current.openChat('8'));
+
+  await goBack();
+  await waitFor(() => expect(page.current.chatId).toBeUndefined());
+  expect(location.pathname).toBe('/');
+
+  // Also when the page is loaded again there, as after an ended login.
+  const { result: loadedAgain } = renderHook(() => useChatAddress());
+  expect(loadedAgain.current.chatId).toBeUndefined();
+  expect(location.pathname).toBe('/');
+});
+
+test('the address of a chat just made takes the place of the bare one', () => {
+  const page = loadPage('/');
+  const push = vi.spyOn(history, 'pushState');
+  const entries = history.length;
+  act(() => page.current.replaceWithChat('9'));
+  expect(page.current.chatId).toBe('9');
+  expect(location.pathname).toBe('/chats/9');
+  expect(push).not.toHaveBeenCalled();
+  expect(history.length).toBe(entries);
+  expect(localStorage.getItem(LAST_CHAT)).toBe('9');
+});
+
+test('a chat that no longer exists is forgotten and its address stays', () => {
+  const page = loadPage('/chats/7');
+  act(() => page.current.forgetLastChat());
+  expect(localStorage.getItem(LAST_CHAT)).toBeNull();
+  expect(page.current.chatId).toBe('7');
+  expect(location.pathname).toBe('/chats/7');
+});
+
+test('chats open also when the browser refuses its storage', () => {
+  vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+    throw new DOMException('refused', 'SecurityError');
+  });
+  const page = loadPage('/');
+  expect(page.current.chatId).toBeUndefined();
+  act(() => page.current.openChat('8'));
+  expect(page.current.chatId).toBe('8');
+  act(() => page.current.openNewChat());
+  expect(page.current.chatId).toBeUndefined();
+});
+
+test('a page that is gone no longer follows the address', async () => {
+  history.pushState(null, '', '/chats/7');
+  const removed = vi.spyOn(window, 'removeEventListener');
+  const added = vi.spyOn(window, 'addEventListener');
+  const { unmount } = renderHook(() => useChatAddress());
+  const [, listener] = added.mock.calls.find(([name]) => name === 'popstate') ?? [];
+  expect(listener).toBeDefined();
+  unmount();
+  expect(removed).toHaveBeenCalledWith('popstate', listener);
+});

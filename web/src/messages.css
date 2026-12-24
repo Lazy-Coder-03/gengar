@@ -1,0 +1,102 @@
+/* A reply is straight on the page at the column's full width. */
+.messages-message {
+  /* Holds the hidden heading inside the list, so it scrolls with its message. */
+  position: relative;
+  margin-top: var(--space-16);
+}
+
+.messages-message[data-role="user"] {
+  width: fit-content;
+  max-width: 85%;
+  margin-top: var(--space-32);
+  margin-left: auto;
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-8);
+  background: var(--color-sent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A message just sent comes from the ledge's side. A transform leaves its place as measured. */
+.messages-message[data-arrived="true"] {
+  animation: messages-arrive var(--motion-feedback);
+}
+
+@keyframes messages-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-16));
+  }
+}
+
+.messages-message:first-child {
+  margin-top: 0;
+}
+
+.messages-status,
+.messages-failure,
+.messages-missing {
+  margin: var(--space-12) 0 0;
+}
+
+.messages-status {
+  color: var(--color-text-muted);
+}
+
+.messages-failure {
+  display: flex;
+  gap: var(--space-8);
+  color: var(--color-danger);
+}
+
+/* Under the hidden heading alone, the line is the whole reply. */
+.visually-hidden + .messages-status,
+.visually-hidden + .messages-failure,
+.messages-missing {
+  margin-top: 0;
+}
+
+.messages-failure svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+.messages-failure-sentence {
+  flex: 1;
+  min-width: 0;
+}
+
+/* "This chat did not load." stands alone in the list. */
+.messages-failure:first-child {
+  margin-top: 0;
+}
+
+/* Flex items and blocks alike keep it as narrow as its word. */
+.messages-button {
+  align-self: flex-start;
+  margin-top: var(--space-8);
+}
+
+/* At the bottom left, right above the ledge: the list's column lets it sink. */
+.messages-new-chat {
+  max-width: 20rem;
+  margin: auto 0 0;
+  font: var(--font-lead);
+}
+
+.messages-skeleton-sent {
+  width: 60%;
+  height: 2.5rem;
+  margin-left: auto;
+  border-radius: var(--radius-8);
+}
+
+.messages-skeleton-line {
+  height: 1rem;
+  margin-top: var(--space-16);
+}
+
+.messages-skeleton-line + .messages-skeleton-line {
+  width: 70%;
+  margin-top: var(--space-8);
+}
