@@ -40,10 +40,12 @@ function open({
   model,
   readTitleSource = async () => source,
   usedUp,
+  limitMilliseconds,
 }: {
   model: Model;
   readTitleSource?: Store['readTitleSource'];
   usedUp?: string;
+  limitMilliseconds?: number;
 }) {
   const saved: SavedCall[] = [];
   const store = {
@@ -52,7 +54,8 @@ function open({
       saved.push(call);
     },
   };
-  const titles = createTitles({ store, model, credit: { whyUsedUp: async () => usedUp } });
+  const credit = { whyUsedUp: async () => usedUp };
+  const titles = createTitles({ store, model, credit, limitMilliseconds });
   return { titles, saved };
 }
 
@@ -146,4 +149,17 @@ test('chats are named one at a time, and a shutdown ends the call and starts no 
   expect(calls).toHaveLength(1);
   expect(readTitleSource.mock.calls).toEqual([['7']]);
   expect(saved).toEqual([{ chatId: '7', title: undefined, model: 'haiku', costUsd: undefined }]);
+});
+
+test('a call that hangs is ended, and the next chat gets its turn', async () => {
+  const { model, calls } = heldModel();
+  const { titles, saved } = open({ model, limitMilliseconds: 10 });
+  titles.add('7');
+  titles.add('8');
+  await vi.waitFor(() => expect(saved).toHaveLength(2));
+  expect(calls).toHaveLength(2);
+  expect(saved.map(({ chatId, title }) => [chatId, title])).toEqual([
+    ['7', undefined],
+    ['8', undefined],
+  ]);
 });

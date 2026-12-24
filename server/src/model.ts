@@ -579,7 +579,10 @@ export function createScriptedModel(
       if (call.signal.aborted) return { status: 'stopped' };
       const sessionId = call.sessionId ?? 'scripted-session';
       const contextUse = usage && SCRIPTED_CONTEXT_USE;
-      const totals = usage && times(usage, calls.length);
+      const isSideCall = call.sideCallInstructions !== undefined;
+      // The totals run on over a session, and a side call has one of its own.
+      const chatCalls = calls.filter((made) => made.sideCallInstructions === undefined);
+      const totals = usage && times(usage, isSideCall ? 1 : chatCalls.length);
       return { status: 'done', sessionId, totals, contextUse, ...end };
     },
   };

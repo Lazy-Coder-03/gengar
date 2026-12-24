@@ -1288,3 +1288,14 @@ test('scripted model: a reply leaves no listeners on its signal', async () => {
   await readReply(createScriptedModel(), callWith({ signal }));
   expect(getEventListeners(signal, 'abort')).toEqual([]);
 });
+
+test('the scripted model counts a side call on its own', async () => {
+  const usage = { ...opusTotals, costUsd: 0.25 };
+  const model = createScriptedModel({ usage });
+  const costs: (number | undefined)[] = [];
+  for (const sideCallInstructions of [undefined, 'Name the chat.', undefined]) {
+    const { end } = await readReply(model, callWith({ sideCallInstructions }));
+    costs.push(end.totals?.costUsd);
+  }
+  expect(costs).toEqual([0.25, 0.25, 0.5]);
+});

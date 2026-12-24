@@ -21,8 +21,9 @@ export function createTitles(input: {
   store: Pick<Store, 'readTitleSource' | 'saveTitleCall'>;
   model: Model;
   credit: Pick<Credit, 'whyUsedUp'>;
+  limitMilliseconds?: number;
 }): Titles {
-  const { store, model, credit } = input;
+  const { store, model, credit, limitMilliseconds = CALL_LIMIT_MILLISECONDS } = input;
   const shutdown = new AbortController();
   // One at a time, because every call is a process of its own and memory is short.
   let newest = Promise.resolve();
@@ -32,7 +33,7 @@ export function createTitles(input: {
     const source = await store.readTitleSource(chatId);
     if (!source || (await credit.whyUsedUp())) return;
 
-    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(CALL_LIMIT_MILLISECONDS)]);
+    const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(limitMilliseconds)]);
     const { text, end } = await readAnswer(model, {
       model: TITLE_MODEL,
       effort: 'low',
