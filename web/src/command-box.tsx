@@ -1,4 +1,5 @@
-import { type MouseEvent, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import './command-box.css';
 
 // `view` is as high as the box shows, `lines` as high as the whole command. The heights are
@@ -39,6 +40,7 @@ export function CommandBox({
 }: CommandBoxProps) {
   const commandRef = useRef<HTMLDivElement>(null);
   const linesRef = useRef<HTMLDivElement>(null);
+  const showWholeRef = useRef<HTMLButtonElement>(null);
   // Not known until the box is measured, which is before the first paint.
   const [isCut, setIsCut] = useState<boolean>();
   const tellCut = useEffectEvent(onCutChange);
@@ -48,10 +50,19 @@ export function CommandBox({
     const view = commandRef.current;
     const lines = linesRef.current;
     if (!view || !lines) return;
-    const measure = () => setIsCut(!isWhole && hidesLines(view, lines));
+    const measure = () => {
+      const isCutNow = !isWhole && hidesLines(view, lines);
+      // The button is about to leave and would take the focus with it. When a tap on an iPhone left
+      // the focus in the message box, it stays there and keeps the keyboard open.
+      if (!isCutNow && showWholeRef.current?.contains(document.activeElement)) {
+        view.focus({ preventScroll: true });
+      }
+      setIsCut(isCutNow);
+    };
     measure();
-    // A new width or size of text wraps the lines anew.
-    const observer = new ResizeObserver(measure);
+    // A new width or size of text wraps the lines anew. Without `flushSync` the browser would paint
+    // them once with the foot of the old size.
+    const observer = new ResizeObserver(() => flushSync(measure));
     observer.observe(lines);
     return () => observer.disconnect();
   }, [command, mostLines, isWhole]);
@@ -59,15 +70,6 @@ export function CommandBox({
   useLayoutEffect(() => {
     if (isCut !== undefined) tellCut(isCut);
   }, [isCut]);
-
-  function showWhole(event: MouseEvent) {
-    // The button leaves on this press and would take the focus with it. A tap on an iPhone leaves
-    // the focus in the message box, where it keeps the keyboard open.
-    if (document.activeElement === event.currentTarget) {
-      commandRef.current?.focus({ preventScroll: true });
-    }
-    onShowWhole();
-  }
 
   return (
     <div className="command-box">
@@ -87,7 +89,12 @@ export function CommandBox({
       {isCut && (
         <div className="command-box-foot">
           <span>More follows below.</span>
-          <button type="button" className="command-box-show-whole" onClick={showWhole}>
+          <button
+            ref={showWholeRef}
+            type="button"
+            className="command-box-show-whole"
+            onClick={() => onShowWhole()}
+          >
             Show the whole command
           </button>
         </div>

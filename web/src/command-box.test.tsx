@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
@@ -198,17 +199,28 @@ test('shown whole it has no foot', () => {
   expect(onCutChange.mock.calls).toEqual([[true], [false]]);
 });
 
-test('the focus goes from the button that leaves to the command', () => {
-  render(box({ command: linesOf(20) }));
-  const button = showWholeButton() as HTMLElement;
-  button.focus();
-  fireEvent.click(button);
+test('the focus goes from the button that leaves on a press to the command', () => {
+  const { rerender } = render(box({ command: linesOf(20) }));
+  const focus = vi.spyOn(commandElement(), 'focus');
+  showWholeButton()?.focus();
+  rerender(box({ command: linesOf(20), isWhole: true }));
+  expect(document.activeElement).toBe(commandElement());
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+});
+
+test('the focus goes from the button that leaves at a new width to the command', () => {
+  render(box({ command: 'a'.repeat(13 * 40) }));
+  showWholeButton()?.focus();
+  changeWidth(39);
+  expect(document.activeElement).toBe(showWholeButton());
+  changeWidth(80);
+  expect(showWholeButton()).toBeNull();
   expect(document.activeElement).toBe(commandElement());
 });
 
-test('a tap that did not take the focus leaves it where it is', () => {
-  render(box({ command: linesOf(20) }));
-  fireEvent.click(showWholeButton() as HTMLElement);
+test('a button that leaves without the focus moves it nowhere', () => {
+  const { rerender } = render(box({ command: linesOf(20) }));
+  rerender(box({ command: linesOf(20), isWhole: true }));
   expect(document.activeElement).toBe(document.body);
 });
 
@@ -233,13 +245,50 @@ test('a cut is told before paint', async () => {
   await isDrawn;
   expect(onCutChange.mock.calls).toEqual([[true]]);
   expect(container.textContent).toContain('More follows below.');
+  root.unmount();
+});
 
-  const isDrawnAgain = nextChange(container);
-  charactersInRow = 80;
-  for (const observer of FakeResizeObserver.live) observer.callback();
-  await isDrawnAgain;
-  expect(container.textContent).not.toContain('More follows below.');
-  expect(onCutChange.mock.calls).toEqual([[true], [false]]);
+type CardProps = { command: string; onTold(isCut: boolean): void };
+
+// As a card does: what it is told is its state, and it hands a new function down each time.
+function Card({ command, onTold }: CardProps) {
+  const [isCut, setIsCut] = useState(true);
+
+  function handleCutChange(isCutNow: boolean) {
+    onTold(isCutNow);
+    setIsCut(isCutNow);
+  }
+
+  return (
+    <>
+      {box({ command, onCutChange: handleCutChange })}
+      <output>{isCut ? 'cut' : 'seen'}</output>
+    </>
+  );
+}
+
+test('a new size is drawn and told before paint', async () => {
+  const consoleError = vi.spyOn(console, 'error');
+  const container = document.createElement('div');
+  const told: boolean[] = [];
+  const root = createRoot(container);
+  const isDrawn = nextChange(container);
+  root.render(<Card command={'a'.repeat(12 * 40)} onTold={(isCut) => told.push(isCut)} />);
+  await isDrawn;
+
+  // The browser paints right after the observers, so nothing is awaited here.
+  const drawnAt = (characters: number) => {
+    charactersInRow = characters;
+    for (const observer of FakeResizeObserver.live) observer.callback();
+    const hasFoot = container.textContent.includes('More follows below.');
+    return [hasFoot, container.querySelector('output')?.textContent];
+  };
+  expect(drawnAt(39)).toEqual([true, 'cut']);
+  expect(drawnAt(40)).toEqual([false, 'seen']);
+  expect(drawnAt(0)).toEqual([true, 'cut']);
+  expect(drawnAt(40)).toEqual([false, 'seen']);
+  expect(told).toEqual([false, true, false, true, false]);
+  expect(consoleError).not.toHaveBeenCalled();
   root.unmount();
 });
 

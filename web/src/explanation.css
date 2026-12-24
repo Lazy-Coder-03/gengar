@@ -7,8 +7,13 @@
   margin: 0;
 }
 
-/* A model wrote it: its marks and its writing direction stay inside it. */
+/* A model wrote it, so it is set off as a quotation and does not read as the page's own words. Its
+   writing direction and marks stacked on a letter stay inside it; with no limit to its height,
+   `clip` cuts no line. */
 .explanation-text {
+  padding-left: var(--space-12);
+  overflow-y: clip;
+  border-left: 1px solid var(--color-line);
   color: var(--color-text);
   unicode-bidi: isolate;
   white-space: pre-wrap;

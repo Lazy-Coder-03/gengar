@@ -30,6 +30,12 @@ test('the wrapped rest of a line is set in by 2 characters', () => {
   expect(line).toContain('text-indent: -2ch;');
 });
 
+test('a rule that adds no height stands between two lines of the command', () => {
+  const next = declared('.command-box-line + .command-box-line');
+  expect(next.trim()).toBe('box-shadow: inset 0 1px 0 var(--color-line);');
+  expect(declared('.command-box-line')).not.toMatch(/border|margin|padding-(?:top|bottom)/);
+});
+
 test('the box is code on the surface colour, with a radius of 8 and a padding of 12', () => {
   const box = declared('.command-box');
   expect(box).toContain('background: var(--color-surface);');

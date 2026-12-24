@@ -123,7 +123,14 @@ test('the text keeps its line breaks, is never cut and stands apart from the tex
   expect(text).toContain('unicode-bidi: isolate;');
   expect(text).toContain('white-space: pre-wrap;');
   expect(text).toContain('overflow-wrap: anywhere;');
-  expect(stylesheet).not.toMatch(/overflow[-xy]*:|max-height|line-clamp/);
+  expect(stylesheet).not.toMatch(/overflow[-xy]*: (?!clip;)|height: (?!44px;)|line-clamp/);
+});
+
+test('the text is set off as a quotation, and its marks stay off the command', () => {
+  const text = declared('.explanation-text');
+  expect(text).toContain('border-left: 1px solid var(--color-line);');
+  expect(text).toContain('padding-left: var(--space-12);');
+  expect(text).toContain('overflow-y: clip;');
 });
 
 test('the text fades in, at once with reduced motion', () => {
