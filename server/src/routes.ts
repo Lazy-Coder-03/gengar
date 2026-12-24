@@ -112,7 +112,6 @@ const decisionSchema = {
 
 const NOT_A_DECISION =
   'A decision must be { decision, alwaysAllow? }: a decision of allow or deny, and an alwaysAllow of true or false, which only goes with allow';
-const NO_SUDO_HELPER = 'Gengar has no sudo helper yet, so this command cannot run';
 
 const eventNumberSchema = { type: 'string', pattern: '^[0-9]{1,18}$' };
 
@@ -342,21 +341,13 @@ export function addChatRoutes(
           if (chatId === undefined) {
             throw new CommandNotFoundError(`Command ${commandId} does not exist`);
           }
-          try {
-            const replyId = await replies.approve({
-              commandId,
-              chatId,
-              alwaysAllow,
-              refusal: await credit.whyUsedUp(),
-            });
-            return reply.code(202).send({ replyId });
-          } catch (error) {
-            const cannotRun = error instanceof CommandCannotRunError;
-            if (cannotRun && (await isSudoCommand(store, chatId, commandId))) {
-              return reply.code(409).send({ error: NO_SUDO_HELPER });
-            }
-            throw error;
-          }
+          const replyId = await replies.approve({
+            commandId,
+            chatId,
+            alwaysAllow,
+            refusal: await credit.whyUsedUp(),
+          });
+          return reply.code(202).send({ replyId });
         },
       );
 
@@ -432,17 +423,6 @@ export function addChatRoutes(
 // Replies and chats are looked up by id as text, where `007` is not `7`.
 function plainId(id: string): string {
   return BigInt(id).toString();
-}
-
-/** The store refuses a sudo command and an `alwaysAllow` with the same error. */
-async function isSudoCommand(
-  store: Pick<Store, 'readChat'>,
-  chatId: string,
-  commandId: string,
-): Promise<boolean> {
-  const messages = (await store.readChat(chatId)) ?? [];
-  const commands = messages.flatMap((message) => message.commands);
-  return commands.some(({ id, isSudo }) => id === commandId && isSudo);
 }
 
 function sendFactError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
