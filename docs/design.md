@@ -46,12 +46,21 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
   - For each message, the few memories that match it are looked up, at most 8 and 600 tokens, and none when nothing matches well. They go at the end of the conversation, so the prompt cache holds, and one already in the session is not added again.
   - The agent can search for more itself.
 - **Indexed in Postgres** by meaning (pgvector) and by words, plus topic, person, project and date. The meaning index is made on praho by a small model that handles English mixed with Hindi and Bengali, so it costs nothing per message.
-- **Kept tidy:** a new memory is compared with the closest old ones when it is saved. The same fact is not stored twice, a changed fact replaces the old one, and small facts on one topic are joined. What is old and never used ranks lower but is not deleted. Nothing is rewritten in the background without a trace: each join and replacement can be seen and undone.
+- **Kept tidy:** a new memory is compared with the closest old ones when it is saved. The same fact is not stored twice, a changed fact replaces the old one, and small facts on one topic are joined. What is rarely used fades (below). Nothing is rewritten in the background without a trace: each join and replacement can be seen and undone.
 - Nightly backup.
+
+### Strength and fading
+
+- Every memory has a strength, worked out when it is read from how often and how lately it was used, its kind, and whether it is pinned. No nightly job changes it.
+- It grows when an answer really used the memory or when I bring the matter up again. Being found by a search does not count, or the same few would keep pushing themselves up.
+- It fades with time, at a speed set by its kind: a dated plan soon after its date, a finished project over months, a lasting preference or a close person hardly at all.
+- Strength orders the memories that match a message and helps choose the core summary. A direct question still finds a faded one, and using it makes it strong again.
+- Faded never means deleted. Only I delete.
+- A pinned memory never fades. Gengar may suggest a pin (health, birthdays, documents); I decide.
 
 ### Memory map
 
-- A page with me in the middle and my topics around me, linked where they relate. Tap one to see what Gengar knows, when it learned it and from which chat, and to correct or delete it. A deleted memory is not learned again from the same message.
+- A page with me in the middle and my topics around me, linked where they relate. Distance from the middle, size and colour show strength: what is used often sits close, bright violet and larger; what is rarely used drifts outward, smaller and greyer, to faint dots at the edge. Pinned ones carry a mark. Positions are steady: opening the map twice on one day shows the same map. Tap one to see what Gengar knows, when it learned it and from which chat, and to correct or delete it. A deleted memory is not learned again from the same message.
 - "Export as md" downloads all memories as Markdown files in one zip: one file per topic, each memory with its dates and source chat, plus an index. A copy to read and keep; the Postgres tables (`memories`, their links and their history) stay the only source, and nothing is read back from it.
 - The same content as a list with search. The list is what a phone opens with when the map would be too crowded.
 
