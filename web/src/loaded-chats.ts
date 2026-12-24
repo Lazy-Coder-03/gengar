@@ -37,15 +37,9 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
     loginEndedRef.current = onLoginEnded;
   });
 
-  const reload = useCallback(async () => {
+  const readList = useCallback(async () => {
     newestLoad.current += 1;
     const load = newestLoad.current;
-    // The failure line goes while a try is under way, so that a second failure is told anew.
-    setList((before) => {
-      const status = before.status === 'failed' ? 'loading' : before.status;
-      return { ...before, status, refreshFailed: false };
-    });
-
     const answer = await api.listChats();
     // A later load has started, so this answer may be older than what is shown.
     if (load !== newestLoad.current) return;
@@ -61,6 +55,15 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
       return { ...before, status: 'failed' };
     });
   }, [api]);
+
+  const reload = useCallback(() => {
+    // The failure line goes while a try is under way, so that a second failure is told anew.
+    setList((before) => {
+      const status = before.status === 'failed' ? 'loading' : before.status;
+      return { ...before, status, refreshFailed: false };
+    });
+    return readList();
+  }, [readList]);
 
   const move = useCallback(
     async (chatId: string, act: Act) => {
@@ -93,18 +96,19 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
     reload();
   }, [reload]);
 
-  // Another tab may have changed the chats while this one was not looked at.
+  // Another tab may have changed the chats while this one was not looked at. Until the answer
+  // nothing changes: the click that brings the window back can be on a row.
   useEffect(() => {
     function handleVisibility() {
-      if (document.visibilityState === 'visible') reload();
+      if (document.visibilityState === 'visible') readList();
     }
     document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', reload);
+    window.addEventListener('focus', readList);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', reload);
+      window.removeEventListener('focus', readList);
     };
-  }, [reload]);
+  }, [readList]);
 
   const { status, everyChat, heldMoves, refreshFailed } = list;
   const shown = useMemo(() => shownChats(everyChat, heldMoves), [everyChat, heldMoves]);

@@ -241,6 +241,27 @@ test('the list is read again when the window gets the focus', async () => {
   expect(result.current.chats).toEqual([gate]);
 });
 
+test('coming back to the page moves no row before the list is answered', async () => {
+  const { answer, reload, result } = setUp();
+  await answer(0, loaded(garden));
+  reload();
+  await answer(1, lost);
+  fireEvent(window, new FocusEvent('focus'));
+  see('visible');
+  expect(result.current.refreshFailed).toBe(true);
+  await answer(3, loaded(garden));
+  expect(result.current.refreshFailed).toBe(false);
+});
+
+test('coming back to a list that did not load keeps its Try again until the answer', async () => {
+  const { answer, result } = setUp();
+  await answer(0, lost);
+  fireEvent(window, new FocusEvent('focus'));
+  expect(result.current.status).toBe('failed');
+  await answer(1, loaded(garden));
+  expect(result.current).toMatchObject({ status: 'loaded', chats: [garden] });
+});
+
 test('a list whose answer never comes is asked for anew when the page is seen again', async () => {
   const { answer, result } = setUp();
   see('hidden');
@@ -397,6 +418,16 @@ test('a list that shows the chat archived ends the failure', async () => {
   expect(result.current).toMatchObject({ chats: [archived(garden), gate], archivedChats: [] });
   settleMoves();
   expect(result.current).toMatchObject({ chats: [gate], archivedChats: [archived(garden)] });
+});
+
+test('a put back that failed stays with its chat in the archive', async () => {
+  const { answer, answerMove, putBack, result } = setUp();
+  await answer(0, loaded(garden, archived(shed)));
+  putBack('3');
+  await answerMove(0, lost);
+  await answer(1, loaded(garden, archived(shed)));
+  expect(result.current.moves[3]).toMatchObject({ act: 'put-back', step: 'failed' });
+  expect(result.current).toMatchObject({ chats: [garden], archivedChats: [archived(shed)] });
 });
 
 test('an Undo that failed keeps the chat in its place until a list shows it back', async () => {
