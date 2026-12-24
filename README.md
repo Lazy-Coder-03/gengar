@@ -95,7 +95,7 @@ Every answer for the page and its files carries three headers:
 
 ## Routes
 
-Bodies are JSON. Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. A request that changes something needs the page's own `Origin` header.
+Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. A request that changes something needs the page's own `Origin` header.
 
 | Route | Answer |
 |---|---|
@@ -109,6 +109,8 @@ Bodies are JSON. Field names are camelCase, event names are snake_case, and ever
 | `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
 | `GET /api/tool-calls/:id` | 200 and one [step](#steps) with its whole input and result |
+| `POST /api/files` | takes a file's bytes; 201 `{ id, mediaType, sizeBytes }`; see [Files](#files) |
+| `GET /api/files/:id` | 200 and the file's bytes |
 
 With `GENGAR_DEV_NO_LOGIN=1 npm start` running, and the ids it gives back:
 
@@ -130,6 +132,44 @@ The last call answers 409 here, because the reply in development mode has ended 
 `text` is 1 to 100,000 characters with no NUL character. `sendId` is an id the page makes for each message: 1 to 64 letters, digits or `-`, such as a UUID. A page that gets no answer sends the same message again with the same `sendId`. The repeat stores nothing and gives the first `replyId` again, also after that reply has ended. A `sendId` is never used for another message in the same chat: with a different `text` it is refused with 409, and nothing is stored. The same `sendId` in another chat is a new message.
 
 `model` is `sonnet`, `opus`, `haiku` or `fable`, and `effort` is `low`, `medium`, `high`, `xhigh` or `max`. Left out, they are `sonnet` and `medium`. They hold for this message only and are saved with its reply, so a page that keeps the last choice sends it each time. A repeat gives the first reply again, whatever model or effort it names. Each model name stands for the newest model of its line that the Agent SDK knows.
+
+### Files
+
+A file is uploaded on its own, as the body of `POST /api/files` with `Content-Type: application/octet-stream`:
+
+```
+curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/octet-stream' \
+  --data-binary @leeks.pdf http://127.0.0.1:4310/api/files
+# {"id":"1","mediaType":"application/pdf","sizeBytes":48213}
+curl -o leeks-copy.pdf http://127.0.0.1:4310/api/files/1
+```
+
+The server finds the type from the bytes and ignores any name or claimed type. `mediaType` is `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `application/pdf` or `text/plain`. All text is `text/plain`, also an SVG or HTML document.
+
+A file that cannot be taken is refused and not stored:
+
+| Code | `error` |
+|---|---|
+| 400 | `An empty file cannot be sent` |
+| 413 | `A file may be at most 7 MiB` |
+| 413 | `A picture may be at most 3000 pixels wide and high` |
+| 413 | `A text file may be at most 400,000 bytes` |
+| 415 | `Only pictures (JPEG, PNG, GIF, WebP), PDF files and plain text in UTF-8 can be sent` |
+| 415 | `This picture cannot be read` |
+| 415 | `A PDF with a password cannot be read` |
+| 415 | `A file is sent as the body of the request, with Content-Type: application/octet-stream` |
+
+A page checks a file's size against 7 MiB before it uploads, because the server's refusal of a larger body can arrive as a broken connection.
+
+A file that no message has is kept for 24 hours. The first upload after that removes it.
+
+`GET /api/files/<id>` gives the exact bytes with the stored type, and `text/plain; charset=utf-8` for text. A file can hold markup or scripts from anywhere, so the answer carries headers that keep it from running as a page on the server's address:
+
+- `Content-Disposition: attachment` — a browser saves the file and does not open it.
+- `Content-Security-Policy: default-src 'none'; sandbox` — if it is opened all the same, it loads nothing and runs no script.
+- `X-Content-Type-Options: nosniff` — a browser goes by the type the server names.
+- `Cross-Origin-Resource-Policy: same-origin` — no other site can load it.
+- `Cache-Control: no-store` — no copy stays in a browser's cache.
 
 ### Clearing
 
@@ -180,7 +220,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 | `lastEventNumber` | the reply's last saved event; `text` and `toolCalls` hold everything up to it |
 | `sendId` | the id the page sent with a user message, or null on a reply and on a message stored without one |
 | `toolCalls` | the reply's [steps](#steps), in the order they were saved |
-| `files` | the files sent with a user message, in the order they were saved, each `{ id, name, mediaType, sizeBytes }`. Empty on every other message |
+| `files` | the files sent with a user message, in the order they were saved, each such as `{ "id": "1", "name": "leeks.pdf", "mediaType": "application/pdf", "sizeBytes": 48213 }`, with one of the six types in [Files](#files). Empty on every other message |
 
 On a user message every field from `status` to `lastEventNumber` is null, and `toolCalls` is empty.
 
@@ -276,14 +316,14 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 
 | Code | Cause |
 |---|---|
-| 400 | an id, event number or body that is not as described here |
+| 400 | an id, event number or body that is not as described here, or an empty file |
 | 401 | no login, or one that is not valid |
 | 402 | sending a new message or compacting once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
-| 404 | the chat, reply or step does not exist |
+| 404 | the chat, reply, step or file does not exist |
 | 409 | sending, compacting or clearing while the chat has a reply running, compacting a chat with nothing to compact, sending another text with a `sendId` the chat already has, or stopping a reply that is not running |
-| 413 | a message body over 2 MiB |
-| 415 | a body that is not JSON by its `Content-Type` |
+| 413 | a message body over 2 MiB, or a [file](#files) over a limit |
+| 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 500 | a failure on the server |
 | 503 | the agent cannot reply, the server is shutting down, or the login cannot be checked |
 

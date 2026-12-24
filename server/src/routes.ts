@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Credit } from './credit.ts';
+import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import {
@@ -17,6 +18,17 @@ const COMMENT_MILLISECONDS = 15_000;
 const LONGEST_TIMER_MILLISECONDS = 2 ** 31 - 1;
 // 100,000 characters written as JSON escapes take up to 1.2 MB.
 const MESSAGE_BODY_LIMIT = 2 * 1024 * 1024;
+
+const FILES_PATH = '/api/files';
+// A file can hold text or markup someone else wrote. With these a browser saves it, never shows
+// it as a page of this server, and no other site can load it.
+const FILE_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'content-disposition': 'attachment',
+  'content-security-policy': "default-src 'none'; sandbox",
+  'cross-origin-resource-policy': 'same-origin',
+  'cache-control': 'no-store',
+};
 
 const idSchema = {
   type: 'object',
@@ -57,7 +69,14 @@ export function addChatRoutes(
   }: {
     store: Pick<
       Store,
-      'createChat' | 'listChats' | 'readChat' | 'readReply' | 'readReplyEvents' | 'readToolCall'
+      | 'createChat'
+      | 'listChats'
+      | 'readChat'
+      | 'readReply'
+      | 'readReplyEvents'
+      | 'readToolCall'
+      | 'saveFile'
+      | 'readFile'
     >;
     replies: Replies;
     credit: Credit;
@@ -69,6 +88,11 @@ export function addChatRoutes(
 
   app.register(async (routes) => {
     routes.setErrorHandler(sendError);
+    routes.addContentTypeParser(
+      'application/octet-stream',
+      { parseAs: 'buffer' },
+      async (_request: FastifyRequest, body: Buffer) => body,
+    );
 
     routes.post('/api/chats', async (_request, reply) => {
       return reply.code(201).send({ id: await store.createChat() });
@@ -178,6 +202,36 @@ export function addChatRoutes(
       },
     );
 
+    routes.post(FILES_PATH, { bodyLimit: FILE_BYTES_LIMIT }, async (request, reply) => {
+      const bytes = request.body;
+      // Fastify reads JSON and plain text by itself, and a request may have no body.
+      if (!Buffer.isBuffer(bytes)) {
+        const message =
+          'A file is sent as the body of the request, with Content-Type: application/octet-stream';
+        return reply.code(415).send({ error: message });
+      }
+      const check = checkFile(bytes);
+      if ('refusal' in check) return reply.code(check.status).send({ error: check.refusal });
+
+      const { mediaType } = check;
+      const id = await store.saveFile({ mediaType, bytes }, new Date());
+      return reply.code(201).send({ id, mediaType, sizeBytes: bytes.length });
+    });
+
+    routes.get<WithId>(
+      `${FILES_PATH}/:id`,
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const file = await store.readFile(request.params.id);
+        if (!file) return reply.code(404).send({ error: 'This file does not exist' });
+        const isText = file.mediaType === 'text/plain';
+        return reply
+          .headers(FILE_HEADERS)
+          .header('content-type', isText ? 'text/plain; charset=utf-8' : file.mediaType)
+          .send(file.bytes);
+      },
+    );
+
     routes.post<WithId>(
       '/api/replies/:id/stop',
       { schema: { params: idSchema } },
@@ -198,7 +252,7 @@ function plainId(id: string): string {
   return BigInt(id).toString();
 }
 
-function sendError(error: FastifyError, _request: FastifyRequest, reply: FastifyReply) {
+function sendError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
   if (error.validationContext) {
     return reply.code(400).send({ error: VALIDATION_ERRORS[error.validationContext] });
   }
@@ -216,6 +270,9 @@ function sendError(error: FastifyError, _request: FastifyRequest, reply: Fastify
   }
   if (error instanceof ShuttingDownError) {
     return reply.code(503).send({ error: 'The server is shutting down' });
+  }
+  if (error.code === 'FST_ERR_CTP_BODY_TOO_LARGE' && request.routeOptions.url === FILES_PATH) {
+    return reply.code(413).send({ error: 'A file may be at most 7 MiB' });
   }
   // Fastify's own refusals, such as a body that is not JSON.
   if (error.statusCode !== undefined && error.statusCode < 500) {
