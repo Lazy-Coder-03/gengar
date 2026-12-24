@@ -1727,7 +1727,7 @@ databaseTest('always allow from the page', async () => {
   const onceId = await addWaiting(chatId, 'rm once.txt');
   const once = await decide(app, onceId, { decision: 'allow', alwaysAllow: false });
   await untilFinished(once.json().replyId);
-  expect((await app.inject(path)).json()).toEqual({ commands: [] });
+  expect((await app.inject(path)).json()).toEqual({ alwaysAllowedCommands: [] });
 
   const alwaysId = await addWaiting(chatId, 'rm old.txt');
   const always = await decide(app, alwaysId, { decision: 'allow', alwaysAllow: true });
@@ -1736,7 +1736,7 @@ databaseTest('always allow from the page', async () => {
   const listed = await app.inject(path);
   expect(listed.statusCode).toBe(200);
   expect(listed.json()).toEqual({
-    commands: [{ id: '1', command: 'rm old.txt', createdAt: expect.any(String) }],
+    alwaysAllowedCommands: [{ id: '1', command: 'rm old.txt', createdAt: expect.any(String) }],
   });
 
   const badId = await change(app, 'DELETE', `${path}/one`);
@@ -1746,7 +1746,7 @@ databaseTest('always allow from the page', async () => {
   ]);
   const removed = await change(app, 'DELETE', `${path}/1`);
   expect([removed.statusCode, removed.body]).toEqual([204, '']);
-  expect((await app.inject(path)).json()).toEqual({ commands: [] });
+  expect((await app.inject(path)).json()).toEqual({ alwaysAllowedCommands: [] });
   const gone = await change(app, 'DELETE', `${path}/1`);
   expect([gone.statusCode, gone.json()]).toEqual([
     404,

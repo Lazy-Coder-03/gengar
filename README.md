@@ -120,7 +120,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
 | `GET /api/tool-calls/:id` | 200 and one [step](#steps) with all that is stored of its input and result |
 | `POST /api/commands/:id/decision` | takes `{ decision, alwaysAllow? }`; 202 `{ replyId }` for `allow`, 204 for `deny`; see [Deciding](#deciding) |
-| `GET /api/always-allowed-commands` | 200 `{ commands }`, oldest first, each `{ id, command, createdAt }`; see [Always allow](#always-allow) |
+| `GET /api/always-allowed-commands` | 200 `{ alwaysAllowedCommands }`, oldest first, each `{ id, command, createdAt }`; see [Always allow](#always-allow) |
 | `DELETE /api/always-allowed-commands/:id` | 204 once the command is no longer always allowed |
 | `GET /api/facts` | 200 `{ facts }`, oldest first, each `{ id, text, createdAt }`; see [Lasting facts](#lasting-facts) |
 | `POST /api/facts` | takes `{ text }`; 201 `{ id }` |
@@ -341,7 +341,7 @@ The server reads the text of a command and never runs it to find out. The first 
 
 Upper and lower case count the same, except in the options of git, and a word is also found in quotes, after a slash or in a file name such as `rm-old.txt`. So some harmless commands wait. The rules can be evaded, for example with a variable or encoded text; the sandbox and the Agent SDK's own check are what hold then.
 
-The input of a command may have three members: `command`, up to 10,000 characters; `description`, up to 1,000 characters; and `timeout`, a finite number. An input with anything else is refused, and does not wait.
+The input of a command may have three members: `command`, up to 10,000 characters; `description`, up to 1,000 characters; and `timeout`, a finite number. An input with anything else is refused, and does not wait. So is an empty or blank `command`, and a `command` or `description` with a character that a page does not show clearly: a control character other than newline and tab, an invisible one, or a blank other than the plain space.
 
 ##### Deciding
 
@@ -349,7 +349,20 @@ The input of a command may have three members: `command`, up to 10,000 character
 
 - `{ "decision": "allow" }` allows the command once. It answers with the `replyId` of a new reply, in which the agent runs the command. That reply is a paid model call with the model and effort of the reply that asked, and has no message before it. So the step that uses the command is in a later reply than the command's own `replyId`.
 - `{ "decision": "allow", "alwaysAllow": true }` does the same, and [always allows](#always-allow) the text from then on.
-- `{ "decision": "deny" }` denies the command. It calls no model, and also works while the chat has a reply running, the credit is used up or the agent cannot reply.
+- `{ "decision": "deny" }` denies the command. It covers this request only: the agent can ask again, and an always allowed text stays allowed. It calls no model, and also works while the chat has a reply running, the credit is used up or the agent cannot reply.
+
+The reply that asked does not pause for the decision: it goes on without the command and ends. A command can be allowed only while no reply of the chat runs, so a page offers Allow after [`finished`](#events), and offers the next one after the reply of the last has ended.
+
+This allows a command, lists the always allowed ones and takes one off the list. The first call needs a waiting command, which no chat gets while commands are switched off:
+
+```
+curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"decision":"allow","alwaysAllow":true}' http://127.0.0.1:4310/api/commands/1/decision
+# {"replyId":"3"}
+curl http://127.0.0.1:4310/api/always-allowed-commands
+# {"alwaysAllowedCommands":[{"id":"1","command":"rm old.txt","createdAt":"2026-01-05T09:30:00.000Z"}]}
+curl -X DELETE -H 'Origin: http://localhost' http://127.0.0.1:4310/api/always-allowed-commands/1
+```
 
 A page that gets no answer reads the chat again, which shows the command's `status` and the new reply. The same decision sent again is refused with 409 when the first one was stored. A refused decision leaves the command as it was; the sentences are in [Refusals](#refusals).
 
@@ -359,9 +372,9 @@ A `used` or `always_allowed` command may not have run when it has no finished st
 
 ##### Always allow
 
-An always allowed command does not wait, in any chat. The whole text has to be the same, character for character: `rm old.txt` does not cover `rm  old.txt`. The rest of the input, such as `timeout`, can differ. A sudo command and one that touches a protected service can never be always allowed.
+An always allowed command does not wait, in any chat. This holds for calls made from then on: a command that already waits with the same text still needs its own decision. The whole text has to be the same, character for character: `rm old.txt` does not cover `rm  old.txt`. The rest of the input, such as `timeout`, can differ. Only the text is compared, not the files it names: a script that is always allowed also runs after the agent has changed it. A sudo command and one that touches a protected service can never be always allowed.
 
-`GET /api/always-allowed-commands` lists them, and `DELETE /api/always-allowed-commands/<id>` takes one off the list, by its `id` there and not the id of the command that was decided. The same text then waits again. An approval already given still counts.
+`GET /api/always-allowed-commands` lists them, and `DELETE /api/always-allowed-commands/<id>` takes one off the list, by its `id` there and not the id of the command that was decided. The same text is then checked like any other command: it waits again when a [rule](#which-commands-wait) fits it, and otherwise when the Agent SDK's own check asks. An approval already given still counts.
 
 ### Context use
 

@@ -352,7 +352,7 @@ export function addChatRoutes(
       );
 
       commands.get('/api/always-allowed-commands', async () => ({
-        commands: await store.listAlwaysAllowedCommands(),
+        alwaysAllowedCommands: await store.listAlwaysAllowedCommands(),
       }));
 
       commands.delete<WithId>(
