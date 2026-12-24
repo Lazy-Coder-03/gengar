@@ -1,0 +1,79 @@
+.command-box {
+  padding: var(--space-12);
+  border-radius: var(--radius-8);
+  background: var(--color-surface);
+}
+
+/* `clip`, because a selection or a search can scroll `hidden` and move the first lines out of
+   sight. Sideways nothing is clipped. */
+.command-box-command {
+  overflow-y: clip;
+  color: var(--color-text);
+  font: var(--font-code);
+}
+
+.command-box-command[data-most-lines="12"] {
+  max-height: 12lh;
+}
+
+.command-box-command[data-most-lines="3"] {
+  max-height: 3lh;
+}
+
+/* A right-to-left letter would turn the order of what stands around it. `unicode-bidi` is not
+   inherited, so it stands on each line. With `pre-wrap`, a long run of blanks would hang past the
+   edge and hide what follows it. A line starts at the left edge and its wrapped rest is set in. */
+.command-box-line {
+  padding-left: 2ch;
+  text-indent: -2ch;
+  unicode-bidi: bidi-override;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+
+/* Marks where a real line starts: one led by 2 blanks would look like the wrapped rest of the line
+   above. The margin takes the border's height back, so the limits above stay whole lines. */
+.command-box-line + .command-box-line {
+  margin-top: -1px;
+  border-top: 1px solid var(--color-line);
+}
+
+/* Its line reaches from edge to edge of the box. */
+.command-box-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: calc(var(--space-12) + var(--space-8));
+  margin: var(--space-12) calc(-1 * var(--space-12)) calc(-1 * var(--space-12));
+  padding: var(--space-4) var(--space-12);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-text-muted);
+  font: var(--font-body);
+}
+
+/* On a row of its own the words still start at the box's text, and the hover colour outside it. */
+.command-box-show-whole {
+  min-height: 44px;
+  margin-left: calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.command-box-show-whole:active {
+  background: var(--color-selected);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .command-box-show-whole:hover {
+    background: var(--color-selected);
+  }
+}
