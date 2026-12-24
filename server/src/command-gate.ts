@@ -11,12 +11,13 @@ const DESCRIPTION_CHARACTERS_LIMIT = 1_000;
 const MEMBER_NAME_CHARACTERS_LIMIT = 50;
 
 // The user decides on the text the page shows. These characters are not seen there, or change how
-// the text around them looks. U+3164, for example, is a letter that shows nothing.
+// the text around them looks. U+3164, for example, is a letter that shows nothing. A blank such as
+// U+00A0 looks like a space, but the shell reads it as part of a word.
 const UNSHOWN_CHARACTER =
-  /(?![\n\t])\p{Cc}|\p{Cf}|\p{Default_Ignorable_Code_Point}|[\u2028\u2029]/u;
+  /(?![\n\t ])[\p{Cc}\p{Cf}\p{Cs}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 const ACCEPTED_MEMBERS = new Set(['command', 'description', 'timeout']);
-const HOW_TO_CALL = 'Make the call again with `command`, `description` and `timeout` only.';
+const MEMBERS_TEXT = '`command`, `description` and `timeout` only';
 
 /** Decides on the commands of one reply. When in doubt, the command does not run. */
 export function createCommandGate({
@@ -91,38 +92,51 @@ export function createCommandGate({
 
 /** The command of an input that the page can show whole, or the sentence that refuses it. */
 function readCommand(input: unknown): { command: string } | { refusal: string } {
-  if (input === null || typeof input !== 'object') return refusal('The input is not an object.');
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    return memberRefusal('The input is not an object.');
+  }
 
   const otherMember = Object.keys(input).find((name) => !ACCEPTED_MEMBERS.has(name));
   if (otherMember !== undefined) {
     const shownName = otherMember.slice(0, MEMBER_NAME_CHARACTERS_LIMIT).replace(/[^\w-]/g, '?');
-    return refusal(
+    return memberRefusal(
       `The member \`${shownName}\` is not accepted, and the network is closed for commands.`,
     );
   }
 
   const { command, description, timeout } = input as Record<string, unknown>;
-  if (typeof command !== 'string') return refusal('`command` is not a text.');
-  if (command.trim() === '') return refusal('`command` is empty.');
-  if (command.length > COMMAND_CHARACTERS_LIMIT) {
-    return refusal(`\`command\` is longer than ${COMMAND_CHARACTERS_LIMIT} characters.`);
-  }
-  if (!command.isWellFormed() || UNSHOWN_CHARACTER.test(command)) {
-    return refusal('`command` holds a character that the page cannot show.');
-  }
+  if (typeof command !== 'string') return memberRefusal('`command` is not a text.');
+  if (command.trim() === '') return memberRefusal('`command` is empty.');
   if (description !== undefined && typeof description !== 'string') {
-    return refusal('`description` is not a text.');
-  }
-  if (description !== undefined && description.length > DESCRIPTION_CHARACTERS_LIMIT) {
-    return refusal(`\`description\` is longer than ${DESCRIPTION_CHARACTERS_LIMIT} characters.`);
+    return memberRefusal('`description` is not a text.');
   }
   // Infinity becomes null in JSON, and so would equal another input that was approved.
   if (timeout !== undefined && !Number.isFinite(timeout)) {
-    return refusal('`timeout` is not a finite number.');
+    return memberRefusal('`timeout` is not a finite number.');
+  }
+
+  const problem =
+    textProblem('command', command, COMMAND_CHARACTERS_LIMIT) ??
+    textProblem('description', description ?? '', DESCRIPTION_CHARACTERS_LIMIT);
+  if (problem !== undefined) {
+    return { refusal: `The command was not run. ${problem} A call takes ${MEMBERS_TEXT}.` };
   }
   return { command };
 }
 
-function refusal(reason: string): { refusal: string } {
-  return { refusal: `The command was not run. ${reason} ${HOW_TO_CALL}` };
+function memberRefusal(reason: string): { refusal: string } {
+  return {
+    refusal: `The command was not run. ${reason} Make the call again with ${MEMBERS_TEXT}.`,
+  };
+}
+
+/** Why the page cannot show the text whole, and what to change. */
+function textProblem(member: string, text: string, charactersLimit: number): string | undefined {
+  if (text.length > charactersLimit) {
+    return `\`${member}\` is longer than ${charactersLimit} characters. Shorten or split it.`;
+  }
+  const codePoint = text.match(UNSHOWN_CHARACTER)?.[0].codePointAt(0);
+  if (codePoint === undefined) return undefined;
+  const codePointName = `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
+  return `\`${member}\` holds ${codePointName}, which the page does not show clearly. Leave it out.`;
 }

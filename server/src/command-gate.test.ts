@@ -44,6 +44,7 @@ const refusedInputs: [name: string, input: unknown][] = [
   ['null', null],
   ['a text', 'ls'],
   ['a list', ['ls']],
+  ['a list with a command', Object.assign([], { command: 'ls' })],
   ['no command', { description: 'List files' }],
   ['a command that is no text', { command: ['ls'] }],
   ['allowed_domains', { command: 'ls', allowed_domains: ['example.com'] }],
@@ -67,6 +68,10 @@ const refusedInputs: [name: string, input: unknown][] = [
   ['U+200B', { command: 'l\u200bs' }],
   ['U+0600', { command: 'ls \u0600' }],
   ['U+3164', { command: 'ls \u3164' }],
+  ['U+00A0', { command: 'echo done\u00a0#; ls' }],
+  ['U+3000', { command: 'ls \u3000' }],
+  ['U+2800', { command: 'ls \u2800' }],
+  ['U+202E in the description', { command: 'ls', description: 'List \u202efiles' }],
   ['U+2028', { command: 'ls \u2028' }],
   ['U+2029', { command: 'ls \u2029' }],
   ['a lone surrogate', { command: 'ls \ud800' }],
@@ -89,6 +94,34 @@ describe('an input the gate cannot show whole', () => {
       verdict: 'refuse',
       message:
         'The command was not run. The member `allowed_domains` is not accepted, and the network is closed for commands. Make the call again with `command`, `description` and `timeout` only.',
+    });
+  });
+
+  test.each([
+    [
+      { command: 'git commit -m "\u2764\ufe0f\u200b"' },
+      '`command` holds U+FE0F, which the page does not show clearly. Leave it out.',
+    ],
+    [
+      { command: 'ls \u0000' },
+      '`command` holds U+0000, which the page does not show clearly. Leave it out.',
+    ],
+    [
+      { command: 'ls', description: 'List \u202efiles' },
+      '`description` holds U+202E, which the page does not show clearly. Leave it out.',
+    ],
+    [
+      { command: 'a'.repeat(10_001) },
+      '`command` is longer than 10000 characters. Shorten or split it.',
+    ],
+    [
+      { command: 'ls', description: 'a'.repeat(1_001) },
+      '`description` is longer than 1000 characters. Shorten or split it.',
+    ],
+  ])('the refusal of a text says what to change: %#', async (input, problem) => {
+    expect(await open().gate.before({ callId, input })).toStrictEqual({
+      verdict: 'refuse',
+      message: `The command was not run. ${problem} A call takes \`command\`, \`description\` and \`timeout\` only.`,
     });
   });
 
