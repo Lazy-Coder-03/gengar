@@ -29,7 +29,7 @@ type Press = {
 /** The moves begun from the open chat, by chat: what is said and done as each ends. */
 export function useMovesUnderWay(
   chatId: string | undefined,
-  { chats, archivedChats, moves, archive, putBack, settleMoves }: LoadedList,
+  { chats, archivedChats, moves, archive, putBack, settleMove }: LoadedList,
   { words, say }: StatusLine,
   isOtherNoticeShown: boolean, // one that stands where the archived notice would
 ) {
@@ -38,9 +38,6 @@ export function useMovesUnderWay(
   const archiveEndedAt = useRef(Number.NEGATIVE_INFINITY);
   // The presses whose move has failed, also while another chat was open.
   const failedPresses = useRef(new WeakSet<Press>());
-  const move = chatId ? moves[chatId] : undefined;
-  // A settling of the moves would take it off the screen.
-  const isResultShown = move?.step === 'failed' || move?.step === 'gone';
 
   useEffect(() => {
     const everyChat = [...chats, ...archivedChats];
@@ -52,9 +49,9 @@ export function useMovesUnderWay(
       const end = endOfMove(pressed.act, listed, moves[id], hasFailed);
       // A chat that was put back goes to the main list. An archived one keeps its place for now.
       const settles = end === 'done' && pressed.act === 'put-back' && moves[id] !== undefined;
-      if (!end || (settles && isResultShown)) continue;
+      if (!end) continue;
       goingOn.delete(id);
-      if (settles) settleMoves();
+      if (settles) settleMove(id);
       if (id !== chatId || end === 'given-up') continue;
       const statusLine = { words, say };
       const archivedWords = isOtherNoticeShown ? 'Archived' : ARCHIVED_SAID;
@@ -66,18 +63,7 @@ export function useMovesUnderWay(
       const isOver = (id: string) => underWay.get(id) === now.get(id) && !goingOn.has(id);
       return new Map([...now].filter(([id]) => !isOver(id)));
     });
-  }, [
-    underWay,
-    chats,
-    archivedChats,
-    moves,
-    isResultShown,
-    chatId,
-    words,
-    isOtherNoticeShown,
-    settleMoves,
-    say,
-  ]);
+  }, [underWay, chats, archivedChats, moves, chatId, words, isOtherNoticeShown, settleMove, say]);
 
   const press = useCallback(
     (chatId: string, pressed: Omit<Press, 'showedRing'>) => {

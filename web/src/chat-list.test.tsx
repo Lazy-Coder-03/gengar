@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, StrictMode, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -256,24 +254,6 @@ test.each([
 ])('Archived stands at the foot of a list that is %s', (_, props) => {
   render(list(props));
   expect(footButton()).toBeDefined();
-});
-
-test('the foot is a row of 44 px under a line of 1 px', () => {
-  // jsdom has no layout, so this reads the stylesheet itself.
-  const stylesheet = readFileSync(join(import.meta.dirname, 'chat-list.css'), 'utf8');
-  const foot = /\n\.chat-list-foot \{([^}]*)\}/.exec(stylesheet)?.[1];
-  expect(foot).toContain('border-top: 1px solid var(--color-line);');
-  const button = /\n\.chat-list-archived \{([^}]*)\}/.exec(stylesheet)?.[1];
-  expect(button).toContain('min-height: 44px;');
-});
-
-test('a name from right to left is cut at its end, on the element that sets its direction', () => {
-  const stylesheet = readFileSync(join(import.meta.dirname, 'chat-list.css'), 'utf8');
-  const name = /\n\.chat-list-chat-name bdi \{([^}]*)\}/.exec(stylesheet)?.[1];
-  expect(name).toContain('display: block;');
-  expect(name).toContain('overflow: hidden;');
-  expect(name).toContain('text-overflow: ellipsis;');
-  expect(name).toContain('white-space: nowrap;');
 });
 
 test('a press on Archived asks for the view', () => {

@@ -63,3 +63,16 @@ test('with reduced motion the drawer stands still and fades', () => {
   expect(reducedTokens).toContain('--motion-transition: 100ms linear;');
   expect(reducedTokens).toContain('--motion-exit: 100ms linear;');
 });
+
+test('the foot is a row of 44 px under a line of 1 px', () => {
+  expect(declared('.chat-list-foot')).toContain('border-top: 1px solid var(--color-line);');
+  expect(declared('.chat-list-archived')).toContain('min-height: 44px;');
+});
+
+test('a name from right to left is cut at its end, on the element that sets its direction', () => {
+  const name = declared('.chat-list-chat-name bdi');
+  expect(name).toContain('display: block;');
+  expect(name).toContain('overflow: hidden;');
+  expect(name).toContain('text-overflow: ellipsis;');
+  expect(name).toContain('white-space: nowrap;');
+});

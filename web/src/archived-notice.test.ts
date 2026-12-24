@@ -169,6 +169,7 @@ test('a Put back pressed while another one ends is not forgotten', () => {
     archive: vi.fn(),
     putBack: vi.fn(),
     settleMoves: vi.fn(),
+    settleMove: vi.fn(),
   };
   const { result, rerender } = renderHook(
     ({ chatId, list }) => {
@@ -184,14 +185,14 @@ test('a Put back pressed while another one ends is not forgotten', () => {
   });
   rerender({ chatId: '5', list: { ...list, moves: { 4: { act: 'put-back', step: 'asking' } } } });
 
-  // The page settles the moves as chat 4 is back, and at that moment the owner presses in chat 5.
+  // The page settles the move as chat 4 is back, and at that moment the owner presses in chat 5.
   const afterFirst = {
     ...list,
     chats: [chatOf('4', null)],
     archivedChats: [chatOf('5', archivedAt)],
     moves: { 4: { act: 'put-back', step: 'done' } } as Record<string, Move>,
   };
-  list.settleMoves.mockImplementationOnce(() => {
+  list.settleMove.mockImplementationOnce(() => {
     result.current?.action?.onPress();
     rerender({
       chatId: '5',
@@ -206,4 +207,49 @@ test('a Put back pressed while another one ends is not forgotten', () => {
     list: { ...list, chats: [chatOf('4', null), chatOf('5', null)], archivedChats: [] },
   });
   expect(status.say).toHaveBeenLastCalledWith('Put back');
+});
+
+test('a finished Put back settles its own chat only', () => {
+  const chatOf = (id: string, archivedAt: string | null): ChatSummary => {
+    return {
+      id,
+      title: `Chat ${id}`,
+      firstWords: '',
+      createdAt: '2026-12-24T09:00:00Z',
+      archivedAt,
+    };
+  };
+  const list = {
+    status: 'loaded' as const,
+    chats: [chatOf('5', null)],
+    archivedChats: [chatOf('4', '2026-12-24T10:00:00Z')],
+    moves: {} as Record<string, Move>,
+    refreshFailed: false,
+    reload: vi.fn(),
+    archive: vi.fn(),
+    putBack: vi.fn(),
+    settleMoves: vi.fn(),
+    settleMove: vi.fn(),
+  };
+  const status = { words: '', say: vi.fn() };
+  const { result, rerender } = renderHook(
+    ({ list }) => useMovesUnderWay('4', list, status, false),
+    { initialProps: { list } },
+  );
+  // The failure of another row stands.
+  const other: Move = { act: 'archive', step: 'failed', failure: { kind: 'no-connection' } };
+  act(() => {
+    result.current.press('4', { act: 'put-back' });
+    rerender({ list: { ...list, moves: { 4: { act: 'put-back', step: 'asking' }, 5: other } } });
+  });
+  rerender({
+    list: {
+      ...list,
+      chats: [chatOf('4', null), chatOf('5', null)],
+      archivedChats: [],
+      moves: { 4: { act: 'put-back', step: 'done' }, 5: other },
+    },
+  });
+  expect(list.settleMove).toHaveBeenCalledWith('4');
+  expect(list.settleMoves).not.toHaveBeenCalled();
 });

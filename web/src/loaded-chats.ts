@@ -91,7 +91,12 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
   const archive = useCallback((chatId: string) => void askToMove(chatId, 'archive'), [askToMove]);
   const putBack = useCallback((chatId: string) => void askToMove(chatId, 'put-back'), [askToMove]);
   /** Lets every chat go to the list it belongs in, but those whose move has no answer yet. */
-  const settleMoves = useCallback(() => setList(withMovesSettled), []);
+  const settleMoves = useCallback(() => setList((before) => withMovesSettled(before)), []);
+  /** Settles one chat and leaves the Undo and the failure of the others. */
+  const settleMove = useCallback(
+    (chatId: string) => setList((before) => withMovesSettled(before, chatId)),
+    [],
+  );
 
   useEffect(() => {
     reload();
@@ -113,7 +118,7 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
 
   const { status, everyChat, heldMoves, refreshFailed } = list;
   const shown = useMemo(() => shownChats(everyChat, heldMoves), [everyChat, heldMoves]);
-  return { status, ...shown, refreshFailed, reload, archive, putBack, settleMoves };
+  return { status, ...shown, refreshFailed, reload, archive, putBack, settleMoves, settleMove };
 }
 
 function shownChats(everyChat: ChatSummary[], heldMoves: Map<string, HeldMove>) {
@@ -202,8 +207,16 @@ function afterRead(held: HeldMove, chat: ChatSummary | undefined): HeldMove | un
   return step === 'failed' ? held : undefined;
 }
 
-function withMovesSettled(list: LoadedChats): LoadedChats {
-  const heldMoves = new Map([...list.heldMoves].filter(([, { move }]) => move.step === 'asking'));
-  const everyChat = list.everyChat.filter(({ id }) => list.heldMoves.get(id)?.move.step !== 'gone');
+/** Without a chat id, every chat whose move has an answer is settled. */
+function withMovesSettled(list: LoadedChats, onlyChatId?: string): LoadedChats {
+  const heldMoves = new Map(list.heldMoves);
+  const goneIds = new Set<string>();
+  for (const [chatId, { move }] of list.heldMoves) {
+    if (onlyChatId !== undefined && chatId !== onlyChatId) continue;
+    if (move.step === 'asking') continue;
+    if (move.step === 'gone') goneIds.add(chatId);
+    heldMoves.delete(chatId);
+  }
+  const everyChat = list.everyChat.filter(({ id }) => !goneIds.has(id));
   return { ...list, everyChat, heldMoves };
 }

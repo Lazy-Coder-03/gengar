@@ -75,8 +75,9 @@ function setUp(strict = false) {
   const archive = (chatId: string) => act(() => result.current.archive(chatId));
   const putBack = (chatId: string) => act(() => result.current.putBack(chatId));
   const settleMoves = () => act(() => result.current.settleMoves());
+  const settleMove = (chatId: string) => act(() => result.current.settleMove(chatId));
   const requests = { listChats, archiveChat, unarchiveChat };
-  const presses = { reload, archive, putBack, settleMoves };
+  const presses = { reload, archive, putBack, settleMoves, settleMove };
   return { ...requests, ...presses, onLoginEnded, answer, answerMove, result, unmount };
 }
 
@@ -623,6 +624,33 @@ test('settling leaves a move that is still asked for, and lets go of a failed on
   expect(ids(result.current.chats)).toEqual(['1', '2']);
 });
 
+test('settling one chat leaves the moves of the others', async () => {
+  const { answer, answerMove, archive, settleMove, result } = setUp();
+  await answer(0, loaded(garden, gate, shed));
+  archive('1');
+  archive('2');
+  archive('3');
+  await answerMove(0, done);
+  await answerMove(1, lost);
+  settleMove('1');
+  expect(Object.keys(result.current.moves)).toEqual(['2', '3']);
+  expect(ids(result.current.chats)).toEqual(['2', '3']);
+  settleMove('3');
+  expect(result.current.moves[3]).toEqual({ act: 'archive', step: 'asking' });
+});
+
+test('settling one chat that is gone takes only that one away', async () => {
+  const { answer, answerMove, archive, settleMove, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  archive('2');
+  await answerMove(0, noSuchChat);
+  await answerMove(1, noSuchChat);
+  settleMove('1');
+  expect(ids(result.current.chats)).toEqual(['2']);
+  expect(result.current.moves).toEqual({ 2: { act: 'archive', step: 'gone' } });
+});
+
 /** The same numbers for the same seed (mulberry32). */
 function randomNumbers(seed: number) {
   let state = seed;
@@ -727,8 +755,10 @@ async function playInRandomOrder(seed: number, elsewhere: boolean) {
     if (choice < 2) result.current.archive(chatId);
     else if (choice < 4) result.current.putBack(chatId);
     else if (choice < 5) result.current.reload();
-    else if (choice < 6) result.current.settleMoves();
-    else if (choice < 7) sendMessage(chatId);
+    else if (choice < 6) {
+      if (random(2) === 0) result.current.settleMoves();
+      else result.current.settleMove(chatId);
+    } else if (choice < 7) sendMessage(chatId);
     else if (choice < 10) onItsWay[random(onItsWay.length || 1)]?.arrive();
     else if (choice < 13) take()?.answer();
     else if (choice < 14) loseOne();
