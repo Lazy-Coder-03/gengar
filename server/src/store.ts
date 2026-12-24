@@ -93,7 +93,11 @@ export const TOOL_CALL_SUMMARY_COLUMNS = `
   left(result, ${SHOWN_CHARACTERS}) as result,
   coalesce(length(left(result, ${SHOWN_CHARACTERS + 1})) > ${SHOWN_CHARACTERS}, false) as "isResultCut"`;
 
-type EventKind = 'text' | 'tool_call_started' | 'tool_call_finished' | 'finished';
+/** Why a command waits for the user's decision. */
+export type WaitsBecause = 'sudo' | 'protected_service' | 'delete' | 'send' | 'asked_by_agent';
+
+type EventKind =
+  'text' | 'tool_call_started' | 'tool_call_finished' | 'command_waiting' | 'finished';
 
 export type ReplyEvent = { number: number; kind: EventKind; payload: object };
 
@@ -119,6 +123,11 @@ export class TooManyFactsError extends Error {}
 export class FileNotFreeError extends Error {}
 /** Its message is for the page. */
 export class FilesTooLargeError extends Error {}
+export class CommandNotFoundError extends Error {}
+/** The command was allowed or denied before. */
+export class CommandDecidedError extends Error {}
+/** Its message is for the page. */
+export class CommandCannotRunError extends Error {}
 
 // One new message can be as long.
 const EARLIER_CHARACTERS = 100_000;
@@ -134,6 +143,12 @@ const UNSENT_FILE_HOURS = 24;
 const TITLE_SOURCE_CHARACTERS = 2_000;
 
 export const FACTS_LIMIT = 50;
+
+/** The waiting commands of one reply, because one message of the model can hold many calls. */
+export const WAITING_COMMANDS_LIMIT = 10;
+
+/** How long an allowed command may still run, because what it acts on can change. */
+export const APPROVAL_MILLISECONDS = 5 * 60 * 1000;
 
 // The messages of chat $1 that the model may still know.
 const IS_AFTER_LAST_CLEAR = `id > coalesce(
@@ -181,6 +196,8 @@ export type Store = {
   appendReplyText(replyId: string, text: string): Promise<number>;
   startToolCall(input: {
     replyId: string;
+    /** The model's own id of the call. */
+    callId?: string;
     parentToolCallId?: string;
     name: string;
     input: unknown;
@@ -223,6 +240,59 @@ export type Store = {
   readReply(replyId: string): Promise<{ chatId: string; status: ReplyStatus } | undefined>;
   readReplyEvents(replyId: string, after: number): Promise<ReplyEvent[]>;
   readToolCall(toolCallId: string): Promise<ToolCall | undefined>;
+  /** Gives the id of the command that waits in this chat with the same input, if there is one. */
+  addWaitingCommand(input: {
+    chatId: string;
+    replyId: string;
+    callId: string;
+    input: unknown;
+    command: string;
+    isSudo: boolean;
+    protectedService: string | null;
+    waitsBecause: WaitsBecause;
+  }): Promise<{ commandId: string } | { refused: 'too_many_waiting' }>;
+  /**
+   * Allows a waiting command and stores a running reply without a user message, in which the agent
+   * can run it. The reply has the model and effort of the one that asked.
+   */
+  allowCommand(input: {
+    commandId: string;
+    /** Also lets the same command text run without asking from now on, in every chat. */
+    alwaysAllow: boolean;
+    /** Why no paid call may start. */
+    refusal?: string;
+    now: Date;
+  }): Promise<
+    ModelChoice & {
+      replyId: string;
+      chatId: string;
+      sessionId: string | undefined;
+      /** What a new session has to be told: empty in a chat with a session. */
+      earlier: EarlierMessage[];
+      /** The lasting facts, oldest first. Empty in a chat with a session. */
+      facts: string[];
+      command: string;
+      /** Without its `description`. */
+      input: unknown;
+    }
+  >;
+  denyCommand(commandId: string, now: Date): Promise<void>;
+  /** True when the user allowed this input in this chat a moment ago. Each approval counts once. */
+  useApproval(input: {
+    chatId: string;
+    replyId: string;
+    callId: string;
+    input: unknown;
+    now: Date;
+  }): Promise<boolean>;
+  /** True when the user always allows this exact command text. */
+  useAllowedCommand(input: {
+    chatId: string;
+    replyId: string;
+    callId: string;
+    input: unknown;
+    command: string;
+  }): Promise<boolean>;
 };
 
 export function createStore(pool: Pool): Store {
@@ -289,9 +359,7 @@ export function createStore(pool: Pool): Store {
 
         await refuseBusyChat(client, chatId);
         if (refusal !== undefined) throw new PaidCallRefusedError(refusal);
-        const isNewSession = sessionId === undefined;
-        const earlier = isNewSession ? await readEarlierMessages(client, chatId) : [];
-        const facts = isNewSession ? await readFacts(client) : [];
+        const { earlier, facts } = await readNewSessionContext(client, chatId, sessionId);
         const userMessage = await client.query(
           `insert into messages (chat_id, role, text, send_id)
            values ($1, 'user', $2, $3) returning id`,
@@ -310,7 +378,7 @@ export function createStore(pool: Pool): Store {
           replyId,
           sessionId,
           earlier,
-          facts: facts.map((fact) => fact.text),
+          facts,
           files: sentFiles,
           isRepeat: false,
         };
@@ -365,14 +433,21 @@ export function createStore(pool: Pool): Store {
       });
     },
 
-    startToolCall({ replyId, parentToolCallId = null, name, input, textPosition }) {
+    startToolCall({ replyId, callId, parentToolCallId = null, name, input, textPosition }) {
       return inTransaction(pool, async (client) => {
         const eventNumber = await takeEventNumber(client, replyId);
         const toolCall = await client.query(
           `insert into tool_calls
-             (reply_id, parent_tool_call_id, name, input, text_position, status)
-           values ($1, $2, $3, $4, $5, 'running') returning ${TOOL_CALL_SUMMARY_COLUMNS}`,
-          [replyId, parentToolCallId, cleanText(name), cleanJson(input), textPosition],
+             (reply_id, parent_tool_call_id, name, input, text_position, call_id, status)
+           values ($1, $2, $3, $4, $5, $6, 'running') returning ${TOOL_CALL_SUMMARY_COLUMNS}`,
+          [
+            replyId,
+            parentToolCallId,
+            cleanText(name),
+            cleanJson(input),
+            textPosition,
+            callId === undefined ? null : cleanText(callId),
+          ],
         );
         const summary: ToolCallSummary = toolCall.rows[0];
         await insertEvent(client, replyId, eventNumber, 'tool_call_started', summary);
@@ -597,7 +672,181 @@ export function createStore(pool: Pool): Store {
       );
       return rows[0];
     },
+
+    addWaitingCommand({
+      chatId,
+      replyId,
+      callId,
+      input,
+      command,
+      isSudo,
+      protectedService,
+      waitsBecause,
+    }) {
+      return inTransaction(pool, async (client) => {
+        // The reply is locked before its chat, as when a reply ends, so the two cannot deadlock.
+        const reply = await client.query(
+          `select status from messages
+           where id = $1 and chat_id = $2 and role = 'assistant' for update`,
+          [replyId, chatId],
+        );
+        if (!reply.rows[0]) throw new Error(`Reply ${replyId} does not exist in chat ${chatId}`);
+        // Two calls at once would both find no such command, or the same free place.
+        await lockChat(client, chatId);
+
+        const storedInput = inputWithoutDescription(input);
+        const same = await client.query(
+          `select id from commands
+           where chat_id = $1 and status = 'waiting' and input = $2::jsonb`,
+          [chatId, storedInput],
+        );
+        if (same.rows[0]) return { commandId: same.rows[0].id };
+
+        const waiting = await client.query(
+          "select id from commands where reply_id = $1 and status = 'waiting'",
+          [replyId],
+        );
+        if (waiting.rows.length >= WAITING_COMMANDS_LIMIT) return { refused: 'too_many_waiting' };
+
+        const added = await client.query(
+          `insert into commands (chat_id, reply_id, call_id, input, command, is_sudo,
+             protected_service, waits_because, status)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, 'waiting') returning id`,
+          [
+            chatId,
+            replyId,
+            cleanText(callId),
+            storedInput,
+            cleanText(command),
+            isSudo,
+            protectedService,
+            waitsBecause,
+          ],
+        );
+        const commandId: string = added.rows[0].id;
+        // A call can still ask while its reply is being stopped. Nothing follows `finished`.
+        if (reply.rows[0].status === 'running') {
+          const eventNumber = await takeEventNumber(client, replyId);
+          await insertEvent(client, replyId, eventNumber, 'command_waiting', { commandId });
+        }
+        return { commandId };
+      });
+    },
+
+    allowCommand({ commandId, alwaysAllow, refusal, now }) {
+      return inTransaction(pool, async (client) => {
+        const found = await client.query('select chat_id from commands where id = $1', [commandId]);
+        if (!found.rows[0]) throw new CommandNotFoundError(`Command ${commandId} does not exist`);
+        const chatId: string = found.rows[0].chat_id;
+        const sessionId = await lockChat(client, chatId);
+        const { rows } = await client.query(
+          `select commands.status, command, input, is_sudo, protected_service, model, effort
+           from commands join messages on messages.id = reply_id
+           where commands.id = $1 for update of commands`,
+          [commandId],
+        );
+        const { status, command, input, model, effort } = rows[0];
+        if (status !== 'waiting') throw commandDecidedError(commandId, status);
+        if (rows[0].is_sudo) {
+          throw new CommandCannotRunError('The server cannot run commands with sudo');
+        }
+        if (alwaysAllow && rows[0].protected_service !== null) {
+          throw new CommandCannotRunError(
+            'A command that touches a protected service cannot always be allowed',
+          );
+        }
+        await refuseBusyChat(client, chatId);
+        if (refusal !== undefined) throw new PaidCallRefusedError(refusal);
+
+        await client.query(
+          "update commands set status = 'allowed', decided_at = $2 where id = $1",
+          [commandId, now],
+        );
+        if (alwaysAllow) {
+          await client.query(
+            'insert into allowed_commands (command) values ($1) on conflict do nothing',
+            [command],
+          );
+        }
+        const { earlier, facts } = await readNewSessionContext(client, chatId, sessionId);
+        const replyId = await insertReply(client, chatId, { model, effort });
+        return { replyId, chatId, sessionId, model, effort, earlier, facts, command, input };
+      });
+    },
+
+    async denyCommand(commandId, now) {
+      const denied = await pool.query(
+        `update commands set status = 'denied', decided_at = $2
+         where id = $1 and status = 'waiting'`,
+        [commandId, now],
+      );
+      if (denied.rowCount === 1) return;
+      const { rows } = await pool.query('select status from commands where id = $1', [commandId]);
+      if (!rows[0]) throw new CommandNotFoundError(`Command ${commandId} does not exist`);
+      throw commandDecidedError(commandId, rows[0].status);
+    },
+
+    async useApproval({ chatId, replyId, callId, input, now }) {
+      const latestExpiredDecisionTime = new Date(now.getTime() - APPROVAL_MILLISECONDS);
+      // The row lock makes a second use at the same moment wait, and then find the approval used.
+      const { rowCount } = await pool.query(
+        `update commands
+         set status = 'used', used_at = $4, used_by_reply_id = $5, used_by_call_id = $6
+         where id = (
+           select id from commands
+           where chat_id = $1 and status = 'allowed' and input = $2::jsonb
+             and decided_at > $3 and decided_at <= $4
+           order by id limit 1 for update
+         )`,
+        [
+          chatId,
+          inputWithoutDescription(input),
+          latestExpiredDecisionTime,
+          now,
+          replyId,
+          cleanText(callId),
+        ],
+      );
+      return rowCount === 1;
+    },
+
+    async useAllowedCommand({ chatId, replyId, callId, input, command }) {
+      const { rowCount } = await pool.query(
+        `insert into commands (chat_id, reply_id, call_id, input, command, is_sudo, status,
+           used_at, used_by_reply_id, used_by_call_id)
+         select $1::bigint, $2::bigint, $3, $4::jsonb, command, false, 'always_allowed',
+           now(), $2::bigint, $3
+         from allowed_commands where command = $5`,
+        [chatId, replyId, cleanText(callId), inputWithoutDescription(input), cleanText(command)],
+      );
+      return rowCount === 1;
+    },
   };
+}
+
+function commandDecidedError(commandId: string, status: string): CommandDecidedError {
+  return new CommandDecidedError(
+    `Command ${commandId} is ${status}, only a waiting one can change`,
+  );
+}
+
+/** The input as JSON text. The agent words the `description` anew each time it asks. */
+function inputWithoutDescription(input: unknown): string {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return cleanJson(input);
+  const { description: _description, ...rest } = input as Record<string, unknown>;
+  return cleanJson(rest);
+}
+
+/** What a new session has to be told: nothing when the chat has a session. */
+async function readNewSessionContext(
+  client: PoolClient,
+  chatId: string,
+  sessionId: string | undefined,
+): Promise<{ earlier: EarlierMessage[]; facts: string[] }> {
+  if (sessionId !== undefined) return { earlier: [], facts: [] };
+  const earlier = await readEarlierMessages(client, chatId);
+  const facts = await readFacts(client);
+  return { earlier, facts: facts.map((fact) => fact.text) };
 }
 
 async function readFacts(client: Pick<Pool, 'query'>): Promise<Fact[]> {
