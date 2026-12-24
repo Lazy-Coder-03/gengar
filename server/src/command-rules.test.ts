@@ -127,6 +127,8 @@ describe('commands that do not wait', () => {
     'echo text > notes.md',
     'mkdir reports',
     'npm run format',
+    'npm run confirm',
+    'ls visudo',
     'cat summary.txt',
     'cat email.txt',
     'cat sum.txt results.txt pseudocode.txt',
