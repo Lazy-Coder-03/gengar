@@ -245,7 +245,7 @@ Deleting cannot be undone. A reply that is running is stopped and saved first. T
 
 Three things stay: the lasting facts, the always allowed commands, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
 
-The agent's own files of the chat are removed as well, from the folder in `GENGAR_CONFIG_DIRECTORY`. For this the server chooses the id of every session and stores it before the session starts, so sessions from before a [clear](#clearing) or from a reply that failed are found too. When the files cannot be removed, the chat is gone all the same, the server logs it, and it tries again at the next delete and at its next start.
+The agent's own files of the chat are removed as well, from the folder in `GENGAR_CONFIG_DIRECTORY`. For this the server chooses the id of every session and stores it before the session starts, so sessions from before a [clear](#clearing) or from a reply that failed are found too. The server looks for them again at the next delete and at its next start, because an agent that was still exiting may have written once more. When the files cannot be removed, the chat is gone all the same, the server logs it, and it tries again at the same two moments. A session that was cleared before the server stored these ids is not known, so its file stays.
 
 ### Compacting
 

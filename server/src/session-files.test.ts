@@ -52,6 +52,21 @@ test('removes all files and folders of a deleted session and no others', async (
   expect(existsSync(join(project, kept, 'subagents/a.jsonl'))).toBe(true);
   expect(existsSync(join(configDirectory, 'file-history', kept))).toBe(true);
   expect(existsSync(join(configDirectory, '.claude.json'))).toBe(true);
+});
+
+test('looks again for a session that had files, and forgets it once there are none', async () => {
+  const id = randomUUID();
+  const transcript = join(configDirectory, 'projects/-work', `${id}.jsonl`);
+  const store = storeWith(id);
+  const files = createSessionFiles({ store, configDirectory });
+  // The agent writes once more after the first removal.
+  for (const text of ['words', 'last words']) {
+    await writeFile(transcript, text);
+    await files.removeLeft();
+    expect(existsSync(transcript)).toBe(false);
+    expect(store.left.size).toBe(1);
+  }
+  await files.removeLeft();
   expect(store.left.size).toBe(0);
 });
 

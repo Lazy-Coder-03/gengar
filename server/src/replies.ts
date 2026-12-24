@@ -106,8 +106,8 @@ export function createReplies({
   let isShuttingDown = false;
 
   /**
-   * One start, compaction, approval, clear or delete at a time in a chat. So a reply stored as running that
-   * is not in `running` has no start under way that could still run it.
+   * One start, compaction, approval, clear or delete at a time in a chat. So a reply stored as
+   * running that is not in `running` has no start under way that could still run it.
    */
   async function inTurn<T>(chatId: string, change: () => Promise<T>): Promise<T> {
     if (isShuttingDown) throw new ShuttingDownError('The server is shutting down');

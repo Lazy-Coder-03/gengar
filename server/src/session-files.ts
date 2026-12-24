@@ -22,11 +22,13 @@ export function createSessionFiles({
     async removeLeft() {
       try {
         for (const sessionId of await store.listLeftSessions()) {
-          // The id becomes part of a path that is removed with all it holds.
-          if (configDirectory !== undefined && SESSION_ID.test(sessionId)) {
-            await removeNamedAfter(sessionId, configDirectory);
-          }
-          await store.forgetSession(sessionId);
+          // What is named after the id is removed with all it holds.
+          const hadFiles =
+            configDirectory !== undefined &&
+            SESSION_ID.test(sessionId) &&
+            (await removeNamedAfter(sessionId, configDirectory));
+          // An agent that was still exiting may write once more, so the next call looks again.
+          if (!hadFiles) await store.forgetSession(sessionId);
         }
       } catch (error) {
         console.error(
@@ -37,15 +39,21 @@ export function createSessionFiles({
   };
 }
 
-/** The agent names a session's transcript and folders after its id, in several places. */
-async function removeNamedAfter(sessionId: string, directory: string): Promise<void> {
+/**
+ * The agent names a session's transcript and folders after its id, in several places. Says whether
+ * there were any.
+ */
+async function removeNamedAfter(sessionId: string, directory: string): Promise<boolean> {
+  let hadFiles = false;
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     if (entry.name.startsWith(sessionId)) {
       await rm(path, { recursive: true, force: true });
+      hadFiles = true;
       // A link counts as no folder, so nothing outside is reached.
     } else if (entry.isDirectory()) {
-      await removeNamedAfter(sessionId, path);
+      if (await removeNamedAfter(sessionId, path)) hadFiles = true;
     }
   }
+  return hadFiles;
 }
