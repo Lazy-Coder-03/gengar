@@ -275,6 +275,7 @@ test("a gone move's notice leaves with the chat", () => {
     reload: vi.fn(),
     archive: vi.fn(),
     putBack: vi.fn(),
+    markDeleted: vi.fn(),
     settleMoves: vi.fn(),
     settleMove: vi.fn(),
     releaseFailedMove: vi.fn(),
