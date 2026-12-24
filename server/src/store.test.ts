@@ -496,8 +496,8 @@ databaseTest('chats are listed newest first with their first words', async () =>
   await startReplyIn(longId, 'Second message');
   const createdAt = expect.any(Date);
   expect(await store.listChats()).toEqual([
-    { id: longId, title: null, firstWords: '\u{1F600}'.repeat(80), createdAt },
-    { id: emptyId, title: null, firstWords: '', createdAt },
+    { id: longId, title: null, firstWords: '\u{1F600}'.repeat(80), createdAt, archivedAt: null },
+    { id: emptyId, title: null, firstWords: '', createdAt, archivedAt: null },
   ]);
 });
 
@@ -1223,7 +1223,8 @@ const operations: Operation[] = [
       const first = await store.startReply(input);
       return {
         run: (failing) => failing.startReply(input),
-        expected: { ...first, isRepeat: true },
+        // The first start has the new session, so a repeat starts none.
+        expected: { ...first, newSessionId: undefined, isRepeat: true },
       };
     },
   },
@@ -1274,6 +1275,16 @@ const operations: Operation[] = [
       const replyId = await startReply();
       const input = { replyId, status: 'failed', error: 'The model could not reply' } as const;
       return { run: (failing) => failing.finishReply(input), expected: 1 };
+    },
+  },
+  {
+    name: 'deleteChat',
+    prepare: async () => {
+      const { chatId } = await waitingCommand();
+      const replyId = await startReplyIn(chatId);
+      await startToolCall(replyId);
+      await store.finishReply({ replyId, status: 'done', session });
+      return { run: (failing) => failing.deleteChat(chatId) };
     },
   },
   {
@@ -2137,6 +2148,7 @@ databaseTest('allowing a command starts a reply that can run it', async () => {
     replyId: expect.any(String),
     chatId,
     sessionId: undefined,
+    newSessionId: expect.any(String),
     ...choice,
     earlier: [
       { role: 'user', text: 'Tidy up', fileNames: [] },
@@ -2732,4 +2744,190 @@ databaseTest('the table itself refuses an allowed sudo command', async () => {
   const { commandId } = await waitingCommand(sudoRequest);
   const allow = "update commands set status = 'allowed', decided_at = now() where id = $1";
   await expect(pool.query(allow, [commandId])).rejects.toThrow('check constraint');
+});
+
+databaseTest(
+  'an archived chat stays readable, and a new reply takes it out of the archive',
+  async () => {
+    const chatId = await store.createChat();
+    const archivedAt = new Date('2027-03-01T10:00:00Z');
+    expect(await store.archiveChat(chatId, archivedAt)).toBe(true);
+    // A second tab archives it again, which changes nothing.
+    expect(await store.archiveChat(chatId, new Date('2027-03-02T10:00:00Z'))).toBe(true);
+    expect(await store.listChats()).toMatchObject([{ id: chatId, archivedAt }]);
+    expect(await store.readChat(chatId)).toEqual([]);
+
+    expect(await store.unarchiveChat(chatId)).toBe(true);
+    expect(await store.listChats()).toMatchObject([{ id: chatId, archivedAt: null }]);
+
+    await store.archiveChat(chatId, archivedAt);
+    await startReplyIn(chatId);
+    expect(await store.listChats()).toMatchObject([{ id: chatId, archivedAt: null }]);
+
+    expect(await store.archiveChat('999', archivedAt)).toBe(false);
+    expect(await store.unarchiveChat('999')).toBe(false);
+  },
+);
+
+/** Everything that names a chat, in the order it was made. */
+async function readRest() {
+  const sessions = await pool.query('select * from chat_sessions order by chat_id, session_id');
+  const sideCalls = await pool.query('select * from side_calls order by id');
+  const explanations = await pool.query('select command from explanations order by command');
+  return {
+    sessions: sessions.rows,
+    sideCalls: sideCalls.rows,
+    explanations: explanations.rows.map((row) => row.command),
+  };
+}
+
+databaseTest(
+  'a deleted chat leaves its cost and its sessions, and other chats keep all',
+  async () => {
+    await store.addFact('Tea, not coffee');
+    const other = await waitingCommand();
+    await sendFiles(other.chatId, [await saveTestFile('kept.txt', 'text/plain', 'Kept')]);
+    const before = { ...(await readAllTables()), ...(await readRest()) };
+
+    const { chatId, commandId } = await waitingCommand({ command: 'rm mine.txt' });
+    const allowed = await store.allowCommand({
+      chatId,
+      commandId,
+      alwaysAllow: false,
+      now: decisionTime,
+    });
+    await store.useApproval({
+      chatId,
+      replyId: allowed.replyId,
+      callId: 'call-2',
+      input: commandInput,
+      now: decisionTime,
+    });
+    await startToolCall(allowed.replyId);
+    await store.appendReplyText(allowed.replyId, 'Done.');
+    await store.finishReply({ replyId: allowed.replyId, status: 'done', session });
+    await sendFiles(chatId, [await saveTestFile('a.txt', 'text/plain', 'Mine')]);
+    await store.saveTitleCall({ chatId, title: 'Mine', model: 'haiku', costUsd: 0.25 });
+    for (const command of ['rm mine.txt', 'rm old.txt']) {
+      await store.saveExplanationCall({ chatId, command, explanation: 'Deletes.', model: 'haiku' });
+    }
+    const start = new Date(0);
+    const cost = await store.readCostSince(start);
+    expect(cost).toBeGreaterThan(0.25);
+    const mine = (await readRest()).sessions.filter((row) => row.chat_id === chatId);
+    expect(mine.length).toBeGreaterThan(0);
+
+    await store.deleteChat(chatId);
+    expect(await store.readCostSince(start)).toBe(cost);
+    const { sessions, sideCalls, explanations, ...tables } = {
+      ...(await readAllTables()),
+      ...(await readRest()),
+    };
+    const { sessions: _s, sideCalls: _c, explanations: _e, ...tablesBefore } = before;
+    expect(tables).toEqual(tablesBefore);
+    expect(sideCalls.map((row) => row.chat_id)).toEqual(sideCalls.map(() => null));
+    // The other chat waits with `rm old.txt`, so that explanation is still in use.
+    expect(explanations).toEqual(['rm old.txt']);
+    // The id the agent reported here is another one than the server chose, and is not lost either.
+    const left = [...mine.map((row) => row.session_id), session.sessionId].sort();
+    expect((await store.listLeftSessions()).sort()).toEqual(left);
+    expect(sessions.filter((row) => row.chat_id !== null)).toEqual(before.sessions);
+    expect(await store.listFacts()).toHaveLength(1);
+
+    await store.forgetSession(left[0] ?? '');
+    expect((await store.listLeftSessions()).sort()).toEqual(left.slice(1));
+  },
+);
+
+databaseTest('a chat is deleted once, also from two tabs at the same time', async () => {
+  const chatId = await store.createChat();
+  const results = await Promise.allSettled([store.deleteChat(chatId), store.deleteChat(chatId)]);
+  expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+  await expect(store.deleteChat(chatId)).rejects.toThrow(ChatNotFoundError);
+});
+
+databaseTest(
+  'a side call that ends after the delete counts its cost and brings no text back',
+  async () => {
+    const chatId = await store.createChat();
+    await store.deleteChat(chatId);
+    await store.saveTitleCall({ chatId, title: 'Late', model: 'haiku', costUsd: 0.5 });
+    await store.saveExplanationCall({
+      chatId,
+      command: 'rm mine.txt',
+      explanation: 'Deletes.',
+      model: 'haiku',
+      costUsd: 0.25,
+    });
+    expect(await store.readCostSince(new Date(0))).toBe(0.75);
+    expect(await store.listChats()).toEqual([]);
+    expect(await store.readExplanation('rm mine.txt')).toBeUndefined();
+  },
+);
+
+databaseTest('the session in use cannot be forgotten', async () => {
+  const chatId = await store.createChat();
+  const { newSessionId } = await store.startReply(messageIn(chatId));
+  await store.forgetSession(newSessionId ?? '');
+  expect(await store.listLeftSessions()).toEqual([]);
+  expect((await readRest()).sessions).toEqual([{ session_id: newSessionId, chat_id: chatId }]);
+});
+
+databaseTest('a chat with a running reply is not deleted', async () => {
+  const chatId = await store.createChat();
+  await startReplyIn(chatId);
+  await expect(store.deleteChat(chatId)).rejects.toThrow(ChatBusyError);
+  expect(await store.readChat(chatId)).toHaveLength(2);
+});
+
+databaseTest('an explanation goes with the last chat or list that has its command', async () => {
+  const explain = async (chatId: string) => {
+    const call = { chatId, command: 'rm old.txt', explanation: 'Deletes.', model: 'haiku' };
+    await store.saveExplanationCall(call);
+  };
+  // Two at the same time, each of which could think that the other one keeps it.
+  for (let round = 0; round < 5; round += 1) {
+    const chats = await Promise.all([waitingCommand(), waitingCommand()]);
+    await explain(chats[0].chatId);
+    await Promise.all(chats.map(({ chatId }) => store.deleteChat(chatId)));
+    expect(await store.readExplanation('rm old.txt')).toBeUndefined();
+  }
+
+  const { chatId, commandId } = await waitingCommand();
+  await explain(chatId);
+  const { replyId } = await store.allowCommand({
+    chatId,
+    commandId,
+    alwaysAllow: true,
+    now: decisionTime,
+  });
+  await store.finishReply({ replyId, status: 'done' });
+  await store.deleteChat(chatId);
+  expect(await store.readExplanation('rm old.txt')).toBe('Deletes.');
+  const [always] = await store.listAlwaysAllowedCommands();
+  expect(await store.removeAlwaysAllowedCommand(always?.id ?? '')).toBe(true);
+  expect(await store.readExplanation('rm old.txt')).toBeUndefined();
+});
+
+databaseTest('a delete and a command that asks to wait never block each other', async () => {
+  for (let round = 0; round < 10; round += 1) {
+    const chatId = await store.createChat();
+    const replyId = await startReplyIn(chatId);
+    await store.finishReply({ replyId, status: 'done' });
+    const [deleted, asked] = await Promise.allSettled([
+      store.deleteChat(chatId),
+      store.addWaitingCommand(commandIn(chatId, replyId)),
+    ]);
+    expect(deleted.status).toBe('fulfilled');
+    if (asked.status === 'rejected') expect(asked.reason).not.toHaveProperty('code', '40P01');
+  }
+  expect((await readAllTables()).commands).toEqual([]);
+});
+
+databaseTest('a session the agent named itself is on the list of a deleted chat too', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  await store.finishReply({ replyId, status: 'done', session });
+  await store.deleteChat(chatId);
+  expect(await store.listLeftSessions()).toContain('session-1');
 });

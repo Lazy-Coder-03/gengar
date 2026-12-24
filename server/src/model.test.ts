@@ -339,6 +339,7 @@ test('passes the fixed options and a four-variable environment', async () => {
     systemPrompt: resumed?.systemPrompt,
   });
   expect(fresh).not.toHaveProperty('resume');
+  expect(fresh).not.toHaveProperty('sessionId');
 });
 
 test.each([
@@ -1727,4 +1728,18 @@ test('the scripted model counts a side call on its own', async () => {
     costs.push(end.totals?.costUsd);
   }
   expect(costs).toEqual([0.25, 0.25, 0.5]);
+});
+
+test('a new session gets the id it was given, and a session to go on with keeps its own', async () => {
+  const { query, optionsSeen } = createFakeQuery(async function* () {
+    yield successResult;
+  });
+  const model = agentModelWith(query);
+  await readReply(model, callWith({ newSessionId: 'session-new' }));
+  await readReply(model, callWith({ sessionId: 'session-0', newSessionId: 'session-new' }));
+  const [fresh, resumed] = optionsSeen;
+  expect(fresh).toMatchObject({ sessionId: 'session-new' });
+  expect(fresh).not.toHaveProperty('resume');
+  expect(resumed).toMatchObject({ resume: 'session-0' });
+  expect(resumed).not.toHaveProperty('sessionId');
 });

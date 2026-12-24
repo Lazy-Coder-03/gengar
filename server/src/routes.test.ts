@@ -18,6 +18,7 @@ import {
 } from './model.ts';
 import { createReplies, type Replies, type ReplyListener } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
+import { createSessionFiles } from './session-files.ts';
 import {
   createStore,
   type ReplyEvent,
@@ -58,6 +59,8 @@ const enoughCredit: Credit = {
   whyUsedUp: async () => undefined,
 };
 
+const noSessionFiles = { removeLeft: async () => {} };
+
 const noExplanations: Explanations = {
   explain: async () => {
     throw new Error('No explanation is asked for here');
@@ -73,7 +76,8 @@ function open(
   const app = buildApp({ mode: 'development' });
   const replies = createReplies({ store, model });
   const explanations = createExplanations({ store, model, credit, whyAgentCannotSend });
-  addChatRoutes(app, { store, replies, credit, explanations, whyAgentCannotSend });
+  const sessionFiles = createSessionFiles({ store });
+  addChatRoutes(app, { store, replies, credit, explanations, sessionFiles, whyAgentCannotSend });
   apps.push(app);
   return { app, replies };
 }
@@ -202,7 +206,15 @@ databaseTest('a chat is made, listed, written in and read', async () => {
   const listed = await app.inject('/api/chats');
   expect(listed.statusCode).toBe(200);
   expect(listed.json()).toEqual({
-    chats: [{ id: chatId, title: null, firstWords: 'Hello there', createdAt: expect.any(String) }],
+    chats: [
+      {
+        id: chatId,
+        title: null,
+        firstWords: 'Hello there',
+        createdAt: expect.any(String),
+        archivedAt: null,
+      },
+    ],
   });
   const read = await app.inject(`/api/chats/${chatId}`);
   expect(read.statusCode).toBe(200);
@@ -590,6 +602,7 @@ databaseTest('shutting down stops replies and saves what arrived', async () => {
     replies,
     credit: enoughCredit,
     explanations: noExplanations,
+    sessionFiles: noSessionFiles,
     whyAgentCannotSend: () => undefined,
   });
   let callsAtPoolClose = -1;
@@ -842,6 +855,7 @@ function openWithOneReply() {
     compact: async () => '1',
     approve: async () => '1',
     clear: async () => {},
+    deleteChat: async () => {},
     stop: async () => true,
     subscribe: (_id, listener) => {
       listeners.add(listener);
@@ -856,6 +870,7 @@ function openWithOneReply() {
     replies,
     credit: enoughCredit,
     explanations: noExplanations,
+    sessionFiles: noSessionFiles,
     whyAgentCannotSend: () => undefined,
   });
   apps.push(app);
@@ -1106,6 +1121,7 @@ test('a login refused on the routes is not kept either', async () => {
     replies: { stopAll: async () => {} } as Replies,
     credit: enoughCredit,
     explanations: noExplanations,
+    sessionFiles: noSessionFiles,
     whyAgentCannotSend: () => undefined,
   });
   apps.push(app);
@@ -1451,6 +1467,7 @@ databaseTest('files need the page as origin and a valid login', async () => {
     replies: createReplies({ store, model: createScriptedModel() }),
     credit: enoughCredit,
     explanations: noExplanations,
+    sessionFiles: noSessionFiles,
     whyAgentCannotSend: () => undefined,
   });
   apps.push(loginApp);
@@ -1962,6 +1979,7 @@ databaseTest('only the logged-in page decides', async () => {
     replies: createReplies({ store, model: createScriptedModel() }),
     credit: enoughCredit,
     explanations: noExplanations,
+    sessionFiles: noSessionFiles,
     whyAgentCannotSend: () => undefined,
   });
   apps.push(app);
@@ -2031,4 +2049,33 @@ databaseTest('from a waiting command to its run', async () => {
   expect((await decide(app, deniedId, { decision: 'deny' })).statusCode).toBe(204);
   const deniedUse = { ...use, input: { command: deniedCommand }, now: new Date() };
   expect(await store.useApproval(deniedUse)).toBe(false);
+});
+
+databaseTest('a chat is archived and put back', async () => {
+  const { app } = open();
+  const chatId = await createChat(app);
+  expect((await post(app, `/api/chats/${chatId}/archive`)).statusCode).toBe(204);
+  const archived = await app.inject('/api/chats');
+  expect(archived.json().chats).toMatchObject([{ id: chatId, archivedAt: expect.any(String) }]);
+  expect((await post(app, `/api/chats/${chatId}/unarchive`)).statusCode).toBe(204);
+  const putBack = await app.inject('/api/chats');
+  expect(putBack.json().chats).toMatchObject([{ id: chatId, archivedAt: null }]);
+  expect((await post(app, '/api/chats/999/archive')).statusCode).toBe(404);
+  expect((await post(app, '/api/chats/999/unarchive')).statusCode).toBe(404);
+});
+
+databaseTest('a chat is deleted while it replies, and its open stream ends', async () => {
+  const { app } = open(endlessModel());
+  const chatId = await createChat(app);
+  const replyId = await send(app, chatId);
+  const stream = app.inject(`/api/replies/${replyId}/events`);
+
+  const deleted = await change(app, 'DELETE', `/api/chats/${chatId}`);
+  expect(deleted.statusCode).toBe(204);
+  await stream;
+  expect((await app.inject(`/api/chats/${chatId}`)).statusCode).toBe(404);
+  // Until the next start, because the agent may still be exiting.
+  expect(await store.listLeftSessions()).toHaveLength(1);
+  const again = await change(app, 'DELETE', `/api/chats/${chatId}`);
+  expect(again.statusCode).toBe(404);
 });
