@@ -270,7 +270,7 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 | `costUsd` | the reply's own cost, or null when it is not known |
 | `usage` | `{ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }` of the reply, null when `costUsd` is. The three input counts add up to the whole input, so the share read from the cache is `cacheReadTokens` of their sum |
 | `contextUse` | what the model held of the chat when the reply ended, or null when it is not known; see [Context use](#context-use) |
-| `lastEventNumber` | the reply's last saved event; `text` and `toolCalls` hold everything up to it |
+| `lastEventNumber` | the reply's last saved event; `text`, `toolCalls` and `commands` hold everything up to it |
 | `sendId` | the id the page sent with a user message, or null on a reply and on a message stored without one |
 | `toolCalls` | the reply's [steps](#steps), in the order they were saved |
 | `commands` | the [commands](#commands) the reply asked for that the server itself decided on, oldest first |
@@ -278,11 +278,11 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 
 On a user message every field from `status` to `lastEventNumber` is null, and `toolCalls` and `commands` are empty.
 
-To reopen a reply whose `status` is `running`, a page shows its `text` and `toolCalls` and opens `/api/replies/<id>/events?after=<lastEventNumber>`. It then gets the rest with no gap or repeat.
+To reopen a reply whose `status` is `running`, a page shows its `text`, `toolCalls` and `commands` and opens `/api/replies/<id>/events?after=<lastEventNumber>`. It then gets the rest with no gap or repeat.
 
 #### Commands
 
-An entry of `commands` is one command that waited for the user, or that ran because the user always allows it:
+An entry of `commands` is one command that waited for the user, or that did not have to wait because the user always allows it:
 
 ```
 {
@@ -320,9 +320,13 @@ An entry of `commands` is one command that waited for the user, or that ran beca
 | `createdAt` | when the command was saved |
 | `decidedAt` | when the user allowed or denied it, or null |
 
+The same call asked for again while it waits adds no entry: the command stays with the reply that asked first. So a page looks for waiting commands in all messages of the chat.
+
 An allowed command runs in a new reply, which has no message before it. So the step that uses it is in a later reply than `replyId`.
 
-An `allowed` command that is not used within 5 minutes of `decidedAt` no longer runs, and its `status` stays `allowed`. A `used` command may not have run when it has no finished step: `usedByToolCallId` is null, or that step is not `done` or `failed`.
+An `allowed` command that is not used within 5 minutes of `decidedAt` no longer runs, and its `status` stays `allowed`. It cannot be allowed again. When the agent makes the call again, it is a new command with its own `id`, unless it no longer has to wait.
+
+A `used` or `always_allowed` command may not have run when it has no finished step: `usedByToolCallId` is null, or that step is not `done` or `failed`.
 
 ### Context use
 
@@ -409,7 +413,7 @@ This is from the reply with `GENGAR_DEV_REPLY_STEPS=1`, with events 3 to 14 left
 - `text` holds the next piece of the reply.
 - `tool_call_started` holds a [step](#steps) that has begun, with `status` `running`.
 - `tool_call_finished` holds the same step again, now `done`, `failed` or `taken_back`, with its result if it has one. It comes a second time for a step that is `taken_back` after it was `done` or `failed`.
-- `command_waiting` holds `{ commandId }`: the id of a [command](#commands) that now waits for the user to allow or deny it. It comes once, in the reply that first asked. The same call asked for again while it waits, with nothing or only its `description` changed, a command stored after its reply ended, and a decision give no event, so the command may no longer wait when a page reads the event again.
+- `command_waiting` holds `{ commandId }`: the id of a [command](#commands) that now waits for the user to allow or deny it. It comes once, in the reply that first asked. The same call asked for again while it waits, with nothing or only its `description` changed, a command stored after its reply ended, and a decision give no event, so the command may no longer wait when a page reads the event again. When the event comes, the command is already in the `commands` of `GET /api/chats/:id`. A page reads the chat again to show it, and to see a later `status`.
 - `finished` is the last event, and the stream ends after it. Its `status` is `done`, `stopped`, `failed` or `interrupted`. A failed reply also has an `error` sentence.
 - Lines that start with `:` are comments. One opens the stream, and one follows every 15 seconds while nothing else is sent.
 
