@@ -51,6 +51,19 @@ test('an existing chat whose title is not known yet is headed Chat', () => {
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Chat');
 });
 
+test('the menu button follows the title', () => {
+  render(frame({ menuButton: <button type="button">Menu for this chat</button> }));
+  const heading = screen.getByRole('heading', { level: 1 });
+  const menuButton = screen.getByRole('button', { name: 'Menu for this chat' });
+  expect(heading.nextElementSibling).toBe(menuButton);
+  expect(menuButton.nextElementSibling).toBe(screen.getByRole('button', { name: 'New chat' }));
+});
+
+test('the title takes no more room than its words, and New chat stays at the right', () => {
+  expect(styleRule('.frame-title')).toContain('flex: 0 1 auto;');
+  expect(styleRule('.frame-new-chat:last-child')).toContain('margin-left: auto;');
+});
+
 test('the glyph button opens the chat list', () => {
   const onOpenChatList = vi.fn();
   render(frame({ onOpenChatList }));
