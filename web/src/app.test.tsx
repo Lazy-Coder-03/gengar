@@ -2771,7 +2771,7 @@ test.each(['the drawer', "the bar's menu"])(
   },
 );
 
-test('an Undo above the box answered behind the drawer is announced once it has closed', async () => {
+test('an Undo above the box answered behind the drawer: the gone chat is announced once it has closed', async () => {
   await openPage('/chats/1');
   await archiveFromBar();
   const answerUndo = holdPutBack();
