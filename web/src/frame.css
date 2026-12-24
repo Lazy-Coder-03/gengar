@@ -1,0 +1,140 @@
+.frame {
+  /*
+   * The visible area can sit lower than the page's top while the keyboard is open. The body clips
+   * at its own height, so the frame is placed against the screen to move out of that box.
+   */
+  position: fixed;
+  inset: var(--app-top, 0px) 0 auto;
+  display: flex;
+  height: var(--app-height, 100dvh);
+}
+
+.frame-skip {
+  display: none;
+}
+
+.frame-column {
+  display: none;
+}
+
+.frame-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.frame-bar {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+.frame-bar-contents {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  max-width: calc(600px + 2 * var(--space-16));
+  min-height: 3.25rem;
+  margin: 0 auto;
+  padding: 0 var(--space-16);
+}
+
+.frame-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: var(--font-body);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frame-open-chat-list,
+.frame-new-chat {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.frame-new-chat {
+  padding: 0 var(--space-8);
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .frame-open-chat-list:hover,
+  .frame-new-chat:hover {
+    background: var(--color-surface);
+  }
+}
+
+.frame-open-chat-list:active,
+.frame-new-chat:active {
+  background: var(--color-selected);
+}
+
+/* The ledge is left without side padding, so that its background reaches the screen's edges. */
+.frame-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+@media (min-width: 900px) {
+  /* Out of sight above the page until the keyboard reaches it. */
+  .frame-skip {
+    display: block;
+    position: absolute;
+    top: var(--space-8);
+    left: var(--space-8);
+    z-index: 1;
+    padding: var(--space-8) var(--space-12);
+    border-radius: var(--radius-8);
+    background: var(--color-surface);
+    color: var(--color-link);
+    transform: translateY(calc(-100% - var(--space-16)));
+  }
+
+  .frame-skip:focus {
+    transform: none;
+  }
+
+  .frame-column {
+    display: block;
+    flex: none;
+    width: 18rem;
+    min-height: 0;
+    background: var(--color-surface);
+  }
+
+  .frame-open-chat-list,
+  .frame-new-chat {
+    display: none;
+  }
+
+  /* The column covers the left edge of the screen. */
+  .frame-bar {
+    padding-left: 0;
+  }
+
+  .frame-main {
+    padding-left: 0;
+  }
+}
