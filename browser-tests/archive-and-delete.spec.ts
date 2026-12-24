@@ -64,6 +64,7 @@ test('the open chat is archived from the bar and put back with Undo', async ({ p
   // The page shows no notice before its list has loaded, so the server is asked as well.
   const { chats } = await (await request.get('/api/chats')).json();
   expect(chats).toContainEqual(expect.objectContaining({ id: chatId, archivedAt: null }));
+  await expect(page.locator('article[data-role="assistant"]')).toBeVisible();
   expect(await sidewaysScroll(page)).toBe(0);
 });
 
@@ -98,6 +99,8 @@ test('a chat is archived in its row and put back from the Archived view', async 
   await pressInRowMenu(page, list, name, 'Archive');
   await expect(row).toContainText(`Archived:${name}`);
   await expectTarget(undo);
+  // Undo takes no press for a moment after it appears.
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
   await undo.click();
   await expect(row.getByRole('link')).toBeVisible();
   await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
@@ -154,11 +157,14 @@ test('a long name without blanks scrolls nothing sideways at 320 px', async ({ p
     expect(await rows.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
   }
 
+  // Grey rows stand in the list until it has loaded, and they have no name.
+  await expect(row.getByRole('link')).toBeVisible();
   await expectNoSidewaysScroll();
   await pressInRowMenu(page, list, name, 'Archive');
   await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible();
   await expectNoSidewaysScroll();
   await list.getByRole('button', { name: 'Archived', exact: true }).click();
+  await expect(row.getByRole('link')).toBeVisible();
   await expectNoSidewaysScroll();
   await pressInRowMenu(page, list, name, 'Put back');
   await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible();
