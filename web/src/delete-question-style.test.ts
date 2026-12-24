@@ -24,13 +24,24 @@ test('only the middle band scrolls', () => {
 
   const middle = declared('.delete-question-middle');
   expect(middle).toContain('flex: 0 1 auto;');
-  expect(middle).toContain('min-height: 0;');
+  // Two rows of 44 px: on a lower screen the question scrolls, and its rows can still be read.
+  expect(middle).toContain('min-height: 5.5rem;');
   expect(middle).toContain('overflow-y: auto;');
   expect(middle).toContain('border-block: 1px solid var(--color-line);');
   expect(declared('.delete-question-top, .delete-question-bottom')).toContain('flex: none;');
-  // The question itself scrolls only when the first and the last band alone are too high.
-  expect(stylesheet.match(/overflow-y: auto;/g)).toHaveLength(2);
+  // The question itself scrolls only when its bands do not fit at their least height.
   expect(declared('.delete-question')).toContain('overflow-y: auto;');
+});
+
+test('the name stays in sight where the question scrolls, and takes half the screen at most', () => {
+  const heading = declared('.delete-question-heading');
+  expect(heading).toContain('position: sticky;');
+  expect(heading).toContain('top: calc(-1 * var(--space-16));');
+  // The sentences go by under it.
+  expect(heading).toContain('background: var(--color-surface);');
+  // A higher one would cover them for as long as they are there. The rest of its name scrolls.
+  expect(heading).toContain('max-height: 50dvh;');
+  expect(heading).toContain('overflow-y: auto;');
 });
 
 test('an empty middle band shows nothing', () => {
@@ -102,4 +113,7 @@ test('a failure fades in, whose end tells Delete that a long one moved it', () =
   expect(declared('.delete-question-failure > *')).toContain(
     'animation: delete-question-failure-fade var(--motion-feedback);',
   );
+  // Chrome may tell no end of a fade of 0 ms, which `feedback` is with reduced motion.
+  const reducedMotionRules = stylesheet.split('@media (prefers-reduced-motion: reduce)')[1];
+  expect(reducedMotionRules).toContain('.delete-question-failure > * { animation-duration: 1ms; }');
 });

@@ -44,6 +44,9 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
   const { open, name, phase, onKeep } = props;
   const descriptionId = useId();
   const keepRef = useRef<HTMLButtonElement>(null);
+  const failureRef = useRef<HTMLDivElement>(null);
+  // Whether the last press on Keep went down while it could not be pressed.
+  const isKeepPressSpoiled = useRef(false);
   const [isShown, setIsShown] = useState(false);
   const [isClosedByBrowser, setIsClosedByBrowser] = useState(false);
   const isDeleting = phase === 'deleting';
@@ -65,6 +68,23 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
   useEffect(() => {
     if (isDialogOpen) keepRef.current?.focus();
   }, [isDialogOpen]);
+
+  // It is the last thing in the question, which may be higher than the screen.
+  useLayoutEffect(() => {
+    const dialog = failureRef.current?.closest('dialog');
+    if (phase === 'failed' && dialog) dialog.scrollTop = dialog.scrollHeight;
+  }, [phase]);
+
+  function noteKeepPress() {
+    isKeepPressSpoiled.current = isDeleting;
+  }
+
+  // A press that began while it deleted would close the question before its failure is read.
+  function pressKeep() {
+    const isSpoiled = isKeepPressSpoiled.current;
+    isKeepPressSpoiled.current = false;
+    if (!isDeleting && !isSpoiled) onKeep();
+  }
 
   // Chrome closes a dialog after repeated Escapes, whatever the page says.
   function handleClose() {
@@ -117,14 +137,16 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
             className="delete-question-button"
             data-act="keep"
             aria-disabled={isDeleting}
-            onClick={isDeleting ? undefined : onKeep}
+            onPointerDown={noteKeepPress}
+            onKeyDown={noteKeepPress}
+            onClick={pressKeep}
           >
             {props.keepWord}
           </button>
           {isShown && <DeleteButton isDeleting={isDeleting} onDelete={props.onDelete} />}
         </div>
         {/* Also there when it is empty, so that a screen reader hears what comes into it. */}
-        <div className="delete-question-failure" role="alert">
+        <div ref={failureRef} className="delete-question-failure" role="alert">
           {phase === 'failed' && (
             <p className="delete-question-warning">
               <AlertMark />

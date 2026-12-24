@@ -326,6 +326,8 @@ test('nothing closes the question while it deletes', () => {
   pass(1000);
   tap(button('Keep'));
   pressKey(button('Keep'), 'Enter');
+  // A screen reader's click has no pointer and no key.
+  fireEvent.click(button('Keep'));
   tap(pressed);
   pressKey(pressed, 'Enter');
   fireEvent.click(question(), { clientX: 5, clientY: 5 });
@@ -397,4 +399,43 @@ test('the left button says Close when told', () => {
   fireEvent.click(button('Close'));
   expect(onKeep).toHaveBeenCalledTimes(1);
   expect(question().open).toBe(false);
+});
+
+test.each([
+  ['a finger', () => fireEvent.pointerDown(button('Keep')), 1],
+  ['Space', () => holdKey(button('Keep'), ' '), 0],
+])('a press on Keep begun while it deletes closes nothing: %s', (_, begin, detail) => {
+  const { rerender } = openDeleting();
+  pass(1000);
+  begin();
+  rerender(<Page phase="failed" failureSentence="Not deleted." keepWord="Close" />);
+  fireEvent.click(button('Close'), { detail });
+  expect(question().open).toBe(true);
+  expect(onKeep).not.toHaveBeenCalled();
+  // The next press stands for itself, also a screen reader's, which has no pointer and no key.
+  fireEvent.click(button('Close'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test('a press on Keep begun while it deletes and let go elsewhere spoils no later one', () => {
+  const { rerender } = openDeleting();
+  pass(1000);
+  fireEvent.pointerDown(button('Keep'));
+  rerender(<Page phase="failed" failureSentence="Not deleted." keepWord="Close" />);
+  tap(button('Close'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test('a failure is brought into view, and the focus stays', () => {
+  const { pressed, rerender } = openDeleting();
+  vi.spyOn(question(), 'scrollHeight', 'get').mockReturnValue(420);
+  expect(question().scrollTop).toBe(0);
+  for (const time of ['first', 'second']) {
+    rerender(<Page phase="failed" failureSentence="Not deleted." />);
+    expect(question().scrollTop, time).toBe(420);
+    expect(document.activeElement).toBe(pressed);
+    question().scrollTop = 0;
+    rerender(<Page phase="deleting" />);
+    expect(question().scrollTop).toBe(0);
+  }
 });
