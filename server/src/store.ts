@@ -197,9 +197,11 @@ export function createStore(pool: Pool): Store {
     },
 
     async saveFile({ mediaType, bytes }, now) {
-      const lastRemovedTime = new Date(now.getTime() - UNSENT_FILE_HOURS * 60 * 60 * 1000);
+      const latestExpiredCreationTime = new Date(
+        now.getTime() - UNSENT_FILE_HOURS * 60 * 60 * 1000,
+      );
       await pool.query('delete from files where message_id is null and created_at <= $1', [
-        lastRemovedTime,
+        latestExpiredCreationTime,
       ]);
       const { rows } = await pool.query(
         'insert into files (media_type, bytes, created_at) values ($1, $2, $3) returning id',
