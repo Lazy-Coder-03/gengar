@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Move, useLoadedChats } from './loaded-chats.ts';
 import type { ChatSummary, Failure, Notice } from './types.ts';
 
@@ -8,20 +8,20 @@ const PUT_BACK = 'Put back';
 
 type StatusLine = { words: string; say(words: string): void };
 
+type LoadedList = ReturnType<typeof useLoadedChats>;
+
 // What is kept of a press on Put back or Try again until the put back has ended.
 type PutBack = { pressedLabel: string; showedRing: boolean };
 
-/** What the message box says of an archived chat, and what its Put back does. */
-export function useArchivedNotice(
+/** The put backs under way, by chat: what was pressed, and what is said and done as each ends. */
+export function usePutBacks(
   chatId: string | undefined,
-  { chats, archivedChats, moves, putBack, settleMoves }: ReturnType<typeof useLoadedChats>,
+  { chats, archivedChats, moves, putBack, settleMoves }: LoadedList,
   { words, say }: StatusLine,
-  isReloading: boolean,
-): Notice | undefined {
+) {
   // By chat id. The owner can go on to another chat, and put that back too, before the answer.
   const [putBacks, setPutBacks] = useState(() => new Map<string, PutBack>());
-  const chat = [...chats, ...archivedChats].find(({ id }) => id === chatId);
-  const move = chat && moves[chat.id];
+  const move = chatId ? moves[chatId] : undefined;
   // A settling of the moves would take it off the screen.
   const isResultShown = move?.step === 'failed' || move?.step === 'gone';
 
@@ -48,20 +48,38 @@ export function useArchivedNotice(
     });
   }, [putBacks, chats, archivedChats, moves, isResultShown, chatId, words, settleMoves, say]);
 
-  const isArchived = chat !== undefined && chat.archivedAt !== null;
-  const pressedLabel = (chatId && putBacks.get(chatId)?.pressedLabel) || PUT_BACK;
-  // One object until its words change, because the message box tells notices apart by identity.
-  return useMemo(() => {
-    if (chatId === undefined) return undefined;
-    function onPutBack(label: string) {
-      if (chatId === undefined) return;
+  const press = useCallback(
+    (chatId: string, label: string) => {
       const pressed = { pressedLabel: label, showedRing: noticeButtonShowsRing() };
       say('');
       setPutBacks((before) => new Map(before).set(chatId, pressed));
       putBack(chatId);
+    },
+    [say, putBack],
+  );
+
+  return { underWay: putBacks, press };
+}
+
+/** What the message box says of an archived chat, and what its Put back does. */
+export function useArchivedNotice(
+  chatId: string | undefined,
+  { chats, archivedChats, moves }: LoadedList,
+  { underWay, press }: ReturnType<typeof usePutBacks>,
+  isReloading: boolean,
+): Notice | undefined {
+  const chat = [...chats, ...archivedChats].find(({ id }) => id === chatId);
+  const move = chat && moves[chat.id];
+  const isArchived = chat !== undefined && chat.archivedAt !== null;
+  const pressedLabel = (chatId && underWay.get(chatId)?.pressedLabel) || PUT_BACK;
+  // One object until its words change, because the message box tells notices apart by identity.
+  return useMemo(() => {
+    if (chatId === undefined) return undefined;
+    function onPutBack(label: string) {
+      if (chatId !== undefined) press(chatId, label);
     }
     return noticeOfArchivedChat({ isArchived, move, isReloading, pressedLabel, onPutBack });
-  }, [chatId, isArchived, move, isReloading, pressedLabel, say, putBack]);
+  }, [chatId, isArchived, move, isReloading, pressedLabel, press]);
 }
 
 /** How a put back ended, and nothing while it is asked or its failure is shown. */
@@ -73,7 +91,7 @@ function endOfPutBack(chat: ChatSummary | undefined, move: Move | undefined) {
   return move ? undefined : 'given-up';
 }
 
-type ArchivedChat = {
+type NoticeInput = {
   isArchived: boolean;
   move: Move | undefined;
   isReloading: boolean;
@@ -81,7 +99,7 @@ type ArchivedChat = {
   onPutBack(label: string): void;
 };
 
-export function noticeOfArchivedChat(chat: ArchivedChat): Notice | undefined {
+export function noticeOfArchivedChat(chat: NoticeInput): Notice | undefined {
   const { isArchived, move, pressedLabel, onPutBack } = chat;
   if (move?.step === 'gone') return { text: 'This chat was already deleted.', tone: 'plain' };
   // The page is about to load anew, so it does not say that the put back failed.
@@ -95,11 +113,11 @@ export function noticeOfArchivedChat(chat: ArchivedChat): Notice | undefined {
   return { text: ARCHIVED, tone: 'plain', action: actionOf(PUT_BACK, onPutBack) };
 }
 
-function actionOf(label: string, onPutBack: ArchivedChat['onPutBack']) {
+function actionOf(label: string, onPutBack: NoticeInput['onPutBack']) {
   return { label, onPress: () => onPutBack(label) };
 }
 
-function notPutBackNotice(failure: Failure, onPutBack: ArchivedChat['onPutBack']): Notice {
+function notPutBackNotice(failure: Failure, onPutBack: NoticeInput['onPutBack']): Notice {
   if (failure.kind === 'login-ended') return { text: 'Not put back. Your login has ended.' };
   const action = actionOf('Try again', onPutBack);
   if (failure.kind === 'no-connection') {

@@ -1,6 +1,6 @@
 import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useArchivedNotice } from './archived-notice.ts';
+import { useArchivedNotice, usePutBacks } from './archived-notice.ts';
 import { useChatAddress } from './chat-address.ts';
 import { ChatList, ChatListDrawer, type ChatListView } from './chat-list.tsx';
 import { firstWordsOf, ownName } from './chat-name.ts';
@@ -49,7 +49,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   });
   const { settleMoves } = list;
   const statusLine = useStatusLine(chat.chatKey, chat.announcement);
-  const archivedNotice = useArchivedNotice(chatId, list, statusLine, login.isReloading);
+  const putBacks = usePutBacks(chatId, list, statusLine);
+  const archivedNotice = useArchivedNotice(chatId, list, putBacks, login.isReloading);
 
   // On a phone the keyboard would cover a reply that is being read.
   useEffect(() => {

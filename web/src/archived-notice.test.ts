@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
-import { noticeOfArchivedChat, useArchivedNotice } from './archived-notice.ts';
+import { noticeOfArchivedChat, useArchivedNotice, usePutBacks } from './archived-notice.ts';
 import type { Move } from './loaded-chats.ts';
 import type { ChatSummary } from './types.ts';
 
@@ -88,7 +88,9 @@ test('a Put back pressed while another one ends is not forgotten', () => {
     settleMoves: vi.fn(),
   };
   const { result, rerender } = renderHook(
-    ({ chatId, list }) => useArchivedNotice(chatId, list, status, false),
+    ({ chatId, list }) => {
+      return useArchivedNotice(chatId, list, usePutBacks(chatId, list, status), false);
+    },
     { initialProps: { chatId: '4', list } },
   );
   // The press and its request are one step.
