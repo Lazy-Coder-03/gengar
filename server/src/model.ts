@@ -17,6 +17,14 @@ const COMPACT_WINDOW_TOKENS = 200_000;
 const CONTEXT_LIMIT_MILLISECONDS = 1_000;
 const STOP_LIMIT_MILLISECONDS = 5000;
 
+// The model writes the name and the input, and a command the result. Without limits a single call
+// could be too much to store, and so fail its whole reply.
+const TOOL_NAME_CHARACTERS_LIMIT = 200;
+const TOOL_INPUT_LEVELS_LIMIT = 20;
+const TOOL_INPUT_CHARACTERS_LIMIT = 100_000;
+// The agent's own longest result of a command is 128,000 characters, so none of those is cut.
+const TOOL_RESULT_CHARACTERS_LIMIT = 130_000;
+
 const SYSTEM_PROMPT =
   'You are Gengar, a personal assistant. Answer directly, in plain words, and say so when you do not know something.';
 
@@ -86,13 +94,15 @@ export type ToolCallStarted = {
   /** Set when another tool call made this one. */
   parentCallId?: string;
   name: string;
+  /** `{ notStored: 'too deeply nested' | 'too large' }` in place of an input over the limits. */
   input: unknown;
 };
 
+/** `taken_back` when the agent withdrew the call, which can come after its result. */
 export type ToolCallFinished = {
   kind: 'tool_call_finished';
   callId: string;
-  status: 'done' | 'failed';
+  status: 'done' | 'failed' | 'taken_back';
   result: string;
 };
 
@@ -105,6 +115,14 @@ export type ModelPiece = string | ToolCallStarted | ToolCallFinished;
  */
 export type Model = {
   reply(call: ModelCall): AsyncGenerator<ModelPiece, ModelEnd, void>;
+};
+
+/** The tool calls one reply has seen, by the model's own ids. */
+type SeenToolCalls = {
+  started: Set<string>;
+  takenBack: Set<string>;
+  /** By the uuid of a message, the calls it started or finished. */
+  byMessage: Map<string, string[]>;
 };
 
 export function createAgentModel(input: {
@@ -132,6 +150,11 @@ export function createAgentModel(input: {
       let hasCompacted = false;
       let compactError: string | undefined;
       let modelError: SDKAssistantMessageError | undefined;
+      const seen: SeenToolCalls = {
+        started: new Set(),
+        takenBack: new Set(),
+        byMessage: new Map(),
+      };
 
       try {
         const messages = input.query({
@@ -187,7 +210,7 @@ export function createAgentModel(input: {
           if (message.type === 'system' && message.subtype === 'status') {
             compactError = message.compact_error ?? compactError;
           }
-          const pieces = piecesFrom(message);
+          const pieces = piecesFrom(message, seen);
           if (pieces.length === 0) continue;
           if (usesApiKey) {
             yield* pieces;
@@ -327,10 +350,17 @@ function isCompactBoundary(message: SDKMessage): message is SDKCompactBoundaryMe
   return message.type === 'system' && message.subtype === 'compact_boundary';
 }
 
-function piecesFrom(message: SDKMessage): ModelPiece[] {
+function piecesFrom(message: SDKMessage, seen: SeenToolCalls): ModelPiece[] {
   if (isCompactBoundary(message)) return compactionStep(message);
-  if (message.type === 'assistant') return startedToolCalls(message);
-  if (message.type === 'user') return finishedToolCalls(message);
+  if (message.type === 'system' && message.subtype === 'model_refusal_fallback') {
+    return takeBackMessages(message.retracted_message_uuids ?? [], seen);
+  }
+  if (message.type === 'assistant') {
+    const replaced = takeBackMessages(message.supersedes ?? [], seen);
+    if (message.aborted) return [...replaced, ...takeBackAborted(message, seen)];
+    return [...replaced, ...startedToolCalls(message, seen)];
+  }
+  if (message.type === 'user') return finishedToolCalls(message, seen);
   const text = topLevelText(message);
   return text === undefined ? [] : [text];
 }
@@ -352,24 +382,78 @@ function compactionStep({ uuid, compact_metadata }: SDKCompactBoundaryMessage): 
   ];
 }
 
+function takeBackMessages(uuids: string[], seen: SeenToolCalls): ToolCallFinished[] {
+  return takeBack(
+    uuids.flatMap((uuid) => seen.byMessage.get(uuid) ?? []),
+    seen,
+  );
+}
+
+// An aborted message can end in the middle of a call, so no call in it counts.
+function takeBackAborted(message: SDKAssistantMessage, seen: SeenToolCalls): ToolCallFinished[] {
+  const toolUses = message.message.content.filter((block) => block.type === 'tool_use');
+  const callIds = toolUses.map((block) => block.id);
+  return takeBack(
+    callIds.filter((callId) => seen.started.has(callId)),
+    seen,
+  );
+}
+
+function takeBack(callIds: string[], seen: SeenToolCalls): ToolCallFinished[] {
+  const pieces: ToolCallFinished[] = [];
+  for (const callId of callIds) {
+    // The agent can name a message twice, and a call has a message for its start and its result.
+    if (seen.takenBack.has(callId)) continue;
+    seen.takenBack.add(callId);
+    pieces.push({ kind: 'tool_call_finished', callId, status: 'taken_back', result: '' });
+  }
+  return pieces;
+}
+
 // The message's text is left out, because it came before in partial frames.
-function startedToolCalls(message: SDKAssistantMessage): ToolCallStarted[] {
+function startedToolCalls(message: SDKAssistantMessage, seen: SeenToolCalls): ToolCallStarted[] {
   const started: ToolCallStarted[] = [];
   for (const block of message.message.content) {
     if (block.type !== 'tool_use') continue;
     const call: ToolCallStarted = {
       kind: 'tool_call_started',
       callId: block.id,
-      name: block.name,
-      input: block.input,
+      name: block.name.slice(0, TOOL_NAME_CHARACTERS_LIMIT),
+      input: boundedInput(block.input),
     };
     if (message.parent_tool_use_id !== null) call.parentCallId = message.parent_tool_use_id;
     started.push(call);
+    seen.started.add(block.id);
   }
+  seen.byMessage.set(
+    message.uuid,
+    started.map(({ callId }) => callId),
+  );
   return started;
 }
 
-function finishedToolCalls(message: SDKUserMessage | SDKUserMessageReplay): ToolCallFinished[] {
+function boundedInput(input: unknown): unknown {
+  // Checked first, because `JSON.stringify` overflows the stack on a value nested too deeply.
+  if (isTooDeeplyNested(input)) return { notStored: 'too deeply nested' };
+  const json = JSON.stringify(input ?? null);
+  return json.length > TOOL_INPUT_CHARACTERS_LIMIT ? { notStored: 'too large' } : input;
+}
+
+/** Goes down one level at a time, without recursion, so no depth can overflow the stack. */
+function isTooDeeplyNested(input: unknown): boolean {
+  let values = [input];
+  for (let level = 0; level <= TOOL_INPUT_LEVELS_LIMIT; level += 1) {
+    const holders = values.filter((value) => typeof value === 'object' && value !== null);
+    if (holders.length === 0) return false;
+    values = holders.flatMap((holder) => Object.values(holder));
+  }
+  return true;
+}
+
+function finishedToolCalls(
+  message: SDKUserMessage | SDKUserMessageReplay,
+  seen: SeenToolCalls,
+): ToolCallFinished[] {
   // A replayed message belongs to an earlier reply.
   if ('isReplay' in message && message.isReplay) return [];
   const { content } = message.message;
@@ -381,10 +465,22 @@ function finishedToolCalls(message: SDKUserMessage | SDKUserMessageReplay): Tool
       kind: 'tool_call_finished',
       callId: block.tool_use_id,
       status: block.is_error ? 'failed' : 'done',
-      result: resultText(block.content),
+      result: boundedResult(resultText(block.content)),
     });
   }
+  if (message.uuid !== undefined) {
+    seen.byMessage.set(
+      message.uuid,
+      finished.map(({ callId }) => callId),
+    );
+  }
   return finished;
+}
+
+function boundedResult(result: string): string {
+  const leftOut = result.length - TOOL_RESULT_CHARACTERS_LIMIT;
+  if (leftOut <= 0) return result;
+  return `${result.slice(0, TOOL_RESULT_CHARACTERS_LIMIT)}\n[${leftOut} characters left out]`;
 }
 
 function resultText(content: ToolResultContent): string {

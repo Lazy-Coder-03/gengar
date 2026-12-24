@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
+  createAgentModel,
   createScriptedModel,
   type Model,
   type ModelCall,
@@ -49,11 +50,12 @@ type SavedReply = {
 type SavedToolCall = {
   id: string;
   replyId: string;
+  callId?: string;
   parentToolCallId?: string;
   name: string;
   input: unknown;
   textPosition: number;
-  status: 'running' | 'done' | 'failed' | 'interrupted';
+  status: 'running' | 'done' | 'failed' | 'interrupted' | 'taken_back';
   result?: string;
 };
 type StartInput = Pick<Parameters<Store['startReply']>[0], 'chatId' | 'sendId'>;
@@ -192,11 +194,17 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       if (!toolCall) throw new Error(`No tool call ${toolCallId}`);
       await writeReply('finishToolCall', toolCall.replyId);
       const reply = runningReply(toolCall.replyId);
-      if (toolCall.status !== 'running') throw new Error(`Tool call ${toolCallId} is not running`);
+      const isFinished = toolCall.status === 'done' || toolCall.status === 'failed';
+      const canChange = toolCall.status === 'running' || (status === 'taken_back' && isFinished);
+      if (!canChange) throw new Error(`Tool call ${toolCallId} is ${toolCall.status}`);
       toolCall.status = status;
-      toolCall.result = result;
+      if (status !== 'taken_back') toolCall.result = result;
       const number = reply.events.length + 1;
-      reply.events.push({ number, kind: 'tool_call_finished', payload: { id: toolCallId } });
+      reply.events.push({
+        number,
+        kind: 'tool_call_finished',
+        payload: { id: toolCallId, status },
+      });
       return number;
     },
     async finishReply(input: FinishInput) {
@@ -550,6 +558,7 @@ test('text and tool calls are saved in the order they arrive', async () => {
     {
       id: '101',
       replyId,
+      callId: 'read',
       name: 'Read',
       input: { file_path: '/srv/notes/read.md' },
       textPosition: 4,
@@ -708,6 +717,104 @@ test('repeated and unknown ids of tool calls write nothing', async () => {
   ]);
   expect(store.toolCalls).toMatchObject([{ status: 'done', result: 'Result of read' }]);
   expect(reply(store, '1')).toMatchObject({ text: 'One two three', status: 'done' });
+});
+
+test('a step is stored with its call id', async () => {
+  const store = createMemoryStore();
+  const model = createScriptedModel({ pieces: [started('parent'), started('child', 'parent')] });
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(store.toolCalls).toMatchObject([
+    { id: '101', callId: 'parent' },
+    { id: '102', callId: 'child', parentToolCallId: '101' },
+  ]);
+});
+
+function takenBack(callId: string): ToolCallFinished {
+  return { kind: 'tool_call_finished', callId, status: 'taken_back', result: '' };
+}
+
+test.each([
+  { name: 'while it runs', before: [], result: undefined },
+  { name: 'after it was done', before: [finished('read')], result: 'Result of read' },
+  { name: 'after it failed', before: [finished('read', 'failed')], result: 'Result of read' },
+])('a step taken back $name stays taken back', async ({ before, result }) => {
+  const store = createMemoryStore();
+  const pieces = [
+    started('read'),
+    ...before,
+    takenBack('read'),
+    takenBack('read'),
+    finished('read'),
+    takenBack('unknown'),
+  ];
+  await open(store, createScriptedModel({ pieces })).start({
+    chatId: '1',
+    text: 'Hello',
+    sendId: 'send-1',
+  });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').status).toBe('done');
+  expect(store.toolCalls).toHaveLength(1);
+  expect(store.toolCalls[0]?.status).toBe('taken_back');
+  expect(store.toolCalls[0]?.result).toBe(result);
+  const finishes = reply(store, '1').events.filter(({ kind }) => kind === 'tool_call_finished');
+  expect(finishes).toHaveLength(before.length + 1);
+  expect(finishes.at(-1)?.payload).toEqual({ id: '101', status: 'taken_back' });
+  expectLifecycleRules(store);
+});
+
+/** The agent's model, with a query that sends these messages in place of the SDK's. */
+function agentModelSending(...messages: unknown[]): Model {
+  const query = () => {
+    const send = async function* () {
+      yield { type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY' };
+      yield* messages;
+      const success = { type: 'result', subtype: 'success', is_error: false };
+      yield { ...success, session_id: 'session-1', total_cost_usd: 0, modelUsage: {} };
+    };
+    const getContextUsage = async () => ({ totalTokens: 1, rawMaxTokens: 2, categories: [] });
+    return Object.assign(send(), { interrupt: async () => {}, getContextUsage });
+  };
+  return createAgentModel({
+    query: query as unknown as Parameters<typeof createAgentModel>[0]['query'],
+    apiKey: 'dummy-value-for-tests',
+    configDirectory: '/srv/gengar/agent',
+    path: '/usr/bin:/bin',
+    home: '/srv/gengar',
+  });
+}
+
+test('an oversized tool call does not fail the reply', async () => {
+  let deepInput: unknown[] = [];
+  for (let level = 1; level < 100_000; level += 1) deepInput = [deepInput];
+  const largeInput = { command: 'a'.repeat(5_000_000) };
+  const toolUse = (id: string, input: unknown) => ({ type: 'tool_use', id, name: 'Bash', input });
+  const toolResult = { type: 'tool_result', tool_use_id: 'large', content: 'r'.repeat(20_000_000) };
+  const model = agentModelSending(
+    {
+      type: 'assistant',
+      uuid: 'starts',
+      parent_tool_use_id: null,
+      message: { content: [toolUse('deep', deepInput), toolUse('large', largeInput)] },
+    },
+    {
+      type: 'user',
+      uuid: 'results',
+      parent_tool_use_id: null,
+      message: { content: [toolResult] },
+    },
+  );
+  const store = createMemoryStore();
+  await open(store, model).start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').status).toBe('done');
+  const [deep, large] = store.toolCalls;
+  expect(deep?.input).toEqual({ notStored: 'too deeply nested' });
+  expect(large?.input).toEqual({ notStored: 'too large' });
+  expect(large?.status).toBe('done');
+  expect(large?.result?.length).toBeLessThan(130_100);
+  expect(large?.result?.slice(130_000)).toBe('\n[19870000 characters left out]');
 });
 
 test('a tool call still running at the end of its reply is not finished', async () => {
@@ -1243,10 +1350,10 @@ function expectLifecycleRules(store: MemoryStore) {
   expect(new Set(runningChats).size).toBe(runningChats.length);
 }
 
-/** Every finish follows its start, once, and a call stands where the text was when it started. */
+/** Every finish follows its start, once, or twice when it is taken back, and a call stands where the text was when it started. */
 function expectToolCallRules(store: MemoryStore, saved: SavedReply) {
   const startedIds: string[] = [];
-  const finishedIds: string[] = [];
+  const finishedStatuses = new Map<string, string>();
   let textLength = 0;
   for (const { kind, payload } of saved.events) {
     if (kind === 'text') textLength += (payload as { text: string }).text.length;
@@ -1257,10 +1364,12 @@ function expectToolCallRules(store: MemoryStore, saved: SavedReply) {
       startedIds.push(id);
     }
     if (kind === 'tool_call_finished') {
-      const { id } = payload as { id: string };
+      const { id, status } = payload as { id: string; status: string };
       expect(startedIds).toContain(id);
-      expect(finishedIds).not.toContain(id);
-      finishedIds.push(id);
+      const earlierStatus = finishedStatuses.get(id);
+      expect(earlierStatus).not.toBe('taken_back');
+      if (status !== 'taken_back') expect(earlierStatus).toBeUndefined();
+      finishedStatuses.set(id, status);
     }
   }
 }

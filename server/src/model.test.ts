@@ -605,6 +605,158 @@ test('tool call: a server tool and a progress message yield nothing', async () =
   expect(end.status).toBe('done');
 });
 
+/** `levels` arrays, each inside the one before, built without recursion. */
+function nestedArrays(levels: number): unknown[] {
+  let nested: unknown[] = [];
+  for (let level = 1; level < levels; level += 1) nested = [nested];
+  return nested;
+}
+
+test.each([
+  { name: 'a value nested 20 levels', input: nestedArrays(20), stored: nestedArrays(20) },
+  {
+    name: 'a value nested 21 levels',
+    input: nestedArrays(21),
+    stored: { notStored: 'too deeply nested' },
+  },
+  {
+    name: 'an object with one deep member among flat ones',
+    input: { first: 1, deep: nestedArrays(20), last: null },
+    stored: { notStored: 'too deeply nested' },
+  },
+  {
+    name: 'a value nested 100,000 levels',
+    input: nestedArrays(100_000),
+    stored: { notStored: 'too deeply nested' },
+  },
+  // The two quotes around the text are part of its JSON text.
+  { name: '100,000 characters', input: 'a'.repeat(99_998), stored: 'a'.repeat(99_998) },
+  { name: '100,001 characters', input: 'a'.repeat(99_999), stored: { notStored: 'too large' } },
+  { name: 'no value', input: undefined, stored: undefined },
+])('a tool call is bounded: an input of $name', async ({ input, stored }) => {
+  const message = assistantBlocks([{ ...readBlock, input }]);
+  const { pieces, end } = await readReply(modelSending(message, successResult), callWith());
+  expect(end.status).toBe('done');
+  expect(pieces).toStrictEqual([{ ...readStarted, input: stored }]);
+});
+
+test('a tool call is bounded: a name is cut to 200 characters', async () => {
+  for (const { name, stored } of [
+    { name: 'n'.repeat(200), stored: 'n'.repeat(200) },
+    { name: `${'n'.repeat(200)}more`, stored: 'n'.repeat(200) },
+  ]) {
+    const message = assistantBlocks([{ ...readBlock, name }]);
+    const { pieces } = await readReply(modelSending(message, successResult), callWith());
+    expect(pieces).toStrictEqual([{ ...readStarted, name: stored }]);
+  }
+});
+
+test('a tool call is bounded: a result is cut and says how much is left out', async () => {
+  const longest = 'r'.repeat(130_000);
+  for (const { content, result } of [
+    { content: longest, result: longest },
+    { content: `${longest}more`, result: `${longest}\n[4 characters left out]` },
+  ]) {
+    const message = userMessage([{ ...readResult, content }]);
+    const { pieces } = await readReply(modelSending(message, successResult), callWith());
+    expect(pieces).toStrictEqual([{ ...readFinished, result }]);
+  }
+});
+
+const bashBlock = {
+  type: 'tool_use',
+  id: 'call-2',
+  name: 'Bash',
+  input: { command: 'ls' },
+} as const;
+const bashStarted = {
+  kind: 'tool_call_started',
+  callId: 'call-2',
+  name: 'Bash',
+  input: { command: 'ls' },
+};
+
+function takenBack(callId: string) {
+  return { kind: 'tool_call_finished', callId, status: 'taken_back', result: '' };
+}
+
+test('an aborted message starts no call and takes back one that had started', async () => {
+  const aborted = {
+    ...assistantBlocks([{ type: 'text', text: 'Let', citations: null }, readBlock, bashBlock]),
+    uuid: 'aborted',
+    aborted: true,
+  };
+  const model = modelSending(assistantBlocks([readBlock]), aborted, aborted, successResult);
+  const { pieces } = await readReply(model, callWith());
+  expect(pieces).toStrictEqual([readStarted, takenBack('call-1')]);
+});
+
+const readMessage = { ...assistantBlocks([readBlock]), uuid: 'read-start' };
+const readResultMessage = { ...userMessage([readResult]), uuid: 'read-result' };
+const bashMessage = { ...assistantBlocks([bashBlock]), uuid: 'bash-start' };
+
+test.each([
+  { name: 'its start', uuids: ['read-start'] },
+  { name: 'its result', uuids: ['read-result'] },
+  { name: 'both and one twice', uuids: ['read-start', 'read-result', 'read-start'] },
+  { name: 'an unknown one too', uuids: ['unknown', 'read-start'] },
+])('messages taken back: a refusal names $name', async ({ uuids }) => {
+  const refusal = {
+    type: 'system',
+    subtype: 'model_refusal_fallback',
+    retracted_message_uuids: uuids,
+  };
+  const model = modelSending(
+    readMessage,
+    readResultMessage,
+    bashMessage,
+    refusal,
+    refusal,
+    successResult,
+  );
+  const { pieces } = await readReply(model, callWith());
+  expect(pieces).toStrictEqual([readStarted, readFinished, bashStarted, takenBack('call-1')]);
+});
+
+test('messages taken back: a message replaces earlier ones before its own call starts', async () => {
+  const both = { ...assistantBlocks([readBlock, bashBlock]), uuid: 'both' };
+  const next = {
+    ...assistantBlocks([{ ...readBlock, id: 'call-3' }]),
+    uuid: 'next',
+    supersedes: ['both', 'unknown'],
+  };
+  const refusal = {
+    type: 'system',
+    subtype: 'model_refusal_fallback',
+    retracted_message_uuids: ['both'],
+  };
+  const { pieces } = await readReply(modelSending(both, next, refusal, successResult), callWith());
+  expect(pieces).toStrictEqual([
+    readStarted,
+    bashStarted,
+    takenBack('call-1'),
+    takenBack('call-2'),
+    { ...readStarted, callId: 'call-3' },
+  ]);
+});
+
+test('messages taken back: an aborted message replaces earlier ones too', async () => {
+  const aborted = {
+    ...assistantBlocks([bashBlock]),
+    uuid: 'aborted',
+    aborted: true,
+    supersedes: ['read-start'],
+  };
+  const { pieces } = await readReply(modelSending(readMessage, aborted, successResult), callWith());
+  expect(pieces).toStrictEqual([readStarted, takenBack('call-1')]);
+});
+
+test('messages taken back: a refusal that names none yields nothing', async () => {
+  const refusal = { type: 'system', subtype: 'model_refusal_fallback' };
+  const { pieces } = await readReply(modelSending(readMessage, refusal, successResult), callWith());
+  expect(pieces).toStrictEqual([readStarted]);
+});
+
 function compactBoundary(trigger: 'manual' | 'auto') {
   return {
     type: 'system',
