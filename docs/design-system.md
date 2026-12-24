@@ -52,7 +52,7 @@ CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, against the backgr
 
 | Role | Value | Use and contrast |
 |---|---|---|
-| `page` | `#110c19` | the page; words on a `link` fill |
+| `page` | `#110c19` | the page; words on a `link` or `danger` fill |
 | `surface` | `#1b1428` | drawer, message box, code blocks, command boxes, the waiting strip, later panels |
 | `selected` | `#2a1f3d` | open chat, hover, quiet button, Stop, a button that cannot be pressed, skeleton |
 | `line` | `#3a2d52` | dividers and table lines, pressed quiet button; never a control's only boundary |
@@ -61,7 +61,7 @@ CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, against the backgr
 | `text` | `#ece8f3` | page 16.0, surface 14.8, selected 12.8, line 10.4, sent 10.5 |
 | `text-muted` | `#b3a8c6` | page 8.6, surface 7.9, selected 6.9 |
 | `link` | `#b896f4` | the violet. Page 8.0, surface 7.4, selected 6.4, line 5.2. As a fill under words in `page`: 8.0, hovered 8.9 (85 % `link`, 15 % `text`), pressed 9.6 (75 %) |
-| `danger` | `#f7c55c` | amber. Page 12.0, surface 11.1 |
+| `danger` | `#f7c55c` | amber. Page 12.0, surface 11.1. As a fill only for the button that deletes for good, under words in `page`: 12.0, hovered 12.5 (85 % `danger`, 15 % `text`), pressed 12.8 (75 %) |
 | `point` | `#e8364e` | the red. Page 4.6; beside `link` 1.7, so it is never told from violet by colour alone but by its shape and its movement |
 | `scrim` | `rgb(6 3 10 / 0.64)` | behind the drawer on a phone and behind a dialog about a chat, but for the chat menu from 900 px |
 
@@ -75,7 +75,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 **The red point is in two places:** the working line and the app icon. Never on a control, a count, a badge or text, and never at a failure: the line has gone before a reply's failure shows, and a lost connection takes the point away. A later screen does not add a third.
 
-**Danger is amber,** so that it cannot be taken for the red point: the difference is ΔE2000 47, and for red-blind, green-blind and blue-blind eyes 36, 21 and 27, with amber at least 2.2 times as light. It always comes with the alert mark and a sentence, and only for what the owner has to deal with. A step that failed says so in `text-muted`: the agent often tries again by itself.
+**Danger is amber,** so that it cannot be taken for the red point: the difference is ΔE2000 47, and for red-blind, green-blind and blue-blind eyes 36, 21 and 27, with amber at least 2.2 times as light. It always comes with the alert mark and a sentence, and only for what the owner has to deal with or cannot undo. A step that failed says so in `text-muted`: the agent often tries again by itself.
 
 ## Space and layout
 
@@ -88,7 +88,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 ## Shape and depth
 
-- Radius: 0 for what is attached to the screen's edge (the drawer, the chat menu on a phone), 4 for inline code and skeletons, 8 for buttons, rows, code blocks and the chat menu from 900 px, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
+- Radius: 0 for what is attached to the screen's edge (the drawer, the chat menu on a phone), 4 for inline code and skeletons, 8 for buttons, rows, code blocks, the delete question and the chat menu from 900 px, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
 - Depth by surface colour only. No shadows, no blur. The scrim is the one overlay.
 - **One glow** (`neon-glow`), because it shows a state: around Send while a message is ready, `0 0 18px` of `link` at 45 %. Nothing else glows.
 - Borders: 1 px `edge` around the message box, New chat, Deny and a dialog about a chat (at the top only for a sheet), and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the chat list and of a command box.
@@ -100,7 +100,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 | Token | Value | Use |
 |---|---|---|
 | `instant` | 100 ms linear | hover and pressed colour |
-| `feedback` | 180 ms `cubic-bezier(0.2, 0, 0, 1)` | Send lighting, the message box's edge, a notice growing or closing, a status line, a card or explanation fading in, an entry that is removed |
+| `feedback` | 180 ms `cubic-bezier(0.2, 0, 0, 1)` | Send lighting, the message box's edge, a notice growing or closing, a status line, a card, an explanation or the delete question fading in, an entry that is removed |
 | `arrive` | 280 ms `cubic-bezier(0.05, 0.7, 0.1, 1)` | a sent message and the reply's first row |
 | `transition` | 280 ms `cubic-bezier(0.2, 0, 0, 1)` | the drawer in, a chat fading in, an opened part |
 | `exit` | 200 ms `cubic-bezier(0.4, 0, 1, 1)` | the drawer out, a part closing, a message taken back |
@@ -109,7 +109,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 - Only `transform` and `opacity` move, except the height of a notice, of opened parts, of an entry that is removed and of a message taken back. In those the contents stand still and are uncovered.
 - **Commands and cards never slide**, are never uncovered bit by bit on their own, and Deny and Allow never change place or size. A command's box opens at once, and a card fades in at its full height. A list that holds decision buttons never glides, whether they are in view or not: it places itself at once. A glide would carry Allow under a finger, and would look like the owner scrolling.
-- Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision and the 400 ms after a dialog about a chat (`chat-dialog.tsx`) opens or closes, when a click and an Enter count nowhere, and the 400 ms after a control has taken another's place (`press-pause.ts`): Undo, what comes back after it, and every row of a list from which a row or a failure has just left.
+- Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision and of the delete question, and the 400 ms after a dialog about a chat (`chat-dialog.tsx`) opens or closes, when a click and an Enter count nowhere, and the 400 ms after a control has taken another's place (`press-pause.ts`): Undo, what comes back after it, and every row of a list from which a row or a failure has just left.
 
 **From Send to the reply.** The press takes the words out of the message box and puts them in the chat: they rise 24 px and fade in over `arrive`. The reply's row with the working line follows 80 ms later and rises 12 px. When the server accepts, nothing on the page moves. A message that was not sent fades out over `exit` and gives its room back meanwhile, so what is above follows without a jump, but at once in a list that holds decision buttons. Its words are back in the box at once, below a text that another tab wrote meanwhile. A chat that is gone is the exception: the words go with it, and a second line in `text-muted` under its sentence says so.
 
@@ -164,7 +164,7 @@ Files are in `web/src/`. No component library.
 - **Working line** (`working-line.tsx`) — see Motion.
 - **Status line** — one sentence under a reply: stopped, failed, cut off, connection lost.
 - **Notice** — why something did not happen, beside the control it concerns, with the alert mark. A plain one tells how the chat stands, such as archived, in `text` without the mark; a button whose act is under way says so after 200 ms. One whose result is not there yet, such as **Archiving**, grows only then, that word in `text-muted` where the result will stand. Used in place of toasts.
-- **Chat menu** (`chat-menu.tsx`) — the three dots after the title and at the end of each row of the chat list, and their dialog: the chat's name, Close, and Archive or Put back. A sheet at the bottom edge below 900 px; from there 240 wide at its button, without a scrim.
+- **Chat menu** (`chat-menu.tsx`) — the three dots after the title and at the end of each row of the chat list, and their dialog: the chat's name, Close, and Archive or Put back. A sheet at the bottom edge below 900 px; from there 240 wide at its button, without a scrim. **Delete question** (`delete-question.tsx`) — what cannot be taken back is asked once: an `alertdialog` in the middle of the screen at every width, at most 400 wide, that names the chat, what goes and what stays, with the alert mark. Only its middle band scrolls, at least two rows of 44 px high; where even that does not fit, the question scrolls, and its name stays while its sentences are in view. Keep has the focus and stands at the left end, Delete at the right end, 104 by 48, filled `danger` once it can be pressed; a failure stands under them and is brought into view.
 - **Chat list** — name, New chat, rows, and at the foot the row button Archived, which puts the Archived view (Back, its heading, the archived rows, each with its menu) in the same panel. A row that leaves either list closes by its height over `feedback` and takes no press. One component, in a modal `<dialog>` below 900 px and in a column above.
 - **Undo row** (`chat-list-rows.tsx`) — what can be taken back happens without a question, with Undo in its place, and no clock runs: a row of the chat list says Archived, or under Archived Put back, and the name in `text-muted`, the word giving way to the name where both do not fit, with a quiet button, until the owner does something elsewhere or leaves that view. A failure stands under its row.
 - **Step line** — one line in plain words for neighbouring steps of the same kind, or for a run of more than three such lines; full width, 44 px, `text-muted`. Closed when the reply has ended.
@@ -178,7 +178,7 @@ Files are in `web/src/`. No component library.
 - **Always allowed commands** — a view in the chat list's panel, opened from its foot.
 - **Quiet button** — `selected` background, `text`, weight 500: Try again, Go to latest, a notice's action.
 
-Every control: hover and pressed go one step up in background (none, `selected`, `line`), and a link in a reply has `selected` for both; focus-visible is a 2 px ring in `link`, 2 px away, but for the message field; a control that cannot be used keeps its text above 4.5:1. An edge or fill known only by colour also has a word: Send, Stop, Deny, Allow.
+Every control: hover and pressed go one step up in background (none, `selected`, `line`), and a link in a reply has `selected` for both; focus-visible is a 2 px ring in `link`, 2 px away, but for the message field; a control that cannot be used keeps its text above 4.5:1. An edge or fill known only by colour also has a word: Send, Stop, Deny, Allow, Delete.
 
 **Deciding:** Allow can be pressed only once the whole command was shown, its explanation has come, and no reply runs. Deny waits for nothing. No press counts for 800 ms after a decision button appears, becomes pressable or moves by itself, and it looks not pressable then. Text that flows in above a card and moves it starts the 800 ms again, and so does the end of a slide that carried it. So does what uncovers the button: the page is shown again, the window gets the focus, or a dialog closes. A key on a decision button that is out of sight only scrolls to it, and the 800 ms start then. A decision shows only once the server has it, and a lost answer is read back, never guessed. The agent's own note about a command is never on the card.
 
