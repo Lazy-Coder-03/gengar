@@ -1,5 +1,5 @@
 import { isChatId } from './chat-address.ts';
-import type { Draft, Drafts, TriedText } from './types.ts';
+import type { Draft, DraftPart, Drafts, TriedText } from './types.ts';
 
 const FIRST_SENDS = 'gengar.firstSends';
 const MOST_FIRST_SENDS = 20;
@@ -111,6 +111,52 @@ export function createDrafts(): Drafts {
   };
 }
 
+/** Puts one text below the other. A text that both hold stands there once. */
+export function joinDrafts(above: Draft, below: Draft): DraftPart {
+  let joined: DraftPart[] = [];
+  for (const part of [...partsToJoin(above), ...partsToJoin(below)]) {
+    if (joined.some((other) => holdsPart(other, part))) continue;
+    joined = joined.filter((other) => !holdsPart(part, other));
+    joined.push(part);
+  }
+  return draftOfParts(joined);
+}
+
+/** Takes out what has arrived. The draft itself comes back when nothing of it has. */
+export function withoutArrived(draft: Draft, arrivedSendIds: Set<string | null>): Draft {
+  if (draft.sendId !== undefined && arrivedSendIds.has(draft.sendId)) return { text: '' };
+  const parts = draft.parts ?? [];
+  const left = parts.map((part) => withoutArrived(part, arrivedSendIds));
+  if (left.every((part, index) => part === parts[index])) return draft;
+
+  const rest = draftOfParts(left.filter(({ text }) => text !== '').flatMap(partsToJoin));
+  if (rest.text === '' || draft.chatId === undefined) return rest;
+  return { ...rest, chatId: draft.chatId };
+}
+
+/** A joined text that was tried is a message of its own, so it stays one part. */
+function partsToJoin({ text, sendId, parts }: Draft): DraftPart[] {
+  if (sendId === undefined && parts) return parts;
+  return [{ text, sendId, parts }];
+}
+
+function draftOfParts(parts: DraftPart[]): DraftPart {
+  const [first, ...others] = parts;
+  if (!first) return { text: '' };
+  if (others.length === 0) return first;
+  return { text: textOf(parts), parts };
+}
+
+function textOf(parts: DraftPart[]) {
+  return parts.map(({ text }) => text).join('\n');
+}
+
+function holdsPart(part: DraftPart, other: DraftPart) {
+  // Of the same words, the ones that were tried are kept, because their id may have arrived.
+  if (part.text === other.text) return part.sendId !== undefined || other.sendId === undefined;
+  return `\n${part.text}\n`.includes(`\n${other.text}\n`);
+}
+
 function storageKey(chatKey: string) {
   return `gengar.draft.${chatKey}`;
 }
@@ -125,13 +171,25 @@ function readStored(key: string): string | null {
 }
 
 function draftFrom(stored: string | null): Draft {
-  const { text, sendId, chatId } = (parsed(stored) ?? {}) as Record<string, unknown>;
-  if (typeof text !== 'string') return { text: '' };
+  const value = parsed(stored);
+  const draft: Draft | undefined = draftPartFrom(value);
+  if (!draft) return { text: '' };
 
-  const draft: Draft = { text };
+  const { chatId } = value as Record<string, unknown>;
+  if (isChatId(chatId)) draft.chatId = chatId;
+  return draft;
+}
+
+function draftPartFrom(value: unknown): DraftPart | undefined {
+  const { text, sendId, parts } = (value ?? {}) as Record<string, unknown>;
+  if (typeof text !== 'string') return undefined;
+
+  const draft: DraftPart = { text };
   // The server refuses any other id each time, so the text could never be sent with it.
   if (isSendId(sendId)) draft.sendId = sendId;
-  if (isChatId(chatId)) draft.chatId = chatId;
+  const usable = Array.isArray(parts) ? parts.map(draftPartFrom).filter((part) => !!part) : [];
+  // One part is no joined text, and other parts say nothing about this text.
+  if (usable.length > 1 && textOf(usable) === text) draft.parts = usable;
   return draft;
 }
 

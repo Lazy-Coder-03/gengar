@@ -274,7 +274,7 @@ export function usePacedText(text: string, input: PacedInput & { endsAtOnce: boo
       if (beginsAtOnce || slowWait <= 0) draw();
       else letOutAfter(slowWait);
     } else if (isFlowing) {
-      letOutAfter(endedAt + waitAfterDrawing - now);
+      letOutAfter(Math.max(0, endedAt + waitAfterDrawing - now));
     }
 
     // A hidden tab can hold a timer back for a minute.

@@ -17,15 +17,45 @@
   overflow-wrap: anywhere;
 }
 
-/* A message just sent comes from the ledge's side. A transform leaves its place as measured. */
-.messages-message[data-arrived="true"] {
-  animation: messages-arrive var(--motion-feedback);
+/* A message just sent comes from the message box. A transform leaves its place as measured. */
+.messages-message[data-arrived] {
+  animation: messages-arrive var(--motion-arrive);
+}
+
+/* Its reply comes a little after it. */
+.messages-message[data-role="assistant"][data-arrived] {
+  animation: messages-reply-arrive var(--motion-arrive) 80ms backwards;
+}
+
+/* The words are in the message box again. */
+.messages-message[data-leaving] {
+  animation: messages-leave var(--motion-exit) forwards;
 }
 
 @keyframes messages-arrive {
   from {
     opacity: 0;
-    transform: translateY(var(--space-16));
+    transform: translateY(var(--space-24));
+  }
+}
+
+@keyframes messages-reply-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-12));
+  }
+}
+
+@keyframes messages-leave {
+  to {
+    opacity: 0;
+  }
+}
+
+/* Without the movement the delay would only keep the reply away. */
+@media (prefers-reduced-motion: reduce) {
+  .messages-message[data-role="assistant"][data-arrived] {
+    animation: none;
   }
 }
 
@@ -41,6 +71,27 @@
 
 .messages-status {
   color: var(--color-text-muted);
+}
+
+/* They come while the reply is watched, and do not slide. */
+.messages-status,
+.messages-failure {
+  animation: messages-status-fade var(--motion-feedback);
+}
+
+@keyframes messages-status-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Before the first word is shown, the reply's text is there and empty. */
+.reply-markdown:not(:empty) + .working-line {
+  margin-top: var(--space-12);
+}
+
+.working-line + .messages-status {
+  margin-top: var(--space-8);
 }
 
 .messages-failure {

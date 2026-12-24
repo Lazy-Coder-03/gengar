@@ -155,6 +155,12 @@
   outline: none;
 }
 
+/* A placeholder breaks only between words, and its copy with it. */
+.ledge-field:placeholder-shown,
+.ledge-grow:has(.ledge-field:placeholder-shown)::after {
+  overflow-wrap: normal;
+}
+
 .ledge-field::placeholder {
   color: var(--color-text-muted);
 }

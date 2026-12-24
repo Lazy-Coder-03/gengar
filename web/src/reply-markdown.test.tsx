@@ -538,6 +538,20 @@ describe('words that flow', () => {
     expect(container.textContent).toBe('Leeks grow slowly here.');
   });
 
+  test('words go on with their fade when the bold around them closes', () => {
+    const { container, rerender } = render(<ReplyMarkdown text="Dry **soil and " {...flowing} />);
+    pass(100);
+    expect(container.querySelector('strong')).toBeNull();
+    rerender(<ReplyMarkdown text="Dry **soil and wind** hurt. " {...flowing} />);
+    while (!container.querySelector('strong')) pass(5);
+    const inBold = [...container.querySelectorAll<HTMLElement>('strong .reply-markdown-new')];
+    expect(inBold[0]?.textContent).toMatch(/^soil/);
+    expect(parseInt(inBold[0]?.style.animationDelay ?? '', 10)).toBeLessThanOrEqual(-40);
+    // What came with the closing marks only begins.
+    expect(inBold.at(-1)?.textContent).toBe('wind');
+    expect(inBold.at(-1)?.style.animationDelay).toBe('');
+  });
+
   test('after the fade the words are plain text', () => {
     const { container } = render(<ReplyMarkdown text="Leeks grow slowly here." {...flowing} />);
     pass(1000);

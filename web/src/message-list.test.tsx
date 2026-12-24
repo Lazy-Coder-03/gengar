@@ -337,51 +337,6 @@ test('a long reply: the position is what the owner expects after each step', () 
   expect(list().scrollTop).toBe(1300);
 });
 
-function arrived() {
-  const marked = list().querySelectorAll<HTMLElement>('[data-arrived="true"]');
-  return [...marked].map((message) => message.dataset.top);
-}
-
-test('a raised sentCount marks the message that arrives, and only that one', () => {
-  const { rerender } = render(view({ sentTops: [100] }));
-  expect(arrived()).toEqual([]);
-  rerender(view({ sentCount: 1, sentTops: [100, 500] }));
-  expect(arrived()).toEqual(['500']);
-});
-
-test('a message that appears after its sentCount rose is marked then', () => {
-  const { rerender } = render(view({ sentTops: [100] }));
-  rerender(view({ sentCount: 1, sentTops: [100] }));
-  expect(arrived()).toEqual([]);
-  rerender(view({ sentCount: 1, sentTops: [100, 500] }));
-  expect(arrived()).toEqual(['500']);
-  rerender(view({ sentCount: 1, sentTops: [100, 500, 700] }));
-  expect(arrived()).toEqual(['500']);
-});
-
-test('messages that were not sent just now are not marked', () => {
-  const { rerender } = render(view({ sentTops: [] }));
-  rerender(view({ sentTops: [100] }));
-  rerender(view({ sentTops: [100, 500] }));
-  expect(arrived()).toEqual([]);
-});
-
-test('a chat that is left and opened again has no mark', () => {
-  const { rerender } = render(view({ sentTops: [100] }));
-  rerender(view({ sentCount: 1, sentTops: [100, 500] }));
-  rerender(view({ chatKey: '2', sentCount: 1 }));
-  expect(arrived()).toEqual([]);
-  rerender(view({ sentCount: 1, sentTops: [100, 500] }));
-  expect(arrived()).toEqual([]);
-});
-
-test('a send that is not yet shown does not mark a message of the next chat', () => {
-  const { rerender } = render(view({ sentTops: [] }));
-  rerender(view({ sentCount: 1, sentTops: [] }));
-  rerender(view({ chatKey: '2', sentCount: 1 }));
-  expect(arrived()).toEqual([]);
-});
-
 test('"Go to latest" leaves the focus in a field that has it', () => {
   render(
     <>
@@ -415,6 +370,16 @@ test('each higher sentCount goes to the end again, and the same one does not', (
   ownerScrollsTo(100);
   rerender(view({ sentCount: 3 }));
   expect(list().scrollTop).toBe(end());
+});
+
+test('a scroll up between the press on Send and the answer stays', () => {
+  const { rerender } = openAtEnd({ sentTops: [100] });
+  rerender(view({ sentCount: 1, sentTops: [100, 900] }));
+  ownerScrollsTo(200);
+  // The answer draws the list again, and then the reply's text comes.
+  rerender(view({ sentCount: 1, sentTops: [100, 900] }));
+  textArrives();
+  expect(list().scrollTop).toBe(200);
 });
 
 test('the first message of a new chat is not opened at, but followed', () => {

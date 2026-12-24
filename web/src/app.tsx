@@ -18,6 +18,9 @@ const WIDE = '(min-width: 900px)';
 // The server cuts the first words of the chat list to this length.
 const LONGEST_FIRST_WORDS = 80;
 
+// Within this time after a reply's end all its words are on screen.
+const LAST_WORDS_MILLISECONDS = 500;
+
 const LOGIN_ENDED: Notice = {
   text: 'Your login has ended.',
   action: { label: 'Log in again', onPress: () => location.reload() },
@@ -111,29 +114,43 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     chat.retryLoad();
   }
 
+  function drawMessage(message: ShownMessage, isLeaving: boolean) {
+    return (
+      <Message
+        key={message.key}
+        role={message.role}
+        isArriving={chat.arrivingKeys.includes(message.key)}
+        isLeaving={isLeaving}
+      >
+        {message.role === 'user' ? (
+          message.text
+        ) : (
+          <Reply
+            message={message}
+            connectionLost={chat.connectionLost}
+            isStopping={chat.phase === 'stopping'}
+            onNewChat={startNewChat}
+          />
+        )}
+      </Message>
+    );
+  }
+
+  // One list for all of them, so that a message taken back fades out as the element it was.
   function messagesOrState() {
-    if (chat.state === 'loaded') {
-      return chat.messages.map((message) => (
-        <Message key={message.id} role={message.role}>
-          {message.role === 'user' ? (
-            message.text
-          ) : (
-            <Reply
-              message={message}
-              connectionLost={chat.connectionLost}
-              onNewChat={startNewChat}
-            />
-          )}
-        </Message>
-      ));
-    }
-    if (chat.state !== 'failed') return emptyChat(chat.state);
+    const drawn = [
+      ...chat.messages.map((message) => drawMessage(message, false)),
+      ...chat.takenBack.map((message) => drawMessage(message, true)),
+    ];
+    // A new chat's first message stands there before the server has the chat.
+    if (chat.state === 'loaded' || chat.messages.length > 0) return drawn;
+    if (chat.state !== 'failed') return [...drawn, emptyChat(chat.state)];
     // The page is about to load anew, so it does not say that the chat failed to.
-    return emptyChat(login.isReloading ? 'loading' : 'not-loaded');
+    return [...drawn, emptyChat(login.isReloading ? 'loading' : 'not-loaded')];
   }
 
   function emptyChat(state: ComponentProps<typeof ChatState>['state']) {
-    return <ChatState state={state} onRetry={retryLoad} onNewChat={startNewChat} />;
+    return <ChatState key="state" state={state} onRetry={retryLoad} onNewChat={startNewChat} />;
   }
 
   const listedChat = list.chats.find(({ id }) => id === chatId);
@@ -194,15 +211,52 @@ function firstWords(messages: ShownMessage[]) {
   return characters.slice(0, LONGEST_FIRST_WORDS).join('');
 }
 
-type ReplyProps = { message: ShownMessage; connectionLost: boolean; onNewChat(): void };
+type ReplyProps = {
+  message: ShownMessage;
+  connectionLost: boolean;
+  isStopping: boolean;
+  onNewChat(): void;
+};
 
-function Reply({ message, connectionLost, onNewChat }: ReplyProps) {
+function Reply({ message, connectionLost, isStopping, onNewChat }: ReplyProps) {
+  const { text, readLength, status } = message;
+  const [hasWords, setHasWords] = useState(false);
+  const isRunning = status === 'running';
+  const isCutShort = isRunning && (connectionLost || isStopping);
+  // Only a reply that ends by itself lets its last words flow.
+  const endsAtOnce = isCutShort || (!isRunning && status !== 'done');
+  const isEnding = useIsEnding(status === 'done' && !hasWords && readLength < text.length);
+
   return (
     <>
-      {message.text !== '' && <ReplyMarkdown text={message.text} />}
-      <ReplyStatus message={message} connectionLost={connectionLost} onNewChat={onNewChat} />
+      {text !== '' && (
+        <ReplyMarkdown
+          text={text}
+          readLength={readLength}
+          isArriving={isRunning}
+          endsAtOnce={endsAtOnce}
+          onShown={setHasWords}
+        />
+      )}
+      <ReplyStatus
+        message={message}
+        awaitsFirstWord={!hasWords && (isRunning || isEnding)}
+        connectionLost={connectionLost}
+        onNewChat={onNewChat}
+      />
     </>
   );
+}
+
+/** A short reply can end before its first word is on screen. One of marks alone never shows a word. */
+function useIsEnding(hasEndedUnseen: boolean) {
+  const [isOver, setIsOver] = useState(false);
+  useEffect(() => {
+    if (!hasEndedUnseen) return;
+    const timer = setTimeout(() => setIsOver(true), LAST_WORDS_MILLISECONDS);
+    return () => clearTimeout(timer);
+  }, [hasEndedUnseen]);
+  return hasEndedUnseen && !isOver;
 }
 
 /** The first refused request reloads the page. Only a login refused after that is told. */

@@ -23,9 +23,6 @@ type Position = {
   // The heights when the list was opened, or last seen to change its size.
   seenContentsHeight: number;
   seenViewHeight: number;
-  // The sent messages of the last render, and whether the one just sent is still to appear.
-  sentShown: number;
-  isAwaitingSent: boolean;
 };
 
 function unopened(chatKey: string, sentCount: number): Position {
@@ -38,8 +35,6 @@ function unopened(chatKey: string, sentCount: number): Position {
     lastEnd: 0,
     seenContentsHeight: 0,
     seenViewHeight: 0,
-    sentShown: 0,
-    isAwaitingSent: false,
   };
 }
 
@@ -97,30 +92,15 @@ function noteScroll(list: HTMLElement, position: Position) {
   rememberPlace(list, position);
 }
 
-function sentMessages(list: HTMLElement) {
-  return list.querySelectorAll<HTMLElement>('[data-role="user"]');
-}
-
 // The owner's last message goes to the top; the browser stops at the end when less follows.
 function openAtLastSent(list: HTMLElement, position: Position) {
-  const sent = sentMessages(list);
+  const sent = list.querySelectorAll<HTMLElement>('[data-role="user"]');
   const last = sent[sent.length - 1];
   if (!last) return;
   position.isOpened = true;
   scrollList(list, position, last.offsetTop);
   rememberSize(list, position);
   position.isFollowing = pixelsBelow(list) <= AT_END_PIXELS;
-}
-
-// The message just sent gets its mark, which makes it rise into place, once it is in the list.
-function markArrival(list: HTMLElement, position: Position) {
-  const sent = sentMessages(list);
-  const last = sent[sent.length - 1];
-  if (position.isAwaitingSent && last && sent.length > position.sentShown) {
-    last.dataset.arrived = 'true';
-    position.isAwaitingSent = false;
-  }
-  position.sentShown = sent.length;
 }
 
 function isAwayFromEnd(list: HTMLElement, position: Position) {
@@ -146,7 +126,6 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
     const position = positionRef.current;
     if (sentCount > position.sentCount) {
       position.isOpened = true;
-      position.isAwaitingSent = true;
       goToEnd(list, position);
     } else if (position.isOpened) {
       // Before later text grows the contents, a move the browser made is noted.
@@ -154,7 +133,6 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
     } else {
       openAtLastSent(list, position);
     }
-    markArrival(list, position);
     position.sentCount = sentCount;
     setIsAway(isAwayFromEnd(list, position));
   });

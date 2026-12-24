@@ -82,7 +82,7 @@ The page is a chat with a list of all chats: a column from 900 px, a drawer belo
 
 - A reply appears as it is written, as Markdown. It runs on while the page is closed, and opening the chat again shows the rest. Stop ends it.
 - Nothing in a reply runs or loads by itself. HTML shows as text, and an image becomes a link to its address.
-- Text not sent yet is kept in the browser, for each chat and for the new chat. It leaves the box once the server has accepted the message, and a repeated try never sends it twice.
+- Text not sent yet is kept in the browser, for each chat and for the new chat. Send shows the message in the chat at once. If it was not sent, it goes back into the box, and a repeated try never sends it twice.
 - The bare address leads to the chat last open in that browser. After New chat it stays the new chat.
 - When the login has ended, the page reloads once to log in again. If the login is still refused, it says so beside a button that reloads.
 

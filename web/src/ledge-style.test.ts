@@ -162,6 +162,16 @@ test('the button and one line of the field grow with the size of the text', () =
   expect(field).toContain('padding: calc((2.75rem - 1.5rem) / 2) var(--space-8);');
 });
 
+test('typed text wraps anywhere, and the placeholder only between words', () => {
+  expect(declared('.ledge-field, .ledge-grow::after')).toContain('overflow-wrap: anywhere;');
+  // The copy sizes the field, so it has to break where the field does.
+  expect(
+    declared(
+      '.ledge-field:placeholder-shown, .ledge-grow:has(.ledge-field:placeholder-shown)::after',
+    ),
+  ).toBe(' overflow-wrap: normal; ');
+});
+
 test('the page can drop the bottom safe area', () => {
   expect(declared('.ledge')).toContain('var(--safe-area-bottom, env(safe-area-inset-bottom))');
 });

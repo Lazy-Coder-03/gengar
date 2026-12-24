@@ -27,13 +27,51 @@ test('skeletons never move', () => {
   expect(skeletonRules.join()).not.toMatch(/animation|transition/);
 });
 
-test('a message that was just sent fades in and rises from 16 px below', () => {
-  expect(declared('.messages-message[data-arrived="true"]')).toContain(
-    'animation: messages-arrive var(--motion-feedback);',
+test('a message that was just sent fades in and rises from 24 px below', () => {
+  expect(declared('.messages-message[data-arrived]')).toContain(
+    'animation: messages-arrive var(--motion-arrive);',
   );
   expect(stylesheet).toContain(
-    '@keyframes messages-arrive { from { opacity: 0; transform: translateY(var(--space-16)); } }',
+    '@keyframes messages-arrive { from { opacity: 0; transform: translateY(var(--space-24)); } }',
   );
+});
+
+test('its reply rises 12 px, 80 ms later, and at once with reduced motion', () => {
+  const reply = '.messages-message[data-role="assistant"][data-arrived]';
+  expect(declared(reply)).toContain(
+    'animation: messages-reply-arrive var(--motion-arrive) 80ms backwards;',
+  );
+  expect(stylesheet).toContain(
+    '@keyframes messages-reply-arrive { from { opacity: 0; transform: translateY(var(--space-12)); } }',
+  );
+  expect(stylesheet).toContain(
+    `@media (prefers-reduced-motion: reduce) { ${reply} { animation: none; } }`,
+  );
+});
+
+test('a message taken back fades out, and is gone when that is over', () => {
+  expect(declared('.messages-message[data-leaving]')).toContain(
+    'animation: messages-leave var(--motion-exit) forwards;',
+  );
+  expect(stylesheet).toContain('@keyframes messages-leave { to { opacity: 0; } }');
+  const component = readFileSync(join(import.meta.dirname, 'use-chat.ts'), 'utf8');
+  const tokens = readFileSync(join(import.meta.dirname, 'tokens.css'), 'utf8');
+  const milliseconds = /TAKEN_BACK_MILLISECONDS = (\d+);/.exec(component)?.[1];
+  expect(tokens).toContain(`--motion-exit: ${milliseconds}ms cubic-bezier`);
+});
+
+test('a status line fades in without sliding', () => {
+  expect(declared('.messages-status, .messages-failure')).toContain(
+    'animation: messages-status-fade var(--motion-feedback);',
+  );
+  expect(stylesheet).toContain('@keyframes messages-status-fade { from { opacity: 0; } }');
+});
+
+test('the working line has room above it only below words that are shown', () => {
+  expect(declared('.reply-markdown:not(:empty) + .working-line')).toContain(
+    'margin-top: var(--space-12);',
+  );
+  expect(declared('.working-line + .messages-status')).toContain('margin-top: var(--space-8);');
 });
 
 test('a failure is in the danger colour, and its sentence wraps beside the mark', () => {
