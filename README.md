@@ -314,7 +314,7 @@ A step is one tool call of a reply. The API calls it a tool call: it is an entry
 Three limits hold for what is stored of a step:
 
 - A name is cut to 200 characters.
-- An input nested deeper than 20 levels is stored as `{ "notStored": "too deeply nested" }`, and one whose JSON text is over 100,000 characters as `{ "notStored": "too large" }`.
+- An input nested deeper than 20 levels is stored as `{ "notStored": "too_deeply_nested" }`, and one whose JSON text is over 100,000 characters as `{ "notStored": "too_large" }`.
 - A result is cut to its first 130,000 characters, and a last line then says how many were left out: `[70000 characters left out]`.
 
 A step that is `taken_back` keeps the result it had. One taken back before it had a result has none.

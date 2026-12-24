@@ -617,21 +617,21 @@ test.each([
   {
     name: 'a value nested 21 levels',
     input: nestedArrays(21),
-    stored: { notStored: 'too deeply nested' },
+    stored: { notStored: 'too_deeply_nested' },
   },
   {
     name: 'an object with one deep member among flat ones',
     input: { first: 1, deep: nestedArrays(20), last: null },
-    stored: { notStored: 'too deeply nested' },
+    stored: { notStored: 'too_deeply_nested' },
   },
   {
     name: 'a value nested 100,000 levels',
     input: nestedArrays(100_000),
-    stored: { notStored: 'too deeply nested' },
+    stored: { notStored: 'too_deeply_nested' },
   },
   // The two quotes around the text are part of its JSON text.
   { name: '100,000 characters', input: 'a'.repeat(99_998), stored: 'a'.repeat(99_998) },
-  { name: '100,001 characters', input: 'a'.repeat(99_999), stored: { notStored: 'too large' } },
+  { name: '100,001 characters', input: 'a'.repeat(99_999), stored: { notStored: 'too_large' } },
   { name: 'no value', input: undefined, stored: undefined },
 ])('a tool call is bounded: an input of $name', async ({ input, stored }) => {
   const message = assistantBlocks([{ ...readBlock, input }]);

@@ -94,7 +94,7 @@ export type ToolCallStarted = {
   /** Set when another tool call made this one. */
   parentCallId?: string;
   name: string;
-  /** `{ notStored: 'too deeply nested' | 'too large' }` in place of an input over the limits. */
+  /** `{ notStored: 'too_deeply_nested' | 'too_large' }` in place of an input over the limits. */
   input: unknown;
 };
 
@@ -434,9 +434,9 @@ function startedToolCalls(message: SDKAssistantMessage, seen: SeenToolCalls): To
 
 function boundedInput(input: unknown): unknown {
   // Checked first, because `JSON.stringify` overflows the stack on a value nested too deeply.
-  if (isTooDeeplyNested(input)) return { notStored: 'too deeply nested' };
+  if (isTooDeeplyNested(input)) return { notStored: 'too_deeply_nested' };
   const json = JSON.stringify(input ?? null);
-  return json.length > TOOL_INPUT_CHARACTERS_LIMIT ? { notStored: 'too large' } : input;
+  return json.length > TOOL_INPUT_CHARACTERS_LIMIT ? { notStored: 'too_large' } : input;
 }
 
 /** Goes down one level at a time, without recursion, so no depth can overflow the stack. */

@@ -810,8 +810,8 @@ test('an oversized tool call does not fail the reply', async () => {
   await vi.runAllTimersAsync();
   expect(reply(store, '1').status).toBe('done');
   const [deep, large] = store.toolCalls;
-  expect(deep?.input).toEqual({ notStored: 'too deeply nested' });
-  expect(large?.input).toEqual({ notStored: 'too large' });
+  expect(deep?.input).toEqual({ notStored: 'too_deeply_nested' });
+  expect(large?.input).toEqual({ notStored: 'too_large' });
   expect(large?.status).toBe('done');
   expect(large?.result?.length).toBeLessThan(130_100);
   expect(large?.result?.slice(130_000)).toBe('\n[19870000 characters left out]');
