@@ -2582,6 +2582,9 @@ test.each([refused(404, 'This command does not exist'), refused(404, 'The server
     expect(chat.now).toMatchObject({ state: 'loaded', text: 'Leeks?', decisions: {} });
     await server.readChat.answer(refused(404, 'This chat does not exist'));
     expect(chat.now).toMatchObject({ state: 'deleted', text: '', commandNotices: {} });
+    expect(chat.now.announcement).toBe(
+      'This chat was deleted. The text you had not sent is gone too.',
+    );
   },
 );
 

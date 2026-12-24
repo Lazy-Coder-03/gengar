@@ -2212,6 +2212,8 @@ test('a chat that no list shows is read once for each list and stays', async () 
   expect(shownMessages()).toEqual(['YouQuestion 9', 'GengarAnswer 9']);
 
   // A move of another chat changes the list on screen, and no list was read.
+  api.listChats.mockResolvedValueOnce(noConnection);
+  await lookAtPage();
   await archiveFromRow(column(), 'Build a kite');
   await press(column().getByRole('button', { name: 'Archived' }));
   expect(api.readChat).toHaveBeenCalledTimes(1);
@@ -2385,6 +2387,81 @@ test('an Undo answered after the page has said that the chat is gone adds nothin
   await wait(250);
   expect(column().queryByText(ALREADY_DELETED)).toBeNull();
 });
+
+test('a move that is gone reads the chat once until another list comes', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern');
+  api.listChats.mockResolvedValue(ok([kite]));
+  api.readChat.mockClear();
+  holdNext(api.readChat);
+  await lookAtPage();
+  await archiveFromRow(column(), 'Build a kite');
+  expect(api.readChat).toHaveBeenCalledTimes(1);
+  api.readChat.mockResolvedValue(missing);
+  await lookAtPage();
+  await settle();
+  expect(api.readChat).toHaveBeenCalledTimes(2);
+  expect(statusLine()).toBe(DELETED);
+});
+
+test('a chat whose move ended while the owner was away is read once and tells its text', async () => {
+  await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: 'And in winter?' } });
+  await archiveFromBar();
+  const answerUndo = holdPutBack();
+  await press(undoButton());
+  await goTo('/chats/2');
+  deleteElsewhere([kite]);
+  await answerUndo(missing);
+  await settle();
+  api.readChat.mockClear();
+  await goTo('/chats/1');
+  await settle();
+  expect(api.readChat).toHaveBeenCalledTimes(1);
+  expect(statusLine()).toBe('This chat does not exist. The text you had not sent is gone too.');
+});
+
+test('an Undo answered 404 is told by its list when the page has said nothing', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern');
+  const answerUndo = holdPutBack();
+  await press(column().getByRole('button', { name: 'Undo' }));
+  await goTo('/chats/2');
+  deleteElsewhere([kite]);
+  await goTo('/chats/1');
+  await settle();
+  expect(within(messageList()).getByText('This chat does not exist.')).toBeDefined();
+  expect(statusLine()).toBe('');
+  await answerUndo(missing);
+  await settle();
+  expect(listLines()).toBe(ALREADY_DELETED);
+  expect(statusLine()).toBe('');
+});
+
+test.each([true, false])(
+  'the message list shows the ring of a Try again that found the chat deleted: %s',
+  async (showedRing) => {
+    await openPage('/chats/1');
+    api.archiveChat.mockResolvedValueOnce(noConnection);
+    await archiveFromBar();
+    api.archiveChat.mockResolvedValue(missing);
+    api.listChats.mockResolvedValue(ok([kite]));
+    const button = noticeButton('Try again');
+    button.focus();
+    // jsdom does not know how the focus came.
+    const find = document.querySelector.bind(document);
+    vi.spyOn(document, 'querySelector').mockImplementation((selector: string) => {
+      if (selector !== '.ledge-notice button:focus-visible') return find(selector);
+      return showedRing && button.isConnected ? button : null;
+    });
+    const focus = vi.spyOn(messageList(), 'focus');
+    await press(button);
+    expect(ledgeNotice()).toBe(ALREADY_DELETED);
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ focusVisible: showedRing });
+  },
+);
 
 const waysOn: [string, () => Promise<unknown>][] = [
   ['a row', () => press(column().getByRole('link', { name: /Build a kite/ }))],
@@ -2564,6 +2641,11 @@ test.each([true, false])(
     expect(goneSentence()).not.toBeNull();
     expect(focus).toHaveBeenCalledExactlyOnceWith({ focusVisible: showedRing });
     expect(document.activeElement).toBe(messageList());
+
+    // It moves once, and not again as the owner goes on.
+    messageList().blur();
+    await goTo('/');
+    expect(document.activeElement).toBe(document.body);
   },
 );
 
