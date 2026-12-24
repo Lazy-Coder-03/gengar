@@ -3,7 +3,16 @@ import { COMPACTION_NAME, type ContextUse, type ModelChoice, type ModelTotals } 
 
 export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
 
-export type ChatSummary = { id: string; firstWords: string; createdAt: Date };
+export type ChatSummary = {
+  id: string;
+  /** Null until the chat has one. */
+  title: string | null;
+  firstWords: string;
+  createdAt: Date;
+};
+
+/** The start of the chat's first message and of its first finished reply. */
+export type TitleSource = { userText: string; fileNames: string[]; replyText: string };
 
 /** Only replies have a status, an error, a model, an effort, a cost, a context use, events and tool calls. */
 export type ChatMessage = {
@@ -118,6 +127,8 @@ export const CHAT_PDF_BYTES_LIMIT = 14 * 1024 * 1024;
 
 const UNSENT_FILE_HOURS = 24;
 
+const TITLE_SOURCE_CHARACTERS = 2_000;
+
 // The messages of chat $1 that the model may still know.
 const IS_AFTER_LAST_CLEAR = `id > coalesce(
   (select max(id) from messages where chat_id = $1 and role = 'clear'), 0
@@ -182,7 +193,16 @@ export type Store = {
   markRunningRepliesInterrupted(): Promise<number>;
   listChats(): Promise<ChatSummary[]>;
   readChat(chatId: string): Promise<ChatMessage[] | undefined>;
-  /** What the replies that ended since then cost, in dollars. */
+  /** Undefined when the chat has a title already, or no finished reply yet. */
+  readTitleSource(chatId: string): Promise<TitleSource | undefined>;
+  /** The cost counts in the credit also when the call gave no title. */
+  saveTitleCall(input: {
+    chatId: string;
+    title?: string;
+    model: string;
+    costUsd?: number;
+  }): Promise<void>;
+  /** What the replies and side calls that ended since then cost, in dollars. */
   readCostSince(start: Date): Promise<number>;
   readReply(replyId: string): Promise<{ chatId: string; status: ReplyStatus } | undefined>;
   readReplyEvents(replyId: string, after: number): Promise<ReplyEvent[]>;
@@ -384,21 +404,58 @@ export function createStore(pool: Pool): Store {
 
     async listChats() {
       const { rows } = await pool.query(
-        `select id, created_at, coalesce(
+        `select id, title, created_at, coalesce(
            (select left(text, 80) from messages where chat_id = chats.id order by id limit 1), ''
          ) as first_words
          from chats order by id desc`,
       );
       return rows.map((row) => ({
         id: row.id,
+        title: row.title,
         firstWords: row.first_words,
         createdAt: row.created_at,
       }));
     },
 
+    async readTitleSource(chatId) {
+      const { rows } = await pool.query(
+        `select left(message.text, $2) as "userText", left(reply.text, $2) as "replyText",
+           array(select name from files where message_id = message.id order by id) as "fileNames"
+         from chats
+         join lateral (
+           select id, text from messages where chat_id = chats.id and role = 'user'
+           order by id limit 1
+         ) as message on true
+         join lateral (
+           select text from messages where chat_id = chats.id and status = 'done' and text <> ''
+           order by id limit 1
+         ) as reply on true
+         where chats.id = $1 and title is null`,
+        [chatId, TITLE_SOURCE_CHARACTERS],
+      );
+      return rows[0];
+    },
+
+    saveTitleCall({ chatId, title, model, costUsd }) {
+      return inTransaction(pool, async (client) => {
+        await client.query(
+          `insert into side_calls (chat_id, kind, model, cost_usd) values ($1, 'title', $2, $3)`,
+          [chatId, model, costUsd ?? null],
+        );
+        if (title === undefined) return;
+        await client.query('update chats set title = $2 where id = $1 and title is null', [
+          chatId,
+          cleanText(title),
+        ]);
+      });
+    },
+
     async readCostSince(start) {
       const { rows } = await pool.query(
-        'select coalesce(sum(cost_usd), 0) as cost from messages where finished_at >= $1',
+        `select coalesce(sum(cost_usd), 0) as cost from (
+           select cost_usd, finished_at from messages
+           union all select cost_usd, finished_at from side_calls
+         ) as paid_calls where finished_at >= $1`,
         [start],
       );
       return Number(rows[0].cost);

@@ -52,3 +52,6 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-24 | A saved file is served as a download with a sandbox policy | It can hold markup or scripts from anywhere, and so it never runs as a page on the server's address |
 | 2026-12-24 | A new session is told the names of earlier files, not their content | The content would cost up to 4,784 tokens for each picture and about 1,500 to 4,600 for each PDF page, again at every new session |
 | 2026-12-24 | A PDF's pages are not counted at the upload | A count needs a PDF parser, a new package. The API refuses more than 100 pages on some models; the agent then removes the file and the model says so in its reply |
+| 2026-12-24 | A title is made after the chat's first whole reply, from the start of the first message and of that reply | A first message such as "hi" or a photo alone does not say what the chat is about |
+| 2026-12-24 | A title call runs through the Agent SDK with its own instructions and no saved session, one at a time | The key check and the cost count hold for it as for a reply, and each call is a process of about 150 MB |
+| 2026-12-24 | The cost of a call beside the chats is saved in `side_calls` | The credit counts it, and a chat's replies keep only their own cost |

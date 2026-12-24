@@ -64,7 +64,16 @@ type ReplyStore = Pick<
 
 export class ShuttingDownError extends Error {}
 
-export function createReplies({ store, model }: { store: ReplyStore; model: Model }): Replies {
+export function createReplies({
+  store,
+  model,
+  onReplyDone,
+}: {
+  store: ReplyStore;
+  model: Model;
+  /** Told of each whole reply once it is saved, but not of a compaction. */
+  onReplyDone?: (chatId: string) => void;
+}): Replies {
   const running = new Map<string, RunningReply>();
   /** By chat, its newest start, compaction or clear. */
   const changing = new Map<string, Promise<unknown>>();
@@ -186,6 +195,8 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
 
     running.delete(replyId);
     for (const listener of listeners) listener(isEndSaved ? undefined : { error: NOT_SAVED });
+    const isWhole = isEndSaved && isContentSaved && modelEnd.status === 'done';
+    if (isWhole && !call.isCompaction) onReplyDone?.(chatId);
     return isEndSaved;
   }
 

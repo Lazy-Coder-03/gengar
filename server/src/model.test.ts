@@ -481,6 +481,18 @@ test('files: a compaction ignores them', async () => {
   expect(contents).toEqual(['/compact']);
 });
 
+test('a side call has its own instructions and leaves no session', async () => {
+  const chat = await sentWith({});
+  const { options, contents } = await sentWith({ sideCallInstructions: 'Name the chat.' });
+  expect(contents).toEqual(['Hello']);
+  expect(options).toEqual({
+    ...chat.options,
+    systemPrompt: { type: 'custom', prompt: 'Name the chat.', snapshot: true },
+    persistSession: false,
+  });
+  expect(chat.options).not.toHaveProperty('persistSession');
+});
+
 test('yields text from top-level partial frames only', async () => {
   const model = modelSending(
     { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start' } },
@@ -1275,4 +1287,15 @@ test('scripted model: a reply leaves no listeners on its signal', async () => {
   const { signal } = new AbortController();
   await readReply(createScriptedModel(), callWith({ signal }));
   expect(getEventListeners(signal, 'abort')).toEqual([]);
+});
+
+test('the scripted model counts a side call on its own', async () => {
+  const usage = { ...opusTotals, costUsd: 0.25 };
+  const model = createScriptedModel({ usage });
+  const costs: (number | undefined)[] = [];
+  for (const sideCallInstructions of [undefined, 'Name the chat.', undefined]) {
+    const { end } = await readReply(model, callWith({ sideCallInstructions }));
+    costs.push(end.totals?.costUsd);
+  }
+  expect(costs).toEqual([0.25, 0.25, 0.5]);
 });

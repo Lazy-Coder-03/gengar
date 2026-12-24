@@ -193,7 +193,7 @@ databaseTest('a chat is made, listed, written in and read', async () => {
   const listed = await app.inject('/api/chats');
   expect(listed.statusCode).toBe(200);
   expect(listed.json()).toEqual({
-    chats: [{ id: chatId, firstWords: 'Hello there', createdAt: expect.any(String) }],
+    chats: [{ id: chatId, title: null, firstWords: 'Hello there', createdAt: expect.any(String) }],
   });
   const read = await app.inject(`/api/chats/${chatId}`);
   expect(read.statusCode).toBe(200);

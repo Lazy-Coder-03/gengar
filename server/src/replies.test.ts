@@ -1407,3 +1407,30 @@ test('reply lifecycle: stopAll also stops a reply that is just starting', async 
   expect(reply(store, await starting).status).toBe('stopped');
   expect(store.calls).toEqual(['startReply', 'finishReply']);
 });
+
+test('a whole reply is told once it is saved, and no other end is', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const ends: ModelEnd[] = [
+    { status: 'failed', error: 'No' },
+    { status: 'stopped' },
+    { status: 'done' },
+  ];
+  const model: Model = {
+    // biome-ignore lint/correctness/useYield: only the end matters here
+    async *reply() {
+      return ends.shift() ?? { status: 'done' };
+    },
+  };
+  const store = createMemoryStore();
+  const told: number[] = [];
+  const onReplyDone = () => told.push(store.finished.length);
+  const replies = createReplies({ store, model, onReplyDone });
+  for (const sendId of ['send-1', 'send-2', 'send-3']) {
+    await replies.start({ chatId: '1', text: 'Hello', sendId });
+    await vi.runAllTimersAsync();
+  }
+  await replies.compact('1');
+  await vi.runAllTimersAsync();
+  expect(store.finished).toHaveLength(4);
+  expect(told).toEqual([3]);
+});
