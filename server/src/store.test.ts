@@ -2485,13 +2485,15 @@ databaseTest('a read chat holds its commands', async () => {
   const chatId = await store.createChat();
   const askingId = await startReplyIn(chatId);
   const longCommand = `rm ${'x'.repeat(SHOWN_CHARACTERS)}`;
-  const request = { ...commandIn(chatId, askingId), input: { command: longCommand } };
+  const input = { command: longCommand, timeout: 5000 };
+  const request = { ...commandIn(chatId, askingId), input };
   const allowedId = await addWaiting({ ...request, command: longCommand });
-  const sudoId = await addWaiting({ ...request, ...sudoRequest });
-  const protectedId = await addWaiting({ ...request, ...protectedRequest });
+  const sudoId = await addWaiting({ ...request, ...sudoRequest, callId: 'call-4' });
+  const protectedId = await addWaiting({ ...request, ...protectedRequest, callId: 'call-5' });
   // The same call id in the reply that asked is another step.
   const step = { name: 'Bash', input: request.input, textPosition: 0, callId: 'call-2' };
   await store.startToolCall({ ...step, replyId: askingId });
+  const askingStep = await store.startToolCall({ ...step, replyId: askingId, callId: 'call-1' });
   await store.finishReply({ replyId: askingId, status: 'done' });
   await store.denyCommand(protectedId, decisionTime);
   async function readCommands() {
@@ -2502,7 +2504,9 @@ databaseTest('a read chat holds its commands', async () => {
   const waiting = {
     id: allowedId,
     replyId: askingId,
+    askedByToolCallId: askingStep.toolCallId,
     command: longCommand,
+    timeout: 5000,
     status: 'waiting',
     isSudo: false,
     protectedService: null,
@@ -2519,7 +2523,9 @@ databaseTest('a read chat holds its commands', async () => {
     {
       ...waiting,
       id: sudoId,
+      askedByToolCallId: null,
       command: 'sudo reboot',
+      timeout: null,
       isSudo: true,
       waitsBecause: 'sudo',
       cannotRunMessage: 'Gengar has no sudo helper yet',
@@ -2529,7 +2535,9 @@ databaseTest('a read chat holds its commands', async () => {
     {
       ...waiting,
       id: protectedId,
+      askedByToolCallId: null,
       command: 'docker stop n8n',
+      timeout: null,
       status: 'denied',
       protectedService: 'n8n',
       waitsBecause: 'protected_service',
@@ -2559,6 +2567,8 @@ databaseTest('a read chat holds its commands', async () => {
     ...waiting,
     id: expect.any(String),
     replyId,
+    // The step of this call was never stored.
+    askedByToolCallId: null,
     status: 'always_allowed',
     waitsBecause: null,
     createdAt: expect.any(Date),
