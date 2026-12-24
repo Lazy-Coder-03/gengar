@@ -429,7 +429,13 @@ function createContentSaver({
 
   async function finishToolCall({ callId, status, result }: ToolCallFinished) {
     const toolCallId = toolCallIds.get(callId);
-    if (toolCallId === undefined) return;
+    if (toolCallId === undefined) {
+      // After a failed save the start may have come and not been stored, which is logged already.
+      if (status !== 'taken_back' && !hasFailed) {
+        console.error(`Reply ${replyId} got the result of a tool call that never started`);
+      }
+      return;
+    }
     const earlierStatus = finishedStatuses.get(callId);
     // A finished call can still be taken back, and nothing changes it after that.
     if (earlierStatus === 'taken_back') return;
