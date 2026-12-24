@@ -78,7 +78,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-8);
-  padding-left: var(--space-12);
+  padding-left: var(--space-8);
 }
 
 .chat-menu-name {
@@ -94,6 +94,8 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  /* Kept left of a name from right to left, the mark of the cut reaches past the text. */
+  padding-left: var(--space-4);
   overflow-wrap: anywhere;
   text-align: left;
 }
@@ -189,6 +191,14 @@
   @supports (anchor-name: --chat-menu) {
     .chat-menu-button[aria-expanded="true"] {
       anchor-name: --chat-menu;
+    }
+
+    /* A menu that loses its anchor jumps away while it fades, so the name goes at the end. */
+    .chat-menu-button[aria-expanded="false"] {
+      transition:
+        background-color var(--motion-instant),
+        anchor-name var(--motion-exit) allow-discrete;
+      transition-timing-function: linear, step-end;
     }
 
     .chat-menu {

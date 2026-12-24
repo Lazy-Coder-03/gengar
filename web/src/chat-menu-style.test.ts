@@ -75,6 +75,13 @@ test('the desktop menu is anchored to the open button and flips', () => {
   );
 });
 
+test('the button keeps the anchor until a closed menu has faded', () => {
+  const anchored = desktopRules.slice(desktopRules.indexOf('@supports'));
+  const closed = declared('.chat-menu-button[aria-expanded="false"]', anchored);
+  expect(closed).toContain('anchor-name var(--motion-exit) allow-discrete;');
+  expect(closed).toContain('transition-timing-function: linear, step-end;');
+});
+
 test('without anchor support the menu keeps the middle', () => {
   const outsideSupport = desktopRules.slice(0, desktopRules.indexOf('@supports'));
   const menu = declared('.chat-menu', outsideSupport);
