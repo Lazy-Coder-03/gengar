@@ -50,3 +50,4 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-24 | A file that is not sent is removed by the first upload 24 hours or more after it | Nothing that was sent is touched, and no timer has to run |
 | 2026-12-24 | The PDFs of a chat since its last clear are held to 14 MiB together | The agent reads all of a session's PDFs back into memory: 327 MB at 14 MiB, 502 MB at 21 MiB, 813 MB at 35 MiB, against `MemoryHigh=1G` for the service |
 | 2026-12-24 | A saved file is served as a download with a sandbox policy | It can hold markup or scripts from anywhere, and so it never runs as a page on the server's address |
+| 2026-12-24 | A new session is told the names of earlier files, not their content | The content would cost up to 4,784 tokens for each picture and about 1,500 to 4,600 for each PDF page, again at every new session |

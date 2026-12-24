@@ -56,6 +56,7 @@ type SavedToolCall = {
   status: 'running' | 'done' | 'failed' | 'interrupted';
   result?: string;
 };
+type StartInput = Pick<Parameters<Store['startReply']>[0], 'chatId' | 'sendId'>;
 type StartToolCallInput = Parameters<Store['startToolCall']>[0];
 type FinishToolCallInput = Parameters<Store['finishToolCall']>[0];
 type FinishInput = Parameters<Store['finishReply']>[0];
@@ -118,7 +119,7 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
     addChat(chatId: string, sessionId = '') {
       sessionIds.set(chatId, sessionId);
     },
-    async startReply({ chatId, sendId }: { chatId: string; sendId: string }) {
+    async startReply({ chatId, sendId }: StartInput): ReturnType<Store['startReply']> {
       await write('startReply');
       const sessionId = sessionIds.get(chatId);
       if (sessionId === undefined) throw new ChatNotFoundError();
@@ -290,7 +291,7 @@ test('stores the message before calling the model', async () => {
   const settings = { text: 'Hello', model: 'sonnet', effort: 'medium' };
   expect(startReply).toHaveBeenCalledWith({ chatId: '1', sendId: 'send-1', ...settings });
   expect(model.calls).toEqual([
-    { ...settings, sessionId: undefined, signal: expect.any(AbortSignal) },
+    { ...settings, files: [], sessionId: undefined, signal: expect.any(AbortSignal) },
   ]);
   expect(reply(store, '1').status).toBe('running');
   await vi.runAllTimersAsync();
@@ -1105,6 +1106,35 @@ You: A good
 The user's new message:
 
 What's her name?`,
+  );
+  await vi.runAllTimersAsync();
+});
+
+test('without a session the model gets the names of earlier files, not their content', async () => {
+  const store = createMemoryStore();
+  store.addEarlier(
+    { role: 'user', text: 'Compare these', fileNames: ['leeks.pdf', 'soup.png'] },
+    { role: 'assistant', text: 'Both are green', fileNames: [] },
+    { role: 'user', text: '', fileNames: ['notes.txt'] },
+  );
+  const newFile = { name: 'new.txt', mediaType: 'text/plain', bytes: Buffer.from('New') };
+  const startReply = store.startReply;
+  store.startReply = async (input) => ({ ...(await startReply(input)), files: [newFile] });
+  const model = createScriptedModel();
+  await open(store, model).start({ chatId: '1', text: 'And this?', sendId: 'send-1' });
+  expect(model.calls[0]?.files).toEqual([newFile]);
+  expect(model.calls[0]?.text).toBe(
+    `This chat goes on from these earlier messages:
+
+User: [files, content not included here: leeks.pdf, soup.png] Compare these
+
+You: Both are green
+
+User: [files, content not included here: notes.txt]
+
+The user's new message:
+
+And this?`,
   );
   await vi.runAllTimersAsync();
 });

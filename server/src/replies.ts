@@ -21,6 +21,8 @@ type NewMessage = {
   chatId: string;
   text: string;
   sendId: string;
+  /** Uploaded files that no message has yet, with the names to give them. */
+  files?: { id: string; name: string }[];
   /** Why no paid call may start. */
   refusal?: string;
 } & Partial<ModelChoice>;
@@ -96,21 +98,22 @@ export function createReplies({ store, model }: { store: ReplyStore; model: Mode
   }
 
   async function startNow(message: NewMessage): Promise<string> {
-    const { chatId, text, sendId, refusal } = message;
+    const { chatId, text, sendId, files, refusal } = message;
     const choice = {
       model: message.model ?? DEFAULT_CHOICE.model,
       effort: message.effort ?? DEFAULT_CHOICE.effort,
     };
     const saved = await onFreeChat(chatId, () =>
-      store.startReply({ chatId, text, sendId, refusal, ...choice }),
+      store.startReply({ chatId, text, sendId, files, refusal, ...choice }),
     );
-    const { replyId, sessionId, earlier, isRepeat } = saved;
+    const { replyId, sessionId, earlier, files: sentFiles, isRepeat } = saved;
     if (isRepeat) {
       if (!running.has(replyId)) await endLeftover(chatId, replyId);
       return replyId;
     }
     const callText = withEarlierMessages(earlier, text);
-    runStored({ chatId, replyId }, { ...choice, text: callText, sessionId });
+    const call = { ...choice, text: callText, files: sentFiles, sessionId };
+    runStored({ chatId, replyId }, call);
     return replyId;
   }
 
@@ -242,13 +245,20 @@ function notSaved(end: ModelEnd): ModelEnd {
 // A new session knows nothing of the chat, whose earlier replies ended before a session was saved.
 function withEarlierMessages(earlier: EarlierMessage[], text: string): string {
   if (earlier.length === 0) return text;
-  const messages = earlier.map(({ role, text }) => `${role === 'user' ? 'User' : 'You'}: ${text}`);
   return [
     'This chat goes on from these earlier messages:',
-    ...messages,
+    ...earlier.map(earlierMessageText),
     "The user's new message:",
     text,
   ].join('\n\n');
+}
+
+// The content of earlier files would be paid for again in each new session.
+function earlierMessageText({ role, text, fileNames }: EarlierMessage): string {
+  const speaker = role === 'user' ? 'User' : 'You';
+  if (fileNames.length === 0) return `${speaker}: ${text}`;
+  const files = `[files, content not included here: ${fileNames.join(', ')}]`;
+  return text === '' ? `${speaker}: ${files}` : `${speaker}: ${files} ${text}`;
 }
 
 /** Names an error for the log. Its text stays out, because it can hold the API key. */

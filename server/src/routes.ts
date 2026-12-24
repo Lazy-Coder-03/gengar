@@ -7,6 +7,8 @@ import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
+  FileNotFreeError,
+  FilesTooLargeError,
   NothingToCompactError,
   PaidCallRefusedError,
   SendIdReusedError,
@@ -18,6 +20,7 @@ const COMMENT_MILLISECONDS = 15_000;
 const LONGEST_TIMER_MILLISECONDS = 2 ** 31 - 1;
 // 100,000 characters written as JSON escapes take up to 1.2 MB.
 const MESSAGE_BODY_LIMIT = 2 * 1024 * 1024;
+const FILES_PER_MESSAGE_LIMIT = 5;
 
 const NOT_SENT_AS_FILE =
   'A file is sent as the body of the request, with Content-Type: application/octet-stream';
@@ -36,29 +39,55 @@ const idSchema = {
   properties: { id: { type: 'string', pattern: '^[0-9]{1,18}$' } },
 };
 
+const messageFileSchema = {
+  type: 'object',
+  required: ['id', 'name'],
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string', pattern: '^[0-9]{1,18}$' },
+    name: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 255,
+      pattern: '^[^\\u0000-\\u001F\\u007F]*$',
+    },
+  },
+};
+
 const messageSchema = {
   type: 'object',
   required: ['text', 'sendId'],
   additionalProperties: false,
   properties: {
     // Postgres refuses NUL characters in text.
-    text: { type: 'string', minLength: 1, maxLength: 100_000, pattern: '^[^\\u0000]*$' },
+    text: { type: 'string', maxLength: 100_000, pattern: '^[^\\u0000]*$' },
     sendId: { type: 'string', pattern: '^[A-Za-z0-9-]{1,64}$' },
     model: { enum: MODEL_NAMES },
     effort: { enum: EFFORTS },
+    files: { type: 'array', maxItems: FILES_PER_MESSAGE_LIMIT, items: messageFileSchema },
   },
+  // Files can be sent without words, but a message is never empty.
+  anyOf: [
+    { properties: { text: { type: 'string', minLength: 1 } } },
+    { required: ['files'], properties: { files: { type: 'array', minItems: 1 } } },
+  ],
 };
 
 const eventNumberSchema = { type: 'string', pattern: '^[0-9]{1,18}$' };
 
 const VALIDATION_ERRORS: Record<string, string> = {
   params: 'An id must be a number of 1 to 18 digits',
-  body: `A message must be { text, sendId, model?, effort? }: a text of 1 to 100,000 characters with no NUL character, a sendId of 1 to 64 letters, digits or "-", a model of ${either(MODEL_NAMES)}, and an effort of ${either(EFFORTS)}`,
+  body: `A message must be { text, sendId, files?, model?, effort? }: a text of up to 100,000 characters with no NUL character, empty only when there are files, at most ${FILES_PER_MESSAGE_LIMIT} files as { id, name } with a name of 1 to 255 characters and no control character, a sendId of 1 to 64 letters, digits or "-", a model of ${either(MODEL_NAMES)}, and an effort of ${either(EFFORTS)}`,
   querystring: 'An event number must be 0 or a whole number above it',
   headers: 'An event number must be 0 or a whole number above it',
 };
 
 type WithId = { Params: { id: string } };
+type MessageBody = {
+  text: string;
+  sendId: string;
+  files?: { id: string; name: string }[];
+} & Partial<ModelChoice>;
 
 export function addChatRoutes(
   app: FastifyInstance,
@@ -108,7 +137,7 @@ export function addChatRoutes(
       },
     );
 
-    routes.post<WithId & { Body: { text: string; sendId: string } & Partial<ModelChoice> }>(
+    routes.post<WithId & { Body: MessageBody }>(
       '/api/chats/:id/messages',
       {
         bodyLimit: MESSAGE_BODY_LIMIT,
@@ -122,6 +151,7 @@ export function addChatRoutes(
           const replyId = await replies.start({
             ...request.body,
             chatId,
+            files: request.body.files?.map(({ id, name }) => ({ id: plainId(id), name })),
             refusal: await credit.whyUsedUp(),
           });
           return reply.code(202).send({ replyId });
@@ -274,6 +304,13 @@ function sendError(error: FastifyError, _request: FastifyRequest, reply: Fastify
   }
   if (error instanceof ChatBusyError) {
     return reply.code(409).send({ error: 'This chat already has a reply running' });
+  }
+  if (error instanceof FileNotFreeError) {
+    const message = 'A file of this message does not exist or already belongs to a message';
+    return reply.code(409).send({ error: message });
+  }
+  if (error instanceof FilesTooLargeError) {
+    return reply.code(413).send({ error: error.message });
   }
   if (error instanceof PaidCallRefusedError) {
     return reply.code(402).send({ error: error.message });
