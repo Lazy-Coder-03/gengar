@@ -248,7 +248,7 @@ export type Store = {
   unarchiveChat(chatId: string): Promise<boolean>;
   /**
    * Deletes the chat with all that belongs to it. What it cost stays, without the chat, and so do its
-   * sessions, until `forgetSession`. No reply of it may be running.
+   * sessions, until `forgetSession`. A chat with a running reply is refused.
    */
   deleteChat(chatId: string): Promise<void>;
   /** The sessions of deleted chats, whose files may still be there. */
@@ -531,7 +531,13 @@ export function createStore(pool: Pool): Store {
 
     deleteChat(chatId) {
       return inTransaction(pool, async (client) => {
+        // Before the chat, as when a command asks to wait, so the two cannot deadlock.
+        await client.query('select id from messages where chat_id = $1 order by id for update', [
+          chatId,
+        ]);
         await lockChat(client, chatId);
+        // The end of a running reply brings its cost, which must be stored first.
+        await refuseBusyChat(client, chatId);
         const { rows } = await client.query(
           `select command from commands where chat_id = $1
            union select input->>'command' from tool_calls
@@ -546,6 +552,13 @@ export function createStore(pool: Pool): Store {
           [chatId],
         );
         await client.query('update side_calls set chat_id = null where chat_id = $1', [chatId]);
+        // Its newest session too, should the agent ever have named one the server did not choose.
+        await client.query(
+          `insert into chat_sessions (session_id, chat_id)
+           select session_id, id from chats where id = $1 and session_id is not null
+           on conflict do nothing`,
+          [chatId],
+        );
         await client.query('update chat_sessions set chat_id = null where chat_id = $1', [chatId]);
         await client.query('delete from commands where chat_id = $1', [chatId]);
         for (const [table, column] of [
@@ -560,16 +573,9 @@ export function createStore(pool: Pool): Store {
         }
         await client.query('delete from messages where chat_id = $1', [chatId]);
         await client.query('delete from chats where id = $1', [chatId]);
-        // An explanation is shared by its text, so one that another chat uses stays.
-        await client.query(
-          `delete from explanations where command = any($1::text[])
-             and not exists (select from commands where command = explanations.command)
-             and not exists (select from allowed_commands where command = explanations.command)
-             and not exists (
-               select from tool_calls
-               where name = 'Bash' and input->>'command' = explanations.command
-             )`,
-          [rows.map((row) => row.command)],
+        await deleteUnusedExplanations(
+          client,
+          rows.map((row) => row.command),
         );
       });
     },
@@ -1044,11 +1050,16 @@ export function createStore(pool: Pool): Store {
       return rows;
     },
 
-    async removeAlwaysAllowedCommand(alwaysAllowedCommandId) {
-      const { rowCount } = await pool.query('delete from allowed_commands where id = $1', [
-        alwaysAllowedCommandId,
-      ]);
-      return rowCount === 1;
+    removeAlwaysAllowedCommand(alwaysAllowedCommandId) {
+      return inTransaction(pool, async (client) => {
+        const { rows } = await client.query(
+          'delete from allowed_commands where id = $1 returning command',
+          [alwaysAllowedCommandId],
+        );
+        if (!rows[0]) return false;
+        await deleteUnusedExplanations(client, [rows[0].command]);
+        return true;
+      });
     },
 
     async useApproval({ chatId, replyId, callId, input, now }) {
@@ -1163,6 +1174,22 @@ function cleanJson(value: unknown): string {
     // Unlike an assignment, `fromEntries` keeps a key named `__proto__`.
     return Object.fromEntries(Object.entries(item).map(([key, held]) => [cleanText(key), held]));
   });
+}
+
+/** An explanation is shared by its text, so it stays while a chat or the always allowed list has the command. */
+async function deleteUnusedExplanations(client: PoolClient, commands: string[]): Promise<void> {
+  // Two at once would each still see the command that the other one is deleting.
+  await client.query('lock table explanations in share row exclusive mode');
+  await client.query(
+    `delete from explanations where command = any($1::text[])
+       and not exists (select from commands where command = explanations.command)
+       and not exists (select from allowed_commands where command = explanations.command)
+       and not exists (
+         select from tool_calls
+         where name = 'Bash' and input->>'command' = explanations.command
+       )`,
+    [commands],
+  );
 }
 
 /** Stored before the agent writes a file under it, so that a deleted chat leaves none behind. */

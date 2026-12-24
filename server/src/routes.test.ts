@@ -2074,7 +2074,8 @@ databaseTest('a chat is deleted while it replies, and its open stream ends', asy
   expect(deleted.statusCode).toBe(204);
   await stream;
   expect((await app.inject(`/api/chats/${chatId}`)).statusCode).toBe(404);
-  expect(await store.listLeftSessions()).toEqual([]);
+  // Until the next start, because the agent may still be exiting.
+  expect(await store.listLeftSessions()).toHaveLength(1);
   const again = await change(app, 'DELETE', `/api/chats/${chatId}`);
   expect(again.statusCode).toBe(404);
 });

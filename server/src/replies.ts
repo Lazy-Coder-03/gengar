@@ -266,9 +266,9 @@ export function createReplies({
 
   async function deleteNow(chatId: string): Promise<void> {
     const replyIds = [...running].filter(([, reply]) => reply.chatId === chatId).map(([id]) => id);
-    // Its last save must come before the delete, or it would write to a chat that is gone.
+    // Their ends bring what they cost, which must be stored before the chat goes.
     await Promise.all(replyIds.map(stop));
-    await store.deleteChat(chatId);
+    await onFreeChat(chatId, () => store.deleteChat(chatId));
     lostEnds.delete(chatId);
   }
 

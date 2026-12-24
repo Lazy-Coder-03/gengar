@@ -241,11 +241,11 @@ An archived chat keeps everything and can be opened, read and written in. `archi
 
 ### Deleting
 
-Deleting cannot be undone. A reply that is running is stopped and saved first. Then the chat goes with its messages, steps, files and commands, and with every explanation of a command that no other chat has and that is not always allowed. A page that has the chat open in another tab gets 404 from then on.
+Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files and commands, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
 
 Three things stay: the lasting facts, the always allowed commands, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
 
-The agent's own files of the chat are removed as well, from the folder in `GENGAR_CONFIG_DIRECTORY`. For this the server chooses the id of every session and stores it before the session starts, so sessions from before a [clear](#clearing) or from a reply that failed are found too. The server looks for them again at the next delete and at its next start, because an agent that was still exiting may have written once more. When the files cannot be removed, the chat is gone all the same, the server logs it, and it tries again at the same two moments. A session that was cleared before the server stored these ids is not known, so its file stays.
+The agent's own files of the chat are removed as well, from the folder in `GENGAR_CONFIG_DIRECTORY`. For this the server chooses the id of every session and stores it before the session starts, so sessions from before a [clear](#clearing) or from a reply that failed are found too. The server looks for them again at each later delete and once more at its next start, because an agent that was still exiting may write a last time. When the files cannot be removed, the chat is gone all the same, and the server logs it. A session from before the server stored these ids is known only if it was its chat's current one, so the file of one that was cleared or cut off by then stays.
 
 ### Compacting
 
@@ -513,7 +513,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file or fact does not exist |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, adding a [fact](#lasting-facts) to a full list, or stopping a reply that is not running |
+| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, adding a [fact](#lasting-facts) to a full list, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 500 | a failure on the server |

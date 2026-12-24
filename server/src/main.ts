@@ -106,8 +106,8 @@ await applyMigrations(migrationPool);
 await migrationPool.end();
 // No reply survives a restart, so one still marked running was cut off.
 await store.markRunningRepliesInterrupted();
-// A delete may have been cut off before the files of its sessions were gone.
-await sessionFiles.removeLeft();
+// No agent of an earlier run is left either, so none writes a deleted chat's file again.
+await sessionFiles.removeLeft({ isAgentGone: true });
 
 app.addHook('onClose', async () => {
   // By now every reply has ended, so no chat is added any more.

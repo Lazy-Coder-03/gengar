@@ -2828,7 +2828,8 @@ databaseTest(
     expect(sideCalls.map((row) => row.chat_id)).toEqual(sideCalls.map(() => null));
     // The other chat waits with `rm old.txt`, so that explanation is still in use.
     expect(explanations).toEqual(['rm old.txt']);
-    const left = mine.map((row) => row.session_id).sort();
+    // The id the agent reported here is another one than the server chose, and is not lost either.
+    const left = [...mine.map((row) => row.session_id), session.sessionId].sort();
     expect((await store.listLeftSessions()).sort()).toEqual(left);
     expect(sessions.filter((row) => row.chat_id !== null)).toEqual(before.sessions);
     expect(await store.listFacts()).toHaveLength(1);
@@ -2870,4 +2871,63 @@ databaseTest('the session in use cannot be forgotten', async () => {
   await store.forgetSession(newSessionId ?? '');
   expect(await store.listLeftSessions()).toEqual([]);
   expect((await readRest()).sessions).toEqual([{ session_id: newSessionId, chat_id: chatId }]);
+});
+
+databaseTest('a chat with a running reply is not deleted', async () => {
+  const chatId = await store.createChat();
+  await startReplyIn(chatId);
+  await expect(store.deleteChat(chatId)).rejects.toThrow(ChatBusyError);
+  expect(await store.readChat(chatId)).toHaveLength(2);
+});
+
+databaseTest('an explanation goes with the last chat or list that has its command', async () => {
+  const explain = async (chatId: string) => {
+    const call = { chatId, command: 'rm old.txt', explanation: 'Deletes.', model: 'haiku' };
+    await store.saveExplanationCall(call);
+  };
+  // Two at the same time, each of which could think that the other one keeps it.
+  for (let round = 0; round < 5; round += 1) {
+    const chats = await Promise.all([waitingCommand(), waitingCommand()]);
+    await explain(chats[0].chatId);
+    await Promise.all(chats.map(({ chatId }) => store.deleteChat(chatId)));
+    expect(await store.readExplanation('rm old.txt')).toBeUndefined();
+  }
+
+  const { chatId, commandId } = await waitingCommand();
+  await explain(chatId);
+  const { replyId } = await store.allowCommand({
+    chatId,
+    commandId,
+    alwaysAllow: true,
+    now: decisionTime,
+  });
+  await store.finishReply({ replyId, status: 'done' });
+  await store.deleteChat(chatId);
+  expect(await store.readExplanation('rm old.txt')).toBe('Deletes.');
+  const [always] = await store.listAlwaysAllowedCommands();
+  expect(await store.removeAlwaysAllowedCommand(always?.id ?? '')).toBe(true);
+  expect(await store.readExplanation('rm old.txt')).toBeUndefined();
+});
+
+databaseTest('a delete and a command that asks to wait never block each other', async () => {
+  for (let round = 0; round < 10; round += 1) {
+    const chatId = await store.createChat();
+    const replyId = await startReplyIn(chatId);
+    await store.finishReply({ replyId, status: 'done' });
+    const [deleted, asked] = await Promise.allSettled([
+      store.deleteChat(chatId),
+      store.addWaitingCommand(commandIn(chatId, replyId)),
+    ]);
+    expect(deleted.status).toBe('fulfilled');
+    if (asked.status === 'rejected') expect(asked.reason).not.toHaveProperty('code', '40P01');
+  }
+  expect((await readAllTables()).commands).toEqual([]);
+});
+
+databaseTest('a session the agent named itself is on the list of a deleted chat too', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  await store.finishReply({ replyId, status: 'done', session });
+  await store.deleteChat(chatId);
+  expect(await store.listLeftSessions()).toContain('session-1');
 });

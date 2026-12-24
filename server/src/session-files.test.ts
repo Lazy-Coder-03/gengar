@@ -54,19 +54,20 @@ test('removes all files and folders of a deleted session and no others', async (
   expect(existsSync(join(configDirectory, '.claude.json'))).toBe(true);
 });
 
-test('looks again for a session that had files, and forgets it once there are none', async () => {
+test('looks for the files of a session again until no agent can be left', async () => {
   const id = randomUUID();
-  const transcript = join(configDirectory, 'projects/-work', `${id}.jsonl`);
+  const project = join(configDirectory, 'projects/-work');
   const store = storeWith(id);
   const files = createSessionFiles({ store, configDirectory });
-  // The agent writes once more after the first removal.
-  for (const text of ['words', 'last words']) {
-    await writeFile(transcript, text);
+  // Nothing is there at the first call. The agent then writes twice, under two names.
+  await files.removeLeft();
+  for (const name of [`${id}.jsonl`, `events.${id}.json`]) {
+    await writeFile(join(project, name), 'words');
     await files.removeLeft();
-    expect(existsSync(transcript)).toBe(false);
+    expect(existsSync(join(project, name))).toBe(false);
     expect(store.left.size).toBe(1);
   }
-  await files.removeLeft();
+  await files.removeLeft({ isAgentGone: true });
   expect(store.left.size).toBe(0);
 });
 
@@ -84,7 +85,7 @@ test('follows no link out of the folder', async () => {
 
 test.each(['', '.', '..', 'projects', '../outside'])('an id %j removes nothing', async (id) => {
   const store = storeWith(id);
-  await createSessionFiles({ store, configDirectory }).removeLeft();
+  await createSessionFiles({ store, configDirectory }).removeLeft({ isAgentGone: true });
   expect(existsSync(join(configDirectory, 'projects/-work'))).toBe(true);
   expect(store.left.size).toBe(0);
 });
@@ -93,7 +94,9 @@ test('a session stays on the list until its files are gone', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const store = storeWith(randomUUID());
   const missing = join(root, 'missing');
-  await createSessionFiles({ store, configDirectory: missing }).removeLeft();
+  await createSessionFiles({ store, configDirectory: missing }).removeLeft({
+    isAgentGone: true,
+  });
   expect(store.left.size).toBe(1);
   expect(log).toHaveBeenCalledOnce();
 });

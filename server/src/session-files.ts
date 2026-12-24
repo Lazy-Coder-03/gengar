@@ -6,8 +6,12 @@ import type { Store } from './store.ts';
 const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export type SessionFiles = {
-  /** Removes what the agent wrote for deleted chats. Never throws: what is left waits for the next call. */
-  removeLeft(): Promise<void>;
+  /**
+   * Removes what the agent wrote for deleted chats, and never throws: what is left waits for the
+   * next call. An agent that is still exiting may write once more, so a session is looked for again
+   * until `isAgentGone`, which only the start of the server can say.
+   */
+  removeLeft(input?: { isAgentGone: boolean }): Promise<void>;
 };
 
 export function createSessionFiles({
@@ -19,16 +23,14 @@ export function createSessionFiles({
   configDirectory?: string;
 }): SessionFiles {
   return {
-    async removeLeft() {
+    async removeLeft({ isAgentGone } = { isAgentGone: false }) {
       try {
         for (const sessionId of await store.listLeftSessions()) {
           // What is named after the id is removed with all it holds.
-          const hadFiles =
-            configDirectory !== undefined &&
-            SESSION_ID.test(sessionId) &&
-            (await removeNamedAfter(sessionId, configDirectory));
-          // An agent that was still exiting may write once more, so the next call looks again.
-          if (!hadFiles) await store.forgetSession(sessionId);
+          if (configDirectory !== undefined && SESSION_ID.test(sessionId)) {
+            await removeNamedAfter(sessionId, configDirectory);
+          }
+          if (isAgentGone) await store.forgetSession(sessionId);
         }
       } catch (error) {
         console.error(
@@ -39,21 +41,15 @@ export function createSessionFiles({
   };
 }
 
-/**
- * The agent names a session's transcript and folders after its id, in several places. Says whether
- * there were any.
- */
-async function removeNamedAfter(sessionId: string, directory: string): Promise<boolean> {
-  let hadFiles = false;
+/** The agent names a session's transcript and folders after its id, in several places. */
+async function removeNamedAfter(sessionId: string, directory: string): Promise<void> {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    if (entry.name.startsWith(sessionId)) {
+    if (entry.name.includes(sessionId)) {
       await rm(path, { recursive: true, force: true });
-      hadFiles = true;
       // A link counts as no folder, so nothing outside is reached.
     } else if (entry.isDirectory()) {
-      if (await removeNamedAfter(sessionId, path)) hadFiles = true;
+      await removeNamedAfter(sessionId, path);
     }
   }
-  return hadFiles;
 }

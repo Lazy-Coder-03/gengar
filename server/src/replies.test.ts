@@ -172,7 +172,13 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
     },
     async deleteChat(chatId: string) {
       await write('deleteChat');
-      if (!sessionIds.delete(chatId)) throw new ChatNotFoundError();
+      if (!sessionIds.has(chatId)) throw new ChatNotFoundError();
+      for (const [replyId, reply] of replies) {
+        if (reply.chatId === chatId && reply.status === 'running') {
+          throw new ChatBusyError('Busy', replyId);
+        }
+      }
+      sessionIds.delete(chatId);
       for (const [replyId, reply] of replies) {
         if (reply.chatId === chatId) replies.delete(replyId);
       }
@@ -1886,4 +1892,21 @@ test('a message sent while its chat is deleted starts nothing', async () => {
   await deleting;
   await refused;
   expect(model.calls).toEqual([]);
+});
+
+test('a reply whose end was lost has it saved before its chat is deleted', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  // The text is the second write. Both tries to save the end after it fail.
+  const store = createMemoryStore({ failAtCalls: [3, 4] });
+  const model = createScriptedModel({ pieces: ['One.'], end: { totals } });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').status).toBe('running');
+
+  const deleting = replies.deleteChat('1');
+  await vi.runAllTimersAsync();
+  await deleting;
+  expect(store.finished.at(-1)).toMatchObject({ replyId: '1', session: { totals } });
+  expect(store.calls.slice(-3)).toEqual(['deleteChat', 'finishReply', 'deleteChat']);
 });
