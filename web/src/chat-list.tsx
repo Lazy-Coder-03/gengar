@@ -3,14 +3,12 @@ import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter, Rows, type RowsProps } from './chat-list-rows.tsx';
 import { useListStatusLine } from './chat-list-voice.ts';
-import type { Act, Move } from './loaded-chats.ts';
+import type { Act, ChatListView, Move } from './loaded-chats.ts';
 import type { ChatSummary } from './types.ts';
 import './chat-list.css';
 
 // From this width the list is a column of the page.
 const WIDE = '(min-width: 900px)';
-
-export type ChatListView = 'chats' | 'archived';
 
 export type ChatListProps = {
   status: 'loading' | 'loaded' | 'failed';
@@ -69,7 +67,7 @@ function LoadFailure({ onRetry }: { onRetry(): void }) {
   );
 }
 
-type ListContentsProps = ChatListProps & Pick<RowsProps, 'rowActions' | 'emptySentence'>;
+type ListContentsProps = ChatListProps & Pick<RowsProps, 'rowMenus' | 'emptySentence'>;
 
 function ListContents(props: ListContentsProps) {
   if (props.status === 'loading') return <SkeletonRows />;
@@ -83,7 +81,7 @@ function ListContents(props: ListContentsProps) {
         onOpenChat={props.onOpenChat}
         isReloading={props.isReloading}
         menuOpener={props.menuOpener}
-        rowActions={props.rowActions}
+        rowMenus={props.rowMenus}
         emptySentence={props.emptySentence}
       />
     </>
@@ -128,7 +126,7 @@ export function ChatList(props: ChatListProps) {
     archivedRef.current?.focus();
   }
 
-  const rowActions = { listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu };
+  const sharedRowMenus = { listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu };
   // A page behind an open menu is not heard, so the words wait until it has closed.
   const statusLine = (
     <p className="visually-hidden" role="status">
@@ -154,7 +152,7 @@ export function ChatList(props: ChatListProps) {
           key="archived"
           {...props}
           chats={props.archivedChats}
-          rowActions={{ ...rowActions, menuAct: 'put-back' }}
+          rowMenus={{ ...sharedRowMenus, menuAct: 'put-back' }}
           emptySentence="No archived chats. Archive one from its menu to take it out of the list."
           onRetry={retry}
         />
@@ -172,7 +170,7 @@ export function ChatList(props: ChatListProps) {
       <ListContents
         key="chats"
         {...props}
-        rowActions={{ ...rowActions, menuAct: 'archive' }}
+        rowMenus={{ ...sharedRowMenus, menuAct: 'archive' }}
         emptySentence={mainEmptySentence(props.archivedChats)}
         onRetry={retry}
       />

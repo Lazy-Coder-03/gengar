@@ -30,7 +30,7 @@ export TEST_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar_test
 
 `npm start` stops with an error when `GENGAR_DATABASE_URL` is missing, or when the page has not been built. Without `TEST_DATABASE_URL`, `npm test` skips the database tests; on CI they fail instead.
 
-The browser tests in `browser-tests/` run on GitHub Actions only, in the CI job `browser`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size and a desktop's. They send, stop and reopen chats, cut requests off, open the chat list, archive a chat and undo it, and read a hostile reply, and each fails when the page does something its `Content-Security-Policy` forbids. `npm run check` type-checks and lints them.
+The browser tests in `browser-tests/` run on GitHub Actions only, in the CI job `browser`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size and a desktop's. They send, stop and reopen chats, cut requests off, open the chat list, archive a chat, undo it and put it back, and read a hostile reply, and each fails when the page does something its `Content-Security-Policy` forbids. `npm run check` type-checks and lints them.
 
 The page's own tests lie beside its source in `web/src` and run with `npm test`, in jsdom with a fake server.
 
@@ -84,7 +84,7 @@ The page is a chat with a list of all chats: a column from 900 px, a drawer belo
 - A list that stands at its end follows the reply. Scrolling up stops that, and so does a finger held on it while more comes. Go to latest leads back to the end.
 - Nothing in a reply runs or loads by itself. HTML shows as text, and an image becomes a link to its address.
 - Text not sent yet is kept in the browser, for each chat and for the new chat. Send shows the message in the chat at once. If it was not sent, it goes back into the box, and a repeated try never sends it twice.
-- Each row of the list and the title of the open chat have a menu with Archive. An archived chat is under Archived, at the foot of the list, and a new message puts it back. Its row offers Undo until the drawer closes, a chat is opened, New chat is pressed or Archived is opened. The menu of a row under Archived has Put back, and that row offers Undo until the view is left. A row that leaves either list closes up.
+- Each row of the list and the title of the open chat have a menu with Archive, or Put back for an archived chat. An archived chat is under Archived, at the foot of the list, and a new message puts it back. An open archived chat says so above the message box, with Put back or Undo. The row of a chat just archived offers Undo until the drawer closes, a chat is opened, New chat is pressed or Archived is opened. A row put back under Archived offers Undo until the view is left, the drawer closes, a chat is opened or New chat is pressed. A row that leaves either list closes up.
 - The bare address leads to the chat last open in that browser. After New chat it stays the new chat.
 - When the login has ended, the page reloads once to log in again. If the login is still refused, it says so beside a button that reloads.
 

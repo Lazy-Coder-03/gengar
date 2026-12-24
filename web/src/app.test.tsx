@@ -1996,3 +1996,57 @@ test('a put back that fails after the drawer closed survives New chat', async ()
   await press(drawer.getByRole('button', { name: 'Archived' }));
   expect(drawer.getByRole('button', { name: 'Try again' })).toBeDefined();
 });
+
+/** Archives a kite in the drawer of a phone and closes it before the server has answered. */
+async function archiveAndCloseDrawer() {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(await openDrawer(), 'Build a kite');
+  await press(screen.getByRole('dialog', { name: 'Chat list' }));
+  return answer;
+}
+
+test.each<[string, () => Promise<unknown>]>([
+  ['New chat', () => press(screen.getAllByRole('button', { name: 'New chat' })[0] as HTMLElement)],
+  ['the browser goes back', () => goTo('/chats/2')],
+])('an archive that failed behind a closed drawer survives %s', async (_, goElsewhere) => {
+  const answer = await archiveAndCloseDrawer();
+  await answer(noConnection);
+  await goElsewhere();
+  const drawer = await openDrawer();
+  expect(drawer.getByRole('button', { name: 'Try again' })).toBeDefined();
+});
+
+test('a failure the message box has told is over once its chat is left', async () => {
+  api.archiveChat.mockResolvedValue(noConnection);
+  await openPage('/chats/1');
+  await archiveFromBar();
+  await press(screen.getAllByRole('button', { name: 'New chat' })[0] as HTMLElement);
+  const drawer = await openDrawer();
+  expect(drawer.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+test('an Undo that fails after Back shows its chat and failure in the main list', async () => {
+  isDesktop = true;
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  await openPage('/chats/1');
+  // From the put back on, the server has the chat out of the archive.
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
+  await putBackFromArchive(column());
+  const answer = holdArchive();
+  await press(column().getByRole('button', { name: 'Undo' }));
+  await press(column().getByRole('button', { name: 'Back' }));
+  await answer(noConnection);
+  expect(column().getByRole('link', { name: /Paint the shelf/ })).toBeDefined();
+  expect(column().getByRole('button', { name: 'Try again' })).toBeDefined();
+});
+
+test('an archive that ends while the Archived view shows is listed there', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(column(), 'Build a kite');
+  await press(column().getByRole('button', { name: 'Archived' }));
+  await answer(ok(undefined));
+  expect(column().getByRole('link', { name: /Build a kite/ })).toBeDefined();
+});

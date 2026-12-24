@@ -77,7 +77,8 @@ function setUp(strict = false) {
   const settleMoves = (view: 'chats' | 'archived') => act(() => result.current.settleMoves(view));
   const settleMove = (chatId: string) => act(() => result.current.settleMove(chatId));
   const requests = { listChats, archiveChat, unarchiveChat };
-  const presses = { reload, archive, putBack, settleMoves, settleMove };
+  const releaseFailedMove = (chatId: string) => act(() => result.current.releaseFailedMove(chatId));
+  const presses = { reload, archive, putBack, settleMoves, settleMove, releaseFailedMove };
   return { ...requests, ...presses, onLoginEnded, answer, answerMove, result, unmount };
 }
 
@@ -841,4 +842,19 @@ test('settling one list leaves the moves of the other', async () => {
   expect(Object.keys(result.current.moves)).toEqual(['1']);
   settleMoves('chats');
   expect(result.current.moves).toEqual({});
+});
+
+test('a failed move that is released goes with its chat to the list it belongs in', async () => {
+  const { answer, answerMove, archive, putBack, releaseFailedMove, result } = setUp();
+  await answer(0, loaded(archived(shed)));
+  putBack('3');
+  await answerMove(0, done);
+  archive('3');
+  releaseFailedMove('3');
+  // Still asked for, so it stays.
+  expect(ids(result.current.archivedChats)).toEqual(['3']);
+  await answerMove(1, lost);
+  releaseFailedMove('3');
+  expect(ids(result.current.chats)).toEqual(['3']);
+  expect(result.current.moves['3']).toMatchObject({ act: 'archive', step: 'failed' });
 });

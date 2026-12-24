@@ -194,7 +194,7 @@
 
 /* Archiving takes the date's place, and gives way before the name as the date does. */
 .chat-list-row[aria-disabled="true"] .chat-list-chat-name {
-  flex-basis: 3rem;
+  flex-basis: 2.5rem;
 }
 
 .chat-list-row[aria-disabled="true"],

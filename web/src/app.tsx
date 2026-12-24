@@ -2,12 +2,12 @@ import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'r
 import { flushSync } from 'react-dom';
 import { useArchivedNotice, useMovesUnderWay } from './archived-notice.ts';
 import { useChatAddress } from './chat-address.ts';
-import { ChatList, ChatListDrawer, type ChatListView } from './chat-list.tsx';
+import { ChatList, ChatListDrawer } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton } from './chat-menu.tsx';
 import { chatName, firstWordsOf, ownName } from './chat-name.ts';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
-import { type Act, useLoadedChats } from './loaded-chats.ts';
+import { type Act, type ChatListView, useLoadedChats } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { MessageList } from './message-list.tsx';
 import { ChatState, Message, ReplyStatus } from './messages.tsx';
@@ -66,12 +66,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onChatListChanged: list.reload,
     onLoginEnded: login.handleEnded,
   });
-  const { settleMoves, settleMove } = list;
-  // A list that is not in view keeps what it has to tell for the next look at it.
-  const settleRowsInView = useCallback(() => {
-    if (listView === 'chats') settleMoves('chats');
-    else if (isDrawerOpen || window.matchMedia(WIDE).matches) settleMoves('archived');
-  }, [listView, isDrawerOpen, settleMoves]);
+  const { settleMove } = list;
   const statusLine = useStatusLine(chat.chatKey, chat.announcement);
   // The message box shows one notice, and these come before the archived one.
   const otherNotice = login.notice ?? chat.notice;
@@ -84,20 +79,18 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     login.isReloading,
   );
 
+  const { takeOverFromList, begunInList } = pageMoves;
+  const { settleViewLeft, settleShownView, settleOnLeavingChat } = useSettledRows(list, {
+    listView,
+    isDrawerOpen,
+    chatId,
+    begunInList,
+  });
+
   // On a phone the keyboard would cover a reply that is being read.
   useEffect(() => {
     if (window.matchMedia(WIDE).matches) focusMessageField();
   }, []);
-
-  const { takeOverFromList } = pageMoves;
-  const { archivedChats, moves } = list;
-  // The message box has told how a press on the page ended for a chat in the archive, so that is
-  // over once the chat is left. A press in the list waits for its row to be seen.
-  const { begunInList } = pageMoves;
-  const settleOpenArchivedChat = useCallback(() => {
-    if (chatId === undefined || begunInList.has(chatId)) return;
-    if (archivedChats.some(({ id }) => id === chatId)) settleMove(chatId);
-  }, [chatId, begunInList, archivedChats, settleMove]);
 
   // Back can change the chat while the drawer is open.
   useEffect(() => {
@@ -105,27 +98,13 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       setIsDrawerOpen(false);
       closeMenu();
       hideNotice();
-      settleRowsInView();
-      settleOpenArchivedChat();
+      settleOnLeavingChat();
       // The column stays in view, and its list is still heard.
       if (isDrawerOpen) takeOverFromList();
     }
     window.addEventListener('popstate', leaveChat);
     return () => window.removeEventListener('popstate', leaveChat);
-  }, [
-    closeMenu,
-    hideNotice,
-    settleRowsInView,
-    settleOpenArchivedChat,
-    isDrawerOpen,
-    takeOverFromList,
-  ]);
-
-  // A chat that was put back after the Archived view was left has no row there to stay in.
-  useEffect(() => {
-    if (listView !== 'chats') return;
-    for (const { id } of archivedChats) if (moves[id]?.step === 'done') settleMove(id);
-  }, [listView, archivedChats, moves, settleMove]);
+  }, [closeMenu, hideNotice, settleOnLeavingChat, isDrawerOpen, takeOverFromList]);
 
   useEffect(() => {
     if (chat.state === 'missing') forgetLastChat();
@@ -148,20 +127,18 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   function closeDrawer() {
     setIsDrawerOpen(false);
     closeMenu();
-    settleRowsInView();
+    settleShownView();
     takeOverFromList();
   }
 
-  // The view that is left settles. The other one's rows are yet to be seen.
   function showListView(view: ChatListView) {
-    settleMoves(view === 'archived' ? 'chats' : 'archived');
+    settleViewLeft();
     setListView(view);
   }
 
   function openListedChat(id: string) {
     hideNotice();
-    settleRowsInView();
-    settleOpenArchivedChat();
+    settleOnLeavingChat();
     openChat(id);
   }
 
@@ -200,8 +177,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     flushSync(() => {
       setIsDrawerOpen(false);
       hideNotice();
-      settleRowsInView();
-      settleOpenArchivedChat();
+      settleOnLeavingChat();
       openNewChat();
     });
     focusMessageField();
@@ -393,6 +369,67 @@ function useIsEnding(hasEndedUnseen: boolean) {
     return () => clearTimeout(timer);
   }, [hasEndedUnseen]);
   return hasEndedUnseen && !isOver;
+}
+
+type ShownList = {
+  // The view the list is at, also while its drawer is shut.
+  listView: ChatListView;
+  isDrawerOpen: boolean;
+  chatId: string | undefined;
+  // The chats whose latest press was in a list, not on the page.
+  begunInList: ReadonlySet<string>;
+};
+
+/**
+ * A chat that was moved keeps its place, with an Undo or a failure in its row, until it is
+ * settled: then it goes to the list it belongs in. A move without an answer is never settled.
+ *
+ * - Another view is chosen in the list: the view that is left settles (`settleViewLeft`).
+ * - The drawer closes: the view in sight settles (`settleShownView`).
+ * - With the list out of sight, only what is done in the main list settles. A failure there, and
+ *   all of the Archived view, waits to be seen.
+ * - The chat on screen is left, by another chat, New chat or the browser's Back: as above, and its
+ *   own move settles if it was pressed on the page, because the message box has told how it ended
+ *   (`settleOnLeavingChat`).
+ * - A move of the other view ends, and its chat belongs in the view the list is at: a done one
+ *   settles, a failed one goes there with its failure.
+ *
+ * Two cases are elsewhere: a Put back pressed on the page settles as it ends
+ * (`useMovesUnderWay`), and a press on a row's menu settles that row's failure (`openRowMenu`).
+ */
+function useSettledRows(list: ReturnType<typeof useLoadedChats>, shown: ShownList) {
+  const { chats, archivedChats, moves, settleMoves, settleMove, releaseFailedMove } = list;
+  const { listView, isDrawerOpen, chatId, begunInList } = shown;
+
+  const settleViewLeft = useCallback(() => settleMoves(listView), [listView, settleMoves]);
+
+  const settleShownView = useCallback(() => {
+    if (isDrawerOpen || window.matchMedia(WIDE).matches) {
+      settleMoves(listView);
+      return;
+    }
+    for (const { id } of chats) {
+      if (moves[id]?.step === 'done') settleMove(id);
+    }
+  }, [isDrawerOpen, listView, chats, moves, settleMoves, settleMove]);
+
+  const settleOnLeavingChat = useCallback(() => {
+    settleShownView();
+    if (chatId !== undefined && !begunInList.has(chatId)) settleMove(chatId);
+  }, [settleShownView, chatId, begunInList, settleMove]);
+
+  useEffect(() => {
+    const isArchivedView = listView === 'archived';
+    const otherViewChats = isArchivedView ? chats : archivedChats;
+    for (const { id, archivedAt } of otherViewChats) {
+      const belongsInThisView = (archivedAt !== null) === isArchivedView;
+      if (!belongsInThisView) continue;
+      if (moves[id]?.step === 'done') settleMove(id);
+      if (moves[id]?.step === 'failed') releaseFailedMove(id);
+    }
+  }, [listView, chats, archivedChats, moves, settleMove, releaseFailedMove]);
+
+  return { settleViewLeft, settleShownView, settleOnLeavingChat };
 }
 
 /** The first refused request reloads the page. Only a login refused after that is told. */

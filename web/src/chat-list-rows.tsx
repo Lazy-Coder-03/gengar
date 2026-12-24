@@ -276,7 +276,10 @@ type RowProps = {
   rowsMovedAtRef: RefObject<number>;
 };
 
-/** A leaving row is gone once it has closed. Its focus goes to the top of the list at once. */
+/**
+ * A leaving row holds back presses in the list for a moment, hands its focus to the top of the list,
+ * and is removed once it has closed.
+ */
 function useClosingRow({ chat, isLeaving, onClosed, rowsMovedAtRef }: RowProps) {
   const itemRef = useRef<HTMLLIElement>(null);
 
@@ -311,6 +314,7 @@ function Row(props: RowProps) {
   function isTooSoon() {
     return isPressTooSoonAfter(lastSwap.at) || isPressTooSoonAfter(props.rowsMovedAtRef.current);
   }
+
   function openHere(event: MouseEvent) {
     // While the chat is being moved, or just after what is here changed, a press opens nothing and
     // leaves the drawer as it is.
@@ -410,6 +414,8 @@ function useLeavingRows(chats: ChatSummary[], moves: Record<string, Move>) {
     leaving: new Map<string, LeavingRow>(),
   }));
   if (drawn.chats !== chats || drawn.moves !== moves) {
+    // Leaving is every chat drawn last time or already leaving, less those the list holds now. It is
+    // worked out while drawing, so that no frame is without the row.
     const leaving = new Map(drawn.leaving);
     for (const chat of drawn.chats) leaving.set(chat.id, { chat, move: drawn.moves[chat.id] });
     for (const chat of chats) leaving.delete(chat.id);
@@ -432,7 +438,7 @@ export type RowsProps = Pick<
   'chats' | 'openChatId' | 'onOpenChat' | 'isReloading' | 'menuOpener'
 > & {
   emptySentence: string;
-  rowActions: {
+  rowMenus: {
     listId: string;
     menuAct: Act;
     moves: Record<string, Move>;
@@ -440,15 +446,15 @@ export type RowsProps = Pick<
   } & Pick<ChatListProps, 'onMove'>;
 };
 
-export function Rows({ chats, openChatId, menuOpener, rowActions, ...props }: RowsProps) {
+export function Rows({ chats, openChatId, menuOpener, rowMenus, ...props }: RowsProps) {
   const rowsMovedAtRef = useRef(Number.NEGATIVE_INFINITY);
-  const { leaving, removeRow } = useLeavingRows(chats, rowActions.moves);
+  const { leaving, removeRow } = useLeavingRows(chats, rowMenus.moves);
   // The last row closes too before the sentence takes the place of the rows.
   if (chats.length === 0 && leaving.size === 0) {
     return <p className="chat-list-empty">{props.emptySentence}</p>;
   }
 
-  const listed = chats.map((chat) => ({ chat, move: rowActions.moves[chat.id] }));
+  const listed = chats.map((chat) => ({ chat, move: rowMenus.moves[chat.id] }));
   const newestFirst = [...listed, ...leaving.values()].toSorted((one, other) =>
     other.chat.createdAt.localeCompare(one.chat.createdAt),
   );
@@ -456,20 +462,20 @@ export function Rows({ chats, openChatId, menuOpener, rowActions, ...props }: Ro
   return (
     <ul className="chat-list-rows">
       {newestFirst.map(({ chat, move }) => {
-        const opener = `${rowActions.listId} ${chat.id}`;
+        const opener = `${rowMenus.listId} ${chat.id}`;
         return (
           <Row
             key={chat.id}
             chat={chat}
             isOpen={chat.id === openChatId}
             move={move}
-            menuAct={rowActions.menuAct}
+            menuAct={rowMenus.menuAct}
             isLeaving={leaving.has(chat.id)}
             isReloading={props.isReloading}
             isMenuOpen={menuOpener === opener}
             onOpenChat={props.onOpenChat}
-            onOpenMenu={() => rowActions.onOpenMenu(chat, opener)}
-            onMove={rowActions.onMove}
+            onOpenMenu={() => rowMenus.onOpenMenu(chat, opener)}
+            onMove={rowMenus.onMove}
             onClosed={removeRow}
             rowsMovedAtRef={rowsMovedAtRef}
           />

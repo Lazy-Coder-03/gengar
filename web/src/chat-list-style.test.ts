@@ -120,8 +120,12 @@ test("an Undo row's word gives way before the name, and Archiving before it too"
   expect(moved).toContain('align-content: flex-end;');
   expect(moved).toContain('height: 1.5rem;');
   expect(declared('.chat-list-moved bdi')).toContain('flex: 1 1 3rem;');
+});
+
+test('the word for a move under way has room beside the name, also with large text', () => {
+  // At 390 px with text of double size, "Putting back" wraps out of sight beside a wider name.
   expect(declared('.chat-list-row[aria-disabled="true"] .chat-list-chat-name')).toContain(
-    'flex-basis: 3rem;',
+    'flex-basis: 2.5rem;',
   );
 });
 

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatListView } from './chat-list.tsx';
 import { ownName } from './chat-name.ts';
 import type { Answer, Api, ChatSummary, Failure } from './types.ts';
 
 export type Act = 'archive' | 'put-back';
+
+// The two lists a chat can stand in.
+export type ChatListView = 'chats' | 'archived';
 
 export type Move = {
   act: Act;
@@ -96,14 +98,27 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
    * yet. The other view's chats keep what they have to tell.
    */
   const settleMoves = useCallback((view: ChatListView) => {
-    const isArchive = view === 'archived';
-    setList((before) => withMovesSettled(before, (_, held) => held.staysInArchive === isArchive));
+    const isArchivedView = view === 'archived';
+    setList((before) =>
+      withMovesSettled(before, (_, held) => held.staysInArchive === isArchivedView),
+    );
   }, []);
   /** Settles one chat and leaves the Undo and the failure of the others. */
   const settleMove = useCallback(
     (chatId: string) => setList((before) => withMovesSettled(before, (id) => id === chatId)),
     [],
   );
+
+  /** Lets a chat whose move failed go to the list it belongs in, its failure with it. */
+  const releaseFailedMove = useCallback((chatId: string) => {
+    setList((before) => {
+      const held = before.heldMoves.get(chatId);
+      const chat = before.everyChat.find(({ id }) => id === chatId);
+      if (held?.move.step !== 'failed' || !chat) return before;
+      const released = { ...held, staysInArchive: isArchived(chat) };
+      return { ...before, heldMoves: new Map(before.heldMoves).set(chatId, released) };
+    });
+  }, []);
 
   useEffect(() => {
     reload();
@@ -125,7 +140,9 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
 
   const { status, everyChat, heldMoves, refreshFailed } = list;
   const shown = useMemo(() => shownChats(everyChat, heldMoves), [everyChat, heldMoves]);
-  return { status, ...shown, refreshFailed, reload, archive, putBack, settleMoves, settleMove };
+  const presses = { reload, archive, putBack };
+  const settling = { settleMoves, settleMove, releaseFailedMove };
+  return { status, ...shown, refreshFailed, ...presses, ...settling };
 }
 
 function shownChats(everyChat: ChatSummary[], heldMoves: Map<string, HeldMove>) {
