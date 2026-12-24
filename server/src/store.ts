@@ -653,27 +653,31 @@ export function createStore(pool: Pool): Store {
               select ${TOOL_CALL_SUMMARY_COLUMNS} from tool_calls where reply_id = messages.id
             ) as summary
            ) as tool_calls,
-           (select coalesce(json_agg(json_build_object(
-              'id', id::text, 'replyId', reply_id::text, 'command', command, 'status', status,
-              'isSudo', is_sudo, 'protectedService', protected_service,
-              'waitsBecause', waits_because, 'explanation', explanation,
-              'usedByToolCallId', (
-                select tool_calls.id::text from tool_calls
-                where tool_calls.reply_id = used_by_reply_id 
-                  and tool_calls.call_id = used_by_call_id
-                order by tool_calls.id limit 1
-              ),
-              'createdAt', created_at, 'decidedAt', decided_at
-            ) order by id), '[]')
-            from commands where chat_id = $1 and reply_id = messages.id
-           ) as commands,
+           coalesce(reply_commands.commands, '[]') as commands,
            (select coalesce(json_agg(json_build_object(
               'id', id::text, 'name', name, 'mediaType', media_type,
               'sizeBytes', octet_length(bytes)
             ) order by id), '[]')
             from files where message_id = messages.id
            ) as files
-         from messages where chat_id = $1 order by id`,
+         from messages
+         -- Grouped once, because a search for each message would read all commands of the chat.
+         left join (
+           select reply_id, json_agg(json_build_object(
+             'id', id::text, 'replyId', reply_id::text, 'command', command, 'status', status,
+             'isSudo', is_sudo, 'protectedService', protected_service,
+             'waitsBecause', waits_because, 'explanation', explanation,
+             'usedByToolCallId', (
+               select tool_calls.id::text from tool_calls
+               where tool_calls.reply_id = used_by_reply_id
+                 and tool_calls.call_id = used_by_call_id
+               order by tool_calls.id limit 1
+             ),
+             'createdAt', created_at, 'decidedAt', decided_at
+           ) order by id) as commands
+           from commands where chat_id = $1 group by reply_id
+         ) as reply_commands on reply_commands.reply_id = messages.id
+         where chat_id = $1 order by id`,
         [chatId],
       );
       return messages.rows.map((row) => ({
