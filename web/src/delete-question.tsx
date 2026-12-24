@@ -48,7 +48,7 @@ type DeleteQuestionProps = {
   children?: ReactNode;
 };
 
-// Asks once before a chat is deleted for good. It stays open until it is told how the delete ended.
+// Asks once before a chat is deleted for good. While the delete runs, nothing closes it.
 export function DeleteQuestion(props: DeleteQuestionProps) {
   const { open, name, phase, onKeep } = props;
   const descriptionId = useId();
@@ -65,11 +65,17 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
   // first press would then be taken for one on a button that moved. This runs after the dialog was
   // shown and before the browser paints.
   useLayoutEffect(() => {
-    spoiledKeepPress.current = undefined;
     setIsShown(open);
   }, [open]);
 
-  // The dialog shows itself only when `open` changes.
+  // A press marked in one question must not count against the next.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each opening and closing ends the mark
+  useLayoutEffect(() => {
+    spoiledKeepPress.current = undefined;
+  }, [open]);
+
+  // A question the browser closed while it deleted comes back: `ChatDialog` shows itself only when
+  // `open` changes, so `open` goes false above and true again here.
   useLayoutEffect(() => {
     if (isClosedByBrowser) setIsClosedByBrowser(false);
   }, [isClosedByBrowser]);
@@ -99,9 +105,10 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
 
   // A press that began while it deleted would close the question before its failure is read.
   function pressKeep(event: MouseEvent) {
-    // A click without a pointer has the detail 0. Without a key too, it is a screen reader's.
-    const pressedBy = event.detail > 0 ? 'pointer' : 'key';
-    const isSpoiled = spoiledKeepPress.current === pressedBy;
+    // Detail 0 is the click of a key or of a screen reader. A screen reader's marks nothing, so only
+    // a mark left by a pointer or a key can spoil a click of that kind.
+    const clickKind = event.detail > 0 ? 'pointer' : 'key';
+    const isSpoiled = spoiledKeepPress.current === clickKind;
     spoiledKeepPress.current = undefined;
     if (!isDeleting && !isSpoiled) onKeep();
   }

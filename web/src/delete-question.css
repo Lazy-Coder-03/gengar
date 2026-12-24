@@ -39,8 +39,8 @@
   margin: var(--space-8) 0 0;
 }
 
-/* Where the question scrolls, the name stays while its sentences are in view. A name that is higher than
-   half the screen scrolls in itself, or it would cover the sentences that go by under it. */
+/* Where the question scrolls, the name stays while its sentences are in view. A name that is higher
+   than half the screen scrolls in itself, or it would cover the sentences that go by under it. */
 .delete-question-heading {
   position: sticky;
   top: calc(-1 * var(--space-16));
