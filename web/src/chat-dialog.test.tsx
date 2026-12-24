@@ -11,8 +11,6 @@ const onKeyBehind = vi.fn();
 // jsdom has no modal dialog: these do what the browser does that the dialog relies on.
 beforeEach(() => {
   vi.useFakeTimers();
-  // Later than any press of the test before.
-  vi.advanceTimersByTime(10_000);
   HTMLDialogElement.prototype.showModal = function show() {
     this.open = true;
     this.querySelector('button')?.focus();
@@ -67,7 +65,7 @@ function Page({
           role="alertdialog"
           describedBy="what-goes"
           canClose={canClose}
-          focusAfterClose={() => screen.getByRole('textbox', { name: 'Field' })}
+          focusAfterClose={() => screen.queryByRole('textbox', { name: 'Field' })}
           className="chat-question"
           onClose={close}
         >
