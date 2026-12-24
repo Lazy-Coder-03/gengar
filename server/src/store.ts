@@ -102,7 +102,11 @@ export type Command = {
   id: string;
   /** The reply that asked for it. An allowed command is used by a later one. */
   replyId: string;
+  /** The tool call that asked for it. Null when that call was never stored. */
+  askedByToolCallId: string | null;
   command: string;
+  /** The time limit the agent asked for, in milliseconds. Null when it named none. */
+  timeout: number | null;
   status: 'waiting' | 'allowed' | 'denied' | 'used' | 'always_allowed';
   isSudo: boolean;
   protectedService: string | null;
@@ -674,7 +678,14 @@ export function createStore(pool: Pool): Store {
          -- Grouped once, because a search for each message would read all commands of the chat.
          left join (
            select reply_id, json_agg(json_build_object(
-             'id', id::text, 'replyId', reply_id::text, 'command', command, 'status', status,
+             'id', id::text, 'replyId', reply_id::text,
+             'askedByToolCallId', (
+               select tool_calls.id::text from tool_calls
+               where tool_calls.reply_id = commands.reply_id
+                 and tool_calls.call_id = commands.call_id
+               order by tool_calls.id limit 1
+             ),
+             'command', command, 'timeout', input -> 'timeout', 'status', status,
              'isSudo', is_sudo, 'protectedService', protected_service,
              'waitsBecause', waits_because, 'explanation', explanation,
              'usedByToolCallId', (

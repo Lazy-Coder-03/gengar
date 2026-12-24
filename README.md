@@ -293,7 +293,9 @@ An entry of `commands` is one command that waited for the user, or that did not 
 {
   "id": "1",
   "replyId": "2",
+  "askedByToolCallId": "4",
   "command": "rm old.txt",
+  "timeout": null,
   "status": "waiting",
   "isSudo": false,
   "protectedService": null,
@@ -312,7 +314,9 @@ An entry of `commands` is one command that waited for the user, or that did not 
 |---|---|
 | `id` | the command's id |
 | `replyId` | the reply that asked for it |
+| `askedByToolCallId` | the `id` of the [step](#steps) that asked for the command, which gives its place in the reply, or null when that step was not saved |
 | `command` | the whole text of the command |
+| `timeout` | the time limit the agent asked for, in milliseconds, or null when it named none |
 | `status` | `waiting`, `allowed`, `denied`, `used` (allowed, and then taken by a step), or `always_allowed` (it did not wait, because the user always allows this text) |
 | `isSudo` | true when the command uses sudo or a program like it |
 | `protectedService` | the name of the protected service the command touches, or null |
