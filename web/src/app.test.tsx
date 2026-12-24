@@ -112,6 +112,7 @@ function fakeApi() {
     createChat: vi.fn<Api['createChat']>(async () => ok('3')),
     archiveChat: vi.fn<Api['archiveChat']>(async () => ok(undefined)),
     unarchiveChat: vi.fn<Api['unarchiveChat']>(async () => ok(undefined)),
+    deleteChat: vi.fn<Api['deleteChat']>(async () => ok(undefined)),
     sendMessage: vi.fn<Api['sendMessage']>(async () => ok('30')),
     stopReply: vi.fn<Api['stopReply']>(async () => ok(undefined)),
     decideCommand: vi.fn<Api['decideCommand']>(async () => ok(undefined)),

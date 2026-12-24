@@ -152,6 +152,29 @@ test.each(moves)('an answer with a body is not taken for done: $name', async ({ 
   });
 });
 
+test('delete answers without a value', async () => {
+  answerWith(204);
+  expect(await createApi().deleteChat('7')).toEqual({ ok: true, value: undefined });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/chats/7');
+  expect(options).toMatchObject({
+    method: 'DELETE',
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('a delete answered with a body is not taken for done', async () => {
+  answerWith(200, { ok: true });
+  expect(await createApi().deleteChat('7')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
 test('sendMessage sends the text and its sendId as JSON', async () => {
   answerWith(202, { replyId: '3' });
   expect(await createApi().sendMessage('7', 'Leeks?', 'send-1')).toEqual({ ok: true, value: '3' });

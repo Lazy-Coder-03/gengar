@@ -11,6 +11,7 @@ export function createApi(): Api {
     createChat: () => ask('POST', '/api/chats', (text) => promised(text, 'id')),
     archiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/archive`, expectNoBody),
     unarchiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/unarchive`, expectNoBody),
+    deleteChat: (chatId) => ask('DELETE', `/api/chats/${chatId}`, expectNoBody),
     sendMessage: (chatId, text, sendId) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
         text,
@@ -44,7 +45,7 @@ function promised(text: string, field: string) {
 }
 
 async function ask<Value>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   address: string,
   valueFrom: (text: string) => Value,
   body?: object,
