@@ -58,6 +58,15 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 - Faded never means deleted. Only I delete.
 - A pinned memory never fades. Gengar may suggest a pin (health, birthdays, documents); I decide.
 
+### Deleting a chat deletes its memories
+
+- Deleting a chat also deletes the memories created in it. A warning comes first: it names the chat and lists every memory that will go, pinned ones first and marked. Nothing is deleted before I confirm.
+- Each memory in the list can be kept with one tap; a kept one stays without its source chat.
+- A memory created there that also came up in another chat stays, with that chat as its source. The warning lists these apart, as staying.
+- The history of a deleted memory goes with it. An older fact it had replaced does not come back as current.
+- The list is taken again when I confirm. When it has changed, the warning shows the new list instead of deleting.
+- Archiving a chat changes no memory.
+
 ### Memory map
 
 - A page with me in the middle and my topics around me, linked where they relate. Distance from the middle, size and colour show strength: what is used often sits close, bright violet and larger; what is rarely used drifts outward, smaller and greyer, to faint dots at the edge. Pinned ones carry a mark. Positions are steady: opening the map twice on one day shows the same map. Tap one to see what Gengar knows, when it learned it and from which chat, and to correct or delete it. A deleted memory is not learned again from the same message.
