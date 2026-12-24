@@ -1,0 +1,92 @@
+import { allowReloadForLogin } from './login-ended.ts';
+import type { Answer, Api } from './types.ts';
+
+const LONGEST_WAIT_MILLISECONDS = 20_000;
+
+export function createApi(): Api {
+  return {
+    checkLogin: () => ask('GET', '/healthz', expectOk),
+    listChats: () => ask('GET', '/api/chats', (text) => promised(text, 'chats')),
+    readChat: (chatId) => ask('GET', `/api/chats/${chatId}`, (text) => promised(text, 'messages')),
+    createChat: () => ask('POST', '/api/chats', (text) => promised(text, 'id')),
+    sendMessage: (chatId, text, sendId) =>
+      ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
+        text,
+        sendId,
+      }),
+    stopReply: (replyId) => ask('POST', `/api/replies/${replyId}/stop`, () => undefined),
+  };
+}
+
+/** Another page than the server's own, such as a proxy's, does not prove the login. */
+function expectOk(text: string): undefined {
+  if (JSON.parse(text).ok !== true) throw new Error('The answer is not ok');
+}
+
+function promised(text: string, field: string) {
+  const value = JSON.parse(text)[field];
+  if (value === undefined || value === null) throw new Error(`The answer has no ${field}`);
+  return value;
+}
+
+async function ask<Value>(
+  method: 'GET' | 'POST',
+  address: string,
+  valueFrom: (text: string) => Value,
+  body?: object,
+): Promise<Answer<Value>> {
+  const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
+  if (body) headers['Content-Type'] = 'application/json';
+
+  const waiting = new AbortController();
+  const timer = setTimeout(() => waiting.abort(), LONGEST_WAIT_MILLISECONDS);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(address, {
+      method,
+      headers,
+      body: body && JSON.stringify(body),
+      credentials: 'same-origin',
+      // An expired login may redirect to another site, which the page's policy refuses to follow.
+      redirect: 'manual',
+      signal: waiting.signal,
+    });
+    text = await response.text();
+  } catch {
+    // Both calls reject only when the answer did not arrive, or not in time.
+    return { ok: false, failure: { kind: 'no-connection' } };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (response.status === 401 || response.type === 'opaqueredirect') {
+    return { ok: false, failure: { kind: 'login-ended' } };
+  }
+  if (!response.ok) return refused(response.status, sentenceFrom(text));
+
+  let value: Value;
+  try {
+    value = valueFrom(text);
+  } catch {
+    // The body is not the JSON this route answers with.
+    return refused(response.status);
+  }
+  allowReloadForLogin();
+  return { ok: true, value };
+}
+
+function refused(status: number, sentence = `The server answered ${status}`): Answer<never> {
+  return { ok: false, failure: { kind: 'refused', status, sentence } };
+}
+
+/** The server's own `error` sentence. A proxy in front of it may answer with anything else. */
+function sentenceFrom(text: string): string | undefined {
+  try {
+    const sentence = JSON.parse(text).error;
+    return typeof sentence === 'string' && sentence !== '' ? sentence : undefined;
+  } catch {
+    // Not a JSON object, so not a refusal of the server's own.
+    return undefined;
+  }
+}
