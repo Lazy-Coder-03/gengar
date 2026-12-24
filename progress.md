@@ -33,6 +33,14 @@ working session or idleflow run.
 ## Log
 
 <!-- progress start -->
+## 2026-12-24 — Command approval, the server half (#27) (run 20261224-065332-command-approval-server, Lazy-Coder-03)
+
+- Merged to `main`, eight of nine tasks: the command rules (`server/src/command-rules.ts`), the gate before each command (`server/src/command-gate.ts`), waiting commands and approvals used once in the store with migration `0009` (`server/src/store.ts`), Allow as a new reply (`server/src/replies.ts`), the decision and "always allow" routes (`server/src/routes.ts`, `README.md`), the agent's command options and bounded tool calls (`server/src/model.ts`), and the sandbox settings with the CI proof that the key cannot be read in the service unit (`server/src/sandbox.ts`, `deploy/praho/`, `.github/workflows/ci.yml`).
+- Not merged: pull request #96 switches the tools on. Until it merges, no command can run. It waits for Sayantan's approval and for the page's approval card.
+- Ticked: nothing. "Command approval" also needs the page's cards and each command explained (#28), and both are open.
+- Not tested: nothing has run on praho or with the real API (issue #8 holds those checks).
+- Next: the page half of #27 (steps as accordions, approval cards in `web/`), then #28, #29, #76 and #97.
+
 ## 2026-12-24 — File and photo upload, the server half (#13) (run 20261224-052715-file-upload-server, Lazy-Coder-03)
 
 - Landed on `step-2/file-upload`: the type and size check by bytes (`server/src/file-check.ts`), files kept with their message under migration `0006` (`server/migrations/0006_files.sql`, `server/src/store.ts`), files given to the model before the text (`server/src/model.ts`), upload and read back (`server/src/routes.ts`, `README.md`), and a message that names its files (`server/src/routes.ts`, `server/src/replies.ts`).
