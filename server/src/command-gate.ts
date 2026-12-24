@@ -5,7 +5,7 @@ import type { Store } from './store.ts';
 
 // The stored step of a call leaves out an input that is too long. A command or a description past
 // these limits could run without being shown.
-const COMMAND_CHARACTERS_LIMIT = 10_000;
+export const COMMAND_CHARACTERS_LIMIT = 10_000;
 const DESCRIPTION_CHARACTERS_LIMIT = 1_000;
 // The model wrote the name, so it can be of any length.
 const MEMBER_NAME_CHARACTERS_LIMIT = 50;

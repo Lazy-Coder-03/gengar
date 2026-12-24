@@ -1,6 +1,7 @@
 import type { Credit } from './credit.ts';
-import type { Model, ModelCall, ModelEnd } from './model.ts';
+import type { Model } from './model.ts';
 import { errorKind } from './replies.ts';
+import { readAnswer } from './side-call.ts';
 import type { Store, TitleSource } from './store.ts';
 
 const TITLE_MODEL = 'haiku';
@@ -69,16 +70,6 @@ export function createTitles(input: {
       await newest;
     },
   };
-}
-
-async function readAnswer(model: Model, call: ModelCall): Promise<{ text: string; end: ModelEnd }> {
-  const pieces = model.reply(call);
-  let text = '';
-  while (true) {
-    const next = await pieces.next();
-    if (next.done) return { text, end: next.value };
-    if (typeof next.value === 'string') text += next.value;
-  }
 }
 
 function titleRequest({ userText, fileNames, replyText }: TitleSource): string {

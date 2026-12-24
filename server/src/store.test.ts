@@ -1964,7 +1964,6 @@ databaseTest('a command waits', async () => {
     is_sudo: false,
     protected_service: 'n8n',
     waits_because: 'protected_service',
-    explanation: null,
     status: 'waiting',
     created_at: expect.any(Date),
     decided_at: null,
@@ -2578,6 +2577,34 @@ databaseTest('a read chat holds its commands', async () => {
     [{ ...used, usedByToolCallId: toolCallId }, ...others],
     [alwaysAllowed],
   ]);
+});
+
+databaseTest('an explanation belongs to the exact text of a command', async () => {
+  const { chatId, commandId } = await waitingCommand();
+  expect(await store.readCommandText(commandId)).toEqual({ chatId, command: 'rm old.txt' });
+  expect(await store.readCommandText('99')).toBeUndefined();
+  const replyId = await startReplyIn(chatId);
+  const step = { replyId, name: 'Bash', input: commandInput, textPosition: 0 };
+  const { toolCallId } = await store.startToolCall(step);
+  const stepCommand = { chatId, name: 'Bash', command: 'rm old.txt' };
+  expect(await store.readStepCommand(toolCallId)).toEqual(stepCommand);
+  expect(await store.readStepCommand('99')).toBeUndefined();
+
+  const call = { chatId, command: 'rm old.txt', model: 'haiku', costUsd: 0.25 };
+  await store.saveExplanationCall(call);
+  expect(await store.readExplanation('rm old.txt')).toBeUndefined();
+  await store.saveExplanationCall({ ...call, explanation: 'It deletes old.txt.' });
+  // The first one stays.
+  await store.saveExplanationCall({ ...call, explanation: 'Another one.' });
+  expect(await store.readExplanation('rm old.txt')).toBe('It deletes old.txt.');
+  expect(await store.readExplanation('rm  old.txt')).toBeUndefined();
+  const messages = await store.readChat(chatId);
+  expect(messages?.flatMap(({ commands }) => commands)[0]?.explanation).toBe('It deletes old.txt.');
+  expect(await store.readCostSince(new Date(0))).toBe(0.75);
+
+  const long = `a\0${'x'.repeat(9_000)}`;
+  await store.saveExplanationCall({ ...call, command: long, explanation: 'Unknown.' });
+  expect(await store.readExplanation(long)).toBe('Unknown.');
 });
 
 databaseTest('the chat of a command is found by its id', async () => {

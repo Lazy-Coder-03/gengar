@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildApp } from './app.ts';
 import { type Credit, createCredit } from './credit.ts';
+import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
 import { applyMigrations } from './migrate.ts';
 import {
@@ -57,6 +58,13 @@ const enoughCredit: Credit = {
   whyUsedUp: async () => undefined,
 };
 
+const noExplanations: Explanations = {
+  explain: async () => {
+    throw new Error('No explanation is asked for here');
+  },
+  stopAll: async () => {},
+};
+
 function open(
   model: Model = createScriptedModel(),
   whyAgentCannotSend = () => undefined as string | undefined,
@@ -64,7 +72,8 @@ function open(
 ) {
   const app = buildApp({ mode: 'development' });
   const replies = createReplies({ store, model });
-  addChatRoutes(app, { store, replies, credit, whyAgentCannotSend });
+  const explanations = createExplanations({ store, model, credit, whyAgentCannotSend });
+  addChatRoutes(app, { store, replies, credit, explanations, whyAgentCannotSend });
   apps.push(app);
   return { app, replies };
 }
@@ -580,6 +589,7 @@ databaseTest('shutting down stops replies and saves what arrived', async () => {
     store: recordingStore,
     replies,
     credit: enoughCredit,
+    explanations: noExplanations,
     whyAgentCannotSend: () => undefined,
   });
   let callsAtPoolClose = -1;
@@ -845,6 +855,7 @@ function openWithOneReply() {
     store: fakeStore,
     replies,
     credit: enoughCredit,
+    explanations: noExplanations,
     whyAgentCannotSend: () => undefined,
   });
   apps.push(app);
@@ -1094,6 +1105,7 @@ test('a login refused on the routes is not kept either', async () => {
     store: {} as Store,
     replies: { stopAll: async () => {} } as Replies,
     credit: enoughCredit,
+    explanations: noExplanations,
     whyAgentCannotSend: () => undefined,
   });
   apps.push(app);
@@ -1438,6 +1450,7 @@ databaseTest('files need the page as origin and a valid login', async () => {
     store,
     replies: createReplies({ store, model: createScriptedModel() }),
     credit: enoughCredit,
+    explanations: noExplanations,
     whyAgentCannotSend: () => undefined,
   });
   apps.push(loginApp);
@@ -1662,14 +1675,30 @@ databaseTest('a full list of facts takes no other, and no other site changes it'
 });
 
 /** A reply that has ended and left one command waiting. */
+function scriptedAnswer(answer: string) {
+  const calls: ModelCall[] = [];
+  const model: Model = {
+    async *reply(call) {
+      calls.push(call);
+      yield answer;
+      return { status: 'done' };
+    },
+  };
+  return { ...model, calls };
+}
+
+async function startStoredReply(chatId: string): Promise<string> {
+  const message = { chatId, text: 'Tidy up', sendId: randomUUID() };
+  return (await store.startReply({ ...message, model: 'opus', effort: 'low' })).replyId;
+}
+
 async function addWaiting(
   chatId: string,
   command: string,
   kind: { isSudo?: boolean; protectedService?: string } = {},
 ): Promise<string> {
   const { isSudo = false, protectedService = null } = kind;
-  const message = { chatId, text: 'Tidy up', sendId: randomUUID() };
-  const { replyId } = await store.startReply({ ...message, model: 'opus', effort: 'low' });
+  const replyId = await startStoredReply(chatId);
   const added = await store.addWaitingCommand({
     chatId,
     replyId,
@@ -1693,6 +1722,76 @@ async function readCommands(chatId: string) {
   const messages = (await store.readChat(chatId)) ?? [];
   return messages.flatMap((message) => message.commands);
 }
+
+const explainable = "echo 'done' # it is harmless";
+
+databaseTest('a command and a step with its text share one explanation', async () => {
+  const model = scriptedAnswer('It prints a word.');
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const commandId = await addWaiting(chatId, explainable);
+  const replyId = await startStoredReply(chatId);
+  const step = { replyId, name: 'Bash', textPosition: 0, input: { command: explainable } };
+  const { toolCallId } = await store.startToolCall(step);
+
+  const first = await post(app, `/api/commands/00${commandId}/explanation`);
+  expect([first.statusCode, first.json()]).toEqual([200, { explanation: 'It prints a word.' }]);
+  const second = await post(app, `/api/tool-calls/00${toolCallId}/explanation`);
+  expect([second.statusCode, second.json()]).toEqual([200, { explanation: 'It prints a word.' }]);
+  expect(model.calls).toHaveLength(1);
+  expect((await readCommands(chatId))[0]?.explanation).toBe('It prints a word.');
+});
+
+databaseTest('what cannot be explained', async () => {
+  const model = scriptedAnswer('It prints a word.');
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  await addWaiting(chatId, explainable);
+  const replyId = await startStoredReply(chatId);
+  async function stepWith(name: string, input: unknown) {
+    const step = { replyId, name, textPosition: 0, input };
+    return `/api/tool-calls/${(await store.startToolCall(step)).toolCallId}/explanation`;
+  }
+
+  const refusals: [string, number, string][] = [
+    ['/api/commands/99/explanation', 404, 'This command does not exist'],
+    ['/api/tool-calls/99/explanation', 404, 'This step does not exist'],
+  ];
+  const noCommand = 'This step has no command to explain';
+  refusals.push([await stepWith('Read', { command: 'ls' }), 409, noCommand]);
+  refusals.push([await stepWith('Bash', { command: 7 }), 409, noCommand]);
+  refusals.push([await stepWith('Bash', { command: ' ' }), 409, noCommand]);
+  refusals.push([await stepWith('Bash', null), 409, noCommand]);
+  const tooLong = { command: 'a'.repeat(10_001) };
+  refusals.push([await stepWith('Bash', tooLong), 409, 'This command is too long to explain']);
+  for (const [path, status, error] of refusals) {
+    const response = await post(app, path);
+    expect([path, response.statusCode, response.json()]).toEqual([path, status, { error }]);
+  }
+  expect(model.calls).toEqual([]);
+});
+
+databaseTest('an explanation that does not come says why', async () => {
+  const model = scriptedAnswer(' ');
+  let unavailable: string | undefined = 'There is no key yet';
+  let usedUp: string | undefined;
+  const credit = { ...enoughCredit, whyUsedUp: async () => usedUp };
+  const { app } = open(model, () => unavailable, credit);
+  const commandId = await addWaiting(await createChat(app), explainable);
+  async function ask() {
+    const response = await post(app, `/api/commands/${commandId}/explanation`);
+    return [response.statusCode, response.json().error];
+  }
+  expect(await ask()).toEqual([503, 'There is no key yet']);
+  unavailable = undefined;
+  usedUp = 'Used up';
+  expect(await ask()).toEqual([402, 'Used up']);
+  usedUp = undefined;
+  expect(model.calls).toEqual([]);
+  expect(await ask()).toEqual([502, 'This command was not explained']);
+  await app.close();
+  expect(model.calls).toHaveLength(1);
+});
 
 databaseTest('deciding a command', async () => {
   const model = createScriptedModel();
@@ -1860,6 +1959,7 @@ databaseTest('only the logged-in page decides', async () => {
     store,
     replies: createReplies({ store, model: createScriptedModel() }),
     credit: enoughCredit,
+    explanations: noExplanations,
     whyAgentCannotSend: () => undefined,
   });
   apps.push(app);
