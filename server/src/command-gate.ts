@@ -33,10 +33,10 @@ export function createCommandGate({
 }): CommandGate {
   return {
     async before({ callId, input }) {
-      const accepted = readCommand(input);
-      if ('refusal' in accepted) return { verdict: 'refuse', message: accepted.refusal };
+      const read = readCommand(input);
+      if ('refusal' in read) return { verdict: 'refuse', message: read.refusal };
 
-      const { command } = accepted;
+      const { command } = read;
       const { isSudo, protectedService, waitsBecause } = kindOfCommand(command);
       try {
         // First, so an allowed command that waited runs once.
@@ -60,10 +60,10 @@ export function createCommandGate({
     },
 
     async wait({ callId, input }) {
-      const accepted = readCommand(input);
-      if ('refusal' in accepted) return `${accepted.refusal} Nothing was stored for a decision.`;
+      const read = readCommand(input);
+      if ('refusal' in read) return `${read.refusal} Nothing was stored for a decision.`;
 
-      const { command } = accepted;
+      const { command } = read;
       const { isSudo, protectedService, waitsBecause } = kindOfCommand(command);
       try {
         const added = await store.addWaitingCommand({
