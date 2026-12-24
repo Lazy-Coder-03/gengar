@@ -40,11 +40,13 @@ function open({
   model,
   readTitleSource = async () => source,
   usedUp,
+  whyAgentCannotSend = () => undefined,
   limitMilliseconds,
 }: {
   model: Model;
   readTitleSource?: Store['readTitleSource'];
   usedUp?: string;
+  whyAgentCannotSend?: () => string | undefined;
   limitMilliseconds?: number;
 }) {
   const saved: SavedCall[] = [];
@@ -55,7 +57,7 @@ function open({
     },
   };
   const credit = { whyUsedUp: async () => usedUp };
-  const titles = createTitles({ store, model, credit, limitMilliseconds });
+  const titles = createTitles({ store, model, credit, whyAgentCannotSend, limitMilliseconds });
   return { titles, saved };
 }
 
@@ -93,6 +95,25 @@ test('a failed call gives no title, but its cost is saved', async () => {
   titles.add('7');
   await vi.waitFor(() => expect(saved).toHaveLength(1));
   expect(saved).toEqual([{ chatId: '7', title: undefined, model: 'haiku', costUsd: 0.002 }]);
+});
+
+test('no call is made while the agent cannot send, and the next whole reply tries again', async () => {
+  const { model, calls } = modelAnswering('Cooking leeks');
+  let refusal: string | undefined;
+  // The login appears while the chat is read.
+  const readTitleSource = vi.fn(async () => {
+    if (readTitleSource.mock.calls.length === 1) refusal = 'The config folder holds a login';
+    return source;
+  });
+  const { titles, saved } = open({ model, readTitleSource, whyAgentCannotSend: () => refusal });
+  titles.add('7');
+  titles.add('7');
+  await vi.waitFor(() => expect(readTitleSource).toHaveBeenCalledTimes(2));
+  expect(calls).toEqual([]);
+  refusal = undefined;
+  titles.add('7');
+  await vi.waitFor(() => expect(saved).toHaveLength(1));
+  expect(calls).toHaveLength(1);
 });
 
 test('no call is made for a chat with a title, or once the credit is used up', async () => {
