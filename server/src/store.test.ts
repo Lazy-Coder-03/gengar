@@ -1937,6 +1937,31 @@ databaseTest('a command waits once for each input of a chat', async () => {
   expect(await addWaiting({ ...request, replyId: nextReplyId })).not.toBe(commandId);
 });
 
+databaseTest('a command waits once, also when another reply of the chat asks', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  await store.finishReply({ replyId, status: 'stopped' });
+  const nextReplyId = await startReplyIn(chatId);
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query('select id from chats where id = $1 for update', [chatId]);
+    const added = await other.query(
+      `insert into commands
+         (chat_id, reply_id, call_id, input, command, is_sudo, waits_because, status)
+       values ($1, $2, 'call-1', '{"command": "rm old.txt", "timeout": 1000}', 'rm old.txt',
+         false, 'delete', 'waiting') returning id`,
+      [chatId, replyId],
+    );
+    const adding = addWaiting(commandIn(chatId, nextReplyId));
+    await connectionBlockedBy(other);
+    await other.query('commit');
+    expect(await adding).toBe(added.rows[0].id);
+  } finally {
+    other.release(true);
+  }
+});
+
 databaseTest('a command waits only while its reply has room', async () => {
   const chatId = await store.createChat();
   const replyId = await startReplyIn(chatId);
@@ -2137,6 +2162,27 @@ databaseTest('an approval is used once', async () => {
   expect(await use('call-4')).toBe(false);
 });
 
+databaseTest('an approval is used once, also while another use is being stored', async () => {
+  const { chatId, commandId, replyId } = await allowedCommand();
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query(
+      `update commands set status = 'used', used_at = now(), used_by_reply_id = $2,
+         used_by_call_id = 'call-2' where id = $1`,
+      [commandId, replyId],
+    );
+    const use = { chatId, replyId, callId: 'call-3', input: commandInput, now: decisionTime };
+    const using = store.useApproval(use);
+    await connectionBlockedBy(other);
+    await other.query('commit');
+    expect(await using).toBe(false);
+  } finally {
+    other.release(true);
+  }
+  expect(await readCommand(commandId)).toMatchObject({ used_by_call_id: 'call-2' });
+});
+
 databaseTest('an approval is used once for the same input in the same chat', async () => {
   const { chatId, replyId } = await allowedCommand();
   const use = { chatId, replyId, callId: 'call-2', input: commandInput, now: decisionTime };
@@ -2182,8 +2228,10 @@ databaseTest('an approval is used once, the oldest first', async () => {
     alwaysAllow: false,
     now: decisionTime,
   });
-  // An updated row moves to the end of the table, so only the order by id gives the oldest.
-  await pool.query("update commands set explanation = 'Moved' where id = $1", [first.commandId]);
+  // Moves the row behind the other one in the table and its index, so only its id is still first.
+  const move = 'update commands set chat_id = $1 where id = $2';
+  await pool.query(move, [await store.createChat(), first.commandId]);
+  await pool.query(move, [chatId, first.commandId]);
   const use = { chatId, replyId, callId: 'call-2', input: commandInput, now: decisionTime };
   expect(await store.useApproval(use)).toBe(true);
   expect(await readCommand(first.commandId)).toMatchObject({ status: 'used' });
