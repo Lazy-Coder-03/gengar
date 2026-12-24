@@ -45,7 +45,7 @@ test('nothing in a hostile reply runs or loads', async ({ page, baseURL }) => {
   expect(await page.evaluate(() => Reflect.get(window, 'hostileRan'))).toBeUndefined();
 });
 
-test('the ledge ends where the visible part of the page ends', async ({ page, viewport }) => {
+test('the message box ends where the visible part of the page ends', async ({ page, viewport }) => {
   await page.setViewportSize({ width: viewport?.width ?? 390, height: 800 });
   await page.goto('/');
   // The page sets its own height after it has loaded, and would replace the test's.
@@ -63,36 +63,39 @@ test('the ledge ends where the visible part of the page ends', async ({ page, vi
   expect(bottom).toBeCloseTo(620, 0);
 });
 
-test('the title, a reply and the message text share their left edge', async ({ page }) => {
+test('the title, a reply and the message box share their edges', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openChatWithReply(page, 'A short answer.');
   const title = await placeOf(page.getByRole('heading', { level: 1 }));
   const reply = await placeOf(page.locator('.reply-markdown'));
-  const field = page.getByRole('textbox', { name: 'Message' });
-  const padding = await field.evaluate((box) =>
-    Number.parseFloat(getComputedStyle(box).paddingLeft),
-  );
-  const fieldPlace = await placeOf(field);
+  const box = await placeOf(page.locator('.ledge-column'));
   expect(reply.left).toBeCloseTo(title.left, 0);
-  expect(fieldPlace.left + padding).toBeCloseTo(title.left, 0);
+  expect(box.left).toBeCloseTo(title.left, 0);
+  expect(box.right).toBeCloseTo(reply.right, 0);
 });
 
-test('the focus ring of the message field stands clear of its text', async ({ page }) => {
+test('the message text starts 14 px inside the message box', async ({ page }) => {
+  await page.goto('/');
+  const box = await placeOf(page.locator('.ledge-column'));
+  const field = page.getByRole('textbox', { name: 'Message' });
+  const padding = await field.evaluate((element) =>
+    Number.parseFloat(getComputedStyle(element).paddingLeft),
+  );
+  const fieldPlace = await placeOf(field);
+  expect(fieldPlace.left + padding - box.left).toBeCloseTo(14, 0);
+});
+
+test('the focus ring of the message field is on the message box', async ({ page }) => {
   await page.goto('/');
   const field = page.getByRole('textbox', { name: 'Message' });
+  const box = page.locator('.ledge-column');
   await field.click();
-  const ring = await field.evaluate((box) => {
-    const style = getComputedStyle(box);
-    const offset = Number.parseFloat(style.outlineOffset);
-    return {
-      style: style.outlineStyle,
-      left: Number.parseFloat(style.paddingLeft) + offset,
-      right: Number.parseFloat(style.paddingRight) + offset,
-    };
-  });
-  expect(ring.style).toBe('solid');
-  expect(ring.left).toBeGreaterThanOrEqual(8);
-  expect(ring.right).toBeGreaterThanOrEqual(8);
+  await expect(field).toBeFocused();
+  await expect(box).toHaveCSS('outline-style', 'solid');
+  await expect(box).toHaveCSS('outline-width', '2px');
+  await expect(field).toHaveCSS('outline-style', 'none');
+  await field.blur();
+  await expect(box).toHaveCSS('outline-style', 'none');
 });
 
 test('larger text is not cut off sideways on a phone', async ({ page }) => {
@@ -104,7 +107,7 @@ test('larger text is not cut off sideways on a phone', async ({ page }) => {
 
   const cutOff = await page.evaluate(() => {
     // Hidden words are cut off by design, and a long title ends in an ellipsis.
-    const byDesign = '.visually-hidden, .frame-title, .ledge-lamp, .ledge-lamp *';
+    const byDesign = '.visually-hidden, .frame-title';
     const found: string[] = [];
     for (const element of document.querySelectorAll<HTMLElement>('#root *')) {
       if (!element.checkVisibility() || element.matches(byDesign)) continue;

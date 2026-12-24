@@ -324,13 +324,13 @@ test('a chat that is not loaded or does not exist is headed Chat', async () => {
 test('the ledge shows that a reply runs, and Stop stops that reply', async () => {
   await openPage();
   await sendText('Plan a picnic');
-  expect(document.querySelector('form')?.dataset.lamp).toBe('running');
+  expect(document.querySelector('form')?.dataset.state).toBe('running');
   expect(screen.getByText('Replying')).toBeDefined();
   api.readChat.mockResolvedValue(
     ok([message('assistant', '', { id: '30', status: 'running', lastEventNumber: 0 })]),
   );
   act(() => stream('30').onConnection(false));
-  expect(document.querySelector('form')?.dataset.lamp).toBe('lost');
+  expect(document.querySelector('form')?.dataset.state).toBe('lost');
   expect(screen.getByText(/this page is reconnecting/)).toBeDefined();
 
   await waitForButton();

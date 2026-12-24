@@ -5,31 +5,32 @@ The lasting record of how this product looks and behaves on screen. A run that t
 ## Direction
 
 - **Who and when:** one person, the owner, mostly on a phone and one-handed, between other things. They ask, pocket the phone, and come back to see whether it is done and what it said.
-- **Feel:** still, awake. Nothing moves or calls for attention unless work is really running, and then it is plain at a glance.
-- **Signature: the lamp on the ledge.** The message box is a dark, square-cornered ledge fixed to the bottom of every chat, the one heavy thing on a pale or near-black page. There is one amber light, and it is only ever in one place: on Send when a message is ready, then along the ledge's top edge while the reply runs, then out.
-- **What it refuses:** any other product's brand, a mascot or ghost, sparkle marks, greetings and suggested prompts, gradients and glows as decoration, boxes inside boxes.
+- **Feel:** dusky, quick. A dark room where something answers at once. Movement shows where a thing came from or that work is running, then stops.
+- **Signature: the working line.** While Gengar works, three short violet strokes write themselves where the reply will stand, and a small red point runs ahead of them. The first real words take their place. The app icon is the same strokes and point, at rest.
+- **What it refuses:** a ghost, a mascot, a face or any picture of the character; any other product's brand; sparkle marks; gradients; frosted panels; glow as decoration; greetings and suggested prompts; boxes inside boxes.
 
-**Platform:** browser, phone first, installable to the home screen. Light and dark follow the device's setting; the page has no switch of its own.
+**Platform:** browser, phone first, installable to the home screen. One theme, dark, whatever the device's setting.
 
 **Category it started from:** work tools used all day. Changed:
 
 | Part | Change | Reason |
 |---|---|---|
-| Palette | petrol neutrals and an amber lamp, light and dark equal, in place of a dark-first console with a green accent | the page follows the phone, and amber reads as a light left on |
+| Palette | near-black purple with one violet and one red point, in place of blue-grey with a green accent | the name's colours carry the name |
 | Type | the device's own faces, in place of a technical pairing | no font is loaded from another site, text shows at once, and it follows the phone's rendering |
 | Space | 16 px text, 44 px targets, one 600 px reading column, in place of tight density | the main act is reading and typing on a phone |
+| Motion | messages, words, panels and opened parts move, in place of feedback only | a reply takes seconds to start, and the movement says that it comes and from where |
 
-Kept from it: the 1.2 scale, a 4 px base, soft radius, no shadows, quick feedback only.
+Kept from it: the 1.2 scale, a 4 px base, soft radius, no shadows.
 
 Style: none
 
 ## Brief
 
-Not asked: the design was made with nobody present. Fixed by `docs/design.md`: laid out like the Claude mobile app, one column, message box within thumb reach, side drawer that stays open on desktop, installable. Everything else: designer's choice.
+Fixed by `docs/design.md`, "Look and movement" and "Chat": always dark, near-black purple page; violet for buttons, links and highlights; one small red accent, used sparingly, and red alone never means an error; a thinking animation from Send to the first word; words at a steady pace; messages, panels and steps move smoothly; no character art; nothing slides or loops with reduced motion. Laid out like the Claude mobile app: one column, message box within thumb reach, side drawer that stays open on desktop, installable. Everything else: designer's choice.
 
 ## Type
 
-- **Text and headings:** `system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif`. One family on purpose (`stock-display-face`): the identity is the ledge and the lamp, and hierarchy comes from size and weight.
+- **Text and headings:** `system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif`. One family on purpose (`stock-display-face`): the identity is the colour and the working line, and hierarchy comes from size and weight.
 - **Code only:** `ui-monospace, "Roboto Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace`. Never for dates, labels or numbers.
 - **Weights:** 400 text, 500 controls and the open chat, 700 headings and Send/Stop.
 - Sizes in `rem`, so the browser's text size applies. Scale 1.2 from 16 px:
@@ -47,46 +48,50 @@ Text fields are never under 16 px, because iOS zooms into smaller ones. Curly qu
 
 ## Colour roles
 
-CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, light then dark.
+CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, against the background named. Text needs 4.5, the edge or fill a control is known by 3.
 
-| Role | Light | Dark | Contrast |
-|---|---|---|---|
-| `page` | `#f4f8f9` | `#0d1518` | background |
-| `surface` | `#e7eff2` | `#141f23` | drawer, code blocks, command boxes, the waiting strip, later panels |
-| `selected` | `#d4e3e7` | `#1f2e33` | open chat, hover, quiet button, a decision button that cannot be pressed, skeleton |
-| `line` | `#c9d5d8` | `#2d3b3f` | dividers and table lines, never a control's only boundary |
-| `text` | `#122125` | `#e1e8e9` | page 15.5 / 14.9; surface 14.2 / 13.5; selected 12.6 / 11.3; sent 12.6 / 10.9 |
-| `text-muted` | `#4a5d63` | `#a0b0b3` | page 6.5 / 8.2; surface 5.9 / 7.5; selected 5.2 / 6.3 |
-| `link` | `#105a6f` | `#86cfdc` | page 7.2 / 10.5; surface 6.6 / 9.6; selected 5.9 / 8.0; also text buttons, the focus ring, and the fill of Allow under words in `page` (7.2 / 10.5, hovered 8.2 / 11.1, pressed 8.9 / 11.5) |
-| `danger` | `#aa2a2c` | `#f5968f` | page 6.4 / 8.5; surface 5.9 / 7.7 |
-| `sent` | `#c9e6ec` | `#17323a` | background of the owner's messages |
-| `ledge` | `#083540` | `#082931` | background of the message box |
-| `ledge-edge` | `#083540` | `#517c87` | the ledge's top edge, lamp out: page 12.3 / 4.0 |
-| `ledge-text` | `#eef5f7` | `#e7eef0` | ledge 11.9 / 13.0; ledge-quiet 8.8 / 9.7 |
-| `ledge-muted` | `#a6c0c7` | `#9cb6bd` | ledge 6.9 / 7.2; ledge-quiet 5.1 / 5.4 |
-| `ledge-danger` | `#fdb1aa` | `#fba8a0` | ledge 7.6 / 8.2 |
-| `ledge-quiet` | `#204a55` | `#1f3e47` | background of Stop and of Send while it cannot be pressed |
-| `lamp` | `#f4be4f` | `#ecb84e` | ledge 7.7 / 8.4 |
-| `on-lamp` | `#122125` | `#0b181c` | text on lamp 9.7 / 9.9 |
-| `scrim` | `rgb(8 20 24 / 0.5)` | the same | behind the drawer on a phone |
+| Role | Value | Use and contrast |
+|---|---|---|
+| `page` | `#110c19` | the page; words on a `link` fill |
+| `surface` | `#1b1428` | drawer, message box, code blocks, command boxes, the waiting strip, later panels |
+| `selected` | `#2a1f3d` | open chat, hover, quiet button, Stop, a button that cannot be pressed, skeleton |
+| `line` | `#3a2d52` | dividers and table lines, pressed quiet button; never a control's only boundary |
+| `edge` | `#836fa6` | the border of the message box, New chat and Deny, and the rules of a command card: page 4.4, surface 4.1 |
+| `sent` | `#3a295c` | background of the owner's messages |
+| `text` | `#ece8f3` | page 16.0, surface 14.8, selected 12.8, line 10.4, sent 10.5 |
+| `text-muted` | `#b3a8c6` | page 8.6, surface 7.9, selected 6.9 |
+| `link` | `#b896f4` | the violet. Page 8.0, surface 7.4, selected 6.4, line 5.2. As a fill under words in `page`: 8.0, hovered 8.9 (85 % `link`, 15 % `text`), pressed 9.6 (75 %) |
+| `danger` | `#f7c55c` | amber. Page 12.0, surface 11.1 |
+| `point` | `#e8364e` | the red. Page 4.6; beside `link` 1.7, so it is never told from violet by colour alone but by its shape and its movement |
+| `scrim` | `rgb(6 3 10 / 0.64)` | behind the drawer on a phone |
 
-- `lamp` means "ready to send" or "a reply is running", nothing else. It is never text and never used outside the ledge. A command card asks with words and its own buttons, not the lamp.
-- `danger` always comes with the alert mark and a sentence, and only for what the owner has to deal with. A step that failed says so in `text-muted`: the agent often tries again by itself.
+**Where violet is allowed** (`violet-accent`, fixed by `docs/design.md`), and nowhere else:
+
+1. What can be pressed and is the way on: links, text buttons, Send when a message is ready, Allow.
+2. That work is running: the working line, and the message box's edge.
+3. The keyboard's focus ring, except on the message field.
+
+Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or the open chat's row. On a page at rest with no link in it, the only violet in sight is the word New chat.
+
+**The red point is in two places:** the working line and the app icon. Never on a control, a count, a badge or text, and never at a failure: the line has gone before a reply's failure shows, and a lost connection takes the point away. A later screen does not add a third.
+
+**Danger is amber,** so that it cannot be taken for the red point: the difference is ΔE2000 47, and for red-blind, green-blind and blue-blind eyes 36, 21 and 27, with amber at least 2.2 times as light. It always comes with the alert mark and a sentence, and only for what the owner has to deal with. A step that failed says so in `text-muted`: the agent often tries again by itself.
 
 ## Space and layout
 
 - Spacing (px): 4, 8, 12, 16, 24, 32, 48. Inside a message 12; between a message and its reply 16; before the next message of the owner 32.
 - Side padding 16. Touch targets at least 44 by 44.
-- Reading column: 600 wide at most plus its padding, centred in the main pane. Title, messages and the ledge's contents share its left edge.
+- Reading column: 600 wide at most plus its padding, centred in the main pane. Title, replies, sent messages, cards and the message box share its two edges.
 - One breakpoint, **900 px**: below it the drawer opens over the page; from it the drawer is a fixed 288 px column. Main pane = what is left.
 - The page itself never scrolls. The message list and the drawer's list scroll on their own; code blocks and tables scroll sideways inside themselves.
-- Room kept in the structure, not drawn on screen: search goes in the drawer under New chat, further settings at its foot beside Always allowed commands; pickers get a row in the ledge under the text; the sessions panel is a 360 px column on the right from 1280 px, and a sheet below that.
+- Room kept in the structure, not drawn on screen: search goes in the drawer under New chat, further pages and settings at its foot beside Always allowed commands; pickers get a row in the message box under the text; the sessions panel is a 360 px column on the right from 1280 px, and a sheet below that.
 
 ## Shape and depth
 
-- Radius: 0 for the ledge and the drawer, 4 for inline code and skeletons, 8 for buttons, rows, sent messages and code blocks. No pills.
-- Depth by surface colour only, in both themes. No shadows. The scrim is the one overlay.
-- Borders: the ledge's 3 px top edge; 1 px `text-muted` around the New chat button and Deny, and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the drawer and of a command box.
+- Radius: 0 for the drawer, 4 for inline code and skeletons, 8 for buttons, rows and code blocks, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
+- Depth by surface colour only. No shadows, no blur. The scrim is the one overlay.
+- **One glow** (`neon-glow`), because it shows a state: around Send while a message is ready, `0 0 18px` of `link` at 45 %. Nothing else glows.
+- Borders: 1 px `edge` around the message box, New chat and Deny, and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the drawer and of a command box.
 - A command card is two rules and no fill, so the command box in it is the only box and the command gets the full column.
 - Icons: only the chat list glyph and the alert mark, drawn as inline SVG with round 2 px strokes. Every other control is a word: what folds says Show or Hide. A later icon set needs its own decision.
 
@@ -95,51 +100,87 @@ CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, light then dark.
 | Token | Value | Use |
 |---|---|---|
 | `instant` | 100 ms linear | hover and pressed colour |
-| `feedback` | 180 ms `cubic-bezier(0.2, 0, 0, 1)` | the lamp moving, a notice growing or closing, a sent message arriving |
-| `transition` | 280 ms `cubic-bezier(0.2, 0, 0, 1)` | the drawer in; a chat fading in |
-| `exit` | 200 ms `cubic-bezier(0.4, 0, 1, 1)` | the drawer out |
-| `lamp-run` | 2400 ms linear, repeating | the light travelling along the ledge while a reply runs |
+| `feedback` | 180 ms `cubic-bezier(0.2, 0, 0, 1)` | Send lighting, the message box's edge, a notice growing or closing, a status line, a card or explanation fading in, an entry that is removed |
+| `arrive` | 280 ms `cubic-bezier(0.05, 0.7, 0.1, 1)` | a sent message and the reply's first row |
+| `transition` | 280 ms `cubic-bezier(0.2, 0, 0, 1)` | the drawer in, a chat fading in, an opened part |
+| `exit` | 200 ms `cubic-bezier(0.4, 0, 1, 1)` | the drawer out, a part closing, a message taken back |
+| `word` | 240 ms `cubic-bezier(0.2, 0, 0.4, 1)` | a new word fading in |
+| `work` | 2000 ms linear, repeating | the working line, the only loop |
 
-- Only `transform` and `opacity` move, except the height of a notice, of opened steps and of an entry that is removed. A command never slides: its box opens at once.
-- **The lamp:** a 3 px strip over the top edge, clipped to it. Base: `color-mix(in srgb, lamp 60%, ledge)`, 3.7 / 3.9 against the ledge. A band of full `lamp`, 40 % of the width, crosses left to right. Connection lost: the band stops and only the left third stays lit. It always shows a real state, never a guess.
-- Streamed text appears as it comes, with no typing effect, cursor or fade.
-- **Reduced motion:** the lamp is full `lamp`, still; the drawer and chats change by a 100 ms fade; a notice and a sent message appear at once. Skeletons never move in either setting.
+- Only `transform` and `opacity` move, except the height of a notice, of opened parts and of an entry that is removed. In those the contents stand still and are uncovered.
+- **Commands and cards never slide**, are never uncovered bit by bit on their own, and Deny and Allow never change place or size. A command's box opens at once, and a card fades in at its full height. A list that holds decision buttons never glides, whether they are in view or not: it places itself at once. A glide would carry Allow under a finger, and would look like the owner scrolling.
+- Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision.
+
+**The working line.** 70 by 24 px, so exactly one line of text, at the reply's left edge. Three strokes in `link`, 4 px high, ends rounded by 2, centred in the line, 16, 10 and 20 px long at 0, 24 and 42. One round point in `point`, 6 px across, always 2 px ahead of the stroke being written. One round of `work`:
+
+| Part of 2000 ms | Strokes | Point (its left edge) |
+|---|---|---|
+| 0 to 18 % | first grows from its left end | 2 to 18 |
+| 18 to 24 % | still | 18 to 26 |
+| 24 to 36 % | second grows | 26 to 36 |
+| 36 to 42 % | still | 36 to 44 |
+| 42 to 62 % | third grows | 44 to 64 |
+| 62 to 78 % | all still | rests at 64 |
+| 78 to 90 % | all fade out | fades out |
+| 90 to 100 % | none | fades in at 2 |
+
+Each part eases with `cubic-bezier(0.3, 0, 0.3, 1)`, strokes by `scaleX`, the point by `translateX`. No glow.
+
+- **It shows** while a reply is being sent or runs and its last part is not text: from the press on Send to the first word, while a step runs, and between steps. Never while words arrive, never as a guess.
+- **Connection lost:** it stands still with all three strokes whole in `text-muted` and no point, and a sentence under it says what is the matter.
+- **Reduced motion:** it stands still, strokes in `link`, the point at 64, and **Working** in `text-muted` 12 px to its right. Without that setting the word is there for a screen reader only.
+- With forced colours, strokes and point are `CanvasText`.
+
+**Text flow.** What arrives is let out word by word and stays a little behind.
+
+- Pace in characters a second: starts at 240, and goes towards what waits divided by 0.6 s, never under 120. It rises with a time constant of 250 ms and falls with one of 600 ms, so groups from the server do not show as a pulse. A steady stream is about 0.6 s behind. No character waits longer than 1 s: what would is let out at once.
+- Only whole words (`Intl.Segmenter`, `word`), with the marks and blanks after them. The last word waits until something follows it, at most 300 ms.
+- A drawing at most every 40 ms, holding all words due. After a drawing that took 50 ms or more, the next waits twice as long as it took; the pace makes up for it.
+- A new word fades from 0 to 1 in its final place over `word`. No movement, no cursor, no highlight.
+- When the reply ends by itself, the rest comes evenly within 500 ms. Stop, a failure, a lost connection and a hidden tab show all of it at once. Status line, Send and Stop never wait for text.
+- Text read from the server is whole at once.
+- **Reduced motion:** the same pace, no fade.
+
+**Reduced motion** for the rest: messages, notices and opened parts appear at once; the drawer and chats change by a 100 ms fade; the list never glides. Skeletons never move in either setting.
 
 ## Components
 
-Files are in `web/src/`, set by the plan. No component library.
+Files are in `web/src/`. No component library.
 
-- **Ledge** — message field, its notice and the Send/Stop button; holds the lamp.
-- **Main button** — Send, Sending, Stop, Stopping, always 96 by 44 in the same place. Send is `lamp` when it can be pressed; every other state is `ledge-quiet`.
-- **Sent message** — the owner's words as plain text on `sent`, to the right, at most 85 % wide.
+- **Message box** (`ledge.tsx`; "the ledge" in older specs) — a `surface` box, radius 14, 1 px edge, in the reading column: the field, its notice and the main button. Its edge is `edge` at rest, `link` while a message is sent or a reply runs, and dashed `text-muted` when the connection is lost. With the focus in the field the ring is on the box and not on the field: 2 px over the edge, `link` while a message is sent or a reply runs, else `text-muted`, and dashed when the connection is lost.
+- **Main button** — Send, Sending, Stop, Stopping, always 96 by 44 in the same place. Send is filled `link` when it can be pressed; every other state is `selected`.
+- **Sent message** — the owner's words as plain text on `sent`, to the right, at most 85 % wide. It stands in the chat from the press on Send.
 - **Reply** — Markdown straight on the page at full column width, no bubble, no avatar, no name. A link whose text does not name its site is followed by the host, or by who gets the mail, in brackets in `text-muted`. A reply too complex to format shows as plain text under one sentence in `text-muted`.
-- **Status line** — one sentence under a reply: working, stopped, failed, cut off, connection lost.
+- **Working line** — see Motion.
+- **Status line** — one sentence under a reply: stopped, failed, cut off, connection lost.
 - **Notice** — why something did not happen, beside the control it concerns, with the alert mark. Used in place of toasts.
 - **Chat list** — name, New chat, rows. One component, in a modal `<dialog>` below 900 px and in a column above.
 - **Step line** — one line in plain words for neighbouring steps of the same kind, or for a run of more than three such lines; full width, 44 px, `text-muted`. Closed when the reply has ended.
 - **Text block** — what a step was given or gave: `code` on `surface`, 12 lines, then Show all in place. Never scrolls inside the list.
-- **Command box** — an exact command: left to right, every space and line break kept, lines wrapped, the wrapped rest set in by 2 characters, a `line` rule between two real lines. It says when more follows below.
+- **Command box** — an exact command: left to right, every space and line break kept, lines wrapped, the wrapped rest set in by 2 characters, a `line` rule between two real lines. It says when more follows below. On `surface` it takes `page` as its background.
 - **Explanation** — what a small model says about a command: text only, with a `line` rule at its left side like a quotation, so it does not read as the page's own words. Under it, in `text-muted`, that it can be wrong.
 - **Command card** — one command that waited, at the step that asked. Waiting, it asks; decided, it says what was decided and what came of it. The explanation stands above the command as plain text, always with the sentence that it can be wrong; a decided card folds it.
-- **Decision buttons** — Deny at the left end, Allow at the right end, 104 by 48, never in each other's place. Allow is filled, Deny has a border. Nothing floats over them.
-- **Waiting strip** — a `surface` row above the ledge while a command waits: Show waiting command, and Go to latest.
+- **Decision buttons** — Deny at the left end, Allow at the right end, 104 by 48, never in each other's place. Allow is filled `link`, Deny has an `edge` border. Neither glows. Nothing floats over them.
+- **Waiting strip** — a `surface` row above the message box while a command waits: Show waiting command, and Go to latest.
 - **Marker** — a rule and one sentence where the chat was cleared or compacted.
 - **Always allowed commands** — a view in the chat list's panel, opened from its foot.
-- **Quiet button** — `selected` background, `text`, weight 500: Try again, Go to latest. On the ledge: `ledge-quiet`, `ledge-text`.
+- **Quiet button** — `selected` background, `text`, weight 500: Try again, Go to latest, a notice's action.
 
-Every control: hover and pressed go one step up in background; focus-visible is a 2 px ring, 2 px away, `link` on the page and `ledge-text` on the ledge (the message field has its ring at its edge, 8 px from the text); a control that cannot be used keeps its text above 4.5:1.
+Every control: hover and pressed go one step up in background (none, `selected`, `line`), and a link in a reply has `selected` for both; focus-visible is a 2 px ring in `link`, 2 px away, but for the message field; a control that cannot be used keeps its text above 4.5:1. An edge or fill known only by colour also has a word: Send, Stop, Deny, Allow.
 
-**Deciding:** Allow can be pressed only once the whole command was shown, its explanation has come, and no reply runs. Deny waits for nothing. No press counts for 800 ms after a decision button appears, becomes pressable or moves by itself, and it looks not pressable then. A decision shows only once the server has it, and a lost answer is read back, never guessed. The agent's own note about a command is never on the card.
+**Deciding:** Allow can be pressed only once the whole command was shown, its explanation has come, and no reply runs. Deny waits for nothing. No press counts for 800 ms after a decision button appears, becomes pressable or moves by itself, and it looks not pressable then. Text that flows in above a card and moves it starts the 800 ms again. So does what uncovers the button: the page is shown again, the window gets the focus, or a dialog closes. A key on a decision button that is out of sight only scrolls to it, and the 800 ms start then. A decision shows only once the server has it, and a lost answer is read back, never guessed. The agent's own note about a command is never on the card.
 
 **Copy:** plain sentences: what happened, then what to do. Buttons name the act and keep that name throughout. The page calls things "chat", "message", "reply", "command" and "step", and says "cut off" and "taken back" for steps that did not end.
 
 ## Libraries
 
-No component library. Replies are drawn by `react-markdown` with `remark-gfm`. Accepted libraries are listed in `.idleflow/conventions.md` "Stack decisions".
+No component or animation library. Replies are drawn by `react-markdown` with `remark-gfm`. Accepted libraries are listed in `.idleflow/conventions.md` "Stack decisions".
 
 ## Looks this project avoids
 
-- Any product's own brand look, and the game character the working name comes from: the name changes before anything goes public.
+- The game character the working name comes from, in any form, and any product's own brand look: the name changes before anything goes public.
+- The generated look that violet on black invites: gradient text or fills, a halo behind content, frosted cards, violet on headings and borders. Violet keeps to its three uses.
 - Bubbles, avatars and names on both sides: there are two voices, and position and background tell them apart.
+- Three bouncing dots, spinners and shimmering text: the working line is the one sign of work.
 - Toasts: a notice stays beside what it concerns until it is dealt with.
 - A greeting or suggested prompts in an empty chat: they are read once and then pushed past every day.

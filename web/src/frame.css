@@ -79,16 +79,16 @@
 @media (hover: hover) {
   .frame-open-chat-list:hover,
   .frame-new-chat:hover {
-    background: var(--color-surface);
+    background: var(--color-selected);
   }
 }
 
 .frame-open-chat-list:active,
 .frame-new-chat:active {
-  background: var(--color-selected);
+  background: var(--color-line);
 }
 
-/* The ledge is left without side padding, so that its background reaches the screen's edges. */
+/* The message box has its own padding at the sides of the screen. */
 .frame-main {
   display: flex;
   flex: 1;

@@ -27,7 +27,7 @@ type LedgeProps = {
   onStop(): void;
 };
 
-// The message box: the field, its notice and the one button, with the lamp that shows what runs.
+// The message box: the field, its notice and the one button. Its edge shows whether a reply runs.
 export function Ledge(props: LedgeProps) {
   const { text, phase, notice } = props;
   const fieldId = useId();
@@ -69,12 +69,9 @@ export function Ledge(props: LedgeProps) {
   return (
     <form
       className="ledge"
-      data-lamp={lampPlace(phase, props.connectionLost, ready)}
+      data-state={ledgeState(phase, props.connectionLost, ready)}
       onMouseDown={pressLedge}
     >
-      <span className="ledge-lamp" aria-hidden="true">
-        <span className="ledge-lamp-band" />
-      </span>
       <div className="ledge-column">
         {notice && (
           <div className="ledge-notice" data-in-place={isInPlace || undefined} role="alert">
@@ -195,9 +192,9 @@ function useButtonWord(phase: LedgePhase) {
   return 'Send';
 }
 
-function lampPlace(phase: LedgePhase, connectionLost: boolean, ready: boolean) {
+function ledgeState(phase: LedgePhase, connectionLost: boolean, ready: boolean) {
   if (phase === 'sending') return 'sending';
-  if (phase === 'idle') return ready ? 'send' : 'out';
+  if (phase === 'idle') return ready ? 'ready' : 'out';
   if (connectionLost) return 'lost';
   return 'running';
 }
