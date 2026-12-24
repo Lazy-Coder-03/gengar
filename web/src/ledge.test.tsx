@@ -534,6 +534,8 @@ test('a notice with words for while it is asked grows after a moment, but not in
   const notice = document.querySelector<HTMLElement>('.ledge-notice');
   expect(notice?.dataset.delayed).toBe('true');
   expect(notice?.querySelector('.ledge-notice-while-asked')?.textContent).toBe('Archiving');
+  // The stylesheet hides the result and the button by this mark.
+  expect(notice?.querySelector<HTMLElement>('.ledge-notice-sentence')?.dataset.asked).toBe('true');
   // Its answer takes the words in the box that is growing.
   change({ notice: { text: 'Archived.', tone: 'plain' } });
   expect(document.querySelector('.ledge-notice')).toBe(notice);

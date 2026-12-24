@@ -1560,6 +1560,8 @@ test('a press on Undo while the archive is asked starts nothing', async () => {
   const answer = holdArchive();
   await archiveFromBar();
   await readList(archivedFern);
+  // The button keeps its room and stays hidden.
+  expect(ledgeRegion().textContent).toContain('Archiving');
   await press(undoButton());
   await answer(ok(undefined));
   expect(api.unarchiveChat).not.toHaveBeenCalled();
