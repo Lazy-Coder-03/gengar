@@ -1812,3 +1812,52 @@ test("a press on a row's menu takes its failure away", async () => {
   await press(rowMenu(column(), 'Build a kite'));
   expect(column().queryByRole('button', { name: 'Try again', hidden: true })).toBeNull();
 });
+
+test('an archive that fails while the Archived view is open is shown after Back', async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(column(), 'Build a kite');
+  await press(column().getByRole('button', { name: 'Archived' }));
+  await answer(noConnection);
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(column().queryByRole('button', { name: 'Try again' })).not.toBeNull();
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ['the scrim', () => press(screen.getByRole('dialog', { name: 'Chat list' }))],
+  ['Back', () => goTo('/chats/1')],
+])('the page tells of an archive whose drawer was closed by %s', async (_, closeDrawer) => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(await openDrawer(), 'Repot the fern');
+  await closeDrawer();
+  await answer(ok(undefined));
+  expect(statusLine()).toBe(ARCHIVED_SAID);
+  expect(listLines()).toBe('');
+});
+
+test('the page tells of a failure whose drawer was closed before the answer', async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromRow(await openDrawer(), 'Repot the fern');
+  await press(screen.getByRole('dialog', { name: 'Chat list' }));
+  await answer(noConnection);
+  expect(screen.getByRole('alert').getAttribute('aria-live')).toBeNull();
+  expect(listLines()).toBe('');
+});
+
+test("the page's line points to no Undo after Undo in the row", async () => {
+  await openPage('/chats/1');
+  await archiveFromBar();
+  await press(column().getByRole('button', { name: 'Undo' }));
+  expect(statusLine()).toBe('');
+});
+
+test('a chat once archived from its row is told of like any other on a later visit', async () => {
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern');
+  await goTo('/chats/2');
+  await goTo('/chats/1');
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+  expect(document.querySelector('.ledge-notice')?.getAttribute('aria-live')).toBeNull();
+});

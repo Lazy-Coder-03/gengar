@@ -1,6 +1,7 @@
 import {
   type KeyboardEvent,
   type MouseEvent,
+  type RefObject,
   useCallback,
   useId,
   useLayoutEffect,
@@ -14,11 +15,8 @@ import { DELETED, NOT_DONE } from './chat-list-voice.ts';
 import { ChatMenuButton } from './chat-menu.tsx';
 import { chatName } from './chat-name.ts';
 import type { Act, Move } from './loaded-chats.ts';
+import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary } from './types.ts';
-
-// For this long after Undo has appeared a press on it does nothing: it takes the place of the menu
-// button, and a tap meant for that one must not take the archive back.
-const IGNORE_UNDO_MILLISECONDS = 400;
 
 function shownDate(createdAt: string): string {
   const created = new Date(createdAt);
@@ -81,11 +79,8 @@ type UndoButtonProps = {
 };
 
 function UndoButton({ isAsked, describedBy, onUndo }: UndoButtonProps) {
-  const [shownAt] = useState(() => performance.now());
-
   function undo() {
-    if (isAsked || performance.now() - shownAt < IGNORE_UNDO_MILLISECONDS) return;
-    onUndo();
+    if (!isAsked) onUndo();
   }
 
   return (
@@ -144,6 +139,8 @@ type RowProps = {
   onOpenChat(chatId: string): void;
   onOpenMenu(): void;
   onMove(chatId: string, act: Act): void;
+  // When a press last took a failure away, and the rows below moved up.
+  failureLeftAtRef: RefObject<number>;
 };
 
 function Row(props: RowProps) {
@@ -157,17 +154,18 @@ function Row(props: RowProps) {
   // In the main list: archived from here, or on its way back.
   const isMoved = move?.act === 'put-back' || (move?.act === 'archive' && move.step === 'done');
   const failure = move?.step === 'failed' && !isReloading ? move.failure : undefined;
+  // When the row last swapped its controls.
+  const [swap, setSwap] = useState({ isMoved, at: Number.NEGATIVE_INFINITY });
+  if (swap.isMoved !== isMoved) setSwap({ isMoved, at: performance.now() });
 
-  // ChatMenuButton has no property for it, and `disabled` would take the focus from the button.
-  useLayoutEffect(() => {
-    const button = rowRef.current?.querySelector('.chat-menu-button');
-    if (isAsked) button?.setAttribute('aria-disabled', 'true');
-    else button?.removeAttribute('aria-disabled');
-  });
+  function isHeld() {
+    return isPressTooSoonAfter(swap.at) || isPressTooSoonAfter(props.failureLeftAtRef.current);
+  }
 
   function openHere(event: MouseEvent) {
-    // While the chat is being moved, a press opens nothing and leaves the drawer as it is.
-    if (isAsked) {
+    // While the chat is being moved, or just after what is here changed, a press opens nothing and
+    // leaves the drawer as it is.
+    if (isAsked || isHeld()) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -179,16 +177,23 @@ function Row(props: RowProps) {
   }
 
   function openMenu() {
-    if (!isAsked) props.onOpenMenu();
+    if (!isHeld()) props.onOpenMenu();
+  }
+
+  function moveChat(act: Act) {
+    if (isHeld()) return;
+    if (failure) props.failureLeftAtRef.current = performance.now();
+    props.onMove(chat.id, act);
   }
 
   function retry(button: HTMLElement, act: Act) {
+    if (isHeld()) return;
     // Try again leaves with the failure, and would take the focus with it.
     if (document.activeElement === button) {
       const successor = rowRef.current?.querySelector<HTMLElement>('[data-place="end"] button');
       successor?.focus({ focusVisible: button.matches(':focus-visible') });
     }
-    props.onMove(chat.id, act);
+    moveChat(act);
   }
 
   function row() {
@@ -267,6 +272,7 @@ function Row(props: RowProps) {
       <ChatMenuButton
         label={`Menu for ${chatName(chat)}`}
         isOpen={props.isMenuOpen}
+        isDisabled={isAsked}
         onOpen={openMenu}
       />
     );
@@ -274,11 +280,7 @@ function Row(props: RowProps) {
 
   function undoButton() {
     return (
-      <UndoButton
-        isAsked={isAsked}
-        describedBy={sentenceId}
-        onUndo={() => props.onMove(chat.id, 'put-back')}
-      />
+      <UndoButton isAsked={isAsked} describedBy={sentenceId} onUndo={() => moveChat('put-back')} />
     );
   }
 
@@ -309,6 +311,7 @@ export type RowsProps = Pick<
 };
 
 export function Rows({ chats, openChatId, menuOpener, menus, ...props }: RowsProps) {
+  const failureLeftAtRef = useRef(Number.NEGATIVE_INFINITY);
   const newestFirst = chats.toSorted((one, other) => other.createdAt.localeCompare(one.createdAt));
 
   return (
@@ -327,6 +330,7 @@ export function Rows({ chats, openChatId, menuOpener, menus, ...props }: RowsPro
             onOpenChat={props.onOpenChat}
             onOpenMenu={() => menus?.onOpenMenu(chat, opener, menus.onMove)}
             onMove={(chatId, act) => menus?.onMove(chatId, act)}
+            failureLeftAtRef={failureLeftAtRef}
           />
         );
       })}

@@ -1,5 +1,6 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Act, Move, useLoadedChats } from './loaded-chats.ts';
+import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary, Failure, Notice } from './types.ts';
 
 const ARCHIVED = 'This chat is archived. A new message puts it back in the list.';
@@ -10,9 +11,6 @@ const ARCHIVED_SAID = 'Archived. Undo is above the message box.';
 
 const PUT_BACK = 'Put back';
 const UNDO = 'Undo';
-
-// For this long after Undo has taken the place of Try again, a press on it does nothing.
-const IGNORE_UNDO_MILLISECONDS = 400;
 
 type StatusLine = { words: string; say(words: string): void };
 
@@ -71,8 +69,8 @@ export function useMovesUnderWay(
     (chatId: string, pressed: Omit<Press, 'showedRing'>) => {
       // The server would not hear the opposite act, and the page would say it was done.
       if (moves[chatId]?.step === 'asking') return;
-      const sinceArchived = performance.now() - archiveEndedAt.current;
-      if (pressed.pressedLabel === UNDO && sinceArchived < IGNORE_UNDO_MILLISECONDS) return;
+      // Undo can take the place of Try again.
+      if (pressed.pressedLabel === UNDO && isPressTooSoonAfter(archiveEndedAt.current)) return;
       const kept = { ...pressed, showedRing: noticeButtonShowsRing() };
       say('');
       setBegunInList((before) => new Set([...before].filter((id) => id !== chatId)));
@@ -88,13 +86,26 @@ export function useMovesUnderWay(
       // What an earlier press in the chat would still say or focus belongs to the list now.
       setUnderWay((before) => new Map([...before].filter(([id]) => id !== chatId)));
       setBegunInList((before) => new Set(before).add(chatId));
+      // The line may still point to an Undo that this press takes away.
+      say('');
       if (act === 'archive') archive(chatId);
       else putBack(chatId);
     },
-    [archive, putBack],
+    [say, archive, putBack],
   );
 
-  return { underWay, begunInList, press, pressInList };
+  /** For a drawer that closes: its list is heard no more, so the page tells how each move ends. */
+  const takeOverFromList = useCallback(() => {
+    const takenOver = new Map<string, Press>();
+    for (const chatId of begunInList) {
+      const move = moves[chatId];
+      if (move?.step === 'asking') takenOver.set(chatId, { act: move.act, showedRing: false });
+    }
+    setUnderWay((before) => new Map([...before, ...takenOver]));
+    setBegunInList(new Set());
+  }, [begunInList, moves]);
+
+  return { underWay, begunInList, press, pressInList, takeOverFromList };
 }
 
 /** Says and does what the end of a press in the open chat asks for. */
@@ -158,7 +169,8 @@ export function useArchivedNotice(
   const pressed = chatId ? underWay.get(chatId) : undefined;
   const pressedLabel = pressed?.pressedLabel;
   const retriedFailure = pressed?.retriedFailure;
-  const isSaidByList = chatId !== undefined && begunInList.has(chatId);
+  // With no move left, the list has nothing to say of the chat.
+  const isSaidByList = chatId !== undefined && begunInList.has(chatId) && move !== undefined;
 
   // One object until its words change, because the message box tells notices apart by identity.
   return useMemo(() => {

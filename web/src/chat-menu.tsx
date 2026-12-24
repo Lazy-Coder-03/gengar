@@ -5,14 +5,16 @@ import './chat-menu.css';
 type ChatMenuButtonProps = {
   label: string;
   isOpen: boolean;
+  // Said and not `disabled`, which would take the focus from the button.
+  isDisabled?: boolean;
   onOpen(): void;
 };
 
-export function ChatMenuButton({ label, isOpen, onOpen }: ChatMenuButtonProps) {
+export function ChatMenuButton({ label, isOpen, isDisabled, onOpen }: ChatMenuButtonProps) {
   function open(event: MouseEvent<HTMLButtonElement>) {
     // Safari gives a pressed button no focus, and the menu gives it back to what had it.
     event.currentTarget.focus();
-    onOpen();
+    if (!isDisabled) onOpen();
   }
 
   return (
@@ -22,6 +24,7 @@ export function ChatMenuButton({ label, isOpen, onOpen }: ChatMenuButtonProps) {
       aria-label={label}
       aria-haspopup="dialog"
       aria-expanded={isOpen}
+      aria-disabled={isDisabled || undefined}
       onClick={open}
     >
       <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
@@ -30,6 +33,15 @@ export function ChatMenuButton({ label, isOpen, onOpen }: ChatMenuButtonProps) {
         <circle cx="16" cy="10" r="1.75" />
       </svg>
     </button>
+  );
+}
+
+// Behind an open drawer the message list takes no focus.
+function placeWithoutItsButton() {
+  const inDrawer = '.chat-list-drawer[open] :is(.chat-list-new, .chat-list-back)';
+  return (
+    document.querySelector<HTMLElement>(inDrawer) ??
+    document.querySelector<HTMLElement>('.message-list')
   );
 }
 
@@ -61,7 +73,7 @@ export function ChatMenu({ open, chat, onArchive, onPutBack, onClose }: ChatMenu
       open={open}
       label={chat.name}
       className="chat-menu"
-      focusAfterClose={() => document.querySelector<HTMLElement>('.message-list')}
+      focusAfterClose={placeWithoutItsButton}
       onClose={onClose}
     >
       <div className="chat-menu-head">

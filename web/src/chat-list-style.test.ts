@@ -113,3 +113,29 @@ test('both controls of a row draw their ring inside it and can be hit', () => {
   expect(declared('.chat-list-row')).toContain('min-height: 44px;');
   expect(declared('.chat-list-line')).toContain('min-height: 44px;');
 });
+
+test("an Undo row's word gives way before the name, and Archiving before it too", () => {
+  const moved = declared('.chat-list-moved');
+  expect(moved).toContain('flex-wrap: wrap-reverse;');
+  expect(moved).toContain('align-content: flex-end;');
+  expect(moved).toContain('height: 1.5rem;');
+  expect(declared('.chat-list-moved bdi')).toContain('flex: 1 1 3rem;');
+  expect(declared('.chat-list-row[aria-disabled="true"] .chat-list-chat-name')).toContain(
+    'flex-basis: 3rem;',
+  );
+});
+
+test('a failure has its room below, whatever the other failure rule says', () => {
+  expect(usualRules.indexOf('.chat-list-row-failure {')).toBeGreaterThan(
+    usualRules.indexOf('.chat-list-failure {'),
+  );
+  expect(declared('.chat-list-row-failure')).toContain('padding-bottom: var(--space-8);');
+});
+
+test('neighbouring Undo buttons stand apart, and have an edge in forced colours', () => {
+  const undo = declared('.chat-list-line .chat-list-end .chat-list-undo');
+  expect(undo).toContain('border: 1px solid transparent;');
+  expect(undo).toContain('background-clip: padding-box;');
+  expect(undo).toContain('padding: 0 3px;');
+  expect(undo).toContain('line-height: calc(1.5rem - 2px);');
+});

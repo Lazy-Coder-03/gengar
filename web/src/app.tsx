@@ -84,6 +84,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     if (window.matchMedia(WIDE).matches) focusMessageField();
   }, []);
 
+  const { takeOverFromList } = moves;
   // Back can change the chat while the drawer is open.
   useEffect(() => {
     function leaveChat() {
@@ -91,10 +92,12 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       closeMenu();
       hideNotice();
       settleMoves();
+      // The column stays in view, and its list is still heard.
+      if (isDrawerOpen) takeOverFromList();
     }
     window.addEventListener('popstate', leaveChat);
     return () => window.removeEventListener('popstate', leaveChat);
-  }, [closeMenu, hideNotice, settleMoves]);
+  }, [closeMenu, hideNotice, settleMoves, isDrawerOpen, takeOverFromList]);
 
   useEffect(() => {
     if (chat.state === 'missing') forgetLastChat();
@@ -118,10 +121,12 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setIsDrawerOpen(false);
     closeMenu();
     settleMoves();
+    takeOverFromList();
   }
 
+  // Not on the way back: a move may have ended behind the Archived view, and its row is yet to show.
   function showListView(view: ChatListView) {
-    settleMoves();
+    if (view === 'archived') settleMoves();
     setListView(view);
   }
 

@@ -1019,3 +1019,42 @@ test('the words of the list wait for an open menu to close and are not said twic
   await press(screen.getByRole('button', { name: 'Close it' }));
   expect(said()).toBe('');
 });
+
+test('a second tap after an Undo has ended meets nothing in the row', async () => {
+  const onOpenChat = vi.fn();
+  const { answer } = await renderLive({ onOpenChat });
+  await archive('Fix the gate');
+  await answer(0);
+  waitForUndo();
+  await press(undoIn('Fix the gate'));
+  act(() => vi.advanceTimersByTime(1000));
+  await answer(1);
+  // The menu button and the link have taken the place of Undo.
+  await press(menuOf('Fix the gate'));
+  await press(within(rowOf('Fix the gate')).getByRole('link'));
+  expect(screen.queryByRole('button', { name: 'Archive it' })).toBeNull();
+  expect(onOpenChat).not.toHaveBeenCalled();
+  waitForUndo();
+  await press(menuOf('Fix the gate'));
+  expect(screen.getByRole('button', { name: 'Archive it' })).toBeDefined();
+});
+
+test('a second tap after Try again meets nothing in the rows that moved up', async () => {
+  const onOpenChat = vi.fn();
+  const { api, answer } = await renderLive({ onOpenChat });
+  await archive('Plan the garden');
+  await archive('A soup for six');
+  await answer(0, noConnection);
+  await answer(1);
+  waitForUndo();
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  await press(within(rowOf('Fix the gate')).getByRole('link'));
+  await press(menuOf('Fix the gate'));
+  await press(undoIn('A soup for six'));
+  expect(onOpenChat).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Archive it' })).toBeNull();
+  expect(api.unarchiveChat).not.toHaveBeenCalled();
+  waitForUndo();
+  await press(within(rowOf('Fix the gate')).getByRole('link'));
+  expect(onOpenChat).toHaveBeenCalledWith('2');
+});

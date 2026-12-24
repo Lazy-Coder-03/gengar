@@ -120,9 +120,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* One line high. Where the name would get less than 3 rem, the word wraps above it and is cut off:
+   Undo tells the state too, and only the name tells the chat. */
 .chat-list-moved {
   display: flex;
   flex: 1;
+  flex-wrap: wrap-reverse;
+  align-content: flex-end;
+  height: 1.5rem;
   gap: var(--space-4);
   min-width: 0;
   padding: 0 var(--space-12);
@@ -131,7 +136,6 @@
   white-space: nowrap;
 }
 
-/* The word gives way only when it alone is too wide: the name takes what it leaves. */
 .chat-list-moved-word {
   flex: 0 1 auto;
   min-width: 0;
@@ -141,7 +145,7 @@
 }
 
 .chat-list-moved bdi {
-  flex: 1 1 0;
+  flex: 1 1 3rem;
   min-width: 0;
   overflow: hidden;
   text-align: left;
@@ -156,8 +160,21 @@
 
 .chat-list-undo {
   flex: 1;
-  padding: 0 var(--space-4);
   white-space: nowrap;
+}
+
+/* The clear edge parts the fills of two rows by 2 px, and shows in forced colours. The selector
+   beats the hover of a quiet button, whose `background` would undo the clip. */
+.chat-list-line .chat-list-end .chat-list-undo {
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  padding: 0 3px;
+  line-height: calc(1.5rem - 2px);
+}
+
+/* Archiving takes the date's place, and gives way before the name as the date does. */
+.chat-list-row[aria-disabled="true"] .chat-list-chat-name {
+  flex-basis: 3rem;
 }
 
 .chat-list-row[aria-disabled="true"],
@@ -209,11 +226,6 @@
   margin: 0;
   padding: 0 var(--space-12);
   color: var(--color-text-muted);
-}
-
-.chat-list-row-failure {
-  padding-bottom: var(--space-8);
-  overflow-wrap: anywhere;
 }
 
 .chat-list-back {
@@ -323,6 +335,12 @@
   align-items: flex-start;
   gap: var(--space-8);
   padding: 0 var(--space-12);
+}
+
+/* After the rule above, whose padding would else take the room under Try again away. */
+.chat-list-row-failure {
+  padding-bottom: var(--space-8);
+  overflow-wrap: anywhere;
 }
 
 .chat-list-failure-line {
