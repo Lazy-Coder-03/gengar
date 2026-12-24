@@ -1,4 +1,4 @@
-import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ChatDialog } from './chat-dialog.tsx';
@@ -8,9 +8,16 @@ const onPress = vi.fn();
 const onPressBehind = vi.fn();
 const onKeyBehind = vi.fn();
 
+// The dialog remembers its last change from one test to the next. A browser's clock never goes back,
+// so each test starts later than any one before it ended.
+const LONGER_THAN_A_TEST = 60_000;
+let testCount = 0;
+
 // jsdom has no modal dialog: these do what the browser does that the dialog relies on.
 beforeEach(() => {
   vi.useFakeTimers();
+  testCount += 1;
+  vi.advanceTimersByTime(testCount * LONGER_THAN_A_TEST);
   HTMLDialogElement.prototype.showModal = function show() {
     this.open = true;
     this.querySelector('button')?.focus();
@@ -23,6 +30,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Taking the dialog out of the page is a change too, so it belongs on the test's clock.
+  cleanup();
   vi.useRealTimers();
   vi.resetAllMocks();
   vi.restoreAllMocks();
