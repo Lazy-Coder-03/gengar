@@ -25,7 +25,8 @@ const GIT_FORCE_FLAG = /\s(?:-[a-z]*f|--force|--discard-changes)/;
 
 // A word that starts with a dot, holds a `*`, or ends in a slash or a file extension is a path, and
 // checkout drops the changes to it. A shell character such as `)` or `>` can follow it. A file
-// without an extension, such as `Makefile`, reads like a branch and is missed.
+// without an extension, such as `Makefile`, reads like a branch and is missed. A branch named like a
+// file, such as `2.x`, waits.
 const GIT_CHECKOUT_PATH =
   /\s(?:--(?![\w-])|[.:*]|[^\s-]\S*(?:\*|(?:\/|\.[a-z]\w*)(?=[\s;&|<>()`{}]|$)))/i;
 
@@ -45,6 +46,10 @@ const GIT_DELETES: [subcommand: string, pattern: RegExp][] = [
   ['branch', /\s-[a-z]*[DMC]/],
   ['worktree', GIT_FORCE_FLAG],
 ];
+const GIT_DELETE_SUBCOMMAND = new RegExp(
+  `\\b(?:${GIT_DELETES.map(([subcommand]) => subcommand).join('|')})\\b`,
+  'i',
+);
 
 /**
  * Which commands wait for a person. It only reads the text and never runs it. The rules can be
@@ -87,6 +92,8 @@ function hasGitDelete(text: string): boolean {
 function isGitDelete(command: string): boolean {
   // Most commands do not call git. This also leaves out other programs, such as `git2>x clean`.
   if (!/\bgit\b/i.test(command)) return false;
+  // A long text can hold thousands of short git calls, and the rules below are slow for so many.
+  if (!GIT_DELETE_SUBCOMMAND.test(command)) return false;
 
   return GIT_DELETES.some(([subcommand, pattern]) => hasGitCall(command, subcommand, pattern));
 }
