@@ -140,5 +140,5 @@ function textProblem(member: string, text: string, charactersLimit: number): str
   const codePoint = text.match(UNSHOWN_CHARACTER)?.[0].codePointAt(0);
   if (codePoint === undefined) return undefined;
   const codePointName = `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
-  return `\`${member}\` holds ${codePointName}, which the page does not show clearly. Leave it out.`;
+  return `\`${member}\` holds ${codePointName}, which the page does not show clearly. Leave it out, or write a plain space in its place.`;
 }
