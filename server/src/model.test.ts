@@ -9,6 +9,9 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
+  agentOptions,
+  type CommandGate,
+  type CommandVerdict,
   type ContextUse,
   createAgentModel,
   createScriptedModel,
@@ -19,6 +22,7 @@ import {
   type ModelPiece,
   SCRIPTED_PIECES_WITH_STEPS,
 } from './model.ts';
+import { sandboxSettings } from './sandbox.ts';
 
 type AgentInput = Parameters<typeof createAgentModel>[0];
 type Prompt = AsyncIterable<SDKUserMessage>;
@@ -234,13 +238,22 @@ function createQueuedQuery() {
   return { query, send };
 }
 
-function agentModelWith(query: unknown): Model {
+const agentSettings = {
+  apiKey,
+  configDirectory: '/srv/gengar/agent',
+  path: '/usr/bin:/bin',
+  home: '/srv/gengar',
+};
+const commands = {
+  workDirectory: '/srv/gengar/work',
+  secretDirectories: ['/run/credentials', '/etc/gengar'],
+};
+
+function agentModelWith(query: unknown, changes: Partial<AgentInput> = {}): Model {
   return createAgentModel({
     query: query as AgentInput['query'],
-    apiKey,
-    configDirectory: '/srv/gengar/agent',
-    path: '/usr/bin:/bin',
-    home: '/srv/gengar',
+    ...agentSettings,
+    ...changes,
   });
 }
 
@@ -328,26 +341,243 @@ test('passes the fixed options and a four-variable environment', async () => {
   expect(fresh).not.toHaveProperty('resume');
 });
 
-test('what the cache depends on is the same in every turn, at any time, for any model', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+test.each([
+  { name: 'without commands', changes: {} },
+  { name: 'with commands', changes: { commands } },
+])(
+  'what the cache depends on is the same in every turn, at any time, for any model, $name',
+  async ({ changes }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { query, optionsSeen } = createFakeQuery(async function* () {
+      yield successResult;
+    });
+    const model = agentModelWith(query, changes);
+    const calls = [
+      { time: '2026-12-24T05:00:00Z', call: callWith() },
+      { time: '2027-03-01T17:30:00Z', call: callWith({ sessionId: 'session-1', text: 'Later' }) },
+      { time: '2027-03-02T00:00:00Z', call: callWith({ model: 'haiku', effort: 'max' }) },
+    ];
+    for (const { time, call } of calls) {
+      vi.setSystemTime(time);
+      await readReply(model, call);
+    }
+    const [first, ...others] = optionsSeen.map(({ systemPrompt, tools, settings, sandbox, cwd }) =>
+      JSON.stringify({ systemPrompt, tools, settings, sandbox, cwd }),
+    );
+    expect(first).toContain('You are Gengar');
+    expect(others).toEqual([first, first]);
+  },
+);
+
+test('the options for commands: a reply and a compaction can run them in the sandbox', async () => {
   const { query, optionsSeen } = createFakeQuery(async function* () {
     yield successResult;
   });
-  const model = agentModelWith(query);
-  const calls = [
-    { time: '2026-12-24T05:00:00Z', call: callWith() },
-    { time: '2027-03-01T17:30:00Z', call: callWith({ sessionId: 'session-1', text: 'Later' }) },
-    { time: '2027-03-02T00:00:00Z', call: callWith({ model: 'haiku', effort: 'max' }) },
-  ];
-  for (const { time, call } of calls) {
-    vi.setSystemTime(time);
-    await readReply(model, call);
+  const calls = [callWith({ sessionId: 'session-0' }), callWith({ isCompaction: true })];
+  for (const call of calls) {
+    await readReply(agentModelWith(query), call);
+    await readReply(agentModelWith(query, { commands }), call);
+    const [without, withCommands] = optionsSeen.splice(0);
+    // Strict, so an option that loosens the check cannot be there unnoticed.
+    expect(withCommands).toStrictEqual({
+      ...without,
+      abortController: expect.any(AbortController),
+      tools: ['Bash'],
+      permissionMode: 'auto',
+      sandbox: sandboxSettings({
+        secretDirectories: commands.secretDirectories,
+        configDirectory: '/srv/gengar/agent',
+      }),
+      cwd: '/srv/gengar/work',
+      env: { ...without?.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' },
+      hooks: {
+        PreToolUse: [{ hooks: [expect.any(Function)], onFailure: 'block', timeout: 15 }],
+      },
+      canUseTool: expect.any(Function),
+    });
   }
-  const [first, ...others] = optionsSeen.map(({ systemPrompt, tools, settings }) =>
-    JSON.stringify({ systemPrompt, tools, settings }),
+});
+
+test('the options for commands: a side call gets none of them', () => {
+  const call = callWith({ sideCallInstructions: 'Name the chat.', commandGate: gateWith() });
+  const abortController = new AbortController();
+  const options = agentOptions({ ...agentSettings, commands }, call, abortController);
+  expect(options).toStrictEqual(agentOptions(agentSettings, call, abortController));
+  expect(options.tools).toEqual([]);
+});
+
+test('the options for commands: a gate alone turns nothing on', () => {
+  const abortController = new AbortController();
+  const options = agentOptions(
+    agentSettings,
+    callWith({ commandGate: gateWith() }),
+    abortController,
   );
-  expect(first).toContain('You are Gengar');
-  expect(others).toEqual([first, first]);
+  expect(options).toStrictEqual(agentOptions(agentSettings, callWith(), abortController));
+  for (const name of ['hooks', 'canUseTool', 'sandbox', 'permissionMode']) {
+    expect(options).not.toHaveProperty(name);
+  }
+});
+
+function gateWith(changes: Partial<CommandGate> = {}) {
+  return {
+    before: vi.fn<CommandGate['before']>(async () => ({ verdict: 'run' })),
+    wait: vi.fn<CommandGate['wait']>(async () => 'Ask again after the approval'),
+    ...changes,
+  };
+}
+
+function commandOptions(commandGate?: CommandGate): Options {
+  const call = callWith({ commandGate });
+  return agentOptions({ ...agentSettings, commands }, call, new AbortController());
+}
+
+const commandInput = { command: 'ls /srv/notes', description: 'List the notes' };
+
+/** What the agent's hook answers to one tool call. */
+async function hookAnswer(commandGate?: CommandGate, toolName = 'Bash') {
+  const hook = commandOptions(commandGate).hooks?.PreToolUse?.[0]?.hooks[0];
+  if (hook === undefined) throw new Error('There is no hook');
+  const answer = await hook(
+    {
+      hook_event_name: 'PreToolUse',
+      tool_name: toolName,
+      tool_input: commandInput,
+      tool_use_id: 'call-1',
+      session_id: 'session-1',
+      transcript_path: '/srv/gengar/agent/session-1.jsonl',
+      cwd: '/srv/gengar/work',
+    },
+    'call-1',
+    { signal: new AbortController().signal },
+  );
+  // As the agent gets it: without the members that are undefined.
+  return JSON.parse(JSON.stringify(answer));
+}
+
+function denial(reason: unknown) {
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: reason,
+    },
+  };
+}
+
+test.each<{ decision: CommandVerdict; answer: unknown }>([
+  {
+    decision: { verdict: 'run' },
+    answer: { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } },
+  },
+  {
+    decision: { verdict: 'wait' },
+    answer: { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' } },
+  },
+  { decision: { verdict: 'check' }, answer: {} },
+  { decision: { verdict: 'refuse', message: 'No hosts' }, answer: denial('No hosts') },
+])('the hook before a command: the verdict $decision.verdict', async ({ decision, answer }) => {
+  const gate = gateWith({ before: vi.fn(async () => decision) });
+  expect(await hookAnswer(gate)).toStrictEqual(answer);
+  expect(gate.before).toHaveBeenCalledExactlyOnceWith({
+    callId: 'call-1',
+    input: commandInput,
+  });
+  expect(gate.wait).not.toHaveBeenCalled();
+});
+
+test.each(['Read', 'bash', 'BashOutput', 'mcp__notes__Bash'])(
+  'the hook before a command: the tool %s is denied without the gate',
+  async (toolName) => {
+    const gate = gateWith();
+    expect(await hookAnswer(gate, toolName)).toStrictEqual(
+      denial('Only the Bash tool can be used here'),
+    );
+    expect(gate.before).not.toHaveBeenCalled();
+  },
+);
+
+test('the hook before a command: a call without a gate is denied', async () => {
+  expect(await hookAnswer()).toStrictEqual(denial('No command can run in this reply'));
+});
+
+const gateError = new Error('No answer for: ls /srv/notes');
+
+test.each([
+  { name: 'rejects', before: () => Promise.reject(gateError) },
+  {
+    name: 'throws at once',
+    before: () => {
+      throw gateError;
+    },
+  },
+  { name: 'gives an unknown verdict', before: async () => ({ verdict: 'allow' }) },
+  { name: 'gives nothing', before: async () => undefined },
+])('the hook before a command: a gate that $name is a denial', async ({ before }) => {
+  const gate = gateWith({ before: before as unknown as CommandGate['before'] });
+  expect(await hookAnswer(gate)).toStrictEqual(
+    denial('The command was not run, because it could not be checked'),
+  );
+  expect(vi.mocked(console.error).mock.calls).toEqual([[expect.any(String)]]);
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain('/srv/notes');
+});
+
+/** What the agent's own permission prompt answers to one tool call. */
+async function promptAnswer(commandGate?: CommandGate, toolName = 'Bash') {
+  const { canUseTool } = commandOptions(commandGate);
+  if (canUseTool === undefined) throw new Error('There is no permission prompt');
+  const signal = new AbortController().signal;
+  return canUseTool(toolName, commandInput, {
+    signal,
+    toolUseID: 'call-1',
+    requestId: 'request-1',
+  });
+}
+
+test("the SDK's own prompt never allows: a command waits, and the model is told so", async () => {
+  const gate = gateWith();
+  expect(await promptAnswer(gate)).toStrictEqual({
+    behavior: 'deny',
+    message: 'Ask again after the approval',
+  });
+  expect(gate.wait).toHaveBeenCalledExactlyOnceWith({
+    callId: 'call-1',
+    input: commandInput,
+  });
+  expect(gate.before).not.toHaveBeenCalled();
+});
+
+test.each([
+  { name: 'rejects', wait: () => Promise.reject(gateError) },
+  {
+    name: 'throws at once',
+    wait: () => {
+      throw gateError;
+    },
+  },
+])("the SDK's own prompt never allows: a gate that $name", async ({ wait }) => {
+  expect(await promptAnswer(gateWith({ wait: vi.fn(wait) }))).toStrictEqual({
+    behavior: 'deny',
+    message: 'The command was not run, and it could not be put up for approval',
+  });
+  expect(vi.mocked(console.error).mock.calls).toEqual([[expect.any(String)]]);
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain('/srv/notes');
+});
+
+test("the SDK's own prompt never allows: another tool, or a call without a gate", async () => {
+  const gate = gateWith();
+  for (const toolName of ['Read', 'bash', 'mcp__notes__Bash']) {
+    expect(await promptAnswer(gate, toolName)).toStrictEqual({
+      behavior: 'deny',
+      message: 'Only the Bash tool can be used here',
+    });
+  }
+  expect(gate.before).not.toHaveBeenCalled();
+  expect(gate.wait).not.toHaveBeenCalled();
+  expect(await promptAnswer()).toStrictEqual({
+    behavior: 'deny',
+    message: 'No command can run in this reply',
+  });
 });
 
 test("ignores key and token variables of the server's own environment", async () => {
@@ -1045,6 +1275,23 @@ test('maps each ending: a query that throws at once or partway', async () => {
   expect((await readReply(agentModelWith(refusedKey), callWith())).end).toEqual({
     status: 'failed',
     error: 'The API key was refused',
+  });
+});
+
+test.each([
+  { result: successResult, end: { status: 'done' } },
+  { result: errorResult, end: { status: 'failed', error: generalFailure } },
+])('an error after the result leaves the end $end.status', async ({ result, end }) => {
+  const processEnded = new Error('The process ended');
+  const { query, getContextUsage } = createFakeQuery(async function* () {
+    yield textFrame('Hello');
+    yield result;
+    throw processEnded;
+  });
+  getContextUsage.mockRejectedValue(processEnded);
+  expect(await readReply(agentModelWith(query), callWith())).toEqual({
+    pieces: ['Hello'],
+    end: { ...end, sessionId: 'session-1', totals: opusTotals },
   });
 });
 
