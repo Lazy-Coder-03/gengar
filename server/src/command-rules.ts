@@ -23,10 +23,11 @@ const COMMAND_END = /&&|(?<![\\>])\||(?<!\\)[;\n]/;
 // Alone or in a group such as `-df`. The upper case `-F` means something else to git.
 const GIT_FORCE_FLAG = /\s(?:-[a-z]*f|--force|--discard-changes)/;
 
-// A word that starts with a dot, or ends in a slash or a file extension, is a path, and checkout
-// drops the changes to it. A file without an extension, such as `Makefile`, reads like a branch and
-// is missed.
-const GIT_CHECKOUT_PATH = /\s(?:--(?![\w-])|[.:*]|[^\s-]\S*(?:\/|\.[a-z]\w*)(?=\s|$))/i;
+// A word that starts with a dot, holds a `*`, or ends in a slash or a file extension is a path, and
+// checkout drops the changes to it. A shell character such as `)` or `>` ends the word too. A file
+// without an extension, such as `Makefile`, reads like a branch and is missed.
+const GIT_CHECKOUT_PATH =
+  /\s(?:--(?![\w-])|[.:*]|[^\s-][^\s;&|<>()`{}]*(?:\*|(?:\/|\.[a-z]\w*)(?=[\s;&|<>()`{}]|$)))/i;
 
 // The git calls that can lose work: the subcommand, and what the text from there on holds. An upper
 // case flag forces what its lower case form refuses, so `branch -D` counts and `branch -d` does not.
