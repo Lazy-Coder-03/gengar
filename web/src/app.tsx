@@ -61,7 +61,9 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   });
   const { settleMoves } = list;
   const statusLine = useStatusLine(chat.chatKey, chat.announcement);
-  const moves = useMovesUnderWay(chatId, list, statusLine);
+  // The message box shows one notice, and these come before the archived one.
+  const otherNotice = login.notice ?? chat.notice;
+  const moves = useMovesUnderWay(chatId, list, statusLine, otherNotice !== undefined);
   const archivedNotice = useArchivedNotice(
     chatId,
     list,
@@ -238,7 +240,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
             phase={chat.phase}
             connectionLost={chat.connectionLost}
             canSend={chat.canSend}
-            notice={login.notice ?? chat.notice ?? archivedNotice}
+            notice={otherNotice ?? archivedNotice}
             onSend={send}
             onStop={stop}
           />

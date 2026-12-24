@@ -1636,3 +1636,25 @@ test('an archive made elsewhere after the chat was put back offers Put back', as
   await readList(archivedFern);
   expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
 });
+
+test('the status line points to no Undo while another notice stands', async () => {
+  await openPage('/chats/1');
+  api.sendMessage.mockResolvedValue(noConnection);
+  await sendText('And in winter?');
+  await waitForButton();
+  await archiveFromBar();
+  expect(ledgeNotice()).toContain('Not sent');
+  expect(statusLine()).toBe('Archived');
+});
+
+test('a put back that failed while another chat was open is never said', async () => {
+  api.listChats.mockResolvedValue(noConnection);
+  await openPage('/chats/1');
+  await archiveFromBar();
+  const answer = holdPutBack();
+  await press(undoButton());
+  await goTo('/chats/2');
+  await answer(noConnection);
+  await goTo('/chats/1');
+  expect(statusLine()).toBe('');
+});
