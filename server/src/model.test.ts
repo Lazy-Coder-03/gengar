@@ -481,6 +481,18 @@ test('files: a compaction ignores them', async () => {
   expect(contents).toEqual(['/compact']);
 });
 
+test('a side call has its own instructions and leaves no session', async () => {
+  const chat = await sentWith({});
+  const { options, contents } = await sentWith({ sideCallInstructions: 'Name the chat.' });
+  expect(contents).toEqual(['Hello']);
+  expect(options).toEqual({
+    ...chat.options,
+    systemPrompt: { type: 'custom', prompt: 'Name the chat.', snapshot: true },
+    persistSession: false,
+  });
+  expect(chat.options).not.toHaveProperty('persistSession');
+});
+
 test('yields text from top-level partial frames only', async () => {
   const model = modelSending(
     { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start' } },

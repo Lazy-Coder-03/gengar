@@ -24,6 +24,7 @@ import { addPage } from './page.ts';
 import { createReplies } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
 import { createStore } from './store.ts';
+import { createTitles } from './titles.ts';
 
 type Agent = { model: Model; whyAgentCannotSend: () => string | undefined };
 
@@ -75,8 +76,9 @@ const pool = createDatabasePool(databaseUrl);
 
 const store = createStore(pool);
 const app = buildApp(login);
-const replies = createReplies({ store, model: agent.model });
 const credit = createCredit(store, creditSettingsFrom(process.env));
+const titles = createTitles({ store, model: agent.model, credit });
+const replies = createReplies({ store, model: agent.model, onReplyDone: titles.add });
 addChatRoutes(app, { store, replies, credit, whyAgentCannotSend: agent.whyAgentCannotSend });
 addPage(app, join(import.meta.dirname, '../../web/dist'));
 
@@ -88,7 +90,11 @@ await migrationPool.end();
 // No reply survives a restart, so one still marked running was cut off.
 await store.markRunningRepliesInterrupted();
 
-app.addHook('onClose', () => pool.end());
+app.addHook('onClose', async () => {
+  // By now every reply has ended, so no chat is added any more.
+  await titles.stopAll();
+  await pool.end();
+});
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => app.close());

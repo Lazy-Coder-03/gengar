@@ -485,8 +485,8 @@ databaseTest('chats are listed newest first with their first words', async () =>
   await startReplyIn(longId, 'Second message');
   const createdAt = expect.any(Date);
   expect(await store.listChats()).toEqual([
-    { id: longId, firstWords: '\u{1F600}'.repeat(80), createdAt },
-    { id: emptyId, firstWords: '', createdAt },
+    { id: longId, title: null, firstWords: '\u{1F600}'.repeat(80), createdAt },
+    { id: emptyId, title: null, firstWords: '', createdAt },
   ]);
 });
 
@@ -551,6 +551,43 @@ databaseTest('a part name Postgres refuses does not fail the end of a reply', as
   await store.finishReply({ replyId, status: 'done', session, contextUse });
   const messages = await store.readChat(chatId);
   expect(messages?.[1]).toMatchObject({ status: 'done', contextUse: { tokens: 10 } });
+});
+
+databaseTest('a title is asked for until the chat has one', async () => {
+  const chatId = await store.createChat();
+  expect(await store.readTitleSource(chatId)).toBeUndefined();
+  const fileId = await store.saveFile(
+    { mediaType: 'text/plain', bytes: Buffer.from('Leeks') },
+    new Date(),
+  );
+  const files = [{ id: fileId, name: 'leeks.txt' }];
+  const first = await store.startReply({
+    ...messageIn(chatId),
+    text: 'a'.repeat(2_001),
+    files,
+  });
+  await store.appendReplyText(first.replyId, 'Not whole');
+  await store.finishReply({ replyId: first.replyId, status: 'stopped' });
+  expect(await store.readTitleSource(chatId)).toBeUndefined();
+
+  const { replyId } = await store.startReply(messageIn(chatId));
+  await store.appendReplyText(replyId, 'Ten minutes');
+  await store.finishReply({ replyId, status: 'done' });
+  const source = {
+    userText: 'a'.repeat(2_000),
+    fileNames: ['leeks.txt'],
+    replyText: 'Ten minutes',
+  };
+  expect(await store.readTitleSource(chatId)).toEqual(source);
+  await store.saveTitleCall({ chatId, model: 'haiku', costUsd: 0.25 });
+  expect(await store.readTitleSource(chatId)).toEqual(source);
+
+  await store.saveTitleCall({ chatId, title: 'Cooking leeks', model: 'haiku', costUsd: 0.5 });
+  await store.saveTitleCall({ chatId, title: 'Another', model: 'haiku' });
+  expect(await store.readTitleSource(chatId)).toBeUndefined();
+  expect(await store.listChats()).toMatchObject([{ id: chatId, title: 'Cooking leeks' }]);
+  expect(await store.readCostSince(new Date(0))).toBeCloseTo(0.75, 10);
+  expect(await store.readCostSince(new Date(Date.now() + 60_000))).toBe(0);
 });
 
 databaseTest('the cost since a moment is that of the replies that ended from then on', async () => {

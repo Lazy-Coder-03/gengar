@@ -56,6 +56,8 @@ export type ModelCall = ModelChoice & {
   files?: ModelFile[];
   /** The call shortens what the session holds. Neither `text` nor `files` is sent. */
   isCompaction?: boolean;
+  /** Takes the place of Gengar's own instructions, for a small call beside the chats. It leaves no session. */
+  sideCallInstructions?: string;
   signal: AbortSignal;
 };
 
@@ -244,7 +246,11 @@ function agentOptions(
     settingSources: [],
     strictMcpConfig: true,
     settings: { promptCacheTtl: '1h', autoCompactWindow: COMPACT_WINDOW_TOKENS },
-    systemPrompt: { type: 'custom', prompt: SYSTEM_PROMPT, snapshot: true },
+    systemPrompt: {
+      type: 'custom',
+      prompt: call.sideCallInstructions ?? SYSTEM_PROMPT,
+      snapshot: true,
+    },
     // A chat message is sent as written: `@path` reads no file and `/name` runs no command.
     verbatimPrompts: !call.isCompaction,
     includePartialMessages: true,
@@ -262,6 +268,7 @@ function agentOptions(
       ANTHROPIC_API_KEY: input.apiKey,
     },
   };
+  if (call.sideCallInstructions !== undefined) options.persistSession = false;
   if (call.sessionId !== undefined) options.resume = call.sessionId;
   return options;
 }

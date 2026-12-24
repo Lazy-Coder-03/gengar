@@ -61,7 +61,7 @@ Two settings are for the count of the monthly credit and can be left out:
 - `GENGAR_CREDIT_USD` — the credit of one cycle in dollars, 200 when it is not set.
 - `GENGAR_CREDIT_CYCLE_DAY` — the day of the month a cycle starts, 1 to 28, at midnight UTC; 1 when it is not set.
 
-The count is the sum of the costs saved with the replies, not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. Once it reaches the credit, the server refuses messages and compactions until the next cycle. A reply that is running then goes on to its end.
+The count is the sum of the costs saved with the replies and the [titles](#titles), not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. Once it reaches the credit, the server refuses messages and compactions until the next cycle. A reply that is running then goes on to its end.
 
 The Agent SDK compacts a chat by itself at about 167,000 tokens. Every message reads the whole chat again, so this bounds what one message costs.
 
@@ -101,7 +101,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 |---|---|
 | `POST /api/chats` | 201 `{ id }` |
 | `GET /api/credit` | 200 `{ usedUsd, sizeUsd, cycleStart, cycleEnd }`, the [credit](#agent) used this cycle |
-| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, firstWords, createdAt }`. `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message or its first one is files alone |
+| `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, title, firstWords, createdAt }`. `title` is null until the chat has [one](#titles). `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message or its first one is files alone |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
 | `POST /api/chats/:id/compact` | 202 `{ replyId }`; see [Compacting](#compacting) |
@@ -192,6 +192,10 @@ Once sent, a file belongs to its message and cannot be sent with another. After 
 - `X-Content-Type-Options: nosniff` — a browser goes by the type the server names.
 - `Cross-Origin-Resource-Policy: same-origin` — no other site can load it.
 - `Cache-Control: no-store` — no copy stays in a browser's cache.
+
+### Titles
+
+After a chat's first whole reply Haiku gives it a title of a few words, at most 60 characters. The reply does not wait for it, so a page finds the title in `GET /api/chats` a few seconds after the reply has ended. When no title comes, the chat goes on as before and the next whole reply tries again. One title is made at a time, and none once the credit is used up. In development mode the title is the invented reply.
 
 ### Clearing
 
