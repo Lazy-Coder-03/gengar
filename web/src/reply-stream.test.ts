@@ -38,6 +38,11 @@ class FakeEventSource extends EventTarget {
     this.give(new MessageEvent(`tool_call_${kind}`, { data, lastEventId: `${number}` }));
   }
 
+  commandWaiting(number: number, commandId: string) {
+    const data = JSON.stringify({ commandId });
+    this.give(new MessageEvent('command_waiting', { data, lastEventId: `${number}` }));
+  }
+
   finished(lastEventId: string, payload: object) {
     this.give(new MessageEvent('finished', { data: JSON.stringify(payload), lastEventId }));
   }
@@ -61,6 +66,7 @@ const checkLogin = vi.fn<() => Promise<Answer<undefined>>>();
 const listener = {
   onText: vi.fn(),
   onToolCall: vi.fn(),
+  onCommandWaiting: vi.fn(),
   onFinished: vi.fn(),
   onConnection: vi.fn(),
   onLoginEnded: vi.fn(),
@@ -238,6 +244,34 @@ test('a step that comes again is skipped', async () => {
   current().open();
   current().toolCall('started', 1, step);
   expect(listener.onToolCall).toHaveBeenCalledOnce();
+});
+
+test('a waiting command is told once', async () => {
+  openStream();
+  current().open();
+  current().commandWaiting(1, '7');
+  current().drop();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(current().address).toBe('/api/replies/3/events?after=1');
+  current().open();
+  current().commandWaiting(1, '7');
+  expect(listener.onCommandWaiting.mock.calls).toEqual([['7']]);
+  current().commandWaiting(2, '8');
+  expect(listener.onCommandWaiting.mock.calls).toEqual([['7'], ['8']]);
+});
+
+test('an unsaved end after a waiting command is not saved', () => {
+  openStream();
+  current().open();
+  current().text(1, 'You ');
+  current().commandWaiting(2, '7');
+  // A browser gives the number of the last event with an event that has none.
+  current().finished('2', { status: 'failed', error: 'The end was lost' });
+  expect(listener.onFinished).toHaveBeenCalledExactlyOnceWith({
+    status: 'failed',
+    error: 'The end was lost',
+    saved: false,
+  });
 });
 
 test('a try that does not open within 20 seconds is a drop', async () => {

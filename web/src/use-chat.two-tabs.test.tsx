@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createDrafts } from './drafts.ts';
-import type { Answer, ChatMessage, Drafts, ReplyStreamListener } from './types.ts';
+import type { Answer, ChatMessage, Command, Drafts, ReplyStreamListener } from './types.ts';
 import { useChat } from './use-chat.ts';
 
 const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
@@ -509,6 +509,44 @@ test('the made chat known from another tab is used, and left when it is gone', a
   await answerAll();
   expect(storedTexts()).toEqual(['Leeks?']);
   expect(first.chatId).not.toBe(made);
+});
+
+test('a command decided in one tab shows so in the other once that is looked at', async () => {
+  const asked = message('assistant', 'Asked.', null);
+  const command: Command = {
+    id: '1',
+    replyId: asked.id,
+    askedByToolCallId: null,
+    command: 'rm old.txt',
+    timeout: null,
+    status: 'waiting',
+    isSudo: false,
+    protectedService: null,
+    waitsBecause: 'delete',
+    warning: null,
+    cannotRunMessage: null,
+    canAlwaysAllow: true,
+    explanation: null,
+    usedByToolCallId: null,
+    createdAt: '2026-01-05T09:30:00.000Z',
+    decidedAt: null,
+  };
+  chats.set('7', [{ ...asked, status: 'done', commands: [command] }]);
+  const tab = createTab('7');
+  await answerAll();
+  expect(tab.now.messages[0]?.commands).toEqual([command]);
+
+  // The other tab allowed it, which started a reply that this one was not told of.
+  const allowed = { ...command, status: 'allowed' };
+  const running = message('assistant', '', null);
+  chats.set('7', [{ ...asked, status: 'done', commands: [allowed] }, running]);
+  await step(() => document.dispatchEvent(new Event('visibilitychange')));
+  await answerAll();
+  expect(tab.now.messages[0]?.commands).toEqual([allowed]);
+  expect(tab.now.phase).toBe('running');
+  expect(streams.filter(({ isClosed }) => !isClosed).map(({ replyId }) => replyId)).toEqual([
+    running.id,
+  ]);
 });
 
 test('a storage cleared as a whole gets the text back', async () => {

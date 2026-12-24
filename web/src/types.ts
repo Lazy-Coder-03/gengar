@@ -72,6 +72,7 @@ export type ReplyEnd = {
 export type ReplyStreamListener = {
   onText(text: string): void;
   onToolCall(toolCall: ToolCall): void; // a step that began, or one that changed
+  onCommandWaiting(commandId: string): void;
   onFinished(end: ReplyEnd): void;
   onConnection(connected: boolean): void;
   onLoginEnded(): void;

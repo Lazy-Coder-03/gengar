@@ -44,6 +44,7 @@ afterEach(() => {
   for (const unmount of unmountAll) unmount();
   expect(openStreams()).toHaveLength(0);
   expect(vi.getTimerCount()).toBe(0);
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -139,6 +140,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
     send: () => press(() => view.result.current.send()),
     stop: () => press(() => view.result.current.stop()),
     retryLoad: () => press(() => view.result.current.retryLoad()),
+    retryCommandRead: () => press(() => view.result.current.retryCommandRead()),
   };
 }
 
@@ -1732,6 +1734,29 @@ function command(id: string, status: string, replyId = '2'): Command {
   };
 }
 
+function withCommands(message: ChatMessage, ...commands: Command[]): ChatMessage {
+  return { ...message, commands };
+}
+
+/** Each command on the page as its id and status, in chat order. */
+function shownCommands(chat: ReturnType<typeof openChat>) {
+  return chat.now.messages.flatMap(({ commands }) =>
+    commands.map(({ id, status }) => `${id} ${status}`),
+  );
+}
+
+async function setVisibility(state: DocumentVisibilityState) {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+async function hideAndShowPage() {
+  await setVisibility('hidden');
+  await setVisibility('visible');
+}
+
 test('a loaded reply shows its steps and commands', async () => {
   const toolCalls = [step('4', 'failed'), step('5', 'a status of a newer server')];
   const commands = [command('1', 'denied'), command('3', 'waiting')];
@@ -1741,6 +1766,7 @@ test('a loaded reply shows its steps and commands', async () => {
   ]);
   expect(chat.now.messages[0]).toMatchObject({ toolCalls: [], commands: [] });
   expect(chat.now.messages[1]).toMatchObject({ toolCalls, commands });
+  expect(chat.now.commandRead).toBe('none');
 });
 
 test('a later event replaces the step', async () => {
@@ -1801,6 +1827,321 @@ test('a cleared chat loads', async () => {
     'assistant',
   ]);
   expect(stream().replyId).toBe('5');
+});
+
+test('a command that starts to wait while the reply runs is shown', async () => {
+  const earlier = reply('2', 'Soup.', 'done');
+  const chat = await openLoaded('7', [
+    withCommands(earlier, command('1', 'waiting')),
+    sent('3', 'Rice?'),
+    reply('4', 'Fry ', 'running', 1),
+  ]);
+  emit((listener) => listener.onToolCall(step('6', 'running')));
+  emit((listener) => listener.onCommandWaiting('2'));
+  expect(chat.now.commandRead).toBe('reading');
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+
+  // The stream goes on during the read, so the page is ahead of the answer.
+  emit((listener) => listener.onText('it.'));
+  emit((listener) => listener.onToolCall(step('6', 'failed')));
+  await server.readChat.answer(
+    ok([
+      withCommands(earlier, command('1', 'denied')),
+      sent('3', 'Rice?'),
+      {
+        ...withCommands(reply('4', 'Fry ', 'running', 3), command('2', 'waiting', '4')),
+        toolCalls: [step('6', 'running')],
+      },
+    ]),
+  );
+  expect(chat.now).toMatchObject({ commandRead: 'none', phase: 'running' });
+  expect(shownCommands(chat)).toEqual(['1 denied', '2 waiting']);
+  expect(chat.now.messages[2]).toMatchObject({ text: 'Fry it.', toolCalls: [step('6', 'failed')] });
+  expect(streams).toHaveLength(1);
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('a second command during the read is not missed', async () => {
+  const running = reply('2', '', 'running');
+  const chat = await openLoaded('7', [running]);
+  emit((listener) => listener.onCommandWaiting('1'));
+  emit((listener) => listener.onCommandWaiting('3'));
+  await server.readChat.answer(ok([withCommands(running, command('1', 'waiting'))]));
+  expect(chat.now.commandRead).toBe('reading');
+  await server.readChat.answer(
+    ok([withCommands(running, command('1', 'waiting'), command('3', 'waiting'))]),
+  );
+  expect(chat.now.commandRead).toBe('none');
+  expect(shownCommands(chat)).toEqual(['1 waiting', '3 waiting']);
+
+  // Each read gives all commands of the reply, also those already shown.
+  emit((listener) => listener.onCommandWaiting('5'));
+  await server.readChat.answer(
+    ok([
+      withCommands(
+        running,
+        command('1', 'denied'),
+        command('3', 'waiting'),
+        command('5', 'waiting'),
+      ),
+    ]),
+  );
+  expect(shownCommands(chat)).toEqual(['1 denied', '3 waiting', '5 waiting']);
+});
+
+test('a command read that fails is tried again', async () => {
+  const running = reply('2', '', 'running');
+  const chat = await openLoaded('7', [running]);
+  emit((listener) => listener.onCommandWaiting('1'));
+  await server.readChat.answer(noConnection);
+  expect(chat.now).toMatchObject({ commandRead: 'failed', state: 'loaded', phase: 'running' });
+
+  await wait(2_999);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await wait(1);
+  // A notice of the failure stays until a try works, or the owner asks for one.
+  expect(chat.now.commandRead).toBe('failed');
+  await server.readChat.answer(refused(500, 'Something went wrong on the server'));
+  expect(chat.now.commandRead).toBe('failed');
+
+  await chat.retryCommandRead();
+  expect(chat.now.commandRead).toBe('reading');
+  await chat.retryCommandRead();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(4);
+  await server.readChat.answer(ok([withCommands(running, command('1', 'waiting'))]));
+  expect(chat.now.commandRead).toBe('none');
+  expect(shownCommands(chat)).toEqual(['1 waiting']);
+  await chat.retryCommandRead();
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(4);
+});
+
+const endedWithCommand = withCommands(reply('2', 'Asked.', 'done', 4), command('1', 'waiting'));
+
+test.each(['on its way', 'failed'])(
+  'a reply that ends during the read still shows its command (read %s)',
+  async (state) => {
+    const chat = await openLoaded('7', [reply('2', '', 'running')]);
+    emit((listener) => listener.onCommandWaiting('1'));
+    if (state === 'failed') await server.readChat.answer(noConnection);
+    emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+    expect(chat.now).toMatchObject({ phase: 'idle', announcement: 'Reply finished' });
+    expect(chat.now.commandRead).toBe(state === 'failed' ? 'failed' : 'reading');
+    // The first read may have seen the reply before its end.
+    if (state === 'on its way') await server.readChat.answer(ok([reply('2', '', 'running')]));
+    expect(shownCommands(chat)).toEqual([]);
+    await server.readChat.answer(ok([endedWithCommand]));
+    expect(shownCommands(chat)).toEqual(['1 waiting']);
+    expect(chat.now).toMatchObject({ commandRead: 'none', phase: 'idle' });
+    expect(chat.now.announcement).toBe('Reply finished');
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  },
+);
+
+test('a command read after an end that was not saved is followed to that end again', async () => {
+  const running = reply('2', 'Asked.', 'running', 4);
+  const chat = await openLoaded('7', [running]);
+  emit((listener) => listener.onCommandWaiting('1'));
+  emit((listener) => listener.onFinished({ status: 'failed', error: 'Lost', saved: false }));
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(ok([withCommands(running, command('1', 'waiting'))]));
+  // The server still holds the reply as running, and its stream tells the lost end again.
+  expect(stream()).toMatchObject({ replyId: '2', after: 4 });
+  emit((listener) => listener.onFinished({ status: 'failed', error: 'Lost', saved: false }));
+  expect(chat.now).toMatchObject({ phase: 'idle', commandRead: 'none' });
+  expect(chat.now.messages[0]?.status).toBe('end-not-saved');
+  expect(shownCommands(chat)).toEqual(['1 waiting']);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
+test('a lost stream that comes back does not drop the command read', async () => {
+  const running = reply('2', '', 'running');
+  const chat = await openLoaded('7', [running]);
+  emit((listener) => listener.onCommandWaiting('1'));
+  emit((listener) => listener.onConnection(false));
+  emit((listener) => listener.onConnection(true));
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  expect(chat.now.commandRead).toBe('reading');
+  await server.readChat.answer(ok([withCommands(running, command('1', 'waiting'))]));
+  expect(shownCommands(chat)).toEqual(['1 waiting']);
+});
+
+test.each([
+  ['accepted', ok('4')],
+  ['refused', refused(503, 'The server is shutting down')],
+] as const)(
+  'a message sent during the command read, and %s, does not drop it',
+  async (_, answer) => {
+    const chat = await openLoaded('7', [reply('2', '', 'running')]);
+    emit((listener) => listener.onCommandWaiting('1'));
+    emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+    await server.readChat.answer(noConnection);
+    await server.readChat.answer(noConnection);
+    expect(chat.now.commandRead).toBe('failed');
+    chat.type('Rice?');
+    await chat.send();
+    // A read now would end the sending on the page, so it waits for the answer.
+    await chat.retryCommandRead();
+    expect(chat.now).toMatchObject({ commandRead: 'reading', phase: 'sending' });
+    expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+    await server.sendMessage.answer(answer);
+    const isAccepted = answer.ok;
+    const newer = isAccepted ? [sent('3', 'Rice?', 'send-1'), reply('4', '', 'running')] : [];
+    await server.readChat.answer(ok([endedWithCommand, ...newer]));
+    expect(shownCommands(chat)).toEqual(['1 waiting']);
+    expect(chat.now).toMatchObject({
+      commandRead: 'none',
+      phase: isAccepted ? 'running' : 'idle',
+    });
+  },
+);
+
+test('an ended login fails the command read, which can be asked for again', async () => {
+  const running = reply('2', '', 'running');
+  const chat = await openLoaded('7', [running]);
+  emit((listener) => listener.onCommandWaiting('1'));
+  await server.readChat.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(chat.now.commandRead).toBe('failed');
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+
+  await chat.retryCommandRead();
+  emit((listener) => listener.onLoginEnded());
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(2);
+  expect(chat.now.commandRead).toBe('failed');
+  await server.readChat.answer(noConnection);
+
+  await chat.retryCommandRead();
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  chat.type('Rice?');
+  await chat.send();
+  await server.sendMessage.answer(loginEnded);
+  expect(chat.now).toMatchObject({ commandRead: 'failed', phase: 'idle' });
+});
+
+test('a chat found gone by the command read is missing', async () => {
+  const chat = await openLoaded('7', [reply('2', '', 'running')]);
+  emit((listener) => listener.onCommandWaiting('1'));
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now).toMatchObject({ state: 'missing', messages: [], commandRead: 'none' });
+});
+
+test('coming back to the page reads a chat with a waiting command', async () => {
+  const asked = reply('2', 'Asked.', 'done');
+  const chat = await openLoaded('7', [withCommands(asked, command('1', 'waiting'))]);
+  await setVisibility('hidden');
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  await setVisibility('visible');
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  // The command did load, so nothing says that it did not.
+  await server.readChat.answer(noConnection);
+  expect(chat.now.commandRead).toBe('none');
+  await wait(3_000);
+  await server.readChat.answer(ok([withCommands(asked, command('1', 'denied'))]));
+  expect(shownCommands(chat)).toEqual(['1 denied']);
+
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
+test('a chat that was left does not read when the page comes back', async () => {
+  const chat = await openLoaded('7', [
+    withCommands(reply('2', 'Asked.', 'done'), command('1', 'waiting')),
+  ]);
+  chat.goTo();
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test('a reply that ends while the page that came back reads is read again', async () => {
+  const asked = withCommands(reply('2', 'Asked.', 'done'), command('1', 'waiting'));
+  const chat = await openLoaded('7', [asked, reply('4', '', 'running')]);
+  await hideAndShowPage();
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(
+    ok([withCommands(asked, command('1', 'denied')), reply('4', '', 'done')]),
+  );
+  expect(shownCommands(chat)).toEqual(['1 denied']);
+});
+
+test('coming back to the page during a send reads the chat after the answer', async () => {
+  const asked = withCommands(reply('2', 'Asked.', 'done'), command('1', 'waiting'));
+  const chat = await openLoaded('7', [asked]);
+  chat.type('Rice?');
+  await chat.send();
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  expect(chat.now.phase).toBe('sending');
+  await server.sendMessage.answer(ok('4'));
+  await server.readChat.answer(
+    ok([
+      withCommands(asked, command('1', 'denied')),
+      sent('3', 'Rice?', 'send-1'),
+      reply('4', '', 'running'),
+    ]),
+  );
+  expect(shownCommands(chat)).toEqual(['1 denied']);
+  expect(chat.now.phase).toBe('running');
+});
+
+test('coming back to the page while a refusal is looked at reads the chat once more', async () => {
+  const asked = withCommands(reply('2', 'Asked.', 'done'), command('1', 'waiting'));
+  const chat = await openLoaded('7', [asked]);
+  chat.type('Rice?');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'any sentence'));
+  await hideAndShowPage();
+  // This answer may have left the server before the page was hidden.
+  await server.readChat.answer(ok([asked]));
+  expect(shownCommands(chat)).toEqual(['1 waiting']);
+  await server.readChat.answer(ok([withCommands(asked, command('1', 'denied'))]));
+  expect(shownCommands(chat)).toEqual(['1 denied']);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
+test('with no command waiting, a send is followed by no read of its own', async () => {
+  const chat = await openLoaded('7', [
+    withCommands(reply('2', 'Asked.', 'done'), command('1', 'denied')),
+  ]);
+  chat.type('Rice?');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'any sentence'));
+  await server.readChat.answer(ok([reply('2', 'Asked.', 'done')]));
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+
+  await chat.send();
+  chat.goTo('8');
+  chat.goTo('7');
+  await server.sendMessage.answer(ok('4'));
+  expect(server.readChat.ask.mock.calls).toEqual([['7'], ['7'], ['8']]);
+});
+
+test('coming back to a chat with a waiting command reads it, also after a send', async () => {
+  const asked = withCommands(reply('2', 'Asked.', 'done'), command('1', 'waiting'));
+  const denied = withCommands(asked, command('1', 'denied'));
+  const chat = await openLoaded('7', [asked]);
+  chat.type('Rice?');
+  await chat.send();
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.goTo('7');
+  expect(chat.now.phase).toBe('sending');
+  await server.sendMessage.answer(ok('4'));
+  await server.readChat.answer(
+    ok([denied, sent('3', 'Rice?', 'send-1'), reply('4', '', 'running')]),
+  );
+  expect(shownCommands(chat)).toEqual(['1 denied']);
+
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.goTo('7');
+  await server.readChat.answer(ok([asked]));
+  expect(shownCommands(chat)).toEqual(['1 waiting']);
 });
 
 // Another chat

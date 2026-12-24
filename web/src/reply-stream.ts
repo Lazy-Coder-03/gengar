@@ -29,6 +29,7 @@ export function createReplyStreams({ checkLogin }: Pick<Api, 'checkLogin'>): Ope
       source.addEventListener('text', handleText);
       source.addEventListener('tool_call_started', handleToolCall);
       source.addEventListener('tool_call_finished', handleToolCall);
+      source.addEventListener('command_waiting', handleCommandWaiting);
       source.addEventListener('finished', handleFinished);
       source.addEventListener('error', handleDrop);
       // A network that loses everything silently gives no `error` for minutes.
@@ -69,6 +70,11 @@ export function createReplyStreams({ checkLogin }: Pick<Api, 'checkLogin'>): Ope
     function handleToolCall(event: MessageEvent<string>) {
       if (!takeNumber(event)) return;
       listener.onToolCall(JSON.parse(event.data));
+    }
+
+    function handleCommandWaiting(event: MessageEvent<string>) {
+      if (!takeNumber(event)) return;
+      listener.onCommandWaiting(JSON.parse(event.data).commandId);
     }
 
     function handleFinished(event: MessageEvent<string>) {
