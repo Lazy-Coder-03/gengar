@@ -35,6 +35,8 @@ const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
 const PART_ARRIVED =
   'Not sent: a part of this message had already arrived. Only the rest is still here. Press Send to send it.';
 const DELETED = 'This chat was deleted.';
+const MISSING = 'This chat does not exist.';
+const TEXT_GONE = 'The text you had not sent is gone too.';
 const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try again.';
 
 const DECISION_UNKNOWN =
@@ -69,6 +71,8 @@ type SentDecisions = Map<
 type Screen = {
   // A chat that is gone was deleted when it had loaded in this stay, and is missing otherwise.
   state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing' | 'deleted';
+  // A text not sent went with the chat that is gone.
+  isTextGone: boolean;
   messages: ShownMessage[];
   // A message that was not sent and its reply, for as long as they fade out.
   takenBack: ShownMessage[];
@@ -159,6 +163,7 @@ function createChatVisit(
   let chatId = openedChatId ?? draft.chatId;
   let screen: Screen = {
     state: openedChatId === undefined ? 'new' : 'loading',
+    isTextGone: false,
     messages: [],
     takenBack: [],
     arrivingKeys: [],
@@ -181,6 +186,8 @@ function createChatVisit(
   let loadNumber = 0;
   // Something else on the page has said already that the chat is gone.
   let isGoneTold = false;
+  // Another tab emptied the box: the text was sent or cleared there, or its chat was found gone.
+  let isTextClearedElsewhere = false;
   let lastSendIdTried: string | undefined;
   // Each text tried and not known to have arrived. Typed again, it is still the same message.
   const triedSendIds = new Map<string, string>();
@@ -337,6 +344,7 @@ function createChatVisit(
     const isNewChat = draftKey === NEW_CHAT;
     // A first message on its way gets the same answer, and needs the chat's id until then.
     if (isNewChat && screen.phase === 'sending') return;
+    const texts = [draft.text, drafts.read(goneChatId).text];
     drafts.clear(goneChatId);
     drafts.forgetMadeChat(goneChatId);
     if (isNewChat) {
@@ -353,8 +361,14 @@ function createChatVisit(
     // Another tab that does not know yet may still write a text.
     letDraftGo();
     const wasLoaded = screen.state === 'loaded';
+    const isTextGone = isTextClearedElsewhere || texts.some((text) => text.trim() !== '');
+    const sentences = [wasLoaded ? DELETED : MISSING];
+    if (isTextGone) sentences.push(TEXT_GONE);
+    // An address without a chat is no news of its own, but a lost text is.
+    const isNews = wasLoaded || isTextGone;
     change({
       state: wasLoaded ? 'deleted' : 'missing',
+      isTextGone,
       messages: [],
       takenBack: [],
       arrivingKeys: [],
@@ -362,7 +376,7 @@ function createChatVisit(
       phase: 'idle',
       notice: undefined,
       connectionLost: false,
-      announcement: wasLoaded && !isGoneTold ? DELETED : '',
+      announcement: isNews && !isGoneTold ? sentences.join(' ') : '',
       commandRead: 'none',
       decisions: {},
       commandNotices: {},
@@ -371,6 +385,7 @@ function createChatVisit(
 
   function showLoaded(loadedChatId: string, messages: ChatMessage[]) {
     mayMissChange = false;
+    isTextClearedElsewhere = false;
     for (const { sendId } of messages) forgetTried(sendId);
     const arrivedSendIds = sendIdsOf(messages);
     const draftBefore = draft;
@@ -677,6 +692,7 @@ function createChatVisit(
   function saveDraft(changed: Draft) {
     draft = changed;
     hasOwnText = false;
+    isTextClearedElsewhere = false;
     if (isEmptyDraft(draft)) drafts.clear(draftKey);
     else drafts.write(draftKey, draft);
   }
@@ -733,6 +749,7 @@ function createChatVisit(
     }
     draft = { ...changed, sendId: changed.sendId ?? triedSendIds.get(changed.text) };
     hasOwnText = false;
+    isTextClearedElsewhere = isSent && text.trim() !== '';
     noteTried();
     // What was joined above the message that was not sent may have gone out of the box.
     const isSameMessage = draft.sendId !== undefined && draft.sendId === lastSendIdTried;
@@ -996,8 +1013,8 @@ function createChatVisit(
     }
     change({ notice: refusalNotice(failure.sentence) });
     // A gateway may have lost the server's answer to a message that arrived.
-    const isFromGateway = failure.status >= 500 || failure.status === 404;
-    if (isFromGateway && chatId !== undefined) mayMissChange = true;
+    const mayHaveArrived = failure.status >= 500 || failure.status === 404;
+    if (mayHaveArrived && chatId !== undefined) mayMissChange = true;
     // Sending also ended the look for a message tried before.
     if (mayMissChange) load();
   }

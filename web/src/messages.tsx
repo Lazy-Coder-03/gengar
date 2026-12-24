@@ -137,12 +137,14 @@ function SkeletonMessages() {
 
 type ChatStateProps = {
   state: 'new' | 'loading' | 'not-loaded' | 'missing' | 'deleted';
+  // A text not sent went with the chat that is gone.
+  isTextGone?: boolean;
   onRetry(): void;
   onNewChat(): void;
 };
 
 // What the message list shows while it has no messages.
-export function ChatState({ state, onRetry, onNewChat }: ChatStateProps) {
+export function ChatState({ state, isTextGone, onRetry, onNewChat }: ChatStateProps) {
   function retry(event: MouseEvent) {
     keepFocusInList(event);
     onRetry();
@@ -166,6 +168,7 @@ export function ChatState({ state, onRetry, onNewChat }: ChatStateProps) {
   return (
     <>
       <p className="messages-missing">{sentence}</p>
+      {isTextGone && <p className="messages-text-gone">The text you had not sent is gone too.</p>}
       <NewChatButton onNewChat={onNewChat} />
     </>
   );

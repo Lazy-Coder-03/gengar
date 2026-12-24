@@ -240,7 +240,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }
 
   function emptyChat(state: ComponentProps<typeof ChatState>['state']) {
-    return <ChatState key="state" state={state} onRetry={retryLoad} onNewChat={startNewChat} />;
+    return (
+      <ChatState
+        key="state"
+        state={state}
+        isTextGone={chat.isTextGone}
+        onRetry={retryLoad}
+        onNewChat={startNewChat}
+      />
+    );
   }
 
   // An archived chat is in no row of the main list, but it still opens by its address.

@@ -299,6 +299,17 @@ test('a deleted chat says so and offers New chat', () => {
   expect(onNewChat).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  ['deleted', 'This chat was deleted.'],
+  ['missing', 'This chat does not exist.'],
+] as const)('a %s chat tells of a text that went with it', (state, sentence) => {
+  const { container } = render(
+    <ChatState state={state} isTextGone={true} onRetry={() => {}} onNewChat={() => {}} />,
+  );
+  const lines = Array.from(container.children, (line) => line.textContent);
+  expect(lines).toEqual([sentence, 'The text you had not sent is gone too.', 'New chat']);
+});
+
 // Each of these buttons leaves the page on its press and would take the focus with it.
 test.each([
   [
