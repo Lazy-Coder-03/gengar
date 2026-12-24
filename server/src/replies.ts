@@ -1,4 +1,5 @@
 import type {
+  CommandGate,
   Model,
   ModelCall,
   ModelChoice,
@@ -85,11 +86,14 @@ export class ShuttingDownError extends Error {}
 export function createReplies({
   store,
   model,
+  commandGateFor,
   onReplyDone,
   now = () => new Date(),
 }: {
   store: ReplyStore;
   model: Model;
+  /** Makes the gate of one reply. Without it no reply can run a command. */
+  commandGateFor?: (reply: { chatId: string; replyId: string }) => CommandGate;
   /** Told of each whole reply once it is saved, but not of a compaction. */
   onReplyDone?: (chatId: string) => void;
   now?: () => Date;
@@ -181,14 +185,15 @@ export function createReplies({
 
   function runStored(
     { chatId, replyId }: { chatId: string; replyId: string },
-    call: Omit<ModelCall, 'signal'>,
+    call: Omit<ModelCall, 'signal' | 'commandGate'>,
   ) {
     // The chat was free, so an end kept from before was saved after all.
     lostEnds.delete(chatId);
     const stopRequest = new AbortController();
     const listeners = new Set<ReplyListener>();
-    const callWithStop = { ...call, signal: stopRequest.signal };
-    const ended = run({ chatId, replyId }, callWithStop, stopRequest, listeners);
+    const commandGate = commandGateFor?.({ chatId, replyId });
+    const wholeCall = { ...call, commandGate, signal: stopRequest.signal };
+    const ended = run({ chatId, replyId }, wholeCall, stopRequest, listeners);
     running.set(replyId, { stopRequest, listeners, ended });
   }
 

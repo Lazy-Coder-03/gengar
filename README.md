@@ -76,6 +76,29 @@ In development mode every reply to a message is a fixed sentence, and neither th
 
 Outside development mode the server does not start while either is set.
 
+### Running commands
+
+The agent has one tool, `Bash`, which runs a command. It runs in the work folder: the folder `work` beside the config folder, so `/var/lib/gengar/work` on praho. When the server starts without `CREDENTIALS_DIRECTORY` or without that folder, the agent has no tool. In development mode no command runs.
+
+Before each command the server decides whether it runs, is refused or [waits for the user](#which-commands-wait). It leaves the others to the auto mode of the Agent SDK, which lets some run at once, such as `ls`, and checks the rest with a model call. That check is paid, and its cost is part of the reply's cost. When it says no, the command does not run and does not wait for the user either.
+
+Every command runs in the Agent SDK's sandbox, also one that was allowed. Without a sandbox no command runs. In it:
+
+- A command writes only in the work folder and in its temp folder, `$TMPDIR`.
+- The network is closed, this machine's own addresses included. So `npm install` cannot work yet.
+- A command cannot reach systemd, Docker, Tailscale or Postgres through their sockets.
+- The API key cannot be read: not from the environment, not from another process, and not from the folders `/run/credentials` and `/etc/gengar`. Other files that the service's user can read, a command can read too, such as the sessions in the config folder.
+
+This has consequences:
+
+- A command with sudo cannot run yet, and cannot be allowed.
+- A command on a protected service can be allowed, but then fails in the sandbox, until Gengar has a root helper.
+- Background commands are off. A command ends with its time limit at the latest.
+- The sandbox leaves empty files of its own in the work folder, such as `package.json` and `.npmrc`.
+- A very long output reaches the model as its first 2 KB and the path of a file under the config folder that holds all of it.
+
+The server recognizes a command that has to wait by its text, and that can be evaded: with a variable, a substitution, a glob, encoded text, or code given to an interpreter, as in `python -c`. The sandbox and auto mode's check are what hold then. What stays open is a delete inside the work folder that nobody was asked about. Overwriting a file with `>`, `cp` or `mv` does not wait either; it is left to auto mode.
+
 ## Page
 
 The page is a chat with a list of all chats: a column from 900 px, a drawer below that.
@@ -285,9 +308,7 @@ To reopen a reply whose `status` is `running`, a page shows its `text`, `toolCal
 
 #### Commands
 
-Commands are still switched off: the agent has no tool to run one, so no chat gets a new entry in `commands`.
-
-An entry of `commands` is one command that waited for the user, or that did not have to wait because the user always allows it:
+An entry of `commands` is one [command of the agent](#running-commands) that waited for the user, or that did not have to wait because the user always allows it. Any other command is only a [step](#steps). The page does not show the entries yet, so a decision is sent to [its route](#deciding) by hand.
 
 ```
 {
@@ -339,7 +360,7 @@ The server reads the text of a command and never runs it to find out. The first 
 | `send` | has the word `mail`, `mailx`, `sendmail`, `msmtp` or `mutt` |
 | `asked_by_agent` | fits none of these, but the Agent SDK's own check asks for permission |
 
-Upper and lower case count the same, except in the options of git, and a word is also found in quotes, after a slash or in a file name such as `rm-old.txt`. So some harmless commands wait. The rules can be evaded, for example with a variable or encoded text; the sandbox and the Agent SDK's own check are what hold then.
+Upper and lower case count the same, except in the options of git, and a word is also found in quotes, after a slash or in a file name such as `rm-old.txt`. So some harmless commands wait. The rules can be evaded; [Running commands](#running-commands) says how, and what holds then.
 
 The input of a command may have three members: `command`, up to 10,000 characters; `description`, up to 1,000 characters; and `timeout`, a finite number. An input with anything else is refused, and does not wait. So is an empty or blank `command`, and a `command` or `description` with a character that a page does not show clearly: a control character other than newline and tab, an invisible one, or a blank other than the plain space.
 
@@ -353,7 +374,7 @@ The input of a command may have three members: `command`, up to 10,000 character
 
 The reply that asked does not pause for the decision: it goes on without the command and ends. A command can be allowed only while no reply of the chat runs, so a page offers Allow after [`finished`](#events), and offers the next one after the reply of the last has ended.
 
-This allows a command, lists the always allowed ones and takes one off the list. The first call needs a waiting command, which no chat gets while commands are switched off:
+This allows a command, lists the always allowed ones and takes one off the list. The first call needs a waiting command, which no chat gets in development mode:
 
 ```
 curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
@@ -364,7 +385,7 @@ curl http://127.0.0.1:4310/api/always-allowed-commands
 curl -X DELETE -H 'Origin: http://localhost' http://127.0.0.1:4310/api/always-allowed-commands/1
 ```
 
-A page that gets no answer reads the chat again, which shows the command's `status` and the new reply. The same decision sent again is refused with 409 when the first one was stored. A refused decision leaves the command as it was; the sentences are in [Refusals](#refusals).
+A page that gets no answer reads the chat again, which shows the command's `status` and the new reply. The same decision sent again is refused with 409 when the first one was stored, or with 503 while the agent cannot reply or the server is shutting down. A refused decision leaves the command as it was; the sentences are in [Refusals](#refusals).
 
 An approval covers the exact input the agent asked with, apart from its `description`, in the same chat, for one run within 5 minutes of `decidedAt`. After that the command no longer runs, its `status` stays `allowed`, and it cannot be allowed again. When the agent makes the call again, it is a new command with its own `id`, unless it no longer has to wait.
 
