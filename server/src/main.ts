@@ -16,6 +16,7 @@ import {
   createScriptedModel,
   type Model,
   SCRIPTED_PIECES_WITH_STEPS,
+  SCRIPTED_USAGE,
 } from './model.ts';
 import { addPage } from './page.ts';
 import { createReplies } from './replies.ts';
@@ -58,7 +59,11 @@ const pieces = hasReplySteps ? SCRIPTED_PIECES_WITH_STEPS : undefined;
 const agent: Agent =
   login.mode === 'development'
     ? {
-        model: createScriptedModel({ pieces, pauseMilliseconds }),
+        model: createScriptedModel({
+          pieces,
+          pauseMilliseconds,
+          usage: SCRIPTED_USAGE,
+        }),
         whyAgentCannotSend: () => undefined,
       }
     : await agentFrom(process.env);

@@ -456,6 +456,83 @@ test('tool call: a server tool and a progress message yield nothing', async () =
   expect(end.status).toBe('done');
 });
 
+function compactBoundary(trigger: 'manual' | 'auto') {
+  return {
+    type: 'system',
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger, pre_tokens: 120_000, post_tokens: 8_000 },
+    uuid: 'boundary-1',
+    session_id: 'session-1',
+  };
+}
+
+function compactionPieces(trigger: 'manual' | 'auto') {
+  const input = { trigger, tokensBefore: 120_000, tokensAfter: 8_000 };
+  const callId = 'boundary-1';
+  return [
+    { kind: 'tool_call_started', callId, name: 'compact', input },
+    { kind: 'tool_call_finished', callId, status: 'done', result: 'Compacted' },
+  ];
+}
+
+test('a compaction sends the command itself and gives its sizes, not the summary', async () => {
+  const prompts: unknown[] = [];
+  const { query, optionsSeen } = createFakeQuery(async function* ({ prompt }) {
+    for await (const message of prompt) {
+      prompts.push(message);
+      break;
+    }
+    yield compactBoundary('manual');
+    yield { ...userMessage([]), message: { role: 'user', content: 'A summary' } };
+    yield successResult;
+  });
+  const model = agentModelWith(query);
+  const { pieces, end } = await readReply(model, callWith({ text: '', isCompaction: true }));
+  expect(prompts).toMatchObject([{ message: { role: 'user', content: '/compact' } }]);
+  expect(optionsSeen).toMatchObject([{ verbatimPrompts: false }]);
+  expect(pieces).toEqual(compactionPieces('manual'));
+  expect(end.status).toBe('done');
+});
+
+test.each([
+  {
+    reason: undefined,
+    error: 'The chat could not be compacted',
+    logged: 'The compaction failed: nothing to compact',
+  },
+  {
+    reason: 'Error during compaction: a private text',
+    error: 'The chat could not be compacted',
+    logged: 'The compaction failed: with an error',
+  },
+  {
+    reason: 'Error during compaction: Credit balance is too low',
+    error: 'The API key has no credit left',
+    logged: 'The model call failed: billing_error',
+  },
+])('a compaction that did not happen is a failure: $logged', async ({ reason, error, logged }) => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const failure = { compact_result: 'failed', compact_error: reason };
+  const status = { type: 'system', subtype: 'status', status: null, ...(reason && failure) };
+  // The agent reports a success all the same.
+  const model = modelSending(status, successResult);
+  const { end } = await readReply(model, callWith({ text: '', isCompaction: true }));
+  expect(end).toEqual({ status: 'failed', error, sessionId: 'session-1', totals: opusTotals });
+  expect(log.mock.calls).toEqual([[logged]]);
+});
+
+test('an automatic compaction shows in the reply it happens in', async () => {
+  const model = modelSending(
+    textFrame('One'),
+    compactBoundary('auto'),
+    textFrame('two'),
+    successResult,
+  );
+  const { pieces, end } = await readReply(model, callWith());
+  expect(pieces).toEqual(['One', ...compactionPieces('auto'), 'two']);
+  expect(end.status).toBe('done');
+});
+
 const endings: { name: string; messages: unknown[]; end: ModelEnd }[] = [
   {
     name: 'success',

@@ -11,6 +11,7 @@ import {
   type ModelCall,
   type ModelPiece,
   SCRIPTED_PIECES_WITH_STEPS,
+  SCRIPTED_USAGE,
 } from './model.ts';
 import { createReplies, type Replies, type ReplyListener } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
@@ -792,6 +793,7 @@ function openWithOneReply() {
   } as Partial<Store> as Store;
   const replies: Replies = {
     start: async () => '1',
+    compact: async () => '1',
     clear: async () => {},
     stop: async () => true,
     subscribe: (_id, listener) => {
@@ -1151,4 +1153,43 @@ databaseTest('clearing an unknown chat or one with a reply running is refused', 
   expect(busy.json()).toEqual({ error: 'This chat already has a reply running' });
   expect((await post(app, '/api/chats/999/clear')).statusCode).toBe(404);
   expect((await post(app, '/api/chats/x/clear')).statusCode).toBe(400);
+});
+
+databaseTest('a compaction is answered as a reply and shows as a step', async () => {
+  const { app } = open(createScriptedModel({ usage: SCRIPTED_USAGE }));
+  const chatId = await createChat(app);
+  const path = `/api/chats/${chatId}/compact`;
+  const refused = await post(app, path);
+  expect(refused.statusCode).toBe(409);
+  expect(refused.json()).toEqual({ error: 'This chat has nothing to compact' });
+
+  await untilFinished(await send(app, chatId));
+  const answer = await post(app, path);
+  expect(answer.statusCode).toBe(202);
+  const { replyId } = answer.json();
+  await untilFinished(replyId);
+  const { messages } = (await app.inject(`/api/chats/${chatId}`)).json();
+  expect(messages).toHaveLength(3);
+  expect(messages[2]).toMatchObject({
+    id: replyId,
+    role: 'assistant',
+    text: '',
+    status: 'done',
+    costUsd: 0.01,
+    toolCalls: [{ name: 'compact', status: 'done', result: 'Compacted' }],
+  });
+  expect(JSON.parse(messages[2].toolCalls[0].inputText)).toEqual({
+    trigger: 'manual',
+    tokensBefore: 120_000,
+    tokensAfter: 8_000,
+  });
+  expect((await post(app, path)).statusCode).toBe(409);
+  expect((await post(app, '/api/chats/999/compact')).statusCode).toBe(404);
+});
+
+test('a compaction is refused while the agent cannot send', async () => {
+  const { app } = open(createScriptedModel(), () => 'There is no key yet');
+  const answer = await post(app, '/api/chats/1/compact');
+  expect(answer.statusCode).toBe(503);
+  expect(answer.json()).toEqual({ error: 'There is no key yet' });
 });

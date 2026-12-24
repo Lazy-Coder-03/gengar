@@ -2,7 +2,13 @@ import { Readable } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
-import { ChatBusyError, ChatNotFoundError, SendIdReusedError, type Store } from './store.ts';
+import {
+  ChatBusyError,
+  ChatNotFoundError,
+  NothingToCompactError,
+  SendIdReusedError,
+  type Store,
+} from './store.ts';
 
 const COMMENT_MILLISECONDS = 15_000;
 // The longest wait a timer takes. A longer one would end at once.
@@ -110,6 +116,17 @@ export function addChatRoutes(
     );
 
     routes.post<WithId>(
+      '/api/chats/:id/compact',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const refusal = whyAgentCannotSend();
+        if (refusal) return reply.code(503).send({ error: refusal });
+        const replyId = await replies.compact(plainId(request.params.id));
+        return reply.code(202).send({ replyId });
+      },
+    );
+
+    routes.post<WithId>(
       '/api/chats/:id/clear',
       { schema: { params: idSchema } },
       async (request, reply) => {
@@ -187,6 +204,9 @@ function sendError(error: FastifyError, _request: FastifyRequest, reply: Fastify
   }
   if (error instanceof ChatBusyError) {
     return reply.code(409).send({ error: 'This chat already has a reply running' });
+  }
+  if (error instanceof NothingToCompactError) {
+    return reply.code(409).send({ error: 'This chat has nothing to compact' });
   }
   if (error instanceof ShuttingDownError) {
     return reply.code(503).send({ error: 'The server is shutting down' });
