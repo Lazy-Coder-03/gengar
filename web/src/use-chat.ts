@@ -530,7 +530,13 @@ function createChatVisit(
     replyIdStoppedHere = replyId;
     change({ phase: 'stopping', notice: withoutStopNotice() });
     const answer = await api.stopReply(replyId);
-    if (runningReplyId !== replyId) return;
+    // A refused Stop stopped nothing. One whose answer was lost may have.
+    const isRefused = !answer.ok && answer.failure.kind !== 'no-connection';
+    if (isRefused && replyIdStoppedHere === replyId) replyIdStoppedHere = undefined;
+    if (runningReplyId !== replyId) {
+      if (isRefused) readIfStoppedElsewhere(replyId);
+      return;
+    }
 
     if (answer.ok || hasReplyEnded(answer.failure)) {
       // The stream tells the end at once, unless it is dead without having noticed.
@@ -540,6 +546,14 @@ function createChatVisit(
     change({ phase: 'running' });
     if (answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
     else change({ notice: { text: NOT_STOPPED } });
+  }
+
+  /** For a Stop that was refused only after the reply had ended. */
+  function readIfStoppedElsewhere(replyId: string) {
+    // A load during a sending would end it on the page.
+    if (!isOnScreen || screen.phase !== 'idle') return;
+    const reply = screen.messages.find(({ id }) => id === replyId);
+    if (reply?.status === 'stopped') loadLater();
   }
 
   // It says to press Stop, which is wrong once the reply has ended.

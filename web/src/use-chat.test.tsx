@@ -1582,6 +1582,74 @@ test.each<[string, Answer<undefined>]>([
   expect(server.readChat.ask).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  refused(503, 'The server is shutting down'),
+  refused(409, 'This reply is not running'),
+  loginEnded,
+])('a Stop that was refused did not stop the reply: %j', async (failure) => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  await server.stopReply.answer(failure);
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await wait(3_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now.state).toBe('deleted');
+});
+
+test('a Stop refused after the reply was stopped elsewhere reads the chat', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await server.stopReply.answer(refused(409, 'This reply is not running'));
+  await wait(2_999);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  await wait(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test.each(['sending', 'left'])(
+  'a Stop refused after the owner went on asks for no read: %s',
+  async (what) => {
+    const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+    await chat.stop();
+    emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+    chat.type('And rice?');
+    if (what === 'sending') await chat.send();
+    else chat.goTo();
+    await server.stopReply.answer(refused(409, 'This reply is not running'));
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each<['stopped' | 'done', Answer<undefined>]>([
+  ['stopped', ok(undefined)],
+  ['stopped', noConnection],
+  ['done', refused(409, 'This reply is not running')],
+])('an answer to Stop after the reply ended as %s asks for no read: %j', async (status, answer) => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  emit((listener) => listener.onFinished({ status, saved: true }));
+  await server.stopReply.answer(answer);
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test('a late refusal of one Stop leaves the Stop of the next reply as it is', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  chat.type('And rice?');
+  await chat.send();
+  await server.sendMessage.answer(ok('4'));
+  await chat.stop();
+  await server.stopReply.answer(refused(409, 'This reply is not running'));
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+});
+
 test('a Stop pressed for one reply says nothing of the next', async () => {
   const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
   await chat.stop();

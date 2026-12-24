@@ -2489,23 +2489,26 @@ test.each(waysOn)(
   },
 );
 
-test.each(waysOn)('the 404 of a chat left by Back says nothing: %s', async (_, go) => {
-  await openPage('/chats/1');
-  api.listChats.mockResolvedValue(ok([kite]));
-  const answerRead = holdNext(api.readChat);
-  await lookAtPage();
-  // The row that the list no longer has closes, and for a moment no press counts there.
-  await waitForButton();
-  await go();
-  await settle();
-  const listsRead = api.listChats.mock.calls.length;
-  const drawnBefore = document.body.innerHTML;
-  await answerRead(missing);
-  await settle();
-  expect(document.body.innerHTML).toBe(drawnBefore);
-  expect(statusLine()).toBe('');
-  expect(api.listChats).toHaveBeenCalledTimes(listsRead);
-});
+test.each(waysOn)(
+  'the 404 of a chat left by Back says nothing, nor of one left otherwise: %s',
+  async (_, go) => {
+    await openPage('/chats/1');
+    api.listChats.mockResolvedValue(ok([kite]));
+    const answerRead = holdNext(api.readChat);
+    await lookAtPage();
+    // The row that the list no longer has closes, and for a moment no press counts there.
+    await waitForButton();
+    await go();
+    await settle();
+    const listsRead = api.listChats.mock.calls.length;
+    const drawnBefore = document.body.innerHTML;
+    await answerRead(missing);
+    await settle();
+    expect(document.body.innerHTML).toBe(drawnBefore);
+    expect(statusLine()).toBe('');
+    expect(api.listChats).toHaveBeenCalledTimes(listsRead);
+  },
+);
 
 test('an Undo answered 404 after its chat was left reads no chat', async () => {
   await openPage('/chats/1');
@@ -2548,11 +2551,200 @@ test.each<[string, () => Promise<unknown>]>([
   await answerRead(missing);
   await settle();
   expect(messageList().textContent).toContain(DELETED);
-  expect(statusLine()).toBe(DELETED);
+  // Behind an open drawer the page's line is not heard.
+  expect(statusLine()).toBe(wasOpen ? '' : DELETED);
   expect(listLines()).toBe('');
   expect(ledgeNotice()).toBeNull();
   expect(drawerIsOpen()).toBe(wasOpen);
   expect(document.location.pathname).toBe('/chats/1');
+});
+
+/** Every change of the page's line from now on, in order, with whether a dialog was open then. */
+function followStatusLine() {
+  const heard: [string, boolean][] = [];
+  const line = document.querySelector('.frame > [role="status"]') as HTMLElement;
+  const observer = new MutationObserver(() => {
+    heard.push([line.textContent ?? '', document.querySelector('dialog[open]') !== null]);
+  });
+  observer.observe(line, { childList: true, characterData: true, subtree: true });
+  return heard;
+}
+
+function drawerDialog() {
+  return document.querySelector('.chat-list-drawer') as HTMLElement;
+}
+
+/** The chat turns out gone while something covers the page. */
+async function findChatGone() {
+  deleteElsewhere([kite]);
+  await lookAtPage();
+  await settle();
+  expect(messageList().textContent).toContain(DELETED);
+}
+
+test('a gone chat is announced once the menu has closed', async () => {
+  await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: 'And in winter?' } });
+  await openMenu();
+  const heard = followStatusLine();
+  await findChatGone();
+  expect(heard).toEqual([[`${DELETED} The text you had not sent is gone too.`, false]]);
+});
+
+test("a gone chat stays announced when another chat's menu closes later", async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  hasOpenedMenu = true;
+  await press(rowMenu(column(), 'Build a kite'));
+  await waitForButton();
+  const heard = followStatusLine();
+  await findChatGone();
+  expect(statusLine()).toBe('');
+  await press(screen.getByRole('button', { name: 'Close' }));
+  expect(heard).toEqual([[DELETED, false]]);
+});
+
+test('a gone chat is announced once the drawer has closed, and once', async () => {
+  await openPage('/chats/1');
+  await openDrawer();
+  const heard = followStatusLine();
+  await findChatGone();
+  expect(statusLine()).toBe('');
+  await press(drawerDialog());
+  expect(heard).toEqual([[DELETED, false]]);
+
+  await openDrawer();
+  await press(drawerDialog());
+  expect(statusLine()).toBe(DELETED);
+  expect(heard).toHaveLength(1);
+});
+
+test("a gone chat whose row's menu closes over the drawer waits for the drawer", async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  hasOpenedMenu = true;
+  await press(rowMenu(drawer, 'Repot the fern'));
+  await waitForButton();
+  const heard = followStatusLine();
+  await findChatGone();
+  expect(document.querySelector('.chat-menu[open]')).toBeNull();
+  expect(statusLine()).toBe('');
+  await waitForButton();
+  await press(drawerDialog());
+  expect(heard).toEqual([[DELETED, false]]);
+});
+
+test('a gone chat is announced once when its cover closes in one moment with a menu', async () => {
+  const wide = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal('matchMedia', (query: string) =>
+    query === '(min-width: 900px)' ? wide : Object.assign(new EventTarget(), { matches: false }),
+  );
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  hasOpenedMenu = true;
+  await press(rowMenu(drawer, 'Build a kite'));
+  await waitForButton();
+  const heard = followStatusLine();
+  await findChatGone();
+  expect(statusLine()).toBe('');
+  // The window is widened, which closes the drawer and the menu over it.
+  wide.matches = true;
+  await act(async () => {
+    wide.dispatchEvent(Object.assign(new Event('change'), { matches: true }));
+  });
+  await settle();
+  expect(document.querySelector('dialog[open]')).toBeNull();
+  expect(heard).toEqual([[DELETED, false]]);
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ['a row', () => press(within(drawerDialog()).getByRole('link', { name: /Build a kite/ }))],
+  ['New chat', () => press(within(drawerDialog()).getByRole('button', { name: 'New chat' }))],
+  ['Back to a chat', () => goTo('/chats/2')],
+  ['Back to the new chat', () => goTo('/')],
+])('a gone chat left behind the drawer is never announced: %s', async (_, go) => {
+  await openPage('/chats/1');
+  await openDrawer();
+  const heard = followStatusLine();
+  await findChatGone();
+  // For a moment after the row closed no press counts there.
+  await waitForButton();
+  api.readChat.mockResolvedValue(ok([]));
+  await go();
+  await settle();
+  expect(drawerIsOpen()).toBe(false);
+  expect(document.location.pathname).not.toBe('/chats/1');
+  expect(heard).toEqual([]);
+});
+
+test('the words of a chat that is still there do not wait for the drawer', async () => {
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  await openDrawer();
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  expect(statusLine()).toBe('Reply finished');
+});
+
+test('a chat found gone again on a later visit is held back again', async () => {
+  await openPage('/chats/1');
+  await findChatGone();
+  expect(statusLine()).toBe(DELETED);
+  await goTo('/');
+  localStorage.setItem('gengar.draft.1', JSON.stringify({ text: 'And in winter?' }));
+  const answerRead = holdNext(api.readChat);
+  await goTo('/chats/1');
+  await openDrawer();
+  const heard = followStatusLine();
+  await answerRead(missing);
+  await settle();
+  expect(heard).toEqual([]);
+  await press(drawerDialog());
+  const sentences = 'This chat does not exist. The text you had not sent is gone too.';
+  expect(heard).toEqual([[sentences, false]]);
+});
+
+const titledFern = { ...(chats[0] as ChatSummary), title: 'Fern care' };
+
+test("the bar keeps the chat's name until its read has answered", async () => {
+  api.listChats.mockResolvedValue(ok([titledFern, kite]));
+  await openPage('/chats/1');
+  expect(title()).toBe('Fern care');
+  deleteElsewhere([kite]);
+  const answerRead = holdNext(api.readChat);
+  await lookAtPage();
+  expect(title()).toBe('Fern care');
+  const menu = await openMenu();
+  expect(menu.getByText('Fern care')).toBeDefined();
+  await answerRead(missing);
+  await settle();
+  expect(title()).toBe('Chat');
+});
+
+test('a chat renamed in a newer list shows its new name', async () => {
+  api.listChats.mockResolvedValue(ok([titledFern, kite]));
+  await openPage('/chats/1');
+  api.listChats.mockResolvedValue(ok([{ ...titledFern, title: 'Fern in winter' }, kite]));
+  await lookAtPage();
+  expect(title()).toBe('Fern in winter');
+});
+
+test('the kept name of a chat is not given to the next one', async () => {
+  api.listChats.mockResolvedValue(ok([titledFern]));
+  await openPage('/chats/1');
+  await goTo('/chats/9');
+  await settle();
+  expect(title()).toBe('Question 9');
+  await goTo('/');
+  expect(title()).toBe('New chat');
+});
+
+test('the menu of an archived chat keeps its act until the read has answered', async () => {
+  await openArchived();
+  api.listChats.mockResolvedValue(ok(chats));
+  holdNext(api.readChat);
+  await lookAtPage();
+  const menu = await openMenu();
+  expect(menu.getByRole('button', { name: 'Put back' })).toBeDefined();
 });
 
 test("a gone chat closes no other chat's menu", async () => {

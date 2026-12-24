@@ -77,7 +77,10 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onLoginEnded: login.handleEnded,
   });
   const { settleMove, reload: reloadChats } = list;
-  const statusLine = useStatusLine(chat.chatKey, chat.announcement);
+  const { isGone } = chat;
+  const isCovered = isDrawerOpen || menu?.isOpen === true;
+  const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
+  const statusLine = useStatusLine(chat.chatKey, announcement);
   // The message box shows one notice, and these come before the archived one.
   const otherNotice = login.notice ?? chat.notice;
   const isOtherNoticeShown = otherNotice !== undefined;
@@ -100,12 +103,12 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   });
 
   useDeletedElsewhere(chatId, chat, list, listsReadRef, begunInList, isOtherNoticeShown);
-  const { isGone, announcement } = chat;
+  const isGoneSaidByPage = isGone && chat.announcement !== '';
   const spokenByPage = useMemo(() => {
-    if (chatId === undefined || !isGone || announcement === '') return pageMoves.underWay;
-    // The page has said that this chat is gone, so a list does not say it of a press made there.
+    if (chatId === undefined || !isGoneSaidByPage) return pageMoves.underWay;
+    // The page says that this chat is gone, so a list does not say it of a press made there.
     return new Map<string, unknown>(pageMoves.underWay).set(chatId, undefined);
-  }, [chatId, isGone, announcement, pageMoves.underWay]);
+  }, [chatId, isGoneSaidByPage, pageMoves.underWay]);
 
   // On a phone the keyboard would cover a reply that is being read.
   useEffect(() => {
@@ -130,11 +133,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     if (isGone) forgetLastChat();
   }, [isGone, forgetLastChat]);
 
-  // Where something else told of it, the line may still point to an Undo that is gone too.
+  // A gone chat that is not announced leaves the line as it was, which may still point to its Undo.
   const { say } = statusLine;
   useEffect(() => {
-    if (isGone && announcement === '') say('');
-  }, [isGone, announcement, say]);
+    if (isGone && !isGoneSaidByPage) say('');
+  }, [isGone, isGoneSaidByPage, say]);
 
   // The list may still have the chat's row.
   useEffect(() => {
@@ -296,7 +299,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }
 
   // An archived chat is in no row of the main list, but it still opens by its address.
-  const listedChat = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
+  const listedNow = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
+  const listedChat = useLastListed(chatId, listedNow);
   // Until the list has the chat, its first message names it.
   const firstMessage = chat.messages.find(({ role }) => role === 'user');
   const namedBy = listedChat ?? { title: null, firstWords: firstWordsOf(firstMessage?.text ?? '') };
@@ -380,13 +384,13 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   );
 }
 
-// What the bar's menu button had of the focus as it left the page.
 type BarFocus = { showedRing: boolean } | undefined;
 
 type BarMenuButtonProps = ComponentProps<typeof ChatMenuButton> & {
   focusRef: RefObject<BarFocus>;
 };
 
+/** A gone chat takes this button away. What it had of the focus is kept, to give to the messages. */
 function BarMenuButton({ focusRef, ...button }: BarMenuButtonProps) {
   // React runs what this returns while the button is still in the page.
   useLayoutEffect(() => {
@@ -599,6 +603,27 @@ function useEndedLogin() {
     handleEnded,
     hideNotice,
   };
+}
+
+/**
+ * A page behind a menu or the drawer is not heard, so the words of a gone chat wait until the last
+ * of them has closed. After that they stand, or a drawer opened later would have them said again.
+ */
+function useHeldBackWhileCovered(words: string, isGone: boolean, isCovered: boolean) {
+  const [isLetOut, setIsLetOut] = useState(false);
+  // In an effect, because the drawer closes in one of its own, which runs before this.
+  useEffect(() => {
+    setIsLetOut((before) => isGone && (before || !isCovered));
+  }, [isGone, isCovered]);
+  return isGone && !isLetOut ? '' : words;
+}
+
+/** The open chat as a list last had it, so that its name stays until a read tells that it is gone. */
+function useLastListed(chatId: string | undefined, listedNow: ChatSummary | undefined) {
+  const [last, setLast] = useState({ chatId, chat: listedNow });
+  const hasNews = listedNow !== undefined && listedNow !== last.chat;
+  if (last.chatId !== chatId || hasNews) setLast({ chatId, chat: listedNow });
+  return last.chat;
 }
 
 /** The page has one status line. What the page says stands in it until the chat says something else. */
