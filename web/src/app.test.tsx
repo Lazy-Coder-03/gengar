@@ -1,8 +1,509 @@
-import { render, screen } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App } from './app.tsx';
+import { createDrafts } from './drafts.ts';
+import type {
+  Answer,
+  Api,
+  ChatMessage,
+  ChatSummary,
+  ReplyStreamListener,
+  ShownMessage,
+} from './types.ts';
 
-test('the page shows its name', () => {
-  render(<App />);
-  expect(screen.getByRole('heading', { name: 'Gengar' })).toBeDefined();
+const markdown = vi.hoisted(() => ({ parsed: [] as string[] }));
+
+// Counts what is parsed, and parses it all the same.
+vi.mock('react-markdown', async (importOriginal) => {
+  const original = await importOriginal<typeof import('react-markdown')>();
+  function CountedMarkdown(props: Parameters<typeof original.default>[0]) {
+    markdown.parsed.push(props.children ?? '');
+    return original.default(props);
+  }
+  return { ...original, default: CountedMarkdown };
+});
+
+const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
+const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
+const missing: Answer<never> = {
+  ok: false,
+  failure: { kind: 'refused', status: 404, sentence: 'This chat does not exist' },
+};
+
+const createdAt = '2026-01-05T09:30:00.000Z';
+const chats: ChatSummary[] = [
+  { id: '1', firstWords: 'Repot the fern', createdAt },
+  { id: '2', firstWords: 'Build a kite', createdAt },
+];
+
+const reload = vi.fn();
+const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
+let isDesktop = false;
+let api: ReturnType<typeof fakeApi>;
+let streams: Record<string, ReplyStreamListener>;
+
+beforeEach(() => {
+  isDesktop = false;
+  api = fakeApi();
+  streams = {};
+  markdown.parsed = [];
+  localStorage.clear();
+  sessionStorage.clear();
+  history.replaceState(null, '', '/');
+  // jsdom has none of these.
+  vi.stubGlobal('matchMedia', (query: string) =>
+    Object.assign(new EventTarget(), { matches: query === '(min-width: 900px)' && isDesktop }),
+  );
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  HTMLDialogElement.prototype.showModal = function show() {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function hide() {
+    this.open = false;
+  };
+  // jsdom cannot reload. The address stays the real one.
+  vi.stubGlobal('location', {
+    reload,
+    get pathname() {
+      return document.location.pathname;
+    },
+  });
+});
+
+afterEach(() => {
+  // The page closes its dialog as it goes, so it goes before what jsdom lacks.
+  cleanup();
+  reload.mockReset();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  restore('showModal', showModal);
+  restore('close', close);
+});
+
+function restore(name: 'showModal' | 'close', original: PropertyDescriptor | undefined) {
+  if (original) Object.defineProperty(HTMLDialogElement.prototype, name, original);
+  else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
+}
+
+function ok<Value>(value: Value): Answer<Value> {
+  return { ok: true, value };
+}
+
+function fakeApi() {
+  return {
+    checkLogin: vi.fn<Api['checkLogin']>(async () => ok(undefined)),
+    listChats: vi.fn<Api['listChats']>(async () => ok(chats)),
+    readChat: vi.fn<Api['readChat']>(async (chatId) =>
+      ok([message('user', `Question ${chatId}`), message('assistant', `Answer ${chatId}`)]),
+    ),
+    createChat: vi.fn<Api['createChat']>(async () => ok('3')),
+    sendMessage: vi.fn<Api['sendMessage']>(async () => ok('30')),
+    stopReply: vi.fn<Api['stopReply']>(async () => ok(undefined)),
+  };
+}
+
+function message(
+  role: ShownMessage['role'],
+  text: string,
+  changes: Partial<ChatMessage> = {},
+): ChatMessage {
+  const status = role === 'assistant' ? 'done' : null;
+  const rest = { status, error: null, lastEventNumber: null, sendId: null, createdAt } as const;
+  return { id: `${role} ${text}`, role, text, ...rest, ...changes };
+}
+
+function openStream(replyId: string, _after: number, listener: ReplyStreamListener) {
+  streams[replyId] = listener;
+  return () => {
+    delete streams[replyId];
+  };
+}
+
+function stream(replyId: string): ReplyStreamListener {
+  const listener = streams[replyId];
+  if (!listener) throw new Error(`No stream of reply ${replyId} is open`);
+  return listener;
+}
+
+async function openPage(address?: string) {
+  if (address) history.replaceState(null, '', address);
+  const view = render(
+    <StrictMode>
+      <App api={api} openReplyStream={openStream} drafts={createDrafts()} />
+    </StrictMode>,
+  );
+  await settle();
+  return view;
+}
+
+/** Lets every answer given so far arrive. */
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+}
+
+/** The ledge's button ignores presses for a moment after its meaning changed. */
+async function waitForButton() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 450));
+  });
+}
+
+async function press(button: HTMLElement) {
+  fireEvent.click(button);
+  await settle();
+}
+
+async function sendText(text: string) {
+  fireEvent.change(field(), { target: { value: text } });
+  await press(screen.getByRole('button', { name: 'Send' }));
+}
+
+async function openDrawer() {
+  await press(screen.getByRole('button', { name: 'Open the chat list' }));
+  return within(screen.getByRole('dialog', { name: 'Chat list' }));
+}
+
+function drawerIsOpen() {
+  return screen.queryByRole('dialog') !== null;
+}
+
+function field() {
+  return screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+}
+
+function title() {
+  return screen.getByRole('heading', { level: 1 }).textContent;
+}
+
+/** A notice that is closing is no alert any more. */
+function loginNotice() {
+  const alerts = screen.queryAllByRole('alert');
+  return alerts.find((alert) => alert.textContent?.includes('Your login has ended.')) ?? null;
+}
+
+function shownMessages() {
+  return screen.queryAllByRole('article').map((article) => article.textContent);
+}
+
+test('a row of the drawer opens its chat and closes the drawer', async () => {
+  await openPage('/chats/1');
+  expect(title()).toBe('Repot the fern');
+  expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
+
+  const drawer = await openDrawer();
+  await press(drawer.getByRole('link', { name: /Build a kite/ }));
+  expect(drawerIsOpen()).toBe(false);
+  expect(document.location.pathname).toBe('/chats/2');
+  expect(title()).toBe('Build a kite');
+  expect(shownMessages()).toEqual(['YouQuestion 2', 'GengarAnswer 2']);
+});
+
+test('Back closes the drawer', async () => {
+  await openPage('/chats/1');
+  await openDrawer();
+  await act(async () => {
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  expect(drawerIsOpen()).toBe(false);
+});
+
+test('New chat in the drawer closes it and focuses the message field', async () => {
+  await openPage('/chats/1');
+  screen.getByRole('button', { name: 'Open the chat list' }).focus();
+  const drawer = await openDrawer();
+  // Within the press itself, or an iPhone keeps its keyboard closed.
+  fireEvent.click(drawer.getByRole('button', { name: 'New chat' }));
+  expect(document.activeElement).toBe(field());
+  expect(drawerIsOpen()).toBe(false);
+  await settle();
+  expect(document.location.pathname).toBe('/');
+  expect(title()).toBe('New chat');
+  expect(screen.getByText('The reply keeps going while you are away.')).toBeDefined();
+  expect(document.activeElement).toBe(field());
+});
+
+test('the chat list loads with the page and each time the drawer opens', async () => {
+  await openPage();
+  const loadsWithPage = api.listChats.mock.calls.length;
+  expect(loadsWithPage).toBeGreaterThan(0);
+  await openDrawer();
+  expect(api.listChats).toHaveBeenCalledTimes(loadsWithPage + 1);
+});
+
+test('the first message of a new chat gives it its address and loads the chat list', async () => {
+  await openPage();
+  const loadsBefore = api.listChats.mock.calls.length;
+  await sendText('Plan a picnic');
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(shownMessages()).toEqual(['YouPlan a picnic', 'GengarWorking']);
+  expect(api.listChats).toHaveBeenCalledTimes(loadsBefore + 1);
+
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  await waitForButton();
+  api.sendMessage.mockResolvedValue(ok('31'));
+  await sendText('For six people');
+  expect(api.sendMessage).toHaveBeenLastCalledWith('3', 'For six people', expect.any(String));
+  expect(api.listChats).toHaveBeenCalledTimes(loadsBefore + 1);
+});
+
+test('the messages stay in place when a new chat gets its address', async () => {
+  await openPage();
+  const contents = () => document.querySelector('.message-list-contents');
+  const before = contents();
+  await sendText('Plan a picnic');
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(contents()).toBe(before);
+
+  const drawer = await openDrawer();
+  await press(drawer.getByRole('link', { name: /Build a kite/ }));
+  expect(contents()).not.toBe(before);
+});
+
+test('New chat in a chat just made starts a message list of its own', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  const before = document.querySelector('.message-list-contents');
+  await press(screen.getByText('New chat', { selector: '.frame-new-chat' }));
+  expect(screen.getByText('The reply keeps going while you are away.')).toBeDefined();
+  expect(document.querySelector('.message-list-contents')).not.toBe(before);
+});
+
+test('a first message accepted after the owner left loads the chat list again', async () => {
+  let accept = (_answer: Answer<string>) => {};
+  api.sendMessage.mockReturnValue(
+    new Promise((resolve) => {
+      accept = resolve;
+    }),
+  );
+  await openPage();
+  await sendText('Plan a picnic');
+  const drawer = await openDrawer();
+  await press(drawer.getByRole('link', { name: /Build a kite/ }));
+  const loadsBefore = api.listChats.mock.calls.length;
+  await act(async () => accept(ok('30')));
+  expect(api.listChats).toHaveBeenCalledTimes(loadsBefore + 1);
+  expect(document.location.pathname).toBe('/chats/2');
+});
+
+test('the title is the first message, cut as the list cuts it, until the list has it', async () => {
+  // Emoji count as one character each on the server.
+  const text = `${'🥕'.repeat(79)}bcd`;
+  await openPage();
+  await sendText(text);
+  expect(title()).toBe(`${'🥕'.repeat(79)}b`);
+
+  api.listChats.mockResolvedValue(ok([{ id: '3', firstWords: 'From the list', createdAt }]));
+  await openDrawer();
+  expect(title()).toBe('From the list');
+});
+
+test('a chat that is not loaded or does not exist is headed Chat', async () => {
+  api.listChats.mockResolvedValue(noConnection);
+  api.readChat.mockResolvedValue(noConnection);
+  const notLoaded = await openPage('/chats/1');
+  expect(title()).toBe('Chat');
+  notLoaded.unmount();
+  api.readChat.mockResolvedValue(missing);
+  await openPage('/chats/1');
+  expect(title()).toBe('Chat');
+});
+
+test('the ledge shows that a reply runs, and Stop stops that reply', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  expect(document.querySelector('form')?.dataset.lamp).toBe('running');
+  expect(screen.getByText('Replying')).toBeDefined();
+  api.readChat.mockResolvedValue(
+    ok([message('assistant', '', { id: '30', status: 'running', lastEventNumber: 0 })]),
+  );
+  act(() => stream('30').onConnection(false));
+  expect(document.querySelector('form')?.dataset.lamp).toBe('lost');
+  expect(screen.getByText(/this page is reconnecting/)).toBeDefined();
+
+  await waitForButton();
+  await press(screen.getByRole('button', { name: 'Stop' }));
+  expect(api.stopReply).toHaveBeenCalledWith('30');
+  act(() => stream('30').onFinished({ status: 'stopped', saved: true }));
+  expect(screen.getByText('Stopped')).toBeDefined();
+});
+
+test('a message that was not sent stays in the field under the notice', async () => {
+  api.createChat.mockResolvedValue(noConnection);
+  await openPage();
+  await sendText('Plan a picnic');
+  expect(screen.getByRole('alert').textContent).toMatch(/^Not sent: no connection/);
+  expect(field().value).toBe('Plan a picnic');
+});
+
+test('a reply whose end was not saved offers a new chat', async () => {
+  await openPage();
+  await sendText('Plan a picnic');
+  act(() => stream('30').onFinished({ status: 'failed', error: 'The disk is full', saved: false }));
+  expect(screen.getByRole('alert').textContent).toMatch(/^The reply could not be saved/);
+
+  await press(within(screen.getByRole('group', { name: 'Messages' })).getByRole('button'));
+  expect(document.location.pathname).toBe('/');
+  expect(shownMessages()).toEqual([]);
+  expect(document.activeElement).toBe(field());
+});
+
+test('a chat that did not load is loaded again by Try again', async () => {
+  api.readChat.mockResolvedValue(noConnection);
+  await openPage('/chats/1');
+  expect(screen.getByText('This chat did not load.')).toBeDefined();
+  api.readChat.mockResolvedValue(ok([message('user', 'Repot the fern')]));
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(shownMessages()).toEqual(['YouRepot the fern']);
+});
+
+test('a missing chat is forgotten as the chat last open', async () => {
+  api.readChat.mockResolvedValue(missing);
+  const page = await openPage('/chats/9');
+  expect(screen.getByText('This chat does not exist.')).toBeDefined();
+  page.unmount();
+  await openPage('/');
+  expect(document.location.pathname).toBe('/');
+});
+
+test('loading the page focuses the message field on a desktop only', async () => {
+  const phone = await openPage('/chats/1');
+  expect(document.activeElement).toBe(document.body);
+  phone.unmount();
+  isDesktop = true;
+  await openPage('/chats/1');
+  expect(document.activeElement).toBe(field());
+});
+
+test('an ended login reloads the page once, with no message, and keeps the text', async () => {
+  const before = await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: 'And the pot?' } });
+  before.unmount();
+
+  // The list and the chat are both refused.
+  api.listChats.mockResolvedValue(loginEnded);
+  api.readChat.mockResolvedValue(loginEnded);
+  const refused = await openPage('/chats/1');
+  expect(reload).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('alert')).toBeNull();
+  refused.unmount();
+
+  api = fakeApi();
+  await openPage();
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(field().value).toBe('And the pot?');
+});
+
+test('an ended login that is still refused after the reload is told in the ledge', async () => {
+  api.listChats.mockResolvedValue(loginEnded);
+  api.readChat.mockResolvedValue(loginEnded);
+  const refused = await openPage('/chats/1');
+  refused.unmount();
+  reload.mockReset();
+
+  await openPage('/chats/1');
+  expect(reload).not.toHaveBeenCalled();
+  expect(loginNotice()).not.toBeNull();
+  // The list says so too, where it would show loading blocks for ever.
+  const list = within(screen.getByRole('navigation', { name: 'Chats' }));
+  expect(list.getByRole('alert').textContent).toBe('The chat list did not load.');
+  await press(screen.getByRole('button', { name: 'Log in again' }));
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+test('the notice of an ended login goes when the text changes or a new try works', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.readChat.mockResolvedValue(loginEnded);
+  await openPage('/chats/1');
+  expect(loginNotice()).not.toBeNull();
+  fireEvent.change(field(), { target: { value: 'And the pot?' } });
+  expect(loginNotice()).toBeNull();
+
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(loginNotice()).not.toBeNull();
+  api.readChat.mockResolvedValue(ok([message('user', 'Repot the fern')]));
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(loginNotice()).toBeNull();
+});
+
+test.each<[string, () => Promise<void>]>([
+  ['another chat', () => press(screen.getByRole('link', { name: /Build a kite/ }))],
+  ['a new chat', () => press(screen.getByText('New chat', { selector: '.frame-new-chat' }))],
+  ['the drawer', () => press(screen.getByRole('button', { name: 'Open the chat list' }))],
+  [
+    'an earlier chat with Back',
+    () => act(async () => void window.dispatchEvent(new PopStateEvent('popstate'))),
+  ],
+])('opening %s takes the notice of an ended login away', async (_name, open) => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.readChat.mockResolvedValue(loginEnded);
+  await openPage('/chats/1');
+  expect(loginNotice()).not.toBeNull();
+  api.readChat.mockResolvedValue(ok([]));
+  await open();
+  expect(loginNotice()).toBeNull();
+});
+
+test('loading the list again takes the notice of an ended login away', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.listChats.mockResolvedValue(loginEnded);
+  await openPage('/chats/1');
+  expect(loginNotice()).not.toBeNull();
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(loginNotice()).not.toBeNull();
+  api.listChats.mockResolvedValue(ok(chats));
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(loginNotice()).toBeNull();
+  expect(title()).toBe('Repot the fern');
+});
+
+test('the rows stay without a failure while an ended login reloads the page', async () => {
+  await openPage('/chats/1');
+  api.listChats.mockResolvedValue(loginEnded);
+  await openDrawer();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getAllByRole('link', { name: /Build a kite/ }).length).toBeGreaterThan(0);
+});
+
+test('only the reply that changed is parsed again', async () => {
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  act(() => stream('30').onText('Water it '));
+  markdown.parsed = [];
+
+  act(() => stream('30').onText('less.'));
+  expect(new Set(markdown.parsed)).toEqual(new Set(['Water it less.']));
+  markdown.parsed = [];
+  fireEvent.change(field(), { target: { value: 'Thank you' } });
+  expect(markdown.parsed).toEqual([]);
+});
+
+test('a reply too costly to draw leaves the page working, and typing does not try it again', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const wideTable = `${'|a'.repeat(100)}|\n${'|-'.repeat(100)}|\n${'|b|\n'.repeat(60)}`;
+  api.readChat.mockResolvedValue(
+    ok([message('assistant', wideTable), message('user', 'And in short?')]),
+  );
+  await openPage('/chats/1');
+  expect(screen.getByText(/too complex to format/)).toBeDefined();
+  expect(shownMessages()).toContain('YouAnd in short?');
+  expect(logged).toHaveBeenCalled();
+  logged.mockClear();
+  markdown.parsed = [];
+
+  await sendText('Only the first row');
+  expect(shownMessages()).toContain('YouOnly the first row');
+  expect(markdown.parsed).toEqual([]);
+  expect(logged).not.toHaveBeenCalled();
 });

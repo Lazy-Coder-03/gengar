@@ -1035,6 +1035,52 @@ test('a stream whose events cannot be read ends without the reason', async () =>
   expect(listeners.size).toBe(0);
 });
 
+databaseTest('no answer of the routes is kept or read as another type', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { app } = open();
+  const chatId = await createChat(app);
+  const replyId = await send(app, chatId);
+  await untilFinished(replyId);
+  const answers = [
+    [200, await app.inject('/api/chats')],
+    [200, await app.inject(`/api/chats/${chatId}`)],
+    [200, await app.inject(`/api/replies/${replyId}/events`)],
+    [201, await post(app, '/api/chats')],
+    [202, await post(app, `/api/chats/${chatId}/messages`, { text: 'Again', sendId: 'send-2' })],
+    [400, await app.inject('/api/chats/x')],
+    [403, await app.inject({ method: 'POST', url: '/api/chats' })],
+    [404, await app.inject('/api/chats/999')],
+    [409, await post(app, `/api/replies/${replyId}/stop`)],
+  ] as const;
+  store.listChats = async () => {
+    throw new Error('The database is gone');
+  };
+  for (const [status, answer] of [...answers, [500, await app.inject('/api/chats')] as const]) {
+    expect(answer.statusCode).toBe(status);
+    expect(answer.headers).toMatchObject({
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+  }
+});
+
+test('a login refused on the routes is not kept either', async () => {
+  const app = buildApp(access, keys);
+  addChatRoutes(app, {
+    store: {} as Store,
+    replies: { stopAll: async () => {} } as Replies,
+    credit: enoughCredit,
+    whyAgentCannotSend: () => undefined,
+  });
+  apps.push(app);
+  const answer = await app.inject('/api/chats');
+  expect(answer.statusCode).toBe(401);
+  expect(answer.headers).toMatchObject({
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+});
+
 databaseTest('a message is asked of the model and effort it names', async () => {
   const model = createScriptedModel();
   const { app } = open(model);
