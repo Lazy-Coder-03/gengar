@@ -144,6 +144,41 @@ test('sendMessage sends the text and its sendId as JSON', async () => {
   });
 });
 
+test('allowing gives the new reply', async () => {
+  answerWith(202, { replyId: '3' });
+  expect(await createApi().decideCommand('5', 'allow')).toEqual({ ok: true, value: '3' });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/commands/5/decision');
+  expect(options).toMatchObject({
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(options?.body).toBe('{"decision":"allow"}');
+  expect(Object.fromEntries(headers)).toEqual({
+    'content-type': 'application/json',
+    'x-requested-with': 'XMLHttpRequest',
+  });
+});
+
+test('denying has no body to read', async () => {
+  answerWith(204);
+  expect(await createApi().decideCommand('5', 'deny')).toEqual({ ok: true, value: undefined });
+  const { address, options } = sentRequest();
+  expect(address).toBe('/api/commands/5/decision');
+  expect(options?.body).toBe('{"decision":"deny"}');
+});
+
+test.each(['allow', 'deny'] as const)('a decision that is refused: %s', async (decision) => {
+  const sentence = 'This command no longer waits for a decision';
+  answerWith(409, { error: sentence });
+  expect(await createApi().decideCommand('5', decision)).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 409, sentence },
+  });
+});
+
 test('a 401 means the login ended', async () => {
   answerWith(401, { error: 'Login needed' });
   expect(await createApi().listChats()).toEqual({ ok: false, failure: { kind: 'login-ended' } });
@@ -222,6 +257,7 @@ test.each([
   ['readChat', 200, { messages: null }],
   ['createChat', 201, {}],
   ['sendMessage', 202, {}],
+  ['decideCommand', 202, {}],
 ] as const)('%s refuses a %i answer with the body %j', async (name, status, body) => {
   const api = createApi();
   const calls = {
@@ -230,6 +266,7 @@ test.each([
     readChat: () => api.readChat('7'),
     createChat: () => api.createChat(),
     sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1'),
+    decideCommand: () => api.decideCommand('5', 'allow'),
   };
   vi.stubGlobal('location', { reload: () => {} });
   reloadOnceForLogin();

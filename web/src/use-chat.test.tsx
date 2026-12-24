@@ -68,6 +68,7 @@ function fakeServer() {
     createChat: fakeRoute<string>(),
     sendMessage: fakeRoute<string>(),
     stopReply: fakeRoute<undefined>(),
+    decideCommand: fakeRoute<string | undefined>(),
   };
 }
 
@@ -107,6 +108,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
           stopReply: server.stopReply.ask,
+          decideCommand: server.decideCommand.ask,
         },
         openReplyStream(replyId, after, listener) {
           const opened: FakeStream = { replyId, after, listener, isClosed: false };
@@ -1544,6 +1546,7 @@ test('what the page does at an ended login is taken from its last drawing', asyn
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
           stopReply: server.stopReply.ask,
+          decideCommand: server.decideCommand.ask,
         },
         openReplyStream: vi.fn(),
         drafts,

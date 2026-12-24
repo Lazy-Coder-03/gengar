@@ -240,6 +240,7 @@ function createTab(chatId?: string): Tab {
       createChat: () => ask('create', createChat),
       sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId), sendId),
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
+      decideCommand: () => Promise.reject(new Error('No test here decides a command')),
     },
     openReplyStream(replyId, _after, listener) {
       const stream = { tab, replyId, listener, isClosed: false, isLost: false };

@@ -54,6 +54,8 @@ export type Failure =
 
 export type Answer<Value> = { ok: true; value: Value } | { ok: false; failure: Failure };
 
+export type Decision = 'allow' | 'deny';
+
 export type Api = {
   checkLogin(): Promise<Answer<undefined>>;
   listChats(): Promise<Answer<ChatSummary[]>>;
@@ -61,6 +63,8 @@ export type Api = {
   createChat(): Promise<Answer<string>>; // the chat id
   sendMessage(chatId: string, text: string, sendId: string): Promise<Answer<string>>; // the reply id
   stopReply(replyId: string): Promise<Answer<undefined>>;
+  // The id of the reply that an allow started, and nothing for a deny.
+  decideCommand(commandId: string, decision: Decision): Promise<Answer<string | undefined>>;
 };
 
 export type ReplyEnd = {
