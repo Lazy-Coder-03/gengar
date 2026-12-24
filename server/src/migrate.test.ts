@@ -49,6 +49,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     '0007_titles.sql',
     '0008_facts.sql',
     '0009_commands.sql',
+    '0010_call_index.sql',
   ]);
   const tables = await tableNames();
   expect(tables).toEqual([
@@ -87,6 +88,7 @@ databaseTest('the session columns are added to chats that already exist', async 
     '0007_titles.sql',
     '0008_facts.sql',
     '0009_commands.sql',
+    '0010_call_index.sql',
   ]);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
@@ -132,6 +134,7 @@ databaseTest('new columns are added to tool calls that already exist', async () 
     '0007_titles.sql',
     '0008_facts.sql',
     '0009_commands.sql',
+    '0010_call_index.sql',
   ]);
   const after = await pool.query('select * from tool_calls order by id');
   const added = { text_position: 0, call_id: null };
