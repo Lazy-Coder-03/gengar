@@ -100,21 +100,21 @@ export function addChatRoutes(
           const replyId = await replies.start({ ...request.body, chatId });
           return reply.code(202).send({ replyId });
         } catch (error) {
-          if (error instanceof ChatNotFoundError) {
-            return reply.code(404).send({ error: 'This chat does not exist' });
-          }
-          if (error instanceof ChatBusyError) {
-            return reply.code(409).send({ error: 'This chat already has a reply running' });
-          }
           if (error instanceof SendIdReusedError) {
             const message = 'This sendId was already used for another message';
             return reply.code(409).send({ error: message });
           }
-          if (error instanceof ShuttingDownError) {
-            return reply.code(503).send({ error: 'The server is shutting down' });
-          }
           throw error;
         }
+      },
+    );
+
+    routes.post<WithId>(
+      '/api/chats/:id/clear',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        await replies.clear(plainId(request.params.id));
+        return reply.code(204).send();
       },
     );
 
@@ -181,6 +181,15 @@ function plainId(id: string): string {
 function sendError(error: FastifyError, _request: FastifyRequest, reply: FastifyReply) {
   if (error.validationContext) {
     return reply.code(400).send({ error: VALIDATION_ERRORS[error.validationContext] });
+  }
+  if (error instanceof ChatNotFoundError) {
+    return reply.code(404).send({ error: 'This chat does not exist' });
+  }
+  if (error instanceof ChatBusyError) {
+    return reply.code(409).send({ error: 'This chat already has a reply running' });
+  }
+  if (error instanceof ShuttingDownError) {
+    return reply.code(503).send({ error: 'The server is shutting down' });
   }
   // Fastify's own refusals, such as a body that is not JSON.
   if (error.statusCode !== undefined && error.statusCode < 500) {

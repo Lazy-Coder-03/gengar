@@ -324,6 +324,52 @@ databaseTest('a chat without a session gives its earlier messages, oldest first'
   expect(fourth).toMatchObject({ sessionId: 'session-1', earlier: [] });
 });
 
+databaseTest('a cleared chat keeps its messages and starts a new session', async () => {
+  const chatId = await store.createChat();
+  const otherChatId = await store.createChat();
+  for (const id of [chatId, otherChatId]) {
+    const replyId = await startReplyIn(id, 'My cat is called Pepper');
+    await store.finishReply({ replyId, status: 'done', session });
+  }
+  await store.clearChat(chatId);
+  await store.clearChat(chatId);
+  const messages = await store.readChat(chatId);
+  expect(messages?.map(({ role, text }) => [role, text])).toEqual([
+    ['user', 'My cat is called Pepper'],
+    ['assistant', ''],
+    ['clear', ''],
+  ]);
+  expect(messages?.[2]).toMatchObject({ status: null, lastEventNumber: null, sendId: null });
+
+  const first = await store.startReply(messageIn(chatId, 'Who is Pepper?'));
+  expect(first).toMatchObject({ sessionId: undefined, earlier: [] });
+  // Without a session, only what came after the marker is told.
+  await store.finishReply({ replyId: first.replyId, status: 'stopped' });
+  const second = await store.startReply(messageIn(chatId, 'And Basil?'));
+  expect(second.earlier).toEqual([{ role: 'user', text: 'Who is Pepper?' }]);
+  // A new session under the old name counts from zero.
+  await store.finishReply({ replyId: second.replyId, status: 'done', session });
+  expect(await readUsage('messages', second.replyId)).toEqual(totals);
+  const other = await store.startReply(messageIn(otherChatId));
+  expect(other.sessionId).toBe('session-1');
+});
+
+databaseTest(
+  'clearing refuses a running reply and an unknown chat, and marks no empty chat',
+  async () => {
+    const chatId = await store.createChat();
+    await store.clearChat(chatId);
+    expect(await store.readChat(chatId)).toEqual([]);
+    const replyId = await startReplyIn(chatId);
+    await expect(store.clearChat(chatId)).rejects.toMatchObject({
+      constructor: ChatBusyError,
+      replyId,
+    });
+    expect(await store.readChat(chatId)).toHaveLength(2);
+    await expect(store.clearChat('999')).rejects.toBeInstanceOf(ChatNotFoundError);
+  },
+);
+
 databaseTest('the earlier messages are the last 100,000 characters', async () => {
   const chatId = await store.createChat();
   const long = `${'a'.repeat(50_000)}${'\u{1F600}'.repeat(60_000)}`;
