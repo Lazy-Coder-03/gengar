@@ -34,7 +34,7 @@ everything outside the markers.
 - `tsconfig.base.json` — TypeScript options shared by the workspaces
 - `vitest.config.ts` — the Vitest projects that run the tests
 - `vocabulary.md` — one term per concept for the docs
-- `web/` — the browser page, which shows only its heading so far
+- `web/` — the chat page: its parts, their styles and tests
 <!-- idleflow:end -->
 
 ## Run it
