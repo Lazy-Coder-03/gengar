@@ -128,10 +128,14 @@ test('markup in an input and a result is text', () => {
 
 test('Show all reads only what was cut', async () => {
   readStep.mockResolvedValue(whole({ command: lines('ls') }, lines('leek')));
-  const { unmount } = render(details(step('Bash', { command: lines('ls') })));
+  const { unmount } = render(
+    details(step('Bash', { command: lines('ls') }, { result: lines('leek') })),
+  );
   await press(button(0));
   expect(button(0).textContent).toBe('Show less');
   expect(parts()[1]).toBe(`[${lines('ls')}]`);
+  await press(button(1));
+  expect(parts()[3]).toBe(`[${lines('leek')}]`);
   expect(readStep).not.toHaveBeenCalled();
   unmount();
 
@@ -195,6 +199,14 @@ test('a failed read can be tried again', async () => {
   expect(readStep).toHaveBeenCalledTimes(4);
 });
 
+test('a failed read is told under the text that was asked for alone', async () => {
+  readStep.mockResolvedValue({ ok: false, failure: { kind: 'no-connection' } });
+  const cut = { inputText: '{"command":"l', isInputCut: true, result: 'le', isResultCut: true };
+  render(details(step('Bash', {}, cut)));
+  await press(button(1));
+  expect(parts()).toEqual(['Input', '[{"command":"l]', 'Result', '[le]', expect.any(String)]);
+});
+
 test('Show all of the input while the step runs, then of the result once it has ended', async () => {
   const cutInput = { inputText: '{"command":"l', isInputCut: true };
   const runs = step('Bash', {}, { ...cutInput, status: 'running', result: null });
@@ -207,8 +219,16 @@ test('Show all of the input while the step runs, then of the result once it has 
   rerender(details({ ...runs, status: 'done', result: 'le', isResultCut: true }));
   // What the owner opened stays open.
   expect(parts()).toEqual([...input, '[le]']);
-  readStep.mockResolvedValueOnce(whole({ command: 'ls notes' }, 'leeks'));
+  let answer = (_: Answer<WholeToolCall>) => {};
+  readStep.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
   await press(button(1));
+  // The input that is there already stays meanwhile.
+  expect(parts()).toEqual([...input, '[le]']);
+  await act(async () => answer(whole({ command: 'ls notes' }, 'leeks')));
   expect(parts()).toEqual([...input, '[leeks]']);
   expect(readStep).toHaveBeenCalledTimes(2);
 

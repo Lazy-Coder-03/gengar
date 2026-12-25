@@ -458,6 +458,15 @@ test('an opened line ends its run', () => {
   expect(wordsOfLines()).toEqual([...lines, '4\u00A0steps']);
 });
 
+test('the lines tell the list whether their reply runs', () => {
+  const isRunning = () => document.querySelector('.reply-steps[data-running]') !== null;
+  const toolCalls = [otherStep('4', 'Read')];
+  const { rerender } = render(showSteps(toolCalls));
+  expect(isRunning()).toBe(true);
+  rerender(page([reply('', { toolCalls })]));
+  expect(isRunning()).toBe(false);
+});
+
 test('a read keeps what was opened', async () => {
   const steps = [otherStep('4', 'Read', 'running'), otherStep('5', 'Read', 'running')];
   const { rerender } = render(showSteps(steps));

@@ -1231,6 +1231,10 @@ test('Show all of a text block stays where it was', async () => {
 
 test('a list whose opened part is closed again at its end follows', () => {
   openAtEnd({ hasStep: true });
+  // An earlier scroll up is over once the owner is back at the end.
+  ownerScrollsTo(500);
+  ownerScrollsTo(end());
+  textArrives(-100);
   const line = screen.getByRole('button', { name: 'Read a file' });
   fireEvent.click(line);
   textArrives(200);
@@ -1257,6 +1261,16 @@ test.each<[string, () => void]>([
   expect(latestShows()).toBe(true);
 
   // The owner's own scroll to the end does.
+  ownerScrollsTo(end());
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
+test("the owner's scroll to the end counts also where contents are lower than before", () => {
+  openAtEnd();
+  ownerScrollsTo(end() - 80);
+  textArrives(-88);
+  textArrives(60);
   ownerScrollsTo(end());
   textArrives();
   expect(list().scrollTop).toBe(end());
