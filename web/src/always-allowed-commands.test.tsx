@@ -4,21 +4,20 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { AlwaysAllowedCommands } from './always-allowed-commands.tsx';
 import type { AlwaysAllowedCommand, Answer, Api } from './types.ts';
 import { type AlwaysAllowedList, useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
+import {
+  alreadyRemoved,
+  done,
+  loginEnded,
+  noConnection,
+  refused,
+} from './use-always-allowed-commands-test-answers.ts';
 
 const NOW = new Date(2026, 11, 25, 18, 0);
 const PAUSE_MILLISECONDS = 400;
 const ROW_HEIGHT = 20;
 const scrollIntoView = vi.fn();
 
-const done = { ok: true, value: undefined } as const;
-const noConnection = { ok: false, failure: { kind: 'no-connection' } } as const;
-const loginEnded = { ok: false, failure: { kind: 'login-ended' } } as const;
-const alreadyRemoved = refused(404, 'This always allowed command does not exist');
 const notAllowed = refused(403, 'This account is not allowed');
-
-function refused(status: number, sentence: string) {
-  return { ok: false, failure: { kind: 'refused', status, sentence } } as const;
-}
 
 // Three entries as the server gives them, oldest first.
 const oldest = entry('1', 'rm one.txt', new Date(2025, 2, 3, 12, 0));
@@ -123,12 +122,25 @@ function pass(milliseconds: number) {
   act(() => void vi.advanceTimersByTime(milliseconds));
 }
 
+// The time runs from the picture, which comes with the next frame.
+function paint() {
+  act(() => {
+    vi.advanceTimersToNextFrame();
+    vi.advanceTimersByTime(1);
+  });
+}
+
+function passThePause() {
+  paint();
+  pass(PAUSE_MILLISECONDS);
+}
+
 /** The view with these entries, long enough after they came for a press to count. */
 async function setUpWith(...entries: AlwaysAllowedCommand[]) {
   const view = setUp();
   view.read();
   await view.answerRead(0, { ok: true, value: entries });
-  pass(PAUSE_MILLISECONDS);
+  passThePause();
   return view;
 }
 
@@ -272,7 +284,8 @@ test('a list that did not load can be tried again', async () => {
 });
 
 test('a reload for a login shows no failure', async () => {
-  const { container, reloadForLogin, read, answerRead, answerRemoval } = await setUpWith(newest);
+  const view = await setUpWith(newest);
+  const { container, reloadForLogin, read, answerRead, answerRemoval } = view;
   fireEvent.click(button('Remove rm three.txt'));
   await answerRemoval(0, loginEnded);
   expect(statusLine()).toBe('Not removed. Your login has ended.');
@@ -281,6 +294,9 @@ test('a reload for a login shows no failure', async () => {
   expect(screen.queryByText('Not removed. Your login has ended.')).toBeNull();
   // Nothing says that it was removed, and nothing offers another try while the page goes.
   expect(button('Removing rm three.txt').getAttribute('aria-disabled')).toBe('true');
+  passThePause();
+  fireEvent.click(button('Removing rm three.txt'));
+  expect(view.removeAlwaysAllowedCommand).toHaveBeenCalledTimes(1);
 
   read();
   await answerRead(1, loginEnded);
@@ -304,7 +320,7 @@ test('Removing keeps the focus and takes no press', async () => {
 });
 
 test('a removed entry is announced once', async () => {
-  const { read, close, open, answerRead, answerRemoval } = await setUpWith(oldest, middle, newest);
+  const { close, open, answerRead, answerRemoval } = await setUpWith(oldest, middle, newest);
   fireEvent.click(button('Remove rm three.txt'));
   fireEvent.click(button('Remove rm two.txt'));
   await answerRemoval(0, done);
@@ -317,7 +333,6 @@ test('a removed entry is announced once', async () => {
   const secondWord = screen.getByRole('status').firstElementChild;
   expect(secondWord?.textContent).toBe('Removed');
   expect(secondWord).not.toBe(word);
-  read();
   await answerRead(1, listOf());
   expect(screen.getByRole('status').firstElementChild).toBe(secondWord);
 
@@ -335,7 +350,7 @@ test('the focus moves on from a removed entry', async () => {
   expect(document.activeElement).toBe(button('Remove rm one.txt'));
 
   // The last one has none after it.
-  pass(PAUSE_MILLISECONDS);
+  passThePause();
   fireEvent.click(button('Remove rm one.txt'));
   await answerRemoval(1, done);
   expect(document.activeElement).toBe(button('Remove rm three.txt'));
@@ -375,10 +390,11 @@ test('the focus goes to the heading when the whole list goes', async () => {
   expect(document.activeElement).toBe(heading);
 });
 
-/** Remove of the oldest entry counts from the 400th millisecond on. */
+/** Remove of the oldest entry counts from the 400th millisecond after the picture on. */
 function expectPauseOf(remove: ReturnType<typeof vi.fn>) {
   const before = remove.mock.calls.length;
   fireEvent.click(button('Remove rm one.txt'));
+  paint();
   pass(PAUSE_MILLISECONDS - 1);
   fireEvent.click(button('Remove rm one.txt'));
   expect(remove).toHaveBeenCalledTimes(before);
@@ -424,6 +440,30 @@ test('Remove takes no press just after the view opened or first showed the list'
   expectPauseOf(removeAlwaysAllowedCommand);
 });
 
+/** A press that the browser handles so late that the 400 ms would be over. */
+function pressLate(name: string) {
+  const now = performance.now() + 500;
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(now);
+  fireEvent.click(button(name));
+  clock.mockRestore();
+}
+
+test('no press on Remove counts before the changed list is painted', async () => {
+  const view = await setUpWith(oldest, middle, newest);
+  fireEvent.click(button('Remove rm three.txt'));
+  fireEvent.click(button('Remove rm two.txt'));
+  await view.answerRemoval(0, done);
+  pressLate('Remove rm one.txt');
+
+  // The second change comes between the frame of the first and its picture.
+  act(() => void vi.advanceTimersToNextFrame());
+  await view.answerRemoval(1, done);
+  pass(1);
+  pressLate('Remove rm one.txt');
+  expect(view.removeAlwaysAllowedCommand.mock.calls).toEqual([['3'], ['2']]);
+  expectPauseOf(view.removeAlwaysAllowedCommand);
+});
+
 test('a read that changes nothing holds back no press', async () => {
   const { read, answerRead, removeAlwaysAllowedCommand } = await setUpWith(oldest, newest);
   read();
@@ -441,12 +481,12 @@ test('nor after a failure or an opened box', async () => {
   await answerRemoval(1, notAllowed);
 
   // A press on another entry takes its failure away.
-  pass(PAUSE_MILLISECONDS);
+  passThePause();
   fireEvent.click(button('Remove rm two.txt'));
   expectPauseOf(removeAlwaysAllowedCommand);
   await answerRemoval(3, notAllowed);
 
-  pass(PAUSE_MILLISECONDS);
+  passThePause();
   fireEvent.click(button('Show the whole command'));
   expectPauseOf(removeAlwaysAllowedCommand);
 });

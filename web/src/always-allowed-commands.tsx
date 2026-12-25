@@ -137,14 +137,28 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
     wholeIds,
     entries.map(({ entry, failure }) => [entry.id, failure]),
   ]);
-  const placesChangedAt = useRef(Number.NEGATIVE_INFINITY);
+  const placesChangedAt = useRef(Number.POSITIVE_INFINITY);
+  // A long command can take longer than the pause to be drawn. Until the picture shows the change no
+  // press counts, and the pause runs from there: the timer runs after the frame was painted.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the time is that of the change
   useLayoutEffect(() => {
-    placesChangedAt.current = performance.now();
+    placesChangedAt.current = Number.POSITIVE_INFINITY;
+    let timer: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => {
+        placesChangedAt.current = performance.now();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
   }, [places]);
 
   function remove(id: string) {
-    if (!isPressTooSoonAfter(placesChangedAt.current)) void list.remove(id);
+    // While the page loads anew, a removal that failed is drawn as one that is still on its way.
+    if (isReloading || isPressTooSoonAfter(placesChangedAt.current)) return;
+    void list.remove(id);
   }
 
   function retry() {
