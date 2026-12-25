@@ -174,7 +174,6 @@ test('a waiting card shows its parts in order', () => {
   expect(screen.getByRole('heading', { level: 3 }).textContent).toBe(
     'Gengar wants to run a command',
   );
-  expect(screen.getByRole('group', { name: 'Gengar wants to run a command' })).toBeTruthy();
   expect(screen.getByRole('alert').textContent).toBe('Not allowed. The command still waits.');
   expect(screen.getByText('2 of 3').getAttribute('aria-hidden')).toBe('true');
   expect(screen.getByText('Waiting command 2 of 3').className).toBe('visually-hidden');
@@ -421,4 +420,19 @@ test('a first press on a new card counts after the wait', () => {
   expect(isReady('Allow')).toBe(true);
   tap(button('Allow'));
   expect(onDecide.mock.calls).toEqual([['allow']]);
+});
+
+test('the card is named by its heading and its place', () => {
+  const { rerender } = render(card({}, { place: { index: 1, count: 3 } }));
+  const named = (name: string) => screen.getByRole('group', { name });
+  expect(named('Gengar wants to run a command, Waiting command 2 of 3')).toBe(group());
+  expect(group().dataset.commandId).toBe(WAITING.id);
+  // One alone has no place, and one that can never be allowed does not wait.
+  rerender(card());
+  expect(named('Gengar wants to run a command')).toBe(group());
+  rerender(
+    card({ cannotRunMessage: 'Gengar has no sudo helper yet' }, { place: { index: -1, count: 2 } }),
+  );
+  expect(named('Gengar wanted to run a command')).toBe(group());
+  expect(group().dataset.commandId).toBeUndefined();
 });

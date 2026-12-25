@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { EXPLANATION_GREW } from './explanation.tsx';
 import { BROUGHT_INTO_VIEW } from './use-counted-press.ts';
+import { WaitingStrip } from './waiting-strip.tsx';
 import './message-list.css';
 
 // Closer to the end than this counts as being at it.
@@ -18,6 +19,8 @@ const GLIDE_MILLISECONDS = 80;
 const OPENS_A_PART = '.command-box-show-whole, .text-block-button, [aria-expanded]';
 // The same buttons while a press on them closes that part again.
 const CLOSES_A_PART = '.text-block-button[data-whole="true"], [aria-expanded="true"]';
+// So far under the top of the list stands the frame of a card that was asked for.
+const CARD_BELOW_TOP_PIXELS = 16;
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 // What the list remembers about the chat on screen between renders.
@@ -42,6 +45,8 @@ type Position = {
   seenViewHeight: number;
   // The width of the list when it last took room at its end.
   keptAtWidth: number;
+  // Whether the strip for waiting commands took its height from the view at the last render.
+  hasStrip: boolean;
   // Where it went to keep the place of what is read. The scroll event of that is still to come.
   movedItselfTo?: number;
 };
@@ -60,6 +65,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     seenContentsHeight: 0,
     seenViewHeight: 0,
     keptAtWidth: 0,
+    hasStrip: false,
   };
 }
 
@@ -328,14 +334,18 @@ function isRunning(contents: HTMLElement) {
   return contents.querySelector('.reply-steps[data-running]') !== null;
 }
 
+function roomBelowMessages(contents: HTMLElement) {
+  const { bottom } = contents.getBoundingClientRect();
+  return bottom - (contents.lastElementChild?.getBoundingClientRect().bottom ?? bottom);
+}
+
 // Lines of steps that become one would let the text above them drop. While their reply runs, the
 // contents stay as high as they were at the end, and what comes next fills the room. What is left of
 // it when the reply ends stays, or the last words would drop just as they are read. In another width
 // the text has another height, and keeps no place.
 function keepRoomAtEnd(list: HTMLElement, contents: HTMLElement, position: Position) {
-  const { bottom, height } = contents.getBoundingClientRect();
-  const lastMessage = contents.lastElementChild?.getBoundingClientRect();
-  const room = bottom - (lastMessage?.bottom ?? bottom);
+  const { height } = contents.getBoundingClientRect();
+  const room = roomBelowMessages(contents);
   const hasNewWidth = contents.style.minHeight !== '' && list.clientWidth !== position.keptAtWidth;
   if (hasNewWidth || height <= list.clientHeight || room > list.clientHeight / 2) {
     contents.style.minHeight = '';
@@ -345,6 +355,37 @@ function keepRoomAtEnd(list: HTMLElement, contents: HTMLElement, position: Posit
     contents.style.minHeight = `${height}px`;
     position.keptAtWidth = list.clientWidth;
   }
+}
+
+// The strip takes its height from the view and gives it back, and the text that is read stays where
+// it is. Where less than that lies below, the browser has led the list to its end by now, so it goes
+// back, and the contents keep the room for that. A list that follows its end goes along instead.
+function keepPlaceForStrip(list: HTMLElement, contents: HTMLElement, position: Position) {
+  if (position.isFollowing && position.heldBy.size === 0) return;
+  // Anywhere else than at the end the owner has scrolled, and the event of it has not yet arrived.
+  const wasLed = pixelsBelow(list) <= 1 && placeOf(list) < position.lastScrollTop;
+  const top = wasLed ? position.lastScrollTop : placeOf(list);
+  const keptBefore = Number.parseFloat(contents.style.minHeight || '0');
+  contents.style.minHeight = '';
+  const { height } = contents.getBoundingClientRect();
+  const needed = Math.max(top + list.getBoundingClientRect().height, keptBefore);
+  if (needed > height) {
+    // More than half a view would be taken away again.
+    const most = Math.floor(height - roomBelowMessages(contents) + list.clientHeight / 2);
+    contents.style.minHeight = `${Math.min(needed, most)}px`;
+    position.keptAtWidth = list.clientWidth;
+  }
+  scrollList(list, position, top);
+}
+
+// The page goes to a card, and not to the end, so the text that comes must not push the card away.
+function placeAtTop(frame: Element, list: HTMLElement, position: Position) {
+  stopGlide(position);
+  position.isFollowing = false;
+  position.followsOnceClosed = false;
+  const belowTop = frame.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  const distance = belowTop - CARD_BELOW_TOP_PIXELS;
+  if (Math.abs(distance) >= 1) scrollList(list, position, placeOf(list) + distance);
 }
 
 // Once the reply has ended, the owner's scroll gives the room back, but for the part of it that is on
@@ -383,13 +424,22 @@ function isAwayFromEnd(list: HTMLElement, position: Position) {
   return !position.isFollowing && pixelsBelow(list) > AT_END_PIXELS;
 }
 
-type MessageListProps = { chatKey: string; sentCount: number; children: ReactNode };
+type MessageListProps = {
+  chatKey: string;
+  sentCount: number;
+  // The commands that wait for a decision, in the order of the chat.
+  waitingCommandIds: string[];
+  children: ReactNode;
+};
 
 // The one scrolling box of the chat.
-export function MessageList({ chatKey, sentCount, children }: MessageListProps) {
+export function MessageList(props: MessageListProps) {
+  const { chatKey, sentCount, waitingCommandIds, children } = props;
+  const hasStrip = waitingCommandIds.length > 0;
   const listRef = useRef<HTMLDivElement>(null);
   const contentsRef = useRef<HTMLDivElement>(null);
   const positionRef = useRef(unopened(chatKey, sentCount));
+  const lastShownCommandId = useRef('');
   const [isAway, setIsAway] = useState(false);
 
   // After every render and before the browser paints, as the messages may just have arrived.
@@ -401,6 +451,11 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
       positionRef.current = unopened(chatKey, sentCount, positionRef.current.heldBy);
     }
     const position = positionRef.current;
+    const hasStripChanged = position.isOpened && hasStrip !== position.hasStrip;
+    if (hasStripChanged && contentsRef.current) {
+      keepPlaceForStrip(list, contentsRef.current, position);
+    }
+    position.hasStrip = hasStrip;
     if (sentCount > position.sentCount) {
       position.isOpened = true;
       // What was sent stands where the room was.
@@ -519,6 +574,22 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
     setIsAway(false);
   }
 
+  function showWaitingCommand() {
+    const list = listRef.current;
+    if (!list) return;
+    // One that no longer waits, or was the last, is followed by the first.
+    const next = waitingCommandIds.indexOf(lastShownCommandId.current) + 1;
+    const id = waitingCommandIds[next] ?? waitingCommandIds[0];
+    const cards = [...list.querySelectorAll<HTMLElement>('[data-command-id]')];
+    const card = cards.find(({ dataset }) => dataset.commandId === id);
+    if (!id || !card) return;
+    lastShownCommandId.current = id;
+    placeAtTop(card.closest('.reply-card') ?? card, list, positionRef.current);
+    // The ring answers a tap too, also when nothing has moved.
+    card.focus({ preventScroll: true, focusVisible: true });
+    setIsAway(isAwayFromEnd(list, positionRef.current));
+  }
+
   return (
     <div className="message-list-area">
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for form controls */}
@@ -536,14 +607,12 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
           {children}
         </div>
       </div>
-      <button
-        type="button"
-        className="quiet-button message-list-latest"
-        data-shown={isAway}
-        onClick={goToLatest}
-      >
-        Go to latest
-      </button>
+      <WaitingStrip
+        isShown={hasStrip}
+        isAway={isAway}
+        onShowWaiting={showWaitingCommand}
+        onGoToLatest={goToLatest}
+      />
     </div>
   );
 }

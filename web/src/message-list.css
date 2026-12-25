@@ -1,4 +1,4 @@
-/* Holds "Go to latest" over the bottom of the list, right above the ledge. */
+/* Holds "Go to latest" over the bottom of the list, right above the ledge, or the strip there. */
 .message-list-area {
   position: relative;
   display: flex;
@@ -33,6 +33,11 @@
 /* The list cuts off what reaches past it, so the ring is drawn inside. */
 .message-list:focus-visible {
   outline-offset: -2px;
+}
+
+/* With the strip, "Go to latest" stands in that and covers nothing. */
+.message-list-area:has(.waiting-strip[data-shown="true"]) .message-list {
+  scroll-padding-bottom: var(--space-12);
 }
 
 /* At least as tall as the view, so the new chat's sentence can sit at the bottom. */

@@ -785,7 +785,7 @@ function renderReadyInList(place: { left: number; top: number }) {
     Reflect.deleteProperty(prototype, 'scrollTop');
   });
   render(
-    <MessageList chatKey="one" sentCount={0}>
+    <MessageList chatKey="one" sentCount={0} waitingCommandIds={[]}>
       <article className="decision-buttons">
         <PressButton canPress={true} />
       </article>
@@ -890,4 +890,51 @@ test('a button that is gone stops watching', () => {
   const signals = ours.map(([, , options]) => (options as AddEventListenerOptions).signal);
   expect(signals.length).toBeGreaterThan(0);
   expect(signals.every((signal) => signal?.aborted)).toBe(true);
+});
+
+// The strip takes 60 px from the view, or gives them back, and the browser tells of that.
+function strip(isShown: boolean) {
+  const { rerender } = render(inList(!isShown));
+  wait(800);
+  expect(isReady()).toBe(true);
+  return () => rerender(inList(isShown));
+}
+
+function inList(hasStrip: boolean) {
+  return (
+    <MessageList chatKey="one" sentCount={0} waitingCommandIds={hasStrip ? ['5'] : []}>
+      <article className="decision-buttons">
+        <PressButton canPress={true} />
+      </article>
+    </MessageList>
+  );
+}
+
+function tellOfSize() {
+  act(() => {
+    for (const { callback } of FakeResizeObserver.live) callback();
+  });
+}
+
+test.each([
+  ['comes', true],
+  ['goes', false],
+])('the strip leaves a button that stood still ready: it %s', async (_, isShown) => {
+  const draw = strip(isShown);
+  await act(async () => draw());
+  tellOfSize();
+  expect(isReady()).toBe(true);
+  tap();
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['comes', true, -60],
+  ['goes', false, 60],
+])('a button the strip moved waits again: it %s', async (_, isShown, pixels) => {
+  const draw = strip(isShown);
+  await act(async () => draw());
+  moveContents(pixels);
+  tellOfSize();
+  expectWaitStartedAgain();
 });

@@ -19,15 +19,17 @@ import './command-card.css';
 // Which of the waiting commands of the chat this is. The index counts from 0.
 type Place = { index: number; count: number };
 
+function placeWords({ index, count }: Place) {
+  return `Waiting command ${index + 1} of ${count}`;
+}
+
 function PlaceAmongWaiting({ index, count }: Place) {
   return (
     <span className="command-card-place">
       <span aria-hidden="true">
         {index + 1} of {count}
       </span>
-      <span className="visually-hidden">
-        Waiting command {index + 1} of {count}
-      </span>
+      <span className="visually-hidden">{placeWords({ index, count })}</span>
     </span>
   );
 }
@@ -55,11 +57,13 @@ export function CommandCard(props: CommandCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   // Until the box has been measured, nobody can say that the whole command was seen.
   const [isCommandCut, setIsCommandCut] = useState(true);
-  const headingId = useId();
   const reasonId = useId();
   const warningId = useId();
   const lengthId = useId();
   const kind = cardKind(command);
+  const isOneOfSeveral = kind === 'waiting' && place.count > 1;
+  const heading =
+    kind === 'waiting' ? 'Gengar wants to run a command' : 'Gengar wanted to run a command';
   const limit = timeLimit(command.timeout);
   const hasWarning = hasWords(command.warning);
   // What can never be allowed does not wait for anything.
@@ -85,14 +89,13 @@ export function CommandCard(props: CommandCardProps) {
       ref={cardRef}
       className="command-card"
       role="group"
-      aria-labelledby={headingId}
+      aria-label={isOneOfSeveral ? `${heading}, ${placeWords(place)}` : heading}
+      data-command-id={kind === 'waiting' ? command.id : undefined}
       tabIndex={-1}
     >
       <div className="command-card-top">
-        <h3 id={headingId} className="command-card-heading">
-          {kind === 'waiting' ? 'Gengar wants to run a command' : 'Gengar wanted to run a command'}
-        </h3>
-        {kind === 'waiting' && place.count > 1 && <PlaceAmongWaiting {...place} />}
+        <h3 className="command-card-heading">{heading}</h3>
+        {isOneOfSeveral && <PlaceAmongWaiting {...place} />}
       </div>
       <Explanation
         text={explanation}

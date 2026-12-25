@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { App } from './app.tsx';
 import { createDrafts } from './drafts.ts';
 import type {
@@ -4491,4 +4491,109 @@ test('a command above a clear can still be decided', async () => {
   await press(screen.getAllByRole('button', { name: 'Deny' })[0] as HTMLElement);
   expect(api.decideCommand.mock.calls).toEqual([['5', 'deny']]);
   expect(screen.getAllByRole('button', { name: 'Deny' })).toHaveLength(1);
+});
+
+function strip() {
+  return document.querySelector('.waiting-strip[data-shown="true"]');
+}
+
+/** The card and the strip in each drawing, to tell whether they come and go in the same one. */
+function watchCardAndStrip() {
+  const seen: string[] = [];
+  const look = () => {
+    const card = document.querySelector('.command-card') ? 'card' : 'no card';
+    seen.push(`${card}, ${strip() ? 'strip' : 'no strip'}`);
+  };
+  const observer = new MutationObserver(look);
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+  onTestFinished(() => observer.disconnect());
+  return seen;
+}
+
+test('the strip comes with the first waiting card and goes with the last', async () => {
+  const running = message('assistant', 'I remove it.', { id: '30', status: 'running' });
+  api.readChat.mockResolvedValue(ok([running]));
+  await openPage('/chats/1');
+  expect(strip()).toBeNull();
+  const seen = watchCardAndStrip();
+  const second = { ...waitingCommand, id: '6' };
+  const denied: Partial<Command> = { status: 'denied', decidedAt: createdAt };
+  const show = async (commands: Command[]) => {
+    api.readChat.mockResolvedValue(ok([{ ...running, commands }]));
+    await act(async () => stream('30').onCommandWaiting('5'));
+    await settle();
+  };
+  await show([waitingCommand]);
+  expect(strip()).not.toBeNull();
+  await show([{ ...waitingCommand, ...denied }, second]);
+  expect(strip()).not.toBeNull();
+  await show([
+    { ...waitingCommand, ...denied },
+    { ...second, ...denied },
+  ]);
+  expect(strip()).toBeNull();
+  expect(new Set(seen)).toEqual(new Set(['no card, no strip', 'card, strip']));
+});
+
+test('a pending decision keeps the strip', async () => {
+  api.readChat.mockResolvedValue(ok([replyWithCommand({ explanation: 'It deletes a file.' })]));
+  let answer = (_: Answer<undefined>) => {};
+  api.decideCommand.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  // The answers of the test arrive as they do in every other one.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await openPage('/chats/1');
+  act(() => vi.advanceTimersByTime(800));
+  await press(screen.getByRole('button', { name: 'Deny' }));
+  expect(api.decideCommand.mock.calls).toEqual([['5', 'deny']]);
+  expect(strip()).not.toBeNull();
+  const denied = replyWithCommand({ status: 'denied', decidedAt: createdAt });
+  api.readChat.mockResolvedValue(ok([denied]));
+  answer(ok(undefined));
+  await settle();
+  expect(strip()).toBeNull();
+});
+
+test('a command that cannot run, a loading chat and a gone chat have no strip', async () => {
+  let load = (_: Answer<ChatMessage[]>) => {};
+  api.readChat.mockReturnValue(
+    new Promise((resolve) => {
+      load = resolve;
+    }),
+  );
+  await openPage('/chats/1');
+  expect(strip()).toBeNull();
+  load(ok([replyWithCommand({ cannotRunMessage: 'Gengar has no sudo helper yet' })]));
+  await settle();
+  expect(screen.getByRole('group', { name: 'Gengar wanted to run a command' })).toBeDefined();
+  expect(strip()).toBeNull();
+
+  const lookAgain = async () => {
+    fireEvent(document, new Event('visibilitychange'));
+    await settle();
+  };
+  api.readChat.mockResolvedValue(ok([replyWithCommand()]));
+  await lookAgain();
+  expect(strip()).not.toBeNull();
+  api.readChat.mockResolvedValue(missing);
+  await lookAgain();
+  expect(screen.getAllByText('This chat was deleted.').length).toBeGreaterThan(0);
+  expect(strip()).toBeNull();
+});
+
+test('Show waiting command leads to the cards in the order of the chat', async () => {
+  const commands = [waitingCommand, { ...waitingCommand, id: '3' }];
+  api.readChat.mockResolvedValue(ok([message('assistant', 'Two.', { id: '30', commands })]));
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await openPage('/chats/1');
+  act(() => vi.advanceTimersByTime(400));
+  const show = screen.getByRole('button', { name: 'Show waiting command' });
+  const cards = screen.getAllByRole('group', { name: /^Gengar wants to run a command, / });
+  for (const card of [...cards, cards[0]]) {
+    fireEvent.click(show);
+    expect(document.activeElement).toBe(card);
+  }
 });
