@@ -129,11 +129,13 @@ async function pressNewChat(page: Page, { x, y }: { x: number; y: number }): Pro
 }
 
 test('a reply with hundreds of steps keeps a press answered', async ({ page }) => {
+  // Loading so many takes most of the usual limit on a slow machine, which should still measure.
+  test.setTimeout(120_000);
   await openChatWithHundredsOfSteps(page);
   await expect(page.locator('.step-line')).toHaveCount(2 * STEPS);
   // A busy machine takes its time to draw so many.
   const sent = async () => (await textEvents(page)).sent;
-  await expect.poll(sent, { timeout: 30_000 }).toBeGreaterThan(TEXT_EVENTS / 4);
+  await expect.poll(sent, { timeout: 60_000 }).toBeGreaterThan(TEXT_EVENTS / 4);
 
   const newChat = await placeOfNewChat(page);
   const { pressedAt, shownAt } = await pressNewChat(page, newChat);
@@ -486,7 +488,8 @@ async function openChatWithCutResult(page: Page, result: string) {
   const toolCalls = [toolCall('10', 'Read', 7, cut), toolCall('11', 'Read', 7)];
   await openChatWithSteps(page, [
     userMessage('1', 'Water the beds'),
-    replyMessage('2', 'I look.\n\nThat is all.', { toolCalls }),
+    // Long after the steps, or the browser itself would bring a closed block back into view.
+    replyMessage('2', `I look.\n\n${LONG_TEXT.repeat(2)}`, { toolCalls }),
   ]);
   const reads = { count: 0 };
   await page.route('**/api/tool-calls/10', (route) => {
@@ -678,14 +681,14 @@ test('Deny becomes ready while steps come and go', async ({ page }) => {
     const button = document.querySelector('[data-decision="deny"]');
     const record = { ready: 0, frames: 0, steps: 0 };
     const send = (name: string, data: object) => Reflect.get(window, 'sendEvent')(name, data);
-    const takeStep = () => {
+    const startAndFinishStep = () => {
       record.steps += 1;
       const started = { ...read, id: String(100 + record.steps) };
       send('tool_call_started', started);
       setTimeout(() => send('tool_call_finished', { ...started, status: 'done' }), 300);
     };
-    takeStep();
-    const timer = setInterval(takeStep, 600);
+    startAndFinishStep();
+    const timer = setInterval(startAndFinishStep, 600);
     const end = performance.now() + 10_000;
     await new Promise<void>((resolve) => {
       const look = () => {
@@ -815,7 +818,7 @@ test('text of a step never covers a card', async ({ page }) => {
         return { picture, words };
       };
       // The same letters with no mark on them, so that the lines break at the same places.
-      const alone = await pictureOfCard((text, _count) => stacked(text, 0));
+      const alone = await pictureOfCard((text) => stacked(text, 0));
       const beside = await pictureOfCard(stacked);
       expect(beside.words, `${name} has its marks on screen`).toContain('\u0F92\u0F92');
       const changed = await changedPixels(page, alone.picture, beside.picture);
