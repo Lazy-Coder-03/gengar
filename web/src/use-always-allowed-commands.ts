@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { failureSentence } from './archived-notice.ts';
+import type { AlwaysAllowedCommand, Api, Failure } from './types.ts';
+import { answerOrLost, isAnswerLost } from './use-chat-deletion.ts';
+
+const NO_SUCH_ENTRY = 'This always allowed command does not exist'; // the server's own sentence
+const ANSWER_LOST =
+  'The server’s answer did not come. The command may already be removed. Press Remove to try again.';
+
+export type Removal = { phase: 'removing' } | { phase: 'failed'; sentence: string };
+
+type LoadedCommands = {
+  status: 'unread' | 'loading' | 'loaded' | 'failed';
+  commands: AlwaysAllowedCommand[]; // newest first
+  removals: Record<string, Removal>; // by the id of the entry
+  // For a status line. A count, so that the same words said twice are heard twice.
+  said: { words: string; count: number };
+};
+
+const UNREAD: LoadedCommands = {
+  status: 'unread',
+  commands: [],
+  removals: {},
+  said: { words: '', count: 0 },
+};
+
+type AlwaysAllowedCommandsOptions = { api: Api; onLoginEnded(): void };
+
+/** The commands that run without asking, from the first read on, and the removal of each. */
+export function useAlwaysAllowedCommands({ api, onLoginEnded }: AlwaysAllowedCommandsOptions) {
+  const [list, setList] = useState(UNREAD);
+  // The list as the presses and answers see it: one can come before the last has rendered.
+  const listRef = useRef(list);
+  const newestRead = useRef(0);
+  // The read that is under way may be from before these were removed.
+  const removedSinceReadBegan = useRef(new Set<string>());
+  const loginEndedRef = useRef(onLoginEnded);
+  useEffect(() => {
+    loginEndedRef.current = onLoginEnded;
+  });
+
+  const change = useCallback((changes: Partial<LoadedCommands>) => {
+    listRef.current = { ...listRef.current, ...changes };
+    setList(listRef.current);
+  }, []);
+
+  const say = useCallback(
+    (words: string) => change({ said: { words, count: listRef.current.said.count + 1 } }),
+    [change],
+  );
+
+  const readList = useCallback(
+    async (isAfterLostAnswer: boolean) => {
+      newestRead.current += 1;
+      const read = newestRead.current;
+      removedSinceReadBegan.current.clear();
+      const answer = await answerOrLost(api.listAlwaysAllowedCommands());
+      // A later read has started, so this answer may be older than what is shown.
+      if (read !== newestRead.current) return;
+
+      if (answer.ok) {
+        const commands = answer.value
+          .filter(({ id }) => !removedSinceReadBegan.current.has(id))
+          .toReversed();
+        const removals = removalsOf(commands, listRef.current.removals);
+        change({ status: 'loaded', commands, removals });
+        return;
+      }
+      // An older list may name a command that is gone or lack one that runs without asking, so it is
+      // not shown. After a lost answer it stays, with the sentence that says what may have changed.
+      const keepsList = isAfterLostAnswer && listRef.current.status === 'loaded';
+      if (!keepsList) change({ status: 'failed', commands: [] });
+      if (answer.failure.kind === 'login-ended') loginEndedRef.current();
+    },
+    [api, change],
+  );
+
+  const read = useCallback(() => {
+    if (listRef.current.status !== 'loaded') change({ status: 'loading' });
+    return readList(false);
+  }, [change, readList]);
+
+  const remove = useCallback(
+    async (id: string) => {
+      const { commands, removals } = listRef.current;
+      if (!isListed(commands, id) || removals[id]?.phase === 'removing') return;
+      change({ removals: { ...removals, [id]: { phase: 'removing' } } });
+      say('');
+
+      const answer = await answerOrLost(api.removeAlwaysAllowedCommand(id));
+      const { [id]: _ended, ...otherRemovals } = listRef.current.removals;
+      if (answer.ok || isAlreadyRemoved(answer.failure)) {
+        removedSinceReadBegan.current.add(id);
+        const left = listRef.current.commands.filter((entry) => entry.id !== id);
+        change({ commands: left, removals: otherRemovals });
+        say('Removed');
+        return;
+      }
+
+      const { failure } = answer;
+      if (failure.kind === 'login-ended') loginEndedRef.current();
+      // A read has shown meanwhile that the entry is gone, so nothing is left to try again.
+      if (listRef.current.status === 'loaded' && !isListed(listRef.current.commands, id)) return;
+      const isLost = isAnswerLost(failure);
+      const sentence = isLost ? ANSWER_LOST : failureSentence('Not removed', failure);
+      change({ removals: { ...otherRemovals, [id]: { phase: 'failed', sentence } } });
+      say(sentence);
+      if (isLost) await readList(true);
+    },
+    [api, change, say, readList],
+  );
+
+  return { ...list, read, remove };
+}
+
+export type AlwaysAllowedList = ReturnType<typeof useAlwaysAllowedCommands>;
+
+function isListed(commands: AlwaysAllowedCommand[], id: string): boolean {
+  return commands.some((entry) => entry.id === id);
+}
+
+/** What is left to tell once the server has said which entries there are. */
+function removalsOf(commands: AlwaysAllowedCommand[], removals: Record<string, Removal>) {
+  const left = Object.entries(removals).filter(([id]) => isListed(commands, id));
+  return Object.fromEntries(left);
+}
+
+/** A 404 with any other sentence comes from something in front of the server and proves nothing. */
+function isAlreadyRemoved(failure: Failure): boolean {
+  if (failure.kind !== 'refused') return false;
+  return failure.status === 404 && failure.sentence === NO_SUCH_ENTRY;
+}
