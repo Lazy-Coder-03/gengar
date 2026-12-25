@@ -14,8 +14,9 @@ function showsRing(button: HTMLElement) {
 }
 
 type WaitingStripProps = {
-  // A command waits for a decision, and there is room for the strip.
-  isShown: boolean;
+  // Where "Show waiting command" is: in the strip, or without room for that over the end of the list,
+  // where "Go to latest" floats otherwise.
+  place: 'strip' | 'floating' | 'nowhere';
   // The list is away from its end, so "Go to latest" shows.
   isAway: boolean;
   onShowWaiting(): void;
@@ -27,7 +28,7 @@ type WaitingStripProps = {
  * without: the decision buttons watch it, and it keeps its focus when it changes place.
  */
 export function WaitingStrip(props: WaitingStripProps) {
-  const { isShown, isAway, onShowWaiting, onGoToLatest } = props;
+  const { place, isAway, onShowWaiting, onGoToLatest } = props;
   const cameAt = useRef(Number.NEGATIVE_INFINITY);
   const latestRef = useRef<HTMLButtonElement>(null);
   const lostFocusRef = useRef<{ showedRing: boolean }>(undefined);
@@ -41,13 +42,16 @@ export function WaitingStrip(props: WaitingStripProps) {
   }, []);
 
   useLayoutEffect(() => {
-    if (isShown) {
-      cameAt.current = performance.now();
-      return;
-    }
     if (lostFocusRef.current) focusMessageList(lostFocusRef.current.showedRing);
     lostFocusRef.current = undefined;
-  }, [isShown]);
+    if (place === 'nowhere') return;
+    const noteChange = () => {
+      cameAt.current = performance.now();
+    };
+    noteChange();
+    // "Go to latest" can come where this button was.
+    return noteChange;
+  }, [place]);
 
   useLayoutEffect(() => {
     const latest = latestRef.current;
@@ -55,7 +59,7 @@ export function WaitingStrip(props: WaitingStripProps) {
     focusMessageList(showsRing(latest));
   }, [isAway]);
 
-  // The strip lies where "Go to latest" floated, so a tap meant for that can still come.
+  // Each comes where the other was, so a tap meant for that can still come.
   function unlessJustCome(act: MouseEventHandler) {
     return (event: MouseEvent) => {
       if (!isPressTooSoonAfter(cameAt.current)) act(event);
@@ -63,13 +67,17 @@ export function WaitingStrip(props: WaitingStripProps) {
   }
 
   return (
-    <div className="waiting-strip" data-shown={isShown}>
+    <div
+      className="waiting-strip"
+      data-shown={place === 'strip'}
+      data-floats={place === 'floating'}
+    >
       <div className="waiting-strip-column">
-        {isShown && (
+        {place !== 'nowhere' && (
           <button
             ref={rememberFocusOnRemoval}
             type="button"
-            className="quiet-button"
+            className="quiet-button waiting-strip-show"
             onClick={unlessJustCome(onShowWaiting)}
           >
             Show waiting command

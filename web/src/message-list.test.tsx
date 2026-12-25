@@ -2329,6 +2329,61 @@ describe('a list in a low area', () => {
     expect(list().scrollTop).toBe(300);
   });
 
+  const waitsFarAbove: Shown = { waiting: { '5': 100 } };
+  const floating = () => screen.queryByRole('button', { name: 'Show waiting command' });
+
+  test('one of the two buttons floats, at the end the way to a command out of sight', () => {
+    areaHeight = 150;
+    openAtEnd(waitsFarAbove);
+    expect([strip(), floating() !== null, latestShows()]).toEqual([null, true, false]);
+    expect(list().scrollTop).toBe(850);
+    ownerScrollsTo(780);
+    expect([floating(), latestShows()]).toEqual([null, true]);
+    ownerScrollsTo(end());
+    expect([floating() !== null, latestShows()]).toEqual([true, false]);
+    // The card ends at 400.
+    contentsHeight = 545;
+    lastMessageBottom = 521;
+    resize();
+    expect([list().scrollTop, floating(), latestShows()]).toEqual([395, null, false]);
+  });
+
+  test('a double tap on the floating button does not lead straight back', () => {
+    areaHeight = 150;
+    openAtEnd({ ...waitsFarAbove, canDecide: true });
+    wait(399);
+    fireEvent.click(showWaiting());
+    expect(focusedCommand()).toBeUndefined();
+    wait(1);
+    fireEvent.click(showWaiting());
+    // Before the browser tells of the scroll.
+    expect([focusedCommand(), floating(), latestShows()]).toEqual(['5', null, true]);
+    wait(399);
+    fireEvent.click(latest());
+    expect(list().scrollTop).toBe(84);
+    wait(1);
+    fireEvent.click(latest());
+    expect([list().scrollTop, floating() !== null, latestShows()]).toEqual([850, true, false]);
+    wait(399);
+    fireEvent.click(showWaiting());
+    expect(list().scrollTop).toBe(850);
+  });
+
+  test('the floating button hands its focus to the list, and keeps it in the strip', () => {
+    areaHeight = 150;
+    openAtEnd(waitsFarAbove);
+    showWaiting().focus();
+    areaHeight = 400;
+    tellOfSize();
+    expect(strip()).not.toBeNull();
+    expect(document.activeElement).toBe(showWaiting());
+    areaHeight = 150;
+    tellOfSize();
+    expect(document.activeElement).toBe(showWaiting());
+    ownerScrollsTo(700);
+    expect(document.activeElement).toBe(list());
+  });
+
   // The browser tells of the new height, or the chat is drawn first, as with text in the message box.
   describe.each(['the browser tells', 'the chat is drawn'])('and %s first', (first) => {
     // Its card has decision buttons, so the list goes to its end at once.

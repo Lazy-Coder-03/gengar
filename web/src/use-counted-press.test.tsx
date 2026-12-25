@@ -50,6 +50,11 @@ beforeEach(() => {
   contentsTop = 0;
   listHeight = LIST_HEIGHT;
   latestPlace = LATEST;
+  // As the stylesheet hides it, but for the fade.
+  const hidden = document.createElement('style');
+  hidden.textContent = '.message-list-latest[data-shown="false"] { visibility: hidden }';
+  document.head.append(hidden);
+  onTestFinished(() => hidden.remove());
   viewport = new FakeViewport();
   onPress.mockReset();
   FakeResizeObserver.live.clear();
@@ -60,7 +65,7 @@ beforeEach(() => {
     this: HTMLElement,
   ) {
     if (this.className === 'message-list') return new DOMRect(0, 0, 390, listHeight);
-    if (this.classList.contains('message-list-latest')) return latestPlace;
+    if (this.matches('.message-list-latest, .waiting-strip-show')) return latestPlace;
     if (this.className === 'message-list-contents') return new DOMRect(0, contentsTop, 390, 2000);
     return new DOMRect(left, top, 104, BUTTON_HEIGHT);
   });
@@ -769,7 +774,7 @@ test('a press of VoiceOver counts', () => {
 });
 
 // The real list, 100 px above its end, so that "Go to latest" shows. It goes 64 px above the end.
-function renderReadyInList(place: { left: number; top: number }) {
+function renderReadyInList(place: { left: number; top: number; waitingCommandIds?: string[] }) {
   const end = 1400;
   let scrollTop = end - 100;
   contentsTop = -scrollTop;
@@ -791,7 +796,7 @@ function renderReadyInList(place: { left: number; top: number }) {
     Reflect.deleteProperty(prototype, 'scrollTop');
   });
   render(
-    <MessageList chatKey="one" sentCount={0} waitingCommandIds={[]}>
+    <MessageList chatKey="one" sentCount={0} waitingCommandIds={place.waitingCommandIds ?? []}>
       <article className="decision-buttons">
         <PressButton canPress={true} />
       </article>
@@ -803,7 +808,7 @@ function renderReadyInList(place: { left: number; top: number }) {
 }
 
 function latest() {
-  return screen.getByRole('button', { name: 'Go to latest' });
+  return document.querySelector('.message-list-latest') as HTMLButtonElement;
 }
 
 function list() {
@@ -1088,4 +1093,21 @@ test('"Go to latest" that hides in the strip leaves a button half under the foot
   expect(latest().dataset.shown).toBe('false');
   fireEvent.transitionEnd(latest());
   expect(isReady()).toBe(true);
+});
+
+test('the floating "Show waiting command" that goes from over the button makes it wait again', async () => {
+  document.documentElement.style.fontSize = '100px';
+  onTestFinished(() => {
+    document.documentElement.style.fontSize = '';
+  });
+  renderReadyInList({ left: 150, top: 300, waitingCommandIds: ['5'] });
+  await scrollListByHand(100);
+  const showWaiting = () => screen.queryByRole('button', { name: 'Show waiting command' });
+  expect(showWaiting()).not.toBeNull();
+  wait(800);
+  expect(isReady()).toBe(true);
+  // A scroll far enough to bring the button under it, and the list away from its end.
+  await scrollListByHand(-340);
+  expect(showWaiting()).toBeNull();
+  expectWaitStartedAgain();
 });

@@ -49,6 +49,8 @@ type Position = {
   seenViewHeight: number;
   // The width of the list when it last took room at its end.
   keptAtWidth: number;
+  // The commands that waited for a decision at the last render.
+  waitingCommandIds: string[];
   // Whether the strip for waiting commands took its height from the view at the last render.
   hasStrip: boolean;
   // The page put a list that does not follow where it stands, and the owner has not scrolled since.
@@ -72,6 +74,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     seenContentsHeight: 0,
     seenViewHeight: 0,
     keptAtWidth: 0,
+    waitingCommandIds: [],
     hasStrip: false,
     wasPutInPlace: false,
   };
@@ -454,8 +457,32 @@ function keepPlaceUnder(
   position.movedItselfTo = position.lastScrollTop;
 }
 
+function cardsOf(list: HTMLElement) {
+  return [...list.querySelectorAll<HTMLElement>('[data-command-id]')];
+}
+
+function frameOf(card: HTMLElement) {
+  return card.closest('.reply-card') ?? card;
+}
+
 function isAwayFromEnd(list: HTMLElement, position: Position) {
   return !position.isFollowing && pixelsBelow(list) > AT_END_PIXELS;
+}
+
+function showsWaitingCard(list: HTMLElement, { waitingCommandIds }: Position) {
+  const { top, bottom } = list.getBoundingClientRect();
+  return cardsOf(list).some((card) => {
+    if (!waitingCommandIds.includes(card.dataset.commandId ?? '')) return false;
+    const place = frameOf(card).getBoundingClientRect();
+    return place.bottom > top && place.top < bottom;
+  });
+}
+
+// Which button leads to what is out of sight. In a low view only this one floats over the list.
+function wayOutOf(list: HTMLElement, position: Position) {
+  if (isAwayFromEnd(list, position)) return 'to latest';
+  const isOutOfSight = position.waitingCommandIds.length > 0 && !showsWaitingCard(list, position);
+  return isOutOfSight ? 'to waiting command' : 'none';
 }
 
 // The height of the area does not change with the strip, so the strip cannot switch to and fro.
@@ -483,7 +510,7 @@ export function MessageList(props: MessageListProps) {
   const contentsRef = useRef<HTMLDivElement>(null);
   const positionRef = useRef(unopened(chatKey, sentCount));
   const lastShownCommandId = useRef('');
-  const [isAway, setIsAway] = useState(false);
+  const [wayOut, setWayOut] = useState<ReturnType<typeof wayOutOf>>('none');
 
   // After every render and before the browser paints, as the messages may just have arrived.
   useLayoutEffect(() => {
@@ -509,6 +536,7 @@ export function MessageList(props: MessageListProps) {
       else keepPlaceInGrownView(list, contentsRef.current, position);
     }
     position.hasStrip = hasStrip;
+    position.waitingCommandIds = waitingCommandIds;
     if (sentCount > position.sentCount) {
       position.isOpened = true;
       // What was sent stands where the room was.
@@ -522,7 +550,7 @@ export function MessageList(props: MessageListProps) {
     }
     position.sentCount = sentCount;
     if (contentsRef.current) keepRoomAtEnd(list, contentsRef.current, position);
-    setIsAway(isAwayFromEnd(list, position));
+    setWayOut(wayOutOf(list, position));
   });
 
   // Before the browser paints, and before the list is moved for its new height.
@@ -552,7 +580,7 @@ export function MessageList(props: MessageListProps) {
       if (position.isFollowing && hasNewSize(list, position)) followNewSize(list, position);
       rememberSize(list, position);
       keepRoomAtEnd(list, contents, position);
-      setIsAway(isAwayFromEnd(list, position));
+      setWayOut(wayOutOf(list, position));
     });
     observer.observe(list);
     observer.observe(contents);
@@ -571,7 +599,7 @@ export function MessageList(props: MessageListProps) {
       // A hidden page is not told that its view grew.
       if (contentsRef.current) keepPlaceInGrownView(list, contentsRef.current, positionRef.current);
       change(list, positionRef.current);
-      setIsAway(isAwayFromEnd(list, positionRef.current));
+      setWayOut(wayOutOf(list, positionRef.current));
     };
     followOwner(list, signal, {
       hold: (pointer) => update((_, position) => hold(list, position, pointer)),
@@ -633,7 +661,7 @@ export function MessageList(props: MessageListProps) {
     if (contentsRef.current && !position.isFollowing && !isOwn) {
       giveRoomBack(list, contentsRef.current, position);
     }
-    setIsAway(isAwayFromEnd(list, position));
+    setWayOut(wayOutOf(list, position));
   }
 
   function goToLatest(event: MouseEvent) {
@@ -643,7 +671,7 @@ export function MessageList(props: MessageListProps) {
     // focus in the message box, where it keeps the keyboard open.
     if (document.activeElement === event.currentTarget) list.focus();
     goToEnd(list, positionRef.current);
-    setIsAway(false);
+    setWayOut(wayOutOf(list, positionRef.current));
   }
 
   function showWaitingCommand() {
@@ -652,14 +680,18 @@ export function MessageList(props: MessageListProps) {
     // One that no longer waits, or was the last, is followed by the first.
     const next = waitingCommandIds.indexOf(lastShownCommandId.current) + 1;
     const id = waitingCommandIds[next] ?? waitingCommandIds[0];
-    const cards = [...list.querySelectorAll<HTMLElement>('[data-command-id]')];
-    const card = cards.find(({ dataset }) => dataset.commandId === id);
+    const card = cardsOf(list).find(({ dataset }) => dataset.commandId === id);
     if (!id || !card) return;
     lastShownCommandId.current = id;
-    placeAtTop(card.closest('.reply-card') ?? card, list, positionRef.current);
+    placeAtTop(frameOf(card), list, positionRef.current);
     // The ring answers a tap too, also when nothing has moved.
     card.focus({ preventScroll: true, focusVisible: true });
+    // A second tap can come before the browser tells of the scroll.
+    setWayOut(wayOutOf(list, positionRef.current));
   }
+
+  const floatsWaiting = hasWaiting && wayOut === 'to waiting command';
+  const placeWithoutStrip = floatsWaiting ? 'floating' : 'nowhere';
 
   return (
     <div ref={areaRef} className="message-list-area">
@@ -679,8 +711,8 @@ export function MessageList(props: MessageListProps) {
         </div>
       </div>
       <WaitingStrip
-        isShown={hasStrip}
-        isAway={isAway}
+        place={hasStrip ? 'strip' : placeWithoutStrip}
+        isAway={wayOut === 'to latest'}
         onShowWaiting={showWaitingCommand}
         onGoToLatest={goToLatest}
       />
