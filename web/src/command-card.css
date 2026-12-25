@@ -76,3 +76,14 @@
 .command-card > .decision-buttons {
   margin-top: var(--space-4);
 }
+
+/* On the frame of the card, also of a decided one: a ring inside it would be a second frame, close to
+   the words. A phone leaves the frame 4 px at each side. */
+.reply-card:has(> [role="group"]:focus-visible) {
+  outline: 2px solid var(--color-link);
+  outline-offset: -1px;
+}
+
+.reply-card > [role="group"]:focus-visible {
+  outline: none;
+}

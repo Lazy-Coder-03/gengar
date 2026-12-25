@@ -41,12 +41,16 @@
   transition: background-color var(--motion-instant);
 }
 
-/* A long text can be left from anywhere in it. The button stands above "Go to latest", as far from
-   the foot of the list as its `scroll-padding-bottom`. */
+/* A long text can be left from anywhere in it. The button stands as far from the foot of the list as
+   its `scroll-padding-bottom`: above "Go to latest", or right above the strip that holds that. */
 .text-block-button[data-whole="true"] {
   position: sticky;
   bottom: calc(2.75rem + 2 * var(--space-12));
   background: var(--color-page);
+}
+
+.message-list-area:has(.waiting-strip[data-shown="true"]) .text-block-button[data-whole="true"] {
+  bottom: var(--space-12);
 }
 
 /* A phone keeps the hover colour after a tap, as if still pressed. */

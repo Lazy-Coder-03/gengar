@@ -1604,7 +1604,8 @@ test('a list follows after the way of the owner to its end alone, in any order o
     }
     unmount();
   }
-});
+  // It draws the list thousands of times, which takes several seconds on a busy machine.
+}, 20_000);
 
 test.each<[string, () => void]>([
   ['the change of size', () => {}],
@@ -1877,6 +1878,73 @@ describe('the strip comes and goes', () => {
     expect(list().scrollTop).toBe(400);
   });
 
+  /** Such as a message box that gets higher and lower again, or a keyboard. */
+  function viewShrinksAndGrowsBack(pixels: number) {
+    viewHeight -= pixels;
+    resize();
+    viewHeight += pixels;
+    fireEvent.scroll(list());
+    resize();
+  }
+
+  test.each([
+    ['the message box', 72],
+    ['a keyboard', 344],
+  ])('%s that goes again does not make the list follow', (_, pixels) => {
+    viewHeight = 700;
+    contentsHeight = 2000;
+    lastMessageBottom = 1976;
+    const rerender = openAbove(30);
+    // The card gets lower as it is decided, so 240 px of room are kept.
+    contentsHeight -= 150;
+    lastMessageBottom -= 150;
+    stripGoes(rerender);
+    resize();
+    const top = list().scrollTop;
+    viewShrinksAndGrowsBack(pixels);
+    expect(list().scrollTop).toBe(top);
+    textArrives(400);
+    expect(list().scrollTop).toBe(top);
+
+    // The owner's own scroll ends that: a view that grows down to the end leads there again.
+    ownerScrollsTo(top - 10);
+    viewHeight = contentsHeight - (top - 10);
+    resize();
+    textArrives();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('a drawing that comes before the browser tells of the grown view keeps the place', () => {
+    viewHeight = 700;
+    contentsHeight = 2000;
+    lastMessageBottom = 1976;
+    const rerender = openAbove(30);
+    contentsHeight -= 150;
+    lastMessageBottom -= 150;
+    stripGoes(rerender);
+    resize();
+    viewHeight = 300;
+    resize();
+    // Such as the message box that gets lower with its text.
+    viewHeight = 700;
+    rerender(view({}));
+    expect(list().scrollTop).toBe(1330);
+  });
+
+  test('a place between two pixels does not make the list follow', () => {
+    const rerender = openAbove(29.6);
+    stripGoes(rerender);
+    // The browser tells heights in whole pixels, so the end lies above the place.
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() =>
+      Math.max(Math.floor(shownHeight()), viewHeight),
+    );
+    resize();
+    viewShrinksAndGrowsBack(72);
+    const top = list().scrollTop;
+    textArrives(400);
+    expect(list().scrollTop).toBe(top);
+  });
+
   test("the owner's next scroll gives the room back", () => {
     const rerender = openAbove(30);
     stripGoes(rerender);
@@ -2080,6 +2148,81 @@ test('the list no longer follows after Show waiting command: nor once an opened 
   pressStep(-200);
   textArrives();
   expect(list().scrollTop).toBe(570);
+});
+
+test('a view that grows after Show waiting command leaves the card where it is', () => {
+  viewHeight = 356;
+  render(view({ waiting: { '5': 502 } }));
+  wait(400);
+  expect(pressShowWaiting()).toEqual(['5', 486]);
+  expect(end() - list().scrollTop).toBe(158);
+  viewHeight += 344;
+  resize();
+  expect(list().scrollTop).toBe(486);
+  textArrives(400);
+  expect(list().scrollTop).toBe(486);
+});
+
+// With a text of 16 px, 12rem are 192 px. Here the list is as high as the area it stands in.
+describe('a list in a low area', () => {
+  const waits: Shown = { waiting: { '5': 900 } };
+  const strip = () => document.querySelector('.waiting-strip[data-shown="true"]');
+
+  beforeEach(() => {
+    document.documentElement.style.fontSize = '16px';
+  });
+  afterEach(() => {
+    document.documentElement.style.fontSize = '';
+  });
+
+  test.each([
+    [191, '16px', false],
+    [192, '16px', true],
+    [383, '32px', false],
+    [384, '32px', true],
+  ])('%d px high with text of %s: strip %s', (height, fontSize, hasStrip) => {
+    document.documentElement.style.fontSize = fontSize;
+    viewHeight = height;
+    render(view(waits));
+    expect(strip() !== null).toBe(hasStrip);
+    // The chat is opened once, with or without it.
+    expect(list().scrollTop).toBe(500);
+    ownerScrollsTo(200);
+    ownerScrollsTo(end());
+    resize();
+    expect(strip() !== null).toBe(hasStrip);
+  });
+
+  test('the strip goes with the height and comes back with it, and the text keeps its place', () => {
+    openAtEnd(waits);
+    wait(400);
+    ownerScrollsTo(570);
+    showWaiting().focus();
+    viewHeight = 150;
+    tellOfSize();
+    expect(strip()).toBeNull();
+    expect(document.activeElement).toBe(list());
+    expect(list().scrollTop).toBe(570);
+    viewHeight = 400;
+    tellOfSize();
+    expect(strip()).not.toBeNull();
+    expect(list().scrollTop).toBe(570);
+    fireEvent.click(showWaiting());
+    expect(focusedCommand()).toBeUndefined();
+    textArrives(400);
+    expect(list().scrollTop).toBe(570);
+  });
+
+  test('a list that follows keeps its end at that change', () => {
+    openAtEnd(waits);
+    for (const height of [150, 400]) {
+      viewHeight = height;
+      tellOfSize();
+      expect(list().scrollTop).toBe(end());
+    }
+    textArrives();
+    expect(list().scrollTop).toBe(end());
+  });
 });
 
 test('Show waiting command ends a glide, and scrolls at once', () => {

@@ -4493,6 +4493,11 @@ test('a command above a clear can still be decided', async () => {
   expect(screen.getAllByRole('button', { name: 'Deny' })).toHaveLength(1);
 });
 
+/** jsdom has no layout, and a list without a height has no strip. */
+function giveTheListAHeight() {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
+}
+
 function strip() {
   return document.querySelector('.waiting-strip[data-shown="true"]');
 }
@@ -4511,6 +4516,7 @@ function watchCardAndStrip() {
 }
 
 test('the strip comes with the first waiting card and goes with the last', async () => {
+  giveTheListAHeight();
   const running = message('assistant', 'I remove it.', { id: '30', status: 'running' });
   api.readChat.mockResolvedValue(ok([running]));
   await openPage('/chats/1');
@@ -4536,6 +4542,7 @@ test('the strip comes with the first waiting card and goes with the last', async
 });
 
 test('a pending decision keeps the strip', async () => {
+  giveTheListAHeight();
   api.readChat.mockResolvedValue(ok([replyWithCommand({ explanation: 'It deletes a file.' })]));
   let answer = (_: Answer<undefined>) => {};
   api.decideCommand.mockReturnValue(
@@ -4558,6 +4565,7 @@ test('a pending decision keeps the strip', async () => {
 });
 
 test('a command that cannot run, a loading chat and a gone chat have no strip', async () => {
+  giveTheListAHeight();
   let load = (_: Answer<ChatMessage[]>) => {};
   api.readChat.mockReturnValue(
     new Promise((resolve) => {
@@ -4585,6 +4593,7 @@ test('a command that cannot run, a loading chat and a gone chat have no strip', 
 });
 
 test('Show waiting command leads to the cards in the order of the chat', async () => {
+  giveTheListAHeight();
   const commands = [waitingCommand, { ...waitingCommand, id: '3' }];
   api.readChat.mockResolvedValue(ok([message('assistant', 'Two.', { id: '30', commands })]));
   vi.useFakeTimers({ shouldAdvanceTime: true });

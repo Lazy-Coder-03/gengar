@@ -89,3 +89,13 @@ test('what was decided is heavier than what came of it, and its warning is quiet
 test('the line of the explanation is 44 px high', () => {
   expect(declared(decided, '.decided-command-explanation-line')).toContain('min-height: 44px;');
 });
+
+// A ring inside the frame would be a second frame, close to the words.
+test('the focus ring of a card is drawn on its own frame', () => {
+  const card = '[role="group"]:focus-visible';
+  expect(declared(waiting, `.reply-card > ${card}`)).toContain('outline: none;');
+  const frame = declared(waiting, `.reply-card:has(> ${card})`);
+  expect(frame).toContain('outline: 2px solid var(--color-link);');
+  // The frame stands 4 px from the edge of a phone.
+  expect(frame).toContain('outline-offset: -1px;');
+});

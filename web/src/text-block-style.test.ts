@@ -60,6 +60,17 @@ test('Show less sticks above Go to latest, on the colour of the page', () => {
   expect(declared('.text-block-button')).not.toContain('sticky');
 });
 
+test('Show less sticks at the foot of the list while the strip holds Go to latest', () => {
+  const list = readFileSync(join(import.meta.dirname, 'message-list.css'), 'utf8');
+  const area = '.message-list-area:has(.waiting-strip[data-shown="true"])';
+  const foot = list
+    .split(`${area} .message-list {`)[1]
+    ?.match(/scroll-padding-bottom: ([^;]+);/)?.[1];
+  expect(foot).toBeDefined();
+  const button = declared(`${area} .text-block-button[data-whole="true"]`);
+  expect(button).toContain(`bottom: ${foot};`);
+});
+
 test('Show less leads back to the label above the block too', () => {
   expect(declared('.text-block-top')).toContain(
     'scroll-margin-top: calc(1.5rem + var(--space-12));',

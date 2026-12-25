@@ -39,6 +39,7 @@ type Server = {
   decisions: unknown[];
   explanation: Promise<string>;
   losesDecisionAnswer: boolean;
+  archivedAt: string | null;
 };
 
 function step(id: string, status: string, textPosition: number) {
@@ -85,10 +86,14 @@ async function openChatWithCommand(page: Page, changes: Partial<typeof COMMAND> 
     decisions: [],
     explanation: Promise.resolve(EXPLANATION),
     losesDecisionAnswer: false,
+    archivedAt: null,
   };
   const { createdAt } = COMMAND;
-  const chats = [{ id: '1', title: null, firstWords: 'Tidy up', createdAt, archivedAt: null }];
-  await page.route('**/api/chats', (route) => route.fulfill({ json: { chats } }));
+  await page.route('**/api/chats', (route) => {
+    const { archivedAt } = server;
+    const chat = { id: '1', title: null, firstWords: 'Tidy up', createdAt, archivedAt };
+    return route.fulfill({ json: { chats: [chat] } });
+  });
   await page.route(`**/api${CHAT}`, (route) =>
     route.fulfill({ json: { messages: messagesOf(server) } }),
   );
@@ -402,6 +407,12 @@ function latest(page: Page) {
   return page.locator('.message-list-latest');
 }
 
+async function doubleText(page: Page) {
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+}
+
 async function openLongChatWithWaitingCommand(page: Page) {
   const server = await openChatWithCommand(page, { explanation: EXPLANATION });
   server.textBefore = LONG_TEXT;
@@ -419,12 +430,7 @@ for (const { width, isTextDoubled = false, height } of [
   test(`the strip has one height for a width: ${name}`, async ({ page }) => {
     if (width) await page.setViewportSize({ width, height: 740 });
     await openLongChatWithWaitingCommand(page);
-    await page.evaluate(
-      (size) => {
-        document.documentElement.style.fontSize = size;
-      },
-      isTextDoubled ? '200%' : '',
-    );
+    if (isTextDoubled) await doubleText(page);
     const heightNow = async () => (await strip(page).boundingBox())?.height;
     for (const pixels of [1200, 30, 0]) {
       await scrollUpFromEnd(page, pixels);
@@ -494,3 +500,140 @@ test('the keyboard alone finds a waiting command', async ({ page }) => {
   await page.keyboard.press('Tab');
   await expect(decisionButton(page, 'Deny')).toBeFocused();
 });
+
+/** Runs in the page: the test sends the events of the running reply itself, one at a time. */
+function letTestWriteReply() {
+  window.EventSource = class extends EventTarget {
+    static readonly OPEN = 1;
+    readyState = 1;
+    written = 0;
+
+    constructor() {
+      super();
+      Reflect.set(window, 'writeReply', (text: string) => this.write(text));
+    }
+
+    write(text: string) {
+      this.written += 1;
+      const lastEventId = String(this.written);
+      this.dispatchEvent(new MessageEvent('text', { data: JSON.stringify({ text }), lastEventId }));
+    }
+
+    close() {}
+  } as unknown as typeof EventSource;
+}
+
+/** Fourteen paragraphs, each with time for its words to come in. */
+async function replyWrites(page: Page) {
+  for (let bed = 1; bed <= 14; bed += 1) {
+    await page.evaluate((text) => Reflect.get(window, 'writeReply')(text), `Leek ${bed}.\n\n`);
+    await page.clock.runFor(100);
+  }
+  await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+  await expect(page.getByText('Leek 14.')).toBeAttached();
+}
+
+async function openWhileReplyRuns(page: Page) {
+  await page.addInitScript(letTestWriteReply);
+  await page.clock.install();
+  const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+  server.textBefore = LONG_TEXT;
+  server.newReplyStatus = 'running';
+  await page.goto(CHAT);
+  await expect(strip(page)).toBeVisible();
+  return server;
+}
+
+test('a list that was kept in place does not begin to follow', async ({ page }) => {
+  const server = await openWhileReplyRuns(page);
+  await scrollUpFromEnd(page, 30);
+  const read = await paragraphInView(page);
+  const place = await placeOf(read);
+  await lookAgain(page, server, DENIED);
+  await expect(strip(page)).toHaveCount(0);
+
+  const field = page.getByRole('textbox', { name: 'Message' });
+  const listEnd = (await placeOf(messageList(page))).bottom;
+  await field.fill('One\nTwo\nThree\nFour');
+  await page.clock.runFor(100);
+  expect((await placeOf(messageList(page))).bottom).toBeLessThan(listEnd - 40);
+  await field.fill('');
+  await page.clock.runFor(100);
+  expect((await placeOf(messageList(page))).bottom).toBe(listEnd);
+  expect(await placeOf(read)).toEqual(place);
+
+  // The keyboard of a phone comes and goes.
+  const view = page.viewportSize() ?? { width: 390, height: 844 };
+  await page.setViewportSize({ ...view, height: 500 });
+  await page.clock.runFor(100);
+  await page.setViewportSize(view);
+  await page.clock.runFor(100);
+  expect(await placeOf(read)).toEqual(place);
+
+  await replyWrites(page);
+  expect(await placeOf(read)).toEqual(place);
+});
+
+test('a keyboard that closes leaves the card that was shown where it is', async ({ page }) => {
+  const view = page.viewportSize() ?? { width: 390, height: 844 };
+  await openWhileReplyRuns(page);
+  await page.setViewportSize({ ...view, height: 500 });
+  await page.clock.runFor(400);
+  await showWaiting(page).click();
+  await expect(waitingCard(page)).toBeFocused();
+  const place = await placeOf(waitingCard(page));
+  await page.setViewportSize(view);
+  await page.clock.runFor(100);
+  expect(await placeOf(waitingCard(page))).toEqual(place);
+  await replyWrites(page);
+  expect(await placeOf(waitingCard(page))).toEqual(place);
+});
+
+/** How often the strip came or went from now on. */
+async function countStripChanges(page: Page) {
+  await page.evaluate(() => {
+    const changes: string[] = [];
+    Reflect.set(window, 'stripChanges', changes);
+    const element = document.querySelector<HTMLElement>('.waiting-strip');
+    if (!element) throw new Error('There is no strip');
+    new MutationObserver(() => changes.push(String(element.dataset.shown))).observe(element, {
+      attributeFilter: ['data-shown'],
+    });
+  });
+  return () => page.evaluate(() => Reflect.get(window, 'stripChanges'));
+}
+
+for (const { low, isTextDoubled, hasNotice } of [
+  { low: { width: 320, height: 740 }, isTextDoubled: true, hasNotice: true },
+  { low: { width: 390, height: 500 }, isTextDoubled: true, hasNotice: false },
+  { low: { width: 320, height: 256 }, isTextDoubled: false, hasNotice: false },
+]) {
+  const name = `${low.width} by ${low.height}${isTextDoubled ? ' with doubled text' : ''}`;
+  test(`a low view keeps its list and has no strip: ${name}`, async ({ page }) => {
+    await page.setViewportSize({ ...low, height: 1000 });
+    const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+    server.textBefore = LONG_TEXT;
+    if (hasNotice) server.archivedAt = COMMAND.createdAt;
+    await page.goto(CHAT);
+    if (hasNotice) await expect(page.getByRole('button', { name: 'Put back' })).toBeVisible();
+    if (isTextDoubled) await doubleText(page);
+    await expect(strip(page)).toBeVisible();
+    await scrollUpFromEnd(page, 1200);
+    const read = await paragraphInView(page);
+    const place = await placeOf(read);
+    const stripChanges = await countStripChanges(page);
+
+    await page.setViewportSize(low);
+    await expect(strip(page)).toHaveCount(0);
+    expect(await placeOf(read)).toEqual(place);
+    expect((await messageList(page).boundingBox())?.height).toBeGreaterThanOrEqual(100);
+    await expect(latest(page)).toBeVisible();
+    const floating = await placeOf(latest(page));
+    expect(floating.bottom).toBeLessThan((await placeOf(messageList(page))).bottom);
+    await page.setViewportSize({ ...low, height: 1000 });
+    await expect(strip(page)).toBeVisible();
+    expect(await placeOf(read)).toEqual(place);
+    await scrollUpFromEnd(page, 30);
+    expect(await stripChanges()).toEqual(['false', 'true']);
+  });
+}

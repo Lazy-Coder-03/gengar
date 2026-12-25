@@ -894,6 +894,7 @@ test('a button that is gone stops watching', () => {
 
 // The strip takes 60 px from the view, or gives them back, and the browser tells of that.
 function strip(isShown: boolean) {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(LIST_HEIGHT);
   const { rerender } = render(inList(!isShown));
   wait(800);
   expect(isReady()).toBe(true);
@@ -922,6 +923,9 @@ test.each([
 ])('the strip leaves a button that stood still ready: it %s', async (_, isShown) => {
   const draw = strip(isShown);
   await act(async () => draw());
+  expect(document.querySelector<HTMLElement>('.waiting-strip')?.dataset.shown).toBe(
+    String(isShown),
+  );
   tellOfSize();
   expect(isReady()).toBe(true);
   tap();
