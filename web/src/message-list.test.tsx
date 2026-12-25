@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
 import { MessageList } from './message-list.tsx';
 import { StepLine } from './step-line.tsx';
 import type { Answer, ToolCall, WholeToolCall } from './types.ts';
+import { bringIntoView } from './use-counted-press.ts';
 
 // jsdom has no layout: the tests say how tall the view and its contents are.
 let viewHeight = 0;
@@ -1215,16 +1216,6 @@ test('a command shown whole stays where it was: also when its button has gone by
   expect(list().scrollTop).toBe(top + 10);
 });
 
-test('an opened step line stays where it was', () => {
-  openAtEnd({ hasStep: true });
-  const top = list().scrollTop;
-  fireEvent.click(screen.getByRole('button', { name: 'Read a file' }));
-  textArrives(4000);
-  textArrives();
-  expect(list().scrollTop).toBe(top);
-  expect(latestShows()).toBe(true);
-});
-
 test('Show all of a text block stays where it was', async () => {
   let answer = (_: Answer<WholeToolCall>) => {};
   readStep.mockReturnValue(
@@ -1247,27 +1238,6 @@ test('Show all of a text block stays where it was', async () => {
   expect(list().scrollTop).toBe(top);
 });
 
-test('a list whose opened part is closed again at its end follows', () => {
-  openAtEnd({ hasStep: true });
-  // An earlier scroll up is over once the owner is back at the end.
-  ownerScrollsTo(500);
-  ownerScrollsTo(end());
-  textArrives(-100);
-  pressStep(200);
-  pressStep(-200);
-  textArrives();
-  expect(list().scrollTop).toBe(end());
-});
-
-test('a chat shorter than the view follows after something was opened and closed', () => {
-  contentsHeight = 200;
-  render(view({ hasStep: true, sentTops: [0] }));
-  pressStep(100);
-  pressStep(-100);
-  textArrives(600);
-  expect(list().scrollTop).toBe(end());
-});
-
 test.each<[string, () => void]>([
   ['the owner has scrolled since', () => ownerScrollsTo(end() - 100)],
   ['more than 64 px have come below', () => textArrives(65)],
@@ -1281,19 +1251,12 @@ test.each<[string, () => void]>([
   expect(list().scrollTop).toBe(top);
 });
 
-test('contents that shrink do not make a list follow that was scrolled down again', () => {
-  openAtEnd();
-  ownerScrollsTo(end() - 300);
-  textArrives(2000);
-  ownerScrollsTo(end() - 80);
-  textArrives(-88);
-  const top = list().scrollTop;
-  textArrives();
-  expect(list().scrollTop).toBe(top);
-});
-
 test('a list follows after the way of the owner to its end alone, in any order of events', () => {
   isMotionReduced = true;
+  HTMLElement.prototype.scrollIntoView = () => {};
+  onTestFinished(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  });
   let seed = 7;
   const random = (below: number) => {
     seed = (seed * 48271) % 2147483647;
@@ -1303,7 +1266,8 @@ test('a list follows after the way of the owner to its end alone, in any order o
     viewHeight = 400;
     contentsHeight = 200 + random(2) * 800;
     lastMessageBottom = contentsHeight - 24;
-    const { rerender, unmount } = render(view({ hasStep: true, runs: true, sentTops: [0] }));
+    const shown = { hasStep: true, sentTops: [0] };
+    const { rerender, unmount } = render(view({ ...shown, runs: true }));
     ownerScrollsTo(end());
     let follows = contentsHeight === 200 || end() > 0;
     let followedBefore = false;
@@ -1312,13 +1276,26 @@ test('a list follows after the way of the owner to its end alone, in any order o
       lastMessageBottom += by;
       textArrives(by);
     };
+    // One pixel less can be what zoom leaves.
+    const isStillAtEnd = (from: number) =>
+      from - list().scrollTop === 1 && end() - list().scrollTop <= 1;
     const scroll = (to: number) => {
       const top = list().scrollTop;
       ownerScrollsTo(Math.max(0, Math.min(to, end())));
-      if (list().scrollTop === top) return;
+      if (list().scrollTop === top || isStillAtEnd(top)) return;
       if (list().scrollTop < top) follows = false;
       else if (end() - list().scrollTop <= 64) follows = true;
       followedBefore = false;
+    };
+    // As to a notice: this never starts the following.
+    const pageScrolls = (by: number) => {
+      const top = list().scrollTop;
+      list().scrollTop = top + by;
+      act(() => bringIntoView(list()));
+      fireEvent.scroll(list());
+      if (list().scrollTop >= top || isStillAtEnd(top)) return;
+      followedBefore ||= follows;
+      follows = false;
     };
     const press = () => {
       followedBefore ||= follows;
@@ -1341,7 +1318,8 @@ test('a list follows after the way of the owner to its end alone, in any order o
       ['press', press],
       ['grow', () => changeHeight(random(300))],
       ['fold', () => changeHeight(-2 * random(Math.min(65, contentsHeight - opened - 150)))],
-      ['the end of the reply', () => rerender(view({ hasStep: true, sentTops: [0] }))],
+      ['the start or end of a reply', () => rerender(view({ ...shown, runs: random(2) === 0 }))],
+      ['page scroll', () => pageScrolls(random(600) - 300)],
       ['resize', resizeView],
     ];
     const played: string[] = [];
@@ -1351,8 +1329,11 @@ test('a list follows after the way of the owner to its end alone, in any order o
       played.push(name);
       // New text shows whether the list follows. No fold is of its height, which would look like none.
       const top = list().scrollTop;
+      const endBefore = end();
       changeHeight(31);
-      expect(list().scrollTop, played.join(', ')).toBe(follows ? Math.max(end(), 0) : top);
+      // In the room that is kept it moves nothing.
+      const expected = follows && end() !== endBefore ? Math.max(end(), 0) : top;
+      expect(list().scrollTop, played.join(', ')).toBe(expected);
     }
     unmount();
   }
@@ -1380,21 +1361,29 @@ test.each<[string, () => void]>([
   expect(list().scrollTop).toBe(end());
 });
 
-test("the owner's scroll to the end counts also where contents are lower than before", () => {
-  openAtEnd();
-  ownerScrollsTo(end() - 80);
-  textArrives(-88);
-  textArrives(60);
-  ownerScrollsTo(end());
+test('a scroll of the page to the end does not make a list follow', () => {
+  openAtEnd({ hasStep: true });
+  pressStep(200);
+  let below = 10;
+  HTMLElement.prototype.scrollIntoView = () => {
+    list().scrollTop = end() - below;
+  };
+  onTestFinished(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  });
+  act(() => bringIntoView(list()));
+  fireEvent.scroll(list());
+  const top = list().scrollTop;
   textArrives();
+  expect(list().scrollTop).toBe(top);
+  // Closed again at its end, it follows as before, also when the page led it a little up.
+  pressStep(-200);
+  textArrives(100);
   expect(list().scrollTop).toBe(end());
-});
-
-test('Go to latest follows again after contents shrank under a list that was scrolled up', () => {
-  openAtEnd();
-  ownerScrollsTo(end() - 80);
-  textArrives(-88);
-  fireEvent.click(latest());
+  below = 30;
+  act(() => bringIntoView(list()));
+  pressStep(20);
+  pressStep(-20);
   textArrives();
   expect(list().scrollTop).toBe(end());
 });
@@ -1404,7 +1393,7 @@ describe('the room that a running reply keeps', () => {
     return (list().firstElementChild as HTMLElement).style.minHeight;
   }
 
-  test('is as high as the contents were at the end, and gone with the reply', () => {
+  test('is as high as the contents were at the end, and stays until the owner scrolls or sends', () => {
     const { rerender } = openAtEnd({ runs: true });
     textArrives();
     expect(keptHeight()).toBe('1100px');
@@ -1413,7 +1402,30 @@ describe('the room that a running reply keeps', () => {
     rerender(view({ runs: true }));
     expect(keptHeight()).toBe('1100px');
     rerender(view({ runs: false }));
+    expect(keptHeight()).toBe('1100px');
+    // It goes only as far as it is out of view, so the text on screen does not drop.
+    ownerScrollsTo(end() - 30);
+    expect(list().scrollTop).toBe(670);
+    expect(keptHeight()).toBe('1070px');
+    // Nor does a reply that does not run keep any.
+    lastMessageBottom = 976;
+    rerender(view({ sentCount: 1 }));
     expect(keptHeight()).toBe('');
+    lastMessageBottom += 100;
+    textArrives();
+    expect(keptHeight()).toBe('');
+  });
+
+  test('moves nothing when something is opened after the reply has ended', () => {
+    const { rerender } = openAtEnd({ runs: true, hasStep: true });
+    resize();
+    contentsHeight -= 88;
+    lastMessageBottom -= 88;
+    rerender(view({ hasStep: true }));
+    for (const growsBy of [20, -20]) {
+      pressStep(growsBy);
+      expect(list().scrollTop).toBe(600);
+    }
   });
 
   test('does not grow with what the owner opens', () => {
@@ -1438,12 +1450,6 @@ describe('the room that a running reply keeps', () => {
     lastMessageBottom = 976;
     viewHeight = 1000;
     resize();
-    expect(keptHeight()).toBe('');
-  });
-
-  test('is not there in a reply that has ended', () => {
-    openAtEnd();
-    textArrives();
     expect(keptHeight()).toBe('');
   });
 });

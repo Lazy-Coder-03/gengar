@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { BROUGHT_INTO_VIEW } from './use-counted-press.ts';
 import './message-list.css';
 
 // Closer to the end than this counts as being at it.
@@ -219,6 +220,14 @@ function goOnAfterClosed(list: HTMLElement, position: Position) {
   rememberPlace(list, position);
 }
 
+// The page itself scrolled, as to a notice. That can end the following, and never starts it.
+function notePageScroll(list: HTMLElement, position: Position) {
+  const { isFollowing, followsOnceClosed } = position;
+  noteScroll(list, position);
+  position.isFollowing &&= isFollowing;
+  position.followsOnceClosed = followsOnceClosed || (isFollowing && !position.isFollowing);
+}
+
 // The end of a touch that was never told would hold the list for good.
 function forgetTouchesBut(down: string[], { heldBy }: Position) {
   for (const pointer of heldBy) {
@@ -310,19 +319,30 @@ function followNewSize(list: HTMLElement, position: Position) {
 }
 
 // Lines of steps that become one would let the text above them drop. While their reply runs, the
-// contents stay as high as they were at the end, and what comes next fills the room.
+// contents stay as high as they were at the end, and what comes next fills the room. What is left of
+// it when the reply ends stays, or the last words would drop just as they are read.
 function keepRoomAtEnd(list: HTMLElement, contents: HTMLElement, position: Position) {
   const { bottom, height } = contents.getBoundingClientRect();
   const lastMessage = contents.lastElementChild?.getBoundingClientRect();
   const room = bottom - (lastMessage?.bottom ?? bottom);
   const isRunning = contents.querySelector('.reply-steps[data-running]') !== null;
-  if (!isRunning || height <= list.clientHeight || room > list.clientHeight / 2) {
+  if (height <= list.clientHeight || room > list.clientHeight / 2) {
     contents.style.minHeight = '';
     // Without the room the list can stand higher, which is not the owner's scroll.
     rememberPlace(list, position);
-  } else if (position.isFollowing) {
+  } else if (position.isFollowing && isRunning) {
     contents.style.minHeight = `${height}px`;
   }
+}
+
+// The owner's scroll gives the room back, but for the part of it that is on screen: without that
+// everything above would drop.
+function giveRoomBack(list: HTMLElement, contents: HTMLElement, position: Position) {
+  if (contents.style.minHeight === '') return;
+  const inUse = placeOf(list) + list.clientHeight;
+  if (inUse >= Number.parseFloat(contents.style.minHeight)) return;
+  contents.style.minHeight = `${inUse}px`;
+  rememberPlace(list, position);
 }
 
 function isAwayFromEnd(list: HTMLElement, position: Position) {
@@ -349,6 +369,8 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
     const position = positionRef.current;
     if (sentCount > position.sentCount) {
       position.isOpened = true;
+      // What was sent stands where the room was.
+      if (contentsRef.current) contentsRef.current.style.minHeight = '';
       goToEnd(list, position);
     } else if (position.isOpened) {
       // Before later text grows the contents, a move the browser made is noted.
@@ -398,6 +420,7 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
       takeOver: () => update(endGlideForOwner),
     });
     document.addEventListener('visibilitychange', () => update(settle), { signal });
+    document.addEventListener(BROUGHT_INTO_VIEW, () => update(notePageScroll), { signal });
     let isClosing = false;
     // Before React draws, when the button still tells what the press will do.
     document.addEventListener(
@@ -426,8 +449,13 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
   function handleScroll() {
     const list = listRef.current;
     if (!list) return;
-    noteScroll(list, positionRef.current);
-    setIsAway(isAwayFromEnd(list, positionRef.current));
+    const position = positionRef.current;
+    noteScroll(list, position);
+    // A list that follows scrolls itself.
+    if (contentsRef.current && !position.isFollowing) {
+      giveRoomBack(list, contentsRef.current, position);
+    }
+    setIsAway(isAwayFromEnd(list, position));
   }
 
   function goToLatest(event: MouseEvent) {

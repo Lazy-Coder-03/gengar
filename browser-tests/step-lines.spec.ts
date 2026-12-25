@@ -183,15 +183,15 @@ test('the text above keeps its place when the lines become one', async ({ page }
   await expect(page.locator('.step-line')).toHaveCount(1);
   expect(await placeOfTextAbove(page)).toBeCloseTo(before, 0);
 
-  // New text fills the room first, and then the list follows it to its end.
-  await sendEvent(page, 'text', { text: 'Bed 3 is dry. '.repeat(120) });
-  await expect.poll(() => placeOfTextAbove(page)).toBeLessThan(before - 100);
-  await expect(page.locator('.message-list-latest')).toHaveAttribute('data-shown', 'false');
-
+  // A short answer does not fill the room, which stays when the reply ends.
+  await sendEvent(page, 'text', { text: 'The north bed is dry.' });
   await sendEvent(page, 'finished', { status: 'done' });
   await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
-  const kept = page.locator('.message-list-contents');
-  expect(await kept.evaluate((contents) => (contents as HTMLElement).style.minHeight)).toBe('');
+  expect(await placeOfTextAbove(page)).toBeCloseTo(before, 0);
+
+  // Scrolled a little up, the list gives back what is out of view, and nothing else moves.
+  await page.locator('.message-list').evaluate((list) => list.scrollBy(0, -30));
+  expect(await placeOfTextAbove(page)).toBeCloseTo(before + 30, 0);
 });
 
 test('lines that become one do not lead a list back that was scrolled up', async ({ page }) => {
