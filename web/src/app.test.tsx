@@ -11,6 +11,7 @@ import type {
   Command,
   ReplyStreamListener,
   ShownMessage,
+  ToolCall,
 } from './types.ts';
 
 const markdown = vi.hoisted(() => ({ parsed: [] as string[] }));
@@ -4346,3 +4347,145 @@ test.each(['Ask again', 'Deny'])(
     expect(api.decideCommand.mock.calls).toEqual(name === 'Deny' ? [['5', 'deny']] : []);
   },
 );
+
+function commandStep(id: string, changes: Partial<ToolCall> = {}): ToolCall {
+  return {
+    id,
+    parentToolCallId: null,
+    name: 'Bash',
+    status: 'done',
+    textPosition: 0,
+    inputText: '{"command":"rm old.txt"}',
+    isInputCut: false,
+    result: null,
+    isResultCut: false,
+    ...changes,
+  };
+}
+
+function replyWithSteps(toolCalls: ToolCall[], changes: Partial<ChatMessage> = {}) {
+  return message('assistant', '', { id: '30', toolCalls, ...changes });
+}
+
+function lineOf(name: string) {
+  return screen.getByRole('button', { name });
+}
+
+test('an explanation asked for before leaving is there after coming back', async () => {
+  api.readChat.mockResolvedValue(ok([replyWithSteps([commandStep('6')])]));
+  let answer = (_: Answer<string>) => {};
+  api.explainToolCall.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await openPage('/chats/1');
+  await press(lineOf('Ran a command'));
+  expect(screen.getByText('The explanation is on its way.')).toBeDefined();
+  await goInHistory('/chats/2');
+  answer(ok('Deletes old.txt.'));
+  await settle();
+  await goInHistory('/chats/1');
+  // Every step is closed again.
+  expect(screen.queryByText('Deletes old.txt.')).toBeNull();
+  await press(lineOf('Ran a command'));
+  expect(screen.getByText('Deletes old.txt.')).toBeDefined();
+  expect(api.explainToolCall.mock.calls).toEqual([['6']]);
+});
+
+test('one opening of a command asks once, and nothing else asks', async () => {
+  const steps = [commandStep('6', { status: 'running' }), commandStep('7')];
+  const running = replyWithSteps(steps, { status: 'running' });
+  const readFile = commandStep('8', { name: 'Read', parentToolCallId: '9' });
+  const subagent = commandStep('9', { name: 'Agent' });
+  api.readChat.mockResolvedValue(ok([running]));
+  await openPage('/chats/1');
+  const connection = (isThere: boolean) => act(async () => stream('30').onConnection(isThere));
+  // As when another tab started them, each event comes once more after a reconnect.
+  const send = (toolCall: ToolCall) => act(async () => stream('30').onToolCall(toolCall));
+  const goesOn = async () => {
+    await send({ ...commandStep('6') });
+    await connection(false);
+    await connection(true);
+    await send({ ...commandStep('6') });
+    await send(subagent);
+    await send(readFile);
+  };
+  await goesOn();
+  await press(lineOf('Ran 2\u00A0commands'));
+  await goesOn();
+  await press(lineOf('A subagent did a task'));
+  await press(lineOf('Read a file'));
+  expect(api.explainToolCall).not.toHaveBeenCalled();
+
+  const [row] = screen.getAllByRole('button', { name: 'rm old.txt' });
+  for (let presses = 0; presses < 3; presses += 1) await press(row as HTMLElement);
+  await goesOn();
+  await act(async () => stream('30').onFinished({ status: 'done', saved: true }));
+  await press(lineOf('Ran 2\u00A0commands'));
+  await press(lineOf('Ran 2\u00A0commands'));
+  expect(screen.getByText('Deletes old.txt.')).toBeDefined();
+  expect(api.explainToolCall.mock.calls).toEqual([['6']]);
+  expect(api.explainCommand).not.toHaveBeenCalled();
+});
+
+test('a press on Ask again of a step asks once and takes the notice away', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.explainToolCall.mockResolvedValue(loginEnded);
+  api.readChat.mockResolvedValue(ok([replyWithSteps([commandStep('6')])]));
+  await openPage('/chats/1');
+  await press(lineOf('Ran a command'));
+  expect(loginNotice()).not.toBeNull();
+  api.explainToolCall.mockReturnValue(new Promise(() => {}));
+  await press(screen.getByRole('button', { name: 'Ask again' }));
+  expect(loginNotice()).toBeNull();
+  expect(screen.getByText('The explanation is on its way.')).toBeDefined();
+  expect(document.activeElement).toBe(lineOf('Ran a command'));
+  expect(api.explainToolCall.mock.calls).toEqual([['6'], ['6']]);
+});
+
+test('an opened step that asked becomes its card', async () => {
+  const asking = commandStep('6', { status: 'running' });
+  api.readChat.mockResolvedValue(ok([replyWithSteps([asking], { status: 'running' })]));
+  await openPage('/chats/1');
+  await press(lineOf('Working on a command'));
+  expect(document.querySelectorAll('.step-details')).toHaveLength(1);
+
+  const commands = [{ ...waitingCommand, askedByToolCallId: '6' }];
+  const asked = replyWithSteps([{ ...asking, status: 'failed' }], { status: 'running', commands });
+  api.readChat.mockResolvedValue(ok([asked]));
+  await act(async () => stream('30').onCommandWaiting('5'));
+  await settle();
+  expect(screen.getByRole('group', { name: 'Gengar wants to run a command' })).toBeDefined();
+  expect(document.querySelectorAll('.step-details, .step-line')).toHaveLength(0);
+});
+
+test('a cleared chat shows a marker', async () => {
+  const messages = [message('user', 'Before'), message('assistant', 'Yes.'), message('clear', '')];
+  api.readChat.mockResolvedValue(ok([...messages, message('user', 'After')]));
+  await openPage('/chats/1');
+  expect(shownMessages()).toEqual(['YouBefore', 'GengarYes.', 'YouAfter']);
+  const marker = screen.getByText('Chat cleared. Gengar starts anew from here.');
+  expect(marker.outerHTML).toBe(`<p class="marker">${marker.textContent}</p>`);
+  expect(marker.parentElement?.className).toBe('message-list-contents');
+  expect(marker.nextElementSibling?.textContent).toBe('YouAfter');
+});
+
+test('a command above a clear can still be decided', async () => {
+  giveCommandsAHeight();
+  const above = replyWithCommand({ explanation: 'It deletes a file.' });
+  const below = message('assistant', 'And another.', {
+    id: '31',
+    commands: [{ ...waitingCommand, id: '6', replyId: '31', explanation: 'It deletes a file.' }],
+  });
+  const clear = message('clear', '');
+  api.readChat.mockResolvedValue(ok([above, clear, below]));
+  await openPage('/chats/1');
+  expect(screen.getByText('Waiting command 1 of 2')).toBeDefined();
+  await wait(850);
+  const denied = replyWithCommand({ status: 'denied', decidedAt: createdAt });
+  api.readChat.mockResolvedValue(ok([denied, clear, below]));
+  await press(screen.getAllByRole('button', { name: 'Deny' })[0] as HTMLElement);
+  expect(api.decideCommand.mock.calls).toEqual([['5', 'deny']]);
+  expect(screen.getAllByRole('button', { name: 'Deny' })).toHaveLength(1);
+});

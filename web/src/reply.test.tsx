@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { Reply, type ReplyChat } from './reply.tsx';
+import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import type { Command, ShownMessage, ToolCall } from './types.ts';
 
 const markdown = vi.hoisted(() => ({ parsed: [] as string[] }));
@@ -20,6 +20,9 @@ const decide = vi.fn<ReplyChat['decide']>();
 const askExplanation = vi.fn<ReplyChat['askExplanation']>();
 const retryCommandRead = vi.fn<ReplyChat['retryCommandRead']>();
 const readStep = vi.fn<ReplyChat['readStep']>();
+const openStepExplanation = vi.fn<StepExplaining['openStepExplanation']>();
+const askStepExplanation = vi.fn<StepExplaining['askStepExplanation']>();
+const explanations = { stepExplanations: {}, openStepExplanation, askStepExplanation };
 const focus = vi.spyOn(HTMLElement.prototype, 'focus');
 
 const ROW_HEIGHT = 20;
@@ -36,6 +39,8 @@ beforeEach(() => {
   askExplanation.mockReset();
   retryCommandRead.mockReset();
   readStep.mockReset();
+  openStepExplanation.mockReset();
+  askStepExplanation.mockReset();
   focus.mockClear();
   markdown.parsed = [];
   vi.useFakeTimers();
@@ -146,7 +151,7 @@ function page(messages: ShownMessage[], changes: Partial<ReplyChat> = {}) {
       <div className="message-list" tabIndex={-1}>
         {messages.map((message) => (
           <article key={message.key}>
-            <Reply message={message} chat={chat} onNewChat={() => {}} />
+            <Reply message={message} chat={chat} explanations={explanations} onNewChat={() => {}} />
           </article>
         ))}
       </div>
@@ -280,6 +285,18 @@ test('the live row does not name a step whose details are open', () => {
   fireEvent.click(line);
   expect(row()).toBe('wc notes');
   unmount();
+  // Under a subagent, it is in sight only while both are open.
+  const subagent = { ...step('4', 6, 'running'), name: 'Agent' };
+  const inSubagent = { ...commandStep('5', 'wc notes'), parentToolCallId: '4' };
+  const nested = render(page([running('First.', [subagent, inSubagent])], { phase: 'running' }));
+  const subagentLine = button('A subagent is working, 1\u00A0step so far');
+  fireEvent.click(subagentLine);
+  expect(row()).toBe('wc notes');
+  fireEvent.click(button('Working on a command'));
+  expect(row()).toBe('Working');
+  fireEvent.click(subagentLine);
+  expect(row()).toBe('wc notes');
+  nested.unmount();
   // A step that has a line of its own, which opens its details at once.
   render(page([running('First.', steps.slice(1))], { phase: 'running' }));
   fireEvent.click(screen.getAllByRole('button', { expanded: false }).at(-1) as HTMLElement);
@@ -298,8 +315,9 @@ test('the live row says Working between steps', () => {
   const compaction = { ...step('5', 6, 'running'), name: 'compact' };
   const { rerender } = render(page([running('First.', [done])], { phase: 'running' }));
   expect(shownParts()).toEqual(['First.', 'Ran a command', 'Working']);
+  // A compaction says so itself.
   rerender(page([running('First.', [done, compaction])], { phase: 'running' }));
-  expect(shownParts()).toEqual(['First.', 'Ran a command', 'Working']);
+  expect(shownParts()).toEqual(['First.', 'Ran a command', 'Compacting the chat']);
   // A reply that begins with a step has no word yet, and still only one row.
   rerender(page([running('', [{ ...done, textPosition: 0 }])], { phase: 'running' }));
   expect(shownParts()).toEqual(['Ran a command', 'Working']);
@@ -518,12 +536,101 @@ test('a read keeps what was opened', async () => {
   expect(button('Read 2\u00A0files').getAttribute('aria-expanded')).toBe('true');
 });
 
-test('a line stays open when the first of its steps turns out to have asked for a command', () => {
+test('the last row of a line stays as the owner left it when the other one asked for a command', () => {
   const steps = [step('4', 0), step('5', 0, 'done')];
-  const { rerender } = render(showSteps(steps));
-  fireEvent.click(button('2\u00A0commands: 1\u00A0done, 1\u00A0failed'));
-  rerender(showSteps(steps, { commands: [command('9', { askedByToolCallId: '4' })] }));
-  expect(button('Ran a command').getAttribute('aria-expanded')).toBe('true');
+  const asked = { commands: [command('9', { askedByToolCallId: '4' })] };
+  for (const isRowOpen of [false, true]) {
+    openStepExplanation.mockReset();
+    const { rerender, unmount } = render(showSteps(steps));
+    fireEvent.click(button('2\u00A0commands: 1\u00A0done, 1\u00A0failed'));
+    if (isRowOpen) fireEvent.click(button('rm old.txt'));
+    rerender(showSteps(steps, asked));
+    // Its details never open by themselves, since they can cost a paid request.
+    expect(button('Ran a command').getAttribute('aria-expanded')).toBe(String(isRowOpen));
+    expect(document.querySelectorAll('.step-details')).toHaveLength(isRowOpen ? 1 : 0);
+    expect(openStepExplanation.mock.calls).toEqual(isRowOpen ? [['5']] : []);
+    unmount();
+  }
+});
+
+test('nothing is asked for before a step is opened', () => {
+  const inSubagent = { ...otherStep('8', 'Bash'), parentToolCallId: '7' };
+  const notStored = { ...otherStep('9', 'Bash'), inputText: '{"notStored":"too_large"}' };
+  const steps = [otherStep('4', 'Bash', 'running'), otherStep('5', 'Bash')];
+  const others = [otherStep('6', 'Read'), otherStep('7', 'Agent'), inSubagent];
+  const all = [...steps, ...others];
+  const { rerender } = render(showSteps(all));
+  const line = button('2\u00A0commands: 1\u00A0done, 1\u00A0running');
+  const asked = () => openStepExplanation.mock.calls.flat();
+
+  // Rows that are only shown, other steps, and a line that closes and opens again.
+  for (let press = 0; press < 3; press += 1) fireEvent.click(line);
+  fireEvent.click(button('Read a file'));
+  fireEvent.click(button('A subagent did a task'));
+  // The steps come again from the server, and the reply ends.
+  const ended = all.map((one) => ({ ...one, status: 'done' }));
+  rerender(showSteps(ended));
+  rerender(page([reply('Done.', { toolCalls: ended })]));
+  expect(asked()).toEqual([]);
+
+  const [row] = screen.getAllByRole('button', { name: 'Command' });
+  fireEvent.click(row as HTMLElement);
+  expect(asked()).toEqual(['4']);
+  // Neither closing it, nor drawing it again, nor the line around it.
+  fireEvent.click(row as HTMLElement);
+  rerender(page([reply('Done, now.', { toolCalls: ended })]));
+  fireEvent.click(line);
+  expect(asked()).toEqual(['4']);
+
+  fireEvent.click(button('Ran a command'));
+  expect(asked()).toEqual(['4', '8']);
+  rerender(page([reply('', { toolCalls: [notStored] })]));
+  fireEvent.click(button('Ran a command'));
+  expect(document.querySelector('.step-details')?.textContent).toBe(
+    'InputThe input was too large to keep.',
+  );
+  expect(asked()).toEqual(['4', '8']);
+  expect(askStepExplanation).not.toHaveBeenCalled();
+});
+
+function compaction(status: string, input: object = {}): ToolCall {
+  return { ...step('4', 0, status), name: 'compact', inputText: JSON.stringify(input) };
+}
+
+test('a compaction asked for is a marker', () => {
+  const counts = { trigger: 'manual', tokensBefore: 120_000, tokensAfter: 8000 };
+  const { rerender } = render(page([reply('', { toolCalls: [compaction('done', counts)] })]));
+  const compacted =
+    'Chat compacted, from about 120,000 to 8,000 tokens. Gengar goes on from a summary of what is above.';
+  expect(shownParts()).toEqual([compacted]);
+  expect(document.querySelector('.marker')).not.toBeNull();
+
+  const cutOff = [compaction('interrupted')];
+  rerender(page([reply('', { status: 'interrupted', toolCalls: cutOff })]));
+  const notCompacted = 'The chat was not compacted.';
+  expect(shownParts()).toEqual([notCompacted, 'Cut off when the server restarted.']);
+  // Without a step, only its status is known.
+  const error = 'The chat could not be compacted';
+  rerender(page([reply('', { status: 'failed', error })]));
+  expect(shownParts()).toEqual([`No reply. ${error}.`]);
+});
+
+test('a compaction that still runs', () => {
+  const { rerender } = render(page([running('', [])], { phase: 'running' }));
+  expect(shownParts()).toEqual(['Working']);
+  rerender(page([running('', [compaction('running')])], { phase: 'running' }));
+  // The marker itself says what goes on.
+  expect(shownParts()).toEqual(['Compacting the chat']);
+  rerender(
+    page([running('', [compaction('running')])], { phase: 'running', connectionLost: true }),
+  );
+  // The working line stands still, without its word.
+  expect(shownParts().slice(1)).toEqual([
+    '',
+    'Connection lost. The reply carries on, and this page is reconnecting.',
+  ]);
+  rerender(page([running('', [compaction('done')])], { phase: 'running' }));
+  expect(shownParts()).toEqual([expect.stringMatching(/^Chat compacted\./), 'Working']);
 });
 
 test('a command that is always allowed says why it did not ask', () => {

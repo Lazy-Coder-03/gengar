@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
 import { MessageList } from './message-list.tsx';
+import type { StepExplanation } from './step-explanations.ts';
 import { StepLine } from './step-line.tsx';
 import type { Answer, ToolCall, WholeToolCall } from './types.ts';
 import { BROUGHT_INTO_VIEW, bringIntoView } from './use-counted-press.ts';
@@ -161,11 +162,17 @@ const toolCall: ToolCall = {
   isResultCut: true,
 };
 
-function OpenedStep() {
+const commandCall: ToolCall = { ...toolCall, name: 'Bash', inputText: '{"command":"rm old.txt"}' };
+
+/** The step of a command when it has an explanation, and one that read a file when not. */
+function OpenedStep({ explanation }: { explanation: StepExplanation | undefined }) {
   const [isOpen, setIsOpen] = useState(false);
+  const step = explanation ? commandCall : toolCall;
+  const stepExplanations: Record<string, StepExplanation> = explanation ? { '4': explanation } : {};
   return (
     <StepLine
-      line={{ key: 'line-4', as: 'kind', steps: [toolCall] }}
+      line={{ key: 'line-4', as: 'kind', steps: [step] }}
+      explanations={{ stepExplanations, askStepExplanation: () => {} }}
       stepsUnder={new Map()}
       alwaysAllowedStepIds={new Set()}
       isOpen={isOpen}
@@ -184,6 +191,7 @@ type Shown = {
   canDecide?: boolean;
   canOpen?: boolean;
   hasStep?: boolean;
+  explanation?: StepExplanation;
   runs?: boolean;
 };
 
@@ -200,7 +208,7 @@ function view(shown: Shown) {
           <p>Leeks like a deep soil.</p>
           {canOpen && <OpenedParts />}
           <div className="reply-steps" data-running={runs || undefined}>
-            {hasStep && <OpenedStep />}
+            {hasStep && <OpenedStep explanation={shown.explanation} />}
           </div>
           {canDecide && (
             <DecisionButtons
@@ -285,7 +293,7 @@ function pressStep(growsBy: number) {
     lastMessageBottom += growsBy;
   };
   document.body.addEventListener('click', drawAndGrow, { once: true });
-  fireEvent.click(screen.getByRole('button', { name: 'Read a file' }));
+  fireEvent.click(screen.getByRole('button', { name: /^(Read a file|Ran a command)$/ }));
   resize();
 }
 
@@ -1228,6 +1236,56 @@ test('an opened step line stays where it was', () => {
   textArrives();
   expect(list().scrollTop).toBe(top);
   expect(latestShows()).toBe(true);
+});
+
+const ON_ITS_WAY: StepExplanation = { text: null, state: { kind: 'on-its-way' } };
+const CAME: StepExplanation = { text: 'Deletes old.txt.', state: undefined };
+
+test.each([
+  ['a long chat', 1000],
+  ['a chat shorter than the view', 200],
+])('an explanation that arrives in an opened step moves nothing: %s', (_, height) => {
+  contentsHeight = height;
+  lastMessageBottom = height - 24;
+  const shown = { hasStep: true, sentTops: [0], runs: true };
+  const { rerender } = openAtEnd({ ...shown, explanation: ON_ITS_WAY });
+  const top = list().scrollTop;
+  pressStep(120);
+  rerender(view({ ...shown, explanation: CAME }));
+  expect(screen.getByText('Deletes old.txt.')).toBeDefined();
+  lastMessageBottom += 250;
+  textArrives(250);
+  expect(list().scrollTop).toBe(top);
+  // Nor does the reply that goes on, before the owner has gone to the end.
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+  ownerScrollsTo(end());
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('no press counts on a card that an explanation above it has just moved', () => {
+  const shown = { hasStep: true, canDecide: true };
+  buttonsTop = 850;
+  const { rerender } = openAtEnd({ ...shown, explanation: ON_ITS_WAY });
+  pressStep(120);
+  const top = list().scrollTop;
+  for (let frame = 0; frame < 60; frame += 1) drawFrame();
+  expect(allow().getAttribute('aria-disabled')).toBe('false');
+
+  rerender(view({ ...shown, explanation: CAME }));
+  buttonsTop += 72;
+  // Before the browser has told of the new size, and after that.
+  tapAllow();
+  textComes(72);
+  tapAllow();
+  for (let frame = 0; frame < 49; frame += 1) drawFrame();
+  tapAllow();
+  expect(onDecide).not.toHaveBeenCalled();
+  expect(list().scrollTop).toBe(top);
+  for (let frame = 0; frame < 5; frame += 1) drawFrame();
+  tapAllow();
+  expect(onDecide.mock.calls).toEqual([['allow']]);
 });
 
 test('Show all of a text block stays where it was', async () => {

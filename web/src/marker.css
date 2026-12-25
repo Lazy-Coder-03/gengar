@@ -1,0 +1,11 @@
+.marker {
+  margin: var(--space-32) 0 var(--space-16);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-text-muted);
+}
+
+/* The next message brings room of its own, and margins in the list's column add up. */
+.message-list-contents > .marker {
+  margin-bottom: 0;
+}

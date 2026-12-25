@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { StepDetails } from './step-details.tsx';
+import { type Explanations, passFocusToOpener, StepDetails } from './step-details.tsx';
 import type { StepLine as Line } from './step-lines.ts';
 import { type LineWords, lineWords, stateWord, stepSubject } from './step-words.ts';
 import type { ToolCall } from './types.ts';
@@ -8,15 +8,18 @@ import './step-line.css';
 
 type StepLineProps = {
   line: Line;
-  // How many steps are directly under each subagent, by the id of its step.
+  // How many of the steps directly under each subagent have a line, by the id of its step.
   stepsUnder: ReadonlyMap<string, number>;
   alwaysAllowedStepIds: ReadonlySet<string>;
   isOpen: boolean;
-  // The steps whose rows are open, in a line of several.
+  // The steps whose details are open, in a line of several.
   openRowIds: ReadonlySet<string>;
   onPress(): void;
-  onPressRow(stepId: string): void;
+  onPressRow(step: ToolCall): void;
   readStep: ReturnType<typeof useChat>['readStep'];
+  explanations?: Explanations;
+  // Draws the lines under a step whose details are open. Nothing for a step with none under it.
+  drawStepsUnder?(step: ToolCall): ReactNode;
 };
 
 /** Says in one line what neighbouring steps did. A press shows the steps themselves. */
@@ -33,7 +36,10 @@ export function StepLine(props: StepLineProps) {
         step={step}
         isAlwaysAllowed={isAlwaysAllowed}
         readStep={props.readStep}
-      />
+        explanations={props.explanations}
+      >
+        {props.drawStepsUnder?.(step)}
+      </StepDetails>
     );
   }
 
@@ -44,10 +50,10 @@ export function StepLine(props: StepLineProps) {
       </LineButton>
       {isOpen && line.steps.length === 1 && line.steps.map(details)}
       {isOpen && line.steps.length > 1 && (
-        <div className="step-line-rows">
+        <div ref={passFocusToOpener} className="step-line-rows">
           {line.steps.map((step) => (
             <div key={step.id}>
-              <LineButton isOpen={openRowIds.has(step.id)} onPress={() => onPressRow(step.id)}>
+              <LineButton isOpen={openRowIds.has(step.id)} onPress={() => onPressRow(step)}>
                 {line.as === 'run' ? (
                   <RunRowWords step={step} stepsUnder={stepsUnder.get(step.id) ?? 0} />
                 ) : (
@@ -66,16 +72,17 @@ export function StepLine(props: StepLineProps) {
 type LineButtonProps = { isOpen: boolean; onPress(): void; children: ReactNode };
 
 /**
- * A row that goes gives its focus to the line it was opened from. A line that folds gives it to the
- * first of its run, which stays and speaks for all.
+ * A row that goes alone gives its focus to the line it was opened from. A line that folds gives it to
+ * the first of its run, which stays and speaks for all.
  */
 function passFocusOn(button: HTMLButtonElement) {
   // React runs what this returns while the line that goes is still in the page.
   return () => {
     if (document.activeElement !== button) return;
-    const ownLine = button.closest('.step-line-rows')?.previousElementSibling;
-    const next = ownLine ?? button.closest('.reply-steps')?.querySelector('.step-line');
-    if (next !== button) (next as HTMLElement | undefined)?.focus({ preventScroll: true });
+    const place = button.closest('.step-line-rows, .step-details-steps, .reply-steps');
+    const isRow = place?.matches('.step-line-rows');
+    const next = isRow ? place?.previousElementSibling : place?.querySelector('.step-line');
+    if (next !== button) (next as HTMLElement | null | undefined)?.focus({ preventScroll: true });
   };
 }
 
