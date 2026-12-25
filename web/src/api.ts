@@ -1,5 +1,5 @@
 import { allowReloadForLogin } from './login-ended.ts';
-import type { Answer, Api, Failure } from './types.ts';
+import type { Answer, Api, Failure, WholeToolCall } from './types.ts';
 
 const LONGEST_WAIT_MILLISECONDS = 20_000;
 // A small model writes the explanation, and the server makes one at a time.
@@ -28,14 +28,9 @@ export function createApi(): Api {
         (answer) => (decision === 'allow' ? promised(answer, 'replyId') : undefined),
         { decision },
       ),
-    explainCommand: (commandId) =>
-      ask(
-        'POST',
-        `/api/commands/${commandId}/explanation`,
-        (answer) => promised(answer, 'explanation'),
-        undefined,
-        LONGEST_EXPLANATION_WAIT_MILLISECONDS,
-      ),
+    explainCommand: (commandId) => askExplanation(`/api/commands/${commandId}/explanation`),
+    readToolCall: (id) => ask('GET', `/api/tool-calls/${id}`, wholeToolCall),
+    explainToolCall: (id) => askExplanation(`/api/tool-calls/${id}/explanation`),
   };
 }
 
@@ -59,6 +54,22 @@ function promised(text: string, field: string) {
   const value = JSON.parse(text)[field];
   if (value === undefined || value === null) throw new Error(`The answer has no ${field}`);
   return value;
+}
+
+/** The step is the whole answer, and its id tells that it is one. */
+function wholeToolCall(text: string): WholeToolCall {
+  promised(text, 'id');
+  return JSON.parse(text);
+}
+
+function askExplanation(address: string): Promise<Answer<string>> {
+  return ask(
+    'POST',
+    address,
+    (text) => promised(text, 'explanation'),
+    undefined,
+    LONGEST_EXPLANATION_WAIT_MILLISECONDS,
+  );
 }
 
 async function ask<Value>(

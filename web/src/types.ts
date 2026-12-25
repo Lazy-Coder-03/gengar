@@ -21,6 +21,17 @@ export type ToolCall = {
   isResultCut: boolean;
 };
 
+// A step with all that is stored of it, as it is now.
+export type WholeToolCall = {
+  id: string;
+  replyId: string;
+  parentToolCallId: string | null;
+  name: string;
+  status: string;
+  input: unknown; // the value itself, not its JSON text
+  result: string | null;
+};
+
 export type Command = {
   id: string;
   replyId: string;
@@ -76,6 +87,9 @@ export type Api = {
   decideCommand(commandId: string, decision: Decision): Promise<Answer<string | undefined>>;
   // What the command does. The first request for a text makes a paid call.
   explainCommand(commandId: string): Promise<Answer<string>>;
+  readToolCall(id: string): Promise<Answer<WholeToolCall>>;
+  // What the command of a step does. The first request for a text makes a paid call.
+  explainToolCall(id: string): Promise<Answer<string>>;
 };
 
 export type ReplyEnd = {

@@ -3,6 +3,7 @@ import { isChatGone } from './api.ts';
 import { cardKind, hasWords, waitingCommands } from './command-card-state.ts';
 import { joinDrafts, withoutArrived } from './drafts.ts';
 import { createExplanationLine, type ExplanationLine } from './explanation-line.ts';
+import { createStepExplanations, type StepExplanations } from './step-explanations.ts';
 import type {
   Answer,
   Api,
@@ -19,6 +20,7 @@ import type {
   ReplyStatus,
   ShownMessage,
   ToolCall,
+  WholeToolCall,
 } from './types.ts';
 
 const NEW_CHAT = 'new';
@@ -85,6 +87,7 @@ type KeptOutsideVisits = {
   sentDecisions: SentDecisions;
   lostDecisions: LostDecisions;
   explanationLine: ExplanationLine;
+  stepExplanations: StepExplanations;
 };
 
 type Screen = {
@@ -128,7 +131,10 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   const [explanationLine] = useState(() =>
     createExplanationLine((commandId) => latestOptions.current.api.explainCommand(commandId)),
   );
-  const kept = { sentDecisions, lostDecisions, explanationLine };
+  const [stepExplanations] = useState(() =>
+    createStepExplanations((stepId) => latestOptions.current.api.explainToolCall(stepId)),
+  );
+  const kept = { sentDecisions, lostDecisions, explanationLine, stepExplanations };
   const createVisit = () => createChatVisit(chatId, latestOptions, countSent, kept);
 
   const [open, setOpen] = useState(() => ({
@@ -148,6 +154,10 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   const { visit } = open;
   const screen = useSyncExternalStore(visit.subscribe, visit.read);
   const explanations = useSyncExternalStore(explanationLine.subscribe, explanationLine.read);
+  const shownStepExplanations = useSyncExternalStore(
+    stepExplanations.subscribe,
+    stepExplanations.read,
+  );
   useEffect(() => {
     visit.start();
     return visit.leave;
@@ -175,6 +185,10 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     decide: visit.decide,
     explanations,
     askExplanation: visit.askExplanation,
+    stepExplanations: shownStepExplanations,
+    openStepExplanation: visit.openStepExplanation,
+    askStepExplanation: visit.askStepExplanation,
+    readStep: visit.readStep,
   };
 }
 
@@ -187,7 +201,7 @@ function createChatVisit(
   openedChatId: string | undefined,
   latestOptions: { readonly current: ChatOptions },
   countSent: () => void,
-  { sentDecisions, lostDecisions, explanationLine }: KeptOutsideVisits,
+  { sentDecisions, lostDecisions, explanationLine, stepExplanations }: KeptOutsideVisits,
 ) {
   const { api, drafts } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
@@ -243,6 +257,7 @@ function createChatVisit(
   // The later reads for lost decisions, while the owner is at this chat.
   let laterReadTimers: ReturnType<typeof setTimeout>[] = [];
   let letExplanationsGo = () => {};
+  let letStepExplanationsGo = () => {};
   let explanationAnnouncedTimer: ReturnType<typeof setTimeout> | undefined;
   const announcedCommandIds = new Set<string>();
   // The last reply whose end was read again to see whether it used an allowed command.
@@ -268,6 +283,7 @@ function createChatVisit(
     document.addEventListener('visibilitychange', handleVisibility);
     setLaterReads();
     letExplanationsGo = explanationLine.follow(handleExplanation);
+    letStepExplanationsGo = stepExplanations.follow(handleStepExplanation);
     // The answer to a message on its way tells more than a load would.
     if (screen.phase !== 'sending') {
       load();
@@ -289,6 +305,8 @@ function createChatVisit(
     clearLaterReads();
     letExplanationsGo();
     explanationLine.show(chatId, []);
+    letStepExplanationsGo();
+    stepExplanations.leave();
     endExplanationAnnouncement();
     // Nothing moves when the owner comes back.
     clearTimeout(takenBackTimer);
@@ -391,7 +409,7 @@ function createChatVisit(
     const isNewChat = draftKey === NEW_CHAT;
     // A first message on its way gets the same answer, and needs the chat's id until then.
     if (isNewChat && screen.phase === 'sending' && goneChatId === chatId) return;
-    forgetCommandsOf(goneChatId);
+    forgetStepsAndCommandsOf(goneChatId);
     const texts = [draft.text, drafts.read(goneChatId).text];
     drafts.clear(goneChatId);
     drafts.forgetMadeChat(goneChatId);
@@ -430,8 +448,9 @@ function createChatVisit(
     });
   }
 
-  function forgetCommandsOf(goneChatId: string) {
+  function forgetStepsAndCommandsOf(goneChatId: string) {
     explanationLine.dropChat(goneChatId);
+    stepExplanations.dropChat(goneChatId);
     for (const [commandId, sent] of sentDecisions) {
       if (sent.chatId === goneChatId) sentDecisions.delete(commandId);
     }
@@ -822,7 +841,7 @@ function createChatVisit(
     const command = shownCommand(commandId);
     if (answer.ok) change({ messages: explanationLine.withTexts(screen.messages) });
     // A read may have shown a decision, or the text itself, before this answer.
-    if (command?.status === 'waiting' && command.explanation === null) {
+    if (command?.status === 'waiting' && !hasWords(command.explanation)) {
       const hasCome = answer.ok && hasWords(answer.value);
       announceExplanation(hasCome ? EXPLANATION_READY : NO_EXPLANATION);
     }
@@ -845,6 +864,34 @@ function createChatVisit(
     clearTimeout(explanationAnnouncedTimer);
     const isOfExplanation = [EXPLANATION_READY, NO_EXPLANATION].includes(screen.announcement);
     if (isOfExplanation) change({ announcement: '' });
+  }
+
+  // Steps the owner opens
+
+  function openStepExplanation(stepId: string) {
+    if (isOnScreen && isStepShown(stepId)) stepExplanations.open(chatId, stepId);
+  }
+
+  function askStepExplanation(stepId: string) {
+    if (isOnScreen && isStepShown(stepId)) stepExplanations.askAgain(chatId, stepId);
+  }
+
+  function isStepShown(stepId: string) {
+    return screen.messages.some(({ toolCalls }) => toolCalls.some(({ id }) => id === stepId));
+  }
+
+  /** The step may be of a chat that was left, and then only an ended login matters here. */
+  function handleStepExplanation(stepId: string, answer: Answer<string>) {
+    if (answer.ok) return;
+    if (answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
+    if (isNotFound(answer.failure) && isStepShown(stepId)) readAgain();
+  }
+
+  /** Nothing of it is kept here: what was read belongs to the details that show it. */
+  async function readStep(stepId: string): Promise<Answer<WholeToolCall>> {
+    const answer = await api.readToolCall(stepId);
+    if (!answer.ok && answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
+    return answer;
   }
 
   // The text in the box
@@ -1238,6 +1285,9 @@ function createChatVisit(
     retryCommandRead,
     decide,
     askExplanation,
+    openStepExplanation,
+    askStepExplanation,
+    readStep,
   };
 }
 
