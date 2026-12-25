@@ -1868,6 +1868,15 @@ describe('the strip comes and goes', () => {
     expect(latestShows()).toBe(true);
   });
 
+  test('a scroll of the owner whose event has not arrived is kept', () => {
+    const rerender = openAbove(30);
+    list().scrollTop = 400;
+    stripGoes(rerender);
+    fireEvent.scroll(list());
+    resize();
+    expect(list().scrollTop).toBe(400);
+  });
+
   test("the owner's next scroll gives the room back", () => {
     const rerender = openAbove(30);
     stripGoes(rerender);
@@ -2062,6 +2071,17 @@ test('the list no longer follows after Show waiting command', () => {
   expect(list().scrollTop).toBe(end());
 });
 
+test('the list no longer follows after Show waiting command: nor once an opened part is closed', () => {
+  const shown = { waiting: { '5': 586 }, hasStep: true };
+  openAtEnd(shown);
+  pressStep(200);
+  wait(400);
+  expect(pressShowWaiting()).toEqual(['5', 570]);
+  pressStep(-200);
+  textArrives();
+  expect(list().scrollTop).toBe(570);
+});
+
 test('Show waiting command ends a glide, and scrolls at once', () => {
   const { rerender } = openAtEnd();
   textComes(300);
@@ -2084,6 +2104,7 @@ test('a card already in place only gets the focus', () => {
 });
 
 test('the strip takes no press just after it came', () => {
+  isMotionReduced = true;
   const { rerender } = render(view({}));
   wait(5000);
   stripComes(rerender);
@@ -2096,6 +2117,5 @@ test('the strip takes no press just after it came', () => {
   expect(focusedCommand()).toBeUndefined();
   wait(1);
   fireEvent.click(latest());
-  drawFrames();
   expect(list().scrollTop).toBe(end());
 });

@@ -440,8 +440,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     );
   }
 
-  const isLoaded = chat.state === 'loaded';
-  const waitingCommandIds = isLoaded ? waitingCommands(chat.messages).map(({ id }) => id) : [];
+  // A chat that loads or is gone has no messages here.
+  const waitingCommandIds = waitingCommands(chat.messages).map(({ id }) => id);
 
   // An archived chat is in no row of the main list, but it still opens by its address.
   const listedNow = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);

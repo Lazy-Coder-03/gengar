@@ -378,9 +378,9 @@ function keepPlaceForStrip(list: HTMLElement, contents: HTMLElement, position: P
   scrollList(list, position, top);
 }
 
-// The page goes to a card, and not to the end, so the text that comes must not push the card away.
+// The page goes to a card, and not to the end, so the text that comes must not push the card away. A
+// glide ends with the following.
 function placeAtTop(frame: Element, list: HTMLElement, position: Position) {
-  stopGlide(position);
   position.isFollowing = false;
   position.followsOnceClosed = false;
   const belowTop = frame.getBoundingClientRect().top - list.getBoundingClientRect().top;
@@ -451,8 +451,7 @@ export function MessageList(props: MessageListProps) {
       positionRef.current = unopened(chatKey, sentCount, positionRef.current.heldBy);
     }
     const position = positionRef.current;
-    const hasStripChanged = position.isOpened && hasStrip !== position.hasStrip;
-    if (hasStripChanged && contentsRef.current) {
+    if (hasStrip !== position.hasStrip && contentsRef.current) {
       keepPlaceForStrip(list, contentsRef.current, position);
     }
     position.hasStrip = hasStrip;
@@ -587,7 +586,6 @@ export function MessageList(props: MessageListProps) {
     placeAtTop(card.closest('.reply-card') ?? card, list, positionRef.current);
     // The ring answers a tap too, also when nothing has moved.
     card.focus({ preventScroll: true, focusVisible: true });
-    setIsAway(isAwayFromEnd(list, positionRef.current));
   }
 
   return (
