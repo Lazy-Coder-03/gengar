@@ -199,6 +199,7 @@ test('two removals at once', async () => {
 test.each([
   ['no connection', noConnection],
   ['a 5xx', refused(502, 'The server answered 502')],
+  ['a 5xx with the words of a 404', refused(500, alreadyRemoved.failure.sentence)],
   ['an answer that cannot be read', refused(200, 'The server answered 200')],
   ['a 404 of something in front of the server', refused(404, 'The server answered 404')],
 ])('a lost answer says so and reads the list: %s', async (_name, lost) => {
