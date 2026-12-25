@@ -65,6 +65,8 @@ beforeEach(() => {
     this: HTMLElement,
   ) {
     if (this.className === 'message-list') return new DOMRect(0, 0, 390, listHeight);
+    // Far above what the list shows.
+    if (this.dataset.commandId) return new DOMRect(0, -900, 390, 300);
     if (this.matches('.message-list-latest, .waiting-strip-show')) return latestPlace;
     if (this.className === 'message-list-contents') return new DOMRect(0, contentsTop, 390, 2000);
     return new DOMRect(left, top, 104, BUTTON_HEIGHT);
@@ -795,16 +797,21 @@ function renderReadyInList(place: { left: number; top: number; waitingCommandIds
   onTestFinished(() => {
     Reflect.deleteProperty(prototype, 'scrollTop');
   });
-  render(
-    <MessageList chatKey="one" sentCount={0} waitingCommandIds={place.waitingCommandIds ?? []}>
+  const chat = (waitingCommandIds: string[] = []) => (
+    <MessageList chatKey="one" sentCount={0} waitingCommandIds={waitingCommandIds}>
+      {waitingCommandIds.map((id) => (
+        <div key={id} data-command-id={id} />
+      ))}
       <article className="decision-buttons">
         <PressButton canPress={true} />
       </article>
-    </MessageList>,
+    </MessageList>
   );
+  const { rerender } = render(chat(place.waitingCommandIds));
   wait(800);
   expect(isReady()).toBe(true);
   expect(latest().dataset.shown).toBe('true');
+  return { endWaiting: () => rerender(chat()) };
 }
 
 function latest() {
@@ -1095,22 +1102,29 @@ test('"Go to latest" that hides in the strip leaves a button half under the foot
   expect(isReady()).toBe(true);
 });
 
-test('the floating "Show waiting command" that goes from over the button makes it wait again', async () => {
-  document.documentElement.style.fontSize = '100px';
-  onTestFinished(() => {
-    document.documentElement.style.fontSize = '';
-  });
-  renderReadyInList({ left: 150, top: 300, waitingCommandIds: ['5'] });
-  await scrollListByHand(100);
-  const showWaiting = () => screen.queryByRole('button', { name: 'Show waiting command' });
-  expect(showWaiting()).not.toBeNull();
-  wait(800);
-  expect(isReady()).toBe(true);
-  // A scroll far enough to bring the button under it, and the list away from its end.
-  await scrollListByHand(-340);
-  expect(showWaiting()).toBeNull();
-  expectWaitStartedAgain();
-});
+test.each([
+  // Far enough to bring the button under it, and the list away from its end.
+  ['with a scroll', 300, () => scrollListByHand(-340)],
+  ['once nothing waits', 660, undefined],
+])(
+  'the floating "Show waiting command" goes from over the button %s: it waits again',
+  async (_, top, scroll) => {
+    document.documentElement.style.fontSize = '100px';
+    onTestFinished(() => {
+      document.documentElement.style.fontSize = '';
+    });
+    const { endWaiting } = renderReadyInList({ left: 150, top, waitingCommandIds: ['5'] });
+    await scrollListByHand(100);
+    const showWaiting = () => screen.queryByRole('button', { name: 'Show waiting command' });
+    expect(showWaiting()).not.toBeNull();
+    wait(800);
+    expect(isReady()).toBe(true);
+    if (scroll) await scroll();
+    else await act(async () => endWaiting());
+    expect(showWaiting()).toBeNull();
+    expectWaitStartedAgain();
+  },
+);
 
 test('"Go to latest" that still fades and goes into the strip makes the button wait again', async () => {
   renderReadyInList({ left: 150, top: LATEST.bottom + 40 });
