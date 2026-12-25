@@ -145,6 +145,9 @@ beforeEach(() => {
     if (this.matches('.reply-card')) {
       return new DOMRect(4, contentsTop + Number(this.dataset.top), 382, 300);
     }
+    if (this.matches('.reply-card .decision-buttons-row')) {
+      return new DOMRect(16, contentsTop + Number(this.dataset.top), 358, 48);
+    }
     return new DOMRect(16, contentsTop + buttonsTop, 104, 48);
   });
 });
@@ -225,6 +228,8 @@ type Shown = {
   runs?: boolean;
   // The waiting commands of the chat, each with the place of its card in the contents.
   waiting?: Record<string, number>;
+  // Those cards have Deny and Allow, which end 52 px above the foot of the frame.
+  hasRow?: boolean;
 };
 
 function view(shown: Shown) {
@@ -246,7 +251,9 @@ function view(shown: Shown) {
           {waiting.map(([id, top]) => (
             <div key={id} className="reply-card" data-top={top}>
               {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for form controls */}
-              <div data-command-id={id} role="group" aria-label={`Command ${id}`} tabIndex={-1} />
+              <div data-command-id={id} role="group" aria-label={`Command ${id}`} tabIndex={-1}>
+                {shown.hasRow && <div className="decision-buttons-row" data-top={top + 200} />}
+              </div>
             </div>
           ))}
           {canOpen && <OpenedParts />}
@@ -2351,6 +2358,17 @@ describe('a list in a low area', () => {
     lastMessageBottom = 521;
     resize();
     expect([list().scrollTop, floating(), latestShows()]).toEqual([395, null, false]);
+  });
+
+  test('the empty foot of a card is no card in sight, the last of its buttons is', () => {
+    areaHeight = 150;
+    // The card ends at 400, its buttons at 348.
+    contentsHeight = 498;
+    lastMessageBottom = 474;
+    openAtEnd({ ...waitsFarAbove, hasRow: true });
+    expect([list().scrollTop, floating() !== null]).toEqual([348, true]);
+    ownerScrollsTo(347);
+    expect(floating()).toBeNull();
   });
 
   test('the button also floats for a card just below what a list near its end shows', () => {

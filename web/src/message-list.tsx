@@ -471,9 +471,13 @@ function isAwayFromEnd(list: HTMLElement, position: Position) {
   return !position.isFollowing && pixelsBelow(list) > AT_END_PIXELS;
 }
 
+// The empty foot of the card, under Deny and Allow, tells nobody that a command waits.
 function isInSight(card: HTMLElement, list: HTMLElement) {
   const view = list.getBoundingClientRect();
-  const { top, bottom } = frameOf(card).getBoundingClientRect();
+  const frame = frameOf(card);
+  const { top } = frame.getBoundingClientRect();
+  const lastPart = card.querySelector('.decision-buttons-row') ?? frame;
+  const { bottom } = lastPart.getBoundingClientRect();
   return bottom > view.top && top < view.bottom;
 }
 
