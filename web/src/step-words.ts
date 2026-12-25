@@ -107,6 +107,7 @@ const NO_BREAK = '\u00A0';
 
 const TOOL_NAME_SHOWN = 40;
 const SUBJECT_LENGTH = 200;
+const LONGEST_INDENTED = 200_000;
 
 export function stepKind(name: string): StepKind {
   switch (name) {
@@ -365,7 +366,9 @@ export function shownInput(name: string, input: unknown): ShownInput {
 
 // `JSON.stringify` gives no text for `undefined`, which is what an input that did not parse is.
 function asJson(input: unknown): string {
-  return JSON.stringify(input, null, 2) ?? '';
+  const indented = JSON.stringify(input, null, 2) ?? '';
+  // Many small values far inside others would get so long that the page runs out of memory.
+  return indented.length > LONGEST_INDENTED ? JSON.stringify(input) : indented;
 }
 
 // The server stores this one member in place of an input over its limits.
