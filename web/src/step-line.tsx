@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { StepDetails } from './step-details.tsx';
 import type { StepLine as Line } from './step-lines.ts';
-import { lineWords, stateWord, stepSubject } from './step-words.ts';
+import { type LineWords, lineWords, stateWord, stepSubject } from './step-words.ts';
 import type { ToolCall } from './types.ts';
 import type { useChat } from './use-chat.ts';
 import './step-line.css';
@@ -40,13 +40,7 @@ export function StepLine(props: StepLineProps) {
   return (
     <>
       <LineButton isOpen={isOpen} onPress={onPress}>
-        {words.before}
-        {words.tool !== undefined && (
-          <span className="step-line-tool" translate="no">
-            {words.tool}
-          </span>
-        )}
-        {words.after}
+        <Words words={words} />
       </LineButton>
       {isOpen && line.steps.length === 1 && line.steps.map(details)}
       {isOpen && line.steps.length > 1 && (
@@ -54,7 +48,11 @@ export function StepLine(props: StepLineProps) {
           {line.steps.map((step) => (
             <div key={step.id}>
               <LineButton isOpen={openRowIds.has(step.id)} onPress={() => onPressRow(step.id)}>
-                <RowWords step={step} />
+                {line.as === 'run' ? (
+                  <RunRowWords step={step} stepsUnder={stepsUnder.get(step.id) ?? 0} />
+                ) : (
+                  <RowWords step={step} />
+                )}
               </LineButton>
               {openRowIds.has(step.id) && details(step)}
             </div>
@@ -99,18 +97,50 @@ function LineButton({ isOpen, onPress, children }: LineButtonProps) {
   );
 }
 
+function Words({ words }: { words: LineWords }) {
+  return (
+    <>
+      {words.before}
+      {words.tool !== undefined && (
+        <span className="step-line-tool" translate="no">
+          {words.tool}
+        </span>
+      )}
+      {words.after}
+    </>
+  );
+}
+
+function Subject({ text }: { text: string }) {
+  return (
+    <span className="step-line-subject" dir="ltr" translate="no">
+      {text}
+    </span>
+  );
+}
+
+/** The line above tells of steps of many kinds, so each row says its own. */
+function RunRowWords({ step, stepsUnder }: { step: ToolCall; stepsUnder: number }) {
+  const words = lineWords([step], 'kind', stepsUnder);
+  const { text, isFromAgent } = stepSubject(step);
+  // A noun of the page, or the name of a tool, is in the words already.
+  const hasSubject = isFromAgent && words.tool === undefined;
+  return (
+    <>
+      <span className="step-line-kind">
+        <Words words={words} />
+      </span>
+      {hasSubject && <Subject text={text} />}
+    </>
+  );
+}
+
 function RowWords({ step }: { step: ToolCall }) {
   const { text, isFromAgent } = stepSubject(step);
   const state = stateWord(step.status);
   return (
     <>
-      {isFromAgent ? (
-        <span className="step-line-subject" dir="ltr" translate="no">
-          {text}
-        </span>
-      ) : (
-        text
-      )}
+      {isFromAgent ? <Subject text={text} /> : text}
       {state !== undefined && <span className="step-line-state">{state}</span>}
     </>
   );

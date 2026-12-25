@@ -52,9 +52,9 @@ test('Show stands at the right in the colour of a link', () => {
   expect(show).toContain('font-weight: 500;');
 });
 
-test('the subject of a row is in the code face, and its state on a row of its own', () => {
+test('the subject of a row is in the code face, and its kind and state on rows of their own', () => {
   expect(declared('.step-line-subject')).toContain('font: var(--font-code);');
-  expect(declared('.step-line-state')).toContain('display: block;');
+  expect(declared('.step-line-kind, .step-line-state')).toContain('display: block;');
 });
 
 test('the name of a tool is in the code face and keeps its writing direction to itself', () => {

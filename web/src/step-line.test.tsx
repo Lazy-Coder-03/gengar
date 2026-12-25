@@ -140,6 +140,37 @@ test('a line of several opens its rows', () => {
   expect(details()[0]?.textContent).toContain('wc notes');
 });
 
+test('a row of a whole run says its kind too', () => {
+  const plan = { file_path: 'notes/plan.md' };
+  const steps = [
+    step('4', 'Read', 'done', plan),
+    step('5', 'Edit', 'done', plan),
+    step('6', 'Read', 'failed', plan),
+    step('7', 'Grep', 'done', { pattern: 'leeks' }),
+    step('8', 'WebSearch', 'done', { query: 'leeks' }),
+    step('9', 'Agent', 'running', { description: 'Look' }),
+    // Nothing is known of these but the kind.
+    step('10', 'Bash', 'interrupted'),
+    step('11', 'mcp__mail__send'),
+  ];
+  renderLine(steps, 'run', new Map([['9', 2]]));
+  fireEvent.click(screen.getByRole('button'));
+  const rows = [...document.querySelectorAll('.step-line-rows .step-line-words')];
+  const parts = rows.map((row) => [...row.children].map((part) => part.textContent));
+  expect(parts).toEqual([
+    ['Read a file', 'notes/plan.md'],
+    ['Changed a file', 'notes/plan.md'],
+    ['A read failed', 'notes/plan.md'],
+    ['Searched files', '“leeks”'],
+    ['Searched the web', '“leeks”'],
+    ['A subagent is working, 2\u00A0steps so far', 'Look'],
+    ['A command was cut off'],
+    ['Used mail: send'],
+  ]);
+  expect(rows[0]?.querySelector('.step-line-subject')?.textContent).toBe('notes/plan.md');
+  expect(rows[7]?.querySelector('.step-line-tool')?.textContent).toBe('mail: send');
+});
+
 test('the focus stays on the line', () => {
   renderLine([step('4', 'Read'), step('5', 'Read')]);
   const line = screen.getByRole('button');

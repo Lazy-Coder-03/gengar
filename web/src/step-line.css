@@ -51,6 +51,7 @@
   font: var(--font-code);
 }
 
+.step-line-kind,
 .step-line-state {
   display: block;
 }
