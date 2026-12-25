@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { TextBlock } from './text-block.tsx';
@@ -53,6 +53,11 @@ function OpenedByItsButton({ text }: { text: string }) {
   });
 }
 
+/** One line of words of one letter. */
+function words(length: number) {
+  return 'a '.repeat(length).slice(0, length);
+}
+
 test('markup is shown as text', () => {
   const text = '<b>bold</b> **strong** `id` [link](https://example.com) https://example.com';
   render(block({ text }));
@@ -69,25 +74,121 @@ test('the page’s own words stand outside the text', () => {
 
 test.each<[string, string, string[]]>([
   ['no text', '', []],
-  ['exactly 1,000 characters', 'a'.repeat(1_000), ['a'.repeat(1_000)]],
-  ['1,000 characters in two lines', `a\n${'b'.repeat(998)}`, [`a\n${'b'.repeat(998)}`]],
-  ['one long line', 'a'.repeat(2_001), ['a'.repeat(1_000), 'a'.repeat(1_000), 'a']],
+  ['exactly 1,000 characters', words(1_000), [words(1_000)]],
+  ['1,000 characters in two lines', `a\n${words(998)}`, [`a\n${words(998)}`]],
+  ['one long line', words(2_001), [words(1_000), words(1_000), 'a']],
   [
     'cut after the last line break',
-    `a\n${'b'.repeat(500)}\n${'c'.repeat(600)}`,
-    [`a\n${'b'.repeat(500)}\n`, 'c'.repeat(600)],
+    `a\n${words(500)}\n${words(600)}`,
+    [`a\n${words(500)}\n`, words(600)],
   ],
-  ['a line break as the 1,000th character', `${'a'.repeat(999)}\nb`, [`${'a'.repeat(999)}\n`, 'b']],
-  ['a line break as the 1,001st character', `${'a'.repeat(1_000)}\nb`, ['a'.repeat(1_000), '\nb']],
+  ['a line break as the 1,000th character', `${words(999)}\nb`, [`${words(999)}\n`, 'b']],
+  ['a line break as the 1,001st character', `${words(1_000)}\nb`, [words(999), ' \nb']],
+  ['CRLF as the 1,001st character', `${words(1_000)}\r\nb`, [words(999), ' \r\nb']],
+  ['CRLF over the cut', `${words(999)}\r\nb`, [words(998), 'a\r\nb']],
+  ['an emoji over the cut', `${words(999)}🙂 b`, [words(999), '🙂 b']],
+  ['an emoji before the cut', `${words(998)}🙂 b`, [`${words(998)}🙂`, ' b']],
+  ['a mark after the cut', `${words(999)}e\u0301 b`, [words(999), 'e\u0301 b']],
+  ['a mark of two halves over the cut', `${words(998)}e\u{1E8D0} b`, [words(998), 'e\u{1E8D0} b']],
+  ['250 letters without a blank', 'a'.repeat(250), ['a'.repeat(250)]],
+  ['a long word', 'a'.repeat(501), ['a'.repeat(250), 'a'.repeat(250), 'a']],
   [
-    'an emoji over the cut',
-    `${'a'.repeat(999)}🙂${'b'.repeat(1_000)}`,
-    ['a'.repeat(999), `🙂${'b'.repeat(998)}`, 'bb'],
+    'a long word and a line break',
+    `${'a'.repeat(500)}\nb`,
+    ['a'.repeat(250), `${'a'.repeat(250)}\nb`],
   ],
-  ['an emoji before the cut', `${'a'.repeat(998)}🙂b`, [`${'a'.repeat(998)}🙂`, 'b']],
+  ['a long word after others', `b c ${'a'.repeat(251)} d`, [`b c ${'a'.repeat(250)}`, 'a d']],
+  [
+    'long words that are short enough',
+    `${'a'.repeat(250)} `.repeat(3),
+    [`${'a'.repeat(250)} `.repeat(3)],
+  ],
 ])('the pieces of a text: %s', (_, text, expected) => {
   render(block({ text, isWhole: true }));
   expect(pieces()).toEqual(expected);
+});
+
+test('marks without end are cut all the same, and never inside one', () => {
+  for (const mark of ['\u0301', '\u{1E8D0}']) {
+    const text = `a${mark.repeat(1_500)}`;
+    const { unmount } = render(block({ text, isWhole: true }));
+    expect(pieces().join('')).toBe(text);
+    for (const piece of pieces()) expect(piece?.isWellFormed()).toBe(true);
+    unmount();
+  }
+});
+
+test('characters that turn the text are shown as codes, and joiners stay', () => {
+  render(
+    block({
+      text: 'safe \u202Egpj.exe\u202C \u200E\u200F\u061C \u2066\u2069 👩‍👧 a\u200Bb\u200Cc',
+    }),
+  );
+  expect(textElement().textContent).toBe(
+    'safe [U+202E]gpj.exe[U+202C] [U+200E][U+200F][U+061C] [U+2066][U+2069] 👩‍👧 a\u200Bb\u200Cc',
+  );
+});
+
+/** Copies from one place to another, counted in the drawn text, and gives what is on the clipboard. */
+function copied(from: number, to: number) {
+  const selection = getSelection() as Selection;
+  const range = document.createRange();
+  range.setStart(...placeOf(from));
+  range.setEnd(...placeOf(to));
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return copy();
+}
+
+function placeOf(drawnPlace: number): [Node, number] {
+  let left = drawnPlace;
+  for (const piece of textElement().children) {
+    const words = piece.firstChild as Text;
+    if (left <= words.length) return [words, left];
+    left -= words.length;
+  }
+  throw new Error('The text is shorter');
+}
+
+/** Nothing when the copy is left to the browser. */
+function copy() {
+  const setData = vi.fn();
+  const event = createEvent.copy(textElement(), { clipboardData: { setData } });
+  fireEvent(textElement(), event);
+  expect(setData).toHaveBeenCalledTimes(event.defaultPrevented ? 1 : 0);
+  return setData.mock.calls[0];
+}
+
+test('a copy over several pieces adds no line break', () => {
+  const text = `${'a'.repeat(1_200)} && rm notes.txt\r\n`;
+  render(block({ text, isWhole: true }));
+  expect(pieces().length).toBeGreaterThan(1);
+  expect(copied(0, text.length)).toEqual(['text/plain', text]);
+  expect(copied(240, 1_210)).toEqual(['text/plain', text.slice(240, 1_210)]);
+});
+
+test('a copy holds the real characters and not their codes', () => {
+  const text = 'a [U+202E] \u202Eb\u202C c \u200Ed';
+  render(block({ text }));
+  const drawn = 'a [U+202E] [U+202E]b[U+202C] c [U+200E]d';
+  expect(textElement().textContent).toBe(drawn);
+  expect(copied(0, drawn.length)).toEqual(['text/plain', text]);
+  expect(copied(19, 30)).toEqual(['text/plain', 'b\u202C c']);
+  // A code that is selected in part is one character.
+  expect(copied(11, 14)).toEqual(['text/plain', '\u202E']);
+});
+
+test('a copy that is not of the text alone is left to the browser', () => {
+  render(block({ text: 'a b', isCut: true }));
+  const selection = getSelection() as Selection;
+  selection.removeAllRanges();
+  expect(copy()).toBeUndefined();
+  selection.collapse(textElement().firstChild, 0);
+  expect(copy()).toBeUndefined();
+  selection.setBaseAndExtent(...placeOf(1), screen.getByRole('button'), 0);
+  expect(copy()).toBeUndefined();
+  selection.setBaseAndExtent(document.body, 0, ...placeOf(1));
+  expect(copy()).toBeUndefined();
 });
 
 test('the pieces of a long text are the whole text', () => {
@@ -122,6 +223,11 @@ test.each([
 ])('a text that fits has no button: %s', (_, text) => {
   render(block({ text }));
   expect(textElement().textContent).toBe(text);
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+test('a whole text that fits has no button', () => {
+  render(block({ text: 'a', isWhole: true }));
   expect(screen.queryByRole('button')).toBeNull();
 });
 

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { type ClipboardEvent, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { bringIntoView } from './use-counted-press.ts';
@@ -8,11 +8,39 @@ const LINES_SHOWN = 12;
 const CHARACTERS_SHOWN = 600;
 // A browser lays out one long piece of some scripts for many seconds.
 const LONGEST_PIECE = 1_000;
+// Where letters join, a stretch without a blank takes far longer than its length tells.
+const LONGEST_STRETCH = 250;
+// One more than the longest.
+const TOO_LONG_STRETCH = /(?<![^ \t\n])[^ \t\n]{251}/;
+// A mark belongs to the letter before it, and a line break to its line.
+const BELONGS_TO_WHAT_IS_BEFORE = /^(?:\p{M}|\r?\n)/u;
+// Marks can go on without end.
+const MOST_STEPS_BACK = 30;
+// They turn the order of the letters after them, also against the stylesheet.
+const TURNS_TEXT = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
-/** Where to cut a text at the latest, one earlier when that would split an emoji in two. */
+function codeOf(character: string): string {
+  return `[U+${character.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`;
+}
+
+/** The place in the stored text of a place in the drawn one, where codes stand for characters. */
+function storedPlace(text: string, drawnPlace: number): number {
+  let place = drawnPlace;
+  for (const { 0: character, index } of text.matchAll(TURNS_TEXT)) {
+    if (index >= place) break;
+    place = Math.max(index + 1, place - codeOf(character).length + 1);
+  }
+  return place;
+}
+
+/** Where to cut a text at the latest. Never inside an emoji or another character of two halves. */
 function cutAt(text: string, at: number): number {
-  const isInsideCharacter = (text.codePointAt(at - 1) ?? 0) > 0xffff;
-  return isInsideCharacter ? at - 1 : at;
+  const isInsideCharacter = (place: number) => (text.codePointAt(place - 1) ?? 0) > 0xffff;
+  const isBadPlace = (place: number) =>
+    isInsideCharacter(place) || BELONGS_TO_WHAT_IS_BEFORE.test(text.slice(place, place + 2));
+  let place = at;
+  while (place > at - MOST_STEPS_BACK && isBadPlace(place)) place -= 1;
+  return isInsideCharacter(place) ? place - 1 : place;
 }
 
 function beginningOf(text: string): string {
@@ -26,17 +54,24 @@ function beginningOf(text: string): string {
   return beginning.slice(0, end);
 }
 
+function endOfPiece(text: string): number {
+  const longest = text.slice(0, LONGEST_PIECE);
+  const stretch = longest.search(TOO_LONG_STRETCH);
+  if (stretch !== -1) return cutAt(text, stretch + LONGEST_STRETCH);
+  if (text.length <= LONGEST_PIECE) return text.length;
+  const lineBreak = longest.lastIndexOf('\n');
+  return lineBreak === -1 ? cutAt(text, LONGEST_PIECE) : lineBreak + 1;
+}
+
 /** A piece that ends with a line break adds no line, so lines look as in the uncut text. */
 function piecesOf(text: string): string[] {
   const pieces: string[] = [];
   let rest = text;
-  while (rest.length > LONGEST_PIECE) {
-    const lineBreak = rest.lastIndexOf('\n', LONGEST_PIECE - 1);
-    const end = lineBreak === -1 ? cutAt(rest, LONGEST_PIECE) : lineBreak + 1;
+  while (rest !== '') {
+    const end = endOfPiece(rest);
     pieces.push(rest.slice(0, end));
     rest = rest.slice(end);
   }
-  if (rest !== '') pieces.push(rest);
   return pieces;
 }
 
@@ -60,8 +95,9 @@ type TextBlockProps = {
 export function TextBlock(props: TextBlockProps) {
   const { text, isCut, isWhole, isLoading, notice, onShowAll, onShowLess } = props;
   const topRef = useRef<HTMLDivElement>(null);
-  const shown = isWhole ? text : beginningOf(text);
-  const hasButton = isWhole || isCut || shown.length < text.length;
+  const drawn = text.replace(TURNS_TEXT, codeOf);
+  const beginning = beginningOf(drawn);
+  const hasButton = isCut || beginning.length < drawn.length;
 
   function press() {
     if (isLoading) return;
@@ -74,13 +110,31 @@ export function TextBlock(props: TextBlockProps) {
     bringIntoView(topRef.current);
   }
 
+  /** The browser would put a line break between two pieces, which can end a command early. */
+  function copy(event: ClipboardEvent<HTMLElement>) {
+    const block = event.currentTarget;
+    const selection = getSelection();
+    if (!selection || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    if (!block.contains(range.startContainer) || !block.contains(range.endContainer)) return;
+    const before = range.cloneRange();
+    before.setStart(block, 0);
+    before.setEnd(range.startContainer, range.startOffset);
+    // Unlike a selection, a range gives the text of the pieces with nothing between them.
+    const start = before.toString().length;
+    const end = start + range.toString().length;
+    const stored = text.slice(storedPlace(text, start), storedPlace(text, end));
+    event.clipboardData.setData('text/plain', stored);
+    event.preventDefault();
+  }
+
   return (
     <div className="text-block">
       {/* Without a height, so that also a block higher than the view shows its top. */}
       <div ref={topRef} />
       {/* A browser that translates the page must not touch the text. */}
-      <div className="text-block-text" dir="ltr" translate="no">
-        {piecesOf(shown).map((piece, index) => (
+      <div className="text-block-text" dir="ltr" translate="no" onCopy={copy}>
+        {piecesOf(isWhole ? drawn : beginning).map((piece, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: a piece has no name but its number
           <div key={index} className="text-block-piece">
             {piece}
