@@ -52,7 +52,7 @@ type Position = {
   // Whether the strip for waiting commands took its height from the view at the last render.
   hasStrip: boolean;
   // The page put a list that does not follow where it stands, and the owner has not scrolled since.
-  // Its end can lie right there, so a view that grows never makes it follow.
+  // It keeps that place in a view that grows, and does not begin to follow.
   wasPutInPlace: boolean;
   // Where it went to keep the place of what is read. The scroll event of that is still to come.
   movedItselfTo?: number;
@@ -137,7 +137,6 @@ function placeAtEnd(list: HTMLElement, position: Position) {
 
 function goToEnd(list: HTMLElement, position: Position) {
   position.isFollowing = true;
-  position.wasPutInPlace = false;
   if (position.heldBy.size > 0) {
     position.isBehind = true;
     return;
@@ -180,7 +179,6 @@ function takeStep(list: HTMLElement, position: Position, passedMilliseconds: num
 // that shrink bring the end to an owner who reads further up.
 function isLedToEnd(list: HTMLElement, position: Position, top: number) {
   if (!position.isOpened || top > position.lastScrollTop) return true;
-  if (position.wasPutInPlace) return false;
   const wasBelow = position.lastEnd - position.lastScrollTop;
   return wasBelow > 1 && list.clientHeight - position.seenViewHeight >= wasBelow - 1;
 }
@@ -490,7 +488,8 @@ export function MessageList(props: MessageListProps) {
     }
     const position = positionRef.current;
     if (contentsRef.current) {
-      if (hasStrip !== position.hasStrip) keepPlace(list, contentsRef.current, position);
+      const hasStripChanged = position.isOpened && hasStrip !== position.hasStrip;
+      if (hasStripChanged) keepPlace(list, contentsRef.current, position);
       else keepPlaceInGrownView(list, contentsRef.current, position);
     }
     position.hasStrip = hasStrip;
@@ -548,6 +547,8 @@ export function MessageList(props: MessageListProps) {
     const listening = new AbortController();
     const { signal } = listening;
     const update = (change: (list: HTMLElement, position: Position) => void) => {
+      // A hidden page is not told that its view grew.
+      if (contentsRef.current) keepPlaceInGrownView(list, contentsRef.current, positionRef.current);
       change(list, positionRef.current);
       setIsAway(isAwayFromEnd(list, positionRef.current));
     };

@@ -635,6 +635,7 @@ test('it watches the size of the view and of the contents of the chat on screen'
   const [observer] = FakeResizeObserver.live;
   expect(observer?.observed[0]).toBe(list());
   expect(observer?.observed[1]).toBe(list().firstElementChild);
+  expect(observer?.observed[2]).toBe(list().parentElement);
   unmount();
   expect(FakeResizeObserver.live.size).toBe(0);
 });
@@ -2163,6 +2164,42 @@ test('a view that grows after Show waiting command leaves the card where it is',
   expect(list().scrollTop).toBe(486);
 });
 
+test('a view that grew while the page was hidden leaves the card where it is', () => {
+  viewHeight = 356;
+  render(view({ waiting: { '5': 502 } }));
+  wait(400);
+  pressShowWaiting();
+  viewHeight += 344;
+  fireEvent(document, new Event('visibilitychange'));
+  resize();
+  textArrives(400);
+  expect(list().scrollTop).toBe(486);
+});
+
+test('a scroll of the page does not end that: the list still does not begin to follow', () => {
+  viewHeight = 356;
+  render(view({ waiting: { '5': 502 } }));
+  wait(400);
+  pressShowWaiting();
+  HTMLElement.prototype.scrollIntoView = () => {
+    list().scrollTop = 476;
+  };
+  act(() => bringIntoView(list()));
+  fireEvent.scroll(list());
+  viewHeight += 344;
+  resize();
+  textArrives(400);
+  expect(list().scrollTop).toBe(476);
+});
+
+test('a chat opened with the strip begins to follow in a view that grows down to its end', () => {
+  render(view({ waiting: { '5': 900 } }));
+  viewHeight = 600;
+  resize();
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
 // With a text of 16 px, 12rem are 192 px. Here the list is as high as the area it stands in.
 describe('a list in a low area', () => {
   const waits: Shown = { waiting: { '5': 900 } };
@@ -2193,6 +2230,19 @@ describe('a list in a low area', () => {
     expect(strip() !== null).toBe(hasStrip);
   });
 
+  test('a chat opens there without having been measured with a strip', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const isListOverStrip = this.className === 'message-list' && strip() !== null;
+      return isListOverStrip ? 191 - STRIP_HEIGHT : 191;
+    });
+    viewHeight = 191;
+    render(view({ ...waits, sentTops: [100, 850] }));
+    expect(list().scrollTop).toBe(809);
+    expect(keptHeight()).toBe('');
+  });
+
   test('the strip goes with the height and comes back with it, and the text keeps its place', () => {
     openAtEnd(waits);
     wait(400);
@@ -2218,6 +2268,7 @@ describe('a list in a low area', () => {
     for (const height of [150, 400]) {
       viewHeight = height;
       tellOfSize();
+      expect(strip() !== null).toBe(height === 400);
       expect(list().scrollTop).toBe(end());
     }
     textArrives();
