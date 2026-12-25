@@ -170,6 +170,28 @@ test('a waiting command shows its card', async ({ page }) => {
   expect(allow.left - deny.right).toBeGreaterThanOrEqual(100);
 });
 
+/** The largest step between two pictures in the red, green or blue of one pixel, of 255. */
+async function largestDifference(page: Page, one: Buffer, other: Buffer) {
+  const pictures = [one.toString('base64'), other.toString('base64')];
+  return page.evaluate(async (encoded) => {
+    const colours = async (picture = '') => {
+      const bytes = Uint8Array.from(atob(picture), (character) => character.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      if (!context) throw new Error('This browser cannot read a picture');
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, image.width, image.height).data;
+    };
+    const before = await colours(encoded[0]);
+    const after = await colours(encoded[1]);
+    if (before.length !== after.length) return 255;
+    return before.reduce(
+      (most, value, at) => Math.max(most, Math.abs(value - (after[at] ?? 0))),
+      0,
+    );
+  }, pictures);
+}
+
 test('text beside a card never covers it', async ({ page }) => {
   const server = await openChatWithCommand(page, { explanation: EXPLANATION });
   const card = page.locator('.reply-card');
@@ -188,7 +210,10 @@ test('text beside a card never covers it', async ({ page }) => {
   server.textAfter = withMarks(TEXT_AFTER, '\u0305');
   const besideMarks = await pictureOfCard();
   await expect(page.locator('.reply-markdown').first()).toContainText('\u0331');
-  expect(besideMarks.equals(alone)).toBe(true);
+  // The browser draws the round corners of the frame a shade differently from time to time. A mark
+  // over the card is many steps away from what it covers.
+  const difference = await largestDifference(page, alone, besideMarks);
+  expect(difference).toBeLessThanOrEqual(4);
 });
 
 test('Allow counts only after a moment, and once', async ({ page }) => {
