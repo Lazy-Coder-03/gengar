@@ -1,11 +1,19 @@
-import { type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useId, useRef } from 'react';
 import { flushSync } from 'react-dom';
-import { AlertMark } from './alert-mark.tsx';
+import { AlwaysAllowedCommands } from './always-allowed-commands.tsx';
 import { DELETED_HERE } from './archived-notice.ts';
-import { focusAfterDeletedRow, ignoreHeldEnter, Rows, type RowsProps } from './chat-list-rows.tsx';
+import {
+  focusAfterDeletedRow,
+  ignoreHeldEnter,
+  LoadFailure,
+  Rows,
+  type RowsProps,
+  SkeletonRows,
+} from './chat-list-rows.tsx';
 import { useListStatusLine } from './chat-list-voice.ts';
 import type { Act, ChatListView, Move } from './loaded-chats.ts';
 import type { ChatSummary } from './types.ts';
+import type { AlwaysAllowedList } from './use-always-allowed-commands.ts';
 import './chat-list.css';
 
 // From this width the list is a column of the page.
@@ -24,6 +32,7 @@ export type ChatListProps = {
   archivedChats: ChatSummary[];
   view: ChatListView;
   onViewChange(view: ChatListView): void;
+  alwaysAllowedCommands: AlwaysAllowedList;
   refreshFailed: boolean;
   openChatId?: string;
   moves: Record<string, Move>;
@@ -39,43 +48,6 @@ export type ChatListProps = {
   onNewChat(): void;
   onRetry(): void;
 };
-
-// A quick load passes without a flash of grey blocks.
-export function SkeletonRows() {
-  const [isSlow, setIsSlow] = useState(false);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setIsSlow(true), 300);
-    return () => clearTimeout(timer);
-  }, []);
-
-  if (!isSlow) return null;
-  return (
-    <ul className="chat-list-rows" aria-hidden="true">
-      {[1, 2, 3, 4, 5].map((row) => (
-        <li key={row} className="chat-list-skeleton-row">
-          <span className="skeleton chat-list-skeleton" />
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-type LoadFailureProps = { sentence: string; onRetry(): void };
-
-export function LoadFailure({ sentence, onRetry }: LoadFailureProps) {
-  return (
-    <div className="chat-list-failure">
-      <p className="chat-list-failure-line" role="alert">
-        <AlertMark />
-        <span>{sentence}</span>
-      </p>
-      <button type="button" className="quiet-button" onClick={onRetry}>
-        Try again
-      </button>
-    </div>
-  );
-}
 
 type ListContentsProps = ChatListProps & Pick<RowsProps, 'rowMenus' | 'emptySentence'>;
 
@@ -109,6 +81,7 @@ function mainEmptySentence(archivedChats: ChatSummary[]): string {
 export function ChatList(props: ChatListProps) {
   const newChatRef = useRef<HTMLButtonElement>(null);
   const archivedRef = useRef<HTMLButtonElement>(null);
+  const alwaysAllowedRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLElement>(null);
   const listId = useId();
@@ -134,16 +107,17 @@ export function ChatList(props: ChatListProps) {
   }
 
   // The pressed button leaves with its view, so the other view is drawn first and takes the focus.
-  function showArchived() {
+  function showView(view: ChatListView) {
     say('');
-    flushSync(() => props.onViewChange('archived'));
+    flushSync(() => props.onViewChange(view));
     backRef.current?.focus();
   }
 
   function showChats() {
+    const opener = props.view === 'archived' ? archivedRef : alwaysAllowedRef;
     say('');
     flushSync(() => props.onViewChange('chats'));
-    archivedRef.current?.focus();
+    opener.current?.focus();
   }
 
   const sharedRowMenus = { listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu };
@@ -181,6 +155,21 @@ export function ChatList(props: ChatListProps) {
     );
   }
 
+  if (props.view === 'always-allowed') {
+    return (
+      <>
+        <AlwaysAllowedCommands
+          list={props.alwaysAllowedCommands}
+          isReloading={props.isReloading}
+          backRef={backRef}
+          onBack={showChats}
+        />
+        {/* A move asked for in the main list can end while this view is open. */}
+        {statusLine}
+      </>
+    );
+  }
+
   return (
     <nav ref={listRef} className="chat-list" aria-label="Chats">
       <p className="chat-list-name">Gengar</p>
@@ -199,18 +188,27 @@ export function ChatList(props: ChatListProps) {
         <button
           ref={archivedRef}
           type="button"
-          className="chat-list-archived"
-          onClick={showArchived}
+          className="chat-list-foot-row"
+          onClick={() => showView('archived')}
           onKeyDown={ignoreHeldEnter}
         >
           Archived
+        </button>
+        <button
+          ref={alwaysAllowedRef}
+          type="button"
+          className="chat-list-foot-row"
+          onClick={() => showView('always-allowed')}
+          onKeyDown={ignoreHeldEnter}
+        >
+          Always allowed commands
         </button>
       </div>
     </nav>
   );
 }
 
-// New chat, or Back where the column shows the Archived view.
+// New chat, or Back where the column shows another view.
 function focusColumnTop() {
   const selector = '.chat-list-new, .chat-list-back';
   const buttons = Array.from(document.querySelectorAll<HTMLElement>(selector));

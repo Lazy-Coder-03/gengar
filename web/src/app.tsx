@@ -24,7 +24,7 @@ import { waitingCommands } from './command-card-state.ts';
 import { DeleteQuestion } from './delete-question.tsx';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
-import { type Act, type ChatListView, useLoadedChats } from './loaded-chats.ts';
+import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { Marker } from './marker.tsx';
 import { MessageList } from './message-list.tsx';
@@ -32,6 +32,7 @@ import { ChatState, Message } from './messages.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { CLEARED_SENTENCE } from './step-words.ts';
 import type { Api, ChatSummary, Drafts, Notice, OpenReplyStream, ShownMessage } from './types.ts';
+import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
 import { useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
 
@@ -110,6 +111,17 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     },
     onLoginEnded: login.handleEnded,
   });
+  // One for the page, because the column and the drawer show the same list.
+  const alwaysAllowed = useAlwaysAllowedCommands({
+    api,
+    onLoginEnded: login.handleEnded,
+    onGone: () => chat.readAgain(),
+  });
+  const { read: readAlwaysAllowed } = alwaysAllowed;
+  const readAlwaysAllowedInView = useCallback(() => {
+    if (listView === 'always-allowed') void readAlwaysAllowed();
+  }, [listView, readAlwaysAllowed]);
+  useReadAtEachLook(readAlwaysAllowedInView);
   const deletion = useChatDeletion({
     api,
     reloadList,
@@ -242,6 +254,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   function showListView(view: ChatListView) {
     settleViewLeft();
     setListView(view);
+    if (view === 'always-allowed') void alwaysAllowedCommands.read();
   }
 
   function openListedChat(id: string) {
@@ -384,6 +397,19 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     },
   };
 
+  // Shared by the column and the drawer. Both of its presses ask the server again.
+  const alwaysAllowedCommands: typeof alwaysAllowed = {
+    ...alwaysAllowed,
+    read() {
+      hideNotice();
+      return alwaysAllowed.read();
+    },
+    remove(id) {
+      hideNotice();
+      return alwaysAllowed.remove(id);
+    },
+  };
+
   const stepExplaining: StepExplaining = {
     ...chat,
     askStepExplanation(stepId) {
@@ -459,6 +485,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       archivedChats={list.archivedChats}
       view={listView}
       onViewChange={showListView}
+      alwaysAllowedCommands={alwaysAllowedCommands}
       refreshFailed={list.refreshFailed && !login.isReloading}
       openChatId={chatId}
       moves={list.moves}
@@ -594,6 +621,9 @@ type PageState = {
  *   (`settleOnLeavingChat`). A failure that another notice kept out of the message box stays.
  * - A move of the other view ends, and its chat belongs in the view the list is at: a done one
  *   settles, a failed one goes there with its failure.
+ *
+ * The always allowed commands stand in the place of the main list, and count as that view with the
+ * list out of sight: what is done there settles, and a failure waits.
  *
  * Two cases are elsewhere: a Put back pressed on the page settles as it ends
  * (`useMovesUnderWay`), and a press on a row's menu settles that row's failure (`openRowMenu`).

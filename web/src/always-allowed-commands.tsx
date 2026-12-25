@@ -1,7 +1,6 @@
 import { type RefObject, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
-import { LoadFailure, SkeletonRows } from './chat-list.tsx';
-import { ignoreHeldEnter, shownDate } from './chat-list-rows.tsx';
+import { ignoreHeldEnter, LoadFailure, SkeletonRows, shownDate } from './chat-list-rows.tsx';
 import { CommandBox } from './command-box.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import { withCodes } from './shown-characters.ts';
@@ -17,7 +16,7 @@ const NAMED_CHARACTERS = 80;
  * Where a part that leaves the view had the focus, the next entry's Remove gets it, else the one
  * before, else the heading, with the ring only when the old one showed it.
  */
-function useKeptFocus(commands: AlwaysAllowedCommand[]) {
+function useFocusAfterRemoval(commands: AlwaysAllowedCommand[]) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const drawnIdsRef = useRef<string[]>([]);
   const lostRef = useRef<{ id: string; showedRing: boolean }>(null);
@@ -121,7 +120,7 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
   const [wholeIds, setWholeIds] = useState<string[]>([]);
   // A view that opens later does not say again what was said before.
   const [countAtOpening] = useState(said.count);
-  const { headingRef, rememberFocusOnRemoval } = useKeptFocus(commands);
+  const { headingRef, rememberFocusOnRemoval } = useFocusAfterRemoval(commands);
 
   const hasFailed = list.status === 'failed' && !isReloading;
   const isLoading = list.status !== 'loaded' && !hasFailed;

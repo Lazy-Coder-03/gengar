@@ -66,6 +66,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  HTMLElement.prototype.scrollIntoView = () => {};
   HTMLDialogElement.prototype.showModal = function show() {
     this.open = true;
   };
@@ -90,6 +91,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   restore('showModal', showModal);
   restore('close', close);
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   // The next test's first press would fall in the moment after the menu closed.
   if (hasOpenedMenu) await waitForButton();
   hasOpenedMenu = false;
@@ -4633,7 +4635,7 @@ async function openAlwaysAllowed(list: List) {
 function alwaysAllowedIn(list: List) {
   return list
     .queryAllByRole('button', { name: /^(Remove|Removing) / })
-    .map((button) => button.getAttribute('aria-label'));
+    .map((button: HTMLElement) => button.getAttribute('aria-label'));
 }
 
 /** Presses Remove after the pause that follows each change of the view. */
@@ -4688,6 +4690,7 @@ test('Undo rows end as the always allowed view opens, and a failure behind it wa
   await archiveFromRow(column(), 'Repot the fern');
   const answer = holdArchive();
   await archiveFromRow(column(), 'Build a kite');
+  api.listChats.mockResolvedValue(ok([archivedFern, kite]));
   await openAlwaysAllowed(column());
   await answer(noConnection);
   await press(column().getByRole('button', { name: 'Back' }));
@@ -4728,7 +4731,7 @@ test('an ended login in the view shows the notice at the message box', async () 
   api.removeAlwaysAllowedCommand.mockResolvedValueOnce(loginEnded);
   await removeEntry(column(), 'rm old.txt');
   expect(loginNotice()).not.toBeNull();
-  expect(column().getByText('Not removed. Your login has ended.')).toBeDefined();
+  expect(saidOfRemovals(column())).toBe('Not removed. Your login has ended.');
 
   // Whatever asks the server again takes the notice away.
   const answerRemoval = holdNext(api.removeAlwaysAllowedCommand);
