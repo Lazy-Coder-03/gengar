@@ -23,14 +23,21 @@
 /* A right-to-left letter would turn the order of what stands around it. `unicode-bidi` is not
    inherited, so it stands on each line. With `pre-wrap`, a long run of blanks would hang past the
    edge and hide what follows it. A line starts at the left edge and its wrapped rest is set in.
-   Marks stacked on a letter are cut at the line's own height, so they cover no other line. */
+   Marks stacked on a letter are cut near the line, so they cover no other line. The 4 px keep the
+   foot of Burmese and Tibetan vowel signs. */
 .command-box-line {
-  overflow-y: clip;
+  clip-path: inset(-4px -100vmax);
   padding-left: 2ch;
   text-indent: -2ch;
   unicode-bidi: bidi-override;
   white-space: break-spaces;
   overflow-wrap: anywhere;
+}
+
+/* In one wrapped line, marks of a row reach over its neighbours. Plain text lies on top of them. */
+.command-box-plain {
+  position: relative;
+  background: var(--color-surface);
 }
 
 /* Marks where a real line starts: one led by 2 blanks would look like the wrapped rest of the line

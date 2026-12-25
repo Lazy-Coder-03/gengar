@@ -24,10 +24,17 @@ test('every blank takes up room, and a long line wraps anywhere', () => {
   expect(line).toContain('overflow-wrap: anywhere;');
 });
 
-test('marks stacked on a letter stay off the other lines, and nothing is cut at the sides', () => {
-  const line = declared('.command-box-line');
-  expect(line).toContain('overflow-y: clip;');
-  expect(line).not.toMatch(/overflow(?:-x)?:/);
+// `overflow-y: clip` would cut the foot of Burmese and Tibetan vowel signs. Nothing is cut at the sides.
+test('marks stacked on a letter stay off the other lines of the command', () => {
+  expect(declared('.command-box-line')).toContain('clip-path: inset(-4px -100vmax);');
+});
+
+test('plain letters lie over the marks of their neighbours, on the colour of the box', () => {
+  const plain = declared('.command-box-plain');
+  expect(plain).toContain('position: relative;');
+  const background = 'background: var(--color-surface);';
+  expect(plain).toContain(background);
+  expect(declared('.command-box')).toContain(background);
 });
 
 test('the wrapped rest of a line is set in by 2 characters', () => {
