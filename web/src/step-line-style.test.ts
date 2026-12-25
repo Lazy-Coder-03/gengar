@@ -35,7 +35,9 @@ test('a long name wraps, and marks stacked on a letter stay in the words', () =>
   const words = declared('.step-line-words');
   expect(words).toContain('overflow-wrap: anywhere;');
   expect(words).toContain('clip-path: inset(0);');
-  expect(stylesheet.match(/clip-path|overflow/g)).toHaveLength(2);
+  // A clip path cuts what is drawn, and marks could still make the list scroll sideways.
+  expect(words).toContain('overflow: clip;');
+  expect(stylesheet.match(/clip-path|overflow/g)).toHaveLength(3);
 });
 
 test('Show stands at the right in the colour of a link', () => {

@@ -25,10 +25,12 @@
 }
 
 /* Marks stacked on a letter of the agent's words would be drawn over a card or a line beside it. The
-   clip stands here, since on the button it would cut off the focus ring. */
+   clip stands here, since on the button it would cut off the focus ring. A clip path cuts only what
+   is drawn, and without `overflow` the marks would make the list scroll sideways. */
 .step-line-words {
   flex: 1;
   min-width: 0;
+  overflow: clip;
   overflow-wrap: anywhere;
   clip-path: inset(0);
 }

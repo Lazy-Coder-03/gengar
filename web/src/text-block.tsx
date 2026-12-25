@@ -1,4 +1,4 @@
-import { type ClipboardEvent, useRef } from 'react';
+import { type ClipboardEvent, useMemo, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { codeOf, TURNS_TEXT } from './shown-characters.ts';
@@ -93,9 +93,14 @@ type TextBlockProps = {
 export function TextBlock(props: TextBlockProps) {
   const { text, isCut, isWhole, isLoading, notice, onShowAll, onShowLess } = props;
   const topRef = useRef<HTMLDivElement>(null);
-  const drawn = text.replace(TURNS_TEXT, codeOf);
-  const beginning = beginningOf(drawn);
-  const hasButton = isCut || beginning.length < drawn.length;
+  // A reply that runs draws its blocks again for each word, and a long text takes time.
+  const { pieces, isLong } = useMemo(() => {
+    const drawn = text.replace(TURNS_TEXT, codeOf);
+    const beginning = beginningOf(drawn);
+    const isLong = beginning.length < drawn.length;
+    return { pieces: piecesOf(isWhole ? drawn : beginning), isLong };
+  }, [text, isWhole]);
+  const hasButton = isCut || isLong;
 
   function press() {
     if (isLoading) return;
@@ -138,7 +143,7 @@ export function TextBlock(props: TextBlockProps) {
       <div ref={topRef} />
       {/* A browser that translates the page must not touch the text. */}
       <div className="text-block-text" dir="ltr" translate="no" onCopy={copy}>
-        {piecesOf(isWhole ? drawn : beginning).map((piece, index) => (
+        {pieces.map((piece, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: a piece has no name but its number
           <div key={index} className="text-block-piece">
             {piece}

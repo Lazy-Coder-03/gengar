@@ -1,7 +1,7 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { detailSentence, readInput, shownInput } from './step-words.ts';
 import { TextBlock } from './text-block.tsx';
-import type { Failure, ToolCall, WholeToolCall } from './types.ts';
+import type { Answer, ToolCall, WholeToolCall } from './types.ts';
 import type { useChat } from './use-chat.ts';
 import './step-details.css';
 
@@ -24,18 +24,27 @@ export function StepDetails({ step, isAlwaysAllowed, readStep }: StepDetailsProp
   // The input of a step never changes. Its result does with its status, so one read before is old.
   const wholeStep = read.whole;
   const wholeResult = wholeStep?.status === step.status ? wholeStep.result : null;
-  const input = inputOf(step, wholeStep);
+  const { name, inputText } = step;
+  const input = useMemo(() => inputOf(name, inputText, wholeStep), [name, inputText, wholeStep]);
   const result = wholeResult ?? step.result;
+
+  // How things stand when an answer comes, which can be long after the press.
+  const now = useRef({ status: step.status, wantsResult: false });
+  useEffect(() => {
+    now.current = { status: step.status, wantsResult: isResultOpen && step.isResultCut };
+  });
 
   async function load() {
     setRead({ isLoading: true, whole: wholeStep });
-    const answer = await readStep(step.id);
-    if (answer.ok) setRead({ isLoading: false, whole: answer.value });
-    else setRead({ isLoading: false, whole: wholeStep, notice: notLoaded(answer.failure) });
+    let answer = await readStep(step.id);
+    const isOld = answer.ok && answer.value.status !== now.current.status;
+    if (isOld && now.current.wantsResult) answer = await readStep(step.id);
+    if (isOfStep(answer, step.id)) setRead({ isLoading: false, whole: answer.value });
+    else setRead({ isLoading: false, whole: wholeStep, notice: notLoaded(answer) });
   }
 
-  function showAll(isMissing: boolean) {
-    // One read brings the input and the result.
+  // One read brings the input and the result.
+  function readIfMissing(isMissing: boolean) {
     if (isMissing && !read.isLoading) load();
   }
 
@@ -55,7 +64,7 @@ export function StepDetails({ step, isAlwaysAllowed, readStep }: StepDetailsProp
             {...blockState(isInputOpen, isInputMissing, read)}
             onShowAll={() => {
               setIsInputOpen(true);
-              showAll(isInputMissing);
+              readIfMissing(isInputMissing);
             }}
             onShowLess={() => setIsInputOpen(false)}
           />
@@ -79,7 +88,7 @@ export function StepDetails({ step, isAlwaysAllowed, readStep }: StepDetailsProp
             {...blockState(isResultOpen, isResultMissing, read)}
             onShowAll={() => {
               setIsResultOpen(true);
-              showAll(isResultMissing);
+              readIfMissing(isResultMissing);
             }}
             onShowLess={() => setIsResultOpen(false)}
           />
@@ -102,12 +111,12 @@ function hasText(result: string | null): result is string {
   return result !== null && result !== '';
 }
 
-function inputOf(step: ToolCall, wholeStep: WholeToolCall | undefined) {
-  if (wholeStep) return shownInput(step.name, wholeStep.input);
-  const input = readInput(step.inputText);
+function inputOf(name: string, inputText: string, wholeStep: WholeToolCall | undefined) {
+  if (wholeStep) return shownInput(name, wholeStep.input);
+  const input = readInput(inputText);
   // A cut one is no whole JSON.
-  if (input === undefined) return { label: 'Input', text: step.inputText, notStored: undefined };
-  return shownInput(step.name, input);
+  if (input === undefined) return { label: 'Input', text: inputText, notStored: undefined };
+  return shownInput(name, input);
 }
 
 /** How a block stands that the owner opened or not, and of which a part may still be missing. */
@@ -120,8 +129,17 @@ function blockState(isOpen: boolean, isMissing: boolean, read: StepRead) {
   };
 }
 
+type GoodAnswer = Extract<Answer<WholeToolCall>, { ok: true }>;
+
+function isOfStep(answer: Answer<WholeToolCall>, stepId: string): answer is GoodAnswer {
+  if (!answer.ok || answer.value.id !== stepId) return false;
+  return answer.value.result === null || typeof answer.value.result === 'string';
+}
+
 // The server's sentences come without a full stop.
-function notLoaded(failure: Failure): string {
+function notLoaded(answer: Answer<WholeToolCall>): string {
+  if (answer.ok) return 'Not loaded. Press Show all to try again.';
+  const { failure } = answer;
   if (failure.kind === 'refused') return `Not loaded. ${failure.sentence}.`;
   return 'Not loaded: no connection to the server. Press Show all to try again.';
 }

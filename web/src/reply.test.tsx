@@ -458,6 +458,16 @@ test('an opened line ends its run', () => {
   expect(wordsOfLines()).toEqual([...lines, '4\u00A0steps']);
 });
 
+test('the focus of a line that folds goes to the line in its place', () => {
+  const steps = ['Bash', 'Read', 'Grep'].map((name, index) => otherStep(String(index + 4), name));
+  const { rerender } = render(showSteps(steps));
+  button('Read a file').focus();
+  focus.mockClear();
+  rerender(showSteps([...steps, otherStep('7', 'Write')]));
+  expect(document.activeElement).toBe(button('4\u00A0steps'));
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+});
+
 test('the lines tell the list whether their reply runs', () => {
   const isRunning = () => document.querySelector('.reply-steps[data-running]') !== null;
   const toolCalls = [otherStep('4', 'Read')];

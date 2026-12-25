@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { StepDetails } from './step-details.tsx';
 import type { Answer, ToolCall, WholeToolCall } from './types.ts';
 
@@ -119,6 +119,19 @@ test('a result that is missing or empty says so', () => {
   expect(resultOf({ status: 'interrupted', result: null })).toEqual(['File', '[a.md]']);
 });
 
+test('texts that stay the same are not worked out again', () => {
+  const shown = step('Bash', { command: 'ls' });
+  const { rerender } = render(details(shown));
+  const parse = vi.spyOn(JSON, 'parse');
+  const search = vi.spyOn(String.prototype, 'search');
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  rerender(details({ ...shown }));
+  expect(parse).not.toHaveBeenCalled();
+  expect(search).not.toHaveBeenCalled();
+});
+
 test('markup in an input and a result is text', () => {
   const markup = '<b>bold</b> **strong** [a](https://a.example) https://a.example';
   const { container } = render(details(step('Bash', { command: markup }, { result: markup })));
@@ -205,6 +218,34 @@ test('a failed read is told under the text that was asked for alone', async () =
   render(details(step('Bash', {}, cut)));
   await press(button(1));
   expect(parts()).toEqual(['Input', '[{"command":"l]', 'Result', '[le]', expect.any(String)]);
+});
+
+test('an answer that is not of this step is not shown', async () => {
+  const cut = step('Bash', { command: 'ls' }, { result: 'le', isResultCut: true });
+  render(details(cut));
+  const { value } = whole({}, 'leeks') as { value: WholeToolCall };
+  const { result: _, ...withoutResult } = value;
+  for (const wrong of [{ ...value, id: '5' }, { ...value, result: 7 }, withoutResult]) {
+    readStep.mockResolvedValueOnce({ ok: true, value: wrong as WholeToolCall });
+    await press(button(0));
+    expect(parts().slice(-2)).toEqual(['[le]', 'Not loaded. Press Show all to try again.']);
+  }
+});
+
+test('Show all of the result reads again when the read under way is of the step before', async () => {
+  const answers: ((_: Answer<WholeToolCall>) => void)[] = [];
+  readStep.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+  const cut = { inputText: '{"command":"l', isInputCut: true };
+  const runs = step('Bash', {}, { ...cut, status: 'running', result: null });
+  const { rerender } = render(details(runs));
+  await press(button(0));
+  rerender(details({ ...runs, status: 'done', result: 'le', isResultCut: true }));
+  await press(button(1));
+  await act(async () => answers[0]?.(whole({ command: 'ls' }, null, 'running')));
+  expect(button(1).textContent).toBe('Loading');
+  await act(async () => answers[1]?.(whole({ command: 'ls' }, 'leeks')));
+  expect(parts()).toEqual(['Command', '[ls]', 'Result', '[leeks]']);
+  expect(readStep).toHaveBeenCalledTimes(2);
 });
 
 test('Show all of the input while the step runs, then of the result once it has ended', async () => {
