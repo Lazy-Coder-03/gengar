@@ -76,7 +76,8 @@ type ChatOptions = {
 
 type DecisionAnswer = Answer<string | undefined>;
 
-// By command id. Kept outside the visits, so that coming back to a chat finds them.
+// By command id, until the answer, and one for always until a read decides it. Kept outside the
+// visits, so that coming back to a chat finds them.
 type SentDecisions = Map<
   string,
   { chatId: string | undefined; decision: Decision; answer: Promise<DecisionAnswer> }
@@ -375,12 +376,11 @@ function createChatVisit(
     else load();
   }
 
-  // Another tab or device may have decided the command, or taken its text off the list of always
-  // allowed ones, and no event tells of that.
+  // Another tab or device may have decided a command, or put its text on the list of always allowed
+  // ones or taken it off, and no event tells of that.
   function handleVisibility() {
     if (document.visibilityState !== 'visible') return;
-    const { messages } = screen;
-    if (hasWaitingCommand(messages) || hasAlwaysAllowedCommand(messages)) readAgain();
+    if (screen.messages.some(({ commands }) => commands.length > 0)) readAgain();
   }
 
   function readNewCommand() {
@@ -698,7 +698,11 @@ function createChatVisit(
     change({ decisions: { ...screen.decisions, [commandId]: decision } });
     const answer = await sentAnswer;
     // Another visit has heard the answer before this one, or the chat was found gone meanwhile.
-    const isHeardOrGone = !sentDecisions.delete(commandId);
+    const isHeardOrGone = !sentDecisions.has(commandId);
+    // What came of an Always allow is told by a read, which may come only after the owner is back.
+    const waitsForRead =
+      decision === 'always-allow' && (answer.ok || !isSurelyNotStored(answer.failure));
+    if (!waitsForRead) sentDecisions.delete(commandId);
     if (!answer.ok && isSurelyNotStored(answer.failure)) {
       // A chat that has not loaded again shows no command yet. The read ends a notice that is wrong.
       const status = shownCommand(commandId)?.status ?? 'waiting';
@@ -747,9 +751,10 @@ function createChatVisit(
     const isReplyRunning = messages.some(({ status }) => status === 'running');
     const stored = new Set<string>();
     for (const [commandId, { decision, answer }] of answeredDecisions) {
+      sentDecisions.delete(commandId);
       const command = commands.find(({ id }) => id === commandId);
       const isDone = command !== undefined && isStored(command, decision);
-      const isAlwaysAllow = decision === 'always-allow';
+      const pressedAlwaysAllow = decision === 'always-allow';
       if (command?.status === 'waiting') {
         endDecision(commandId, stillWaitsNotice(decision, answer, isReplyRunning));
         if (mayStillBeStored(answer)) {
@@ -760,10 +765,10 @@ function createChatVisit(
       }
       // This press has the last word over an earlier one whose answer was lost. Only a conflict of a
       // plain press may come from the lost one, which the read then shows.
-      if (answer.ok || isAlwaysAllow) stopLookingFor(commandId);
+      if (answer.ok || pressedAlwaysAllow) stopLookingFor(commandId);
       if (command && isAllowedOnce(command, decision)) {
         endDecision(commandId, NOT_ALWAYS_ALLOWED);
-      } else if (isConflict(answer) && !(isAlwaysAllow && isDone)) {
+      } else if (isConflict(answer) && !(pressedAlwaysAllow && isDone)) {
         endDecision(commandId, ALREADY_DECIDED);
       } else {
         endDecision(commandId);
@@ -782,11 +787,14 @@ function createChatVisit(
       stopLookingFor(command.id);
       const notice = screen.commandNotices[command.id];
       if (notice === ALREADY_DECIDED) continue;
-      const isStillOnce = notice === NOT_ALWAYS_ALLOWED && !command.isAlwaysAllowed;
+      const keepsOneRunNotice = notice === NOT_ALWAYS_ALLOWED && !command.isAlwaysAllowed;
       // A later press that is still on its way gets words of its own.
-      const isLostOnce =
+      const lostPressRanOnce =
         lost && isAllowedOnce(command, lost.decision) && !sentDecisions.has(command.id);
-      endDecision(command.id, isStillOnce || isLostOnce ? NOT_ALWAYS_ALLOWED : undefined);
+      endDecision(
+        command.id,
+        keepsOneRunNotice || lostPressRanOnce ? NOT_ALWAYS_ALLOWED : undefined,
+      );
     }
     return stored;
   }
@@ -1366,10 +1374,6 @@ function hasMessage(messages: ChatMessage[], sendId: string | undefined) {
 
 function hasWaitingCommand(messages: ShownMessage[]) {
   return messages.some(({ commands }) => commands.some(({ status }) => status === 'waiting'));
-}
-
-function hasAlwaysAllowedCommand(messages: ShownMessage[]) {
-  return messages.some(({ commands }) => commands.some((command) => command.isAlwaysAllowed));
 }
 
 /** The owner reads what a command does before allowing it, and one reply runs at a time. */
