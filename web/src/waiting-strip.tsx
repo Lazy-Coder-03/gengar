@@ -24,12 +24,13 @@ type WaitingStripProps = {
 };
 
 /**
- * The row above the message box while a command waits. "Go to latest" is one element with it and
- * without: the decision buttons watch it, and it keeps its focus when it changes place.
+ * The row above the message box while a command waits, or in a low view the one button that floats
+ * over the list. "Go to latest" is one element with the row and without: the decision buttons watch
+ * it, and it keeps its focus when it changes place.
  */
 export function WaitingStrip(props: WaitingStripProps) {
   const { place, isAway, onShowWaiting, onGoToLatest } = props;
-  const cameAt = useRef(Number.NEGATIVE_INFINITY);
+  const changedAt = useRef(Number.NEGATIVE_INFINITY);
   const latestRef = useRef<HTMLButtonElement>(null);
   const lostFocusRef = useRef<{ showedRing: boolean }>(undefined);
 
@@ -46,7 +47,7 @@ export function WaitingStrip(props: WaitingStripProps) {
     lostFocusRef.current = undefined;
     if (place === 'nowhere') return;
     const noteChange = () => {
-      cameAt.current = performance.now();
+      changedAt.current = performance.now();
     };
     noteChange();
     // "Go to latest" can come where this button was.
@@ -60,9 +61,9 @@ export function WaitingStrip(props: WaitingStripProps) {
   }, [isAway]);
 
   // Each comes where the other was, so a tap meant for that can still come.
-  function unlessJustCome(act: MouseEventHandler) {
+  function unlessJustChanged(act: MouseEventHandler) {
     return (event: MouseEvent) => {
-      if (!isPressTooSoonAfter(cameAt.current)) act(event);
+      if (!isPressTooSoonAfter(changedAt.current)) act(event);
     };
   }
 
@@ -78,7 +79,7 @@ export function WaitingStrip(props: WaitingStripProps) {
             ref={rememberFocusOnRemoval}
             type="button"
             className="quiet-button waiting-strip-show"
-            onClick={unlessJustCome(onShowWaiting)}
+            onClick={unlessJustChanged(onShowWaiting)}
           >
             Show waiting command
           </button>
@@ -88,7 +89,7 @@ export function WaitingStrip(props: WaitingStripProps) {
           type="button"
           className="quiet-button message-list-latest"
           data-shown={isAway}
-          onClick={unlessJustCome(onGoToLatest)}
+          onClick={unlessJustChanged(onGoToLatest)}
         >
           Go to latest
         </button>

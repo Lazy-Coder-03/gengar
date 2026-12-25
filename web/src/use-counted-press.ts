@@ -31,7 +31,8 @@ function isApart(one: number, other: number) {
   return Math.abs(one - other) >= MOVED_AT_LEAST_PIXELS;
 }
 
-// In a low view one of the two lies over the last messages, else the strip holds them.
+// What can lie over the last messages: "Go to latest", or in a low view "Show waiting command". While
+// the strip holds them they cover no message.
 const FLOATS_OVER_LIST = '.message-list-latest, .waiting-strip-show';
 
 // What lies over a part of the button. The foot of the list stands above the strip for waiting commands
