@@ -33,15 +33,34 @@ working session or idleflow run.
 ## Log
 
 <!-- progress start -->
+## 2026-12-25 — The cards of commands in the chat (run 20261224-102843-steps-and-cards-page, Lazy-Coder-03)
+
+- Landed on `step-2/steps-and-cards`, three pull requests, none merged yet: the card of a waiting and of a decided command (#157, `web/src/command-card.tsx`, `web/src/decided-command.tsx`); the explanations, asked for one at a time (#158, `web/src/explanation-line.ts`); the cards in the reply, with browser tests (#164, `web/src/reply.tsx`, `browser-tests/command-card.spec.ts`). Beside the run, on `main`: a command whose marks hide its text is refused (#163, `server/src/command-gate.ts`, `web/src/command-box.tsx`).
+- Merge order: the eight of the delete page first, then #157 and #158, then #164. #163 stands alone. Merging waits for GitHub Actions (#143).
+- Checked: `npm run check` at the head of T8 passed with 3,551 tests, and at the head of #163 with 2,927. `browser-tests/command-card.spec.ts` passed in the installed Chrome on this machine, 12 of 12; GitHub has not run it.
+- Not tried: a real screen reader, Safari, a real phone, the real model.
+- Not live, and commands stay off until #96, which needs #163 and #164 first. Ticked: nothing. "Command approval" is done when #96 is merged and live.
+- Left open: #153, #155, #156, #161.
+- Next: merge once #143 is settled; #96; step lines, markers, the waiting strip and the always allowed list; then #116; then #111 to #115.
+
+## 2026-12-25 — Delete chats, the page (run 2 of 2 for #110) (run 20261224-211121-delete-page, Lazy-Coder-03)
+
+- Landed on `step-2/steps-and-cards`, eight pull requests, none merged yet: the delete question with its press guard (#146, `web/src/delete-question.tsx`); the server's answer to a delete, read by the page (#144, `web/src/api.ts`, `web/src/use-chat-deletion.ts`); a chat that is gone, said in every tab, with no unsent text kept (#145, `web/src/use-chat.ts`, `web/src/messages.tsx`); the list, the menu and the address take a delete (#147, `web/src/chat-menu.tsx`, `web/src/loaded-chats.ts`); another tab's delete reaches the open chat and its moves (#149, `web/src/app.tsx`); Delete in the menu of the open chat, with the fix of #148 (#150, `web/src/app.tsx`, `web/src/chat-menu.tsx`), and #151; Delete from a row of the chat list (#152, `web/src/chat-list.tsx`, `web/src/chat-list-rows.tsx`).
+- Merge order: #144, #145, #147, #149, #150, #146, #151, #152. #144 to #147 and #149 to #151 are approved by the project's reviewer; #152 waits for its review. Merging waits for GitHub Actions, which has started no job since 24 December because of a payment or spending limit (#143).
+- Checked: `npm run check` at the head of T7 passed with 3,302 tests. `browser-tests/archive-and-delete.spec.ts` passed in the installed Chrome on this machine (23 passed, 5 skipped by screen size); GitHub has not run it on these commits.
+- Not tried: a real screen reader, Safari, Firefox, a real phone. The screens were seen in Chrome at phone and desktop size.
+- Not live: the live page runs `634ab66`; #123 asks for `9a87e69`. Ticked: nothing, since no milestone box describes delete. Left open: #153 (small points).
+- Next: merge once #143 is settled; ask in #123 for the new commit; the command card (run 20261224-102843-steps-and-cards-page, tasks T6 to T8); then #96; then #116; then #111 to #115.
+
 ## 2026-12-24 — Archive chats, the page (run 1 of 2 for #110) (run 20261224-150958-archive-page, Lazy-Coder-03)
 
 - Merged to `main`, seven of the eight tasks: chat names by title and a main list without archived chats (#131, `web/src/chat-name.ts`, `web/src/chat-list.tsx`, `web/src/frame.tsx`); the dialog that a chat's menu stands in, with its press guard (#132, `web/src/chat-dialog.tsx`); schemas that migrate side by side (#133, `server/src/migrate.ts`); archive and put back in the list's state (#134, `web/src/loaded-chats.ts`); the Archived view at the foot of the list (#135, `web/src/chat-list.tsx`, `web/src/app.tsx`); the archived notice above the message box (#136, `web/src/archived-notice.ts`); the menu beside the open chat's title (#137, `web/src/chat-menu.tsx`); the menu in each row, with Undo in the row (#138, `web/src/chat-list-rows.tsx`).
-- In review: #140, put back from the Archived view and rows that close (`web/src/app.tsx`, `browser-tests/archive-and-delete.spec.ts`). All its checks passed.
+- Merged: #140 (commit 9a87e69), put back from the Archived view and rows that close (`web/src/app.tsx`, `browser-tests/archive-and-delete.spec.ts`). All its checks passed.
 - Checked: `npm run check` on the run branch passed with 2,881 tests. The browser spec `browser-tests/archive-and-delete.spec.ts` passed on GitHub Actions in #137 and #138.
 - Not live: the live page still runs commit `634ab66`. Issue #123 asks for a newer commit to be put live.
 - Open: when the drawer is closed and opened again before an answer, the row shows the result and a screen reader is not told. The screens were looked at in Chrome; a real screen reader, Safari and Firefox were not tried.
 - Ticked: nothing. No milestone box describes the archive.
-- Next: the delete half of #110 (its own run, plan ready), the command card (run 20261224-102843-steps-and-cards-page, tasks T6 to T8), then #96, then #116, then #111 to #115.
+- Next: the command card (run 20261224-102843-steps-and-cards-page, tasks T6 to T8), then #96, then #116, then #111 to #115.
 
 ## 2026-12-24 — New look and steady text (run 20261224-123005-new-look, Lazy-Coder-03)
 
