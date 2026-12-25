@@ -3185,7 +3185,267 @@ test('a failure of the server is told as it is, also while a reply runs', async 
   });
 });
 
+// Always allow
+
+const ALWAYS_LOST =
+  'Not allowed: your decision did not arrive. Press Always allow this command to try again.';
+const NOT_ALWAYS = 'It is not always allowed. This decision covers one run.';
+const ALREADY_DECIDED = 'This had already been decided.';
+const conflict = refused(409, 'This command no longer waits for a decision');
+
+/** The chat of command 5 as a read shows it, with the reply that its Allow started. */
+function decidedChat(status: string, isAlwaysAllowed: boolean, replyStatus?: 'running' | 'done') {
+  const messages = chatWith({ ...explained('5', status), isAlwaysAllowed });
+  return replyStatus ? [...messages, reply('6', '', replyStatus)] : messages;
+}
+
+test('Always allow obeys the rules of Allow', async () => {
+  const cannotRun = { ...explained('9'), cannotRunMessage: 'Gengar has no sudo helper yet' };
+  const commands = [explained('5'), command('8', 'waiting'), cannotRun, explained('10', 'denied')];
+  const chat = await openLoaded('7', [...chatWith(...commands), reply('6', '', 'running')]);
+  await chat.decide('5', 'always-allow');
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  // Without an explanation, never allowed, and decided already.
+  for (const id of ['8', '9', '10']) await chat.decide(id, 'always-allow');
+  expect(server.decideCommand.ask).not.toHaveBeenCalled();
+
+  await chat.decide('5', 'deny');
+  await chat.decide('5', 'always-allow');
+  expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', 'deny');
+});
+
+test('Always allow sends one request', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5'), explained('8')));
+  await chat.decide('5', 'always-allow');
+  await chat.decide('5', 'always-allow');
+  await chat.decide('5', 'allow');
+  await chat.decide('8', 'always-allow');
+  expect(chat.now.decisions).toEqual({ 5: 'always-allow' });
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(ok(chatWith(explained('5'), explained('8'))));
+  await wait(60_000);
+  expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', 'always-allow');
+});
+
+test('an always allowed command is announced', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'always-allow');
+  await server.decideCommand.answer(ok('6'));
+  expect(stream()).toMatchObject({ replyId: '6' });
+  // The answer alone does not show that it is always allowed.
+  expect(chat.now.announcement).toBe('Replying');
+  expect(chat.now.decisions).toEqual({ 5: 'always-allow' });
+  await server.readChat.answer(ok(decidedChat('allowed', true, 'running')));
+  expect(chat.now.announcement).toBe('Command always allowed');
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.commandNotices).toEqual({});
+});
+
+const lostAnswers = [noConnection, serverFailed, refused(202, 'The server answered 202')];
+
+// What the first read after the answer shows, and the words for it.
+test.each([
+  ['a conflict that is always allowed is done as asked', [conflict], 'used', true, undefined],
+  ['a lost Always allow that was stored', lostAnswers, 'allowed', true, undefined],
+  [
+    'allowed but not always allowed says so',
+    [ok('6'), conflict, ...lostAnswers],
+    'allowed',
+    false,
+    NOT_ALWAYS,
+  ],
+  ['used but not always allowed says so', [ok('6'), conflict], 'used', false, NOT_ALWAYS],
+  ['a conflict with a Deny', [conflict], 'denied', false, ALREADY_DECIDED],
+  ['a conflict with a Deny of a listed text', [conflict], 'denied', true, ALREADY_DECIDED],
+  ['a lost Always allow against a Deny', lostAnswers, 'denied', true, undefined],
+] as const)('%s', async (_name, answers, status, isAlwaysAllowed, notice) => {
+  for (const answer of answers) {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'always-allow');
+    await server.decideCommand.answer(answer);
+    await server.readChat.answer(ok(decidedChat(status, isAlwaysAllowed, 'done')));
+    expect(chat.now.decisions).toEqual({});
+    expect(chat.now.commandNotices).toEqual(notice === undefined ? {} : { 5: notice });
+    const isDoneAsAsked = status !== 'denied' && isAlwaysAllowed;
+    expect(chat.now.announcement.includes('Command always allowed')).toBe(isDoneAsAsked);
+    expect(chat.now.announcement).not.toContain('Command allowed');
+    chat.unmount();
+  }
+  expect(server.decideCommand.ask).toHaveBeenCalledTimes(answers.length);
+});
+
+test('a lost Always allow that still waits names its button', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'always-allow');
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  expect(chat.now.commandNotices).toEqual({ 5: DECISION_UNKNOWN });
+  expect(chat.now.decisions).toEqual({ 5: 'always-allow' });
+  await wait(3_000);
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  expect(chat.now.commandNotices).toEqual({ 5: ALWAYS_LOST });
+  expect(chat.now.decisions).toEqual({});
+  expect(chat.now.announcement).toBe('');
+});
+
+test.each([
+  [true, 'Command always allowed', {}],
+  [false, '', { 5: NOT_ALWAYS }],
+])(
+  'a lost Always allow found by a later read, always allowed: %j',
+  async (isAlwaysAllowed, announcement, notices) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'always-allow');
+    await server.decideCommand.answer(noConnection);
+    await server.readChat.answer(ok(chatWith(explained('5'))));
+    await wait(3_000);
+    await server.readChat.answer(ok(decidedChat('used', isAlwaysAllowed, 'done')));
+    expect(chat.now.announcement).toBe(announcement);
+    expect(chat.now.commandNotices).toEqual(notices);
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  },
+);
+
+test.each([
+  [ok('6'), true],
+  [ok('6'), false],
+  [conflict, false],
+  [noConnection, true],
+  [noConnection, false],
+])(
+  'a chat opened again still knows the decision was for always: %j, %j',
+  async (answer, isAlwaysAllowed) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'always-allow');
+    chat.goTo('8');
+    await server.readChat.answer(ok([]));
+    chat.goTo('7');
+    expect(chat.now.decisions).toEqual({ 5: 'always-allow' });
+    await server.decideCommand.answer(answer);
+    // The first of these was asked for before the answer.
+    await server.readChat.answer(noConnection);
+    await server.readChat.answer(ok(decidedChat('used', isAlwaysAllowed, 'done')));
+    expect(chat.now.commandNotices).toEqual(isAlwaysAllowed ? {} : { 5: NOT_ALWAYS });
+    expect(chat.now.announcement).toBe(isAlwaysAllowed ? 'Command always allowed' : '');
+    expect(server.decideCommand.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+/** Always allow was answered, and the text was taken off the list before the read. */
+async function openWithNotAlwaysNotice() {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'always-allow');
+  await server.decideCommand.answer(ok('6'));
+  await server.readChat.answer(ok(decidedChat('allowed', false, 'running')));
+  expect(chat.now.commandNotices).toEqual({ 5: NOT_ALWAYS });
+  return chat;
+}
+
+test("the notice outlives the read at the reply's end", async () => {
+  const chat = await openWithNotAlwaysNotice();
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(ok(decidedChat('used', false, 'done')));
+  expect(shownCommands(chat)).toEqual(['5 used']);
+  expect(chat.now.commandNotices).toEqual({ 5: NOT_ALWAYS });
+});
+
+test('the notice goes when a read shows it always allowed', async () => {
+  const chat = await openWithNotAlwaysNotice();
+  await chat.readAgain();
+  await server.readChat.answer(ok(decidedChat('allowed', true, 'running')));
+  expect(chat.now.commandNotices).toEqual({});
+  // Allowed for always elsewhere, so it is not told as done here.
+  expect(chat.now.announcement).not.toContain('Command always allowed');
+});
+
+// What the second press gets, what the read shows, and the words for it.
+test.each([
+  ['allow', ok('6'), 'allowed', false, 'Command allowed', undefined],
+  ['allow', ok('6'), 'allowed', true, 'Command allowed', undefined],
+  ['allow', noConnection, 'allowed', false, 'Command allowed', undefined],
+  ['allow', conflict, 'allowed', false, '', ALREADY_DECIDED],
+  // The conflict shows that the lost one had arrived.
+  ['allow', conflict, 'allowed', true, 'Command always allowed', ALREADY_DECIDED],
+  ['deny', ok(undefined), 'denied', false, 'Command denied', undefined],
+  ['deny', conflict, 'allowed', true, 'Command always allowed', ALREADY_DECIDED],
+] as const)(
+  'a lost Always allow and then a plain Allow or Deny: %s, %j, %s, %j',
+  async (second, answer, status, isAlwaysAllowed, announcement, notice) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'always-allow');
+    await server.decideCommand.answer(noConnection);
+    await server.readChat.answer(ok(chatWith(explained('5'))));
+    await chat.decide('5', second);
+    expect(chat.now.commandNotices).toEqual({});
+    await server.decideCommand.answer(answer);
+    await server.readChat.answer(ok(decidedChat(status, isAlwaysAllowed, 'done')));
+    // The new reply was followed when the answer named it, and is over.
+    const words = chat.now.announcement;
+    expect(words).toBe(announcement);
+    expect(chat.now.commandNotices).toEqual(notice === undefined ? {} : { 5: notice });
+
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+    expect(server.decideCommand.ask).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('a plain Allow on its way is not told in the words of a lost Always allow', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'always-allow');
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  await chat.decide('5', 'allow');
+  // The server has stored it, and its answer is still on its way.
+  await hideAndShowPage();
+  await server.readChat.answer(ok(decidedChat('used', false, 'done')));
+  expect(chat.now.commandNotices).toEqual({});
+  await server.decideCommand.answer(ok('6'));
+  await server.readChat.answer(ok(decidedChat('used', false, 'done')));
+  expect(chat.now.commandNotices).toEqual({});
+  expect(chat.now.announcement).toBe('Command allowed');
+});
+
+test.each([
+  [true, 'Command always allowed', {}],
+  [false, '', { 5: NOT_ALWAYS }],
+])(
+  'a lost Allow and then an Always allow, always allowed: %j',
+  async (isAlwaysAllowed, announcement, notices) => {
+    const chat = await openWithLostAllow();
+    await chat.decide('5', 'always-allow');
+    await server.decideCommand.answer(conflict);
+    await server.readChat.answer(ok(decidedChat('used', isAlwaysAllowed, 'done')));
+    expect(chat.now.announcement).toBe(announcement);
+    expect(chat.now.commandNotices).toEqual(notices);
+  },
+);
+
+test('looking again reads a chat with an always allowed command', async () => {
+  const chat = await openLoaded('7', decidedChat('used', true));
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  // It was taken off the list elsewhere, and nothing more is claimed or looked for.
+  await server.readChat.answer(ok(decidedChat('used', false)));
+  expect(chat.now.messages[1]?.commands[0]?.isAlwaysAllowed).toBe(false);
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
 // The reply that uses the command
+
+test('a pending Always allow may be used by a reply', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'always-allow');
+  await server.decideCommand.answer(ok('6'));
+  emit((listener) => listener.onToolCall(step('9', 'running')));
+  // One read for the answer and one for the step, which may have used the command.
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(ok(decidedChat('used', true, 'running')));
+  expect(shownCommands(chat)).toEqual(['5 used']);
+});
 
 test('the command that was allowed shows as used without a reload', async () => {
   const running = reply('6', '', 'running');

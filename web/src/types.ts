@@ -75,7 +75,8 @@ export type Failure =
 
 export type Answer<Value> = { ok: true; value: Value } | { ok: false; failure: Failure };
 
-export type Decision = 'allow' | 'deny';
+// `always-allow` allows the command and, from then on, its text in every chat.
+export type Decision = 'allow' | 'deny' | 'always-allow';
 
 export type Api = {
   checkLogin(): Promise<Answer<undefined>>;

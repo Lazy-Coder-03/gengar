@@ -133,7 +133,7 @@ export function CommandCard(props: CommandCardProps) {
           canAllow={blockedSentence === undefined}
           // The word in the button tells of the decision that is on its way.
           rowSentence={pending === undefined ? blockedSentence : undefined}
-          pending={pending}
+          pending={pending === 'always-allow' ? 'allow' : pending}
           // A browser passes over the id of a part that is not there.
           describedBy={`${reasonId} ${warningId} ${lengthId}`}
           onDecide={props.onDecide}

@@ -48,10 +48,16 @@ const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try
 const DECISION_UNKNOWN =
   'No connection to the server. It is not known whether your decision arrived. This page keeps checking.';
 const ALREADY_DECIDED = 'This had already been decided.';
+const NOT_ALWAYS_ALLOWED = 'It is not always allowed. This decision covers one run.';
 const CHAT_BUSY = 'This chat already has a reply running';
 const DECISION_WORDS = {
   allow: { button: 'Allow', refused: 'Not allowed', stored: 'Command allowed' },
   deny: { button: 'Deny', refused: 'Not denied', stored: 'Command denied' },
+  'always-allow': {
+    button: 'Always allow this command',
+    refused: 'Not allowed',
+    stored: 'Command always allowed',
+  },
 };
 
 type ChatOptions = {
@@ -369,10 +375,12 @@ function createChatVisit(
     else load();
   }
 
-  // Another tab or device may have decided the command, and no event tells of that.
+  // Another tab or device may have decided the command, or taken its text off the list of always
+  // allowed ones, and no event tells of that.
   function handleVisibility() {
     if (document.visibilityState !== 'visible') return;
-    if (hasWaitingCommand(screen.messages)) readAgain();
+    const { messages } = screen;
+    if (hasWaitingCommand(messages) || hasAlwaysAllowedCommand(messages)) readAgain();
   }
 
   function readNewCommand() {
@@ -655,12 +663,12 @@ function createChatVisit(
 
   // Decisions about commands
 
-  /** Sends one press of Allow or Deny. Nothing sends it again but another press. */
+  /** Sends one press of Allow, Always allow or Deny. Nothing sends it again but another press. */
   function decide(commandId: string, decision: Decision) {
     if (!isOnScreen) return;
     const command = shownCommand(commandId);
     if (!command || screen.decisions[commandId]) return;
-    if (decision === 'allow' && !canAllow(command, screen)) return;
+    if (decision !== 'deny' && !canAllow(command, screen)) return;
 
     const answer = api.decideCommand(commandId, decision);
     sentDecisions.set(commandId, { chatId, decision, answer });
@@ -740,17 +748,26 @@ function createChatVisit(
     const stored = new Set<string>();
     for (const [commandId, { decision, answer }] of answeredDecisions) {
       const command = commands.find(({ id }) => id === commandId);
+      const isDone = command !== undefined && isStored(command, decision);
+      const isAlwaysAllow = decision === 'always-allow';
       if (command?.status === 'waiting') {
         endDecision(commandId, stillWaitsNotice(decision, answer, isReplyRunning));
         if (mayStillBeStored(answer)) {
           noteLost(commandId, decision);
           setLaterReads();
         }
-      } else if (isConflict(answer)) {
+        continue;
+      }
+      // This press has the last word over an earlier one whose answer was lost. Only a conflict of a
+      // plain press may come from the lost one, which the read then shows.
+      if (answer.ok || isAlwaysAllow) stopLookingFor(commandId);
+      if (command && isAllowedOnce(command, decision)) {
+        endDecision(commandId, NOT_ALWAYS_ALLOWED);
+      } else if (isConflict(answer) && !(isAlwaysAllow && isDone)) {
         endDecision(commandId, ALREADY_DECIDED);
       } else {
         endDecision(commandId);
-        if (command && isStored(command, decision)) stored.add(DECISION_WORDS[decision].stored);
+        if (isDone) stored.add(DECISION_WORDS[decision].stored);
       }
     }
     answeredDecisions.clear();
@@ -763,7 +780,13 @@ function createChatVisit(
       if (lost && isStored(command, lost.decision))
         stored.add(DECISION_WORDS[lost.decision].stored);
       stopLookingFor(command.id);
-      if (screen.commandNotices[command.id] !== ALREADY_DECIDED) endDecision(command.id);
+      const notice = screen.commandNotices[command.id];
+      if (notice === ALREADY_DECIDED) continue;
+      const isStillOnce = notice === NOT_ALWAYS_ALLOWED && !command.isAlwaysAllowed;
+      // A later press that is still on its way gets words of its own.
+      const isLostOnce =
+        lost && isAllowedOnce(command, lost.decision) && !sentDecisions.has(command.id);
+      endDecision(command.id, isStillOnce || isLostOnce ? NOT_ALWAYS_ALLOWED : undefined);
     }
     return stored;
   }
@@ -814,7 +837,7 @@ function createChatVisit(
 
   /** No event tells that a reply used an allowed command. */
   function mayUseCommand() {
-    if (Object.values(screen.decisions).includes('allow')) return true;
+    if (Object.values(screen.decisions).some((decision) => decision !== 'deny')) return true;
     return screen.messages.some(({ commands }) =>
       commands.some(({ status }) => status === 'allowed'),
     );
@@ -1345,6 +1368,10 @@ function hasWaitingCommand(messages: ShownMessage[]) {
   return messages.some(({ commands }) => commands.some(({ status }) => status === 'waiting'));
 }
 
+function hasAlwaysAllowedCommand(messages: ShownMessage[]) {
+  return messages.some(({ commands }) => commands.some((command) => command.isAlwaysAllowed));
+}
+
 /** The owner reads what a command does before allowing it, and one reply runs at a time. */
 function canAllow(command: Command, { phase, decisions }: Screen) {
   if (!hasWords(command.explanation) || cardKind(command) !== 'waiting') return false;
@@ -1375,9 +1402,19 @@ function isConflict(answer: DecisionAnswer) {
   return !answer.ok && answer.failure.kind === 'refused' && answer.failure.status === 409;
 }
 
-function isStored({ status }: Command, decision: Decision) {
-  if (decision === 'deny') return status === 'denied';
+function isStored(command: Command, decision: Decision) {
+  if (decision === 'deny') return command.status === 'denied';
+  if (decision === 'always-allow') return isAllowed(command) && command.isAlwaysAllowed;
+  return isAllowed(command);
+}
+
+function isAllowed({ status }: Command) {
   return status === 'allowed' || status === 'used';
+}
+
+/** Less than was asked: another tab allowed it for one run, or took its text off the list. */
+function isAllowedOnce(command: Command, decision: Decision) {
+  return decision === 'always-allow' && isAllowed(command) && !command.isAlwaysAllowed;
 }
 
 /** An ended login has a notice of its own, on the ledge. */

@@ -394,6 +394,13 @@ test('a decision on its way is shown in its button', () => {
   expect(isReady('Denying')).toBe(false);
 });
 
+test('an Always allow on its way is shown as an allow', () => {
+  render(card({}, { pending: 'always-allow' }));
+  wait(5000);
+  expect(isReady('Allowing')).toBe(false);
+  expect(isReady('Deny')).toBe(false);
+});
+
 test('another command in the same place gets a wait of its own', () => {
   const { rerender } = render(card());
   wait(800);

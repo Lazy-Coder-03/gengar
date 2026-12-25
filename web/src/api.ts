@@ -25,8 +25,8 @@ export function createApi(): Api {
       ask(
         'POST',
         `/api/commands/${commandId}/decision`,
-        (answer) => (decision === 'allow' ? promised(answer, 'replyId') : undefined),
-        { decision },
+        (answer) => (decision === 'deny' ? undefined : promised(answer, 'replyId')),
+        decision === 'always-allow' ? { decision: 'allow', alwaysAllow: true } : { decision },
       ),
     explainCommand: (commandId) => askExplanation(`/api/commands/${commandId}/explanation`),
     listAlwaysAllowedCommands: () =>

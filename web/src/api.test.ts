@@ -280,6 +280,32 @@ test('denying has no body to read', async () => {
   expect(options?.body).toBe('{"decision":"deny"}');
 });
 
+test('a decision for always carries alwaysAllow', async () => {
+  answerWith(202, { replyId: '3' });
+  const answer = await createApi().decideCommand('5', 'always-allow');
+  expect(answer).toEqual({ ok: true, value: '3' });
+  const { address, options } = sentRequest();
+  expect(address).toBe('/api/commands/5/decision');
+  expect(JSON.parse(String(options?.body))).toEqual({ decision: 'allow', alwaysAllow: true });
+});
+
+test.each([
+  ['allow', 202, { replyId: '3' }],
+  ['deny', 204, undefined],
+] as const)('a plain decision carries no alwaysAllow: %s', async (decision, status, body) => {
+  answerWith(status, body);
+  await createApi().decideCommand('5', decision);
+  expect(JSON.parse(String(sentRequest().options?.body))).toEqual({ decision });
+});
+
+test('a 202 to a decision for always without a replyId is a lost answer', async () => {
+  answerWith(202, { ok: true });
+  expect(await createApi().decideCommand('5', 'always-allow')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 202, sentence: 'The server answered 202' },
+  });
+});
+
 test.each(['allow', 'deny'] as const)('a decision that is refused: %s', async (decision) => {
   const sentence = 'This command no longer waits for a decision';
   answerWith(409, { error: sentence });
