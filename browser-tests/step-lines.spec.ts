@@ -210,7 +210,11 @@ async function openRunningChat(page: Page, changes: Partial<typeof MESSAGE> = {}
     runningReply(LONG_TEXT, changes),
   ]);
   await page.waitForFunction(() => 'sendEvent' in window);
-  await page.getByRole('button', { name: 'Go to latest' }).click();
+  const latest = page.getByRole('button', { name: 'Go to latest' });
+  await expect(latest).toBeVisible();
+  // For 400 ms after the strip of a waiting command came, its buttons take no press.
+  if (changes.commands) await page.waitForTimeout(400);
+  await latest.click();
   return { textPosition: LONG_TEXT.length };
 }
 
