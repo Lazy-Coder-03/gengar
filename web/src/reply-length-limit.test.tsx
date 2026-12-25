@@ -474,3 +474,23 @@ test('the work of a text is worked out once while others arrive', () => {
   const cut = new Set(vi.mocked(markdownPieces).mock.calls.map(([text]) => text));
   expect(cut).toEqual(new Set(['And', 'And more']));
 });
+
+test('a part that turned plain stays plain when more of it takes less work', () => {
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  // A line that may begin a list item belongs to the list, and is a piece of its own once it does not.
+  const texts = [words(4241), `- ${words(4238)}\n\n-`];
+  const { container, rerender } = render(replyView(replyOf(texts)));
+  const looks = () => [...container.querySelectorAll<HTMLElement>('.reply-markdown')].map(isPlain);
+  expect(looks()).toEqual([false, true]);
+  const longer = replyOf([texts[0] ?? '', `${texts[1]}x`]);
+  rerender(replyView(longer));
+  expect(looks()).toEqual([false, true]);
+  // Read whole, the same text is under the limit.
+  expect(renderReplyOf([texts[0] ?? '', `${texts[1]}x`]).map(isPlain)).toEqual([false, false]);
+});
+
+test('lines that only look like a wide table do not make a text plain', () => {
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  const text = `${'a\n'.repeat(700)}${'|'.repeat(200)}-`;
+  expect(renderReplyOf([text, 'Then.']).map(isPlain)).toEqual([false, false]);
+});
