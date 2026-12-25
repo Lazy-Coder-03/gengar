@@ -56,7 +56,7 @@ CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, against the backgr
 | `surface` | `#1b1428` | drawer, message box, code blocks, command boxes, the waiting strip, later panels |
 | `selected` | `#2a1f3d` | open chat, hover, quiet button, Stop, a button that cannot be pressed, skeleton |
 | `line` | `#3a2d52` | dividers and table lines, pressed quiet button; never a control's only boundary |
-| `edge` | `#836fa6` | the border of the message box, New chat, Deny and a dialog about a chat, and the rules of a command card: page 4.4, surface 4.1, `surface` under the scrim 4.5 |
+| `edge` | `#836fa6` | the border of the message box, New chat, Deny, a command card and a dialog about a chat: page 4.4, surface 4.1, `surface` under the scrim 4.5 |
 | `sent` | `#3a295c` | background of the owner's messages |
 | `text` | `#ece8f3` | page 16.0, surface 14.8, selected 12.8, line 10.4, sent 10.5 |
 | `text-muted` | `#b3a8c6` | page 8.6, surface 7.9, selected 6.9 |
@@ -81,18 +81,18 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 - Spacing (px): 4, 8, 12, 16, 24, 32, 48. Inside a message 12; between a message and its reply 16; before the next message of the owner 32.
 - Side padding 16. Touch targets at least 44 by 44.
-- Reading column: 600 wide at most plus its padding, centred in the main pane. Title, replies, sent messages, cards and the message box share its two edges.
+- Reading column: 600 wide at most plus its padding, centred in the main pane. Title, replies, sent messages, what is in a card and the message box share its two edges. Only the frame of a command card stands 12 px outside them.
 - One breakpoint, **900 px**: below it the drawer opens over the page; from it the drawer is a fixed 288 px column. Main pane = what is left.
 - The page itself never scrolls. The message list and the drawer's list scroll on their own; code blocks and tables scroll sideways inside themselves.
 - Room kept in the structure, not drawn on screen: search goes in the drawer under New chat, further pages and settings at its foot beside Always allowed commands; pickers get a row in the message box under the text; the sessions panel is a 360 px column on the right from 1280 px, and a sheet below that.
 
 ## Shape and depth
 
-- Radius: 0 for what is attached to the screen's edge (the drawer, the chat menu on a phone), 4 for inline code and skeletons, 8 for buttons, rows, code blocks, the delete question and the chat menu from 900 px, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
+- Radius: 0 for what is attached to the screen's edge (the drawer, the chat menu on a phone), 4 for inline code and skeletons, 8 for buttons, rows, code blocks, command cards, the delete question and the chat menu from 900 px, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
 - Depth by surface colour only. No shadows, no blur. The scrim is the one overlay.
 - **One glow** (`neon-glow`), because it shows a state: around Send while a message is ready, `0 0 18px` of `link` at 45 %. Nothing else glows.
-- Borders: 1 px `edge` around the message box, New chat, Deny and a dialog about a chat (at the top only for a sheet), and above and below a command card; 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the chat list and of a command box.
-- A command card is two rules and no fill, so the command box in it is the only box and the command gets the full column. 16 px lie between a rule and the card's contents, 24 px between the card and the text beside it, and two cards with nothing between them share one rule. No rule that a reply can draw is in `edge`, so text that imitates a card stands apart from a real one.
+- Borders: 1 px `edge` around the message box, New chat, Deny, a command card and a dialog about a chat (at the top only for a sheet); 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, and over the foot of the chat list and of a command box.
+- A command card is a closed frame and no fill, the one frame that holds a box: the command. It stands in the column's side padding, so the command gets the full column. 16 px lie above and below the card's contents, 12 px at their sides with the line, and 24 px between the card and its neighbours, also another card. A reply can draw no line in `edge` and none that closes around its text, and text between two cards stands outside both, so text that imitates a card stands apart from a real one.
 - Icons: only the chat list glyph and the alert mark, drawn as inline SVG with round 2 px strokes, and three filled dots of radius 1.75 in `text-muted` for the menu of one chat. Every other control is a word: what folds says Show or Hide. A later icon set needs its own decision.
 
 ## Motion
@@ -179,7 +179,7 @@ Files are in `web/src/`. No component library.
 - **Always allowed commands** — a view in the chat list's panel, opened from its foot.
 - **Quiet button** — `selected` background, `text`, weight 500: Try again, Go to latest, a notice's action.
 
-Every control: hover and pressed go one step up in background (none, `selected`, `line`), and a link in a reply has `selected` for both; focus-visible is a 2 px ring in `link`, 2 px away, but for the message field; a control that cannot be used keeps its text above 4.5:1. An edge or fill known only by colour also has a word: Send, Stop, Deny, Allow, Delete.
+Every control: hover and pressed go one step up in background (none, `selected`, `line`), and a link in a reply has `selected` for both; focus-visible is a 2 px ring in `link`, 2 px away, but for the message field, and inside the line Explanation of a card, whose ring would lie on the frame; a control that cannot be used keeps its text above 4.5:1. An edge or fill known only by colour also has a word: Send, Stop, Deny, Allow, Delete.
 
 **Deciding:** Allow can be pressed only once the whole command was shown, its explanation has come, and no reply runs. Deny waits for nothing. No press counts for 800 ms after a decision button appears, becomes pressable or moves by itself, and it looks not pressable then. Text that flows in above a card and moves it starts the 800 ms again, and so does the end of a slide that carried it. So does what uncovers the button: the page is shown again, the window gets the focus, a dialog closes, or Go to latest goes away from over it, at once and again when it has faded out. A key on a decision button that is out of sight only scrolls to it, and the 800 ms of both buttons start then. A decision shows only once the server has it, and a lost answer is read back, never guessed. The agent's own note about a command is never on the card.
 

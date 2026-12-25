@@ -17,21 +17,21 @@ function declared(selector: string): string {
   return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(stylesheet)?.[1] ?? '';
 }
 
-test('a card is the full column between two rules, 24 px from its neighbours', () => {
+// The frame stands as far out as its padding and its line reach in, so the contents keep the column.
+test('a card is a closed frame in the side padding, 24 px from its neighbours', () => {
   const card = declared('.reply-card');
-  expect(card).toContain('border: solid var(--color-edge); border-width: 1px 0;');
-  expect(card).toContain('padding: var(--space-16) 0;');
-  expect(card).toContain('margin-top: var(--space-24);');
-  expect(card).not.toMatch(/background|width: \d+(?!px 0)|margin-(left|right)/);
+  expect(card).toContain('border: 1px solid var(--color-edge);');
+  expect(card).toContain('border-radius: var(--radius-8);');
+  expect(card).toContain('margin: var(--space-24) calc(-1 * var(--space-12)) 0;');
+  expect(card).toContain('padding: var(--space-16) calc(var(--space-12) - 1px);');
+  expect(card).not.toMatch(/background|width:/);
   const next =
     '.reply-card + :is(.reply-markdown, .working-line, .messages-status, .messages-failure)';
   expect(declared(next)).toContain('margin-top: var(--space-24);');
 });
 
-test('two cards with nothing between them share one rule', () => {
-  const second = declared('.reply-card + .reply-card');
-  expect(second).toContain('margin-top: 0;');
-  expect(second).toContain('border-top-width: 0;');
+test('two cards in a row share no line', () => {
+  expect(stylesheet).not.toContain('.reply-card + .reply-card');
 });
 
 test('marks stacked on a letter end 20 px before a card, and the numbers of a list stay whole', () => {
@@ -40,8 +40,8 @@ test('marks stacked on a letter end 20 px before a card, and the numbers of a li
   );
 });
 
-// A reply can hold a heading, a code block and `---`, but nothing in the colour of a card's rules.
-test('no text of a reply can draw the rules of a card', () => {
+// A reply can hold a heading, a code block and `---`, but nothing in the colour of a card's frame.
+test('no text of a reply can draw the frame of a card', () => {
   expect(readStylesheet('reply-markdown.css')).not.toContain('--color-edge');
   const tokens = readStylesheet('tokens.css');
   const tokenValue = (name: string) => new RegExp(`${name}: ([^;]*);`).exec(tokens)?.[1];

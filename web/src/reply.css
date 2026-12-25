@@ -1,16 +1,11 @@
-/* A card is two rules and no fill. Their colour is on no other rule of a reply, so text that
-   imitates a card is told from a real one. */
+/* A card is a closed frame and no fill. A reply can draw neither its colour nor its sides, and text
+   between two cards stands outside both. The frame stands in the column's side padding, so what is
+   in it keeps the full column. */
 .reply-card {
-  margin-top: var(--space-24);
-  padding: var(--space-16) 0;
-  border: solid var(--color-edge);
-  border-width: 1px 0;
-}
-
-/* Two cards with nothing between them share one rule. */
-.reply-card + .reply-card {
-  margin-top: 0;
-  border-top-width: 0;
+  margin: var(--space-24) calc(-1 * var(--space-12)) 0;
+  padding: var(--space-16) calc(var(--space-12) - 1px);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-8);
 }
 
 .reply-card + :is(.reply-markdown, .working-line, .messages-status, .messages-failure) {
