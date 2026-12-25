@@ -32,7 +32,8 @@ type AlwaysAllowedCommandsOptions = {
   api: Api;
   onLoginEnded(): void;
   // An entry has gone, whichever way: a card may still say that its command runs without asking.
-  // Also after the first answered read, since one can have gone before it in another tab.
+  // Also after the first answered read, and the first after a failed one took the list away, since
+  // one can have gone before it in another tab.
   onGone(): void;
 };
 
@@ -100,7 +101,10 @@ export function useAlwaysAllowedCommands(options: AlwaysAllowedCommandsOptions) 
       // not shown. After a lost answer it stays, with the sentence that says what may have changed,
       // but where this read took the place of a `read()`, of which no sentence speaks.
       const keepsList = !wasListAwaited && listRef.current.status === 'loaded';
-      if (!keepsList) change({ status: 'failed', commands: [], isKnownEmpty: false });
+      if (!keepsList) {
+        change({ status: 'failed', commands: [], isKnownEmpty: false });
+        hasReadList.current = false;
+      }
       if (answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
     },
     [api, change, say],

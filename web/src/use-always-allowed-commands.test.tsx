@@ -408,6 +408,18 @@ test('a later read leaves the sentence of a refusal', async () => {
   expect(result.current.removals).toEqual({ 1: { phase: 'failed', sentence } });
 });
 
+// Which entries there were is not known any more, so one can have gone unseen.
+test('the first list after a failed read counts as one in which an entry may have gone', async () => {
+  const { read, answerRead, onGone } = await setUpWith('1');
+  onGone.mockClear();
+  read();
+  await answerRead(1, noConnection);
+  expect(onGone).not.toHaveBeenCalled();
+  read();
+  await answerRead(2, listOf());
+  expect(onGone).toHaveBeenCalledTimes(1);
+});
+
 // A command can have gone in another tab before this page knew of any.
 test('the first answered read counts as one in which an entry may have gone', async () => {
   const { read, answerRead, onGone } = setUp();
