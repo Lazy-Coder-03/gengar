@@ -139,7 +139,7 @@ test.each([
   ['send', 'It waits because it may send mail.'],
   ['sudo', 'It waits because it asks for administrator rights. It may do more than that.'],
   ['asked_by_agent', 'It waits because Gengar’s own check left the decision to you.'],
-  ['protected_service', 'It may do more than the warning below names.'],
+  ['protected_service', 'It waits because of the warning below. It may do more than that.'],
   [null, undefined],
   ['spends_money', 'It waits for your decision.'],
   ['constructor', 'It waits for your decision.'],
@@ -171,10 +171,20 @@ test.each([
   // Blank lines count, and only the last line break is no line of its own.
   [`echo 1${'\n'.repeat(12)}echo 2`, 'The command has 13 lines.'],
   [`${linesOf(12)}\n\n`, 'The command has 13 lines.'],
-  [linesOf(8003), 'The command has 8,003 lines.'],
+  [linesOf(8003), 'The command has 8,003 lines and 70,917 characters.'],
   // One real line, however many rows it is drawn on.
-  ['a'.repeat(10_000), undefined],
-])('a long command says how many lines it has', (text, sentence) => {
+  ['a'.repeat(500), undefined],
+  ['a'.repeat(501), 'The command has 501 characters.'],
+  [`echo ${' '.repeat(9_990)}done`, 'The command has 9,999 characters.'],
+  [`${'a'.repeat(300)}\n${'b'.repeat(300)}`, 'The command has 600 characters.'],
+  [`${linesOf(12)}\n${'a'.repeat(9_000)}`, 'The command has 13 lines and 9,074 characters.'],
+  // A line break is no character that a reader sees.
+  ['a\n'.repeat(500), 'The command has 500 lines.'],
+  [`${'a'.repeat(500)}\n`, undefined],
+  // An emoji is one, though its length is two.
+  ['🥬'.repeat(500), undefined],
+  ['🥬'.repeat(501), 'The command has 501 characters.'],
+])('a long command says how many lines and characters it has', (text, sentence) => {
   expect(longCommandSentence(text)).toBe(sentence);
 });
 

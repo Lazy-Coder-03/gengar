@@ -1,4 +1,4 @@
-import { cardKind } from './command-card-state.ts';
+import { cardKind, hasWords } from './command-card-state.ts';
 import type { ExplanationState } from './explanation-state.ts';
 import type { Answer, Api, Command, Failure } from './types.ts';
 
@@ -119,11 +119,6 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
   }
 
   return { subscribe, read: () => states, follow, show, askAgain, dropChat, withTexts };
-}
-
-/** An empty or blank text explains nothing, so it counts as no explanation. */
-export function hasWords(explanation: string | null): boolean {
-  return explanation !== null && explanation.trim() !== '';
 }
 
 function stateAfter(failure: Failure): ExplanationState {

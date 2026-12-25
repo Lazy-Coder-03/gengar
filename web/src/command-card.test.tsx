@@ -193,7 +193,7 @@ test('a protected service is warned of before the buttons', () => {
   expect(warning.nextElementSibling?.className).toBe('decision-buttons');
   for (const name of ['Deny', 'Allow']) {
     expect(descriptionOf(name)).toEqual([
-      'It may do more than the warning below names.',
+      'It waits because of the warning below. It may do more than that.',
       PRINTER_WARNING,
     ]);
   }
@@ -287,6 +287,13 @@ test('a long command says how long it is beside the buttons', () => {
   expectLength();
   rerender(card({ command: 'ls notes' }));
   expect(screen.queryByText(/The command has/)).toBeNull();
+});
+
+test('one long line says how many characters it has beside the buttons', () => {
+  render(card({ command: 'a'.repeat(501) }));
+  const sentence = screen.getByText('The command has 501 characters.');
+  expect(sentence.nextElementSibling?.className).toBe('decision-buttons');
+  expect(descriptionOf('Allow')).toContain('The command has 501 characters.');
 });
 
 // As a server that sends less than this page expects.

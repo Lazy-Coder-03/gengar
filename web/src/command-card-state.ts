@@ -42,7 +42,7 @@ export function whyItWaits(waitsBecause: string | null, hasWarning = true): stri
       return 'It waits because Gengar’s own check left the decision to you.';
     case 'protected_service':
       if (!hasWarning) return 'It waits for your decision.';
-      return 'It may do more than the warning below names.';
+      return 'It waits because of the warning below. It may do more than that.';
     case null:
       return undefined;
     default:
@@ -52,15 +52,23 @@ export function whyItWaits(waitsBecause: string | null, hasWarning = true): stri
 
 // As many as a waiting card shows before it cuts the command.
 const LINES_SHOWN = 12;
+// One line can be as long as the whole command, most of it blanks.
+const CHARACTERS_UNMENTIONED = 500;
 
 /**
  * Said beside the buttons of a long command: they can stand far below its first lines, and once it
- * is shown whole nothing else there tells its length.
+ * is shown whole nothing else there tells its length. Every letter, mark and blank is a character,
+ * an emoji too, and a line break is none.
  */
 export function longCommandSentence(command: string): string | undefined {
   const lines = command.replace(/\n$/, '').split('\n').length;
-  if (lines <= LINES_SHOWN) return undefined;
-  return `The command has ${new Intl.NumberFormat('en-US').format(lines)} lines.`;
+  const characters = [...command.replaceAll('\n', '')].length;
+  const format = new Intl.NumberFormat('en-US');
+  const lengths: string[] = [];
+  if (lines > LINES_SHOWN) lengths.push(`${format.format(lines)} lines`);
+  if (characters > CHARACTERS_UNMENTIONED) lengths.push(`${format.format(characters)} characters`);
+  if (lengths.length === 0) return undefined;
+  return `The command has ${lengths.join(' and ')}.`;
 }
 
 export function timeLimit(timeout: number | null): string | undefined {
