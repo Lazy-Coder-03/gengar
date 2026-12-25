@@ -403,7 +403,7 @@ function keepPlaceInGrownView(list: HTMLElement, contents: HTMLElement, position
 
 // Before the strip comes or goes for the height of the area. The browser may have moved the list up to
 // the end of a higher view, and with the strip drawn that would look like the owner scrolling.
-function readBeforeStrip(list: HTMLElement, contents: HTMLElement, position: Position) {
+function keepPlaceBeforeStrip(list: HTMLElement, contents: HTMLElement, position: Position) {
   if (!position.isOpened) return;
   keepPlace(list, contents, position);
   noteScroll(list, position);
@@ -492,7 +492,7 @@ export function MessageList(props: MessageListProps) {
     if (!list || !area) return;
     if (isTooLowForStrip(area) !== isLow) {
       if (hasWaiting && contentsRef.current) {
-        readBeforeStrip(list, contentsRef.current, positionRef.current);
+        keepPlaceBeforeStrip(list, contentsRef.current, positionRef.current);
       }
       // React draws again and comes back here before the browser paints. A chat is opened only then.
       setIsLow(!isLow);
@@ -530,7 +530,7 @@ export function MessageList(props: MessageListProps) {
     (area: HTMLElement, list: HTMLElement, contents: HTMLElement) => {
       const isLowNow = isTooLowForStrip(area);
       if (isLowNow === isLow) return;
-      if (hasWaiting) readBeforeStrip(list, contents, positionRef.current);
+      if (hasWaiting) keepPlaceBeforeStrip(list, contents, positionRef.current);
       flushSync(() => setIsLow(isLowNow));
     },
   );
