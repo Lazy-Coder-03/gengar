@@ -585,8 +585,7 @@ export function MessageList(props: MessageListProps) {
       setWayOut(wayOutOf(list, position));
     });
     observer.observe(list);
-    // With its padding, which holds the room for the floating button.
-    observer.observe(contents, { box: 'border-box' });
+    observer.observe(contents);
     // A size watcher tells in the same frame only of boxes deeper than the shallowest one it has just
     // told of, so the area is watched to hear of the list that the strip changes.
     observer.observe(area);

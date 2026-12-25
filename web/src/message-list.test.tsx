@@ -2372,6 +2372,15 @@ describe('a list in a low area', () => {
       onTestFinished(() => style.remove());
     });
 
+    test('takes nothing from the room that step lines give back', () => {
+      openAtEnd({ ...waitsFarAbove, runs: true });
+      resize();
+      contentsHeight -= 30;
+      lastMessageBottom -= 30;
+      resize();
+      expect(list().scrollTop).toBe(930);
+    });
+
     test('stays while the button comes and goes', () => {
       openAtEnd(waitsFarAbove);
       expect([list().scrollTop, floating() !== null]).toEqual([930, true]);
