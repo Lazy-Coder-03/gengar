@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, render, screen, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -327,7 +328,7 @@ function expectPlainText(reply: HTMLElement, text: string) {
   expect(box?.children).toHaveLength(2);
   expect(box?.firstElementChild?.className).toBe('reply-markdown-note');
   expect(box?.firstElementChild?.textContent).toBe(
-    'This reply is too complex to format, so it is shown as plain text.',
+    'This reply is too long or too complex to format, so it is shown as plain text.',
   );
   expect(box?.lastElementChild?.className).toBe('reply-markdown-plain');
   expect(box?.lastElementChild?.children).toHaveLength(0);
@@ -469,9 +470,18 @@ test('while a reply arrives, only its last part is parsed again', () => {
 });
 
 test('a long run of spaces after a dash is drawn quickly', () => {
+  const line = `a-${' '.repeat(50_000)}b`;
+  const code = `\`\`\`\n${line}\n\`\`\``;
   const startedAt = performance.now();
-  renderReply(`a-${' '.repeat(50_000)}b`);
+  const formatted = renderReply(code);
   expect(performance.now() - startedAt).toBeLessThan(2000);
+  expect(formatted.querySelector('pre')?.textContent).toBe(`${line}\n`);
+  expect(formatted.querySelector('.reply-markdown-note')).toBeNull();
+
+  const plainStartedAt = performance.now();
+  const plain = renderReply(line);
+  expect(performance.now() - plainStartedAt).toBeLessThan(2000);
+  expectPlainText(plain, line);
 });
 
 test('a reply near the limit for tables keeps its elements while more arrives', () => {
@@ -503,6 +513,7 @@ describe('words that flow', () => {
   });
 
   afterEach(() => {
+    vi.mocked(Markdown).mockReset();
     vi.useRealTimers();
   });
 
@@ -693,6 +704,44 @@ describe('words that flow', () => {
     const { container } = render(<ReplyMarkdown text={text} {...flowing} />);
     pass(1500);
     expectPlainText(container, text);
+  });
+
+  test('a reply that grows past the limit turns plain once', () => {
+    // The parser is not what is tested, and hundreds of long parses take seconds.
+    vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+    const text = 'Water the leeks early. '.repeat(300).trim();
+    const onShown = vi.fn();
+    const draw = (length: number, isArriving: boolean) => (
+      <StrictMode>
+        <ReplyMarkdown
+          text={text.slice(0, length)}
+          {...flowing}
+          isArriving={isArriving}
+          onShown={onShown}
+        />
+      </StrictMode>
+    );
+    const { container, rerender } = render(draw(0, true));
+    const looks: boolean[] = [];
+    const look = () => {
+      const isPlain = container.querySelector('.reply-markdown-note') !== null;
+      if (looks.at(-1) !== isPlain) looks.push(isPlain);
+    };
+    for (let length = 50; length < text.length; length += 50) {
+      rerender(draw(length, true));
+      look();
+      pass(50);
+      look();
+    }
+    rerender(draw(text.length, false));
+    look();
+    for (let step = 0; step < 100; step += 1) {
+      pass(10);
+      look();
+    }
+    expect(looks).toEqual([false, true]);
+    expectPlainText(container, text);
+    expect(onShown.mock.calls).toEqual([[true]]);
   });
 
   const difficultLines = [
