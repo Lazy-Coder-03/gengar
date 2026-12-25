@@ -10,7 +10,10 @@ export type StepLine = {
 // A run of more lines than this becomes one line, so that many steps never fill the screen.
 const MOST_LINES = 3;
 
-/** The lines of one run of steps. The command you allowed is never joined with another step. */
+/**
+ * The lines of one run of steps. The command you allowed is never joined with another step, except
+ * where the whole run becomes one line.
+ */
 export function stepLines(run: ToolCall[], allowedStepIds: ReadonlySet<string>): StepLine[] {
   const lines: StepLine[] = [];
   for (const step of run) {
