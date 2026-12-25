@@ -131,8 +131,9 @@ export function decidedLine(
 
 function allowedOutcome(isAlwaysAllowed: boolean, isReplyRunning: boolean): string {
   if (isReplyRunning) return 'It has not run yet.';
-  // A later run without asking is a command of its own, so this one stays `allowed` for good.
-  if (isAlwaysAllowed) return 'It did not run then.';
+  // Within 5 minutes the next reply can still use this approval. After that a run is a command of
+  // its own, and this one stays `allowed` for good.
+  if (isAlwaysAllowed) return 'It has not run.';
   return 'It has not run, and it can run only within 5 minutes of that.';
 }
 

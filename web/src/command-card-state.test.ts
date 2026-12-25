@@ -283,7 +283,7 @@ test.each([
 test('an always allowed command that has not run', () => {
   const always = { ...decided('allowed'), isAlwaysAllowed: true };
   const line = decidedLine(always, undefined, NO_REPLY_RUNS);
-  expect(line).toEqual({ decision: ALLOWED, outcome: `It did not run then. ${ALWAYS}` });
+  expect(line).toEqual({ decision: ALLOWED, outcome: `It has not run. ${ALWAYS}` });
 });
 
 test.each([
