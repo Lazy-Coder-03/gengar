@@ -116,6 +116,7 @@ function fakeApi() {
     sendMessage: vi.fn<Api['sendMessage']>(async () => ok('30')),
     stopReply: vi.fn<Api['stopReply']>(async () => ok(undefined)),
     decideCommand: vi.fn<Api['decideCommand']>(async () => ok(undefined)),
+    explainCommand: vi.fn<Api['explainCommand']>(async () => ok('Deletes old.txt.')),
   };
 }
 

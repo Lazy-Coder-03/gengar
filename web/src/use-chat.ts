@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { isChatGone } from './api.ts';
 import { cardKind, waitingCommands } from './command-card-state.ts';
 import { joinDrafts, withoutArrived } from './drafts.ts';
+import { createExplanationLine, type ExplanationLine, hasWords } from './explanation-line.ts';
 import type {
   Answer,
   Api,
@@ -27,6 +28,9 @@ const LOAD_AGAIN_MILLISECONDS = 3_000;
 const LOOK_AGAIN_MILLISECONDS = [3_000, 10_000, 30_000];
 // 100 ms more than the motion token `exit`, because a slow phone draws the first frame late.
 const TAKEN_BACK_MILLISECONDS = 300;
+const EXPLANATION_ANNOUNCED_MILLISECONDS = 1_000;
+const EXPLANATION_READY = 'Explanation ready';
+const NO_EXPLANATION = 'No explanation';
 
 const NO_CONNECTION =
   'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
@@ -70,6 +74,19 @@ type SentDecisions = Map<
   { chatId: string | undefined; decision: Decision; answer: Promise<DecisionAnswer> }
 >;
 
+// By command id. The answer was lost, while the server may still store the decision. Kept outside the
+// visits too, because the owner may leave the chat before its later reads are made.
+type LostDecisions = Map<
+  string,
+  { chatId: string | undefined; decision: Decision; readTimes: number[] }
+>;
+
+type KeptOutsideVisits = {
+  sentDecisions: SentDecisions;
+  lostDecisions: LostDecisions;
+  explanationLine: ExplanationLine;
+};
+
 type Screen = {
   // A chat that is gone was deleted when it had loaded in this stay, and is missing otherwise.
   state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing' | 'deleted';
@@ -107,10 +124,16 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   const countSent = () => setSentCount((count) => count + 1);
 
   const [sentDecisions] = useState<SentDecisions>(() => new Map());
+  const [lostDecisions] = useState<LostDecisions>(() => new Map());
+  const [explanationLine] = useState(() =>
+    createExplanationLine((commandId) => latestOptions.current.api.explainCommand(commandId)),
+  );
+  const kept = { sentDecisions, lostDecisions, explanationLine };
+  const createVisit = () => createChatVisit(chatId, latestOptions, countSent, kept);
 
   const [open, setOpen] = useState(() => ({
     chatId,
-    visit: createChatVisit(chatId, latestOptions, countSent, sentDecisions),
+    visit: createVisit(),
     // Visits whose message was still on its way when the owner left. Coming back goes on with them.
     sending: [] as ChatVisit[],
   }));
@@ -118,12 +141,13 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   if (open.chatId !== chatId) {
     const sending = [open.visit, ...open.sending].filter((visit) => visit.isSending());
     const known = [open.visit, ...sending].find((visit) => visit.isFor(chatId));
-    const visit = known ?? createChatVisit(chatId, latestOptions, countSent, sentDecisions);
+    const visit = known ?? createVisit();
     setOpen({ chatId, visit, sending });
   }
 
   const { visit } = open;
   const screen = useSyncExternalStore(visit.subscribe, visit.read);
+  const explanations = useSyncExternalStore(explanationLine.subscribe, explanationLine.read);
   useEffect(() => {
     visit.start();
     return visit.leave;
@@ -149,6 +173,8 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     dropDeletedChat,
     retryCommandRead: visit.retryCommandRead,
     decide: visit.decide,
+    explanations,
+    askExplanation: visit.askExplanation,
   };
 }
 
@@ -161,7 +187,7 @@ function createChatVisit(
   openedChatId: string | undefined,
   latestOptions: { readonly current: ChatOptions },
   countSent: () => void,
-  sentDecisions: SentDecisions,
+  { sentDecisions, lostDecisions, explanationLine }: KeptOutsideVisits,
 ) {
   const { api, drafts } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
@@ -214,11 +240,10 @@ function createChatVisit(
   let hasOwnText = false;
   // Decisions with an answer that no read has confirmed yet.
   const answeredDecisions = new Map<string, { decision: Decision; answer: DecisionAnswer }>();
-  // Decisions whose answer was lost, while the server may still store them.
-  const lostDecisions = new Map<
-    string,
-    { decision: Decision; timers: ReturnType<typeof setTimeout>[] }
-  >();
+  // The later reads for lost decisions, while the owner is at this chat.
+  let laterReadTimers: ReturnType<typeof setTimeout>[] = [];
+  let letExplanationsGo = () => {};
+  let explanationAnnouncedTimer: ReturnType<typeof setTimeout> | undefined;
   const announcedCommandIds = new Set<string>();
   // The last reply whose end was read again to see whether it used an allowed command.
   let replyIdReadAtEnd: string | undefined;
@@ -241,6 +266,8 @@ function createChatVisit(
     isOnScreen = true;
     followDraft();
     document.addEventListener('visibilitychange', handleVisibility);
+    setLaterReads();
+    letExplanationsGo = explanationLine.follow(handleExplanation);
     // The answer to a message on its way tells more than a load would.
     if (screen.phase !== 'sending') {
       load();
@@ -248,6 +275,8 @@ function createChatVisit(
     }
     // Nobody told of changes made while the owner was at another chat.
     hasMissedDraftChange = true;
+    change({ messages: explanationLine.withTexts(screen.messages) });
+    showToLine();
     if (hasWaitingCommand(screen.messages)) mayMissChange = true;
   }
 
@@ -257,7 +286,10 @@ function createChatVisit(
     letDraftGo();
     cancelLoad();
     stopFollowing();
-    stopLookingForAll();
+    clearLaterReads();
+    letExplanationsGo();
+    explanationLine.show(chatId, []);
+    endExplanationAnnouncement();
     // Nothing moves when the owner comes back.
     clearTimeout(takenBackTimer);
     change({ takenBack: [], arrivingKeys: [] });
@@ -358,7 +390,8 @@ function createChatVisit(
   function handleChatGone(goneChatId: string) {
     const isNewChat = draftKey === NEW_CHAT;
     // A first message on its way gets the same answer, and needs the chat's id until then.
-    if (isNewChat && screen.phase === 'sending') return;
+    if (isNewChat && screen.phase === 'sending' && goneChatId === chatId) return;
+    forgetCommandsOf(goneChatId);
     const texts = [draft.text, drafts.read(goneChatId).text];
     drafts.clear(goneChatId);
     drafts.forgetMadeChat(goneChatId);
@@ -371,7 +404,6 @@ function createChatVisit(
 
     cancelLoad();
     stopFollowing();
-    stopLookingForAll();
     clearTimeout(takenBackTimer);
     // Another tab that does not know yet may still write a text.
     letDraftGo();
@@ -398,6 +430,16 @@ function createChatVisit(
     });
   }
 
+  function forgetCommandsOf(goneChatId: string) {
+    explanationLine.dropChat(goneChatId);
+    for (const [commandId, sent] of sentDecisions) {
+      if (sent.chatId === goneChatId) sentDecisions.delete(commandId);
+    }
+    for (const [commandId, lost] of lostDecisions) {
+      if (lost.chatId === goneChatId) stopLookingFor(commandId);
+    }
+  }
+
   /**
    * For a chat deleted in this page. The new chat's first message may still be on its way to the
    * chat made for it. That message goes too, and its answer counts no more.
@@ -415,7 +457,8 @@ function createChatVisit(
     if (isOnItsWay && isOnScreen) takeMissedChangeOver();
   }
 
-  function showLoaded(loadedChatId: string, messages: ChatMessage[]) {
+  function showLoaded(loadedChatId: string, readMessages: ChatMessage[]) {
+    const messages = explanationLine.withTexts(readMessages);
     mayMissChange = false;
     isTextClearedElsewhere = false;
     // The chat is there, so what was told is not true.
@@ -600,12 +643,12 @@ function createChatVisit(
     if (!command || screen.decisions[commandId]) return;
     if (decision === 'allow' && !canAllow(command, screen)) return;
 
-    stopLookingFor(commandId);
     const answer = api.decideCommand(commandId, decision);
     sentDecisions.set(commandId, { chatId, decision, answer });
     // Emptied, so that the same words are announced anew when they come for another command.
     change({ commandNotices: without(screen.commandNotices, commandId), announcement: '' });
     waitForDecision(commandId, decision, answer);
+    showToLine();
   }
 
   function shownCommand(commandId: string) {
@@ -627,16 +670,21 @@ function createChatVisit(
   ) {
     change({ decisions: { ...screen.decisions, [commandId]: decision } });
     const answer = await sentAnswer;
-    sentDecisions.delete(commandId);
+    // Another visit has heard the answer before this one, or the chat was found gone meanwhile.
+    const isHeardOrGone = !sentDecisions.delete(commandId);
     if (!answer.ok && isSurelyNotStored(answer.failure)) {
-      const isWaiting = shownCommand(commandId)?.status === 'waiting';
-      endDecision(commandId, isWaiting ? stillWaitsNotice(decision, answer, false) : undefined);
+      // A chat that has not loaded again shows no command yet. The read ends a notice that is wrong.
+      const status = shownCommand(commandId)?.status ?? 'waiting';
+      const isOver = isGone(screen) || status !== 'waiting';
+      endDecision(commandId, isOver ? undefined : stillWaitsNotice(decision, answer, false));
+      if (isOnScreen) showToLine();
       if (isOnScreen && answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
       // The command may have gone with its chat, and only a read of the chat tells.
       if (isNotFound(answer.failure)) readAgain();
       return;
     }
     answeredDecisions.set(commandId, { decision, answer });
+    if (!isHeardOrGone && mayStillBeStored(answer)) noteLost(commandId, decision);
     // Coming back reads the chat, because the command still waits in what was shown last.
     if (!isOnScreen) return;
     if (answer.ok && answer.value !== undefined) showAllowedReply(answer.value);
@@ -661,6 +709,7 @@ function createChatVisit(
   /** Only for a read that was asked for after the answers to the decisions. */
   function handleCommandsRead(messages: ChatMessage[]) {
     const news = [...settleDecisions(messages), ...newWaitingCommands()];
+    showToLine();
     // One line holds all that a read shows, because a second one would replace the first unheard.
     if (news.length > 0) change({ announcement: news.join('. ') });
   }
@@ -674,7 +723,10 @@ function createChatVisit(
       const command = commands.find(({ id }) => id === commandId);
       if (command?.status === 'waiting') {
         endDecision(commandId, stillWaitsNotice(decision, answer, isReplyRunning));
-        if (mayStillBeStored(answer)) lookAgainFor(commandId, decision);
+        if (mayStillBeStored(answer)) {
+          noteLost(commandId, decision);
+          setLaterReads();
+        }
       } else if (isConflict(answer)) {
         endDecision(commandId, ALREADY_DECIDED);
       } else {
@@ -697,18 +749,27 @@ function createChatVisit(
     return stored;
   }
 
-  function lookAgainFor(commandId: string, decision: Decision) {
-    const timers = LOOK_AGAIN_MILLISECONDS.map((wait) => setTimeout(readAgain, wait));
-    lostDecisions.set(commandId, { decision, timers });
+  function noteLost(commandId: string, decision: Decision) {
+    // Counted from now. The first read that still shows the command as waiting counts anew.
+    const readTimes = LOOK_AGAIN_MILLISECONDS.map((wait) => Date.now() + wait);
+    lostDecisions.set(commandId, { chatId, decision, readTimes });
+  }
+
+  /** Those that came due while the owner was away are made up for by the read on coming back. */
+  function setLaterReads() {
+    clearLaterReads();
+    const ofThisChat = [...lostDecisions.values()].filter((lost) => lost.chatId === chatId);
+    const waits = ofThisChat.flatMap(({ readTimes }) => readTimes.map((time) => time - Date.now()));
+    laterReadTimers = waits.filter((wait) => wait > 0).map((wait) => setTimeout(readAgain, wait));
+  }
+
+  function clearLaterReads() {
+    for (const timer of laterReadTimers) clearTimeout(timer);
   }
 
   function stopLookingFor(commandId: string) {
-    for (const timer of lostDecisions.get(commandId)?.timers ?? []) clearTimeout(timer);
-    lostDecisions.delete(commandId);
-  }
-
-  function stopLookingForAll() {
-    for (const commandId of lostDecisions.keys()) stopLookingFor(commandId);
+    if (!lostDecisions.delete(commandId)) return;
+    if (isOnScreen) setLaterReads();
   }
 
   function newWaitingCommands(): string[] {
@@ -738,6 +799,52 @@ function createChatVisit(
     return screen.messages.some(({ commands }) =>
       commands.some(({ status }) => status === 'allowed'),
     );
+  }
+
+  // Explanations of commands
+
+  /** Without the commands just decided, because nobody waits for their explanations. */
+  function showToLine() {
+    const commands = screen.messages.flatMap((message) => message.commands);
+    const undecided = commands.filter(({ id }) => !screen.decisions[id]);
+    explanationLine.show(chatId, undecided);
+  }
+
+  function askExplanation(commandId: string) {
+    if (!isOnScreen || shownCommand(commandId)?.status !== 'waiting') return;
+    // Emptied, so that the same words are announced anew.
+    change({ announcement: '' });
+    explanationLine.askAgain(commandId);
+  }
+
+  /** The command may be of a chat that was left, and then only an ended login matters here. */
+  function handleExplanation(commandId: string, answer: Answer<string>) {
+    const command = shownCommand(commandId);
+    if (answer.ok) change({ messages: explanationLine.withTexts(screen.messages) });
+    // A read may have shown a decision, or the text itself, before this answer.
+    if (command?.status === 'waiting' && command.explanation === null) {
+      const hasCome = answer.ok && hasWords(answer.value);
+      announceExplanation(hasCome ? EXPLANATION_READY : NO_EXPLANATION);
+    }
+    if (answer.ok) return;
+    if (answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
+    if (command && isNotFound(answer.failure)) readAgain();
+  }
+
+  function announceExplanation(words: string) {
+    change({ announcement: words });
+    clearTimeout(explanationAnnouncedTimer);
+    explanationAnnouncedTimer = setTimeout(
+      endExplanationAnnouncement,
+      EXPLANATION_ANNOUNCED_MILLISECONDS,
+    );
+  }
+
+  /** The next card may get the same words, which are heard again only when they were gone. */
+  function endExplanationAnnouncement() {
+    clearTimeout(explanationAnnouncedTimer);
+    const isOfExplanation = [EXPLANATION_READY, NO_EXPLANATION].includes(screen.announcement);
+    if (isOfExplanation) change({ announcement: '' });
   }
 
   // The text in the box
@@ -1130,6 +1237,7 @@ function createChatVisit(
     dropDeletedChat,
     retryCommandRead,
     decide,
+    askExplanation,
   };
 }
 
@@ -1189,7 +1297,7 @@ function hasWaitingCommand(messages: ShownMessage[]) {
 
 /** The owner reads what a command does before allowing it, and one reply runs at a time. */
 function canAllow(command: Command, { phase, decisions }: Screen) {
-  if (command.explanation === null || cardKind(command) !== 'waiting') return false;
+  if (!hasWords(command.explanation) || cardKind(command) !== 'waiting') return false;
   return phase === 'idle' && Object.keys(decisions).length === 0;
 }
 

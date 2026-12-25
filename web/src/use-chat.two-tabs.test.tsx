@@ -16,7 +16,7 @@ const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection
 /** A request waits for the test to let it reach the server, and then to give its answer back. */
 type Request = {
   tab: Tab;
-  kind: 'read' | 'create' | 'send' | 'stop' | 'decide';
+  kind: 'read' | 'create' | 'send' | 'stop' | 'decide' | 'explain';
   sendId: string | undefined;
   reach(): Answer<unknown>;
   settle(answer: Answer<unknown>): void;
@@ -280,6 +280,7 @@ function createTab(chatId?: string): Tab {
       sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId), sendId),
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
+      explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),
     },
     openReplyStream(replyId, _after, listener) {
       const stream = { tab, replyId, listener, isClosed: false, isLost: false };

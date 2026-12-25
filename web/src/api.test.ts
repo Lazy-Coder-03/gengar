@@ -235,6 +235,25 @@ test.each(['allow', 'deny'] as const)('a decision that is refused: %s', async (d
   });
 });
 
+test('explaining gives the text', async () => {
+  answerWith(200, { explanation: 'Deletes old.txt.' });
+  expect(await createApi().explainCommand('5')).toEqual({ ok: true, value: 'Deletes old.txt.' });
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/commands/5/explanation');
+  expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('a command that was not explained is a refusal', async () => {
+  const sentence = 'This command was not explained';
+  answerWith(502, { error: sentence });
+  expect(await createApi().explainCommand('5')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 502, sentence },
+  });
+});
+
 test('a 401 means the login ended', async () => {
   answerWith(401, { error: 'Login needed' });
   expect(await createApi().listChats()).toEqual({ ok: false, failure: { kind: 'login-ended' } });
@@ -257,6 +276,17 @@ test('no answer within 20 seconds means no connection', async () => {
   answer.then(settled);
 
   await vi.advanceTimersByTimeAsync(19_999);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+test('an explanation may take a minute', async () => {
+  fetchFake.mockImplementationOnce((_address, options) => rejectOnAbort(options?.signal));
+  const settled = vi.fn();
+  createApi().explainCommand('5').then(settled);
+
+  await vi.advanceTimersByTimeAsync(59_999);
   expect(settled).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
@@ -314,6 +344,7 @@ test.each([
   ['createChat', 201, {}],
   ['sendMessage', 202, {}],
   ['decideCommand', 202, {}],
+  ['explainCommand', 200, {}],
 ] as const)('%s refuses a %i answer with the body %j', async (name, status, body) => {
   const api = createApi();
   const calls = {
@@ -323,6 +354,7 @@ test.each([
     createChat: () => api.createChat(),
     sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1'),
     decideCommand: () => api.decideCommand('5', 'allow'),
+    explainCommand: () => api.explainCommand('5'),
   };
   vi.stubGlobal('location', { reload: () => {} });
   reloadOnceForLogin();
