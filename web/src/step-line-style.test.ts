@@ -24,8 +24,9 @@ test('a line is a quiet button at least 44 px high', () => {
   expect(line).toContain('font: var(--font-body);');
   expect(line).toContain('background: transparent;');
   expect(declared('.step-line:active')).toContain('var(--color-line)');
+  // After the hover, or a line under a mouse would not change when it is pressed.
   expect(stylesheet).toContain(
-    '@media (hover: hover) { .step-line:hover { background: var(--color-selected); } }',
+    '@media (hover: hover) { .step-line:hover { background: var(--color-selected); } } .step-line:active {',
   );
   expect(stylesheet).not.toMatch(/nowrap|--color-(?:text\)|danger|edge)/);
 });
@@ -38,6 +39,10 @@ test('a long name wraps, and marks stacked on a letter stay in the words', () =>
   // A clip path cuts what is drawn, and marks could still make the list scroll sideways.
   expect(words).toContain('overflow: clip;');
   expect(stylesheet.match(/clip-path|overflow/g)).toHaveLength(3);
+});
+
+test('the last row stands 12 px from what is not of its line', () => {
+  expect(declared('.step-line-rows')).toContain('margin-bottom: var(--space-12);');
 });
 
 test('Show stands at the right in the colour of a link', () => {

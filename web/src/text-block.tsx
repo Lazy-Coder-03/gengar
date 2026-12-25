@@ -140,7 +140,7 @@ export function TextBlock(props: TextBlockProps) {
   return (
     <div className="text-block">
       {/* Without a height, so that also a block higher than the view shows its top. */}
-      <div ref={topRef} />
+      <div ref={topRef} className="text-block-top" />
       {/* A browser that translates the page must not touch the text. */}
       <div className="text-block-text" dir="ltr" translate="no" onCopy={copy}>
         {pieces.map((piece, index) => (

@@ -267,6 +267,25 @@ test('the live row names the newest step', () => {
   expect(row()?.textContent).toBe('cat leeks.md');
 });
 
+test('the live row does not name a step whose details are open', () => {
+  const steps = [commandStep('4', 'ls notes', 'done'), commandStep('5', 'wc notes')];
+  const { unmount } = render(page([running('First.', steps)], { phase: 'running' }));
+  const row = () => shownParts().at(-1);
+  const line = button('2\u00A0commands: 1\u00A0done, 1\u00A0running');
+  fireEvent.click(line);
+  expect(row()).toBe('wc notes');
+  fireEvent.click(screen.getByRole('button', { name: /^wc notes/ }));
+  expect(row()).toBe('Working');
+  // Its details are out of sight with the line.
+  fireEvent.click(line);
+  expect(row()).toBe('wc notes');
+  unmount();
+  // A step that has a line of its own, which opens its details at once.
+  render(page([running('First.', steps.slice(1))], { phase: 'running' }));
+  fireEvent.click(screen.getAllByRole('button', { expanded: false }).at(-1) as HTMLElement);
+  expect(row()).toBe('Working');
+});
+
 test('the live row shows a word of the page as such', () => {
   const unreadable = { ...step('4', 6, 'running'), inputText: '{"comm' };
   render(page([running('First.', [unreadable])], { phase: 'running' }));

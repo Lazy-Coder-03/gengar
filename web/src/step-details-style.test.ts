@@ -22,8 +22,9 @@ test('details fade in at their full height', () => {
   expect(stylesheet).not.toMatch(/transform|transition|height/);
 });
 
-test('the parts stand 12 px apart, with no box around them', () => {
+test('the parts stand 12 px apart and 24 px from what follows, with no box around them', () => {
   expect(declared('.step-details')).toContain('gap: var(--space-12);');
+  expect(declared('.step-details')).toContain('margin: var(--space-4) 0 var(--space-24);');
   expect(stylesheet).not.toMatch(/border|background|outline/);
 });
 

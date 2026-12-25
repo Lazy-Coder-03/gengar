@@ -55,10 +55,6 @@
   display: block;
 }
 
-.step-line:active {
-  background: var(--color-line);
-}
-
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .step-line:hover {
@@ -66,8 +62,14 @@
   }
 }
 
+/* Last, so that a pressed line changes under a mouse too. */
+.step-line:active {
+  background: var(--color-line);
+}
+
 /* At their full height from the first frame, so nothing slides. */
 .step-line-rows {
+  margin-bottom: var(--space-12);
   animation: step-line-fade var(--motion-feedback);
 }
 

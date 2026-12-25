@@ -60,6 +60,12 @@ test('Show less sticks above Go to latest, on the colour of the page', () => {
   expect(declared('.text-block-button')).not.toContain('sticky');
 });
 
+test('Show less leads back to the label above the block too', () => {
+  expect(declared('.text-block-top')).toContain(
+    'scroll-margin-top: calc(1.5rem + var(--space-12));',
+  );
+});
+
 test('Loading does not look like it takes a press', () => {
   const loading = declared('.text-block-button[aria-disabled="true"]');
   expect(loading).toContain('background: transparent;');

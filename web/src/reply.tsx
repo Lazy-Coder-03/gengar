@@ -49,6 +49,7 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
   const allowedStepIds = stepsOfCommands(chat.messages, 'used');
   const alwaysAllowedStepIds = stepsOfCommands(chat.messages, 'always_allowed');
   const parts = replyParts(message, { allowedStepIds, runEnds: opened.runEnds });
+  const lines = parts.flatMap((part) => (part.kind === 'steps' ? part.lines : []));
   const textParts = parts.filter((part) => part.kind === 'text');
   const lastText = textParts.at(-1);
   const readLength = useWholeLength(message, lastText?.start ?? 0);
@@ -110,6 +111,7 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
         message={message}
         awaitsFirstWord={!hasWords && !endsWithStepLine && (isRunning || isEnding)}
         endsWithStepLine={endsWithStepLine}
+        isStepOpen={(stepId) => lines.some((line) => opened.isStepOpen(line, stepId))}
         connectionLost={connectionLost}
         onNewChat={onNewChat}
       />
@@ -145,6 +147,12 @@ function useOpenedSteps() {
     return steps.some(({ id }) => lineStepIds.has(id));
   }
 
+  /** Whether the step is of this line and its details are open. */
+  function isStepOpen(line: StepLineOfRun, stepId: string) {
+    if (!isLineOpen(line) || !line.steps.some(({ id }) => id === stepId)) return false;
+    return line.steps.length === 1 || rowIds.has(stepId);
+  }
+
   /** Later steps then form a run of their own, so no line on screen folds or grows. */
   function pressLine(line: StepLineOfRun, run: StepLineOfRun[]) {
     const isOpen = isLineOpen(line);
@@ -168,7 +176,7 @@ function useOpenedSteps() {
     });
   }
 
-  return { isLineOpen, rowIds, runEnds, pressLine, pressRow };
+  return { isLineOpen, isStepOpen, rowIds, runEnds, pressLine, pressRow };
 }
 
 /** The steps that ran a command of this status. */
