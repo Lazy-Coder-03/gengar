@@ -477,11 +477,12 @@ test('steps under a subagent follow the rules of a run', () => {
   ]);
 });
 
-test('a step that asked is not under its subagent', () => {
-  const asked: Command = {
+/** A command that was denied, asked for by a step. */
+function asked(askedByToolCallId: string): Command {
+  return {
     id: '1',
     replyId: '2',
-    askedByToolCallId: '6',
+    askedByToolCallId,
     command: 'rm old.txt',
     timeout: null,
     status: 'denied',
@@ -496,8 +497,10 @@ test('a step that asked is not under its subagent', () => {
     createdAt: '2026-01-05T09:30:00.000Z',
     decidedAt: null,
   };
-  const steps = [{ ...subagent, status: 'running' }, under('4', '5', 'Bash')];
-  const asking = under('4', '6', 'Bash', { status: 'failed' });
+}
+
+/** The box of a command measures itself, which jsdom cannot. */
+function stubResizeObserver() {
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -508,14 +511,20 @@ test('a step that asked is not under its subagent', () => {
   onTestFinished(() => {
     vi.unstubAllGlobals();
   });
-  const { rerender } = render(replyWith([...steps, asking], [asked]));
+}
+
+test('a step that asked is not under its subagent', () => {
+  const steps = [{ ...subagent, status: 'running' }, under('4', '5', 'Bash')];
+  const asking = under('4', '6', 'Bash', { status: 'failed' });
+  stubResizeObserver();
+  const { rerender } = render(replyWith([...steps, asking], [asked('6')]));
   // What is counted is what is there.
   const own = openLine('A subagent is working, 1\u00A0step so far');
   expect(linesIn(own)).toEqual(['Ran a command']);
-  rerender(replyWith([steps[0] as ToolCall, asking], [asked]));
+  rerender(replyWith([steps[0] as ToolCall, asking], [asked('6')]));
   expect(own.textContent).not.toContain('Its steps');
   // One that is always allowed never waited, so its step is like any other.
-  rerender(replyWith([...steps, asking], [{ ...asked, status: 'always_allowed' }]));
+  rerender(replyWith([...steps, asking], [{ ...asked('6'), status: 'always_allowed' }]));
   expect(linesIn(own)).toEqual(['2\u00A0commands: 1\u00A0done, 1\u00A0failed']);
 });
 
@@ -528,4 +537,40 @@ test('a focus inside what closes goes to the line it was opened with', () => {
   fireEvent.click(line);
   expect(own.isConnected).toBe(false);
   expect(document.activeElement).toBe(line);
+});
+
+test('a focus deep in a row goes to the line of the row when that closes', () => {
+  render(replyWith([subagent, { ...subagent, id: '5' }, under('5', '6', 'Read')]));
+  const rows = openLine('Subagents did 2\u00A0tasks');
+  const [, second] = rows.querySelectorAll<HTMLElement>('.step-line');
+  fireEvent.click(second as HTMLElement);
+  second?.nextElementSibling?.querySelector<HTMLElement>('.step-line')?.focus();
+  const line = rows.previousElementSibling as HTMLElement;
+  fireEvent.click(line);
+  expect(document.activeElement).toBe(line);
+});
+
+test('the focus stays among the steps of a subagent when a line or a row goes', () => {
+  stubResizeObserver();
+  const steps = [
+    subagent,
+    under('4', '5', 'Read'),
+    under('4', '6', 'Grep'),
+    ...['7', '8', '9'].map((id) => under('4', id, 'Bash')),
+  ];
+  const { rerender, unmount } = render(replyWith(steps));
+  const own = openLine('A subagent did a task');
+  own.querySelectorAll<HTMLElement>('.step-line')[1]?.focus();
+  rerender(replyWith([...steps, under('4', '10', 'Edit')]));
+  expect(document.activeElement).toBe(own.querySelector('.step-line'));
+  expect(linesIn(own)).toEqual(['6\u00A0steps']);
+  unmount();
+
+  const again = render(replyWith(steps));
+  openLine('A subagent did a task');
+  const rows = openLine('Ran 3\u00A0commands');
+  rows.querySelectorAll<HTMLElement>('.step-line')[1]?.focus();
+  again.rerender(replyWith(steps, [asked('8')]));
+  expect(linesIn(rows)).toHaveLength(2);
+  expect(document.activeElement).toBe(rows.previousElementSibling);
 });
