@@ -1,0 +1,57 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+
+// jsdom has no layout, so these read the stylesheets themselves.
+function readStylesheet(name: string): string {
+  return readFileSync(join(import.meta.dirname, name), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ');
+}
+
+const stylesheet = readStylesheet('reply.css');
+
+// What the first rule written with exactly this selector declares.
+function declared(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(stylesheet)?.[1] ?? '';
+}
+
+test('a card is the full column between two rules, 24 px from its neighbours', () => {
+  const card = declared('.reply-card');
+  expect(card).toContain('border: solid var(--color-edge); border-width: 1px 0;');
+  expect(card).toContain('padding: var(--space-16) 0;');
+  expect(card).toContain('margin-top: var(--space-24);');
+  expect(card).not.toMatch(/background|width: \d+(?!px 0)|margin-(left|right)/);
+  const next =
+    '.reply-card + :is(.reply-markdown, .working-line, .messages-status, .messages-failure)';
+  expect(declared(next)).toContain('margin-top: var(--space-24);');
+});
+
+test('two cards with nothing between them share one rule', () => {
+  const second = declared('.reply-card + .reply-card');
+  expect(second).toContain('margin-top: 0;');
+  expect(second).toContain('border-top-width: 0;');
+});
+
+// A reply can hold a heading, a code block and `---`, but nothing in the colour of a card's rules.
+test('no text of a reply can draw the rules of a card', () => {
+  expect(readStylesheet('reply-markdown.css')).not.toContain('--color-edge');
+  const tokens = readStylesheet('tokens.css');
+  const tokenValue = (name: string) => new RegExp(`${name}: ([^;]*);`).exec(tokens)?.[1];
+  expect(tokenValue('--color-edge')).not.toBe(tokenValue('--color-line'));
+});
+
+test('a card and a notice under a reply never slide', () => {
+  expect(stylesheet).toContain('@keyframes reply-notice-fade { from { opacity: 0; } }');
+  expect(stylesheet.match(/@keyframes/g)).toHaveLength(1);
+  expect(stylesheet).not.toMatch(/transform|transition/);
+});
+
+test('Safari makes no links of the numbers in a command', () => {
+  const html = readFileSync(join(import.meta.dirname, '..', 'index.html'), 'utf8');
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  expect(page.querySelector('meta[name="format-detection"]')?.getAttribute('content')).toBe(
+    'telephone=no, date=no, address=no, email=no',
+  );
+});

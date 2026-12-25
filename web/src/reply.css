@@ -1,0 +1,50 @@
+/* A card is two rules and no fill. Their colour is on no other rule of a reply, so text that
+   imitates a card is told from a real one. */
+.reply-card {
+  margin-top: var(--space-24);
+  padding: var(--space-16) 0;
+  border: solid var(--color-edge);
+  border-width: 1px 0;
+}
+
+/* Two cards with nothing between them share one rule. */
+.reply-card + .reply-card {
+  margin-top: 0;
+  border-top-width: 0;
+}
+
+.reply-card + :is(.reply-markdown, .working-line, .messages-status, .messages-failure) {
+  margin-top: var(--space-24);
+}
+
+.reply-notice {
+  margin-top: var(--space-24);
+  animation: reply-notice-fade var(--motion-feedback);
+}
+
+@keyframes reply-notice-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.reply-notice-line {
+  display: flex;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--color-danger);
+}
+
+.reply-notice-line svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+.reply-notice-sentence {
+  flex: 1;
+  min-width: 0;
+}
+
+.reply-notice-button {
+  margin-top: var(--space-8);
+}

@@ -8,6 +8,7 @@ import type {
   Api,
   ChatMessage,
   ChatSummary,
+  Command,
   ReplyStreamListener,
   ShownMessage,
 } from './types.ts';
@@ -4224,3 +4225,97 @@ test('a second delete is told by the page too', async () => {
   const told = ['page', 'Chat deleted', false];
   expect(heard).toEqual([told, told]);
 }, 10_000);
+
+const waitingCommand: Command = {
+  id: '5',
+  replyId: '30',
+  askedByToolCallId: null,
+  command: 'rm old.txt',
+  timeout: null,
+  status: 'waiting',
+  isSudo: false,
+  protectedService: null,
+  waitsBecause: 'delete',
+  warning: null,
+  cannotRunMessage: null,
+  canAlwaysAllow: true,
+  explanation: null,
+  usedByToolCallId: null,
+  createdAt,
+  decidedAt: null,
+};
+
+function replyWithCommand(changes: Partial<Command> = {}) {
+  const commands = [{ ...waitingCommand, ...changes }];
+  return message('assistant', 'I remove it.', { id: '30', commands });
+}
+
+function statusWords() {
+  return screen.getAllByRole('status').map(({ textContent }) => textContent);
+}
+
+/** jsdom has no layout, so the box of a command is given one that shows all of it. */
+function giveCommandsAHeight() {
+  const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+  rects.mockReturnValue(new DOMRect(0, 0, 358, 20));
+}
+
+test('a waiting command is announced', async () => {
+  api.readChat.mockResolvedValue(ok([replyWithCommand({ explanation: 'It deletes a file.' })]));
+  await openPage('/chats/1');
+  expect(screen.getByRole('group', { name: 'Gengar wants to run a command' })).toBeDefined();
+  expect(statusWords()).toContain('A command waits for your decision');
+});
+
+test('a command that did not load says so', async () => {
+  const running = message('assistant', 'I remove it.', { id: '30', status: 'running' });
+  api.readChat.mockResolvedValue(ok([running]));
+  await openPage('/chats/1');
+  api.readChat.mockResolvedValue(noConnection);
+  await act(async () => stream('30').onCommandWaiting('5'));
+  const notice = 'A command waits for your decision, but it did not load.';
+  expect(screen.getByRole('alert').textContent).toBe(notice);
+
+  api.readChat.mockResolvedValue(ok([{ ...replyWithCommand(), status: 'running' }]));
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(screen.getByRole('group', { name: 'Gengar wants to run a command' })).toBeDefined();
+});
+
+test('Allow on a card sends one decision and the new reply is followed', async () => {
+  giveCommandsAHeight();
+  api.readChat.mockResolvedValue(ok([replyWithCommand()]));
+  api.decideCommand.mockResolvedValue(ok('31'));
+  await openPage('/chats/1');
+  expect(api.explainCommand.mock.calls).toEqual([['5']]);
+  await wait(850);
+  const allowed = replyWithCommand({ status: 'allowed', decidedAt: createdAt });
+  const next = message('assistant', '', { id: '31', status: 'running' });
+  api.readChat.mockResolvedValue(ok([allowed, next]));
+  const allow = screen.getByRole('button', { name: 'Allow' });
+  fireEvent.click(allow);
+  fireEvent.click(allow);
+  await settle();
+  expect(api.decideCommand.mock.calls).toEqual([['5', 'allow']]);
+  expect(statusWords()).toContain('Command allowed');
+  expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+  expect(Object.keys(streams)).toEqual(['31']);
+});
+
+test.each(['Ask again', 'Deny'])(
+  'a press on %s takes the notice of an ended login away',
+  async (name) => {
+    sessionStorage.setItem('gengar.loginReload', 'yes');
+    api.explainCommand.mockResolvedValue(loginEnded);
+    api.readChat.mockResolvedValue(ok([replyWithCommand()]));
+    await openPage('/chats/1');
+    expect(loginNotice()).not.toBeNull();
+    // Neither is answered, so nothing brings the notice back.
+    api.explainCommand.mockReturnValue(new Promise(() => {}));
+    api.decideCommand.mockReturnValue(new Promise(() => {}));
+    await wait(850);
+    await press(screen.getByRole('button', { name }));
+    expect(loginNotice()).toBeNull();
+    expect(api.decideCommand.mock.calls).toEqual(name === 'Deny' ? [['5', 'deny']] : []);
+  },
+);
