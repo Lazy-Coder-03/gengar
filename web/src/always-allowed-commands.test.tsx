@@ -402,6 +402,7 @@ test.each([
 test.each([
   ['an entry went', [oldest]],
   ['an entry came', [oldest, middle, newest]],
+  ['one went and another came', [oldest, middle]],
 ])('Remove takes no press just after the list changed: a read, %s', async (_name, entriesRead) => {
   const { read, answerRead, removeAlwaysAllowedCommand } = await setUpWith(oldest, newest);
   read();
