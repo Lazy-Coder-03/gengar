@@ -130,14 +130,15 @@ function ReplyCommand({ command, chat }: { command: Command; chat: ReplyChat }) 
 
   const waiting = waitingCommands(chat.messages);
   const index = waiting.findIndex((other) => other.id === id);
-  const isChatBusy = chat.phase !== 'idle' || Object.keys(chat.decisions).length > 0;
+  const isOtherDecisionPending = Object.keys(chat.decisions).some((other) => other !== id);
 
   return (
     <div key="waiting" ref={keepFocusOnCard} className="reply-card">
       <CommandCard
         command={command}
         place={{ index, count: waiting.length }}
-        isChatBusy={isChatBusy}
+        isChatBusy={chat.phase !== 'idle'}
+        isOtherDecisionPending={isOtherDecisionPending}
         explanation={chat.explanations[id]}
         onAskExplanation={() => chat.askExplanation(id)}
         pending={chat.decisions[id]}

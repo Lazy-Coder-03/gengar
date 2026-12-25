@@ -118,19 +118,24 @@ const REPLY_RUNNING = 'You can allow it once the reply has ended.';
 const NO_EXPLANATION = 'You can allow it once there is an explanation.';
 const COMMAND_CUT = 'Show the whole command before you allow it.';
 
+const OTHER_DECISION = 'You can allow it once your other decision has arrived.';
+
 test.each([
-  { isChatBusy: true, hasExplanation: false, isCommandCut: true, sentence: REPLY_RUNNING },
-  { isChatBusy: true, hasExplanation: false, isCommandCut: false, sentence: REPLY_RUNNING },
-  { isChatBusy: true, hasExplanation: true, isCommandCut: true, sentence: REPLY_RUNNING },
-  { isChatBusy: true, hasExplanation: true, isCommandCut: false, sentence: REPLY_RUNNING },
-  { isChatBusy: false, hasExplanation: false, isCommandCut: true, sentence: NO_EXPLANATION },
-  { isChatBusy: false, hasExplanation: false, isCommandCut: false, sentence: NO_EXPLANATION },
-  { isChatBusy: false, hasExplanation: true, isCommandCut: true, sentence: COMMAND_CUT },
-  { isChatBusy: false, hasExplanation: true, isCommandCut: false, sentence: undefined },
+  { busy: true, other: true, explained: false, cut: true, sentence: REPLY_RUNNING },
+  { busy: true, other: false, explained: true, cut: false, sentence: REPLY_RUNNING },
+  { busy: false, other: true, explained: false, cut: true, sentence: OTHER_DECISION },
+  { busy: false, other: true, explained: true, cut: false, sentence: OTHER_DECISION },
+  { busy: false, other: false, explained: false, cut: true, sentence: NO_EXPLANATION },
+  { busy: false, other: false, explained: false, cut: false, sentence: NO_EXPLANATION },
+  { busy: false, other: false, explained: true, cut: true, sentence: COMMAND_CUT },
+  { busy: false, other: false, explained: true, cut: false, sentence: undefined },
 ])(
-  'why Allow cannot be pressed: busy $isChatBusy, explained $hasExplanation, cut $isCommandCut',
-  ({ sentence, ...input }) => {
-    expect(allowBlockedSentence(input)).toBe(sentence);
+  'why Allow cannot be pressed: busy $busy, other decision $other, explained $explained, cut $cut',
+  ({ busy, other, explained, cut, sentence }) => {
+    const input = { isChatBusy: busy, isOtherDecisionPending: other };
+    expect(allowBlockedSentence({ ...input, hasExplanation: explained, isCommandCut: cut })).toBe(
+      sentence,
+    );
   },
 );
 
@@ -181,9 +186,10 @@ test.each([
   // A line break is no character that a reader sees.
   ['a\n'.repeat(500), 'The command has 500 lines.'],
   [`${'a'.repeat(500)}\n`, undefined],
-  // An emoji is one, though its length is two.
+  // By code point: this emoji is one, though its length is two, and a flag is two.
   ['🥬'.repeat(500), undefined],
   ['🥬'.repeat(501), 'The command has 501 characters.'],
+  ['🇳🇴'.repeat(251), 'The command has 502 characters.'],
 ])('a long command says how many lines and characters it has', (text, sentence) => {
   expect(longCommandSentence(text)).toBe(sentence);
 });

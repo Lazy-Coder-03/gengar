@@ -379,6 +379,18 @@ test('each card has its own notice, decision and explanation', () => {
   expect(second).toContain('Not denied. The command still waits.');
 });
 
+test('no card tells of a running reply while only a decision is on its way', () => {
+  const messages = [reply('', { commands: [command('5'), command('6')] })];
+  const rows = () =>
+    [...document.querySelectorAll('.decision-buttons-sentence')].map((row) => row.textContent);
+  const { rerender } = render(page(messages, { decisions: { '5': 'deny' } }));
+  expect(rows()).toEqual(['', 'You can allow it once your other decision has arrived.']);
+  rerender(page(messages, { decisions: { '5': 'deny', '6': 'deny' } }));
+  expect(rows()).toEqual(['', '']);
+  rerender(page(messages));
+  expect(rows()).toEqual(['', '']);
+});
+
 test('a decided card shows its notice', () => {
   render(
     page([replyWith({ status: 'denied' })], {

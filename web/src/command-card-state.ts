@@ -19,11 +19,19 @@ export function hasWords(text: string | null | undefined): text is string {
   return Boolean(text?.trim());
 }
 
-type AllowInput = { isChatBusy: boolean; hasExplanation: boolean; isCommandCut: boolean };
+type AllowInput = {
+  isChatBusy: boolean;
+  isOtherDecisionPending: boolean;
+  hasExplanation: boolean;
+  isCommandCut: boolean;
+};
 
 /** Why Allow cannot be pressed, or nothing when it can. */
 export function allowBlockedSentence(input: AllowInput): string | undefined {
   if (input.isChatBusy) return 'You can allow it once the reply has ended.';
+  if (input.isOtherDecisionPending) {
+    return 'You can allow it once your other decision has arrived.';
+  }
   if (!input.hasExplanation) return 'You can allow it once there is an explanation.';
   if (input.isCommandCut) return 'Show the whole command before you allow it.';
   return undefined;
