@@ -335,6 +335,7 @@ test('the subject of a command of several lines shows that it goes on', () => {
   expect(command('# Tidy up\nrm -r notes')).toBe('# Tidy up …');
   expect(command('cd /srv\r\n\r\nrm -r notes')).toBe('cd /srv …');
   expect(command('ls\n\u200B')).toBe('ls …');
+  expect(command('\u200B\nrm x')).toBe('[U+200B] …');
   expect(command('\n ls -l \n\n')).toBe('ls -l');
   expect(command(`${'a'.repeat(198)}\nls`)).toBe(`${'a'.repeat(198)} …`);
   expect(command(`${'a'.repeat(199)}\nls`)).toBe(`${'a'.repeat(199)}…`);

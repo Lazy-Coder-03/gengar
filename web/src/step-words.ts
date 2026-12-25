@@ -263,7 +263,7 @@ function subjectOfInput(kind: KnownKind, input: unknown): string | undefined {
         ?.split(/\r\n|\r|\n/)
         .find(hasWords)
         ?.trim();
-      return line === undefined || line === command ? line : `${line} …`;
+      return line === undefined || line === command ? line : `${withCodes(line)} …`;
     }
     case 'read':
     case 'write':
