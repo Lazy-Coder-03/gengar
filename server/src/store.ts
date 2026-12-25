@@ -118,6 +118,8 @@ export type Command = {
   /** A sentence for the page. */
   cannotRunMessage: string | null;
   canAlwaysAllow: boolean;
+  /** Its text runs without asking, as things stand at the read. A removal makes it false again. */
+  isAlwaysAllowed: boolean;
   /** What the command does, in plain words. Null until someone asked for it. */
   explanation: string | null;
   /** The tool call that used it. Null when it is not used, or when that call was never stored. */
@@ -132,8 +134,8 @@ export type AlwaysAllowedCommand = { id: string; command: string; createdAt: Dat
 /** A `Command` as the database gives it inside JSON. */
 type CommandRow = Omit<
   Command,
-  'warning' | 'cannotRunMessage' | 'canAlwaysAllow' | 'createdAt' | 'decidedAt'
-> & { createdAt: string; decidedAt: string | null };
+  'warning' | 'cannotRunMessage' | 'canAlwaysAllow' | 'isAlwaysAllowed' | 'createdAt' | 'decidedAt'
+> & { isTextListed: boolean; createdAt: string; decidedAt: string | null };
 
 type EventKind =
   'text' | 'tool_call_started' | 'tool_call_finished' | 'command_waiting' | 'finished';
@@ -801,6 +803,10 @@ export function createStore(pool: Pool): Store {
              'command', command, 'timeout', input -> 'timeout', 'status', status,
              'isSudo', is_sudo, 'protectedService', protected_service,
              'waitsBecause', waits_because,
+             'isTextListed', exists (
+               select from allowed_commands
+               where allowed_commands.command = commands.command
+             ),
              'explanation', (
                select explanation from explanations
                where explanations.command = commands.command
@@ -1104,8 +1110,9 @@ export function createStore(pool: Pool): Store {
   };
 }
 
-function shownCommand({ createdAt, decidedAt, ...row }: CommandRow): Command {
+function shownCommand({ isTextListed, createdAt, decidedAt, ...row }: CommandRow): Command {
   const { isSudo, protectedService } = row;
+  const canAlwaysAllow = !isSudo && protectedService === null;
   const warning =
     protectedService === null
       ? null
@@ -1114,7 +1121,8 @@ function shownCommand({ createdAt, decidedAt, ...row }: CommandRow): Command {
     ...row,
     warning,
     cannotRunMessage: isSudo ? 'Gengar has no sudo helper yet' : null,
-    canAlwaysAllow: !isSudo && protectedService === null,
+    canAlwaysAllow,
+    isAlwaysAllowed: canAlwaysAllow && isTextListed,
     createdAt: new Date(createdAt),
     decidedAt: decidedAt === null ? null : new Date(decidedAt),
   };

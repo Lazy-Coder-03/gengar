@@ -330,6 +330,7 @@ An entry of `commands` is one command that waited for the user, or that did not 
   "warning": null,
   "cannotRunMessage": null,
   "canAlwaysAllow": true,
+  "isAlwaysAllowed": false,
   "explanation": null,
   "usedByToolCallId": null,
   "createdAt": "2026-01-05T09:30:00.000Z",
@@ -351,6 +352,7 @@ An entry of `commands` is one command that waited for the user, or that did not 
 | `warning` | a sentence that names the protected service, or null when there is none |
 | `cannotRunMessage` | why the command cannot be allowed, as a sentence, or null. Every sudo command has `Gengar has no sudo helper yet` |
 | `canAlwaysAllow` | false for a sudo command and for one that touches a protected service |
+| `isAlwaysAllowed` | true when `canAlwaysAllow` is true and exactly this text is [always allowed](#always-allow) at the moment of the read, whatever the `status`; a removal makes it false again |
 | `explanation` | what the command does, in plain words, or null until it was [asked for](#explaining) |
 | `usedByToolCallId` | the `id` of the [step](#steps) that used the command, or null when it is not used or that step was not saved |
 | `createdAt` | when the command was saved |

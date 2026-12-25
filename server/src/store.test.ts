@@ -2525,6 +2525,7 @@ databaseTest('a read chat holds its commands', async () => {
     warning: null,
     cannotRunMessage: null,
     canAlwaysAllow: true,
+    isAlwaysAllowed: false,
     explanation: null,
     usedByToolCallId: null,
     createdAt: (await readCommand(allowedId)).created_at,
@@ -2562,7 +2563,12 @@ databaseTest('a read chat holds its commands', async () => {
 
   const decision = { chatId, commandId: allowedId, alwaysAllow: true, now: decisionTime };
   const { replyId } = await store.allowCommand(decision);
-  const allowed = { ...waiting, status: 'allowed', decidedAt: decisionTime };
+  const allowed = {
+    ...waiting,
+    status: 'allowed',
+    isAlwaysAllowed: true,
+    decidedAt: decisionTime,
+  };
   expect(await readCommands()).toEqual([[], [allowed, ...others], []]);
 
   const use = { chatId, replyId, callId: 'call-2', input: request.input, now: decisionTime };
@@ -2582,6 +2588,7 @@ databaseTest('a read chat holds its commands', async () => {
     askedByToolCallId: null,
     status: 'always_allowed',
     waitsBecause: null,
+    isAlwaysAllowed: true,
     createdAt: expect.any(Date),
   };
   expect(await readCommands()).toEqual([
@@ -2589,6 +2596,87 @@ databaseTest('a read chat holds its commands', async () => {
     [{ ...used, usedByToolCallId: toolCallId }, ...others],
     [alwaysAllowed],
   ]);
+});
+
+/** What the read of a chat says of each of its commands, by status. */
+async function readIsAlwaysAllowed(chatId: string) {
+  const messages = (await store.readChat(chatId)) ?? [];
+  const commands = messages.flatMap((message) => message.commands);
+  return commands.map(({ status, isAlwaysAllowed }) => ({ status, isAlwaysAllowed }));
+}
+
+/** Allows a command with this text for always, in a chat of its own. */
+async function alwaysAllow(command: string) {
+  const waiting = await waitingCommand({ command, input: { command } });
+  await store.allowCommand({ ...waiting, alwaysAllow: true, now: decisionTime });
+}
+
+databaseTest('a listed text is always allowed', async () => {
+  const { chatId } = await waitingCommand();
+  // Another text on the list says nothing of this one.
+  await alwaysAllow('rm other.txt');
+  expect(await readIsAlwaysAllowed(chatId)).toEqual([
+    { status: 'waiting', isAlwaysAllowed: false },
+  ]);
+  // Allowed in another chat, and it holds in every one.
+  await alwaysAllow(commandInput.command);
+  expect(await readIsAlwaysAllowed(chatId)).toEqual([{ status: 'waiting', isAlwaysAllowed: true }]);
+});
+
+databaseTest('a removed text is no longer always allowed', async () => {
+  const { chatId, commandId } = await waitingCommand();
+  await store.allowCommand({ chatId, commandId, alwaysAllow: true, now: decisionTime });
+  expect(await readIsAlwaysAllowed(chatId)).toEqual([{ status: 'allowed', isAlwaysAllowed: true }]);
+  const [entry] = await store.listAlwaysAllowedCommands();
+  expect(await store.removeAlwaysAllowedCommand(`${entry?.id}`)).toBe(true);
+  expect(await readIsAlwaysAllowed(chatId)).toEqual([
+    { status: 'allowed', isAlwaysAllowed: false },
+  ]);
+});
+
+databaseTest.each([
+  ['a sudo command', sudoRequest],
+  ['a command on a protected service', protectedRequest],
+])('%s is never always allowed', async (_name, request) => {
+  const { chatId } = await waitingCommand(request);
+  // The server never puts such a text on the list itself.
+  await pool.query('insert into allowed_commands (command) values ($1)', [request.command]);
+  expect(await readIsAlwaysAllowed(chatId)).toEqual([
+    { status: 'waiting', isAlwaysAllowed: false },
+  ]);
+});
+
+databaseTest('a text that differs by one blank is not always allowed', async () => {
+  const { chatId } = await waitingCommand();
+  for (const command of ['rm  old.txt', 'rm old.txt ', ' rm old.txt', 'RM old.txt']) {
+    await alwaysAllow(command);
+  }
+  expect(await readIsAlwaysAllowed(chatId)).toEqual([
+    { status: 'waiting', isAlwaysAllowed: false },
+  ]);
+});
+
+databaseTest('isAlwaysAllowed for each status', async () => {
+  const { chatId, commandId, replyId } = await allowedCommand();
+  const input = { command: commandInput.command, timeout: 2000 };
+  const request = { ...commandIn(chatId, replyId), input };
+  await store.denyCommand(await addWaiting({ ...request, callId: 'call-2' }), decisionTime);
+  await addWaiting({ ...request, callId: 'call-3' });
+  await alwaysAllow(commandInput.command);
+  await store.useAllowedCommand({ ...request, callId: 'call-4' });
+  const read = (allowedStatus: string, isAlwaysAllowed: boolean) =>
+    [allowedStatus, 'denied', 'waiting', 'always_allowed'].map((status) => ({
+      status,
+      isAlwaysAllowed,
+    }));
+  expect(await readIsAlwaysAllowed(chatId)).toEqual(read('allowed', true));
+  const use = { chatId, replyId, callId: 'call-5', input: commandInput, now: decisionTime };
+  expect(await store.useApproval(use)).toBe(true);
+  expect(await readCommand(commandId)).toMatchObject({ status: 'used' });
+  expect(await readIsAlwaysAllowed(chatId)).toEqual(read('used', true));
+
+  await pool.query('delete from allowed_commands');
+  expect(await readIsAlwaysAllowed(chatId)).toEqual(read('used', false));
 });
 
 databaseTest('an explanation belongs to the exact text of a command', async () => {
