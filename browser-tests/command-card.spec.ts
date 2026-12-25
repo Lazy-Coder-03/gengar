@@ -199,19 +199,29 @@ test('Allow counts only after a moment, and once', async ({ page }) => {
 });
 
 test('a long command is read before it is allowed', async ({ page }) => {
-  const command = Array.from({ length: 30 }, (_, index) => `rm old-${index + 1}.txt`).join('\n');
+  const command = Array.from({ length: 200 }, (_, index) => `rm old-${index + 1}.txt`).join('\n');
   const server = await openChatWithCommand(page, { command, explanation: EXPLANATION });
   await page.goto(CHAT);
   const allow = decisionButton(page, 'Allow');
-  await expect(waitingCard(page).getByText('The command has 30 lines.')).toBeVisible();
+  await expect(waitingCard(page).getByText(/^The command has 200 lines/)).toBeVisible();
   await page.waitForTimeout(AFTER_THE_WAIT_MILLISECONDS);
   await expect(allow).toHaveAttribute('aria-disabled', 'true');
   await tap(allow);
   expect(server.decisions).toEqual([]);
 
+  // At its end the list follows a reply, but not the command that is opened there.
+  await page.locator('.message-list').evaluate((list) => list.scrollTo(0, list.scrollHeight));
+  const firstLine = page.getByText('rm old-1.txt', { exact: true });
+  await expect(firstLine).toBeInViewport();
+  const before = await placeOf(firstLine);
   await page.getByRole('button', { name: 'Show the whole command' }).click();
-  await expect(page.getByText('rm old-30.txt')).toBeVisible();
-  await allow.scrollIntoViewIfNeeded();
+  await expect(page.getByText('rm old-200.txt')).toBeVisible();
+  await page.waitForTimeout(AFTER_THE_WAIT_MILLISECONDS);
+  expect((await placeOf(firstLine)).bottom).toBeCloseTo(before.bottom, 0);
+  await expect(allow).not.toBeInViewport();
+
+  await page.getByRole('button', { name: 'Go to latest' }).click();
+  await expect(allow).toBeInViewport();
   await expectReady(allow);
   await tap(allow);
   await expect(page.getByRole('heading', { name: /^You allowed this command/ })).toBeVisible();

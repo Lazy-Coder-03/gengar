@@ -150,6 +150,7 @@ Each part eases with `cubic-bezier(0.3, 0, 0.3, 1)`, strokes by `scaleX`, the po
 - At once: from more than one view away, in a hidden tab, with reduced motion, and while the list holds decision buttons. What makes the view smaller, such as a notice or the keyboard, also takes the text along at once.
 - A wheel, a key or a pull at the scrollbar ends the glide. More than 64 px from the end the list then no longer follows.
 - While a finger or a mouse button is down on the list, nothing moves it. When it comes up, the place decides: near the end the list goes on, further away or pulled up it stays. A chat that opens is placed at the owner's last message all the same.
+- What the owner opens in a card, by Show the whole command or the Show of an explanation, grows where it stands. The list then no longer follows, also while a reply runs, until it is at its end again.
 
 **Reduced motion** for the rest: messages, notices and opened parts appear at once, and a message taken back gives its room back at once; the drawer and chats change by a 100 ms fade; the list never glides. Skeletons never move in either setting.
 

@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
 import { MessageList } from './message-list.tsx';
 
@@ -85,6 +87,9 @@ beforeEach(() => {
     },
   });
   vi.spyOn(prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    // The lines of the command box, of which it shows a part until it is opened.
+    if (this.parentElement?.matches('.command-box-command')) return new DOMRect(0, 0, 358, 4000);
+    if (this.dataset.mostLines) return new DOMRect(0, 0, 358, 240);
     if (this === list()) return new DOMRect(0, 0, 390, viewHeight);
     const contentsTop = -list().scrollTop;
     if (this === list().firstElementChild) return new DOMRect(0, contentsTop, 390, contentsHeight);
@@ -102,10 +107,37 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollTop');
 });
 
-type Shown = { chatKey?: string; sentCount?: number; sentTops?: number[]; canDecide?: boolean };
+/** What can be opened in a card: a long command, and the explanation of a decided one. */
+function OpenedParts() {
+  const [isWhole, setIsWhole] = useState(false);
+  const [isExplained, setIsExplained] = useState(false);
+  return (
+    <>
+      <CommandBox
+        command="rm old.txt"
+        mostLines={12}
+        isWhole={isWhole}
+        onShowWhole={() => setIsWhole(true)}
+        onCutChange={() => {}}
+      />
+      <button type="button" aria-expanded={isExplained} onClick={() => setIsExplained(true)}>
+        <span>Explanation</span>
+      </button>
+    </>
+  );
+}
+
+type Shown = {
+  chatKey?: string;
+  sentCount?: number;
+  sentTops?: number[];
+  canDecide?: boolean;
+  canOpen?: boolean;
+};
 
 function view(shown: Shown) {
-  const { chatKey = '1', sentCount = 0, sentTops = [100, 500], canDecide = false } = shown;
+  const { chatKey = '1', sentCount = 0, sentTops = [100, 500] } = shown;
+  const { canDecide = false, canOpen = false } = shown;
   return (
     <StrictMode>
       <MessageList chatKey={chatKey} sentCount={sentCount}>
@@ -114,6 +146,7 @@ function view(shown: Shown) {
         ))}
         <article data-role="assistant" data-top="900">
           <p>Leeks like a deep soil.</p>
+          {canOpen && <OpenedParts />}
           {canDecide && (
             <DecisionButtons
               canAllow
@@ -1063,5 +1096,73 @@ test('a finger that comes up does not move a list with decision buttons', () => 
   // It still follows, with the next text.
   show({ canDecide: false });
   textArrives(24);
+  expect(list().scrollTop).toBe(end());
+});
+
+describe.each([
+  ['a waiting card', true],
+  ['a decided card', false],
+])('in %s', (_, canDecide) => {
+  test.each(['Show the whole command', 'Explanation'])(
+    'a command shown whole stays where it was: a press on %s',
+    (name) => {
+      openAtEnd({ canDecide, canOpen: true });
+      const top = list().scrollTop;
+      fireEvent.click(screen.getByText(name));
+      textArrives(4000);
+      expect(list().scrollTop).toBe(top);
+      expect(latestShows()).toBe(true);
+      // Neither does the reply that goes on, nor a scroll while the owner reads.
+      ownerScrollsTo(top + 40);
+      textArrives();
+      expect(list().scrollTop).toBe(top + 40);
+
+      fireEvent.click(latest());
+      drawFrames();
+      textArrives();
+      expect(list().scrollTop).toBe(end());
+    },
+  );
+});
+
+test('a command shown whole stays where it was: also when the list was still gliding', () => {
+  openAtEnd({ canOpen: true });
+  textComes();
+  drawFrame();
+  const top = list().scrollTop;
+  fireEvent.click(screen.getByText('Show the whole command'));
+  textArrives(4000);
+  expect(top).toBeLessThan(700);
+  expect(list().scrollTop).toBe(top);
+});
+
+test('a command shown whole stays where it was: also when its button has gone by then', () => {
+  openAtEnd({ canOpen: true });
+  const top = list().scrollTop;
+  const button = screen.getByText('Show the whole command');
+  // A browser lets React draw before the click reaches the document.
+  const drawAndGrow = () => {
+    flushSync(() => {});
+    contentsHeight += 4000;
+  };
+  document.body.addEventListener('click', drawAndGrow, { once: true });
+  fireEvent.click(button);
+  expect(button.isConnected).toBe(false);
+  ownerScrollsTo(top + 10);
+  resize();
+  expect(list().scrollTop).toBe(top + 10);
+});
+
+test('any other press leaves the list following', () => {
+  openAtEnd({ canDecide: true });
+  // Such as the button of a menu.
+  const elsewhere = document.createElement('button');
+  elsewhere.setAttribute('aria-expanded', 'false');
+  document.body.append(elsewhere);
+  fireEvent.click(elsewhere);
+  elsewhere.remove();
+  fireEvent.click(screen.getByText('Deny'));
+  fireEvent.click(screen.getByText('Leeks like a deep soil.'));
+  textArrives();
   expect(list().scrollTop).toBe(end());
 });

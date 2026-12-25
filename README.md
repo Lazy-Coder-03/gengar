@@ -81,7 +81,7 @@ Outside development mode the server does not start while either is set.
 The page is a chat with a list of all chats: a column from 900 px, a drawer below that.
 
 - A reply appears as it is written, as Markdown. It runs on while the page is closed, and opening the chat again shows the rest. Stop ends it.
-- A list that stands at its end follows the reply. Scrolling up stops that, and so does a finger held on it while more comes. Go to latest leads back to the end.
+- A list that stands at its end follows the reply. Scrolling up stops that, and so does a finger held on it while more comes, or opening a long command. Go to latest leads back to the end.
 - Nothing in a reply runs or loads by itself. HTML shows as text, and an image becomes a link to its address.
 - Text not sent yet is kept in the browser, for each chat and for the new chat. Send shows the message in the chat at once. If it was not sent, it goes back into the box, and a repeated try never sends it twice.
 - A tab reads the list again when it is looked at again. When no list has the open chat, when Archive, Put back or Undo finds it deleted, or 3 seconds after its reply was stopped elsewhere, the tab reads the chat. Only the server's 404 to a read of the chat or to a message shows that the chat is gone: This chat was deleted. Its row then leaves the list. An address without a chat says This chat does not exist. Both offer New chat, take no message, and drop the text not sent to that chat from the box and from the browser. Where there was one, the page adds: The text you had not sent is gone too. Any other failed answer keeps the text.
