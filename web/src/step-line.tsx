@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { type Explanations, passFocusToOpener, StepDetails } from './step-details.tsx';
+import { type Explanations, focusNearby, passFocusToOpener, StepDetails } from './step-details.tsx';
 import type { StepLine as Line } from './step-lines.ts';
 import { type LineWords, lineWords, stateWord, stepSubject } from './step-words.ts';
 import type { ToolCall } from './types.ts';
@@ -52,7 +52,7 @@ export function StepLine(props: StepLineProps) {
       {isOpen && line.steps.length > 1 && (
         <div ref={passFocusToOpener} className="step-line-rows">
           {line.steps.map((step) => (
-            <div key={step.id}>
+            <div key={step.id} ref={passFocusToLine}>
               <LineButton isOpen={openRowIds.has(step.id)} onPress={() => onPressRow(step)}>
                 {line.as === 'run' ? (
                   <RunRowWords step={step} stepsUnder={stepsUnder.get(step.id) ?? 0} />
@@ -71,18 +71,20 @@ export function StepLine(props: StepLineProps) {
 
 type LineButtonProps = { isOpen: boolean; onPress(): void; children: ReactNode };
 
-/**
- * A row that goes alone gives its focus to the line it was opened from. A line that folds gives it to
- * the first of its run, which stays and speaks for all.
- */
+/** A line that folds or becomes a card gives its focus to another one. */
 function passFocusOn(button: HTMLButtonElement) {
   // React runs what this returns while the line that goes is still in the page.
   return () => {
-    if (document.activeElement !== button) return;
-    const place = button.closest('.step-line-rows, .step-details-steps, .reply-steps');
-    const isRow = place?.matches('.step-line-rows');
-    const next = isRow ? place?.previousElementSibling : place?.querySelector('.step-line');
-    if (next !== button) (next as HTMLElement | null | undefined)?.focus({ preventScroll: true });
+    if (document.activeElement === button) focusNearby(button);
+  };
+}
+
+/** A row that goes alone gives a focus inside it to the line above the rows. */
+function passFocusToLine(row: HTMLDivElement) {
+  // React runs this before the same of what the row holds.
+  return () => {
+    const line = row.parentElement?.previousElementSibling as HTMLElement | null | undefined;
+    if (row.contains(document.activeElement)) line?.focus({ preventScroll: true });
   };
 }
 

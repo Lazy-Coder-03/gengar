@@ -155,12 +155,6 @@ test.each([
   expect(isWorking(container)).toBe(isShown);
 });
 
-test('only a running reply leaves it to the marker of a compaction to say how it goes', () => {
-  const toolCalls = [{ ...step(0), name: 'compact' }];
-  expect(renderStatus({ status: 'running', toolCalls }).container.innerHTML).toBe('');
-  expect(renderStatus({ status: 'stopped', toolCalls }).container.textContent).toBe('Stopped');
-});
-
 test('a reply that ended with a step has no working line', () => {
   const { container } = renderStatus({ text: 'I look.', toolCalls: [step(7, 'done')] });
   expect(container.innerHTML).toBe('');

@@ -105,11 +105,6 @@ function LiveRow({ message, isStepOpen }: Pick<ReplyStatusProps, 'message' | 'is
   );
 }
 
-/** Its marker says so in the reply. */
-function isCompacting({ toolCalls }: ShownMessage) {
-  return toolCalls.some((step) => isCompaction(step) && step.status === 'running');
-}
-
 // What stands under a reply's words and says how it goes. A reply that is done has nothing.
 export function ReplyStatus(props: ReplyStatusProps) {
   const { message, awaitsFirstWord, endsWithStepLine, connectionLost, onNewChat } = props;
@@ -118,7 +113,6 @@ export function ReplyStatus(props: ReplyStatusProps) {
   if (status === 'running' && endsWithStepLine && !connectionLost) {
     return <LiveRow message={message} isStepOpen={props.isStepOpen} />;
   }
-  if (status === 'running' && isCompacting(message) && !connectionLost) return null;
   if (status === 'running' || awaitsFirstWord) {
     if (!connectionLost && !awaitsFirstWord && !endsWithStep(message)) return null;
     return (

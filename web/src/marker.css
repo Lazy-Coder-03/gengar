@@ -5,7 +5,8 @@
   color: var(--color-text-muted);
 }
 
-/* The next message brings room of its own, and margins in the list's column add up. */
-.message-list-contents > .marker {
+/* The next message brings room of its own, and that adds up with a margin at the end of a message. */
+.message-list-contents > .marker,
+.marker:last-child {
   margin-bottom: 0;
 }

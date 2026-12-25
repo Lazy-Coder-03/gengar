@@ -315,9 +315,8 @@ test('the live row says Working between steps', () => {
   const compaction = { ...step('5', 6, 'running'), name: 'compact' };
   const { rerender } = render(page([running('First.', [done])], { phase: 'running' }));
   expect(shownParts()).toEqual(['First.', 'Ran a command', 'Working']);
-  // A compaction says so itself.
   rerender(page([running('First.', [done, compaction])], { phase: 'running' }));
-  expect(shownParts()).toEqual(['First.', 'Ran a command', 'Compacting the chat']);
+  expect(shownParts()).toEqual(['First.', 'Ran a command', 'Compacting the chat', 'Working']);
   // A reply that begins with a step has no word yet, and still only one row.
   rerender(page([running('', [{ ...done, textPosition: 0 }])], { phase: 'running' }));
   expect(shownParts()).toEqual(['Ran a command', 'Working']);
@@ -619,8 +618,8 @@ test('a compaction that still runs', () => {
   const { rerender } = render(page([running('', [])], { phase: 'running' }));
   expect(shownParts()).toEqual(['Working']);
   rerender(page([running('', [compaction('running')])], { phase: 'running' }));
-  // The marker itself says what goes on.
-  expect(shownParts()).toEqual(['Compacting the chat']);
+  // Nothing else in the chat moves meanwhile.
+  expect(shownParts()).toEqual(['Compacting the chat', 'Working']);
   rerender(
     page([running('', [compaction('running')])], { phase: 'running', connectionLost: true }),
   );

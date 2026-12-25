@@ -313,7 +313,9 @@ function explained(shown: ToolCall, explanation?: StepExplanation) {
   const stepExplanations: Record<string, StepExplanation> = explanation ? { '4': explanation } : {};
   return (
     <>
-      <button type="button">Hide</button>
+      <button type="button" className="step-line">
+        Hide
+      </button>
       <StepDetails
         step={shown}
         isAlwaysAllowed={false}
@@ -377,6 +379,11 @@ test("the agent's own note stands under the command", () => {
   expect(noteOf('a\u202Eb')).toBe('a[U+202E]b');
   expect(noteOf('a'.repeat(1001))).toBe(`${'a'.repeat(1000)}…`);
   expect(noteOf('a'.repeat(1000))).toBe('a'.repeat(1000));
+  // One of line breaks alone would push the result out of sight.
+  const twelve = Array.from({ length: 12 }, (_, index) => `line ${index}`).join('\n');
+  expect(noteOf(`${twelve}\nmore`)).toBe(`${twelve}…`);
+  expect(noteOf(`a${'\u2028'.repeat(900)}b`)).toBe(`a${'\u2028'.repeat(11)}…`);
+  expect(noteOf(`${twelve}\n`)).toBe(twelve);
   expect(partsOf(step('Bash', { command: 'ls', description: ' \n' }))).not.toContain(label);
   expect(partsOf(step('Agent', { prompt: 'Look', description: 'x' }))).not.toContain(label);
 });
@@ -384,6 +391,9 @@ test("the agent's own note stands under the command", () => {
 function under(parentToolCallId: string, id: string, name: string, changes = {}): ToolCall {
   return step(name, {}, { id, parentToolCallId, result: null, ...changes });
 }
+
+const NO_EXPLANATION: StepExplanation = { text: null, state: { kind: 'none' } };
+let stepExplanations: Record<string, StepExplanation> = {};
 
 function replyWith(toolCalls: ToolCall[], commands: Command[] = []) {
   const message: ShownMessage = {
@@ -410,7 +420,7 @@ function replyWith(toolCalls: ToolCall[], commands: Command[] = []) {
     decide: () => {},
     readStep,
   };
-  const explanations = { stepExplanations: {}, openStepExplanation, askStepExplanation };
+  const explanations = { stepExplanations, openStepExplanation, askStepExplanation };
   return <Reply message={message} chat={chat} explanations={explanations} onNewChat={() => {}} />;
 }
 
@@ -573,4 +583,60 @@ test('the focus stays among the steps of a subagent when a line or a row goes', 
   again.rerender(replyWith(steps, [asked('8')]));
   expect(linesIn(rows)).toHaveLength(2);
   expect(document.activeElement).toBe(rows.previousElementSibling);
+});
+
+test('a step that becomes a card never leaves the focus on the page', () => {
+  stubResizeObserver();
+  const list = () => document.querySelector('.message-list');
+  const inList = (steps: ToolCall[], commands?: Command[]) => (
+    <div className="message-list" tabIndex={-1}>
+      {replyWith(steps, commands)}
+    </div>
+  );
+  const askAgain = () => screen.getByRole('button', { name: 'Ask again' });
+  stepExplanations = { '5': NO_EXPLANATION, '6': NO_EXPLANATION };
+  onTestFinished(() => {
+    stepExplanations = {};
+  });
+  const bash = (id: string) => step('Bash', { command: 'ls' }, { id });
+
+  // The line alone, and the place inside its details.
+  for (const focusOn of [() => openLine('Ran a command').previousElementSibling, askAgain]) {
+    const { rerender, unmount } = render(inList([bash('5')]));
+    if (focusOn === askAgain) openLine('Ran a command');
+    (focusOn() as HTMLElement).focus();
+    rerender(inList([bash('5')], [asked('5')]));
+    expect(document.activeElement).toBe(list());
+    unmount();
+  }
+
+  // One row of three under a subagent, from inside its details.
+  const under4 = (id: string) => ({ ...bash(id), parentToolCallId: '4' });
+  const rows = [subagent, ...['5', '6', '7'].map(under4)];
+  const several = render(inList(rows));
+  openLine('A subagent did a task');
+  const shownRows = openLine('Ran 3\u00A0commands');
+  fireEvent.click(shownRows.querySelectorAll<HTMLElement>('.step-line')[1] as HTMLElement);
+  askAgain().focus();
+  several.rerender(inList(rows, [asked('6')]));
+  expect(document.activeElement).toBe(shownRows.previousElementSibling);
+  several.unmount();
+
+  // The first of two lines there.
+  const read = { ...under4('6'), name: 'Read' };
+  const first = render(inList([subagent, under4('5'), read]));
+  openLine('A subagent did a task');
+  openLine('Ran a command');
+  askAgain().focus();
+  first.rerender(inList([subagent, under4('5'), read], [asked('5')]));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Read a file' }));
+  first.unmount();
+
+  // The only step under a subagent: the subagent's own line is what is left.
+  const only = render(inList([subagent, under4('5')]));
+  const own = openLine('A subagent did a task');
+  openLine('Ran a command');
+  askAgain().focus();
+  only.rerender(inList([subagent, under4('5')], [asked('5')]));
+  expect(document.activeElement).toBe(own.previousElementSibling);
 });

@@ -113,7 +113,12 @@ export function Reply({ message, chat, explanations, onNewChat }: ReplyProps) {
         if (part.kind === 'steps') {
           return (
             // The list keeps the room of lines that fold while this says that the reply runs.
-            <div key={part.key} className="reply-steps" data-running={isRunning || undefined}>
+            <div
+              key={part.key}
+              ref={passFocusToList}
+              className="reply-steps"
+              data-running={isRunning || undefined}
+            >
               {drawRun(part.lines)}
             </div>
           );
@@ -360,6 +365,15 @@ function useFocusKeptOnCard() {
       hadFocus.current = place.contains(document.activeElement);
     };
   }, []);
+}
+
+/** Lines that all go, as when a card takes the place of the only one, leave the focus in the list. */
+function passFocusToList(lines: HTMLDivElement) {
+  // React runs what this returns while the lines are still in the page, and before that of each.
+  return () => {
+    if (!lines.contains(document.activeElement)) return;
+    lines.closest<HTMLElement>('.message-list')?.focus({ preventScroll: true });
+  };
 }
 
 function CommandNotLoaded({ onRetry }: { onRetry(): void }) {

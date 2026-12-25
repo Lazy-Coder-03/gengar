@@ -9,6 +9,8 @@ import './step-details.css';
 
 // The server takes no longer one for a command that asks. A browser lays out one far longer slowly.
 const LONGEST_NOTE = 1_000;
+// As many as a text block shows, so that the result stays in sight.
+const NOTE_LINES = 12;
 
 /** What was read of the step from the server. `whole` stays while it is read once more. */
 type StepRead = { isLoading: boolean; whole?: WholeToolCall; notice?: string };
@@ -127,7 +129,9 @@ export function StepDetails(props: StepDetailsProps) {
       )}
       {children !== undefined && (
         <Part label="Its steps">
-          <div className="step-details-steps">{children}</div>
+          <div ref={passFocusToStep} className="step-details-steps">
+            {children}
+          </div>
         </Part>
       )}
       {result === null && step.status === 'running' && (
@@ -168,8 +172,26 @@ function Part({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function focusOpener(opened: HTMLElement | null) {
-  const opener = opened?.previousElementSibling as HTMLElement | null | undefined;
-  opener?.focus({ preventScroll: true });
+  const opener = opened?.previousElementSibling;
+  if (opener?.matches('.step-line')) focusStill(opener);
+  // Its step became a card, and the button has gone already.
+  else if (opened) focusNearby(opened);
+}
+
+function focusStill(element: Element | null | undefined) {
+  (element as HTMLElement | null | undefined)?.focus({ preventScroll: true });
+}
+
+/**
+ * Takes the focus from a line that goes to the first other one of its run. With none left, it goes to
+ * the step they stand in, or to the list.
+ */
+export function focusNearby(gone: HTMLElement) {
+  const run = gone.closest('.step-details-steps, .reply-steps');
+  const lines = [...(run?.querySelectorAll('.step-line') ?? [])];
+  const other = lines.find((line) => !gone.contains(line));
+  const step = run?.closest('.step-details')?.previousElementSibling;
+  focusStill(other ?? step ?? gone.closest('.message-list'));
 }
 
 /** What closes gives a focus inside it to the button it was opened with, right before it. */
@@ -180,15 +202,24 @@ export function passFocusToOpener(opened: HTMLElement | null) {
   };
 }
 
+/** When the last step under a subagent becomes a card, the subagent's own line is what is left. */
+function passFocusToStep(steps: HTMLDivElement) {
+  return () => {
+    if (!steps.contains(document.activeElement)) return;
+    focusStill(steps.closest('.step-details')?.previousElementSibling);
+  };
+}
+
 function isExplained(name: string, input: ReturnType<typeof inputOf>): boolean {
   return stepKind(name) === 'command' && input.notStored === undefined;
 }
 
 function shownNote(note: string): string {
-  const drawn = withCodes(note);
-  const characters = [...drawn];
-  if (characters.length <= LONGEST_NOTE) return drawn;
-  return `${characters.slice(0, LONGEST_NOTE).join('')}…`;
+  const drawn = withCodes(note.trimEnd());
+  const lineEnds = [...drawn.matchAll(/\r\n|[\r\n\u2028\u2029]/g)];
+  const lines = drawn.slice(0, lineEnds[NOTE_LINES - 1]?.index);
+  const shown = [...lines].slice(0, LONGEST_NOTE).join('');
+  return shown === drawn ? drawn : `${shown}…`;
 }
 
 function hasText(result: string | null): result is string {

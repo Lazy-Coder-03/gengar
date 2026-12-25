@@ -17,5 +17,8 @@ test('a marker is a line across the column with its sentence under it', () => {
 });
 
 test('between messages the next one brings the room under a marker', () => {
-  expect(stylesheet).toContain('.message-list-contents > .marker { margin-bottom: 0; }');
+  // The marker of a clear, and one that ends a reply.
+  expect(stylesheet).toContain(
+    '.message-list-contents > .marker, .marker:last-child { margin-bottom: 0; }',
+  );
 });
