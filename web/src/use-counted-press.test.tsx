@@ -19,6 +19,8 @@ let left = 0;
 let contentsTop = 0;
 let listHeight = LIST_HEIGHT;
 let latestPlace = LATEST;
+// The card of a waiting command.
+let cardTop = 0;
 const onPress = vi.fn();
 
 class FakeResizeObserver {
@@ -50,6 +52,8 @@ beforeEach(() => {
   contentsTop = 0;
   listHeight = LIST_HEIGHT;
   latestPlace = LATEST;
+  // Far above what the list shows.
+  cardTop = -900;
   // As the stylesheet hides it, but for the fade.
   const hidden = document.createElement('style');
   hidden.textContent = '.message-list-latest[data-shown="false"] { visibility: hidden }';
@@ -65,8 +69,7 @@ beforeEach(() => {
     this: HTMLElement,
   ) {
     if (this.className === 'message-list') return new DOMRect(0, 0, 390, listHeight);
-    // Far above what the list shows.
-    if (this.dataset.commandId) return new DOMRect(0, -900, 390, 300);
+    if (this.dataset.commandId) return new DOMRect(0, cardTop, 390, 300);
     if (this.matches('.message-list-latest, .waiting-strip-show')) return latestPlace;
     if (this.className === 'message-list-contents') return new DOMRect(0, contentsTop, 390, 2000);
     return new DOMRect(left, top, 104, BUTTON_HEIGHT);
@@ -807,11 +810,10 @@ function renderReadyInList(place: { left: number; top: number; waitingCommandIds
       </article>
     </MessageList>
   );
-  const { rerender } = render(chat(place.waitingCommandIds));
+  render(chat(place.waitingCommandIds));
   wait(800);
   expect(isReady()).toBe(true);
   expect(latest().dataset.shown).toBe('true');
-  return { endWaiting: () => rerender(chat()) };
 }
 
 function latest() {
@@ -1104,23 +1106,23 @@ test('"Go to latest" that hides in the strip leaves a button half under the foot
 
 test.each([
   // Far enough to bring the button under it, and the list away from its end.
-  ['with a scroll', 300, () => scrollListByHand(-340)],
-  ['once nothing waits', 660, undefined],
+  ['for Go to latest', 300, -340, -560],
+  ['for the card that comes into sight', 660, -10, -290],
 ])(
   'the floating "Show waiting command" goes from over the button %s: it waits again',
-  async (_, top, scroll) => {
+  async (_, top, scrollsBy, newCardTop) => {
     document.documentElement.style.fontSize = '100px';
     onTestFinished(() => {
       document.documentElement.style.fontSize = '';
     });
-    const { endWaiting } = renderReadyInList({ left: 150, top, waitingCommandIds: ['5'] });
+    renderReadyInList({ left: 150, top, waitingCommandIds: ['5'] });
     await scrollListByHand(100);
     const showWaiting = () => screen.queryByRole('button', { name: 'Show waiting command' });
     expect(showWaiting()).not.toBeNull();
     wait(800);
     expect(isReady()).toBe(true);
-    if (scroll) await scroll();
-    else await act(async () => endWaiting());
+    cardTop = newCardTop;
+    await scrollListByHand(scrollsBy);
     expect(showWaiting()).toBeNull();
     expectWaitStartedAgain();
   },

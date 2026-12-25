@@ -2348,6 +2348,14 @@ describe('a list in a low area', () => {
     expect([list().scrollTop, floating(), latestShows()]).toEqual([395, null, false]);
   });
 
+  test('the button also floats for a card just below what a list near its end shows', () => {
+    areaHeight = 150;
+    openAtEnd({ waiting: { '5': 945 } });
+    expect(floating()).toBeNull();
+    ownerScrollsTo(790);
+    expect([floating() !== null, latestShows()]).toEqual([true, false]);
+  });
+
   test('a double tap on the floating button does not lead straight back', () => {
     areaHeight = 150;
     openAtEnd({ ...waitsFarAbove, canDecide: true });
