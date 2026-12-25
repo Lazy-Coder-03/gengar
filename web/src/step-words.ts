@@ -204,7 +204,7 @@ function filled(phrase: string, count: number, name: string): LineWords {
 
 // Only a connector's tool is rewritten: another name with blanks could read as words of the page.
 function shownToolName(name: string): string {
-  const connector = /^mcp__(.+?)__(.+)$/.exec(name);
+  const connector = /^mcp__(.+?)__(.+)$/s.exec(name);
   const written = connector ? `${connector[1]}: ${connector[2]?.replaceAll('_', ' ')}` : name;
   return cutAfter(written, TOOL_NAME_SHOWN);
 }
@@ -352,11 +352,16 @@ export function shownInput(name: string, input: unknown): ShownInput {
   const kind = stepKind(name);
   const shown = SHOWN_MEMBERS[kind];
   const text = shown && textMember(input, shown.member);
-  if (!shown || text === undefined) return { label: 'Input', text: JSON.stringify(input, null, 2) };
+  if (!shown || text === undefined) return { label: 'Input', text: asJson(input) };
 
   const agentNote = kind === 'command' ? textMember(input, 'description') : undefined;
   if (!hasWords(agentNote)) return { label: shown.label, text };
   return { label: shown.label, text, agentNote };
+}
+
+// `JSON.stringify` gives no text for `undefined`, which is what an input that did not parse is.
+function asJson(input: unknown): string {
+  return JSON.stringify(input, null, 2) ?? '';
 }
 
 // The server stores this one member in place of an input over its limits.

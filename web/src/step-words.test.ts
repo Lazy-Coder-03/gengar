@@ -225,6 +225,7 @@ test('only a connector’s tool gets blanks', () => {
   expect(line('mcp__files__read__all', ['done'])).toBe('Used [files: read  all]');
   expect(line('mcp__claude_ai_Gmail__send', ['done'])).toBe('Used [claude_ai_Gmail: send]');
   expect(line('The_command_you_allowed', ['failed'])).toBe('[The_command_you_allowed] failed');
+  expect(line('mcp__a__b\nc', ['done'])).toBe('Used [a: b\nc]');
   expect(line('mcp__gmail', ['done'])).toBe('Used [mcp__gmail]');
   expect(line('my_mcp__gmail__send_message', ['done'])).toBe('Used [my_mcp__gmail__send_message]');
 });
@@ -262,6 +263,10 @@ test('the subject of each kind', () => {
   expect(subject('WebSearch', '{"query": "leek soup"}')).toEqual(fromAgent('“leek soup”'));
   expect(subject('WebFetch', '{"url": "https://example.com:8080/a?b"}')).toEqual(
     fromAgent('example.com:8080'),
+  );
+  // The part before the @ is a user name, made to look like the host.
+  expect(subject('WebFetch', '{"url": "https://example.com@evil.example/x"}')).toEqual(
+    fromAgent('evil.example'),
   );
   expect(subject('Agent', '{"description": "Find the recipe"}')).toEqual(
     fromAgent('Find the recipe'),
@@ -368,6 +373,7 @@ test('what is shown of an input', () => {
     text: '{\n  "cmd": "ls"\n}',
   });
   expect(shownInput('Read', null)).toEqual({ label: 'Input', text: 'null' });
+  expect(shownInput('Bash', readInput('{"command": "ls'))).toEqual({ label: 'Input', text: '' });
   expect(shownInput('Bash', { notStored: 'too_large' })).toEqual({
     label: 'Input',
     text: '',
