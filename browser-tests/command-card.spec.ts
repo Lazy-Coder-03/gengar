@@ -495,8 +495,10 @@ test('the keyboard alone finds a waiting command', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(waitingCard(page)).toBeFocused();
   await expect(waitingCard(page)).toBeInViewport({ ratio: 1 });
-  const ring = await waitingCard(page).evaluate((card) => getComputedStyle(card).outlineStyle);
-  expect(ring).toBe('solid');
+  // The ring is drawn on the frame, and none inside it.
+  const frame = page.locator('.reply-card', { has: waitingCard(page) });
+  await expect(frame).toHaveCSS('outline-style', 'solid');
+  await expect(waitingCard(page)).toHaveCSS('outline-style', 'none');
   await page.keyboard.press('Tab');
   await expect(decisionButton(page, 'Deny')).toBeFocused();
 });
