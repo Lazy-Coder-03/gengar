@@ -33,6 +33,14 @@ working session or idleflow run.
 ## Log
 
 <!-- progress start -->
+
+## 2026-12-25 — A limit for slow replies (run 20261225-071813-reply-time-limit, Lazy-Coder-03)
+
+- Landed on `step-2/reply-time-limit`, not merged yet: a reply that could take the parser too long is plain text before it is parsed (`takesLongToParse` in `web/src/reply-markdown.tsx`, `openingCodeLength` in `web/src/markdown-pieces.ts`). Pull request #169 (#43) stands on `main` alone and conflicts with #164 in `README.md` and `docs/design-system.md`.
+- Checked: `npm run check` with 3,610 tests on the task's branch. On #169's own branch types, lint, build, 1,843 web tests and all browser tests in the installed Chrome (67 passed, 5 skipped by screen size).
+- Not tried: a real phone, Safari, Firefox. GitHub Actions starts no job (#143).
+- Left open: #167 (marks reach a few pixels into the line above), #168 (text of two writing directions in turn).
+- Next: merge once #143 is settled; #96; step lines, markers, the waiting strip and the always allowed list; then #116; then #111 to #115.
 ## 2026-12-25 — The cards of commands in the chat (run 20261224-102843-steps-and-cards-page, Lazy-Coder-03)
 
 - Landed on `step-2/steps-and-cards`, three pull requests, none merged yet: the card of a waiting and of a decided command (#157, `web/src/command-card.tsx`, `web/src/decided-command.tsx`); the explanations, asked for one at a time (#158, `web/src/explanation-line.ts`); the cards in the reply, with browser tests (#164, `web/src/reply.tsx`, `browser-tests/command-card.spec.ts`). Beside the run, on `main`: a command whose marks hide its text is refused (#163, `server/src/command-gate.ts`, `web/src/command-box.tsx`).
