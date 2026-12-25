@@ -34,6 +34,14 @@ working session or idleflow run.
 
 <!-- progress start -->
 
+## 2026-12-25 — Step lines and markers in a reply (run 20261225-102548-step-lines, Lazy-Coder-03)
+
+- Landed on `step-2/step-lines`, six pull requests against `main` (#171, #173, #175, #176, #177, #178), none merged: a reply shows its steps as lines between its text and its cards (`web/src/reply.tsx`, `web/src/step-line.tsx`); a press opens a line to its input, result and explanation (`web/src/step-details.tsx`, `web/src/text-block.tsx`); markers for a clear or a compaction (`web/src/marker.tsx`); browser tests in `browser-tests/step-lines.spec.ts`.
+- Checked: `npm run check` exit 0 with 3,983 tests after the last merge; all browser tests in the installed Chrome 124 passed, 12 skipped. Not tried: the real API, a real reply, a real screen reader, Safari, Firefox, a real phone.
+- Not live: GitHub Actions starts no job (#143). Ticked: nothing.
+- Left open: #172 (a command of several lines shows only its first line), #179, and the Result line of a decided card (plan "Not doing").
+- Next: merge in the order #164, #163, #169, #171, #173, #175, #176, #177, #178 once #143 is settled; #172; the strip above the message box and Always allow; #96; the notes of #165; the go-live issue after #96; then #116 and #111 to #115.
+
 ## 2026-12-25 — A limit for slow replies (run 20261225-071813-reply-time-limit, Lazy-Coder-03)
 
 - Landed on `step-2/reply-time-limit`, not merged yet: a reply that could take the parser too long is plain text before it is parsed (`takesLongToParse` in `web/src/reply-markdown.tsx`, `openingCodeLength` in `web/src/markdown-pieces.ts`). Pull request #169 (#43) stands on `main` alone and conflicts with #164 in `README.md` and `docs/design-system.md`.
