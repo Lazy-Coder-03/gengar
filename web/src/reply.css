@@ -17,6 +17,12 @@
   margin-top: var(--space-24);
 }
 
+/* Marks stacked on a letter stay with their text and never reach a card. At the sides the numbers
+   of a list may stand in the column's padding. */
+.reply-markdown {
+  clip-path: inset(-4px calc(-1 * var(--space-16)));
+}
+
 .reply-notice {
   margin-top: var(--space-24);
   animation: reply-notice-fade var(--motion-feedback);

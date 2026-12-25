@@ -34,6 +34,12 @@ test('two cards with nothing between them share one rule', () => {
   expect(second).toContain('border-top-width: 0;');
 });
 
+test('marks stacked on a letter end 20 px before a card, and the numbers of a list stay whole', () => {
+  expect(declared('.reply-markdown')).toContain(
+    'clip-path: inset(-4px calc(-1 * var(--space-16)));',
+  );
+});
+
 // A reply can hold a heading, a code block and `---`, but nothing in the colour of a card's rules.
 test('no text of a reply can draw the rules of a card', () => {
   expect(readStylesheet('reply-markdown.css')).not.toContain('--color-edge');

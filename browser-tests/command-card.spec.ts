@@ -32,6 +32,8 @@ const TEXT_AFTER = 'Tell me when you have decided.';
 
 /** What the test's server holds and was sent. A test changes how it answers. */
 type Server = {
+  textBefore: string;
+  textAfter: string;
   command: typeof COMMAND;
   newReplyStatus: 'none' | 'running' | 'done';
   decisions: unknown[];
@@ -44,7 +46,7 @@ function step(id: string, status: string, textPosition: number) {
   return { id, parentToolCallId: null, name: 'Bash', status, textPosition, ...input };
 }
 
-function messagesOf({ command, newReplyStatus }: Server) {
+function messagesOf({ textBefore, textAfter, command, newReplyStatus }: Server) {
   const { createdAt } = COMMAND;
   const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
   const reply = { ...shared, role: 'assistant', status: 'done', sendId: null };
@@ -53,8 +55,8 @@ function messagesOf({ command, newReplyStatus }: Server) {
     {
       ...reply,
       id: '2',
-      text: `${TEXT_BEFORE}\n\n${TEXT_AFTER}`,
-      toolCalls: [step('4', 'failed', TEXT_BEFORE.length)],
+      text: `${textBefore}\n\n${textAfter}`,
+      toolCalls: [step('4', 'failed', textBefore.length)],
       commands: [command],
     },
   ];
@@ -76,6 +78,8 @@ function storeDecision(server: Server, decision: 'allow' | 'deny') {
 /** The test answers for the server, because no chat of the scripted agent has a command. */
 async function openChatWithCommand(page: Page, changes: Partial<typeof COMMAND> = {}) {
   const server: Server = {
+    textBefore: TEXT_BEFORE,
+    textAfter: TEXT_AFTER,
     command: { ...COMMAND, ...changes },
     newReplyStatus: 'none',
     decisions: [],
@@ -164,6 +168,27 @@ test('a waiting command shows its card', async ({ page }) => {
   const deny = await placeOf(decisionButton(page, 'Deny'));
   const allow = await placeOf(decisionButton(page, 'Allow'));
   expect(allow.left - deny.right).toBeGreaterThanOrEqual(100);
+});
+
+test('text beside a card never covers it', async ({ page }) => {
+  const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+  const card = page.locator('.reply-card');
+  const pictureOfCard = async () => {
+    await page.goto(CHAT);
+    await expectReady(decisionButton(page, 'Allow'));
+    // The buttons still fade to their colours when they can be pressed.
+    return card.screenshot({ animations: 'disabled' });
+  };
+  const alone = await pictureOfCard();
+
+  // Marks are drawn over or under their letter, each further out than the one before.
+  const withMarks = (text: string, mark: string) =>
+    text.replaceAll(/[a-z]/g, `$&${mark.repeat(90)}`);
+  server.textBefore = withMarks(TEXT_BEFORE, '\u0331');
+  server.textAfter = withMarks(TEXT_AFTER, '\u0305');
+  const besideMarks = await pictureOfCard();
+  await expect(page.locator('.reply-markdown').first()).toContainText('\u0331');
+  expect(besideMarks.equals(alone)).toBe(true);
 });
 
 test('Allow counts only after a moment, and once', async ({ page }) => {
