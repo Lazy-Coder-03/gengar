@@ -3419,6 +3419,13 @@ test.each(['', ' \n'])('an explanation without words is none: %j', async (text) 
   expect(explanationsAsked()).toEqual(['5', '5']);
 });
 
+test('an explanation that takes the place of one without words is announced', async () => {
+  const chat = await openLoaded('7', chatWith({ ...command('5', 'waiting'), explanation: ' ' }));
+  await server.explainCommand.answer(ok('Deletes old.txt.'));
+  expect(shownExplanations(chat)).toEqual(['Deletes old.txt.']);
+  expect(chat.now.announcement).toBe('Explanation ready');
+});
+
 test('a command that is gone reads the chat', async () => {
   const chat = await openLoaded('7', chatWith(command('5', 'waiting')));
   await server.explainCommand.answer(refused(404, 'This command does not exist'));

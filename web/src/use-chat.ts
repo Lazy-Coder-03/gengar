@@ -822,7 +822,7 @@ function createChatVisit(
     const command = shownCommand(commandId);
     if (answer.ok) change({ messages: explanationLine.withTexts(screen.messages) });
     // A read may have shown a decision, or the text itself, before this answer.
-    if (command?.status === 'waiting' && command.explanation === null) {
+    if (command?.status === 'waiting' && !hasWords(command.explanation)) {
       const hasCome = answer.ok && hasWords(answer.value);
       announceExplanation(hasCome ? EXPLANATION_READY : NO_EXPLANATION);
     }
