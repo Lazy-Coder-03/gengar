@@ -3964,6 +3964,27 @@ test('no step is explained for a chat that was deleted', async () => {
   expect(stepsAsked()).toEqual(['4']);
 });
 
+test('Ask again counts only for a step of the open chat', async () => {
+  const chat = await openLoaded('7', chatWithSteps('4'));
+  await chat.openStep('4');
+  await server.explainToolCall.answer(notExplained);
+  const { askStepExplanation } = chat.now;
+  chat.goTo('8');
+  await server.readChat.answer(ok(chatWithSteps('9')));
+  await press(() => askStepExplanation('4'));
+  await chat.askStep('4');
+  expect(stepsAsked()).toEqual(['4']);
+  expect(chat.now.stepExplanations).toEqual({ 4: { text: null, state: { kind: 'none' } } });
+});
+
+test("a step's answer after the page closed tells nothing", async () => {
+  const chat = await openLoaded('7', chatWithSteps('4'));
+  await chat.openStep('4');
+  chat.unmount();
+  await server.explainToolCall.answer(loginEnded);
+  expect(chat.onLoginEnded).not.toHaveBeenCalled();
+});
+
 test('a card and a step are asked for side by side', async () => {
   const asking = withCommands(
     { ...reply('2', 'Asked.', 'done'), toolCalls: [step('4', 'done')] },

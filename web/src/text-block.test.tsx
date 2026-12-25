@@ -70,6 +70,7 @@ test('the page’s own words stand outside the text', () => {
 test.each<[string, string, string[]]>([
   ['no text', '', []],
   ['exactly 1,000 characters', 'a'.repeat(1_000), ['a'.repeat(1_000)]],
+  ['1,000 characters in two lines', `a\n${'b'.repeat(998)}`, [`a\n${'b'.repeat(998)}`]],
   ['one long line', 'a'.repeat(2_001), ['a'.repeat(1_000), 'a'.repeat(1_000), 'a']],
   [
     'cut after the last line break',
