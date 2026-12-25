@@ -25,6 +25,9 @@ let buttonsTop = 0;
 // Where the last message ends, which is above the end of contents that keep room.
 let lastMessageBottom = 0;
 let viewWidth = 390;
+// Where the explanation of the opened step stands in the contents, and how high it is.
+let explanationTop = 0;
+let explanationHeight = 24;
 const onDecide = vi.fn();
 const readStep = vi.fn<() => Promise<Answer<WholeToolCall>>>();
 const scrollTops = new WeakMap<Element, number>();
@@ -54,6 +57,8 @@ function shownHeight() {
 beforeEach(() => {
   viewHeight = 400;
   viewWidth = 390;
+  explanationTop = 0;
+  explanationHeight = 24;
   contentsHeight = 1000;
   bounce = 0;
   keepsWholePixels = false;
@@ -112,6 +117,9 @@ beforeEach(() => {
     const contentsTop = -list().scrollTop;
     const contents = list().firstElementChild;
     if (this === contents) return new DOMRect(0, contentsTop, 390, shownHeight());
+    if (this.matches('.explanation')) {
+      return new DOMRect(16, contentsTop + explanationTop, viewWidth - 32, explanationHeight);
+    }
     if (this === contents?.lastElementChild) {
       return new DOMRect(16, contentsTop, 358, lastMessageBottom);
     }
@@ -1264,6 +1272,130 @@ test.each([
   expect(list().scrollTop).toBe(end());
 });
 
+/** The explanation gets higher, and the contents with it, before the browser tells of any size. */
+function explanationGrows(growsBy: number, draw: () => void) {
+  explanationHeight += growsBy;
+  contentsHeight += growsBy;
+  lastMessageBottom += growsBy;
+  draw();
+}
+
+describe('an explanation that arrives while the owner reads', () => {
+  const shown: Shown = { hasStep: true, explanation: ON_ITS_WAY };
+
+  /** The owner has opened the step and reads at 700, away from the end. */
+  function openAndRead(changes: Shown = {}) {
+    contentsHeight = 2000;
+    lastMessageBottom = 1976;
+    const { rerender } = openAtEnd({ ...shown, ...changes });
+    pressStep(120);
+    ownerScrollsTo(700);
+    return (more: Shown = {}) =>
+      rerender(view({ ...shown, ...changes, explanation: CAME, ...more }));
+  }
+
+  test('above the view leaves the text where it is', () => {
+    explanationTop = 600;
+    const draw = openAndRead();
+    explanationGrows(100, draw);
+    // At once, before anything is painted.
+    expect(list().scrollTop).toBe(800);
+    fireEvent.scroll(list());
+    resize();
+    expect(list().scrollTop).toBe(800);
+    // It is no way of the owner to the end.
+    textArrives();
+    expect(list().scrollTop).toBe(800);
+  });
+
+  test.each([
+    ['partly in the view', 690],
+    ['in the view', 800],
+    ['below the view', 1500],
+  ])('%s moves nothing', (_, top) => {
+    explanationTop = top;
+    const draw = openAndRead();
+    explanationGrows(100, draw);
+    resize();
+    expect(list().scrollTop).toBe(700);
+  });
+
+  test('above the view close to the end does not start the following', () => {
+    explanationTop = 100;
+    const draw = openAndRead();
+    ownerScrollsTo(end() - 70);
+    explanationGrows(100, draw);
+    resize();
+    expect(end() - list().scrollTop).toBe(70);
+    const top = list().scrollTop;
+    textArrives();
+    expect(list().scrollTop).toBe(top);
+  });
+
+  test('leaves a list to the finger on it, and one that follows at its end', () => {
+    explanationTop = 100;
+    const draw = openAndRead();
+    finger.down();
+    explanationGrows(100, draw);
+    resize();
+    expect(list().scrollTop).toBe(700);
+    finger.up();
+    ownerScrollsTo(end());
+    // Meanwhile the list glides, and goes on to its end in steps as before.
+    textComes(60);
+    drawFrame();
+    const top = list().scrollTop;
+    explanationGrows(100, draw);
+    expect(list().scrollTop).toBe(top);
+    resize();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('is no growth when only the width of the list is another one', () => {
+    explanationTop = 100;
+    const draw = openAndRead();
+    viewWidth = 300;
+    explanationGrows(24, draw);
+    expect(list().scrollTop).toBe(700);
+  });
+
+  test('gives none of the kept room back, and stands in it too', () => {
+    explanationTop = 100;
+    const kept = () => (list().firstElementChild as HTMLElement).style.minHeight;
+    contentsHeight = 2000;
+    lastMessageBottom = 1976;
+    const { rerender } = openAtEnd({ ...shown, runs: true });
+    resize();
+    expect(kept()).toBe('2000px');
+    contentsHeight -= 150;
+    lastMessageBottom -= 150;
+    pressStep(20);
+    // Up a little while the reply runs, which gives nothing back.
+    ownerScrollsTo(1580);
+    rerender(view(shown));
+    expect(kept()).toBe('2000px');
+    explanationGrows(100, () => rerender(view({ ...shown, explanation: CAME })));
+    fireEvent.scroll(list());
+    resize();
+    expect(list().scrollTop).toBe(1680);
+    expect(kept()).toBe('2100px');
+    // The owner's own scroll does.
+    ownerScrollsTo(1650);
+    expect(kept()).toBe('2050px');
+  });
+
+  test('under a card leaves its buttons ready', () => {
+    buttonsTop = 750;
+    explanationTop = 900;
+    const draw = openAndRead({ canDecide: true });
+    for (let frame = 0; frame < 60; frame += 1) drawFrame();
+    explanationGrows(100, draw);
+    resize();
+    tapAllow();
+    expect(onDecide.mock.calls).toEqual([['allow']]);
+  });
+});
+
 test('no press counts on a card that an explanation above it has just moved', () => {
   const shown = { hasStep: true, canDecide: true };
   buttonsTop = 850;
@@ -1335,7 +1467,7 @@ test('a list follows after the way of the owner to its end alone, in any order o
     viewHeight = 400;
     contentsHeight = 200 + random(2) * 800;
     lastMessageBottom = contentsHeight - 24;
-    const shown = { hasStep: true, sentTops: [0] };
+    const shown = { hasStep: true, sentTops: [0], explanation: ON_ITS_WAY };
     const { rerender, unmount } = render(view({ ...shown, runs: true }));
     ownerScrollsTo(end());
     let follows = contentsHeight === 200 || end() > 0;
@@ -1385,6 +1517,21 @@ test('a list follows after the way of the owner to its end alone, in any order o
       resize();
       if (below > 1 && end() - list().scrollTop <= 0) follows = true;
     };
+    // Above the view it takes the list along, so that the text on screen stands still.
+    const explain = () => {
+      if (opened === 0) press();
+      const top = list().scrollTop;
+      const bottom = 1 + random(random(2) === 0 ? contentsHeight : top + 1);
+      explanationTop = bottom - explanationHeight;
+      const growsBy = 2 + random(200);
+      const isAbove = bottom <= top;
+      opened += growsBy;
+      explanationGrows(growsBy, () => rerender(view({ ...shown, runs, explanation: CAME })));
+      fireEvent.scroll(list());
+      resize();
+      const place = isAbove ? top + growsBy : top;
+      expect(list().scrollTop, 'explanation').toBe(follows ? Math.max(end(), 0) : place);
+    };
     // While a reply runs, a list that followed does so again once the owner is back.
     const goesUpAndBack = () => {
       const top = list().scrollTop;
@@ -1404,6 +1551,7 @@ test('a list follows after the way of the owner to its end alone, in any order o
       ['the start or end of a reply', startOrEnd],
       ['page scroll', () => pageScrolls(random(600) - 300)],
       ['resize', resizeView],
+      ['explanation', explain],
     ];
     const played: string[] = [];
     for (let step = 0; step < 25; step += 1) {

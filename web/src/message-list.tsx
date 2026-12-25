@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { EXPLANATION_GREW } from './explanation.tsx';
 import { BROUGHT_INTO_VIEW } from './use-counted-press.ts';
 import './message-list.css';
 
@@ -41,6 +42,8 @@ type Position = {
   seenViewHeight: number;
   // The width of the list when it last took room at its end.
   keptAtWidth: number;
+  // Where it went to keep the place of what is read. The scroll event of that is still to come.
+  movedItselfTo?: number;
 };
 
 function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()): Position {
@@ -354,6 +357,28 @@ function giveRoomBack(list: HTMLElement, contents: HTMLElement, position: Positi
   rememberPlace(list, position);
 }
 
+// An explanation that arrives above the view would push what is read down. The browser does not make
+// up for it, since the stylesheet turns its anchoring off. A finger on the list is not fought, and a
+// list that follows, or glides, goes to its end.
+function keepPlaceUnder(
+  explanation: HTMLElement,
+  grewBy: number,
+  list: HTMLElement,
+  contents: HTMLElement,
+  position: Position,
+) {
+  noteScroll(list, position);
+  if (position.isFollowing || position.heldBy.size > 0) return;
+  const bottomBefore = explanation.getBoundingClientRect().bottom - grewBy;
+  if (bottomBefore > list.getBoundingClientRect().top) return;
+  // Room at the end stays as high as it was, or the list could not go down as far.
+  if (contents.style.minHeight !== '') {
+    contents.style.minHeight = `${Number.parseFloat(contents.style.minHeight) + grewBy}px`;
+  }
+  scrollList(list, position, placeOf(list) + grewBy);
+  position.movedItselfTo = position.lastScrollTop;
+}
+
 function isAwayFromEnd(list: HTMLElement, position: Position) {
   return !position.isFollowing && pixelsBelow(list) > AT_END_PIXELS;
 }
@@ -430,6 +455,18 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
     });
     document.addEventListener('visibilitychange', () => update(settle), { signal });
     document.addEventListener(BROUGHT_INTO_VIEW, () => update(notePageScroll), { signal });
+    list.addEventListener(
+      EXPLANATION_GREW,
+      (event) => {
+        const { target, detail: grewBy } = event as CustomEvent<number>;
+        const contents = contentsRef.current;
+        if (!contents) return;
+        update((_, position) =>
+          keepPlaceUnder(target as HTMLElement, grewBy, list, contents, position),
+        );
+      },
+      { signal },
+    );
     let isClosing = false;
     // Before React draws, when the button still tells what the press will do.
     document.addEventListener(
@@ -462,9 +499,11 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
     const list = listRef.current;
     if (!list) return;
     const position = positionRef.current;
+    const isOwn = placeOf(list) === position.movedItselfTo;
+    position.movedItselfTo = undefined;
     noteScroll(list, position);
     // A list that follows scrolls itself.
-    if (contentsRef.current && !position.isFollowing) {
+    if (contentsRef.current && !position.isFollowing && !isOwn) {
       giveRoomBack(list, contentsRef.current, position);
     }
     setIsAway(isAwayFromEnd(list, position));

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { test } from './page-test.ts';
+import { placeOf, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const RUNNING_REPLY = '4';
@@ -208,4 +208,87 @@ test('lines that become one do not lead a list back that was scrolled up', async
   await expect(page.locator('.step-line')).toHaveCount(1);
   await sendEvent(page, 'text', { text: 'Bed 3 is dry. '.repeat(120) });
   expect(await placeOfTextAbove(page)).toBeCloseTo(before, 0);
+});
+
+const EXPLANATION =
+  'It lists the files in the folder notes and sorts the lines. It changes nothing, so there is nothing to undo.';
+
+test('an explanation that arrives above the view leaves the text in it where it is', async ({
+  page,
+}) => {
+  const createdAt = '2026-01-05T09:30:00.000Z';
+  const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
+  const reply = { ...shared, role: 'assistant', sendId: null, status: 'done' };
+  const input = { inputText: '{"command":"ls notes | sort"}', isResultCut: false };
+  const waiting = {
+    id: '5',
+    replyId: '2',
+    askedByToolCallId: null,
+    command: 'rm old.txt',
+    timeout: null,
+    status: 'waiting',
+    isSudo: false,
+    protectedService: null,
+    waitsBecause: 'delete',
+    warning: null,
+    cannotRunMessage: null,
+    canAlwaysAllow: true,
+    explanation: null,
+    usedByToolCallId: null,
+    createdAt,
+    decidedAt: null,
+  };
+  const long = 'I look at every bed in turn, and tell you which of them needs water.\n\n'.repeat(
+    40,
+  );
+  const messages = [
+    { ...shared, id: '1', role: 'user', status: null, text: 'Water the beds', sendId: 'a-1' },
+    {
+      ...reply,
+      id: '2',
+      text: 'I look.',
+      toolCalls: [{ ...step('10', 'Bash', 0), ...input }],
+      commands: [waiting],
+    },
+    { ...reply, id: '3', text: long },
+  ];
+  await page.route(`**/api${CHAT}`, (route) => route.fulfill({ json: { messages } }));
+  let answerStep = () => {};
+  let answerCard = () => {};
+  const mayAnswerStep = new Promise<void>((resolve) => {
+    answerStep = resolve;
+  });
+  const mayAnswerCard = new Promise<void>((resolve) => {
+    answerCard = resolve;
+  });
+  await page.route('**/api/tool-calls/10/explanation', async (route) => {
+    await mayAnswerStep;
+    await route.fulfill({ json: { explanation: EXPLANATION } });
+  });
+  await page.route('**/api/commands/5/explanation', async (route) => {
+    await mayAnswerCard;
+    await route.fulfill({ json: { explanation: EXPLANATION } });
+  });
+  await page.goto(CHAT);
+  await page.evaluate(() => document.fonts.ready);
+  await page.getByRole('button', { name: 'Ran a command' }).click();
+  const list = page.locator('.message-list');
+  const read = page.locator('.reply-markdown > p').nth(20);
+  await read.evaluate((paragraph) => paragraph.scrollIntoView({ block: 'center' }));
+  await expect(page.getByText('The explanation is on its way.')).toHaveCount(2);
+
+  // The one of the step, and the one of the waiting card.
+  for (const [index, answer] of [answerStep, answerCard].entries()) {
+    const before = await placeOf(read);
+    const scrolledBefore = await list.evaluate((element) => element.scrollTop);
+    answer();
+    await expect(page.locator('.explanation-text')).toHaveCount(index + 1);
+    // Time for a scroll of the browser's own.
+    await page.waitForTimeout(300);
+    const moved = (await placeOf(read)).bottom - before.bottom;
+    const scrolled = (await list.evaluate((element) => element.scrollTop)) - scrolledBefore;
+    console.log(`The text moved ${moved} px, and the list went ${scrolled} px on`);
+    expect(scrolled).toBeGreaterThan(20);
+    expect(Math.abs(moved)).toBeLessThan(1);
+  }
 });
