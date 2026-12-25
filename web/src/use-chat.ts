@@ -669,6 +669,7 @@ function createChatVisit(
     const command = shownCommand(commandId);
     if (!command || screen.decisions[commandId]) return;
     if (decision !== 'deny' && !canAllow(command, screen)) return;
+    if (decision === 'always-allow' && !command.canAlwaysAllow) return;
 
     const answer = api.decideCommand(commandId, decision);
     sentDecisions.set(commandId, { chatId, decision, answer });
