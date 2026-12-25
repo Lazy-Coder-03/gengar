@@ -1322,7 +1322,6 @@ test('a chat opened again has its lines closed', async () => {
   api.readChat.mockImplementation(async (chatId) =>
     ok([message('assistant', `Answer ${chatId}`, { toolCalls: chatId === '1' ? [read] : [] })]),
   );
-  isDesktop = true;
   await openPage('/chats/1');
   const line = () => screen.getByRole('button', { name: 'Read a file' });
   await press(line());
@@ -1331,9 +1330,9 @@ test('a chat opened again has its lines closed', async () => {
   expect(api.readToolCall.mock.calls).toEqual([['7']]);
   expect(screen.getByText('Leeks and beans')).toBeDefined();
 
-  await press(screen.getByText('Build a kite'));
+  await press((await openDrawer()).getByText('Build a kite'));
   expect(shownMessages()).toEqual(['GengarAnswer 2']);
-  await press(screen.getByText('Repot the fern'));
+  await press((await openDrawer()).getByText('Repot the fern'));
   expect(line().getAttribute('aria-expanded')).toBe('false');
   expect(document.querySelector('.step-details')).toBeNull();
 });
