@@ -10,14 +10,14 @@ const CHARACTERS_SHOWN = 600;
 const LONGEST_PIECE = 1_000;
 // Where letters join, a stretch without a blank takes far longer than its length tells.
 const LONGEST_STRETCH = 250;
-// One more than the longest.
-const TOO_LONG_STRETCH = /(?<![^ \t\n])[^ \t\n]{251}/;
+const TOO_LONG_STRETCH = new RegExp(`(?<![^ \\t\\n])[^ \\t\\n]{${LONGEST_STRETCH + 1}}`);
 // A mark belongs to the letter before it, and a line break to its line.
 const BELONGS_TO_WHAT_IS_BEFORE = /^(?:\p{M}|\r?\n)/u;
 // Marks can go on without end.
 const MOST_STEPS_BACK = 30;
 // They turn the order of the letters after them, also against the stylesheet.
 const TURNS_TEXT = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const PART_OF_CODE_AT_END = /\[(?:U(?:\+[0-9A-F]{0,4})?)?$/;
 
 function codeOf(character: string): string {
   return `[U+${character.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`;
@@ -44,7 +44,10 @@ function cutAt(text: string, at: number): number {
 }
 
 function beginningOf(text: string): string {
-  const beginning = text.slice(0, cutAt(text, CHARACTERS_SHOWN));
+  let beginning = text;
+  if (text.length > CHARACTERS_SHOWN) {
+    beginning = text.slice(0, cutAt(text, CHARACTERS_SHOWN)).replace(PART_OF_CODE_AT_END, '');
+  }
   let end = 0;
   for (let lines = 0; lines < LINES_SHOWN; lines += 1) {
     const lineBreak = beginning.indexOf('\n', end);
@@ -116,7 +119,11 @@ export function TextBlock(props: TextBlockProps) {
     const selection = getSelection();
     if (!selection || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
-    if (!block.contains(range.startContainer) || !block.contains(range.endContainer)) return;
+    if (!block.contains(range.startContainer)) return;
+    // A triple click on the last line selects up to the start of what follows the block.
+    const after = range.cloneRange();
+    after.setStart(block, block.childNodes.length);
+    if (after.toString() !== '') return;
     const before = range.cloneRange();
     before.setStart(block, 0);
     before.setEnd(range.startContainer, range.startOffset);
@@ -124,6 +131,8 @@ export function TextBlock(props: TextBlockProps) {
     const start = before.toString().length;
     const end = start + range.toString().length;
     const stored = text.slice(storedPlace(text, start), storedPlace(text, end));
+    // Letters from inside one code are of no stored character.
+    if (stored === '') return;
     event.clipboardData.setData('text/plain', stored);
     event.preventDefault();
   }

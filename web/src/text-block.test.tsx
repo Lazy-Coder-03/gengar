@@ -143,9 +143,9 @@ function copied(from: number, to: number) {
 function placeOf(drawnPlace: number): [Node, number] {
   let left = drawnPlace;
   for (const piece of textElement().children) {
-    const words = piece.firstChild as Text;
-    if (left <= words.length) return [words, left];
-    left -= words.length;
+    const textNode = piece.firstChild as Text;
+    if (left <= textNode.length) return [textNode, left];
+    left -= textNode.length;
   }
   throw new Error('The text is shorter');
 }
@@ -178,6 +178,29 @@ test('a copy holds the real characters and not their codes', () => {
   expect(copied(11, 14)).toEqual(['text/plain', '\u202E']);
 });
 
+// A triple click on the last line selects up to the start of what follows the block.
+test('a copy that ends where the next words begin is of the text alone', () => {
+  const text = 'a\n\u202Eb c\u202C';
+  render(block({ text, isCut: true }));
+  const selection = getSelection() as Selection;
+  selection.setBaseAndExtent(...placeOf(2), screen.getByRole('button'), 0);
+  expect(copy()).toEqual(['text/plain', '\u202Eb c\u202C']);
+});
+
+test('a copy from inside one code is left to the browser', () => {
+  render(block({ text: 'a \u202Eb' }));
+  expect(copied(3, 9)).toBeUndefined();
+});
+
+test.each([
+  ['a code that the cut parts', `${words(596)}\u202E`, words(596)],
+  ['a code that ends at the cut', `${words(592)}\u202Eb`, `${words(592)}[U+202E]`],
+  ['a text that ends like one and is not cut', `${words(596)}[U+2`, `${words(596)}[U+2`],
+])('the closed text ends with no part of a code: %s', (_, text, closed) => {
+  render(block({ text }));
+  expect(textElement().textContent).toBe(closed);
+});
+
 test('a copy that is not of the text alone is left to the browser', () => {
   render(block({ text: 'a b', isCut: true }));
   const selection = getSelection() as Selection;
@@ -185,7 +208,8 @@ test('a copy that is not of the text alone is left to the browser', () => {
   expect(copy()).toBeUndefined();
   selection.collapse(textElement().firstChild, 0);
   expect(copy()).toBeUndefined();
-  selection.setBaseAndExtent(...placeOf(1), screen.getByRole('button'), 0);
+  const word = screen.getByRole('button').firstChild as Text;
+  selection.setBaseAndExtent(...placeOf(1), word, 4);
   expect(copy()).toBeUndefined();
   selection.setBaseAndExtent(document.body, 0, ...placeOf(1));
   expect(copy()).toBeUndefined();
