@@ -50,6 +50,13 @@ test('a link reached with the keyboard stops above "Go to latest"', () => {
   expect(declared(withStrip)).toContain('scroll-padding-bottom: var(--space-12);');
 });
 
+test('in a low view with a waiting command the last line stands above the floating button', () => {
+  const withRoom = '.message-list-area[data-has-button-room="true"] .message-list-contents';
+  expect(declared(withRoom)).toContain(
+    'padding-bottom: calc(3rem + var(--space-4) + var(--space-12));',
+  );
+});
+
 test('beside the chat list, a scrollbar leaves the column centred', () => {
   expect(declared('.message-list', wideRules)).toContain('scrollbar-gutter: stable both-edges;');
 });

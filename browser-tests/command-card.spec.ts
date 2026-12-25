@@ -657,6 +657,7 @@ test('a tap meant for the strip that goes decides nothing', async ({ page }) => 
 
 for (const { width, height, isTextDoubled } of [
   { width: 390, height: 310, isTextDoubled: false },
+  { width: 390, height: 508, isTextDoubled: true },
   { width: 320, height: 508, isTextDoubled: true },
 ]) {
   const name = `${width} by ${height}${isTextDoubled ? ' with doubled text' : ''}`;
@@ -686,6 +687,20 @@ for (const { width, height, isTextDoubled } of [
     expect(button.x).toBeGreaterThanOrEqual(0);
     expect(button.x + button.width).toBeLessThanOrEqual(width);
     expect(button.y + button.height).toBeLessThanOrEqual(listPlace.bottom);
+
+    const lastLine = page.locator('.reply-markdown p').last();
+    const endPlace = await placeOf(lastLine);
+    expect(endPlace.bottom).toBeLessThanOrEqual(button.y);
+    // The owner scrolls the button away, and nothing moves but by that.
+    await messageList(page).evaluate((list) => {
+      list.scrollTop -= 70;
+    });
+    await expect(showWaiting(page)).toHaveCount(0);
+    await expect(latest(page)).toBeVisible();
+    expect((await placeOf(lastLine)).bottom).toBe(endPlace.bottom + 70);
+    await scrollUpFromEnd(page, 0);
+    await expect(showWaiting(page)).toBeVisible();
+    expect(await placeOf(lastLine)).toEqual(endPlace);
 
     // A double tap: Go to latest comes under the second one.
     const tapThere = () =>

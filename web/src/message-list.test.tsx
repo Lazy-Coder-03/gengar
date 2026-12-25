@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { type ReactNode, StrictMode, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
 import { MessageList } from './message-list.tsx';
@@ -15,6 +15,8 @@ let viewHeight = 0;
 let contentsHeight = 0;
 // The height that the list and the strip share. Without it the list is as high as `viewHeight`.
 let areaHeight: number | undefined;
+// What the stylesheet keeps free at the end in a low view while a command waits.
+let buttonRoom = 0;
 // How far past the end a browser reports the position while it bounces.
 let bounce = 0;
 // The browser keeps the position in whole pixels.
@@ -53,7 +55,9 @@ class FakeResizeObserver {
 /** The height of the contents with the room that is kept at their end. */
 function shownHeight() {
   const contents = document.querySelector<HTMLElement>('.message-list-contents');
-  return Math.max(contentsHeight, Number.parseFloat(contents?.style.minHeight || '0'));
+  const room = document.querySelector('.message-list-area[data-has-button-room="true"]');
+  const height = contentsHeight + (room ? buttonRoom : 0);
+  return Math.max(height, Number.parseFloat(contents?.style.minHeight || '0'));
 }
 
 const STRIP_HEIGHT = 60;
@@ -66,6 +70,7 @@ function listHeight() {
 
 beforeEach(() => {
   areaHeight = undefined;
+  buttonRoom = 0;
   viewHeight = 400;
   viewWidth = 390;
   explanationTop = 0;
@@ -2354,6 +2359,40 @@ describe('a list in a low area', () => {
     expect(floating()).toBeNull();
     ownerScrollsTo(790);
     expect([floating() !== null, latestShows()]).toEqual([true, false]);
+  });
+
+  describe('the room for the floating button', () => {
+    beforeEach(() => {
+      areaHeight = 150;
+      buttonRoom = 80;
+      const style = document.createElement('style');
+      style.textContent =
+        '[data-has-button-room="true"] .message-list-contents { padding-bottom: 80px }';
+      document.head.append(style);
+      onTestFinished(() => style.remove());
+    });
+
+    test('stays while the button comes and goes', () => {
+      openAtEnd(waitsFarAbove);
+      expect([list().scrollTop, floating() !== null]).toEqual([930, true]);
+      ownerScrollsTo(800);
+      expect([end(), list().scrollTop, floating()]).toEqual([930, 800, null]);
+    });
+
+    test.each([
+      ['at its end follows it', 0, 850, 930],
+      ['30 px above its end keeps its place', 30, 900, 900],
+      ['further up keeps its place', 200, 730, 730],
+    ])('goes and comes with the waiting command: a list %s', (_, above, without, again) => {
+      const { rerender } = openAtEnd(waitsFarAbove);
+      ownerScrollsTo(end() - above);
+      rerender(view({}));
+      resize();
+      expect(list().scrollTop).toBe(without);
+      rerender(view({ ...waitsFarAbove, canDecide: true }));
+      resize();
+      expect(list().scrollTop).toBe(again);
+    });
   });
 
   test('a double tap on the floating button does not lead straight back', () => {

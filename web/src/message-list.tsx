@@ -51,6 +51,8 @@ type Position = {
   keptAtWidth: number;
   // Whether the strip for waiting commands took its height from the view at the last render.
   hasStrip: boolean;
+  // Whether the contents had room at their end for the floating button then.
+  hasButtonRoom: boolean;
   // The page put a list that does not follow where it stands, and the owner has not scrolled since.
   // It keeps that place in a view that grows, and does not begin to follow.
   wasPutInPlace: boolean;
@@ -73,6 +75,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     seenViewHeight: 0,
     keptAtWidth: 0,
     hasStrip: false,
+    hasButtonRoom: false,
     wasPutInPlace: false,
   };
 }
@@ -348,8 +351,10 @@ function isRunning(contents: HTMLElement) {
   return contents.querySelector('.reply-steps[data-running]') !== null;
 }
 
+// The padding is no kept room. In a low view it can be half as high as the list.
 function roomBelowMessages(contents: HTMLElement) {
-  const { bottom } = contents.getBoundingClientRect();
+  const padding = Number.parseFloat(getComputedStyle(contents).paddingBottom || '0');
+  const bottom = contents.getBoundingClientRect().bottom - padding;
   return bottom - (contents.lastElementChild?.getBoundingClientRect().bottom ?? bottom);
 }
 
@@ -500,6 +505,8 @@ export function MessageList(props: MessageListProps) {
   const [isLow, setIsLow] = useState(false);
   const hasWaiting = waitingCommandIds.length > 0;
   const hasStrip = hasWaiting && !isLow;
+  // Also while the button is not there, so its coming and going moves nothing.
+  const hasButtonRoom = hasWaiting && isLow;
   const areaRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const contentsRef = useRef<HTMLDivElement>(null);
@@ -526,11 +533,12 @@ export function MessageList(props: MessageListProps) {
     }
     const position = positionRef.current;
     if (contentsRef.current) {
-      const hasStripChanged = position.isOpened && hasStrip !== position.hasStrip;
-      if (hasStripChanged) keepPlace(list, contentsRef.current, position);
+      const hasChanged = hasStrip !== position.hasStrip || hasButtonRoom !== position.hasButtonRoom;
+      if (position.isOpened && hasChanged) keepPlace(list, contentsRef.current, position);
       else keepPlaceInGrownView(list, contentsRef.current, position);
     }
     position.hasStrip = hasStrip;
+    position.hasButtonRoom = hasButtonRoom;
     if (sentCount > position.sentCount) {
       position.isOpened = true;
       // What was sent stands where the room was.
@@ -577,7 +585,8 @@ export function MessageList(props: MessageListProps) {
       setWayOut(wayOutOf(list, position));
     });
     observer.observe(list);
-    observer.observe(contents);
+    // With its padding, which holds the room for the floating button.
+    observer.observe(contents, { box: 'border-box' });
     // A size watcher tells in the same frame only of boxes deeper than the shallowest one it has just
     // told of, so the area is watched to hear of the list that the strip changes.
     observer.observe(area);
@@ -687,7 +696,7 @@ export function MessageList(props: MessageListProps) {
   const placeWithoutStrip = wayOut === 'to waiting command' ? 'floating' : 'nowhere';
 
   return (
-    <div ref={areaRef} className="message-list-area">
+    <div ref={areaRef} className="message-list-area" data-has-button-room={hasButtonRoom}>
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for form controls */}
       <div
         ref={listRef}
