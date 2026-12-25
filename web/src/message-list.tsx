@@ -491,10 +491,8 @@ export function MessageList(props: MessageListProps) {
     const area = areaRef.current;
     if (!list || !area) return;
     if (isTooLowForStrip(area) !== isLow) {
-      const position = positionRef.current;
-      const isSameChat = position.chatKey === chatKey;
-      if (hasWaiting && isSameChat && contentsRef.current) {
-        readBeforeStrip(list, contentsRef.current, position);
+      if (hasWaiting && contentsRef.current) {
+        readBeforeStrip(list, contentsRef.current, positionRef.current);
       }
       // React draws again and comes back here before the browser paints. A chat is opened only then.
       setIsLow(!isLow);

@@ -2301,6 +2301,34 @@ describe('a list in a low area', () => {
     expect(list().scrollTop).toBe(570);
   });
 
+  test.each([
+    ['without a waiting command, drawn first', {}, 240, true],
+    ['without a waiting command', {}, 240, false],
+    ['opened there', waits, 185, false],
+  ])('a view that grows down to its end leads there: a chat %s', (_, shown, height, isDrawn) => {
+    areaHeight = 100;
+    const sentTops = [100, 820];
+    const { rerender } = render(view({ ...shown, sentTops }));
+    expect(list().scrollTop).toBe(820);
+    areaHeight = height;
+    if (isDrawn) rerender(view({ ...shown, sentTops }));
+    resize();
+    textArrives(300);
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('another chat that comes with the new height takes over no room', () => {
+    areaHeight = 400;
+    const { rerender } = openAtEnd(waits);
+    ownerScrollsTo(end() - 30);
+    areaHeight = 150;
+    contentsHeight = 500;
+    lastMessageBottom = 476;
+    rerender(view({ ...waits, chatKey: '2', sentTops: [100, 300] }));
+    expect(keptHeight()).toBe('');
+    expect(list().scrollTop).toBe(300);
+  });
+
   // The browser tells of the new height, or the chat is drawn first, as with text in the message box.
   describe.each(['the browser tells', 'the chat is drawn'])('and %s first', (first) => {
     // Its card has decision buttons, so the list goes to its end at once.

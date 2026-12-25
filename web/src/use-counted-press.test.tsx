@@ -989,15 +989,22 @@ test('a button that the foot of the list covered since waits again once that goe
   expectWaitStartedAgain();
 });
 
-test('a press on a button uncovered before the page told of it counts for nothing', () => {
-  top = LIST_HEIGHT - 60;
-  listHeight = LIST_HEIGHT - 60;
-  renderReady();
-  listHeight = LIST_HEIGHT;
-  tap();
-  expect(onPress).not.toHaveBeenCalled();
-  expectWaitStartedAgain();
-});
+test.each([
+  ['a tap', () => tap()],
+  ['Enter', () => pressKey('Enter')],
+  ['the click of a screen reader', () => fireEvent.click(button())],
+])(
+  'a press on a button uncovered before the page told of it counts for nothing: %s',
+  (_, press) => {
+    top = LIST_HEIGHT - 60;
+    listHeight = LIST_HEIGHT - 60;
+    renderReady();
+    listHeight = LIST_HEIGHT;
+    press();
+    expect(onPress).not.toHaveBeenCalled();
+    expectWaitStartedAgain();
+  },
+);
 
 test('a button that was in full sight stays ready while the foot of the list moves', () => {
   top = LIST_HEIGHT - 60 - BUTTON_HEIGHT;
@@ -1007,6 +1014,33 @@ test('a button that was in full sight stays ready while the foot of the list mov
   expect(isReady()).toBe(true);
   tap();
   expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('a button that text moved out from the foot of the list waits once, and not again', () => {
+  top = LIST_HEIGHT - 10;
+  renderReady();
+  top -= 100;
+  resize('.message-list-contents');
+  expect(isReady()).toBe(false);
+  wait(800);
+  moveFoot(60);
+  expect(isReady()).toBe(true);
+});
+
+test('"Go to latest" that is hidden and moves over the button leaves it ready', () => {
+  top = LATEST.top;
+  left = LATEST.left;
+  renderReady();
+  latestPlace = LATEST_IN_STRIP;
+  resize('.message-list');
+  expect(isReady()).toBe(true);
+});
+
+test('"Go to latest" that moves beside the button leaves it ready', () => {
+  renderReadyInList({ left: 150, top: 300 });
+  latestPlace = LATEST_IN_STRIP;
+  resize('.message-list');
+  expect(isReady()).toBe(true);
 });
 
 test('a button that the owner scrolls up over the foot of the list stays ready', () => {
