@@ -42,6 +42,12 @@ class FakeResizeObserver {
   }
 }
 
+/** The height of the contents with the room that is kept at their end. */
+function shownHeight() {
+  const contents = document.querySelector<HTMLElement>('.message-list-contents');
+  return Math.max(contentsHeight, Number.parseFloat(contents?.style.minHeight || '0'));
+}
+
 beforeEach(() => {
   viewHeight = 400;
   contentsHeight = 1000;
@@ -69,7 +75,7 @@ beforeEach(() => {
   const prototype = HTMLElement.prototype;
   vi.spyOn(prototype, 'clientHeight', 'get').mockImplementation(() => viewHeight);
   vi.spyOn(prototype, 'scrollHeight', 'get').mockImplementation(() =>
-    Math.max(contentsHeight, viewHeight),
+    Math.max(shownHeight(), viewHeight),
   );
   Object.defineProperty(prototype, 'offsetTop', {
     configurable: true,
@@ -81,14 +87,14 @@ beforeEach(() => {
   Object.defineProperty(prototype, 'scrollTop', {
     configurable: true,
     get(this: HTMLElement) {
-      const end = Math.max(contentsHeight - viewHeight, 0) + bounce;
+      const end = Math.max(shownHeight() - viewHeight, 0) + bounce;
       // What was cut off does not come back when there is room again.
       const top = Math.min(scrollTops.get(this) ?? 0, end);
       scrollTops.set(this, top);
       return top;
     },
     set(this: HTMLElement, top: number) {
-      const end = Math.max(contentsHeight - viewHeight, 0) + bounce;
+      const end = Math.max(shownHeight() - viewHeight, 0) + bounce;
       const place = Math.min(Math.max(top, 0), end);
       scrollTops.set(this, keepsWholePixels ? Math.floor(place) : place);
     },
@@ -100,7 +106,7 @@ beforeEach(() => {
     if (this === list()) return new DOMRect(0, 0, 390, viewHeight);
     const contentsTop = -list().scrollTop;
     const contents = list().firstElementChild;
-    if (this === contents) return new DOMRect(0, contentsTop, 390, contentsHeight);
+    if (this === contents) return new DOMRect(0, contentsTop, 390, shownHeight());
     if (this === contents?.lastElementChild) {
       return new DOMRect(16, contentsTop, 358, lastMessageBottom);
     }
@@ -263,7 +269,19 @@ function textArrives(height = 100) {
 }
 
 function end() {
-  return contentsHeight - viewHeight;
+  return shownHeight() - viewHeight;
+}
+
+/** A press on the step line, after which the contents are higher or lower before the click is over. */
+function pressStep(growsBy: number) {
+  const drawAndGrow = () => {
+    flushSync(() => {});
+    contentsHeight += growsBy;
+    lastMessageBottom += growsBy;
+  };
+  document.body.addEventListener('click', drawAndGrow, { once: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Read a file' }));
+  resize();
 }
 
 /** A chat opened and then read down to its end, where the list follows. */
@@ -1235,13 +1253,96 @@ test('a list whose opened part is closed again at its end follows', () => {
   ownerScrollsTo(500);
   ownerScrollsTo(end());
   textArrives(-100);
-  const line = screen.getByRole('button', { name: 'Read a file' });
-  fireEvent.click(line);
-  textArrives(200);
-  fireEvent.click(line);
-  textArrives(-200);
+  pressStep(200);
+  pressStep(-200);
   textArrives();
   expect(list().scrollTop).toBe(end());
+});
+
+test('a chat shorter than the view follows after something was opened and closed', () => {
+  contentsHeight = 200;
+  render(view({ hasStep: true, sentTops: [0] }));
+  pressStep(100);
+  pressStep(-100);
+  textArrives(600);
+  expect(list().scrollTop).toBe(end());
+});
+
+test('contents that shrink do not make a list follow that was scrolled down again', () => {
+  openAtEnd();
+  ownerScrollsTo(end() - 300);
+  textArrives(2000);
+  ownerScrollsTo(end() - 80);
+  textArrives(-88);
+  const top = list().scrollTop;
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+});
+
+test('a list follows after the way of the owner to its end alone, in any order of events', () => {
+  isMotionReduced = true;
+  let seed = 7;
+  const random = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+  for (let round = 0; round < 20; round += 1) {
+    viewHeight = 400;
+    contentsHeight = 200 + random(2) * 800;
+    lastMessageBottom = contentsHeight - 24;
+    const { rerender, unmount } = render(view({ hasStep: true, runs: true, sentTops: [0] }));
+    ownerScrollsTo(end());
+    let follows = contentsHeight === 200 || end() > 0;
+    let followedBefore = false;
+    let opened = 0;
+    const changeHeight = (by: number) => {
+      lastMessageBottom += by;
+      textArrives(by);
+    };
+    const scroll = (to: number) => {
+      const top = list().scrollTop;
+      ownerScrollsTo(Math.max(0, Math.min(to, end())));
+      if (list().scrollTop === top) return;
+      if (list().scrollTop < top) follows = false;
+      else if (end() - list().scrollTop <= 64) follows = true;
+      followedBefore = false;
+    };
+    const press = () => {
+      followedBefore ||= follows;
+      opened = opened === 0 ? 20 + random(300) : -opened;
+      pressStep(opened);
+      follows = opened < 0 && followedBefore && end() - list().scrollTop <= 64;
+      if (opened < 0) opened = 0;
+      if (follows) followedBefore = false;
+    };
+    const resizeView = () => {
+      const below = end() - list().scrollTop;
+      viewHeight = 300 + random(5) * 50;
+      resize();
+      if (below > 1 && end() - list().scrollTop <= 0) follows = true;
+    };
+    const events: [string, () => void][] = [
+      ['up', () => scroll(list().scrollTop - 2 - random(300))],
+      ['down', () => scroll(list().scrollTop + 2 + random(300))],
+      ['to the end', () => scroll(end())],
+      ['press', press],
+      ['grow', () => changeHeight(random(300))],
+      ['fold', () => changeHeight(-2 * random(Math.min(65, contentsHeight - opened - 150)))],
+      ['the end of the reply', () => rerender(view({ hasStep: true, sentTops: [0] }))],
+      ['resize', resizeView],
+    ];
+    const played: string[] = [];
+    for (let step = 0; step < 25; step += 1) {
+      const [name, play] = events[random(events.length)] as (typeof events)[number];
+      play();
+      played.push(name);
+      // New text shows whether the list follows. No fold is of its height, which would look like none.
+      const top = list().scrollTop;
+      changeHeight(31);
+      expect(list().scrollTop, played.join(', ')).toBe(follows ? Math.max(end(), 0) : top);
+    }
+    unmount();
+  }
 });
 
 test.each<[string, () => void]>([

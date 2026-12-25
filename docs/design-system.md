@@ -18,7 +18,7 @@ The lasting record of how this product looks and behaves on screen. A run that t
 | Palette | near-black purple with one violet and one red point, in place of blue-grey with a green accent | the name's colours carry the name |
 | Type | the device's own faces, in place of a technical pairing | no font is loaded from another site, text shows at once, and it follows the phone's rendering |
 | Space | 16 px text, 44 px targets, one 600 px reading column, in place of tight density | the main act is reading and typing on a phone |
-| Motion | messages, words, panels and opened parts move, in place of feedback only | a reply takes seconds to start, and the movement says that it comes and from where |
+| Motion | messages, words and panels move, and opened parts fade in, in place of feedback only | a reply takes seconds to start, and the movement says that it comes and from where |
 
 Kept from it: the 1.2 scale, a 4 px base, soft radius, no shadows.
 
@@ -102,12 +102,12 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 | `instant` | 100 ms linear | hover and pressed colour |
 | `feedback` | 180 ms `cubic-bezier(0.2, 0, 0, 1)` | Send lighting, the message box's edge, a notice growing or closing, a status line, a card, an explanation, an opened step line or the delete question fading in, an entry that is removed |
 | `arrive` | 280 ms `cubic-bezier(0.05, 0.7, 0.1, 1)` | a sent message and the reply's first row |
-| `transition` | 280 ms `cubic-bezier(0.2, 0, 0, 1)` | the drawer in, a chat fading in, an opened part |
-| `exit` | 200 ms `cubic-bezier(0.4, 0, 1, 1)` | the drawer out, a part closing, a message taken back |
+| `transition` | 280 ms `cubic-bezier(0.2, 0, 0, 1)` | the drawer in, a chat fading in |
+| `exit` | 200 ms `cubic-bezier(0.4, 0, 1, 1)` | the drawer out, a message taken back |
 | `word` | 240 ms `cubic-bezier(0.2, 0, 0.4, 1)` | the words one drawing adds to a reply, fading in |
 | `work` | 2000 ms linear, repeating | the working line, the only loop |
 
-- Only `transform` and `opacity` move, except the height of a notice, of opened parts, of an entry that is removed and of a message taken back. In those the contents stand still and are uncovered.
+- Only `transform` and `opacity` move, except the height of a notice, of an entry that is removed and of a message taken back. In those the contents stand still and are uncovered.
 - **Commands and cards never slide**, are never uncovered bit by bit on their own, and Deny and Allow never change place or size. A command's box opens at once, and a card fades in at its full height. A list that holds decision buttons never glides, whether they are in view or not: it places itself at once. A glide would carry Allow under a finger, and would look like the owner scrolling. An opened step line has its full height at once and fades in over `feedback`. It does not glide, and it closes at once.
 - Movement never holds back a press: what arrives can be used from its first frame, but for the 800 ms rule of a decision and of the delete question, and the 400 ms after a dialog about a chat (`chat-dialog.tsx`) opens or closes, when a click and an Enter count nowhere, and the 400 ms after a control has taken another's place (`press-pause.ts`): Undo, what comes back after it, and every row of a list from which a row or a failure has just left.
 
@@ -150,7 +150,7 @@ Each part eases with `cubic-bezier(0.3, 0, 0.3, 1)`, strokes by `scaleX`, the po
 - At once: from more than one view away, in a hidden tab, with reduced motion, and while the list holds decision buttons. What makes the view smaller, such as a notice or the keyboard, also takes the text along at once.
 - A wheel, a key or a pull at the scrollbar ends the glide. More than 64 px from the end the list then no longer follows.
 - While a finger or a mouse button is down on the list, nothing moves it. When it comes up, the place decides: near the end the list goes on, further away or pulled up it stays. A chat that opens is placed at the owner's last message all the same.
-- What the owner opens, by Show the whole command, the Show of an explanation or of a step line, or Show all, grows where it stands. The list then no longer follows, also while a reply runs, until it is at its end again. Contents that shrink never make a list follow that the owner had scrolled up in. While a reply with step lines runs, the room that lines give back when they become one stays at the end until new content fills it, so the text above keeps its place. It goes with the reply's end, and is never more than half a view.
+- What the owner opens, by Show the whole command, the Show of an explanation or of a step line, or Show all, grows where it stands. The list then no longer follows, also while a reply runs, until it is at its end again. Where it followed before, closing that part at its end lets it follow again. Contents that shrink by themselves never do. While a reply with step lines runs, the room that lines give back when they become one stays at the end until new content fills it, so the text above keeps its place. It goes with the reply's end, and is never more than half a view.
 
 **Reduced motion** for the rest: messages, notices and opened parts appear at once, and a message taken back gives its room back at once; the drawer and chats change by a 100 ms fade; the list never glides. Skeletons never move in either setting.
 

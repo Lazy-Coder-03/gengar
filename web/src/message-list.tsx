@@ -14,6 +14,8 @@ const AT_END_PIXELS = 64;
 const GLIDE_MILLISECONDS = 80;
 // What opens more of a card or a step, as Show the whole command does.
 const OPENS_A_PART = '.command-box-show-whole, .text-block-button, [aria-expanded]';
+// The same buttons while a press on them closes that part again.
+const CLOSES_A_PART = '.text-block-button[data-whole="true"], [aria-expanded="true"]';
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 // What the list remembers about the chat on screen between renders.
@@ -31,8 +33,8 @@ type Position = {
   // Where the list was when last read or set, and how far down it could go then.
   lastScrollTop: number;
   lastEnd: number;
-  // How high the contents were when the owner scrolled up from the end, and 0 in a list that follows.
-  heightWhenLeft: number;
+  // It followed until the owner opened something, and the owner has not scrolled since.
+  followsOnceClosed: boolean;
   // The heights when the list was opened, or last seen to change its size.
   seenContentsHeight: number;
   seenViewHeight: number;
@@ -48,7 +50,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     isBehind: false,
     lastScrollTop: 0,
     lastEnd: 0,
-    heightWhenLeft: 0,
+    followsOnceClosed: false,
     seenContentsHeight: 0,
     seenViewHeight: 0,
   };
@@ -152,13 +154,12 @@ function takeStep(list: HTMLElement, position: Position, passedMilliseconds: num
   if (!hasMoved || pixelsBelow(list) < 1) placeAtEnd(list, position);
 }
 
-// Whether a list that stands at its end follows. The owner did not lead it there when contents that
-// shrank brought the end to where they read, or when what they just opened has not grown yet.
-function followsAtEnd(list: HTMLElement, position: Position, top: number) {
-  if (top > position.lastScrollTop) return true;
-  const isAsBefore =
-    top === position.lastScrollTop && list.scrollHeight - list.clientHeight === position.lastEnd;
-  return !isAsBefore && list.scrollHeight >= position.heightWhenLeft;
+// Whether a list that stands at its end came there by the owner or by a view that grew. Contents
+// that shrink bring the end to an owner who reads further up.
+function isLedToEnd(list: HTMLElement, position: Position, top: number) {
+  if (!position.isOpened || top > position.lastScrollTop) return true;
+  const wasBelow = position.lastEnd - position.lastScrollTop;
+  return wasBelow > 1 && list.clientHeight - position.seenViewHeight >= wasBelow - 1;
 }
 
 // Reads what the owner did since the last look. The list only scrolls itself down, and the browser
@@ -174,15 +175,15 @@ function noteScroll(list: HTMLElement, position: Position) {
   const reachedEnd = below <= AT_END_PIXELS || position.lastEnd - top <= AT_END_PIXELS;
   // Zoom leaves fractions of a pixel.
   if (below <= 1) {
-    if (followsAtEnd(list, position, top)) position.isFollowing = true;
+    if (isLedToEnd(list, position, top)) position.isFollowing = true;
   } else if (top < previousTop) {
     position.isFollowing = false;
-    position.heightWhenLeft = list.scrollHeight;
-  } else if (top > previousTop && reachedEnd) {
-    position.isFollowing = true;
+    position.followsOnceClosed = false;
+  } else if (top > previousTop) {
+    if (reachedEnd) position.isFollowing = true;
+    position.followsOnceClosed = false;
   }
-  if (position.isFollowing) position.heightWhenLeft = 0;
-  else stopGlide(position);
+  if (!position.isFollowing) stopGlide(position);
   rememberPlace(list, position);
 }
 
@@ -205,7 +206,17 @@ function letGo(list: HTMLElement, position: Position, pointer: string) {
 // What the owner opened grows where it stands. Taken for new text of a reply, it would be passed
 // over unread, and Allow under it brought into view.
 function stayAtOpened(_: HTMLElement, position: Position) {
+  position.followsOnceClosed ||= position.isFollowing;
   position.isFollowing = false;
+}
+
+// A look at a part and back changes nothing for a list that followed, if it is at its end again.
+function goOnAfterClosed(list: HTMLElement, position: Position) {
+  const followed = position.isFollowing || position.followsOnceClosed;
+  position.isFollowing = followed && pixelsBelow(list) <= AT_END_PIXELS;
+  position.followsOnceClosed = followed && !position.isFollowing;
+  // Where the browser put a list that got shorter is not the owner's scroll.
+  rememberPlace(list, position);
 }
 
 // The end of a touch that was never told would hold the list for good.
@@ -307,6 +318,8 @@ function keepRoomAtEnd(list: HTMLElement, contents: HTMLElement, position: Posit
   const isRunning = contents.querySelector('.reply-steps[data-running]') !== null;
   if (!isRunning || height <= list.clientHeight || room > list.clientHeight / 2) {
     contents.style.minHeight = '';
+    // Without the room the list can stand higher, which is not the owner's scroll.
+    rememberPlace(list, position);
   } else if (position.isFollowing) {
     contents.style.minHeight = `${height}px`;
   }
@@ -385,12 +398,22 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
       takeOver: () => update(endGlideForOwner),
     });
     document.addEventListener('visibilitychange', () => update(settle), { signal });
+    let isClosing = false;
+    // Before React draws, when the button still tells what the press will do.
+    document.addEventListener(
+      'click',
+      (event) => {
+        isClosing = (event.target as Element).closest(CLOSES_A_PART) !== null;
+      },
+      { capture: true, signal },
+    );
     // On the document this comes after React has drawn what was opened, and the button may be gone.
     document.addEventListener(
       'click',
       (event) => {
         if (!event.composedPath().includes(list)) return;
-        if ((event.target as Element).closest(OPENS_A_PART)) update(stayAtOpened);
+        if (!(event.target as Element).closest(OPENS_A_PART)) return;
+        update(isClosing ? goOnAfterClosed : stayAtOpened);
       },
       { signal },
     );
