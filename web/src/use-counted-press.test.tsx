@@ -63,7 +63,7 @@ beforeEach(() => {
   };
 });
 
-function PressButton({ canPress }: { canPress: boolean }) {
+function PressButton({ canPress, name = 'Allow' }: { canPress: boolean; name?: string }) {
   const { buttonRef, isReady, handleClick, handleKeyDown } = useCountedPress(canPress, onPress);
   return (
     <button
@@ -73,14 +73,20 @@ function PressButton({ canPress }: { canPress: boolean }) {
       onClick={handleClick}
       onKeyDown={handleKeyDown}
     >
-      Allow
+      {name}
     </button>
   );
 }
 
-type Shown = { canPress?: boolean; messages?: string[]; hasButton?: boolean };
+type Shown = {
+  canPress?: boolean;
+  messages?: string[];
+  hasButton?: boolean;
+  hasDeny?: boolean;
+};
 
-function page({ canPress = true, messages = ['1'], hasButton = true }: Shown = {}) {
+function page(shown: Shown = {}) {
+  const { canPress = true, messages = ['1'], hasButton = true, hasDeny = false } = shown;
   return (
     <StrictMode>
       <div className="message-list-area">
@@ -89,7 +95,10 @@ function page({ canPress = true, messages = ['1'], hasButton = true }: Shown = {
             {messages.map((message) => (
               <article key={message}>{message}</article>
             ))}
-            <article>{hasButton && <PressButton canPress={canPress} />}</article>
+            <article>
+              {hasDeny && <PressButton canPress name="Deny" />}
+              {hasButton && <PressButton canPress={canPress} />}
+            </article>
           </div>
         </div>
         <button type="button" className="message-list-latest" data-shown={false}>
@@ -524,6 +533,28 @@ test.each([-BUTTON_HEIGHT / 2, LIST_HEIGHT - BUTTON_HEIGHT / 2])(
     expect(onPress).toHaveBeenCalledTimes(1);
   },
 );
+
+test('a key that scrolls to one button makes the other wait too', () => {
+  HTMLElement.prototype.scrollIntoView = () => moveContents(300 - top);
+  render(page({ hasDeny: true }));
+  const deny = screen.getByRole('button', { name: 'Deny' });
+  const isDenyReady = () => deny.getAttribute('aria-disabled') === 'false';
+  // Long after the page changed, so that a scroll counts as the owner's.
+  wait(2000);
+  scrollTo(LIST_HEIGHT + 200);
+  expect([isReady(), isDenyReady()]).toEqual([true, true]);
+
+  pressKey('Enter');
+  fireEvent.scroll(document.querySelector('.message-list') as Element);
+  expect([isReady(), isDenyReady()]).toEqual([false, false]);
+  tap(deny);
+  wait(799);
+  tap(deny);
+  expect(onPress).not.toHaveBeenCalled();
+  wait(1);
+  expect([isReady(), isDenyReady()]).toEqual([true, true]);
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+});
 
 const ENDS = [
   ['animation', fireEvent.animationEnd],
