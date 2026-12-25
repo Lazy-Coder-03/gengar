@@ -41,7 +41,7 @@ export type ChatListProps = {
 };
 
 // A quick load passes without a flash of grey blocks.
-function SkeletonRows() {
+export function SkeletonRows() {
   const [isSlow, setIsSlow] = useState(false);
 
   useEffect(() => {
@@ -61,12 +61,14 @@ function SkeletonRows() {
   );
 }
 
-function LoadFailure({ onRetry }: { onRetry(): void }) {
+type LoadFailureProps = { sentence: string; onRetry(): void };
+
+export function LoadFailure({ sentence, onRetry }: LoadFailureProps) {
   return (
     <div className="chat-list-failure">
       <p className="chat-list-failure-line" role="alert">
         <AlertMark />
-        <span>The chat list did not load.</span>
+        <span>{sentence}</span>
       </p>
       <button type="button" className="quiet-button" onClick={onRetry}>
         Try again
@@ -78,11 +80,14 @@ function LoadFailure({ onRetry }: { onRetry(): void }) {
 type ListContentsProps = ChatListProps & Pick<RowsProps, 'rowMenus' | 'emptySentence'>;
 
 function ListContents(props: ListContentsProps) {
+  const loadFailure = (
+    <LoadFailure sentence="The chat list did not load." onRetry={props.onRetry} />
+  );
   if (props.status === 'loading') return <SkeletonRows />;
-  if (props.status === 'failed') return <LoadFailure onRetry={props.onRetry} />;
+  if (props.status === 'failed') return loadFailure;
   return (
     <>
-      {props.refreshFailed && <LoadFailure onRetry={props.onRetry} />}
+      {props.refreshFailed && loadFailure}
       <Rows
         chats={props.chats}
         openChatId={props.openChatId}

@@ -18,7 +18,8 @@ import type { Act, Move } from './loaded-chats.ts';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary } from './types.ts';
 
-function shownDate(createdAt: string): string {
+/** The time of today, else the day, with the year when it is another one. */
+export function shownDate(createdAt: string): string {
   const created = new Date(createdAt);
   const now = new Date();
   let options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };

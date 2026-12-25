@@ -214,8 +214,8 @@ function shownToolName(name: string): string {
   return cutAfter(withCodes(written), TOOL_NAME_SHOWN);
 }
 
-// Counted in characters, so that no emoji is cut in half.
-function cutAfter(text: string, length: number): string {
+/** Counted in characters, so that no emoji is cut in half. */
+export function cutAfter(text: string, length: number): string {
   const characters = [...text];
   if (characters.length <= length) return text;
   return `${characters.slice(0, length).join('')}…`;

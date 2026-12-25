@@ -56,7 +56,7 @@ export function useChatDeletion(options: ChatDeletionOptions) {
     const { chatId, mayBeDeleted } = asked;
     setQuestionNow({ ...asked, phase: 'deleting', failureSentence: undefined });
 
-    const answer = await answerToDelete(api, chatId);
+    const answer = await answerOrLost(api.deleteChat(chatId));
     if (answer.ok || isChatGone(answer.failure)) {
       setQuestionNow(undefined);
       optionsRef.current.onDeleted(chatId);
@@ -83,13 +83,14 @@ export function useChatDeletion(options: ChatDeletionOptions) {
   };
 }
 
-async function answerToDelete(api: Api, chatId: string): Promise<Answer<undefined>> {
+/** The answer to a request of `Api`, also when the request rejects. */
+export async function answerOrLost<Value>(request: Promise<Answer<Value>>): Promise<Answer<Value>> {
   try {
-    return await api.deleteChat(chatId);
+    return await request;
   } catch {
-    // `deleteChat` gives a failure for whatever happens to the request. It rejects only when the
-    // server has answered and the browser refuses its storage, where `allowReloadForLogin` writes.
-    // Without an answer here the question would stay at Deleting and could never be closed.
+    // `Api` gives a failure for whatever happens to a request. It rejects only when the server has
+    // answered and the browser refuses its storage, where `allowReloadForLogin` writes. Without an
+    // answer here what waits for it, such as a question at Deleting, would wait for good.
     return { ok: false, failure: { kind: 'no-connection' } };
   }
 }
@@ -109,8 +110,11 @@ function sentenceFor(failure: Failure, mayBeDeleted: boolean): string {
   return `Not deleted. ${reason}. The chat is still here.`;
 }
 
-/** A gateway's 5xx or 404, or a 2xx that was not read, may hide a delete that was done. */
-function isAnswerLost(failure: Failure) {
+/**
+ * A gateway's 5xx or 404, or a 2xx that was not read, may hide a delete that was done. The server's
+ * own 404 is told apart before this is asked.
+ */
+export function isAnswerLost(failure: Failure) {
   if (failure.kind !== 'refused') return failure.kind === 'no-connection';
   return failure.status < 400 || failure.status === 404 || failure.status >= 500;
 }
