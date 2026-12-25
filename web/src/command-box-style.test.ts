@@ -24,6 +24,12 @@ test('every blank takes up room, and a long line wraps anywhere', () => {
   expect(line).toContain('overflow-wrap: anywhere;');
 });
 
+test('marks stacked on a letter stay off the other lines, and nothing is cut at the sides', () => {
+  const line = declared('.command-box-line');
+  expect(line).toContain('overflow-y: clip;');
+  expect(line).not.toMatch(/overflow(?:-x)?:/);
+});
+
 test('the wrapped rest of a line is set in by 2 characters', () => {
   const line = declared('.command-box-line');
   expect(line).toContain('padding-left: 2ch;');

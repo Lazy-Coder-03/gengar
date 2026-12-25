@@ -87,6 +87,11 @@ const refusedInputs: [name: string, input: unknown][] = [
   ['U+0378', { command: 'ls \u0378' }],
   ['U+FFFF', { command: 'ls \uffff' }],
   ['a lone surrogate', { command: 'ls \ud800' }],
+  ['5 marks on a letter', { command: `ls x${'\u0305'.repeat(5)}` }],
+  ['5 enclosing marks on a letter', { command: `ls x${'\u20dd'.repeat(5)}` }],
+  ['5 marks in the description', { command: 'ls', description: `x${'\u0305'.repeat(5)}` }],
+  ['17 Hangul letters in one', { command: `ls ${'\u1112'.repeat(17)}` }],
+  ['9 Devanagari letters in one', { command: `ls ${'\u0915\u094d'.repeat(8)}\u0915` }],
 ];
 
 describe('an input the gate cannot show whole', () => {
@@ -130,6 +135,10 @@ describe('an input the gate cannot show whole', () => {
       { command: 'ls', description: 'a'.repeat(1_001) },
       '`description` is longer than 1000 characters. Shorten or split it.',
     ],
+    [
+      { command: `ls x${'\u1ab0'.repeat(40)}` },
+      '`command` stacks too many marks or letters in one place, which the page does not show clearly. Use fewer of them.',
+    ],
   ])('the refusal of a text says what to change: %#', async (input, problem) => {
     expect(await open().gate.before({ callId, input })).toStrictEqual({
       verdict: 'refuse',
@@ -148,6 +157,14 @@ describe('an input the gate cannot show whole', () => {
     ['all three members', { command: 'ls', description: 'List files', timeout: 1000 }],
     ['a newline and a tab', { command: 'ls\n\techo done' }],
     ['a letter outside ASCII', { command: 'echo caf\u00e9 \u{1F96C}' }],
+    ['4 marks on a letter', { command: `ls x${'\u0305'.repeat(4)}` }],
+    ['16 Hangul letters in one', { command: `ls ${'\u1112'.repeat(16)}` }],
+    ['a Vietnamese name in single marks', { command: `ls ${'Tiếng Việt'.normalize('NFD')}` }],
+    ['a Hebrew name with points', { command: 'ls \u05e9\u05c1\u05b8\u05dc\u05d5\u05b9\u05dd' }],
+    ['a Thai name', { command: 'ls ที่นี่' }],
+    ['a Burmese word with 5 marks, 3 of them beside the letter', { command: 'ls မြွှောက်' }],
+    ['a Hindi name', { command: 'ls स्वास्थ्य' }],
+    ['a Korean name in single letters', { command: `ls ${'한국어'.normalize('NFD')}` }],
     ['a command of 10,000 characters', { command: 'a'.repeat(10_000) }],
     ['a description of 1,000 characters', { command: 'ls', description: 'a'.repeat(1_000) }],
   ])('%s: accepted', async (_name, input) => {
