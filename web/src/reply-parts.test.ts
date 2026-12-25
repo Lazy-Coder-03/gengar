@@ -197,6 +197,12 @@ test('cards stand in the order of the text, and at one place in the order of the
   expect(shown(reply('abcd', steps, commands))).toEqual(['a', '[7]', 'bc', '[9]', '[8]', 'd']);
 });
 
+test('cards whose steps began at different places keep that order over blanks', () => {
+  const steps = [step('4', 3), step('5', 5), step('6', 5, '4')];
+  const commands = [command('1', '5'), command('2', '6')];
+  expect(shown(reply('Go.\n\n', steps, commands))).toEqual(['Go.', '<4>', '[2]', '[1]']);
+});
+
 test('a card asked for under a subagent stands after the line of the outermost step', () => {
   const steps = [step('4', 1), step('5', 2, '4'), step('6', 3, '5')];
   expect(shown(reply('abcd', steps, [command('1', '6')]))).toEqual(['a', '<4>', '[1]', 'bcd']);

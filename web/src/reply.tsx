@@ -4,7 +4,12 @@ import { CommandCard } from './command-card.tsx';
 import { cardKind, waitingCommands } from './command-card-state.ts';
 import { DecidedCommand } from './decided-command.tsx';
 import { ReplyStatus } from './messages.tsx';
-import { mostParsingWork, parsingWork, ReplyMarkdown } from './reply-markdown.tsx';
+import {
+  type FormattingWork,
+  formattingWork,
+  mostParsingWork,
+  ReplyMarkdown,
+} from './reply-markdown.tsx';
 import { findToolCall, type ReplyPart, replyParts } from './reply-parts.ts';
 import { StepLine } from './step-line.tsx';
 import type { Command, Decision, ShownMessage, ToolCall } from './types.ts';
@@ -41,11 +46,12 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
   const allowedStepIds = stepsOfAllowedCommands(chat.messages);
   const parts = replyParts(message, { allowedStepIds, runEnds: new Set() });
   const textParts = parts.filter((part) => part.kind === 'text');
-  const readLength = useWholeLength(message, textParts.at(-1)?.start ?? 0);
-  const plainKeys = slowPartsOverLimit(textParts);
+  const lastText = textParts.at(-1);
+  const readLength = useWholeLength(message, lastText?.start ?? 0);
+  const plainKeys = usePlainParts(textParts);
   const stepsUnder = countStepsUnder(message.toolCalls);
   const endsWithStepLine = parts.at(-1)?.kind === 'steps';
-  const [hasWords, setHasWords] = useState(false);
+  const { hasWords, tellShown } = useHasWords(parts, lastText?.key);
   const isRunning = status === 'running';
   const isCutShort = isRunning && (connectionLost || chat.phase === 'stopping');
   // Only a reply that ends by itself lets its last words flow.
@@ -71,15 +77,7 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
         const isPlain = plainKeys.has(part.key);
         // Text that something follows is whole at once, so no word comes above a card or a line.
         if (index < parts.length - 1) {
-          return (
-            <ReplyMarkdown
-              key={part.key}
-              text={part.text}
-              isPlain={isPlain}
-              endsAtOnce
-              onShown={setHasWords}
-            />
-          );
+          return <ReplyMarkdown key={part.key} text={part.text} isPlain={isPlain} endsAtOnce />;
         }
         return (
           <ReplyMarkdown
@@ -89,7 +87,7 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
             readLength={Math.max(0, readLength - part.start)}
             isArriving={isRunning}
             endsAtOnce={endsAtOnce}
-            onShown={setHasWords}
+            onShown={tellShown}
           />
         );
       })}
@@ -139,23 +137,59 @@ function countStepsUnder(toolCalls: ToolCall[]): Map<string, number> {
   return counts;
 }
 
+type KnownPart = { text: string; work: FormattingWork; isPlain: boolean };
+
 /**
- * The parts that take the reply over the limit of one text. Only slow parts are added up, so a
- * reply of many ordinary ones keeps its look.
+ * The text parts that take the reply over a limit, by their keys. A text counts only when it takes
+ * a good part of the limit by itself, so a reply of many ordinary ones keeps its look. The sums go
+ * from top to bottom, so a part turns no other plain above it.
  */
-function slowPartsOverLimit(textParts: Extract<ReplyPart, { kind: 'text' }>[]): Set<string> {
-  const keys = new Set<string>();
-  let sum = 0;
-  for (const [index, { key, text }] of textParts.entries()) {
-    const isLast = index === textParts.length - 1;
-    // Alone it checks itself, and it may do so with marks that are not closed yet.
-    if (isLast && sum === 0) break;
-    const work = parsingWork(text);
-    if (work <= mostParsingWork / 4) continue;
-    if (sum + work > mostParsingWork) keys.add(key);
-    sum += work;
+function usePlainParts(textParts: Extract<ReplyPart, { kind: 'text' }>[]): Set<string> {
+  // One entry for each part, since working all of them out for each new word would take too long.
+  const [knownParts] = useState(() => new Map<string, KnownPart>());
+  const plainKeys = new Set<string>();
+  // A text that has the reply to itself checks itself.
+  if (textParts.length < 2) return plainKeys;
+
+  let slowWork = 0;
+  let countedWork = 0;
+  for (const { key, text } of textParts) {
+    const known = knownParts.get(key);
+    const work = known?.text === text ? known.work : formattingWork(text);
+    // What is plain stays so while it grows, or when a step cuts it.
+    let isPlain = known?.isPlain === true && isBeginningOfOther(known.text, text);
+    if (work.parsing > mostParsingWork / 4) {
+      // The first one checks itself, and may do so with marks that are not closed yet.
+      if (slowWork > 0 && slowWork + work.parsing > mostParsingWork) isPlain = true;
+      slowWork += work.parsing;
+    }
+    if (work.withTables > mostParsingWork / 30) {
+      if (countedWork + work.withTables > 2 * mostParsingWork) isPlain = true;
+      countedWork += work.withTables;
+    }
+    knownParts.set(key, { text, work, isPlain });
+    if (isPlain) plainKeys.add(key);
   }
-  return keys;
+  return plainKeys;
+}
+
+function isBeginningOfOther(one: string, other: string): boolean {
+  return one.startsWith(other) || other.startsWith(one);
+}
+
+/**
+ * Whether the text that flows has a word on screen. All of a text that something follows is there at
+ * once. `tellShown` is for the last text alone.
+ */
+function useHasWords(parts: ReplyPart[], lastTextKey: string | undefined) {
+  const [told, setTold] = useState<{ key: string | undefined; hasText: boolean }>();
+  const tellShown = useCallback(
+    (hasText: boolean) => setTold({ key: lastTextKey, hasText }),
+    [lastTextKey],
+  );
+  const isFollowed = lastTextKey !== undefined && parts.at(-1)?.key !== lastTextKey;
+  const hasWords = isFollowed || (told?.key === lastTextKey && told?.hasText === true);
+  return { hasWords, tellShown };
 }
 
 /** A short reply can end before its first word is on screen. One of marks alone never shows a word. */

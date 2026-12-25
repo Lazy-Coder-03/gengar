@@ -324,7 +324,7 @@ test('a step does not make shown words flow again', () => {
   // The text after the step comes with it, and flows from where it starts.
   const after = step('4', 21, 'done');
   rerender(show('I look around first. Then I write.', [after]));
-  expect(shownParts()).toEqual(['I look around first.', 'Ran a command', '']);
+  expect(shownParts()).toEqual(['I look around first.', 'Ran a command', '', 'Working']);
   letWordsFlow();
   expect(shownParts()).toEqual(['I look around first.', 'Ran a command', 'Then I write.']);
 
@@ -335,6 +335,81 @@ test('a step does not make shown words flow again', () => {
   expect(shownParts()).toEqual([...cut, 'I write.']);
   letWordsFlow();
   expect(shownParts()).toEqual([...cut, 'I write. And I end.']);
+});
+
+test.each<[string, Partial<ShownMessage>, string]>([
+  ['a step', { toolCalls: [step('4', 6, 'done')] }, 'Ran a command'],
+  [
+    'a card',
+    { toolCalls: [step('4', 6)], commands: [command('5', { askedByToolCallId: '4' })] },
+    ASKS,
+  ],
+])('the row stays after %s until the next text has a word on screen', (_, changes, between) => {
+  const show = (text: string, status: ShownMessage['status'], chat: Partial<ReplyChat> = {}) =>
+    page([reply(text, { ...changes, status, readLength: 6 })], { phase: 'running', ...chat });
+  const waiting = ['First.', between, '', 'Working'];
+  const { rerender } = render(show('First.', 'running'));
+  expect(shownParts()).toEqual(['First.', between, 'Working']);
+  rerender(show('First.Then', 'running'));
+  expect(shownParts()).toEqual(waiting);
+  // One word alone waits for what follows it.
+  wait(200);
+  expect(shownParts()).toEqual(waiting);
+  const row = document.querySelector('.working-line');
+  letWordsFlow();
+  expect(shownParts()).toEqual(['First.', between, 'Then']);
+  expect(row?.isConnected).toBe(false);
+  for (const text of ['First.Then I', 'First.Then I end. It is done.']) {
+    rerender(show(text, 'running'));
+    for (let looks = 0; looks < 40; looks += 1) {
+      expect(document.querySelector('.working-line')).toBeNull();
+      wait(20);
+    }
+  }
+});
+
+test('no row waits below words when a text is the last one again', () => {
+  const steps = { toolCalls: [step('4', 6, 'done')], status: 'running' as const };
+  const first = reply('First.', { status: 'running' });
+  const { rerender } = render(page([first], { phase: 'running' }));
+  rerender(page([reply('First.Then.', steps)], { phase: 'running' }));
+  letWordsFlow();
+  expect(shownParts()).toEqual(['First.', 'Ran a command', 'Then.']);
+  rerender(page([first], { phase: 'running' }));
+  expect(shownParts()).toEqual(['First.']);
+});
+
+test('the row that waits for a word goes with Stop and a failure, and stands still offline', () => {
+  const show = (text: string, status: ShownMessage['status'], chat: Partial<ReplyChat> = {}) =>
+    page([reply(text, { toolCalls: [step('4', 6, 'done')], status, readLength: 6 })], {
+      phase: 'running',
+      ...chat,
+    });
+  const waiting = () => {
+    const view = render(show('First.', 'running'));
+    view.rerender(show('First.Then', 'running'));
+    expect(shownParts().at(-1)).toBe('Working');
+    return view;
+  };
+  const stopped = waiting();
+  stopped.rerender(show('First.Then', 'stopped', { phase: 'idle' }));
+  expect(shownParts()).toEqual(['First.', 'Ran a command', 'Then', 'Stopped']);
+  stopped.unmount();
+  const failed = waiting();
+  failed.rerender(show('First.Then', 'failed', { phase: 'idle' }));
+  expect(shownParts().slice(2)).toEqual(['Then', 'The reply broke off.']);
+  failed.unmount();
+  const offline = waiting();
+  offline.rerender(show('First.Then', 'running', { connectionLost: true }));
+  expect(shownParts()[2]).toBe('Then');
+  expect(document.querySelector('.working-line')?.getAttribute('data-still')).toBe('true');
+  offline.unmount();
+  // A reply that ends by itself keeps the row until its last word shows.
+  const done = waiting();
+  done.rerender(show('First.Then', 'done', { phase: 'idle' }));
+  expect(shownParts()).toEqual(['First.', 'Ran a command', '', 'Working']);
+  letWordsFlow();
+  expect(shownParts()).toEqual(['First.', 'Ran a command', 'Then']);
 });
 
 test('text that a step follows is whole at once', () => {

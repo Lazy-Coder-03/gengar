@@ -1,4 +1,5 @@
 import { hasWords } from './command-card-state.ts';
+import { withCodes } from './shown-characters.ts';
 import type { ToolCall } from './types.ts';
 
 type KnownKind =
@@ -15,7 +16,7 @@ type KindWords = {
   done: [string, string];
   nouns: [string, string];
   one: string; // what "failed" or "was cut off" is said of
-  alone: string;
+  capitalisedNoun: string;
 };
 
 const KNOWN_WORDS: Record<KnownKind, KindWords> = {
@@ -24,49 +25,49 @@ const KNOWN_WORDS: Record<KnownKind, KindWords> = {
     done: ['Ran a command', 'Ran {n} commands'],
     nouns: ['command', 'commands'],
     one: 'A command',
-    alone: 'Command',
+    capitalisedNoun: 'Command',
   },
   read: {
     running: ['Reading a file', 'Reading {n} files'],
     done: ['Read a file', 'Read {n} files'],
     nouns: ['read', 'reads'],
     one: 'A read',
-    alone: 'Read',
+    capitalisedNoun: 'Read',
   },
   write: {
     running: ['Changing a file', 'Making {n} file changes'],
     done: ['Changed a file', 'Made {n} file changes'],
     nouns: ['file change', 'file changes'],
     one: 'A file change',
-    alone: 'File change',
+    capitalisedNoun: 'File change',
   },
   'file-search': {
     running: ['Searching files', 'Searching files {n} times'],
     done: ['Searched files', 'Searched files {n} times'],
     nouns: ['file search', 'file searches'],
     one: 'A file search',
-    alone: 'File search',
+    capitalisedNoun: 'File search',
   },
   'web-search': {
     running: ['Searching the web', 'Searching the web {n} times'],
     done: ['Searched the web', 'Searched the web {n} times'],
     nouns: ['web search', 'web searches'],
     one: 'A web search',
-    alone: 'Web search',
+    capitalisedNoun: 'Web search',
   },
   'web-page': {
     running: ['Reading a web page', 'Reading {n} web pages'],
     done: ['Read a web page', 'Read {n} web pages'],
     nouns: ['web page', 'web pages'],
     one: 'A web page',
-    alone: 'Web page',
+    capitalisedNoun: 'Web page',
   },
   subagent: {
     running: ['A subagent is working', '{n} subagents are working'],
     done: ['A subagent did a task', 'Subagents did {n} tasks'],
     nouns: ['subagent task', 'subagent tasks'],
     one: 'A subagent task',
-    alone: 'Subagent task',
+    capitalisedNoun: 'Subagent task',
   },
 };
 
@@ -75,7 +76,7 @@ const OTHER_TOOL_WORDS: KindWords = {
   done: ['Used {tool}', 'Used {tool} {n} times'],
   nouns: ['use of {tool}', 'uses of {tool}'],
   one: '{tool}',
-  alone: '{tool}',
+  capitalisedNoun: '{tool}',
 };
 
 // Maps, so that a status such as `constructor` finds nothing.
@@ -175,7 +176,7 @@ export function lineWords(
   if (status === 'done') return filled(words.done[form], count, name);
   if (count === 1) {
     const ended = ENDED_WORDS.get(first.status);
-    return filled(ended ? `${words.one} ${ended}` : words.alone, count, name);
+    return filled(ended ? `${words.one} ${ended}` : words.capitalisedNoun, count, name);
   }
   const counted = countedStatuses(steps, COUNTED_STATUSES);
   return filled(`{n} ${words.nouns[1]}${counted}`, count, name);
@@ -206,7 +207,7 @@ function filled(phrase: string, count: number, name: string): LineWords {
 function shownToolName(name: string): string {
   const connector = /^mcp__(.+?)__(.+)$/s.exec(name);
   const written = connector ? `${connector[1]}: ${connector[2]?.replaceAll('_', ' ')}` : name;
-  return cutAfter(written, TOOL_NAME_SHOWN);
+  return cutAfter(withCodes(written), TOOL_NAME_SHOWN);
 }
 
 // Counted in characters, so that no emoji is cut in half.
@@ -242,7 +243,7 @@ export function stepSubject(step: ToolCall): { text: string; isFromAgent: boolea
     const sought = textMember(input, kind === 'file-search' ? 'pattern' : 'query');
     if (!hasWords(sought)) return noun(kind);
     // Two characters are kept for the quotes, so that a cut keeps the closing one.
-    return fromAgent(`“${atMost(onOneLine(sought), SUBJECT_LENGTH - 2)}”`);
+    return fromAgent(`“${atMost(withCodes(onOneLine(sought)), SUBJECT_LENGTH - 2)}”`);
   }
 
   const subject = subjectOfInput(kind, input);
@@ -280,7 +281,7 @@ function hostOf(address: string | undefined): string | undefined {
 }
 
 function fromAgent(text: string) {
-  return { text: atMost(onOneLine(text), SUBJECT_LENGTH), isFromAgent: true };
+  return { text: atMost(withCodes(onOneLine(text)), SUBJECT_LENGTH), isFromAgent: true };
 }
 
 // The … of a cut counts towards the length.
@@ -290,7 +291,7 @@ function atMost(text: string, length: number): string {
 }
 
 function noun(kind: KnownKind) {
-  return { text: KNOWN_WORDS[kind].alone, isFromAgent: false };
+  return { text: KNOWN_WORDS[kind].capitalisedNoun, isFromAgent: false };
 }
 
 function onOneLine(text: string): string {

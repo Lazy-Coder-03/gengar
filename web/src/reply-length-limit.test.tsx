@@ -322,8 +322,8 @@ const emptyReply: ShownMessage = {
   commands: [],
 };
 
-/** A reply of these texts with a step between each. */
-function renderReplyOf(texts: string[]): HTMLElement[] {
+/** A reply of these texts with a step after each. */
+function replyOf(texts: string[]): ShownMessage {
   let text = '';
   const toolCalls: ShownMessage['toolCalls'] = [];
   for (const [index, part] of texts.entries()) {
@@ -340,8 +340,15 @@ function renderReplyOf(texts: string[]): HTMLElement[] {
       isResultCut: false,
     });
   }
-  const message: ShownMessage = { ...emptyReply, text, readLength: text.length, toolCalls };
-  const { container } = render(<Reply message={message} chat={chat} onNewChat={() => {}} />);
+  return { ...emptyReply, text, readLength: text.length, toolCalls };
+}
+
+function replyView(message: ShownMessage) {
+  return <Reply message={message} chat={chat} onNewChat={() => {}} />;
+}
+
+function renderReplyOf(texts: string[]): HTMLElement[] {
+  const { container } = render(replyView(replyOf(texts)));
   const parts = [...container.querySelectorAll<HTMLElement>('.reply-markdown')];
   expect(parts).toHaveLength(texts.length);
   return parts;
@@ -378,7 +385,7 @@ test('the sum of slow parts has the same limit as one part', () => {
 test('the only text of a running reply counts as it is handed to the parser', () => {
   const text = `${'ab '.repeat(1997)}[a](https://example.com/abcdefgh`;
   const message: ShownMessage = { ...emptyReply, text, readLength: text.length, status: 'running' };
-  const { container } = render(<Reply message={message} chat={chat} onNewChat={() => {}} />);
+  const { container } = render(replyView(message));
   expect(container.querySelector('.reply-markdown-note')).toBeNull();
   expect(parsedTexts().map((parsed) => parsed?.length)).toEqual([5994]);
 });
@@ -396,4 +403,74 @@ test('ordinary parts are never counted', () => {
   expect(renderReplyOf(underQuarter).some(isPlain)).toBe(false);
   const overQuarter = Array<string>(5).fill(words(2999));
   expect(renderReplyOf(overQuarter).map(isPlain)).toEqual([false, false, false, true, true]);
+});
+
+test('the last text after others counts as it is handed to the parser', () => {
+  const text = `Go.${'ab '.repeat(1997)}[a](https://example.com/abcdefgh`;
+  const toolCalls = replyOf(['Go.']).toolCalls;
+  const message: ShownMessage = { ...emptyReply, text, readLength: text.length, toolCalls };
+  const { container } = render(replyView({ ...message, status: 'running' }));
+  expect(container.querySelector('.reply-markdown-note')).toBeNull();
+});
+
+test('300 ordinary parts of 1,000 characters stay formatted', () => {
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  expect(renderReplyOf(Array<string>(300).fill(words(1000))).some(isPlain)).toBe(false);
+});
+
+test('parts under a quarter of the limit add up to twice the limit', () => {
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  // Each is 8,995,004, so eight are under 72,000,000 and nine are over it.
+  const parts = renderReplyOf([...Array<string>(9).fill(words(2998)), 'Then.', words(1200)]);
+  expect(parts.map(isPlain)).toEqual([...Array<boolean>(8).fill(false), true, false, true]);
+  // 1,092 characters are just under a thirtieth of the limit, and 1,093 just over it.
+  expect(renderReplyOf(Array<string>(70).fill(words(1092))).some(isPlain)).toBe(false);
+  const over = renderReplyOf(Array<string>(70).fill(words(1093))).map(isPlain);
+  expect(over.indexOf(true)).toBe(59);
+});
+
+test('the cells of tables add up with the rest', () => {
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  const table = `${'|a'.repeat(50)}|\n${'|-'.repeat(50)}|\n${'|\n'.repeat(97)}`;
+  const plain = renderReplyOf(Array<string>(40).fill(table)).map(isPlain);
+  const first = plain.indexOf(true);
+  expect(first).toBeGreaterThanOrEqual(20);
+  expect(plain.slice(first)).not.toContain(false);
+  // An ordinary table is not counted.
+  const small = `| Bed | Plant |\n|---|---|\n${'| north | leeks |\n'.repeat(20)}`;
+  expect(renderReplyOf(Array<string>(300).fill(small)).some(isPlain)).toBe(false);
+});
+
+test('in a growing reply no part changes its look but the last, which turns plain once', () => {
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  const texts = [words(4241), 'Then.', words(4600)];
+  const whole = replyOf(texts);
+  const start = whole.toolCalls[1]?.textPosition ?? 0;
+  const show = (text: string, toolCalls = whole.toolCalls.slice(0, 2)) =>
+    replyView({ ...whole, text, readLength: text.length, toolCalls, status: 'running' });
+  const { container, rerender } = render(show(whole.text.slice(0, start)));
+  const looks: string[] = [];
+  for (let end = start + 100; end <= whole.text.length; end += 100) {
+    rerender(show(whole.text.slice(0, end)));
+    const parts = [...container.querySelectorAll<HTMLElement>('.reply-markdown')];
+    looks.push(parts.map((part) => (isPlain(part) ? 'p' : 'f')).join(''));
+  }
+  expect([...new Set(looks)]).toEqual(['fff', 'ffp']);
+  // A step known late cuts the plain part, and what is left of it keeps its look.
+  const late = { ...whole.toolCalls[0], id: '9', textPosition: start + 2000 };
+  rerender(show(whole.text, [...whole.toolCalls.slice(0, 2), late as (typeof whole.toolCalls)[0]]));
+  const parts = [...container.querySelectorAll<HTMLElement>('.reply-markdown')];
+  expect(parts.map(isPlain)).toEqual([false, false, true, false]);
+});
+
+test('the work of a text is worked out once while others arrive', () => {
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  const whole = replyOf(['One bed.', 'Two beds.', 'Three beds.']);
+  const show = (text: string) => replyView({ ...whole, text, readLength: text.length });
+  const { rerender } = render(show(whole.text));
+  vi.mocked(markdownPieces).mockClear();
+  rerender(show(`${whole.text}And`));
+  rerender(show(`${whole.text}And more`));
+  const cut = new Set(vi.mocked(markdownPieces).mock.calls.map(([text]) => text));
+  expect(cut).toEqual(new Set(['And', 'And more']));
 });

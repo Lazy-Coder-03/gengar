@@ -26,6 +26,7 @@ const mostTableCells = 5000;
 export const mostParsingWork = 6000 ** 2;
 // Each piece takes time to draw, however short it is.
 const workOfOnePiece = 7000;
+const workOfOneCell = 600;
 
 const InsideLink = createContext(false);
 
@@ -61,7 +62,7 @@ type ReplyMarkdownProps = {
   endsAtOnce?: boolean;
   /** Formatting it takes too long together with the rest of the reply. */
   isPlain?: boolean;
-  /** Tells when the reply gets its first word on screen, or has none again. */
+  /** Tells when the text gets its first word on screen, or has none again. */
   onShown?: (hasText: boolean) => void;
 };
 
@@ -94,10 +95,15 @@ function useTellShown(text: string, onShown: ReplyMarkdownProps['onShown']) {
   const hadText = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new text changes what is in the box.
   useLayoutEffect(() => {
+    if (!onShown) {
+      // Asked again, it tells anew.
+      hadText.current = false;
+      return;
+    }
     const hasText = (box.current?.textContent ?? '').trim() !== '';
     if (hasText === hadText.current) return;
     hadText.current = hasText;
-    onShown?.(hasText);
+    onShown(hasText);
   }, [text, onShown]);
   return box;
 }
@@ -147,13 +153,22 @@ function Pieces({ text, newFrom, isUnfinished }: NewWords & { isUnfinished: bool
 function piecesToDraw(text: string): string[] {
   const pieces = markdownPieces(text);
   // The limit for tables is for the whole text, so one that may go over it is drawn whole.
-  const mostCells = pieces.reduce((sum, piece) => sum + mostCellsIn(piece), 0);
-  return mostCells > mostTableCells ? [text] : pieces;
+  return mostCellsInAll(pieces) > mostTableCells ? [text] : pieces;
 }
 
-/** How long the parser may take for a text, to be held against `mostParsingWork`. */
-export function parsingWork(text: string): number {
-  return workOf(piecesToDraw(text));
+function mostCellsInAll(pieces: string[]): number {
+  return pieces.reduce((sum, piece) => sum + mostCellsIn(piece), 0);
+}
+
+export type FormattingWork = { parsing: number; withTables: number };
+
+/** How long a text may take to format, to be held against `mostParsingWork`. */
+export function formattingWork(text: string): FormattingWork {
+  const pieces = piecesToDraw(text);
+  const parsing = workOf(pieces);
+  // A text with more cells is never formatted, or has fewer than its lines let expect.
+  const cells = Math.min(mostCellsInAll(pieces), mostTableCells);
+  return { parsing, withTables: parsing + cells * workOfOneCell };
 }
 
 // The parser's time for a text can grow with the square of its length. Fenced code at its start takes

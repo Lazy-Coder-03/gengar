@@ -48,7 +48,7 @@ export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[
     parts.push({ kind: 'command', key: `command-${command.id}`, command });
   }
 
-  // Cards with nothing drawn between them stand in the order of the commands.
+  // Cards at one place stand in the order of the commands.
   function endCards() {
     if (cards.size === 0) return;
     for (const command of commands) if (cards.has(command)) addCard(command);
@@ -57,10 +57,15 @@ export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[
 
   function addTextUpTo(end: number) {
     const piece = text.slice(pieceStart, end);
+    if (piece !== '') endCards();
     if (piece.trim() !== '') {
       endRun();
-      endCards();
-      parts.push({ kind: 'text', key: `text-${textCount}`, text: piece, start: pieceStart });
+      parts.push({
+        kind: 'text',
+        key: `text-${textCount}`,
+        text: ownCopy(piece),
+        start: pieceStart,
+      });
       textCount += 1;
     }
     pieceStart = end;
@@ -128,6 +133,12 @@ function outermostStep(toolCalls: ToolCall[], id: string | null): ToolCall | und
     nextId = step.parentToolCallId;
   }
   return outermost;
+}
+
+// A piece cut out by `slice` keeps the whole text it came from in memory. A drawn part would hold
+// the text as it was at its end, so a long reply would be kept once for each of its steps.
+function ownCopy(piece: string): string {
+  return ` ${piece}`.slice(1);
 }
 
 // An emoji can be two units long, and a cut between them would show neither half.
