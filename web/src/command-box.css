@@ -26,7 +26,7 @@
    Marks stacked on a letter are cut near the line, so they cover no other line. The 4 px keep the
    foot of Burmese and Tibetan vowel signs. */
 .command-box-line {
-  clip-path: inset(-4px -100vmax);
+  clip-path: inset(0 -100vmax -4px);
   padding-left: 2ch;
   text-indent: -2ch;
   unicode-bidi: bidi-override;

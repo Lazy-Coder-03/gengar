@@ -25,8 +25,8 @@ test('every blank takes up room, and a long line wraps anywhere', () => {
 });
 
 // `overflow-y: clip` would cut the foot of Burmese and Tibetan vowel signs. Nothing is cut at the sides.
-test('marks stacked on a letter stay off the other lines of the command', () => {
-  expect(declared('.command-box-line')).toContain('clip-path: inset(-4px -100vmax);');
+test('marks do not reach the line above', () => {
+  expect(declared('.command-box-line')).toContain('clip-path: inset(0 -100vmax -4px);');
 });
 
 test('plain letters lie over the marks of their neighbours, on the colour of the box', () => {
