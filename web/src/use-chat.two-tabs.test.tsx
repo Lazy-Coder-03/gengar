@@ -884,6 +884,7 @@ function waitingCommand(id: string, replyId: string): Command {
     warning: null,
     cannotRunMessage: null,
     canAlwaysAllow: true,
+    isAlwaysAllowed: false,
     explanation: 'Deletes old.txt.',
     usedByToolCallId: null,
     createdAt: '2026-01-05T09:30:00.000Z',

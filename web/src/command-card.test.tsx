@@ -58,6 +58,7 @@ const WAITING: Command = {
   warning: null,
   cannotRunMessage: null,
   canAlwaysAllow: true,
+  isAlwaysAllowed: false,
   explanation: 'It lists the files.',
   usedByToolCallId: null,
   createdAt: '2026-12-25T09:00:00.000Z',

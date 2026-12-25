@@ -45,6 +45,7 @@ export type Command = {
   warning: string | null;
   cannotRunMessage: string | null;
   canAlwaysAllow: boolean;
+  isAlwaysAllowed: boolean; // its text runs without asking, at the moment of the read
   explanation: string | null;
   usedByToolCallId: string | null;
   createdAt: string;

@@ -30,6 +30,7 @@ function command(id: string, askedByToolCallId: string | null, values: Partial<C
     warning: null,
     cannotRunMessage: null,
     canAlwaysAllow: true,
+    isAlwaysAllowed: false,
     explanation: null,
     usedByToolCallId: null,
     createdAt: '2026-01-05T09:30:00.000Z',

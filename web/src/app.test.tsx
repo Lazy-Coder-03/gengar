@@ -4269,6 +4269,7 @@ const waitingCommand: Command = {
   warning: null,
   cannotRunMessage: null,
   canAlwaysAllow: true,
+  isAlwaysAllowed: false,
   explanation: null,
   usedByToolCallId: null,
   createdAt,

@@ -58,6 +58,7 @@ function commandWith(changes: Partial<Command>): Command {
     warning: null,
     cannotRunMessage: null,
     canAlwaysAllow: true,
+    isAlwaysAllowed: false,
     explanation: null,
     usedByToolCallId: 'used',
     createdAt: DECIDED_AT.toISOString(),
