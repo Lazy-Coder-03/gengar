@@ -193,6 +193,7 @@ test.each([
 
 test('steps so far', () => {
   expect(line('Agent', ['running'], 1)).toBe('A subagent is working, 1 step so far');
+  expect(line('Agent', ['running'], 2)).toBe('A subagent is working, 2 steps so far');
   expect(line('Task', ['running'], 12)).toBe('A subagent is working, 12 steps so far');
   expect(line('Agent', ['done'], 3)).toBe('A subagent did a task');
   expect(line('Agent', ['running', 'running'], 3)).toBe('2 subagents are working');
@@ -219,6 +220,9 @@ test('a tool’s name is shown apart', () => {
 
 test('only a connector’s tool gets blanks', () => {
   expect(line('mcp__gmail__send_message', ['done'])).toBe('Used [gmail: send message]');
+  expect(line('mcp__gmail__send_a_message', ['done'])).toBe('Used [gmail: send a message]');
+  // The server's name ends at the first two underscores.
+  expect(line('mcp__files__read__all', ['done'])).toBe('Used [files: read  all]');
   expect(line('mcp__claude_ai_Gmail__send', ['done'])).toBe('Used [claude_ai_Gmail: send]');
   expect(line('The_command_you_allowed', ['failed'])).toBe('[The_command_you_allowed] failed');
   expect(line('mcp__gmail', ['done'])).toBe('Used [mcp__gmail]');
@@ -340,6 +344,10 @@ test('what is shown of an input', () => {
     agentNote: 'List',
   });
   expect(shownInput('Bash', { command: 'ls' })).toEqual({ label: 'Command', text: 'ls' });
+  expect(shownInput('Bash', { command: 'ls', description: ' ' })).toEqual({
+    label: 'Command',
+    text: 'ls',
+  });
   expect(shownInput('Read', { file_path: '/a/b/c' })).toEqual({ label: 'File', text: '/a/b/c' });
   expect(shownInput('Grep', { pattern: 'x' })).toEqual({ label: 'Search', text: 'x' });
   expect(shownInput('WebSearch', { query: 'y' })).toEqual({ label: 'Search', text: 'y' });
