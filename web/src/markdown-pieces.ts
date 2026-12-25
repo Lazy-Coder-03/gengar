@@ -100,6 +100,21 @@ export function markdownPieces(text: string): string[] {
   return pieces;
 }
 
+/** How many characters of a text are the fenced code it begins with, its closing line included. */
+export function openingCodeLength(text: string): number {
+  // The parser ends a line at a carriage return too, so the code could be shorter than found here.
+  if (text.includes('\r')) return 0;
+  const [firstLine = '', ...nextLines] = text.split('\n');
+  const fence = openedFence(firstLine);
+  if (!fence) return 0;
+  let length = firstLine.length;
+  for (const line of nextLines) {
+    length += 1 + line.length;
+    if (closesFence(line, fence)) break;
+  }
+  return length;
+}
+
 // `- - -` begins like a list item.
 function isDivider(line: string): boolean {
   return /^(?:-{3,}|\*{3,}|_{3,})$/.test(line.replace(/[ \t]/g, ''));

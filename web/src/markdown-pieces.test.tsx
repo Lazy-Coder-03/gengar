@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, test, vi } from 'vitest';
-import { markdownPieces } from './markdown-pieces.ts';
+import Markdown from 'react-markdown';
+import { describe, expect, test, vi } from 'vitest';
+import { markdownPieces, openingCodeLength } from './markdown-pieces.ts';
 import { ReplyMarkdown } from './reply-markdown.tsx';
 
 const drawing = vi.hoisted(() => ({ isWhole: false }));
@@ -8,6 +9,7 @@ const drawing = vi.hoisted(() => ({ isWhole: false }));
 vi.mock('./markdown-pieces.ts', async (importOriginal) => {
   const original = await importOriginal<typeof import('./markdown-pieces.ts')>();
   return {
+    ...original,
     markdownPieces: (text: string) => (drawing.isWhole ? [text] : original.markdownPieces(text)),
   };
 });
@@ -105,6 +107,82 @@ test('made-up texts look the same drawn in pieces and drawn whole', () => {
   }
   expect(cutTexts).toBeGreaterThan(150);
 });
+
+describe('the code a text begins with', () => {
+  test.each([
+    ['backticks', '```\none\n```', ''],
+    ['tildes', '~~~js\none\n\ntwo\n~~~', ''],
+    ['words under the closing line', '```\none\n```', '\nwords\n```\nmore'],
+    ['a longer closing run, blanks after it', '  ```\none\n   ````` \t', '\nwords'],
+    ['a fence never closed', '```\none\n\ntwo\n', ''],
+    ['a fence alone', '```', ''],
+    ['a shorter run', '````\none\n```\ntwo', ''],
+    ['a run of the other mark', '```\none\n~~~\ntwo', ''],
+    ['a run with the other mark after it', '```\none\n```~\ntwo', ''],
+    ['a run with a letter after it', '```\none\n```a\ntwo', ''],
+    ['a run indented four spaces', '```\none\n    ```\ntwo', ''],
+  ])('%s', (_, code, rest) => {
+    expect(openingCodeLength(code + rest)).toBe(code.length);
+  });
+
+  test.each([
+    ['a backtick after the opening run', '``` a`b\none\n```'],
+    ['a fence indented four spaces', '    ```\none\n    ```'],
+    ['no fence', 'one\n```\ntwo\n```'],
+    ['nothing', ''],
+    ['a carriage return in the code', '```\none\r\n```'],
+    ['a carriage return after the code', '```\none\n```\ntwo\rthree'],
+  ])('none: %s', (_, text) => {
+    expect(openingCodeLength(text)).toBe(0);
+  });
+});
+
+const fenceLines = [
+  ...['```', '````', '~~~', '~~~~', '```js', '``` a`b', '   ```', '    ```', '\t```'],
+  ...['```~', '~~~`', '``` x', '  ````  ', 'a', '', '> a', '- a', '```\r', 'a\rb', '\uFEFF```'],
+];
+
+test('the code length never passes what the parser reads as code', () => {
+  const pick = numbersFrom(43);
+  let textsWithCode = 0;
+  for (let count = 0; count < 3000; count += 1) {
+    const chosen = Array.from({ length: 1 + pick(8) }, () => fenceLines[pick(fenceLines.length)]);
+    const text = chosen.join('\n');
+    const length = openingCodeLength(text);
+    const parsedLength = parsedCodeLength(text);
+    expect(length, JSON.stringify(text)).toBeLessThanOrEqual(parsedLength);
+    if (!text.includes('\r')) expect(length, JSON.stringify(text)).toBe(parsedLength);
+    if (length > 0) textsWithCode += 1;
+  }
+  expect(textsWithCode).toBeGreaterThan(500);
+});
+
+test.each([
+  ['blank lines', `\`\`\`\n${'\n'.repeat(100_000)}\`\`\``, 100_007],
+  ['lines like a shorter fence', `\`\`\`\`\n${'   ``` \n'.repeat(12_500)}`, 100_005],
+  ['one line of backticks', '`'.repeat(100_000), 100_000],
+  ['lines with the other mark', `\`\`\`\n${'```~\n'.repeat(20_000)}`, 100_004],
+  ['signs beside the opening marks', `~~~${'&a;'.repeat(33_333)}\ncode\n~~~`, 100_011],
+])('the code length is found in time that grows with the length only: %s', (_, text, length) => {
+  const startedAt = performance.now();
+  expect(openingCodeLength(text)).toBe(length);
+  expect(performance.now() - startedAt).toBeLessThan(500);
+});
+
+/** Where the code block at the start of a text ends, as the parser reads it. */
+function parsedCodeLength(text: string): number {
+  type Block = { type: string; position?: { end: { offset?: number } } };
+  let length = 0;
+  function readFirstBlock() {
+    return ({ children: [first] }: { children: Block[] }) => {
+      // Code can also be indented, without a fence.
+      if (first?.type !== 'code' || !/^ {0,3}(?:```|~~~)/.test(text)) return;
+      length = first.position?.end.offset ?? 0;
+    };
+  }
+  renderToStaticMarkup(<Markdown remarkPlugins={[readFirstBlock]}>{text}</Markdown>);
+  return length;
+}
 
 // The same numbers in every run (mulberry32).
 function numbersFrom(seed: number): (below: number) => number {

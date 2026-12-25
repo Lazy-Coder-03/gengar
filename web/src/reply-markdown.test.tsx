@@ -327,7 +327,7 @@ function expectPlainText(reply: HTMLElement, text: string) {
   expect(box?.children).toHaveLength(2);
   expect(box?.firstElementChild?.className).toBe('reply-markdown-note');
   expect(box?.firstElementChild?.textContent).toBe(
-    'This reply is too complex to format, so it is shown as plain text.',
+    'This reply is too long or too complex to format, so it is shown as plain text.',
   );
   expect(box?.lastElementChild?.className).toBe('reply-markdown-plain');
   expect(box?.lastElementChild?.children).toHaveLength(0);
@@ -469,9 +469,18 @@ test('while a reply arrives, only its last part is parsed again', () => {
 });
 
 test('a long run of spaces after a dash is drawn quickly', () => {
+  const line = `a-${' '.repeat(50_000)}b`;
+  const code = `\`\`\`\n${line}\n\`\`\``;
   const startedAt = performance.now();
-  renderReply(`a-${' '.repeat(50_000)}b`);
+  const formatted = renderReply(code);
   expect(performance.now() - startedAt).toBeLessThan(2000);
+  expect(formatted.querySelector('pre')?.textContent).toBe(`${line}\n`);
+  expect(formatted.querySelector('.reply-markdown-note')).toBeNull();
+
+  const plainStartedAt = performance.now();
+  const plain = renderReply(line);
+  expect(performance.now() - plainStartedAt).toBeLessThan(2000);
+  expectPlainText(plain, line);
 });
 
 test('a reply near the limit for tables keeps its elements while more arrives', () => {
