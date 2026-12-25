@@ -224,9 +224,16 @@ test('an answer that is not of this step is not shown', async () => {
   const cut = step('Bash', { command: 'ls' }, { result: 'le', isResultCut: true });
   render(details(cut));
   const { value } = whole({}, 'leeks') as { value: WholeToolCall };
-  const { result: _, ...withoutResult } = value;
-  for (const wrong of [{ ...value, id: '5' }, { ...value, result: 7 }, withoutResult]) {
-    readStep.mockResolvedValueOnce({ ok: true, value: wrong as WholeToolCall });
+  const wrongFields = [
+    { id: '5' },
+    { result: 7 },
+    { result: undefined },
+    { result: null },
+    { input: undefined },
+    { status: undefined },
+  ];
+  for (const wrong of wrongFields) {
+    readStep.mockResolvedValueOnce({ ok: true, value: { ...value, ...wrong } as WholeToolCall });
     await press(button(0));
     expect(parts().slice(-2)).toEqual(['[le]', 'Not loaded. Press Show all to try again.']);
   }
@@ -252,9 +259,12 @@ test('Show all of the result reads again when the read under way is of the step 
   await press(button(1));
   await act(async () => answers[0]?.(whole({ command: 'ls' }, null, 'running')));
   expect(button(1).textContent).toBe('Loading');
-  await act(async () => answers[1]?.(whole({ command: 'ls' }, 'leeks')));
+  // The input of the first answer stays when the second read fails.
+  await act(async () => answers[1]?.({ ok: false, failure: { kind: 'no-connection' } }));
+  expect(parts()).toEqual(['Command', '[ls]', 'Result', '[le]', expect.any(String)]);
+  await press(button(1));
+  await act(async () => answers[2]?.(whole({ command: 'ls' }, 'leeks')));
   expect(parts()).toEqual(['Command', '[ls]', 'Result', '[leeks]']);
-  expect(readStep).toHaveBeenCalledTimes(2);
 });
 
 test('Show all of the input while the step runs, then of the result once it has ended', async () => {

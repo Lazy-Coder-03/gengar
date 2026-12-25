@@ -29,18 +29,23 @@ export function StepDetails({ step, isAlwaysAllowed, readStep }: StepDetailsProp
   const result = wholeResult ?? step.result;
 
   // How things stand when an answer comes, which can be long after the press.
-  const now = useRef({ status: step.status, wantsResult: false });
+  const now = useRef({ step, wantsResult: false });
   useEffect(() => {
-    now.current = { status: step.status, wantsResult: isResultOpen && step.isResultCut };
+    now.current = { step, wantsResult: isResultOpen && step.isResultCut };
   });
 
   async function load() {
     setRead({ isLoading: true, whole: wholeStep });
     let answer = await readStep(step.id);
-    const isOld = answer.ok && answer.value.status !== now.current.status;
-    if (isOld && now.current.wantsResult) answer = await readStep(step.id);
-    if (isOfStep(answer, step.id)) setRead({ isLoading: false, whole: answer.value });
-    else setRead({ isLoading: false, whole: wholeStep, notice: notLoaded(answer) });
+    let known = wholeStep;
+    if (isOfStep(answer, now.current.step)) {
+      // Its input stays when a second read fails.
+      known = answer.value;
+      const isOld = known.status !== now.current.step.status;
+      if (isOld && now.current.wantsResult) answer = await readStep(step.id);
+    }
+    if (isOfStep(answer, now.current.step)) setRead({ isLoading: false, whole: answer.value });
+    else setRead({ isLoading: false, whole: known, notice: notLoaded(answer) });
   }
 
   // One read brings the input and the result.
@@ -131,9 +136,13 @@ function blockState(isOpen: boolean, isMissing: boolean, read: StepRead) {
 
 type GoodAnswer = Extract<Answer<WholeToolCall>, { ok: true }>;
 
-function isOfStep(answer: Answer<WholeToolCall>, stepId: string): answer is GoodAnswer {
-  if (!answer.ok || answer.value.id !== stepId) return false;
-  return answer.value.result === null || typeof answer.value.result === 'string';
+function isOfStep(answer: Answer<WholeToolCall>, step: ToolCall): answer is GoodAnswer {
+  if (!answer.ok || answer.value.id !== step.id) return false;
+  const { input, status, result } = answer.value;
+  if (input === undefined || typeof status !== 'string') return false;
+  // Where a part of the result came with the chat, there is a whole one.
+  if (result === null) return !(step.isResultCut && status === step.status);
+  return typeof result === 'string';
 }
 
 // The server's sentences come without a full stop.

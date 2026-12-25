@@ -67,13 +67,17 @@ export function StepLine(props: StepLineProps) {
 
 type LineButtonProps = { isOpen: boolean; onPress(): void; children: ReactNode };
 
-/** A line that folds gives its focus to the first of its run, which stays and speaks for all. */
+/**
+ * A row that goes gives its focus to the line it was opened from. A line that folds gives it to the
+ * first of its run, which stays and speaks for all.
+ */
 function passFocusOn(button: HTMLButtonElement) {
   // React runs what this returns while the line that goes is still in the page.
   return () => {
     if (document.activeElement !== button) return;
-    const first = button.closest('.reply-steps')?.querySelector<HTMLElement>('.step-line');
-    if (first !== button) first?.focus({ preventScroll: true });
+    const ownLine = button.closest('.step-line-rows')?.previousElementSibling;
+    const next = ownLine ?? button.closest('.reply-steps')?.querySelector('.step-line');
+    if (next !== button) (next as HTMLElement | undefined)?.focus({ preventScroll: true });
   };
 }
 

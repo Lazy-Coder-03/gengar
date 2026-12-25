@@ -155,6 +155,25 @@ test('the focus stays on the line', () => {
   expect(document.activeElement).toBe(line);
 });
 
+test('a focused row that goes gives its focus to its own line', () => {
+  const line = (id: string) => ({
+    key: id,
+    as: 'kind' as const,
+    steps: [step(id, 'Read'), step(`${id}0`, 'Read')],
+  });
+  render(
+    <div className="reply-steps">
+      <OpenedByItsButtons line={line('4')} />
+      <OpenedByItsButtons line={line('5')} />
+    </div>,
+  );
+  const second = screen.getAllByRole('button')[1] as HTMLElement;
+  fireEvent.click(second);
+  screen.getAllByRole('button')[2]?.focus();
+  fireEvent.click(second);
+  expect(document.activeElement).toBe(second);
+});
+
 test('lines and rows are not announced', () => {
   const container = renderLine([step('4', 'Read'), step('5', 'Read')]);
   fireEvent.click(screen.getByRole('button'));
