@@ -265,6 +265,30 @@ test('the empty list says so', async () => {
   expect(screen.queryByRole('list')).toBeNull();
 });
 
+test('an empty list that is read again says nothing until the answer', async () => {
+  const { container, read, answerRead } = await setUpWith();
+  read();
+  expect(screen.queryByText(INTRODUCTION)).toBeNull();
+  expect(screen.queryByText('No command is always allowed.')).toBeNull();
+  pass(300);
+  expect(skeletonRows(container)).toBe(5);
+  read();
+  expect(screen.queryByText(INTRODUCTION)).toBeNull();
+  await answerRead(2, listOf(newest));
+  expect(screen.getByText(INTRODUCTION)).toBeDefined();
+});
+
+test('a list emptied while it is read says nothing, and after a failed read it is not known', async () => {
+  const { read, answerRead, answerRemoval } = await setUpWith(newest);
+  fireEvent.click(button('Remove rm three.txt'));
+  read();
+  await answerRemoval(0, done);
+  expect(screen.queryByText(INTRODUCTION)).toBeNull();
+  await answerRead(1, noConnection);
+  read();
+  expect(screen.getByText(INTRODUCTION)).toBeDefined();
+});
+
 test('a list that did not load can be tried again', async () => {
   const { read, answerRead } = await setUpWith(newest);
   read();

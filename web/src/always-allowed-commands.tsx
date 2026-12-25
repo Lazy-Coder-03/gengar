@@ -1,4 +1,12 @@
-import { type RefObject, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter, LoadFailure, SkeletonRows, shownDate } from './chat-list-rows.tsx';
 import { CommandBox } from './command-box.tsx';
@@ -110,6 +118,8 @@ type AlwaysAllowedCommandsProps = {
   isReloading: boolean;
   backRef: RefObject<HTMLButtonElement | null>;
   onBack(): void;
+  // What else the panel tells a screen reader. It stands inside, or the drawer could scroll to it.
+  children?: ReactNode;
 };
 
 /** What runs without asking, in the place of the chat list, and the way to take it back. */
@@ -181,7 +191,7 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
         Always allowed commands
       </h2>
       <div className="always-allowed-commands-box">
-        {(isLoading || entries.length > 0) && (
+        {((isLoading && !list.isKnownEmpty) || entries.length > 0) && (
           <p className="always-allowed-commands-introduction">
             These run without asking, in every chat.
           </p>
@@ -220,6 +230,7 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
       <p className="visually-hidden" role="status">
         {isSpoken && <span key={said.count}>{said.words}</span>}
       </p>
+      {props.children}
     </section>
   );
 }

@@ -110,6 +110,18 @@ test('Back and the heading stay while the list scrolls', async ({ page }) => {
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(entry(page, 0)).not.toBeInViewport();
   expect([await placeOf(back), await placeOf(heading)]).toEqual(before);
+
+  await heading.hover();
+  await page.mouse.wheel(0, 200);
+  const outside = await view(page).evaluate((panel) => {
+    const around: number[] = [];
+    for (let part = panel.parentElement; part; part = part.parentElement) {
+      around.push(part.scrollHeight - part.clientHeight, part.scrollWidth - part.clientWidth);
+    }
+    return around;
+  });
+  expect(outside, 'only the list scrolls').toEqual(outside.map(() => 0));
+  expect([await placeOf(back), await placeOf(heading)]).toEqual(before);
 });
 
 /** Presses where the button stood, whatever stands there now. */

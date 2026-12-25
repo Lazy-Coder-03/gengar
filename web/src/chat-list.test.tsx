@@ -21,6 +21,7 @@ const soup = chat('3', 'A soup for six', new Date(2025, 11, 24, 12, 0));
 const noAlwaysAllowedCommands: AlwaysAllowedList = {
   status: 'loaded',
   commands: [],
+  isKnownEmpty: true,
   removals: {},
   said: { words: '', count: 0 },
   read: async () => {},
@@ -399,7 +400,6 @@ test.each(['Archived', 'Always allowed commands'])(
   },
 );
 
-// Its own line, because the view has one that speaks of its entries only.
 test('the always allowed view tells how an archive asked before it was opened ended', async () => {
   const server = fakeServer();
   fakeModalDialog();
@@ -410,6 +410,9 @@ test('the always allowed view tells how an archive asked before it was opened en
   view.rerender(<LiveList api={server.api} view="always-allowed" />);
   await server.answer(0);
   expect(said()).toBe('Archived');
+  // Outside the panel an unseen line would give the drawer something to scroll.
+  const panel = screen.getByRole('region', { name: 'Always allowed commands' });
+  expect(within(panel).getAllByRole('status')).toHaveLength(screen.getAllByRole('status').length);
 });
 
 // jsdom has no modal dialog: these do what the browser does that the drawer relies on.

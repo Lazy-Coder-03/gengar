@@ -157,16 +157,15 @@ export function ChatList(props: ChatListProps) {
 
   if (props.view === 'always-allowed') {
     return (
-      <>
-        <AlwaysAllowedCommands
-          list={props.alwaysAllowedCommands}
-          isReloading={props.isReloading}
-          backRef={backRef}
-          onBack={showChats}
-        />
+      <AlwaysAllowedCommands
+        list={props.alwaysAllowedCommands}
+        isReloading={props.isReloading}
+        backRef={backRef}
+        onBack={showChats}
+      >
         {/* A move asked for in the main list can end while this view is open. */}
         {statusLine}
-      </>
+      </AlwaysAllowedCommands>
     );
   }
 

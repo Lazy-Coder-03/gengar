@@ -1371,10 +1371,10 @@ function menuButton() {
 }
 
 /** Opens the menu of the chat on screen and lets the moment pass in which no press counts. */
-async function openMenu() {
+async function openMenu(waitForPresses = waitForButton) {
   hasOpenedMenu = true;
   await press(menuButton());
-  await waitForButton();
+  await waitForPresses();
   return within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
 }
 
@@ -1784,14 +1784,18 @@ function rowMenu(drawer: ReturnType<typeof within>, name: string) {
 }
 
 /** Archives a chat through the menu of its row. */
-async function archiveFromRow(list: ReturnType<typeof within>, name: string) {
+async function archiveFromRow(
+  list: ReturnType<typeof within>,
+  name: string,
+  waitForPresses = waitForButton,
+) {
   hasOpenedMenu = true;
   await press(rowMenu(list, name));
-  await waitForButton();
+  await waitForPresses();
   const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
   await press(menu.getByRole('button', { name: 'Archive' }));
   // For a moment after the menu closed no press counts, and Undo waits as long.
-  await waitForButton();
+  await waitForPresses();
 }
 
 function column() {
@@ -3014,15 +3018,15 @@ function isToldInQuestion(sentence: string) {
 }
 
 /** Presses Delete in the bar's menu. For a moment after the question opened no press counts. */
-async function askToDelete() {
-  const menu = await openMenu();
+async function askToDelete(waitForPresses = waitForButton) {
+  const menu = await openMenu(waitForPresses);
   await press(menu.getByRole('button', { name: 'Delete' }));
-  await waitForButton();
+  await waitForPresses();
 }
 
 /** Delete takes a press only after it has stood still for 800 ms. */
-async function pressDeleteInQuestion() {
-  await wait(850);
+async function pressDeleteInQuestion(waitForDelete = () => wait(850)) {
+  await waitForDelete();
   await press(question().getByRole('button', { name: 'Delete' }));
 }
 
@@ -4621,6 +4625,19 @@ const alreadyRemoved: Answer<never> = {
   },
 };
 
+/** A clock that the test moves. A press has a time of the real one, which says nothing here. */
+function holdClock() {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(Number.POSITIVE_INFINITY);
+}
+
+/** Longer than any time in which no press counts, in short parts as in `wait`. */
+async function passTime() {
+  for (let part = 0; part < 20; part += 1) {
+    await act(async () => void vi.advanceTimersByTime(50));
+  }
+}
+
 /** From now on the server lists these texts, the last as the newest. */
 function alwaysAllow(...texts: string[]) {
   const entries = texts.map((command) => ({ id: `id of ${command}`, command, createdAt }));
@@ -4647,7 +4664,8 @@ async function removeEntry(list: List, text: string) {
 /** What the view's own line says to a screen reader. */
 function saidOfRemovals(list: List) {
   const view = list.getByRole('region', { name: ALWAYS_ALLOWED });
-  return within(view).getByRole('status').textContent;
+  // The other line in the view tells how a move in the chat list ended.
+  return within(view).getAllByRole('status')[0]?.textContent;
 }
 
 test('the way into the always allowed view and back', async () => {
@@ -4685,11 +4703,12 @@ test('the column keeps the always allowed view until Back', async () => {
 });
 
 test('Undo rows end as the always allowed view opens, and a failure behind it waits', async () => {
+  holdClock();
   isDesktop = true;
   await openPage('/chats/1');
-  await archiveFromRow(column(), 'Repot the fern');
+  await archiveFromRow(column(), 'Repot the fern', passTime);
   const answer = holdArchive();
-  await archiveFromRow(column(), 'Build a kite');
+  await archiveFromRow(column(), 'Build a kite', passTime);
   api.listChats.mockResolvedValue(ok([archivedFern, kite]));
   await openAlwaysAllowed(column());
   await answer(noConnection);
@@ -4878,15 +4897,27 @@ test('a chat deleted elsewhere while the view is open leaves the view as it is',
 });
 
 test('a delete from the menu of the bar leaves the view as it is', async () => {
+  holdClock();
   isDesktop = true;
   alwaysAllow('rm old.txt');
   await openPage('/chats/1');
   await openAlwaysAllowed(column());
-  await askToDelete();
+  await askToDelete(passTime);
   serverWithout('1');
-  await pressDeleteInQuestion();
+  await pressDeleteInQuestion(passTime);
   expect(document.location.pathname).toBe('/');
   expect(statusLine()).toBe('Chat deleted');
   expect(document.activeElement).toBe(field());
   expect(alwaysAllowedIn(column())).toEqual(['Remove rm old.txt']);
+});
+
+test('the first list tells the open chat of a removal in another tab', async () => {
+  isDesktop = true;
+  const decided: Partial<Command> = { status: 'allowed', decidedAt: createdAt };
+  api.readChat.mockResolvedValue(ok([replyWithCommand({ ...decided, isAlwaysAllowed: true })]));
+  await openPage('/chats/1');
+  api.readChat.mockResolvedValue(ok([replyWithCommand(decided)]));
+  await openAlwaysAllowed(column());
+  expect(column().getByText('No command is always allowed.')).toBeDefined();
+  expect(messageList().textContent).not.toContain('runs without asking');
 });
