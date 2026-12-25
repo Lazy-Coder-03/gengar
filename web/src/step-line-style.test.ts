@@ -17,18 +17,37 @@ function declared(selector: string, rules = stylesheet): string {
   return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(rules)?.[1] ?? '';
 }
 
-test('a line is at least 44 px high, muted and without a background', () => {
+test('a line is a quiet button at least 44 px high', () => {
   const line = declared('.step-line');
   expect(line).toContain('min-height: 44px;');
   expect(line).toContain('color: var(--color-text-muted);');
   expect(line).toContain('font: var(--font-body);');
-  expect(stylesheet).not.toMatch(/background|border|nowrap|--color-(?!text-muted)/);
+  expect(line).toContain('background: transparent;');
+  expect(declared('.step-line:active')).toContain('var(--color-line)');
+  expect(stylesheet).toContain(
+    '@media (hover: hover) { .step-line:hover { background: var(--color-selected); } }',
+  );
+  expect(stylesheet).not.toMatch(/nowrap|--color-(?:text\)|danger|edge)/);
 });
 
-test('a long name wraps, and marks stacked on a letter stay in the line', () => {
-  const line = declared('.step-line');
-  expect(line).toContain('overflow-wrap: anywhere;');
-  expect(line).toContain('clip-path: inset(0);');
+// On the button itself a clip would cut off the focus ring, and the wrapping would break Show.
+test('a long name wraps, and marks stacked on a letter stay in the words', () => {
+  const words = declared('.step-line-words');
+  expect(words).toContain('overflow-wrap: anywhere;');
+  expect(words).toContain('clip-path: inset(0);');
+  expect(stylesheet.match(/clip-path|overflow/g)).toHaveLength(2);
+});
+
+test('Show stands at the right in the colour of a link', () => {
+  expect(declared('.step-line-words')).toContain('flex: 1;');
+  const show = declared('.step-line-show');
+  expect(show).toContain('color: var(--color-link);');
+  expect(show).toContain('font-weight: 500;');
+});
+
+test('the subject of a row is in the code face, and its state on a row of its own', () => {
+  expect(declared('.step-line-subject')).toContain('font: var(--font-code);');
+  expect(declared('.step-line-state')).toContain('display: block;');
 });
 
 test('the name of a tool is in the code face and keeps its writing direction to itself', () => {
@@ -40,7 +59,7 @@ test('the name of a tool is in the code face and keeps its writing direction to 
 test('lines stand 4 px from the text, 24 px below a card, and touch each other', () => {
   const reply = readStylesheet('reply.css');
   expect(declared('.reply-steps', reply)).toBe(' margin: var(--space-4) 0; ');
-  expect(declared('.step-line')).toContain('margin: 0;');
+  expect(declared('.step-line')).toContain('margin: 0 calc(-1 * var(--space-8));');
   const afterCard =
     '.reply-card + :is(.reply-markdown, .reply-steps, .working-line, .messages-status, .messages-failure)';
   expect(declared(afterCard, reply)).toContain('margin-top: var(--space-24);');

@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { MessageList } from './message-list.tsx';
+import { StepLine } from './step-line.tsx';
+import type { ToolCall } from './types.ts';
 import { bringIntoView, useCountedPress } from './use-counted-press.ts';
 
 const LIST_HEIGHT = 600;
@@ -78,15 +80,45 @@ function PressButton({ canPress, name = 'Allow' }: { canPress: boolean; name?: s
   );
 }
 
+const toolCall: ToolCall = {
+  id: '4',
+  parentToolCallId: null,
+  name: 'Read',
+  status: 'done',
+  textPosition: 0,
+  inputText: '{}',
+  isInputCut: false,
+  result: 'Leeks',
+  isResultCut: false,
+};
+
+function OpenedStep() {
+  const [isOpen, setIsOpen] = useState(true);
+  return (
+    <StepLine
+      line={{ key: 'line-4', as: 'kind', steps: [toolCall] }}
+      stepsUnder={new Map()}
+      alwaysAllowedStepIds={new Set()}
+      isOpen={isOpen}
+      openRowIds={new Set()}
+      onPress={() => setIsOpen(!isOpen)}
+      onPressRow={() => {}}
+      readStep={async () => ({ ok: false, failure: { kind: 'no-connection' } })}
+    />
+  );
+}
+
 type Shown = {
   canPress?: boolean;
   messages?: string[];
   hasButton?: boolean;
   hasDeny?: boolean;
+  hasStep?: boolean;
 };
 
 function page(shown: Shown = {}) {
-  const { canPress = true, messages = ['1'], hasButton = true, hasDeny = false } = shown;
+  const { canPress = true, messages = ['1'], hasButton = true } = shown;
+  const { hasDeny = false, hasStep = false } = shown;
   return (
     <StrictMode>
       <div className="message-list-area">
@@ -96,6 +128,7 @@ function page(shown: Shown = {}) {
               <article key={message}>{message}</article>
             ))}
             <article>
+              {hasStep && <OpenedStep />}
               {hasDeny && <PressButton canPress name="Deny" />}
               {hasButton && <PressButton canPress={canPress} />}
             </article>
@@ -301,6 +334,31 @@ test('a place that the browser rounds in another way is no move', () => {
 test('text that grows below it leaves it ready', () => {
   renderReady();
   resize('.message-list-contents');
+  expect(isReady()).toBe(true);
+  tap();
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('a step line that moves the buttons makes them wait', () => {
+  render(page({ hasStep: true, hasDeny: true }));
+  wait(800);
+  const deny = screen.getByRole('button', { name: 'Deny' });
+  expect(deny.getAttribute('aria-disabled')).toBe('false');
+  tap(screen.getByRole('button', { name: 'Read a file' }));
+  expect(document.querySelector('.step-details')).toBeNull();
+  top -= 120;
+  resize('article:nth-child(2)');
+  expect(deny.getAttribute('aria-disabled')).toBe('true');
+  expectWaitStartedAgain();
+});
+
+test('a step line that moves nothing does not', () => {
+  render(page({ hasStep: true }));
+  wait(800);
+  tap(screen.getByRole('button', { name: 'Read a file' }));
+  resize('article:nth-child(2)');
+  resize('.message-list-contents');
+  nextFrame();
   expect(isReady()).toBe(true);
   tap();
   expect(onPress).toHaveBeenCalledTimes(1);

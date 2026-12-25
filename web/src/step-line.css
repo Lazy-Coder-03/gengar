@@ -1,18 +1,76 @@
-/* Quiet, since what was said counts more than how it came about. */
+/* Quiet, since what was said counts more than how it came about. The words start at the column's
+   edge, and the hover colour outside it. */
 .step-line {
+  display: flex;
+  align-items: flex-start;
+  column-gap: var(--space-12);
+  width: calc(100% + 2 * var(--space-8));
   min-height: 44px;
-  margin: 0;
-  /* One line of text stands in the middle, and large text keeps some room. */
-  padding: max(var(--space-8), (44px - 1.5rem) / 2) 0;
+  margin: 0 calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
   color: var(--color-text-muted);
   font: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* One line of text stands in the middle, and large text keeps some room. */
+.step-line-words,
+.step-line-show {
+  padding: max(var(--space-8), (44px - 1.5rem) / 2) 0;
+}
+
+/* Marks stacked on a letter of the agent's words would be drawn over a card or a line beside it. The
+   clip stands here, since on the button it would cut off the focus ring. */
+.step-line-words {
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
-  /* Marks stacked on a letter of a tool's name would be drawn over a card or a line beside it. */
   clip-path: inset(0);
+}
+
+.step-line-show {
+  flex: none;
+  color: var(--color-link);
+  font-weight: 500;
 }
 
 /* The agent's word: its writing direction does not reorder the page's own words. */
 .step-line-tool {
   font: var(--font-code);
   unicode-bidi: isolate;
+}
+
+.step-line-subject {
+  font: var(--font-code);
+}
+
+.step-line-state {
+  display: block;
+}
+
+.step-line:active {
+  background: var(--color-line);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .step-line:hover {
+    background: var(--color-selected);
+  }
+}
+
+/* At their full height from the first frame, so nothing slides. */
+.step-line-rows {
+  animation: step-line-fade var(--motion-feedback);
+}
+
+@keyframes step-line-fade {
+  from {
+    opacity: 0;
+  }
 }

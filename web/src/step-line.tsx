@@ -1,26 +1,97 @@
+import type { ReactNode } from 'react';
+import { StepDetails } from './step-details.tsx';
 import type { StepLine as Line } from './step-lines.ts';
-import { lineWords } from './step-words.ts';
+import { lineWords, stateWord, stepSubject } from './step-words.ts';
+import type { ToolCall } from './types.ts';
+import type { useChat } from './use-chat.ts';
 import './step-line.css';
 
 type StepLineProps = {
   line: Line;
   // How many steps are directly under each subagent, by the id of its step.
   stepsUnder: ReadonlyMap<string, number>;
+  alwaysAllowedStepIds: ReadonlySet<string>;
+  isOpen: boolean;
+  // The steps whose rows are open, in a line of several.
+  openRowIds: ReadonlySet<string>;
+  onPress(): void;
+  onPressRow(stepId: string): void;
+  readStep: ReturnType<typeof useChat>['readStep'];
 };
 
-/** Says in one line what neighbouring steps did. */
-export function StepLine({ line, stepsUnder }: StepLineProps) {
+/** Says in one line what neighbouring steps did. A press shows the steps themselves. */
+export function StepLine(props: StepLineProps) {
+  const { line, stepsUnder, isOpen, openRowIds, onPress, onPressRow } = props;
   const [first] = line.steps;
   const words = lineWords(line.steps, line.as, stepsUnder.get(first?.id ?? '') ?? 0);
+
+  function details(step: ToolCall) {
+    const isAlwaysAllowed = props.alwaysAllowedStepIds.has(step.id);
+    return (
+      <StepDetails
+        key={step.id}
+        step={step}
+        isAlwaysAllowed={isAlwaysAllowed}
+        readStep={props.readStep}
+      />
+    );
+  }
+
   return (
-    <p className="step-line">
-      {words.before}
-      {words.tool !== undefined && (
-        <span className="step-line-tool" translate="no">
-          {words.tool}
-        </span>
+    <>
+      <LineButton isOpen={isOpen} onPress={onPress}>
+        {words.before}
+        {words.tool !== undefined && (
+          <span className="step-line-tool" translate="no">
+            {words.tool}
+          </span>
+        )}
+        {words.after}
+      </LineButton>
+      {isOpen && line.steps.length === 1 && line.steps.map(details)}
+      {isOpen && line.steps.length > 1 && (
+        <div className="step-line-rows">
+          {line.steps.map((step) => (
+            <div key={step.id}>
+              <LineButton isOpen={openRowIds.has(step.id)} onPress={() => onPressRow(step.id)}>
+                <RowWords step={step} />
+              </LineButton>
+              {openRowIds.has(step.id) && details(step)}
+            </div>
+          ))}
+        </div>
       )}
-      {words.after}
-    </p>
+    </>
+  );
+}
+
+type LineButtonProps = { isOpen: boolean; onPress(): void; children: ReactNode };
+
+function LineButton({ isOpen, onPress, children }: LineButtonProps) {
+  return (
+    <button type="button" className="step-line" aria-expanded={isOpen} onClick={onPress}>
+      <span className="step-line-words">{children}</span>
+      {/* A screen reader is told the state instead. */}
+      <span className="step-line-show" aria-hidden="true">
+        {isOpen ? 'Hide' : 'Show'}
+      </span>
+    </button>
+  );
+}
+
+function RowWords({ step }: { step: ToolCall }) {
+  const { text, isFromAgent } = stepSubject(step);
+  const state = stateWord(step.status);
+  return (
+    <>
+      {isFromAgent ? (
+        <span className="step-line-subject" dir="ltr" translate="no">
+          {text}
+        </span>
+      ) : (
+        text
+      )}
+      {state !== undefined && <span className="step-line-state">{state}</span>}
+    </>
   );
 }

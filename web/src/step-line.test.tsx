@@ -1,39 +1,64 @@
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { type ComponentProps, useState } from 'react';
 import { expect, test } from 'vitest';
 import { StepLine } from './step-line.tsx';
 import type { StepLine as Line } from './step-lines.ts';
 import type { ToolCall } from './types.ts';
 
-function step(id: string, name: string, status = 'done'): ToolCall {
+function step(id: string, name: string, status = 'done', input: object = {}): ToolCall {
   return {
     id,
     parentToolCallId: null,
     name,
     status,
     textPosition: 0,
-    inputText: '{}',
+    inputText: JSON.stringify(input),
     isInputCut: false,
     result: null,
     isResultCut: false,
   };
 }
 
+/** A line that opens and closes, as in a reply. */
+function OpenedByItsButtons(props: Partial<ComponentProps<typeof StepLine>> & { line: Line }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [openRowIds, setOpenRowIds] = useState<ReadonlySet<string>>(new Set());
+  return (
+    <StepLine
+      stepsUnder={new Map()}
+      alwaysAllowedStepIds={new Set()}
+      readStep={async () => ({ ok: false, failure: { kind: 'no-connection' } })}
+      {...props}
+      isOpen={isOpen}
+      openRowIds={openRowIds}
+      onPress={() => setIsOpen(!isOpen)}
+      onPressRow={(id) => setOpenRowIds(new Set([id]))}
+    />
+  );
+}
+
 function renderLine(steps: ToolCall[], as: Line['as'] = 'kind', stepsUnder = new Map()) {
   const line = { key: 'line-4', as, steps };
-  const { container } = render(<StepLine line={line} stepsUnder={stepsUnder} />);
-  return container;
+  return render(<OpenedByItsButtons line={line} stepsUnder={stepsUnder} />).container;
+}
+
+/** What a line of these steps says, without its Show. */
+function wordsOf(...args: Parameters<typeof renderLine>) {
+  return renderLine(...args).querySelector('.step-line-words')?.textContent;
+}
+
+function details() {
+  return [...document.querySelectorAll('.step-details')];
 }
 
 test('a line says what was done', () => {
   const read = step('4', 'Read');
-  expect(renderLine([read]).textContent).toBe('Read a file');
-  expect(renderLine([read, step('5', 'Read', 'failed')]).textContent).toBe(
+  expect(wordsOf([read])).toBe('Read a file');
+  expect(wordsOf([read, step('5', 'Read', 'failed')])).toBe(
     '2\u00A0reads: 1\u00A0done, 1\u00A0failed',
   );
-  expect(renderLine([read, step('5', 'Bash')], 'run').textContent).toBe('2\u00A0steps');
-  expect(renderLine([step('4', 'Bash')], 'allowed').textContent).toBe(
-    'Ran the command you allowed',
-  );
+  expect(wordsOf([read, step('5', 'Bash')], 'run')).toBe('2\u00A0steps');
+  expect(wordsOf([step('4', 'Bash')], 'allowed')).toBe('Ran the command you allowed');
 });
 
 test('a line of a subagent counts the steps directly under it', () => {
@@ -42,16 +67,14 @@ test('a line of a subagent counts the steps directly under it', () => {
     ['4', 3],
     ['5', 9],
   ]);
-  expect(renderLine(subagent, 'kind', stepsUnder).textContent).toBe(
-    'A subagent is working, 3\u00A0steps so far',
-  );
-  expect(renderLine(subagent).textContent).toBe('A subagent is working');
+  expect(wordsOf(subagent, 'kind', stepsUnder)).toBe('A subagent is working, 3\u00A0steps so far');
+  expect(wordsOf(subagent)).toBe('A subagent is working');
 });
 
 test('the name of a tool stands apart from the words of the page, as text only', () => {
   const name = '<b>**Your** key</b>';
   const container = renderLine([step('4', name)]);
-  expect(container.textContent).toBe(`Used ${name}`);
+  expect(container.querySelector('.step-line-words')?.textContent).toBe(`Used ${name}`);
   const tool = container.querySelector('.step-line-tool');
   expect(tool?.textContent).toBe(name);
   expect(tool?.getAttribute('translate')).toBe('no');
@@ -59,12 +82,81 @@ test('the name of a tool stands apart from the words of the page, as text only',
   expect(renderLine([step('4', 'Read')]).querySelector('.step-line-tool')).toBeNull();
 });
 
-test('a line is no button and is not announced', () => {
-  const container = renderLine([step('4', 'Read')]);
-  expect(container.querySelector('button, [tabindex], [role], [aria-live]')).toBeNull();
+test('a line of a status or a tool the page does not know is drawn all the same', () => {
+  expect(wordsOf([step('4', 'Read', 'constructor')])).toBe('Read');
+  expect(wordsOf([step('4', '__proto__', 'lost')])).toBe('__proto__');
 });
 
-test('a line of a status or a tool the page does not know is drawn all the same', () => {
-  expect(renderLine([step('4', 'Read', 'constructor')]).textContent).toBe('Read');
-  expect(renderLine([step('4', '__proto__', 'lost')]).textContent).toBe('__proto__');
+test('a line of one step opens its details', () => {
+  renderLine([step('4', 'Read', 'done', { file_path: 'notes/leeks.md' })]);
+  // Show is no part of the name, since the state says it.
+  const line = screen.getByRole('button', { name: 'Read a file' });
+  expect(line.textContent).toBe('Read a fileShow');
+  expect(line.getAttribute('aria-expanded')).toBe('false');
+  expect(details()).toEqual([]);
+
+  fireEvent.click(line);
+  expect(line.textContent).toBe('Read a fileHide');
+  expect(line.getAttribute('aria-expanded')).toBe('true');
+  expect(details()).toHaveLength(1);
+  expect(details()[0]?.textContent).toBe('Filenotes/leeks.md');
+
+  fireEvent.click(line);
+  expect(line.textContent).toBe('Read a fileShow');
+  expect(details()).toEqual([]);
+});
+
+test('a line of several opens its rows', () => {
+  const steps = [
+    step('4', 'Bash', 'done', { command: 'ls <b>notes</b>' }),
+    step('5', 'Bash', 'failed', { command: 'wc notes' }),
+    step('6', 'Bash', 'interrupted'),
+  ];
+  renderLine(steps);
+  fireEvent.click(screen.getByRole('button'));
+  expect(details()).toEqual([]);
+  const [line, first, second, third] = screen.getAllByRole('button');
+  const parts = (row: HTMLElement | undefined) => {
+    const words = row?.querySelector('.step-line-words');
+    return [...(words?.childNodes ?? [])].map((part) => part.textContent);
+  };
+  expect(line?.getAttribute('aria-expanded')).toBe('true');
+  expect(parts(first)).toEqual(['ls <b>notes</b>']);
+  expect(parts(second)).toEqual(['wc notes', 'Failed']);
+  // A noun is the page's own word.
+  expect(parts(third)).toEqual(['Command', 'Cut off']);
+  const subject = first?.querySelector('.step-line-subject');
+  expect(subject?.textContent).toBe('ls <b>notes</b>');
+  expect(subject?.getAttribute('translate')).toBe('no');
+  expect(subject?.getAttribute('dir')).toBe('ltr');
+  expect(second?.querySelector('.step-line-subject')?.textContent).toBe('wc notes');
+  expect(third?.querySelector('.step-line-subject')).toBeNull();
+
+  fireEvent.click(second as HTMLElement);
+  expect(second?.getAttribute('aria-expanded')).toBe('true');
+  expect(first?.getAttribute('aria-expanded')).toBe('false');
+  expect(details()).toHaveLength(1);
+  expect(second?.nextElementSibling).toBe(details()[0]);
+  expect(details()[0]?.textContent).toContain('wc notes');
+});
+
+test('the focus stays on the line', () => {
+  renderLine([step('4', 'Read'), step('5', 'Read')]);
+  const line = screen.getByRole('button');
+  line.focus();
+  fireEvent.click(line);
+  expect(document.activeElement).toBe(line);
+  const row = screen.getAllByRole('button')[1] as HTMLElement;
+  row.focus();
+  fireEvent.click(row);
+  expect(document.activeElement).toBe(row);
+  line.focus();
+  fireEvent.click(line);
+  expect(document.activeElement).toBe(line);
+});
+
+test('lines and rows are not announced', () => {
+  const container = renderLine([step('4', 'Read'), step('5', 'Read')]);
+  fireEvent.click(screen.getByRole('button'));
+  expect(container.querySelector('[role], [aria-live]')).toBeNull();
 });
