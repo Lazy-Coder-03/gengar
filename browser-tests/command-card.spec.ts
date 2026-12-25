@@ -244,6 +244,7 @@ test('Allow counts only after a moment, and once', async ({ page }) => {
   await expect(
     page.getByRole('heading', { name: /You allowed this command .* It ran\./ }),
   ).toBeVisible();
+  await expect(page.getByText('Ran the command you allowed', { exact: true })).toBeVisible();
   await expect(allow).toHaveCount(0);
   expect(server.decisions).toEqual([{ decision: 'allow' }]);
 });
