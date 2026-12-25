@@ -310,6 +310,18 @@ const chat: ReplyChat = {
   decide() {},
 };
 
+const emptyReply: ShownMessage = {
+  id: '2',
+  key: '2',
+  role: 'assistant',
+  text: '',
+  readLength: 0,
+  status: 'done',
+  error: null,
+  toolCalls: [],
+  commands: [],
+};
+
 /** A reply of these texts with a step between each. */
 function renderReplyOf(texts: string[]): HTMLElement[] {
   let text = '';
@@ -328,17 +340,7 @@ function renderReplyOf(texts: string[]): HTMLElement[] {
       isResultCut: false,
     });
   }
-  const message: ShownMessage = {
-    id: '2',
-    key: '2',
-    role: 'assistant',
-    text,
-    readLength: text.length,
-    status: 'done',
-    error: null,
-    toolCalls,
-    commands: [],
-  };
+  const message: ShownMessage = { ...emptyReply, text, readLength: text.length, toolCalls };
   const { container } = render(<Reply message={message} chat={chat} onNewChat={() => {}} />);
   const parts = [...container.querySelectorAll<HTMLElement>('.reply-markdown')];
   expect(parts).toHaveLength(texts.length);
@@ -371,6 +373,14 @@ test('the sum of slow parts has the same limit as one part', () => {
     true,
     false,
   ]);
+});
+
+test('the only text of a running reply counts as it is handed to the parser', () => {
+  const text = `${'ab '.repeat(1997)}[a](https://example.com/abcdefgh`;
+  const message: ShownMessage = { ...emptyReply, text, readLength: text.length, status: 'running' };
+  const { container } = render(<Reply message={message} chat={chat} onNewChat={() => {}} />);
+  expect(container.querySelector('.reply-markdown-note')).toBeNull();
+  expect(parsedTexts().map((parsed) => parsed?.length)).toEqual([5994]);
 });
 
 test('ordinary parts are never counted', () => {

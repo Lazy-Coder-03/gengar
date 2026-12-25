@@ -141,17 +141,18 @@ function countStepsUnder(toolCalls: ToolCall[]): Map<string, number> {
 
 /**
  * The parts that take the reply over the limit of one text. Only slow parts are added up, so a
- * reply of many ordinary ones keeps its look. The first slow part checks itself.
+ * reply of many ordinary ones keeps its look.
  */
 function slowPartsOverLimit(textParts: Extract<ReplyPart, { kind: 'text' }>[]): Set<string> {
   const keys = new Set<string>();
   let sum = 0;
   for (const [index, { key, text }] of textParts.entries()) {
     const isLast = index === textParts.length - 1;
+    // Alone it checks itself, and it may do so with marks that are not closed yet.
     if (isLast && sum === 0) break;
     const work = parsingWork(text);
     if (work <= mostParsingWork / 4) continue;
-    if (sum > 0 && sum + work > mostParsingWork) keys.add(key);
+    if (sum + work > mostParsingWork) keys.add(key);
     sum += work;
   }
   return keys;

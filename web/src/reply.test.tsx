@@ -219,6 +219,15 @@ test('the step that ran an allowed command says so', () => {
   expect(lines()).toEqual(['A command failed', 'Ran 2 commands']);
 });
 
+test('the line of a subagent counts the steps of that subagent', () => {
+  const subagent = { ...step('4', 0, 'running'), name: 'Agent' };
+  const under = ['5', '6'].map((id) => ({ ...step(id, 0, 'done'), parentToolCallId: '4' }));
+  const deeper = { ...step('7', 0, 'done'), parentToolCallId: '5' };
+  const toolCalls = [subagent, ...under, deeper];
+  render(page([reply('', { status: 'running', toolCalls })], { phase: 'running' }));
+  expect(shownParts()[0]).toBe('A subagent is working, 2 steps so far');
+});
+
 function running(text: string, toolCalls: ToolCall[], changes: Partial<ShownMessage> = {}) {
   return reply(text, { status: 'running', toolCalls, ...changes });
 }

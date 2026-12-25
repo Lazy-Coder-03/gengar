@@ -94,6 +94,11 @@ test('steps cut the text where they began', () => {
   expect(then).toEqual({ kind: 'text', key: 'text-1', text: '\n\nThen.', start: 6 });
 });
 
+test('steps that come out of their order stand in the order of the text', () => {
+  const steps = [step('4', 3), step('5', 1)];
+  expect(shown(reply('abcd', steps))).toEqual(['a', '<5>', 'bc', '<4>', 'd']);
+});
+
 test('steps with only blanks between them are one run', () => {
   const names = ['Read', 'Read', 'Bash', 'Read'];
   const steps = names.map((name, index) => ({ ...step(`${index + 4}`, index + 1), name }));
