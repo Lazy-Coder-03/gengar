@@ -1332,22 +1332,41 @@ describe('an explanation that arrives while the owner reads', () => {
     expect(list().scrollTop).toBe(top);
   });
 
-  test('leaves a list to the finger on it, and one that follows at its end', () => {
+  test('moves nothing under a finger on the list', () => {
     explanationTop = 100;
     const draw = openAndRead();
     finger.down();
     explanationGrows(100, draw);
     resize();
     expect(list().scrollTop).toBe(700);
-    finger.up();
+  });
+
+  test('leaves the text where it is in a list that follows, which goes on to its end', () => {
+    explanationTop = 100;
+    const draw = openAndRead();
     ownerScrollsTo(end());
-    // Meanwhile the list glides, and goes on to its end in steps as before.
-    textComes(60);
+    const atEnd = list().scrollTop;
+    explanationGrows(100, draw);
+    expect(list().scrollTop).toBe(atEnd + 100);
+    tellOfSize();
+    expect(drawFrames().every((top) => top === atEnd + 100)).toBe(true);
+
+    // Also in the middle of a glide, which neither ends nor starts anew.
+    textComes(200);
+    drawFrame();
     drawFrame();
     const top = list().scrollTop;
+    const below = end() - top;
+    expect(below).toBeGreaterThan(0);
     explanationGrows(100, draw);
-    expect(list().scrollTop).toBe(top);
-    resize();
+    expect(list().scrollTop).toBe(top + 100);
+    expect(end() - list().scrollTop).toBe(below);
+    tellOfSize();
+    const places = drawFrames();
+    expect(places.length).toBeGreaterThan(1);
+    expect([...places].sort((one, other) => one - other)).toEqual(places);
+    expect(list().scrollTop).toBe(end());
+    textArrives();
     expect(list().scrollTop).toBe(end());
   });
 
@@ -1527,9 +1546,10 @@ test('a list follows after the way of the owner to its end alone, in any order o
       const isAbove = bottom <= top;
       opened += growsBy;
       explanationGrows(growsBy, () => rerender(view({ ...shown, runs, explanation: CAME })));
+      const place = isAbove ? top + growsBy : top;
+      expect(list().scrollTop, 'explanation, at once').toBe(place);
       fireEvent.scroll(list());
       resize();
-      const place = isAbove ? top + growsBy : top;
       expect(list().scrollTop, 'explanation').toBe(follows ? Math.max(end(), 0) : place);
     };
     // While a reply runs, a list that followed does so again once the owner is back.

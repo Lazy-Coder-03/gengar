@@ -358,8 +358,8 @@ function giveRoomBack(list: HTMLElement, contents: HTMLElement, position: Positi
 }
 
 // An explanation that arrives above the view would push what is read down. The browser does not make
-// up for it, since the stylesheet turns its anchoring off. A finger on the list is not fought, and a
-// list that follows, or glides, goes to its end.
+// up for it, since the stylesheet turns its anchoring off. A finger on the list is not fought. A
+// list that follows would else glide back to its end, and a glide goes on from the new place.
 function keepPlaceUnder(
   explanation: HTMLElement,
   grewBy: number,
@@ -368,7 +368,7 @@ function keepPlaceUnder(
   position: Position,
 ) {
   noteScroll(list, position);
-  if (position.isFollowing || position.heldBy.size > 0) return;
+  if (position.heldBy.size > 0) return;
   const bottomBefore = explanation.getBoundingClientRect().bottom - grewBy;
   if (bottomBefore > list.getBoundingClientRect().top) return;
   // Room at the end stays as high as it was, or the list could not go down as far.

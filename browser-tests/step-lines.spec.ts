@@ -1,5 +1,5 @@
-import { expect, type Page } from '@playwright/test';
-import { placeOf, test } from './page-test.ts';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const RUNNING_REPLY = '4';
@@ -213,9 +213,8 @@ test('lines that become one do not lead a list back that was scrolled up', async
 const EXPLANATION =
   'It lists the files in the folder notes and sorts the lines. It changes nothing, so there is nothing to undo.';
 
-test('an explanation that arrives above the view leaves the text in it where it is', async ({
-  page,
-}) => {
+/** A chat with a command that ran, and maybe one that waits, above a long text. */
+async function openChatToExplain(page: Page, hasCard: boolean) {
   const createdAt = '2026-01-05T09:30:00.000Z';
   const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
   const reply = { ...shared, role: 'assistant', sendId: null, status: 'done' };
@@ -248,7 +247,7 @@ test('an explanation that arrives above the view leaves the text in it where it 
       id: '2',
       text: 'I look.',
       toolCalls: [{ ...step('10', 'Bash', 0), ...input }],
-      commands: [waiting],
+      commands: hasCard ? [waiting] : [],
     },
     { ...reply, id: '3', text: long },
   ];
@@ -272,23 +271,68 @@ test('an explanation that arrives above the view leaves the text in it where it 
   await page.goto(CHAT);
   await page.evaluate(() => document.fonts.ready);
   await page.getByRole('button', { name: 'Ran a command' }).click();
+  return { answerStep: () => answerStep(), answerCard: () => answerCard() };
+}
+
+/** The most that the text moves away from its place in any frame, while something happens. */
+async function mostMoved(text: Locator, happens: () => void) {
+  await text.evaluate((element) => {
+    const placeNow = () => element.getBoundingClientRect().top;
+    const record = { start: placeNow(), most: 0, frames: 0 };
+    Reflect.set(window, 'moves', record);
+    const look = () => {
+      record.most = Math.max(record.most, Math.abs(placeNow() - record.start));
+      record.frames += 1;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const explained = text.page().locator('.explanation-text');
+  const before = await explained.count();
+  happens();
+  await expect(explained).toHaveCount(before + 1);
+  // Longer than a glide, and time for a scroll of the browser's own.
+  await text.page().waitForTimeout(600);
+  const { most, frames } = await text.page().evaluate(() => Reflect.get(window, 'moves'));
+  expect(frames).toBeGreaterThan(10);
+  return most;
+}
+
+test('an explanation that arrives above the view leaves the text in it where it is', async ({
+  page,
+}) => {
+  const { answerStep, answerCard } = await openChatToExplain(page, true);
   const list = page.locator('.message-list');
   const read = page.locator('.reply-markdown > p').nth(20);
   await read.evaluate((paragraph) => paragraph.scrollIntoView({ block: 'center' }));
   await expect(page.getByText('The explanation is on its way.')).toHaveCount(2);
 
   // The one of the step, and the one of the waiting card.
-  for (const [index, answer] of [answerStep, answerCard].entries()) {
-    const before = await placeOf(read);
-    const scrolledBefore = await list.evaluate((element) => element.scrollTop);
-    answer();
-    await expect(page.locator('.explanation-text')).toHaveCount(index + 1);
-    // Time for a scroll of the browser's own.
-    await page.waitForTimeout(300);
-    const moved = (await placeOf(read)).bottom - before.bottom;
-    const scrolled = (await list.evaluate((element) => element.scrollTop)) - scrolledBefore;
-    console.log(`The text moved ${moved} px, and the list went ${scrolled} px on`);
-    expect(scrolled).toBeGreaterThan(20);
-    expect(Math.abs(moved)).toBeLessThan(1);
+  for (const answer of [answerStep, answerCard]) {
+    const before = await list.evaluate((element) => element.scrollTop);
+    const moved = await mostMoved(read, answer);
+    const went = (await list.evaluate((element) => element.scrollTop)) - before;
+    console.log(`The text moved ${moved} px at most, and the list went ${went} px on`);
+    expect(went).toBeGreaterThan(20);
+    expect(moved).toBeLessThan(1);
   }
+});
+
+test('an explanation that arrives above the end of the chat leaves the end where it is', async ({
+  page,
+}) => {
+  // Decision buttons in the list would take every glide away.
+  const { answerStep } = await openChatToExplain(page, false);
+  const list = page.locator('.message-list');
+  await list.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(page.locator('.message-list-latest')).toHaveAttribute('data-shown', 'false');
+  const moved = await mostMoved(page.locator('.reply-markdown > p').last(), answerStep);
+  console.log(`At the end the text moved ${moved} px at most`);
+  expect(moved).toBeLessThan(1);
+  const below = await list.evaluate(
+    ({ scrollHeight, scrollTop, clientHeight }) => scrollHeight - scrollTop - clientHeight,
+  );
+  expect(below).toBeLessThan(1);
 });
