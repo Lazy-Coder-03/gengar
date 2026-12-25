@@ -28,9 +28,10 @@ function step(name: string, status = 'done', values: Partial<ToolCall> = {}): To
   };
 }
 
-/** A line's words in one string, with the tool's name in brackets. */
+/** A line's words in one string, with the tool's name in brackets and ordinary blanks. */
 function joined({ before, tool, after }: LineWords): string {
-  return tool === undefined ? before + after : `${before}[${tool}]${after}`;
+  const words = tool === undefined ? before + after : `${before}[${tool}]${after}`;
+  return words.replaceAll('\u00A0', ' ');
 }
 
 function line(name: string, statuses: string[], stepsUnder = 0): string {
@@ -191,6 +192,24 @@ test.each([
   expect(joined(lineWords([step('Bash', status)], 'allowed', 0))).toBe(words);
 });
 
+test('no line breaks between a number and what it counts', () => {
+  const kinds = ['Bash', 'Read', 'Edit', 'Grep', 'WebSearch', 'WebFetch', 'Agent', 'Skill 2 x'];
+  const mixed = ['done', 'running', 'failed', 'interrupted', 'taken_back'];
+  const lines = [lineWords([step('Agent', 'running')], 'kind', 12)];
+  for (const statuses of [['running', 'running'], ['done', 'done'], ['paused', 'paused'], mixed]) {
+    for (const name of kinds) {
+      const steps = statuses.map((status) => step(name, status));
+      lines.push(lineWords(steps, 'kind', 0), lineWords(steps, 'run', 0));
+    }
+  }
+  for (const { before, after } of lines) {
+    expect(before + after).toMatch(/\d\u00A0/);
+    expect(before + after).not.toMatch(/\d /);
+  }
+  // The name is the agent's, and stays as it is.
+  expect(lineWords([step('Skill 2 x')], 'kind', 0).tool).toBe('Skill 2 x');
+});
+
 test('steps so far', () => {
   expect(line('Agent', ['running'], 1)).toBe('A subagent is working, 1 step so far');
   expect(line('Agent', ['running'], 2)).toBe('A subagent is working, 2 steps so far');
@@ -209,7 +228,7 @@ test('a tool’s name is shown apart', () => {
   expect(lineWords([step('Skill'), step('Skill')], 'kind', 0)).toEqual({
     before: 'Used ',
     tool: 'Skill',
-    after: ' 2 times',
+    after: ' 2\u00A0times',
   });
   expect(line('{n} {tool}', ['done', 'done'])).toBe('Used [{n} {tool}] 2 times');
   expect(line('a'.repeat(40), ['done'])).toBe(`Used [${'a'.repeat(40)}]`);

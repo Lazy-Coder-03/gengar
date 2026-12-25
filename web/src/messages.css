@@ -126,17 +126,7 @@
   margin-top: var(--space-12);
 }
 
-/* The live row and the working line take turns there, and nothing may move when they do. */
-.reply-steps + :is(.working-line, .messages-live-row) {
-  margin-top: var(--space-12);
-}
-
-/* Between them stands the text whose first word is not on screen yet. */
-.reply-steps + .reply-markdown:empty + .working-line {
-  margin-top: var(--space-12);
-}
-
-/* As high as the working line. A long subject is cut, and marks stacked on a letter with it. */
+/* As high as the working line, so nothing moves when they take turns under a step line. A long subject is cut, and marks stacked on a letter with it. */
 .messages-live-row {
   height: 1.5rem;
   margin: 0;

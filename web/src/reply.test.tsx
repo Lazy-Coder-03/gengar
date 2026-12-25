@@ -216,7 +216,7 @@ test('the step that ran an allowed command says so', () => {
   const { rerender } = render(page(later('used')));
   expect(lines()).toEqual(['Ran a command', 'Ran the command you allowed']);
   rerender(page(later('always_allowed')));
-  expect(lines()).toEqual(['A command failed', 'Ran 2 commands']);
+  expect(lines()).toEqual(['A command failed', 'Ran 2\u00A0commands']);
 });
 
 test('the line of a subagent counts the steps of that subagent', () => {
@@ -225,7 +225,7 @@ test('the line of a subagent counts the steps of that subagent', () => {
   const deeper = { ...step('7', 0, 'done'), parentToolCallId: '5' };
   const toolCalls = [subagent, ...under, deeper];
   render(page([reply('', { status: 'running', toolCalls })], { phase: 'running' }));
-  expect(shownParts()[0]).toBe('A subagent is working, 2 steps so far');
+  expect(shownParts()[0]).toBe('A subagent is working, 2\u00A0steps so far');
 });
 
 function running(text: string, toolCalls: ToolCall[], changes: Partial<ShownMessage> = {}) {

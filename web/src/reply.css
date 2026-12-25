@@ -18,6 +18,11 @@
   margin-top: var(--space-24);
 }
 
+/* A new section stands closer to its own words than to the line above it. */
+.reply-steps + .reply-markdown > :is(h3, h4, h5, h6):first-child {
+  margin-top: var(--space-12);
+}
+
 /* Marks stacked on a letter stay with their text and never reach a card. At the sides the numbers
    of a list may stand in the column's padding. */
 .reply-markdown {

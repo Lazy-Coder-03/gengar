@@ -30,6 +30,12 @@ test('a card is a closed frame in the side padding, 24 px from its neighbours', 
   expect(declared(next)).toContain('margin-top: var(--space-24);');
 });
 
+// The rule for the first thing in a text would leave it as close to the line as to its own words.
+test('a heading that follows a step line stands 12 px below it', () => {
+  const heading = '.reply-steps + .reply-markdown > :is(h3, h4, h5, h6):first-child';
+  expect(declared(heading)).toBe(' margin-top: var(--space-12); ');
+});
+
 test('two cards in a row share no line', () => {
   expect(stylesheet).not.toContain('.reply-card + .reply-card');
 });

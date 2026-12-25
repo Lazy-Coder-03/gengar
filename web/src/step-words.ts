@@ -102,6 +102,9 @@ const COUNTED_STATUSES = [
   ['taken_back', 'taken back'],
 ] as const;
 
+// A line never breaks between a number and what it counts.
+const NO_BREAK = '\u00A0';
+
 const TOOL_NAME_SHOWN = 40;
 const SUBJECT_LENGTH = 200;
 
@@ -190,7 +193,7 @@ function countedStatuses(
   const parts: string[] = [];
   for (const [status, word] of statuses) {
     const count = steps.filter((step) => step.status === status).length;
-    if (count > 0) parts.push(`${count} ${word}`);
+    if (count > 0) parts.push(`${count}${NO_BREAK}${word}`);
   }
   if (parts.length === 0) return '';
   return `: ${parts.join(', ')}`;
@@ -198,7 +201,7 @@ function countedStatuses(
 
 // The phrase is split before the name goes anywhere, so nothing in a name is read as a placeholder.
 function filled(phrase: string, count: number, name: string): LineWords {
-  const [before = '', after] = phrase.replace('{n}', String(count)).split('{tool}');
+  const [before = '', after] = phrase.replace('{n} ', `${count}${NO_BREAK}`).split('{tool}');
   if (after === undefined) return { before, tool: undefined, after: '' };
   return { before, tool: name, after };
 }

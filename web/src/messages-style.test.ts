@@ -106,9 +106,6 @@ test('the live row keeps one height', () => {
   expect(row).toContain('height: 1.5rem;');
   expect(workingLine).toContain('height: 1.5rem;');
   expect(row).toContain('margin: 0;');
-  expect(declared('.reply-steps + :is(.working-line, .messages-live-row)')).toBe(
-    ' margin-top: var(--space-12); ',
-  );
   for (const rule of ['overflow: hidden;', 'white-space: nowrap;', 'text-overflow: ellipsis;']) {
     expect(row).toContain(rule);
   }
@@ -116,10 +113,9 @@ test('the live row keeps one height', () => {
   expect(declared('.messages-live-subject')).toContain('font: var(--font-code);');
 });
 
-test('the working line keeps its place when the first text comes after steps', () => {
-  expect(declared('.reply-steps + .reply-markdown:empty + .working-line')).toBe(
-    ' margin-top: var(--space-12); ',
-  );
+// The 4 px under the lines hold for the row, the working line and the first word alike.
+test('what stands under a step line has no room of its own above it', () => {
+  expect(stylesheet).not.toContain('.reply-steps');
 });
 
 test('the word on a text that went stands close under the first, in the muted colour', () => {

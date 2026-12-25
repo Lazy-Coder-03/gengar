@@ -28,9 +28,9 @@ test('a line says what was done', () => {
   const read = step('4', 'Read');
   expect(renderLine([read]).textContent).toBe('Read a file');
   expect(renderLine([read, step('5', 'Read', 'failed')]).textContent).toBe(
-    '2 reads: 1 done, 1 failed',
+    '2\u00A0reads: 1\u00A0done, 1\u00A0failed',
   );
-  expect(renderLine([read, step('5', 'Bash')], 'run').textContent).toBe('2 steps');
+  expect(renderLine([read, step('5', 'Bash')], 'run').textContent).toBe('2\u00A0steps');
   expect(renderLine([step('4', 'Bash')], 'allowed').textContent).toBe(
     'Ran the command you allowed',
   );
@@ -43,7 +43,7 @@ test('a line of a subagent counts the steps directly under it', () => {
     ['5', 9],
   ]);
   expect(renderLine(subagent, 'kind', stepsUnder).textContent).toBe(
-    'A subagent is working, 3 steps so far',
+    'A subagent is working, 3\u00A0steps so far',
   );
   expect(renderLine(subagent).textContent).toBe('A subagent is working');
 });
