@@ -83,20 +83,42 @@ function nestedEmphasis(length: number): string {
 }
 
 test('just under and just over the limit', () => {
-  const longest = words(6000);
-  expect(longest).toHaveLength(6000);
+  const longest = words(5999);
+  expect(longest).toHaveLength(5999);
   expectParsed(renderReply(longest), [longest]);
 
-  const two = [words(4242), words(4242)];
+  const two = [words(4241), words(4241)];
   vi.mocked(Markdown).mockClear();
   expectParsed(renderReply(two.join('\n\n')), two);
 
   vi.mocked(Markdown).mockClear();
-  const tooLong = words(6001);
-  expect(tooLong).toHaveLength(6001);
+  const tooLong = words(6000);
+  expect(tooLong).toHaveLength(6000);
   expectNeverParsed(renderReply(tooLong), tooLong);
-  const twoTooLong = `${words(4243)}\n\n${words(4243)}`;
+  const twoTooLong = `${words(4242)}\n\n${words(4242)}`;
   expectNeverParsed(renderReply(twoTooLong), twoTooLong);
+});
+
+test('just under and just over the limit for text directly under code', () => {
+  const code = codeOf(20_000);
+  expect(code).toHaveLength(20_009);
+  const longest = `${code}\n${words(1659)}`;
+  expectParsed(renderReply(longest), [longest]);
+
+  vi.mocked(Markdown).mockClear();
+  const tooLong = `${code}\n${words(1660)}`;
+  expectNeverParsed(renderReply(tooLong), tooLong);
+});
+
+test('just under and just over the limit for the number of pieces', () => {
+  // Thousands of real parses take seconds.
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  const most = Array<string>(5142).fill('a');
+  expectParsed(renderReply(most.join('\n\n')), most);
+
+  vi.mocked(Markdown).mockClear();
+  const tooMany = Array<string>(5143).fill('a').join('\n\n');
+  expectNeverParsed(renderReply(tooMany), tooMany);
 });
 
 const slowPatterns: [string, (length: number) => string][] = [
@@ -128,9 +150,24 @@ test('many slow pieces are plain text together', () => {
   expectNeverParsed(renderReply(text), text);
 });
 
+test('many pieces of one letter are plain text together', () => {
+  const text = repeated('a\n\n', 36_000);
+  expectNeverParsed(renderReply(text), text);
+});
+
+const longCode = `\`\`\`\n${repeated('a\n', 100_000)}\`\`\``;
+const slowHeadings = repeated('a\n=\n', 5900);
+
+test.each([
+  ['in one piece', `${longCode}\n${slowHeadings}`],
+  ['in a reply drawn whole', `${longCode}\n\n${slowHeadings}\n[a]: b`],
+])('slow text under long code is plain text, %s', (_, text) => {
+  expectNeverParsed(renderReply(text), text);
+});
+
 test('the last piece counts as it is handed to the parser', () => {
-  const longerWhenClosed = `${'ab '.repeat(1998)}**bold`;
-  expect(longerWhenClosed).toHaveLength(6000);
+  const longerWhenClosed = `${'ab '.repeat(1997)}**bolder`;
+  expect(longerWhenClosed).toHaveLength(5999);
   expectNeverParsed(renderReply(longerWhenClosed, true), longerWhenClosed);
   expectParsed(renderReply(longerWhenClosed), [longerWhenClosed]);
 
@@ -168,7 +205,7 @@ test('a reply drawn whole counts as one piece', () => {
   expectParsed(renderReply(codeFirst), [codeFirst]);
 });
 
-test('code at the start of a piece does not count', () => {
+test('code alone stays formatted at any length', () => {
   const closed = codeOf(20_000);
   const open = closed.slice(0, -4);
   for (const text of [closed, open]) {
@@ -185,12 +222,13 @@ test('code at the start of a piece does not count', () => {
     expect(container.querySelector('.reply-markdown-note')).toBeNull();
   }
 
+  const veryLong = codeOf(200_000);
+  expect(renderReply(veryLong).querySelectorAll('pre')).toHaveLength(1);
+
+  // After a blank line the text is a piece of its own.
   vi.mocked(Markdown).mockClear();
-  const shortEnd = `${closed}\n${words(5990)}`;
-  expectParsed(renderReply(shortEnd), [shortEnd]);
-  vi.mocked(Markdown).mockClear();
-  const longEnd = `${closed}\n${words(6001)}`;
-  expectNeverParsed(renderReply(longEnd), longEnd);
+  const text = words(5900);
+  expectParsed(renderReply(`${closed}\n\n${text}`), [closed, text]);
 });
 
 test('an ordinary long reply stays formatted', () => {
@@ -209,6 +247,14 @@ test('an ordinary long reply stays formatted', () => {
   }
 });
 
+test('an ordinary reply of 100 short paragraphs stays formatted', () => {
+  const paragraphs = Array<string>(100).fill(repeated('Water the **leeks** early. ', 120));
+  const reply = renderReply(paragraphs.join('\n\n'));
+  expect(reply.querySelector('.reply-markdown-note')).toBeNull();
+  expect(reply.querySelectorAll('p')).toHaveLength(100);
+  expect(reply.querySelectorAll('strong')).toHaveLength(400);
+});
+
 test('a refused reply stays plain while it grows', () => {
   // The real parser takes seconds for this text.
   vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
@@ -223,15 +269,15 @@ test('a refused reply stays plain while it grows', () => {
     if (container.querySelector('.reply-markdown-note') === null) {
       expect(refusedSteps).toBe(0);
       expect(parsedTexts()).toHaveLength(1);
-      expect(parsedTexts()[0]?.length).toBeLessThanOrEqual(6000);
+      expect(parsedTexts()[0]?.length).toBeLessThan(6000);
       continue;
     }
     expectNeverParsed(container, text);
     if (refusedSteps > 0) expect(markdownPieces).not.toHaveBeenCalled();
     refusedSteps += 1;
   }
-  // The twelfth step is as long as the limit, and the next one passes it.
-  expect(refusedSteps).toBe(28);
+  // The twelfth step has 6,000 characters.
+  expect(refusedSteps).toBe(29);
 
   vi.mocked(markdownPieces).mockClear();
   rerender(<ReplyMarkdown text={whole} />);

@@ -68,6 +68,11 @@ for (const { name, text } of [
     name: '40,000 characters in pieces of nested images',
     text: Array<string>(41).fill(nestedImages(990)).join('\n\n'),
   },
+  {
+    name: '100,000 characters of code with underlined headings under it',
+    text: `\`\`\`\n${repeated('a\n', 100_000)}\`\`\`\n${repeated('a\n=\n', 5900)}`,
+  },
+  { name: '36,000 characters of one-letter paragraphs', text: repeated('a\n\n', 36_000) },
 ]) {
   test(`the page stays usable with a reply of ${name}`, async ({ page }) => {
     await expectPageStaysUsable(page, CHAT, text);
