@@ -76,7 +76,9 @@ export function useAlwaysAllowedCommands({ api, onLoginEnded }: AlwaysAllowedCom
   );
 
   const read = useCallback(() => {
-    if (listRef.current.status !== 'loaded') change({ status: 'loading' });
+    const { status, commands } = listRef.current;
+    // An empty list kept from before would state that no command runs without asking.
+    if (status !== 'loaded' || commands.length === 0) change({ status: 'loading' });
     return readList(false);
   }, [change, readList]);
 
@@ -94,20 +96,22 @@ export function useAlwaysAllowedCommands({ api, onLoginEnded }: AlwaysAllowedCom
         const left = listRef.current.commands.filter((entry) => entry.id !== id);
         change({ commands: left, removals: otherRemovals });
         say('Removed');
+        // Removed elsewhere, so the same text may have been allowed again there, under a new id.
+        if (!answer.ok) await read();
         return;
       }
 
       const { failure } = answer;
       if (failure.kind === 'login-ended') loginEndedRef.current();
       // A read has shown meanwhile that the entry is gone, so nothing is left to try again.
-      if (listRef.current.status === 'loaded' && !isListed(listRef.current.commands, id)) return;
+      if (!listRef.current.removals[id]) return;
       const isLost = isAnswerLost(failure);
       const sentence = isLost ? ANSWER_LOST : failureSentence('Not removed', failure);
       change({ removals: { ...otherRemovals, [id]: { phase: 'failed', sentence } } });
       say(sentence);
       if (isLost) await readList(true);
     },
-    [api, change, say, readList],
+    [api, change, say, read, readList],
   );
 
   return { ...list, read, remove };

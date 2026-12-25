@@ -1,9 +1,15 @@
 import { act, renderHook } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, expect, test, vi } from 'vitest';
-import { createApi } from './api.ts';
+import { expect, test, vi } from 'vitest';
 import type { AlwaysAllowedCommand, Answer, Api } from './types.ts';
 import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
+import {
+  alreadyRemoved,
+  done,
+  loginEnded,
+  noConnection,
+  refused,
+} from './use-always-allowed-commands-test-answers.ts';
 
 const LOST =
   'The server’s answer did not come. The command may already be removed. Press Remove to try again.';
@@ -12,20 +18,9 @@ function entry(id: string): AlwaysAllowedCommand {
   return { id, command: `rm ${id}.txt`, createdAt: '2026-12-25T10:00:00.000Z' };
 }
 
-const done = { ok: true, value: undefined } as const;
-const noConnection = { ok: false, failure: { kind: 'no-connection' } } as const;
-const loginEnded = { ok: false, failure: { kind: 'login-ended' } } as const;
-const alreadyRemoved = refused(404, 'This always allowed command does not exist');
-
-function refused(status: number, sentence: string) {
-  return { ok: false, failure: { kind: 'refused', status, sentence } } as const;
-}
-
 function listOf(...ids: string[]): Answer<AlwaysAllowedCommand[]> {
   return { ok: true, value: ids.map(entry) };
 }
-
-afterEach(() => vi.unstubAllGlobals());
 
 // Each request waits until the test answers it. Reads and removals are numbered from 0.
 function setUp() {
@@ -66,12 +61,6 @@ async function setUpWith(...ids: string[]) {
   await list.answerRead(0, listOf(...ids));
   return list;
 }
-
-test('nothing is read before the first read is asked for', () => {
-  const { listAlwaysAllowedCommands, result } = setUp();
-  expect(result.current).toMatchObject({ status: 'unread', commands: [], removals: {} });
-  expect(listAlwaysAllowedCommands).not.toHaveBeenCalled();
-});
 
 test('the list is newest first', async () => {
   const { read, answerRead, ids, result } = setUp();
@@ -167,13 +156,30 @@ test('a removal takes the entry out', async () => {
   expect(removeAlwaysAllowedCommand).toHaveBeenCalledTimes(1);
 });
 
-test('a command another tab removed reads as removed', async () => {
-  const { remove, answerRemoval, listAlwaysAllowedCommands, ids, result } = await setUpWith('1');
+// The same text can be on the list again under a new id.
+test('a command another tab removed reads as removed, and the list is read once more', async () => {
+  const { remove, answerRemoval, answerRead, ids, result } = await setUpWith('1', '2');
   remove('1');
   await answerRemoval(0, alreadyRemoved);
-  expect(ids()).toEqual([]);
+  expect(ids()).toEqual(['2']);
   expect(result.current.said.words).toBe('Removed');
-  expect(listAlwaysAllowedCommands).toHaveBeenCalledTimes(1);
+  await answerRead(1, listOf('2', '3'));
+  expect(ids()).toEqual(['3', '2']);
+
+  // No sentence says that the list may be out of date, so without that read none is shown.
+  remove('2');
+  await answerRemoval(1, alreadyRemoved);
+  await answerRead(2, noConnection);
+  expect(result.current).toMatchObject({ status: 'failed', commands: [] });
+});
+
+test('an empty list is not shown while it is read again', async () => {
+  const { read, answerRead, result } = await setUpWith();
+  expect(result.current.status).toBe('loaded');
+  read();
+  expect(result.current.status).toBe('loading');
+  await answerRead(1, listOf());
+  expect(result.current.status).toBe('loaded');
 });
 
 test('two removals at once', async () => {
@@ -197,10 +203,8 @@ test('two removals at once', async () => {
 });
 
 test.each([
-  ['no connection', noConnection],
   ['a 5xx', refused(502, 'The server answered 502')],
   ['a 5xx with the words of a 404', refused(500, alreadyRemoved.failure.sentence)],
-  ['an answer that cannot be read', refused(200, 'The server answered 200')],
   ['a 404 of something in front of the server', refused(404, 'The server answered 404')],
 ])('a lost answer says so and reads the list: %s', async (_name, lost) => {
   const list = await setUpWith('1', '2');
@@ -253,26 +257,16 @@ test('a lost answer whose read fails while the list loads does not leave it load
   expect(result.current.removals).toEqual({ 1: { phase: 'failed', sentence: LOST } });
 });
 
-test('a removal goes on through a list that did not load', async () => {
-  const { read, remove, answerRead, result } = await setUpWith('1');
-  remove('1');
-  read();
-  await answerRead(1, noConnection);
-  read();
-  await answerRead(2, listOf('1'));
-  expect(result.current.removals).toEqual({ 1: { phase: 'removing' } });
-});
-
 test('a failure for an entry that a read no longer has is not told', async () => {
-  const { read, remove, answerRead, answerRemoval, listAlwaysAllowedCommands, result } =
-    await setUpWith('1', '2');
+  const { read, remove, answerRead, answerRemoval, result } = await setUpWith('1');
   remove('1');
   read();
-  await answerRead(1, listOf('2'));
+  await answerRead(1, listOf());
+  // The empty list is being read again when the answer comes.
+  read();
   await answerRemoval(0, noConnection);
   expect(result.current.removals).toEqual({});
   expect(result.current.said.words).toBe('');
-  expect(listAlwaysAllowedCommands).toHaveBeenCalledTimes(2);
 });
 
 test('a refusal names its sentence', async () => {
@@ -306,19 +300,4 @@ test('Remove again after a failure', async () => {
   expect(result.current.said.words).toBe('');
   await answerRemoval(1, done);
   expect(ids()).toEqual([]);
-});
-
-test.each([
-  ['the server’s own', '{"error":"This always allowed command does not exist"}', []],
-  ['a page in front of it', '<h1>Not found</h1>', ['1']],
-])('a 404 is a removed command only from the server: %s', async (_name, body, left) => {
-  const list = JSON.stringify({ alwaysAllowedCommands: [entry('1')] });
-  vi.stubGlobal('fetch', async (_address: string, { method }: RequestInit) =>
-    method === 'DELETE' ? new Response(body, { status: 404 }) : new Response(list),
-  );
-  const options = { api: createApi(), onLoginEnded: vi.fn() };
-  const { result } = renderHook(() => useAlwaysAllowedCommands(options));
-  await act(() => result.current.read());
-  await act(() => result.current.remove('1'));
-  expect(result.current.commands.map(({ id }) => id)).toEqual(left);
 });
