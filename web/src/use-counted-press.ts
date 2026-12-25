@@ -32,7 +32,7 @@ function isApart(one: number, other: number) {
 }
 
 // In a low view one of the two lies over the last messages, else the strip holds them.
-const FLOATS_OVER_LIST = '.message-list-latest[data-shown="true"], .waiting-strip-show';
+const FLOATS_OVER_LIST = '.message-list-latest, .waiting-strip-show';
 
 // What lies over a part of the button. The foot of the list stands above the strip for waiting commands
 // and the message box, so it tells of both.
@@ -44,6 +44,8 @@ function coversOf(button: HTMLElement) {
     foot,
     isCutByFoot: bottom - foot >= MOVED_AT_LEAST_PIXELS,
     above: [...floating]
+      // "Go to latest" takes every tap until it has faded out.
+      .filter((cover) => getComputedStyle(cover).visibility === 'visible')
       .filter((cover) => isUnder(button, cover))
       .map((cover) => ({ cover, top: cover.getBoundingClientRect().top })),
   };

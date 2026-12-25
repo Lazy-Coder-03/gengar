@@ -1111,3 +1111,14 @@ test('the floating "Show waiting command" that goes from over the button makes i
   expect(showWaiting()).toBeNull();
   expectWaitStartedAgain();
 });
+
+test('"Go to latest" that still fades and goes into the strip makes the button wait again', async () => {
+  renderReadyInList({ left: 150, top: LATEST.bottom + 40 });
+  await scrollListByHand(40);
+  latest().style.visibility = 'visible';
+  await scrollListByHand(10);
+  expect([latest().dataset.shown, isReady()]).toEqual(['false', true]);
+  latestPlace = new DOMRect(264, 608, 110, 44);
+  resize('.message-list');
+  expectWaitStartedAgain();
+});
