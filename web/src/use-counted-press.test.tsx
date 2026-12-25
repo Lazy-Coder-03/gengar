@@ -352,6 +352,18 @@ test('a step line that moves the buttons makes them wait', () => {
   expectWaitStartedAgain();
 });
 
+test('a step line that moves nothing does not', () => {
+  render(page({ hasStep: true }));
+  wait(800);
+  tap(screen.getByRole('button', { name: 'Read a file' }));
+  resize('article:nth-child(2)');
+  resize('.message-list-contents');
+  nextFrame();
+  expect(isReady()).toBe(true);
+  tap();
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
 test('the list that scrolls itself after text arrived starts the wait again', () => {
   renderReady();
   resize('.message-list-contents');

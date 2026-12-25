@@ -1,13 +1,13 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
 import { MessageList } from './message-list.tsx';
 import { StepLine } from './step-line.tsx';
 import type { Answer, ToolCall, WholeToolCall } from './types.ts';
-import { bringIntoView } from './use-counted-press.ts';
+import { BROUGHT_INTO_VIEW, bringIntoView } from './use-counted-press.ts';
 
 // jsdom has no layout: the tests say how tall the view and its contents are.
 let viewHeight = 0;
@@ -23,6 +23,7 @@ let frameMilliseconds = 16;
 let buttonsTop = 0;
 // Where the last message ends, which is above the end of contents that keep room.
 let lastMessageBottom = 0;
+let viewWidth = 390;
 const onDecide = vi.fn();
 const readStep = vi.fn<() => Promise<Answer<WholeToolCall>>>();
 const scrollTops = new WeakMap<Element, number>();
@@ -51,6 +52,7 @@ function shownHeight() {
 
 beforeEach(() => {
   viewHeight = 400;
+  viewWidth = 390;
   contentsHeight = 1000;
   bounce = 0;
   keepsWholePixels = false;
@@ -75,6 +77,7 @@ beforeEach(() => {
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => isHidden);
   const prototype = HTMLElement.prototype;
   vi.spyOn(prototype, 'clientHeight', 'get').mockImplementation(() => viewHeight);
+  vi.spyOn(prototype, 'clientWidth', 'get').mockImplementation(() => viewWidth);
   vi.spyOn(prototype, 'scrollHeight', 'get').mockImplementation(() =>
     Math.max(shownHeight(), viewHeight),
   );
@@ -122,6 +125,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLElement.prototype, 'offsetTop');
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollTop');
 });
 
@@ -1216,6 +1220,16 @@ test('a command shown whole stays where it was: also when its button has gone by
   expect(list().scrollTop).toBe(top + 10);
 });
 
+test('an opened step line stays where it was', () => {
+  openAtEnd({ hasStep: true });
+  const top = list().scrollTop;
+  fireEvent.click(screen.getByRole('button', { name: 'Read a file' }));
+  textArrives(4000);
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+  expect(latestShows()).toBe(true);
+});
+
 test('Show all of a text block stays where it was', async () => {
   let answer = (_: Answer<WholeToolCall>) => {};
   readStep.mockReturnValue(
@@ -1254,9 +1268,6 @@ test.each<[string, () => void]>([
 test('a list follows after the way of the owner to its end alone, in any order of events', () => {
   isMotionReduced = true;
   HTMLElement.prototype.scrollIntoView = () => {};
-  onTestFinished(() => {
-    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
-  });
   let seed = 7;
   const random = (below: number) => {
     seed = (seed * 48271) % 2147483647;
@@ -1272,6 +1283,11 @@ test('a list follows after the way of the owner to its end alone, in any order o
     let follows = contentsHeight === 200 || end() > 0;
     let followedBefore = false;
     let opened = 0;
+    let runs = true;
+    const startOrEnd = () => {
+      runs = random(2) === 0;
+      rerender(view({ ...shown, runs }));
+    };
     const changeHeight = (by: number) => {
       lastMessageBottom += by;
       textArrives(by);
@@ -1311,14 +1327,23 @@ test('a list follows after the way of the owner to its end alone, in any order o
       resize();
       if (below > 1 && end() - list().scrollTop <= 0) follows = true;
     };
+    // While a reply runs, a list that followed does so again once the owner is back.
+    const goesUpAndBack = () => {
+      const top = list().scrollTop;
+      const wasFollowing = follows;
+      scroll(top - 2 - random(60));
+      scroll(top);
+      follows ||= wasFollowing && runs;
+    };
     const events: [string, () => void][] = [
       ['up', () => scroll(list().scrollTop - 2 - random(300))],
       ['down', () => scroll(list().scrollTop + 2 + random(300))],
       ['to the end', () => scroll(end())],
+      ['a little up and back', goesUpAndBack],
       ['press', press],
       ['grow', () => changeHeight(random(300))],
       ['fold', () => changeHeight(-2 * random(Math.min(65, contentsHeight - opened - 150)))],
-      ['the start or end of a reply', () => rerender(view({ ...shown, runs: random(2) === 0 }))],
+      ['the start or end of a reply', startOrEnd],
       ['page scroll', () => pageScrolls(random(600) - 300)],
       ['resize', resizeView],
     ];
@@ -1368,9 +1393,6 @@ test('a scroll of the page to the end does not make a list follow', () => {
   HTMLElement.prototype.scrollIntoView = () => {
     list().scrollTop = end() - below;
   };
-  onTestFinished(() => {
-    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
-  });
   act(() => bringIntoView(list()));
   fireEvent.scroll(list());
   const top = list().scrollTop;
@@ -1426,6 +1448,58 @@ describe('the room that a running reply keeps', () => {
       pressStep(growsBy);
       expect(list().scrollTop).toBe(600);
     }
+  });
+
+  test('stays while the owner scrolls a little up and back, and the list then follows', () => {
+    const { rerender } = openAtEnd({ runs: true });
+    resize();
+    contentsHeight -= 88;
+    lastMessageBottom -= 88;
+    rerender(view({ runs: true }));
+    ownerScrollsTo(560);
+    expect(keptHeight()).toBe('1000px');
+    ownerScrollsTo(600);
+    textArrives(300);
+    expect(list().scrollTop).toBe(812);
+    expect(end()).toBe(812);
+  });
+
+  test('that is too high goes before a closed part decides whether the list follows', () => {
+    openAtEnd({ runs: true, hasStep: true });
+    pressStep(300);
+    ownerScrollsTo(end());
+    resize();
+    expect(keptHeight()).toBe('1300px');
+    // The page scrolled, not the owner.
+    list().scrollTop -= 100;
+    act(() => void document.dispatchEvent(new Event(BROUGHT_INTO_VIEW)));
+    pressStep(-300);
+    expect(keptHeight()).toBe('1000px');
+    textArrives();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('goes when the list gets another width', () => {
+    const { rerender } = openAtEnd({ runs: true });
+    resize();
+    rerender(view({}));
+    expect(keptHeight()).toBe('1000px');
+    viewWidth = 700;
+    contentsHeight -= 150;
+    lastMessageBottom -= 150;
+    resize();
+    expect(keptHeight()).toBe('');
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('does not grow with a scroll in what the owner opened', () => {
+    const { rerender } = openAtEnd({ runs: true, hasStep: true });
+    resize();
+    rerender(view({ hasStep: true }));
+    pressStep(500);
+    ownerScrollsTo(800);
+    pressStep(-500);
+    expect(keptHeight()).toBe('1000px');
   });
 
   test('does not grow with what the owner opens', () => {

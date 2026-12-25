@@ -39,6 +39,8 @@ type Position = {
   // The heights when the list was opened, or last seen to change its size.
   seenContentsHeight: number;
   seenViewHeight: number;
+  // The width of the list when it last took room at its end.
+  keptAtWidth: number;
 };
 
 function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()): Position {
@@ -54,6 +56,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     followsOnceClosed: false,
     seenContentsHeight: 0,
     seenViewHeight: 0,
+    keptAtWidth: 0,
   };
 }
 
@@ -318,27 +321,33 @@ function followNewSize(list: HTMLElement, position: Position) {
   goToEnd(list, position);
 }
 
+function isRunning(contents: HTMLElement) {
+  return contents.querySelector('.reply-steps[data-running]') !== null;
+}
+
 // Lines of steps that become one would let the text above them drop. While their reply runs, the
 // contents stay as high as they were at the end, and what comes next fills the room. What is left of
-// it when the reply ends stays, or the last words would drop just as they are read.
+// it when the reply ends stays, or the last words would drop just as they are read. In another width
+// the text has another height, and keeps no place.
 function keepRoomAtEnd(list: HTMLElement, contents: HTMLElement, position: Position) {
   const { bottom, height } = contents.getBoundingClientRect();
   const lastMessage = contents.lastElementChild?.getBoundingClientRect();
   const room = bottom - (lastMessage?.bottom ?? bottom);
-  const isRunning = contents.querySelector('.reply-steps[data-running]') !== null;
-  if (height <= list.clientHeight || room > list.clientHeight / 2) {
+  const hasNewWidth = contents.style.minHeight !== '' && list.clientWidth !== position.keptAtWidth;
+  if (hasNewWidth || height <= list.clientHeight || room > list.clientHeight / 2) {
     contents.style.minHeight = '';
     // Without the room the list can stand higher, which is not the owner's scroll.
     rememberPlace(list, position);
-  } else if (position.isFollowing && isRunning) {
+  } else if (position.isFollowing && isRunning(contents)) {
     contents.style.minHeight = `${height}px`;
+    position.keptAtWidth = list.clientWidth;
   }
 }
 
-// The owner's scroll gives the room back, but for the part of it that is on screen: without that
-// everything above would drop.
+// Once the reply has ended, the owner's scroll gives the room back, but for the part of it that is on
+// screen: without that everything above would drop. While it runs, the way back to the end must stay.
 function giveRoomBack(list: HTMLElement, contents: HTMLElement, position: Position) {
-  if (contents.style.minHeight === '') return;
+  if (contents.style.minHeight === '' || isRunning(contents)) return;
   const inUse = placeOf(list) + list.clientHeight;
   if (inUse >= Number.parseFloat(contents.style.minHeight)) return;
   contents.style.minHeight = `${inUse}px`;
@@ -436,6 +445,9 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
       (event) => {
         if (!event.composedPath().includes(list)) return;
         if (!(event.target as Element).closest(OPENS_A_PART)) return;
+        // Only once a room too high is gone does it show whether the list is at its end again.
+        const contents = contentsRef.current;
+        if (isClosing && contents) keepRoomAtEnd(list, contents, positionRef.current);
         update(isClosing ? goOnAfterClosed : stayAtOpened);
       },
       { signal },
