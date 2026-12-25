@@ -33,8 +33,9 @@ function setUp() {
     () => new Promise((resolve) => waitingRemovals.push(resolve)),
   );
   const onLoginEnded = vi.fn();
+  const onGone = vi.fn();
   const api = { listAlwaysAllowedCommands, removeAlwaysAllowedCommand } as unknown as Api;
-  const { result } = renderHook(() => useAlwaysAllowedCommands({ api, onLoginEnded }), {
+  const { result } = renderHook(() => useAlwaysAllowedCommands({ api, onLoginEnded, onGone }), {
     wrapper: StrictMode,
   });
 
@@ -42,6 +43,7 @@ function setUp() {
     listAlwaysAllowedCommands,
     removeAlwaysAllowedCommand,
     onLoginEnded,
+    onGone,
     result,
     ids: () => result.current.commands.map(({ id }) => id),
     // Not awaited, so that the test goes on while the request is out.
@@ -300,4 +302,72 @@ test('Remove again after a failure', async () => {
   expect(result.current.said.words).toBe('');
   await answerRemoval(1, done);
   expect(ids()).toEqual([]);
+});
+
+test('an empty list that is still being read is not shown after the last entry was removed', async () => {
+  const { read, remove, answerRemoval, answerRead, result } = await setUpWith('1');
+  remove('1');
+  read();
+  await answerRemoval(0, done);
+  expect(result.current).toMatchObject({ status: 'loading', commands: [] });
+  await answerRead(1, listOf('1'));
+  expect(result.current).toMatchObject({ status: 'loaded', commands: [] });
+});
+
+// The read that was overtaken could have brought a text that was allowed elsewhere.
+test('a lost answer whose failed read overtook another one keeps no older list', async () => {
+  const { read, remove, answerRemoval, answerRead, result } = await setUpWith('1', '2');
+  remove('1');
+  read();
+  await answerRemoval(0, noConnection);
+  await answerRead(2, noConnection);
+  expect(result.current).toMatchObject({ status: 'failed', commands: [] });
+});
+
+test('two lost answers side by side keep the entries and their sentences', async () => {
+  const { remove, answerRemoval, answerRead, ids, result } = await setUpWith('1', '2');
+  remove('1');
+  remove('2');
+  await answerRemoval(0, noConnection);
+  await answerRemoval(1, noConnection);
+  await answerRead(2, noConnection);
+  expect(ids()).toEqual(['2', '1']);
+  expect(Object.keys(result.current.removals)).toEqual(['1', '2']);
+});
+
+test('every way an entry goes is told once', async () => {
+  const list = await setUpWith('1', '2', '3', '4', '5');
+  const { read, remove, answerRemoval, answerRead, onGone } = list;
+  expect(onGone).not.toHaveBeenCalled();
+  remove('1');
+  await answerRemoval(0, done);
+  expect(onGone).toHaveBeenCalledTimes(1);
+
+  remove('2');
+  await answerRemoval(1, alreadyRemoved);
+  expect(onGone).toHaveBeenCalledTimes(2);
+  await answerRead(1, listOf('3', '4', '5'));
+  expect(onGone).toHaveBeenCalledTimes(2);
+
+  remove('3');
+  await answerRemoval(2, noConnection);
+  expect(onGone).toHaveBeenCalledTimes(2);
+  await answerRead(2, listOf('4', '5'));
+  expect(onGone).toHaveBeenCalledTimes(3);
+
+  // Removed in another tab.
+  read();
+  await answerRead(3, listOf('5'));
+  expect(onGone).toHaveBeenCalledTimes(4);
+});
+
+test('an entry whose lost removal is confirmed only after a failed read is told too', async () => {
+  const { read, remove, answerRemoval, answerRead, onGone } = await setUpWith('1');
+  remove('1');
+  await answerRemoval(0, noConnection);
+  read();
+  await answerRead(2, noConnection);
+  read();
+  await answerRead(3, listOf());
+  expect(onGone).toHaveBeenCalledTimes(1);
 });

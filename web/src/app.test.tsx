@@ -4606,3 +4606,284 @@ test('Show waiting command leads to the cards in the order of the chat', async (
     expect(document.activeElement).toBe(card);
   }
 });
+
+const ALWAYS_ALLOWED = 'Always allowed commands';
+const LOST_REMOVAL =
+  'The server’s answer did not come. The command may already be removed. Press Remove to try again.';
+const alreadyRemoved: Answer<never> = {
+  ok: false,
+  failure: {
+    kind: 'refused',
+    status: 404,
+    sentence: 'This always allowed command does not exist',
+  },
+};
+
+/** From now on the server lists these texts, the last as the newest. */
+function alwaysAllow(...texts: string[]) {
+  const entries = texts.map((command) => ({ id: `id of ${command}`, command, createdAt }));
+  api.listAlwaysAllowedCommands.mockResolvedValue(ok(entries));
+}
+
+async function openAlwaysAllowed(list: List) {
+  await press(list.getByRole('button', { name: ALWAYS_ALLOWED }));
+}
+
+/** The commands in the view, and none where the view is not open. */
+function alwaysAllowedIn(list: List) {
+  return list
+    .queryAllByRole('button', { name: /^(Remove|Removing) / })
+    .map((button) => button.getAttribute('aria-label'));
+}
+
+/** Presses Remove after the pause that follows each change of the view. */
+async function removeEntry(list: List, text: string) {
+  act(() => vi.advanceTimersByTime(500));
+  await press(list.getByRole('button', { name: `Remove ${text}` }));
+}
+
+/** What the view's own line says to a screen reader. */
+function saidOfRemovals(list: List) {
+  const view = list.getByRole('region', { name: ALWAYS_ALLOWED });
+  return within(view).getByRole('status').textContent;
+}
+
+test('the way into the always allowed view and back', async () => {
+  alwaysAllow('rm old.txt', 'rm new.txt');
+  await openPage('/chats/1');
+  let drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+  expect(drawer.getByRole('heading', { level: 2 }).textContent).toBe(ALWAYS_ALLOWED);
+  expect(alwaysAllowedIn(drawer)).toEqual(['Remove rm new.txt', 'Remove rm old.txt']);
+  // The hidden column shows the same list, and does not take the focus.
+  expect(alwaysAllowedIn(column())).toEqual(alwaysAllowedIn(drawer));
+  expect(document.activeElement).toBe(drawer.getByRole('button', { name: 'Back' }));
+  expect(drawerIsOpen()).toBe(true);
+  expect(document.location.pathname).toBe('/chats/1');
+
+  await press(drawer.getByRole('button', { name: 'Back' }));
+  expect(document.activeElement).toBe(drawer.getByRole('button', { name: ALWAYS_ALLOWED }));
+  await openAlwaysAllowed(drawer);
+  fireEvent.click(screen.getByRole('dialog', { name: 'Chat list' }));
+  expect(drawerIsOpen()).toBe(false);
+  drawer = await openDrawer();
+  expect(drawer.getByRole('button', { name: 'New chat' })).toBeDefined();
+  expect(drawer.queryByRole('heading', { name: ALWAYS_ALLOWED })).toBeNull();
+});
+
+test('the column keeps the always allowed view until Back', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  await press(screen.getByRole('button', { name: 'New chat' }));
+  await goTo('/chats/2');
+  expect(column().getByRole('heading', { name: ALWAYS_ALLOWED })).toBeDefined();
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(listed(/Repot the fern/)).toBe(true);
+});
+
+test('Undo rows end as the always allowed view opens, and a failure behind it waits', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern');
+  const answer = holdArchive();
+  await archiveFromRow(column(), 'Build a kite');
+  await openAlwaysAllowed(column());
+  await answer(noConnection);
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(column().queryByRole('button', { name: 'Undo' })).toBeNull();
+  expect(listed(/Repot the fern/)).toBe(false);
+  expect(column().getByText('Not archived: no connection to the server.')).toBeDefined();
+});
+
+test('the list is read when the view opens and when the page is looked at again', async () => {
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await lookAtPage();
+  const drawer = await openDrawer();
+  expect(api.listAlwaysAllowedCommands).not.toHaveBeenCalled();
+  await openAlwaysAllowed(drawer);
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(1);
+
+  alwaysAllow('rm new.txt');
+  await lookAtPage();
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(2);
+  expect(alwaysAllowedIn(drawer)).toEqual(['Remove rm new.txt']);
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm new.txt']);
+
+  await press(drawer.getByRole('button', { name: 'Back' }));
+  await lookAtPage();
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(2);
+  await openAlwaysAllowed(drawer);
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(3);
+});
+
+test('an ended login in the view shows the notice at the message box', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  isDesktop = true;
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.removeAlwaysAllowedCommand.mockResolvedValueOnce(loginEnded);
+  await removeEntry(column(), 'rm old.txt');
+  expect(loginNotice()).not.toBeNull();
+  expect(column().getByText('Not removed. Your login has ended.')).toBeDefined();
+
+  // Whatever asks the server again takes the notice away.
+  const answerRemoval = holdNext(api.removeAlwaysAllowedCommand);
+  await removeEntry(column(), 'rm old.txt');
+  expect(loginNotice()).toBeNull();
+  await answerRemoval(loginEnded);
+  expect(loginNotice()).not.toBeNull();
+  await press(column().getByRole('button', { name: 'Back' }));
+  await openAlwaysAllowed(column());
+  expect(loginNotice()).toBeNull();
+});
+
+test('the view shows no failure while the page loads anew for a login', async () => {
+  isDesktop = true;
+  api.listAlwaysAllowedCommands.mockResolvedValue(loginEnded);
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(loginNotice()).toBeNull();
+  expect(column().queryByText('The list did not load.')).toBeNull();
+  expect(column().getByText('These run without asking, in every chat.')).toBeDefined();
+});
+
+test.each([
+  ['a 204', ok(undefined), 'Removed'],
+  ["the server's 404", alreadyRemoved, 'Removed'],
+  ['a read without it after a lost answer', noConnection, LOST_REMOVAL],
+])('a removal reads the open chat again: %s', async (_name, answer, words) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const decided: Partial<Command> = { status: 'allowed', decidedAt: createdAt };
+  const card = (isAlwaysAllowed: boolean) =>
+    ok([replyWithCommand({ ...decided, isAlwaysAllowed })]);
+  api.readChat.mockResolvedValue(card(true));
+  alwaysAllow('rm old.txt', 'rm new.txt');
+  await openPage('/chats/1');
+  const runsWithoutAsking = () => messageList().textContent?.includes('runs without asking');
+  expect(runsWithoutAsking()).toBe(true);
+  const drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+
+  api.readChat.mockClear();
+  api.readChat.mockResolvedValue(card(false));
+  api.removeAlwaysAllowedCommand.mockResolvedValue(answer);
+  alwaysAllow('rm new.txt');
+  await removeEntry(drawer, 'rm old.txt');
+  expect(alwaysAllowedIn(drawer)).toEqual(['Remove rm new.txt']);
+  expect(saidOfRemovals(drawer)).toBe(words);
+  expect(api.readChat.mock.calls).toEqual([['1']]);
+  expect(runsWithoutAsking()).toBe(false);
+});
+
+test('a removal answered after the chat was changed reads the chat now open', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  isDesktop = true;
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  const answerRemoval = holdNext(api.removeAlwaysAllowedCommand);
+  await removeEntry(column(), 'rm old.txt');
+  await goTo('/chats/2');
+  await settle();
+  api.readChat.mockClear();
+  await answerRemoval(ok(undefined));
+  expect(api.readChat.mock.calls).toEqual([['2']]);
+  expect(alwaysAllowedIn(column())).toEqual([]);
+});
+
+test.each([
+  ['done', ok(undefined), [], 'Removed'],
+  ['done elsewhere', alreadyRemoved, [], 'Removed'],
+  ['lost, and done', noConnection, [], LOST_REMOVAL],
+  ['lost, and not done', noConnection, ['rm old.txt'], LOST_REMOVAL],
+])('a removal answered after Back and a new opening: %s', async (_name, answer, left, words) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  alwaysAllow('rm old.txt', 'rm new.txt');
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+  const answerRemoval = holdNext(api.removeAlwaysAllowedCommand);
+  await removeEntry(drawer, 'rm old.txt');
+  await press(drawer.getByRole('button', { name: 'Back' }));
+  // The read of the new opening is from before the removal, and is answered after it.
+  const answerRead = holdNext(api.listAlwaysAllowedCommands);
+  await openAlwaysAllowed(drawer);
+  expect(alwaysAllowedIn(drawer)).toEqual(['Remove rm new.txt', 'Removing rm old.txt']);
+
+  alwaysAllow(...left, 'rm new.txt');
+  await answerRemoval(answer);
+  await answerRead(ok([{ id: 'id of rm old.txt', command: 'rm old.txt', createdAt }]));
+  await settle();
+  const removeOld = left.map((text) => `Remove ${text}`);
+  // With a 204 the late answer lacks the newer entry, and is the latest that the server gave.
+  const removeNew = answer.ok ? [] : ['Remove rm new.txt'];
+  expect(alwaysAllowedIn(drawer)).toEqual([...removeNew, ...removeOld]);
+  expect(saidOfRemovals(drawer)).toBe(words);
+  expect(drawer.queryAllByText(LOST_REMOVAL)).toHaveLength(
+    left.length + (words === LOST_REMOVAL ? 1 : 0),
+  );
+});
+
+test('a removal answered while the view is closed is not said when it opens again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+  const answerRemoval = holdNext(api.removeAlwaysAllowedCommand);
+  await removeEntry(drawer, 'rm old.txt');
+  await press(drawer.getByRole('button', { name: 'Back' }));
+  await answerRemoval(ok(undefined));
+  expect(document.activeElement).toBe(drawer.getByRole('button', { name: ALWAYS_ALLOWED }));
+
+  alwaysAllow();
+  await openAlwaysAllowed(drawer);
+  expect(drawer.getByText('No command is always allowed.')).toBeDefined();
+  expect(saidOfRemovals(drawer)).toBe('');
+});
+
+test('of the two drawings of the view only the one in use has the focus', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  alwaysAllow('rm old.txt', 'rm new.txt');
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+  drawer.getByRole('button', { name: 'Remove rm new.txt' }).focus();
+  await removeEntry(drawer, 'rm new.txt');
+  expect(document.activeElement).toBe(drawer.getByRole('button', { name: 'Remove rm old.txt' }));
+  await removeEntry(drawer, 'rm old.txt');
+  expect(document.activeElement).toBe(drawer.getByRole('heading', { name: ALWAYS_ALLOWED }));
+});
+
+test('a chat deleted elsewhere while the view is open leaves the view as it is', async () => {
+  isDesktop = true;
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  deleteElsewhere([kite]);
+  await lookAtPage();
+  expect(goneSentence()).not.toBeNull();
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm old.txt']);
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(listed(/Repot the fern/)).toBe(false);
+  expect(listed(/Build a kite/)).toBe(true);
+});
+
+test('a delete from the menu of the bar leaves the view as it is', async () => {
+  isDesktop = true;
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  await askToDelete();
+  serverWithout('1');
+  await pressDeleteInQuestion();
+  expect(document.location.pathname).toBe('/');
+  expect(statusLine()).toBe('Chat deleted');
+  expect(document.activeElement).toBe(field());
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm old.txt']);
+});

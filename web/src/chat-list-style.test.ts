@@ -64,9 +64,13 @@ test('with reduced motion the drawer stands still and fades', () => {
   expect(reducedTokens).toContain('--motion-exit: 100ms linear;');
 });
 
-test('the foot is a row of 44 px under a line of 1 px', () => {
+test("the foot's rows touch and wrap", () => {
   expect(declared('.chat-list-foot')).toContain('border-top: 1px solid var(--color-line);');
-  expect(declared('.chat-list-archived')).toContain('min-height: 44px;');
+  expect(declared('.chat-list-foot')).not.toContain('gap');
+  const row = declared('.chat-list-foot-row');
+  expect(row).toContain('display: block;');
+  expect(row).toContain('min-height: 44px;');
+  expect(row).not.toMatch(/margin|white-space|[^-]height/);
 });
 
 test('a name from right to left is cut at its end, on the element that sets its direction', () => {

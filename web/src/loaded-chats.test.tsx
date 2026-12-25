@@ -1,7 +1,7 @@
 import { act, fireEvent, renderHook } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { useLoadedChats } from './loaded-chats.ts';
+import { type ChatListView, useLoadedChats } from './loaded-chats.ts';
 import type { Answer, Api, ChatSummary } from './types.ts';
 
 function chat(id: string, firstWords: string): ChatSummary {
@@ -74,7 +74,7 @@ function setUp(strict = false) {
   };
   const archive = (chatId: string) => act(() => result.current.archive(chatId));
   const putBack = (chatId: string) => act(() => result.current.putBack(chatId));
-  const settleMoves = (view: 'chats' | 'archived') => act(() => result.current.settleMoves(view));
+  const settleMoves = (view: ChatListView) => act(() => result.current.settleMoves(view));
   const settleMove = (chatId: string) => act(() => result.current.settleMove(chatId));
   const markDeleted = (chatId: string) => act(() => result.current.markDeleted(chatId));
   const requests = { listChats, archiveChat, unarchiveChat };
@@ -648,6 +648,32 @@ test('settling leaves a move that is still asked for, and lets go of a failed on
   await answerMove(0, done);
   expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'done' } });
   expect(ids(result.current.chats)).toEqual(['1', '2']);
+});
+
+test('the always allowed view settles moves as the main list does', async () => {
+  const { answer, answerMove, archive, putBack, settleMoves, result } = setUp();
+  await answer(0, loaded(garden, archived(shed)));
+  archive('1');
+  putBack('3');
+  await answerMove(0, done);
+  await answerMove(1, done);
+  settleMoves('always-allowed');
+  expect(result.current.moves).toEqual({ 3: { act: 'put-back', step: 'done' } });
+  expect(ids(result.current.chats)).toEqual([]);
+  expect(ids(result.current.archivedChats).toSorted()).toEqual(['1', '3']);
+});
+
+test('what the always allowed view hid of the main list waits to be seen', async () => {
+  const { answer, answerMove, archive, settleMoves, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  archive('2');
+  await answerMove(0, loginEnded);
+  await answerMove(1, noSuchChat);
+  settleMoves('always-allowed');
+  expect(result.current.moves).toMatchObject({ 1: { step: 'failed' }, 2: { step: 'gone' } });
+  settleMoves('chats');
+  expect(result.current.moves).toEqual({});
 });
 
 test('settling one chat leaves the moves of the others', async () => {

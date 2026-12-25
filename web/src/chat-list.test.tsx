@@ -3,8 +3,9 @@ import { type ComponentProps, StrictMode, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ChatList, ChatListDrawer } from './chat-list.tsx';
-import { useLoadedChats } from './loaded-chats.ts';
+import { type ChatListView, useLoadedChats } from './loaded-chats.ts';
 import type { Answer, Api, ChatSummary } from './types.ts';
+import type { AlwaysAllowedList } from './use-always-allowed-commands.ts';
 
 const NOW = new Date(2026, 11, 24, 18, 0);
 
@@ -17,6 +18,15 @@ const garden = chat('1', 'Plan the garden', new Date(2026, 11, 24, 9, 5));
 const gate = chat('2', 'Fix the gate', new Date(2026, 2, 3, 12, 0));
 const soup = chat('3', 'A soup for six', new Date(2025, 11, 24, 12, 0));
 
+const noAlwaysAllowedCommands: AlwaysAllowedList = {
+  status: 'loaded',
+  commands: [],
+  removals: {},
+  said: { words: '', count: 0 },
+  read: async () => {},
+  remove: async () => {},
+};
+
 function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
   return (
     <ChatList
@@ -26,6 +36,7 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
       view="chats"
       onViewChange={() => {}}
       refreshFailed={false}
+      alwaysAllowedCommands={noAlwaysAllowedCommands}
       moves={{}}
       spokenByPage={new Map()}
       isReloading={false}
@@ -352,27 +363,53 @@ test('each view draws its rows in a list of its own, which starts at the top', (
 });
 
 // A browser clicks again for each repeat of a held Enter, unless the keydown is prevented.
-test.each(['Archived', 'Back'])('a held Enter on %s does not click again', (name) => {
-  render(<SwitchingList />);
-  if (name === 'Back') fireEvent.click(footButton());
-  const button = screen.getByRole('button', { name });
-  expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true);
-  expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false);
-  expect(fireEvent.keyDown(button, { key: 'Tab', repeat: true })).toBe(true);
+test.each(['Archived', 'Always allowed commands', 'Back'])(
+  'a held Enter on %s does not click again',
+  (name) => {
+    render(<SwitchingList />);
+    if (name === 'Back') fireEvent.click(footButton());
+    const button = screen.getByRole('button', { name });
+    expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(button, { key: 'Tab', repeat: true })).toBe(true);
+  },
+);
+
+test('the foot has Archived and Always allowed commands', () => {
+  render(list());
+  const foot = footButton().parentElement as HTMLElement;
+  const rows = within(foot).getAllByRole('button');
+  expect(rows.map((row) => row.textContent)).toEqual(['Archived', 'Always allowed commands']);
+  expect(rows[1]?.className).toBe(rows[0]?.className);
 });
 
-test('Archived gives the focus to Back', () => {
-  render(<SwitchingList />);
-  footButton().focus();
-  fireEvent.click(footButton());
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
-});
+test.each(['Archived', 'Always allowed commands'])(
+  'Back returns the focus to the row that opened the view: %s',
+  (name) => {
+    render(<SwitchingList />);
+    const row = screen.getByRole('button', { name });
+    row.focus();
+    fireEvent.click(row);
+    expect(screen.getByRole('heading', { level: 2, name })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
+    const back = screen.getByRole('button', { name: 'Back' });
+    expect(document.activeElement).toBe(back);
+    fireEvent.click(back);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name }));
+  },
+);
 
-test('Back gives the focus to Archived', () => {
-  render(<SwitchingList />);
-  fireEvent.click(footButton());
-  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-  expect(document.activeElement).toBe(footButton());
+// Its own line, because the view has one that speaks of its entries only.
+test('the always allowed view tells how an archive asked before it was opened ended', async () => {
+  const server = fakeServer();
+  fakeModalDialog();
+  fakeWidth();
+  const view = render(<LiveList api={server.api} view="chats" />);
+  await act(async () => {});
+  await archive('Fix the gate');
+  view.rerender(<LiveList api={server.api} view="always-allowed" />);
+  await server.answer(0);
+  expect(said()).toBe('Archived');
 });
 
 // jsdom has no modal dialog: these do what the browser does that the drawer relies on.
@@ -402,7 +439,7 @@ function fakeWidth() {
   return { matchMedia, widen };
 }
 
-type OpenerProps = { onClose?: () => void; columnView?: 'chats' | 'archived' };
+type OpenerProps = { onClose?: () => void; columnView?: ChatListView };
 
 function Opener({ onClose, columnView = 'chats' }: OpenerProps) {
   const [open, setOpen] = useState(false);
@@ -424,7 +461,7 @@ function Opener({ onClose, columnView = 'chats' }: OpenerProps) {
   );
 }
 
-function openDrawer(onClose?: () => void, columnView?: 'chats' | 'archived') {
+function openDrawer(onClose?: () => void, columnView?: ChatListView) {
   const showModal = fakeModalDialog();
   const width = fakeWidth();
   const view = render(
@@ -536,12 +573,15 @@ test('widening hands the focus to New chat of the column, as the glyph is gone',
   expect(document.activeElement).toBe(column.querySelector('.chat-list-new'));
 });
 
-test('widening hands the focus to Back of a column that shows the Archived view', () => {
-  const { widen } = openDrawer(undefined, 'archived');
-  widen(true);
-  const column = screen.getByTestId('column');
-  expect(document.activeElement).toBe(column.querySelector('.chat-list-back'));
-});
+test.each(['archived', 'always-allowed'] as const)(
+  'widening hands the focus to Back of a column that shows the view %s',
+  (view) => {
+    const { widen } = openDrawer(undefined, view);
+    widen(true);
+    const column = screen.getByTestId('column');
+    expect(document.activeElement).toBe(column.querySelector('.chat-list-back'));
+  },
+);
 
 test('a change to a narrow window leaves the drawer open', () => {
   const { dialog, widen } = openDrawer();

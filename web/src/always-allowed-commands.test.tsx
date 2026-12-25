@@ -68,7 +68,7 @@ type HostProps = {
 };
 
 function Host({ api, isReloading = false, isOpen = true, onBack, onDrawn }: HostProps) {
-  const list = useAlwaysAllowedCommands({ api, onLoginEnded: () => {} });
+  const list = useAlwaysAllowedCommands({ api, onLoginEnded: () => {}, onGone: () => {} });
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => onDrawn(list));
   if (!isOpen) return null;
