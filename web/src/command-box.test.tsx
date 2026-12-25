@@ -334,7 +334,7 @@ function plainPieces() {
 }
 
 test.each([
-  ['a command in ASCII', 'mv a b; ls', ['mv a b; ls']],
+  ['a command in ASCII', 'mv ~/a b; ls', ['mv ~/a b; ls']],
   ['marks that go up', 'ls x\u0305\u0305; mv a b', ['ls ', '; mv a b']],
   ['marks that hang down', 'ls \u0f0b\u0fac\u0fac ; mv a b', ['ls ', ' ; mv a b']],
   ['a mark on a blank', 'ls \u0301a', ['ls', 'a']],
