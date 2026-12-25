@@ -232,6 +232,15 @@ test('an answer that is not of this step is not shown', async () => {
   }
 });
 
+test('Show all of the input reads once when the step ends meanwhile', async () => {
+  readStep.mockResolvedValue(whole({ command: 'ls' }, 'leeks'));
+  const cut = { inputText: '{"command":"l', isInputCut: true };
+  render(details(step('Bash', {}, { ...cut, status: 'running', result: null })));
+  await press(button(0));
+  expect(parts()).toEqual(['Command', '[ls]', 'Result', 'No result yet.']);
+  expect(readStep).toHaveBeenCalledTimes(1);
+});
+
 test('Show all of the result reads again when the read under way is of the step before', async () => {
   const answers: ((_: Answer<WholeToolCall>) => void)[] = [];
   readStep.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));

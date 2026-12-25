@@ -1268,6 +1268,19 @@ test('a chat shorter than the view follows after something was opened and closed
   expect(list().scrollTop).toBe(end());
 });
 
+test.each<[string, () => void]>([
+  ['the owner has scrolled since', () => ownerScrollsTo(end() - 100)],
+  ['more than 64 px have come below', () => textArrives(65)],
+])('a list does not follow once what was opened is closed when %s', (_, change) => {
+  openAtEnd({ hasStep: true });
+  pressStep(200);
+  change();
+  pressStep(-200);
+  const top = list().scrollTop;
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+});
+
 test('contents that shrink do not make a list follow that was scrolled down again', () => {
   openAtEnd();
   ownerScrollsTo(end() - 300);
