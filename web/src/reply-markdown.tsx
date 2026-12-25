@@ -23,7 +23,7 @@ type MarkdownNode = { type: string; align?: unknown[] | null; children?: Markdow
 const mostTableCells = 5000;
 // One text of 6,000 characters is just over it. A slower one just under it can still hold the page
 // for about 1 to 1.5 seconds on a desktop.
-const mostParsingWork = 6000 ** 2;
+export const mostParsingWork = 6000 ** 2;
 // Each piece takes time to draw, however short it is.
 const workOfOnePiece = 7000;
 
@@ -59,6 +59,8 @@ type ReplyMarkdownProps = {
   isArriving?: boolean;
   /** Shows what still waits: after Stop, a failure or a lost connection. */
   endsAtOnce?: boolean;
+  /** Formatting it takes too long together with the rest of the reply. */
+  isPlain?: boolean;
   /** Tells when the reply gets its first word on screen, or has none again. */
   onShown?: (hasText: boolean) => void;
 };
@@ -70,7 +72,7 @@ export const ReplyMarkdown = memo(function ReplyMarkdown(props: ReplyMarkdownPro
   const { shown: text, newFrom } = usePacedText(props.text, input);
   const isUnfinished = isArriving || text.length < props.text.length;
   const box = useTellShown(text, props.onShown);
-  if (hasLongRunOfMarks(text) || opensManyLevels(text)) {
+  if (props.isPlain || hasLongRunOfMarks(text) || opensManyLevels(text)) {
     return (
       <div ref={box} className="reply-markdown">
         <PlainText text={text} />
@@ -110,15 +112,12 @@ function Pieces({ text, newFrom, isUnfinished }: NewWords & { isUnfinished: bool
   // A refused reply stays plain while it grows: it keeps its look, and no step checks it again.
   if (refusedText !== undefined && text.startsWith(refusedText)) return <PlainText text={text} />;
 
-  const pieces = markdownPieces(text);
-  // The limit for tables is for the whole reply, so one that may go over it is drawn whole.
-  const mostCells = pieces.reduce((sum, piece) => sum + mostCellsIn(piece), 0);
-  const drawnPieces = mostCells > mostTableCells ? [text] : pieces;
+  const drawnPieces = piecesToDraw(text);
   const parsedTexts = drawnPieces.map((piece, index) => {
     const isStillWritten = isUnfinished && index === drawnPieces.length - 1;
     return isStillWritten ? withMarksClosed(piece) : piece;
   });
-  if (takesLongToParse(parsedTexts)) {
+  if (workOf(parsedTexts) > mostParsingWork) {
     setRefusedText(text);
     return <PlainText text={text} />;
   }
@@ -145,14 +144,26 @@ function Pieces({ text, newFrom, isUnfinished }: NewWords & { isUnfinished: bool
   });
 }
 
+function piecesToDraw(text: string): string[] {
+  const pieces = markdownPieces(text);
+  // The limit for tables is for the whole text, so one that may go over it is drawn whole.
+  const mostCells = pieces.reduce((sum, piece) => sum + mostCellsIn(piece), 0);
+  return mostCells > mostTableCells ? [text] : pieces;
+}
+
+/** How long the parser may take for a text, to be held against `mostParsingWork`. */
+export function parsingWork(text: string): number {
+  return workOf(piecesToDraw(text));
+}
+
 // The parser's time for a text can grow with the square of its length. Fenced code at its start takes
 // time that grows with its length only, but it makes the text after it slower to parse.
-function takesLongToParse(texts: string[]): boolean {
+function workOf(texts: string[]): number {
   let work = 0;
   for (const text of texts) {
     work += (text.length - openingCodeLength(text)) * text.length + workOfOnePiece;
   }
-  return work > mostParsingWork;
+  return work;
 }
 
 /** Never less than the tables in it have. The line under a header has a mark between two columns. */

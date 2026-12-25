@@ -2,7 +2,9 @@ import { render } from '@testing-library/react';
 import Markdown from 'react-markdown';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { markdownPieces } from './markdown-pieces.ts';
+import { Reply, type ReplyChat } from './reply.tsx';
 import { ReplyMarkdown } from './reply-markdown.tsx';
+import type { ShownMessage } from './types.ts';
 
 // The calls tell which texts reached the parser.
 vi.mock('react-markdown', async (importOriginal) => {
@@ -293,4 +295,95 @@ test('a refused reply stays plain while it grows', () => {
 
   rerender(<ReplyMarkdown text="short" />);
   expectParsed(container, ['short']);
+});
+
+const chat: ReplyChat = {
+  messages: [],
+  phase: 'idle',
+  connectionLost: false,
+  commandRead: 'none',
+  retryCommandRead() {},
+  explanations: {},
+  askExplanation() {},
+  decisions: {},
+  commandNotices: {},
+  decide() {},
+};
+
+/** A reply of these texts with a step between each. */
+function renderReplyOf(texts: string[]): HTMLElement[] {
+  let text = '';
+  const toolCalls: ShownMessage['toolCalls'] = [];
+  for (const [index, part] of texts.entries()) {
+    text += part;
+    toolCalls.push({
+      id: String(index),
+      parentToolCallId: null,
+      name: 'Read',
+      status: 'done',
+      textPosition: text.length,
+      inputText: '{}',
+      isInputCut: false,
+      result: null,
+      isResultCut: false,
+    });
+  }
+  const message: ShownMessage = {
+    id: '2',
+    key: '2',
+    role: 'assistant',
+    text,
+    readLength: text.length,
+    status: 'done',
+    error: null,
+    toolCalls,
+    commands: [],
+  };
+  const { container } = render(<Reply message={message} chat={chat} onNewChat={() => {}} />);
+  const parts = [...container.querySelectorAll<HTMLElement>('.reply-markdown')];
+  expect(parts).toHaveLength(texts.length);
+  return parts;
+}
+
+function isPlain(part: HTMLElement) {
+  return part.querySelector('.reply-markdown-note') !== null;
+}
+
+test('slow parts of a reply add up', () => {
+  // The real parser takes most of a second for the first of these texts.
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  const slow = nestedImages(5990);
+  const parts = renderReplyOf(Array<string>(8).fill(slow));
+  expect(parts.map(isPlain)).toEqual([false, ...Array<boolean>(7).fill(true)]);
+  expect(new Set(parsedTexts())).toEqual(new Set([slow]));
+  expect(parts[1]?.querySelector('.reply-markdown-plain')?.textContent).toBe(slow);
+});
+
+test('the sum of slow parts has the same limit as one part', () => {
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  const half = words(4241);
+  expect(renderReplyOf([half, 'Then.', words(4242)]).map(isPlain)).toEqual([false, false, false]);
+  expect(renderReplyOf([half, 'Then.', words(4243)]).map(isPlain)).toEqual([false, false, true]);
+  // Text after a plain part is formatted when it is no slow one.
+  expect(renderReplyOf([half, half, half, 'Then.']).map(isPlain)).toEqual([
+    false,
+    false,
+    true,
+    false,
+  ]);
+});
+
+test('ordinary parts are never counted', () => {
+  const list = repeated('- one bed of leeks\n', 700);
+  const ordinary = `${repeated('Water the **leeks** and the `mint` early. ', 700)}\n\n${list}`;
+  const parts = renderReplyOf(Array<string>(30).fill(ordinary));
+  expect(parts.filter(isPlain)).toEqual([]);
+  expect(parts.filter((part) => part.querySelector('ul') === null)).toEqual([]);
+
+  vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
+  // Just under a quarter of the limit: 2,998 characters squared and 7,000.
+  const underQuarter = Array<string>(8).fill(words(2998));
+  expect(renderReplyOf(underQuarter).some(isPlain)).toBe(false);
+  const overQuarter = Array<string>(5).fill(words(2999));
+  expect(renderReplyOf(overQuarter).map(isPlain)).toEqual([false, false, false, true, true]);
 });

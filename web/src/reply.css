@@ -8,7 +8,13 @@
   border-radius: var(--radius-8);
 }
 
-.reply-card + :is(.reply-markdown, .working-line, .messages-status, .messages-failure) {
+/* Each line of a step brings room of its own. */
+.reply-steps {
+  margin: var(--space-4) 0;
+}
+
+.reply-card
+  + :is(.reply-markdown, .reply-steps, .working-line, .messages-status, .messages-failure) {
   margin-top: var(--space-24);
 }
 

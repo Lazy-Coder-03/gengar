@@ -4,9 +4,10 @@ import { CommandCard } from './command-card.tsx';
 import { cardKind, waitingCommands } from './command-card-state.ts';
 import { DecidedCommand } from './decided-command.tsx';
 import { ReplyStatus } from './messages.tsx';
-import { ReplyMarkdown } from './reply-markdown.tsx';
-import { findToolCall, replyParts } from './reply-parts.ts';
-import type { Command, Decision, ShownMessage } from './types.ts';
+import { mostParsingWork, parsingWork, ReplyMarkdown } from './reply-markdown.tsx';
+import { findToolCall, type ReplyPart, replyParts } from './reply-parts.ts';
+import { StepLine } from './step-line.tsx';
+import type { Command, Decision, ShownMessage, ToolCall } from './types.ts';
 import type { useChat } from './use-chat.ts';
 import './reply.css';
 
@@ -37,9 +38,13 @@ type ReplyProps = {
 export function Reply({ message, chat, onNewChat }: ReplyProps) {
   const { text, status } = message;
   const { connectionLost } = chat;
-  const parts = replyParts(message);
-  const cardCount = parts.filter(({ kind }) => kind === 'command').length;
-  const readLength = useWholeLength(message, cardCount);
+  const allowedStepIds = stepsOfAllowedCommands(chat.messages);
+  const parts = replyParts(message, { allowedStepIds, runEnds: new Set() });
+  const textParts = parts.filter((part) => part.kind === 'text');
+  const readLength = useWholeLength(message, textParts.at(-1)?.start ?? 0);
+  const plainKeys = slowPartsOverLimit(textParts);
+  const stepsUnder = countStepsUnder(message.toolCalls);
+  const endsWithStepLine = parts.at(-1)?.kind === 'steps';
   const [hasWords, setHasWords] = useState(false);
   const isRunning = status === 'running';
   const isCutShort = isRunning && (connectionLost || chat.phase === 'stopping');
@@ -54,16 +59,34 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
         if (part.kind === 'command') {
           return <ReplyCommand key={part.key} command={part.command} chat={chat} />;
         }
-        // Text that something follows is whole at once, so no word comes above a card.
-        if (index < parts.length - 1) {
-          return <ReplyMarkdown key={part.key} text={part.text} endsAtOnce onShown={setHasWords} />;
+        if (part.kind === 'steps') {
+          return (
+            <div key={part.key} className="reply-steps">
+              {part.lines.map((line) => (
+                <StepLine key={line.key} line={line} stepsUnder={stepsUnder} />
+              ))}
+            </div>
+          );
         }
-        const partStart = text.length - part.text.length;
+        const isPlain = plainKeys.has(part.key);
+        // Text that something follows is whole at once, so no word comes above a card or a line.
+        if (index < parts.length - 1) {
+          return (
+            <ReplyMarkdown
+              key={part.key}
+              text={part.text}
+              isPlain={isPlain}
+              endsAtOnce
+              onShown={setHasWords}
+            />
+          );
+        }
         return (
           <ReplyMarkdown
             key={part.key}
             text={part.text}
-            readLength={Math.max(0, readLength - partStart)}
+            isPlain={isPlain}
+            readLength={Math.max(0, readLength - part.start)}
             isArriving={isRunning}
             endsAtOnce={endsAtOnce}
             onShown={setHasWords}
@@ -72,7 +95,8 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
       })}
       <ReplyStatus
         message={message}
-        awaitsFirstWord={!hasWords && (isRunning || isEnding)}
+        awaitsFirstWord={!hasWords && !endsWithStepLine && (isRunning || isEnding)}
+        endsWithStepLine={endsWithStepLine}
         connectionLost={connectionLost}
         onNewChat={onNewChat}
       />
@@ -84,13 +108,53 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
 }
 
 /**
- * How much of the text does not flow: what was read from the server, and what was there when a card
- * came. A new card cuts the text, and words already on screen would flow a second time after it.
+ * How much of the text does not flow: what was read from the server, and what was there before the
+ * last text part got a new start. A step cuts the text, and words already on screen would flow a
+ * second time after it.
  */
-function useWholeLength({ text, readLength }: ShownMessage, cardCount: number) {
-  const [last, setLast] = useState({ cardCount, length: 0 });
-  if (last.cardCount !== cardCount) setLast({ cardCount, length: text.length });
-  return Math.max(readLength, last.length);
+function useWholeLength({ text, readLength }: ShownMessage, lastTextStart: number) {
+  const [last, setLast] = useState({ lastTextStart, textLength: text.length, wholeLength: 0 });
+  const isCut = last.lastTextStart !== lastTextStart;
+  if (isCut || last.textLength !== text.length) {
+    const wholeLength = isCut ? last.textLength : last.wholeLength;
+    setLast({ lastTextStart, textLength: text.length, wholeLength });
+  }
+  return Math.max(readLength, last.wholeLength);
+}
+
+function stepsOfAllowedCommands(messages: ShownMessage[]): Set<string> {
+  const ids = new Set<string>();
+  for (const { status, usedByToolCallId } of messages.flatMap(({ commands }) => commands)) {
+    if (status === 'used' && usedByToolCallId !== null) ids.add(usedByToolCallId);
+  }
+  return ids;
+}
+
+function countStepsUnder(toolCalls: ToolCall[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const { parentToolCallId } of toolCalls) {
+    if (parentToolCallId === null) continue;
+    counts.set(parentToolCallId, (counts.get(parentToolCallId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * The parts that take the reply over the limit of one text. Only slow parts are added up, so a
+ * reply of many ordinary ones keeps its look. The first slow part checks itself.
+ */
+function slowPartsOverLimit(textParts: Extract<ReplyPart, { kind: 'text' }>[]): Set<string> {
+  const keys = new Set<string>();
+  let sum = 0;
+  for (const [index, { key, text }] of textParts.entries()) {
+    const isLast = index === textParts.length - 1;
+    if (isLast && sum === 0) break;
+    const work = parsingWork(text);
+    if (work <= mostParsingWork / 4) continue;
+    if (sum > 0 && sum + work > mostParsingWork) keys.add(key);
+    sum += work;
+  }
+  return keys;
 }
 
 /** A short reply can end before its first word is on screen. One of marks alone never shows a word. */

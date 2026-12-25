@@ -1,5 +1,7 @@
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
+import { isCompaction } from './reply-parts.ts';
+import { stepSubject } from './step-words.ts';
 import type { ShownMessage } from './types.ts';
 import { WorkingLine } from './working-line.tsx';
 import './messages.css';
@@ -69,7 +71,7 @@ function failureSentence(message: ShownMessage) {
   return `${whatHappened} ${message.error}.`;
 }
 
-/** Whether nothing but steps came after the text. The page does not draw them yet. */
+/** Whether nothing but steps came after the text, such as the one whose card stands there. */
 function endsWithStep({ text, toolCalls }: ShownMessage) {
   return toolCalls.some(({ textPosition }) => text.slice(textPosition).trim() === '');
 }
@@ -78,15 +80,35 @@ type ReplyStatusProps = {
   message: ShownMessage;
   // Its first word is not on screen yet, which can be a moment after it came or the reply ended.
   awaitsFirstWord: boolean;
+  // The lines of its steps are the last thing in it.
+  endsWithStepLine: boolean;
   connectionLost: boolean;
   onNewChat(): void;
 };
 
+/** Says what the last step line is about right now. It is as high as the working line. */
+function LiveRow({ toolCalls }: { toolCalls: ShownMessage['toolCalls'] }) {
+  const step = toolCalls.findLast((one) => one.status === 'running' && !isCompaction(one));
+  if (!step) return <WorkingLine isStill={false} />;
+  const { text, isFromAgent } = stepSubject(step);
+  if (!isFromAgent) return <p className="messages-live-row">{text}</p>;
+  return (
+    <p className="messages-live-row">
+      <span className="messages-live-subject" dir="ltr" translate="no">
+        {text}
+      </span>
+    </p>
+  );
+}
+
 // What stands under a reply's words and says how it goes. A reply that is done has nothing.
 export function ReplyStatus(props: ReplyStatusProps) {
-  const { message, awaitsFirstWord, connectionLost, onNewChat } = props;
+  const { message, awaitsFirstWord, endsWithStepLine, connectionLost, onNewChat } = props;
   const { status } = message;
 
+  if (status === 'running' && endsWithStepLine && !connectionLost) {
+    return <LiveRow toolCalls={message.toolCalls} />;
+  }
   if (status === 'running' || awaitsFirstWord) {
     if (!connectionLost && !awaitsFirstWord && !endsWithStep(message)) return null;
     return (

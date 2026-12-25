@@ -26,7 +26,7 @@ test('a card is a closed frame in the side padding, 24 px from its neighbours', 
   expect(card).toContain('padding: var(--space-16) calc(var(--space-12) - 1px);');
   expect(card).not.toMatch(/background|width:/);
   const next =
-    '.reply-card + :is(.reply-markdown, .working-line, .messages-status, .messages-failure)';
+    '.reply-card + :is(.reply-markdown, .reply-steps, .working-line, .messages-status, .messages-failure)';
   expect(declared(next)).toContain('margin-top: var(--space-24);');
 });
 

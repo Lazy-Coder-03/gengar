@@ -100,6 +100,28 @@ test('the working line has room above it only below words that are shown', () =>
   expect(declared('.working-line + .messages-status')).toContain('margin-top: var(--space-8);');
 });
 
+test('the live row keeps one height', () => {
+  const row = declared('.messages-live-row');
+  const workingLine = readFileSync(join(import.meta.dirname, 'working-line.css'), 'utf8');
+  expect(row).toContain('height: 1.5rem;');
+  expect(workingLine).toContain('height: 1.5rem;');
+  expect(row).toContain('margin: 0;');
+  expect(declared('.reply-steps + :is(.working-line, .messages-live-row)')).toBe(
+    ' margin-top: var(--space-12); ',
+  );
+  for (const rule of ['overflow: hidden;', 'white-space: nowrap;', 'text-overflow: ellipsis;']) {
+    expect(row).toContain(rule);
+  }
+  expect(row).toContain('color: var(--color-text-muted);');
+  expect(declared('.messages-live-subject')).toContain('font: var(--font-code);');
+});
+
+test('the working line keeps its place when the first text comes after steps', () => {
+  expect(declared('.reply-steps + .reply-markdown:empty + .working-line')).toBe(
+    ' margin-top: var(--space-12); ',
+  );
+});
+
 test('the word on a text that went stands close under the first, in the muted colour', () => {
   expect(declared('.messages-text-gone')).toBe(
     ' margin: var(--space-4) 0 0; color: var(--color-text-muted); ',

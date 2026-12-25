@@ -182,11 +182,158 @@ function tap(element: Element) {
 
 const ASKS = 'Gengar wants to run a command';
 
-test('a reply without commands is drawn as before', () => {
-  render(page([reply('First.\n\nThen.', { status: 'stopped', toolCalls: [step('4', 6)] })]));
-  expect(document.querySelectorAll('.reply-markdown')).toHaveLength(1);
-  expect(document.querySelector('.reply-card')).toBeNull();
+test('a reply without steps is drawn as before', () => {
+  render(page([reply('First.\n\nThen.', { status: 'stopped' })]));
+  const parts = [...(document.querySelector('article')?.children ?? [])];
+  expect(parts.map(({ className }) => className)).toEqual(['reply-markdown', 'messages-status']);
   expect(shownParts()).toEqual(['First.\nThen.', 'Stopped']);
+});
+
+test('lines stand between the text before and after them', () => {
+  const toolCalls = [step('4', 6), { ...step('5', 8, 'done'), name: 'Read' }, step('6', 13)];
+  render(page([reply('First.\n\nThen.', { status: 'stopped', toolCalls })]));
+  expect(shownParts()).toEqual([
+    'First.',
+    'A command failedRead a file',
+    'Then.',
+    'A command failed',
+    'Stopped',
+  ]);
+  const lines = document.querySelectorAll('.reply-steps:nth-child(2) > .step-line');
+  expect([...lines].map(({ textContent }) => textContent)).toEqual([
+    'A command failed',
+    'Read a file',
+  ]);
+});
+
+test('the step that ran an allowed command says so', () => {
+  const later = (status: string) => {
+    const toolCalls = [step('7', 0, 'done'), step('8', 0, 'done')];
+    const first = replyWith({ status, usedByToolCallId: '8' });
+    return [first, reply('', { id: '9', key: '9', toolCalls })];
+  };
+  const lines = () => [...document.querySelectorAll('.step-line')].map((line) => line.textContent);
+  const { rerender } = render(page(later('used')));
+  expect(lines()).toEqual(['Ran a command', 'Ran the command you allowed']);
+  rerender(page(later('always_allowed')));
+  expect(lines()).toEqual(['A command failed', 'Ran 2 commands']);
+});
+
+function running(text: string, toolCalls: ToolCall[], changes: Partial<ShownMessage> = {}) {
+  return reply(text, { status: 'running', toolCalls, ...changes });
+}
+
+function commandStep(id: string, command: string, status = 'running'): ToolCall {
+  return { ...step(id, 6, status), inputText: JSON.stringify({ command }) };
+}
+
+test('the live row names the newest step', () => {
+  const row = () => document.querySelector('.messages-live-row');
+  const first = commandStep('4', 'ls notes');
+  const { rerender } = render(page([running('First.', [first])], { phase: 'running' }));
+  expect(shownParts()).toEqual(['First.', 'Working on a command', 'ls notes']);
+  const subject = row()?.querySelector('.messages-live-subject');
+  expect(subject?.getAttribute('dir')).toBe('ltr');
+  expect(subject?.getAttribute('translate')).toBe('no');
+
+  const second = commandStep('5', '<b>wc</b> notes');
+  rerender(page([running('First.', [first, second])], { phase: 'running' }));
+  expect(row()?.textContent).toBe('<b>wc</b> notes');
+  // The older one still runs when the newer one has ended.
+  rerender(page([running('First.', [first, { ...second, status: 'done' }])], { phase: 'running' }));
+  expect(row()?.textContent).toBe('ls notes');
+
+  // A step under a subagent is newer than the subagent's own.
+  const under = { ...commandStep('6', 'cat leeks.md'), parentToolCallId: '5' };
+  rerender(
+    page([running('First.', [first, { ...second, name: 'Agent' }, under])], { phase: 'running' }),
+  );
+  expect(row()?.textContent).toBe('cat leeks.md');
+});
+
+test('the live row shows a word of the page as such', () => {
+  const unreadable = { ...step('4', 6, 'running'), inputText: '{"comm' };
+  render(page([running('First.', [unreadable])], { phase: 'running' }));
+  expect(document.querySelector('.messages-live-row')?.textContent).toBe('Command');
+  expect(document.querySelector('.messages-live-subject')).toBeNull();
+});
+
+test('the live row says Working between steps', () => {
+  const done = commandStep('4', 'ls notes', 'done');
+  const compaction = { ...step('5', 6, 'running'), name: 'compact' };
+  const { rerender } = render(page([running('First.', [done])], { phase: 'running' }));
+  expect(shownParts()).toEqual(['First.', 'Ran a command', 'Working']);
+  rerender(page([running('First.', [done, compaction])], { phase: 'running' }));
+  expect(shownParts()).toEqual(['First.', 'Ran a command', 'Working']);
+  // A reply that begins with a step has no word yet, and still only one row.
+  rerender(page([running('', [{ ...done, textPosition: 0 }])], { phase: 'running' }));
+  expect(shownParts()).toEqual(['Ran a command', 'Working']);
+});
+
+test('a lost connection stops the live row', () => {
+  const messages = [running('First.', [commandStep('4', 'ls notes')])];
+  render(page(messages, { phase: 'running', connectionLost: true }));
+  expect(document.querySelector('.messages-live-row')).toBeNull();
+  expect(document.querySelector('.working-line')?.getAttribute('data-still')).toBe('true');
+  expect(shownParts().at(-1)).toMatch(/^Connection lost\./);
+});
+
+test("the row goes with the reply's end", () => {
+  const lastParts = () => shownParts().slice(1);
+  const live = commandStep('4', 'ls notes');
+  const done = { ...live, status: 'done' };
+  const { rerender } = render(page([running('First.', [live])], { phase: 'running' }));
+  expect(lastParts()).toEqual(['Working on a command', 'ls notes']);
+  rerender(page([running('First. Then.', [done])], { phase: 'running' }));
+  letWordsFlow();
+  expect(lastParts()).toEqual(['Ran a command', 'Then.']);
+  const asked = { commands: [command('5', { askedByToolCallId: '6' })] };
+  rerender(page([running('First.', [done, step('6', 6)], asked)], { phase: 'running' }));
+  expect(lastParts()).toEqual(['Ran a command', ASKS, 'Working']);
+  rerender(page([reply('First.', { toolCalls: [done] })]));
+  expect(lastParts()).toEqual(['Ran a command']);
+  rerender(page([reply('First.', { toolCalls: [done], status: 'stopped' })]));
+  expect(lastParts()).toEqual(['Ran a command', 'Stopped']);
+});
+
+test('a reply of steps and blanks that has ended shows no row', () => {
+  const live = { ...running('\n', [step('4', 1, 'done')]), readLength: 0 };
+  const { rerender } = render(page([live], { phase: 'running' }));
+  rerender(page([{ ...live, status: 'done' }]));
+  expect(shownParts()).toEqual(['Ran a command']);
+});
+
+test('a step does not make shown words flow again', () => {
+  const live = running('', []);
+  const show = (text: string, toolCalls: ToolCall[]) =>
+    page([{ ...live, text, toolCalls }], { phase: 'running' });
+  const { rerender } = render(show('', []));
+  rerender(show('I look around first. ', []));
+  letWordsFlow();
+  expect(shownParts()[0]).toBe('I look around first.');
+
+  // The text after the step comes with it, and flows from where it starts.
+  const after = step('4', 21, 'done');
+  rerender(show('I look around first. Then I write.', [after]));
+  expect(shownParts()).toEqual(['I look around first.', 'Ran a command', '']);
+  letWordsFlow();
+  expect(shownParts()).toEqual(['I look around first.', 'Ran a command', 'Then I write.']);
+
+  // A step known late cuts words on screen, which stay there, while new ones flow.
+  const late = step('5', 26, 'done');
+  rerender(show('I look around first. Then I write. And I end.', [after, late]));
+  const cut = ['I look around first.', 'Ran a command', 'Then', 'Ran a command'];
+  expect(shownParts()).toEqual([...cut, 'I write.']);
+  letWordsFlow();
+  expect(shownParts()).toEqual([...cut, 'I write. And I end.']);
+});
+
+test('text that a step follows is whole at once', () => {
+  const live = running('', []);
+  const { rerender } = render(page([live], { phase: 'running' }));
+  const text = 'I look around first.';
+  rerender(page([{ ...live, text, toolCalls: [step('4', 20, 'done')] }], { phase: 'running' }));
+  expect(shownParts()).toEqual([text, 'Ran a command', 'Working']);
 });
 
 test('a reply that is empty shows only its status', () => {
@@ -205,7 +352,7 @@ test('a card stands between the text before and after it', () => {
   expect(shownParts()).toEqual([BEFORE, 'You denied this command. It did not run.', AFTER]);
 
   rerender(page([replyWith({ status: 'always_allowed' })]));
-  expect(shownParts()).toEqual([`${BEFORE}${AFTER}`]);
+  expect(shownParts()).toEqual([BEFORE, 'A command failed', AFTER]);
 });
 
 test('a decided card finds the step that used its command in a later reply', () => {
