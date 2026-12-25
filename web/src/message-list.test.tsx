@@ -13,6 +13,8 @@ import { BROUGHT_INTO_VIEW, bringIntoView } from './use-counted-press.ts';
 // jsdom has no layout: the tests say how tall the view and its contents are.
 let viewHeight = 0;
 let contentsHeight = 0;
+// The height that the list and the strip share. Without it the list is as high as `viewHeight`.
+let areaHeight: number | undefined;
 // How far past the end a browser reports the position while it bounces.
 let bounce = 0;
 // The browser keeps the position in whole pixels.
@@ -54,7 +56,16 @@ function shownHeight() {
   return Math.max(contentsHeight, Number.parseFloat(contents?.style.minHeight || '0'));
 }
 
+const STRIP_HEIGHT = 60;
+
+function listHeight() {
+  if (areaHeight === undefined) return viewHeight;
+  const hasStrip = document.querySelector('.waiting-strip[data-shown="true"]') !== null;
+  return hasStrip ? areaHeight - STRIP_HEIGHT : areaHeight;
+}
+
 beforeEach(() => {
+  areaHeight = undefined;
   viewHeight = 400;
   viewWidth = 390;
   explanationTop = 0;
@@ -82,10 +93,13 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (frame: number) => clearTimeout(frame));
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => isHidden);
   const prototype = HTMLElement.prototype;
-  vi.spyOn(prototype, 'clientHeight', 'get').mockImplementation(() => viewHeight);
+  vi.spyOn(prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.className === 'message-list-area') return areaHeight ?? viewHeight;
+    return listHeight();
+  });
   vi.spyOn(prototype, 'clientWidth', 'get').mockImplementation(() => viewWidth);
   vi.spyOn(prototype, 'scrollHeight', 'get').mockImplementation(() =>
-    Math.max(shownHeight(), viewHeight),
+    Math.max(shownHeight(), listHeight()),
   );
   Object.defineProperty(prototype, 'offsetTop', {
     configurable: true,
@@ -97,14 +111,14 @@ beforeEach(() => {
   Object.defineProperty(prototype, 'scrollTop', {
     configurable: true,
     get(this: HTMLElement) {
-      const end = Math.max(shownHeight() - viewHeight, 0) + bounce;
+      const end = Math.max(shownHeight() - listHeight(), 0) + bounce;
       // What was cut off does not come back when there is room again.
       const top = Math.min(scrollTops.get(this) ?? 0, end);
       scrollTops.set(this, top);
       return top;
     },
     set(this: HTMLElement, top: number) {
-      const end = Math.max(shownHeight() - viewHeight, 0) + bounce;
+      const end = Math.max(shownHeight() - listHeight(), 0) + bounce;
       const place = Math.min(Math.max(top, 0), end);
       scrollTops.set(this, keepsWholePixels ? Math.floor(place) : place);
     },
@@ -113,7 +127,7 @@ beforeEach(() => {
     // The lines of the command box, of which it shows a part until it is opened.
     if (this.parentElement?.matches('.command-box-command')) return new DOMRect(0, 0, 358, 4000);
     if (this.dataset.mostLines) return new DOMRect(0, 0, 358, 240);
-    if (this === list()) return new DOMRect(0, 0, 390, viewHeight);
+    if (this === list()) return new DOMRect(0, 0, 390, listHeight());
     const contentsTop = -list().scrollTop;
     const contents = list().firstElementChild;
     if (this === contents) return new DOMRect(0, contentsTop, 390, shownHeight());
@@ -306,7 +320,7 @@ function textArrives(height = 100) {
 }
 
 function end() {
-  return shownHeight() - viewHeight;
+  return shownHeight() - listHeight();
 }
 
 /** A press on the step line, after which the contents are higher or lower before the click is over. */
@@ -1786,8 +1800,6 @@ test('any other press leaves the list following', () => {
   expect(list().scrollTop).toBe(end());
 });
 
-const STRIP_HEIGHT = 60;
-
 function showWaiting() {
   return screen.getByRole('button', { name: 'Show waiting command' });
 }
@@ -2261,13 +2273,7 @@ describe('a list in a low area', () => {
   });
 
   test('a chat opens there without having been measured with a strip', () => {
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      const isListOverStrip = this.className === 'message-list' && strip() !== null;
-      return isListOverStrip ? 191 - STRIP_HEIGHT : 191;
-    });
-    viewHeight = 191;
+    areaHeight = 191;
     render(view({ ...waits, sentTops: [100, 750] }));
     expect(list().scrollTop).toBe(750);
     // 59 px lie below, so it follows. Under a strip 119 px would.
@@ -2295,16 +2301,46 @@ describe('a list in a low area', () => {
     expect(list().scrollTop).toBe(570);
   });
 
-  test('a list that follows keeps its end at that change', () => {
-    openAtEnd(waits);
-    for (const height of [150, 400]) {
-      viewHeight = height;
+  // The browser tells of the new height, or the chat is drawn first, as with text in the message box.
+  describe.each(['the browser tells', 'the chat is drawn'])('and %s first', (first) => {
+    // Its card has decision buttons, so the list goes to its end at once.
+    const waitsWithButtons = { ...waits, canDecide: true };
+    function setAreaHeight(height: number, rerender: (view: ReactNode) => void) {
+      areaHeight = height;
+      // The browser has laid the page out by then, and moves a list up that would pass its end.
+      expect(list().scrollTop).toBeLessThanOrEqual(end());
+      if (first === 'the chat is drawn') rerender(view(waitsWithButtons));
       tellOfSize();
-      expect(strip() !== null).toBe(height === 400);
-      expect(list().scrollTop).toBe(end());
+      fireEvent.scroll(list());
+      expect(strip() !== null).toBe(height >= 192);
     }
-    textArrives();
-    expect(list().scrollTop).toBe(end());
+
+    test('a list that follows keeps its end', () => {
+      areaHeight = 400;
+      const { rerender } = openAtEnd(waitsWithButtons);
+      for (const height of [150, 400, 191, 192, 180, 240]) {
+        setAreaHeight(height, rerender);
+        expect(list().scrollTop).toBe(end());
+      }
+      textArrives();
+      expect(list().scrollTop).toBe(end());
+    });
+
+    test.each([
+      ['opened with the strip', 400],
+      ['opened without it', 150],
+    ])('a list 30 px above its end keeps its place: %s', (_, height) => {
+      areaHeight = height;
+      const { rerender } = openAtEnd(waitsWithButtons);
+      ownerScrollsTo(end() - 30);
+      const top = list().scrollTop;
+      for (const next of [150, 260, 191, 192]) {
+        setAreaHeight(next, rerender);
+        expect(list().scrollTop).toBe(top);
+      }
+      textArrives(400);
+      expect(list().scrollTop).toBe(top);
+    });
   });
 });
 

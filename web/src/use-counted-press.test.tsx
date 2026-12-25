@@ -10,11 +10,15 @@ const LIST_HEIGHT = 600;
 const BUTTON_HEIGHT = 48;
 // Where "Go to latest" stands over the list.
 const LATEST = new DOMRect(135, 552, 120, 44);
+// Where it stands once the strip has come.
+const LATEST_IN_STRIP = new DOMRect(264, 548, 110, 44);
 
 // jsdom has no layout: the tests say where the button and the list's contents stand on the page.
 let top = 0;
 let left = 0;
 let contentsTop = 0;
+let listHeight = LIST_HEIGHT;
+let latestPlace = LATEST;
 const onPress = vi.fn();
 
 class FakeResizeObserver {
@@ -44,6 +48,8 @@ beforeEach(() => {
   top = 300;
   left = 16;
   contentsTop = 0;
+  listHeight = LIST_HEIGHT;
+  latestPlace = LATEST;
   viewport = new FakeViewport();
   onPress.mockReset();
   FakeResizeObserver.live.clear();
@@ -53,8 +59,8 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
   ) {
-    if (this.className === 'message-list') return new DOMRect(0, 0, 390, LIST_HEIGHT);
-    if (this.classList.contains('message-list-latest')) return LATEST;
+    if (this.className === 'message-list') return new DOMRect(0, 0, 390, listHeight);
+    if (this.classList.contains('message-list-latest')) return latestPlace;
     if (this.className === 'message-list-contents') return new DOMRect(0, contentsTop, 390, 2000);
     return new DOMRect(left, top, 104, BUTTON_HEIGHT);
   });
@@ -941,4 +947,111 @@ test.each([
   moveContents(pixels);
   tellOfSize();
   expectWaitStartedAgain();
+});
+
+/** The strip goes or gets lower, or the message box does: the foot of the list goes down. */
+function moveFoot(pixels: number) {
+  listHeight += pixels;
+  resize('.message-list');
+}
+
+test.each([
+  ['a part of it', LIST_HEIGHT - 60 - 10],
+  ['all of it', LIST_HEIGHT - 60 + 5],
+])(
+  'a button that the foot of the list uncovers waits again, though it stood still: %s',
+  (_, at) => {
+    top = at;
+    listHeight = LIST_HEIGHT - 60;
+    renderReady();
+    moveFoot(60);
+    expectWaitStartedAgain();
+  },
+);
+
+test('a button that the foot of the list uncovers waits again: also line by line', () => {
+  top = LIST_HEIGHT - 60;
+  listHeight = LIST_HEIGHT - 60;
+  renderReady();
+  moveFoot(24);
+  expect(isReady()).toBe(false);
+  wait(800);
+  moveFoot(24);
+  expectWaitStartedAgain();
+});
+
+test('a button that the foot of the list covered since waits again once that goes back', () => {
+  top = LIST_HEIGHT - BUTTON_HEIGHT;
+  renderReady();
+  moveFoot(-60);
+  expect(isReady()).toBe(true);
+  moveFoot(60);
+  expectWaitStartedAgain();
+});
+
+test('a press on a button uncovered before the page told of it counts for nothing', () => {
+  top = LIST_HEIGHT - 60;
+  listHeight = LIST_HEIGHT - 60;
+  renderReady();
+  listHeight = LIST_HEIGHT;
+  tap();
+  expect(onPress).not.toHaveBeenCalled();
+  expectWaitStartedAgain();
+});
+
+test('a button that was in full sight stays ready while the foot of the list moves', () => {
+  top = LIST_HEIGHT - 60 - BUTTON_HEIGHT;
+  renderReady();
+  moveFoot(-60);
+  moveFoot(60);
+  expect(isReady()).toBe(true);
+  tap();
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('a button that the owner scrolls up over the foot of the list stays ready', () => {
+  renderReady();
+  scrollTo(LIST_HEIGHT - 10);
+  scrollTo(400);
+  expect(isReady()).toBe(true);
+  // But not when the foot goes down in the frame of such a scroll.
+  scrollTo(LIST_HEIGHT - 10);
+  listHeight += 60;
+  scrollTo(LIST_HEIGHT - 20);
+  expectWaitStartedAgain();
+});
+
+test('"Go to latest" that goes from over the button into the strip makes it wait again', () => {
+  renderReadyInList({ left: 150, top: 490 });
+  top = 520;
+  contentsTop += 30;
+  fireEvent.scroll(list());
+  expect(isReady()).toBe(true);
+  // The foot of the list stays: the area grew by as much as the strip takes.
+  latestPlace = new DOMRect(264, 608, 110, 44);
+  resize('.message-list');
+  expectWaitStartedAgain();
+});
+
+test('"Go to latest" that came over a button at rest and goes into the strip does so too', async () => {
+  renderReadyInList({ left: 150, top: 520 });
+  await scrollListByHand(40);
+  expect(latest().dataset.shown).toBe('false');
+  wait(2000);
+  await scrollListByHand(-70);
+  expect(latest().dataset.shown).toBe('true');
+  expect(isReady()).toBe(true);
+  latestPlace = new DOMRect(264, 608, 110, 44);
+  resize('.message-list');
+  expectWaitStartedAgain();
+});
+
+test('"Go to latest" that hides in the strip leaves a button half under the foot ready', async () => {
+  listHeight = LIST_HEIGHT - 60;
+  latestPlace = LATEST_IN_STRIP;
+  renderReadyInList({ left: 266, top: LIST_HEIGHT - 30 });
+  await scrollListByHand(40);
+  expect(latest().dataset.shown).toBe('false');
+  fireEvent.transitionEnd(latest());
+  expect(isReady()).toBe(true);
 });

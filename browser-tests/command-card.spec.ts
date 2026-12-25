@@ -591,6 +591,70 @@ test('a keyboard that closes leaves the card that was shown where it is', async 
   expect(await placeOf(waitingCard(page))).toEqual(place);
 });
 
+for (const [where, pixels] of [
+  ['at its end', 0],
+  ['30 px from its end', 30],
+] as const) {
+  test(`a phone on its side opens and closes its keyboard: a list ${where}`, async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await openWhileReplyRuns(page);
+    await scrollUpFromEnd(page, pixels);
+    const read = await paragraphInView(page);
+    const place = await placeOf(read);
+    const setHeight = async (height: number) => {
+      await page.setViewportSize({ width: 844, height });
+      await expect(strip(page)).toHaveCount(height === 390 ? 1 : 0);
+      await page.clock.runFor(100);
+    };
+    await setHeight(250);
+    await setHeight(390);
+    expect(await placeOf(read)).toEqual(place);
+
+    await replyWrites(page);
+    if (pixels > 0) {
+      expect(await placeOf(read)).toEqual(place);
+      return;
+    }
+    const below = await messageList(page).evaluate(
+      (list) => list.scrollHeight - list.scrollTop - list.clientHeight,
+    );
+    expect(below).toBeLessThan(1);
+  });
+}
+
+test('a tap meant for the strip that goes decides nothing', async ({ page }) => {
+  // The area of the list is just high enough for the strip, until the message box gets a line more.
+  await page.setViewportSize({ width: 390, height: 340 });
+  await page.clock.install();
+  const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+  server.textAfter = LONG_TEXT;
+  await page.goto(CHAT);
+  await expect(strip(page)).toBeVisible();
+  const allow = decisionButton(page, 'Allow');
+  await messageList(page).evaluate((list) => {
+    const top = (selector: string) =>
+      document.querySelector(selector)?.getBoundingClientRect().top ?? Number.NaN;
+    list.scrollTop += top('[data-decision="allow"]') - top('.message-list-latest');
+  });
+  await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+  await expect(allow).toHaveAttribute('aria-disabled', 'false');
+  const aim = await latest(page).boundingBox();
+  if (!aim) throw new Error('Go to latest is not drawn');
+  const tapThere = () => page.mouse.click(aim.x + aim.width / 2, aim.y + 8);
+
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.getByRole('textbox', { name: 'Message' }).fill('One\nTwo');
+  await expect(strip(page)).toHaveCount(0);
+  const uncovered = await placeOf(allow);
+  expect(uncovered.bottom).toBeGreaterThan(aim.y + 8);
+  await tapThere();
+  expect(server.decisions).toEqual([]);
+  await expect(allow).toHaveAttribute('aria-disabled', 'true');
+  await page.clock.runFor(800);
+  await tapThere();
+  await expect.poll(() => server.decisions).toEqual([{ decision: 'allow' }]);
+});
+
 /** How often the strip came or went from now on. */
 async function countStripChanges(page: Page) {
   await page.evaluate(() => {
