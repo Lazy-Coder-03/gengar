@@ -1,6 +1,11 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, test, vi } from 'vitest';
+import {
+  ALWAYS_ALLOW_STEP_CLOSED,
+  ALWAYS_ALLOW_STEP_OPENED,
+  useAlwaysAllowStep,
+} from './always-allow-step-state.ts';
 import { CommandCard } from './command-card.tsx';
 import type { ExplanationState } from './explanation-state.ts';
 import type { Command, Decision } from './types.ts';
@@ -84,10 +89,15 @@ type Shown = {
   isCommandWhole?: boolean;
 };
 
-function card(changes: Partial<Command> = {}, shown: Shown = {}) {
+type CardProps = { changes: Partial<Command>; shown: Shown };
+
+function Card({ changes, shown }: CardProps) {
+  const command = { ...WAITING, ...changes };
+  const step = useAlwaysAllowStep(command, shown.pending);
   return (
     <CommandCard
-      command={{ ...WAITING, ...changes }}
+      command={command}
+      alwaysAllowStep={step}
       place={shown.place ?? { index: 0, count: 1 }}
       isChatBusy={shown.isChatBusy ?? false}
       isOtherDecisionPending={shown.isOtherDecisionPending ?? false}
@@ -102,8 +112,12 @@ function card(changes: Partial<Command> = {}, shown: Shown = {}) {
   );
 }
 
+function card(changes: Partial<Command> = {}, shown: Shown = {}) {
+  return <Card changes={changes} shown={shown} />;
+}
+
 function group() {
-  return screen.getByRole('group');
+  return screen.getByRole('group', { name: /^Gengar want/ });
 }
 
 function button(name: string) {
@@ -123,6 +137,8 @@ function tap(element: Element) {
   fireEvent.pointerUp(element);
   fireEvent.click(element, { detail: 1 });
 }
+
+const OPENS_STEP = 'Always allow this command';
 
 function rowSentence() {
   return document.querySelector('.decision-buttons-sentence')?.textContent;
@@ -146,7 +162,7 @@ function expectAllowWaits(sentence: string) {
 
 /** Allow can be pressed, 800 ms after the last thing it waited for. */
 function expectAllowCounts() {
-  expect(rowSentence()).toBe('');
+  expect(rowSentence()).toBe(OPENS_STEP);
   expect(isReady('Allow')).toBe(false);
   wait(800);
   tap(button('Allow'));
@@ -168,7 +184,7 @@ test('a waiting card shows its parts in order', () => {
     'Time limit: 90 seconds',
     'It waits because it may delete files or lose work. It may do more than that.',
     PRINTER_WARNING,
-    'DenyAllow',
+    'DenyAllowAlways allow this command',
     'Not allowed. The command still waits.',
   ]);
   expect(screen.getByRole('heading', { level: 3 }).textContent).toBe(
@@ -393,11 +409,17 @@ test('a decision on its way is shown in its button', () => {
   expect(isReady('Denying')).toBe(false);
 });
 
-test('an Always allow on its way is shown as an allow', () => {
-  render(card({}, { pending: 'always-allow' }));
+test('an Always allow on its way shows its step', () => {
+  const { rerender } = render(card({}, { pending: 'always-allow' }));
   wait(5000);
   expect(isReady('Allowing')).toBe(false);
-  expect(isReady('Deny')).toBe(false);
+  expect(isReady('Cancel')).toBe(false);
+  expect(rowSentence()).toBe('');
+  expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
+  // The button says it, whatever else Always allow would wait for.
+  rerender(card({}, { pending: 'always-allow', isChatBusy: true }));
+  expect(rowSentence()).toBe('');
+  expect(scrollIntoView).not.toHaveBeenCalled();
 });
 
 test('another command in the same place gets a wait of its own', () => {
@@ -435,4 +457,248 @@ test('the card is named by its heading and its place', () => {
   );
   expect(named('Gengar wanted to run a command')).toBe(group());
   expect(group().dataset.commandId).toBeUndefined();
+});
+
+const CONSEQUENCE =
+  'It runs now, and from then on without asking, in every chat. This covers exactly this text. If it starts a script, the script also runs after it was changed.';
+const WAY_BACK = 'You can undo this under “Always allowed commands”, below the chat list.';
+
+function openStep() {
+  fireEvent.click(button(OPENS_STEP));
+}
+
+function namesOfButtons() {
+  return screen.getAllByRole('button').map((each) => each.textContent);
+}
+
+test('a card that cannot always be allowed says nothing about it', () => {
+  const { rerender } = render(card({ canAlwaysAllow: false }));
+  wait(800);
+  expect(document.body.textContent).not.toMatch(/always/i);
+  expect(rowSentence()).toBe('');
+  rerender(card({ isAlwaysAllowed: true }));
+  const sentence = 'You always allow this command now, but this one asked before that.';
+  expect(rowSentence()).toBe(sentence);
+  expect(namesOfButtons()).toEqual(['Deny', 'Allow']);
+  expect(descriptionOf('Allow')).toContain(sentence);
+});
+
+test('the step says its consequence over Cancel and Always allow', () => {
+  render(card());
+  openStep();
+  expect(onDecide).not.toHaveBeenCalled();
+  const step = screen.getByRole('group', { name: OPENS_STEP });
+  expect(group().contains(step)).toBe(true);
+  expect([...step.children].map((part) => part.textContent)).toEqual([
+    `${CONSEQUENCE}${WAY_BACK}`,
+    'CancelAlways allow',
+  ]);
+  expect(namesOfButtons()).toEqual(['Cancel', 'Always allow']);
+  for (const name of ['Cancel', 'Always allow']) {
+    expect(descriptionOf(name)).toEqual([CONSEQUENCE, WAY_BACK]);
+  }
+  expect(screen.getByText('ls notes')).toBeDefined();
+  // The second one matters where the step is higher than the view.
+  const start = step.querySelector('.always-allow-step-start');
+  expect(scrollIntoView.mock.contexts).toEqual([step, start]);
+});
+
+test('a held Enter opens the step once', () => {
+  render(card());
+  const opener = button(OPENS_STEP);
+  // `fireEvent` gives false where the default, which is the click, was prevented.
+  expect(fireEvent.keyDown(opener, { key: 'Enter' })).toBe(true);
+  expect(fireEvent.keyDown(opener, { key: 'Enter', repeat: true })).toBe(false);
+  opener.focus();
+  fireEvent.click(opener);
+  wait(5000);
+  fireEvent.keyDown(document.activeElement as Element, { key: 'Enter', repeat: true });
+  expect(namesOfButtons()).toEqual(['Cancel', 'Always allow']);
+  expect(onDecide).not.toHaveBeenCalled();
+});
+
+/** Whatever way a press can come. */
+function pressInEveryWay(name: string) {
+  tap(button(name));
+  fireEvent.keyDown(button(name), { key: 'Enter' });
+  fireEvent.keyDown(button(name), { key: ' ' });
+  fireEvent.click(button(name));
+}
+
+// Every button stands at the same place here, so only their coming makes them wait.
+test('no button counts for 800 ms after the step opened', () => {
+  render(card());
+  wait(5000);
+  openStep();
+  wait(799);
+  pressInEveryWay('Cancel');
+  pressInEveryWay('Always allow');
+  expect(namesOfButtons()).toEqual(['Cancel', 'Always allow']);
+  expect(onDecide).not.toHaveBeenCalled();
+  wait(1);
+  tap(button('Always allow'));
+  tap(button('Always allow'));
+  expect(onDecide.mock.calls).toEqual([['always-allow']]);
+});
+
+test('no button counts for 800 ms after the step opened: nor after Cancel', () => {
+  render(card());
+  openStep();
+  wait(5000);
+  tap(button('Cancel'));
+  expect(namesOfButtons()).toEqual(['Deny', 'Allow', OPENS_STEP]);
+  wait(799);
+  pressInEveryWay('Deny');
+  pressInEveryWay('Allow');
+  expect(onDecide).not.toHaveBeenCalled();
+  wait(1);
+  tap(button('Allow'));
+  expect(onDecide.mock.calls).toEqual([['allow']]);
+});
+
+test('a double tap opens the step and allows nothing', () => {
+  render(card());
+  wait(5000);
+  tap(button(OPENS_STEP));
+  for (const name of ['Always allow', 'Cancel', 'Always allow']) {
+    wait(250);
+    tap(button(name));
+  }
+  expect(namesOfButtons()).toEqual(['Cancel', 'Always allow']);
+  expect(onDecide).not.toHaveBeenCalled();
+});
+
+test('Escape closes only the step', () => {
+  const notice = 'Not allowed. The command still waits.';
+  const { rerender } = render(card({}, { notice }));
+  openStep();
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  fireEvent.keyDown(group(), { key: 'Tab' });
+  expect(namesOfButtons()).toEqual(['Cancel', 'Always allow']);
+  // At once, and from anywhere in the card.
+  group().focus();
+  fireEvent.keyDown(group(), { key: 'Escape' });
+  expect(namesOfButtons()).toEqual(['Deny', 'Allow', OPENS_STEP]);
+  expect(document.activeElement).toBe(button(OPENS_STEP));
+  expect(screen.getByRole('alert').textContent).toBe(notice);
+
+  rerender(card({}, { pending: 'always-allow' }));
+  button('Allowing').focus();
+  fireEvent.keyDown(button('Allowing'), { key: 'Escape' });
+  expect(namesOfButtons()).toEqual(['Cancel', 'Allowing']);
+  expect(document.activeElement).toBe(button('Allowing'));
+});
+
+test('the focus goes to Cancel and back', () => {
+  const { rerender } = render(card());
+  button(OPENS_STEP).focus();
+  openStep();
+  expect(document.activeElement).toBe(button('Cancel'));
+  wait(800);
+  fireEvent.keyDown(button('Cancel'), { key: 'Enter' });
+  expect(document.activeElement).toBe(button(OPENS_STEP));
+
+  // The way back is not there now, so the card takes the focus and the list stays.
+  openStep();
+  rerender(card({ isAlwaysAllowed: true }));
+  const focus = vi.spyOn(group(), 'focus');
+  fireEvent.keyDown(button('Cancel'), { key: 'Escape' });
+  expect(document.activeElement).toBe(group());
+  expect(focus.mock.calls).not.toEqual([]);
+  for (const [options] of focus.mock.calls) expect(options).toEqual({ preventScroll: true });
+});
+
+test('the focus goes to Cancel and back: a focus elsewhere stays', () => {
+  const field = document.createElement('input');
+  document.body.append(field);
+  field.focus();
+  render(card());
+  openStep();
+  expect(document.activeElement).toBe(field);
+  wait(800);
+  tap(button('Cancel'));
+  expect(document.activeElement).toBe(field);
+  field.remove();
+  openStep();
+  expect(document.activeElement).toBe(document.body);
+});
+
+test('the focus goes to Cancel and back: after a refusal', () => {
+  const { rerender } = render(card());
+  openStep();
+  button('Always allow').focus();
+  rerender(card({}, { pending: 'always-allow' }));
+  expect(document.activeElement).toBe(button('Allowing'));
+  rerender(card({}, { notice: 'Not allowed. The command still waits.' }));
+  expect(namesOfButtons()).toEqual(['Deny', 'Allow', OPENS_STEP]);
+  expect(document.activeElement).toBe(button(OPENS_STEP));
+  // The button that opens the step can go as well.
+  rerender(card({}, { isChatBusy: true }));
+  expect(document.activeElement).toBe(group());
+});
+
+test.each<[string, Partial<Command>, Shown]>([
+  ['You can allow it once the reply has ended.', {}, { isChatBusy: true }],
+  ['You can allow it once your other decision has arrived.', {}, { isOtherDecisionPending: true }],
+  ['You can allow it once there is an explanation.', { explanation: null }, {}],
+  ['Show the whole command before you allow it.', { command: LONG_COMMAND }, {}],
+])('an open step says why it is blocked: %s', (sentence, changes, shown) => {
+  const { rerender } = render(card());
+  openStep();
+  wait(800);
+  expect(isReady('Always allow')).toBe(true);
+  rerender(card(changes, shown));
+  expect(rowSentence()).toBe(sentence);
+  expect(descriptionOf('Always allow')).toEqual([CONSEQUENCE, WAY_BACK, sentence]);
+  wait(5000);
+  pressInEveryWay('Always allow');
+  expect(isReady('Always allow')).toBe(false);
+  expect(isReady('Cancel')).toBe(true);
+  expect(onDecide).not.toHaveBeenCalled();
+
+  rerender(card());
+  expect(rowSentence()).toBe('');
+  wait(799);
+  pressInEveryWay('Always allow');
+  expect(onDecide).not.toHaveBeenCalled();
+  wait(1);
+  tap(button('Always allow'));
+  expect(onDecide.mock.calls).toEqual([['always-allow']]);
+});
+
+test('two cards open side by side', () => {
+  render(
+    <>
+      <div data-testid="one">{card({ id: 'command-1' })}</div>
+      <div data-testid="two">{card({ id: 'command-2' })}</div>
+    </>,
+  );
+  const inCard = (id: string) => within(screen.getByTestId(id));
+  const open = (id: string) =>
+    fireEvent.click(inCard(id).getByRole('button', { name: OPENS_STEP }));
+  open('one');
+  expect(inCard('two').queryByText(CONSEQUENCE)).toBeNull();
+  open('two');
+  expect(screen.getAllByText(CONSEQUENCE)).toHaveLength(2);
+  fireEvent.keyDown(inCard('one').getByRole('button', { name: 'Cancel' }), { key: 'Escape' });
+  expect(inCard('one').queryByText(CONSEQUENCE)).toBeNull();
+  expect(inCard('two').getByText(CONSEQUENCE)).toBeDefined();
+});
+
+test('the step tells of its coming and going, and of nothing else', () => {
+  const told: string[] = [];
+  const hear = ({ type }: Event) => told.push(type);
+  const events = [ALWAYS_ALLOW_STEP_OPENED, ALWAYS_ALLOW_STEP_CLOSED];
+  for (const type of events) document.addEventListener(type, hear);
+  const { rerender, unmount } = render(card());
+  openStep();
+  rerender(card({}, { pending: 'always-allow' }));
+  expect(told).toEqual([ALWAYS_ALLOW_STEP_OPENED]);
+  rerender(card());
+  expect(told).toEqual(events);
+  unmount();
+  // As in a chat that is opened again.
+  render(card({}, { pending: 'always-allow' }));
+  expect(told).toEqual(events);
+  for (const type of events) document.removeEventListener(type, hear);
 });

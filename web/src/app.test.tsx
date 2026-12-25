@@ -4865,7 +4865,7 @@ test('a removal answered while the view is closed is not said when it opens agai
 
   alwaysAllow();
   await openAlwaysAllowed(drawer);
-  expect(drawer.getByText('No command is always allowed.')).toBeDefined();
+  expect(drawer.getByText(/^No command is always allowed\./)).toBeDefined();
   expect(saidOfRemovals(drawer)).toBe('');
 });
 
@@ -4918,6 +4918,178 @@ test('the first list tells the open chat of a removal in another tab', async () 
   await openPage('/chats/1');
   api.readChat.mockResolvedValue(ok([replyWithCommand(decided)]));
   await openAlwaysAllowed(column());
-  expect(column().getByText('No command is always allowed.')).toBeDefined();
+  expect(column().getByText(/^No command is always allowed\./)).toBeDefined();
   expect(messageList().textContent).not.toContain('runs without asking');
+});
+
+const readsOneRun = 'It is not always allowed. This decision covers one run.';
+const explainedCommand: Partial<Command> = { explanation: 'It deletes a file.' };
+const isListed: Partial<Command> = { ...explainedCommand, isAlwaysAllowed: true };
+
+function commandButton(name: string) {
+  return screen.getByRole('button', { name });
+}
+
+/** A chat with a waiting command, and the clock in the hands of the test. */
+async function openChatToAlwaysAllow() {
+  giveCommandsAHeight();
+  holdClock();
+  api.readChat.mockImplementation(async (chatId) =>
+    ok(chatId === '1' ? [replyWithCommand(explainedCommand)] : [message('user', 'Another')]),
+  );
+  await openPage('/chats/1');
+}
+
+/** Both presses, the second as soon as it counts. */
+async function pressAlwaysAllow() {
+  await press(commandButton('Always allow this command'));
+  await passTime();
+  await press(commandButton('Always allow'));
+}
+
+function decisionWords() {
+  return [...document.querySelectorAll('.decision-buttons button')].map((each) => each.textContent);
+}
+
+const DECIDE = ['Deny', 'Allow', 'Always allow this command'];
+
+test('Always allow in two presses sends one decision for always', async () => {
+  await openChatToAlwaysAllow();
+  const answer = holdNext(api.decideCommand);
+  await pressAlwaysAllow();
+  await press(commandButton('Allowing'));
+  expect(api.decideCommand.mock.calls).toEqual([['5', 'always-allow']]);
+  expect(decisionWords()).toEqual(['Cancel', 'Allowing']);
+
+  const allowed = replyWithCommand({ ...isListed, status: 'allowed', decidedAt: createdAt });
+  const next = message('assistant', '', { id: '31', status: 'running' });
+  api.readChat.mockResolvedValue(ok([allowed, next]));
+  await answer(ok('31'));
+  await settle();
+  expect(statusWords()).toContain('Command always allowed');
+  expect(messageList().textContent).toContain('You always allow it, so it runs without asking.');
+  expect(decisionWords()).toEqual([]);
+  expect(Object.keys(streams)).toEqual(['31']);
+  expect(api.decideCommand).toHaveBeenCalledTimes(1);
+});
+
+const refusals: [string, Answer<never>, string][] = [
+  [
+    'a refusal',
+    { ok: false, failure: { kind: 'refused', status: 402, sentence: 'The credit is used up' } },
+    'Not allowed. The credit is used up. The command still waits.',
+  ],
+  [
+    'a lost answer that still waits',
+    noConnection,
+    'Not allowed: your decision did not arrive. Press Always allow this command to try again.',
+  ],
+];
+
+test.each(refusals)(
+  'a refused Always allow returns to Deny and Allow with its notice: %s',
+  async (_, answer, sentence) => {
+    await openChatToAlwaysAllow();
+    api.decideCommand.mockResolvedValue(answer);
+    const shown: Element[] = [];
+    HTMLElement.prototype.scrollIntoView = function show() {
+      shown.push(this);
+    };
+    await press(commandButton('Always allow this command'));
+    await passTime();
+    commandButton('Always allow').focus();
+    await press(commandButton('Always allow'));
+    await settle();
+    expect(decisionWords()).toEqual(DECIDE);
+    expect(screen.getByRole('alert').textContent).toBe(sentence);
+    expect(shown.at(-1)).toBe(screen.getByRole('alert'));
+    expect(document.activeElement).toBe(commandButton('Always allow this command'));
+
+    // Neither Deny nor Allow takes the next tap of the same finger.
+    await press(commandButton('Allow'));
+    expect(api.decideCommand).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a refused Always allow returns to Deny and Allow: an ended login has no notice here', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await openChatToAlwaysAllow();
+  api.decideCommand.mockResolvedValue(loginEnded);
+  await pressAlwaysAllow();
+  expect(decisionWords()).toEqual(DECIDE);
+  expect(loginNotice()).not.toBeNull();
+  expect(screen.queryByText(/^Not allowed/)).toBeNull();
+});
+
+test('an Always allow that covers one run says so on the decided card', async () => {
+  await openChatToAlwaysAllow();
+  api.decideCommand.mockResolvedValue(ok('31'));
+  await press(commandButton('Always allow this command'));
+  await passTime();
+  const allowed = replyWithCommand({ status: 'allowed', decidedAt: createdAt });
+  api.readChat.mockResolvedValue(ok([allowed]));
+  await press(commandButton('Always allow'));
+  await settle();
+  expect(screen.getByRole('alert').textContent).toBe(readsOneRun);
+});
+
+test('an Always allow reads the open list again', async () => {
+  isDesktop = true;
+  await openChatToAlwaysAllow();
+  await openAlwaysAllowed(column());
+  expect(column().getByText(/^No command is always allowed\./)).toBeDefined();
+  // The answer comes when the owner is at another chat, beside the same list.
+  const answer = holdNext(api.decideCommand);
+  await pressAlwaysAllow();
+  await goTo('/chats/2');
+  alwaysAllow('rm old.txt');
+  await answer(ok('31'));
+  await settle();
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm old.txt']);
+
+  const reads = api.listAlwaysAllowedCommands.mock.calls.length;
+  await press(column().getByRole('button', { name: 'Back' }));
+  await goTo('/chats/1');
+  await pressAlwaysAllow();
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(reads);
+});
+
+test('a pending Always allow shows its step in a chat opened again', async () => {
+  await openChatToAlwaysAllow();
+  const answer = holdNext(api.decideCommand);
+  await pressAlwaysAllow();
+  await goTo('/chats/2');
+  expect(decisionWords()).toEqual([]);
+  await goTo('/chats/1');
+  expect(decisionWords()).toEqual(['Cancel', 'Allowing']);
+  await passTime();
+  await press(commandButton('Allowing'));
+  await press(commandButton('Cancel'));
+  fireEvent.keyDown(commandButton('Cancel'), { key: 'Escape' });
+  expect(decisionWords()).toEqual(['Cancel', 'Allowing']);
+  await answer(noConnection);
+  await settle();
+  expect(decisionWords()).toEqual(DECIDE);
+  expect(api.decideCommand).toHaveBeenCalledTimes(1);
+
+  // A step that was only open is closed.
+  await press(commandButton('Always allow this command'));
+  await goTo('/chats/2');
+  await goTo('/chats/1');
+  expect(decisionWords()).toEqual(DECIDE);
+});
+
+test('a command decided elsewhere closes the step', async () => {
+  await openChatToAlwaysAllow();
+  await press(commandButton('Always allow this command'));
+  commandButton('Always allow').focus();
+  api.readChat.mockResolvedValue(
+    ok([replyWithCommand({ ...explainedCommand, status: 'denied', decidedAt: createdAt })]),
+  );
+  fireEvent(document, new Event('visibilitychange'));
+  await settle();
+  expect(decisionWords()).toEqual([]);
+  const decided = screen.getByRole('group', { name: /^You denied this command/ });
+  expect(document.activeElement).toBe(decided);
+  expect(api.decideCommand).not.toHaveBeenCalled();
 });

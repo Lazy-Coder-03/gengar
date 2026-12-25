@@ -77,6 +77,38 @@
   margin-top: var(--space-4);
 }
 
+/* In the same place. */
+.command-card > .always-allow-step {
+  margin-top: var(--space-4);
+}
+
+/* Its words stand at the left edge of the column. */
+.command-card-always {
+  min-height: 44px;
+  margin-left: calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.command-card-always:active {
+  background: var(--color-line);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .command-card-always:hover {
+    background: var(--color-selected);
+  }
+}
+
 /* On the frame of the card, also of a decided one: a ring inside it would be a second frame, close to
    the words. A phone leaves the frame 4 px at each side. */
 .reply-card:has(> [role="group"]:focus-visible) {

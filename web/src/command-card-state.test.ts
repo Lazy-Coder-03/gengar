@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   allowBlockedSentence,
+  alwaysAllowRow,
   cardKind,
   decidedLine,
   hasWords,
@@ -137,6 +138,33 @@ test.each([
     expect(allowBlockedSentence({ ...input, hasExplanation: explained, isCommandCut: cut })).toBe(
       sentence,
     );
+  },
+);
+
+const ALWAYS_NOW = 'You always allow this command now, but this one asked before that.';
+
+test.each([
+  { pending: true, blocked: COMMAND_CUT, can: true, always: true, row: {} },
+  { pending: true, blocked: undefined, can: true, always: false, row: {} },
+  { pending: false, blocked: COMMAND_CUT, can: false, always: false, row: COMMAND_CUT },
+  { pending: false, blocked: COMMAND_CUT, can: true, always: true, row: COMMAND_CUT },
+  { pending: false, blocked: undefined, can: false, always: true, row: {} },
+  { pending: false, blocked: undefined, can: false, always: false, row: {} },
+  // As a server that sends less than this page expects.
+  { pending: false, blocked: undefined, can: undefined, always: undefined, row: {} },
+  { pending: false, blocked: undefined, can: true, always: true, row: ALWAYS_NOW },
+  { pending: false, blocked: undefined, can: true, always: false, row: 'the button' },
+])(
+  'the row under the buttons holds the first that applies: pending $pending, blocked $blocked, can $can, always $always',
+  ({ pending, blocked, can, always, row }) => {
+    const { sentence, isOffered } = alwaysAllowRow({
+      isDecisionPending: pending,
+      blockedSentence: blocked,
+      canAlwaysAllow: can as boolean,
+      isAlwaysAllowed: always as boolean,
+    });
+    expect(isOffered).toBe(row === 'the button');
+    expect(sentence).toBe(isOffered || typeof row === 'object' ? undefined : row);
   },
 );
 

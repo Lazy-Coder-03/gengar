@@ -259,3 +259,11 @@ test('the command is cut after 3 lines until it is shown whole', () => {
   rerender(card({ command }, { isCommandWhole: true }));
   expect(screen.queryByText('More follows below.')).toBeNull();
 });
+
+test('allowed once and not always is said in plain text', () => {
+  const notice = 'It is not always allowed. This decision covers one run.';
+  render(card({ status: 'allowed' }, { notice }));
+  expect(screen.getByRole('alert').textContent).toBe(notice);
+  expect(document.querySelector('svg')).toBeNull();
+  expect(heading().textContent).not.toContain('always');
+});

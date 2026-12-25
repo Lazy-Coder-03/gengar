@@ -855,7 +855,7 @@ test('no card tells of a running reply while only a decision is on its way', () 
   rerender(page(messages, { decisions: { '5': 'deny', '6': 'deny' } }));
   expect(rows()).toEqual(['', '']);
   rerender(page(messages));
-  expect(rows()).toEqual(['', '']);
+  expect(rows()).toEqual(['Always allow this command', 'Always allow this command']);
 });
 
 test('a decided card shows its notice', () => {
