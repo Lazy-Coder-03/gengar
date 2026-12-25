@@ -2532,6 +2532,24 @@ test('coming back to a chat with a waiting command reads it, also after a send',
   expect(shownCommands(chat)).toEqual(['1 waiting']);
 });
 
+// Its text can have left the list of always allowed ones meanwhile.
+test('coming back during a send to a chat with a decided command reads it after the answer', async () => {
+  const askedWith = (isAlwaysAllowed: boolean) =>
+    withCommands(reply('2', 'Asked.', 'done'), { ...command('1', 'used'), isAlwaysAllowed });
+  const chat = await openLoaded('7', [askedWith(true)]);
+  chat.type('Rice?');
+  await chat.send();
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.goTo('7');
+  await server.sendMessage.answer(ok('4'));
+  await server.readChat.answer(
+    ok([askedWith(false), sent('3', 'Rice?', 'send-1'), reply('4', '', 'running')]),
+  );
+  const shown = chat.now.messages.flatMap(({ commands }) => commands);
+  expect(shown.map(({ isAlwaysAllowed }) => isAlwaysAllowed)).toEqual([false]);
+});
+
 // Decisions about commands
 
 const ALLOW_LOST = 'Not allowed: your decision did not arrive. Press Allow to try again.';

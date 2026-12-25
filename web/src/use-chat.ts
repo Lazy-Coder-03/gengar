@@ -300,7 +300,7 @@ function createChatVisit(
     hasMissedDraftChange = true;
     change({ messages: explanationLine.withTexts(screen.messages) });
     showToLine();
-    if (hasWaitingCommand(screen.messages)) mayMissChange = true;
+    if (hasCommand(screen.messages)) mayMissChange = true;
   }
 
   function leave() {
@@ -380,7 +380,7 @@ function createChatVisit(
   // ones or taken it off, and no event tells of that.
   function handleVisibility() {
     if (document.visibilityState !== 'visible') return;
-    if (screen.messages.some(({ commands }) => commands.length > 0)) readAgain();
+    if (hasCommand(screen.messages)) readAgain();
   }
 
   function readNewCommand() {
@@ -1372,8 +1372,9 @@ function hasMessage(messages: ChatMessage[], sendId: string | undefined) {
   return messages.some((message) => message.sendId === sendId);
 }
 
-function hasWaitingCommand(messages: ShownMessage[]) {
-  return messages.some(({ commands }) => commands.some(({ status }) => status === 'waiting'));
+/** Also a decided one can change: whether it runs without asking is the owner's to take back. */
+function hasCommand(messages: ShownMessage[]) {
+  return messages.some(({ commands }) => commands.length > 0);
 }
 
 /** The owner reads what a command does before allowing it, and one reply runs at a time. */
