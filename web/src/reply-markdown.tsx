@@ -21,8 +21,11 @@ type ReplyElement = NonNullable<ExtraProps['node']>;
 type MarkdownNode = { type: string; align?: unknown[] | null; children?: MarkdownNode[] };
 
 const mostTableCells = 5000;
-// On a desktop the parser needs up to a second for a text of this length that is made to be slow.
-const longestParsedText = 6000;
+// One text of 6,000 characters is just over it. A slower one just under it can still hold the page
+// for about 1 to 1.5 seconds on a desktop.
+const mostParsingWork = 6000 ** 2;
+// Each piece takes time to draw, however short it is.
+const workOfOnePiece = 7000;
 
 const InsideLink = createContext(false);
 
@@ -142,11 +145,14 @@ function Pieces({ text, newFrom, isUnfinished }: NewWords & { isUnfinished: bool
   });
 }
 
-// The parser's time can grow with the square of a text's length, and the times of all texts add up.
-// Fenced code is read line by line, in time that grows with its length only.
+// The parser's time for a text can grow with the square of its length. Fenced code at its start takes
+// time that grows with its length only, but it makes the text after it slower to parse.
 function takesLongToParse(texts: string[]): boolean {
-  const work = texts.reduce((sum, text) => sum + (text.length - openingCodeLength(text)) ** 2, 0);
-  return work > longestParsedText ** 2;
+  let work = 0;
+  for (const text of texts) {
+    work += (text.length - openingCodeLength(text)) * text.length + workOfOnePiece;
+  }
+  return work > mostParsingWork;
 }
 
 /** Never less than the tables in it have. The line under a header has a mark between two columns. */

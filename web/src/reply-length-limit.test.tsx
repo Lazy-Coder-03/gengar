@@ -110,6 +110,13 @@ test('just under and just over the limit for text directly under code', () => {
   expectNeverParsed(renderReply(tooLong), tooLong);
 });
 
+test('a reply exactly at the limit is formatted', () => {
+  // 1,000 characters after 34,993 of code: 1,000 times 35,993, and 7,000 for the piece.
+  const text = `\`\`\`\n${'a'.repeat(34_985)}\n\`\`\`\n${words(999)}`;
+  expect(text).toHaveLength(35_993);
+  expectParsed(renderReply(text), [text]);
+});
+
 test('just under and just over the limit for the number of pieces', () => {
   // Thousands of real parses take seconds.
   vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
