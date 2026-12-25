@@ -65,8 +65,8 @@ const CHARACTERS_UNMENTIONED = 500;
 
 /**
  * Said beside the buttons of a long command: they can stand far below its first lines, and once it
- * is shown whole nothing else there tells its length. Every letter, mark and blank is a character,
- * an emoji too, and a line break is none.
+ * is shown whole nothing else there tells its length. Characters are code points, so a blank counts
+ * and an emoji made of several counts more than one. A line break is none.
  */
 export function longCommandSentence(command: string): string | undefined {
   const lines = command.replace(/\n$/, '').split('\n').length;

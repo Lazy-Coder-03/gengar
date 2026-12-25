@@ -1104,7 +1104,7 @@ describe.each([
   ['a decided card', false],
 ])('in %s', (_, canDecide) => {
   test.each(['Show the whole command', 'Explanation'])(
-    'a command shown whole stays where it was: a press on %s',
+    'what was opened stays where it was: a press on %s',
     (name) => {
       openAtEnd({ canDecide, canOpen: true });
       const top = list().scrollTop;
@@ -1125,7 +1125,7 @@ describe.each([
   );
 });
 
-test('a command shown whole stays where it was: also when the list was still gliding', () => {
+test('a command shown whole stays where it was when the list was still gliding', () => {
   openAtEnd({ canOpen: true });
   textComes();
   drawFrame();

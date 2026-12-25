@@ -363,7 +363,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     chat.retryLoad();
   }
 
-  // Its cards ask the server, as the ledge does.
+  // A press on a card takes the page's notice away before it asks the server, as a press on the
+  // ledge does.
   const replyChat: ReplyChat = {
     ...chat,
     decide(commandId, decision) {
