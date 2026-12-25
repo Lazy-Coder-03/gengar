@@ -1,6 +1,7 @@
 import { type ClipboardEvent, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
+import { codeOf, TURNS_TEXT } from './shown-characters.ts';
 import { bringIntoView } from './use-counted-press.ts';
 import './text-block.css';
 
@@ -15,13 +16,7 @@ const TOO_LONG_STRETCH = new RegExp(`(?<![^ \\t\\n])[^ \\t\\n]{${LONGEST_STRETCH
 const BELONGS_TO_WHAT_IS_BEFORE = /^(?:\p{M}|\r?\n)/u;
 // Marks can go on without end.
 const MOST_STEPS_BACK = 30;
-// They turn the order of the letters after them, also against the stylesheet.
-const TURNS_TEXT = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 const PART_OF_CODE_AT_END = /\[(?:U(?:\+[0-9A-F]{0,4})?)?$/;
-
-function codeOf(character: string): string {
-  return `[U+${character.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`;
-}
 
 /** The place in the stored text of a place in the drawn one, where codes stand for characters. */
 function storedPlace(text: string, drawnPlace: number): number {
