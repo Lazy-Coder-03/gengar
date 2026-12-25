@@ -20,6 +20,11 @@ export const UNSHOWN_CHARACTER =
 // Marks that stack on a letter are drawn over the lines above it. `\p{Mc}` is not counted, because
 // those stand beside their letter, several of them in a Burmese word.
 const STACKED_MARKS = /[\p{Mn}\p{Me}]{5}/u;
+// On a quote, an operator or a blank a mark is easily overlooked, and the shell reads it as part of
+// a name.
+const MARK_WITHOUT_LETTER = /(?:^|[\0-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])\p{M}/u;
+// A browser takes very long to wrap thousands of marks in a row, also of those beside a letter.
+const MARKS_IN_A_ROW = /\p{M}{17}/u;
 // What is drawn as one letter never wraps, so the end of a long one is past the edge of the page.
 // Hangul and Indic letters join in this way without a mark.
 const JOINED_CHARACTERS_LIMIT = 16;
@@ -148,17 +153,18 @@ function textProblem(member: string, text: string, charactersLimit: number): str
   }
   const codePoint = text.match(UNSHOWN_CHARACTER)?.[0].codePointAt(0);
   if (codePoint === undefined) {
-    if (!isPiledUp(text)) return undefined;
-    return `\`${member}\` stacks too many marks or letters in one place, which the page does not show clearly. Use fewer of them.`;
+    if (showsMarksClearly(text)) return undefined;
+    return `\`${member}\` holds marks or joined letters that the page does not show clearly: a mark that stands on no letter, or too many in one place. Leave them out.`;
   }
   const codePointName = `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
   return `\`${member}\` holds ${codePointName}, which the page does not show clearly. Leave it out, or write a plain space in its place.`;
 }
 
-function isPiledUp(text: string): boolean {
-  if (STACKED_MARKS.test(text)) return true;
+function showsMarksClearly(text: string): boolean {
+  const problems = [STACKED_MARKS, MARK_WITHOUT_LETTER, MARKS_IN_A_ROW];
+  if (problems.some((problem) => problem.test(text))) return false;
   for (const { segment } of letters.segment(text)) {
-    if ([...segment].length > JOINED_CHARACTERS_LIMIT) return true;
+    if ([...segment].length > JOINED_CHARACTERS_LIMIT) return false;
   }
-  return false;
+  return true;
 }

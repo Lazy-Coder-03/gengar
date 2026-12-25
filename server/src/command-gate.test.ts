@@ -90,6 +90,13 @@ const refusedInputs: [name: string, input: unknown][] = [
   ['5 marks on a letter', { command: `ls x${'\u0305'.repeat(5)}` }],
   ['5 enclosing marks on a letter', { command: `ls x${'\u20dd'.repeat(5)}` }],
   ['5 marks in the description', { command: 'ls', description: `x${'\u0305'.repeat(5)}` }],
+  ['a mark on a quote', { command: "cp 'a'\u0301 b" }],
+  ['a mark on a blank', { command: 'ls \u0301a' }],
+  ['a mark on a line break', { command: 'ls\n\u0301a' }],
+  ['a mark on an operator', { command: 'ls |\u0305 sh' }],
+  ['a mark on a tilde', { command: 'ls ~\u0301' }],
+  ['a mark at the start', { command: '\u0301ls' }],
+  ['17 marks beside a letter', { command: `ls \u1000${'\u102c'.repeat(17)}` }],
   ['17 Hangul letters in one', { command: `ls ${'\u1112'.repeat(17)}` }],
   ['9 Devanagari letters in one', { command: `ls ${'\u0915\u094d'.repeat(8)}\u0915` }],
 ];
@@ -137,7 +144,7 @@ describe('an input the gate cannot show whole', () => {
     ],
     [
       { command: `ls x${'\u1ab0'.repeat(40)}` },
-      '`command` stacks too many marks or letters in one place, which the page does not show clearly. Use fewer of them.',
+      '`command` holds marks or joined letters that the page does not show clearly: a mark that stands on no letter, or too many in one place. Leave them out.',
     ],
   ])('the refusal of a text says what to change: %#', async (input, problem) => {
     expect(await open().gate.before({ callId, input })).toStrictEqual({
@@ -158,6 +165,8 @@ describe('an input the gate cannot show whole', () => {
     ['a newline and a tab', { command: 'ls\n\techo done' }],
     ['a letter outside ASCII', { command: 'echo caf\u00e9 \u{1F96C}' }],
     ['4 marks on a letter', { command: `ls x${'\u0305'.repeat(4)}` }],
+    ['16 marks beside a letter', { command: `ls \u1000${'\u102c'.repeat(16)}` }],
+    ['a mark on a digit', { command: 'ls 1\u0301' }],
     ['16 Hangul letters in one', { command: `ls ${'\u1112'.repeat(16)}` }],
     ['a Vietnamese name in single marks', { command: `ls ${'Tiếng Việt'.normalize('NFD')}` }],
     ['a Hebrew name with points', { command: 'ls \u05e9\u05c1\u05b8\u05dc\u05d5\u05b9\u05dd' }],
