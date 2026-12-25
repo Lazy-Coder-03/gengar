@@ -12,6 +12,7 @@ import type {
   Draft,
   ReplyStreamListener,
   ToolCall,
+  WholeToolCall,
 } from './types.ts';
 import { useChat } from './use-chat.ts';
 
@@ -74,6 +75,8 @@ function fakeServer() {
     stopReply: fakeRoute<undefined>(),
     decideCommand: fakeRoute<string | undefined>(),
     explainCommand: fakeRoute<string>(),
+    readToolCall: fakeRoute<WholeToolCall>(),
+    explainToolCall: fakeRoute<string>(),
   };
 }
 
@@ -119,6 +122,8 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
           stopReply: server.stopReply.ask,
           decideCommand: server.decideCommand.ask,
           explainCommand: server.explainCommand.ask,
+          readToolCall: server.readToolCall.ask,
+          explainToolCall: server.explainToolCall.ask,
         },
         openReplyStream(replyId, after, listener) {
           const opened: FakeStream = { replyId, after, listener, isClosed: false };
@@ -159,6 +164,8 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
     decide: (id: string, decision: Decision) =>
       press(() => view.result.current.decide(id, decision)),
     askExplanation: (id: string) => press(() => view.result.current.askExplanation(id)),
+    openStep: (id: string) => press(() => view.result.current.openStepExplanation(id)),
+    askStep: (id: string) => press(() => view.result.current.askStepExplanation(id)),
     dropDeletedChat: (id: string) => press(() => view.result.current.dropDeletedChat(id)),
   };
 }
@@ -1928,6 +1935,8 @@ test('what the page does at an ended login is taken from its last drawing', asyn
           stopReply: server.stopReply.ask,
           decideCommand: server.decideCommand.ask,
           explainCommand: server.explainCommand.ask,
+          readToolCall: server.readToolCall.ask,
+          explainToolCall: server.explainToolCall.ask,
         },
         openReplyStream: vi.fn(),
         drafts,
@@ -3849,6 +3858,143 @@ test.each(tries.flatMap((first) => tries.map((second) => ({ first, second }))))(
     await happen(() => wait(600_000));
   },
 );
+
+// Explanations of steps
+
+/** The steps asked for so far, in the order of the requests. */
+function stepsAsked() {
+  return server.explainToolCall.ask.mock.calls.flat();
+}
+
+function chatWithSteps(...ids: string[]): ChatMessage[] {
+  return [{ ...reply('2', 'Soup.', 'done'), toolCalls: ids.map((id) => step(id, 'done')) }];
+}
+
+test('an opened step is explained, and nothing is asked before', async () => {
+  const chat = await openLoaded('7', chatWithSteps('4', '5'));
+  expect(stepsAsked()).toEqual([]);
+  expect(chat.now.stepExplanations).toEqual({});
+  await chat.openStep('4');
+  expect(chat.now.stepExplanations).toEqual({ 4: { text: null, state: onItsWay } });
+  await server.explainToolCall.answer(ok('Deletes old.txt.'));
+  const explained = { text: 'Deletes old.txt.', state: undefined };
+  expect(chat.now).toMatchObject({ stepExplanations: { 4: explained }, announcement: '' });
+  await chat.openStep('4');
+  await chat.openStep('99');
+  expect(stepsAsked()).toEqual(['4']);
+  expect(explanationsAsked()).toEqual([]);
+});
+
+test.each([
+  [notExplained, { kind: 'none' }],
+  [refused(409, 'Too long'), { kind: 'refused', sentence: 'Too long', canAskAgain: false }],
+  [refused(402, 'Used up'), { kind: 'refused', sentence: 'Used up', canAskAgain: true }],
+  [refused(404, 'Gone'), { kind: 'refused', sentence: 'Gone', canAskAgain: true }],
+  [noConnection, { kind: 'no-answer' }],
+  [loginEnded, { kind: 'no-answer' }],
+  [ok(' \n'), { kind: 'none' }],
+])("each failure of a step's explanation has its state: %j", async (answer, state) => {
+  const chat = await openLoaded('7', chatWithSteps('4'));
+  await chat.openStep('4');
+  await server.explainToolCall.answer(answer);
+  expect(chat.now.stepExplanations).toEqual({ 4: { text: null, state } });
+  expect(chat.now.announcement).toBe('');
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(answer === loginEnded ? 1 : 0);
+  const isNotFound = !answer.ok && 'status' in answer.failure && answer.failure.status === 404;
+  expect(server.readChat.ask).toHaveBeenCalledTimes(isNotFound ? 2 : 1);
+
+  await wait(600_000);
+  await chat.openStep('4');
+  expect(stepsAsked()).toEqual(['4']);
+  await chat.askStep('4');
+  await server.explainToolCall.answer(ok('Deletes old.txt.'));
+  expect(stepsAsked()).toEqual(['4', '4']);
+  expect(chat.now.stepExplanations).toEqual({
+    4: { text: 'Deletes old.txt.', state: undefined },
+  });
+});
+
+test('an answer after leaving is there on coming back', async () => {
+  const chat = await openLoaded('7', chatWithSteps('4', '5'));
+  await chat.openStep('4');
+  await chat.openStep('5');
+  const { openStepExplanation } = chat.now;
+  chat.goTo('8');
+  await server.readChat.answer(ok(chatWithSteps('9')));
+  await server.explainToolCall.answer(ok('Deletes old.txt.'));
+  // A press meant for the chat that was left.
+  await press(() => openStepExplanation('5'));
+  expect(stepsAsked()).toEqual(['4']);
+  chat.goTo('7');
+  await server.readChat.answer(ok(chatWithSteps('4', '5')));
+  await chat.openStep('4');
+  expect(chat.now.stepExplanations).toEqual({
+    4: { text: 'Deletes old.txt.', state: undefined },
+  });
+  await chat.openStep('5');
+  expect(stepsAsked()).toEqual(['4', '5']);
+});
+
+test("a step's answer that comes at another chat reads no chat, but tells an ended login", async () => {
+  const chat = await openLoaded('7', chatWithSteps('4', '5'));
+  await chat.openStep('4');
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  await server.explainToolCall.answer(refused(404, 'This step does not exist'));
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  chat.goTo('7');
+  await server.readChat.answer(ok(chatWithSteps('4', '5')));
+  await chat.openStep('5');
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  await server.explainToolCall.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(1);
+});
+
+test('no step is explained for a chat that was deleted', async () => {
+  const chat = await openLoaded('7', chatWithSteps('4', '5', '6'));
+  await chat.openStep('4');
+  await chat.openStep('5');
+  await chat.dropDeletedChat('7');
+  expect(chat.now.stepExplanations).toEqual({});
+  await chat.openStep('6');
+  await server.explainToolCall.answer(loginEnded);
+  expect(chat.now.stepExplanations).toEqual({});
+  expect(chat.onLoginEnded).not.toHaveBeenCalled();
+  expect(stepsAsked()).toEqual(['4']);
+});
+
+test('a card and a step are asked for side by side', async () => {
+  const asking = withCommands(
+    { ...reply('2', 'Asked.', 'done'), toolCalls: [step('4', 'done')] },
+    command('5', 'waiting'),
+  );
+  const chat = await openLoaded('7', [asking]);
+  await chat.openStep('4');
+  expect(explanationsAsked()).toEqual(['5']);
+  expect(stepsAsked()).toEqual(['4']);
+});
+
+test('a whole step is read for whoever asks', async () => {
+  const chat = await openLoaded('7', chatWithSteps('4'));
+  const whole: WholeToolCall = {
+    id: '4',
+    replyId: '2',
+    parentToolCallId: null,
+    name: 'Bash',
+    status: 'done',
+    input: { command: 'rm old.txt' },
+    result: '',
+  };
+  for (const answer of [ok(whole), noConnection, refused(500, 'Failed'), loginEnded]) {
+    const read = chat.now.readStep('4');
+    await server.readToolCall.answer(answer);
+    expect(await read).toEqual(answer);
+  }
+  expect(server.readToolCall.ask.mock.calls).toEqual([['4'], ['4'], ['4'], ['4']]);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(chat.now).toMatchObject({ notice: undefined, announcement: '' });
+});
 
 // Leaving during a decision
 

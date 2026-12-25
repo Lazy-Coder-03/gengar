@@ -281,6 +281,8 @@ function createTab(chatId?: string): Tab {
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
       explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),
+      readToolCall: () => Promise.reject(new Error('Only the opened details read a step')),
+      explainToolCall: () => Promise.reject(new Error('Only an opened step is explained')),
     },
     openReplyStream(replyId, _after, listener) {
       const stream = { tab, replyId, listener, isClosed: false, isLost: false };
