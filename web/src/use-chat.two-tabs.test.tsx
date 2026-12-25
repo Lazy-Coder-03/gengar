@@ -281,6 +281,10 @@ function createTab(chatId?: string): Tab {
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
       explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),
+      listAlwaysAllowedCommands: () =>
+        Promise.reject(new Error('Only the chat list reads the always allowed commands')),
+      removeAlwaysAllowedCommand: () =>
+        Promise.reject(new Error('Only the chat list removes an always allowed command')),
       readToolCall: () => Promise.reject(new Error('Only the opened details read a step')),
       explainToolCall: () => Promise.reject(new Error('Only an opened step is explained')),
     },

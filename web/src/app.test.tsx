@@ -119,6 +119,8 @@ function fakeApi() {
     stopReply: vi.fn<Api['stopReply']>(async () => ok(undefined)),
     decideCommand: vi.fn<Api['decideCommand']>(async () => ok(undefined)),
     explainCommand: vi.fn<Api['explainCommand']>(async () => ok('Deletes old.txt.')),
+    listAlwaysAllowedCommands: vi.fn<Api['listAlwaysAllowedCommands']>(async () => ok([])),
+    removeAlwaysAllowedCommand: vi.fn<Api['removeAlwaysAllowedCommand']>(async () => ok(undefined)),
     readToolCall: vi.fn<Api['readToolCall']>(async () => noConnection),
     explainToolCall: vi.fn<Api['explainToolCall']>(async () => ok('Deletes old.txt.')),
   };

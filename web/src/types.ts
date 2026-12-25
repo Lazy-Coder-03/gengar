@@ -51,6 +51,9 @@ export type Command = {
   decidedAt: string | null;
 };
 
+// A command text that runs without asking, in every chat.
+export type AlwaysAllowedCommand = { id: string; command: string; createdAt: string };
+
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant' | 'clear'; // clear marks where the chat was cleared
@@ -87,6 +90,9 @@ export type Api = {
   decideCommand(commandId: string, decision: Decision): Promise<Answer<string | undefined>>;
   // What the command does. The first request for a text makes a paid call.
   explainCommand(commandId: string): Promise<Answer<string>>;
+  listAlwaysAllowedCommands(): Promise<Answer<AlwaysAllowedCommand[]>>; // oldest first
+  // The id is the entry's own in that list, not the id of the command that was decided.
+  removeAlwaysAllowedCommand(id: string): Promise<Answer<undefined>>;
   readToolCall(id: string): Promise<Answer<WholeToolCall>>;
   // What the command of a step does. The first request for a text makes a paid call.
   explainToolCall(id: string): Promise<Answer<string>>;

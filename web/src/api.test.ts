@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createApi, isChatGone } from './api.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
-import type { ChatMessage, ChatSummary, WholeToolCall } from './types.ts';
+import type { AlwaysAllowedCommand, ChatMessage, ChatSummary, WholeToolCall } from './types.ts';
 
 const fetchFake = vi.fn<typeof fetch>();
 
@@ -172,6 +172,60 @@ test('a delete answered with a body is not taken for done', async () => {
   expect(await createApi().deleteChat('7')).toEqual({
     ok: false,
     failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
+test('lists the always allowed commands', async () => {
+  // Oldest first, as the server gives them.
+  const commands: AlwaysAllowedCommand[] = [
+    { id: '3', command: 'rm old.txt', createdAt: '2026-01-05T09:30:00.000Z' },
+    { id: '4', command: 'npm publish', createdAt: '2026-01-06T09:30:00.000Z' },
+  ];
+  answerWith(200, { alwaysAllowedCommands: commands });
+  expect(await createApi().listAlwaysAllowedCommands()).toEqual({ ok: true, value: commands });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/always-allowed-commands');
+  expect(options).toMatchObject({ method: 'GET', credentials: 'same-origin', redirect: 'manual' });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('a list without its commands is not taken for an empty one', async () => {
+  answerWith(200, { ok: true });
+  expect(await createApi().listAlwaysAllowedCommands()).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
+test('removes an always allowed command', async () => {
+  answerWith(204);
+  const answer = await createApi().removeAlwaysAllowedCommand('3');
+  expect(answer).toEqual({ ok: true, value: undefined });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/always-allowed-commands/3');
+  expect(options).toMatchObject({
+    method: 'DELETE',
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test.each([
+  [404, { error: 'This always allowed command does not exist' }],
+  [500, { error: 'Something went wrong on the server' }],
+  // Another page than the server's own proves no removal.
+  [200, { ok: true }],
+])('a removal that is refused: %i', async (status, body) => {
+  answerWith(status, body);
+  const sentence = 'error' in body ? body.error : 'The server answered 200';
+  expect(await createApi().removeAlwaysAllowedCommand('3')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status, sentence },
   });
 });
 

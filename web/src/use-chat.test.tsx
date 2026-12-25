@@ -122,6 +122,10 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
           stopReply: server.stopReply.ask,
           decideCommand: server.decideCommand.ask,
           explainCommand: server.explainCommand.ask,
+          listAlwaysAllowedCommands: () =>
+            Promise.reject(new Error('Only the chat list reads the always allowed commands')),
+          removeAlwaysAllowedCommand: () =>
+            Promise.reject(new Error('Only the chat list removes an always allowed command')),
           readToolCall: server.readToolCall.ask,
           explainToolCall: server.explainToolCall.ask,
         },
@@ -1935,6 +1939,8 @@ test('what the page does at an ended login is taken from its last drawing', asyn
           stopReply: server.stopReply.ask,
           decideCommand: server.decideCommand.ask,
           explainCommand: server.explainCommand.ask,
+          listAlwaysAllowedCommands: vi.fn(),
+          removeAlwaysAllowedCommand: vi.fn(),
           readToolCall: server.readToolCall.ask,
           explainToolCall: server.explainToolCall.ask,
         },
