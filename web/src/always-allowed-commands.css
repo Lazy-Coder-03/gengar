@@ -1,0 +1,84 @@
+/* Back and the heading stay above it, however long the list is. */
+.always-allowed-commands-box {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-16);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.always-allowed-commands-introduction {
+  margin: 0;
+  padding: 0 var(--space-12);
+  color: var(--color-text-muted);
+}
+
+/* The panel is `surface`, which is also the usual fill of a command box. */
+.always-allowed-commands-list {
+  --command-box-fill: var(--color-page);
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-24);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Marks stacked on a letter reach past the sides of its box. */
+.always-allowed-commands-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-8);
+  overflow: clip;
+}
+
+.always-allowed-commands-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-12);
+  min-height: 44px;
+  padding-left: var(--space-12);
+}
+
+.always-allowed-commands-added {
+  color: var(--color-text-muted);
+  font: var(--font-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* As wide as Removing at least, so that the word changes no width. */
+.always-allowed-commands-remove {
+  min-width: 6.5rem;
+  margin-left: auto;
+  padding: 0 var(--space-12);
+}
+
+/* The entry clips what lies outside it, so the ring is drawn inside the button. */
+.always-allowed-commands-remove:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Also under a mouse and while it is held down. */
+.always-allowed-commands-remove[aria-disabled="true"] {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* At its full height from the first frame, because it is brought into view then. */
+.always-allowed-commands-failure {
+  padding: 0 var(--space-12);
+  overflow-wrap: anywhere;
+  animation: always-allowed-commands-fade var(--motion-feedback);
+}
+
+@keyframes always-allowed-commands-fade {
+  from {
+    opacity: 0;
+  }
+}
