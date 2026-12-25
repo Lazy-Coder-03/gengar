@@ -38,7 +38,12 @@ test('a long name wraps, and marks stacked on a letter stay in the words', () =>
   expect(words).toContain('clip-path: inset(0);');
   // A clip path cuts what is drawn, and marks could still make the list scroll sideways.
   expect(words).toContain('overflow: clip;');
-  expect(stylesheet.match(/clip-path|overflow/g)).toHaveLength(3);
+  // A subject has its own clip, or its marks would cover the words of the page above it.
+  const subject = declared('.step-line-subject');
+  expect(subject).toContain('display: block;');
+  expect(subject).toContain('overflow: clip;');
+  expect(subject).toContain('clip-path: inset(0);');
+  expect(stylesheet.match(/clip-path|overflow/g)).toHaveLength(5);
 });
 
 test('the last row stands 12 px from what is not of its line', () => {
@@ -53,7 +58,8 @@ test('Show stands at the right in the colour of a link', () => {
 });
 
 test('the subject of a row is in the code face, and its kind and state on rows of their own', () => {
-  expect(declared('.step-line-subject')).toContain('font: var(--font-code);');
+  // As high as a line of the words, or it would stand above the Show beside it.
+  expect(declared('.step-line-subject')).toMatch(/font: var\(--font-code\); line-height: 1\.5rem;/);
   expect(declared('.step-line-kind, .step-line-state')).toContain('display: block;');
 });
 

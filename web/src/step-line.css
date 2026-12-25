@@ -47,8 +47,14 @@
   unicode-bidi: isolate;
 }
 
+/* With a clip of its own, so that its marks never cover the words of the page above it. Its lines are
+   as high as those of the words, which keeps it level with Show. */
 .step-line-subject {
+  display: block;
+  overflow: clip;
   font: var(--font-code);
+  line-height: 1.5rem;
+  clip-path: inset(0);
 }
 
 .step-line-kind,
