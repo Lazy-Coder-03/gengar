@@ -266,7 +266,8 @@ function view(shown: Shown) {
               rowSentence={undefined}
               pending={undefined}
               describedBy="command"
-              onDecide={onDecide}
+              deny={{ words: 'Deny', onPress: () => onDecide('deny') }}
+              allow={{ words: 'Allow', onPress: () => onDecide('allow') }}
             />
           )}
         </article>

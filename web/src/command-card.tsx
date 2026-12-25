@@ -139,7 +139,16 @@ export function CommandCard(props: CommandCardProps) {
           pending={pending === 'always-allow' ? 'allow' : pending}
           // A browser passes over the id of a part that is not there.
           describedBy={`${reasonId} ${warningId} ${lengthId}`}
-          onDecide={props.onDecide}
+          deny={{
+            words: 'Deny',
+            pendingWords: 'Denying',
+            onPress: () => props.onDecide('deny'),
+          }}
+          allow={{
+            words: 'Allow',
+            pendingWords: 'Allowing',
+            onPress: () => props.onDecide('allow'),
+          }}
         />
       )}
       {kind === 'cannot-run' && (
