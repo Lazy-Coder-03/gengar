@@ -219,7 +219,9 @@ function shownNote(note: string): string {
   const lineEnds = [...drawn.matchAll(/\r\n|[\r\n\u2028\u2029]/g)];
   const lines = drawn.slice(0, lineEnds[NOTE_LINES - 1]?.index);
   const shown = [...lines].slice(0, LONGEST_NOTE).join('');
-  return shown === drawn ? drawn : `${shown}…`;
+  if (shown === drawn) return drawn;
+  // Right behind a whole line it would read as a part of that line.
+  return shown === lines ? `${shown}\n…` : `${shown}…`;
 }
 
 function hasText(result: string | null): result is string {

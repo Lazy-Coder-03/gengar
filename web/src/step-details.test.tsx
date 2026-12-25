@@ -381,8 +381,9 @@ test("the agent's own note stands under the command", () => {
   expect(noteOf('a'.repeat(1000))).toBe('a'.repeat(1000));
   // One of line breaks alone would push the result out of sight.
   const twelve = Array.from({ length: 12 }, (_, index) => `line ${index}`).join('\n');
-  expect(noteOf(`${twelve}\nmore`)).toBe(`${twelve}…`);
-  expect(noteOf(`a${'\u2028'.repeat(900)}b`)).toBe(`a${'\u2028'.repeat(11)}…`);
+  // Between whole lines the sign of the cut has a line of its own.
+  expect(noteOf(`${twelve}\nline 12`)).toBe(`${twelve}\n…`);
+  expect(noteOf(`a${'\u2028'.repeat(900)}b`)).toBe(`a${'\u2028'.repeat(11)}\n…`);
   expect(noteOf(`${twelve}\n`)).toBe(twelve);
   expect(partsOf(step('Bash', { command: 'ls', description: ' \n' }))).not.toContain(label);
   expect(partsOf(step('Agent', { prompt: 'Look', description: 'x' }))).not.toContain(label);
