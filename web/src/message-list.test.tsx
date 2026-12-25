@@ -2192,11 +2192,41 @@ test('a scroll of the page does not end that: the list still does not begin to f
   expect(list().scrollTop).toBe(476);
 });
 
+test('contents that get lower under a card that was shown do not make the list follow', () => {
+  viewHeight = 356;
+  render(view({ waiting: { '5': 502 } }));
+  wait(400);
+  pressShowWaiting();
+  // The browser moves the list up to its new end.
+  contentsHeight -= 200;
+  lastMessageBottom -= 200;
+  resize();
+  const top = list().scrollTop;
+  expect(top).toBe(end());
+  viewHeight += 100;
+  resize();
+  textArrives(400);
+  expect(list().scrollTop).toBe(top);
+});
+
+test('once the owner was at the end again, a view goes by its old rules', () => {
+  const shown = { waiting: { '5': 502 }, hasStep: true };
+  openAtEnd(shown);
+  wait(400);
+  pressShowWaiting();
+  ownerScrollsTo(end());
+  pressStep(200);
+  viewHeight += 300;
+  resize();
+  textArrives(400);
+  expect(list().scrollTop).toBe(end());
+});
+
 test('a chat opened with the strip begins to follow in a view that grows down to its end', () => {
   render(view({ waiting: { '5': 900 } }));
   viewHeight = 600;
   resize();
-  textArrives();
+  textArrives(300);
   expect(list().scrollTop).toBe(end());
 });
 
@@ -2238,9 +2268,11 @@ describe('a list in a low area', () => {
       return isListOverStrip ? 191 - STRIP_HEIGHT : 191;
     });
     viewHeight = 191;
-    render(view({ ...waits, sentTops: [100, 850] }));
-    expect(list().scrollTop).toBe(809);
-    expect(keptHeight()).toBe('');
+    render(view({ ...waits, sentTops: [100, 750] }));
+    expect(list().scrollTop).toBe(750);
+    // 59 px lie below, so it follows. Under a strip 119 px would.
+    textArrives();
+    expect(list().scrollTop).toBe(end());
   });
 
   test('the strip goes with the height and comes back with it, and the text keeps its place', () => {
