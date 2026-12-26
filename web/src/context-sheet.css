@@ -1,0 +1,70 @@
+.context-sheet-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  padding: var(--space-4) var(--space-12) 0;
+}
+
+.context-sheet-heading {
+  margin: 0 0 var(--space-4);
+  font: var(--font-body);
+  font-weight: 700;
+}
+
+.context-sheet-rows {
+  margin: 0;
+}
+
+/* The server names the parts of the context, so a name may be one long word. */
+.context-sheet-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--space-12);
+  overflow-wrap: anywhere;
+}
+
+.context-sheet-name {
+  color: var(--color-text-muted);
+}
+
+/* The margin keeps a value that wraps at the right, under its name. */
+.context-sheet-value {
+  margin: 0 0 0 auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-sheet-sentence {
+  margin: var(--space-4) 0 0;
+  color: var(--color-text-muted);
+}
+
+/* As wide as its words, at the left. */
+.context-sheet-try {
+  align-self: flex-start;
+}
+
+.context-sheet-try[aria-disabled="true"] {
+  cursor: default;
+}
+
+@media (min-width: 900px) {
+  @supports (anchor-name: --context-control) {
+    .ledge-controls-context[aria-expanded="true"] {
+      anchor-name: --context-control;
+    }
+
+    /* A panel that loses its anchor jumps away while it fades, so the name goes at the end. */
+    .ledge-controls-context[aria-expanded="false"] {
+      transition:
+        background-color var(--motion-instant),
+        anchor-name var(--motion-exit) allow-discrete;
+      transition-timing-function: linear, step-end;
+    }
+
+    .context-sheet {
+      position-anchor: --context-control;
+    }
+  }
+}
