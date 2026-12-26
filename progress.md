@@ -38,9 +38,9 @@ working session or idleflow run.
 
 - Landed on `step-2/always-allow`, 14 tasks merged there: model and effort in the message box and a sheet that chooses them (`web/src/ledge-controls.tsx`, `web/src/model-sheet.tsx`); the `/` list with clear, compact, context, model and effort (`web/src/command-list.tsx`, `web/src/commands.ts`); context and cost, with the credit read (`web/src/context-sheet.tsx`, `web/src/chat-figures.ts`, `web/src/use-credit.ts`); a question before a change to a model that the chat must read again (`web/src/model-choice.ts`, `docs/decisions.md`); clear and compact with their outcome read after a lost connection (`web/src/use-chat.ts`).
 - Checked: `npm run check` passes with 4,880 tests; all 12 browser specs pass on the phone and desktop projects after the last merge (9926a96). The screens were looked at in Chrome only.
-- Not live: the pull requests for #10, #11 and #12 are not open yet, and CI has not run since billing stopped (#143). Ticked: "Commands, model and effort" under M2.
+- Not live: eight of the fourteen pull requests for #10, #11 and #12 are open (#205 to #212) and none is merged, and CI has not run since billing stopped (#143). Ticked: "Commands, model and effort" under M2.
 - Left open: #203 (a late clear or compact request can act a second time), #204; the phone keyboard after the dialogs and the Safari tap guard need a real phone and Safari.
-- Next: push `step-2/always-allow` and open the pull requests for #10, #11 and #12; then the files page's half (#13).
+- Next: open the other six pull requests, from the local branches `step-2/model-question`, `step-2/command-list`, `step-2/context-control`, `step-2/clear-compact-acts`, `step-2/list-opens` and `step-2/clear-compact-list`; then the files page's half (#13).
 
 ## 2026-12-26 — The strip for waiting commands, Always allow, and the list of always allowed commands (run 20261225-210015-always-allow, Lazy-Coder-03)
 
