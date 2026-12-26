@@ -370,6 +370,8 @@ function createChatVisit(
   function loadAfterStopElsewhere() {
     loadLater();
     isLoadAfterStopDue = true;
+    // A message sent meanwhile ends the wait, and its answer asks for the read instead.
+    mayMissChange = true;
   }
 
   function retryLoad() {

@@ -2736,6 +2736,26 @@ test('a look after a refused Stop of a reply stopped elsewhere leaves the later 
   expect(server.readChat.ask).toHaveBeenCalledTimes(3);
 });
 
+test('a refused Stop, a look, then a send within the 3 s reads the chat after the answer', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
+  await server.stopReply.answer(refused(409, 'This reply is not running'));
+  await hideAndShowPage();
+  await wait(2_000);
+  chat.type('Rice?');
+  await chat.send();
+  await wait(3_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await server.sendMessage.answer(ok('4'));
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  const messages = [reply('2', 'Make ', 'stopped'), sent('3', 'Rice?', 'send-1')];
+  await server.readChat.answer(ok([...messages, reply('4', '', 'running')]));
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
 test('no read while a message is on its way', async () => {
   const chat = await openLoaded('7', [opusReply('1', '', 0.25)]);
   chat.type('Rice?');
