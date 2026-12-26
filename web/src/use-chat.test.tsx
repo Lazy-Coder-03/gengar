@@ -8045,3 +8045,44 @@ test('what was said of an act stays when an empty new chat opens as its made cha
   await server.readChat.answer(ok(lostMessage));
   expect(chat.now).toMatchObject({ state: 'loaded', text: '', notice });
 });
+
+test('words that a file leaves behind go as the message they were tried as', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([]));
+  changeElsewhere('7', { text: 'Rice?', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  chat.type('Leeks?');
+  const rice = { ...sent('1', 'Rice?', 'send-2'), files: [five] };
+  await server.readChat.answer(ok([rice, reply('2', 'Hot.', 'done')]));
+  expect(chat.now).toMatchObject({ text: 'Leeks?', files: undefined, retryChoice: OPUS });
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1', choice: OPUS });
+  await chat.send();
+  expect(messagesAsked()).toEqual([
+    ['Leeks?', 'send-1', []],
+    ['Rice?', 'send-2', ['5']],
+    ['Leeks?', 'send-1', []],
+  ]);
+  await server.sendMessage.answer(ok('4'));
+});
+
+test('a look keeps the sendId another tab gave the words that a file leaves behind', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', sendId: 'send-0' });
+  await chat.readAgain();
+  const leeks = { text: 'Leeks?', sendId: 'other', choice: OPUS };
+  const parts = [leeks, { text: '', files: [five] }];
+  createDrafts().write('7', { text: 'Leeks?', files: [five], parts });
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(createDrafts().read('7')).toEqual(leeks);
+});
+
+test('a look leaves the draft of another tab alone that holds no file that arrived', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', sendId: 'send-0' });
+  await chat.readAgain();
+  createDrafts().write('7', { text: 'Leeks?' });
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?' });
+});

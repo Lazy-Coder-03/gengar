@@ -1369,8 +1369,15 @@ function createChatVisit(
   }
 
   function forgetArrived(arrivedSendIds: Set<string | null>, arrivedFiles: SentFile[] = []) {
-    draft = withoutSent(draft, arrivedSendIds, arrivedFiles);
+    draft = leftOf(draft, arrivedSendIds, arrivedFiles);
     forgetStored(draftKey, arrivedSendIds, arrivedFiles);
+  }
+
+  /** The words that a file leaves behind may have been tried alone before, and arrive late. */
+  function leftOf(kept: Draft, arrivedSendIds: Set<string | null>, arrivedFiles: SentFile[]) {
+    const left = withoutSent(kept, arrivedSendIds, arrivedFiles);
+    if (left === kept || left.sendId !== undefined) return left;
+    return asTried(left);
   }
 
   /** Another tab may have kept a newer text there, or joined its own with one that arrived. */
@@ -1380,7 +1387,7 @@ function createChatVisit(
     arrivedFiles: SentFile[],
   ) {
     const stored = drafts.read(chatKey);
-    const left = withoutSent(stored, arrivedSendIds, arrivedFiles);
+    const left = leftOf(stored, arrivedSendIds, arrivedFiles);
     if (left === stored) return;
     if (isEmptyDraft(left)) drafts.clear(chatKey);
     else drafts.write(chatKey, left);
