@@ -20,6 +20,14 @@ type OwnChoice = {
 // By chat id, or 'new'.
 type OwnChoices = Record<string, OwnChoice>;
 
+/** The server's names may change before the page does, so a name outside the lists is not known. */
+export function knownChoice(model: unknown, effort: unknown): Choice | undefined {
+  const knownModel = MODELS.find((name) => name === model);
+  const knownEffort = EFFORTS.find((name) => name === effort);
+  if (!knownModel || !knownEffort) return undefined;
+  return { model: knownModel, effort: knownEffort };
+}
+
 export function modelName(model: Model): string {
   return model.charAt(0).toUpperCase() + model.slice(1);
 }
@@ -75,8 +83,8 @@ export function useModelChoice(
   return { shown, isAsked: own?.isAsked ?? false, choose, moveNewTo, forget };
 }
 
-function isSameChoice(one: Choice | undefined, other: Choice): boolean {
-  return one?.model === other.model && one.effort === other.effort;
+export function isSameChoice(one: Choice | undefined, other: Choice | undefined): boolean {
+  return one?.model === other?.model && one?.effort === other?.effort;
 }
 
 function without(choices: OwnChoices, chatKey: string): OwnChoices {
