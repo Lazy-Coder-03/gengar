@@ -1,47 +1,58 @@
-import { type KeyboardEvent, useEffect, useState } from 'react';
+import { type KeyboardEvent, useEffect, useMemo, useState } from 'react';
 import { type Command, type CommandName, listFor, NO_SUCH_COMMAND } from './commands.ts';
 
 const SAY_AFTER_MILLISECONDS = 500;
+// One array for every closed list, so that a `memo` part drawn from the rows holds.
+const NO_ROWS: Command[] = [];
 
 type CommandListOptions = {
+  chatKey: string;
   text: string;
   hasFocus: boolean;
-  offered: CommandName[];
+  offered: CommandName[]; // the same array until what is offered changes
   onUse(name: CommandName): void;
 };
 
-// What the keys did to the list of one text.
-type Typed = {
+// What the keys did to the list of one chat's text.
+type ListState = {
+  chatKey: string;
   text: string;
   markedName: CommandName | undefined; // undefined until an arrow moves it from the first row
   isDismissed: boolean;
 };
 
 /** The list of commands over the box: whether it is open, its rows, its mark and its keys. */
-export function useCommandList({ text, hasFocus, offered, onUse }: CommandListOptions) {
-  const [typed, setTyped] = useState<Typed>({ text, markedName: undefined, isDismissed: false });
-  if (text !== typed.text) {
-    // Escape holds for as long as the slash stands.
-    const isDismissed = typed.isDismissed && text.startsWith('/');
-    setTyped({ text, markedName: undefined, isDismissed });
+export function useCommandList(options: CommandListOptions) {
+  const { chatKey, text, hasFocus, offered, onUse } = options;
+  const [listState, setListState] = useState<ListState>({
+    chatKey,
+    text,
+    markedName: undefined,
+    isDismissed: false,
+  });
+  if (chatKey !== listState.chatKey || text !== listState.text) {
+    // Escape holds in its chat for as long as the slash stands.
+    const isSameChat = chatKey === listState.chatKey;
+    const isDismissed = isSameChat && listState.isDismissed && text.startsWith('/');
+    setListState({ chatKey, text, markedName: undefined, isDismissed });
   }
 
-  const matches = listFor(text, offered);
-  const isOpen = hasFocus && !typed.isDismissed && matches !== undefined;
-  const rows = isOpen ? matches : [];
-  const movedTo = rows.find((row) => row.name === typed.markedName);
+  const matches = useMemo(() => listFor(text, offered), [text, offered]);
+  const isOpen = hasFocus && !listState.isDismissed && matches !== undefined;
+  const rows = isOpen ? matches : NO_ROWS;
+  const movedTo = rows.find((row) => row.name === listState.markedName);
   const markedName = movedTo?.name ?? rows[0]?.name;
   const said = useSaidLater(text, isOpen ? countSentence(rows) : '');
 
   function moveMark(step: 1 | -1) {
     const marked = rows.findIndex((row) => row.name === markedName);
     const next = rows[(marked + step + rows.length) % rows.length];
-    setTyped((before) => ({ ...before, markedName: next?.name }));
+    setListState((before) => ({ ...before, markedName: next?.name }));
   }
 
   function takeKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
     if (event.key === 'Escape') {
-      setTyped((before) => ({ ...before, isDismissed: true }));
+      setListState((before) => ({ ...before, isDismissed: true }));
       return true;
     }
     // Without a match the other keys stay the field's, so Enter sends the text.

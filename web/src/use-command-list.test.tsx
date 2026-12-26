@@ -31,11 +31,11 @@ function keyEvent(key: string, { isComposing = false, ...pressed }: Pressed = {}
 function openList(text: string, hasFocus = true) {
   const onUse = vi.fn<(name: CommandName) => void>();
   const view = renderHook(
-    (props: { text: string; hasFocus: boolean }) =>
+    (props: { chatKey: string; text: string; hasFocus: boolean }) =>
       useCommandList({ ...props, offered: every, onUse }),
-    { initialProps: { text, hasFocus }, wrapper: StrictMode },
+    { initialProps: { chatKey: 'one', text, hasFocus }, wrapper: StrictMode },
   );
-  let shown = { text, hasFocus };
+  let shown = { chatKey: 'one', text, hasFocus };
   return {
     onUse,
     get now() {
@@ -161,6 +161,36 @@ test('Escape closes until the slash is typed again', () => {
   list.show({ text: '' });
   list.show({ text: '/' });
   expect(list.now.isOpen).toBe(true);
+});
+
+test('Escape in one chat does not close the list of the next', () => {
+  const list = openList('/c');
+  list.press('Escape');
+
+  list.show({ chatKey: 'two', text: '/mod' });
+
+  expect(list.now.isOpen).toBe(true);
+});
+
+test('a change of chat drops the mark the arrows set', () => {
+  const list = openList('/c');
+  list.press('ArrowDown');
+
+  list.show({ chatKey: 'two' });
+
+  expect(list.now.markedName).toBe('clear');
+});
+
+test('the rows are the same array until they change', () => {
+  const list = openList('/c');
+  const openRows = list.now.rows;
+  list.show({});
+  expect(list.now.rows).toBe(openRows);
+
+  list.show({ hasFocus: false });
+  const closedRows = list.now.rows;
+  list.show({});
+  expect(list.now.rows).toBe(closedRows);
 });
 
 test('closed without the focus', () => {
