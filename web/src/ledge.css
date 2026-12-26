@@ -4,25 +4,45 @@
     calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)))
     calc(var(--space-16) + env(safe-area-inset-left));
   background: var(--color-page);
+  /* What the page has for the box between the padding. */
+  --ledge-width: calc(
+    100vw -
+    2 *
+    var(--space-16) -
+    env(safe-area-inset-left) -
+    env(safe-area-inset-right)
+  );
 }
 
-/* The chat list's column lies between the message box and the left edge of the screen. */
+/* The chat list's column, 18rem wide, lies between the box and the left edge of the screen. */
 @media (min-width: 900px) {
   .ledge {
     padding-left: var(--space-16);
+    --ledge-width: calc(100vw - 18rem - 2 * var(--space-16) - env(safe-area-inset-right));
   }
 }
 
 /* The box itself, as wide as the column of the messages above it. */
 .ledge-column {
+  /* What the button takes on a line of its own, where the box has no room for it beside the
+     controls, and else nothing: 10rem of controls, 6rem of button, 8 px between them and the 12 px
+     of the box's border and padding. The factor makes any pixel too few the whole line. */
+  --ledge-button-line: clamp(
+    0px,
+    (16rem + var(--space-8) + 12px - min(600px, var(--ledge-width))) *
+    999,
+    2.75rem +
+    var(--space-8)
+  );
   /* The command list is placed against the box. */
   position: relative;
   display: flex;
   flex-direction: column;
   max-width: 600px;
   /* What the title bar and the padding around the box leave of the page. On a page too low for it
-     the box keeps the room of one line of the notice, the highest field, the controls on two lines
-     over the button, and its own padding, or its frame would cut through the button. */
+     the box keeps the room of one line of the notice, the highest field, the controls on two lines,
+     the button where it stands under them, and its own padding, or its frame would cut through the
+     button. */
   max-height: max(
     var(--app-height, 100dvh) -
     3.25rem -
@@ -31,10 +51,10 @@
     var(--space-12) -
     var(--safe-area-bottom, env(safe-area-inset-bottom)),
     1.5rem +
-    var(--space-12) +
+    var(--space-4) +
     max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px) +
-    5.75rem +
-    var(--space-8) +
+    3rem +
+    var(--ledge-button-line) +
     12px
   );
   margin: 0 auto;
@@ -84,9 +104,10 @@
   min-height: 0;
 }
 
-/* One line of its words shows on any page. Its room grows with the notice. */
+/* One line of its words shows on any page, with the padding above it. Its room grows with the
+   notice. */
 .ledge-notice-place:has(.ledge-notice) {
-  min-height: calc(1.5rem + var(--space-12));
+  min-height: calc(1.5rem + var(--space-4));
   animation: ledge-notice-place-grow var(--motion-feedback);
 }
 
@@ -122,9 +143,14 @@
 
 /* Has no padding of its own, which would keep its height when the row is at nothing. It scrolls
    when the box has no room for all of it. A scrollbar would come and go while it grows, and break
-   its lines anew. */
+   its lines anew, so a line at the lower edge tells that more follows. A cover over it moves with
+   the words and hides it at their end, also while only the padding under them is out of sight. */
 .ledge-notice-clip {
   min-height: 0;
+  background:
+    linear-gradient(var(--color-surface) 0 0) bottom / 100% var(--space-12) no-repeat local,
+    linear-gradient(var(--ledge-notice-more, var(--color-line)) 0 0) bottom / 100% 1px no-repeat
+    scroll;
   overflow: hidden auto;
   scroll-padding: var(--space-4);
   scrollbar-width: none;
@@ -220,15 +246,26 @@
   }
 }
 
+/* A notice that is growing or closing is cut off too, but no more of it follows. */
 @keyframes ledge-notice-grow {
   from {
     grid-template-rows: 0fr;
+    --ledge-notice-more: transparent;
+  }
+
+  to {
+    --ledge-notice-more: transparent;
   }
 }
 
 @keyframes ledge-notice-close {
   from {
     grid-template-rows: 1fr;
+    --ledge-notice-more: transparent;
+  }
+
+  to {
+    --ledge-notice-more: transparent;
   }
 }
 

@@ -154,9 +154,7 @@ test('a notice grows and closes over its whole height', () => {
   const closing = declared('.ledge-notice[data-closing]');
   expect(closing).toContain('grid-template-rows: 0fr;');
   expect(closing).toContain('animation: ledge-notice-close var(--motion-feedback);');
-  expect(stylesheet).toContain(
-    '@keyframes ledge-notice-close { from { grid-template-rows: 1fr; } }',
-  );
+  expect(stylesheet).toContain('@keyframes ledge-notice-close { from { grid-template-rows: 1fr; ');
 });
 
 test('the notice alone gives way on a low page, and scrolls', () => {
@@ -171,6 +169,40 @@ test('the notice alone gives way on a low page, and scrolls', () => {
   // The ring of its button, 2 px wide and 2 px away, stays clear of the edge.
   expect(declared('.ledge-notice-clip')).toContain('scroll-padding: var(--space-4);');
   expect(declared('.ledge-notice-clip')).toContain('scrollbar-width: none;');
+});
+
+test('a line at the lower edge of a notice tells that more follows', () => {
+  // The line stays at the edge. The cover over it moves with the words, to stand there at their end.
+  expect(declared('.ledge-notice-clip')).toContain(
+    'background: linear-gradient(var(--color-surface) 0 0) bottom / 100% var(--space-12) no-repeat local, linear-gradient(var(--ledge-notice-more, var(--color-line)) 0 0) bottom / 100% 1px no-repeat scroll;',
+  );
+});
+
+test('a notice that grows or closes shows no line of more to come', () => {
+  for (const [motion, height] of [
+    ['grow', '0fr'],
+    ['close', '1fr'],
+  ]) {
+    expect(stylesheet).toContain(
+      `@keyframes ledge-notice-${motion} { from { grid-template-rows: ${height}; --ledge-notice-more: transparent; } to { --ledge-notice-more: transparent; } }`,
+    );
+  }
+});
+
+test('the box on a low page counts a line of the button only where it has one', () => {
+  const box = declared('.ledge-column');
+  expect(box).toContain('1.5rem + var(--space-4) + max(3.875rem, ');
+  expect(declared('.ledge-notice-place:has(.ledge-notice)')).toContain(
+    'min-height: calc(1.5rem + var(--space-4));',
+  );
+  expect(box).toContain('3rem + var(--ledge-button-line) + 12px );');
+  expect(box).toContain(
+    '--ledge-button-line: clamp( 0px, (16rem + var(--space-8) + 12px - min(600px, var(--ledge-width))) * 999, 2.75rem + var(--space-8) );',
+  );
+  // The column of the chat list takes its width from the box.
+  const frame = readFileSync(join(import.meta.dirname, 'frame.css'), 'utf8');
+  expect(frame).toMatch(/\.frame-column \{[^}]*width: 18rem;/);
+  expect(stylesheet).toContain('--ledge-width: calc(100vw - 18rem - 2 * var(--space-16)');
 });
 
 test('a notice in the room of a closing one does not grow from nothing', () => {
@@ -298,7 +330,7 @@ test('the sides of the screen stay clear, but for the side the chat list covers'
   expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-right))');
   expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-left))');
   expect(stylesheet).toContain(
-    '@media (min-width: 900px) { .ledge { padding-left: var(--space-16); } }',
+    '@media (min-width: 900px) { .ledge { padding-left: var(--space-16); ',
   );
 });
 
