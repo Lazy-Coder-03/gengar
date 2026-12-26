@@ -26,7 +26,7 @@ import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.
 import { chatName, firstWordsOf, nameKey, ownName } from './chat-name.ts';
 import { waitingCommands } from './command-card-state.ts';
 import { CommandList, commandRowId } from './command-list.tsx';
-import { type CommandName, whatSendDoes } from './commands.ts';
+import { COMMANDS, type CommandName, whatSendDoes } from './commands.ts';
 import { contextRows } from './context-rows.ts';
 import { ContextSheet } from './context-sheet.tsx';
 import { DeleteQuestion } from './delete-question.tsx';
@@ -61,7 +61,7 @@ import type {
   ShownMessage,
 } from './types.ts';
 import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
-import { useChat } from './use-chat.ts';
+import { type ActName, useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
 import { useCommandList } from './use-command-list.ts';
 import { UNCOVERED } from './use-counted-press.ts';
@@ -76,8 +76,13 @@ const LOGIN_ENDED: Notice = {
   action: { label: 'Log in again', onPress: () => location.reload() },
 };
 
+const CLEAR_SENTENCES = [
+  'Gengar will no longer know what was said here.',
+  'This cannot be undone.',
+];
+
 // What `/` offers, the same array at every drawing, or the rows would be drawn anew.
-const OFFERED: CommandName[] = ['context', 'model', 'effort'];
+const OFFERED = COMMANDS.map(({ name }) => name);
 
 type ChatMenuState = {
   // As the chat was when the menu opened, so that a press does what the owner read.
@@ -115,6 +120,13 @@ type AskedChange = {
   isByCommand: boolean; // as of the sheet it was chosen in
 };
 
+// The question before a clear or a compaction. It stands as it was asked.
+type AskedAct = {
+  chatKey: string; // the stay at a chat in which it was asked
+  name: ActName;
+  tokens: number | undefined; // what the model holds of the chat, where that is known
+};
+
 // The sheet of the message box, and the stay at a chat in which it was opened. `effort` is the sheet
 // of the model, started at the effort.
 type OpenSheet = {
@@ -145,9 +157,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setMenu((before) => (before?.chat.id === id ? { ...before, isOpen: false } : before));
   }, []);
   const [askedChange, setAskedChange] = useState<AskedChange>();
+  const [askedAct, setAskedAct] = useState<AskedAct>();
   const [openSheet, setOpenSheet] = useState<OpenSheet>();
   const login = useEndedLogin(() => {
     setAskedChange(undefined);
+    setAskedAct(undefined);
     // The notice in the message box says what the sheet cannot, and the sheet would cover it.
     setOpenSheet((before) => (before?.kind === 'context' ? undefined : before));
   });
@@ -191,6 +205,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const lastReplyChoice = useLastReplyChoice(chat);
   const isChangeAsked = askedChange?.chatKey === chat.chatKey && !chat.isGone;
   if (askedChange && !isChangeAsked) setAskedChange(undefined);
+  const isActAsked = askedAct?.chatKey === chat.chatKey && !chat.isGone;
+  if (askedAct && !isActAsked) setAskedAct(undefined);
   const isFieldFocused = useSyncExternalStore(followFocus, isFocusInField);
   const { onUse } = useSteady({ onUse: runCommand });
   const commandListId = useId();
@@ -233,7 +249,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const [deletedChat, setDeletedChat] = useState<DeletedChat>();
   const { settleMove, reload: reloadChats } = list;
   const { isGone } = chat;
-  const isQuestionOpen = askedChatId !== undefined || isChangeAsked;
+  const isQuestionOpen = askedChatId !== undefined || isChangeAsked || isActAsked;
   const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isSheetOpen;
   const isCovered = isDrawerOpen || isDialogOpen;
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
@@ -484,10 +500,21 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }
 
   function runCommand(name: CommandName) {
-    if (name === 'clear' || name === 'compact')
-      throw new Error(`This page does not offer /${name}`);
     changeText('');
-    openSheetOf(name, true);
+    if (name === 'clear' || name === 'compact') askForAct(name);
+    else openSheetOf(name, true);
+  }
+
+  /** Nothing is asked where the act cannot be done now, and the message box says why. */
+  function askForAct(name: ActName) {
+    if (chat.refuseAct(name)) return;
+    setAskedAct({ chatKey: chat.chatKey, name, tokens: chat.figures?.contextUse?.tokens });
+  }
+
+  function doAct({ name }: AskedAct) {
+    setAskedAct(undefined);
+    if (name === 'clear') chat.clear();
+    else chat.compact();
   }
 
   function tellWordsAfter(name: CommandName) {
@@ -845,6 +872,13 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
           onUse={() => changeModel(askedChange)}
         />
       )}
+      {askedAct && (
+        <ActQuestion
+          asked={askedAct}
+          onCancel={() => setAskedAct(undefined)}
+          onAct={() => doAct(askedAct)}
+        />
+      )}
     </>
   );
 }
@@ -869,6 +903,33 @@ function ModelQuestion({ asked, onKeep, onUse }: ModelQuestionProps) {
       focusAfterClose={focusTargetWithoutButton}
     />
   );
+}
+
+type ActQuestionProps = { asked: AskedAct; onCancel(): void; onAct(): void };
+
+function ActQuestion({ asked, onCancel, onAct }: ActQuestionProps) {
+  const isClear = asked.name === 'clear';
+  return (
+    <Question
+      open
+      heading={isClear ? 'Clear this chat?' : 'Compact this chat?'}
+      sentences={isClear ? CLEAR_SENTENCES : compactSentences(asked.tokens)}
+      aside="The messages stay on this page."
+      keepLabel="Cancel"
+      actLabel={isClear ? 'Clear' : 'Compact'}
+      onKeep={onCancel}
+      onAct={onAct}
+      focusAfterClose={focusTargetWithoutButton}
+    />
+  );
+}
+
+function compactSentences(tokens: number | undefined) {
+  const size = tokens === undefined ? '' : `, about ${tokensAbout(tokens)} tokens,`;
+  return [
+    `Gengar reads the chat${size} and goes on from a summary.`,
+    'This costs credit, as a message does.',
+  ];
 }
 
 type LostFocus = { showedRing: boolean } | undefined;

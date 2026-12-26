@@ -105,7 +105,7 @@ type ChatOptions = {
   onChoiceSpent?(chatKey: string, choice: Choice): void;
 };
 
-type ActName = 'clear' | 'compact';
+export type ActName = 'clear' | 'compact';
 
 type LostAct = {
   name: ActName;
@@ -252,6 +252,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     setText: visit.setText,
     send: visit.send,
     stop: visit.stop,
+    refuseAct: visit.refuseAct,
     clear: visit.clear,
     compact: visit.compact,
     followReply: visit.followReply,
@@ -784,19 +785,26 @@ function createChatVisit(
 
   // Clearing and compacting
 
-  /** Asks once. Only another press asks again: a clear cannot be undone, and compacting costs. */
-  async function askFor(name: ActName) {
+  /** Refuses an act that cannot be asked for now, says why if nothing says so yet, and tells it. */
+  function refuseAct(name: ActName): boolean {
     const isOpen = screen.state === 'new' || screen.state === 'loaded';
-    if (!isOnScreen || !isOpen || screen.phase === 'sending' || screen.unknownAct) return;
+    if (!isOnScreen || !isOpen || screen.phase === 'sending' || screen.unknownAct) return true;
     if (screen.phase !== 'idle') {
       change({ notice: refusedActNotice(name, CHAT_BUSY) });
-      return;
+      return true;
     }
     const newest = screen.messages.at(-1);
     if (chatId === undefined || !newest || newest.role === 'clear') {
       change({ notice: refusedActNotice(name, ACT_WORDS[name].nothingThere) });
-      return;
+      return true;
     }
+    return false;
+  }
+
+  /** Asks once. Only another press asks again: a clear cannot be undone, and compacting costs. */
+  async function askFor(name: ActName) {
+    const newest = screen.messages.at(-1);
+    if (refuseAct(name) || chatId === undefined || !newest) return;
 
     cancelLoad();
     if (lostActs.get(chatId)?.name !== name) endLostAct();
@@ -1641,6 +1649,7 @@ function createChatVisit(
     setText,
     send,
     stop,
+    refuseAct,
     clear: () => askFor('clear'),
     compact: () => askFor('compact'),
     followReply,

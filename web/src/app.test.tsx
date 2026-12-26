@@ -5238,7 +5238,7 @@ test.each(['chats', 'always allowed commands'])(
     expect(modelControl.timesDrawn).toBeGreaterThan(0);
     expect(contextControl.timesDrawn).toBeGreaterThan(0);
     typeInField('/c');
-    expect(shownCommands()).toEqual(['/context']);
+    expect(shownCommands()).toEqual(['/clear', '/compact', '/context']);
     expect(commandRows.timesDrawn).toBeGreaterThan(0);
 
     reads.count = 0;
@@ -5251,7 +5251,7 @@ test.each(['chats', 'always allowed commands'])(
     expect(commandRows.timesDrawn).toBe(0);
     markdown.parsed = [];
     typeInField('/co');
-    expect(shownCommands()).toEqual(['/context']);
+    expect(shownCommands()).toEqual(['/compact', '/context']);
     typeInField('And the pot?');
     // Before the running reply lets out more of its words.
     expect(markdown.parsed).toEqual([]);
@@ -6465,7 +6465,7 @@ function sendButton() {
   return screen.getByRole('button', { name: 'Send' });
 }
 
-const ALL_OFFERED = ['/context', '/model', '/effort'];
+const ALL_OFFERED = ['/clear', '/compact', '/context', '/model', '/effort'];
 
 test('a slash opens the list', async () => {
   await openPage('/chats/1');
@@ -6476,7 +6476,7 @@ test('a slash opens the list', async () => {
   expect(field().getAttribute('aria-controls')).toBe(list.id);
   const marked = () =>
     document.getElementById(field().getAttribute('aria-activedescendant') ?? '')?.textContent;
-  expect(marked()).toContain('/context');
+  expect(marked()).toContain('/clear');
   await pressKey('ArrowUp');
   expect(marked()).toContain('/effort');
 
@@ -6727,14 +6727,14 @@ test('a text sent after Escape goes again when it was refused', async () => {
 test('the list closes with its chat', async () => {
   sessionStorage.setItem('gengar.loginReload', 'yes');
   await openPage('/chats/1');
-  typeInField('/c');
+  typeInField('/con');
   expect(shownCommands()).toEqual(['/context']);
   await goTo('/chats/2');
   await settle();
   expect(shownCommands()).toBeUndefined();
   await goTo('/chats/1');
   await settle();
-  expect(field().value).toBe('/c');
+  expect(field().value).toBe('/con');
   expect(shownCommands()).toEqual(['/context']);
 
   api.listChats.mockResolvedValueOnce(loginEnded);
@@ -6742,7 +6742,7 @@ test('the list closes with its chat', async () => {
   expect(loginNotice()).not.toBeNull();
   expect(document.activeElement).toBe(field());
   expect(shownCommands()).toBeUndefined();
-  typeInField('/co');
+  typeInField('/cont');
   expect(loginNotice()).toBeNull();
   expect(shownCommands()).toEqual(['/context']);
 
@@ -6773,7 +6773,7 @@ test('the status tells the number of commands', async () => {
   await act(async () => void vi.advanceTimersByTime(400));
   expect(statusLine()).toBe('');
   await act(async () => void vi.advanceTimersByTime(100));
-  expect(statusLine()).toBe('3 commands');
+  expect(statusLine()).toBe('5 commands');
   typeInField('/m');
   await act(async () => void vi.advanceTimersByTime(500));
   expect(statusLine()).toBe('1 command');
@@ -6790,7 +6790,7 @@ test('what the page says after the number of commands stays when the list closes
   await sendText('Leeks?');
   typeInField('/');
   await act(async () => void vi.advanceTimersByTime(500));
-  expect(statusLine()).toBe('3 commands');
+  expect(statusLine()).toBe('5 commands');
   act(() => stream('30').onFinished({ status: 'done', saved: true }));
   await settle();
   expect(statusLine()).toBe('Reply finished');
@@ -6862,4 +6862,530 @@ test('an effort chosen while the agreed message is sent, then a refusal, asks no
     ['Leeks?', { model: 'opus', effort: 'medium' }],
     ['Leeks?', OPUS_HIGH],
   ]);
+});
+
+// Clearing and compacting
+
+const BUSY = 'This chat already has a reply running';
+const CLEARED = 'Chat cleared. Gengar starts anew from here.';
+const COMPACTED =
+  'Chat compacted, from about 120,000 to 8,000 tokens. Gengar goes on from a summary of what is above.';
+const CLEAR_UNKNOWN =
+  'It is not known whether the chat was cleared: no connection to the server. This page keeps checking.';
+
+const leeksTalk = [
+  message('user', 'Leeks?'),
+  message('assistant', 'Soup.', {
+    ...HAIKU_LOW,
+    costUsd: 0.12,
+    contextUse: contextUseOf(84_210),
+  }),
+];
+const clearedTalk = [...leeksTalk, message('clear', '')];
+const compactStep = commandStep('compact-1', {
+  name: 'compact',
+  inputText: '{"trigger":"manual","tokensBefore":120000,"tokensAfter":8000}',
+});
+
+/** The reply 31 that compacts. Its step comes only with its end. */
+function compaction(status: ChatMessage['status']): ChatMessage {
+  const isDone = status === 'done';
+  return message('assistant', '', {
+    id: '31',
+    status,
+    lastEventNumber: status === 'running' ? 0 : null,
+    toolCalls: isDone ? [compactStep] : [],
+    contextUse: isDone ? contextUseOf(8_000) : null,
+    costUsd: isDone ? 0.3 : null,
+  });
+}
+
+/** Opens chat 1, which holds these messages, with the clock in the hands of the test. */
+async function openTalk(messages: ChatMessage[] = leeksTalk) {
+  holdClock();
+  api.readChat.mockResolvedValue(ok(messages));
+  await openPage('/chats/1');
+  await passTime();
+}
+
+/** Uses the command with Enter, as from the list. */
+async function enterCommand(name: string) {
+  await passTime();
+  typeInField(name);
+  await pressKey('Enter');
+}
+
+/** The heading, sentences and buttons of the question that stands. */
+function questionWords() {
+  const parts = modelQuestion()?.querySelectorAll('h2, p, button') ?? [];
+  return Array.from(parts, (part) => part.textContent);
+}
+
+/** Asks for the act and presses its button in the question, once presses count there. */
+async function askAndAct(name: 'clear' | 'compact') {
+  await enterCommand(`/${name}`);
+  await passTime();
+  const act = name === 'clear' ? 'Clear' : 'Compact';
+  await press(within(modelQuestion() as HTMLElement).getByRole('button', { name: act }));
+  expect(modelQuestion()).toBeNull();
+}
+
+/** The words in the box, and the main button with whether it can be pressed. */
+function box() {
+  const button = document.querySelector('.ledge-button');
+  const canPress = button?.getAttribute('aria-disabled') === 'false';
+  return [field().value, button?.textContent, canPress];
+}
+
+function expectNoAct() {
+  expect(api.clearChat).not.toHaveBeenCalled();
+  expect(api.compactChat).not.toHaveBeenCalled();
+}
+
+test.each(['Enter', 'a press on the row', 'Send'])('/clear asks first: %s', async (way) => {
+  await openTalk();
+  typeInField(way === 'Send' ? '/clear ' : '/clear');
+  if (way === 'Enter') await pressKey('Enter');
+  else if (way === 'Send') await press(sendButton());
+  else await press(screen.getByRole('option', { name: /^\/clear/ }));
+  expect(questionWords()).toEqual([
+    'Clear this chat?',
+    'Gengar will no longer know what was said here.',
+    'This cannot be undone.',
+    'The messages stay on this page.',
+    'Cancel',
+    'Clear',
+  ]);
+  expect(document.activeElement?.textContent).toBe('Cancel');
+  expect(field().value).toBe('');
+  expectNoAct();
+
+  await passTime();
+  await answerQuestion('Clear');
+  expect(modelQuestion()).toBeNull();
+  expect(api.clearChat).toHaveBeenCalledExactlyOnceWith('1');
+  expect(api.compactChat).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(field());
+});
+
+test('/compact asks first', async () => {
+  await openTalk();
+  await enterCommand('/compact');
+  expect(questionWords()).toEqual([
+    'Compact this chat?',
+    'Gengar reads the chat, about 84,000 tokens, and goes on from a summary.',
+    'This costs credit, as a message does.',
+    'The messages stay on this page.',
+    'Cancel',
+    'Compact',
+  ]);
+  expect(field().value).toBe('');
+  expectNoAct();
+
+  await passTime();
+  await answerQuestion('Compact');
+  expect(modelQuestion()).toBeNull();
+  expect(api.compactChat).toHaveBeenCalledExactlyOnceWith('1');
+  expect(api.clearChat).not.toHaveBeenCalled();
+});
+
+test('without a number when the use is not known', async () => {
+  await openTalk([message('user', 'Leeks?'), message('assistant', 'Soup.')]);
+  await enterCommand('/compact');
+  expect(questionWords()[1]).toBe('Gengar reads the chat and goes on from a summary.');
+});
+
+test('a question asks also before the first reply of a chat was read', async () => {
+  holdClock();
+  await openPage();
+  await sendText('Plan a picnic');
+  api.readChat.mockResolvedValue(notRead);
+  await endReply();
+  await enterCommand('/clear');
+  expect(questionWords()[0]).toBe('Clear this chat?');
+  expectNoAct();
+});
+
+test.each(['/clear', '/compact'])('Cancel does nothing: %s', async (name) => {
+  await openTalk();
+  await enterCommand(name);
+  await passTime();
+  await answerQuestion('Cancel');
+  expect(modelQuestion()).toBeNull();
+  expectNoAct();
+  expect(ledgeNotice()).toBeNull();
+  expect(document.activeElement).toBe(field());
+  expect(box()).toEqual(['', 'Send', false]);
+  // Nothing of it is left for the next question.
+  await enterCommand(name === '/clear' ? '/compact' : '/clear');
+  expect(questionWords()[0]).toBe(name === '/clear' ? 'Compact this chat?' : 'Clear this chat?');
+});
+
+test('a second press on the act asks for it once', async () => {
+  const answer = holdNext(api.clearChat);
+  await openTalk();
+  await enterCommand('/clear');
+  await passTime();
+  const clear = within(modelQuestion() as HTMLElement).getByRole('button', { name: 'Clear' });
+  act(() => {
+    clear.click();
+    clear.click();
+  });
+  await answer(ok(undefined));
+  expect(api.clearChat).toHaveBeenCalledTimes(1);
+});
+
+const ACTS_REFUSED = [
+  { name: '/clear', notDone: 'Not cleared', nothingThere: 'This chat has nothing to clear' },
+  { name: '/compact', notDone: 'Not compacted', nothingThere: 'This chat has nothing to compact' },
+];
+
+test.each(ACTS_REFUSED)('no question while a reply runs: $name', async ({ name, notDone }) => {
+  await openTalk();
+  await sendText('Beans?');
+  await enterCommand(name);
+  expect(modelQuestion()).toBeNull();
+  expect(ledgeNotice()).toBe(`${notDone}. ${BUSY}.`);
+  expectNoAct();
+  expect(box()).toEqual(['', 'Stop', true]);
+});
+
+test.each(ACTS_REFUSED)(
+  'no question where nothing is held: $name',
+  async ({ name, notDone, nothingThere }) => {
+    await openTalk(clearedTalk);
+    await enterCommand(name);
+    expect(modelQuestion()).toBeNull();
+    expect(ledgeNotice()).toBe(`${notDone}. ${nothingThere}.`);
+    expect(box()).toEqual(['', 'Send', false]);
+
+    await goTo('/');
+    await enterCommand(name);
+    expect(modelQuestion()).toBeNull();
+    expect(ledgeNotice()).toBe(`${notDone}. ${nothingThere}.`);
+    expect(box()).toEqual(['', 'Send', false]);
+    expectNoAct();
+  },
+);
+
+test('a reply that begins behind the question refuses the act', async () => {
+  await openTalk();
+  await enterCommand('/clear');
+  const running = message('assistant', 'Be', { id: '30', status: 'running', lastEventNumber: 0 });
+  api.readChat.mockResolvedValue(ok([...leeksTalk, message('user', 'Beans?'), running]));
+  await lookAtChat();
+  await passTime();
+  await answerQuestion('Clear');
+  expect(ledgeNotice()).toBe(`Not cleared. ${BUSY}.`);
+  expectNoAct();
+});
+
+test('a cleared chat', async () => {
+  creditUsed(41.2);
+  await openTalk();
+  const shownBefore = shownMessages();
+  const answer = holdNext(api.clearChat);
+  await askAndAct('clear');
+  expect(document.querySelector<HTMLElement>('.ledge')?.dataset.state).toBe('sending');
+  expect(field().readOnly).toBe(true);
+  expect(ledgeNotice()).toBeNull();
+
+  api.readChat.mockResolvedValue(ok(clearedTalk));
+  await answer(ok(undefined));
+  await settle();
+  expect(document.querySelector('.marker')?.textContent).toBe(CLEARED);
+  expect(shownMessages()).toEqual(shownBefore);
+  expect(statusLine()).toBe('Chat cleared');
+  expect(fullnessControl().textContent).toBe('0% full');
+  expect(control().textContent).toBe('Haiku, low');
+  expect(ledgeNotice()).toBeNull();
+  expect(document.activeElement).toBe(field());
+  expect(box()).toEqual(['', 'Send', false]);
+  await openContextSheet();
+  expect(sheetRows()).toEqual(
+    expect.arrayContaining([
+      'Held by the model: Nothing yet',
+      'Cost of its replies: $0.12',
+      'Used this cycle: $41.20 of $200, 21%',
+    ]),
+  );
+});
+
+test('a compaction runs and ends', async () => {
+  await openTalk();
+  await askAndAct('compact');
+  expect(shownMessages().at(-1)).toBe('GengarWorking');
+  expect(document.querySelector('.marker')).toBeNull();
+  expect(statusLine()).toBe('Replying');
+  expect(fullnessControl().textContent).toBe('42% full');
+  expect(box()).toEqual(['', 'Stop', true]);
+
+  api.readChat.mockResolvedValue(ok([...leeksTalk, compaction('done')]));
+  await act(async () => stream('31').onToolCall(compactStep));
+  await endReply('31');
+  expect(document.querySelector('.marker')?.textContent).toBe(COMPACTED);
+  expect(statusLine()).toBe('Chat compacted');
+  expect(fullnessControl().textContent).toBe('4% full');
+  expect(ledgeNotice()).toBeNull();
+  expect(box()).toEqual(['', 'Send', false]);
+  expect(api.compactChat).toHaveBeenCalledTimes(1);
+});
+
+test('a compaction is stopped', async () => {
+  await openTalk();
+  await askAndAct('compact');
+  await passTime();
+  await press(screen.getByRole('button', { name: 'Stop' }));
+  expect(api.stopReply).toHaveBeenCalledExactlyOnceWith('31');
+  api.readChat.mockResolvedValue(ok([...leeksTalk, compaction('stopped')]));
+  act(() => stream('31').onFinished({ status: 'stopped', saved: true }));
+  await settle();
+  expect(shownMessages().at(-1)).toBe('GengarStopped');
+  expect(document.querySelector('.marker')).toBeNull();
+  expect(fullnessControl().textContent).toBe('42% full');
+  await passTime();
+  expect(box()).toEqual(['', 'Send', false]);
+});
+
+test('the pickers work while compacting', async () => {
+  await openTalk();
+  await askAndAct('compact');
+  await pressInSheet('high');
+  expect(control().textContent).toBe('Haiku, high');
+  await enterCommand('/context');
+  expect(sheetRows()[0]).toBe('Held by the model: 84k of 200k tokens, 42%');
+  await passTime();
+  await press(within(contextSheet() as HTMLElement).getByRole('button', { name: 'Close' }));
+  for (const [name, focused] of [
+    ['/model', 'Haiku'],
+    ['/effort', 'high'],
+  ] as const) {
+    await enterCommand(name);
+    expect(document.activeElement?.textContent).toBe(focused);
+    await passTime();
+    await press(within(modelSheet() as HTMLElement).getByRole('button', { name: 'Close' }));
+  }
+  expect(api.stopReply).not.toHaveBeenCalled();
+  expect(box()).toEqual(['', 'Stop', true]);
+});
+
+function refusedWith(status: number, sentence: string): Answer<never> {
+  return { ok: false, failure: { kind: 'refused', status, sentence } };
+}
+
+test('a refused compaction puts the name back', async () => {
+  const usedUp = "This cycle's credit of $200 is used up. The next cycle starts on 2027-01-01";
+  api.compactChat.mockResolvedValueOnce(refusedWith(402, usedUp));
+  await openTalk();
+  await askAndAct('compact');
+  expect(screen.getByRole('alert').textContent).toBe(`Not compacted. ${usedUp}.`);
+  expect(box()).toEqual(['/compact', 'Send', true]);
+
+  // Send tries again, and that asks again.
+  await pressSend();
+  expect(questionWords()[0]).toBe('Compact this chat?');
+  expect(ledgeNotice()).toBeNull();
+  expect(api.compactChat).toHaveBeenCalledTimes(1);
+});
+
+test.each(['done', 'not done'])(
+  'nothing is sent until the clear is known: found %s',
+  async (found) => {
+    giveCommandsAHeight();
+    const withCommand = [...leeksTalk, replyWithCommand(explainedCommand)];
+    await openTalk(withCommand);
+    const answer = holdNext(api.clearChat);
+    await askAndAct('clear');
+    // Reads that got no answer either tell nothing.
+    api.readChat.mockResolvedValue(noConnection);
+    await answer(noConnection);
+    await settle();
+    expect(ledgeNotice()).toBe(CLEAR_UNKNOWN);
+    expect(box()).toEqual(['', 'Send', false]);
+    typeInField('Beans?');
+    expect(box()).toEqual(['Beans?', 'Send', false]);
+    await pressKey('Enter');
+    expect(sentWith()).toEqual([]);
+    await enterCommand('/clear');
+    expect(modelQuestion()).toBeNull();
+    expect(ledgeNotice()).toBe(CLEAR_UNKNOWN);
+    expect(field().value).toBe('');
+    // The list lay over the buttons for a moment, so they wait anew.
+    await passTime();
+    for (const name of ['Deny', 'Allow'])
+      expect(commandButton(name).getAttribute('aria-disabled')).toBe('false');
+
+    const marker = message('clear', '');
+    api.readChat.mockResolvedValue(ok(found === 'done' ? [...withCommand, marker] : withCommand));
+    await lookAtChat();
+    if (found === 'done') {
+      expect(document.querySelector('.marker')?.textContent).toBe(CLEARED);
+      expect(statusLine()).toBe('Chat cleared');
+      expect(ledgeNotice()).toBeNull();
+      expect(box()).toEqual(['', 'Send', false]);
+    } else {
+      expect(ledgeNotice()).toBe(
+        'Not cleared: no connection to the server. Press Send to try again.',
+      );
+      expect(box()).toEqual(['/clear', 'Send', true]);
+    }
+    expect(api.clearChat).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a command can be denied until the clear is known', async () => {
+  giveCommandsAHeight();
+  await openTalk([...leeksTalk, replyWithCommand(explainedCommand)]);
+  api.clearChat.mockResolvedValueOnce(noConnection);
+  api.readChat.mockResolvedValue(noConnection);
+  await askAndAct('clear');
+  await passTime();
+  expect(ledgeNotice()).toBe(CLEAR_UNKNOWN);
+  await press(commandButton('Deny'));
+  expect(api.decideCommand.mock.calls).toEqual([['5', 'deny']]);
+});
+
+test.each([
+  ['cleared', ok(undefined), clearedTalk, ['', 'Send', false], null],
+  [
+    'refused',
+    refusedWith(409, BUSY),
+    leeksTalk,
+    // A refusal is not told once another chat was open, and the name waits in the box.
+    ['/clear', 'Send', true],
+    null,
+  ],
+])('left before the answer and back: %s', async (_, given, talkAfter, boxAfter, notice) => {
+  await openTalk();
+  const answer = holdNext(api.clearChat);
+  await askAndAct('clear');
+  await goTo('/chats/2');
+  api.readChat.mockResolvedValue(ok(talkAfter));
+  await answer(given);
+  await settle();
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('');
+  expect(field().value).toBe('');
+  await goTo('/chats/1');
+  await settle();
+  const isCleared = talkAfter === clearedTalk;
+  expect(document.querySelectorAll('.marker')).toHaveLength(isCleared ? 1 : 0);
+  expect(fullnessControl().textContent).toBe(isCleared ? '0% full' : '42% full');
+  expect(ledgeNotice()).toBe(notice);
+  expect(box()).toEqual(boxAfter);
+  expect(api.clearChat).toHaveBeenCalledTimes(1);
+});
+
+test('a chat opened again before the answer still waits for it', async () => {
+  await openTalk();
+  const answer = holdNext(api.compactChat);
+  await askAndAct('compact');
+  await goTo('/chats/2');
+  await settle();
+  await goTo('/chats/1');
+  await settle();
+  expect(field().readOnly).toBe(true);
+  await answer(ok('31'));
+  expect(shownMessages().at(-1)).toBe('GengarWorking');
+  expect(box()).toEqual(['', 'Stop', true]);
+  expect(api.compactChat).toHaveBeenCalledTimes(1);
+});
+
+test('a reload shows the chat as it is', async () => {
+  await openTalk();
+  holdNext(api.clearChat);
+  await askAndAct('clear');
+  cleanup();
+  api.readChat.mockResolvedValue(ok(clearedTalk));
+  await openPage('/chats/1');
+  expect(document.querySelector('.marker')?.textContent).toBe(CLEARED);
+  expect(modelQuestion()).toBeNull();
+  expect(ledgeNotice()).toBeNull();
+  expect(box()).toEqual(['', 'Send', false]);
+  expect(api.clearChat).toHaveBeenCalledTimes(1);
+});
+
+test('another device compacts first', async () => {
+  await openTalk();
+  const answer = holdNext(api.compactChat);
+  await askAndAct('compact');
+  api.readChat.mockResolvedValue(ok([...leeksTalk, compaction('running')]));
+  await answer(refusedWith(409, BUSY));
+  await settle();
+  expect(ledgeNotice()).toBe(`Not compacted. ${BUSY}.`);
+  expect(shownMessages().at(-1)).toBe('GengarWorking');
+  expect(box()).toEqual(['/compact', 'Stop', true]);
+
+  api.readChat.mockResolvedValue(ok([...leeksTalk, compaction('done')]));
+  await act(async () => stream('31').onToolCall(compactStep));
+  await endReply('31');
+  expect(document.querySelectorAll('.marker')).toHaveLength(1);
+  expect(box()).toEqual(['/compact', 'Send', true]);
+  expect(api.compactChat).toHaveBeenCalledTimes(1);
+});
+
+test('an archived chat is put back by a compaction', async () => {
+  holdClock();
+  api.readChat.mockResolvedValue(ok(leeksTalk));
+  await openArchived();
+  expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
+  api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
+  await askAndAct('compact');
+  expect(api.compactChat).toHaveBeenCalledExactlyOnceWith('4');
+  expect(ledgeNotice()).toBeNull();
+  expect(listed(/Paint the shelf/)).toBe(true);
+  expect(box()).toEqual(['', 'Stop', true]);
+});
+
+test.each(['/clear', '/compact'])('the question closes with its chat: %s', async (name) => {
+  await openTalk();
+  await enterCommand(name);
+  await goTo('/chats/2');
+  await settle();
+  expect(modelQuestion()).toBeNull();
+  await goTo('/chats/1');
+  await settle();
+  expect(modelQuestion()).toBeNull();
+
+  await enterCommand(name);
+  expect(modelQuestion()).not.toBeNull();
+  deleteElsewhere([kite]);
+  await lookAtPage();
+  expect(goneSentence()).not.toBeNull();
+  expect(modelQuestion()).toBeNull();
+  // It is said once nothing covers the page.
+  expect(statusLine()).toContain(DELETED);
+  expectNoAct();
+  expect(box()).toEqual(['', 'Send', false]);
+});
+
+test('the login ends over the question of a clear', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await openTalk();
+  await enterCommand('/clear');
+  api.listChats.mockResolvedValue(loginEnded);
+  await lookAtPage();
+  expect(modelQuestion()).toBeNull();
+  expect(loginNotice()).not.toBeNull();
+  expectNoAct();
+  expect(box()).toEqual(['', 'Send', false]);
+});
+
+test('the login ends at a clear', async () => {
+  api.clearChat.mockResolvedValue(loginEnded);
+  await openTalk();
+  await askAndAct('clear');
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(ledgeNotice()).toBeNull();
+  cleanup();
+
+  // The page was loaded anew for it, and the login is still refused.
+  await openPage('/chats/1');
+  expect(modelQuestion()).toBeNull();
+  expect(box()).toEqual(['/clear', 'Send', true]);
+  await askAndAct('clear');
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(loginNotice()).not.toBeNull();
+  expect(box()).toEqual(['/clear', 'Send', true]);
+  expect(api.clearChat).toHaveBeenCalledTimes(2);
 });
