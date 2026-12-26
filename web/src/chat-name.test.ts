@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { chatName, firstWordsOf, isListed, madeName, nameKey, ownName } from './chat-name.ts';
 
-// The device's language decides how the page writes a date. These tests write it as a British one.
+const device = vi.hoisted(() => ({ language: 'en-GB' }));
+
+// The device's language decides how the page writes a date. It is British unless a test says else.
 vi.mock('./formatted-date.ts', () => ({
   formattedDate: (date: Date, options: Intl.DateTimeFormatOptions) =>
-    new Intl.DateTimeFormat('en-GB', options).format(date),
+    new Intl.DateTimeFormat(device.language, options).format(date),
 }));
 
 beforeEach(() => {
@@ -13,6 +15,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  device.language = 'en-GB';
   vi.useRealTimers();
 });
 
@@ -40,6 +43,11 @@ test('with the year of another year', () => {
 
 test('the long form', () => {
   expect(madeName(christmasEve, 'long')).toBe('the chat from 24 December, 09:05');
+});
+
+test('no line ends inside the time', () => {
+  device.language = 'en-US';
+  expect(madeName(christmasEve, 'short')).toBe('Chat from Dec 24, 9:05\u00a0AM');
 });
 
 test('no made name for an empty chat', () => {
