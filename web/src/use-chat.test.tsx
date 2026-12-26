@@ -6190,6 +6190,9 @@ test('replyChoice of a running reply found after a lost answer', async () => {
   chat.type('Leeks?');
   await chat.send(OPUS);
   await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([]));
+  await chat.send(SONNET);
+  await server.sendMessage.answer(noConnection);
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'running')]));
   expect(chat.now).toMatchObject({ phase: 'running', replyChoice: OPUS });
   emit((listener) => listener.onFinished({ status: 'done', saved: true }));
@@ -6324,6 +6327,24 @@ test('a first message found arrived after the owner left tells of the made chat'
   expect(chat.onNewChatMade).toHaveBeenCalledExactlyOnceWith('9');
   expect(chat.onChatCreated).not.toHaveBeenCalled();
   expect(chat.now).toMatchObject({ chatKey: '8', messages: [] });
+});
+
+test.each([
+  ['a part of it arrived', undefined, 'send-0'],
+  ['it arrived in a chat of the list', '7', 'send-9'],
+])('no made chat is told of after the owner left when %s', async (_, chatId, arrivedId) => {
+  createDrafts().write(chatId ?? 'new', { ...joined, sendId: 'send-9', chatId: '9' });
+  const chat = openChat(chatId);
+  await server.readChat.answer(ok([]));
+  await chat.send();
+  chat.goTo('8');
+  const arrived = [sent('1', 'Rice?', arrivedId), reply('2', '', 'done')];
+  // The look for the parts, the load of the other chat, and the look at what had arrived.
+  await server.readChat.answer(ok(arrived));
+  await server.readChat.answer(ok([]));
+  await server.readChat.answer(ok(arrived));
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+  expect(chat.onNewChatMade).not.toHaveBeenCalled();
 });
 
 test('a message in a chat of the list tells of no made chat', async () => {
