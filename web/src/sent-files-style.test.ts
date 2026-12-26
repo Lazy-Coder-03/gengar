@@ -58,7 +58,12 @@ test('a file is a row of at least 48 px at the default text size', () => {
 
 test('a long name is cut before its end', () => {
   expect(declared('.sent-files-name-start')).toContain('text-overflow: ellipsis;');
-  expect(declared('.sent-files-name-end')).toContain('flex: none;');
+  const end = declared('.sent-files-name-end');
+  expect(end).toContain('flex: none;');
+  // The room left over is at the right, and what is too wide leaves at the left.
+  expect(end).toContain('margin-right: auto;');
+  expect(declared('.sent-files-name')).toContain('justify-content: flex-end;');
+  expect(declared('.sent-files-name')).toContain('overflow: hidden;');
 });
 
 // The message is cut 12 px outside the words, and the link begins 8 px outside them.

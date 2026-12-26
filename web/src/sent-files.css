@@ -97,8 +97,11 @@
   clip-path: inset(0);
 }
 
+/* Where even the end is wider than the row, its last letters stay in sight. */
 .sent-files-name {
   display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
   white-space: pre;
 }
 
@@ -109,6 +112,7 @@
 
 .sent-files-name-end {
   flex: none;
+  margin-right: auto;
 }
 
 .sent-files-size {

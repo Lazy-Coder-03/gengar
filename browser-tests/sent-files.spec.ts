@@ -197,6 +197,25 @@ for (const textSize of ['100%', '200%']) {
   });
 }
 
+test('the ending of a name of very wide letters stays in sight', async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/');
+  const { chatId } = await sendFiles(request, '', [
+    { name: `${'\uFDFD'.repeat(9)}.txt`, bytes: Buffer.from(NOTES) },
+    { name: 'a.txt', bytes: Buffer.from(NOTES) },
+  ]);
+  await page.goto(`/chats/${chatId}`);
+  const names = page.locator('.sent-files-name');
+  const ends = page.locator('.sent-files-name-end');
+  const wide = await placeOf(ends.first());
+  const wideRow = await placeOf(names.first());
+  // Else the letters are no wider than the row, and this shows nothing.
+  expect(wide.left).toBeLessThan(wideRow.left);
+  expect(wide.right).toBeCloseTo(wideRow.right, 0);
+  // A short name still begins at the left.
+  expect((await placeOf(ends.last())).left).toBeCloseTo((await placeOf(names.last())).left, 0);
+});
+
 test('a press on a file saves it under its name, and its ring is whole', async ({
   page,
   request,

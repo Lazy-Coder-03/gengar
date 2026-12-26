@@ -308,7 +308,7 @@ test('a loaded message shows its files', async () => {
   const parts = Array.from(both.children, ({ tagName, textContent }) => [tagName, textContent]);
   expect(parts).toEqual([
     ['H2', 'You'],
-    ['UL', 'offer.pdfPDF, 1.2\u00a0MBSave'],
+    ['UL', 'offer.pdfoffer.pdfPDF, 1.2\u00a0MBSave'],
     ['P', 'Is this too dear?'],
   ]);
   expect(within(both).getByRole('list', { name: 'Files' }).children).toHaveLength(2);

@@ -136,9 +136,18 @@ test('a file is saved under its name', () => {
   const link = screen.getByRole('link', { name: `Save ${name}, PDF, 1.2 MB` });
   expect(link.getAttribute('href')).toBe('/api/files/8');
   expect(link.getAttribute('download')).toBe(name);
-  // The end stands apart, so that it shows where the name is cut.
-  expect(link.querySelector('.sent-files-name-end')?.textContent).toBe('ices.pdf');
-  expect(link.textContent).toBe(`${name}PDF, 1.2\u00a0MBSave`);
+  expect(link.textContent).toContain('PDF, 1.2\u00a0MBSave');
+});
+
+test('a name stands whole for a screen reader, and is drawn in two parts', () => {
+  render(<SentFiles files={[{ ...offer, name: 'plan with prices.pdf' }]} />);
+  const [whole, start, end] = document.querySelector('.sent-files-name')?.children ?? [];
+  expect(whole?.className).toBe('visually-hidden');
+  expect(whole?.textContent).toBe('plan with prices.pdf');
+  expect(start?.textContent).toBe('plan with pr');
+  expect(end?.textContent).toBe('ices.pdf');
+  expect([start, end].map((part) => part?.getAttribute('aria-hidden'))).toEqual(['true', 'true']);
+  expect(document.querySelector('.sent-files-name')?.getAttribute('translate')).toBe('no');
 });
 
 test('a name that turns the direction shows its code', () => {
@@ -152,7 +161,7 @@ test('a name that turns the direction shows its code', () => {
     />,
   );
   const link = screen.getByRole('link', { name: 'Save invoice[U+202E]gnp.pdf, PDF, 1.2 MB' });
-  expect(link.querySelector('.sent-files-name')?.textContent).toBe('invoice[U+202E]gnp.pdf');
+  expect(link.querySelector('.sent-files-name > *')?.textContent).toBe('invoice[U+202E]gnp.pdf');
   expect(link.getAttribute('download')).toBe(name);
   expect(screen.getByRole('img', { name: 'Picture a[U+202E]gpj.jpg' })).toBeTruthy();
 });
@@ -161,6 +170,6 @@ test('a name is only ever text', () => {
   const name = '../<img src=x onerror=alert(1)>?a=1#b.txt';
   render(<SentFiles files={[{ ...notes, name }]} />);
   expect(screen.getByRole('link').getAttribute('href')).toBe('/api/files/10');
-  expect(document.querySelector('.sent-files-name')?.textContent).toBe(name);
+  expect(document.querySelector('.sent-files-name > *')?.textContent).toBe(name);
   expect(document.querySelector('img')).toBeNull();
 });

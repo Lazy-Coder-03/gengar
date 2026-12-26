@@ -115,8 +115,14 @@ function FileLink({ file }: { file: SentFile }) {
     >
       <span className="sent-files-words">
         <span className="sent-files-name" dir="ltr" translate="no">
-          <span className="sent-files-name-start">{start}</span>
-          <span className="sent-files-name-end">{end}</span>
+          {/* Whole for a screen reader, which would read the drawn parts as two names. */}
+          <span className="visually-hidden">{name}</span>
+          <span className="sent-files-name-start" aria-hidden="true">
+            {start}
+          </span>
+          <span className="sent-files-name-end" aria-hidden="true">
+            {end}
+          </span>
         </span>
         <span className="sent-files-size">{unbrokenWords}</span>
       </span>
