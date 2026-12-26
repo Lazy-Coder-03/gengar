@@ -700,6 +700,27 @@ test("the first message's answer was lost and a look found it, with a file on it
   expect(storedIds('9')).toEqual(['8']);
 });
 
+test('a file that lands while the owner is at another chat leaves the first message its chat', async () => {
+  const chat = openPage().openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  await chat.add('a.txt');
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  await getsThere('8');
+  await server.createChat.answer(ok('9'));
+  expect(createDrafts().read('new')).toMatchObject({ text: 'Leeks?', chatId: '9' });
+  await server.sendMessage.answer(noConnection);
+  chat.goTo();
+  await chat.send();
+  // The chat of the first try tells that it had arrived, and no other chat is made.
+  const found = [sent('1', 'Leeks?', 'send-1')];
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(ok(found));
+  expect(server.createChat.ask).toHaveBeenCalledOnce();
+  expect(server.sendMessage.ask).toHaveBeenCalledOnce();
+  expect(names(chat)).toEqual(['a.txt there']);
+});
+
 test('a file that lands while the first message makes its chat does not go with it', async () => {
   const chat = openPage().openChat();
   chat.type('Leeks?');

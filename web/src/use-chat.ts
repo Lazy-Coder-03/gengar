@@ -328,7 +328,6 @@ function createChatVisit(
   const fileKeys = new Map<string, string>();
   // The files that were not there at the last look at the uploads.
   let keysNotThere = uploadRows().map(({ key }) => key);
-  noteKeysAndPlaces(draft.files);
   let screen: Screen = {
     state: openedChatId === undefined ? 'new' : 'loading',
     isTextGone: false,
@@ -422,9 +421,8 @@ function createChatVisit(
 
   function draftWithoutSent(messages: ShownMessage[]): Draft {
     const sent = messages.find(({ key }) => key === lastSendIdTried);
-    if (!sent) return draft;
-    // What is left of it once a part was found in the chat has no sendId, but still its files.
-    return withoutFiles(withoutArrived(draft, new Set([sent.key])), sent.files);
+    // By its files, because what is left of it once a part was found in the chat has no sendId.
+    return withoutFiles(draft, sent?.files);
   }
 
   function uploadRows() {
@@ -459,7 +457,7 @@ function createChatVisit(
       const known = before.find((row) => row.file?.id === file.id && row.drawing === drawing);
       there.push(known ?? rowOfFileThere(key, file, drawing));
     }
-    const placeOf = ({ key }: ChosenFile) => filePlaces.get(key) ?? 0;
+    const placeOf = ({ key }: ChosenFile) => filePlaces.get(key) ?? filePlaces.size;
     const rows = [...there, ...notThere].sort((a, b) => placeOf(a) - placeOf(b));
     const isSame = rows.length === before.length && rows.every((row, at) => row === before[at]);
     return isSame ? before : rows;
@@ -1515,7 +1513,7 @@ function createChatVisit(
     // Another tab may have written a newer message there. No file stands in two boxes.
     const left = isAllMoved ? { text: '' } : withoutFiles(stored, draft.files);
     if (holdsNothing(left)) drafts.clear(NEW_CHAT);
-    else if (left !== stored) drafts.write(NEW_CHAT, left);
+    else drafts.write(NEW_CHAT, left);
     noteTried();
     uploads?.moveNewTo(madeChatId);
   }
@@ -1653,10 +1651,11 @@ function createChatVisit(
       }
       // The same message may have been tried in another tab meanwhile, which made its chat first.
       chatId = drafts.madeChat(sendId) ?? made.value;
-      const isStoredMessageUnchanged = sameMessage(drafts.read(draftKey), draft);
+      const stored = drafts.read(draftKey);
       draft = { ...draft, chatId };
-      // Another tab may have written a newer message there.
-      if (isStoredMessageUnchanged) saveDraft(draft);
+      // Another tab may have written a newer message there, and a file may have got there.
+      if (sameMessage(stored, draft)) saveDraft(draft);
+      else if (holdsMessage(stored, sendId)) drafts.write(draftKey, { ...stored, chatId });
     }
     // Once a file is removed, only this tells later that the words may have arrived with it.
     if (draftKey === NEW_CHAT || files) {
