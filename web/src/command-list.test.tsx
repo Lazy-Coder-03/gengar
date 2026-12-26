@@ -184,3 +184,12 @@ test('a list that gets lower keeps the marked row in view', () => {
   act(() => boxResized());
   expect(list().scrollTop).toBe(40);
 });
+
+test('of a row higher than the list, the start shows', () => {
+  giveRowsTheirPlace();
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(30);
+  const { change } = renderList();
+  expect(list().scrollTop).toBe(0);
+  change({ markedName: 'compact' });
+  expect(list().scrollTop).toBe(44);
+});

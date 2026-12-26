@@ -103,6 +103,7 @@ function keepMarkedInView(list: HTMLElement) {
   const padding = 4;
   const highest = marked.offsetTop - padding;
   const lowest = marked.offsetTop + marked.offsetHeight + padding - list.clientHeight;
+  if (list.scrollTop < lowest) list.scrollTop = lowest;
+  // Last, so that of a row higher than the list the start shows.
   if (list.scrollTop > highest) list.scrollTop = highest;
-  else if (list.scrollTop < lowest) list.scrollTop = lowest;
 }
