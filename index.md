@@ -74,14 +74,11 @@ everything outside the markers.
 
 ## Recent runs
 <!-- idleflow:generated runs -->
-- 2026-12-25 Lazy-Coder-03: run `20261225-102548-step-lines`, 6 task(s) merged
-- 2026-12-25 Lazy-Coder-03: run `20261225-071813-reply-time-limit`, 1 task(s) merged
-- 2026-12-25 Lazy-Coder-03: run `20261224-102843-steps-and-cards-page`, 8 task(s) merged
-- 2026-12-25 Lazy-Coder-03: run `20261224-211121-delete-page`, 7 task(s) merged
-- 2026-12-24 Lazy-Coder-03: run `20261224-150958-archive-page`, 8 task(s) merged
-- 2026-12-24 Lazy-Coder-03: run `20261224-123005-new-look`, 4 task(s) merged
+- 2026-12-26 Lazy-Coder-03: run `20261225-210015-always-allow`, 5 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-065332-command-approval-server`, 6 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-052715-file-upload-server`, 5 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-032627-steps-server`, 5 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261223-230211-chat-page`, 9 task(s) merged
+- 2026-12-23 Lazy-Coder-03: run `20261223-213807-agent-server`, 1 task(s) merged
+- 2026-12-23 Lazy-Coder-03: run `20261223-211412-save-messages`, 1 task(s) merged
 <!-- idleflow:end -->
