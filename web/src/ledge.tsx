@@ -31,14 +31,24 @@ type LedgeProps = {
   takesNothing?: boolean;
   // In the row under the field, before the button.
   controls?: ReactNode;
+  // Given while the list of commands shows.
+  commandList?: CommandListParts;
   onSend(): void;
   onStop(): void;
+};
+
+type CommandListParts = {
+  element: ReactNode;
+  listId: string;
+  markedId: string | undefined;
+  // True when the list used the key, which then does nothing else.
+  pressKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean;
 };
 
 // The message box: its notice, the field, and a row with the controls and the one main button. Its
 // edge shows whether a reply runs.
 export function Ledge(props: LedgeProps) {
-  const { text, phase, takesNothing = false } = props;
+  const { text, phase, takesNothing = false, commandList } = props;
   const notice = takesNothing ? undefined : props.notice;
   const placeholder = takesNothing ? TAKES_NOTHING : PLACEHOLDER;
   const fieldId = useId();
@@ -62,6 +72,7 @@ export function Ledge(props: LedgeProps) {
   }
 
   function pressKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (commandList?.pressKey(event)) return;
     if (event.key !== 'Enter' || event.shiftKey) return;
     // Safari reports the Enter that confirms an input method word only by its key code.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -114,6 +125,8 @@ export function Ledge(props: LedgeProps) {
           <label className="visually-hidden" htmlFor={fieldId}>
             Message
           </label>
+          {/* Directly before the field, where a swipe back from the field finds it. */}
+          {commandList?.element}
           {/* The copy of the text behind the field is what makes the field grow with it, and with
               the placeholder too, which wraps when the text size is large. */}
           <div className="ledge-grow" data-text={text || placeholder}>
@@ -127,6 +140,10 @@ export function Ledge(props: LedgeProps) {
               readOnly={phase === 'sending' || takesNothing}
               onChange={(event) => props.onTextChange(event.target.value)}
               onKeyDown={pressKey}
+              aria-autocomplete={commandList && 'list'}
+              aria-haspopup={commandList && 'listbox'}
+              aria-controls={commandList?.listId}
+              aria-activedescendant={commandList?.markedId}
             />
           </div>
           <div className="ledge-row">

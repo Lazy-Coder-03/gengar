@@ -1,0 +1,84 @@
+/* Over the box and as wide, and out of the flow, so that it moves nothing. The box is positioned;
+   its own line of 1 px lies outside the percentage and the sides. */
+.command-list {
+  position: absolute;
+  bottom: calc(100% + 1px + var(--space-4));
+  left: -1px;
+  right: -1px;
+  /* Over what floats at the foot of the messages. */
+  z-index: 1;
+  /* The room is measured, from the top of the visible page to the list's lower end. */
+  max-height: calc(
+    var(--command-list-room, var(--app-height, 100dvh)) -
+    var(--space-8) -
+    env(safe-area-inset-top)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-8);
+  background: var(--color-surface);
+  cursor: default;
+  /* It only fades: it comes with a key press, and rows must not move under a thumb. */
+  animation: command-list-appear var(--motion-feedback);
+}
+
+.command-list-none {
+  margin: 0;
+  padding: var(--space-8);
+  color: var(--color-text-muted);
+}
+
+/* The words stand beside the command, and drop under it where large text leaves them no room. */
+.command-list-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-12);
+  width: 100%;
+  min-height: 2.75rem;
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: var(--color-text);
+  font: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The ring is where the keyboard stands, inside the row so that the list does not cut it. */
+.command-list-row[aria-selected="true"] {
+  background: var(--color-selected);
+  outline: 2px solid var(--color-link);
+  outline-offset: -2px;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .command-list-row:hover {
+    background: var(--color-selected);
+  }
+}
+
+.command-list-row:active {
+  background: var(--color-line);
+}
+
+.command-list-name {
+  min-width: 4.5rem;
+  font: var(--font-code);
+}
+
+.command-list-words {
+  flex: 1;
+  min-width: min-content;
+  color: var(--color-text-muted);
+}
+
+@keyframes command-list-appear {
+  from {
+    opacity: 0;
+  }
+}
