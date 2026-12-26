@@ -5728,10 +5728,13 @@ test('Use sets it', async () => {
   holdClock();
   chatsHold(84_000);
   await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: 'Leeks?' } });
   await pressInSheet('Opus');
   await answerQuestion('Use Opus');
   expect(modelQuestion()).toBeNull();
   expect(control().textContent).toBe('Opus, medium');
+  // Only Send sends the words that wait in the box.
+  expect(sentWith()).toEqual([]);
 
   // Each further model would read the chat anew.
   await pressInSheet('Haiku');
@@ -5919,6 +5922,25 @@ test.each(['at the choice', 'at Send'])(
     expect(sentWith()).toEqual([]);
   },
 );
+
+test('an Undo answered behind the question: the gone chat is announced', async () => {
+  holdClock();
+  chatsHold(84_000);
+  await openPage('/chats/1');
+  await openMenu(passTime).then((menu) => press(menu.getByRole('button', { name: 'Archive' })));
+  await passTime();
+  const answerUndo = holdPutBack();
+  await press(undoButton());
+  await pressInSheet('Opus');
+  expect(modelQuestion()).not.toBeNull();
+  const heard = followStatusLine();
+  deleteElsewhere([kite]);
+  await answerUndo(missing);
+  await settle();
+  expect(modelQuestion()).toBeNull();
+  // The notice of the Undo stood behind the question, where nobody heard it.
+  expect(heard).toEqual([[DELETED, false]]);
+});
 
 test('the login ends over the question', async () => {
   sessionStorage.setItem('gengar.loginReload', 'yes');
