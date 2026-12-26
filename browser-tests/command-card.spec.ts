@@ -259,6 +259,8 @@ test('Allow counts only after a moment, and once', async ({ page }) => {
 });
 
 test('a long command is read before it is allowed', async ({ page }) => {
+  // High enough for the first line and the end of the card at once.
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 390, height: 900 });
   const command = Array.from({ length: 200 }, (_, index) => `rm old-${index + 1}.txt`).join('\n');
   const server = await openChatWithCommand(page, { command, explanation: EXPLANATION });
   await page.goto(CHAT);
@@ -425,14 +427,15 @@ async function openLongChatWithWaitingCommand(page: Page) {
   return server;
 }
 
-for (const { width, isTextDoubled = false, height } of [
+for (const { width, windowHeight = 740, isTextDoubled = false, height } of [
   { height: 60 },
   { width: 320, height: 112 },
-  { width: 320, isTextDoubled: true, height: 168 },
+  // Large text makes the message box high, and the strip needs a list of 12rem over it.
+  { width: 320, windowHeight: 832, isTextDoubled: true, height: 168 },
 ]) {
   const name = `${width ?? 'the usual'} px${isTextDoubled ? ' with doubled text' : ''}`;
   test(`the strip has one height for a width: ${name}`, async ({ page }) => {
-    if (width) await page.setViewportSize({ width, height: 740 });
+    if (width) await page.setViewportSize({ width, height: windowHeight });
     await openLongChatWithWaitingCommand(page);
     if (isTextDoubled) await doubleText(page);
     const heightNow = async () => (await strip(page).boundingBox())?.height;
@@ -628,7 +631,7 @@ for (const [where, pixels] of [
 
 test('a tap meant for the strip that goes decides nothing', async ({ page }) => {
   // The area of the list is just high enough for the strip, until the message box gets a line more.
-  await page.setViewportSize({ width: 390, height: 340 });
+  await page.setViewportSize({ width: 390, height: 378 });
   await page.clock.install();
   const server = await openChatWithCommand(page, { explanation: EXPLANATION });
   server.textAfter = LONG_TEXT;
@@ -742,13 +745,13 @@ async function countStripChanges(page: Page) {
 }
 
 for (const { low, isTextDoubled, hasNotice } of [
-  { low: { width: 320, height: 740 }, isTextDoubled: true, hasNotice: true },
+  { low: { width: 320, height: 832 }, isTextDoubled: true, hasNotice: true },
   { low: { width: 390, height: 500 }, isTextDoubled: true, hasNotice: false },
-  { low: { width: 320, height: 256 }, isTextDoubled: false, hasNotice: false },
+  { low: { width: 320, height: 298 }, isTextDoubled: false, hasNotice: false },
 ]) {
   const name = `${low.width} by ${low.height}${isTextDoubled ? ' with doubled text' : ''}`;
   test(`a low view keeps its list and has no strip: ${name}`, async ({ page }) => {
-    await page.setViewportSize({ ...low, height: 1000 });
+    await page.setViewportSize({ ...low, height: 1100 });
     const server = await openChatWithCommand(page, { explanation: EXPLANATION });
     server.textBefore = LONG_TEXT;
     if (hasNotice) server.archivedAt = COMMAND.createdAt;
@@ -768,7 +771,7 @@ for (const { low, isTextDoubled, hasNotice } of [
     await expect(latest(page)).toBeVisible();
     const floating = await placeOf(latest(page));
     expect(floating.bottom).toBeLessThan((await placeOf(messageList(page))).bottom);
-    await page.setViewportSize({ ...low, height: 1000 });
+    await page.setViewportSize({ ...low, height: 1100 });
     await expect(strip(page)).toBeVisible();
     expect(await placeOf(read)).toEqual(place);
     await scrollUpFromEnd(page, 30);
