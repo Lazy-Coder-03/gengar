@@ -16,7 +16,8 @@ export function useAlwaysAllowStep(
   const [isOpen, setIsOpen] = useState(false);
   const isOnItsWay = pending === 'always-allow';
   // From here on the decision keeps the step in the page, so a refusal brings Deny and Allow back.
-  if (isOpen && isOnItsWay) setIsOpen(false);
+  // And what got on the list elsewhere has nothing left to ask.
+  if (isOpen && (isOnItsWay || command.isAlwaysAllowed)) setIsOpen(false);
   const isShown = cardKind(command) === 'waiting' && (isOpen || isOnItsWay);
 
   const wasShown = useRef(isShown);

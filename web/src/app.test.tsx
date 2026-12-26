@@ -5002,7 +5002,9 @@ test.each(refusals)(
     await settle();
     expect(decisionWords()).toEqual(DECIDE);
     expect(screen.getByRole('alert').textContent).toBe(sentence);
-    expect(shown.at(-1)).toBe(screen.getByRole('alert'));
+    // Its start again, for a view that is lower than the notice.
+    const notice = screen.getByRole('alert');
+    expect(shown.slice(-2)).toEqual([notice, notice.querySelector('[data-start]')]);
     expect(document.activeElement).toBe(commandButton('Always allow this command'));
 
     // Neither Deny nor Allow takes the next tap of the same finger.
@@ -5052,6 +5054,23 @@ test('an Always allow reads the open list again', async () => {
   await goTo('/chats/1');
   await pressAlwaysAllow();
   expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(reads);
+});
+
+test('an Always allow whose answer was lost reads the open list once it shows', async () => {
+  isDesktop = true;
+  await openChatToAlwaysAllow();
+  await openAlwaysAllowed(column());
+  // The server stores it after the list was read, and before the chat is.
+  api.decideCommand.mockResolvedValue(noConnection);
+  alwaysAllow('rm old.txt');
+  api.listAlwaysAllowedCommands.mockResolvedValueOnce(ok([]));
+  await press(commandButton('Always allow this command'));
+  await passTime();
+  const allowed = replyWithCommand({ ...isListed, status: 'allowed', decidedAt: createdAt });
+  api.readChat.mockResolvedValue(ok([allowed]));
+  await press(commandButton('Always allow'));
+  await settle();
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm old.txt']);
 });
 
 test('a pending Always allow shows its step in a chat opened again', async () => {

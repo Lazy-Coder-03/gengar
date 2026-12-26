@@ -52,7 +52,9 @@ export function alwaysAllowRow(input: AlwaysAllowRowInput): {
   if (input.blockedSentence !== undefined) {
     return { sentence: input.blockedSentence, isOffered: false };
   }
-  if (!input.canAlwaysAllow) return { isOffered: false };
+  if (!input.canAlwaysAllow) {
+    return { sentence: 'A command like this always asks.', isOffered: false };
+  }
   if (input.isAlwaysAllowed) {
     return {
       sentence: 'You always allow this command now, but this one asked before that.',

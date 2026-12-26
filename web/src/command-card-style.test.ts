@@ -112,7 +112,16 @@ test('Always allow this command is a text button in the row under Deny and Allow
   const hover =
     '@media (hover: hover) { .command-card-always:hover { background: var(--color-selected); }';
   expect(waiting).toContain(hover);
-  expect(declared(waiting, '.command-card-always:active')).toContain('var(--color-line)');
+  // After the hover colour, which would win under a mouse otherwise.
+  expect(waiting.split(hover)[1]).toMatch(
+    /^ } \.command-card-always:active { background: var\(--color-line\); }/,
+  );
+  // The ring would run along the frame of the card.
+  expect(declared(waiting, '.command-card-always:focus-visible')).toContain(
+    'outline-offset: -2px;',
+  );
+  // Always allow does not come under it, but for large text, where both take the whole width.
+  expect(opener).toContain('max-width: max(calc(100% - 8rem), 9rem);');
 });
 
 test('the step begins where the buttons began', () => {

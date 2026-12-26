@@ -1,4 +1,4 @@
-import { type ReactNode, useId } from 'react';
+import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useState } from 'react';
 import { useCountedPress } from './use-counted-press.ts';
 import './decision-buttons.css';
 
@@ -15,6 +15,8 @@ type DecisionButtonsProps = {
   // At the right end, and filled.
   allow: DecisionButton;
   canAllow: boolean;
+  // Each press on Allow that does not count starts its wait anew, so steady taps never do it.
+  allowNeedsPause?: boolean;
   // Such as why Allow cannot be pressed.
   rowSentence: string | undefined;
   // What else can be done, in the place of that sentence.
@@ -35,9 +37,23 @@ export function DecisionButtons(props: DecisionButtonsProps) {
   const rowId = useId();
   const isPending = pending !== undefined;
   const deny = useCountedPress(!isPending, props.deny.onPress);
-  const allow = useCountedPress(canAllow && !isPending, props.allow.onPress);
+  // Allow cannot be pressed for a moment, after which its wait begins from the start.
+  const [isHeldBack, setIsHeldBack] = useState(false);
+  const allow = useCountedPress(canAllow && !isPending && !isHeldBack, props.allow.onPress);
+  useLayoutEffect(() => {
+    if (isHeldBack) setIsHeldBack(false);
+  }, [isHeldBack]);
   // The name of a button in the row would say nothing about these two.
   const describedBy = props.rowButton ? props.describedBy : `${props.describedBy} ${rowId}`;
+
+  function holdBackIfTooEarly() {
+    if (props.allowNeedsPause && !allow.isReady) setIsHeldBack(true);
+  }
+
+  function handleAllowKey(event: KeyboardEvent) {
+    if (event.key === 'Enter' || event.key === ' ') holdBackIfTooEarly();
+    allow.handleKeyDown(event);
+  }
 
   return (
     <div className="decision-buttons">
@@ -63,8 +79,12 @@ export function DecisionButtons(props: DecisionButtonsProps) {
           data-words={props.allow.words}
           aria-disabled={!allow.isReady}
           aria-describedby={describedBy}
-          onClick={allow.handleClick}
-          onKeyDown={allow.handleKeyDown}
+          onPointerDown={holdBackIfTooEarly}
+          onClick={(event) => {
+            holdBackIfTooEarly();
+            allow.handleClick(event);
+          }}
+          onKeyDown={handleAllowKey}
         >
           {shownWords(props.allow, pending === 'allow')}
         </button>

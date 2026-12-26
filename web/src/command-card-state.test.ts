@@ -142,16 +142,17 @@ test.each([
 );
 
 const ALWAYS_NOW = 'You always allow this command now, but this one asked before that.';
+const ALWAYS_ASKS = 'A command like this always asks.';
 
 test.each([
   { pending: true, blocked: COMMAND_CUT, can: true, always: true, row: {} },
   { pending: true, blocked: undefined, can: true, always: false, row: {} },
   { pending: false, blocked: COMMAND_CUT, can: false, always: false, row: COMMAND_CUT },
   { pending: false, blocked: COMMAND_CUT, can: true, always: true, row: COMMAND_CUT },
-  { pending: false, blocked: undefined, can: false, always: true, row: {} },
-  { pending: false, blocked: undefined, can: false, always: false, row: {} },
+  { pending: false, blocked: undefined, can: false, always: true, row: ALWAYS_ASKS },
+  { pending: false, blocked: undefined, can: false, always: false, row: ALWAYS_ASKS },
   // As a server that sends less than this page expects.
-  { pending: false, blocked: undefined, can: undefined, always: undefined, row: {} },
+  { pending: false, blocked: undefined, can: undefined, always: undefined, row: ALWAYS_ASKS },
   { pending: false, blocked: undefined, can: true, always: true, row: ALWAYS_NOW },
   { pending: false, blocked: undefined, can: true, always: false, row: 'the button' },
 ])(

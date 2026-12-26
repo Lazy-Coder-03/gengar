@@ -2612,7 +2612,9 @@ function openWithCommand() {
   HTMLElement.prototype.scrollIntoView = scrollIntoView;
   const opened = openAtEnd({ card: {} });
   fireEvent.click(screen.getByText('Show the whole command'));
-  fireEvent.click(latest());
+  // So the list follows again.
+  ownerScrollsTo(end() - 100);
+  ownerScrollsTo(end());
   resize();
   expect(list().scrollTop).toBe(end());
   return opened;

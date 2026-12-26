@@ -3,7 +3,6 @@ import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { ALWAYS_ALLOW, AlwaysAllowStep } from './always-allow-step.tsx';
 import type { AlwaysAllowStepState } from './always-allow-step-state.ts';
-import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { CommandBox } from './command-box.tsx';
 import {
   allowBlockedSentence,
@@ -37,6 +36,32 @@ function PlaceAmongWaiting({ index, count }: Place) {
       <span className="visually-hidden">{placeWords({ index, count })}</span>
     </span>
   );
+}
+
+function bringWithStartIntoView(part: HTMLElement | null) {
+  bringIntoView(part);
+  // The start again, since a browser leaves a part alone that reaches out of the view at both ends.
+  bringIntoView(part?.querySelector<HTMLElement>('[data-start]') ?? null);
+}
+
+/** For a button that can get the focus while a key is held: only a key that goes down on it counts. */
+function useOwnKeysOnly() {
+  const hasSpaceDown = useRef(false);
+
+  function handleKeyDown(event: KeyboardEvent) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.repeat) event.preventDefault();
+    else hasSpaceDown.current = event.key === ' ';
+  }
+
+  // A Space clicks when it comes up.
+  function handleKeyUp(event: KeyboardEvent) {
+    if (event.key !== ' ') return;
+    if (!hasSpaceDown.current) event.preventDefault();
+    hasSpaceDown.current = false;
+  }
+
+  return { onKeyDown: handleKeyDown, onKeyUp: handleKeyUp };
 }
 
 /**
@@ -93,6 +118,7 @@ export function CommandCard(props: CommandCardProps) {
   const { command, place, isChatBusy, pending, notice, isCommandWhole } = props;
   const { alwaysAllowStep: step } = props;
   const { cardRef, rememberFocusOnRemoval, focusStep } = useFocusKeptAtStep();
+  const ownKeysOnly = useOwnKeysOnly();
   // Until the box has been measured, nobody can say that the whole command was seen.
   const [isCommandCut, setIsCommandCut] = useState(true);
   const reasonId = useId();
@@ -125,10 +151,7 @@ export function CommandCard(props: CommandCardProps) {
 
   function openStep() {
     flushSync(step.open);
-    // The start again, since a browser leaves a step alone that reaches out of the view at both ends.
-    for (const part of ['.always-allow-step', '.always-allow-step-start']) {
-      bringIntoView(cardRef.current?.querySelector<HTMLElement>(part) ?? null);
-    }
+    bringWithStartIntoView(cardRef.current?.querySelector('.always-allow-step') ?? null);
   }
 
   // The safe way out, so it needs no wait.
@@ -216,7 +239,7 @@ export function CommandCard(props: CommandCardProps) {
                 type="button"
                 className="command-card-always"
                 onClick={openStep}
-                onKeyDown={ignoreHeldEnter}
+                {...ownKeysOnly}
               >
                 {ALWAYS_ALLOW}
               </button>
@@ -244,9 +267,12 @@ export function CommandCard(props: CommandCardProps) {
       )}
       {notice !== undefined && (
         // Another notice is a new element, so it is told, fades in and comes into view as well.
-        <p key={notice} ref={bringIntoView} className="command-card-notice" role="alert">
+        <p key={notice} ref={bringWithStartIntoView} className="command-card-notice" role="alert">
           <AlertMark />
-          <span className="command-card-words">{notice}</span>
+          <span className="command-card-words">
+            <span data-start />
+            {notice}
+          </span>
         </p>
       )}
     </div>
