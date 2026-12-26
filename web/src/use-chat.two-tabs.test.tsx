@@ -160,6 +160,7 @@ function message(role: ChatMessage['role'], text: string, sendId: string | null)
     lastEventNumber: role === 'assistant' ? 0 : null,
     sendId,
     createdAt: '2026-01-05T09:30:00.000Z',
+    files: [],
     toolCalls: [],
     commands: [],
     model: null,
@@ -310,6 +311,10 @@ function createTab(chatId?: string): Tab {
         noteChoice(sendId, choice);
         return ask('send', () => storeMessage(id, text, sendId), sendId);
       },
+      uploadFile: () => {
+        throw new Error('No test here has a file');
+      },
+      readFile: () => Promise.reject(new Error('No test here has a file')),
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
       explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),

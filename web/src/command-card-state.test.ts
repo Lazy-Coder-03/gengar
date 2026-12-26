@@ -71,6 +71,7 @@ function reply(id: string, commands: Command[]): ShownMessage {
     text: '',
     status: 'done',
     error: null,
+    files: [],
     toolCalls: [],
     commands,
   };

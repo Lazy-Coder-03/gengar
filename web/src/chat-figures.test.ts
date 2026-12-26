@@ -23,6 +23,7 @@ function asked(id: string): ChatMessage {
     lastEventNumber: null,
     sendId: null,
     createdAt: '2026-01-05T09:30:00.000Z',
+    files: [],
     toolCalls: [],
     commands: [],
     model: null,

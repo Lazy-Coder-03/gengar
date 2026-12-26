@@ -2,6 +2,7 @@ export type ChatSummary = {
   id: string;
   title: string | null; // null until the server has made one
   firstWords: string; // empty when the chat has no message or its first one is files alone
+  beganWithFilesAlone: boolean; // its first message has a file and no words
   createdAt: string;
   archivedAt: string | null;
 };
@@ -82,6 +83,22 @@ export type Credit = {
   cycleEnd: string;
 };
 
+// A file the server keeps. The id is a digit string, and the name is the one it was chosen with.
+export type SentFile = { id: string; name: string; mediaType: string; sizeBytes: number };
+
+// A file of the message box, from the choice until its message is sent.
+export type ChosenFile = {
+  key: string; // the page's own, the same over every state
+  name: string;
+  state: 'getting-ready' | 'on-its-way' | 'being-checked' | 'there' | 'failed';
+  percent?: number;
+  sentence?: string; // with its full stop
+  canTryAgain: boolean;
+  isNews: boolean; // false for a failure found when a draft was opened again
+  file?: SentFile; // from `there` on
+  drawing?: HTMLCanvasElement;
+};
+
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant' | 'clear'; // clear marks where the chat was cleared
@@ -91,6 +108,7 @@ export type ChatMessage = {
   lastEventNumber: number | null;
   sendId: string | null; // null on replies and older messages
   createdAt: string;
+  files: SentFile[]; // empty on a message that is not the owner's
   toolCalls: ToolCall[];
   commands: Command[];
   // Null on a message that is no reply, and on a reply where it is not known.
@@ -128,7 +146,15 @@ export type Api = {
     text: string,
     sendId: string,
     choice: Choice,
+    files: Pick<SentFile, 'id' | 'name'>[],
   ): Promise<Answer<string>>;
+  // Tells whole percents that only grow, from 1 on. `end` gives up, and the answer is then
+  // `no-connection`.
+  uploadFile(
+    bytes: Blob,
+    onProgress: (percent: number) => void,
+  ): { answer: Promise<Answer<Omit<SentFile, 'name'>>>; end(): void };
+  readFile(fileId: string): Promise<Answer<Blob>>;
   stopReply(replyId: string): Promise<Answer<undefined>>;
   // The id of the reply that an allow started, and nothing for a deny.
   decideCommand(commandId: string, decision: Decision): Promise<Answer<string | undefined>>;
@@ -168,6 +194,7 @@ export type DraftPart = {
   text: string;
   sendId?: string; // this exact text was tried
   choice?: Choice; // the model and effort it was tried with
+  files?: SentFile[]; // in the order chosen, missing for none
   parts?: DraftPart[]; // the texts of two tabs it was joined from, top to bottom
 };
 
@@ -175,7 +202,12 @@ export type Draft = DraftPart & {
   chatId?: string; // the chat a new chat's first send made
 };
 
-export type TriedText = { text: string; sendId: string; choice?: Choice };
+export type TriedText = {
+  text: string;
+  sendId: string;
+  choice?: Choice;
+  files?: SentFile[];
+};
 
 // Tells what other tabs do with a draft.
 export type DraftListener = {
@@ -206,6 +238,7 @@ export type ShownMessage = {
   readLength: number; // how much of the text was read from the server and did not stream in
   status: ReplyStatus | 'end-not-saved' | null;
   error: string | null;
+  files: SentFile[];
   toolCalls: ToolCall[];
   commands: Command[];
 };

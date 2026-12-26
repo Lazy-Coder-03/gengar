@@ -7,6 +7,7 @@ import type {
   ChatSummary,
   Choice,
   Credit,
+  SentFile,
   WholeToolCall,
 } from './types.ts';
 
@@ -25,6 +26,48 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+/** An upload whose progress and answer the test gives. */
+class RequestFake {
+  static last: RequestFake;
+  upload: { onprogress?: (event: { loaded: number; total: number }) => void } = {};
+  onload?: () => void;
+  onerror?: () => void;
+  status = 0;
+  responseText = '';
+  headers = new Headers();
+  open = vi.fn();
+  send = vi.fn();
+  abort = vi.fn();
+
+  constructor() {
+    RequestFake.last = this;
+  }
+
+  setRequestHeader(name: string, value: string) {
+    this.headers.append(name, value);
+  }
+
+  progress(loaded: number, total = 1000) {
+    this.upload.onprogress?.({ loaded, total });
+  }
+
+  answer(status: number, text: string) {
+    this.status = status;
+    this.responseText = text;
+    this.onload?.();
+  }
+}
+
+function startUpload() {
+  vi.stubGlobal('XMLHttpRequest', RequestFake);
+  const bytes = new Blob(['leeks']);
+  const onProgress = vi.fn();
+  const settled = vi.fn();
+  const { answer, end } = createApi().uploadFile(bytes, onProgress);
+  answer.then(settled);
+  return { request: RequestFake.last, bytes, onProgress, settled, answer, end };
+}
 
 function answerWith(status: number, body?: unknown) {
   const text = body === undefined ? null : JSON.stringify(body);
@@ -58,6 +101,7 @@ const chat: ChatSummary = {
   id: '7',
   title: 'Leek supper',
   firstWords: 'What can I cook',
+  beganWithFilesAlone: false,
   createdAt: '2026-01-05T09:30:00.000Z',
   archivedAt: null,
 };
@@ -70,6 +114,7 @@ const message: ChatMessage = {
   lastEventNumber: null,
   sendId: 'send-1',
   createdAt: '2026-01-05T09:30:00.000Z',
+  files: [],
   toolCalls: [],
   commands: [],
   model: null,
@@ -254,14 +299,14 @@ test.each<Choice>([SONNET, { model: 'opus', effort: 'xhigh' }])(
   'a message names its model and effort: %j',
   async (choice) => {
     answerWith(202, { replyId: '3' });
-    await createApi().sendMessage('7', 'Leeks?', 'send-1', choice);
+    await createApi().sendMessage('7', 'Leeks?', 'send-1', choice, []);
     expect(JSON.parse(String(sentRequest().options?.body))).toMatchObject(choice);
   },
 );
 
 test('sendMessage sends the text and its sendId as JSON', async () => {
   answerWith(202, { replyId: '3' });
-  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1', SONNET)).toEqual({
+  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1', SONNET, [])).toEqual({
     ok: true,
     value: '3',
   });
@@ -456,7 +501,7 @@ test('an answered request leaves no timer behind', async () => {
 
 test('a refusal carries the status and the sentence of the server', async () => {
   answerWith(409, { error: 'This chat already has a reply running' });
-  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1', SONNET)).toEqual({
+  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1', SONNET, [])).toEqual({
     ok: false,
     failure: { kind: 'refused', status: 409, sentence: 'This chat already has a reply running' },
   });
@@ -496,7 +541,7 @@ test.each([
     listChats: () => api.listChats(),
     readChat: () => api.readChat('7'),
     createChat: () => api.createChat(),
-    sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1', SONNET),
+    sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1', SONNET, []),
     decideCommand: () => api.decideCommand('5', 'allow'),
     explainCommand: () => api.explainCommand('5'),
     readToolCall: () => api.readToolCall('4'),
@@ -620,4 +665,251 @@ describe('a refused clear, compaction and credit', () => {
     fetchFake.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     expect(await requests[name]()).toEqual({ ok: false, failure: { kind: 'no-connection' } });
   });
+});
+
+const picture: SentFile = { id: '5', name: 'leeks.png', mediaType: 'image/png', sizeBytes: 2_100 };
+
+test('a message with files', async () => {
+  answerWith(202, { replyId: '3' });
+  const notes = { ...picture, id: '4', name: 'notes.txt' };
+  await createApi().sendMessage('7', '', 'send-1', SONNET, [picture, notes]);
+  // The server refuses a file with any other property.
+  expect(JSON.parse(String(sentRequest().options?.body))).toEqual({
+    text: '',
+    sendId: 'send-1',
+    model: 'sonnet',
+    effort: 'medium',
+    files: [
+      { id: '5', name: 'leeks.png' },
+      { id: '4', name: 'notes.txt' },
+    ],
+  });
+});
+
+test('a message without files has no files property', async () => {
+  answerWith(202, { replyId: '3' });
+  await createApi().sendMessage('7', 'Leeks?', 'send-1', SONNET, []);
+  expect(JSON.parse(String(sentRequest().options?.body))).not.toHaveProperty('files');
+});
+
+const { name: _name, ...uploaded } = picture;
+
+test("an upload's answer", async () => {
+  const { request, bytes, answer } = startUpload();
+  expect(request.open).toHaveBeenCalledExactlyOnceWith('POST', '/api/files');
+  expect(Object.fromEntries(request.headers)).toEqual({
+    'content-type': 'application/octet-stream',
+    'x-requested-with': 'XMLHttpRequest',
+  });
+  expect(request.send).toHaveBeenCalledExactlyOnceWith(bytes);
+
+  request.answer(201, JSON.stringify({ ...uploaded, other: true }));
+  expect(await answer).toEqual({ ok: true, value: uploaded });
+  expect(fetchFake).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([
+  { status: 201, body: uploaded, mayReload: true },
+  { status: 415, body: { error: 'This picture cannot be read' }, mayReload: false },
+])(
+  'an upload answered with $status lets the page reload for a login: $mayReload',
+  async (given) => {
+    vi.stubGlobal('location', { reload: () => {} });
+    reloadOnceForLogin();
+    const { request, answer } = startUpload();
+    request.answer(given.status, JSON.stringify(given.body));
+    await answer;
+    expect(reloadOnceForLogin()).toBe(given.mayReload);
+  },
+);
+
+test.each([
+  ['has no id', { ...uploaded, id: undefined }],
+  ['has a number for an id', { ...uploaded, id: 5 }],
+  ['has an id with a letter', { ...uploaded, id: '5a' }],
+  ['has an id after a letter', { ...uploaded, id: 'a5' }],
+  ['has no type', { ...uploaded, mediaType: undefined }],
+  ['has an empty type', { ...uploaded, mediaType: '' }],
+  ['has no size', { ...uploaded, sizeBytes: undefined }],
+  ['has a size in words', { ...uploaded, sizeBytes: '2100' }],
+])("an upload's answer that %s is a failure", async (_case, body) => {
+  const { request, answer } = startUpload();
+  request.answer(201, JSON.stringify(body));
+  expect(await answer).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 201, sentence: 'The server answered 201' },
+  });
+});
+
+test('an upload reports its percent', () => {
+  const { request, onProgress } = startUpload();
+  // The third counts from the start again, as after a lost connection.
+  for (const loaded of [4, 129, 50, 125, 996, 1000]) request.progress(loaded);
+  expect(onProgress.mock.calls).toEqual([[12], [99], [100]]);
+});
+
+test('a refused upload keeps the sentence', async () => {
+  const { request, answer } = startUpload();
+  const sentence = 'This picture cannot be read';
+  request.answer(415, JSON.stringify({ error: sentence }));
+  expect(await answer).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 415, sentence },
+  });
+});
+
+test('an ended upload', async () => {
+  const { request, answer, end } = startUpload();
+  request.progress(500);
+  end();
+  expect(await answer).toEqual({ ok: false, failure: { kind: 'no-connection' } });
+  expect(request.abort).toHaveBeenCalledOnce();
+  expect(fetchFake).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('an upload ended while the login is checked', async () => {
+  fetchFake.mockReturnValueOnce(new Promise(() => {}));
+  const { request, answer, end } = startUpload();
+  request.onerror?.();
+  end();
+  expect(await answer).toEqual({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+test('an upload that moves is not ended at 60 seconds', async () => {
+  const { request, answer, settled } = startUpload();
+  for (const loaded of [100, 200, 300]) {
+    await vi.advanceTimersByTimeAsync(59_999);
+    request.progress(loaded);
+  }
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(settled).not.toHaveBeenCalled();
+  expect(request.abort).not.toHaveBeenCalled();
+  request.answer(201, JSON.stringify(uploaded));
+  expect(await answer).toEqual({ ok: true, value: uploaded });
+});
+
+test.each([0, 990])('an upload that stands still for 60 seconds: %i of 1000', async (loaded) => {
+  answerWith(200, { ok: true });
+  const { request, settled } = startUpload();
+  if (loaded > 0) request.progress(loaded);
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(request.abort).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request.abort).toHaveBeenCalledOnce();
+  expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+  expect(sentRequest().address).toBe('/healthz');
+});
+
+describe('the login ends during an upload', () => {
+  const loginEnded = { ok: false, failure: { kind: 'login-ended' } };
+
+  test('a 401', async () => {
+    const { request, answer } = startUpload();
+    request.answer(401, JSON.stringify({ error: 'Login needed' }));
+    expect(await answer).toEqual(loginEnded);
+    expect(fetchFake).not.toHaveBeenCalled();
+  });
+
+  test('an upload without an answer', async () => {
+    fetchFake.mockResolvedValueOnce(opaqueRedirect());
+    const { request, answer } = startUpload();
+    request.onerror?.();
+    expect(await answer).toEqual(loginEnded);
+    expect(sentRequest().address).toBe('/healthz');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('a lost connection is not a login that ended', async () => {
+    fetchFake.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const { request, answer } = startUpload();
+    request.onerror?.();
+    expect(await answer).toEqual({ ok: false, failure: { kind: 'no-connection' } });
+    expect(fetchFake).toHaveBeenCalledOnce();
+  });
+});
+
+/** A file whose pieces the test sends, and which breaks off as `fetch` does when it is ended. */
+function answerInPieces() {
+  let sendPiece = (_piece: Uint8Array) => {};
+  let finish = () => {};
+  fetchFake.mockImplementationOnce(async (_address, options) => {
+    const body = new ReadableStream({
+      start(controller) {
+        sendPiece = (piece) => controller.enqueue(piece);
+        finish = () => controller.close();
+        rejectOnAbort(options?.signal).catch((reason) => controller.error(reason));
+      },
+    });
+    return new Response(body, { headers: { 'Content-Type': 'image/png' } });
+  });
+  return { sendPiece: (piece: Uint8Array) => sendPiece(piece), finish: () => finish() };
+}
+
+test('a file read back', async () => {
+  const file = answerInPieces();
+  const settled = vi.fn();
+  const answer = createApi().readFile('5');
+  answer.then(settled);
+  // Bytes that are no text, in pieces that come slower than a minute together.
+  for (const piece of [
+    [0, 255],
+    [137, 80],
+  ]) {
+    await vi.advanceTimersByTimeAsync(59_999);
+    file.sendPiece(new Uint8Array(piece));
+  }
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(settled).not.toHaveBeenCalled();
+  file.finish();
+
+  const read = await answer;
+  if (!read.ok) throw new Error(`The file was not read: ${read.failure.kind}`);
+  expect(read.value.type).toBe('image/png');
+  expect([...new Uint8Array(await read.value.arrayBuffer())]).toEqual([0, 255, 137, 80]);
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/files/5');
+  expect(options).toMatchObject({ credentials: 'same-origin', redirect: 'manual' });
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a file the server no longer has', async () => {
+  const sentence = 'This file does not exist';
+  answerWith(404, { error: sentence });
+  expect(await createApi().readFile('5')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 404, sentence },
+  });
+});
+
+test('a file asked for after the login ended', async () => {
+  const loginEnded = { ok: false, failure: { kind: 'login-ended' } };
+  answerWith(401, { error: 'Login needed' });
+  expect(await createApi().readFile('5')).toEqual(loginEnded);
+  fetchFake.mockResolvedValueOnce(opaqueRedirect());
+  expect(await createApi().readFile('5')).toEqual(loginEnded);
+});
+
+test('a file asked for without an answer', async () => {
+  fetchFake.mockImplementationOnce((_address, options) => rejectOnAbort(options?.signal));
+  const settled = vi.fn();
+  createApi().readFile('5').then(settled);
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+test('a file that stops partway', async () => {
+  const file = answerInPieces();
+  const settled = vi.fn();
+  createApi().readFile('5').then(settled);
+  await vi.advanceTimersByTimeAsync(30_000);
+  file.sendPiece(new Uint8Array([137]));
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
 });

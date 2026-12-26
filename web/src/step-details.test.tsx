@@ -405,6 +405,7 @@ function replyWith(toolCalls: ToolCall[], commands: Command[] = []) {
     readLength: 0,
     status: 'running',
     error: null,
+    files: [],
     toolCalls,
     commands,
   };

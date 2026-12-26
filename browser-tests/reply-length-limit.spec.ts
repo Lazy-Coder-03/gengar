@@ -27,7 +27,14 @@ const ordinaryReply = [
 /** The test answers for the server. `sentAt` is when it first did. */
 async function answerWithReply(page: Page, text: string) {
   const createdAt = '2026-01-05T09:30:00.000Z';
-  const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
+  const shared = {
+    error: null,
+    lastEventNumber: null,
+    createdAt,
+    files: [],
+    toolCalls: [],
+    commands: [],
+  };
   const messages = [
     { ...shared, id: '1', role: 'user', text: 'Sum it up', status: null, sendId: 'a-1' },
     { ...shared, id: '2', role: 'assistant', text, status: 'done', sendId: null },

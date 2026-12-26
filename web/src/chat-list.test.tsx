@@ -11,7 +11,7 @@ const NOW = new Date(2026, 11, 24, 18, 0);
 
 function chat(id: string, firstWords: string, created: Date): ChatSummary {
   const createdAt = created.toISOString();
-  return { id, title: null, firstWords, createdAt, archivedAt: null };
+  return { id, title: null, firstWords, beganWithFilesAlone: false, createdAt, archivedAt: null };
 }
 
 const garden = chat('1', 'Plan the garden', new Date(2026, 11, 24, 9, 5));

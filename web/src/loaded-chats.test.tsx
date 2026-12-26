@@ -6,7 +6,7 @@ import type { Answer, Api, ChatSummary } from './types.ts';
 
 function chat(id: string, firstWords: string): ChatSummary {
   const createdAt = '2026-12-24T09:00:00.000Z';
-  return { id, title: null, firstWords, createdAt, archivedAt: null };
+  return { id, title: null, firstWords, beganWithFilesAlone: false, createdAt, archivedAt: null };
 }
 
 function archived(chat: ChatSummary): ChatSummary {

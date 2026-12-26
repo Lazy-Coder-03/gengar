@@ -8,7 +8,14 @@ const PARAGRAPH =
 /** A chat longer than the view. The test answers for the server, which refuses each message. */
 async function openLongChat(page: Page) {
   const createdAt = '2026-01-05T09:30:00.000Z';
-  const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
+  const shared = {
+    error: null,
+    lastEventNumber: null,
+    createdAt,
+    files: [],
+    toolCalls: [],
+    commands: [],
+  };
   const text = Array.from({ length: 30 }, () => PARAGRAPH).join('\n\n');
   const messages = [
     { ...shared, id: '1', role: 'user', text: 'And the beds?', status: null, sendId: 'a-1' },

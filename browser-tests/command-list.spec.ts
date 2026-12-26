@@ -195,14 +195,30 @@ async function openChatWithCommand(page: Page) {
   const decisions: unknown[] = [];
   let command = COMMAND;
   const { createdAt } = COMMAND;
-  const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
+  const shared = {
+    error: null,
+    lastEventNumber: null,
+    createdAt,
+    files: [],
+    toolCalls: [],
+    commands: [],
+  };
   const text = Array.from({ length: 40 }, (_, index) => `Bed ${index + 1} is dry.`).join('\n\n');
   const question = { id: '1', role: 'user', text: 'Tidy up', status: null, sendId: 'a-1' };
   const reply = { id: '2', role: 'assistant', text, status: 'done', sendId: null };
   await page.route('**/api/chats', (route) =>
     route.fulfill({
       json: {
-        chats: [{ id: '1', title: null, firstWords: 'Tidy up', createdAt, archivedAt: null }],
+        chats: [
+          {
+            id: '1',
+            title: null,
+            firstWords: 'Tidy up',
+            beganWithFilesAlone: false,
+            createdAt,
+            archivedAt: null,
+          },
+        ],
       },
     }),
   );

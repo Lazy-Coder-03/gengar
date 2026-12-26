@@ -28,7 +28,14 @@ function textWithSteps(count: number, firstId: number) {
 /** The test answers for the server, with a reply that has ended and one that still runs. */
 async function openChatWithHundredsOfSteps(page: Page) {
   const createdAt = '2026-01-05T09:30:00.000Z';
-  const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
+  const shared = {
+    error: null,
+    lastEventNumber: null,
+    createdAt,
+    files: [],
+    toolCalls: [],
+    commands: [],
+  };
   const sent = { ...shared, role: 'user', status: null };
   const reply = { ...shared, role: 'assistant', sendId: null };
   const ended = textWithSteps(STEPS, 1000);
@@ -152,6 +159,7 @@ const MESSAGE = {
   lastEventNumber: null as number | null,
   sendId: null as string | null,
   createdAt: '2026-01-05T09:30:00.000Z',
+  files: [] as object[],
   toolCalls: [] as object[],
   commands: [] as object[],
 };
@@ -298,7 +306,14 @@ const EXPLANATION =
 /** A chat with a command that ran, and maybe one that waits, above a long text. */
 async function openChatToExplain(page: Page, hasCard: boolean) {
   const createdAt = '2026-01-05T09:30:00.000Z';
-  const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
+  const shared = {
+    error: null,
+    lastEventNumber: null,
+    createdAt,
+    files: [],
+    toolCalls: [],
+    commands: [],
+  };
   const reply = { ...shared, role: 'assistant', sendId: null, status: 'done' };
   const input = { inputText: '{"command":"ls notes | sort"}', isResultCut: false };
   const waiting = {

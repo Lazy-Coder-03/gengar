@@ -50,7 +50,14 @@ function step(id: string, status: string, textPosition: number) {
 
 function messagesOf({ textBefore, textAfter, command, newReplyStatus }: Server) {
   const { createdAt } = COMMAND;
-  const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
+  const shared = {
+    error: null,
+    lastEventNumber: null,
+    createdAt,
+    files: [],
+    toolCalls: [],
+    commands: [],
+  };
   const reply = { ...shared, role: 'assistant', status: 'done', sendId: null };
   const messages = [
     { ...shared, id: '1', role: 'user', text: 'Tidy up', status: null, sendId: 'a-1' },
@@ -95,7 +102,14 @@ async function openChatWithCommand(page: Page, changes: Partial<typeof COMMAND> 
   const { createdAt } = COMMAND;
   await page.route('**/api/chats', (route) => {
     const { archivedAt } = server;
-    const chat = { id: '1', title: null, firstWords: 'Tidy up', createdAt, archivedAt };
+    const chat = {
+      id: '1',
+      title: null,
+      firstWords: 'Tidy up',
+      beganWithFilesAlone: false,
+      createdAt,
+      archivedAt,
+    };
     return route.fulfill({ json: { chats: [chat] } });
   });
   await page.route(`**/api${CHAT}`, (route) =>

@@ -132,6 +132,10 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
           readChat: server.readChat.ask,
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
+          uploadFile: () => {
+            throw new Error('No test here has a file');
+          },
+          readFile: () => Promise.reject(new Error('No test here has a file')),
           stopReply: server.stopReply.ask,
           decideCommand: server.decideCommand.ask,
           explainCommand: server.explainCommand.ask,
@@ -213,6 +217,7 @@ function sent(id: string, text: string, sendId: string | null = null): ChatMessa
     lastEventNumber: null,
     sendId,
     createdAt: '2026-01-05T09:30:00.000Z',
+    files: [],
     toolCalls: [],
     commands: [],
     model: null,
@@ -268,12 +273,22 @@ test('a chat loads its messages', async () => {
   expect(chat.now).toMatchObject({ state: 'loading', chatKey: '7', messages: [], phase: 'idle' });
   expect(server.readChat.ask).toHaveBeenCalledExactlyOnceWith('7');
   const failed = { ...reply('2', '', 'failed'), error: 'The model is busy' };
-  const none = { error: null, toolCalls: [], commands: [] };
+  const none = { error: null, files: [], toolCalls: [], commands: [] };
   const busy = { ...none, error: 'The model is busy' };
-  await server.readChat.answer(ok([sent('1', 'Leeks?'), failed]));
+  const files = [{ id: '5', name: 'leeks.png', mediaType: 'image/png', sizeBytes: 2_100 }];
+  await server.readChat.answer(ok([{ ...sent('1', 'Leeks?'), files }, failed]));
   expect(chat.now).toMatchObject({ state: 'loaded', phase: 'idle', announcement: '' });
   expect(chat.now.messages).toEqual([
-    { id: '1', key: '1', role: 'user', text: 'Leeks?', readLength: 6, status: null, ...none },
+    {
+      id: '1',
+      key: '1',
+      role: 'user',
+      text: 'Leeks?',
+      readLength: 6,
+      status: null,
+      ...none,
+      files,
+    },
     { id: '2', key: '2', role: 'assistant', text: '', readLength: 0, status: 'failed', ...busy },
   ]);
   expect(openStreams()).toHaveLength(0);
@@ -377,7 +392,13 @@ test('a message stands in the chat from the press, and once after the answer', a
   const chat = await openLoaded('7', [sent('1', 'Hello'), reply('2', 'Hi.', 'done')]);
   chat.type('Leeks?');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   expect(chat.now).toMatchObject({ phase: 'sending', canSend: false, sentCount: 1, text: '' });
   expect(placeOf(chat, 'Leeks?')).toBe('list');
   expect(shown(chat)).toEqual(['Hello', 'Hi.', 'Leeks?', '']);
@@ -426,10 +447,10 @@ test('same sendId for the same text', async () => {
   expect(createDrafts().read('7')).toEqual({ text: 'Leeks and rice?' });
   await reopened.send();
   expect(server.sendMessage.ask.mock.calls).toEqual([
-    ['7', 'Leeks?', 'send-1', SONNET],
-    ['7', 'Leeks?', 'send-1', SONNET],
-    ['7', 'Leeks?', 'send-1', SONNET],
-    ['7', 'Leeks and rice?', 'send-2', SONNET],
+    ['7', 'Leeks?', 'send-1', SONNET, []],
+    ['7', 'Leeks?', 'send-1', SONNET, []],
+    ['7', 'Leeks?', 'send-1', SONNET, []],
+    ['7', 'Leeks and rice?', 'send-2', SONNET, []],
   ]);
   await server.sendMessage.answer(ok('2'));
 });
@@ -487,7 +508,7 @@ test('a new chat is made once', async () => {
   chat.type('Rice?');
   expect(createDrafts().read('new')).toEqual({ text: 'Rice?', chatId: '9' });
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Rice?', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Rice?', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('2'));
   expect(server.createChat.ask).toHaveBeenCalledTimes(1);
   expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
@@ -517,7 +538,13 @@ test('a new chat that could not be made is tried again', async () => {
   await chat.send();
   await server.createChat.answer(ok('9'));
   await server.sendMessage.answer(ok('2'));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '9',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   expect(server.readChat.ask).not.toHaveBeenCalled();
 });
 
@@ -536,7 +563,7 @@ test('a lost first answer makes no second chat', async () => {
   await server.readChat.answer(ok([]));
   expect(reopened.now).toMatchObject({ state: 'new', text: 'Leeks?' });
   await reopened.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET, []);
   await server.sendMessage.answer(ok('2'));
   expect(server.createChat.ask).toHaveBeenCalledTimes(1);
   expect(reopened.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
@@ -596,8 +623,8 @@ test('a first send tried again while its chat is made makes one message', async 
   await server.createChat.answer(ok('10'));
   await server.sendMessage.answer(ok('2'));
   expect(server.sendMessage.ask.mock.calls).toEqual([
-    ['9', 'Leeks?', 'send-1', SONNET],
-    ['9', 'Leeks?', 'send-1', SONNET],
+    ['9', 'Leeks?', 'send-1', SONNET, []],
+    ['9', 'Leeks?', 'send-1', SONNET, []],
   ]);
   expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
   expect(localStorage.getItem('gengar.draft.new')).toBeNull();
@@ -613,7 +640,7 @@ test('a made chat that is gone is not used again for the same words', async () =
   chat.type('Leeks?');
   await chat.send();
   await server.createChat.answer(ok('10'));
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('10', 'Leeks?', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('10', 'Leeks?', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -686,7 +713,7 @@ test('a text already tried in the made chat keeps its sendId when it moves there
   const chat = openChat();
   await server.readChat.answer(ok([sent('1', 'Leeks?'), reply('2', 'Soup.', 'done')]));
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Pie?', 'send-0', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Pie?', 'send-0', SONNET, []);
   await server.sendMessage.answer(ok('4'));
 });
 
@@ -967,7 +994,7 @@ test('the same words written again after they were accepted are a new message', 
   emit((listener) => listener.onFinished({ status: 'done', saved: true }));
   chat.type('Go on');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Go on', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Go on', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('4'));
 });
 
@@ -980,7 +1007,7 @@ test('the same words written again after a load showed them are a new message', 
   await server.readChat.answer(ok([sent('1', 'Go on', 'send-1'), reply('2', 'Yes.', 'done')]));
   chat.type('Go on');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Go on', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Go on', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('4'));
 });
 
@@ -1059,7 +1086,7 @@ test('a tried text restored in the new chat after a reload keeps its sendId', as
   });
   chat.type('Leeks?');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET, []);
   await server.sendMessage.answer(ok('2'));
   expect(createDrafts().textsTriedIn('9')).toEqual([
     { text: 'Rice?', sendId: 'send-2', choice: SONNET },
@@ -1127,6 +1154,7 @@ test.each([
     draft.text,
     draft.sendId ?? 'send-1',
     SONNET,
+    [],
   );
   await server.sendMessage.answer(ok('2'));
 });
@@ -1142,7 +1170,7 @@ test('a tried text typed again after another tab wrote a newer one keeps its cha
   chat.type('Leeks?');
   await chat.send();
   expect(server.createChat.ask).toHaveBeenCalledTimes(1);
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET, []);
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1153,7 +1181,7 @@ test('a tried text goes to its own chat when another tab made one for a newer te
   changeElsewhere('new', { text: 'Rice?', sendId: 'other', chatId: '10' });
   chat.type('Leeks?');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-0', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-0', SONNET, []);
   expect(createDrafts().read('new')).toEqual({
     text: 'Leeks?',
     sendId: 'send-0',
@@ -1188,7 +1216,7 @@ test('a tried text written again in another tab is sent as the same message', as
   changeElsewhere('7', { text: 'Rice?' });
   changeElsewhere('7', { text: 'Leeks?' });
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Leeks?', 'send-1', SONNET, []);
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1246,7 +1274,13 @@ test('a text is still sent from a storage that was emptied without a word', asyn
   chat.type('Leeks?');
   localStorage.clear();
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1256,7 +1290,13 @@ test('a text is still sent when another tab wrote again after the storage was em
   localStorage.clear();
   createDrafts().write('8', { text: 'Rice?' });
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1305,7 +1345,13 @@ test('a text is still sent when the browser refuses its storage', async () => {
     throw new DOMException('refused', 'SecurityError');
   });
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
   expect(placeOf(chat, 'Leeks?')).toBe('list');
   storage.mockRestore();
@@ -1318,7 +1364,13 @@ test('a text of its own is sent although another tab keeps a newer one', async (
   tellLate('Pie?', 'Rice?');
   expect(chat.now.text).toBe('Leeks?');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1495,7 +1547,7 @@ test('the same message can be sent again after its chat was deleted', async () =
   changeElsewhere('new', { text: 'Leeks?', sendId });
   await chat.send();
   await server.createChat.answer(ok('10'));
-  expect(server.sendMessage.ask.mock.calls[1]).toEqual(['10', 'Leeks?', sendId, SONNET]);
+  expect(server.sendMessage.ask.mock.calls[1]).toEqual(['10', 'Leeks?', sendId, SONNET, []]);
 
   // The dropped one is answered first, and still counts no more.
   await server.sendMessage.answer(ok('2'));
@@ -1994,6 +2046,10 @@ test('what the page does at an ended login is taken from its last drawing', asyn
           readChat: server.readChat.ask,
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
+          uploadFile: () => {
+            throw new Error('No test here has a file');
+          },
+          readFile: () => Promise.reject(new Error('No test here has a file')),
           stopReply: server.stopReply.ask,
           decideCommand: server.decideCommand.ask,
           explainCommand: server.explainCommand.ask,
@@ -4822,7 +4878,13 @@ test('a late accepted first send clears the draft of the new chat', async () => 
   await chat.send();
   chat.goTo('8');
   await server.createChat.answer(ok('9'));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '9',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
   expect(localStorage.getItem('gengar.draft.new')).toBeNull();
   // Naming the made chat now would take the owner away from the chat on screen.
@@ -5450,7 +5512,13 @@ test.each(['read', 'read after leaving', 'sent', 'sent and left'])(
     // Sent again, it is a new message in a new chat, and no part of it is looked for.
     await chat.send();
     await server.createChat.answer(ok('10'));
-    expect(server.sendMessage.ask).toHaveBeenLastCalledWith('10', joined.text, 'send-1', SONNET);
+    expect(server.sendMessage.ask).toHaveBeenLastCalledWith(
+      '10',
+      joined.text,
+      'send-1',
+      SONNET,
+      [],
+    );
     await server.sendMessage.answer(ok('2'));
   },
 );
@@ -5470,7 +5538,13 @@ test('a chat made for one text is gone while another text has its own', async ()
   const rice = { text: 'Rice?', sendId: 'other', chatId: '10' };
   expect(createDrafts().read('new')).toEqual(rice);
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('10', 'Rice?', 'other', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '10',
+    'Rice?',
+    'other',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -5498,6 +5572,7 @@ test('a read answered during a first send leaves the send its chat', async () =>
     joined.text,
     'send-1',
     SONNET,
+    [],
   );
   await server.sendMessage.answer(gone);
   expect(createDrafts().read('new')).toEqual({ text: joined.text });
@@ -5855,13 +5930,13 @@ test('sends the given choice', async () => {
   const chat = await openLoaded('7');
   chat.type('Leeks?');
   await chat.send(OPUS);
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Leeks?', 'send-1', OPUS);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Leeks?', 'send-1', OPUS, []);
   await server.sendMessage.answer(ok('2'));
   emit((listener) => listener.onFinished({ status: 'done', saved: true }));
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
   chat.type('Rice?');
   await chat.send(SONNET);
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Rice?', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Rice?', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('4'));
 });
 
@@ -6007,7 +6082,13 @@ test.each([
   const reopened = openChat();
   await reopened.send(SONNET);
   await server.createChat.answer(ok('9'));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1', choice);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '9',
+    'Leeks?',
+    'send-1',
+    choice,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -6072,7 +6153,13 @@ test.each<[number, Choice]>([
   await server.createChat.answer(refused(status, 'Refused'));
   await chat.send(SONNET);
   await server.createChat.answer(ok('9'));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1', choice);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '9',
+    'Leeks?',
+    'send-1',
+    choice,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -6094,7 +6181,13 @@ test('a joined text keeps its choice when only the look for its parts was refuse
   await server.readChat.answer(refused(429, 'Too many requests'));
   await chat.send(SONNET);
   await server.readChat.answer(ok([]));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', joined.text, 'send-9', OPUS);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    joined.text,
+    'send-9',
+    OPUS,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -6115,6 +6208,7 @@ test.each([loginEnded, refused(403, 'The page is not allowed')])(
       joined.text,
       'send-1',
       SONNET,
+      [],
     );
     await server.sendMessage.answer(ok('2'));
   },
@@ -6276,8 +6370,8 @@ test('one message, one choice, over a reload and a stay elsewhere', async () => 
   await server.sendMessage.answer(ok('2'));
   expect(localStorage.getItem('gengar.draft.new')).toBeNull();
   expect(server.sendMessage.ask.mock.calls).toEqual([
-    ['9', 'Leeks?', 'send-1', OPUS],
-    ['9', 'Leeks?', 'send-1', OPUS],
+    ['9', 'Leeks?', 'send-1', OPUS, []],
+    ['9', 'Leeks?', 'send-1', OPUS, []],
   ]);
 });
 

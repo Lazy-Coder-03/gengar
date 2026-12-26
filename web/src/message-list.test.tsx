@@ -253,6 +253,7 @@ function CommandInReply({ status, decisions, notice }: NonNullable<Shown['card']
     text: '',
     status: 'done',
     error: null,
+    files: [],
     toolCalls: [],
     commands: [{ ...waitingCommand, status: status ?? 'waiting' }],
   };

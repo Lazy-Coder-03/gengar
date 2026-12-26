@@ -110,6 +110,7 @@ function reply(text: string, changes: Partial<ShownMessage> = {}): ShownMessage 
     text,
     status: 'done',
     error: null,
+    files: [],
     toolCalls: [],
     commands: [],
     ...changes,

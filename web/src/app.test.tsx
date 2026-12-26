@@ -78,8 +78,22 @@ const missing: Answer<never> = {
 
 const createdAt = '2026-01-05T09:30:00.000Z';
 const chats: ChatSummary[] = [
-  { id: '1', title: null, firstWords: 'Repot the fern', createdAt, archivedAt: null },
-  { id: '2', title: null, firstWords: 'Build a kite', createdAt, archivedAt: null },
+  {
+    id: '1',
+    title: null,
+    firstWords: 'Repot the fern',
+    beganWithFilesAlone: false,
+    createdAt,
+    archivedAt: null,
+  },
+  {
+    id: '2',
+    title: null,
+    firstWords: 'Build a kite',
+    beganWithFilesAlone: false,
+    createdAt,
+    archivedAt: null,
+  },
 ];
 
 const reload = vi.fn();
@@ -167,6 +181,11 @@ function fakeApi() {
     compactChat: vi.fn<Api['compactChat']>(async () => ok('31')),
     readCredit: vi.fn<Api['readCredit']>(async () => noConnection),
     sendMessage: vi.fn<Api['sendMessage']>(async () => ok('30')),
+    uploadFile: vi.fn<Api['uploadFile']>(() => ({
+      answer: Promise.resolve(noConnection),
+      end() {},
+    })),
+    readFile: vi.fn<Api['readFile']>(async () => noConnection),
     stopReply: vi.fn<Api['stopReply']>(async () => ok(undefined)),
     decideCommand: vi.fn<Api['decideCommand']>(async () => ok(undefined)),
     explainCommand: vi.fn<Api['explainCommand']>(async () => ok('Deletes old.txt.')),
@@ -182,7 +201,7 @@ function madeChats(): ChatSummary[] {
   const first = api.sendMessage.mock.calls.find(([chatId]) => chatId === '3');
   if (!first) return [];
   const [id, firstWords] = first;
-  return [{ id, title: null, firstWords, createdAt, archivedAt: null }];
+  return [{ id, title: null, firstWords, beganWithFilesAlone: false, createdAt, archivedAt: null }];
 }
 
 function message(
@@ -192,7 +211,7 @@ function message(
 ): ChatMessage {
   const status = role === 'assistant' ? 'done' : null;
   const rest = { status, error: null, lastEventNumber: null, sendId: null, createdAt } as const;
-  const none = { toolCalls: [], commands: [] };
+  const none = { files: [], toolCalls: [], commands: [] };
   const figures = { model: null, effort: null, costUsd: null, usage: null, contextUse: null };
   return { id: `${role} ${text}`, role, text, ...rest, ...none, ...figures, ...changes };
 }
@@ -289,6 +308,7 @@ const shelf: ChatSummary = {
   id: '4',
   title: 'Paint the shelf',
   firstWords: 'Paint the shelf',
+  beganWithFilesAlone: false,
   createdAt,
   archivedAt: createdAt,
 };
@@ -437,6 +457,7 @@ test('the first message of a new chat gives it its address and loads the chat li
     'For six people',
     expect.any(String),
     FIRST_CHOICE,
+    [],
   );
   // The chat may have been archived meanwhile, and each message takes it out of the archive.
   expect(api.listChats).toHaveBeenCalledTimes(loadsBefore + 2);
@@ -492,7 +513,14 @@ test('the bar names the chat by its first message until the list has it', async 
   await sendText(text);
   expect(title()).toBe(`${'🥕'.repeat(79)}b…`);
 
-  const listed = { id: '3', title: 'From the list', firstWords: text, createdAt, archivedAt: null };
+  const listed = {
+    id: '3',
+    title: 'From the list',
+    firstWords: text,
+    beganWithFilesAlone: false,
+    createdAt,
+    archivedAt: null,
+  };
   api.listChats.mockResolvedValue(ok([listed]));
   await openDrawer();
   expect(title()).toBe('From the list');
@@ -500,7 +528,14 @@ test('the bar names the chat by its first message until the list has it', async 
 
 test('an archived chat opened by its address is named by its title and is in no row', async () => {
   const archivedAt = '2026-01-06T09:30:00.000Z';
-  const archived = { id: '1', title: 'Fern care', firstWords: 'Repot', createdAt, archivedAt };
+  const archived = {
+    id: '1',
+    title: 'Fern care',
+    firstWords: 'Repot',
+    beganWithFilesAlone: false,
+    createdAt,
+    archivedAt,
+  };
   api.listChats.mockResolvedValue(ok([archived]));
   await openPage('/chats/1');
   expect(title()).toBe('Fern care');
@@ -785,6 +820,7 @@ test('a chat whose last reply was not saved takes the next message', async () =>
     'For six people',
     expect.any(String),
     FIRST_CHOICE,
+    [],
   );
   expect(field().value).toBe('');
 });
@@ -3730,6 +3766,7 @@ test('a made chat that is gone leads back to the new chat with its text', async 
     'Plan a picnic',
     expect.any(String),
     FIRST_CHOICE,
+    [],
   );
 });
 
@@ -5641,7 +5678,7 @@ test("another tab's tried draft under a choice made here", async () => {
     ok([message('assistant', '', { id: '30', status: 'running', lastEventNumber: 0 })]),
   );
   await pressSend();
-  expect(api.sendMessage).toHaveBeenLastCalledWith('1', 'Leeks?', 'send-0', FIRST_CHOICE);
+  expect(api.sendMessage).toHaveBeenLastCalledWith('1', 'Leeks?', 'send-0', FIRST_CHOICE, []);
   repliesAskedOf(FIRST_CHOICE);
   await endReply();
   await sendText('And beans?');

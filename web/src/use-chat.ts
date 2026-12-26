@@ -1455,7 +1455,7 @@ function createChatVisit(
         return;
       }
     }
-    const answer = await api.sendMessage(chatId, text, sendId, choice);
+    const answer = await api.sendMessage(chatId, text, sendId, choice, []);
     if (isSendOver(thisSend)) return;
     if (answer.ok) {
       handleAccepted(chatId, sendId, answer.value, choice);
@@ -1926,6 +1926,7 @@ function startedReply(id: string, key: string): ShownMessage {
     readLength: 0,
     status: 'running',
     error: null,
+    files: [],
     toolCalls: [],
     commands: [],
   };
@@ -1937,11 +1938,11 @@ function startedReply(id: string, key: string): ShownMessage {
  */
 function shownMessages(messages: ChatMessage[], before: ShownMessage[]): ShownMessage[] {
   return messages.map((message, at) => {
-    const { id, role, text, status, error, toolCalls, commands } = message;
+    const { id, role, text, status, error, files, toolCalls, commands } = message;
     const key = keyOf(message, messages[at - 1]);
     const known = before.find((shown) => shown.key === key);
     const readLength = known?.text === text ? known.readLength : text.length;
-    return { id, key, role, text, readLength, status, error, toolCalls, commands };
+    return { id, key, role, text, readLength, status, error, files, toolCalls, commands };
   });
 }
 
