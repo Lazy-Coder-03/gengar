@@ -224,9 +224,10 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     if (isGone && chatId !== undefined) closeMenuOf(chatId);
   }, [isGone, chatId, closeMenuOf]);
 
-  const barFocusRef = useRef<BarFocus>(undefined);
+  const barFocusRef = useRef<LostFocus>(undefined);
+  const controlFocusRef = useRef<LostFocus>(undefined);
   useEffect(() => {
-    const lost = barFocusRef.current;
+    const lost = barFocusRef.current ?? controlFocusRef.current;
     if (isGone && lost) focusMessageList(lost.showedRing);
   }, [isGone]);
 
@@ -394,11 +395,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   function send() {
     hideNotice();
-    const { shown, isAsked } = modelChoice;
-    // The control showed what the words were tried with only because they stood in the box. Now they
-    // go, and it still names the same.
-    if (chat.retryChoice) modelChoice.choose(shown, isAsked);
-    chat.send(shown);
+    if (chat.retryChoice) modelChoice.keepShown();
+    chat.send(modelChoice.shown);
   }
 
   function stop() {
@@ -577,7 +575,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
             takesNothing={chat.isGone}
             controls={
               !chat.isGone && (
-                <ModelControl
+                <LedgeModelControl
+                  focusRef={controlFocusRef}
                   choice={chat.figures && modelChoice.shown}
                   isOpen={isModelSheetOpen}
                   onOpen={modelSheetHandlers.open}
@@ -638,24 +637,37 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   );
 }
 
-type BarFocus = { showedRing: boolean } | undefined;
+type LostFocus = { showedRing: boolean } | undefined;
 
 type BarMenuButtonProps = ComponentProps<typeof ChatMenuButton> & {
-  focusRef: RefObject<BarFocus>;
+  focusRef: RefObject<LostFocus>;
 };
 
-/** A gone chat takes this button away. What it had of the focus is kept, to give to the messages. */
 function BarMenuButton({ focusRef, ...button }: BarMenuButtonProps) {
+  useLostFocus(focusRef, '.frame-bar .chat-menu-button');
+  return <ChatMenuButton {...button} />;
+}
+
+type LedgeModelControlProps = ComponentProps<typeof ModelControl> & {
+  focusRef: RefObject<LostFocus>;
+};
+
+function LedgeModelControl({ focusRef, ...control }: LedgeModelControlProps) {
+  useLostFocus(focusRef, '.ledge-controls-model');
+  return <ModelControl {...control} />;
+}
+
+/** A gone chat takes a button away. What it had of the focus is kept, to give to the messages. */
+function useLostFocus(focusRef: RefObject<LostFocus>, selector: string) {
   // React runs what this returns while the button is still in the page.
   useLayoutEffect(() => {
     return () => {
       const focused = document.activeElement;
       focusRef.current = undefined;
-      if (!focused?.matches('.frame-bar .chat-menu-button')) return;
+      if (!focused?.matches(selector)) return;
       focusRef.current = { showedRing: focused.matches(':focus-visible') };
     };
-  }, [focusRef]);
-  return <ChatMenuButton {...button} />;
+  }, [focusRef, selector]);
 }
 
 type PageState = {

@@ -5332,6 +5332,15 @@ test('no control in a gone chat', async () => {
   expect(document.querySelector('.ledge-controls-model')).toBeNull();
 });
 
+test('a gone chat gives the focus of its control to the messages', async () => {
+  await openPage('/chats/1');
+  control().focus();
+  deleteElsewhere([kite]);
+  await lookAtPage();
+  expect(goneSentence()).not.toBeNull();
+  expect(document.activeElement).toBe(messageList());
+});
+
 test('sends the shown choice', async () => {
   holdClock();
   await openPage('/chats/1');
@@ -5396,6 +5405,29 @@ test('a choice made at the made chat outlasts the arrival of its first message',
     ['Plan a picnic', OPUS_HIGH],
     ['For six people', HAIKU_LOW],
   ]);
+});
+
+test('a later choice at the made chat stays when its first message is found there', async () => {
+  holdClock();
+  await openPage();
+  await choose('Opus', 'high');
+  api.sendMessage.mockResolvedValueOnce(noConnection);
+  api.readChat.mockResolvedValue(noConnection);
+  await sendText('Plan a picnic');
+  await goTo('/chats/2');
+  // The message arrived, and only its answer was lost.
+  const sendId = api.sendMessage.mock.calls[0]?.[2] ?? null;
+  api.readChat.mockResolvedValue(
+    ok([message('user', 'Plan a picnic', { sendId }), message('assistant', 'Bread', OPUS_HIGH)]),
+  );
+  await goTo('/chats/3');
+  await settle();
+  expect(control().textContent).toBe('Opus, high');
+  await choose('Haiku', 'low');
+  await goTo('/');
+  await settle();
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(control().textContent).toBe('Haiku, low');
 });
 
 /** Sends the new chat's first message without an answer, and opens the chat made for it. */
