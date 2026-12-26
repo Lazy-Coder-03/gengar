@@ -335,6 +335,18 @@ test('a picture that cannot be read is not uploaded', async () => {
   expect(states(uploads)[1]).toBe('b.txt on-its-way');
 });
 
+test('a file whose preparing breaks off holds nothing back', async () => {
+  const { uploads, prepare, last, add } = openPage();
+  prepare.mockRejectedValueOnce(new Error('no canvas'));
+  await add('7', 'a.jpg');
+  await add('8', 'b.txt');
+  expect(uploads.rows('7')).toMatchObject([
+    { state: 'failed', sentence: 'This file cannot be read.', canTryAgain: false },
+  ]);
+  await last().answer(there('1'));
+  expect(draftIds('8')).toEqual(['1']);
+});
+
 test('without another way given, files are prepared as the page does it', async () => {
   const { api, drafts } = openPage();
   const uploads = createUploads({ api, drafts, onLoginEnded: () => {} });
@@ -417,6 +429,8 @@ test('removing ends the upload', async () => {
   expect(storedNames()).toEqual(['7 b.txt']);
 
   await settle();
+  // Twice more: the next file was prepared and is on its way.
+  expect(heard).toHaveBeenCalledTimes(4);
   heard.mockClear();
   sent[0]?.progress(60);
   expect(heard).not.toHaveBeenCalled();
@@ -514,13 +528,126 @@ test('the row goes once the file is there', async () => {
   second.uploads.look('7');
   expect(states(second.uploads)).toEqual(['b.txt failed']);
   expect(states(second.uploads, '8')).toEqual(['c.txt failed']);
+
+  // One that goes and one that comes are told together.
+  await first.last().answer(there('2'));
+  await first.add('7', 'd.txt');
+  const heard = vi.fn(() => states(second.uploads));
+  second.uploads.follow('7', heard);
+  second.uploads.look('7');
+  expect(heard).toHaveBeenCalledOnce();
+  expect(heard).toHaveReturnedWith(['d.txt failed']);
 });
 
 test('names another program stored are no rows', () => {
-  for (const stored of ['not JSON', '7', '[null, 7, {"chatKey":"7","key":"k"}]']) {
+  const names = ['', 'a\nb', 'a'.repeat(256)].map((name) => ({ chatKey: '7', key: name, name }));
+  const withoutName = '[null, 7, {"chatKey":"7","key":"k"}]';
+  for (const stored of ['not JSON', '7', withoutName, JSON.stringify(names)]) {
     localStorage.setItem(STORED_NAMES, stored);
     expect(openPage().uploads.rows('7')).toEqual([]);
   }
+});
+
+test('of two stored names with one key the first counts', () => {
+  const names = ['a.txt', 'b.txt'].map((name) => ({ chatKey: '7', key: 'k', name }));
+  localStorage.setItem(STORED_NAMES, JSON.stringify(names));
+  const { uploads } = openPage();
+  expect(states(uploads)).toEqual(['a.txt failed']);
+  uploads.remove('7', 'k');
+  expect(uploads.rows('7')).toEqual([]);
+});
+
+test('a file that another page moved to the made chat has its row there', async () => {
+  const first = openPage();
+  await first.add('new', 'a.txt');
+  const { uploads } = openPage();
+  first.uploads.moveNewTo('9');
+  const heardNew = vi.fn();
+  const heardMade = vi.fn();
+  uploads.follow('new', heardNew);
+  uploads.follow('9', heardMade);
+  uploads.look('9');
+  expect(states(uploads, '9')).toEqual(['a.txt failed']);
+  expect(uploads.rows('new')).toEqual([]);
+  expect(heardNew).toHaveBeenCalledOnce();
+  expect(heardMade).toHaveBeenCalledOnce();
+
+  uploads.moveNewTo('10');
+  expect(storedNames()).toEqual(['9 a.txt']);
+  await first.last().answer(there('1'));
+  expect(draftIds('9')).toEqual(['1']);
+  uploads.look('9');
+  expect(uploads.rows('9')).toEqual([]);
+});
+
+test('a page does not move on what another page has moved', async () => {
+  const first = openPage();
+  await first.add('new', 'a.txt');
+  const { uploads } = openPage();
+  first.uploads.moveNewTo('9');
+  const heard = vi.fn();
+  uploads.follow('new', heard);
+  uploads.moveNewTo('10');
+  expect(storedNames()).toEqual(['9 a.txt']);
+  expect(heard).toHaveBeenCalledOnce();
+  expect(uploads.rows('new')).toEqual([]);
+  expect(uploads.rows('10')).toEqual([]);
+});
+
+test('a name moved by another page is no removal', async () => {
+  const first = openPage();
+  await first.add('new', 'a.txt', 'b.txt');
+  openPage().uploads.moveNewTo('9');
+  expect(storedNames()).toEqual(['9 a.txt', '9 b.txt']);
+  await first.last().answer(there('1'));
+  expect(states(first.uploads, 'new')).toEqual(['b.txt on-its-way']);
+  await first.last().answer(there('2'));
+  expect(draftIds('new')).toEqual(['1', '2']);
+  expect(storedNames()).toEqual([]);
+});
+
+test('a file removed in another tab stays out of the draft', async () => {
+  const first = openPage();
+  await first.add('7', 'a.txt', 'b.txt', 'c.txt');
+  const second = openPage();
+  second.uploads.remove('7', keyOfRow(second.uploads, 'a.txt'));
+  second.uploads.remove('7', keyOfRow(second.uploads, 'b.txt'));
+  const heard = vi.fn(() => states(first.uploads));
+  first.uploads.follow('7', heard);
+  await first.last().answer(there('1'));
+  expect(heard).toHaveNthReturnedWith(1, ['b.txt getting-ready', 'c.txt getting-ready']);
+  expect(states(first.uploads)).toEqual(['c.txt on-its-way']);
+  // The bytes of the file that waited never left.
+  expect(first.sent).toHaveLength(2);
+  expect(await first.last().bytes.text()).toBe('the words of c.txt');
+  expect(draftIds()).toEqual([]);
+});
+
+test('a chat deleted in another tab gets no draft again', async () => {
+  const first = openPage();
+  await first.add('7', 'a.txt');
+  const second = openPage();
+  second.uploads.endFor('7');
+  second.drafts.clear('7');
+  const heard = vi.fn(() => states(first.uploads));
+  first.uploads.follow('7', heard);
+  await first.last().answer(there('1'));
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  expect(heard).toHaveBeenCalledOnce();
+  expect(heard).toHaveReturnedWith([]);
+});
+
+test.each([
+  { answer: refused(415, 'Only pictures can be sent'), timesTold: 0 },
+  { answer: loginEnded, timesTold: 1 },
+])('a failure of a file removed in another tab has no row: $timesTold', async (given) => {
+  const first = openPage();
+  await first.add('7', 'a.txt');
+  const second = openPage();
+  second.uploads.remove('7', keyOfRow(second.uploads, 'a.txt'));
+  await first.last().answer(given.answer);
+  expect(first.uploads.rows('7')).toEqual([]);
+  expect(first.onLoginEnded).toHaveBeenCalledTimes(given.timesTold);
 });
 
 test('a full storage keeps the rows for as long as the page', async () => {
@@ -649,6 +776,12 @@ test('a file asked for twice goes up once', async () => {
   await last().answer(there('2'));
   expect(sent).toHaveLength(1);
   expect(draftIds()).toEqual(['2']);
+
+  // The file has its new id, so the old one asks for nothing.
+  uploads.addAgain('7', [sentFile('1', 'a.txt')], true);
+  expect(uploads.rows('7')).toEqual([]);
+  await settle();
+  expect(sent).toHaveLength(1);
 });
 
 test('a file removed while it goes up again leaves the draft and the memory', async () => {
@@ -733,7 +866,9 @@ test("the new chat's files go with the chat it makes", async () => {
 });
 
 test("a deleted chat's uploads end", async () => {
-  const { uploads, sent, last, add } = openPage();
+  const { uploads, prepare, sent, last, add } = openPage();
+  const drawing = document.createElement('canvas');
+  prepare.mockResolvedValueOnce({ ok: true, bytes: new Blob(), name: 'there.txt', drawing });
   await add('7', 'there.txt');
   await last().answer(there('1'));
   await add('7', 'a.txt', 'b.txt');
@@ -746,6 +881,7 @@ test("a deleted chat's uploads end", async () => {
   expect(sent[1]?.isOver).toBe(true);
   expect(uploads.rows('7')).toEqual([]);
   expect(uploads.keyOf('1')).toBe('1');
+  expect(uploads.drawingOf('1')).toBeUndefined();
   expect(storedNames()).toEqual(['8 c.txt']);
   await settle();
   expect(sent).toHaveLength(3);

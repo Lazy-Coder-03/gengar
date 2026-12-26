@@ -1,4 +1,4 @@
-import { withFile, withFileAgain, withoutFile } from './drafts.ts';
+import { isFileName, withFile, withFileAgain, withoutFile } from './drafts.ts';
 import { cleanName } from './file-words.ts';
 import { type Prepared, preparedFile } from './picture.ts';
 import type { Api, ChosenFile, Drafts, Failure, SentFile } from './types.ts';
@@ -10,6 +10,7 @@ const NO_SUCH_FILE = 'This file does not exist'; // the server's own sentence
 const NO_ANSWER = 'No answer from the server.';
 const DID_NOT_ARRIVE = 'Did not arrive. Choose it again.';
 const NO_LONGER_THERE = 'No longer on the server. Choose it again.';
+const UNREADABLE = 'This file cannot be read.';
 
 type UploadsOptions = {
   api: Pick<Api, 'uploadFile' | 'readFile'>;
@@ -52,6 +53,7 @@ type Upload = {
   replaces?: boolean;
   bytes?: Blob; // what goes up, once it is known
   end?(): void; // while it is on its way
+  isNameStored?: boolean;
   isFromAnotherPage?: boolean; // only its name is known
 };
 
@@ -80,6 +82,10 @@ export function createUploads({
     for (const listener of [...(followers.get(chatKey) ?? [])]) listener();
   }
 
+  function tellEach(chatKeys: string[]) {
+    for (const chatKey of new Set(chatKeys)) tell(chatKey);
+  }
+
   function change(upload: Upload, changes: Partial<ChosenFile>) {
     // What was begun for it may end after it was removed.
     if (isDropped(upload)) return;
@@ -106,11 +112,30 @@ export function createUploads({
     upload.end?.();
   }
 
+  /** Its row, or its whole chat, may have been removed in another tab, which shares the draft. */
+  function dropIfRemovedElsewhere(upload: Upload) {
+    if (!upload.isNameStored || isDropped(upload)) return;
+    if (storedNames().some(({ key }) => key === upload.row.key)) return;
+    drop(upload);
+    tell(upload.chatKey);
+  }
+
+  /**
+   * Takes out the rows from other pages whose name is no longer stored under their chat, and
+   * returns the keys of those chats.
+   */
+  function dropStaleRows(stored: StoredName[]): string[] {
+    const stale = uploads.filter((upload) => isStale(upload, stored));
+    uploads = uploads.filter((upload) => !stale.includes(upload));
+    return stale.map(({ chatKey }) => chatKey);
+  }
+
   function start(chatKey: string, added: Upload[]) {
     if (added.length === 0) return;
     // A file that replaces another is not lost with the page: the draft still names the old one.
     const named = added.filter(({ replaces }) => !replaces);
-    storeNames([...storedNames(), ...named.map(storedNameOf)]);
+    const isNameStored = storeNames([...storedNames(), ...named.map(storedNameOf)]);
+    for (const each of named) each.isNameStored = isNameStored;
     uploads = [...uploads, ...added];
     queue = [...queue, ...added];
     tell(chatKey);
@@ -121,12 +146,20 @@ export function createUploads({
   async function workThroughQueue() {
     if (isWorking) return;
     isWorking = true;
-    for (let next = queue.shift(); next; next = queue.shift()) await upload(next);
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      try {
+        await upload(next);
+      } catch {
+        // Every known failure has its row by now. Any other must not hold back the files that wait.
+        fail(next, UNREADABLE);
+      }
+    }
     isWorking = false;
   }
 
   async function upload(next: Upload) {
     next.bytes ??= await bytesFor(next);
+    dropIfRemovedElsewhere(next);
     if (!next.bytes || isDropped(next)) return;
 
     change(next, { state: 'on-its-way' });
@@ -137,9 +170,9 @@ export function createUploads({
     next.end = end;
     const result = await answer;
     next.end = undefined;
-    if (isDropped(next)) return;
-    if (result.ok) arrive(next, next.bytes, { ...result.value, name: next.row.name });
-    else handleFailure(next, result.failure);
+    dropIfRemovedElsewhere(next);
+    if (!result.ok) handleFailure(next, result.failure);
+    else if (!isDropped(next)) arrive(next, next.bytes, { ...result.value, name: next.row.name });
   }
 
   /** Nothing when there are none to upload, which the row then says. */
@@ -224,7 +257,10 @@ export function createUploads({
 
     addAgain(chatKey, files, replaces) {
       const added: Upload[] = [];
+      const draftIds = drafts.read(chatKey).files?.map(({ id }) => id) ?? [];
       for (const file of files) {
+        // It has been replaced or removed already.
+        if (replaces && !draftIds.includes(file.id)) continue;
         const key = replaces ? keyOf(file.id) : crypto.randomUUID();
         // Two visits of a chat may both hear that the server no longer has the file.
         if (find(chatKey, key)) continue;
@@ -260,24 +296,26 @@ export function createUploads({
     },
 
     look(chatKey) {
-      const stored = storedNames().filter((name) => name.chatKey === chatKey);
-      const storedKeys = new Set(stored.map(({ key }) => key));
-      const left = uploads.filter(({ chatKey: otherKey, row, isFromAnotherPage }) => {
-        return otherKey !== chatKey || !isFromAnotherPage || storedKeys.has(row.key);
+      const stored = storedNames();
+      const changedChats = dropStaleRows(stored);
+      const found = stored.filter((name) => {
+        return name.chatKey === chatKey && !uploads.some(({ row }) => row.key === name.key);
       });
-      const found = stored.filter(({ key }) => !uploads.some(({ row }) => row.key === key));
-      if (found.length === 0 && left.length === uploads.length) return;
-      uploads = [...left, ...found.map(fromAnotherPage)];
-      tell(chatKey);
+      uploads = [...uploads, ...found.map(fromAnotherPage)];
+      if (found.length > 0) changedChats.push(chatKey);
+      tellEach(changedChats);
     },
 
     follow(chatKey, listener) {
       const listeners = followers.get(chatKey) ?? new Set();
-      followers.set(chatKey, listeners.add(listener));
+      listeners.add(listener);
+      followers.set(chatKey, listeners);
       return () => listeners.delete(listener);
     },
 
     moveNewTo(chatId) {
+      // Another page may have moved its names to a chat made there.
+      const changedChats = dropStaleRows(storedNames());
       const moved = uploads.filter(({ chatKey }) => chatKey === NEW_CHAT);
       for (const each of moved) each.chatKey = chatId;
       for (const held of heldFiles.values()) {
@@ -290,9 +328,8 @@ export function createUploads({
           movedKeys.has(name.key) ? { ...name, chatKey: chatId } : name,
         ),
       );
-      if (moved.length === 0) return;
-      tell(NEW_CHAT);
-      tell(chatId);
+      if (moved.length > 0) changedChats.push(NEW_CHAT, chatId);
+      tellEach(changedChats);
     },
 
     endFor(chatId) {
@@ -301,7 +338,9 @@ export function createUploads({
       // Another tab may have stored more of them.
       storeNames(storedNames().filter(({ chatKey }) => chatKey !== chatId));
       for (const [fileId, held] of heldFiles) {
-        if (held.chatKey === chatId) heldFiles.delete(fileId);
+        if (held.chatKey !== chatId) continue;
+        heldFiles.delete(fileId);
+        drawings.delete(fileId);
       }
       if (ended.length > 0) tell(chatId);
     },
@@ -333,6 +372,11 @@ function fromAnotherPage({ chatKey, key, name }: StoredName): Upload {
   return { chatKey, row, isFromAnotherPage: true };
 }
 
+function isStale({ chatKey, row, isFromAnotherPage }: Upload, stored: StoredName[]): boolean {
+  if (!isFromAnotherPage) return false;
+  return !stored.some((name) => name.key === row.key && name.chatKey === chatKey);
+}
+
 function storedNameOf({ chatKey, row }: Upload): StoredName {
   return { chatKey, key: row.key, name: row.name };
 }
@@ -345,23 +389,29 @@ function storedNames(): StoredName[] {
     // The browser refuses its storage altogether, or something else than this page wrote it.
     return [];
   }
-  return Array.isArray(stored) ? stored.filter(isStoredName) : [];
+  if (!Array.isArray(stored)) return [];
+  const names = stored.filter(isStoredName);
+  return names.filter(({ key }, index) => names.findIndex((name) => name.key === key) === index);
 }
 
 function isStoredName(value: unknown): value is StoredName {
   const { chatKey, key, name } = (value ?? {}) as Record<string, unknown>;
-  return typeof chatKey === 'string' && typeof key === 'string' && typeof name === 'string';
+  if (typeof chatKey !== 'string' || typeof key !== 'string') return false;
+  return typeof name === 'string' && isFileName(name);
 }
 
 function dropStoredName(key: string) {
   storeNames(storedNames().filter((name) => name.key !== key));
 }
 
-function storeNames(names: StoredName[]) {
+/** False when the storage refuses. */
+function storeNames(names: StoredName[]): boolean {
   try {
     if (names.length === 0) localStorage.removeItem(STORED_NAMES);
     else localStorage.setItem(STORED_NAMES, JSON.stringify(names));
+    return true;
   } catch {
     // The storage is full or turned off. The rows then last as long as the page, as a draft does.
+    return false;
   }
 }

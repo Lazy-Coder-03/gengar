@@ -319,7 +319,7 @@ function isSentFile(value: unknown): value is SentFile {
   return typeof mediaType === 'string' && Number.isFinite(sizeBytes);
 }
 
-function isFileName(name: string) {
+export function isFileName(name: string) {
   const characters = [...name];
   if (characters.length === 0 || characters.length > 255) return false;
   return characters.every((character) => character > '\u001f' && character !== '\u007f');
