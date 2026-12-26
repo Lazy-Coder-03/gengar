@@ -41,6 +41,7 @@ type PageProps = {
   canClose?: boolean;
   hasOpener?: boolean;
   staysOpen?: boolean;
+  isQuestion?: boolean;
 };
 
 // The dialog is taken away as it closes when `isTakenAway` is set, and else stays in the page.
@@ -48,6 +49,7 @@ function Page({
   canClose,
   hasOpener = true,
   staysOpen = false,
+  isQuestion = true,
   isTakenAway = false,
 }: PageProps & { isTakenAway?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -71,7 +73,7 @@ function Page({
         <ChatDialog
           open={open}
           label="Kite plans"
-          role="alertdialog"
+          role={isQuestion ? 'alertdialog' : undefined}
           describedBy="what-goes"
           canClose={canClose}
           focusAfterClose={() => screen.queryByRole('textbox', { name: 'Field' })}
@@ -449,6 +451,14 @@ test.each([200, 400, 600])('taps %d ms apart that began before it answer nothing
 test('a tap at another place than the one that opened it counts after 400 ms', () => {
   render(<Page />, { wrapper: StrictMode });
   tapAt(button('Open'), 100);
+  pass(400);
+  tapAt(button('Inside'), 300);
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('in a sheet a tap at the place of the one that opened it counts after 400 ms', () => {
+  render(<Page isQuestion={false} />, { wrapper: StrictMode });
+  tapAt(button('Open'), 300);
   pass(400);
   tapAt(button('Inside'), 300);
   expect(onPress).toHaveBeenCalledTimes(1);

@@ -5988,7 +5988,10 @@ test.each(['at the choice', 'at Send'])(
   },
 );
 
-test('an Undo answered behind the question: the gone chat is announced', async () => {
+test.each([
+  ['a model', () => pressInSheet('Opus')],
+  ['a clear', () => enterCommand('/clear')],
+])('an Undo answered behind the question of %s: the gone chat is announced', async (_, ask) => {
   holdClock();
   chatsHold(84_000);
   await openPage('/chats/1');
@@ -5996,7 +5999,7 @@ test('an Undo answered behind the question: the gone chat is announced', async (
   await passTime();
   const answerUndo = holdPutBack();
   await press(undoButton());
-  await pressInSheet('Opus');
+  await ask();
   expect(modelQuestion()).not.toBeNull();
   const heard = followStatusLine();
   deleteElsewhere([kite]);
