@@ -6439,6 +6439,8 @@ test.each([noConnection, refused(502, 'Bad gateway'), refused(404, 'Not found'),
     // A read that finds the message tells it no second time.
     await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
     expect(chat.onChoiceSpent).toHaveBeenCalledTimes(1);
+    expect(chat.now).toMatchObject({ text: '', notice: undefined });
+    expect(server.sendMessage.ask).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -6981,6 +6983,7 @@ test('a lost clear, the tab hidden and shown', async () => {
     text: '',
     sentCount: 1,
   });
+  expect(chat.onChatListChanged).not.toHaveBeenCalled();
   await wait(60_000);
   expect(server.readChat.ask).toHaveBeenCalledTimes(3);
   expect(server.clearChat.ask).toHaveBeenCalledTimes(1);
@@ -7063,23 +7066,44 @@ test("another device's reply is not the compaction", async () => {
   expect(chat.now).toMatchObject({ phase: 'running', notice: { text: COMPACT_LOST } });
 });
 
-test('a reply to a command allowed here is not the compaction', async () => {
-  const waiting = chatWith(explained('5'));
-  const chat = await openLoaded('7', waiting);
+test.each(['here, and answered', 'here, without an answer yet', 'on another device'])(
+  'a reply to a command allowed %s is not the compaction',
+  async (where) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.compact();
+    await server.compactChat.answer(noConnection);
+    if (where !== 'on another device') await chat.decide('5', 'allow');
+    if (where === 'here, and answered') {
+      await server.decideCommand.answer(ok('6'));
+      // The look for the act gave way to the read after the decision.
+      await server.readChat.answer(noConnection);
+    }
+    const allowed = chatWith(explained('5', 'allowed'));
+    await server.readChat.answer(ok([...allowed, reply('6', '', 'running')]));
+    expect(chat.now).toMatchObject({
+      phase: 'running',
+      text: '/compact',
+      notice: { text: COMPACT_LOST },
+    });
+  },
+);
+
+test('a compaction is found by its step also when a command was allowed since', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
   await chat.compact();
   await server.compactChat.answer(noConnection);
-  await chat.decide('5', 'allow');
-  await server.decideCommand.answer(ok('6'));
-  // The look for the act gave way to the read after the decision.
-  await server.readChat.answer(noConnection);
-  const allowed = chatWith(explained('5', 'allowed'));
-  await server.readChat.answer(ok([...allowed, reply('6', '', 'running')]));
-  expect(chat.now).toMatchObject({ phase: 'running', notice: { text: COMPACT_LOST } });
+  const allowed = chatWith(explained('5', 'used'));
+  await server.readChat.answer(ok([...allowed, compaction('done'), reply('6', '', 'running')]));
+  expect(chat.now).toMatchObject({ notice: undefined, announcement: 'Chat compacted' });
 });
 
 test('a lost compaction found running is followed', async () => {
-  const chat = await openWithLostAct('compact');
-  await server.readChat.answer(ok([...talk, compaction('running')]));
+  // No command was allowed since the press, so the reply that runs is the compaction.
+  const waiting = chatWith(explained('5', 'used'), explained('6'));
+  const chat = await openLoaded('7', waiting);
+  await chat.compact();
+  await server.compactChat.answer(noConnection);
+  await server.readChat.answer(ok([...waiting, compaction('running')]));
   expect(chat.now).toMatchObject({
     phase: 'running',
     announcement: 'Replying',
@@ -7089,6 +7113,7 @@ test('a lost compaction found running is followed', async () => {
     sentCount: 1,
   });
   expect(stream().replyId).toBe('3');
+  expect(chat.onChatListChanged).toHaveBeenCalledTimes(1);
 });
 
 test.each([
@@ -7100,6 +7125,7 @@ test.each([
   const later = [sent('5', 'Rice?'), reply('6', 'Fry it.', 'done')];
   await server.readChat.answer(ok([...talk, compaction(status), ...later]));
   expect(chat.now).toMatchObject({ announcement, notice: undefined, text: '', phase: 'idle' });
+  expect(chat.onChatListChanged).toHaveBeenCalledTimes(1);
 });
 
 test('an ended reply to a command allowed elsewhere is not the compaction', async () => {

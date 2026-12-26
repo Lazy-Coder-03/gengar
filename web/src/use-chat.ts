@@ -5,7 +5,7 @@ import { cardKind, hasWords, waitingCommands } from './command-card-state.ts';
 import { joinDrafts, withoutArrived, withoutChoice } from './drafts.ts';
 import { createExplanationLine, type ExplanationLine } from './explanation-line.ts';
 import { isSameChoice } from './model-choice.ts';
-import { isCompaction as isCompactionStep } from './reply-parts.ts';
+import { isCompaction } from './reply-parts.ts';
 import { createStepExplanations, type StepExplanations } from './step-explanations.ts';
 import type {
   Answer,
@@ -110,6 +110,7 @@ type ActName = 'clear' | 'compact';
 type LostAct = {
   name: ActName;
   lastMessageId: string; // the newest one known at the press
+  waitingCommandIds: string[]; // at the press
   failure: Failure;
   // The time of one more look, once a read did not show the act. Unknown until then.
   lookAgainAt?: number;
@@ -139,8 +140,6 @@ type KeptOutsideVisits = {
   sentDecisions: SentDecisions;
   lostDecisions: LostDecisions;
   lostActs: LostActs;
-  // Replies to commands allowed in this page. Like a compaction they answer no message.
-  allowedReplyIds: Set<string>;
   explanationLine: ExplanationLine;
   stepExplanations: StepExplanations;
 };
@@ -195,7 +194,6 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   const [sentDecisions] = useState<SentDecisions>(() => new Map());
   const [lostDecisions] = useState<LostDecisions>(() => new Map());
   const [lostActs] = useState<LostActs>(() => new Map());
-  const [allowedReplyIds] = useState(() => new Set<string>());
   const [explanationLine] = useState(() =>
     createExplanationLine((commandId) => latestOptions.current.api.explainCommand(commandId)),
   );
@@ -206,7 +204,6 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     sentDecisions,
     lostDecisions,
     lostActs,
-    allowedReplyIds,
     explanationLine,
     stepExplanations,
   };
@@ -283,7 +280,7 @@ function createChatVisit(
   countSent: () => void,
   kept: KeptOutsideVisits,
 ) {
-  const { sentDecisions, lostDecisions, lostActs, allowedReplyIds } = kept;
+  const { sentDecisions, lostDecisions, lostActs } = kept;
   const { explanationLine, stepExplanations } = kept;
   const { api, drafts } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
@@ -803,6 +800,7 @@ function createChatVisit(
 
     cancelLoad();
     if (lostActs.get(chatId)?.name !== name) endLostAct();
+    const waitingCommandIds = waitingCommands(screen.messages).map(({ id }) => id);
     // Emptied, so that the same words are announced anew.
     change({ phase: 'sending', notice: undefined, announcement: '' });
     const answer: Answer<string | undefined> =
@@ -814,8 +812,10 @@ function createChatVisit(
     }
     change({ phase: 'idle' });
     if (isOnScreen) takeMissedChangeOver();
-    if (!answer.ok) handleActFailed({ name, lastMessageId: newest.id, failure: answer.failure });
-    else if (answer.value === undefined) handleCleared();
+    if (!answer.ok) {
+      const { failure } = answer;
+      handleActFailed({ name, lastMessageId: newest.id, waitingCommandIds, failure });
+    } else if (answer.value === undefined) handleCleared();
     else handleCompactionStarted(answer.value);
   }
 
@@ -871,7 +871,7 @@ function createChatVisit(
   function settleLostAct(messages: ChatMessage[]): string[] {
     const act = lostActs.get(chatId);
     if (!act) return [];
-    const done = messageOfAct(act, messages, allowedReplyIds);
+    const done = messageOfAct(act, messages);
     if (done) {
       endLostAct();
       const notice = screen.notice === notDoneNotice ? undefined : screen.notice;
@@ -879,6 +879,8 @@ function createChatVisit(
       takeNameOutOfBox(act.name);
       countSent();
       if (act.name === 'clear') return [CLEARED];
+      // A compaction takes the chat out of the archive.
+      latestOptions.current.onChatListChanged?.();
       return done.status === 'running' ? [] : [endAnnouncement(done.status, done)];
     }
     if (act.lookAgainAt === undefined) {
@@ -987,7 +989,6 @@ function createChatVisit(
     }
     if (waitsForRead) latestOptions.current.onAlwaysAllowed?.();
     answeredDecisions.set(commandId, { decision, answer });
-    if (answer.ok && answer.value !== undefined) allowedReplyIds.add(answer.value);
     if (!isHeardOrGone && mayStillBeStored(answer)) noteLost(commandId, decision);
     // Coming back reads the chat, because the command still waits in what was shown last.
     if (!isOnScreen) return;
@@ -1720,17 +1721,22 @@ function mayActBeDone(failure: Failure) {
 }
 
 /** The marker of the clear or the reply of the compaction, among the messages since the press. */
-function messageOfAct(act: LostAct, messages: ChatMessage[], allowedReplyIds: Set<string>) {
+function messageOfAct(act: LostAct, messages: ChatMessage[]) {
   const lastKnown = messages.findIndex(({ id }) => id === act.lastMessageId);
+  // The reply to a command allowed since, here or on another device, answers no message either.
+  const wasAllowed = (command: Command) =>
+    act.waitingCommandIds.includes(command.id) && isAllowed(command);
+  const hasAllowed = messages.some(({ commands }) => commands.some(wasAllowed));
   return messages.find((message, at) => {
     if (at <= lastKnown) return false;
     if (act.name === 'clear') return message.role === 'clear';
-    return isCompaction(message, messages[at - 1]) && !allowedReplyIds.has(message.id);
+    if (hasAllowed && !hasCompacted(message)) return false;
+    return isCompactionReply(message, messages[at - 1]);
   });
 }
 
-/** It answers no message, as a reply to an allowed command, which writes or runs something. */
-function isCompaction(message: ChatMessage, previous: ChatMessage | undefined) {
+/** It answers no message, and once it has ended it holds nothing but its step. */
+function isCompactionReply(message: ChatMessage, previous: ChatMessage | undefined) {
   if (message.role !== 'assistant' || previous?.role === 'user') return false;
   if (message.status === 'running' || hasCompacted(message)) return true;
   // One that was stopped or failed has nothing to show.
@@ -1739,7 +1745,7 @@ function isCompaction(message: ChatMessage, previous: ChatMessage | undefined) {
 
 /** The server ends a compaction as done only with its step, and one never has a text. */
 function hasCompacted({ text, toolCalls }: Pick<ShownMessage, 'text' | 'toolCalls'>) {
-  return text === '' && toolCalls.length > 0 && toolCalls.every(isCompactionStep);
+  return text === '' && toolCalls.length > 0 && toolCalls.every(isCompaction);
 }
 
 /** The message is the draft itself, or one of its parts. */
