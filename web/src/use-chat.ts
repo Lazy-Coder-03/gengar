@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isChatGone } from './api.ts';
+import { type ChatFigures, chatFiguresFrom } from './chat-figures.ts';
 import { cardKind, hasWords, waitingCommands } from './command-card-state.ts';
 import { joinDrafts, withoutArrived } from './drafts.ts';
 import { createExplanationLine, type ExplanationLine } from './explanation-line.ts';
@@ -119,6 +120,8 @@ type Screen = {
   // By command id, from the press until a read shows what came of it.
   decisions: Record<string, Decision>;
   commandNotices: Record<string, string>;
+  // Of the last read, and the same object until the next one. An opened chat has none before it.
+  figures: ChatFigures | undefined;
 };
 
 type ChatVisit = ReturnType<typeof createChatVisit>;
@@ -232,6 +235,7 @@ function createChatVisit(
     commandRead: 'none',
     decisions: {},
     commandNotices: {},
+    figures: openedChatId === undefined ? chatFiguresFrom([]) : undefined,
   };
   let isOnScreen = false;
   let showChange = () => {};
@@ -269,7 +273,7 @@ function createChatVisit(
   let letStepExplanationsGo = () => {};
   let explanationAnnouncedTimer: ReturnType<typeof setTimeout> | undefined;
   const announcedCommandIds = new Set<string>();
-  // The last reply whose end was read again to see whether it used an allowed command.
+  // The last reply whose end was followed by a read of the chat.
   let replyIdReadAtEnd: string | undefined;
   noteTried();
   waitForSentDecisions();
@@ -379,10 +383,9 @@ function createChatVisit(
   }
 
   // Another tab or device may have decided a command, or put its text on the list of always allowed
-  // ones or taken it off, and no event tells of that.
+  // ones or taken it off, or sent a message with another model, and no event tells of that.
   function handleVisibility() {
-    if (document.visibilityState !== 'visible') return;
-    if (hasCommand(screen.messages)) readAgain();
+    if (document.visibilityState === 'visible') readAgain();
   }
 
   function readNewCommand() {
@@ -487,6 +490,7 @@ function createChatVisit(
   }
 
   function showLoaded(loadedChatId: string, readMessages: ChatMessage[]) {
+    change({ figures: chatFiguresFrom(readMessages) });
     const messages = explanationLine.withTexts(readMessages);
     mayMissChange = false;
     isTextClearedElsewhere = false;
@@ -606,14 +610,15 @@ function createChatVisit(
       notice: withoutStopNotice(),
       announcement: endAnnouncement(status),
     });
-    // Once for each reply: one whose end was not saved is followed again by the read, and ends again.
-    if (mayUseCommand() && replyIdReadAtEnd !== replyId) {
+    // No event tells what the reply cost, or whether it used an allowed command. Once for each reply:
+    // one whose end was not saved is followed again by the read, and ends again.
+    if (replyIdReadAtEnd !== replyId) {
       replyIdReadAtEnd = replyId;
       mayMissChange = true;
     }
-    if (mayMissChange) load();
     // A delete stops the reply before it removes the chat, so a read at once may still find it.
     if (status === 'stopped' && replyIdStoppedHere !== replyId) loadLater();
+    else if (mayMissChange) load();
   }
 
   function handleConnection(isConnected: boolean) {
