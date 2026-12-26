@@ -334,4 +334,23 @@ test('the first row that stays, and any closing above it, have no gap above', ()
   expect(document.querySelectorAll('[data-first]')).toHaveLength(3);
   closeRows();
   expect(first()).toEqual([true, false]);
+  // With none that stays, the closing rows close without their gaps.
+  change([]);
+  expect(first()).toEqual([true, true]);
+});
+
+test('the ring goes along to Remove only where Try again showed it', () => {
+  const { change } = renderFiles([failed('a', { canTryAgain: true })]);
+  const tryAgain = screen.getByRole('button', { name: 'Try file 1 again, a.jpg' });
+  tryAgain.focus();
+  vi.spyOn(tryAgain, 'matches').mockReturnValue(true);
+  const focus = vi.spyOn(remove(1, 'a.jpg'), 'focus');
+  change([chosen('a')]);
+  expect(focus).toHaveBeenCalledWith({ focusVisible: true });
+});
+
+test('a Try again that goes without the focus moves no focus', () => {
+  const { change } = renderFiles([failed('a', { canTryAgain: true })]);
+  change([chosen('a')]);
+  expect(document.activeElement).toBe(document.body);
 });
