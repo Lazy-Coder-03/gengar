@@ -42,10 +42,13 @@ test('a chat of a file alone is listed by its start, and its question fits', asy
   await page.goto(`/chats/${id}`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
   await expect(page).toHaveTitle(`${name} – Gengar`);
+  // The list is the drawer on a phone and the column on a desktop.
+  let list = page.locator('.frame-column');
   if (test.info().project.name === 'phone') {
     await page.getByRole('button', { name: 'Open the chat list' }).click();
+    list = page.getByRole('dialog', { name: 'Chat list' });
   }
-  await expect(page.locator(`a[href="/chats/${id}"] bdi`)).toHaveText(name);
+  await expect(list.locator(`a[href="/chats/${id}"] bdi`)).toHaveText(name);
 
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto(`/chats/${id}`);
