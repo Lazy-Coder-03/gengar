@@ -524,7 +524,10 @@ databaseTest('an empty chat did not begin with files', async () => {
 
 databaseTest('blanks without a file', async () => {
   const chatId = await store.createChat();
-  await startReplyIn(chatId, '  ');
+  await store.finishReply({ replyId: await startReplyIn(chatId, '  '), status: 'done' });
+  expect(await beganWithFilesAlone(chatId)).toBe(false);
+  // Nor does a file that a later message has.
+  await sendFiles(chatId, [await saveTestFile('list.txt', 'text/plain', 'Beans')]);
   expect(await beganWithFilesAlone(chatId)).toBe(false);
 });
 
