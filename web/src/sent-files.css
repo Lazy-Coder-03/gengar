@@ -1,0 +1,124 @@
+/* In pixels, because a picture does not need to grow with the text. The message can be narrower. */
+.sent-files {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8);
+  width: 240px;
+  max-width: 100%;
+  margin: 0;
+  /* With the message's own padding, a picture is as far from its upper edge as from its sides. */
+  padding: var(--space-4) 0 0;
+  /* Safari tells a screen reader of no list where this is `none`. */
+  list-style-type: "";
+}
+
+/* As large before the picture is there as after, so nothing in the chat moves. */
+.sent-files-room {
+  position: relative;
+  aspect-ratio: 1;
+}
+
+.sent-files-room[data-alone] {
+  grid-column: 1 / -1;
+  aspect-ratio: 4 / 3;
+}
+
+.sent-files-room:has(> [data-waiting], > .sent-files-failed) {
+  border-radius: var(--radius-4);
+  background: var(--color-selected);
+}
+
+/* Whole, at the upper left, and never larger than it is. */
+.sent-files-picture {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-4);
+  transition: opacity var(--motion-feedback);
+}
+
+.sent-files-picture[data-waiting] {
+  opacity: 0;
+}
+
+.sent-files-failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.sent-files-row {
+  grid-column: 1 / -1;
+}
+
+/* The words start at the message's edge, and the hover colour outside it. */
+.sent-files-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-8);
+  min-height: 3rem;
+  margin: 0 calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-8);
+  color: var(--color-text);
+  text-decoration: none;
+  transition: background-color var(--motion-instant);
+}
+
+/* The message cuts off what lies beyond its edge. So the ring ends 2 px inside it. */
+.sent-files-link:focus-visible {
+  outline-offset: 0;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .sent-files-link:hover {
+    background: var(--color-line);
+  }
+}
+
+.sent-files-link:active {
+  background: var(--color-line);
+}
+
+/* Large text puts Save on a line under them. Marks stacked on a letter of a name would be drawn over
+   the row above it, and a clip on the link would cut off its ring. */
+.sent-files-words {
+  flex: 1 1 7.5rem;
+  min-width: 0;
+  overflow: clip;
+  clip-path: inset(0);
+}
+
+.sent-files-name {
+  display: flex;
+  white-space: pre;
+}
+
+.sent-files-name-start {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sent-files-name-end {
+  flex: none;
+}
+
+.sent-files-size {
+  display: block;
+  color: var(--color-text-muted);
+}
+
+.sent-files-save {
+  flex: none;
+  margin-left: auto;
+  color: var(--color-link);
+  font-weight: 500;
+}

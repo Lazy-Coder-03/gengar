@@ -49,6 +49,7 @@ import {
 import { ModelSheet } from './model-sheet.tsx';
 import { Question } from './question.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
+import { SentFiles } from './sent-files.tsx';
 import { CLEARED_SENTENCE } from './step-words.ts';
 import type {
   Api,
@@ -676,7 +677,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         isLeaving={isLeaving}
       >
         {message.role === 'user' ? (
-          message.text
+          <>
+            {message.files.length > 0 && <SentFiles files={message.files} />}
+            {/* Blanks beside files would show as an empty line. */}
+            {message.text.trim() !== '' && <p className="messages-words">{message.text}</p>}
+          </>
         ) : (
           <Reply
             message={message}

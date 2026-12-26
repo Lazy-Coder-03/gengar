@@ -291,6 +291,32 @@ function shownMessages() {
   return screen.queryAllByRole('article').map((article) => article.textContent);
 }
 
+test('a loaded message shows its files', async () => {
+  const picture = { id: '7', name: 'tree.jpg', mediaType: 'image/jpeg', sizeBytes: 2_100_000 };
+  const offer = { id: '8', name: 'offer.pdf', mediaType: 'application/pdf', sizeBytes: 1_200_000 };
+  api.readChat.mockResolvedValue(
+    ok([
+      message('user', 'Is this too dear?', { files: [picture, offer] }),
+      message('user', '', { files: [offer] }),
+      message('user', ' \n', { files: [picture] }),
+    ]),
+  );
+  await openPage('/chats/1');
+
+  const [both, fileAlone, pictureAndBlanks] = screen.getAllByRole('article');
+  if (!both || !fileAlone || !pictureAndBlanks) throw new Error('A message is missing');
+  const parts = Array.from(both.children, ({ tagName, textContent }) => [tagName, textContent]);
+  expect(parts).toEqual([
+    ['H2', 'You'],
+    ['UL', 'offer.pdfPDF, 1.2\u00a0MBSave'],
+    ['P', 'Is this too dear?'],
+  ]);
+  expect(within(both).getByRole('list', { name: 'Files' }).children).toHaveLength(2);
+  expect(within(both).getByRole('img', { name: 'Picture tree.jpg' })).toBeTruthy();
+  expect(Array.from(fileAlone.children, ({ tagName }) => tagName)).toEqual(['H2', 'UL']);
+  expect(Array.from(pictureAndBlanks.children, ({ tagName }) => tagName)).toEqual(['H2', 'UL']);
+});
+
 test('a row of the drawer opens its chat and closes the drawer', async () => {
   await openPage('/chats/1');
   expect(title()).toBe('Repot the fern');

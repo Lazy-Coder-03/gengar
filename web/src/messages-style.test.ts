@@ -21,6 +21,11 @@ test('a sent message keeps its line breaks, to the right and at most 85 % wide',
   expect(sent).toContain('overflow-wrap: anywhere;');
 });
 
+test('the words of a sent message stand 8 px under its files, and at its top without', () => {
+  expect(declared('.messages-words')).toBe(' margin: 0; ');
+  expect(declared('.sent-files + .messages-words')).toBe(' margin-top: var(--space-8); ');
+});
+
 // A pasted text can hold them, and a card can stand right above or below the message.
 test('marks stacked on a letter of a sent message stay in its box', () => {
   const sent = declared('.messages-message[data-role="user"]');
