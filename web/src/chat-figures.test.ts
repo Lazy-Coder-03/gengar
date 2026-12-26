@@ -64,6 +64,7 @@ test('the figures of no messages', () => {
     contextUse: undefined,
     holdsNothing: true,
     hasEndedReply: false,
+    hasEndedReplySinceClear: false,
     costUsd: 0,
     hasUnknownCost: false,
     cacheShare: undefined,
@@ -136,6 +137,17 @@ test('an ended reply is one that does not run', () => {
   expect(chatFiguresFrom([asked('1'), failed, cleared('3')]).hasEndedReply).toBe(true);
 });
 
+test('a reply has ended since the last clear', () => {
+  const hasEnded = (...messages: ChatMessage[]) =>
+    chatFiguresFrom(messages).hasEndedReplySinceClear;
+  expect(hasEnded(asked('1'), running('2'))).toBe(false);
+  expect(hasEnded(asked('1'), reply('2'))).toBe(true);
+  expect(hasEnded(asked('1'), reply('2', { status: 'failed', contextUse: null }))).toBe(true);
+  expect(hasEnded(reply('1'), cleared('2'))).toBe(false);
+  expect(hasEnded(reply('1'), cleared('2'), asked('3'), running('4'))).toBe(false);
+  expect(hasEnded(reply('1'), cleared('2'), reply('3'), running('4'))).toBe(true);
+});
+
 test('the cost is the sum over all ended replies, also those before a clear', () => {
   const figures = chatFiguresFrom([
     reply('1', { costUsd: 1 }),
@@ -190,6 +202,7 @@ test('a message without figures', () => {
     contextUse: undefined,
     holdsNothing: false,
     hasEndedReply: true,
+    hasEndedReplySinceClear: true,
     costUsd: undefined,
     hasUnknownCost: true,
     cacheShare: undefined,

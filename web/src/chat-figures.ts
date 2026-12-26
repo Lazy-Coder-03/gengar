@@ -7,6 +7,7 @@ export type ChatFigures = {
   contextUse: ContextUse | undefined;
   holdsNothing: boolean; // the model holds no message of the chat
   hasEndedReply: boolean;
+  hasEndedReplySinceClear: boolean; // and could have told the context use
   costUsd: number | undefined; // of the ended replies since the chat began
   hasUnknownCost: boolean;
   cacheShare: number | undefined; // from 0 to 1
@@ -16,9 +17,8 @@ export type ChatFigures = {
 export function chatFiguresFrom(messages: ChatMessage[]): ChatFigures {
   const lastClear = messages.findLastIndex(({ role }) => role === 'clear');
   const sinceClear = messages.slice(lastClear + 1);
-  const replies = messages.filter(({ role }) => role === 'assistant');
-  const endedReplies = replies.filter(({ status }) => status !== 'running');
-  const newestReply = replies.at(-1);
+  const endedReplies = messages.filter(isEndedReply);
+  const newestReply = messages.findLast(({ role }) => role === 'assistant');
   const newestWithUse = sinceClear.findLast(({ contextUse }) => contextUse);
   return {
     lastAsked: newestReply && knownChoice(newestReply.model, newestReply.effort),
@@ -26,10 +26,15 @@ export function chatFiguresFrom(messages: ChatMessage[]): ChatFigures {
     contextUse: newestWithUse?.contextUse ?? undefined,
     holdsNothing: sinceClear.length === 0,
     hasEndedReply: endedReplies.length > 0,
+    hasEndedReplySinceClear: sinceClear.some(isEndedReply),
     costUsd: costOf(endedReplies),
     hasUnknownCost: endedReplies.some((reply) => !hasCost(reply)),
     cacheShare: cacheShareOf(endedReplies),
   };
+}
+
+function isEndedReply({ role, status }: ChatMessage): boolean {
+  return role === 'assistant' && status !== 'running';
 }
 
 // A reply has a cost once its model has read the chat. One that runs is reading it now.
