@@ -1078,6 +1078,33 @@ test('the words of a first message do not go again after the owner looked into i
   ).toEqual(['send-2']);
 });
 
+test('words do not go again after another tab settled the try they were left of', async () => {
+  createDrafts().write('new', { text: 'Leeks?', files: [five, six] });
+  const first = openPage().openChat();
+  await first.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  // The other tab stands at the new chat too, takes one file out and presses Send.
+  const second = openPage().openChat();
+  await server.readChat.answer(noConnection);
+  await second.remove('list-6.txt');
+  await second.send();
+  // The first tab finds the message, while the read of the second gets no answer.
+  const found = [sent('1', 'Leeks?', 'send-1', [five, six])];
+  await press(() => first.now.readAgain());
+  const [answerSecond] = server.readChat.waiting.splice(0, 1);
+  await server.readChat.answer(ok(found));
+  await act(async () => answerSecond?.(noConnection));
+  await second.remove('list-5.txt');
+  second.goTo('8');
+  second.goTo();
+  await second.send();
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(ok(found));
+  expect(messagesAsked()).toEqual([['Leeks?', 'send-1', ['5', '6']]]);
+  expect(second.now).toMatchObject({ text: '', files: [] });
+});
+
 test('a first message that another tab tried meanwhile is kept as the try from here', async () => {
   const chat = openPage().openChat();
   chat.type('Leeks?');

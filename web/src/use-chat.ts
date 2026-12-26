@@ -1775,6 +1775,7 @@ function createChatVisit(
       // Another tab clears a draft when its message has arrived, and this may be the same one.
       mayMissChange = true;
       saveDraft(draft);
+      keepTriesAgain();
       return;
     }
     const joined = joinDrafts(stored, draft);
@@ -1789,6 +1790,14 @@ function createChatVisit(
     chatId ??= stored.chatId;
     saveDraft({ ...joined, chatId: draft.chatId ?? stored.chatId });
     noteTried();
+  }
+
+  /** Another tab that found a message in the chat has forgotten its try for this tab too. */
+  function keepTriesAgain() {
+    if (chatId === undefined) return;
+    for (const tried of triedMessages.values()) {
+      if (tried.files && tried.choice) drafts.keepMadeChat(chatId, tried);
+    }
   }
 
   /** A new chat on screen tells it by its address instead. */
