@@ -153,6 +153,11 @@ function message(role: ChatMessage['role'], text: string, sendId: string | null)
     createdAt: '2026-01-05T09:30:00.000Z',
     toolCalls: [],
     commands: [],
+    model: null,
+    effort: null,
+    costUsd: null,
+    usage: null,
+    contextUse: null,
   };
 }
 
@@ -287,6 +292,9 @@ function createTab(chatId?: string): Tab {
       archiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
       unarchiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
       deleteChat: () => Promise.reject(new Error('Only the delete question deletes chats')),
+      clearChat: () => Promise.reject(new Error('Only the command list clears a chat')),
+      compactChat: () => Promise.reject(new Error('Only the command list compacts a chat')),
+      readCredit: () => Promise.reject(new Error('Only the context sheet reads the credit')),
       readChat: (id) => ask('read', () => readChat(id)),
       createChat: () => ask('create', createChat),
       sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId), sendId),

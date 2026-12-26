@@ -117,6 +117,9 @@ function fakeApi() {
     archiveChat: vi.fn<Api['archiveChat']>(async () => ok(undefined)),
     unarchiveChat: vi.fn<Api['unarchiveChat']>(async () => ok(undefined)),
     deleteChat: vi.fn<Api['deleteChat']>(async () => ok(undefined)),
+    clearChat: vi.fn<Api['clearChat']>(async () => ok(undefined)),
+    compactChat: vi.fn<Api['compactChat']>(async () => ok('31')),
+    readCredit: vi.fn<Api['readCredit']>(async () => noConnection),
     sendMessage: vi.fn<Api['sendMessage']>(async () => ok('30')),
     stopReply: vi.fn<Api['stopReply']>(async () => ok(undefined)),
     decideCommand: vi.fn<Api['decideCommand']>(async () => ok(undefined)),
@@ -144,7 +147,8 @@ function message(
   const status = role === 'assistant' ? 'done' : null;
   const rest = { status, error: null, lastEventNumber: null, sendId: null, createdAt } as const;
   const none = { toolCalls: [], commands: [] };
-  return { id: `${role} ${text}`, role, text, ...rest, ...none, ...changes };
+  const figures = { model: null, effort: null, costUsd: null, usage: null, contextUse: null };
+  return { id: `${role} ${text}`, role, text, ...rest, ...none, ...figures, ...changes };
 }
 
 function openStream(replyId: string, _after: number, listener: ReplyStreamListener) {

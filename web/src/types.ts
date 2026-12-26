@@ -55,6 +55,33 @@ export type Command = {
 // A command text that runs without asking, in every chat.
 export type AlwaysAllowedCommand = { id: string; command: string; createdAt: string };
 
+export type Model = 'sonnet' | 'opus' | 'haiku' | 'fable';
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type Choice = { model: Model; effort: Effort };
+
+// The three input counts add up to the whole input.
+export type Usage = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+};
+
+// What the model held of a chat when a reply ended.
+export type ContextUse = {
+  tokens: number;
+  limitTokens: number;
+  compactsAtTokens?: number; // missing when it does not compact by itself
+  parts: { name: string; tokens: number }[];
+};
+
+export type Credit = {
+  usedUsd: number;
+  sizeUsd: number;
+  cycleStart: string;
+  cycleEnd: string;
+};
+
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant' | 'clear'; // clear marks where the chat was cleared
@@ -66,6 +93,12 @@ export type ChatMessage = {
   createdAt: string;
   toolCalls: ToolCall[];
   commands: Command[];
+  // Null on a message that is no reply, and on a reply where it is not known.
+  model: Model | null;
+  effort: Effort | null;
+  costUsd: number | null;
+  usage: Usage | null;
+  contextUse: ContextUse | null;
 };
 
 export type Failure =
@@ -86,6 +119,9 @@ export type Api = {
   archiveChat(chatId: string): Promise<Answer<undefined>>;
   unarchiveChat(chatId: string): Promise<Answer<undefined>>;
   deleteChat(chatId: string): Promise<Answer<undefined>>;
+  clearChat(chatId: string): Promise<Answer<undefined>>;
+  compactChat(chatId: string): Promise<Answer<string>>; // the reply id
+  readCredit(): Promise<Answer<Credit>>;
   sendMessage(chatId: string, text: string, sendId: string): Promise<Answer<string>>; // the reply id
   stopReply(replyId: string): Promise<Answer<undefined>>;
   // The id of the reply that an allow started, and nothing for a deny.
@@ -125,6 +161,7 @@ export type OpenReplyStream = (
 export type DraftPart = {
   text: string;
   sendId?: string; // this exact text was tried
+  choice?: Choice; // the model and effort it was tried with
   parts?: DraftPart[]; // the texts of two tabs it was joined from, top to bottom
 };
 
@@ -132,7 +169,7 @@ export type Draft = DraftPart & {
   chatId?: string; // the chat a new chat's first send made
 };
 
-export type TriedText = { text: string; sendId: string };
+export type TriedText = { text: string; sendId: string; choice?: Choice };
 
 // Tells what other tabs do with a draft.
 export type DraftListener = {

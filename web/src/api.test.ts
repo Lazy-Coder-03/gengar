@@ -1,7 +1,13 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createApi, isChatGone } from './api.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
-import type { AlwaysAllowedCommand, ChatMessage, ChatSummary, WholeToolCall } from './types.ts';
+import type {
+  AlwaysAllowedCommand,
+  ChatMessage,
+  ChatSummary,
+  Credit,
+  WholeToolCall,
+} from './types.ts';
 
 const fetchFake = vi.fn<typeof fetch>();
 
@@ -63,6 +69,11 @@ const message: ChatMessage = {
   createdAt: '2026-01-05T09:30:00.000Z',
   toolCalls: [],
   commands: [],
+  model: null,
+  effort: null,
+  costUsd: null,
+  usage: null,
+  contextUse: null,
 };
 
 const routes = [
@@ -491,3 +502,102 @@ test.each(['<h1>Hello</h1>', 'null'])(
     });
   },
 );
+
+const credit: Credit = {
+  usedUsd: 41.2,
+  sizeUsd: 200,
+  cycleStart: '2026-12-01T00:00:00.000Z',
+  cycleEnd: '2027-01-01T00:00:00.000Z',
+};
+
+test('clears a chat', async () => {
+  answerWith(204);
+  expect(await createApi().clearChat('7')).toEqual({ ok: true, value: undefined });
+
+  const { address, options } = sentRequest();
+  expect(address).toBe('/api/chats/7/clear');
+  expect(options?.method).toBe('POST');
+  expect(options?.body).toBeUndefined();
+});
+
+test('a clear that is answered with a body is a refusal', async () => {
+  answerWith(200, { ok: true });
+  expect(await createApi().clearChat('7')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
+test('starts a compaction', async () => {
+  answerWith(202, { replyId: '31' });
+  expect(await createApi().compactChat('7')).toEqual({ ok: true, value: '31' });
+
+  const { address, options } = sentRequest();
+  expect(address).toBe('/api/chats/7/compact');
+  expect(options?.method).toBe('POST');
+  expect(options?.body).toBeUndefined();
+});
+
+test('a compaction without a reply id is a refusal', async () => {
+  answerWith(202, {});
+  expect(await createApi().compactChat('7')).toMatchObject({ ok: false });
+});
+
+test('reads the credit', async () => {
+  answerWith(200, credit);
+  expect(await createApi().readCredit()).toEqual({ ok: true, value: credit });
+
+  const { address, options } = sentRequest();
+  expect(address).toBe('/api/credit');
+  expect(options?.method).toBe('GET');
+});
+
+test.each([
+  ['the used amount is missing', { ...credit, usedUsd: undefined }],
+  ['the used amount is a string', { ...credit, usedUsd: '41.2' }],
+  ['the size is null', { ...credit, sizeUsd: null }],
+  ['the start does not parse', { ...credit, cycleStart: 'soon' }],
+  ['the end is missing', { ...credit, cycleEnd: undefined }],
+  ['the end is a number', { ...credit, cycleEnd: 5 }],
+])('a credit that is no number is refused: %s', async (_case, body) => {
+  answerWith(200, body);
+  expect(await createApi().readCredit()).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
+test('a credit that is no number is refused: an amount past the largest number', async () => {
+  const text = JSON.stringify(credit).replace('41.2', '1e999');
+  fetchFake.mockResolvedValueOnce(new Response(text, { status: 200 }));
+  expect(await createApi().readCredit()).toMatchObject({ ok: false });
+});
+
+describe('a refused clear, compaction and credit', () => {
+  const requests = {
+    clearChat: () => createApi().clearChat('7'),
+    compactChat: () => createApi().compactChat('7'),
+    readCredit: () => createApi().readCredit(),
+  };
+  const names = ['clearChat', 'compactChat', 'readCredit'] as const;
+
+  test.each(names)('%s: 401', async (name) => {
+    answerWith(401, { error: 'Log in' });
+    expect(await requests[name]()).toEqual({ ok: false, failure: { kind: 'login-ended' } });
+  });
+
+  test.each(names)('%s: 402 and 409', async (name) => {
+    for (const status of [402, 409]) {
+      answerWith(status, { error: 'This chat has nothing to compact' });
+      expect(await requests[name]()).toEqual({
+        ok: false,
+        failure: { kind: 'refused', status, sentence: 'This chat has nothing to compact' },
+      });
+    }
+  });
+
+  test.each(names)('%s: no answer', async (name) => {
+    fetchFake.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    expect(await requests[name]()).toEqual({ ok: false, failure: { kind: 'no-connection' } });
+  });
+});

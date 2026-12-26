@@ -1,5 +1,5 @@
 import { allowReloadForLogin } from './login-ended.ts';
-import type { Answer, Api, Failure, WholeToolCall } from './types.ts';
+import type { Answer, Api, Credit, Failure, WholeToolCall } from './types.ts';
 
 const LONGEST_WAIT_MILLISECONDS = 20_000;
 // A small model writes the explanation, and the server makes one at a time.
@@ -15,6 +15,10 @@ export function createApi(): Api {
     archiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/archive`, expectNoBody),
     unarchiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/unarchive`, expectNoBody),
     deleteChat: (chatId) => ask('DELETE', `/api/chats/${chatId}`, expectNoBody),
+    clearChat: (chatId) => ask('POST', `/api/chats/${chatId}/clear`, expectNoBody),
+    compactChat: (chatId) =>
+      ask('POST', `/api/chats/${chatId}/compact`, (text) => promised(text, 'replyId')),
+    readCredit: () => ask('GET', '/api/credit', creditFrom),
     sendMessage: (chatId, text, sendId) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
         text,
@@ -64,6 +68,20 @@ function promised(text: string, field: string) {
 function wholeToolCall(text: string): WholeToolCall {
   promised(text, 'id');
   return JSON.parse(text);
+}
+
+function creditFrom(text: string): Credit {
+  const credit = JSON.parse(text);
+  const { usedUsd, sizeUsd, cycleStart, cycleEnd } = credit;
+  if (!Number.isFinite(usedUsd) || !Number.isFinite(sizeUsd)) {
+    throw new Error('The answer has no amounts');
+  }
+  if (!isDate(cycleStart) || !isDate(cycleEnd)) throw new Error('The answer has no dates');
+  return credit;
+}
+
+function isDate(value: unknown): boolean {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
 }
 
 function askExplanation(address: string): Promise<Answer<string>> {
