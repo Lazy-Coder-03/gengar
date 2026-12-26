@@ -775,6 +775,15 @@ test('a part refused in another tab keeps the choice of the try without an answe
   expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1', choice: OPUS });
 });
 
+test('a part tried in another tab with another choice keeps that one', async () => {
+  const { first } = await openTwoTabs('Leeks?');
+  await send(first, OPUS);
+  const parts = [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'send-1', choice: SONNET }];
+  createDrafts().write('7', { text: 'Rice?\nLeeks?', parts });
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  expect(createDrafts().read('7').parts).toEqual(parts);
+});
+
 test('a part of a first message refused in another tab keeps the choice of the try here', async () => {
   const first = createTab();
   await type(first, 'Leeks?');

@@ -5,6 +5,7 @@ import { cardKind, hasWords, waitingCommands } from './command-card-state.ts';
 import { joinDrafts, withoutArrived, withoutChoice } from './drafts.ts';
 import { createExplanationLine, type ExplanationLine } from './explanation-line.ts';
 import { isSameChoice } from './model-choice.ts';
+import { isCompaction as isCompactionStep } from './reply-parts.ts';
 import { createStepExplanations, type StepExplanations } from './step-explanations.ts';
 import type {
   Answer,
@@ -49,6 +50,25 @@ const MISSING = 'This chat does not exist.';
 const TEXT_GONE = 'The text you had not sent is gone too.';
 const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try again.';
 
+const CLEARED = 'Chat cleared';
+const COMPACTED = 'Chat compacted';
+const ACT_WORDS = {
+  clear: {
+    notDone: 'Not cleared',
+    nothingThere: 'This chat has nothing to clear',
+    unknown: {
+      text: 'It is not known whether the chat was cleared: no connection to the server. This page keeps checking.',
+    },
+  },
+  compact: {
+    notDone: 'Not compacted',
+    nothingThere: 'This chat has nothing to compact',
+    unknown: {
+      text: 'It is not known whether compacting started: no connection to the server. This page keeps checking.',
+    },
+  },
+};
+
 const DECISION_UNKNOWN =
   'No connection to the server. It is not known whether your decision arrived. This page keeps checking.';
 const ALREADY_DECIDED = 'This had already been decided.';
@@ -85,6 +105,20 @@ type ChatOptions = {
   onChoiceSpent?(chatKey: string, choice: Choice): void;
 };
 
+type ActName = 'clear' | 'compact';
+
+type LostAct = {
+  name: ActName;
+  lastMessageId: string; // the newest one known at the press
+  failure: Failure;
+  // The time of one more look, once a read did not show the act. Unknown until then.
+  lookAgainAt?: number;
+};
+
+// By chat id. The answer was lost, while the server may have cleared or compacted the chat, or may
+// still do so. Kept outside the visits, because the owner may leave before a read tells.
+type LostActs = Map<string | undefined, LostAct>;
+
 type DecisionAnswer = Answer<string | undefined>;
 
 // By command id, until the answer, and one for always until a read decides it. Kept outside the
@@ -104,6 +138,9 @@ type LostDecisions = Map<
 type KeptOutsideVisits = {
   sentDecisions: SentDecisions;
   lostDecisions: LostDecisions;
+  lostActs: LostActs;
+  // Replies to commands allowed in this page. Like a compaction they answer no message.
+  allowedReplyIds: Set<string>;
   explanationLine: ExplanationLine;
   stepExplanations: StepExplanations;
 };
@@ -122,6 +159,8 @@ type Screen = {
   text: string;
   phase: LedgePhase;
   notice: Notice | undefined;
+  // An act whose answer was lost, until a read answers. Nothing can be sent meanwhile.
+  unknownAct: ActName | undefined;
   announcement: string;
   // The look for a command the running reply told of, which no load has shown yet.
   commandRead: 'none' | 'reading' | 'failed';
@@ -155,19 +194,29 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
 
   const [sentDecisions] = useState<SentDecisions>(() => new Map());
   const [lostDecisions] = useState<LostDecisions>(() => new Map());
+  const [lostActs] = useState<LostActs>(() => new Map());
+  const [allowedReplyIds] = useState(() => new Set<string>());
   const [explanationLine] = useState(() =>
     createExplanationLine((commandId) => latestOptions.current.api.explainCommand(commandId)),
   );
   const [stepExplanations] = useState(() =>
     createStepExplanations((stepId) => latestOptions.current.api.explainToolCall(stepId)),
   );
-  const kept = { sentDecisions, lostDecisions, explanationLine, stepExplanations };
+  const kept = {
+    sentDecisions,
+    lostDecisions,
+    lostActs,
+    allowedReplyIds,
+    explanationLine,
+    stepExplanations,
+  };
   const createVisit = () => createChatVisit(chatId, latestOptions, countSent, kept);
 
   const [open, setOpen] = useState(() => ({
     chatId,
     visit: createVisit(),
-    // Visits whose message was still on its way when the owner left. Coming back goes on with them.
+    // Visits whose message or act was still on its way when the owner left. Coming back goes on with
+    // them.
     sending: [] as ChatVisit[],
   }));
   // Changed while rendering, so that no chat is ever drawn with the messages of the one before.
@@ -200,11 +249,15 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     chatKey: visit.chatKey,
     canSend: canSend(screen),
     isGone: isGone(screen),
-    notice: tooLongNotice(screen.text) ?? screen.notice,
+    isActUnknown: screen.unknownAct !== undefined,
+    notice: tooLongNotice(screen.text) ?? unknownActNotice(screen) ?? screen.notice,
     sentCount,
     setText: visit.setText,
     send: visit.send,
     stop: visit.stop,
+    clear: visit.clear,
+    compact: visit.compact,
+    followReply: visit.followReply,
     retryLoad: visit.retryLoad,
     readAgain: visit.readAgain,
     dropDeletedChat,
@@ -228,8 +281,10 @@ function createChatVisit(
   openedChatId: string | undefined,
   latestOptions: { readonly current: ChatOptions },
   countSent: () => void,
-  { sentDecisions, lostDecisions, explanationLine, stepExplanations }: KeptOutsideVisits,
+  kept: KeptOutsideVisits,
 ) {
+  const { sentDecisions, lostDecisions, lostActs, allowedReplyIds } = kept;
+  const { explanationLine, stepExplanations } = kept;
   const { api, drafts } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
   // The new chat's text moves to the made chat once that chat holds a message.
@@ -246,6 +301,7 @@ function createChatVisit(
     text: draft.text,
     phase: 'idle',
     notice: undefined,
+    unknownAct: unknownActIn(openedChatId),
     announcement: '',
     commandRead: 'none',
     decisions: {},
@@ -289,6 +345,9 @@ function createChatVisit(
   const answeredDecisions = new Map<string, { decision: Decision; answer: DecisionAnswer }>();
   // The later reads for lost decisions, while the owner is at this chat.
   let laterReadTimers: ReturnType<typeof setTimeout>[] = [];
+  // What was said of the last act that was not done. It goes when a later read shows the act.
+  let notDoneNotice: Notice | undefined;
+  let lookAgainTimer: ReturnType<typeof setTimeout> | undefined;
   let letExplanationsGo = () => {};
   let letStepExplanationsGo = () => {};
   let explanationAnnouncedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -322,6 +381,7 @@ function createChatVisit(
     followDraft();
     document.addEventListener('visibilitychange', handleVisibility);
     setLaterReads();
+    setLookAgain();
     letExplanationsGo = explanationLine.follow(handleExplanation);
     letStepExplanationsGo = stepExplanations.follow(handleStepExplanation);
     // The answer to a message on its way tells more than a load would.
@@ -343,6 +403,7 @@ function createChatVisit(
     cancelLoad();
     stopFollowing();
     clearLaterReads();
+    clearTimeout(lookAgainTimer);
     letExplanationsGo();
     explanationLine.show(chatId, []);
     letStepExplanationsGo();
@@ -374,7 +435,7 @@ function createChatVisit(
     if (thisLoad !== loadNumber) return;
     if (answer.ok) {
       showLoaded(loadedChatId, answer.value);
-      handleCommandsRead(answer.value);
+      handleActsRead(answer.value);
     } else {
       handleNotLoaded(answer.failure);
     }
@@ -443,12 +504,12 @@ function createChatVisit(
     giveUpCommandRead();
     showDecisionsUnknown();
     if (failure.kind === 'login-ended') {
-      keepCheckingDecisions();
+      keepCheckingUnknowns();
       latestOptions.current.onLoginEnded();
       return;
     }
     if (screen.state !== 'failed') loadLater();
-    else keepCheckingDecisions();
+    else keepCheckingUnknowns();
   }
 
   /**
@@ -460,6 +521,7 @@ function createChatVisit(
     // A first message on its way gets the same answer, and needs the chat's id until then.
     if (isNewChat && screen.phase === 'sending' && goneChatId === chatId) return;
     forgetStepsAndCommandsOf(goneChatId);
+    lostActs.delete(goneChatId);
     const texts = [draft.text, drafts.read(goneChatId).text];
     drafts.clear(goneChatId);
     drafts.forgetMadeChat(goneChatId);
@@ -473,6 +535,7 @@ function createChatVisit(
     cancelLoad();
     stopFollowing();
     clearTimeout(takenBackTimer);
+    clearTimeout(lookAgainTimer);
     // Another tab that does not know yet may still write a text.
     letDraftGo();
     const wasLoaded = screen.state === 'loaded';
@@ -490,6 +553,7 @@ function createChatVisit(
       text: '',
       phase: 'idle',
       notice: undefined,
+      unknownAct: undefined,
       connectionLost: false,
       announcement: isNews && !isGoneTold ? sentences.join(' ') : '',
       commandRead: 'none',
@@ -569,7 +633,9 @@ function createChatVisit(
       text: draft.text,
       phase: 'idle',
       notice: hasLastArrived || (hasArrived && draft.text === '') ? undefined : withoutStopNotice(),
-      announcement: wasFollowing ? endAnnouncement(followed?.status) : screen.announcement,
+      announcement: wasFollowing
+        ? endAnnouncement(followed?.status, followed)
+        : screen.announcement,
       commandRead: 'none',
     });
     const running = messages.find(({ status }) => status === 'running');
@@ -618,7 +684,7 @@ function createChatVisit(
       onLoginEnded() {
         cancelLoad();
         giveUpCommandRead();
-        keepCheckingDecisions();
+        keepCheckingUnknowns();
         latestOptions.current.onLoginEnded();
       },
     });
@@ -641,6 +707,7 @@ function createChatVisit(
   function finishReply(replyId: string, { status, error, saved }: ReplyEnd) {
     cancelLoad();
     stopFollowing();
+    const ended = screen.messages.find(({ id }) => id === replyId);
     changeReply(replyId, (reply) => ({
       ...reply,
       status: saved ? status : 'end-not-saved',
@@ -651,7 +718,7 @@ function createChatVisit(
       phase: 'idle',
       connectionLost: false,
       notice: withoutStopNotice(),
-      announcement: endAnnouncement(status),
+      announcement: endAnnouncement(status, ended),
     });
     // No event tells what the reply cost, or whether it used an allowed command. Once for each reply:
     // one whose end was not saved is followed again by the read, and ends again.
@@ -710,6 +777,160 @@ function createChatVisit(
     return screen.notice?.text === NOT_STOPPED ? undefined : screen.notice;
   }
 
+  /** Follows a reply that was started without a message, and does nothing in a chat that is busy. */
+  function followReply(replyId: string) {
+    const canFollow = isOnScreen && screen.state === 'loaded' && screen.phase === 'idle';
+    if (!canFollow || screen.messages.some(({ id }) => id === replyId)) return;
+    change({ messages: [...screen.messages, startedReply(replyId, replyId)] });
+    follow(replyId, 0);
+  }
+
+  // Clearing and compacting
+
+  /** Asks once. Only another press asks again: a clear cannot be undone, and compacting costs. */
+  async function askFor(name: ActName) {
+    const isOpen = screen.state === 'new' || screen.state === 'loaded';
+    if (!isOnScreen || !isOpen || screen.phase === 'sending' || screen.unknownAct) return;
+    if (screen.phase !== 'idle') {
+      change({ notice: refusedActNotice(name, CHAT_BUSY) });
+      return;
+    }
+    const newest = screen.messages.at(-1);
+    if (chatId === undefined || !newest || newest.role === 'clear') {
+      change({ notice: refusedActNotice(name, ACT_WORDS[name].nothingThere) });
+      return;
+    }
+
+    cancelLoad();
+    if (lostActs.get(chatId)?.name !== name) endLostAct();
+    // Emptied, so that the same words are announced anew.
+    change({ phase: 'sending', notice: undefined, announcement: '' });
+    const answer: Answer<string | undefined> =
+      name === 'clear' ? await api.clearChat(chatId) : await api.compactChat(chatId);
+    if (isGone(screen)) return;
+    if (!answer.ok && isChatGone(answer.failure)) {
+      handleChatGone(chatId);
+      return;
+    }
+    change({ phase: 'idle' });
+    if (isOnScreen) takeMissedChangeOver();
+    if (!answer.ok) handleActFailed({ name, lastMessageId: newest.id, failure: answer.failure });
+    else if (answer.value === undefined) handleCleared();
+    else handleCompactionStarted(answer.value);
+  }
+
+  function handleCleared() {
+    endLostAct();
+    // Coming back reads the chat.
+    if (!isOnScreen) return;
+    countSent();
+    change({ announcement: CLEARED });
+    mayMissChange = true;
+    load();
+  }
+
+  function handleCompactionStarted(replyId: string) {
+    endLostAct();
+    latestOptions.current.onChatListChanged?.();
+    if (!isOnScreen) return;
+    countSent();
+    followReply(replyId);
+    if (mayMissChange) load();
+  }
+
+  function handleActFailed(act: LostAct) {
+    const { name, failure } = act;
+    if (mayActBeDone(failure)) {
+      lostActs.set(chatId, act);
+      if (!isOnScreen) return;
+      change({ unknownAct: name });
+      mayMissChange = true;
+      load();
+      return;
+    }
+    putNameInBox(name);
+    if (!isOnScreen) return;
+    if (failure.kind !== 'refused') {
+      giveUpCommandRead();
+      keepCheckingUnknowns();
+      latestOptions.current.onLoginEnded();
+      return;
+    }
+    tellNotDone(refusedActNotice(name, failure.sentence));
+    // Another device has begun a reply or cleared the chat, which only a read shows.
+    if (failure.status === 409) mayMissChange = true;
+    if (mayMissChange) load();
+  }
+
+  function tellNotDone(notice: Notice) {
+    notDoneNotice = notice;
+    change({ notice });
+  }
+
+  /** Ends what a read decides of an act whose answer was lost, and gives the words for one done. */
+  function settleLostAct(messages: ChatMessage[]): string[] {
+    const act = lostActs.get(chatId);
+    if (!act) return [];
+    const done = messageOfAct(act, messages, allowedReplyIds);
+    if (done) {
+      endLostAct();
+      const notice = screen.notice === notDoneNotice ? undefined : screen.notice;
+      change({ unknownAct: undefined, notice });
+      takeNameOutOfBox(act.name);
+      countSent();
+      if (act.name === 'clear') return [CLEARED];
+      return done.status === 'running' ? [] : [endAnnouncement(done.status, done)];
+    }
+    if (act.lookAgainAt === undefined) {
+      // The request may still reach the server, so the next read may show the act.
+      lostActs.set(chatId, { ...act, lookAgainAt: Date.now() + LOAD_AGAIN_MILLISECONDS });
+      setLookAgain();
+      change({ unknownAct: undefined });
+      putNameInBox(act.name);
+      tellNotDone(lostActNotice(act, draft.text === commandText(act.name)));
+    } else if (Date.now() >= act.lookAgainAt) {
+      endLostAct();
+    }
+    return [];
+  }
+
+  function endLostAct() {
+    lostActs.delete(chatId);
+    clearTimeout(lookAgainTimer);
+  }
+
+  /** Once the time has passed, the read on coming back is the one more look. */
+  function setLookAgain() {
+    clearTimeout(lookAgainTimer);
+    const wait = (lostActs.get(chatId)?.lookAgainAt ?? 0) - Date.now();
+    if (wait > 0) lookAgainTimer = setTimeout(readAgain, wait);
+  }
+
+  function unknownActIn(id: string | undefined) {
+    const act = lostActs.get(id);
+    return act?.lookAgainAt === undefined ? act?.name : undefined;
+  }
+
+  /** So that Send tries again. Words that stand in the box stay. */
+  function putNameInBox(name: ActName) {
+    if (draft.text !== '' || drafts.read(draftKey).text !== '') return;
+    saveDraft({ text: commandText(name) });
+    change({ text: draft.text });
+  }
+
+  /** Left there, Send would offer to do it a second time. */
+  function takeNameOutOfBox(name: ActName) {
+    if (draft.text !== commandText(name)) return;
+    const stored = drafts.read(draftKey);
+    // Another tab may have written other words, and the browser did not tell yet.
+    if (stored.text !== draft.text) {
+      takeDraftOver(stored);
+      return;
+    }
+    saveDraft({ text: '' });
+    change({ text: '' });
+  }
+
   // Decisions about commands
 
   /** Sends one press of Allow, Always allow or Deny. Nothing sends it again but another press. */
@@ -766,20 +987,16 @@ function createChatVisit(
     }
     if (waitsForRead) latestOptions.current.onAlwaysAllowed?.();
     answeredDecisions.set(commandId, { decision, answer });
+    if (answer.ok && answer.value !== undefined) allowedReplyIds.add(answer.value);
     if (!isHeardOrGone && mayStillBeStored(answer)) noteLost(commandId, decision);
     // Coming back reads the chat, because the command still waits in what was shown last.
     if (!isOnScreen) return;
-    if (answer.ok && answer.value !== undefined) showAllowedReply(answer.value);
+    if (answer.ok && answer.value !== undefined) {
+      countSent();
+      // Where it does nothing, the read that comes next shows the reply and follows it.
+      followReply(answer.value);
+    }
     readAgain();
-  }
-
-  function showAllowedReply(replyId: string) {
-    countSent();
-    // Otherwise the read that comes next shows the reply and follows it.
-    const canFollow = screen.state === 'loaded' && screen.phase === 'idle';
-    if (!canFollow || screen.messages.some(({ id }) => id === replyId)) return;
-    change({ messages: [...screen.messages, startedReply(replyId, replyId)] });
-    follow(replyId, 0);
   }
 
   function endDecision(commandId: string, notice?: string) {
@@ -788,9 +1005,13 @@ function createChatVisit(
     change({ decisions: without(screen.decisions, commandId), commandNotices });
   }
 
-  /** Only for a read that was asked for after the answers to the decisions. */
-  function handleCommandsRead(messages: ChatMessage[]) {
-    const news = [...settleDecisions(messages), ...newWaitingCommands()];
+  /** Only for a read that was asked for after the answers to the decisions, and to an act. */
+  function handleActsRead(messages: ChatMessage[]) {
+    const news = [
+      ...settleLostAct(messages),
+      ...settleDecisions(messages),
+      ...newWaitingCommands(),
+    ];
     showToLine();
     // One line holds all that a read shows, because a second one would replace the first unheard.
     if (news.length > 0) change({ announcement: news.join('. ') });
@@ -893,9 +1114,9 @@ function createChatVisit(
     }
   }
 
-  /** An ended login stops every other look at the chat, but would leave a decision unknown. */
-  function keepCheckingDecisions() {
-    if (answeredDecisions.size > 0) loadLater();
+  /** An ended login stops every other look at the chat, but would leave a decision or act unknown. */
+  function keepCheckingUnknowns() {
+    if (answeredDecisions.size > 0 || screen.unknownAct) loadLater();
   }
 
   /** No event tells that a reply used an allowed command. */
@@ -1349,7 +1570,7 @@ function createChatVisit(
     if (!isOnScreen || isGone(screen)) return;
     if (failure.kind === 'login-ended') {
       giveUpCommandRead();
-      keepCheckingDecisions();
+      keepCheckingUnknowns();
       latestOptions.current.onLoginEnded();
       return;
     }
@@ -1396,7 +1617,7 @@ function createChatVisit(
     if (answer.ok) {
       showLoaded(sentTo, answer.value);
       if (isOutdated) readAgain();
-      else handleCommandsRead(answer.value);
+      else handleActsRead(answer.value);
     } else {
       handleNotLoaded(answer.failure);
     }
@@ -1417,6 +1638,9 @@ function createChatVisit(
     setText,
     send,
     stop,
+    clear: () => askFor('clear'),
+    compact: () => askFor('compact'),
+    followReply,
     retryLoad,
     readAgain,
     dropDeletedChat,
@@ -1443,8 +1667,10 @@ function isGone({ state }: Screen) {
   return state === 'missing' || state === 'deleted';
 }
 
-function canSend({ state, phase, text }: Screen) {
+function canSend({ state, phase, text, unknownAct }: Screen) {
   if (state !== 'new' && state !== 'loaded') return false;
+  // A message sent now would be told what the chat held, or not, by chance.
+  if (unknownAct) return false;
   return phase === 'idle' && text.trim() !== '' && charactersTooMany(text) === 0;
 }
 
@@ -1464,6 +1690,56 @@ function tooLongNotice(text: string): Notice | undefined {
 
 function refusalNotice(sentence: string): Notice {
   return { text: `Not sent. ${sentence}. Your message is still here.` };
+}
+
+function commandText(name: ActName) {
+  return `/${name}`;
+}
+
+function refusedActNotice(name: ActName, sentence: string): Notice {
+  return { text: `${ACT_WORDS[name].notDone}. ${sentence}.` };
+}
+
+function unknownActNotice({ unknownAct }: Screen): Notice | undefined {
+  return unknownAct && ACT_WORDS[unknownAct].unknown;
+}
+
+/** For an act that a read did not show. With other words in the box Send would send those. */
+function lostActNotice({ name, failure }: LostAct, isNameInBox: boolean): Notice {
+  const hasSentence = failure.kind === 'refused' && failure.status >= 500;
+  const { text } = hasSentence
+    ? refusedActNotice(name, failure.sentence)
+    : { text: `${ACT_WORDS[name].notDone}: no connection to the server.` };
+  return { text: isNameInBox ? `${text} Press Send to try again.` : text };
+}
+
+/** Only a status from 400 to 499 refuses. A gateway's failure may hide an act that was done. */
+function mayActBeDone(failure: Failure) {
+  if (failure.kind !== 'refused') return failure.kind === 'no-connection';
+  return failure.status < 400 || failure.status >= 500;
+}
+
+/** The marker of the clear or the reply of the compaction, among the messages since the press. */
+function messageOfAct(act: LostAct, messages: ChatMessage[], allowedReplyIds: Set<string>) {
+  const lastKnown = messages.findIndex(({ id }) => id === act.lastMessageId);
+  return messages.find((message, at) => {
+    if (at <= lastKnown) return false;
+    if (act.name === 'clear') return message.role === 'clear';
+    return isCompaction(message, messages[at - 1]) && !allowedReplyIds.has(message.id);
+  });
+}
+
+/** It answers no message, as a reply to an allowed command, which writes or runs something. */
+function isCompaction(message: ChatMessage, previous: ChatMessage | undefined) {
+  if (message.role !== 'assistant' || previous?.role === 'user') return false;
+  if (message.status === 'running' || hasCompacted(message)) return true;
+  // One that was stopped or failed has nothing to show.
+  return message.status !== 'done' && message.text === '' && message.toolCalls.length === 0;
+}
+
+/** The server ends a compaction as done only with its step, and one never has a text. */
+function hasCompacted({ text, toolCalls }: Pick<ShownMessage, 'text' | 'toolCalls'>) {
+  return text === '' && toolCalls.length > 0 && toolCalls.every(isCompactionStep);
 }
 
 /** The message is the draft itself, or one of its parts. */
@@ -1595,9 +1871,13 @@ function hasReplyEnded(failure: Failure) {
 }
 
 /** A reply that is gone from its chat has no status, and nothing to tell. */
-function endAnnouncement(status: ReplyStatus | null | undefined) {
+function endAnnouncement(
+  status: ReplyStatus | null | undefined,
+  reply: Pick<ShownMessage, 'text' | 'toolCalls'> | undefined,
+) {
   if (!status) return '';
-  return status === 'done' ? 'Reply finished' : 'Reply stopped';
+  if (status !== 'done') return 'Reply stopped';
+  return reply && hasCompacted(reply) ? COMPACTED : 'Reply finished';
 }
 
 /** A reply is known by the message it answers, which has its sendId before the server answers. */
