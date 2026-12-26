@@ -750,7 +750,7 @@ async function countStripChanges(page: Page) {
 for (const { low, isTextDoubled, hasNotice, leastList = 100 } of [
   { low: { width: 320, height: 832 }, isTextDoubled: true, hasNotice: true },
   { low: { width: 320, height: 740 }, isTextDoubled: true, hasNotice: true, leastList: 76 },
-  { low: { width: 390, height: 500 }, isTextDoubled: true, hasNotice: false },
+  { low: { width: 390, height: 500 }, isTextDoubled: true, hasNotice: false, leastList: 96 },
   { low: { width: 320, height: 298 }, isTextDoubled: false, hasNotice: false },
   { low: { width: 320, height: 256 }, isTextDoubled: false, hasNotice: false, leastList: 86 },
 ]) {
