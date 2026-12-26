@@ -5,7 +5,7 @@ import type { Prepared } from './picture.ts';
 import type { Answer, SentFile } from './types.ts';
 import { createUploads, type Uploads } from './uploads.ts';
 
-const STORED_NAMES = 'gengar.filesNotThere';
+const STORED_NAME = 'gengar.filesNotThere.';
 const DID_NOT_ARRIVE = 'Did not arrive. Choose it again.';
 const NO_LONGER_THERE = 'No longer on the server. Choose it again.';
 
@@ -109,9 +109,16 @@ function keyOfRow(uploads: Uploads, name: string, chatKey = '7') {
   return row.key;
 }
 
+function storedKeys(): string[] {
+  const names = Object.keys(localStorage).filter((name) => name.startsWith(STORED_NAME));
+  return names.map((name) => name.slice(STORED_NAME.length));
+}
+
 function storedNames(): string[] {
-  const stored = JSON.parse(localStorage.getItem(STORED_NAMES) ?? '[]');
-  return stored.map((entry: { chatKey: string; name: string }) => `${entry.chatKey} ${entry.name}`);
+  const entries = storedKeys().map((key) => {
+    return JSON.parse(localStorage.getItem(STORED_NAME + key) ?? '');
+  });
+  return entries.map(({ chatKey, name }) => `${chatKey} ${name}`).sort();
 }
 
 function draftIds(chatKey = '7') {
@@ -388,10 +395,12 @@ test('the rows are the same array until one changes', async () => {
   await add('8', 'c.txt');
   const before = uploads.rows('7');
   const other = uploads.rows('8');
+  const none = uploads.rows('9');
   uploads.look('7');
   uploads.moveNewTo('7');
   uploads.endFor('9');
   expect(uploads.rows('7')).toBe(before);
+  expect(uploads.rows('9')).toBe(none);
 
   last().progress(40);
   const after = uploads.rows('7');
@@ -539,22 +548,51 @@ test('the row goes once the file is there', async () => {
   expect(heard).toHaveReturnedWith(['d.txt failed']);
 });
 
-test('names another program stored are no rows', () => {
-  const names = ['', 'a\nb', 'a'.repeat(256)].map((name) => ({ chatKey: '7', key: name, name }));
-  const withoutName = '[null, 7, {"chatKey":"7","key":"k"}]';
-  for (const stored of ['not JSON', '7', withoutName, JSON.stringify(names)]) {
-    localStorage.setItem(STORED_NAMES, stored);
-    expect(openPage().uploads.rows('7')).toEqual([]);
-  }
+test.each([
+  'not JSON',
+  'null',
+  '7',
+  '{"chatKey":"7","chosenAt":1}',
+  '{"chatKey":"7","name":"a.txt"}',
+  '{"chatKey":"7","name":"","chosenAt":1}',
+  '{"chatKey":"7","name":"a\\nb","chosenAt":1}',
+])('a name another program stored is no row, and hides no other: %s', (stored) => {
+  localStorage.setItem(`${STORED_NAME}a`, stored);
+  localStorage.setItem(`${STORED_NAME}b`, '{"chatKey":"7","name":"b.txt","chosenAt":2}');
+  expect(states(openPage().uploads)).toEqual(['b.txt failed']);
 });
 
-test('of two stored names with one key the first counts', () => {
-  const names = ['a.txt', 'b.txt'].map((name) => ({ chatKey: '7', key: 'k', name }));
-  localStorage.setItem(STORED_NAMES, JSON.stringify(names));
-  const { uploads } = openPage();
-  expect(states(uploads)).toEqual(['a.txt failed']);
-  uploads.remove('7', 'k');
-  expect(uploads.rows('7')).toEqual([]);
+test('stored names keep the order chosen, whatever order the storage has', () => {
+  localStorage.setItem('gengar.other', '{"chatKey":"7","name":"no.txt","chosenAt":1}');
+  localStorage.setItem(`${STORED_NAME}a`, '{"chatKey":"7","name":"last.txt","chosenAt":10}');
+  localStorage.setItem(`${STORED_NAME}b`, '{"chatKey":"7","name":"first.txt","chosenAt":9}');
+  expect(states(openPage().uploads)).toEqual(['first.txt failed', 'last.txt failed']);
+});
+
+test('each name says when its file was chosen, also for files of one moment', async () => {
+  await openPage().add('7', 'a.txt', 'b.txt');
+  const stored = storedKeys().map((key) => {
+    return JSON.parse(localStorage.getItem(STORED_NAME + key) ?? '');
+  });
+  const now = Date.now();
+  expect(stored).toEqual([
+    { chatKey: '7', name: 'a.txt', chosenAt: now },
+    { chatKey: '7', name: 'b.txt', chosenAt: now + 1 },
+  ]);
+});
+
+test('a name stored by another tab at the same moment stays', async () => {
+  const first = openPage();
+  const second = openPage();
+  const { setItem } = Storage.prototype;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(function (this: Storage, ...entry) {
+    second.uploads.add('7', [textFile('b.txt')], 5);
+    setItem.apply(this, entry);
+  });
+  await first.add('7', 'a.txt');
+  await second.last().answer(there('2'));
+  await first.last().answer(there('1'));
+  expect(draftIds()).toEqual(['2', '1']);
 });
 
 test('a file that another page moved to the made chat has its row there', async () => {
@@ -580,25 +618,13 @@ test('a file that another page moved to the made chat has its row there', async 
   expect(uploads.rows('9')).toEqual([]);
 });
 
-test('a page does not move on what another page has moved', async () => {
-  const first = openPage();
-  await first.add('new', 'a.txt');
-  const { uploads } = openPage();
-  first.uploads.moveNewTo('9');
-  const heard = vi.fn();
-  uploads.follow('new', heard);
-  uploads.moveNewTo('10');
-  expect(storedNames()).toEqual(['9 a.txt']);
-  expect(heard).toHaveBeenCalledOnce();
-  expect(uploads.rows('new')).toEqual([]);
-  expect(uploads.rows('10')).toEqual([]);
-});
-
-test('a name moved by another page is no removal', async () => {
+test("another tab's new chat takes no file along", async () => {
   const first = openPage();
   await first.add('new', 'a.txt', 'b.txt');
-  openPage().uploads.moveNewTo('9');
-  expect(storedNames()).toEqual(['9 a.txt', '9 b.txt']);
+  const { uploads } = openPage();
+  uploads.moveNewTo('9');
+  expect(states(uploads, 'new')).toEqual(['a.txt failed', 'b.txt failed']);
+  uploads.endFor('9');
   await first.last().answer(there('1'));
   expect(states(first.uploads, 'new')).toEqual(['b.txt on-its-way']);
   await first.last().answer(there('2'));
@@ -772,6 +798,7 @@ test('a file asked for twice goes up once', async () => {
   api.readFile.mockResolvedValue({ ok: true, value: new Blob(['a']) });
   uploads.addAgain('7', [sentFile('1', 'a.txt')], true);
   uploads.addAgain('7', [sentFile('1', 'a.txt')], true);
+  expect(states(uploads)).toEqual(['a.txt getting-ready']);
   await settle();
   await last().answer(there('2'));
   expect(sent).toHaveLength(1);
@@ -796,15 +823,26 @@ test('a file removed while it goes up again leaves the draft and the memory', as
   expect(uploads.keyOf('1')).toBe('1');
 });
 
-test('a file whose old place is gone is added below', async () => {
-  const { api, uploads, drafts, last } = openPage();
-  api.readFile.mockResolvedValue({ ok: true, value: new Blob(['a']) });
-  drafts.write('7', { text: '', files: [sentFile('1', 'a.txt')] });
+test.each([
+  { where: 'the draft', draftLeft: { text: 'Rice?', files: [sentFile('4', 'b.txt')] } },
+  { where: 'a deleted chat', draftLeft: undefined },
+])('a file removed from $where in another tab does not come back again', async ({ draftLeft }) => {
+  const { uploads, last, add } = openPage();
+  await add('7', 'a.txt');
+  await last().answer(there('1'));
   uploads.addAgain('7', [sentFile('1', 'a.txt')], true);
   await settle();
-  drafts.write('7', { text: 'Rice?', files: [sentFile('4', 'b.txt')] });
+  if (draftLeft) createDrafts().write('7', draftLeft);
+  else createDrafts().clear('7');
+  const stored = localStorage.getItem('gengar.draft.7');
+  const heard = vi.fn(() => states(uploads));
+  uploads.follow('7', heard);
   await last().answer(there('2'));
-  expect(draftIds()).toEqual(['4', '2']);
+  expect(localStorage.getItem('gengar.draft.7')).toBe(stored);
+  expect(heard).toHaveBeenCalledOnce();
+  expect(heard).toHaveReturnedWith([]);
+  expect(uploads.keyOf('1')).toBe('1');
+  expect(uploads.keyOf('2')).toBe('2');
 });
 
 test('a reload while a file is replaced leaves the old one in the draft and no row', async () => {
@@ -851,7 +889,7 @@ test("the new chat's files go with the chat it makes", async () => {
   expect(uploads.rows('new')).toEqual([]);
   expect(states(uploads, '9')).toEqual(['b.txt on-its-way', 'c.txt getting-ready']);
   // Another tab's new chat is another chat.
-  expect(storedNames()).toEqual(['9 b.txt', '9 c.txt', '8 d.txt', 'new other.txt']);
+  expect(storedNames()).toEqual(['8 d.txt', '9 b.txt', '9 c.txt', 'new other.txt']);
   await last().answer(there('2'));
   expect(draftIds('9')).toEqual(['2']);
 
@@ -889,6 +927,7 @@ test("a deleted chat's uploads end", async () => {
   expect(draftIds('7')).toEqual(['1']);
 
   await last().answer(there('2'));
+  uploads.moveNewTo('7');
   uploads.endFor('7');
   // The bytes of a file in another chat's box stay.
   expect(uploads.keyOf('2')).not.toBe('2');
@@ -975,9 +1014,7 @@ function openLife() {
     expect(new Set(ids).size).toBe(ids.length);
     expect(running().length).toBeLessThanOrEqual(1);
     const rowKeys = uploads.rows('7').map(({ key }) => key);
-    for (const { key } of JSON.parse(localStorage.getItem(STORED_NAMES) ?? '[]')) {
-      expect(rowKeys).toContain(key);
-    }
+    for (const key of storedKeys()) expect(rowKeys).toContain(key);
     const thereKeys = ids.map(uploads.keyOf);
     for (const key of knownKeys) {
       if (!removedKeys.has(key)) expect([...rowKeys, ...thereKeys]).toContain(key);
@@ -1083,6 +1120,6 @@ test('stopped before the answer', async () => {
   expect(life.requestCount()).toBe(3);
   await life.take('remove');
   expect(life.rows()).toEqual([]);
-  expect(localStorage.getItem(STORED_NAMES)).toBeNull();
+  expect(storedNames()).toEqual([]);
   expect(draftIds()).toEqual(['1']);
 });
