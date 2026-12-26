@@ -147,6 +147,20 @@ test.each([
   expect(shown.querySelector('bdi')?.textContent).toBe(isolated);
 });
 
+test('a made name stands without quotation marks', () => {
+  render(<Page name={undefined} madeName="the chat from 24 December, 09:05" />);
+  fireEvent.click(button('Open'));
+  const words = 'Delete the chat from 24 December, 09:05?';
+  const dialog = screen.getByRole('alertdialog', { name: words });
+  expect(within(dialog).getByRole('heading', { level: 2 }).textContent).toBe(words);
+});
+
+test('a name of its own stands before a made one', () => {
+  render(<Page madeName="the chat from 24 December, 09:05" />);
+  fireEvent.click(button('Open'));
+  expect(screen.getByRole('alertdialog', { name: 'Delete “Kite plans”?' })).toBeTruthy();
+});
+
 test('the sentences are the description', () => {
   openQuestion({
     extraSentences: ['The reply that is running is stopped first.', 'The text goes too.'],

@@ -495,10 +495,44 @@ databaseTest('chats are listed newest first with their first words', async () =>
   });
   await startReplyIn(longId, 'Second message');
   const createdAt = expect.any(Date);
+  const rest = { title: null, beganWithFilesAlone: false, archivedAt: null };
   expect(await store.listChats()).toEqual([
-    { id: longId, title: null, firstWords: '\u{1F600}'.repeat(80), createdAt, archivedAt: null },
-    { id: emptyId, title: null, firstWords: '', createdAt, archivedAt: null },
+    { id: longId, firstWords: '\u{1F600}'.repeat(80), createdAt, ...rest },
+    { id: emptyId, firstWords: '', createdAt, ...rest },
   ]);
+});
+
+/** Whether the list says of this chat that it began with files alone. */
+async function beganWithFilesAlone(chatId: string): Promise<boolean | undefined> {
+  const listed = await store.listChats();
+  return listed.find((chat) => chat.id === chatId)?.beganWithFilesAlone;
+}
+
+databaseTest('a chat that began with files alone', async () => {
+  // A message of blanks beside a file is one without words, as the page shows it.
+  for (const text of ['', ' \t\n\u00a0\u3000\ufeff ']) {
+    const chatId = await store.createChat();
+    await sendFiles(chatId, [await saveTestFile('list.txt', 'text/plain', 'Beans')], text);
+    expect(await beganWithFilesAlone(chatId)).toBe(true);
+  }
+});
+
+databaseTest('an empty chat did not begin with files', async () => {
+  const chatId = await store.createChat();
+  expect(await beganWithFilesAlone(chatId)).toBe(false);
+});
+
+databaseTest('files with words', async () => {
+  const chatId = await store.createChat();
+  await sendFiles(chatId, [await saveTestFile('list.txt', 'text/plain', 'Beans')]);
+  expect(await beganWithFilesAlone(chatId)).toBe(false);
+});
+
+databaseTest('a later message of files alone', async () => {
+  const chatId = await store.createChat();
+  await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done' });
+  await sendFiles(chatId, [await saveTestFile('list.txt', 'text/plain', 'Beans')], '');
+  expect(await beganWithFilesAlone(chatId)).toBe(false);
 });
 
 databaseTest('a chat is read with its messages in order', async () => {

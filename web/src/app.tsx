@@ -23,7 +23,7 @@ import { useChatAddress } from './chat-address.ts';
 import type { ChatFigures } from './chat-figures.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.tsx';
-import { chatName, firstWordsOf, nameKey, ownName } from './chat-name.ts';
+import { chatName, firstWordsOf, madeName, nameKey, ownName } from './chat-name.ts';
 import { waitingCommands } from './command-card-state.ts';
 import { CommandList, commandRowId } from './command-list.tsx';
 import { COMMANDS, type CommandName, whatSendDoes } from './commands.ts';
@@ -90,6 +90,8 @@ type ChatMenuState = {
   chat: ComponentProps<typeof ChatMenu>['chat'];
   // Missing where the menu can only say Chat.
   ownName: string | undefined;
+  // Missing unless the chat began with files alone.
+  madeName: string | undefined;
   // Missing until a list has the chat.
   createdAt: string | undefined;
   isOpen: boolean;
@@ -102,7 +104,7 @@ type ChatMenuState = {
 };
 
 // What the question keeps of the menu it was asked in, also after it has closed.
-type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'tellDeleted'> & {
+type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'madeName' | 'tellDeleted'> & {
   // When the chat was started, where its name does not tell which chat it is.
   startSentence: string | undefined;
   wasDrawerOpen: boolean;
@@ -393,6 +395,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setMenu({
       chat: { id, name: chatName(namedBy), isArchived },
       ownName: ownName(namedBy),
+      madeName: madeName(namedBy, 'long'),
       createdAt: listedChat?.createdAt,
       isOpen: true,
       opener: BAR,
@@ -409,6 +412,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setMenu({
       chat: { id: row.id, name: chatName(row), isArchived: Boolean(row.archivedAt) },
       ownName: ownName(row),
+      madeName: madeName(row, 'long'),
       createdAt: row.createdAt,
       isOpen: true,
       opener,
@@ -420,6 +424,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   /** Once, as the question opens, and not with each new list, so that the question stands still. */
   function startToTell(openedMenu: ChatMenuState) {
     const { chat: menuChat } = openedMenu;
+    // A chat without a name of its own shares it with no other, and a made name says the start.
+    if (openedMenu.ownName === undefined) return undefined;
     const everyChat = [...list.chats, ...list.archivedChats];
     const listed = everyChat.find(({ id }) => id === menuChat.id);
     // A list that came after the menu was opened can name the chat in another way.
@@ -438,6 +444,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     const { chat: menuChat, tellDeleted } = openedMenu;
     setAsked({
       ownName: openedMenu.ownName,
+      madeName: openedMenu.madeName,
       startSentence: startToTell(openedMenu),
       tellDeleted,
       wasDrawerOpen: isDrawerOpen,
@@ -727,7 +734,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const listedChat = useLastListed(chatId, listedNow);
   // Until the list has the chat, its first message names it.
   const firstMessage = chat.messages.find(({ role }) => role === 'user');
-  const namedBy = listedChat ?? { title: null, firstWords: firstWordsOf(firstMessage?.text ?? '') };
+  const namedBy = listedChat ?? namedByFirstMessage(firstMessage?.text ?? '');
   // While the page reloads for a new login, no failure is shown.
   let listStatus = list.status;
   if (login.isReloading && listStatus === 'failed') listStatus = 'loading';
@@ -767,7 +774,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     <>
       <Frame
         // The list may still have a chat that is gone.
-        title={chat.isGone ? undefined : ownName(namedBy)}
+        title={chat.isGone ? undefined : (ownName(namedBy) ?? madeName(namedBy, 'short'))}
         isNewChat={chatId === undefined}
         announcement={statusLine.words}
         menuButton={
@@ -842,6 +849,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       <DeleteQuestion
         open={askedChatId !== undefined}
         name={asked?.ownName}
+        madeName={asked?.madeName}
         startSentence={asked?.startSentence}
         extraSentences={whatElseGoes.sentences}
         // The page is about to load anew, so it does not say that the delete failed.
@@ -888,6 +896,13 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       )}
     </>
   );
+}
+
+/** What names a chat that no list has yet. Only the list tells that it began with files alone. */
+function namedByFirstMessage(text: string) {
+  // Blanks that went with files would head the chat with nothing to see.
+  const firstWords = text.trim() === '' ? '' : firstWordsOf(text);
+  return { title: null, firstWords, beganWithFilesAlone: false, createdAt: '' };
 }
 
 type ModelQuestionProps = { asked: AskedChange; onKeep(): void; onUse(): void };

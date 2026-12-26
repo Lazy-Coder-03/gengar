@@ -211,6 +211,7 @@ databaseTest('a chat is made, listed, written in and read', async () => {
         id: chatId,
         title: null,
         firstWords: 'Hello there',
+        beganWithFilesAlone: false,
         createdAt: expect.any(String),
         archivedAt: null,
       },
@@ -1560,6 +1561,22 @@ databaseTest('a message can be files alone', async () => {
   expect(model.calls[0]?.files).toHaveLength(5);
   const { messages } = (await app.inject(`/api/chats/${chatId}`)).json();
   expect(messages[0]).toMatchObject({ role: 'user', text: '', files });
+});
+
+databaseTest('the chat list says which chats began with files alone', async () => {
+  const { app } = open();
+  const withFile = await createChat(app);
+  const files = [{ id: await uploadedId(app, 'Beans'), name: 'list.txt' }];
+  const message = { text: '', sendId: 'send-1', files };
+  const sent = await post(app, `/api/chats/${withFile}/messages`, message);
+  await untilFinished(sent.json().replyId);
+  const withWords = await createChat(app);
+  await untilFinished(await send(app, withWords));
+
+  expect((await app.inject('/api/chats')).json().chats).toMatchObject([
+    { id: withWords, firstWords: 'Hello', beganWithFilesAlone: false },
+    { id: withFile, firstWords: '', beganWithFilesAlone: true },
+  ]);
 });
 
 databaseTest(

@@ -7503,3 +7503,89 @@ test('the login ends at a clear', async () => {
   expect(box()).toEqual(['/clear', 'Send', true]);
   expect(api.clearChat).toHaveBeenCalledTimes(2);
 });
+
+/** A chat whose first message was one file and no words. */
+const filesAlone: ChatSummary = {
+  id: '6',
+  title: null,
+  firstWords: '',
+  beganWithFilesAlone: true,
+  createdAt: new Date(thisYear, 0, 3, 9, 5).toISOString(),
+  archivedAt: null,
+};
+
+/** The end of its made name, written as the device of the test writes dates. */
+function madeNameEnd(month: 'short' | 'long') {
+  const started = new Date(filesAlone.createdAt);
+  const day = formatted(started, { day: 'numeric', month });
+  const time = formatted(started, { timeStyle: 'short' }).replace(/\s/g, '\u00a0');
+  return `from ${day}, ${time}`;
+}
+
+function filesAloneMessage(text = '') {
+  const file = { id: '7', name: 'list.txt', mediaType: 'text/plain', sizeBytes: 12 };
+  return message('user', text, { files: [file] });
+}
+
+test('a chat of files alone is named by its start everywhere', async () => {
+  isDesktop = true;
+  const name = `Chat ${madeNameEnd('short')}`;
+  api.listChats.mockResolvedValue(ok([...chats, filesAlone]));
+  api.readChat.mockResolvedValue(ok([filesAloneMessage()]));
+  await openPage('/chats/6');
+
+  expect(title()).toBe(name);
+  expect(document.title).toBe(`${name} – Gengar`);
+  const link = document.querySelector('.frame-column a[href="/chats/6"] bdi');
+  expect(link?.textContent).toBe(name);
+  expect(menuInColumnOf('/chats/6').getAttribute('aria-label')).toBe(`Menu for ${name}`);
+
+  const menu = await openMenu();
+  expect(document.querySelector('.chat-menu[open]')?.textContent).toContain(name);
+  await press(menu.getByRole('button', { name: 'Archive' }));
+  await waitForButton();
+  const row = document.querySelector('.frame-column .chat-list-moved');
+  expect(row?.textContent).toBe(`Archived:${name}`);
+});
+
+test("a title takes the made name's place", async () => {
+  isDesktop = true;
+  api.listChats.mockResolvedValue(ok([...chats, filesAlone]));
+  await openPage('/chats/6');
+  expect(title()).toBe(`Chat ${madeNameEnd('short')}`);
+
+  api.listChats.mockResolvedValue(ok([...chats, { ...filesAlone, title: 'Seed list' }]));
+  await lookAtPage();
+  expect(title()).toBe('Seed list');
+  expect(menuInColumnOf('/chats/6').getAttribute('aria-label')).toBe('Menu for Seed list');
+});
+
+test('a chat of files alone is Chat until the list has it', async () => {
+  api.readChat.mockResolvedValue(ok([filesAloneMessage(' \n ')]));
+  await openPage('/chats/6');
+  expect(title()).toBe('Chat');
+  await askToDelete();
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete this chat?');
+  expect(startInQuestion()).toBeUndefined();
+});
+
+test.each(['its row', 'the bar'])(
+  'two chats of one minute get no start sentence: %s',
+  async (from) => {
+    isDesktop = true;
+    api.listChats.mockResolvedValue(ok([...chats, filesAlone, { ...filesAlone, id: '8' }]));
+    await openPage('/chats/6');
+    if (from === 'the bar') await askToDelete();
+    else {
+      hasOpenedMenu = true;
+      await press(menuInColumnOf('/chats/6'));
+      await waitForButton();
+      const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
+      await press(menu.getByRole('button', { name: 'Delete' }));
+      await waitForButton();
+    }
+    const asked = `Delete the chat ${madeNameEnd('long')}?`;
+    expect(questionDialog()?.getAttribute('aria-label')).toBe(asked);
+    expect(startInQuestion()).toBeUndefined();
+  },
+);

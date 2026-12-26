@@ -114,6 +114,20 @@ test('a chat with neither is left out', async () => {
   expect(result.current).toMatchObject({ chats: [garden], archivedChats: [] });
 });
 
+test('a chat of files alone is listed', async () => {
+  const { answer, result } = setUp();
+  const files = { ...chat('3', ''), beganWithFilesAlone: true };
+  await answer(0, loaded(files, archived({ ...files, id: '4' })));
+  expect(result.current.chats).toEqual([files]);
+  expect(ids(result.current.archivedChats)).toEqual(['4']);
+});
+
+test('an empty chat is left out', async () => {
+  const { answer, result } = setUp();
+  await answer(0, loaded(garden, chat('3', '')));
+  expect(result.current.chats).toEqual([garden]);
+});
+
 test('a first load that fails is failed, and another try shows loading again', async () => {
   const { answer, reload, listChats, result } = setUp();
   await answer(0, lost);
