@@ -259,8 +259,10 @@ test('Allow counts only after a moment, and once', async ({ page }) => {
 });
 
 test('a long command is read before it is allowed', async ({ page }) => {
-  // High enough for the first line and the end of the card at once.
-  await page.setViewportSize({ width: page.viewportSize()?.width ?? 390, height: 900 });
+  if (test.info().project.name === 'phone') {
+    // High enough for the first line and the end of the card at once.
+    await page.setViewportSize({ width: 390, height: 900 });
+  }
   const command = Array.from({ length: 200 }, (_, index) => `rm old-${index + 1}.txt`).join('\n');
   const server = await openChatWithCommand(page, { command, explanation: EXPLANATION });
   await page.goto(CHAT);
@@ -744,10 +746,13 @@ async function countStripChanges(page: Page) {
   return () => page.evaluate(() => Reflect.get(window, 'stripChanges'));
 }
 
-for (const { low, isTextDoubled, hasNotice } of [
+// The least list is what the message box leaves of the smallest pages.
+for (const { low, isTextDoubled, hasNotice, leastList = 100 } of [
   { low: { width: 320, height: 832 }, isTextDoubled: true, hasNotice: true },
+  { low: { width: 320, height: 740 }, isTextDoubled: true, hasNotice: true, leastList: 76 },
   { low: { width: 390, height: 500 }, isTextDoubled: true, hasNotice: false },
   { low: { width: 320, height: 298 }, isTextDoubled: false, hasNotice: false },
+  { low: { width: 320, height: 256 }, isTextDoubled: false, hasNotice: false, leastList: 86 },
 ]) {
   const name = `${low.width} by ${low.height}${isTextDoubled ? ' with doubled text' : ''}`;
   test(`a low view keeps its list and has no strip: ${name}`, async ({ page }) => {
@@ -767,7 +772,7 @@ for (const { low, isTextDoubled, hasNotice } of [
     await page.setViewportSize(low);
     await expect(strip(page)).toHaveCount(0);
     expect(await placeOf(read)).toEqual(place);
-    expect((await messageList(page).boundingBox())?.height).toBeGreaterThanOrEqual(100);
+    expect((await messageList(page).boundingBox())?.height).toBeGreaterThanOrEqual(leastList);
     await expect(latest(page)).toBeVisible();
     const floating = await placeOf(latest(page));
     expect(floating.bottom).toBeLessThan((await placeOf(messageList(page))).bottom);
