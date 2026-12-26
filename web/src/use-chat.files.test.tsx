@@ -1105,6 +1105,47 @@ test('words do not go again after another tab settled the try they were left of'
   expect(second.now).toMatchObject({ text: '', files: [] });
 });
 
+test('a message goes again to its own chat after another tab made one for other words', async () => {
+  createDrafts().write('new', { text: 'Leeks?', files: [five] });
+  const chat = openPage().openChat();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  const rice = { text: 'Rice?', files: [five], sendId: 'other', choice: SONNET, chatId: '10' };
+  changeElsewhere('new', rice);
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(noConnection);
+  await chat.send();
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(ok([]));
+  // The other tab found its message in the chat, while the send from here gets no answer.
+  createDrafts().clear('new');
+  await server.sendMessage.answer(noConnection);
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(noConnection);
+  chat.type('Leeks?');
+  await chat.send();
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(ok([]));
+  const asked = server.sendMessage.ask.mock.calls.map(([chatId, , sendId]) => [chatId, sendId]);
+  expect(asked).toEqual([
+    ['9', 'send-1'],
+    ['10', 'other'],
+    ['9', 'send-1'],
+  ]);
+});
+
+test('a try is kept again when the storage was emptied while words are read for', async () => {
+  createDrafts().write('new', { text: 'Leeks?', files: [five, six] });
+  const chat = openPage().openChat();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  await chat.remove('list-6.txt');
+  await chat.send();
+  localStorage.clear();
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(noConnection);
+  expect(createDrafts().madeChat('send-1')).toBe('9');
+});
+
 test('a first message that another tab tried meanwhile is kept as the try from here', async () => {
   const chat = openPage().openChat();
   chat.type('Leeks?');

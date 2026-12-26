@@ -1796,7 +1796,9 @@ function createChatVisit(
   function keepTriesAgain() {
     if (chatId === undefined) return;
     for (const tried of triedMessages.values()) {
-      if (tried.files && tried.choice) drafts.keepMadeChat(chatId, tried);
+      if (!tried.files || !tried.choice) continue;
+      // The chat of this visit may have become that of another tab's message since.
+      drafts.keepMadeChat(drafts.madeChat(tried.sendId) ?? chatId, tried);
     }
   }
 
