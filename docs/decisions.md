@@ -89,3 +89,9 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-25 | A step that asked for a command is a card on the reply, never a row under a subagent | A command that waits must not be hidden in a closed line |
 | 2026-12-25 | Text and names of the agent stand in `code`, with turning characters as codes and a clip of their own | A tool's name could reverse or cover the page's own words beside it, such as "failed" or "Ran a command" |
 | 2026-12-25 | An explanation that arrives above the view does not move the text being read; with a finger on the list the text moves once | A list that scrolls under a finger fights it |
+| 2026-12-26 | Always allow takes two presses, and only a press after 800 ms without one sends it; each early press starts the wait again | On a narrow phone steady tapping could reach the second button. A command that runs without asking for good must never come from a tap that was not meant |
+| 2026-12-26 | The question says "To be asked again, remove it", never "undo" | Only the permission can be taken back, not what the command has done |
+| 2026-12-26 | A card for sudo or a protected service says "A command like this always asks." | An empty place looks like a fault |
+| 2026-12-26 | Always allowed commands stand in the chat list's panel, with their way in below Archived; the page has no settings | One list needs no page of its own, and the card can name the place in a few words |
+| 2026-12-26 | When a command leaves the list, the open chat is read again | A card must not go on saying that its command runs without asking |
+| 2026-12-26 | While a waiting command is out of sight, a strip above the message box says so; in a low view a button floats there instead | A reply that waits looks like one that has stopped |
