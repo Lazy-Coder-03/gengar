@@ -1,0 +1,70 @@
+const LONGEST_NAME = 255;
+const CHARACTERS_AT_THE_END = 8;
+
+// What follows the last full stop, when it is short and without a blank, as in "Mr. Leek".
+const NAME_WITH_ENDING = /^(.+)(\.[\p{L}\p{N}]{1,16})$/su;
+
+// Sizes are written in English, as the sentences around them are.
+const BYTES = new Intl.NumberFormat('en-US', {
+  style: 'unit',
+  unit: 'byte',
+  unitDisplay: 'long',
+});
+const KILOBYTES = new Intl.NumberFormat('en-US', {
+  style: 'unit',
+  unit: 'kilobyte',
+  maximumFractionDigits: 0,
+});
+const MEGABYTES = new Intl.NumberFormat('en-US', {
+  style: 'unit',
+  unit: 'megabyte',
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+/** A name the server takes: no control character, and 1 to 255 characters as it counts them. */
+export function cleanName(name: string): string {
+  const characters = [...name].filter((character) => character >= ' ' && character !== '\u007F');
+  if (characters.length === 0) return 'file';
+  if (characters.length <= LONGEST_NAME) return characters.join('');
+
+  const { base, ending } = splitName(characters.join(''));
+  const room = LONGEST_NAME - [...ending].length;
+  return [...base].slice(0, room).join('') + ending;
+}
+
+/** For a line that cuts a long name in its middle: the end always shows. */
+export function nameParts(name: string): { start: string; end: string } {
+  const characters = [...name];
+  return {
+    start: characters.slice(0, -CHARACTERS_AT_THE_END).join(''),
+    end: characters.slice(-CHARACTERS_AT_THE_END).join(''),
+  };
+}
+
+export function withEnding(name: string, ending: string): string {
+  return `${splitName(name).base}.${ending}`;
+}
+
+export function fileWords(mediaType: string, sizeBytes: number): string {
+  return `${kindWord(mediaType)}, ${sizeWords(sizeBytes)}`;
+}
+
+function splitName(name: string): { base: string; ending: string } {
+  const [, base, ending] = NAME_WITH_ENDING.exec(name) ?? [];
+  return { base: base ?? name, ending: ending ?? '' };
+}
+
+/** The server takes pictures, PDF files and plain text only. */
+function kindWord(mediaType: string): string {
+  if (mediaType.startsWith('image/')) return 'Picture';
+  if (mediaType === 'application/pdf') return 'PDF';
+  return 'Text';
+}
+
+function sizeWords(sizeBytes: number): string {
+  if (sizeBytes < 1000) return BYTES.format(sizeBytes);
+  // From here the whole kilobytes would round to 1,000 kB.
+  if (sizeBytes < 999_500) return KILOBYTES.format(sizeBytes / 1000);
+  return MEGABYTES.format(sizeBytes / 1_000_000);
+}
