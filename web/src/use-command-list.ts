@@ -31,9 +31,11 @@ export function useCommandList(options: CommandListOptions) {
     isDismissed: false,
   });
   if (chatKey !== listState.chatKey || text !== listState.text) {
-    // Escape holds in its chat for as long as the slash stands.
+    // Escape holds in its chat until a slash stands alone, as when it is typed anew. The box is empty
+    // while its text is being sent, and a refused text comes back with its list still closed.
     const isSameChat = chatKey === listState.chatKey;
-    const isDismissed = isSameChat && listState.isDismissed && text.startsWith('/');
+    const isStillClosed = text === '' || (text.startsWith('/') && text !== '/');
+    const isDismissed = isSameChat && listState.isDismissed && isStillClosed;
     setListState({ chatKey, text, markedName: undefined, isDismissed });
   }
 

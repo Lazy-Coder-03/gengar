@@ -52,6 +52,23 @@ vi.mock('./figure-words.ts', async (importOriginal) => {
   return { ...original, percent };
 });
 
+const commandRows = vi.hoisted(() => ({ timesDrawn: 0 }));
+
+// A row reads its words at each drawing, and nothing else does.
+vi.mock('./commands.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./commands.ts')>();
+  for (const row of original.COMMANDS) {
+    const { words } = row;
+    Object.defineProperty(row, 'words', {
+      get() {
+        commandRows.timesDrawn += 1;
+        return words;
+      },
+    });
+  }
+  return original;
+});
+
 const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
 const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
 const missing: Answer<never> = {
@@ -5220,13 +5237,24 @@ test.each(['chats', 'always allowed commands'])(
     expect(reads.count).toBeGreaterThan(0);
     expect(modelControl.timesDrawn).toBeGreaterThan(0);
     expect(contextControl.timesDrawn).toBeGreaterThan(0);
+    typeInField('/c');
+    expect(shownCommands()).toEqual(['/context']);
+    expect(commandRows.timesDrawn).toBeGreaterThan(0);
 
     reads.count = 0;
+    commandRows.timesDrawn = 0;
+    markdown.parsed = [];
     modelControl.timesDrawn = 0;
     contextControl.timesDrawn = 0;
     await act(async () => stream('30').onText(' and cheese'));
     await act(async () => stream('30').onText(' and leeks'));
-    fireEvent.change(field(), { target: { value: 'And the pot?' } });
+    expect(commandRows.timesDrawn).toBe(0);
+    markdown.parsed = [];
+    typeInField('/co');
+    expect(shownCommands()).toEqual(['/context']);
+    typeInField('And the pot?');
+    // Before the running reply lets out more of its words.
+    expect(markdown.parsed).toEqual([]);
     await settle();
     expect(reads.count).toBe(0);
     expect(modelControl.timesDrawn).toBe(0);
@@ -6410,4 +6438,411 @@ test('a send refused for the credit keeps the words', async () => {
     `Not sent. ${sentence}. Your message is still here.`,
   );
   expect(field().value).toBe('Leeks?');
+});
+
+/** Types into the field that has the focus, or gets it first. */
+function typeInField(text: string) {
+  act(() => field().focus());
+  fireEvent.change(field(), { target: { value: text } });
+}
+
+/** The commands in the open list, and undefined while there is none. */
+function shownCommands() {
+  const list = screen.queryByRole('listbox', { name: 'Commands' });
+  if (!list) return undefined;
+  const rows = within(list).queryAllByRole('option');
+  return rows.map((row) => row.querySelector('code')?.textContent);
+}
+
+/** Presses a key in the field, and says whether the page used it. */
+async function pressKey(key: string) {
+  const isUnused = fireEvent.keyDown(field(), { key });
+  await settle();
+  return !isUnused;
+}
+
+function sendButton() {
+  return screen.getByRole('button', { name: 'Send' });
+}
+
+const ALL_OFFERED = ['/context', '/model', '/effort'];
+
+test('a slash opens the list', async () => {
+  await openPage('/chats/1');
+  typeInField('/');
+  expect(shownCommands()).toEqual(ALL_OFFERED);
+  expect(screen.getByRole('option', { name: '/context, Context, cost and credit' })).toBeDefined();
+  const list = screen.getByRole('listbox', { name: 'Commands' });
+  expect(field().getAttribute('aria-controls')).toBe(list.id);
+  const marked = () =>
+    document.getElementById(field().getAttribute('aria-activedescendant') ?? '')?.textContent;
+  expect(marked()).toContain('/context');
+  await pressKey('ArrowUp');
+  expect(marked()).toContain('/effort');
+
+  typeInField('/m');
+  expect(shownCommands()).toEqual(['/model']);
+  typeInField('/x');
+  expect(list.isConnected).toBe(true);
+  expect(shownCommands()).toEqual([]);
+  expect(list.textContent).toBe('No such command. Send sends it as text.');
+  typeInField('Leeks and /');
+  expect(shownCommands()).toBeUndefined();
+
+  // It goes with the focus and comes back with it.
+  typeInField('/');
+  act(() => control().focus());
+  expect(shownCommands()).toBeUndefined();
+  act(() => field().focus());
+  expect(shownCommands()).toEqual(ALL_OFFERED);
+});
+
+test('no list before the chat was read', async () => {
+  const answer = holdNext(api.readChat);
+  api.readChat.mockReturnValue(new Promise(() => {}));
+  await openPage('/chats/1');
+  typeInField('/model');
+  expect(shownCommands()).toBeUndefined();
+  expect(sendButton().getAttribute('aria-disabled')).toBe('true');
+  await pressKey('Enter');
+  expect(modelSheet()).toBeNull();
+  expect(field().value).toBe('/model');
+  await answer(noConnection);
+});
+
+test('/model opens the sheet and the focus comes back to the field', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await passTime();
+  typeInField('/m');
+  expect(await pressKey('Enter')).toBe(true);
+  expect(field().value).toBe('');
+  expect(shownCommands()).toBeUndefined();
+  expect(document.activeElement?.textContent).toBe('Sonnet');
+  await passTime();
+  await press(within(modelSheet() as HTMLElement).getByRole('radio', { name: 'Opus' }));
+  expect(modelSheet()).toBeNull();
+  expect(document.activeElement).toBe(field());
+  expect(statusLine()).toBe('Next message: Opus, medium');
+  expect(sentWith()).toEqual([]);
+
+  // Closed without a choice there is nothing to say.
+  await passTime();
+  typeInField('/model');
+  await act(async () => void vi.advanceTimersByTime(500));
+  expect(statusLine()).toBe('1 command');
+  await press(screen.getByRole('option', { name: /^\/model/ }));
+  await passTime();
+  await press(within(modelSheet() as HTMLElement).getByRole('button', { name: 'Close' }));
+  expect(document.activeElement).toBe(field());
+  expect(statusLine()).toBe('');
+});
+
+test('a choice from the control says nothing on the status line', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await pressInSheet('Opus');
+  expect(control().textContent).toBe('Opus, medium');
+  expect(statusLine()).toBe('');
+});
+
+test('a model chosen after /model in a long chat is told once it is agreed to', async () => {
+  holdClock();
+  chatsHold(84_000);
+  await openPage('/chats/1');
+  await passTime();
+  for (const answer of ['Keep Sonnet', 'Use Opus']) {
+    typeInField('/model');
+    await pressKey('Enter');
+    await passTime();
+    await press(within(modelSheet() as HTMLElement).getByRole('radio', { name: 'Opus' }));
+    expect(modelQuestion()).not.toBeNull();
+    expect(statusLine()).toBe('');
+    await passTime();
+    await answerQuestion(answer);
+    expect(statusLine()).toBe(answer === 'Use Opus' ? 'Next message: Opus, medium' : '');
+  }
+});
+
+test('/effort starts on the effort', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await passTime();
+  typeInField('/');
+  await press(screen.getByRole('option', { name: /^\/effort/ }));
+  expect(field().value).toBe('');
+  const sheet = within(modelSheet() as HTMLElement);
+  expect(document.activeElement).toBe(sheet.getByRole('radio', { name: 'medium' }));
+  await passTime();
+  await press(sheet.getByRole('radio', { name: 'high' }));
+  expect(document.activeElement).toBe(field());
+  expect(statusLine()).toBe('Next message: Sonnet, high');
+});
+
+test('/context opens the figures', async () => {
+  holdClock();
+  chatsHold(84_000);
+  await openPage('/chats/1');
+  await passTime();
+  const readsBefore = api.readCredit.mock.calls.length;
+  typeInField('/context');
+  await pressKey('Enter');
+  expect(field().value).toBe('');
+  expect(sheetRows()).toContain('Held by the model: 84k of 200k tokens, 42%');
+  expect(api.readCredit).toHaveBeenCalledTimes(readsBefore + 1);
+  await passTime();
+  await press(within(contextSheet() as HTMLElement).getByRole('button', { name: 'Close' }));
+  expect(document.activeElement).toBe(field());
+});
+
+test('a command works while a reply runs', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await sendText('Leeks?');
+  await passTime();
+  typeInField('/mod');
+  await pressKey('Enter');
+  expect(modelSheet()).not.toBeNull();
+  expect(api.stopReply).not.toHaveBeenCalled();
+});
+
+test('Send uses a whole name', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await passTime();
+  typeInField('/Effort ');
+  // The blank has closed the list.
+  expect(shownCommands()).toBeUndefined();
+  await press(sendButton());
+  expect(field().value).toBe('');
+  expect(document.activeElement?.textContent).toBe('medium');
+  await passTime();
+  await press(within(modelSheet() as HTMLElement).getByRole('button', { name: 'Close' }));
+  await passTime();
+
+  typeInField('/context');
+  await pressKey('Escape');
+  expect(shownCommands()).toBeUndefined();
+  await pressKey('Enter');
+  expect(contextSheet()).not.toBeNull();
+  await passTime();
+  await press(within(contextSheet() as HTMLElement).getByRole('button', { name: 'Close' }));
+  await passTime();
+
+  // From a tap on Send alone, too, the focus comes back to the field.
+  act(() => control().focus());
+  fireEvent.change(field(), { target: { value: '/model' } });
+  await press(sendButton());
+  await passTime();
+  await press(within(modelSheet() as HTMLElement).getByRole('radio', { name: 'Opus' }));
+  expect(document.activeElement).toBe(field());
+  expect(sentWith()).toEqual([]);
+});
+
+test('a part of a name cannot be sent', async () => {
+  await openPage('/chats/1');
+  typeInField('/mo');
+  expect(sendButton().getAttribute('aria-disabled')).toBe('true');
+  await press(sendButton());
+  expect(field().value).toBe('/mo');
+  expect(sentWith()).toEqual([]);
+  typeInField('/model');
+  expect(sendButton().getAttribute('aria-disabled')).toBe('false');
+});
+
+test('words after a command are not sent', async () => {
+  const notice =
+    'Not sent. /model takes no words after it. To send this as text, start it with a space.';
+  await openPage('/chats/1');
+  typeInField('/model opus');
+  await pressKey('Enter');
+  expect(screen.getByRole('alert').textContent).toBe(notice);
+  expect(field().value).toBe('/model opus');
+  await press(sendButton());
+  expect(ledgeNotice()).toBe(notice);
+  expect(sentWith()).toEqual([]);
+
+  typeInField(' /model opus');
+  expect(ledgeNotice()).toBeNull();
+  await press(sendButton());
+  expect(sentWith().map(([text]) => text)).toEqual([' /model opus']);
+});
+
+test('the notice of words after a command stays in its chat', async () => {
+  await openPage('/chats/1');
+  typeInField('/model opus');
+  await press(sendButton());
+  await goTo('/chats/2');
+  await settle();
+  typeInField('/model opus');
+  expect(ledgeNotice()).toBeNull();
+});
+
+test('a slash that names no command is sent as text', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await passTime();
+  for (const [index, text] of ['/etc/hosts', '/mo', '/leeks'].entries()) {
+    typeInField(text);
+    if (text === '/mo') await pressKey('Escape');
+    api.sendMessage.mockResolvedValueOnce(ok(`4${index}`));
+    await pressKey('Enter');
+    await endReply(`4${index}`);
+  }
+  expect(sentWith().map(([text]) => text)).toEqual(['/etc/hosts', '/mo', '/leeks']);
+});
+
+test('a text sent after Escape goes again when it was refused', async () => {
+  await openPage('/chats/1');
+  typeInField('/mo');
+  await pressKey('Escape');
+  api.sendMessage.mockResolvedValueOnce({
+    ok: false,
+    failure: { kind: 'refused', status: 402, sentence: 'Used up' },
+  });
+  await pressKey('Enter');
+  expect(field().value).toBe('/mo');
+  expect(shownCommands()).toBeUndefined();
+  await pressKey('Enter');
+  expect(sentWith()).toHaveLength(2);
+});
+
+test('the list closes with its chat', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await openPage('/chats/1');
+  typeInField('/c');
+  expect(shownCommands()).toEqual(['/context']);
+  await goTo('/chats/2');
+  await settle();
+  expect(shownCommands()).toBeUndefined();
+  await goTo('/chats/1');
+  await settle();
+  expect(field().value).toBe('/c');
+  expect(shownCommands()).toEqual(['/context']);
+
+  api.listChats.mockResolvedValueOnce(loginEnded);
+  await lookAtPage();
+  expect(loginNotice()).not.toBeNull();
+  expect(document.activeElement).toBe(field());
+  expect(shownCommands()).toBeUndefined();
+  typeInField('/co');
+  expect(loginNotice()).toBeNull();
+  expect(shownCommands()).toEqual(['/context']);
+
+  deleteElsewhere([kite]);
+  await lookAtPage();
+  expect(goneSentence()).not.toBeNull();
+  expect(shownCommands()).toBeUndefined();
+});
+
+test('Escape in one chat, a slash draft in the next', async () => {
+  await openPage('/chats/2');
+  typeInField('/m');
+  await goTo('/chats/1');
+  await settle();
+  typeInField('/c');
+  await pressKey('Escape');
+  expect(shownCommands()).toBeUndefined();
+  await goTo('/chats/2');
+  await settle();
+  expect(field().value).toBe('/m');
+  expect(shownCommands()).toEqual(['/model']);
+});
+
+test('the status tells the number of commands', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  typeInField('/');
+  await act(async () => void vi.advanceTimersByTime(400));
+  expect(statusLine()).toBe('');
+  await act(async () => void vi.advanceTimersByTime(100));
+  expect(statusLine()).toBe('3 commands');
+  typeInField('/m');
+  await act(async () => void vi.advanceTimersByTime(500));
+  expect(statusLine()).toBe('1 command');
+  typeInField('/mx');
+  await act(async () => void vi.advanceTimersByTime(500));
+  expect(statusLine()).toBe('No such command. Send sends it as text.');
+  await pressKey('Escape');
+  expect(statusLine()).toBe('');
+});
+
+test('what the page says after the number of commands stays when the list closes', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await sendText('Leeks?');
+  typeInField('/');
+  await act(async () => void vi.advanceTimersByTime(500));
+  expect(statusLine()).toBe('3 commands');
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  await settle();
+  expect(statusLine()).toBe('Reply finished');
+  await pressKey('Escape');
+  expect(statusLine()).toBe('Reply finished');
+});
+
+test('left while sending, another device changed the model, asked at Send', async () => {
+  holdClock();
+  chatsHold(84_000);
+  await openPage('/chats/1');
+  await pressInSheet('Opus');
+  await answerQuestion('Use Opus');
+  const answer = holdSend();
+  await sendText('Leeks?');
+  await goTo('/chats/2');
+  await answer(ok('30'));
+  // The last reply of the chat is one of Sonnet by now, sent from another device.
+  await goTo('/chats/1');
+  await settle();
+  await passTime();
+  expect(control().textContent).toBe('Opus, medium');
+  await sendText('And beans?');
+  expect(modelQuestion()?.textContent).toContain('Change to Opus?');
+  expect(sentWith()).toHaveLength(1);
+});
+
+test('the answer lost, another device changed the model, asked at Send', async () => {
+  holdClock();
+  chatsHold(84_000);
+  await openPage('/chats/1');
+  await pressInSheet('Opus');
+  await answerQuestion('Use Opus');
+  const answer = holdSend();
+  await sendText('Leeks?');
+  const sendId = api.sendMessage.mock.calls[0]?.[2] ?? null;
+  const read = { costUsd: 0.12, contextUse: contextUseOf(84_000) };
+  api.readChat.mockResolvedValue(
+    ok([
+      message('user', 'Leeks?', { sendId }),
+      message('assistant', 'Bread', { model: 'opus', effort: 'medium', ...read }),
+      message('user', 'Peas?'),
+      message('assistant', 'Soup', { ...FIRST_CHOICE, ...read }),
+    ]),
+  );
+  await answer(noConnection);
+  await settle();
+  expect(field().value).toBe('');
+  expect(control().textContent).toBe('Opus, medium');
+  await passTime();
+  await sendText('And beans?');
+  expect(modelQuestion()?.textContent).toContain('Change to Opus?');
+  expect(sentWith()).toHaveLength(1);
+});
+
+test('an effort chosen while the agreed message is sent, then a refusal, asks nothing', async () => {
+  holdClock();
+  chatsHold(84_000);
+  await openPage('/chats/1');
+  await pressInSheet('Opus');
+  await answerQuestion('Use Opus');
+  const answer = holdSend();
+  await sendText('Leeks?');
+  await pressInSheet('high');
+  await answer({ ok: false, failure: { kind: 'refused', status: 402, sentence: 'Used up' } });
+  await pressSend();
+  expect(modelQuestion()).toBeNull();
+  expect(sentWith()).toEqual([
+    ['Leeks?', { model: 'opus', effort: 'medium' }],
+    ['Leeks?', OPUS_HIGH],
+  ]);
 });

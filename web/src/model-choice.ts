@@ -90,12 +90,12 @@ export function useModelChoice(
     setOwnChoices((choices) => ({ ...choices, [chatKey]: chosen }));
   }
 
-  /** The model reads the chat now, so the owner's yes to that is used up. */
-  function endAnswer(model: Model) {
+  /** Ends the owner's yes to this model in that chat, open or not. */
+  function endAnswer(spentIn: string, model: Model) {
     setOwnChoices((choices) => {
-      const chosen = choices[chatKey];
+      const chosen = choices[spentIn];
       if (!chosen?.isAsked || chosen.choice.model !== model) return choices;
-      return { ...choices, [chatKey]: { ...chosen, isAsked: false } };
+      return { ...choices, [spentIn]: { ...chosen, isAsked: false } };
     });
   }
 

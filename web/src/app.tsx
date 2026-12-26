@@ -5,10 +5,12 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { flushSync } from 'react-dom';
 import {
@@ -23,6 +25,8 @@ import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.tsx';
 import { chatName, firstWordsOf, nameKey, ownName } from './chat-name.ts';
 import { waitingCommands } from './command-card-state.ts';
+import { CommandList, commandRowId } from './command-list.tsx';
+import { type CommandName, whatSendDoes } from './commands.ts';
 import { contextRows } from './context-rows.ts';
 import { ContextSheet } from './context-sheet.tsx';
 import { DeleteQuestion } from './delete-question.tsx';
@@ -59,6 +63,7 @@ import type {
 import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
 import { useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
+import { useCommandList } from './use-command-list.ts';
 import { useCredit } from './use-credit.ts';
 import { useSteady } from './use-steady.ts';
 
@@ -69,6 +74,9 @@ const LOGIN_ENDED: Notice = {
   text: 'Your login has ended.',
   action: { label: 'Log in again', onPress: () => location.reload() },
 };
+
+// What `/` offers, the same array at every drawing, or the rows would be drawn anew.
+const OFFERED: CommandName[] = ['context', 'model', 'effort'];
 
 type ChatMenuState = {
   // As the chat was when the menu opened, so that a press does what the owner read.
@@ -103,10 +111,20 @@ type AskedChange = {
   keptModel: Model;
   tokens: number;
   isAtSend: boolean; // the text in the box waits for the answer
+  isByCommand: boolean; // as of the sheet it was chosen in
 };
 
-// The sheet of the message box, and the stay at a chat in which it was opened.
-type OpenSheet = { kind: 'model' | 'context'; chatKey: string };
+// The sheet of the message box, and the stay at a chat in which it was opened. `effort` is the sheet
+// of the model, started at the effort.
+type OpenSheet = {
+  kind: 'model' | 'effort' | 'context';
+  chatKey: string;
+  // Opened from the field, which gets the focus back and does not name the choice as a control does.
+  isByCommand: boolean;
+};
+
+// The notice after Send with words behind a command, for as long as they stand in the box.
+type WordsAfterCommand = { chatKey: string; text: string; notice: Notice };
 
 // The opener of the bar's menu button. A row's names its list and its chat.
 const BAR = 'bar';
@@ -156,26 +174,38 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     },
     onLoginEnded: login.handleEnded,
     onAlwaysAllowed: () => readAlwaysAllowedInView(),
+    // A model has read the chat now, or may have, so the owner's yes to that is used up.
+    onChoiceSpent: (spentIn, { model }) => modelChoice.endAnswer(spentIn, model),
   });
   // The chat that a first message was tried in is still the new one, until the message is there.
   const isNewChat = chatId === undefined || chat.state === 'new';
   const modelChoice = useModelChoice(isNewChat ? 'new' : chatId, chat.figures, chat.retryChoice);
   const isSheetOpen = openSheet?.chatKey === chat.chatKey && !chat.isGone;
   if (openSheet && !isSheetOpen) setOpenSheet(undefined);
-  const isModelSheetOpen = isSheetOpen && openSheet.kind === 'model';
+  const isModelSheetOpen = isSheetOpen && openSheet.kind !== 'context';
   const isContextSheetOpen = isSheetOpen && openSheet.kind === 'context';
   const credit = useCredit({ api, onLoginEnded: login.handleEnded });
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);
-  // A refused message was read by no model, and its answer still holds when it is sent again.
-  const readingModel = chat.phase === 'sending' ? undefined : chat.replyChoice?.model;
-  const endAnswer = useEffectEvent(modelChoice.endAnswer);
-  useLayoutEffect(() => {
-    if (readingModel) endAnswer(readingModel);
-  }, [readingModel]);
   const isChangeAsked = askedChange?.chatKey === chat.chatKey && !chat.isGone;
   if (askedChange && !isChangeAsked) setAskedChange(undefined);
+  const isFieldFocused = useSyncExternalStore(followFocus, isFocusInField);
+  const { onUse } = useSteady({ onUse: runCommand });
+  const commandListId = useId();
+  const commandList = useCommandList({
+    chatKey: chat.chatKey,
+    text: chat.text,
+    // Before the chat was read a sheet has nothing to show. The notice of an ended login comes first.
+    hasFocus: isFieldFocused && chat.figures !== undefined && !chat.isGone && !login.notice,
+    offered: OFFERED,
+    onUse,
+  });
+  useWaitUnderCommandList(commandList.isOpen);
+  const sendDoes = whatSendDoes(chat.text, commandList.isOpen, OFFERED);
+  const [wordsAfter, setWordsAfter] = useState<WordsAfterCommand>();
+  const isWordsAfterShown = wordsAfter?.chatKey === chat.chatKey && wordsAfter.text === chat.text;
+  if (wordsAfter && !isWordsAfterShown) setWordsAfter(undefined);
   // One for the page, because the column and the drawer show the same list.
   const alwaysAllowed = useAlwaysAllowedCommands({
     api,
@@ -207,13 +237,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const isCovered = isDrawerOpen || isDialogOpen;
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
   const statusLine = useStatusLine(chat.chatKey, announcement);
+  useSaidByCommandList(commandList.said, statusLine);
   const goesAgainNotice = useGoesAgainNotice(
     // Until the chat was read the control names no choice either.
     chat.figures && chat.retryChoice,
     modelChoice.shown,
   );
   // The message box shows one notice, and these come before the archived one.
-  const otherNotice = login.notice ?? goesAgainNotice ?? chat.notice;
+  const wordsAfterNotice = isWordsAfterShown ? wordsAfter.notice : undefined;
+  const otherNotice = login.notice ?? wordsAfterNotice ?? goesAgainNotice ?? chat.notice;
   const isOtherNoticeShown = otherNotice !== undefined;
   const pageMoves = useMovesUnderWay(chatId, list, statusLine, isOtherNoticeShown);
   const archivedNotice = useArchivedNotice(
@@ -438,6 +470,36 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     chat.setText(text);
   }
 
+  function canPressSend() {
+    if (sendDoes.kind === 'nothing') return false;
+    if (sendDoes.kind === 'text') return chat.canSend;
+    return chat.figures !== undefined;
+  }
+
+  function pressSend() {
+    if (sendDoes.kind === 'command') runCommand(sendDoes.name);
+    if (sendDoes.kind === 'words-after') tellWordsAfter(sendDoes.name);
+    if (sendDoes.kind === 'text') send();
+  }
+
+  function runCommand(name: CommandName) {
+    if (name === 'clear' || name === 'compact')
+      throw new Error(`This page does not offer /${name}`);
+    changeText('');
+    openSheetOf(name, true);
+  }
+
+  function tellWordsAfter(name: CommandName) {
+    hideNotice();
+    const text = `Not sent. /${name} takes no words after it. To send this as text, start it with a space.`;
+    setWordsAfter({ chatKey: chat.chatKey, text: chat.text, notice: { text } });
+  }
+
+  function openSheetOf(kind: OpenSheet['kind'], isByCommand: boolean) {
+    setOpenSheet({ kind, chatKey: chat.chatKey, isByCommand });
+    if (kind === 'context') readCreditAgain();
+  }
+
   function send() {
     const { shown, isAsked } = modelChoice;
     const heldModel = lastReplyChoice?.model ?? chat.figures?.heldModel;
@@ -446,7 +508,14 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     const isDue = !chat.retryChoice && !isAsked && tokens !== undefined;
     if (isDue && heldModel) {
       const { chatKey } = chat;
-      setAskedChange({ chatKey, choice: shown, keptModel: heldModel, tokens, isAtSend: true });
+      setAskedChange({
+        chatKey,
+        choice: shown,
+        keptModel: heldModel,
+        tokens,
+        isAtSend: true,
+        isByCommand: false,
+      });
       return;
     }
     sendWith(shown);
@@ -460,18 +529,26 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   function chooseInSheet(choice: Choice) {
     const { shown, isAsked } = modelChoice;
-    const tokens = tokensReadAgain(chat.figures, lastReplyChoice, choice.model);
-    if (tokens === undefined) {
-      modelChoice.choose(choice);
+    const isByCommand = openSheet?.isByCommand === true;
+    // Another effort never asks, and an answer given for the model still holds, also while its
+    // message is being sent, which can be refused.
+    if (choice.model === shown.model) {
+      choose(choice, isAsked, isByCommand);
       return;
     }
-    // Another effort never asks, and an answer given for the model still holds.
-    if (choice.model === shown.model) {
-      modelChoice.choose(choice, isAsked);
+    const tokens = tokensReadAgain(chat.figures, lastReplyChoice, choice.model);
+    if (tokens === undefined) {
+      choose(choice, false, isByCommand);
       return;
     }
     const { chatKey } = chat;
-    setAskedChange({ chatKey, choice, keptModel: shown.model, tokens, isAtSend: false });
+    const keptModel = shown.model;
+    setAskedChange({ chatKey, choice, keptModel, tokens, isAtSend: false, isByCommand });
+  }
+
+  function choose(choice: Choice, isAsked: boolean, isByCommand: boolean) {
+    modelChoice.choose(choice, isAsked);
+    if (isByCommand) say(`Next message: ${choiceWords(choice)}`);
   }
 
   function keepModel({ choice, keptModel, isAtSend }: AskedChange) {
@@ -480,9 +557,9 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     if (isAtSend) modelChoice.choose({ ...choice, model: keptModel });
   }
 
-  function changeModel({ choice, isAtSend }: AskedChange) {
+  function changeModel({ choice, isAtSend, isByCommand }: AskedChange) {
     setAskedChange(undefined);
-    modelChoice.choose(choice, true);
+    choose(choice, true, isByCommand);
     if (isAtSend) sendWith(choice);
   }
 
@@ -544,11 +621,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   });
 
   const sheetHandlers = useSteady({
-    openModel: () => setOpenSheet({ kind: 'model', chatKey: chat.chatKey }),
-    openContext() {
-      setOpenSheet({ kind: 'context', chatKey: chat.chatKey });
-      readCreditAgain();
-    },
+    openModel: () => openSheetOf('model', false),
+    openContext: () => openSheetOf('context', false),
     choose: chooseInSheet,
     readCreditAgain,
     close: () => setOpenSheet(undefined),
@@ -639,6 +713,21 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     />
   );
 
+  const { markedName } = commandList;
+  const commandListParts = {
+    element: (
+      <CommandList
+        id={commandListId}
+        rows={commandList.rows}
+        markedName={markedName}
+        onPressRow={commandList.pressRow}
+      />
+    ),
+    listId: commandListId,
+    markedId: markedName && commandRowId(commandListId, markedName),
+    pressKey: commandList.pressKey,
+  };
+
   return (
     <>
       <Frame
@@ -667,7 +756,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
             onTextChange={changeText}
             phase={chat.phase}
             connectionLost={chat.connectionLost}
-            canSend={chat.canSend}
+            canSend={canPressSend()}
             notice={otherNotice ?? archivedNotice}
             takesNothing={chat.isGone}
             controls={
@@ -686,7 +775,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
                 </LedgeControls>
               )
             }
-            onSend={send}
+            commandList={commandList.isOpen ? commandListParts : undefined}
+            onSend={pressSend}
             onStop={stop}
           />
         }
@@ -731,7 +821,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       <ModelSheet
         open={isModelSheetOpen}
         choice={modelChoice.shown}
-        startAt="model"
+        startAt={openSheet?.kind === 'effort' ? 'effort' : 'model'}
         onChoose={sheetHandlers.choose}
         onClose={sheetHandlers.close}
         focusAfterClose={focusTargetWithoutButton}
@@ -1057,7 +1147,71 @@ function useStatusLine(chatKey: string, announcement: string) {
     setLine({ chatKey, announcement, words: announcement });
   }
   const say = useCallback((words: string) => setLine((before) => ({ ...before, words })), []);
-  return { words: line.words, say };
+  const takeBack = useCallback((words: string) => {
+    setLine((before) => (before.words === words ? { ...before, words: '' } : before));
+  }, []);
+  return { words: line.words, say, takeBack };
+}
+
+/** The number of commands or the line without a match, for as long as nothing else was said since. */
+function useSaidByCommandList(said: string, { say, takeBack }: ReturnType<typeof useStatusLine>) {
+  useEffect(() => {
+    if (said === '') return;
+    say(said);
+    return () => takeBack(said);
+  }, [said, say, takeBack]);
+}
+
+/**
+ * A decision button that the command list lay over waits anew once the list closes or gets lower,
+ * as after a dialog: a tap meant for the list can still come.
+ */
+function useWaitUnderCommandList(isOpen: boolean) {
+  useLayoutEffect(() => {
+    const list = isOpen && document.querySelector('.command-list');
+    if (!list) return;
+    let place = list.getBoundingClientRect();
+    const sizes = new ResizeObserver(() => {
+      const before = place;
+      place = list.getBoundingClientRect();
+      if (place.top > before.top && liesOverDecision(before)) tellUncovered();
+    });
+    sizes.observe(list);
+    // The list stands on the box, and the messages end where the box begins, wherever it moves.
+    const messageList = document.querySelector('.message-list');
+    if (messageList) sizes.observe(messageList);
+    return () => {
+      sizes.disconnect();
+      // Before the browser paints, but once React is done, as the buttons draw at once.
+      if (liesOverDecision(place)) queueMicrotask(tellUncovered);
+    };
+  }, [isOpen]);
+}
+
+function liesOverDecision(cover: DOMRect) {
+  const buttons = document.querySelectorAll('.decision-buttons-button');
+  return Array.from(buttons, (button) => button.getBoundingClientRect()).some(
+    ({ top, bottom, left, right }) =>
+      top < cover.bottom && bottom > cover.top && left < cover.right && right > cover.left,
+  );
+}
+
+/** `use-counted-press.ts` starts the wait of its buttons anew at the `close` of anything. */
+function tellUncovered() {
+  document.dispatchEvent(new Event('close'));
+}
+
+function followFocus(onChange: () => void) {
+  document.addEventListener('focusin', onChange);
+  document.addEventListener('focusout', onChange);
+  return () => {
+    document.removeEventListener('focusin', onChange);
+    document.removeEventListener('focusout', onChange);
+  };
+}
+
+function isFocusInField() {
+  return document.activeElement?.matches('.ledge-field') === true;
 }
 
 /** On a phone the message field would open the keyboard. */
