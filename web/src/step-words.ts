@@ -1,4 +1,5 @@
 import { hasWords } from './command-card-state.ts';
+import { tokensAbout } from './figure-words.ts';
 import { withCodes } from './shown-characters.ts';
 import type { ToolCall } from './types.ts';
 
@@ -400,6 +401,5 @@ function tokenCount(input: unknown, name: string): string | undefined {
   if (typeof input !== 'object' || input === null) return undefined;
   const count: unknown = (input as Record<string, unknown>)[name];
   if (typeof count !== 'number') return undefined;
-  // Written as the sentence around it is.
-  return new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 }).format(count);
+  return tokensAbout(count);
 }
