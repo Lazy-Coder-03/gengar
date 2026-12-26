@@ -7,6 +7,7 @@ import { useChat } from './use-chat.ts';
 
 const PART_ARRIVED =
   'Not sent: a part of this message had already arrived. Only the rest is still here. Press Send to send it.';
+const HAD_ARRIVED = 'Not sent again: this message had already arrived.';
 const DID_NOT_ARRIVE = 'Did not arrive. Choose it again.';
 const SONNET: Choice = { model: 'sonnet', effort: 'medium' };
 
@@ -713,6 +714,32 @@ test('a file that lands while the first message makes its chat does not go with 
   expect(storedIds('9')).toEqual(['8']);
 });
 
+const there8 = { ...file('8'), name: 'a.txt' };
+
+test.each([
+  ['other words', { text: 'Rice?', files: [there8] }, { text: 'Rice?' }],
+  ['a file of its own', { text: '', files: [six, there8] }, { text: '', files: [six] }],
+  ['nothing else', { text: ' ', files: [there8] }, { text: ' ' }],
+  ['less', { text: '', files: [five] }, { text: '' }],
+])(
+  'a file that moves to the made chat leaves the new chat, where another tab keeps %s',
+  async (_what, other: Draft, left: Draft) => {
+    // The owner had left a file in the made chat before.
+    createDrafts().write('9', { text: 'Pie?', files: [five] });
+    const chat = openPage().openChat();
+    chat.type('Leeks?');
+    await chat.send();
+    await server.createChat.answer(ok('9'));
+    await chat.add('a.txt');
+    await getsThere('8');
+    changeElsewhere('new', { ...other, chatId: '9' });
+    await server.sendMessage.answer(ok('2'));
+    expect(storedIds('9')).toEqual(['5', '8']);
+    const chatId = left.text === '' && !left.files ? undefined : '9';
+    expect(createDrafts().read('new')).toEqual({ ...left, chatId });
+  },
+);
+
 test.each(['open', 'not open'])('a gone chat ends its uploads: %s', async (where) => {
   const { chat, uploads } = await openWithDraft({ text: 'Leeks?' });
   await chat.add('a.txt');
@@ -746,6 +773,17 @@ test.each([
   expect(chat.now).toMatchObject({ state: 'deleted', isTextGone: true, files: [] });
   expect(chat.now.announcement).toBe(`This chat was deleted. ${sentence}`);
 });
+
+test.each(['', 'Leeks?'])(
+  'files are gone with a chat that another tab deleted: "%s"',
+  async (text) => {
+    const { chat } = await openWithDraft({ text, files: [five] });
+    changeElsewhere('7', { text: '' });
+    await server.readChat.answer(gone);
+    expect(chat.now).toMatchObject({ state: 'deleted', isTextGone: true });
+    expect(chat.now.announcement).toBe('This chat was deleted. What you had not sent is gone too.');
+  },
+);
 
 test('a file on its way is gone with a gone chat too', async () => {
   const { chat } = await openWithDraft({ text: '' });
@@ -844,7 +882,7 @@ async function expectNothingSent(chat: Chat) {
   await server.readChat.answer(ok(arrived));
   expect(server.sendMessage.ask).toHaveBeenCalledOnce();
   expect(chat.now).toMatchObject({ phase: 'idle', text: '', files: [], canSend: false });
-  expect(chat.now.notice).toEqual({ text: PART_ARRIVED });
+  expect(chat.now.notice).toEqual({ text: HAD_ARRIVED });
   expect(chat.now.messages.map(({ text }) => text)).toEqual(['Leeks?']);
   expect(chat.onChatListChanged).toHaveBeenCalled();
   expect(createDrafts().read('7')).toEqual({ text: '' });
@@ -897,6 +935,20 @@ test('words tried with another file leave the box, and the new file stays', asyn
   expect(server.sendMessage.ask).toHaveBeenCalledOnce();
   expect(chat.now).toMatchObject({ text: '', canSend: true, notice: { text: PART_ARRIVED } });
   expect(names(chat)).toEqual(['a.txt there']);
+});
+
+test('a file of the message on its way stays out of the box between the two reads', async () => {
+  const chat = await removedAfterTry('never');
+  await chat.add('a.txt');
+  await getsThere('8');
+  await chat.send();
+  await chat.add('b.txt');
+  await server.readChat.answer(ok(arrived));
+  act(() => progress(40));
+  expect(names(chat)).toEqual(['b.txt on-its-way']);
+  await server.readChat.answer(ok(arrived));
+  expect(names(chat)).toEqual(['a.txt there', 'b.txt on-its-way']);
+  expect(chat.now.notice).toEqual({ text: PART_ARRIVED });
 });
 
 test('the tried message is found after the owner left the chat', async () => {
