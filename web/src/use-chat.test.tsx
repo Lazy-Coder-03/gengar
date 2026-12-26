@@ -2706,6 +2706,36 @@ test('a look at the tab reads the chat', async () => {
   expect(server.readChat.ask).toHaveBeenCalledTimes(2);
 });
 
+test('a look soon after a reply was stopped elsewhere leaves the later read', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await wait(1_000);
+  await hideAndShowPage();
+  await wait(1_999);
+  // The delete that stopped it may not be done, and the later read tells all that a look would.
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  await wait(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
+
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now.state).toBe('deleted');
+});
+
+test('a look after a refused Stop of a reply stopped elsewhere leaves the later read', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
+  await server.stopReply.answer(refused(409, 'This reply is not running'));
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await wait(3_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
 test('no read while a message is on its way', async () => {
   const chat = await openLoaded('7', [opusReply('1', '', 0.25)]);
   chat.type('Rice?');

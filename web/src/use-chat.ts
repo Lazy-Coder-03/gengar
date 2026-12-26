@@ -246,6 +246,8 @@ function createChatVisit(
   let closeStream = () => {};
   let loadTimer: ReturnType<typeof setTimeout> | undefined;
   let takenBackTimer: ReturnType<typeof setTimeout> | undefined;
+  // The load that `loadTimer` waits for is the one after a stop elsewhere.
+  let isLoadAfterStopDue = false;
   // An answer counts only for the last load asked for.
   let loadNumber = 0;
   // Something else on the page has said already that the chat is gone.
@@ -355,12 +357,19 @@ function createChatVisit(
 
   function cancelLoad() {
     clearTimeout(loadTimer);
+    isLoadAfterStopDue = false;
     loadNumber += 1;
   }
 
   function loadLater() {
     clearTimeout(loadTimer);
     loadTimer = setTimeout(load, LOAD_AGAIN_MILLISECONDS);
+  }
+
+  /** A delete stops the reply before it removes the chat, so a read at once may still find it. */
+  function loadAfterStopElsewhere() {
+    loadLater();
+    isLoadAfterStopDue = true;
   }
 
   function retryLoad() {
@@ -385,7 +394,8 @@ function createChatVisit(
   // Another tab or device may have decided a command, or put its text on the list of always allowed
   // ones or taken it off, or sent a message with another model, and no event tells of that.
   function handleVisibility() {
-    if (document.visibilityState === 'visible') readAgain();
+    // A read now would take the place of the later one, which may be the first to find the chat gone.
+    if (document.visibilityState === 'visible' && !isLoadAfterStopDue) readAgain();
   }
 
   function readNewCommand() {
@@ -616,8 +626,7 @@ function createChatVisit(
       replyIdReadAtEnd = replyId;
       mayMissChange = true;
     }
-    // A delete stops the reply before it removes the chat, so a read at once may still find it.
-    if (status === 'stopped' && replyIdStoppedHere !== replyId) loadLater();
+    if (status === 'stopped' && replyIdStoppedHere !== replyId) loadAfterStopElsewhere();
     else if (mayMissChange) load();
   }
 
@@ -660,7 +669,7 @@ function createChatVisit(
     // A load during a sending would end it on the page.
     if (!isOnScreen || screen.phase !== 'idle') return;
     const reply = screen.messages.find(({ id }) => id === replyId);
-    if (reply?.status === 'stopped') loadLater();
+    if (reply?.status === 'stopped') loadAfterStopElsewhere();
   }
 
   // It says to press Stop, which is wrong once the reply has ended.
