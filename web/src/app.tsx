@@ -152,6 +152,12 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const isModelSheetOpen = modelSheetChatKey === chat.chatKey && !chat.isGone;
   if (modelSheetChatKey !== undefined && !isModelSheetOpen) setModelSheetChatKey(undefined);
   const lastReplyChoice = useLastReplyChoice(chat);
+  // A refused message was read by no model, and its answer still holds when it is sent again.
+  const readingModel = chat.phase === 'sending' ? undefined : chat.replyChoice?.model;
+  const endAnswer = useEffectEvent(modelChoice.endAnswer);
+  useLayoutEffect(() => {
+    if (readingModel) endAnswer(readingModel);
+  }, [readingModel]);
   const isChangeAsked = askedChange?.chatKey === chat.chatKey && !chat.isGone;
   if (askedChange && !isChangeAsked) setAskedChange(undefined);
   // One for the page, because the column and the drawer show the same list.
@@ -906,7 +912,8 @@ function useLastReplyChoice({ phase, replyChoice, figures }: ReturnType<typeof u
   const isAccepted = phase !== 'sending';
   const hasNews = last.choice !== replyChoice || last.figures !== figures;
   if (isAccepted && replyChoice && hasNews) setLast({ choice: replyChoice, figures });
-  return replyChoice ?? (last.figures === figures ? last.choice : undefined);
+  if (replyChoice) return replyChoice;
+  return last.figures === figures ? last.choice : undefined;
 }
 
 /** For words that go again, as they may have arrived, with another choice than the shown one. */

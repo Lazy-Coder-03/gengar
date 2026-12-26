@@ -13,7 +13,8 @@ const ASKED_FROM_TOKENS = 50_000;
 // What the owner chose for the next message of a chat.
 type OwnChoice = {
   choice: Choice;
-  isAsked: boolean; // the owner agreed that its model reads the whole chat again
+  // The owner agreed that its model reads the whole chat again, for the next message alone.
+  isAsked: boolean;
   // The chat's last read at the choice, or a later one made while a tried text stood in the box.
   // Only a read after it can end the choice.
   figures: ChatFigures | undefined;
@@ -42,8 +43,8 @@ export function choiceWords({ model, effort }: Choice): string {
 
 /**
  * How many tokens of the chat `model` would have to read again at full price, where they are enough
- * to ask about first. `replyChoice` is of a message sent from this page whose reply has not ended:
- * `figures` are older than it.
+ * to ask about first. `replyChoice` is of the last reply sent from this page that `figures` do not
+ * show yet: on its way, running, or ended with the chat not read since.
  */
 export function tokensReadAgain(
   figures: ChatFigures | undefined,
@@ -89,6 +90,15 @@ export function useModelChoice(
     setOwnChoices((choices) => ({ ...choices, [chatKey]: chosen }));
   }
 
+  /** The model reads the chat now, so the owner's yes to that is used up. */
+  function endAnswer(model: Model) {
+    setOwnChoices((choices) => {
+      const chosen = choices[chatKey];
+      if (!chosen?.isAsked || chosen.choice.model !== model) return choices;
+      return { ...choices, [chatKey]: { ...chosen, isAsked: false } };
+    });
+  }
+
   /** For words that go again: the control goes on to name what it showed while they stood in the box. */
   function keepShown() {
     const kept = { choice: shown, isAsked: false, figures, order: 0 };
@@ -112,7 +122,7 @@ export function useModelChoice(
   }
 
   const shown = own?.choice ?? retryChoice ?? figures?.lastAsked ?? FIRST_CHOICE;
-  return { shown, isAsked: own?.isAsked ?? false, choose, keepShown, moveNewTo, forget };
+  return { shown, isAsked: own?.isAsked ?? false, choose, endAnswer, keepShown, moveNewTo, forget };
 }
 
 export function isSameChoice(one: Choice | undefined, other: Choice | undefined): boolean {
