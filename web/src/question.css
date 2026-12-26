@@ -24,8 +24,12 @@
   }
 }
 
+/* Where the question scrolls, its focus starts below, and the heading still says what is asked. */
 .question-heading {
+  position: sticky;
+  top: calc(-1 * var(--space-16));
   margin: 0;
+  background: var(--color-surface);
   font: var(--font-heading);
 }
 

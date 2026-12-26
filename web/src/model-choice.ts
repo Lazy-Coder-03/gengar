@@ -7,6 +7,8 @@ export const MODELS: Model[] = ['sonnet', 'opus', 'haiku', 'fable'];
 export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const NEW_CHAT = 'new';
+// Below this another model costs too little to ask about. `docs/decisions.md` has the prices.
+const ASKED_FROM_TOKENS = 50_000;
 
 // What the owner chose for the next message of a chat.
 type OwnChoice = {
@@ -36,6 +38,23 @@ export function modelName(model: Model): string {
 
 export function choiceWords({ model, effort }: Choice): string {
   return `${modelName(model)}, ${effort}`;
+}
+
+/**
+ * How many tokens of the chat `model` would have to read again at full price, where they are enough
+ * to ask about first. `replyChoice` is of a message sent from this page whose reply has not ended:
+ * `figures` are older than it.
+ */
+export function tokensReadAgain(
+  figures: ChatFigures | undefined,
+  replyChoice: Choice | undefined,
+  model: Model,
+): number | undefined {
+  if (!figures?.contextUse || figures.holdsNothing) return undefined;
+  const heldModel = replyChoice?.model ?? figures.heldModel;
+  if (heldModel === undefined || heldModel === model) return undefined;
+  const { tokens } = figures.contextUse;
+  return tokens >= ASKED_FROM_TOKENS ? tokens : undefined;
 }
 
 /**

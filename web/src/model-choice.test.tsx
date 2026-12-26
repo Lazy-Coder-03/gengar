@@ -7,6 +7,7 @@ import {
   FIRST_CHOICE,
   MODELS,
   modelName,
+  tokensReadAgain,
   useModelChoice,
 } from './model-choice.ts';
 import type { Choice } from './types.ts';
@@ -236,4 +237,33 @@ test('a chat that is forgotten has no choice of its own', () => {
   expect(page.now.shown).toEqual(opus);
   page.forget('7');
   expect(page.now.shown).toEqual(sonnet);
+});
+
+/** A chat whose model holds this many tokens of it. */
+function figuresWith(tokens: number, heldModel: ChatFigures['heldModel'] = 'sonnet'): ChatFigures {
+  const contextUse = { tokens, limitTokens: 200_000, parts: [] };
+  return { ...chatFiguresFrom([]), holdsNothing: false, heldModel, contextUse };
+}
+
+test('asked from 50,000 tokens', () => {
+  expect(tokensReadAgain(figuresWith(49_999), undefined, 'opus')).toBeUndefined();
+  expect(tokensReadAgain(figuresWith(50_000), undefined, 'opus')).toBe(50_000);
+  expect(tokensReadAgain(figuresWith(84_210), undefined, 'haiku')).toBe(84_210);
+});
+
+test('never for the held model, a cleared chat or an unknown use', () => {
+  const figures = figuresWith(84_000);
+  expect(tokensReadAgain(figures, undefined, 'sonnet')).toBeUndefined();
+  expect(tokensReadAgain({ ...figures, holdsNothing: true }, undefined, 'opus')).toBeUndefined();
+  expect(tokensReadAgain({ ...figures, contextUse: undefined }, undefined, 'opus')).toBeUndefined();
+  expect(tokensReadAgain({ ...figures, heldModel: undefined }, undefined, 'opus')).toBeUndefined();
+  expect(tokensReadAgain(chatFiguresFrom([]), undefined, 'opus')).toBeUndefined();
+  expect(tokensReadAgain(undefined, undefined, 'opus')).toBeUndefined();
+});
+
+test('the reply just sent counts before the held model', () => {
+  const figures = figuresWith(84_000, 'sonnet');
+  expect(tokensReadAgain(figures, opus, 'opus')).toBeUndefined();
+  expect(tokensReadAgain(figures, opus, 'sonnet')).toBe(84_000);
+  expect(tokensReadAgain({ ...figures, heldModel: undefined }, opus, 'sonnet')).toBe(84_000);
 });
