@@ -205,7 +205,7 @@ curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/octet-s
 curl -o leeks-copy.pdf http://127.0.0.1:4310/api/files/1
 ```
 
-The server finds the type from the bytes and ignores any name or claimed type. `mediaType` is `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `application/pdf` or `text/plain`. All text is `text/plain`, also an SVG or HTML document.
+The server finds the type from the bytes and ignores any name or claimed type. `mediaType` is `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `application/pdf` or `text/plain`. All text is `text/plain`, also an SVG or HTML document. A GIF counts as large as its largest frame, when one reaches beyond the size in its header.
 
 A file that cannot be taken is refused and not stored:
 

@@ -134,6 +134,103 @@ test('both versions of a GIF are pictures, and no other', () => {
   expect(checkFile(gif(20, 10, '88a'))).toEqual(wrongType);
 });
 
+/** A colour table of `2 ** (sizeBits + 1)` colours stands where its flags say so. */
+function gifFlags(sizeBits: number | undefined): { flags: number; table: Buffer } {
+  if (sizeBits === undefined) return { flags: 0, table: Buffer.alloc(0) };
+  // Full of image separators, so a walk that enters the table finds a large frame.
+  return { flags: 0x80 | sizeBits, table: Buffer.alloc(3 * 2 ** (sizeBits + 1), ',') };
+}
+
+function gifScreen(width: number, height: number, tableBits?: number): Buffer {
+  const { flags, table } = gifFlags(tableBits);
+  return bytesOf(gif(width, height), flags, 0, 0, table);
+}
+
+type GifFrame = { left?: number; top?: number; width?: number; height?: number };
+
+function gifDescriptor({ left = 0, top = 0, width = 20, height = 10 }: GifFrame): Buffer {
+  return bytesOf(',', ...[left, top, width, height].map((side) => littleEndian(side, 2)));
+}
+
+function gifFrame(frame: GifFrame, tableBits?: number): Buffer {
+  const { flags, table } = gifFlags(tableBits);
+  return bytesOf(gifDescriptor(frame), flags, table, 2, 3, ',,,', 1, ',', 0);
+}
+
+const gifPicture = { mediaType: 'image/gif' };
+
+test('a GIF is as large as its largest frame, with the place of that frame', () => {
+  const withFrame = (frame: GifFrame) => bytesOf(gifScreen(20, 10), gifFrame(frame), ';');
+  expect(checkFile(withFrame({ width: 3000, height: 3000 }))).toEqual(gifPicture);
+  expect(checkFile(withFrame({ width: 3001 }))).toEqual(largePicture);
+  expect(checkFile(withFrame({ height: 3001 }))).toEqual(largePicture);
+  expect(checkFile(withFrame({ left: 2980, top: 2990 }))).toEqual(gifPicture);
+  expect(checkFile(withFrame({ left: 2981 }))).toEqual(largePicture);
+  expect(checkFile(withFrame({ top: 2991 }))).toEqual(largePicture);
+});
+
+test('a small frame does not hide a large screen or a large frame before it', () => {
+  expect(checkFile(bytesOf(gifScreen(3001, 10), gifFrame({}), ';'))).toEqual(largePicture);
+  expect(checkFile(bytesOf(gifScreen(10, 3001), gifFrame({}), ';'))).toEqual(largePicture);
+  const frames = [gifFrame({ width: 3001 }), gifFrame({})];
+  expect(checkFile(bytesOf(gifScreen(20, 10), ...frames, ';'))).toEqual(largePicture);
+});
+
+test.each([
+  { name: 'a shared colour table', screen: gifScreen(20, 10, 7), before: '' },
+  { name: 'a small shared colour table', screen: gifScreen(20, 10, 0), before: '' },
+  { name: 'another frame', screen: gifScreen(20, 10), before: gifFrame({}) },
+  { name: 'a frame with colours', screen: gifScreen(20, 10), before: gifFrame({}, 7) },
+  { name: 'an extension', screen: gifScreen(20, 10), before: bytesOf('!', 0xf9, 4, ',,,,', 0) },
+  {
+    name: 'an extension of several blocks',
+    screen: gifScreen(20, 10),
+    before: bytesOf('!', 0xfe, 255, Buffer.alloc(255, ','), 2, ',,', 0),
+  },
+  { name: 'an empty extension', screen: gifScreen(20, 10), before: bytesOf('!', 0xfe, 0) },
+])('a frame of a GIF is found after $name', ({ screen, before }) => {
+  const withFrame = (width: number) => bytesOf(screen, before, gifFrame({ width }), ';');
+  expect(checkFile(withFrame(3000))).toEqual(gifPicture);
+  expect(checkFile(withFrame(3001))).toEqual(largePicture);
+});
+
+test.each([
+  { name: 'the end of the picture', end: ';' },
+  { name: 'a byte that starts no block', end: 'x' },
+])('what follows $name is no frame of a GIF', ({ end }) => {
+  const picture = bytesOf(gifScreen(20, 10), gifFrame({}), end, gifFrame({ width: 3001 }));
+  expect(checkFile(picture)).toEqual(gifPicture);
+});
+
+test('a GIF cut short passes, unless the size of a frame is cut', () => {
+  const beforeSize = bytesOf(gifScreen(20, 10, 1), bytesOf('!', 0xf9, 4, 0, 0, 0, 0, 0));
+  const whole = bytesOf(beforeSize, gifFrame({}, 1), ';');
+  for (let length = 10; length <= whole.length; length++) {
+    const isSizeCut = length > beforeSize.length && length < beforeSize.length + 9;
+    const expected = isSizeCut ? unreadablePicture : gifPicture;
+    expect(checkFile(whole.subarray(0, length))).toEqual(expected);
+  }
+});
+
+test('a GIF without a screen size is refused, whatever its frames say', () => {
+  expect(checkFile(bytesOf(gifScreen(0, 10), gifFrame({}), ';'))).toEqual(unreadablePicture);
+  expect(checkFile(bytesOf(gifScreen(10, 0), gifFrame({}), ';'))).toEqual(unreadablePicture);
+});
+
+test.each([
+  { name: 'empty extensions', block: bytesOf('!', 0xfe, 0) },
+  { name: 'blocks of one byte', block: bytesOf(1, 1) },
+  { name: 'image separators', block: bytesOf(',') },
+  { name: 'false lengths', block: bytesOf(0xff) },
+])('the walk over a GIF full of $name ends soon', ({ block }) => {
+  const start = bytesOf(gifScreen(20, 10), '!', 0xfe, 1, 0, block[0] === 1 ? '' : 0);
+  const picture = bytesOf(start, Buffer.alloc(FILE_BYTES_LIMIT - start.length, block));
+  const startedAt = performance.now();
+  checkFile(picture);
+  // A walk that reads any part twice for each block takes minutes.
+  expect(performance.now() - startedAt).toBeLessThan(2000);
+});
+
 test('a PNG that does not start with its header chunk is refused', () => {
   const changed = png(20, 10);
   changed.write('IDAT', 12, 'latin1');
