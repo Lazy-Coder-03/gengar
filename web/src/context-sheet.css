@@ -45,7 +45,10 @@
   align-self: flex-start;
 }
 
+/* Busy, it answers no press, so it takes neither the hover nor the pressed colour. */
 .context-sheet-try[aria-disabled="true"] {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
   cursor: default;
 }
 

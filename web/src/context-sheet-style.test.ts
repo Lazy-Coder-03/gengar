@@ -56,9 +56,16 @@ test('the parts stand 16 px apart, their headings at 700 and their sentences mut
   expect(declared('.context-sheet-sentence')).toContain('color: var(--color-text-muted);');
 });
 
+test('the button that is asking does not light up as one to press', () => {
+  const asking = declared('.context-sheet-try[aria-disabled="true"]');
+  expect(asking).toContain('background: var(--color-selected);');
+  expect(asking).toContain('color: var(--color-text-muted);');
+});
+
 test('no bar, ring or tile', () => {
   // A colour in a list of transitions is followed by no colon.
-  expect(own).not.toMatch(/(background|border|box-shadow|outline)[a-z-]*:/);
+  const busy = /\.context-sheet-try\[aria-disabled="true"\] \{[^}]*\}/;
+  expect(own.replace(busy, '')).not.toMatch(/(background|border|box-shadow|outline)[a-z-]*:/);
   expect(own).not.toContain('gradient');
   expect(component).not.toMatch(/<(progress|meter|svg|table)\b/);
 });

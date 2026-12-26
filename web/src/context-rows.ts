@@ -25,10 +25,13 @@ export function contextRows({ figures, credit }: ContextRowsInput) {
   };
 }
 
-function contextPart({ holdsNothing, contextUse }: ChatFigures): ContextPart {
+function contextPart({ holdsNothing, hasEndedReply, contextUse }: ChatFigures): ContextPart {
   const heading = 'Context';
   const name = 'Held by the model';
-  if (holdsNothing) return { heading, rows: [{ name, value: 'Nothing yet' }], sentences: [] };
+  // Before the first reply has ended no use is due, so none is missing.
+  const isNoUseDue = !contextUse && !hasEndedReply;
+  if (holdsNothing || isNoUseDue)
+    return { heading, rows: [{ name, value: 'Nothing yet' }], sentences: [] };
   if (!contextUse) return { heading, rows: [{ name, value: NOT_KNOWN }], sentences: [] };
 
   const rows = [{ name, value: heldWords(contextUse) }];

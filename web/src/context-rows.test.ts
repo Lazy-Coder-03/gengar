@@ -112,6 +112,13 @@ test.each([
   expect(context.sentences).toEqual([]);
 });
 
+test('the first reply of a chat leaves it holding nothing yet while it runs', () => {
+  const figures = { holdsNothing: false, hasEndedReply: false, contextUse: undefined };
+  const context = part('Context', rows(figures));
+  expect(context.rows).toEqual([{ name: 'Held by the model', value: 'Nothing yet' }]);
+  expect(context.sentences).toEqual([]);
+});
+
 test('a use that is not known says so', () => {
   const context = part('Context', rows({ contextUse: undefined }));
   expect(context.rows).toEqual([{ name: 'Held by the model', value: 'Not known' }]);
