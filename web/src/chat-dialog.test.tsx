@@ -152,7 +152,9 @@ test('the caret is back in a field that gets the focus back', () => {
   field.setSelectionRange(2, 5);
   fireEvent.click(button('Open'));
   pass(400);
-  // Without this call Chrome leaves the caret in the dialog, and the field takes no letters.
+  // Chrome forgets where the caret stood in a field behind a dialog.
+  field.setSelectionRange(0, 0);
+  // Without this call it leaves the caret in the dialog, and the field takes no letters.
   const setSelectionRange = vi.spyOn(field, 'setSelectionRange');
   fireEvent.click(button('Done'));
   expect(document.activeElement).toBe(field);

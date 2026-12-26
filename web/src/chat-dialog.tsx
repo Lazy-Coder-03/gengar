@@ -103,13 +103,18 @@ export function ChatDialog(props: ChatDialogProps) {
   const { open, canClose = true, onClose } = props;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const focusedBefore = useRef<Element>(null);
+  // Where the caret stood in a field that had the focus. Chrome forgets it behind a dialog.
+  const caretBefore = useRef<[start: number, end: number]>(undefined);
 
   // Before the browser paints, so no press on what it brings or uncovers gets in first.
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!open || !dialog) return;
 
-    focusedBefore.current = document.activeElement;
+    const focused = document.activeElement;
+    focusedBefore.current = focused;
+    const isField = focused instanceof HTMLTextAreaElement;
+    caretBefore.current = isField ? [focused.selectionStart, focused.selectionEnd] : undefined;
     dialog.showModal();
     ignoreEarlyPresses();
     return () => {
@@ -124,8 +129,8 @@ export function ChatDialog(props: ChatDialogProps) {
     if (before instanceof HTMLElement && before !== document.body) {
       before.focus();
       // After a press in the dialog Chrome leaves the caret there, and typing would go nowhere.
-      if (before instanceof HTMLTextAreaElement)
-        before.setSelectionRange(before.selectionStart, before.selectionEnd);
+      if (before instanceof HTMLTextAreaElement && caretBefore.current)
+        before.setSelectionRange(...caretBefore.current);
       if (document.activeElement === before) return;
     }
     props.focusAfterClose?.()?.focus();
