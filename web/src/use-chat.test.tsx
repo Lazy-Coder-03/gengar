@@ -7088,6 +7088,28 @@ test.each(['here, and answered', 'here, without an answer yet', 'on another devi
   },
 );
 
+test('a command of a later reply, allowed, is not taken for the compaction', async () => {
+  const chat = await openWithLostAct('compact');
+  const later = (status: ChatMessage['status'], command: Command) => [
+    ...talk,
+    sent('3', 'Rice?'),
+    { ...reply('4', 'I remove it.', status), commands: [command] },
+  ];
+  await server.readChat.answer(ok(later('running', explained('5'))));
+  const notDone = { text: '/compact', notice: { text: COMPACT_LOST } };
+  expect(chat.now).toMatchObject({ phase: 'running', ...notDone });
+
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  // Before the read of that end has answered.
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(ok('6'));
+  const allowed = later('done', explained('5', 'allowed'));
+  // The read of the end counts no more, as the one after the decision took its place.
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(ok([...allowed, reply('6', '', 'running')]));
+  expect(chat.now).toMatchObject({ phase: 'running', ...notDone });
+});
+
 test('a compaction is found by its step also when a command was allowed since', async () => {
   const chat = await openLoaded('7', chatWith(explained('5')));
   await chat.compact();

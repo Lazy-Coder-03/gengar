@@ -1725,10 +1725,13 @@ function mayActBeDone(failure: Failure) {
 /** The marker of the clear or the reply of the compaction, among the messages since the press. */
 function messageOfAct(act: LostAct, messages: ChatMessage[]) {
   const lastKnown = messages.findIndex(({ id }) => id === act.lastMessageId);
-  // The reply to a command allowed since, here or on another device, answers no message either.
-  const wasAllowed = (command: Command) =>
-    act.waitingCommandIds.includes(command.id) && isAllowed(command);
-  const hasAllowed = messages.some(({ commands }) => commands.some(wasAllowed));
+  // The reply to a command allowed since, here or on another device, answers no message either. A
+  // command of a later message did not wait yet at the press.
+  const hasAllowed = messages.some(({ commands }, at) => {
+    const wasAllowed = (command: Command) =>
+      isAllowed(command) && (at > lastKnown || act.waitingCommandIds.includes(command.id));
+    return commands.some(wasAllowed);
+  });
   return messages.find((message, at) => {
     if (at <= lastKnown) return false;
     if (act.name === 'clear') return message.role === 'clear';
