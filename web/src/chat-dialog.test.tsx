@@ -161,6 +161,22 @@ test('the caret is back in a field that gets the focus back', () => {
   expect(setSelectionRange).toHaveBeenLastCalledWith(2, 5);
 });
 
+test('a text replaced behind the dialog gets the caret at its end', () => {
+  render(<Page />, { wrapper: StrictMode });
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Field' });
+  fireEvent.change(field, { target: { value: 'Peas' } });
+  field.focus();
+  field.setSelectionRange(1, 1);
+  fireEvent.click(button('Open'));
+  pass(400);
+  // As by another tab's draft.
+  field.value = 'Leeks and beans';
+  field.setSelectionRange(0, 0);
+  fireEvent.click(button('Done'));
+  expect(document.activeElement).toBe(field);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([15, 15]);
+});
+
 test('the focus goes where it is told when the button is gone', () => {
   const { rerender } = openDialogAndWait();
   rerender(<Page hasOpener={false} />);
