@@ -806,7 +806,7 @@ for (const isTextDoubled of [false, true]) {
     const firstPress = (await placeOf(stepOpener(page))).bottom - (await topOfCard());
     await stepOpener(page).click();
     // Its first line is in view, also where the step is higher than the view.
-    const start = (await page.locator('.always-allow-step-start').boundingBox())?.y ?? Number.NaN;
+    const start = (await openedStep(page).locator('[data-start]').boundingBox())?.y ?? Number.NaN;
     const listTop = (await messageList(page).boundingBox())?.y ?? Number.NaN;
     expect(start).toBeGreaterThanOrEqual(listTop - 1);
 
@@ -876,6 +876,62 @@ for (const { name, height } of [
   });
 }
 
+// Where the button that opens the step stands, in the last card of a chat.
+for (const width of [320, 360, 375]) {
+  test(`steady taps never allow for always: ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    await page.clock.install();
+    const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+    server.textBefore = LONG_TEXT;
+    await page.goto(CHAT);
+    await scrollUpFromEnd(page, 0);
+    await holdClock(page);
+    const allow = stepButton(page, 'Always allow');
+    const opener = await placeOf(stepOpener(page));
+    for (const gap of [400, 200]) {
+      for (let taps = 0; taps < 9; taps += 1) {
+        await page.mouse.click(opener.right - 8, opener.bottom - 24);
+        await page.clock.runFor(gap);
+      }
+      await expect(allow).toBeAttached();
+      expect((await placeOf(allow)).left).toBeGreaterThanOrEqual(opener.right);
+      await tap(stepButton(page, 'Cancel'));
+      await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+      await tap(stepOpener(page));
+      for (let taps = 0; taps < 8; taps += 1) {
+        await page.clock.runFor(gap);
+        await tap(allow);
+      }
+      await page.keyboard.press('Escape');
+      await messageList(page).evaluate((list) => {
+        list.scrollTop = list.scrollHeight;
+      });
+      await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+    }
+    expect(server.decisions).toEqual([]);
+  });
+}
+
+test('a notice higher than the view shows its start', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await openChatWithCommand(page, { explanation: EXPLANATION });
+  await page.route('**/api/commands/5/decision', (route) => route.abort());
+  await page.goto(CHAT);
+  await doubleText(page);
+  await stepOpener(page).click();
+  const allow = stepButton(page, 'Always allow');
+  await allow.scrollIntoViewIfNeeded();
+  await expectReady(allow);
+  await tap(allow);
+  const notice = page.getByRole('alert').filter({ hasText: 'Not allowed: your decision' });
+  await expect(notice).toBeVisible();
+  await expect(notice.locator('svg')).toBeInViewport({ ratio: 1 });
+  // Not above the list, where the bar of the page would lie over it.
+  const topOf = async (part: Locator) => (await part.boundingBox())?.y ?? Number.NaN;
+  const top = await topOf(notice.locator('svg'));
+  expect(top).toBeGreaterThanOrEqual(await topOf(messageList(page)));
+});
+
 test('two presses allow for always', async ({ page }) => {
   await page.clock.install();
   const server = await openChatWithCommand(page, { explanation: EXPLANATION });
@@ -892,6 +948,9 @@ test('two presses allow for always', async ({ page }) => {
   await page.clock.runFor(700);
   await tap(allow);
   expect(server.decisions).toEqual([]);
+  // 800 ms after that tap, and not after the step came.
+  await page.clock.runFor(700);
+  await expect(allow).toHaveAttribute('aria-disabled', 'true');
   await page.clock.runFor(200);
   await expectReady(allow);
   await tap(allow);
@@ -942,6 +1001,14 @@ test('the keyboard alone allows for always', async ({ page }) => {
   await expect(openedStep(page)).toHaveCount(0);
   await expect(stepOpener(page)).toBeFocused();
 
+  await page.keyboard.press('Space');
+  await expect(stepButton(page, 'Cancel')).toBeFocused();
+  // A held Space cancels, and opens nothing as it comes up on the other button.
+  await expectReady(stepButton(page, 'Cancel'));
+  for (let repeats = 0; repeats < 3; repeats += 1) await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await expect(stepOpener(page)).toBeFocused();
+  await expect(openedStep(page)).toHaveCount(0);
   await page.keyboard.press('Space');
   await expect(stepButton(page, 'Cancel')).toBeFocused();
   await page.keyboard.press('Tab');
