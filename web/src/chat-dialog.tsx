@@ -11,6 +11,13 @@ import {
 import './chat-dialog.css';
 
 const IGNORE_PRESSES_MILLISECONDS = 400;
+// Taps at one place that follow each other faster than this are a series. One that began before a
+// question came does not answer it: the act may cost money or cannot be undone.
+const SERIES_ENDS_AFTER_MILLISECONDS = 800;
+// As far as a finger strays between two taps, the size of a target.
+const SAME_PLACE_PIXELS = 44;
+
+type PointerPress = { timeStamp: number; clientX: number; clientY: number; isOfSeries: boolean };
 
 // When a dialog last opened or closed.
 let changedAt = Number.NEGATIVE_INFINITY;
@@ -18,10 +25,13 @@ let changedAt = Number.NEGATIVE_INFINITY;
 let isKeyPressedSince = true;
 // Whether the last press of a finger or mouse began early and its click is still to come.
 let hasEarlyPointerPress = false;
+let lastPointerPress: PointerPress | undefined;
 
 function ignoreEarlyPresses() {
   changedAt = performance.now();
   isKeyPressedSince = false;
+  // What was tapped last may go on in what comes now.
+  if (lastPointerPress) lastPointerPress.isOfSeries = true;
 }
 
 function drop(event: Event) {
@@ -38,8 +48,22 @@ function isEarly(event: Event) {
   return sinceChange >= 0 && sinceChange < IGNORE_PRESSES_MILLISECONDS;
 }
 
-function notePointerPress(event: Event) {
-  hasEarlyPointerPress = isEarly(event);
+/** Whether a tap in a question goes on with taps at its place that began before the question came. */
+function isOfSeries(event: PointerEvent) {
+  const { timeStamp, clientX, clientY } = event;
+  const before = lastPointerPress;
+  lastPointerPress = { timeStamp, clientX, clientY, isOfSeries: false };
+  const isInQuestion = (event.target as Element).closest('[role="alertdialog"]') !== null;
+  if (!isInQuestion || !before) return false;
+  const isSoon = timeStamp - before.timeStamp < SERIES_ENDS_AFTER_MILLISECONDS;
+  const distance = Math.hypot(clientX - before.clientX, clientY - before.clientY);
+  lastPointerPress.isOfSeries = before.isOfSeries && isSoon && distance < SAME_PLACE_PIXELS;
+  return lastPointerPress.isOfSeries;
+}
+
+function notePointerPress(event: PointerEvent) {
+  const isTapOfSeries = isOfSeries(event);
+  hasEarlyPointerPress = isTapOfSeries || isEarly(event);
 }
 
 // A press that counts nowhere leaves the focus where it is, too: in a field it would open a phone's

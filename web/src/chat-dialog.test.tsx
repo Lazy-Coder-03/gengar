@@ -426,6 +426,34 @@ test('a press begun within 400 ms and let go elsewhere spoils no later one', () 
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 
+/** A tap at this place, as a finger makes it. */
+function tapAt(target: HTMLElement, clientX: number) {
+  const place = { clientX, clientY: 500 };
+  fireEvent.pointerDown(target, place);
+  fireEvent.click(target, { ...place, detail: 1 });
+}
+
+test.each([200, 400, 600])('taps %d ms apart that began before it answer nothing', (gap) => {
+  render(<Page />, { wrapper: StrictMode });
+  tapAt(button('Open'), 300);
+  for (let taps = 0; taps < 9; taps += 1) {
+    pass(gap);
+    tapAt(button('Inside'), 300 + (taps % 3) * 10);
+  }
+  expect(onPress).not.toHaveBeenCalled();
+  pass(800);
+  tapAt(button('Inside'), 300);
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('a tap at another place than the one that opened it counts after 400 ms', () => {
+  render(<Page />, { wrapper: StrictMode });
+  tapAt(button('Open'), 100);
+  pass(400);
+  tapAt(button('Inside'), 300);
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
 test('an early press is noticed on a control that keeps it to itself', () => {
   openDialog();
   button('Inside').addEventListener('pointerdown', (event) => event.stopPropagation());
