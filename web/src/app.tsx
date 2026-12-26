@@ -24,15 +24,25 @@ import { waitingCommands } from './command-card-state.ts';
 import { DeleteQuestion } from './delete-question.tsx';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
+import { ModelControl } from './ledge-controls.tsx';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { Marker } from './marker.tsx';
 import { MessageList } from './message-list.tsx';
 import { ChatState, Message } from './messages.tsx';
-import { FIRST_CHOICE } from './model-choice.ts';
+import { choiceWords, isSameChoice, useModelChoice } from './model-choice.ts';
+import { ModelSheet } from './model-sheet.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { CLEARED_SENTENCE } from './step-words.ts';
-import type { Api, ChatSummary, Drafts, Notice, OpenReplyStream, ShownMessage } from './types.ts';
+import type {
+  Api,
+  ChatSummary,
+  Choice,
+  Drafts,
+  Notice,
+  OpenReplyStream,
+  ShownMessage,
+} from './types.ts';
 import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
 import { useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
@@ -104,6 +114,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       replaceWithChat(createdChatId);
       list.reload();
     },
+    onNewChatMade: (madeChatId) => modelChoice.moveNewTo(madeChatId),
     onChatListChanged: list.reload,
     onMadeChatGone(goneChatId) {
       if (goneChatId !== chatId) return;
@@ -114,6 +125,13 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onLoginEnded: login.handleEnded,
     onAlwaysAllowed: () => readAlwaysAllowedInView(),
   });
+  // The chat that a first message was tried in is still the new one, until the message is there.
+  const isNewChat = chatId === undefined || chat.state === 'new';
+  const modelChoice = useModelChoice(isNewChat ? 'new' : chatId, chat.figures, chat.retryChoice);
+  // The stay at a chat in which the sheet was opened.
+  const [modelSheetChatKey, setModelSheetChatKey] = useState<string>();
+  const isModelSheetOpen = modelSheetChatKey === chat.chatKey && !chat.isGone;
+  if (modelSheetChatKey !== undefined && !isModelSheetOpen) setModelSheetChatKey(undefined);
   // One for the page, because the column and the drawer show the same list.
   const alwaysAllowed = useAlwaysAllowedCommands({
     api,
@@ -140,11 +158,17 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const [deletedChat, setDeletedChat] = useState<DeletedChat>();
   const { settleMove, reload: reloadChats } = list;
   const { isGone } = chat;
-  const isCovered = isDrawerOpen || menu?.isOpen === true || askedChatId !== undefined;
+  const isDialogOpen = menu?.isOpen === true || askedChatId !== undefined || isModelSheetOpen;
+  const isCovered = isDrawerOpen || isDialogOpen;
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
   const statusLine = useStatusLine(chat.chatKey, announcement);
+  const goesAgainNotice = useGoesAgainNotice(
+    // Until the chat was read the control names no choice either.
+    chat.figures && chat.retryChoice,
+    modelChoice.shown,
+  );
   // The message box shows one notice, and these come before the archived one.
-  const otherNotice = login.notice ?? chat.notice;
+  const otherNotice = login.notice ?? goesAgainNotice ?? chat.notice;
   const isOtherNoticeShown = otherNotice !== undefined;
   const pageMoves = useMovesUnderWay(chatId, list, statusLine, isOtherNoticeShown);
   const archivedNotice = useArchivedNotice(
@@ -341,6 +365,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     // Before the address changes, so that nothing finds them any more.
     drafts.clear(deletedChatId);
     drafts.forgetMadeChat(deletedChatId);
+    modelChoice.forget(deletedChatId);
     if (deletedChatId === chatId) replaceWithNewChat();
     setDeletedChat({ chatId: deletedChatId, showedRing: deleteShowedRingRef.current });
   }
@@ -369,7 +394,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   function send() {
     hideNotice();
-    chat.send(FIRST_CHOICE);
+    const { shown, isAsked } = modelChoice;
+    // The control showed what the words were tried with only because they stood in the box. Now they
+    // go, and it still names the same.
+    if (chat.retryChoice) modelChoice.choose(shown, isAsked);
+    chat.send(shown);
   }
 
   function stop() {
@@ -422,6 +451,12 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onOpenChat: openListedChat,
     onNewChat: startNewChat,
     onRetry: reloadList,
+  });
+
+  const modelSheetHandlers = useSteady({
+    open: () => setModelSheetChatKey(chat.chatKey),
+    choose: (choice: Choice) => modelChoice.choose(choice),
+    close: () => setModelSheetChatKey(undefined),
   });
 
   const stepExplaining: StepExplaining = {
@@ -540,6 +575,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
             canSend={chat.canSend}
             notice={otherNotice ?? archivedNotice}
             takesNothing={chat.isGone}
+            controls={
+              !chat.isGone && (
+                <ModelControl
+                  choice={chat.figures && modelChoice.shown}
+                  isOpen={isModelSheetOpen}
+                  onOpen={modelSheetHandlers.open}
+                />
+              )
+            }
             onSend={send}
             onStop={stop}
           />
@@ -581,6 +625,14 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         focusAfterClose={() => (deletedChat ? null : focusTargetWithoutButton())}
         onDelete={confirmDelete}
         onKeep={deletion.keep}
+      />
+      <ModelSheet
+        open={isModelSheetOpen}
+        choice={modelChoice.shown}
+        startAt="model"
+        onChoose={modelSheetHandlers.choose}
+        onClose={modelSheetHandlers.close}
+        focusAfterClose={focusTargetWithoutButton}
       />
     </>
   );
@@ -735,6 +787,16 @@ function useEndedLogin() {
     handleEnded,
     hideNotice,
   };
+}
+
+/** For words that go again, as they may have arrived, with another choice than the shown one. */
+function useGoesAgainNotice(retryChoice: Choice | undefined, shown: Choice): Notice | undefined {
+  const goesWithAnother = retryChoice !== undefined && !isSameChoice(retryChoice, shown);
+  const text = goesWithAnother
+    ? `This message goes again with ${choiceWords(retryChoice)}. ${choiceWords(shown)} counts from the next one.`
+    : undefined;
+  // One object for as long as the words stay, because the message box sees another as a new notice.
+  return useMemo(() => (text === undefined ? undefined : { text, tone: 'plain' }), [text]);
 }
 
 /**

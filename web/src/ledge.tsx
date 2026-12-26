@@ -1,6 +1,7 @@
 import {
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
   useEffect,
   useId,
   useLayoutEffect,
@@ -28,11 +29,14 @@ type LedgeProps = {
   notice: Notice | undefined;
   // The chat is gone: nothing can be written or sent, and no notice is shown.
   takesNothing?: boolean;
+  // In the row under the field, before the button.
+  controls?: ReactNode;
   onSend(): void;
   onStop(): void;
 };
 
-// The message box: the field, its notice and the one button. Its edge shows whether a reply runs.
+// The message box: its notice, the field, and a row with the controls and the one main button. Its
+// edge shows whether a reply runs.
 export function Ledge(props: LedgeProps) {
   const { text, phase, takesNothing = false } = props;
   const notice = takesNothing ? undefined : props.notice;
@@ -67,10 +71,11 @@ export function Ledge(props: LedgeProps) {
   }
 
   function pressLedge(event: MouseEvent) {
-    if (event.target === field.current) return;
+    const pressed = event.target as Element;
+    // A control takes the focus, so a phone's keyboard closes and what it opens has the screen.
+    if (pressed === field.current || pressed.closest('.ledge-controls button')) return;
     // Keeps the focus in the field, so a phone's keyboard does not close and open again.
     event.preventDefault();
-    const pressed = event.target as Element;
     if (pressed.closest('button') || !pressed.closest('.ledge-column')) return;
     field.current?.focus();
   }
@@ -105,7 +110,7 @@ export function Ledge(props: LedgeProps) {
             <NoticeContents notice={closingNotice} />
           </div>
         )}
-        <div className="ledge-row">
+        <div className="ledge-contents">
           <label className="visually-hidden" htmlFor={fieldId}>
             Message
           </label>
@@ -124,14 +129,17 @@ export function Ledge(props: LedgeProps) {
               onKeyDown={pressKey}
             />
           </div>
-          <button
-            type="button"
-            className="ledge-button"
-            aria-disabled={!canPress}
-            onClick={pressButton}
-          >
-            {word}
-          </button>
+          <div className="ledge-row">
+            {props.controls && <div className="ledge-controls">{props.controls}</div>}
+            <button
+              type="button"
+              className="ledge-button"
+              aria-disabled={!canPress}
+              onClick={pressButton}
+            >
+              {word}
+            </button>
+          </div>
         </div>
       </div>
     </form>
