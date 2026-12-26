@@ -2202,8 +2202,13 @@ test('Show waiting command goes to the next card and round to the first', () => 
   // One that comes meanwhile stands in the order of the chat.
   rerender(view({ waiting: { first: 1000, new: 1200, second: 1500, last: 2900 } }));
   expect(pressShowWaiting()).toEqual(['new', 1184]);
-  // The place of one that no longer waits does not count.
+  // From the place of one that was decided it goes on, not back to one that was skipped.
   rerender(view({ waiting: { first: 1000, second: 1500, last: 2900 } }));
+  expect(pressShowWaiting()).toEqual(['second', 1484]);
+  rerender(view({ waiting: { first: 1000, last: 2900 } }));
+  expect(pressShowWaiting()).toEqual(['last', 2600]);
+  // After the last one the first comes again, also when the last was decided.
+  rerender(view({ waiting: { first: 1000 } }));
   expect(pressShowWaiting()).toEqual(['first', 984]);
 });
 
