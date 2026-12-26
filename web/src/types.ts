@@ -122,7 +122,13 @@ export type Api = {
   clearChat(chatId: string): Promise<Answer<undefined>>;
   compactChat(chatId: string): Promise<Answer<string>>; // the reply id
   readCredit(): Promise<Answer<Credit>>;
-  sendMessage(chatId: string, text: string, sendId: string): Promise<Answer<string>>; // the reply id
+  // Gives the reply id.
+  sendMessage(
+    chatId: string,
+    text: string,
+    sendId: string,
+    choice: Choice,
+  ): Promise<Answer<string>>;
   stopReply(replyId: string): Promise<Answer<undefined>>;
   // The id of the reply that an allow started, and nothing for a deny.
   decideCommand(commandId: string, decision: Decision): Promise<Answer<string | undefined>>;

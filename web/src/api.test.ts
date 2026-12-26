@@ -5,9 +5,12 @@ import type {
   AlwaysAllowedCommand,
   ChatMessage,
   ChatSummary,
+  Choice,
   Credit,
   WholeToolCall,
 } from './types.ts';
+
+const SONNET: Choice = { model: 'sonnet', effort: 'medium' };
 
 const fetchFake = vi.fn<typeof fetch>();
 
@@ -247,9 +250,21 @@ test('only a 404 says that a chat is gone', () => {
   expect(isChatGone({ kind: 'login-ended' })).toBe(false);
 });
 
+test.each<Choice>([SONNET, { model: 'opus', effort: 'xhigh' }])(
+  'a message names its model and effort: %j',
+  async (choice) => {
+    answerWith(202, { replyId: '3' });
+    await createApi().sendMessage('7', 'Leeks?', 'send-1', choice);
+    expect(JSON.parse(String(sentRequest().options?.body))).toMatchObject(choice);
+  },
+);
+
 test('sendMessage sends the text and its sendId as JSON', async () => {
   answerWith(202, { replyId: '3' });
-  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1')).toEqual({ ok: true, value: '3' });
+  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1', SONNET)).toEqual({
+    ok: true,
+    value: '3',
+  });
 
   const { address, options, headers } = sentRequest();
   expect(address).toBe('/api/chats/7/messages');
@@ -258,7 +273,12 @@ test('sendMessage sends the text and its sendId as JSON', async () => {
     credentials: 'same-origin',
     redirect: 'manual',
   });
-  expect(JSON.parse(String(options?.body))).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  expect(JSON.parse(String(options?.body))).toEqual({
+    text: 'Leeks?',
+    sendId: 'send-1',
+    model: 'sonnet',
+    effort: 'medium',
+  });
   expect(Object.fromEntries(headers)).toEqual({
     'content-type': 'application/json',
     'x-requested-with': 'XMLHttpRequest',
@@ -436,7 +456,7 @@ test('an answered request leaves no timer behind', async () => {
 
 test('a refusal carries the status and the sentence of the server', async () => {
   answerWith(409, { error: 'This chat already has a reply running' });
-  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1')).toEqual({
+  expect(await createApi().sendMessage('7', 'Leeks?', 'send-1', SONNET)).toEqual({
     ok: false,
     failure: { kind: 'refused', status: 409, sentence: 'This chat already has a reply running' },
   });
@@ -476,7 +496,7 @@ test.each([
     listChats: () => api.listChats(),
     readChat: () => api.readChat('7'),
     createChat: () => api.createChat(),
-    sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1'),
+    sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1', SONNET),
     decideCommand: () => api.decideCommand('5', 'allow'),
     explainCommand: () => api.explainCommand('5'),
     readToolCall: () => api.readToolCall('4'),

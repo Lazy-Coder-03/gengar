@@ -29,6 +29,7 @@ import { reloadOnceForLogin } from './login-ended.ts';
 import { Marker } from './marker.tsx';
 import { MessageList } from './message-list.tsx';
 import { ChatState, Message } from './messages.tsx';
+import { FIRST_CHOICE } from './model-choice.ts';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { CLEARED_SENTENCE } from './step-words.ts';
 import type { Api, ChatSummary, Drafts, Notice, OpenReplyStream, ShownMessage } from './types.ts';
@@ -368,7 +369,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   function send() {
     hideNotice();
-    chat.send();
+    chat.send(FIRST_CHOICE);
   }
 
   function stop() {

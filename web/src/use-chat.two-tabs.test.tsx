@@ -4,12 +4,16 @@ import { createDrafts } from './drafts.ts';
 import type {
   Answer,
   ChatMessage,
+  Choice,
   Command,
   Decision,
   Drafts,
   ReplyStreamListener,
 } from './types.ts';
 import { useChat } from './use-chat.ts';
+
+const SONNET: Choice = { model: 'sonnet', effort: 'medium' };
+const OPUS: Choice = { model: 'opus', effort: 'high' };
 
 const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
 
@@ -58,6 +62,9 @@ let writingTab: Tab | undefined;
 let tabs: Tab[] = [];
 let lastId = 0;
 let sendIdsMade = 0;
+// By sendId, what a message went with that was not refused since.
+let choicesTried = new Map<string, Choice>();
+let sentWithAnotherChoice: string[] = [];
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -73,6 +80,8 @@ beforeEach(() => {
   tabs = [];
   lastId = 0;
   sendIdsMade = 0;
+  choicesTried = new Map();
+  sentWithAnotherChoice = [];
   giveEachTabItsStorageEvents();
 });
 
@@ -297,7 +306,10 @@ function createTab(chatId?: string): Tab {
       readCredit: () => Promise.reject(new Error('Only the context sheet reads the credit')),
       readChat: (id) => ask('read', () => readChat(id)),
       createChat: () => ask('create', createChat),
-      sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId), sendId),
+      sendMessage: (id, text, sendId, choice) => {
+        noteChoice(sendId, choice);
+        return ask('send', () => storeMessage(id, text, sendId), sendId);
+      },
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
       explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),
@@ -361,9 +373,9 @@ async function step(happen: () => void) {
 
 const type = (tab: Tab, text: string) => step(() => tab.now.setText(text));
 
-const send = (tab: Tab) =>
+const send = (tab: Tab, choice = SONNET) =>
   step(() => {
-    tab.now.send();
+    tab.now.send(choice);
   });
 
 function reachServer(request: Request) {
@@ -373,7 +385,21 @@ function reachServer(request: Request) {
 
 function giveAnswer(request: Request, answer: Answer<unknown>) {
   request.isSettled = true;
+  if (request.sendId !== undefined && isSurelyNotSent(answer)) choicesTried.delete(request.sendId);
   request.settle(answer);
+}
+
+function noteChoice(sendId: string, choice: Choice) {
+  const before = choicesTried.get(sendId) ?? choice;
+  if (before.model !== choice.model) sentWithAnotherChoice.push(sendId);
+  choicesTried.set(sendId, choice);
+}
+
+/** A 404 may come from a gateway. */
+function isSurelyNotSent(answer: Answer<unknown>) {
+  if (answer.ok || answer.failure.kind !== 'refused') return false;
+  const { status } = answer.failure;
+  return status >= 400 && status < 500 && status !== 404;
 }
 
 function waiting(tab: Tab, kind: Request['kind']) {
@@ -428,7 +454,7 @@ test('the text of one tab shows in the other, and once sent leaves both', async 
   const { first, second } = await openTwoTabs('Leeks?');
   expect(second.now.text).toBe('Leeks?');
   await send(second);
-  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1', choice: SONNET });
   await answer(second, 'send');
   await answerAll();
   for (const tab of [first, second]) {
@@ -528,7 +554,7 @@ test('a change made elsewhere before an answer that comes after leaving keeps bo
   await answer(first, 'send');
   expect(createDrafts().read('7')).toEqual({
     text: 'Rice?\nLeeks?',
-    parts: [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'send-1' }],
+    parts: [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'send-1', choice: SONNET }],
   });
   await step(() => first.goTo('7'));
   expect(first.now.text).toBe('Rice?\nLeeks?');
@@ -718,7 +744,7 @@ test('a joined text shortened by hand to one part is still the message that was 
   await send(second);
   await step(() => giveAnswer(waiting(first, 'send'), noConnection));
   await type(first, 'Rice?');
-  expect(createDrafts().read('7')).toEqual({ text: 'Rice?', sendId: 'send-2' });
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?', sendId: 'send-2', choice: SONNET });
   await type(first, 'Rice?\nLeeks?');
   expect(createDrafts().read('7')).toEqual({ text: 'Rice?\nLeeks?' });
 });
@@ -726,7 +752,7 @@ test('a joined text shortened by hand to one part is still the message that was 
 test('a joined text shortened in the other tab is still the message that was tried', async () => {
   const { second } = await openWithJoinedText();
   await type(second, 'Leeks?');
-  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1', choice: SONNET });
 });
 
 test.each([
@@ -766,7 +792,7 @@ test.each([
   expect(shown(second)).toEqual(['Rice?']);
   for (const tab of [first, second]) expect(tab.now.text).toBe('Leeks?');
   // The first message was not sent, and is still known as the same one.
-  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1', choice: SONNET });
   expect(first.now.notice?.text).toMatch(/^Not sent/);
 });
 
@@ -782,8 +808,8 @@ test('a message two tabs could not send is put back once', async () => {
   expect(createDrafts().read('7')).toEqual({
     text: 'Rice?\nLeeks?',
     parts: [
-      { text: 'Rice?', sendId: 'send-2' },
-      { text: 'Leeks?', sendId: 'send-1' },
+      { text: 'Rice?', sendId: 'send-2', choice: SONNET },
+      { text: 'Leeks?', sendId: 'send-1', choice: SONNET },
     ],
   });
 });
@@ -1222,6 +1248,8 @@ test.each(SEEDS)(
   'no message is lost, hidden or paid for twice in a random order of events (seed %d)',
   async (seed) => {
     const random = createRandom(seed);
+    // Apart from the order of events, which stays the one of the seed.
+    const randomChoice = createRandom(seed + 1_000);
     const pick = <Item,>(items: Item[]): Item | undefined => items[random(items.length)];
     const history: string[] = [];
     // What the owner wrote and did not replace by another text.
@@ -1291,7 +1319,7 @@ test.each(SEEDS)(
         await write(tab, '');
       } else if (action < 40) {
         if (!seen.has(text)) {
-          await replaceStored(tab, () => send(tab));
+          await replaceStored(tab, () => send(tab, randomChoice(2) === 0 ? SONNET : OPUS));
         }
       } else if (action < 45) {
         const next = pick([undefined, undefined, ...chats.keys()]);
@@ -1350,12 +1378,14 @@ test.each(SEEDS)(
         shownTwice: open.flatMap((tab) =>
           shown(tab).filter((text, at) => shown(tab).indexOf(text) !== at),
         ),
+        sentWithAnotherChoice,
       };
       expect(problems, history.slice(-60).join('\n')).toEqual({
         lost: [],
         textsTwice: [],
         sendIdsTwice: [],
         shownTwice: [],
+        sentWithAnotherChoice: [],
       });
     }
 

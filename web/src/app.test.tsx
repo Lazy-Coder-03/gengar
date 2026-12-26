@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { App } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { FIRST_CHOICE } from './model-choice.ts';
 import type {
   Answer,
   Api,
@@ -386,7 +387,12 @@ test('the first message of a new chat gives it its address and loads the chat li
   await waitForButton();
   api.sendMessage.mockResolvedValue(ok('31'));
   await sendText('For six people');
-  expect(api.sendMessage).toHaveBeenLastCalledWith('3', 'For six people', expect.any(String));
+  expect(api.sendMessage).toHaveBeenLastCalledWith(
+    '3',
+    'For six people',
+    expect.any(String),
+    FIRST_CHOICE,
+  );
   // The chat may have been archived meanwhile, and each message takes it out of the archive.
   expect(api.listChats).toHaveBeenCalledTimes(loadsBefore + 2);
 });
@@ -729,7 +735,12 @@ test('a chat whose last reply was not saved takes the next message', async () =>
   await waitForButton();
   api.sendMessage.mockResolvedValue(ok('31'));
   await sendText('For six people');
-  expect(api.sendMessage).toHaveBeenLastCalledWith('3', 'For six people', expect.any(String));
+  expect(api.sendMessage).toHaveBeenLastCalledWith(
+    '3',
+    'For six people',
+    expect.any(String),
+    FIRST_CHOICE,
+  );
   expect(field().value).toBe('');
 });
 
@@ -3669,7 +3680,12 @@ test('a made chat that is gone leads back to the new chat with its text', async 
   api.createChat.mockResolvedValue(ok('5'));
   api.sendMessage.mockResolvedValue(ok('50'));
   await press(screen.getByRole('button', { name: 'Send' }));
-  expect(api.sendMessage).toHaveBeenLastCalledWith('5', 'Plan a picnic', expect.any(String));
+  expect(api.sendMessage).toHaveBeenLastCalledWith(
+    '5',
+    'Plan a picnic',
+    expect.any(String),
+    FIRST_CHOICE,
+  );
 });
 
 test('a made chat found gone from the new chat leaves the address alone', async () => {
