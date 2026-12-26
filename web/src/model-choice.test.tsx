@@ -86,36 +86,55 @@ test('each chat keeps its own choice', () => {
 test('words that come back show their choice', () => {
   const figures = figuresOf(sonnet);
   const page = openPage({ chatKey: '7', figures });
-  page.choose(haiku, true);
   page.show({ chatKey: '7', figures, retryChoice: opus });
   expect(page.now).toMatchObject({ shown: opus, isAsked: false });
-
-  // Chosen over the words that came back, also when the page has read them anew.
-  page.choose(sonnet);
-  expect(page.now.shown).toEqual(sonnet);
-  page.show({ chatKey: '7', figures, retryChoice: { ...opus } });
-  expect(page.now.shown).toEqual(sonnet);
-
-  // Other words come back, which were tried with something else.
-  page.show({ chatKey: '7', figures, retryChoice: haiku });
-  expect(page.now.shown).toEqual(haiku);
   page.show({ chatKey: '7', figures });
   expect(page.now.shown).toEqual(sonnet);
+
+  // What the owner chose since the press comes first.
+  page.show({ chatKey: '7', figures, retryChoice: opus });
+  page.choose(haiku, true);
+  expect(page.now).toMatchObject({ shown: haiku, isAsked: true });
 });
 
 test('typing through a tried text keeps the chosen model', () => {
   const figures = figuresOf(sonnet);
   const page = openPage({ chatKey: '7', figures });
-  // Without a choice of its own, the chat goes back to its last reply's.
-  page.show({ chatKey: '7', figures, retryChoice: opus });
-  page.show({ chatKey: '7', figures });
-  expect(page.now.shown).toEqual(sonnet);
-
   page.choose(haiku);
   page.show({ chatKey: '7', figures, retryChoice: opus });
-  expect(page.now.shown).toEqual(opus);
+  expect(page.now.shown).toEqual(haiku);
   page.show({ chatKey: '7', figures });
   expect(page.now.shown).toEqual(haiku);
+});
+
+test('a choice made over words that came back outlasts the reads until they are sent', () => {
+  const page = openPage({ chatKey: '7', figures: figuresOf(sonnet), retryChoice: opus });
+  page.choose(sonnet);
+  const readMeanwhile = figuresOf(sonnet);
+  page.show({ chatKey: '7', figures: readMeanwhile, retryChoice: opus });
+  expect(page.now.shown).toEqual(sonnet);
+
+  // The words go again with Opus, and the choice counts from the next message.
+  page.show({ chatKey: '7', figures: readMeanwhile });
+  page.show({ chatKey: '7', figures: figuresOf(opus) });
+  expect(page.now.shown).toEqual(sonnet);
+  page.show({ chatKey: '7', figures: figuresOf(sonnet) });
+  page.show({ chatKey: '7', figures: figuresOf(haiku) });
+  expect(page.now.shown).toEqual(haiku);
+});
+
+test('a choice made while the message is on its way outlasts its lost answer', () => {
+  const beforeSend = figuresOf(sonnet);
+  const page = openPage({ chatKey: '7', figures: beforeSend });
+  page.choose(opus);
+  page.choose(sonnet);
+  page.show({ chatKey: '7', figures: beforeSend, retryChoice: opus });
+  expect(page.now.shown).toEqual(sonnet);
+  const readMeanwhile = figuresOf(sonnet);
+  page.show({ chatKey: '7', figures: readMeanwhile, retryChoice: opus });
+  page.show({ chatKey: '7', figures: readMeanwhile });
+  page.show({ chatKey: '7', figures: figuresOf(opus) });
+  expect(page.now.shown).toEqual(sonnet);
 });
 
 test('a choice that was sent gives way to a later reply from another device', () => {
