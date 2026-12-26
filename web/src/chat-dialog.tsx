@@ -123,6 +123,9 @@ export function ChatDialog(props: ChatDialogProps) {
     // Safari gives a pressed button no focus, and then the body had it.
     if (before instanceof HTMLElement && before !== document.body) {
       before.focus();
+      // After a press in the dialog Chrome leaves the caret there, and typing would go nowhere.
+      if (before instanceof HTMLTextAreaElement)
+        before.setSelectionRange(before.selectionStart, before.selectionEnd);
       if (document.activeElement === before) return;
     }
     props.focusAfterClose?.()?.focus();

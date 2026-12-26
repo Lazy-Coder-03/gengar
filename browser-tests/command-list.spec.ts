@@ -89,6 +89,12 @@ test('by thumb: a row opens its sheet, and the field has the focus after it', as
   await expect(field(page)).toBeFocused();
   await expect(modelControl(page)).toHaveText('Opus, medium');
   await expect(statusLine(page)).toHaveText('Next message: Opus, medium');
+  // The focus alone does not tell that the field takes what is typed.
+  await waitForPresses(page);
+  await page.keyboard.type('Leeks?');
+  await expect(field(page)).toHaveValue('Leeks?');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('article').first()).toContainText('Leeks?');
 });
 
 test('by keyboard: the marked row, the effort, and back in the field', async ({ page }) => {

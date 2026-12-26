@@ -144,6 +144,21 @@ test('the focus comes back to the button that opened it', () => {
   expect(document.activeElement).toBe(button('Open'));
 });
 
+test('the caret is back in a field that gets the focus back', () => {
+  render(<Page />, { wrapper: StrictMode });
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Field' });
+  fireEvent.change(field, { target: { value: 'Leeks and beans' } });
+  field.focus();
+  field.setSelectionRange(2, 5);
+  fireEvent.click(button('Open'));
+  pass(400);
+  // Without this call Chrome leaves the caret in the dialog, and the field takes no letters.
+  const setSelectionRange = vi.spyOn(field, 'setSelectionRange');
+  fireEvent.click(button('Done'));
+  expect(document.activeElement).toBe(field);
+  expect(setSelectionRange).toHaveBeenLastCalledWith(2, 5);
+});
+
 test('the focus goes where it is told when the button is gone', () => {
   const { rerender } = openDialogAndWait();
   rerender(<Page hasOpener={false} />);

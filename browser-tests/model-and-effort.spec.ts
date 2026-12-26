@@ -486,6 +486,22 @@ test('asks before a change in a long chat', async ({ page, request }) => {
   await expect(field(page)).toBeFocused();
 });
 
+test('typing goes on in the field after Keep at Send', async ({ page, request }) => {
+  const figures = await openChatOf(page, request, 49_999);
+  await pressModel(page, 'Opus');
+  figures.reply.contextUse = contextUseOf(84_000);
+  const read = page.waitForResponse(/\/api\/chats\/\d+$/);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await (await read).finished();
+  await field(page).click();
+  await page.keyboard.type('And beans');
+  await sendButton(page).click();
+  await waitForPresses(page);
+  await answer(page, 'Keep Sonnet');
+  await page.keyboard.type(' or peas');
+  await expect(field(page)).toHaveValue('And beans or peas');
+});
+
 test('the heading stays in view with large text', async ({ page, request }) => {
   await openChatOf(page, request, 84_000);
   await page.setViewportSize({ width: 320, height: 568 });
