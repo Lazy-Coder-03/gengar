@@ -64,6 +64,7 @@ import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
 import { useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
 import { useCommandList } from './use-command-list.ts';
+import { UNCOVERED } from './use-counted-press.ts';
 import { useCredit } from './use-credit.ts';
 import { useSteady } from './use-steady.ts';
 
@@ -202,7 +203,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onUse,
   });
   useWaitUnderCommandList(commandList.isOpen);
-  const sendDoes = whatSendDoes(chat.text, commandList.isOpen, OFFERED);
+  // A list closed by the focus alone still counts as open, or a part of a name would go by a slip.
+  const sendDoes = whatSendDoes(chat.text, !commandList.isClosedByEscape, OFFERED);
   const [wordsAfter, setWordsAfter] = useState<WordsAfterCommand>();
   const isWordsAfterShown = wordsAfter?.chatKey === chat.chatKey && wordsAfter.text === chat.text;
   if (wordsAfter && !isWordsAfterShown) setWordsAfter(undefined);
@@ -1196,9 +1198,8 @@ function liesOverDecision(cover: DOMRect) {
   );
 }
 
-/** `use-counted-press.ts` starts the wait of its buttons anew at the `close` of anything. */
 function tellUncovered() {
-  document.dispatchEvent(new Event('close'));
+  document.dispatchEvent(new Event(UNCOVERED));
 }
 
 function followFocus(onChange: () => void) {

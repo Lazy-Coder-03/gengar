@@ -6650,6 +6650,23 @@ test('a part of a name cannot be sent', async () => {
   expect(sendButton().getAttribute('aria-disabled')).toBe('false');
 });
 
+test('a part of a name cannot be sent with the focus on Send', async () => {
+  await openPage('/chats/1');
+  typeInField('/mo');
+  act(() => sendButton().focus());
+  expect(shownCommands()).toBeUndefined();
+  expect(sendButton().getAttribute('aria-disabled')).toBe('true');
+  await press(sendButton());
+  expect(field().value).toBe('/mo');
+  expect(sentWith()).toEqual([]);
+
+  // Closed by Escape it is text, wherever the focus goes.
+  act(() => field().focus());
+  await pressKey('Escape');
+  act(() => sendButton().focus());
+  expect(sendButton().getAttribute('aria-disabled')).toBe('false');
+});
+
 test('words after a command are not sent', async () => {
   const notice =
     'Not sent. /model takes no words after it. To send this as text, start it with a space.';

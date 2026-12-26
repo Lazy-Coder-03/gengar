@@ -86,7 +86,8 @@ export function useCommandList(options: CommandListOptions) {
     return isUsed;
   }
 
-  return { rows, markedName, isOpen, said, pressKey, pressRow: onUse };
+  const isClosedByEscape = listState.isDismissed;
+  return { rows, markedName, isOpen, isClosedByEscape, said, pressKey, pressRow: onUse };
 }
 
 function countSentence(rows: Command[]): string {
