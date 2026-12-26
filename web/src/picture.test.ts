@@ -5,7 +5,9 @@ const LARGEST = 7 * 1024 * 1024;
 const PNG_START = '\x89PNG\r\n\x1a\n';
 const JPEG = '\xff\xd8\xff\xe1 the camera data and the picture';
 const PNG = PNG_START + pngChunk('IHDR', 13) + pngChunk('IDAT', 20) + pngChunk('IEND', 0);
-const ANIMATED_PNG = PNG_START + pngChunk('IHDR', 13) + pngChunk('acTL', 8) + pngChunk('IDAT', 20);
+const ANIMATED_PNG = pngWithFrames(2);
+const FRAME = webpChunk('ANMF', 20);
+const ANIMATED_WEBP = extendedWebp(0x02, webpChunk('ANIM', 6), FRAME, FRAME);
 const WEBP = 'RIFF\x40\0\0\0WEBPVP8 \x0a\0\0\0 the picture';
 const HEIC = ftyp('heic', 'mif1', 'heic');
 const AVIF = ftyp('avif', 'mif1', 'miaf');
@@ -17,13 +19,29 @@ const NO_HEIC = {
 };
 const TOO_LARGE = { ok: false, sentence: 'A file may be at most 7 MiB.' };
 
-function pngChunk(type: string, length: number) {
-  const lengthBytes = [24, 16, 8, 0].map((shift) => (length >>> shift) & 0xff);
-  return `${String.fromCharCode(...lengthBytes)}${type}${'x'.repeat(length)}sum.`;
+function pngNumber(number: number) {
+  const bytes = [24, 16, 8, 0].map((shift) => (number >>> shift) & 0xff);
+  return String.fromCharCode(...bytes);
 }
 
-function extendedWebp(flags: number) {
-  return `RIFF\x40\0\0\0WEBPVP8X\x0a\0\0\0${String.fromCharCode(flags)}\0\0\0 the picture`;
+function pngChunk(type: string, length: number) {
+  return `${pngNumber(length)}${type}${'x'.repeat(length)}sum.`;
+}
+
+function pngWithFrames(frames: number) {
+  const mark = `${pngNumber(8)}acTL${pngNumber(frames)}\0\0\0\0sum.`;
+  return PNG_START + pngChunk('IHDR', 13) + mark + pngChunk('IDAT', 20);
+}
+
+/** The length has its lowest byte first, and an odd one is followed by an empty byte. */
+function webpChunk(type: string, length: number) {
+  const lengthBytes = [...pngNumber(length)].reverse().join('');
+  return `${type}${lengthBytes}${'x'.repeat(length)}${length % 2 === 1 ? '\0' : ''}`;
+}
+
+function extendedWebp(flags: number, ...chunks: string[]) {
+  const head = `VP8X\x0a\0\0\0${String.fromCharCode(flags)}${'\0'.repeat(9)}`;
+  return `RIFF\x40\0\0\0WEBP${head}${chunks.join('')}`;
 }
 
 function ftyp(mainBrand: string, ...otherBrands: string[]) {
@@ -123,9 +141,10 @@ test('animated PNG and WebP', async () => {
   const longProfile = PNG_START + pngChunk('IHDR', 13) + pngChunk('iCCP', 70_000);
   const animated = [
     ANIMATED_PNG,
-    longProfile + pngChunk('acTL', 8) + pngChunk('IDAT', 20),
-    extendedWebp(0x02),
-    extendedWebp(0x1a),
+    longProfile + pngWithFrames(3).slice(PNG_START.length),
+    ANIMATED_WEBP,
+    extendedWebp(0x1a, webpChunk('ICCP', 70_001), FRAME, webpChunk('ANMF', 301), FRAME),
+    extendedWebp(0x02, webpChunk('ANMF', 301), FRAME),
   ];
   for (const content of animated) {
     const { tools } = standIns();
@@ -143,16 +162,45 @@ test('animated PNG and WebP', async () => {
     `${PNG_START}${pngChunk('IHDR', 13)}\0\0\0\x08tEXtxxxxacTLsum.${pngChunk('IDAT', 20)}`,
     // Cut off before its picture data.
     PNG_START + pngChunk('IHDR', 13),
+    // The mark of an animation, but no second frame.
+    pngWithFrames(0),
+    pngWithFrames(1),
+    extendedWebp(0x02),
+    extendedWebp(0x0a, FRAME, webpChunk('EXIF', 40)),
     // Camera data and transparency, but no animation.
     extendedWebp(0x18),
+    extendedWebp(0x18, FRAME, FRAME),
     // Only the extended form has flags. Here the same byte belongs to the picture.
-    'RIFF\x40\0\0\0WEBPVP8 \x0a\0\0\0\x02 the picture',
+    `RIFF\x40\0\0\0WEBPVP8 \x0a\0\0\0\x02${'x'.repeat(9)}${FRAME}${FRAME}`,
+    // What follows damage is not looked at.
+    PNG_START + pngChunk('tEX\0', 4) + ANIMATED_PNG.slice(PNG_START.length),
   ];
   for (const content of still) {
     const { tools } = standIns();
     await preparedFile(chosen(content), tools);
     expect(tools.decode).toHaveBeenCalledTimes(1);
   }
+});
+
+test('a damaged picture is not searched to its end', async () => {
+  const zeros = '\0'.repeat(100_000);
+  for (const content of [PNG_START + zeros, extendedWebp(0x02) + zeros]) {
+    const file = chosen(content);
+    const slice = vi.spyOn(file, 'slice');
+    const { tools } = standIns({ decode: cannotDecode });
+    expect(await preparedFile(file, tools)).toEqual(UNREADABLE);
+    expect(slice.mock.calls.length).toBeLessThan(5);
+  }
+});
+
+test('a TIFF is refused', async () => {
+  for (const content of ['II*\0 the camera data', 'MM\0* the camera data']) {
+    const { tools } = standIns();
+    expect(await preparedFile(chosen(content, 'a.dng'), tools)).toEqual(UNREADABLE);
+    expect(tools.decode).not.toHaveBeenCalled();
+  }
+  const text = chosen('II* leeks');
+  expect(sent(await preparedFile(text, standIns().tools)).bytes).toBe(text);
 });
 
 test('each kind and what is uploaded', async () => {
@@ -171,7 +219,7 @@ test('each kind and what is uploaded', async () => {
     expect(prepared.name).toBe(sentName);
   }
 
-  for (const content of ['GIF89a the picture', ANIMATED_PNG, extendedWebp(0x02), '%PDF-', 'a']) {
+  for (const content of ['GIF89a the picture', ANIMATED_PNG, ANIMATED_WEBP, '%PDF-', 'a']) {
     const file = chosen(content, 'a\n.bin');
     expect(await preparedFile(file, standIns().tools)).toEqual({
       ok: true,

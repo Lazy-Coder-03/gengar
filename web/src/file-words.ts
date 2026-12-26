@@ -1,7 +1,8 @@
 const LONGEST_NAME = 255;
 const CHARACTERS_AT_THE_END = 8;
 
-// What follows the last full stop, when it is short and without a blank, as in "Mr. Leek".
+// An ending is what follows the last full stop, if it is short and has no blank. So "Mr. Leek at
+// home" has none.
 const NAME_WITH_ENDING = /^(.+)(\.[\p{L}\p{N}]{1,16})$/su;
 
 // Sizes are written in English, as the sentences around them are.

@@ -9,9 +9,13 @@ const PNG = 'image/png';
 const WEBP = 'image/webp';
 // Stands for HEIC and AVIF too: they are one file format, and all three are sent as JPEG.
 const HEIF = 'image/heif';
+const TIFF = 'image/tiff';
 
 const PNG_SIGNATURE = '\x89PNG\r\n\x1a\n';
 const JPEG_SIGNATURE = '\xff\xd8\xff';
+const TIFF_SIGNATURES = ['II*\0', 'MM\0*'];
+// Every chunk of a PNG or a WebP has such a type. Anything else is damage, and there the walk ends.
+const CHUNK_TYPE = /^[A-Za-z0-9 ]{4}$/;
 const WEBP_ANIMATION_FLAG = 0x02;
 const HEIF_BRANDS = [
   ...['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'hevm', 'hevs'],
@@ -21,7 +25,7 @@ const HEIF_BRANDS = [
 // Room for the list of brands a HEIC file starts with. Every other kind shows itself sooner.
 const FIRST_BYTES = 512;
 
-type StillPictureType = typeof JPEG | typeof PNG | typeof WEBP | typeof HEIF;
+type StillPictureType = typeof JPEG | typeof PNG | typeof WEBP | typeof HEIF | typeof TIFF;
 type Refusal = { ok: false; sentence: string };
 
 export type Prepared =
@@ -77,6 +81,8 @@ export async function preparedFile(
     // The file was moved, changed or taken away after it was chosen.
     return refusal('This file cannot be read.');
   }
+  // The server takes no TIFF, and camera files of this kind hold the place too, so none is sent.
+  if (pictureType === TIFF) return unreadable(pictureType);
   if (pictureType) return redrawnPicture(file, pictureType, tools);
 
   if (file.size > LARGEST_FILE_BYTES) return tooLarge();
@@ -191,30 +197,50 @@ async function stillPictureType(file: File): Promise<StillPictureType | undefine
   if (textAt(start, 0, 3) === JPEG_SIGNATURE) return JPEG;
   if (textAt(start, 0, 8) === PNG_SIGNATURE) return (await isAnimatedPng(file)) ? undefined : PNG;
   if (textAt(start, 0, 4) === 'RIFF' && textAt(start, 8, 4) === 'WEBP') {
-    return isAnimatedWebp(start) ? undefined : WEBP;
+    return (await isAnimatedWebp(file, start)) ? undefined : WEBP;
   }
   if (isHeif(start)) return HEIF;
+  if (TIFF_SIGNATURES.includes(textAt(start, 0, 4))) return TIFF;
   return undefined;
 }
 
-/** Walks the chunks, because a colour profile or camera data of any length can come first. */
+/**
+ * Walks the chunks, because a colour profile or camera data of any length can come first. One frame
+ * is a still picture, whatever the mark says.
+ */
 async function isAnimatedPng(file: File): Promise<boolean> {
   let position = PNG_SIGNATURE.length;
   while (position < file.size) {
-    const chunk = await bytesAt(file, position, 8);
+    const chunk = await bytesAt(file, position, 12);
     const type = textAt(chunk, 4, 4);
-    if (type === 'acTL') return true;
+    // The data of this chunk starts with the number of frames.
+    if (type === 'acTL') return numberAt(chunk, 8) > 1;
     // After the picture data the mark no longer counts, and browsers show a still picture.
-    if (type === 'IDAT') return false;
+    if (type === 'IDAT' || !CHUNK_TYPE.test(type)) return false;
     // The length leaves out itself, the type and the checksum, of 4 bytes each.
     position += 12 + numberAt(chunk, 0);
   }
   return false;
 }
 
-function isAnimatedWebp(start: Uint8Array): boolean {
+/** The mark alone does not count: a program can write it for a photo of one frame. */
+async function isAnimatedWebp(file: File, start: Uint8Array): Promise<boolean> {
   const flags = start[20] ?? 0;
-  return textAt(start, 12, 4) === 'VP8X' && (flags & WEBP_ANIMATION_FLAG) !== 0;
+  if (textAt(start, 12, 4) !== 'VP8X' || (flags & WEBP_ANIMATION_FLAG) === 0) return false;
+
+  let frames = 0;
+  let position = 12;
+  while (position < file.size) {
+    const chunk = await bytesAt(file, position, 8);
+    const type = textAt(chunk, 0, 4);
+    if (!CHUNK_TYPE.test(type)) return false;
+    if (type === 'ANMF') frames += 1;
+    if (frames > 1) return true;
+    // Unlike in a PNG, the length has its lowest byte first. An odd one is filled up to an even one.
+    const length = numberAt(chunk.slice(4).reverse(), 0);
+    position += 8 + length + (length % 2);
+  }
+  return false;
 }
 
 /** Such a file starts with a list of the formats it keeps to: its main one, then all the others. */
