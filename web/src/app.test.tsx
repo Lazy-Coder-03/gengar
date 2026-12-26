@@ -5112,3 +5112,50 @@ test('a command decided elsewhere closes the step', async () => {
   expect(document.activeElement).toBe(decided);
   expect(api.decideCommand).not.toHaveBeenCalled();
 });
+
+/** A list whose every item counts how often the page reads this part of it to draw it. */
+function countingReads<Item extends object>(items: Item[], part: keyof Item) {
+  const reads = { count: 0 };
+  const counted = items.map((item) => {
+    const value = item[part];
+    return Object.defineProperty({ ...item }, part, {
+      enumerable: true,
+      get() {
+        reads.count += 1;
+        return value;
+      },
+    });
+  });
+  return { counted, reads };
+}
+
+test.each(['chats', 'always allowed commands'])(
+  'text that arrives or is typed draws no row again: %s',
+  async (view) => {
+    isDesktop = true;
+    // Not open, as the name of the open chat stands in the bar too.
+    const [, other] = chats as [ChatSummary, ChatSummary];
+    const listed = countingReads([other], 'firstWords');
+    const allowed = countingReads(
+      [{ id: '7', command: 'rm old.txt', createdAt: '2026-12-25T10:00:00.000Z' }],
+      'command',
+    );
+    api.listChats.mockResolvedValue(ok(listed.counted));
+    api.listAlwaysAllowedCommands.mockResolvedValue(ok(allowed.counted));
+    api.readChat.mockResolvedValue(
+      ok([message('assistant', 'Bread', { id: '30', status: 'running', lastEventNumber: 0 })]),
+    );
+    await openPage('/chats/1');
+    const { reads } = view === 'chats' ? listed : allowed;
+    if (view !== 'chats') await openAlwaysAllowed(column());
+    await settle();
+    expect(reads.count).toBeGreaterThan(0);
+
+    reads.count = 0;
+    await act(async () => stream('30').onText(' and cheese'));
+    await act(async () => stream('30').onText(' and leeks'));
+    fireEvent.change(field(), { target: { value: 'And the pot?' } });
+    await settle();
+    expect(reads.count).toBe(0);
+  },
+);

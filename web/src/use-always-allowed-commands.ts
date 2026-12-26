@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { failureSentence } from './archived-notice.ts';
 import type { AlwaysAllowedCommand, Api, Failure } from './types.ts';
 import { answerOrLost, isAnswerLost } from './use-chat-deletion.ts';
@@ -160,7 +160,7 @@ export function useAlwaysAllowedCommands(options: AlwaysAllowedCommandsOptions) 
     [api, change, say, read, readList],
   );
 
-  return { ...list, read, remove };
+  return useMemo(() => ({ ...list, read, remove }), [list, read, remove]);
 }
 
 export type AlwaysAllowedList = ReturnType<typeof useAlwaysAllowedCommands>;
