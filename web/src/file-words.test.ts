@@ -45,12 +45,20 @@ test.each([
   expect(nameParts(name)).toEqual({ start, end });
 });
 
+// A code that stands for a character, as `withCodes` writes it, is one sign and is never cut.
+test('a code stays whole in the end part', () => {
+  expect(nameParts('invoice for the garden and the shed[U+202E]gnp.txt')).toEqual({
+    start: 'invoice for the garden and the shed',
+    end: '[U+202E]gnp.txt',
+  });
+});
+
 // Without an ending, what follows the last letter written from right to left stands apart.
 const blanks = ' '.repeat(60);
 test.each([
   [`א the offer.pdf${blanks}.exe_`, `א the offer.pdf${' '.repeat(57)}`, '   .exe_'],
   ['א the offer.ex-e', 'א the of', 'fer.ex-e'],
-  ['א the offer.exe[U+202E]', 'א the offer.exe', '[U+202E]'],
+  ['א the offer.exe[U+202E]', 'א the of', 'fer.exe[U+202E]'],
   ['ملف v_2', 'ملف', ' v_2'],
 ])('a name from right to left without an ending: %j', (name, start, end) => {
   expect(nameParts(name)).toEqual({ start, end });

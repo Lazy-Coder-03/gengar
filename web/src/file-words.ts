@@ -14,6 +14,9 @@ const RIGHT_TO_LEFT_LETTERS =
 // One sign as it is read: a letter with its marks, or an emoji of several parts.
 const SIGNS = new Intl.Segmenter();
 
+// As `withCodes` writes a character it shows as its code. The brackets make `split` keep each one.
+const CODE = /(\[U\+[0-9A-F]{4,6}\])/;
+
 // A sign that is only blanks or characters without a shape. U+2800 is an empty Braille cell.
 const CANNOT_BE_SEEN = /^[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]+$/u;
 
@@ -52,7 +55,7 @@ export function cleanName(name: string): string {
  * out of sight.
  */
 export function nameParts(name: string): { start: string; end: string } {
-  const signs = Array.from(SIGNS.segment(name), ({ segment }) => segment);
+  const signs = signsOf(name);
   let seen = signs.length;
   while (seen > 0 && CANNOT_BE_SEEN.test(signs[seen - 1] ?? '')) seen -= 1;
   const hidden = signs[seen];
@@ -64,6 +67,15 @@ export function nameParts(name: string): { start: string; end: string } {
     start: shown.slice(0, Math.max(0, cut)).join(''),
     end: shown.slice(Math.max(0, cut)).join('') + code,
   };
+}
+
+// A code counts as one sign, so a cut never falls inside it.
+function signsOf(name: string): string[] {
+  return name.split(CODE).flatMap((piece, place) => {
+    // Every second piece is a code.
+    if (place % 2 === 1) return [piece];
+    return Array.from(SIGNS.segment(piece), ({ segment }) => segment);
+  });
 }
 
 // Letters written from right to left are torn by a cut among them, so there only the ending, where
