@@ -236,6 +236,15 @@ test("a notice's button is whole with its ring when large text makes the notice 
     document.documentElement.style.fontSize = '200%';
   });
   await notice(page).evaluate(waitForMotion);
+  // Partly in sight, the button is scrolled in only as far as it has to be. One that is out of sight
+  // would come to the middle, where the ring has room anyway.
+  await notice(page)
+    .locator('.ledge-notice-clip')
+    .evaluate((element) => {
+      const button = element.querySelector('button') as Element;
+      const below = button.getBoundingClientRect().bottom - element.getBoundingClientRect().bottom;
+      element.scrollTop += below - 10;
+    });
   await action.focus();
   const clip = await sizeOf(page, '.ledge-notice-clip');
   const content = await sizeOf(page, '.ledge-notice-content');

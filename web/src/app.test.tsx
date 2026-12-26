@@ -5407,7 +5407,7 @@ test('a choice made at the made chat outlasts the arrival of its first message',
   ]);
 });
 
-test('a later choice at the made chat stays when its first message is found there', async () => {
+test('a later choice in the made chat stays after New chat finds the message arrived', async () => {
   holdClock();
   await openPage();
   await choose('Opus', 'high');

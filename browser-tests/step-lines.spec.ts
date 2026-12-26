@@ -205,17 +205,22 @@ const LONG_TEXT = 'I look at every bed in turn, and tell you which of them needs
 
 /** A chat whose reply runs, scrolled to its end. */
 async function openRunningChat(page: Page, changes: Partial<typeof MESSAGE> = {}) {
-  await openChatWithSteps(page, [
-    userMessage('1', 'Water the beds'),
-    runningReply(LONG_TEXT, changes),
-  ]);
+  const messages: object[] = [userMessage('1', 'Water the beds'), runningReply(LONG_TEXT, changes)];
+  await openChatWithSteps(page, messages);
   await page.waitForFunction(() => 'sendEvent' in window);
   const latest = page.getByRole('button', { name: 'Go to latest' });
   await expect(latest).toBeVisible();
   // For 400 ms after the strip of a waiting command came, its buttons take no press.
   if (changes.commands) await page.waitForTimeout(400);
   await latest.click();
-  return { textPosition: LONG_TEXT.length };
+  /** The page reads the chat once more after the end, and then the server has the ended reply. */
+  const endReply = async (text: string, toolCalls: object[]) => {
+    messages[1] = replyMessage(RUNNING_REPLY, LONG_TEXT + text, { toolCalls });
+    const read = page.waitForResponse(`**/api${CHAT}`);
+    await sendEvent(page, 'finished', { status: 'done' });
+    await read;
+  };
+  return { textPosition: LONG_TEXT.length, endReply };
 }
 
 function sendEvent(page: Page, name: string, data: object) {
@@ -228,7 +233,9 @@ function sendEvent(page: Page, name: string, data: object) {
 async function takeStep(page: Page, id: string, name: string, textPosition: number) {
   const running = { ...step(id, name, textPosition, 'running'), isResultCut: false };
   await sendEvent(page, 'tool_call_started', running);
-  await sendEvent(page, 'tool_call_finished', { ...running, status: 'done', result: 'Leeks' });
+  const finished = { ...running, status: 'done', result: 'Leeks' };
+  await sendEvent(page, 'tool_call_finished', finished);
+  return finished;
 }
 
 /** Where the last paragraph above the step lines stands, once the list has come to rest. */
@@ -245,20 +252,22 @@ async function placeOfTextAbove(page: Page) {
 }
 
 test('the text above keeps its place when the lines become one', async ({ page }) => {
-  const { textPosition } = await openRunningChat(page);
-  await takeStep(page, '10', 'Read', textPosition);
-  await takeStep(page, '11', 'Bash', textPosition);
-  await takeStep(page, '12', 'Grep', textPosition);
+  const { textPosition, endReply } = await openRunningChat(page);
+  const steps = [
+    await takeStep(page, '10', 'Read', textPosition),
+    await takeStep(page, '11', 'Bash', textPosition),
+    await takeStep(page, '12', 'Grep', textPosition),
+  ];
   await expect(page.locator('.step-line')).toHaveCount(3);
   const before = await placeOfTextAbove(page);
 
-  await takeStep(page, '13', 'WebSearch', textPosition);
+  steps.push(await takeStep(page, '13', 'WebSearch', textPosition));
   await expect(page.locator('.step-line')).toHaveCount(1);
   expect(await placeOfTextAbove(page)).toBeCloseTo(before, 0);
 
   // A short answer does not fill the room, which stays when the reply ends.
   await sendEvent(page, 'text', { text: 'The north bed is dry.' });
-  await sendEvent(page, 'finished', { status: 'done' });
+  await endReply('The north bed is dry.', steps);
   await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
   expect(await placeOfTextAbove(page)).toBeCloseTo(before, 0);
 
