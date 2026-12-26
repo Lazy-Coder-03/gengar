@@ -15,7 +15,26 @@
 
 /* The box itself, as wide as the column of the messages above it. */
 .ledge-column {
+  display: flex;
+  flex-direction: column;
   max-width: 600px;
+  /* What the title bar and the padding around the box leave of the page. On a page too low for it
+     the box keeps the room of one line of the notice, the highest field, the controls on two lines
+     over the button, and its own padding, or its frame would cut through the button. */
+  max-height: max(
+    var(--app-height, 100dvh) -
+    3.25rem -
+    env(safe-area-inset-top) -
+    var(--space-8) -
+    var(--space-12) -
+    var(--safe-area-bottom, env(safe-area-inset-bottom)),
+    1.5rem +
+    var(--space-12) +
+    max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px) +
+    5.75rem +
+    var(--space-8) +
+    12px
+  );
   margin: 0 auto;
   /* 6 px with the border. */
   padding: 5px;
@@ -54,8 +73,28 @@
   outline-style: dashed;
 }
 
+/* Only the notice gives way where large text makes the box higher than the page has room for, so
+   that the button stays in reach. */
+.ledge-notice-place {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* One line of its words shows on any page. Its room grows with the notice. */
+.ledge-notice-place:has(.ledge-notice) {
+  min-height: calc(1.5rem + var(--space-12));
+  animation: ledge-notice-place-grow var(--motion-feedback);
+}
+
+.ledge-notice-place:has(.ledge-notice[data-delayed]) {
+  animation: ledge-notice-place-grow var(--motion-feedback) 200ms backwards;
+}
+
 .ledge-notice {
   display: grid;
+  min-height: 0;
   grid-template-rows: 1fr;
   color: var(--color-danger);
   animation: ledge-notice-grow var(--motion-feedback);
@@ -79,10 +118,14 @@
   animation: ledge-notice-close var(--motion-feedback);
 }
 
-/* Has no padding of its own, which would keep its height when the row is at nothing. */
+/* Has no padding of its own, which would keep its height when the row is at nothing. It scrolls
+   when the box has no room for all of it. A scrollbar would come and go while it grows, and break
+   its lines anew. */
 .ledge-notice-clip {
   min-height: 0;
-  overflow: hidden;
+  overflow: hidden auto;
+  scroll-padding: var(--space-4);
+  scrollbar-width: none;
 }
 
 /* The padding at the sides is the field's, so the mark starts where the text below does. All of it
@@ -169,6 +212,12 @@
   }
 }
 
+@keyframes ledge-notice-place-grow {
+  from {
+    min-height: 0;
+  }
+}
+
 @keyframes ledge-notice-grow {
   from {
     grid-template-rows: 0fr;
@@ -186,6 +235,7 @@
    is the measured one, because no media query sees an iPhone's keyboard. The 12 px are the box's
    border and padding, and the factor makes any pixel over a limit the whole width. */
 .ledge-contents {
+  flex: none;
   --ledge-line: clamp(
     0px,
     max(var(--app-height, 100dvh) - 24rem + 1px, 34rem - 12px - 100%) *

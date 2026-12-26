@@ -89,7 +89,7 @@ export function Ledge(props: LedgeProps) {
       <div className="ledge-column">
         {/* Always there, because a status that comes together with its words is not always read out.
             An alert is, and would be read twice inside a status. */}
-        <div role={isAlert ? undefined : 'status'}>
+        <div className="ledge-notice-place" role={isAlert ? undefined : 'status'}>
           {notice && (
             // Keyed by the chat, or the same words for the next one would not be read out.
             <div

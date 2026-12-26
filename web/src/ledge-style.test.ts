@@ -140,8 +140,8 @@ test('a notice grows and closes over its whole height', () => {
   // Room inside the clipped box would stay when the row is at nothing, and go in one jump.
   const clip = declared('.ledge-notice-clip');
   expect(clip).toContain('min-height: 0;');
-  expect(clip).toContain('overflow: hidden;');
-  expect(clip).not.toContain('padding');
+  expect(clip).toContain('overflow: hidden auto;');
+  expect(clip).not.toContain('; padding');
   expect(declared('.ledge-notice')).toContain(
     'animation: ledge-notice-grow var(--motion-feedback);',
   );
@@ -151,6 +151,20 @@ test('a notice grows and closes over its whole height', () => {
   expect(stylesheet).toContain(
     '@keyframes ledge-notice-close { from { grid-template-rows: 1fr; } }',
   );
+});
+
+test('the notice alone gives way on a low page, and scrolls', () => {
+  expect(declared('.ledge-column')).toContain(
+    'max-height: max( var(--app-height, 100dvh) - 3.25rem - ',
+  );
+  expect(declared('.ledge-contents')).toContain('flex: none;');
+  const place = declared('.ledge-notice-place');
+  expect(place).toContain('flex: 0 1 auto;');
+  expect(place).toContain('min-height: 0;');
+  expect(declared('.ledge-notice')).toContain('min-height: 0;');
+  // The ring of its button, 2 px wide and 2 px away, stays clear of the edge.
+  expect(declared('.ledge-notice-clip')).toContain('scroll-padding: var(--space-4);');
+  expect(declared('.ledge-notice-clip')).toContain('scrollbar-width: none;');
 });
 
 test('a notice in the room of a closing one does not grow from nothing', () => {
