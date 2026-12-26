@@ -151,6 +151,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const [modelSheetChatKey, setModelSheetChatKey] = useState<string>();
   const isModelSheetOpen = modelSheetChatKey === chat.chatKey && !chat.isGone;
   if (modelSheetChatKey !== undefined && !isModelSheetOpen) setModelSheetChatKey(undefined);
+  const lastReplyChoice = useLastReplyChoice(chat);
   const isChangeAsked = askedChange?.chatKey === chat.chatKey && !chat.isGone;
   if (askedChange && !isChangeAsked) setAskedChange(undefined);
   // One for the page, because the column and the drawer show the same list.
@@ -417,8 +418,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   function send() {
     const { shown, isAsked } = modelChoice;
-    const heldModel = chat.figures?.heldModel;
-    const tokens = tokensReadAgain(chat.figures, chat.replyChoice, shown.model);
+    const heldModel = lastReplyChoice?.model ?? chat.figures?.heldModel;
+    const tokens = tokensReadAgain(chat.figures, lastReplyChoice, shown.model);
     // The model of a message that goes again is settled.
     const isDue = !chat.retryChoice && !isAsked && tokens !== undefined;
     if (isDue && heldModel) {
@@ -437,7 +438,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   function chooseInSheet(choice: Choice) {
     const { shown, isAsked } = modelChoice;
-    const tokens = tokensReadAgain(chat.figures, chat.replyChoice, choice.model);
+    const tokens = tokensReadAgain(chat.figures, lastReplyChoice, choice.model);
     if (tokens === undefined) {
       modelChoice.choose(choice);
       return;
@@ -893,6 +894,19 @@ function useEndedLogin(onEnded: () => void) {
     handleEnded,
     hideNotice,
   };
+}
+
+/**
+ * The choice of the last reply sent from here, also after its end, until the chat is read again:
+ * only that read tells which model has the chat now.
+ */
+function useLastReplyChoice({ phase, replyChoice, figures }: ReturnType<typeof useChat>) {
+  const [last, setLast] = useState({ choice: replyChoice, figures });
+  // A message that is still being sent can be refused, and then no model has read it.
+  const isAccepted = phase !== 'sending';
+  const hasNews = last.choice !== replyChoice || last.figures !== figures;
+  if (isAccepted && replyChoice && hasNews) setLast({ choice: replyChoice, figures });
+  return replyChoice ?? (last.figures === figures ? last.choice : undefined);
 }
 
 /** For words that go again, as they may have arrived, with another choice than the shown one. */

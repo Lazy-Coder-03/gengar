@@ -5960,3 +5960,107 @@ test('the login ends over the question', async () => {
   await pressInSheet('Haiku');
   expect(modelQuestion()?.textContent).toContain('Change to Haiku?');
 });
+
+const notRead: Answer<never> = {
+  ok: false,
+  failure: { kind: 'refused', status: 500, sentence: 'The server failed' },
+};
+
+/** Opus was agreed to in chat 1, and its reply runs. From its end on no read of a chat works. */
+async function runReplyWithoutReadAfter() {
+  holdClock();
+  chatsHold(84_000);
+  await openPage('/chats/1');
+  await pressInSheet('Opus');
+  await answerQuestion('Use Opus');
+  await sendText('Leeks?');
+  api.readChat.mockResolvedValue(notRead);
+}
+
+test('back to the old model before the chat was read after the reply asks', async () => {
+  await runReplyWithoutReadAfter();
+  await endReply();
+  await pressInSheet('Sonnet');
+  expect(modelQuestion()?.textContent).toContain('Change to Sonnet?');
+  await answerQuestion('Keep Opus');
+  expect(control().textContent).toBe('Opus, medium');
+});
+
+test('the model that has just replied is not asked about before the chat was read', async () => {
+  await runReplyWithoutReadAfter();
+  await pressInSheet('high');
+  await endReply();
+  await sendText('And beans?');
+  expect(modelQuestion()).toBeNull();
+  expect(sentWith().at(-1)).toEqual(['And beans?', OPUS_HIGH]);
+});
+
+test('Keep at Send names the model that has just replied', async () => {
+  holdClock();
+  chatsHold(49_999);
+  await openPage('/chats/1');
+  await pressInSheet('Opus');
+  await loseAnswer();
+  await pressInSheet('Haiku');
+  chatsHold(84_000);
+  await lookAtChat();
+  // The words go again with Opus, and Haiku counts from the next message.
+  await pressSend();
+  api.readChat.mockResolvedValue(notRead);
+  await endReply();
+  await sendText('And beans?');
+  expect(modelQuestion()?.textContent).toContain('Change to Haiku?');
+  await passTime();
+  await answerQuestion('Keep Opus');
+  expect(control().textContent).toBe('Opus, medium');
+});
+
+test('the model of a reply counts in no other chat', async () => {
+  await runReplyWithoutReadAfter();
+  await endReply();
+  chatsHold(84_000);
+  await goTo('/chats/2');
+  await settle();
+  await pressInSheet('Opus');
+  expect(modelQuestion()?.textContent).toContain('Keep Sonnet');
+});
+
+test('a refused message leaves the chat with the model it had', async () => {
+  holdClock();
+  chatsHold(84_000);
+  await openPage('/chats/1');
+  await pressInSheet('Opus');
+  await answerQuestion('Use Opus');
+  const answer = holdSend();
+  await sendText('Leeks?');
+  api.readChat.mockResolvedValue(notRead);
+  await answer({ ok: false, failure: { kind: 'refused', status: 402, sentence: 'Used up' } });
+  expect(field().value).toBe('Leeks?');
+  await pressInSheet('Sonnet');
+  expect(modelQuestion()).toBeNull();
+  expect(control().textContent).toBe('Sonnet, medium');
+});
+
+test('each reply counts anew before the chat was read', async () => {
+  await runReplyWithoutReadAfter();
+  await endReply();
+  await pressInSheet('Sonnet');
+  await answerQuestion('Use Sonnet');
+  await sendText('And beans?');
+  await endReply();
+  await pressInSheet('Opus');
+  expect(modelQuestion()?.textContent).toContain('Keep Sonnet');
+});
+
+test('a second reply of the same choice counts after a read with another model', async () => {
+  await runReplyWithoutReadAfter();
+  // Another device has gone on with Sonnet before the read.
+  chatsHold(84_000);
+  await endReply();
+  expect(control().textContent).toBe('Opus, medium');
+  await sendText('And beans?');
+  api.readChat.mockResolvedValue(notRead);
+  await endReply();
+  await pressInSheet('Sonnet');
+  expect(modelQuestion()?.textContent).toContain('Keep Opus');
+});
