@@ -14,6 +14,7 @@ import type {
   Command,
   Decision,
   Draft,
+  DraftPart,
   Drafts,
   Failure,
   LedgePhase,
@@ -79,6 +80,9 @@ type ChatOptions = {
   onLoginEnded(): void;
   // The server may have put a command on the list of always allowed ones.
   onAlwaysAllowed?(): void;
+  // A model may have read the chat for a message of this page: it was accepted, or its answer was
+  // lost. The key is the chat's id, or 'new'. Also told once the owner is at another chat.
+  onChoiceSpent?(chatKey: string, choice: Choice): void;
 };
 
 type DecisionAnswer = Answer<string | undefined>;
@@ -1030,8 +1034,7 @@ function createChatVisit(
   }
 
   /** For a message that another tab had refused, while the try from here may have arrived. */
-  function keepChoice(sendId: string, choice: Choice) {
-    saveDraft(draft);
+  function keepChoiceInMadeChat(sendId: string, choice: Choice) {
     const madeChatId = drafts.madeChat(sendId);
     if (madeChatId === undefined) return;
     drafts.keepMadeChat(madeChatId, { text: draft.text, sendId, choice });
@@ -1199,6 +1202,7 @@ function createChatVisit(
       const read = await api.readChat(chatId);
       if (isSendOver(thisSend)) return;
       if (!read.ok) {
+        if (isFirstTry) forgetChoice(sendId);
         handleNotSent(read.failure, sendId, chatId);
         return;
       }
@@ -1210,13 +1214,20 @@ function createChatVisit(
     const answer = await api.sendMessage(chatId, text, sendId, choice);
     if (isSendOver(thisSend)) return;
     if (answer.ok) {
-      handleAccepted(chatId, sendId, answer.value);
+      handleAccepted(chatId, sendId, answer.value, choice);
       return;
     }
     const { failure } = answer;
     if (isSurelyNotSent(failure, isFirstTry)) forgetChoice(sendId);
+    if (mayHaveArrived(failure)) latestOptions.current.onChoiceSpent?.(draftKey, choice);
     if (failure.kind === 'refused' && failure.status === 409 && isOnScreen) {
-      await handleConflict(chatId, refusalNotice(failure.sentence), sendId, thisSend);
+      const hasArrived = await handleConflict(
+        chatId,
+        refusalNotice(failure.sentence),
+        sendId,
+        thisSend,
+      );
+      if (hasArrived) latestOptions.current.onChoiceSpent?.(chatId, choice);
       return;
     }
     handleNotSent(failure, sendId, chatId);
@@ -1271,7 +1282,10 @@ function createChatVisit(
     const stored = drafts.read(draftKey);
     if (stored.text === text) {
       if (stored.chatId !== draft.chatId) takeDraftOver(stored);
-      else if (draft.choice && !stored.choice) keepChoice(sendId, draft.choice);
+      else if (draft.choice && !stored.choice) {
+        saveDraft(draft);
+        keepChoiceInMadeChat(sendId, draft.choice);
+      }
       return;
     }
     if (stored.text === '') {
@@ -1283,7 +1297,9 @@ function createChatVisit(
     const joined = joinDrafts(stored, draft);
     // Another tab may have put the same message back already.
     if (joined.text === stored.text) {
-      takeDraftOver({ ...joined, chatId: stored.chatId });
+      const { choice } = draft;
+      if (choice) keepChoiceInMadeChat(sendId, choice);
+      takeDraftOver({ ...withChoice(joined, sendId, choice), chatId: stored.chatId });
       saveDraft(draft);
       return;
     }
@@ -1298,11 +1314,12 @@ function createChatVisit(
     latestOptions.current.onChatListChanged?.();
   }
 
-  function handleAccepted(sentTo: string, sendId: string, replyId: string) {
+  function handleAccepted(sentTo: string, sendId: string, replyId: string, choice: Choice) {
     forgetSentText(sendId);
     tellMessageArrived();
     const isNewChat = draftKey === NEW_CHAT;
     if (isNewChat) latestOptions.current.onNewChatMade?.(sentTo);
+    latestOptions.current.onChoiceSpent?.(sentTo, choice);
     if (!isOnScreen) {
       change({ phase: 'idle' });
       return;
@@ -1344,21 +1361,22 @@ function createChatVisit(
       return;
     }
     change({ notice: refusalNotice(failure.sentence) });
-    // A gateway may have lost the server's answer to a message that arrived.
-    const mayHaveArrived = failure.status >= 500 || failure.status === 404;
-    if (mayHaveArrived && chatId !== undefined) mayMissChange = true;
+    if (mayHaveArrived(failure) && chatId !== undefined) mayMissChange = true;
     // Sending also ended the look for a message tried before.
     if (mayMissChange) load();
   }
 
-  /** Only the loaded chat tells whether a running reply is the cause. */
+  /**
+   * Only the loaded chat tells whether a running reply is the cause. Answers whether the message had
+   * arrived after all.
+   */
   async function handleConflict(sentTo: string, notice: Notice, sendId: string, thisSend: number) {
     const thisLoad = loadNumber;
     const answer = await api.readChat(sentTo);
-    if (isSendOver(thisSend)) return;
+    if (isSendOver(thisSend)) return false;
     if (!answer.ok && isChatGone(answer.failure)) {
       handleNotSent(answer.failure, sendId, sentTo);
-      return;
+      return false;
     }
     const hasArrived = answer.ok && hasMessage(answer.value, sendId);
     if (hasArrived) {
@@ -1370,7 +1388,7 @@ function createChatVisit(
     }
     if (!isOnScreen) {
       if (hasArrived && draftKey === NEW_CHAT) latestOptions.current.onNewChatMade?.(sentTo);
-      return;
+      return hasArrived;
     }
     // The owner left or the page was hidden meanwhile, so the answer may be old.
     const isOutdated = thisLoad !== loadNumber;
@@ -1382,9 +1400,10 @@ function createChatVisit(
     } else {
       handleNotLoaded(answer.failure);
     }
-    if (hasArrived || draft.text === '') return;
+    if (hasArrived || draft.text === '') return hasArrived;
     const isReplyRunning = runningReplyId !== undefined;
     change({ notice: isReplyRunning ? { text: REPLY_RUNNING } : notice });
+    return false;
   }
 
   return {
@@ -1452,6 +1471,13 @@ function holdsMessage(draft: Draft, sendId: string) {
   return withoutArrived(draft, new Set([sendId])) !== draft;
 }
 
+/** A part that another tab had refused gets the choice of the try from here. */
+function withChoice(part: DraftPart, sendId: string, choice: Choice | undefined): DraftPart {
+  if (part.sendId === sendId) return { ...part, choice: part.choice ?? choice };
+  if (!part.parts) return part;
+  return { ...part, parts: part.parts.map((inner) => withChoice(inner, sendId, choice)) };
+}
+
 function sendIdsOf(messages: ChatMessage[]) {
   return new Set(messages.map(({ sendId }) => sendId));
 }
@@ -1497,6 +1523,16 @@ function isSurelyNotSent(failure: Failure, isFirstTry: boolean) {
   if (failure.kind === 'no-connection' || failure.status === 404) return false;
   if (failure.status === 402 || failure.status === 409) return true;
   return isFirstTry && failure.status >= 400 && failure.status < 500;
+}
+
+/**
+ * A gateway may have lost the server's answer to a message that arrived: behind a 404, a status from
+ * 500, or a success that cannot be read.
+ */
+function mayHaveArrived(failure: Failure) {
+  if (isChatGone(failure)) return false;
+  if (failure.kind !== 'refused') return failure.kind === 'no-connection';
+  return failure.status < 400 || failure.status === 404 || failure.status >= 500;
 }
 
 function isNotFound(failure: Failure) {

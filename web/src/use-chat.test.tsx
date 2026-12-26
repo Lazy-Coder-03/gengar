@@ -113,6 +113,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
   const onMadeChatGone = vi.fn();
   const onLoginEnded = vi.fn();
   const onAlwaysAllowed = vi.fn();
+  const onChoiceSpent = vi.fn();
   const drafts = createDrafts();
   const view = renderHook(
     (props: { chatId: string | undefined }) =>
@@ -157,6 +158,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
         onMadeChatGone,
         onLoginEnded,
         onAlwaysAllowed,
+        onChoiceSpent,
       }),
     { initialProps: { chatId }, reactStrictMode },
   );
@@ -171,6 +173,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
     onMadeChatGone,
     onLoginEnded,
     onAlwaysAllowed,
+    onChoiceSpent,
     unmount: view.unmount,
     goTo: (next?: string) => view.rerender({ chatId: next }),
     type: (text: string) => act(() => view.result.current.setText(text)),
@@ -5686,7 +5689,8 @@ test.each(notGone)('a message whose parts were not looked for stays: %j', async 
   await chat.send();
   await server.readChat.answer(failure);
   expect(chat.now).toMatchObject({ state: 'loaded', text: joined.text });
-  expect(createDrafts().read('7')).toEqual({ ...joined, sendId: 'send-1', choice: SONNET });
+  // It never left, so it goes with what is chosen at the next press.
+  expect(createDrafts().read('7')).toEqual({ ...joined, sendId: 'send-1' });
 });
 
 test.each(notGone)('a refused message whose chat was not read stays: %j', async (failure) => {
@@ -6089,6 +6093,28 @@ test('a joined text keeps its choice when only the look for its parts was refuse
   await server.sendMessage.answer(ok('2'));
 });
 
+test.each([loginEnded, refused(403, 'The page is not allowed')])(
+  'a joined text refused at the look for its parts goes with the new choice: %j',
+  async (failure) => {
+    createDrafts().write('7', joined);
+    const chat = await openLoaded('7');
+    await chat.send(OPUS);
+    await server.readChat.answer(failure);
+    expect(chat.now).toMatchObject({ text: joined.text, retryChoice: undefined });
+    chat.unmount();
+    const reopened = await openLoaded('7');
+    await reopened.send(SONNET);
+    await server.readChat.answer(ok([]));
+    expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+      '7',
+      joined.text,
+      'send-1',
+      SONNET,
+    );
+    await server.sendMessage.answer(ok('2'));
+  },
+);
+
 test('a try of another tab that nobody told of is not sent with another choice', async () => {
   const chat = await openWithFailedSend(refused(402, 'The credit is used up'));
   createDrafts().write('7', firstTry);
@@ -6353,4 +6379,114 @@ test('a message in a chat of the list tells of no made chat', async () => {
   await chat.send();
   await server.sendMessage.answer(ok('2'));
   expect(chat.onNewChatMade).not.toHaveBeenCalled();
+});
+
+// The choice of a message that a model may have read
+
+test('accepted after the chat was left, the choice is told as spent', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  expect(chat.onChoiceSpent).not.toHaveBeenCalled();
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('7', OPUS);
+});
+
+test('an accepted message tells its choice as spent once', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.sendMessage.answer(ok('2'));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
+  expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('7', OPUS);
+});
+
+test.each(['here', 'at another chat'])(
+  'the choice of an accepted first message is spent in the made chat, with the owner %s',
+  async (place) => {
+    const chat = openChat();
+    chat.type('Leeks?');
+    await chat.send(OPUS);
+    await server.createChat.answer(ok('9'));
+    if (place !== 'here') {
+      chat.goTo('8');
+      await server.readChat.answer(ok([]));
+    }
+    await server.sendMessage.answer(ok('2'));
+    expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('9', OPUS);
+    // The page moves the new chat's choice to the made chat first.
+    const [madeAt = 0] = chat.onNewChatMade.mock.invocationCallOrder;
+    expect(chat.onChoiceSpent.mock.invocationCallOrder[0]).toBeGreaterThan(madeAt);
+  },
+);
+
+test.each([noConnection, refused(502, 'Bad gateway'), refused(404, 'Not found'), refused(202, '')])(
+  'an answer that is lost tells the choice as spent: %j',
+  async (failure) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send(OPUS);
+    await server.sendMessage.answer(failure);
+    expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('7', OPUS);
+    // A read that finds the message tells it no second time.
+    await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
+    expect(chat.onChoiceSpent).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a message that goes again tells its choice at most once more', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([]));
+  await chat.send(SONNET);
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.onChoiceSpent.mock.calls).toEqual([
+    ['new', OPUS],
+    ['9', OPUS],
+  ]);
+});
+
+test.each([loginEnded, refused(400, 'Refused'), refused(402, 'The credit is used up')])(
+  'a refused message spends nothing: %j',
+  async (failure) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send(OPUS);
+    await server.sendMessage.answer(failure);
+    expect(chat.onChoiceSpent).not.toHaveBeenCalled();
+  },
+);
+
+test.each(['here', 'at another chat'])(
+  'a 409 spends nothing, unless the message had arrived, with the owner %s',
+  async (place) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send(OPUS);
+    await server.sendMessage.answer(CONFLICT);
+    await server.readChat.answer(ok([]));
+    expect(chat.onChoiceSpent).not.toHaveBeenCalled();
+    await chat.send(OPUS);
+    await server.sendMessage.answer(CONFLICT);
+    if (place !== 'here') chat.goTo('8');
+    await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
+    expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('7', OPUS);
+  },
+);
+
+test('a message to a chat that is gone, or whose chat was not made, spends nothing', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.createChat.answer(noConnection);
+  await chat.send(OPUS);
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(refused(404, 'This chat does not exist'));
+  expect(chat.onChoiceSpent).not.toHaveBeenCalled();
 });
