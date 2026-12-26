@@ -49,20 +49,19 @@ function isEarly(event: Event) {
 }
 
 /** Whether a tap in a question goes on with taps at its place that began before the question came. */
-function isOfSeries(event: PointerEvent) {
-  const { timeStamp, clientX, clientY } = event;
+function isOfSeries({ target, timeStamp, clientX, clientY }: PointerEvent) {
   const before = lastPointerPress;
-  lastPointerPress = { timeStamp, clientX, clientY, isOfSeries: false };
-  const isInQuestion = (event.target as Element).closest('[role="alertdialog"]') !== null;
-  if (!isInQuestion || !before) return false;
+  if (!before?.isOfSeries) return false;
+  const isInQuestion = (target as Element).closest('[role="alertdialog"]') !== null;
   const isSoon = timeStamp - before.timeStamp < SERIES_ENDS_AFTER_MILLISECONDS;
   const distance = Math.hypot(clientX - before.clientX, clientY - before.clientY);
-  lastPointerPress.isOfSeries = before.isOfSeries && isSoon && distance < SAME_PLACE_PIXELS;
-  return lastPointerPress.isOfSeries;
+  return isInQuestion && isSoon && distance < SAME_PLACE_PIXELS;
 }
 
 function notePointerPress(event: PointerEvent) {
+  const { timeStamp, clientX, clientY } = event;
   const isTapOfSeries = isOfSeries(event);
+  lastPointerPress = { timeStamp, clientX, clientY, isOfSeries: isTapOfSeries };
   hasEarlyPointerPress = isTapOfSeries || isEarly(event);
 }
 

@@ -5721,7 +5721,7 @@ function chatsHold(tokens: number, choice = FIRST_CHOICE) {
   );
 }
 
-function modelQuestion() {
+function openQuestion() {
   return document.querySelector<HTMLDialogElement>('.question[open]');
 }
 
@@ -5732,7 +5732,7 @@ async function pressInSheet(name: string) {
 }
 
 async function answerQuestion(name: string) {
-  await press(within(modelQuestion() as HTMLElement).getByRole('button', { name }));
+  await press(within(openQuestion() as HTMLElement).getByRole('button', { name }));
   await passTime();
 }
 
@@ -5748,7 +5748,7 @@ async function openChatGrownSinceChoice() {
   chatsHold(49_999);
   await openPage('/chats/1');
   await pressInSheet('Opus');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   chatsHold(84_000);
   await lookAtChat();
   expect(control().textContent).toBe('Opus, medium');
@@ -5762,7 +5762,7 @@ test('a change of model in a long chat asks first', async () => {
   expect(modelSheet()).toBeNull();
   expect(control().textContent).toBe('Sonnet, medium');
 
-  const dialog = modelQuestion() as HTMLElement;
+  const dialog = openQuestion() as HTMLElement;
   expect(dialog.getAttribute('role')).toBe('alertdialog');
   expect(dialog.getAttribute('aria-label')).toBe('Change to Opus?');
   const words = Array.from(dialog.querySelectorAll('h2, p, button'), (part) => part.textContent);
@@ -5782,10 +5782,10 @@ test('Keep leaves the choice', async () => {
   await openPage('/chats/1');
   await pressInSheet('Opus');
   await answerQuestion('Keep Sonnet');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(control().textContent).toBe('Sonnet, medium');
   await sendText('Leeks?');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(sentWith()).toEqual([['Leeks?', FIRST_CHOICE]]);
 });
 
@@ -5796,20 +5796,20 @@ test('Use sets it', async () => {
   fireEvent.change(field(), { target: { value: 'Leeks?' } });
   await pressInSheet('Opus');
   await answerQuestion('Use Opus');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(control().textContent).toBe('Opus, medium');
   // Only Send sends the words that wait in the box.
   expect(sentWith()).toEqual([]);
 
   // Each further model would read the chat anew.
   await pressInSheet('Haiku');
-  expect(modelQuestion()?.textContent).toContain('Change to Haiku?');
+  expect(openQuestion()?.textContent).toContain('Change to Haiku?');
   await answerQuestion('Keep Opus');
   expect(control().textContent).toBe('Opus, medium');
 
   // The choice was asked about, so Send asks nothing.
   await sendText('Leeks?');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(sentWith()).toEqual([['Leeks?', { model: 'opus', effort: 'medium' }]]);
 });
 
@@ -5818,16 +5818,16 @@ test('the effort never asks', async () => {
   chatsHold(84_000);
   await openPage('/chats/1');
   await pressInSheet('high');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(control().textContent).toBe('Sonnet, high');
 
   // Nor does it make Send ask again about a model that was agreed to.
   await pressInSheet('Opus');
   await answerQuestion('Use Opus');
   await pressInSheet('low');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   await sendText('Leeks?');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(sentWith()).toEqual([['Leeks?', { model: 'opus', effort: 'low' }]]);
 });
 
@@ -5839,12 +5839,12 @@ test('chosen back while the reply just sent runs', async () => {
   await answerQuestion('Use Opus');
   await sendText('Leeks?');
   await pressInSheet('Sonnet');
-  expect(modelQuestion()?.textContent).toContain('Change to Sonnet?');
+  expect(openQuestion()?.textContent).toContain('Change to Sonnet?');
   await answerQuestion('Use Sonnet');
   expect(control().textContent).toBe('Sonnet, medium');
   // The reply that runs reads the chat with Opus already.
   await pressInSheet('Opus');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(control().textContent).toBe('Opus, medium');
 });
 
@@ -5863,7 +5863,7 @@ test('an effort chosen while the reply runs keeps no answer for a later change',
   await lookAtChat();
   expect(control().textContent).toBe('Opus, high');
   await sendText('And beans?');
-  expect(modelQuestion()?.textContent).toContain('about 95,000 tokens');
+  expect(openQuestion()?.textContent).toContain('about 95,000 tokens');
 });
 
 test('the reply grows the chat over the limit after the choice', async () => {
@@ -5872,13 +5872,13 @@ test('the reply grows the chat over the limit after the choice', async () => {
   await openPage('/chats/1');
   await sendText('Leeks?');
   await pressInSheet('Opus');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   chatsHold(84_000);
   await endReply();
 
   await sendText('And beans?');
-  expect(modelQuestion()?.textContent).toContain('Change to Opus?');
-  expect(modelQuestion()?.textContent).toContain('Keep Sonnet');
+  expect(openQuestion()?.textContent).toContain('Change to Opus?');
+  expect(openQuestion()?.textContent).toContain('Keep Sonnet');
   expect(field().value).toBe('And beans?');
   expect(sentWith()).toHaveLength(1);
   // A refused message comes back into the box, and its model was agreed to.
@@ -5891,7 +5891,7 @@ test('the reply grows the chat over the limit after the choice', async () => {
   await answerQuestion('Use Opus');
   expect(field().value).toBe('And beans?');
   await pressSend();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   const opusMedium = { model: 'opus', effort: 'medium' };
   expect(sentWith().slice(1)).toEqual([
     ['And beans?', opusMedium],
@@ -5905,7 +5905,7 @@ test('Keep at Send leaves the words', async () => {
   await sendText('Leeks?');
   await passTime();
   await answerQuestion('Keep Sonnet');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(field().value).toBe('Leeks?');
   expect(control().textContent).toBe('Sonnet, high');
   expect(sentWith()).toEqual([]);
@@ -5922,7 +5922,7 @@ test('a message that goes again is not asked about', async () => {
   chatsHold(84_000);
   await lookAtChat();
   await pressSend();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   const opusMedium = { model: 'opus', effort: 'medium' };
   expect(sentWith()).toEqual([
     ['Leeks?', opusMedium],
@@ -5933,7 +5933,7 @@ test('a message that goes again is not asked about', async () => {
 test('grown on another device, asked at Send', async () => {
   await openChatGrownSinceChoice();
   await sendText('Leeks?');
-  expect(modelQuestion()?.textContent).toContain('about 84,000 tokens');
+  expect(openQuestion()?.textContent).toContain('about 84,000 tokens');
   expect(sentWith()).toEqual([]);
   await passTime();
   await answerQuestion('Use Opus');
@@ -5954,7 +5954,7 @@ test('a first reply stopped before it had a cost makes the next Send ask once mo
   });
   await endReply();
   await sendText('And beans?');
-  expect(modelQuestion()?.textContent).toContain('Change to Opus?');
+  expect(openQuestion()?.textContent).toContain('Change to Opus?');
 });
 
 test.each(['at the choice', 'at Send'])(
@@ -5963,17 +5963,17 @@ test.each(['at the choice', 'at Send'])(
     async function ask() {
       if (asked === 'at the choice') await pressInSheet('Haiku');
       else await sendText('Leeks?');
-      expect(modelQuestion()).not.toBeNull();
+      expect(openQuestion()).not.toBeNull();
     }
     await openChatGrownSinceChoice();
     await ask();
     await goTo('/chats/2');
     await settle();
-    expect(modelQuestion()).toBeNull();
+    expect(openQuestion()).toBeNull();
     expect(control().textContent).toBe('Sonnet, medium');
     await goTo('/chats/1');
     await settle();
-    expect(modelQuestion()).toBeNull();
+    expect(openQuestion()).toBeNull();
     expect(control().textContent).toBe('Opus, medium');
 
     await passTime();
@@ -5981,7 +5981,7 @@ test.each(['at the choice', 'at Send'])(
     deleteElsewhere([kite]);
     await lookAtPage();
     expect(goneSentence()).not.toBeNull();
-    expect(modelQuestion()).toBeNull();
+    expect(openQuestion()).toBeNull();
     // It is said once nothing covers the page.
     expect(statusLine()).toContain(DELETED);
     expect(sentWith()).toEqual([]);
@@ -6000,12 +6000,12 @@ test.each([
   const answerUndo = holdPutBack();
   await press(undoButton());
   await ask();
-  expect(modelQuestion()).not.toBeNull();
+  expect(openQuestion()).not.toBeNull();
   const heard = followStatusLine();
   deleteElsewhere([kite]);
   await answerUndo(missing);
   await settle();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   // The notice of the Undo stood behind the question, where nobody heard it.
   expect(heard).toEqual([[DELETED, false]]);
 });
@@ -6014,10 +6014,10 @@ test('the login ends over the question', async () => {
   sessionStorage.setItem('gengar.loginReload', 'yes');
   await openChatGrownSinceChoice();
   await sendText('Leeks?');
-  expect(modelQuestion()).not.toBeNull();
+  expect(openQuestion()).not.toBeNull();
   api.listChats.mockResolvedValue(loginEnded);
   await lookAtPage();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(loginNotice()).not.toBeNull();
   expect(field().value).toBe('Leeks?');
   expect(control().textContent).toBe('Opus, medium');
@@ -6026,7 +6026,7 @@ test('the login ends over the question', async () => {
   // The notice that stands since then does not keep the question away.
   await passTime();
   await pressInSheet('Haiku');
-  expect(modelQuestion()?.textContent).toContain('Change to Haiku?');
+  expect(openQuestion()?.textContent).toContain('Change to Haiku?');
 });
 
 const notRead: Answer<never> = {
@@ -6049,7 +6049,7 @@ test('back to the old model before the chat was read after the reply asks', asyn
   await runReplyWithoutReadAfter();
   await endReply();
   await pressInSheet('Sonnet');
-  expect(modelQuestion()?.textContent).toContain('Change to Sonnet?');
+  expect(openQuestion()?.textContent).toContain('Change to Sonnet?');
   await answerQuestion('Keep Opus');
   expect(control().textContent).toBe('Opus, medium');
 });
@@ -6059,7 +6059,7 @@ test('the model that has just replied is not asked about before the chat was rea
   await pressInSheet('high');
   await endReply();
   await sendText('And beans?');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(sentWith().at(-1)).toEqual(['And beans?', OPUS_HIGH]);
 });
 
@@ -6077,7 +6077,7 @@ test('Keep at Send names the model that has just replied', async () => {
   api.readChat.mockResolvedValue(notRead);
   await endReply();
   await sendText('And beans?');
-  expect(modelQuestion()?.textContent).toContain('Change to Haiku?');
+  expect(openQuestion()?.textContent).toContain('Change to Haiku?');
   await passTime();
   await answerQuestion('Keep Opus');
   expect(control().textContent).toBe('Opus, medium');
@@ -6090,7 +6090,7 @@ test('the model of a reply counts in no other chat', async () => {
   await goTo('/chats/2');
   await settle();
   await pressInSheet('Opus');
-  expect(modelQuestion()?.textContent).toContain('Keep Sonnet');
+  expect(openQuestion()?.textContent).toContain('Keep Sonnet');
 });
 
 test('a refused message leaves the chat with the model it had', async () => {
@@ -6105,7 +6105,7 @@ test('a refused message leaves the chat with the model it had', async () => {
   await answer({ ok: false, failure: { kind: 'refused', status: 402, sentence: 'Used up' } });
   expect(field().value).toBe('Leeks?');
   await pressInSheet('Sonnet');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(control().textContent).toBe('Sonnet, medium');
 });
 
@@ -6119,7 +6119,7 @@ test('a refused message keeps its yes', async () => {
   await sendText('Leeks?');
   await answer({ ok: false, failure: { kind: 'refused', status: 402, sentence: 'Used up' } });
   await pressSend();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   const opusMedium = { model: 'opus', effort: 'medium' };
   expect(sentWith()).toEqual([
     ['Leeks?', opusMedium],
@@ -6141,7 +6141,7 @@ test('a yes for the next message outlasts the start of a reply of another model'
   chatsHold(90_000, { model: 'opus', effort: 'medium' });
   await endReply();
   await sendText('And beans?');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(sentWith().at(-1)).toEqual(['And beans?', FIRST_CHOICE]);
 });
 
@@ -6152,8 +6152,8 @@ test('another device changed the model after the reply, asked at Send', async ()
   await endReply();
   expect(control().textContent).toBe('Opus, medium');
   await sendText('And beans?');
-  expect(modelQuestion()?.textContent).toContain('Change to Opus?');
-  expect(modelQuestion()?.textContent).toContain('Keep Sonnet');
+  expect(openQuestion()?.textContent).toContain('Change to Opus?');
+  expect(openQuestion()?.textContent).toContain('Keep Sonnet');
   expect(sentWith()).toHaveLength(1);
 });
 
@@ -6166,13 +6166,13 @@ test('a clear ends what the last reply counted for', async () => {
   api.readChat.mockResolvedValue(ok(cleared));
   await lookAtChat();
   await pressInSheet('Haiku');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   // Sonnet has the chat since the clear.
   const ofSonnet = message('assistant', 'Peas', { ...FIRST_CHOICE, ...read });
   api.readChat.mockResolvedValue(ok([...cleared, ofSonnet]));
   await lookAtChat();
   await pressInSheet('Sonnet');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(control().textContent).toBe('Sonnet, medium');
 });
 
@@ -6189,7 +6189,7 @@ test('each reply counts anew before the chat was read', async () => {
   await answer(ok('30'));
   await endReply();
   await pressInSheet('Opus');
-  expect(modelQuestion()?.textContent).toContain('Keep Sonnet');
+  expect(openQuestion()?.textContent).toContain('Keep Sonnet');
 });
 
 test('a second reply of the same choice counts after a read with another model', async () => {
@@ -6204,7 +6204,7 @@ test('a second reply of the same choice counts after a read with another model',
   api.readChat.mockResolvedValue(notRead);
   await endReply();
   await pressInSheet('Sonnet');
-  expect(modelQuestion()?.textContent).toContain('Keep Opus');
+  expect(openQuestion()?.textContent).toContain('Keep Opus');
 });
 
 /** The control that says how full the context is. */
@@ -6559,7 +6559,7 @@ test('a model chosen after /model in a long chat is told once it is agreed to', 
     await pressKey('Enter');
     await passTime();
     await press(within(modelSheet() as HTMLElement).getByRole('radio', { name: 'Opus' }));
-    expect(modelQuestion()).not.toBeNull();
+    expect(openQuestion()).not.toBeNull();
     expect(statusLine()).toBe('');
     await passTime();
     await answerQuestion(answer);
@@ -6817,7 +6817,7 @@ test('left while sending, another device changed the model, asked at Send', asyn
   await passTime();
   expect(control().textContent).toBe('Opus, medium');
   await sendText('And beans?');
-  expect(modelQuestion()?.textContent).toContain('Change to Opus?');
+  expect(openQuestion()?.textContent).toContain('Change to Opus?');
   expect(sentWith()).toHaveLength(1);
 });
 
@@ -6845,7 +6845,7 @@ test('the answer lost, another device changed the model, asked at Send', async (
   expect(control().textContent).toBe('Opus, medium');
   await passTime();
   await sendText('And beans?');
-  expect(modelQuestion()?.textContent).toContain('Change to Opus?');
+  expect(openQuestion()?.textContent).toContain('Change to Opus?');
   expect(sentWith()).toHaveLength(1);
 });
 
@@ -6860,7 +6860,7 @@ test('an effort chosen while the agreed message is sent, then a refusal, asks no
   await pressInSheet('high');
   await answer({ ok: false, failure: { kind: 'refused', status: 402, sentence: 'Used up' } });
   await pressSend();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(sentWith()).toEqual([
     ['Leeks?', { model: 'opus', effort: 'medium' }],
     ['Leeks?', OPUS_HIGH],
@@ -6920,7 +6920,7 @@ async function enterCommand(name: string) {
 
 /** The heading, sentences and buttons of the question that stands. */
 function questionWords() {
-  const parts = modelQuestion()?.querySelectorAll('h2, p, button') ?? [];
+  const parts = openQuestion()?.querySelectorAll('h2, p, button') ?? [];
   return Array.from(parts, (part) => part.textContent);
 }
 
@@ -6929,8 +6929,8 @@ async function askAndAct(name: 'clear' | 'compact') {
   await enterCommand(`/${name}`);
   await passTime();
   const act = name === 'clear' ? 'Clear' : 'Compact';
-  await press(within(modelQuestion() as HTMLElement).getByRole('button', { name: act }));
-  expect(modelQuestion()).toBeNull();
+  await press(within(openQuestion() as HTMLElement).getByRole('button', { name: act }));
+  expect(openQuestion()).toBeNull();
 }
 
 /** The words in the box, and the main button with whether it can be pressed. */
@@ -6965,7 +6965,7 @@ test.each(['Enter', 'a press on the row', 'Send'])('/clear asks first: %s', asyn
 
   await passTime();
   await answerQuestion('Clear');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(api.clearChat).toHaveBeenCalledExactlyOnceWith('1');
   expect(api.compactChat).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(field());
@@ -6987,7 +6987,7 @@ test('/compact asks first', async () => {
 
   await passTime();
   await answerQuestion('Compact');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(api.compactChat).toHaveBeenCalledExactlyOnceWith('1');
   expect(api.clearChat).not.toHaveBeenCalled();
 });
@@ -7014,7 +7014,7 @@ test.each(['/clear', '/compact'])('Cancel does nothing: %s', async (name) => {
   await enterCommand(name);
   await passTime();
   await answerQuestion('Cancel');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expectNoAct();
   expect(ledgeNotice()).toBeNull();
   expect(document.activeElement).toBe(field());
@@ -7029,7 +7029,7 @@ test('a second press on the act asks for it once', async () => {
   await openTalk();
   await enterCommand('/clear');
   await passTime();
-  const clear = within(modelQuestion() as HTMLElement).getByRole('button', { name: 'Clear' });
+  const clear = within(openQuestion() as HTMLElement).getByRole('button', { name: 'Clear' });
   act(() => {
     clear.click();
     clear.click();
@@ -7047,24 +7047,48 @@ test.each(ACTS_REFUSED)('no question while a reply runs: $name', async ({ name, 
   await openTalk();
   await sendText('Beans?');
   await enterCommand(name);
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(ledgeNotice()).toBe(`${notDone}. ${BUSY}.`);
   expectNoAct();
   expect(box()).toEqual(['', 'Stop', true]);
 });
+
+test.each(['ends', 'is stopped', 'ends unheard'])(
+  'the notice that a reply runs goes when the reply %s',
+  async (how) => {
+    await openTalk();
+    await sendText('Beans?');
+    await enterCommand('/clear');
+    expect(ledgeNotice()).toBe(`Not cleared. ${BUSY}.`);
+    if (how === 'ends') await endReply();
+    else if (how === 'is stopped') {
+      await passTime();
+      await press(screen.getByRole('button', { name: 'Stop' }));
+      act(() => stream('30').onFinished({ status: 'stopped', saved: true }));
+      await settle();
+    } else {
+      // Only a read of the chat tells the page.
+      const reply = message('assistant', 'Soup.', { id: '30' });
+      api.readChat.mockResolvedValue(ok([...leeksTalk, message('user', 'Beans?'), reply]));
+      await lookAtChat();
+    }
+    expect(ledgeNotice()).toBeNull();
+    expect(box()).toEqual(['', 'Send', false]);
+  },
+);
 
 test.each(ACTS_REFUSED)(
   'no question where nothing is held: $name',
   async ({ name, notDone, nothingThere }) => {
     await openTalk(clearedTalk);
     await enterCommand(name);
-    expect(modelQuestion()).toBeNull();
+    expect(openQuestion()).toBeNull();
     expect(ledgeNotice()).toBe(`${notDone}. ${nothingThere}.`);
     expect(box()).toEqual(['', 'Send', false]);
 
     await goTo('/');
     await enterCommand(name);
-    expect(modelQuestion()).toBeNull();
+    expect(openQuestion()).toBeNull();
     expect(ledgeNotice()).toBe(`${notDone}. ${nothingThere}.`);
     expect(box()).toEqual(['', 'Send', false]);
     expectNoAct();
@@ -7210,7 +7234,7 @@ test.each(['done', 'not done'])(
     await pressKey('Enter');
     expect(sentWith()).toEqual([]);
     await enterCommand('/clear');
-    expect(modelQuestion()).toBeNull();
+    expect(openQuestion()).toBeNull();
     expect(ledgeNotice()).toBe(CLEAR_UNKNOWN);
     expect(field().value).toBe('');
     // The list lay over the buttons for a moment, so they wait anew.
@@ -7235,6 +7259,29 @@ test.each(['done', 'not done'])(
     expect(api.clearChat).toHaveBeenCalledTimes(1);
   },
 );
+
+test.each([
+  ['clear', '/clear', []],
+  ['compact', '/compact', []],
+  ['compact', '/clear', ['Clear this chat?']],
+] as const)('a lost %s found done under the question of %s', async (name, asked, headingAfter) => {
+  await openTalk();
+  api[`${name}Chat`].mockResolvedValueOnce(noConnection);
+  await askAndAct(name);
+  await settle();
+  expect(box()).toEqual([`/${name}`, 'Send', true]);
+  await enterCommand(asked);
+  expect(openQuestion()).not.toBeNull();
+
+  const found = name === 'clear' ? message('clear', '') : compaction('done');
+  api.readChat.mockResolvedValue(ok([...leeksTalk, found]));
+  await lookAtChat();
+  expect(document.querySelectorAll('.marker')).toHaveLength(1);
+  expect(questionWords().slice(0, 1)).toEqual(headingAfter);
+  expect(ledgeNotice()).toBeNull();
+  expect(box()).toEqual(['', 'Send', false]);
+  expect(api[`${name}Chat`]).toHaveBeenCalledTimes(1);
+});
 
 test('a command can be denied until the clear is known', async () => {
   giveCommandsAHeight();
@@ -7302,7 +7349,7 @@ test('a reload shows the chat as it is', async () => {
   api.readChat.mockResolvedValue(ok(clearedTalk));
   await openPage('/chats/1');
   expect(document.querySelector('.marker')?.textContent).toBe(CLEARED);
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(ledgeNotice()).toBeNull();
   expect(box()).toEqual(['', 'Send', false]);
   expect(api.clearChat).toHaveBeenCalledTimes(1);
@@ -7323,6 +7370,7 @@ test('another device compacts first', async () => {
   await act(async () => stream('31').onToolCall(compactStep));
   await endReply('31');
   expect(document.querySelectorAll('.marker')).toHaveLength(1);
+  expect(ledgeNotice()).toBeNull();
   expect(box()).toEqual(['/compact', 'Send', true]);
   expect(api.compactChat).toHaveBeenCalledTimes(1);
 });
@@ -7345,17 +7393,17 @@ test.each(['/clear', '/compact'])('the question closes with its chat: %s', async
   await enterCommand(name);
   await goTo('/chats/2');
   await settle();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   await goTo('/chats/1');
   await settle();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
 
   await enterCommand(name);
-  expect(modelQuestion()).not.toBeNull();
+  expect(openQuestion()).not.toBeNull();
   deleteElsewhere([kite]);
   await lookAtPage();
   expect(goneSentence()).not.toBeNull();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   // It is said once nothing covers the page.
   expect(statusLine()).toContain(DELETED);
   expectNoAct();
@@ -7368,7 +7416,7 @@ test('the login ends over the question of a clear', async () => {
   await enterCommand('/clear');
   api.listChats.mockResolvedValue(loginEnded);
   await lookAtPage();
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(loginNotice()).not.toBeNull();
   expectNoAct();
   expect(box()).toEqual(['', 'Send', false]);
@@ -7384,7 +7432,7 @@ test('the login ends at a clear', async () => {
 
   // The page was loaded anew for it, and the login is still refused.
   await openPage('/chats/1');
-  expect(modelQuestion()).toBeNull();
+  expect(openQuestion()).toBeNull();
   expect(box()).toEqual(['/clear', 'Send', true]);
   await askAndAct('clear');
   expect(reload).toHaveBeenCalledTimes(1);

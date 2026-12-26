@@ -98,6 +98,8 @@ type ChatOptions = {
   // The chat made for the new chat's first message is gone. The text stays the new chat's.
   onMadeChatGone?(chatId: string): void;
   onLoginEnded(): void;
+  // A read shows that a clear or compaction was done, whose answer was lost.
+  onLostActDone?(name: ActName): void;
   // The server may have put a command on the list of always allowed ones.
   onAlwaysAllowed?(): void;
   // A model may have read the chat for a message of this page: it was accepted, or its answer was
@@ -605,6 +607,7 @@ function createChatVisit(
     const hasLastArrived = !!lastTried && holdsMessage(draftBefore, lastTried);
     const wasFollowing = runningReplyId !== undefined;
     const followed = messages.find(({ id }) => id === runningReplyId);
+    const noticeLeft = wasFollowing ? withoutReplyNotice() : withoutStopNotice();
     if (followed?.status === 'running') {
       showMessagesBefore(followed, messages);
       // The stream gives the rest without a gap once it is back. Until then only a load can tell
@@ -630,7 +633,7 @@ function createChatVisit(
       connectionLost: false,
       text: draft.text,
       phase: 'idle',
-      notice: hasLastArrived || (hasArrived && draft.text === '') ? undefined : withoutStopNotice(),
+      notice: hasLastArrived || (hasArrived && draft.text === '') ? undefined : noticeLeft,
       announcement: wasFollowing
         ? endAnnouncement(followed?.status, followed)
         : screen.announcement,
@@ -715,7 +718,7 @@ function createChatVisit(
     change({
       phase: 'idle',
       connectionLost: false,
-      notice: withoutStopNotice(),
+      notice: withoutReplyNotice(),
       announcement: endAnnouncement(status, ended),
     });
     // No event tells what the reply cost, or whether it used an allowed command. Once for each reply:
@@ -770,9 +773,17 @@ function createChatVisit(
     if (reply?.status === 'stopped') loadAfterStopElsewhere();
   }
 
-  // It says to press Stop, which is wrong once the reply has ended.
   function withoutStopNotice() {
     return screen.notice?.text === NOT_STOPPED ? undefined : screen.notice;
+  }
+
+  // One says to press Stop, the others that a reply runs, which is wrong once the reply has ended.
+  function withoutReplyNotice() {
+    const notice = withoutStopNotice();
+    const isActRefused =
+      notice?.text === refusedActNotice('clear', CHAT_BUSY).text ||
+      notice?.text === refusedActNotice('compact', CHAT_BUSY).text;
+    return isActRefused ? undefined : notice;
   }
 
   /** Follows a reply that was started without a message, and does nothing in a chat that is busy. */
@@ -886,6 +897,7 @@ function createChatVisit(
       change({ unknownAct: undefined, notice });
       takeNameOutOfBox(act.name);
       countSent();
+      latestOptions.current.onLostActDone?.(act.name);
       if (act.name === 'clear') return [CLEARED];
       // A compaction takes the chat out of the archive.
       latestOptions.current.onChatListChanged?.();

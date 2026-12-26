@@ -188,6 +188,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       list.reload();
     },
     onLoginEnded: login.handleEnded,
+    // The question would ask for it a second time.
+    onLostActDone: (name) => setAskedAct((before) => (before?.name === name ? undefined : before)),
     onAlwaysAllowed: () => readAlwaysAllowedInView(),
     // A model has read the chat now, or may have, so the owner's yes to that is used up.
     onChoiceSpent: (spentIn, { model }) => modelChoice.endAnswer(spentIn, model),
