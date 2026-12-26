@@ -7916,3 +7916,132 @@ test('a first message put back below the same words without its file keeps file 
   expect(chat.now).toMatchObject({ text: 'Rice?\nLeeks?', files: [five] });
   expect(createDrafts().read('new')).toMatchObject({ files: [five], chatId: '9' });
 });
+
+/** What a look finds once the message of the first try has arrived with file 5. */
+const arrivedWithFive = [
+  { ...sent('3', 'Leeks?', 'send-1'), files: [five] },
+  reply('4', 'Soup.', 'done'),
+];
+
+test('a command put over a file whose message arrived stands alone', async () => {
+  const chat = await openWithDraft({ text: '', files: [five] }, talk);
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await chat.clear();
+  await server.clearChat.answer(refused(409, 'This chat already has a reply running'));
+  expect(chat.now).toMatchObject({ text: '/clear', files: [five] });
+  await server.readChat.answer(ok(talk));
+  await server.readChat.answer(ok([...talk, ...arrivedWithFive]));
+  expect(chat.now).toMatchObject({ text: '/clear', files: undefined });
+  expect(createDrafts().read('7')).toEqual({ text: '/clear' });
+});
+
+test('words changed after a try stay without the file once the message arrived', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five, six, file('7')] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  chat.type('Rice?');
+  // Another device sent file 7.
+  const other = [{ ...sent('5', 'Pie?', 'other'), files: [file('7')] }, reply('6', 'No.', 'done')];
+  await server.readChat.answer(ok([...arrivedWithFive, ...other]));
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: [six], canSend: true });
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?', files: [six] });
+  await chat.send();
+  expect(messagesAsked()[1]).toEqual(['Rice?', 'send-2', ['6']]);
+  await server.sendMessage.answer(ok('8'));
+});
+
+test('no notice is left when the file that arrived was all there was in the box', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  chat.type('');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  expect(chat.now).toMatchObject({ files: [five], notice: { text: NO_CONNECTION_NOTICE } });
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ text: '', files: undefined, notice: undefined });
+  expect(storedDraft('7')).toBeNull();
+});
+
+test.each(['tried', undefined])(
+  'a part loses the file that arrived in another message, and other parts stay: %s',
+  async (sendId) => {
+    const rice = { text: 'Rice?', files: [six], sendId: 'send-0', choice: OPUS };
+    const parts = [rice, { text: 'Pie?', files: [five], sendId }];
+    const chat = await openWithDraft(
+      { text: 'Rice?\nPie?', files: [six, five], parts },
+      arrivedWithFive,
+    );
+    expect(chat.now).toMatchObject({ text: 'Rice?\nPie?', files: [six] });
+    expect(createDrafts().read('7')).toEqual({
+      text: 'Rice?\nPie?',
+      files: [six],
+      parts: [rice, { text: 'Pie?' }],
+    });
+    // None of the box's messages arrived.
+    expect(chat.onChatListChanged).not.toHaveBeenCalled();
+  },
+);
+
+test('the chat a first message made takes the file that arrived out of both drafts', async () => {
+  createDrafts().write('new', { text: 'Rice?', files: [five], chatId: '9' });
+  createDrafts().write('9', { text: 'Pie?', files: [five, six] });
+  const chat = openChat();
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ state: 'loaded', text: 'Pie?\nRice?', files: [six] });
+  expect(createDrafts().read('9')).toMatchObject({ text: 'Pie?\nRice?', files: [six] });
+  expect(storedDraft('new')).toBeNull();
+});
+
+test('a look that finds no file of the box writes nothing', async () => {
+  createDrafts().write('7', { text: 'Rice?', files: [six], sendId: 'send-0' });
+  const chat = openChat('7');
+  const written = vi.spyOn(Storage.prototype, 'setItem');
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: [six] });
+  expect(written).not.toHaveBeenCalled();
+  expect(createDrafts().read('7').sendId).toBe('send-0');
+});
+
+test('a look answered during a send leaves the message on its way its file', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  chat.type('Rice?');
+  await chat.send();
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ phase: 'sending', messages: [{ files: [five] }, {}] });
+  const onItsWay = { text: 'Rice?', files: [five], sendId: 'send-2', choice: SONNET };
+  expect(createDrafts().read('7')).toEqual(onItsWay);
+
+  // Refused for the file, which the chat now shows, the words come back alone.
+  await server.sendMessage.answer(refused(409, 'A file of this message is gone'));
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: undefined, canSend: true });
+  expect(chat.now.notice?.text).toMatch(/^Not sent. A file of this message is gone/);
+});
+
+test('a notice stays with a text that waited in the chat of the file that arrived', async () => {
+  createDrafts().write('new', { text: '', files: [five], chatId: '9' });
+  createDrafts().write('9', { text: 'Pie?' });
+  const chat = openChat();
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  const other = [{ ...sent('3', 'Leeks?', 'other'), files: [five] }, reply('4', 'Soup.', 'done')];
+  await wait(3_000);
+  await server.readChat.answer(ok(other));
+  expect(chat.now).toMatchObject({ text: 'Pie?', notice: { text: NO_CONNECTION_NOTICE } });
+});
+
+test('what was said of an act stays when an empty new chat opens as its made chat', async () => {
+  createDrafts().write('new', { text: '', chatId: '9' });
+  const chat = openChat();
+  await chat.clear();
+  const notice = { text: 'Not cleared. This chat has nothing to clear.' };
+  expect(chat.now.notice).toEqual(notice);
+  await server.readChat.answer(ok(lostMessage));
+  expect(chat.now).toMatchObject({ state: 'loaded', text: '', notice });
+});

@@ -2,7 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { isChatGone } from './api.ts';
 import { type ChatFigures, chatFiguresFrom } from './chat-figures.ts';
 import { cardKind, hasWords, waitingCommands } from './command-card-state.ts';
-import { joinDrafts, messageKey, sameMessage, withoutArrived, withoutChoice } from './drafts.ts';
+import {
+  joinDrafts,
+  messageKey,
+  sameMessage,
+  withoutArrived,
+  withoutChoice,
+  withoutFile,
+} from './drafts.ts';
 import { createExplanationLine, type ExplanationLine } from './explanation-line.ts';
 import { isSameChoice } from './model-choice.ts';
 import { isCompaction } from './reply-parts.ts';
@@ -607,9 +614,11 @@ function createChatVisit(
     isGoneTold = false;
     for (const { sendId } of messages) forgetTried(sendId);
     const arrivedSendIds = sendIdsOf(messages);
+    const arrivedFiles = messages.flatMap(({ files }) => files);
     const draftBefore = draft;
-    forgetArrived(arrivedSendIds);
-    const hasArrived = draft !== draftBefore;
+    const hasArrived = withoutArrived(draft, arrivedSendIds) !== draft;
+    forgetArrived(arrivedSendIds, arrivedFiles);
+    const hasDraftShrunk = draft !== draftBefore;
     if (hasArrived) tellMessageArrived();
     const lastTried = messages.find(({ sendId }) => sendId === lastSendIdTried)?.sendId;
     const hasLastArrived = !!lastTried && holdsMessage(draftBefore, lastTried);
@@ -632,7 +641,7 @@ function createChatVisit(
     if (isNewChat) {
       latestOptions.current.onNewChatMade?.(loadedChatId);
       // The text that waits in the made chat may have arrived too.
-      forgetStored(loadedChatId, arrivedSendIds);
+      forgetStored(loadedChatId, arrivedSendIds, arrivedFiles);
       moveDraftToMadeChat(loadedChatId);
     }
     change({
@@ -641,7 +650,7 @@ function createChatVisit(
       connectionLost: false,
       text: draft.text,
       phase: 'idle',
-      notice: hasLastArrived || (hasArrived && holdsNothing(draft)) ? undefined : noticeLeft,
+      notice: hasLastArrived || (hasDraftShrunk && holdsNothing(draft)) ? undefined : noticeLeft,
       announcement: wasFollowing
         ? endAnnouncement(followed?.status, followed)
         : screen.announcement,
@@ -1359,15 +1368,19 @@ function createChatVisit(
     forgetArrived(new Set([sendId]));
   }
 
-  function forgetArrived(arrivedSendIds: Set<string | null>) {
-    draft = withoutArrived(draft, arrivedSendIds);
-    forgetStored(draftKey, arrivedSendIds);
+  function forgetArrived(arrivedSendIds: Set<string | null>, arrivedFiles: SentFile[] = []) {
+    draft = withoutSent(draft, arrivedSendIds, arrivedFiles);
+    forgetStored(draftKey, arrivedSendIds, arrivedFiles);
   }
 
   /** Another tab may have kept a newer text there, or joined its own with one that arrived. */
-  function forgetStored(chatKey: string, arrivedSendIds: Set<string | null>) {
+  function forgetStored(
+    chatKey: string,
+    arrivedSendIds: Set<string | null>,
+    arrivedFiles: SentFile[],
+  ) {
     const stored = drafts.read(chatKey);
-    const left = withoutArrived(stored, arrivedSendIds);
+    const left = withoutSent(stored, arrivedSendIds, arrivedFiles);
     if (left === stored) return;
     if (isEmptyDraft(left)) drafts.clear(chatKey);
     else drafts.write(chatKey, left);
@@ -1819,6 +1832,16 @@ function hasCompacted({ text, toolCalls }: Pick<ShownMessage, 'text' | 'toolCall
 /** The message is the draft itself, or one of its parts. */
 function holdsMessage(draft: Draft, sendId: string) {
   return withoutArrived(draft, new Set([sendId])) !== draft;
+}
+
+/**
+ * A file belongs to one message for good. Words that were changed after the try would be refused
+ * with it each time, so it goes from them too.
+ */
+function withoutSent(draft: Draft, sendIds: Set<string | null>, files: SentFile[]) {
+  let left = withoutArrived(draft, sendIds);
+  for (const { id } of files) left = withoutFile(left, id);
+  return left;
 }
 
 /** A part that another tab had refused gets the choice of the try from here. */
