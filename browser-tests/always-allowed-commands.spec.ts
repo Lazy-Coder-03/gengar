@@ -141,6 +141,8 @@ test('a second tap does not remove the next entry', async ({ page }) => {
   const removedIds = await openPageWith(page, 'rm one.txt', 'rm two.txt', 'rm three.txt');
   await openView(page);
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  // The pause after the list has come runs from a painted frame, which may be still to come.
+  await page.clock.runFor(500);
   const place = await middleOf(removeButtons(page).first());
   await tapAt(page, place);
   await expect(removeButtons(page)).toHaveCount(2);
