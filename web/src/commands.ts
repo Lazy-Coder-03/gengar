@@ -32,7 +32,12 @@ type SendDoes =
   | { kind: 'words-after'; name: CommandName }
   | { kind: 'nothing' };
 
-export function whatSendDoes(text: string, isListOpen: boolean, offered: CommandName[]): SendDoes {
+/** `isClosedByEscape` tells of the list for this text. Closed in any other way it still counts. */
+export function whatSendDoes(
+  text: string,
+  isClosedByEscape: boolean,
+  offered: CommandName[],
+): SendDoes {
   const [, firstWord, rest = ''] = FIRST_WORD_AND_REST.exec(text) ?? [];
   const name = offered.find((offeredName) => offeredName === firstWord?.toLowerCase());
   if (name) {
@@ -43,6 +48,6 @@ export function whatSendDoes(text: string, isListOpen: boolean, offered: Command
 
   // A part of a name is not sent by a slip.
   const rows = listFor(text, offered) ?? [];
-  if (isListOpen && rows.length > 0) return { kind: 'nothing' };
+  if (!isClosedByEscape && rows.length > 0) return { kind: 'nothing' };
   return { kind: 'text' };
 }

@@ -203,8 +203,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onUse,
   });
   useWaitUnderCommandList(commandList.isOpen);
-  // A list closed by the focus alone still counts as open, or a part of a name would go by a slip.
-  const sendDoes = whatSendDoes(chat.text, !commandList.isClosedByEscape, OFFERED);
+  const sendDoes = whatSendDoes(chat.text, commandList.isClosedByEscape, OFFERED);
   const [wordsAfter, setWordsAfter] = useState<WordsAfterCommand>();
   const isWordsAfterShown = wordsAfter?.chatKey === chat.chatKey && wordsAfter.text === chat.text;
   if (wordsAfter && !isWordsAfterShown) setWordsAfter(undefined);
