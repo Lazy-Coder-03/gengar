@@ -7,8 +7,9 @@ const CHARACTERS_AT_THE_END = 8;
 // home" has none.
 const NAME_WITH_ENDING = /^(.+)(\.[\p{L}\p{N}]{1,16})$/su;
 
+// U+0640 draws out a joined letter and belongs to no single script.
 const RIGHT_TO_LEFT_LETTERS =
-  /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
+  /[\u0640\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}]/u;
 
 // One sign as it is read: a letter with its marks, or an emoji of several parts.
 const SIGNS = new Intl.Segmenter();
@@ -58,7 +59,7 @@ export function nameParts(name: string): { start: string; end: string } {
   const code = hidden === undefined ? '' : codeOf(hidden);
 
   const shown = signs.slice(0, seen);
-  const cut = shown.length - signsAtTheEnd(shown.join(''));
+  const cut = shown.length - signsAtTheEnd(shown);
   return {
     start: shown.slice(0, Math.max(0, cut)).join(''),
     end: shown.slice(Math.max(0, cut)).join('') + code,
@@ -66,10 +67,15 @@ export function nameParts(name: string): { start: string; end: string } {
 }
 
 // Letters written from right to left are torn by a cut among them, so there only the ending, where
-// the direction changes, stands apart.
-function signsAtTheEnd(name: string) {
+// the direction changes, stands apart. Without an ending, what follows the last of those letters
+// does, or the true end of the name could be cut away.
+function signsAtTheEnd(signs: string[]) {
+  const name = signs.join('');
   if (!RIGHT_TO_LEFT_LETTERS.test(name)) return CHARACTERS_AT_THE_END;
-  return [...splitName(name).ending].length;
+  const { ending } = splitName(name);
+  if (ending) return [...ending].length;
+  const lastLetter = signs.findLastIndex((sign) => RIGHT_TO_LEFT_LETTERS.test(sign));
+  return Math.min(CHARACTERS_AT_THE_END, signs.length - 1 - lastLetter);
 }
 
 export function withEnding(name: string, ending: string): string {

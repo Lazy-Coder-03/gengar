@@ -135,7 +135,9 @@ function Row(props: RowProps) {
   const name = withCodes(file.name);
   const { start, end } = nameParts(name);
   // What the server found the file to be counts from then on.
-  const isPicture = file.file ? file.file.mediaType.startsWith('image/') : file.isPicture;
+  const isPicture = file.file
+    ? file.file.mediaType.startsWith('image/')
+    : file.isPicture || file.drawing !== undefined;
 
   useEffect(() => {
     if (!isLeaving) return;

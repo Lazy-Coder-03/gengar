@@ -22,8 +22,10 @@
   animation: chosen-files-closes var(--motion-feedback);
 }
 
-/* Marks stacked on a letter end here too. */
+/* Marks stacked on a letter end here too. Positioned, so that the texts which are only read stay in
+   their row and scroll with it. */
 .chosen-files-clip {
+  position: relative;
   min-height: 0;
   overflow: hidden;
 }

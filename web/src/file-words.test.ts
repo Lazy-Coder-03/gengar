@@ -45,6 +45,25 @@ test.each([
   expect(nameParts(name)).toEqual({ start, end });
 });
 
+// Without an ending, what follows the last letter written from right to left stands apart.
+const blanks = ' '.repeat(60);
+test.each([
+  [`א the offer.pdf${blanks}.exe_`, `א the offer.pdf${' '.repeat(57)}`, '   .exe_'],
+  ['א the offer.ex-e', 'א the of', 'fer.ex-e'],
+  ['א the offer.exe[U+202E]', 'א the offer.exe', '[U+202E]'],
+  ['ملف v_2', 'ملف', ' v_2'],
+])('a name from right to left without an ending: %j', (name, start, end) => {
+  expect(nameParts(name)).toEqual({ start, end });
+});
+
+// An ending that begins with a digit is torn by a cut among these too.
+test.each([
+  ['offer\u0640.7z', 'offer\u0640', '.7z'],
+  ['\u{10D00}\u{10D01}.7z', '\u{10D00}\u{10D01}', '.7z'],
+])('the ending stands apart in %j', (name, start, end) => {
+  expect(nameParts(name)).toEqual({ start, end });
+});
+
 // Such characters have no shape: after the ending they would push it out of sight.
 test.each([
   [`the offer.exe${'\u200B'.repeat(8)}`, 'the o', 'ffer.exe[U+200B]'],

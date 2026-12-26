@@ -39,6 +39,10 @@ test('a name is cut before its end, and nothing leaves the row', () => {
   expect(declared('.chosen-files-clip')).toContain('overflow: hidden;');
 });
 
+test('the texts that are only read stay in their rows, and scroll with them', () => {
+  expect(declared('.chosen-files-clip')).toContain('position: relative;');
+});
+
 // An end wider than the row is cut at its left, so the ending stays and Remove stays clear.
 test('an ending of very wide letters stays inside the words', () => {
   expect(declared('.chosen-files-name')).toContain('overflow: hidden;');

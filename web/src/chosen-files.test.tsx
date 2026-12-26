@@ -354,3 +354,10 @@ test('a Try again that goes without the focus moves no focus', () => {
   change([chosen('a')]);
   expect(document.activeElement).toBe(document.body);
 });
+
+// The browser names no type for a photo without an ending, and the page finds it by its bytes.
+test('a row with a drawing has its square, whatever type was claimed', () => {
+  const drawing = document.createElement('canvas');
+  const { container } = renderFiles([chosen('a', { state: 'on-its-way', drawing })]);
+  expect(container.querySelector('.chosen-files-picture canvas')).not.toBeNull();
+});
