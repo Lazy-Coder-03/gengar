@@ -29,6 +29,32 @@ test('the two parts of a name', () => {
   expect(nameParts('two 🥬🥬🥬🥬.png')).toEqual({ start: 'two ', end: '🥬🥬🥬🥬.png' });
 });
 
+test.each([
+  // Bengali: a vowel sign stays with its letter.
+  ['বাগানের কবিতা.jpeg', 'বাগানের ', 'কবিতা.jpeg'],
+  // Letters written from right to left: the cut falls where the direction changes.
+  ['קובץ של החשבון.pdf', 'קובץ של החשבון', '.pdf'],
+  ['report של יוסי final.pdf', 'report של יוסי final', '.pdf'],
+  ['ملف الحساب', 'ملف الحساب', ''],
+  // An emoji of several parts is one sign.
+  ['our garden 👨‍👩‍👧‍👦.png', 'our gard', 'en 👨‍👩‍👧‍👦.png'],
+  ['a long name without an ending', 'a long name without a', 'n ending'],
+  ['a.md', '', 'a.md'],
+  ['i love ❤️', '', 'i love ❤️'],
+])('the parts of %s', (name, start, end) => {
+  expect(nameParts(name)).toEqual({ start, end });
+});
+
+// Such characters have no shape: after the ending they would push it out of sight.
+test.each([
+  [`the offer.exe${'\u200B'.repeat(8)}`, 'the o', 'ffer.exe[U+200B]'],
+  [`the offer.exe${'\u3164'.repeat(8)}`, 'the o', 'ffer.exe[U+3164]'],
+  ['the offer.exe ', 'the o', 'ffer.exe[U+0020]'],
+  ['חשבון.exe\u200B', 'חשבון', '.exe[U+200B]'],
+])('a name that ends in what cannot be seen: %j', (name, start, end) => {
+  expect(nameParts(name)).toEqual({ start, end });
+});
+
 test('a name gets another ending', () => {
   expect(withEnding('IMG_4211.HEIC', 'jpg')).toBe('IMG_4211.jpg');
   expect(withEnding('garden.one.webp', 'png')).toBe('garden.one.png');

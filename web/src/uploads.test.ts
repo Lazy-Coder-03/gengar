@@ -128,6 +128,16 @@ function draftIds(chatKey = '7') {
 
 // One after another
 
+test('a row says from the start that it is a picture', async () => {
+  const { uploads, prepare } = openPage();
+  prepare.mockReturnValue(Promise.withResolvers<Prepared>().promise);
+  uploads.add('7', [new File(['a'], 'a.jpg', { type: 'image/jpeg' }), textFile('b.txt')], 5);
+  uploads.addAgain('8', [{ ...sentFile('1', 'c.png'), mediaType: 'image/png' }], false);
+  await settle();
+  expect(uploads.rows('7').map(({ isPicture }) => isPicture)).toEqual([true, undefined]);
+  expect(uploads.rows('8').map(({ isPicture }) => isPicture)).toEqual([true]);
+});
+
 test('two files go one after another', async () => {
   const { uploads, prepare, sent, last, add } = openPage();
   await add('7', 'a.txt', 'b.txt');

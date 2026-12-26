@@ -36,10 +36,11 @@
   column-gap: var(--space-8);
   min-height: 3rem;
   padding-left: var(--space-8);
+  transition: margin-top var(--motion-feedback);
 }
 
 /* Inside the clip, so that a closing row takes its gap along. */
-.chosen-files-item + .chosen-files-item .chosen-files-row {
+.chosen-files-item:not([data-first]) .chosen-files-row {
   margin-top: var(--space-4);
 }
 
@@ -48,9 +49,12 @@
   min-width: 0;
 }
 
-/* Cut in the middle: the start gives way, the ending stays. */
+/* Cut in the middle: the start gives way, the ending stays. An ending of very wide letters that is
+   wider than the line is cut at its left, and never covers what stands beside it. */
 .chosen-files-name {
   display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
 }
 
 .chosen-files-name-start {
@@ -61,6 +65,7 @@
 
 .chosen-files-name-end {
   flex: none;
+  margin-right: auto;
   white-space: pre;
 }
 
@@ -122,6 +127,13 @@
   justify-content: flex-end;
   gap: var(--space-8);
   margin-left: auto;
+}
+
+/* On a phone. */
+@container (width < 26rem) {
+  .chosen-files-buttons:has(.quiet-button) {
+    flex-basis: 100%;
+  }
 }
 
 .chosen-files-remove {

@@ -97,6 +97,7 @@ export type ChosenFile = {
   isNews: boolean; // false for a failure found when a draft was opened again
   file?: SentFile; // from `there` on
   drawing?: HTMLCanvasElement;
+  isPicture?: boolean; // known from the choice on, before there is a drawing
 };
 
 export type ChatMessage = {

@@ -77,7 +77,7 @@ test('a list named Files of this message', () => {
   renderFiles([chosen('a'), chosen('b')]);
   const list = screen.getByRole('list', { name: 'Files of this message' });
   expect(within(list).getAllByRole('listitem')).toHaveLength(2);
-  expect(rows()[0]?.textContent).toBe('a.jpgGetting readyRemove');
+  expect(rows()[0]?.textContent).toBe('a.jpga.jpgGetting readyRemove');
 });
 
 test('without files there is no list', () => {
@@ -100,7 +100,7 @@ test("each state's second line", () => {
   expect(line()).toBe('Picture, 2.1 MB');
   expect(container.querySelector('.chosen-files-size')?.textContent).toBe('2.1 MB');
   change([failed('a')]);
-  expect(line()).toBe('No answer from the server.');
+  expect(line()).toBe('a.jpg: No answer from the server.');
   const mark = container.querySelector('.chosen-files-failure svg');
   expect(mark?.getAttribute('aria-hidden')).toBe('true');
 });
@@ -143,14 +143,17 @@ test('a failure is said once', () => {
   expect(document.querySelector('[role="alert"], [role="status"], [aria-live]')).toBeNull();
   change([failed('a')]);
   const alert = screen.getByRole('alert');
-  expect(alert.textContent).toBe('No answer from the server.');
+  expect(alert.textContent).toBe('a.jpg: No answer from the server.');
+  expect(alert.querySelector('.visually-hidden')?.textContent).toBe('a.jpg: ');
   change([failed('a'), chosen('b')]);
   expect(screen.getAllByRole('alert')).toEqual([alert]);
 });
 
 test('a failure of a draft opened again is not an alert', () => {
-  renderFiles([failed('a', { isNews: false })]);
+  const { container } = renderFiles([failed('a', { isNews: false })]);
   expect(screen.queryByRole('alert')).toBeNull();
+  const line = container.querySelector('.chosen-files-failure');
+  expect(line?.textContent).toBe('No answer from the server.');
 });
 
 test('the focus after a removal', () => {
@@ -266,4 +269,69 @@ test('a file that is no picture has no square', () => {
     chosen('b'),
   ]);
   expect(container.querySelector('.chosen-files-picture')).toBeNull();
+});
+
+test('a later file that is there first moves no row', () => {
+  const a = failed('a');
+  const { change } = renderFiles([a, chosen('b', { state: 'on-its-way' })]);
+  const list = screen.getByRole('list');
+  const taken: Node[] = [];
+  const changes = new MutationObserver(() => {});
+  changes.observe(list, { childList: true, subtree: true });
+  const alert = screen.getByRole('alert');
+
+  change([there('b'), a]);
+
+  for (const record of changes.takeRecords()) taken.push(...record.removedNodes);
+  expect(taken).not.toContain(alert);
+  expect(taken.filter((node) => (node as Element).tagName === 'LI')).toEqual([]);
+  expect(rows().map((row) => row.querySelector('.chosen-files-name-end')?.textContent)).toEqual([
+    'a.jpg',
+    'b.jpg',
+  ]);
+  expect(remove(1, 'a.jpg')).toBeTruthy();
+});
+
+test('the whole name is read as one, the drawn parts are not', () => {
+  const { container } = renderFiles([chosen('a', { name: 'the apple tree in May_4211.jpg' })]);
+  const name = container.querySelector('.chosen-files-name');
+  expect(name?.getAttribute('translate')).toBe('no');
+  expect(name?.querySelector('.visually-hidden')?.textContent).toBe(
+    'the apple tree in May_4211.jpg',
+  );
+  for (const part of ['.chosen-files-name-start', '.chosen-files-name-end']) {
+    expect(name?.querySelector(part)?.getAttribute('aria-hidden')).toBe('true');
+  }
+});
+
+test('a picture that is getting ready has its square', () => {
+  const { container, change } = renderFiles([chosen('a', { isPicture: true })]);
+  expect(container.querySelector('.chosen-files-picture')).not.toBeNull();
+  // What the server found the file to be counts from then on.
+  change([chosen('a', { isPicture: true, state: 'there', file: sent('7', 'text/plain') })]);
+  expect(container.querySelector('.chosen-files-picture')).toBeNull();
+});
+
+test('the focus goes to Remove when the focused Try again goes', () => {
+  const { change, props } = renderFiles([failed('a', { canTryAgain: true })]);
+  screen.getByRole('button', { name: 'Try file 1 again, a.jpg' }).focus();
+  change([chosen('a')]);
+  expect(document.activeElement).toBe(remove(1, 'a.jpg'));
+  // The second Enter of two removes nothing.
+  fireEvent.click(remove(1, 'a.jpg'));
+  expect(props.onRemove).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(remove(1, 'a.jpg'));
+  expect(props.onRemove).toHaveBeenCalledWith('a');
+});
+
+test('the first row that stays, and any closing above it, have no gap above', () => {
+  const [a, b, c, d] = [chosen('a'), chosen('b'), chosen('c'), chosen('d')];
+  const { change } = renderFiles([a, b, c, d]);
+  const first = () => rows().map((row) => row.hasAttribute('data-first'));
+  expect(first()).toEqual([true, false, false, false]);
+  change([c, d]);
+  expect(document.querySelectorAll('[data-first]')).toHaveLength(3);
+  closeRows();
+  expect(first()).toEqual([true, false]);
 });

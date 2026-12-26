@@ -248,7 +248,8 @@ export function createUploads({
     add(chatKey, files, room) {
       const taken = files.slice(0, Math.max(0, room));
       const added = taken.map((file) => {
-        const row = waitingRow(crypto.randomUUID(), cleanName(file.name));
+        const name = cleanName(file.name);
+        const row = { ...waitingRow(crypto.randomUUID(), name), ...pictureMark(file.type) };
         return { chatKey, row, chosen: file };
       });
       start(chatKey, added);
@@ -257,13 +258,17 @@ export function createUploads({
 
     addAgain(chatKey, files, replaces) {
       const added: Upload[] = [];
-      for (const { id, name } of files) {
+      for (const { id, name, mediaType } of files) {
         // It has been replaced or removed already.
         if (replaces && !isInDraft(chatKey, id)) continue;
         const key = replaces ? keyOf(id) : crypto.randomUUID();
         // Two visits of a chat may both hear that the server no longer has the file.
         if (find(chatKey, key)) continue;
-        const row = { ...waitingRow(key, name), drawing: drawings.get(id) };
+        const row = {
+          ...waitingRow(key, name),
+          ...pictureMark(mediaType),
+          drawing: drawings.get(id),
+        };
         added.push({ chatKey, row, sentBeforeId: id, replacedId: replaces ? id : undefined });
       }
       start(chatKey, added);
@@ -359,6 +364,11 @@ function isFileGone(failure: Failure): boolean {
 
 function waitingRow(key: string, name: string): ChosenFile {
   return { key, name, state: 'getting-ready', canTryAgain: false, isNews: true };
+}
+
+/** Nothing for any other file. */
+function pictureMark(mediaType: string): Pick<ChosenFile, 'isPicture'> {
+  return mediaType.startsWith('image/') ? { isPicture: true } : {};
 }
 
 function fromAnotherPage({ chatKey, key, name }: StoredName): Upload {

@@ -17,9 +17,11 @@ test('a row is at least 48 high, 4 under the one before, 8 from the edge of the 
   const row = declared('.chosen-files-row');
   expect(row).toContain('min-height: 3rem;');
   expect(row).toContain('padding-left: var(--space-8);');
-  expect(declared('.chosen-files-item + .chosen-files-item .chosen-files-row')).toContain(
+  expect(declared('.chosen-files-item:not([data-first]) .chosen-files-row')).toContain(
     'margin-top: var(--space-4);',
   );
+  // The gap of the row that becomes the first one goes over the time the row above closes.
+  expect(row).toContain('transition: margin-top var(--motion-feedback);');
 });
 
 test('picture and buttons drop to a line under a name narrower than 7.5rem', () => {
@@ -37,12 +39,25 @@ test('a name is cut before its end, and nothing leaves the row', () => {
   expect(declared('.chosen-files-clip')).toContain('overflow: hidden;');
 });
 
+// An end wider than the row is cut at its left, so the ending stays and Remove stays clear.
+test('an ending of very wide letters stays inside the words', () => {
+  expect(declared('.chosen-files-name')).toContain('overflow: hidden;');
+  expect(declared('.chosen-files-name')).toContain('justify-content: flex-end;');
+  expect(declared('.chosen-files-name-end')).toContain('margin-right: auto;');
+});
+
 test('how a file stands is muted with tabular figures, a failure in danger', () => {
   const state = declared('.chosen-files-state');
   expect(state).toContain('color: var(--color-text-muted);');
   expect(state).toContain('font-variant-numeric: tabular-nums;');
   expect(declared('.chosen-files-failure')).toContain('color: var(--color-danger);');
   expect(declared('.chosen-files-size')).toContain('white-space: nowrap;');
+});
+
+test('in a box under 26rem, buttons with Try again take a line of their own', () => {
+  expect(stylesheet).toContain(
+    '@container (width < 26rem) { .chosen-files-buttons:has(.quiet-button) { flex-basis: 100%; } }',
+  );
 });
 
 test('a picture fills a square of 40 with a radius of 4, selected until it is drawn', () => {
@@ -87,4 +102,11 @@ test('a row grows and closes by its height, pictures and failures fade, all over
 test('the reduced form comes with the tokens', () => {
   expect(stylesheet).not.toMatch(/\d+m?s\b/);
   expect(stylesheet).not.toContain('transform');
+});
+
+test('a closed row leaves the page when the motion of its closing has ended', () => {
+  const component = readFileSync(join(import.meta.dirname, 'chosen-files.tsx'), 'utf8');
+  const tokens = readFileSync(join(import.meta.dirname, 'tokens.css'), 'utf8');
+  const milliseconds = /ROW_CLOSES_MILLISECONDS = (\d+);/.exec(component)?.[1];
+  expect(tokens).toContain(`--motion-feedback: ${milliseconds}ms cubic-bezier`);
 });

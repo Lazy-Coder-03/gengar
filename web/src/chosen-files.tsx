@@ -52,6 +52,11 @@ export function ChosenFiles({ files, onRemove, onTryAgain, onLastRemoved }: Chos
     }));
   }, []);
 
+  // For the pause after a control has taken another's place.
+  const holdBackPresses = useCallback(() => {
+    rowsMovedAt.current = performance.now();
+  }, []);
+
   function press(act: (key: string) => void, key: string) {
     if (!isPressTooSoonAfter(rowsMovedAt.current)) act(key);
   }
@@ -59,32 +64,38 @@ export function ChosenFiles({ files, onRemove, onTryAgain, onLastRemoved }: Chos
   if (rows.length === 0) return null;
 
   const stayingKeys = rows.filter((row) => !row.isLeaving).map((row) => row.file.key);
+  const firstStaying = rows.findIndex((row) => !row.isLeaving);
   return (
     <ul ref={listRef} className="chosen-files" aria-label="Files of this message">
-      {rows.map(({ file, isLeaving }) => (
+      {rows.map(({ file, isLeaving }, place) => (
         <Row
           key={file.key}
           file={file}
           number={stayingKeys.indexOf(file.key) + 1}
           isAdded={!keysAtStart.has(file.key)}
+          isFirst={firstStaying === -1 || place <= firstStaying}
           isLeaving={isLeaving}
           onRemove={() => press(onRemove, file.key)}
           onTryAgain={() => press(onTryAgain, file.key)}
           onClosed={close}
+          onFocusMoved={holdBackPresses}
         />
       ))}
     </ul>
   );
 }
 
-/** The files, and each row that has just gone at the place where it stood. */
+/**
+ * A row that is shown keeps its place, whatever the order of the files is by now. A move would put
+ * it, and its alert, in the page again, and slide another Remove under the finger.
+ */
 function shownRows(before: ShownRow[], files: ChosenFile[]): ShownRow[] {
-  const rows: ShownRow[] = files.map((file) => ({ file, isLeaving: false }));
-  before.forEach(({ file }, place) => {
-    if (files.some(({ key }) => key === file.key)) return;
-    rows.splice(place, 0, { file, isLeaving: true });
+  const rows = before.map(({ file }) => {
+    const now = files.find(({ key }) => key === file.key);
+    return now ? { file: now, isLeaving: false } : { file, isLeaving: true };
   });
-  return rows;
+  const added = files.filter(({ key }) => !before.some(({ file }) => file.key === key));
+  return [...rows, ...added.map((file) => ({ file, isLeaving: false }))];
 }
 
 /** A focused Remove whose row goes hands the focus to the next one, else to the one before. */
@@ -107,17 +118,24 @@ type RowProps = {
   file: ChosenFile;
   number: number;
   isAdded: boolean;
+  // No gap above: nothing that stays stands over it.
+  isFirst: boolean;
   isLeaving: boolean;
   onRemove(): void;
   onTryAgain(): void;
   onClosed(key: string): void;
+  onFocusMoved(): void;
 };
 
-function Row({ file, number, isAdded, isLeaving, onRemove, onTryAgain, onClosed }: RowProps) {
+function Row(props: RowProps) {
+  const { file, number, isAdded, isFirst, isLeaving } = props;
+  const { onRemove, onTryAgain, onClosed, onFocusMoved } = props;
   const { key, canTryAgain } = file;
+  const { removeRef, rememberFocus } = useFocusAfterTryAgain(onFocusMoved);
   const name = withCodes(file.name);
   const { start, end } = nameParts(name);
-  const isPicture = file.drawing || file.file?.mediaType.startsWith('image/');
+  // What the server found the file to be counts from then on.
+  const isPicture = file.file ? file.file.mediaType.startsWith('image/') : file.isPicture;
 
   useEffect(() => {
     if (!isLeaving) return;
@@ -129,22 +147,30 @@ function Row({ file, number, isAdded, isLeaving, onRemove, onTryAgain, onClosed 
     <li
       className="chosen-files-item"
       data-added={isAdded || undefined}
+      data-first={isFirst || undefined}
       data-leaving={isLeaving || undefined}
       inert={isLeaving}
     >
       <div className="chosen-files-clip">
         <div className="chosen-files-row">
           <div className="chosen-files-words">
-            <span className="chosen-files-name" dir="ltr">
-              <span className="chosen-files-name-start">{start}</span>
-              <span className="chosen-files-name-end">{end}</span>
+            {/* Read as one name, which the two parts that are drawn are not. */}
+            <span className="chosen-files-name" dir="ltr" translate="no">
+              <span className="visually-hidden">{name}</span>
+              <span className="chosen-files-name-start" aria-hidden="true">
+                {start}
+              </span>
+              <span className="chosen-files-name-end" aria-hidden="true">
+                {end}
+              </span>
             </span>
-            <HowItStands file={file} />
+            <HowItStands file={file} name={name} />
           </div>
           {isPicture && <Picture drawing={file.drawing} fileId={file.file?.id} />}
           <div className="chosen-files-buttons">
             {canTryAgain && (
               <button
+                ref={rememberFocus}
                 type="button"
                 className="quiet-button"
                 aria-label={`Try file ${number} again, ${name}`}
@@ -155,6 +181,7 @@ function Row({ file, number, isAdded, isLeaving, onRemove, onTryAgain, onClosed 
               </button>
             )}
             <button
+              ref={removeRef}
               type="button"
               className="chosen-files-remove"
               aria-label={`Remove file ${number}, ${name}`}
@@ -170,12 +197,44 @@ function Row({ file, number, isAdded, isLeaving, onRemove, onTryAgain, onClosed 
   );
 }
 
+/** A focused Try again that goes hands the focus to Remove of its row. */
+function useFocusAfterTryAgain(onFocusMoved: () => void) {
+  const removeRef = useRef<HTMLButtonElement>(null);
+  const lostRef = useRef<{ showedRing: boolean }>(null);
+
+  // React runs what this returns while the button is still in the page.
+  const rememberFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement !== button) return;
+      lostRef.current = { showedRing: button.matches(':focus-visible') };
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const lost = lostRef.current;
+    lostRef.current = null;
+    if (!lost || document.activeElement !== document.body) return;
+    removeRef.current?.focus({ focusVisible: lost.showedRing });
+    // The second Enter of two would remove the file.
+    onFocusMoved();
+  });
+
+  return { removeRef, rememberFocus };
+}
+
 // A failure has an element of its own, which is new when it comes, so an alert is said once.
-function HowItStands({ file }: { file: ChosenFile }) {
+function HowItStands({ file, name }: { file: ChosenFile; name: string }) {
   if (file.state === 'failed') {
     return (
       <span key="failure" className="chosen-files-failure" role={file.isNews ? 'alert' : undefined}>
         <AlertMark />
+        {/* An alert is heard away from its row. */}
+        {file.isNews && (
+          <span className="visually-hidden" translate="no">
+            {name}:{' '}
+          </span>
+        )}
         <span>{file.sentence}</span>
       </span>
     );

@@ -1,9 +1,20 @@
+import { codeOf } from './shown-characters.ts';
+
 const LONGEST_NAME = 255;
 const CHARACTERS_AT_THE_END = 8;
 
 // An ending is what follows the last full stop, if it is short and has no blank. So "Mr. Leek at
 // home" has none.
 const NAME_WITH_ENDING = /^(.+)(\.[\p{L}\p{N}]{1,16})$/su;
+
+const RIGHT_TO_LEFT_LETTERS =
+  /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
+
+// One sign as it is read: a letter with its marks, or an emoji of several parts.
+const SIGNS = new Intl.Segmenter();
+
+// A sign that is only blanks or characters without a shape. U+2800 is an empty Braille cell.
+const CANNOT_BE_SEEN = /^[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]+$/u;
 
 // Sizes are written in English, as the sentences around them are.
 const BYTES = new Intl.NumberFormat('en-US', {
@@ -34,13 +45,31 @@ export function cleanName(name: string): string {
   return [...base].slice(0, room).join('') + ending;
 }
 
-/** For a line that cuts a long name in its middle: the end always shows. */
+/**
+ * For a line that cuts a long name in its middle: the end always shows. What cannot be seen after
+ * the last sign that can is told by the code of its first character, or it would push the ending
+ * out of sight.
+ */
 export function nameParts(name: string): { start: string; end: string } {
-  const characters = [...name];
+  const signs = Array.from(SIGNS.segment(name), ({ segment }) => segment);
+  let seen = signs.length;
+  while (seen > 0 && CANNOT_BE_SEEN.test(signs[seen - 1] ?? '')) seen -= 1;
+  const hidden = signs[seen];
+  const code = hidden === undefined ? '' : codeOf(hidden);
+
+  const shown = signs.slice(0, seen);
+  const cut = shown.length - signsAtTheEnd(shown.join(''));
   return {
-    start: characters.slice(0, -CHARACTERS_AT_THE_END).join(''),
-    end: characters.slice(-CHARACTERS_AT_THE_END).join(''),
+    start: shown.slice(0, Math.max(0, cut)).join(''),
+    end: shown.slice(Math.max(0, cut)).join('') + code,
   };
+}
+
+// Letters written from right to left are torn by a cut among them, so there only the ending, where
+// the direction changes, stands apart.
+function signsAtTheEnd(name: string) {
+  if (!RIGHT_TO_LEFT_LETTERS.test(name)) return CHARACTERS_AT_THE_END;
+  return [...splitName(name).ending].length;
 }
 
 export function withEnding(name: string, ending: string): string {
