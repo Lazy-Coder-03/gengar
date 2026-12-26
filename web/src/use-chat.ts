@@ -1377,10 +1377,12 @@ function createChatVisit(
   /** From now on a message that arrived is no longer one that was only tried. */
   function takeArrived(sendIds: Set<string | null>, filesInChat?: SentFile[]): Arrived {
     const tried = [...triedMessages.values()].filter(({ sendId }) => sendIds.has(sendId));
+    // The new chat's draft may hold words tried in this chat, and finds out only when it is opened.
+    const isNewChatTiedHere = draftKey !== NEW_CHAT && drafts.read(NEW_CHAT).chatId === draftKey;
     for (const [key, { sendId }] of triedMessages) {
       if (!sendIds.has(sendId)) continue;
       triedMessages.delete(key);
-      drafts.forgetTriedText(sendId);
+      if (!isNewChatTiedHere) drafts.forgetTriedText(sendId);
     }
     return { sendIds, files: filesInChat ?? tried.flatMap(({ files = [] }) => files), tried };
   }

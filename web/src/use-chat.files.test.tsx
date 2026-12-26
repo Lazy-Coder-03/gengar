@@ -1052,6 +1052,42 @@ test.each([undefined, 'Rice?'])(
   },
 );
 
+test('the words of a first message do not go again after the owner looked into its chat', async () => {
+  createDrafts().write('new', { text: 'Leeks?', files: [five] });
+  const chat = openPage().openChat();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(noConnection);
+  await chat.remove('list-5.txt');
+  await server.readChat.answer(noConnection);
+  const found = [sent('1', 'Leeks?', 'send-1', [five])];
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.goTo('9');
+  await server.readChat.answer(ok(found));
+  chat.goTo();
+  await chat.send();
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(ok(found));
+  expect(server.sendMessage.ask).toHaveBeenCalledOnce();
+  expect(chat.now).toMatchObject({ text: '', notice: { text: HAD_ARRIVED } });
+  // Settled, the first try is forgotten.
+  expect(
+    createDrafts()
+      .textsTriedIn('9')
+      .map(({ sendId }) => sendId),
+  ).toEqual(['send-2']);
+});
+
+test('a first message that another tab tried meanwhile is kept as the try from here', async () => {
+  const chat = openPage().openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  createDrafts().write('new', { text: 'Leeks?', sendId: 'other' });
+  await server.createChat.answer(ok('9'));
+  expect(createDrafts().read('new')).toMatchObject({ sendId: 'send-1', chatId: '9' });
+  await server.sendMessage.answer(ok('2'));
+});
+
 test('files alone that share none with a tried message go at once', async () => {
   const { chat } = await openWithDraft({ text: '', files: [five] });
   await chat.send();
