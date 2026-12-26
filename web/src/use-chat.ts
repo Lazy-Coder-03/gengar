@@ -890,9 +890,11 @@ function createChatVisit(
       change({ unknownAct: undefined });
       putNameInBox(act.name);
       tellNotDone(lostActNotice(act, draft.text === commandText(act.name)));
-    } else if (Date.now() >= act.lookAgainAt) {
-      endLostAct();
+      return [];
     }
+    // The reply that runs may be the compaction, whose step comes only at its end. A read follows.
+    const isReplyRunning = messages.some(({ status }) => status === 'running');
+    if (Date.now() >= act.lookAgainAt && !isReplyRunning) endLostAct();
     return [];
   }
 

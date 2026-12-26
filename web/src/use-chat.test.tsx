@@ -7097,6 +7097,24 @@ test('a compaction is found by its step also when a command was allowed since', 
   expect(chat.now).toMatchObject({ notice: undefined, announcement: 'Chat compacted' });
 });
 
+test.each([
+  ['/compact', ''],
+  ['Rice?', 'Rice?'],
+])('told as not compacted, a compaction that ends as done corrects it: %j', async (typed, left) => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.compact();
+  await server.compactChat.answer(noConnection);
+  const allowed = [...chatWith(explained('5', 'used')), reply('6', 'Removed.', 'done')];
+  await server.readChat.answer(ok([...allowed, compaction('running', '7')]));
+  expect(chat.now).toMatchObject({ text: '/compact', notice: { text: COMPACT_LOST } });
+  if (typed !== '/compact') chat.type(typed);
+  await wait(3_000);
+  await server.readChat.answer(ok([...allowed, compaction('running', '7')]));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(ok([...allowed, compaction('done', '7')]));
+  expect(chat.now).toMatchObject({ text: left, notice: undefined, announcement: 'Chat compacted' });
+});
+
 test('a lost compaction found running is followed', async () => {
   // No command was allowed since the press, so the reply that runs is the compaction.
   const waiting = chatWith(explained('5', 'used'), explained('6'));
