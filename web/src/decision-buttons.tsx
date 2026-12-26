@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useState } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useCountedPress } from './use-counted-press.ts';
 import './decision-buttons.css';
 
@@ -15,7 +15,7 @@ type DecisionButtonsProps = {
   // At the right end, and filled.
   allow: DecisionButton;
   canAllow: boolean;
-  // Each press on Allow that does not count starts its wait anew, so steady taps never do it.
+  // A press on Allow that does not count starts its wait anew, as it begins and as it ends.
   allowNeedsPause?: boolean;
   // Such as why Allow cannot be pressed.
   rowSentence: string | undefined;
@@ -30,6 +30,10 @@ function shownWords({ words, pendingWords = words }: DecisionButton, isPending: 
   return isPending ? pendingWords : words;
 }
 
+function isPressKey({ key }: { key: string }) {
+  return key === 'Enter' || key === ' ';
+}
+
 // Deny and Allow for one command, in the words of the caller. Another command needs buttons of its
 // own, by a `key`, or the wait would not start again for it.
 export function DecisionButtons(props: DecisionButtonsProps) {
@@ -40,19 +44,21 @@ export function DecisionButtons(props: DecisionButtonsProps) {
   // Allow cannot be pressed for a moment, after which its wait begins from the start.
   const [isHeldBack, setIsHeldBack] = useState(false);
   const allow = useCountedPress(canAllow && !isPending && !isHeldBack, props.allow.onPress);
+  // The press of the finger or mouse that is down.
+  const beganTooEarly = useRef(false);
   useLayoutEffect(() => {
     if (isHeldBack) setIsHeldBack(false);
   }, [isHeldBack]);
   // The name of a button in the row would say nothing about these two.
   const describedBy = props.rowButton ? props.describedBy : `${props.describedBy} ${rowId}`;
 
-  function holdBackIfTooEarly() {
-    if (props.allowNeedsPause && !allow.isReady) setIsHeldBack(true);
+  // Also after a press that counts, which starts the wait anew by itself.
+  function holdBack() {
+    if (props.allowNeedsPause) setIsHeldBack(true);
   }
 
-  function handleAllowKey(event: KeyboardEvent) {
-    if (event.key === 'Enter' || event.key === ' ') holdBackIfTooEarly();
-    allow.handleKeyDown(event);
+  function holdBackIfTooEarly() {
+    if (beganTooEarly.current) holdBack();
   }
 
   return (
@@ -79,12 +85,22 @@ export function DecisionButtons(props: DecisionButtonsProps) {
           data-words={props.allow.words}
           aria-disabled={!allow.isReady}
           aria-describedby={describedBy}
-          onPointerDown={holdBackIfTooEarly}
-          onClick={(event) => {
+          onPointerDown={() => {
+            beganTooEarly.current = !allow.isReady;
             holdBackIfTooEarly();
-            allow.handleClick(event);
           }}
-          onKeyDown={handleAllowKey}
+          // A long press ends without a click on a phone.
+          onPointerUp={holdBackIfTooEarly}
+          onPointerCancel={holdBackIfTooEarly}
+          onClick={(event) => {
+            allow.handleClick(event);
+            holdBack();
+          }}
+          onKeyDown={(event) => {
+            allow.handleKeyDown(event);
+            if (isPressKey(event)) holdBack();
+          }}
+          onKeyUp={(event) => isPressKey(event) && holdBack()}
         >
           {shownWords(props.allow, pending === 'allow')}
         </button>

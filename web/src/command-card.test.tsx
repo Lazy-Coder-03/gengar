@@ -555,12 +555,16 @@ test('no button counts for 800 ms after the step opened', () => {
   expect(onDecide.mock.calls).toEqual([['always-allow']]);
 });
 
-const waysToPress: [string, (element: Element) => void][] = [
-  ['a tap', tap],
-  ['a finger that goes down', (element) => fireEvent.pointerDown(element)],
-  ['a click without a pointer', (element) => fireEvent.click(element)],
-  ['Enter', (element) => fireEvent.keyDown(element, { key: 'Enter' })],
-  ['Space', (element) => fireEvent.keyDown(element, { key: ' ' })],
+const click = (element: Element) => fireEvent.click(element, { detail: 1 });
+const enter = { key: 'Enter' };
+const space = { key: ' ' };
+// How each begins, and how it ends.
+const waysToPress: [string, (element: Element) => void, (element: Element) => void][] = [
+  ['a click', fireEvent.pointerDown, click],
+  ['no click, as on a phone', fireEvent.pointerDown, fireEvent.pointerUp],
+  ['a scroll', fireEvent.pointerDown, fireEvent.pointerCancel],
+  ['Enter', (each) => fireEvent.keyDown(each, enter), (each) => fireEvent.keyUp(each, enter)],
+  ['Space', (each) => fireEvent.keyDown(each, space), (each) => fireEvent.keyUp(each, space)],
 ];
 
 test.each(waysToPress)('Always allow counts only after 800 ms without a press: %s', (_, press) => {
@@ -570,11 +574,7 @@ test.each(waysToPress)('Always allow counts only after 800 ms without a press: %
     wait(gap);
     press(button('Always allow'));
   }
-  expect(isReady('Always allow')).toBe(false);
-  // Cancel keeps to the 800 ms after it came.
   expect(isReady('Cancel')).toBe(true);
-  fireEvent.pointerUp(document.body);
-  fireEvent.click(document.body, { detail: 1 });
   wait(400);
   fireEvent.keyDown(button('Always allow'), { key: 'Tab' });
   wait(399);
@@ -583,6 +583,26 @@ test.each(waysToPress)('Always allow counts only after 800 ms without a press: %
   wait(1);
   tap(button('Always allow'));
   expect(onDecide.mock.calls).toEqual([['always-allow']]);
+});
+
+test.each(waysToPress)('a long early press ends with a new wait: %s', (_, begin, end) => {
+  render(card());
+  openStep();
+  wait(700);
+  begin(button('Always allow'));
+  wait(900);
+  end(button('Always allow'));
+  wait(799);
+  tap(button('Always allow'));
+  wait(800);
+  // The page came back meanwhile, so this one does not count either.
+  fireEvent.pointerDown(button('Always allow'));
+  fireEvent(window, new Event('focus'));
+  wait(900);
+  click(button('Always allow'));
+  wait(799);
+  expect(isReady('Always allow')).toBe(false);
+  expect(onDecide).not.toHaveBeenCalled();
 });
 
 test('an early press on Cancel, Deny or Allow does not start its wait anew', () => {
