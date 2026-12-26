@@ -1,5 +1,6 @@
 import {
   type ComponentProps,
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -17,15 +18,18 @@ import {
   useMovesUnderWay,
 } from './archived-notice.ts';
 import { useChatAddress } from './chat-address.ts';
+import type { ChatFigures } from './chat-figures.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.tsx';
 import { chatName, firstWordsOf, nameKey, ownName } from './chat-name.ts';
 import { waitingCommands } from './command-card-state.ts';
+import { contextRows } from './context-rows.ts';
+import { ContextSheet } from './context-sheet.tsx';
 import { DeleteQuestion } from './delete-question.tsx';
 import { tokensAbout } from './figure-words.ts';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
-import { ModelControl } from './ledge-controls.tsx';
+import { ContextControl, ModelControl } from './ledge-controls.tsx';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { Marker } from './marker.tsx';
@@ -55,6 +59,7 @@ import type {
 import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
 import { useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
+import { useCredit } from './use-credit.ts';
 import { useSteady } from './use-steady.ts';
 
 // From this width the page has its desktop layout.
@@ -100,6 +105,9 @@ type AskedChange = {
   isAtSend: boolean; // the text in the box waits for the answer
 };
 
+// The sheet of the message box, and the stay at a chat in which it was opened.
+type OpenSheet = { kind: 'model' | 'context'; chatKey: string };
+
 // The opener of the bar's menu button. A row's names its list and its chat.
 const BAR = 'bar';
 
@@ -118,7 +126,12 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setMenu((before) => (before?.chat.id === id ? { ...before, isOpen: false } : before));
   }, []);
   const [askedChange, setAskedChange] = useState<AskedChange>();
-  const login = useEndedLogin(() => setAskedChange(undefined));
+  const [openSheet, setOpenSheet] = useState<OpenSheet>();
+  const login = useEndedLogin(() => {
+    setAskedChange(undefined);
+    // The notice in the message box says what the sheet cannot, and the sheet would cover it.
+    setOpenSheet((before) => (before?.kind === 'context' ? undefined : before));
+  });
   const { hideNotice } = login;
   const address = useChatAddress(leaveByHistory);
   const { chatId, openChat, openNewChat, replaceWithChat, replaceWithNewChat } = address;
@@ -147,10 +160,13 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   // The chat that a first message was tried in is still the new one, until the message is there.
   const isNewChat = chatId === undefined || chat.state === 'new';
   const modelChoice = useModelChoice(isNewChat ? 'new' : chatId, chat.figures, chat.retryChoice);
-  // The stay at a chat in which the sheet was opened.
-  const [modelSheetChatKey, setModelSheetChatKey] = useState<string>();
-  const isModelSheetOpen = modelSheetChatKey === chat.chatKey && !chat.isGone;
-  if (modelSheetChatKey !== undefined && !isModelSheetOpen) setModelSheetChatKey(undefined);
+  const isSheetOpen = openSheet?.chatKey === chat.chatKey && !chat.isGone;
+  if (openSheet && !isSheetOpen) setOpenSheet(undefined);
+  const isModelSheetOpen = isSheetOpen && openSheet.kind === 'model';
+  const isContextSheetOpen = isSheetOpen && openSheet.kind === 'context';
+  const credit = useCredit({ api, onLoginEnded: login.handleEnded });
+  useCreditReads(credit.read, chat);
+  const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);
   // A refused message was read by no model, and its answer still holds when it is sent again.
   const readingModel = chat.phase === 'sending' ? undefined : chat.replyChoice?.model;
@@ -187,7 +203,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const { settleMove, reload: reloadChats } = list;
   const { isGone } = chat;
   const isQuestionOpen = askedChatId !== undefined || isChangeAsked;
-  const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isModelSheetOpen;
+  const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isSheetOpen;
   const isCovered = isDrawerOpen || isDialogOpen;
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
   const statusLine = useStatusLine(chat.chatKey, announcement);
@@ -470,6 +486,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     if (isAtSend) sendWith(choice);
   }
 
+  function readCreditAgain() {
+    hideNotice();
+    void credit.read();
+  }
+
   function stop() {
     hideNotice();
     chat.stop();
@@ -522,10 +543,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onRetry: reloadList,
   });
 
-  const modelSheetHandlers = useSteady({
-    open: () => setModelSheetChatKey(chat.chatKey),
+  const sheetHandlers = useSteady({
+    openModel: () => setOpenSheet({ kind: 'model', chatKey: chat.chatKey }),
+    openContext() {
+      setOpenSheet({ kind: 'context', chatKey: chat.chatKey });
+      readCreditAgain();
+    },
     choose: chooseInSheet,
-    close: () => setModelSheetChatKey(undefined),
+    readCreditAgain,
+    close: () => setOpenSheet(undefined),
   });
 
   const stepExplaining: StepExplaining = {
@@ -646,12 +672,18 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
             takesNothing={chat.isGone}
             controls={
               !chat.isGone && (
-                <LedgeModelControl
-                  focusRef={controlFocusRef}
-                  choice={chat.figures && modelChoice.shown}
-                  isOpen={isModelSheetOpen}
-                  onOpen={modelSheetHandlers.open}
-                />
+                <LedgeControls focusRef={controlFocusRef}>
+                  <ModelControl
+                    choice={chat.figures && modelChoice.shown}
+                    isOpen={isModelSheetOpen}
+                    onOpen={sheetHandlers.openModel}
+                  />
+                  <ContextControl
+                    figures={chat.figures}
+                    isOpen={isContextSheetOpen}
+                    onOpen={sheetHandlers.openContext}
+                  />
+                </LedgeControls>
               )
             }
             onSend={send}
@@ -700,10 +732,21 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         open={isModelSheetOpen}
         choice={modelChoice.shown}
         startAt="model"
-        onChoose={modelSheetHandlers.choose}
-        onClose={modelSheetHandlers.close}
+        onChoose={sheetHandlers.choose}
+        onClose={sheetHandlers.close}
         focusAfterClose={focusTargetWithoutButton}
       />
+      {contextSheetRows && (
+        <ContextSheet
+          open={isContextSheetOpen}
+          parts={contextSheetRows.parts}
+          canTryAgain={contextSheetRows.canTryAgain}
+          isAsking={credit.state === 'loading'}
+          onTryAgain={sheetHandlers.readCreditAgain}
+          onClose={sheetHandlers.close}
+          focusAfterClose={focusTargetWithoutButton}
+        />
+      )}
       {askedChange && (
         <ModelQuestion
           asked={askedChange}
@@ -748,13 +791,11 @@ function BarMenuButton({ focusRef, ...button }: BarMenuButtonProps) {
   return <ChatMenuButton {...button} />;
 }
 
-type LedgeModelControlProps = ComponentProps<typeof ModelControl> & {
-  focusRef: RefObject<LostFocus>;
-};
+type LedgeControlsProps = { focusRef: RefObject<LostFocus>; children: ReactNode };
 
-function LedgeModelControl({ focusRef, ...control }: LedgeModelControlProps) {
-  useLostFocus(focusRef, '.ledge-controls-model');
-  return <ModelControl {...control} />;
+function LedgeControls({ focusRef, children }: LedgeControlsProps) {
+  useLostFocus(focusRef, '.ledge-controls button');
+  return children;
 }
 
 /** A gone chat takes a button away. What it had of the focus is kept, to give to the messages. */
@@ -914,6 +955,35 @@ function useLastReplyChoice({ phase, replyChoice, figures }: ReturnType<typeof u
   if (isAccepted && replyChoice && hasNews) setLast({ choice: replyChoice, figures });
   if (replyChoice) return replyChoice;
   return last.figures === figures ? last.choice : undefined;
+}
+
+/** Reads the credit as the page opens and after the end of each reply, which has cost something. */
+function useCreditReads(read: () => Promise<void>, { phase, chatKey }: ReturnType<typeof useChat>) {
+  useEffect(() => void read(), [read]);
+
+  const isReplyRunning = phase === 'running' || phase === 'stopping';
+  const seen = useRef({ chatKey, isReplyRunning });
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { chatKey, isReplyRunning };
+    // A reply that was left behind in another chat runs on.
+    const hasEnded = before.isReplyRunning && !isReplyRunning && before.chatKey === chatKey;
+    if (hasEnded) void read();
+  }, [chatKey, isReplyRunning, read]);
+}
+
+/**
+ * What the sheet of context and cost says, undefined until it is first opened. It leaves with the
+ * figures it had, as the page may be at another chat by then.
+ */
+function useContextSheetRows(
+  figures: ChatFigures | undefined,
+  credit: ReturnType<typeof useCredit>,
+  isOpen: boolean,
+) {
+  const [shown, setShown] = useState<ChatFigures>();
+  if (isOpen && shown !== figures) setShown(figures);
+  return useMemo(() => shown && contextRows({ figures: shown, credit }), [shown, credit]);
 }
 
 /** For words that go again, as they may have arrived, with another choice than the shown one. */

@@ -279,7 +279,7 @@ test('the button drops under the controls, to the right, when they have no room 
 });
 
 test('a control is words without a fill, as high as a finger needs', () => {
-  const control = declared('.ledge-controls-model');
+  const control = declared('.ledge-controls > *');
   expect(control).toContain('min-height: 2.75rem;');
   expect(control).toContain('padding: 0 var(--space-8);');
   expect(control).toContain('border-radius: var(--radius-8);');
@@ -292,10 +292,10 @@ test('a control is words without a fill, as high as a finger needs', () => {
 
 test('a control answers the pointer, a press, and the sheet it has opened', () => {
   const lit = ' background: var(--color-selected); color: var(--color-text); ';
-  expect(declared('.ledge-controls-model[aria-expanded="true"]')).toBe(lit);
-  expect(declared('button.ledge-controls-model:hover')).toBe(lit);
-  expect(stylesheet).toContain('@media (hover: hover) { button.ledge-controls-model:hover {');
-  expect(declared('button.ledge-controls-model:active')).toBe(
+  expect(declared('.ledge-controls > [aria-expanded="true"]')).toBe(lit);
+  expect(declared('.ledge-controls > button:hover')).toBe(lit);
+  expect(stylesheet).toContain('@media (hover: hover) { .ledge-controls > button:hover {');
+  expect(declared('.ledge-controls > button:active')).toBe(
     ' background: var(--color-line); color: var(--color-text); ',
   );
 });
@@ -306,9 +306,18 @@ test('a control without words keeps their room, out of sight', () => {
   expect(room).toContain('visibility: hidden;');
 });
 
-test('on the narrowest phones the model control always breaks after its comma', () => {
+test('the context control has the width of its largest number in every state', () => {
+  const control = declared('.ledge-controls-context');
+  expect(control).toContain('font-variant-numeric: tabular-nums;');
+  expect(control).toContain('flex-direction: column;');
+  expect(declared('.ledge-controls-context::after')).toBe(
+    ' content: "100% full"; height: 0; overflow: hidden; visibility: hidden; ',
+  );
+});
+
+test('on the narrowest phones both controls break into two lines, and a long word is not cut', () => {
   expect(stylesheet).toContain(
-    '@media (max-width: 339px) { .ledge-controls-model { width: min-content; } }',
+    '@media (max-width: 339px) { .ledge-controls { flex-wrap: wrap; } .ledge-controls > * { width: min-content; } }',
   );
 });
 

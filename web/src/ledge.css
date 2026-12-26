@@ -310,12 +310,14 @@
 .ledge-controls {
   display: flex;
   flex: 1 1 10rem;
+  gap: var(--space-8);
   min-width: 0;
   /* Short words ask for no more room than they need. */
   max-width: max-content;
 }
 
-.ledge-controls-model {
+/* Each is a button, or its room while the chat loads. */
+.ledge-controls > * {
   display: flex;
   align-items: center;
   min-width: min-content;
@@ -338,27 +340,47 @@
   visibility: hidden;
 }
 
-.ledge-controls-model[aria-expanded="true"] {
+/* A new number moves nothing: the words of the largest one hold the room in every state. */
+.ledge-controls-context {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.ledge-controls-context::after {
+  content: "100% full";
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.ledge-controls > [aria-expanded="true"] {
   background: var(--color-selected);
   color: var(--color-text);
 }
 
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
-  button.ledge-controls-model:hover {
+  .ledge-controls > button:hover {
     background: var(--color-selected);
     color: var(--color-text);
   }
 }
 
-button.ledge-controls-model:active {
+.ledge-controls > button:active {
   background: var(--color-line);
   color: var(--color-text);
 }
 
-/* Its words are on two lines whatever the choice, so a choice does not change the box's height. */
+/* The words are on two lines whatever the choice, so a choice does not change the box's height.
+   With large text a long word can leave no room for the other control beside it. */
 @media (max-width: 339px) {
-  .ledge-controls-model {
+  .ledge-controls {
+    flex-wrap: wrap;
+  }
+
+  .ledge-controls > * {
     width: min-content;
   }
 }

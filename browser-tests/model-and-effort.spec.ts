@@ -146,11 +146,14 @@ test('low and wide', async ({ page }) => {
   expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(56, 0);
   const text = await sizeOf(page, '.ledge-field');
   const model = await sizeOf(page, '.ledge-controls-model');
+  const context = await sizeOf(page, '.ledge-controls-context');
   const button = await sizeOf(page, '.ledge-button');
-  // The words of the control on one line, and the field takes what is left.
+  // The words of each control on one line, and the field takes what is left.
   expect(model.height).toBeCloseTo(44, 0);
+  expect(context.height).toBeCloseTo(44, 0);
   expect(text.x + text.width + 8).toBeCloseTo(model.x, 0);
-  expect(model.x + model.width + 8).toBeCloseTo(button.x, 0);
+  expect(model.x + model.width + 8).toBeCloseTo(context.x, 0);
+  expect(context.x + context.width + 8).toBeCloseTo(button.x, 0);
   expect(text.y).toBeCloseTo(button.y, 0);
   expect(await cutOffInBox(page)).toEqual([]);
 

@@ -40,6 +40,18 @@ vi.mock('./model-choice.ts', async (importOriginal) => {
   return { ...original, choiceWords };
 });
 
+const contextControl = vi.hoisted(() => ({ timesDrawn: 0 }));
+
+// The control words its share at each drawing, and so does the sheet of context and cost.
+vi.mock('./figure-words.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./figure-words.ts')>();
+  function percent(part: number, whole: number) {
+    contextControl.timesDrawn += 1;
+    return original.percent(part, whole);
+  }
+  return { ...original, percent };
+});
+
 const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
 const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
 const missing: Answer<never> = {
@@ -60,6 +72,8 @@ let isDesktop = false;
 let api: ReturnType<typeof fakeApi>;
 let streams: Record<string, ReplyStreamListener>;
 let hasOpenedMenu = false;
+// The latest time that the clock of a test has shown.
+let latestTime = 0;
 
 beforeEach(() => {
   isDesktop = false;
@@ -99,6 +113,7 @@ beforeEach(() => {
 afterEach(async () => {
   // The page closes its dialog as it goes, so it goes before what jsdom lacks.
   cleanup();
+  latestTime = Math.max(latestTime, performance.now());
   reload.mockReset();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -4673,7 +4688,11 @@ const alreadyRemoved: Answer<never> = {
 
 /** A clock that the test moves. A press has a time of the real one, which says nothing here. */
 function holdClock() {
+  latestTime = Math.max(latestTime, performance.now());
   vi.useFakeTimers({ shouldAdvanceTime: true });
+  // It starts at zero, and would come once more to the time after a dialog of an earlier test closed,
+  // in which no press counts.
+  vi.advanceTimersByTime(latestTime + 1000);
   vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(Number.POSITIVE_INFINITY);
 }
 
@@ -5189,7 +5208,10 @@ test.each(['chats', 'always allowed commands'])(
     api.listChats.mockResolvedValue(ok(listed.counted));
     api.listAlwaysAllowedCommands.mockResolvedValue(ok(allowed.counted));
     api.readChat.mockResolvedValue(
-      ok([message('assistant', 'Bread', { id: '30', status: 'running', lastEventNumber: 0 })]),
+      ok([
+        message('assistant', 'Leeks', { contextUse: contextUseOf(84_000) }),
+        message('assistant', 'Bread', { id: '30', status: 'running', lastEventNumber: 0 }),
+      ]),
     );
     await openPage('/chats/1');
     const { reads } = view === 'chats' ? listed : allowed;
@@ -5197,15 +5219,18 @@ test.each(['chats', 'always allowed commands'])(
     await settle();
     expect(reads.count).toBeGreaterThan(0);
     expect(modelControl.timesDrawn).toBeGreaterThan(0);
+    expect(contextControl.timesDrawn).toBeGreaterThan(0);
 
     reads.count = 0;
     modelControl.timesDrawn = 0;
+    contextControl.timesDrawn = 0;
     await act(async () => stream('30').onText(' and cheese'));
     await act(async () => stream('30').onText(' and leeks'));
     fireEvent.change(field(), { target: { value: 'And the pot?' } });
     await settle();
     expect(reads.count).toBe(0);
     expect(modelControl.timesDrawn).toBe(0);
+    expect(contextControl.timesDrawn).toBe(0);
   },
 );
 
@@ -5330,11 +5355,15 @@ test('no control in a gone chat', async () => {
   await lookAtPage();
   expect(goneSentence()).not.toBeNull();
   expect(document.querySelector('.ledge-controls-model')).toBeNull();
+  expect(document.querySelector('.ledge-controls-context')).toBeNull();
 });
 
-test('a gone chat gives the focus of its control to the messages', async () => {
+test.each([
+  ['the model control', () => control()],
+  ['the context control', () => fullnessControl()],
+])('a gone chat gives the focus of its control to the messages: %s', async (_, focused) => {
   await openPage('/chats/1');
-  control().focus();
+  focused().focus();
   deleteElsewhere([kite]);
   await lookAtPage();
   expect(goneSentence()).not.toBeNull();
@@ -5456,23 +5485,27 @@ test("a deleted chat's choice is forgotten", async () => {
   expect(control().textContent).toBe('Haiku, low');
 });
 
-test('the sheet closes with its chat', async () => {
+test.each([
+  ['model and effort', () => openModelSheet(), () => modelSheet()],
+  ['context and cost', () => openContextSheet(), () => contextSheet()],
+])('the sheet closes with its chat: %s', async (_, openSheet, sheet) => {
   holdClock();
   await openPage('/chats/1');
-  await openModelSheet();
+  await openSheet();
+  expect(sheet()).not.toBeNull();
   await goTo('/chats/2');
   await settle();
-  expect(modelSheet()).toBeNull();
+  expect(sheet()).toBeNull();
   expect(document.activeElement).toBe(messageList());
   await goTo('/chats/1');
   await settle();
-  expect(modelSheet()).toBeNull();
+  expect(sheet()).toBeNull();
 
-  await openModelSheet();
+  await openSheet();
   deleteElsewhere([kite]);
   await lookAtPage();
   expect(goneSentence()).not.toBeNull();
-  expect(modelSheet()).toBeNull();
+  expect(sheet()).toBeNull();
   expect(document.activeElement).toBe(messageList());
   expect(statusLine()).toContain('This chat was deleted.');
 });
@@ -5645,9 +5678,13 @@ test('words that came back keep their choice on the control when they go again',
   expect(control().textContent).toBe('Haiku, low');
 });
 
+function contextUseOf(tokens: number) {
+  return { tokens, limitTokens: 200_000, parts: [] };
+}
+
 /** From now on each chat has one reply of this model, which holds this many tokens of the chat. */
 function chatsHold(tokens: number, choice = FIRST_CHOICE) {
-  const contextUse = { tokens, limitTokens: 200_000, parts: [] };
+  const contextUse = contextUseOf(tokens);
   api.readChat.mockImplementation(async (chatId) =>
     ok([
       message('user', `Question ${chatId}`),
@@ -6137,4 +6174,238 @@ test('a second reply of the same choice counts after a read with another model',
   await endReply();
   await pressInSheet('Sonnet');
   expect(modelQuestion()?.textContent).toContain('Keep Opus');
+});
+
+/** The control that says how full the context is. */
+function fullnessControl() {
+  return screen.getByRole('button', { name: /^Context and cost: / });
+}
+
+function contextSheet() {
+  return document.querySelector<HTMLDialogElement>('.context-sheet[open]');
+}
+
+async function openContextSheet() {
+  await passTime();
+  await press(fullnessControl());
+  await passTime();
+  return within(contextSheet() as HTMLElement);
+}
+
+/** The rows of the open sheet, each with its value. */
+function sheetRows() {
+  const rows = contextSheet()?.querySelectorAll('.context-sheet-row') ?? [];
+  return Array.from(rows, (row) => Array.from(row.children, (part) => part.textContent).join(': '));
+}
+
+/** The server's credit from now on, of which this much is used. */
+function creditUsed(usedUsd: number) {
+  const cycle = { cycleStart: '2026-12-01T00:00:00.000Z', cycleEnd: '2027-01-01T00:00:00.000Z' };
+  api.readCredit.mockResolvedValue(ok({ usedUsd, sizeUsd: 200, ...cycle }));
+}
+
+/** Every chat has a reply that has ended and told its use, and reply 30 runs. */
+function replyRuns(tokens: number) {
+  api.readChat.mockResolvedValue(
+    ok([
+      message('assistant', 'Leeks', { contextUse: contextUseOf(tokens) }),
+      message('assistant', 'Be', { id: '30', status: 'running', lastEventNumber: 0 }),
+    ]),
+  );
+}
+
+test('the use changes once after the reply', async () => {
+  holdClock();
+  replyRuns(84_000);
+  await openPage('/chats/1');
+  const seen: (string | null)[] = [];
+  const element = fullnessControl();
+  const observer = new MutationObserver(() => seen.push(element.textContent));
+  observer.observe(element, { characterData: true, childList: true, subtree: true });
+  onTestFinished(() => observer.disconnect());
+  await act(async () => stream('30').onText('ans'));
+  await lookAtChat();
+  expect(fullnessControl().textContent).toBe('42% full');
+
+  chatsHold(96_000);
+  await endReply();
+  expect(fullnessControl()).toBe(element);
+  expect(element.textContent).toBe('48% full');
+  expect(seen).toEqual(['48% full']);
+  expect(statusLine()).not.toContain('48%');
+  expect(element.closest('[aria-live], [role="status"]')).toBeNull();
+});
+
+test('the first reply after a clear runs: the row and the control say the same', async () => {
+  holdClock();
+  const before = message('assistant', 'Bread', { costUsd: 0.12, contextUse: contextUseOf(84_000) });
+  const cleared = [before, message('clear', '')];
+  const running = message('assistant', 'Be', { id: '30', status: 'running', lastEventNumber: 0 });
+  api.readChat.mockResolvedValue(ok([...cleared, message('user', 'Leeks?'), running]));
+  await openPage('/chats/1');
+  expect(fullnessControl().textContent).toBe('0% full');
+  await openContextSheet();
+  expect(sheetRows()[0]).toBe('Held by the model: Nothing yet');
+
+  const untold = message('assistant', 'Beans', { id: '30', status: 'failed' });
+  api.readChat.mockResolvedValue(ok([...cleared, message('user', 'Leeks?'), untold]));
+  act(() => stream('30').onFinished({ status: 'failed', saved: true }));
+  await settle();
+  expect(sheetRows()[0]).toBe('Held by the model: Not known');
+  expect(document.querySelector('.ledge-controls-context')?.textContent).toBe('Context');
+  expect(fullnessControl().getAttribute('aria-label')).toBe('Context and cost: not known');
+});
+
+test("the sheet shows the chat's rows", async () => {
+  holdClock();
+  chatsHold(84_000);
+  creditUsed(41.2);
+  await openPage('/chats/1');
+  const sheet = await openContextSheet();
+  expect(fullnessControl().getAttribute('aria-expanded')).toBe('true');
+  expect(sheetRows()).toEqual([
+    'Held by the model: 84k of 200k tokens, 42%',
+    'Cost of its replies: $0.12',
+    'Read from cache, all replies: Not known',
+    'Used this cycle: $41.20 of $200, 21%',
+    expect.stringContaining('Next cycle starts: '),
+  ]);
+  await press(sheet.getByRole('button', { name: 'Close' }));
+  expect(contextSheet()).toBeNull();
+  expect(document.activeElement).toBe(fullnessControl());
+
+  await passTime();
+  await press(screen.getByText('New chat', { selector: '.frame-new-chat' }));
+  expect(fullnessControl().textContent).toBe('0% full');
+  await openContextSheet();
+  expect(sheetRows().slice(0, 2)).toEqual([
+    'Held by the model: Nothing yet',
+    'Cost of its replies: $0.00',
+  ]);
+});
+
+test('a sheet whose chat is left goes with the figures it had', async () => {
+  holdClock();
+  chatsHold(84_000);
+  await openPage('/chats/1');
+  await openContextSheet();
+  const leaving = contextSheet();
+  chatsHold(20_000);
+  await goTo('/chats/2');
+  await settle();
+  expect(fullnessControl().textContent).toBe('10% full');
+  expect(leaving?.open).toBe(false);
+  expect(leaving?.textContent).toContain('84k of 200k tokens');
+});
+
+test('the credit is read at the three moments', async () => {
+  holdClock();
+  replyRuns(84_000);
+  await openPage('/chats/1');
+  // Strict Mode runs the effect of the opening twice.
+  expect(api.readCredit).toHaveBeenCalledTimes(2);
+  api.readCredit.mockClear();
+
+  await act(async () => stream('30').onText('ans'));
+  await lookAtChat();
+  expect(api.readCredit).not.toHaveBeenCalled();
+  chatsHold(96_000);
+  await endReply();
+  expect(api.readCredit).toHaveBeenCalledTimes(1);
+
+  const sheet = await openContextSheet();
+  expect(api.readCredit).toHaveBeenCalledTimes(2);
+  expect(sheet.getByText('No connection to the server.')).toBeDefined();
+  const answer = holdNext(api.readCredit);
+  await press(sheet.getByRole('button', { name: 'Try again' }));
+  expect(api.readCredit).toHaveBeenCalledTimes(3);
+  expect(sheet.getByRole('button', { name: 'Loading' })).toBeDefined();
+  creditUsed(41.2);
+  await answer(await api.readCredit());
+  expect(sheetRows()).toContain('Used this cycle: $41.20 of $200, 21%');
+  expect(sheet.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+test('a stopped reply has the credit read, one left behind in its chat does not', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await sendText('Leeks?');
+  await passTime();
+  api.readCredit.mockClear();
+  await press(screen.getByRole('button', { name: 'Stop' }));
+  expect(api.readCredit).not.toHaveBeenCalled();
+  act(() => stream('30').onFinished({ status: 'stopped', saved: true }));
+  await settle();
+  expect(api.readCredit).toHaveBeenCalledTimes(1);
+
+  await passTime();
+  api.sendMessage.mockResolvedValueOnce(ok('32'));
+  await sendText('Beans?');
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeDefined();
+  await goTo('/chats/2');
+  await settle();
+  expect(api.readCredit).toHaveBeenCalledTimes(1);
+});
+
+test('a reply ends under the sheet', async () => {
+  holdClock();
+  chatsHold(84_000);
+  creditUsed(41.2);
+  await openPage('/chats/1');
+  await sendText('Leeks?');
+  const sheet = await openContextSheet();
+  const close = sheet.getByRole('button', { name: 'Close' });
+  close.focus();
+  expect(sheetRows()[0]).toBe('Held by the model: 84k of 200k tokens, 42%');
+
+  chatsHold(96_000);
+  creditUsed(42);
+  await endReply();
+  expect(contextSheet()).not.toBeNull();
+  expect(sheetRows()[0]).toBe('Held by the model: 96k of 200k tokens, 48%');
+  expect(sheetRows()).toContain('Used this cycle: $42.00 of $200, 21%');
+  expect(document.activeElement).toBe(close);
+});
+
+test('the login ends at a credit read', async () => {
+  holdClock();
+  api.readCredit.mockResolvedValue(loginEnded);
+  await openPage('/chats/1');
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(loginNotice()).toBeNull();
+  cleanup();
+
+  // The page was loaded anew for it, and the login is still refused.
+  api.readCredit.mockResolvedValue(noConnection);
+  await openPage('/chats/1');
+  const answer = holdNext(api.readCredit);
+  await openContextSheet();
+  expect(contextSheet()).not.toBeNull();
+  await answer(loginEnded);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(loginNotice()).not.toBeNull();
+  // It would cover the notice.
+  expect(contextSheet()).toBeNull();
+  expect(document.activeElement).toBe(fullnessControl());
+
+  // A new read takes the notice away until it is answered.
+  const answerAgain = holdNext(api.readCredit);
+  await openContextSheet();
+  expect(loginNotice()).toBeNull();
+  await answerAgain(noConnection);
+  expect(contextSheet()).not.toBeNull();
+});
+
+test('a send refused for the credit keeps the words', async () => {
+  await openPage('/chats/1');
+  const sentence = "This cycle's credit of $200 is used up. The next cycle starts on 2027-01-01";
+  api.sendMessage.mockResolvedValueOnce({
+    ok: false,
+    failure: { kind: 'refused', status: 402, sentence },
+  });
+  await sendText('Leeks?');
+  expect(screen.getByRole('alert').textContent).toBe(
+    `Not sent. ${sentence}. Your message is still here.`,
+  );
+  expect(field().value).toBe('Leeks?');
 });
