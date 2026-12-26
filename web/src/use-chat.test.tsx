@@ -5561,6 +5561,18 @@ test.each(listNews)(
   },
 );
 
+test.each<[string, Answer<string | undefined>, 'allowed' | 'denied', number]>([
+  ['lost, and stored', noConnection, 'allowed', 2],
+  ['lost, and denied elsewhere', noConnection, 'denied', 1],
+  ['stored', ok('6'), 'allowed', 1],
+])('the read after an Always allow tells it again: %s', async (_, answer, status, times) => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'always-allow');
+  await server.decideCommand.answer(answer);
+  await server.readChat.answer(ok(decidedChat(status, status === 'allowed')));
+  expect(chat.onAlwaysAllowed).toHaveBeenCalledTimes(times);
+});
+
 test('a lost Always allow that was stored late tells it again, and a plain Allow never', async () => {
   const chat = await openLoaded('7', chatWith(explained('5')));
   await chat.decide('5', 'always-allow');

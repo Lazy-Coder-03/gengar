@@ -777,6 +777,8 @@ function createChatVisit(
       } else {
         endDecision(commandId);
         if (isDone) stored.add(DECISION_WORDS[decision].stored);
+        // The list was read when the answer was lost, maybe before the server stored the decision.
+        if (isDone && pressedAlwaysAllow && !answer.ok) latestOptions.current.onAlwaysAllowed?.();
       }
     }
     answeredDecisions.clear();
