@@ -55,7 +55,7 @@ everything outside the markers.
 ## Milestones
 <!-- idleflow:generated milestones -->
 - M1: Plain chat behind a login: 2/3
-- M2: Full chat: 0/3
+- M2: Full chat: 1/3
 - M3: Coding sessions: 0/3
 - M4: Sessions panel: 0/1
 - M5: Memory: 0/2
@@ -74,6 +74,7 @@ everything outside the markers.
 
 ## Recent runs
 <!-- idleflow:generated runs -->
+- 2026-12-26 Lazy-Coder-03: run `20261226-082422-chat-controls`, 14 task(s) merged
 - 2026-12-26 Lazy-Coder-03: run `20261225-210015-always-allow`, 5 task(s) merged
 - 2026-12-25 Lazy-Coder-03: run `20261225-102548-step-lines`, 6 task(s) merged
 - 2026-12-25 Lazy-Coder-03: run `20261225-071813-reply-time-limit`, 1 task(s) merged
@@ -83,5 +84,4 @@ everything outside the markers.
 - 2026-12-24 Lazy-Coder-03: run `20261224-123005-new-look`, 4 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-065332-command-approval-server`, 6 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-052715-file-upload-server`, 5 task(s) merged
-- 2026-12-24 Lazy-Coder-03: run `20261224-032627-steps-server`, 5 task(s) merged
 <!-- idleflow:end -->
