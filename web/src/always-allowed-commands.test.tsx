@@ -135,10 +135,10 @@ function passThePause() {
   pass(PAUSE_MILLISECONDS);
 }
 
-/** The view with these entries, long enough after they came for a press to count. */
 const NONE_YET =
   'No command is always allowed. You can choose it on the card of a waiting command.';
 
+/** The view with these entries, long enough after they came for a press to count. */
 async function setUpWith(...entries: AlwaysAllowedCommand[]) {
   const view = setUp();
   view.read();
