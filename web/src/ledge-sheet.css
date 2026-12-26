@@ -152,7 +152,7 @@
         flip-inline,
         flip-block flip-inline,
         --ledge-sheet-at-the-foot,
-        --ledge-sheet-at-the-foot-to-the-left;
+        --ledge-sheet-in-the-middle;
     }
 
     /* Over its control, where a low window has room for it neither above nor below. */
@@ -160,9 +160,10 @@
       inset: auto auto 0 anchor(left);
     }
 
-    /* Large text makes it wider than the room to the right of the control. */
-    @position-try --ledge-sheet-at-the-foot-to-the-left {
-      inset: auto anchor(right) 0 auto;
+    /* Large text makes it wider than the room on either side of the control. */
+    @position-try --ledge-sheet-in-the-middle {
+      inset: 0;
+      margin: auto;
     }
   }
 }

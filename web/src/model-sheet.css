@@ -16,8 +16,9 @@
   flex: 1 1 auto;
   min-width: 44px;
   min-height: 48px;
-  /* The head stays over what scrolls, so a focused option stops below it. */
-  scroll-margin-top: calc(44px + var(--space-8));
+  /* The head stays over what scrolls, so a focused option stops below it, also where large text
+     puts the heading on two lines. */
+  scroll-margin-top: calc(3rem + var(--space-16));
   padding: 0 var(--space-4);
   border: 0;
   border-radius: var(--radius-8);

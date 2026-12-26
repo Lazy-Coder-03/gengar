@@ -61,7 +61,12 @@ test('the head stays while the rest scrolls', () => {
   expect(head).toContain('background: var(--color-surface);');
   expect(declared('.ledge-sheet-close', phoneRules)).toContain('min-height: 44px;');
   expect(declared('.ledge-sheet-close', phoneRules)).toContain('min-width: 44px;');
-  expect(declared('.model-sheet-option', own)).toContain('scroll-margin-top:');
+});
+
+test('a focused option scrolls to below the head, whose heading takes two lines in large text', () => {
+  expect(declared('.model-sheet-option', own)).toContain(
+    'scroll-margin-top: calc(3rem + var(--space-16));',
+  );
 });
 
 test('from 900 px it is a panel of 24rem above its control, which fades in as it rises', () => {
@@ -91,6 +96,15 @@ test('from 900 px it is a panel of 24rem above its control, which fades in as it
     '.ledge-controls-model[aria-expanded="true"] { anchor-name: --model-control; }',
   );
   expect(own).toContain('.model-sheet { position-anchor: --model-control; }');
+});
+
+test('where large text leaves no place at its control, the panel stands in the middle', () => {
+  expect(declared('.ledge-sheet', desktopRules.slice(desktopRules.indexOf('@supports')))).toContain(
+    'flip-block flip-inline, --ledge-sheet-at-the-foot, --ledge-sheet-in-the-middle;',
+  );
+  expect(desktopRules).toContain(
+    '@position-try --ledge-sheet-in-the-middle { inset: 0; margin: auto; }',
+  );
 });
 
 test('with reduced motion both fade without moving', () => {
