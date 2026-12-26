@@ -13,7 +13,7 @@ import { AlertMark } from './alert-mark.tsx';
 import { DELETED, DONE, failureSentence, NOT_DONE, UNDER_WAY } from './archived-notice.ts';
 import type { ChatListProps } from './chat-list.tsx';
 import { ChatMenuButton } from './chat-menu.tsx';
-import { chatName } from './chat-name.ts';
+import { chatName, ownName } from './chat-name.ts';
 import { formattedDate } from './formatted-date.ts';
 import type { Act, Move } from './loaded-chats.ts';
 import { isPressTooSoonAfter } from './press-pause.ts';
@@ -218,8 +218,11 @@ type ListedRowProps = {
 
 function ListedRow(props: ListedRowProps) {
   const { chat, isAsked, rememberFocusOnRemoval } = props;
+  // A name made from the start says the day and the time, and the date beside it would cut it off.
+  const isNamedByStart = ownName(chat) === undefined;
 
   function date() {
+    if (isNamedByStart) return null;
     return (
       <time className="chat-list-date" dateTime={chat.createdAt}>
         {shownDate(chat.createdAt)}
@@ -230,9 +233,11 @@ function ListedRow(props: ListedRowProps) {
   function underWayInPlaceOfDate() {
     return (
       <span className="chat-list-date chat-list-swap">
-        <time className="chat-list-before-wait" dateTime={chat.createdAt} aria-hidden="true">
-          {shownDate(chat.createdAt)}
-        </time>
+        {!isNamedByStart && (
+          <time className="chat-list-before-wait" dateTime={chat.createdAt} aria-hidden="true">
+            {shownDate(chat.createdAt)}
+          </time>
+        )}
         <span className="chat-list-after-wait">{UNDER_WAY[props.menuAct]}</span>
       </span>
     );
@@ -284,13 +289,15 @@ type UndoRowProps = {
 
 function UndoRow({ chat, isAsked, menuAct, onUndo, rememberFocusOnRemoval }: UndoRowProps) {
   const sentenceId = useId();
+  // Made names all begin alike, so one needs more room than a word before the chats tell apart.
+  const nameClass = ownName(chat) === undefined ? 'chat-list-made-name' : undefined;
 
   return (
     <>
       <div className="chat-list-start" data-place="start" ref={rememberFocusOnRemoval}>
         <span className="chat-list-moved" id={sentenceId} tabIndex={-1}>
           <span className="chat-list-moved-word">{DONE[menuAct]}:</span>
-          <bdi>{chatName(chat)}</bdi>
+          <bdi className={nameClass}>{chatName(chat)}</bdi>
         </span>
       </div>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it only stops a held Enter */}

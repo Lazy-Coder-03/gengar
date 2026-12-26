@@ -48,7 +48,21 @@ test('a chat of a file alone is listed by its start, and its question fits', asy
     await page.getByRole('button', { name: 'Open the chat list' }).click();
     list = page.getByRole('dialog', { name: 'Chat list' });
   }
-  await expect(list.locator(`a[href="/chats/${id}"] bdi`)).toHaveText(name);
+  const rowName = list.locator(`a[href="/chats/${id}"] bdi`);
+  await expect(rowName).toHaveText(name);
+  // The whole name shows, its time with it.
+  expect(await rowName.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+
+  await list.locator(`li:has(a[href="/chats/${id}"]) .chat-menu-button`).click();
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  await page.locator('dialog.chat-menu').getByRole('button', { name: 'Archive' }).click();
+  const movedName = list.locator('.chat-list-moved bdi');
+  await expect(movedName).toHaveText(name);
+  // 8 rem, which shows the day and more.
+  expect((await movedName.boundingBox())?.width).toBeGreaterThanOrEqual(128);
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  await list.getByRole('button', { name: 'Undo' }).click();
+  await expect(rowName).toBeVisible();
 
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto(`/chats/${id}`);
@@ -58,6 +72,9 @@ test('a chat of a file alone is listed by its start, and its question fits', asy
   await page.getByRole('button', { name: 'Menu for this chat' }).click();
   await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
   const menu = page.locator('dialog.chat-menu');
+  const menuName = menu.locator('.chat-menu-name bdi');
+  await expect(menuName).toHaveText(name);
+  expect(await menuName.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
   await menu.getByRole('button', { name: 'Delete' }).click();
   const asked = `Delete the chat ${madeNameEnd(createdAt, 'long')}?`;
   const question = page.getByRole('alertdialog', { name: asked });

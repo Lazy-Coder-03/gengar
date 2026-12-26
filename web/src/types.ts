@@ -1,7 +1,8 @@
 export type ChatSummary = {
   id: string;
   title: string | null; // null until the server has made one
-  firstWords: string; // empty when the chat has no message or its first one is files alone
+  // Empty when the chat has no message; empty or blanks when it began with files alone.
+  firstWords: string;
   beganWithFilesAlone: boolean; // its first message has a file and no words
   createdAt: string;
   archivedAt: string | null;

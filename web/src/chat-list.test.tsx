@@ -1370,3 +1370,36 @@ test('an Undo row has no menu and so no Delete', async () => {
   expect(undoIn('Fix the gate')).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Menu for Fix the gate' })).toBeNull();
 });
+
+const photos: ChatSummary = {
+  ...chat('4', '', new Date(2026, 11, 24, 10, 5)),
+  beganWithFilesAlone: true,
+};
+
+test('a row named by its start has no date beside the name', () => {
+  render(list({ chats: [garden, photos] }));
+  const named = screen.getByRole('link', { name: /Chat from/ });
+  expect(named.querySelector('time')).toBeNull();
+  expect(dateOf(/Plan the garden/)).toBeTruthy();
+});
+
+test.each([
+  ['chats', 'archive', 'Archiving'],
+  ['archived', 'put-back', 'Putting back'],
+] as const)("in %s, %s of such a chat says so in the date's place", (view, act, word) => {
+  const moves = { '4': { act, step: 'asking' as const } };
+  render(list({ view, chats: [photos], archivedChats: [archived(photos)], moves }));
+  const link = screen.getByRole('link', { name: /Chat from/ });
+  expect(link.querySelector('.chat-list-date')?.textContent).toBe(word);
+  expect(link.querySelector('time')).toBeNull();
+});
+
+test.each([
+  ['its start', photos, true],
+  ['its words', garden, false],
+])('the Undo row knows a chat that is named by %s', (_, summary, isMadeName) => {
+  const moves = { [summary.id]: { act: 'archive' as const, step: 'done' as const } };
+  const { container } = render(list({ chats: [summary], moves }));
+  const name = container.querySelector('.chat-list-moved bdi');
+  expect(name?.classList.contains('chat-list-made-name')).toBe(isMadeName);
+});
