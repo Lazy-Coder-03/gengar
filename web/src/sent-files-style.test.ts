@@ -74,9 +74,10 @@ test('the ring of a file ends 2 px inside the edge of its message', () => {
   expect(declared('.sent-files-words')).toContain('clip-path: inset(0);');
 });
 
+// `line` cannot be told from the ground of a message.
 test('a row changes its colour under a mouse only, and at a press', () => {
   expect(stylesheet).toContain(
-    '@media (hover: hover) { .sent-files-link:hover { background: var(--color-line); } }',
+    '@media (hover: hover) { .sent-files-link:hover { background: var(--color-selected); } }',
   );
-  expect(declared('.sent-files-link:active')).toBe(' background: var(--color-line); ');
+  expect(declared('.sent-files-link:active')).toBe(' background: var(--color-selected); ');
 });

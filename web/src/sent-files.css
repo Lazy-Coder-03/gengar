@@ -48,8 +48,9 @@
   inset: 0;
   display: grid;
   place-items: center;
-  overflow: hidden;
   color: var(--color-text-muted);
+  /* At 320 px with text at 200 % its three lines just fit into a small room. */
+  line-height: 1.1;
   text-align: center;
 }
 
@@ -80,12 +81,12 @@
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .sent-files-link:hover {
-    background: var(--color-line);
+    background: var(--color-selected);
   }
 }
 
 .sent-files-link:active {
-  background: var(--color-line);
+  background: var(--color-selected);
 }
 
 /* Large text puts Save on a line under them. Marks stacked on a letter of a name would be drawn over

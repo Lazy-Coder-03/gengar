@@ -159,6 +159,39 @@ test('a picture that did not load keeps its room', async ({ page, request }) => 
   expect(room?.height).toBeCloseTo(180, 0);
 });
 
+test('at 320 px with 200% text all of Did not load shows in a small room', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/');
+  const { chatId } = await sendFiles(request, '', [
+    { name: 'one.png', bytes: await drawPng(page, 40, 30) },
+    { name: 'two.png', bytes: await drawPng(page, 30, 40) },
+  ]);
+  await page.route('**/api/files/*', (route) => route.abort());
+  await page.goto(`/chats/${chatId}`);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  const label = page.getByText('Did not load').first();
+  await expect(label).toBeVisible();
+  await expect(label).toHaveCSS('overflow', 'visible');
+  // The lines, since `scrollHeight` also counts the empty room a font has under its letters.
+  const { linesHeight, roomHeight } = await label.evaluate((element) => {
+    const words = document.createRange();
+    words.selectNodeContents(element);
+    const lineTops = new Set(Array.from(words.getClientRects(), ({ top }) => top));
+    const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+    return {
+      linesHeight: lineTops.size * lineHeight,
+      roomHeight: element.getBoundingClientRect().height,
+    };
+  });
+  expect(linesHeight).toBeGreaterThan(0);
+  expect(linesHeight).toBeLessThanOrEqual(roomHeight);
+});
+
 for (const textSize of ['100%', '200%']) {
   test(`at 320 px with ${textSize} text no file is wider than its message`, async ({
     page,
