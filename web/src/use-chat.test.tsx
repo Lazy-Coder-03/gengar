@@ -1938,7 +1938,6 @@ test('an ended login keeps the text', async () => {
   expect(createDrafts().read('new')).toEqual({
     text: 'Leeks?',
     sendId: 'send-1',
-    choice: SONNET,
     chatId: '9',
   });
   expect(server.readChat.ask).not.toHaveBeenCalled();
@@ -5945,6 +5944,83 @@ test('a message refused while a reply runs goes with the new choice', async () =
   expect(await sendWithSonnet(chat)).toEqual({ ...firstTry, choice: SONNET });
 });
 
+// The login check, the limits and the form of a message are looked at before its sendId.
+const refusedBeforeTheLook = [
+  loginEnded,
+  refused(400, 'Refused'),
+  refused(403, 'Refused'),
+  refused(413, 'Refused'),
+];
+
+test('an ended login at the first try, reloaded, goes with the new choice', async () => {
+  const chat = await openWithFailedSend(loginEnded);
+  expect(chat.now).toMatchObject({ text: 'Leeks?', retryChoice: undefined });
+  chat.unmount();
+  const reopened = await openLoaded('7');
+  expect(await sendWithSonnet(reopened)).toEqual({ ...firstTry, choice: SONNET });
+});
+
+test.each(refusedBeforeTheLook)(
+  'lost answer, then a refusal that says nothing of it: goes again with the first choice: %j',
+  async (failure) => {
+    const chat = await openWithFailedSend(noConnection);
+    await chat.send(SONNET);
+    await server.sendMessage.answer(failure);
+    expect(createDrafts().read('7')).toEqual(firstTry);
+    expect(chat.now.retryChoice).toEqual(OPUS);
+    chat.unmount();
+    expect(await sendWithSonnet(await openLoaded('7'))).toEqual(firstTry);
+  },
+);
+
+test.each([402, 409])('lost answer, then a %d: the first try did not arrive', async (status) => {
+  const chat = await openWithFailedSend(noConnection);
+  await chat.send(SONNET);
+  await server.sendMessage.answer(refused(status, 'Refused'));
+  if (status === 409) await server.readChat.answer(ok([]));
+  expect(chat.now.retryChoice).toBeUndefined();
+  expect(await sendWithSonnet(chat)).toEqual({ ...firstTry, choice: SONNET });
+});
+
+test.each([
+  ['at the first try', SONNET],
+  ['after a try without an answer', OPUS],
+])('an ended login while the chat is made, %s, sends %j', async (when, choice) => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  if (when !== 'at the first try') {
+    await server.createChat.answer(noConnection);
+    await chat.send(SONNET);
+  }
+  await server.createChat.answer(loginEnded);
+  chat.unmount();
+  const reopened = openChat();
+  await reopened.send(SONNET);
+  await server.createChat.answer(ok('9'));
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1', choice);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test('a first message another tab had refused keeps its choice here when typed again', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.createChat.answer(ok('9'));
+  // Another tab sent the same message and had it refused.
+  createDrafts().write('new', { text: 'Leeks?', sendId: 'send-1', chatId: '9' });
+  createDrafts().keepMadeChat('9', { text: 'Leeks?', sendId: 'send-1' });
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([]));
+  chat.unmount();
+  const reopened = openChat();
+  await server.readChat.answer(ok([]));
+  reopened.type('Leeks');
+  reopened.type('Leeks?');
+  expect(reopened.now.retryChoice).toEqual(OPUS);
+  expect(await sendWithSonnet(reopened)).toEqual(firstTry);
+});
+
 test("refused with 402, reloaded, goes with the control's choice", async () => {
   const chat = await openWithFailedSend(refused(402, 'The credit is used up'));
   chat.unmount();
@@ -6109,13 +6185,27 @@ test('replyChoice is what the message went with, and ends when it was not sent',
   expect(chat.now.replyChoice).toBeUndefined();
 });
 
+test('replyChoice of a running reply found after a lost answer', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'running')]));
+  expect(chat.now).toMatchObject({ phase: 'running', replyChoice: OPUS });
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now.replyChoice).toBeUndefined();
+});
+
 test('a reply that was not sent here has no replyChoice', async () => {
   const chat = await openLoaded('7');
   chat.type('Leeks?');
   await chat.send(OPUS);
   await server.sendMessage.answer(ok('2'));
   emit((listener) => listener.onFinished({ status: 'done', saved: true }));
-  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('3', '', 'running')]));
+  const own = [sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')];
+  await server.readChat.answer(
+    ok([...own, sent('3', 'Rice?', 'other'), reply('4', '', 'running')]),
+  );
   expect(chat.now).toMatchObject({ phase: 'running', replyChoice: undefined });
 });
 
@@ -6214,6 +6304,26 @@ test('a first message found arrived by a read tells of the made chat once', asyn
   expect(chat.onNewChatMade).not.toHaveBeenCalled();
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
   expect(chat.onNewChatMade).toHaveBeenCalledExactlyOnceWith('9');
+});
+
+test('a first message found arrived after the owner left tells of the made chat', async () => {
+  createDrafts().write('new', { ...joined, chatId: '9' });
+  const chat = openChat();
+  await server.readChat.answer(ok([]));
+  await chat.send();
+  await server.readChat.answer(ok([]));
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  await chat.send();
+  chat.goTo('8');
+  const arrived = [sent('1', joined.text, 'send-1'), reply('2', '', 'done')];
+  // The look for the parts, the load of the other chat, and the look at what had arrived.
+  await server.readChat.answer(ok(arrived));
+  await server.readChat.answer(ok([]));
+  await server.readChat.answer(ok(arrived));
+  expect(chat.onNewChatMade).toHaveBeenCalledExactlyOnceWith('9');
+  expect(chat.onChatCreated).not.toHaveBeenCalled();
+  expect(chat.now).toMatchObject({ chatKey: '8', messages: [] });
 });
 
 test('a message in a chat of the list tells of no made chat', async () => {

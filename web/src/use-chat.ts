@@ -132,7 +132,7 @@ type Screen = {
   replyChoice: Choice | undefined;
 };
 
-// A text that was tried. The choice is missing once the server refused the message.
+// A text that was tried. The choice is missing once it is sure that the message did not arrive.
 type Tried = { sendId: string; choice?: Choice };
 
 type ChatVisit = ReturnType<typeof createChatVisit>;
@@ -268,6 +268,7 @@ function createChatVisit(
   // Another tab emptied the box: the text was sent or cleared there, or its chat was found gone.
   let isTextClearedElsewhere = false;
   let lastSendIdTried: string | undefined;
+  let lastChoiceTried: Choice | undefined;
   // Counts the sends, because a message that is sent again keeps its sendId.
   let sendNumber = 0;
   // Sends that went with their chat, which was deleted here before their answer came.
@@ -568,7 +569,12 @@ function createChatVisit(
       commandRead: 'none',
     });
     const running = messages.find(({ status }) => status === 'running');
-    if (running) follow(running.id, running.lastEventNumber ?? 0);
+    if (running) {
+      follow(running.id, running.lastEventNumber ?? 0);
+      const { key } = screen.messages.find(({ id }) => id === running.id) ?? {};
+      // The answer to the message was lost, and it was sent from here all the same.
+      if (lastTried && key === replyKey(lastTried)) change({ replyChoice: lastChoiceTried });
+    }
 
     // It had been taken back, and comes from the box once more.
     if (hasLastArrived) {
@@ -1023,6 +1029,14 @@ function createChatVisit(
     }
   }
 
+  /** For a message that another tab had refused, while the try from here may have arrived. */
+  function keepChoice(sendId: string, choice: Choice) {
+    saveDraft(draft);
+    const madeChatId = drafts.madeChat(sendId);
+    if (madeChatId === undefined) return;
+    drafts.keepMadeChat(madeChatId, { text: draft.text, sendId, choice });
+  }
+
   function followDraft() {
     letDraftGo();
     letDraftGo = drafts.follow(draftKey, {
@@ -1150,7 +1164,10 @@ function createChatVisit(
     const { text } = draft;
     const sendId = draft.sendId ?? latestOptions.current.newSendId();
     const choice = draft.choice ?? given;
+    // A choice that was kept tells of an earlier try, which may have arrived.
+    const isFirstTry = draft.choice === undefined;
     lastSendIdTried = sendId;
+    lastChoiceTried = choice;
     sendNumber += 1;
     const thisSend = sendNumber;
     // The server knows a repeated message only within its chat.
@@ -1165,7 +1182,7 @@ function createChatVisit(
     if (chatId === undefined) {
       const made = await api.createChat();
       if (!made.ok) {
-        if (isSurelyNotSent(made.failure)) forgetChoice(sendId);
+        if (isSurelyNotSent(made.failure, isFirstTry)) forgetChoice(sendId);
         handleNotSent(made.failure, sendId);
         return;
       }
@@ -1197,7 +1214,7 @@ function createChatVisit(
       return;
     }
     const { failure } = answer;
-    if (isSurelyNotSent(failure)) forgetChoice(sendId);
+    if (isSurelyNotSent(failure, isFirstTry)) forgetChoice(sendId);
     if (failure.kind === 'refused' && failure.status === 409 && isOnScreen) {
       await handleConflict(chatId, refusalNotice(failure.sentence), sendId, thisSend);
       return;
@@ -1236,7 +1253,7 @@ function createChatVisit(
   function takeBack(sendId: string) {
     const isOfSend = ({ key }: ShownMessage) => key === sendId || key === replyKey(sendId);
     const takenBack = isOnScreen ? screen.messages.filter(isOfSend) : [];
-    putBackInBox();
+    putBackInBox(sendId);
     change({
       phase: 'idle',
       text: draft.text,
@@ -1249,13 +1266,12 @@ function createChatVisit(
   }
 
   /** Another tab may have changed the draft meanwhile, also when the browser did not tell. */
-  function putBackInBox() {
+  function putBackInBox(sendId: string) {
     const { text } = draft;
     const stored = drafts.read(draftKey);
     if (stored.text === text) {
       if (stored.chatId !== draft.chatId) takeDraftOver(stored);
-      // Refused in another tab, while the try from here may have arrived.
-      else if (draft.choice && !stored.choice) saveDraft(draft);
+      else if (draft.choice && !stored.choice) keepChoice(sendId, draft.choice);
       return;
     }
     if (stored.text === '') {
@@ -1352,7 +1368,10 @@ function createChatVisit(
     } else {
       takeBack(sendId);
     }
-    if (!isOnScreen) return;
+    if (!isOnScreen) {
+      if (hasArrived && draftKey === NEW_CHAT) latestOptions.current.onNewChatMade?.(sentTo);
+      return;
+    }
     // The owner left or the page was hidden meanwhile, so the answer may be old.
     const isOutdated = thisLoad !== loadNumber;
     if (hasArrived) takeMissedChangeOver();
@@ -1468,10 +1487,16 @@ function mayStillBeStored(answer: DecisionAnswer) {
   return failure.kind === 'no-connection' || (failure.kind === 'refused' && failure.status >= 500);
 }
 
-/** A 404 or a status from 500 may be a gateway's, behind which the message arrived. */
-function isSurelyNotSent(failure: Failure) {
-  if (failure.kind !== 'refused' || failure.status === 404) return false;
-  return failure.status >= 400 && failure.status < 500;
+/**
+ * A 404 or a status from 500 may be a gateway's, behind which the message arrived. The server looks
+ * for an earlier try before it refuses with 402 or 409. Any other refusal, as an ended login, comes
+ * before that look and tells only of this try.
+ */
+function isSurelyNotSent(failure: Failure, isFirstTry: boolean) {
+  if (failure.kind === 'login-ended') return isFirstTry;
+  if (failure.kind === 'no-connection' || failure.status === 404) return false;
+  if (failure.status === 402 || failure.status === 409) return true;
+  return isFirstTry && failure.status >= 400 && failure.status < 500;
 }
 
 function isNotFound(failure: Failure) {
