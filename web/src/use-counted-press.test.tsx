@@ -4,7 +4,7 @@ import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { MessageList } from './message-list.tsx';
 import { StepLine } from './step-line.tsx';
 import type { ToolCall } from './types.ts';
-import { bringIntoView, useCountedPress } from './use-counted-press.ts';
+import { bringIntoView, UNCOVERED, useCountedPress } from './use-counted-press.ts';
 
 const LIST_HEIGHT = 600;
 const BUTTON_HEIGHT = 48;
@@ -434,6 +434,12 @@ test.each([
   fireEvent.click(button(), { detail: 1 });
   expect(onPress).not.toHaveBeenCalled();
   uncover();
+  expectWaitStartedAgain();
+});
+
+test('the event of an uncovered button starts the wait anew', () => {
+  renderReady();
+  fireEvent(document, new Event(UNCOVERED));
   expectWaitStartedAgain();
 });
 
