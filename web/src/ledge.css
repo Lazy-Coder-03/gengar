@@ -4,36 +4,21 @@
     calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)))
     calc(var(--space-16) + env(safe-area-inset-left));
   background: var(--color-page);
-  /* What the page has for the box between the padding. */
-  --ledge-width: calc(
-    100vw -
-    2 *
-    var(--space-16) -
-    env(safe-area-inset-left) -
-    env(safe-area-inset-right)
-  );
+  /* The width between the padding decides where the button stands. */
+  container-type: inline-size;
 }
 
-/* The chat list's column, 18rem wide, lies between the box and the left edge of the screen. */
+/* The chat list's column lies between the message box and the left edge of the screen. */
 @media (min-width: 900px) {
   .ledge {
     padding-left: var(--space-16);
-    --ledge-width: calc(100vw - 18rem - 2 * var(--space-16) - env(safe-area-inset-right));
   }
 }
 
 /* The box itself, as wide as the column of the messages above it. */
 .ledge-column {
-  /* What the button takes on a line of its own, where the box has no room for it beside the
-     controls, and else nothing: 10rem of controls, 6rem of button, 8 px between them and the 12 px
-     of the box's border and padding. The factor makes any pixel too few the whole line. */
-  --ledge-button-line: clamp(
-    0px,
-    (16rem + var(--space-8) + 12px - min(600px, var(--ledge-width))) *
-    999,
-    2.75rem +
-    var(--space-8)
-  );
+  /* What the button takes on a line of its own. */
+  --ledge-button-line: 0px;
   /* The command list is placed against the box. */
   position: relative;
   display: flex;
@@ -70,6 +55,14 @@
   transition:
     border-color var(--motion-feedback),
     outline-color var(--motion-feedback);
+}
+
+/* The box has no room for the button beside the controls: 10rem of controls, 6rem of button, 8 px
+   between them and the 12 px of the box's border and padding. */
+@container (width < calc(16rem + 20px)) {
+  .ledge-column {
+    --ledge-button-line: calc(2.75rem + var(--space-8));
+  }
 }
 
 .ledge[data-state="sending"] .ledge-column,
@@ -374,7 +367,8 @@
 }
 
 /* The words are on two lines whatever the choice, so a choice does not change the box's height.
-   With large text a long word can leave no room for the other control beside it. */
+   With large text their longest words fill the width, so they give up 4 px each at the right. Where
+   a wider font leaves no room for both, one drops under the other. */
 @media (max-width: 339px) {
   .ledge-controls {
     flex-wrap: wrap;
@@ -382,6 +376,7 @@
 
   .ledge-controls > * {
     width: min-content;
+    padding-right: var(--space-4);
   }
 }
 

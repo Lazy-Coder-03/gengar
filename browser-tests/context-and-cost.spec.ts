@@ -187,6 +187,33 @@ test('the longest words fit at 320 px with large text', async ({ page, request }
   }
 });
 
+for (const height of [568, 700]) {
+  test(`Send stands whole in its box under a notice: 320 by ${height}, large text, use not known`, async ({
+    page,
+    request,
+  }) => {
+    await openChatOf(page, request, { reply: UNKNOWN });
+    await page.route('**/api/chats/*/messages', (route) => route.abort());
+    await page.setViewportSize({ width: 320, height });
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    await field(page).fill('Name two autumn soups\n\nand\n\na\n\nbread');
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    await send.click();
+    const notice = page.locator('.ledge-notice:not([data-closing])');
+    await expect(notice).toContainText('Not sent: no connection');
+    await notice.evaluate(waitForMotion);
+    await expect(contextControl(page)).toHaveText('Context');
+    const { bottom } = await placeOf(send);
+    expect(bottom).toBeLessThanOrEqual(height);
+    expect((await placeOf(page.locator('.ledge-column'))).bottom - bottom).toBeCloseTo(6, 0);
+    const model = await sizeOf(page, '.ledge-controls-model');
+    const context = await sizeOf(page, '.ledge-controls-context');
+    expect(context.x).toBeGreaterThan(model.x + model.width);
+  });
+}
+
 test('on a desktop the sheet is a panel over its control', async ({ page }) => {
   skipUnlessOn('desktop');
   await page.goto('/');

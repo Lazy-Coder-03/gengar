@@ -6295,6 +6295,8 @@ test('a sheet whose chat is left goes with the figures it had', async () => {
   await settle();
   expect(fullnessControl().textContent).toBe('10% full');
   expect(leaving?.open).toBe(false);
+  // Still in the page, or it would be gone at once and not be seen leaving.
+  expect(leaving?.isConnected).toBe(true);
   expect(leaving?.textContent).toContain('84k of 200k tokens');
 });
 

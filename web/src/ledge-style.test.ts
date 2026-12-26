@@ -196,13 +196,11 @@ test('the box on a low page counts a line of the button only where it has one', 
     'min-height: calc(1.5rem + var(--space-4));',
   );
   expect(box).toContain('3rem + var(--ledge-button-line) + 12px );');
-  expect(box).toContain(
-    '--ledge-button-line: clamp( 0px, (16rem + var(--space-8) + 12px - min(600px, var(--ledge-width))) * 999, 2.75rem + var(--space-8) );',
+  expect(box).toContain('--ledge-button-line: 0px;');
+  expect(declared('.ledge')).toContain('container-type: inline-size;');
+  expect(stylesheet).toContain(
+    '@container (width < calc(16rem + 20px)) { .ledge-column { --ledge-button-line: calc(2.75rem + var(--space-8)); } }',
   );
-  // The column of the chat list takes its width from the box.
-  const frame = readFileSync(join(import.meta.dirname, 'frame.css'), 'utf8');
-  expect(frame).toMatch(/\.frame-column \{[^}]*width: 18rem;/);
-  expect(stylesheet).toContain('--ledge-width: calc(100vw - 18rem - 2 * var(--space-16)');
 });
 
 test('a notice in the room of a closing one does not grow from nothing', () => {
@@ -317,7 +315,7 @@ test('the context control has the width of its largest number in every state', (
 
 test('on the narrowest phones both controls break into two lines, and a long word is not cut', () => {
   expect(stylesheet).toContain(
-    '@media (max-width: 339px) { .ledge-controls { flex-wrap: wrap; } .ledge-controls > * { width: min-content; } }',
+    '@media (max-width: 339px) { .ledge-controls { flex-wrap: wrap; } .ledge-controls > * { width: min-content; padding-right: var(--space-4); } }',
   );
 });
 
@@ -339,7 +337,7 @@ test('the sides of the screen stay clear, but for the side the chat list covers'
   expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-right))');
   expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-left))');
   expect(stylesheet).toContain(
-    '@media (min-width: 900px) { .ledge { padding-left: var(--space-16); ',
+    '@media (min-width: 900px) { .ledge { padding-left: var(--space-16); } }',
   );
 });
 
