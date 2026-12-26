@@ -143,3 +143,16 @@ test('what the hook gives stays the same until a read changes it', async () => {
   hook.rerender();
   expect(hook.result.current).toBe(before);
 });
+
+test('what the hook does at an ended login is taken from its last drawing', async () => {
+  const before = vi.fn();
+  const after = vi.fn();
+  const api = { readCredit: async () => loginEnded } as unknown as Api;
+  const { result, rerender } = renderHook(({ onLoginEnded }) => useCredit({ api, onLoginEnded }), {
+    initialProps: { onLoginEnded: before },
+  });
+  rerender({ onLoginEnded: after });
+  await act(() => result.current.read());
+  expect(before).not.toHaveBeenCalled();
+  expect(after).toHaveBeenCalledOnce();
+});
