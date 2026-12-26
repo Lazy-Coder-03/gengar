@@ -7522,6 +7522,11 @@ function file(id: string, name = `leeks-${id}.png`): SentFile {
 const five = file('5');
 const six = file('6');
 
+/** The rows of the box for these files, which are there. */
+function rows(...files: SentFile[]) {
+  return files.map((each) => ({ key: each.id, name: each.name, state: 'there', file: each }));
+}
+
 /** Chat 7 with this message in its box, whose files are there. */
 async function openWithDraft(draft: Draft, messages: ChatMessage[] = []) {
   createDrafts().write('7', draft);
@@ -7538,19 +7543,19 @@ function messagesAsked() {
 
 test('a message goes with its files', async () => {
   const chat = await openWithDraft({ text: 'Leeks?', files: [six, five] });
-  expect(chat.now).toMatchObject({ canSend: true, files: [six, five] });
+  expect(chat.now).toMatchObject({ canSend: true, files: rows(six, five) });
   await chat.send();
   expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET, [
     expect.objectContaining({ id: '6', name: 'leeks-6.png' }),
     expect.objectContaining({ id: '5', name: 'leeks-5.png' }),
   ]);
   // The box is empty, and what may not have arrived is still kept.
-  expect(chat.now).toMatchObject({ phase: 'sending', text: '', files: undefined });
+  expect(chat.now).toMatchObject({ phase: 'sending', text: '', files: [] });
   const kept = { text: 'Leeks?', files: [six, five], sendId: 'send-1', choice: SONNET };
   expect(createDrafts().read('7')).toEqual(kept);
 
   await server.sendMessage.answer(ok('2'));
-  expect(chat.now).toMatchObject({ phase: 'running', text: '', files: undefined });
+  expect(chat.now).toMatchObject({ phase: 'running', text: '', files: [] });
   expect(storedDraft('7')).toBeNull();
 });
 
@@ -7560,9 +7565,9 @@ test.each(['', ' \n '])('files alone go with an empty text: "%s"', async (text) 
   await chat.send(OPUS);
   expect(messagesAsked()).toEqual([['', 'send-1', ['5']]]);
   expect(shown(chat)).toEqual(['', '']);
-  expect(chat.now).toMatchObject({ files: undefined, retryChoice: undefined });
+  expect(chat.now).toMatchObject({ files: [], retryChoice: undefined });
   await server.sendMessage.answer(noConnection);
-  expect(chat.now).toMatchObject({ text, files: [five], retryChoice: OPUS });
+  expect(chat.now).toMatchObject({ text, files: rows(five), retryChoice: OPUS });
 
   // The blanks change nothing of what goes.
   chat.type('  ');
@@ -7609,7 +7614,7 @@ test('a message that was not sent brings its files back', async () => {
   const chat = await openWithDraft({ text: 'Leeks?', files: [six, five] });
   await chat.send();
   await server.sendMessage.answer(refused(400, 'Refused'));
-  expect(chat.now).toMatchObject({ messages: [], text: 'Leeks?', files: [six, five] });
+  expect(chat.now).toMatchObject({ messages: [], text: 'Leeks?', files: rows(six, five) });
   expect(chat.now).toMatchObject({ canSend: true, phase: 'idle' });
   expect(chat.now.takenBack[0]?.files).toEqual([five, six]);
   const kept = { text: 'Leeks?', files: [six, five], sendId: 'send-1' };
@@ -7637,7 +7642,7 @@ test('typing keeps the files', async () => {
   await chat.send();
   await server.sendMessage.answer(noConnection);
   chat.type('Rice?');
-  expect(chat.now).toMatchObject({ text: 'Rice?', files: [five] });
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: rows(five) });
   expect(createDrafts().read('7')).toEqual({ text: 'Rice?', files: [five] });
   await chat.send();
   await server.sendMessage.answer(noConnection);
@@ -7659,14 +7664,20 @@ test('the same words with another file are a new message', async () => {
   await chat.send();
   await server.sendMessage.answer(noConnection);
   changeElsewhere('7', { text: 'Leeks?', files: [six] });
-  expect(chat.now).toMatchObject({ files: [six], notice: undefined });
-  await chat.send();
+  expect(chat.now).toMatchObject({ files: rows(six), notice: undefined });
+  // The same words were tried with other files, so each send reads the chat first.
+  async function sendAfterRead() {
+    await server.readChat.answer(ok([]));
+    await chat.send();
+    await server.readChat.answer(ok([]));
+  }
+  await sendAfterRead();
   await server.sendMessage.answer(noConnection);
   changeElsewhere('7', { text: 'Leeks?' });
-  await chat.send();
+  await sendAfterRead();
   await server.sendMessage.answer(noConnection);
   changeElsewhere('7', { text: 'Leeks?', files: [five] });
-  await chat.send();
+  await sendAfterRead();
   expect(messagesAsked()).toEqual([
     ['Leeks?', 'send-1', ['5']],
     ['Leeks?', 'send-2', ['6']],
@@ -7681,7 +7692,7 @@ test('a file changed in another tab without a word is not sent before it is show
   createDrafts().write('7', { text: 'Leeks?', files: [six] });
   await chat.send();
   expect(server.sendMessage.ask).not.toHaveBeenCalled();
-  expect(chat.now.files).toEqual([six]);
+  expect(chat.now.files).toMatchObject(rows(six));
 });
 
 test('files of its own are sent although another tab keeps others for the same words', async () => {
@@ -7695,7 +7706,7 @@ test('files of its own are sent although another tab keeps others for the same w
       new StorageEvent('storage', { key: 'gengar.draft.7', oldValue, newValue }),
     );
   });
-  expect(chat.now.files).toEqual([five]);
+  expect(chat.now.files).toMatchObject(rows(five));
   await chat.send();
   expect(messagesAsked()).toEqual([['Leeks?', 'send-1', ['5']]]);
   await server.sendMessage.answer(ok('2'));
@@ -7706,7 +7717,8 @@ test('files alone that another tab changed during a send are kept with the messa
   await chat.send();
   createDrafts().write('7', { text: '', files: [six] });
   await server.sendMessage.answer(refused(503, 'The server is shutting down'));
-  expect(chat.now.files).toEqual([six, five]);
+  // File 5 stood in this box first.
+  expect(chat.now.files).toMatchObject(rows(five, six));
   expect(createDrafts().read('7').parts).toEqual([
     { text: '', files: [six] },
     { text: '', files: [five], sendId: 'send-1', choice: SONNET },
@@ -7718,7 +7730,7 @@ test('files alone of another tab are taken over after an accepted message', asyn
   await chat.send();
   changeElsewhere('7', { text: '', files: [six] });
   await server.sendMessage.answer(ok('2'));
-  expect(chat.now).toMatchObject({ phase: 'running', files: [six] });
+  expect(chat.now).toMatchObject({ phase: 'running', files: rows(six) });
 });
 
 test('the first message goes with its files and takes them out of the new chat', async () => {
@@ -7732,7 +7744,7 @@ test('the first message goes with its files and takes them out of the new chat',
   await server.sendMessage.answer(ok('2'));
   expect(storedDraft('new')).toBeNull();
   expect(storedDraft('9')).toBeNull();
-  expect(chat.now).toMatchObject({ state: 'loaded', files: undefined });
+  expect(chat.now).toMatchObject({ state: 'loaded', files: [] });
 });
 
 test('a first message refused keeps its files as the same message on a page made anew', async () => {
@@ -7761,7 +7773,9 @@ test.each(['none', 'files alone', 'words and files'])(
     await server.readChat.answer(ok(lostMessage));
     const files = keeps === 'none' ? [five] : [six, five];
     const text = keeps === 'words and files' ? 'Pie?' : '';
-    expect(chat.now).toMatchObject({ state: 'loaded', text, files });
+    expect(chat.now).toMatchObject({ state: 'loaded', text });
+    // File 5 stood in this box first.
+    expect(chat.now.files).toMatchObject(keeps === 'none' ? rows(five) : rows(five, six));
     expect(createDrafts().read('9')).toMatchObject({ text, files });
     expect(storedDraft('new')).toBeNull();
   },
@@ -7773,7 +7787,7 @@ test.each(['Leeks?', ''])('a made chat that is gone leaves words and files: "%s"
   await chat.send();
   await server.createChat.answer(ok('9'));
   await server.sendMessage.answer(gone);
-  expect(chat.now).toMatchObject({ state: 'new', text, files: [five], canSend: true });
+  expect(chat.now).toMatchObject({ state: 'new', text, files: rows(five), canSend: true });
   expect(createDrafts().read('new')).toEqual({ text, files: [five] });
 
   // In a new chat it is a new message.
@@ -7788,13 +7802,13 @@ test.each(ACTS)('a command leaves the files in the draft: $name', async ({ name 
   await chat[name]();
   await failAct(name, noConnection);
   await server.readChat.answer(ok(talk));
-  expect(chat.now).toMatchObject({ text: `/${name}`, files: [five] });
+  expect(chat.now).toMatchObject({ text: `/${name}`, files: rows(five) });
   expect(createDrafts().read('7')).toEqual({ text: `/${name}`, files: [five] });
 
   await chat.readAgain();
   const done = name === 'clear' ? marker : compaction('done');
   await server.readChat.answer(ok([...talk, done]));
-  expect(chat.now).toMatchObject({ text: '', files: [five] });
+  expect(chat.now).toMatchObject({ text: '', files: rows(five) });
   expect(createDrafts().read('7')).toEqual({ text: '', files: [five] });
 });
 
@@ -7817,7 +7831,7 @@ test('a file that another tab adds beside a command stays when the command goes'
   createDrafts().write('7', { text: '/clear', files: [five, six] });
   await chat.readAgain();
   await server.readChat.answer(ok([...talk, marker]));
-  expect(chat.now).toMatchObject({ text: '', files: [five, six] });
+  expect(chat.now).toMatchObject({ text: '', files: rows(five, six) });
 });
 
 test('a command stays out of the box when another tab has put a file there', async () => {
@@ -7833,7 +7847,7 @@ test('files alone refused with a 409 say why', async () => {
   await chat.send();
   await server.sendMessage.answer(refused(409, 'The PDF files are too large'));
   await server.readChat.answer(ok([]));
-  expect(chat.now).toMatchObject({ phase: 'idle', files: [five], messages: [] });
+  expect(chat.now).toMatchObject({ phase: 'idle', files: rows(five), messages: [] });
   expect(chat.now.notice?.text).toBe(
     'Not sent. The PDF files are too large. Your message is still here.',
   );
@@ -7849,7 +7863,7 @@ test('a notice stays with the files that are left when a part had arrived', asyn
   await server.readChat.answer(noConnection);
   expect(chat.now.notice?.text).toBe(NO_CONNECTION_NOTICE);
   await server.readChat.answer(ok([sent('1', 'Rice?', 'send-0'), reply('2', 'Hot.', 'done')]));
-  expect(chat.now).toMatchObject({ text: '', files: [five] });
+  expect(chat.now).toMatchObject({ text: '', files: rows(five) });
   expect(chat.now.notice?.text).toBe(NO_CONNECTION_NOTICE);
 });
 
@@ -7857,14 +7871,14 @@ test('a chat that is gone takes files alone with it and says so', async () => {
   const chat = await openWithDraft({ text: '', files: [five] });
   await chat.readAgain();
   await server.readChat.answer(gone);
-  expect(chat.now).toMatchObject({ state: 'deleted', isTextGone: true, files: undefined });
+  expect(chat.now).toMatchObject({ state: 'deleted', isTextGone: true, files: [] });
   expect(storedDraft('7')).toBeNull();
 });
 
 test('files alone emptied in another tab are missed when the chat is gone', async () => {
   const chat = await openWithDraft({ text: '', files: [five] });
   changeElsewhere('7', { text: '' });
-  expect(chat.now.files).toBeUndefined();
+  expect(chat.now.files).toEqual([]);
   await server.readChat.answer(gone);
   expect(chat.now).toMatchObject({ state: 'deleted', isTextGone: true });
 });
@@ -7872,9 +7886,9 @@ test('files alone emptied in another tab are missed when the chat is gone', asyn
 test('files stand in the box while an act is on its way', async () => {
   const chat = await openWithDraft({ text: 'Rice?', files: [five] }, talk);
   await chat.clear();
-  expect(chat.now).toMatchObject({ phase: 'sending', text: 'Rice?', files: [five] });
+  expect(chat.now).toMatchObject({ phase: 'sending', text: 'Rice?', files: rows(five) });
   await server.clearChat.answer(ok(undefined));
-  expect(chat.now).toMatchObject({ phase: 'idle', files: [five] });
+  expect(chat.now).toMatchObject({ phase: 'idle', files: rows(five) });
 });
 
 test.each(['before its chat is made', 'after its chat was made'])(
@@ -7888,7 +7902,7 @@ test.each(['before its chat is made', 'after its chat was made'])(
     await server.createChat.answer(ok('9'));
     if (when === 'after its chat was made') createDrafts().write('new', other);
     await server.sendMessage.answer(ok('2'));
-    expect(chat.now).toMatchObject({ state: 'loaded', files: undefined });
+    expect(chat.now).toMatchObject({ state: 'loaded', files: [] });
     expect(createDrafts().read('new')).toEqual(other);
   },
 );
@@ -7913,7 +7927,7 @@ test('a first message put back below the same words without its file keeps file 
   const parts = [{ text: 'Rice?' }, { text: 'Leeks?' }];
   createDrafts().write('new', { text: 'Rice?\nLeeks?', parts });
   await server.sendMessage.answer(noConnection);
-  expect(chat.now).toMatchObject({ text: 'Rice?\nLeeks?', files: [five] });
+  expect(chat.now).toMatchObject({ text: 'Rice?\nLeeks?', files: rows(five) });
   expect(createDrafts().read('new')).toMatchObject({ files: [five], chatId: '9' });
 });
 
@@ -7929,10 +7943,10 @@ test('a command put over a file whose message arrived stands alone', async () =>
   await server.sendMessage.answer(noConnection);
   await chat.clear();
   await server.clearChat.answer(refused(409, 'This chat already has a reply running'));
-  expect(chat.now).toMatchObject({ text: '/clear', files: [five] });
+  expect(chat.now).toMatchObject({ text: '/clear', files: rows(five) });
   await server.readChat.answer(ok(talk));
   await server.readChat.answer(ok([...talk, ...arrivedWithFive]));
-  expect(chat.now).toMatchObject({ text: '/clear', files: undefined });
+  expect(chat.now).toMatchObject({ text: '/clear', files: [] });
   expect(createDrafts().read('7')).toEqual({ text: '/clear' });
 });
 
@@ -7944,7 +7958,7 @@ test('words changed after a try stay without the file once the message arrived',
   // Another device sent file 7.
   const other = [{ ...sent('5', 'Pie?', 'other'), files: [file('7')] }, reply('6', 'No.', 'done')];
   await server.readChat.answer(ok([...arrivedWithFive, ...other]));
-  expect(chat.now).toMatchObject({ text: 'Rice?', files: [six], canSend: true });
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: rows(six), canSend: true });
   expect(createDrafts().read('7')).toEqual({ text: 'Rice?', files: [six] });
   await chat.send();
   expect(messagesAsked()[1]).toEqual(['Rice?', 'send-2', ['6']]);
@@ -7959,9 +7973,9 @@ test('no notice is left when the file that arrived was all there was in the box'
   chat.type('');
   await chat.send();
   await server.sendMessage.answer(noConnection);
-  expect(chat.now).toMatchObject({ files: [five], notice: { text: NO_CONNECTION_NOTICE } });
+  expect(chat.now).toMatchObject({ files: rows(five), notice: { text: NO_CONNECTION_NOTICE } });
   await server.readChat.answer(ok(arrivedWithFive));
-  expect(chat.now).toMatchObject({ text: '', files: undefined, notice: undefined });
+  expect(chat.now).toMatchObject({ text: '', files: [], notice: undefined });
   expect(storedDraft('7')).toBeNull();
 });
 
@@ -7974,7 +7988,7 @@ test.each(['tried', undefined])(
       { text: 'Rice?\nPie?', files: [six, five], parts },
       arrivedWithFive,
     );
-    expect(chat.now).toMatchObject({ text: 'Rice?\nPie?', files: [six] });
+    expect(chat.now).toMatchObject({ text: 'Rice?\nPie?', files: rows(six) });
     expect(createDrafts().read('7')).toEqual({
       text: 'Rice?\nPie?',
       files: [six],
@@ -7990,7 +8004,7 @@ test('the chat a first message made takes the file that arrived out of both draf
   createDrafts().write('9', { text: 'Pie?', files: [five, six] });
   const chat = openChat();
   await server.readChat.answer(ok(arrivedWithFive));
-  expect(chat.now).toMatchObject({ state: 'loaded', text: 'Pie?\nRice?', files: [six] });
+  expect(chat.now).toMatchObject({ state: 'loaded', text: 'Pie?\nRice?', files: rows(six) });
   expect(createDrafts().read('9')).toMatchObject({ text: 'Pie?\nRice?', files: [six] });
   expect(storedDraft('new')).toBeNull();
 });
@@ -8000,7 +8014,7 @@ test('a look that finds no file of the box writes nothing', async () => {
   const chat = openChat('7');
   const written = vi.spyOn(Storage.prototype, 'setItem');
   await server.readChat.answer(ok(arrivedWithFive));
-  expect(chat.now).toMatchObject({ text: 'Rice?', files: [six] });
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: rows(six) });
   expect(written).not.toHaveBeenCalled();
   expect(createDrafts().read('7').sendId).toBe('send-0');
 });
@@ -8019,7 +8033,7 @@ test('a look answered during a send leaves the message on its way its file', asy
   // Refused for the file, which the chat now shows, the words come back alone.
   await server.sendMessage.answer(refused(409, 'A file of this message is gone'));
   await server.readChat.answer(ok(arrivedWithFive));
-  expect(chat.now).toMatchObject({ text: 'Rice?', files: undefined, canSend: true });
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: [], canSend: true });
   expect(chat.now.notice?.text).toMatch(/^Not sent. A file of this message is gone/);
 });
 
@@ -8058,7 +8072,7 @@ test('words that a file leaves behind go as the message they were tried as', asy
   chat.type('Leeks?');
   const rice = { ...sent('1', 'Rice?', 'send-2'), files: [five] };
   await server.readChat.answer(ok([rice, reply('2', 'Hot.', 'done')]));
-  expect(chat.now).toMatchObject({ text: 'Leeks?', files: undefined, retryChoice: OPUS });
+  expect(chat.now).toMatchObject({ text: 'Leeks?', files: [], retryChoice: OPUS });
   expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1', choice: OPUS });
   await chat.send();
   expect(messagesAsked()).toEqual([
