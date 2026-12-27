@@ -21,6 +21,12 @@ test('a sent message keeps its line breaks, to the right and at most 85 % wide',
   expect(sent).toContain('overflow-wrap: anywhere;');
 });
 
+// A pasted text can hold them, and a card can stand right above or below the message.
+test('marks stacked on a letter of a sent message stay in its box', () => {
+  const sent = declared('.messages-message[data-role="user"]');
+  expect(sent).toContain('clip-path: inset(0 round var(--radius-14));');
+});
+
 test('skeletons never move', () => {
   const skeletonRules = stylesheet.match(/[^{}]*messages-skeleton[^{}]*\{[^}]*\}/g) ?? [];
   expect(skeletonRules).toHaveLength(3);

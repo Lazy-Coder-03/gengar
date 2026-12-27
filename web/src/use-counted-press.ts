@@ -282,7 +282,8 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     const button = buttonRef.current;
     // The focus stays on a button that was scrolled away, where Space is meant to turn the page.
     if (button && isOutOfSight(button)) {
-      button.scrollIntoView({ block: 'nearest' });
+      // The other button of the card comes into view with it, and waits again as well.
+      bringIntoView(button);
       restartWait();
       return;
     }

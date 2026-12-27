@@ -76,6 +76,7 @@ const LONG_COMMAND = Array.from({ length: 13 }, (_, index) => `echo ${index}`).j
 type Shown = {
   place?: { index: number; count: number };
   isChatBusy?: boolean;
+  isOtherDecisionPending?: boolean;
   explanation?: ExplanationState;
   pending?: Decision;
   notice?: string;
@@ -88,6 +89,7 @@ function card(changes: Partial<Command> = {}, shown: Shown = {}) {
       command={{ ...WAITING, ...changes }}
       place={shown.place ?? { index: 0, count: 1 }}
       isChatBusy={shown.isChatBusy ?? false}
+      isOtherDecisionPending={shown.isOtherDecisionPending ?? false}
       explanation={shown.explanation}
       onAskExplanation={onAskExplanation}
       pending={shown.pending}
@@ -193,7 +195,7 @@ test('a protected service is warned of before the buttons', () => {
   expect(warning.nextElementSibling?.className).toBe('decision-buttons');
   for (const name of ['Deny', 'Allow']) {
     expect(descriptionOf(name)).toEqual([
-      'It may do more than the warning below names.',
+      'It waits because of the warning below. It may do more than that.',
       PRINTER_WARNING,
     ]);
   }
@@ -219,6 +221,13 @@ test('an unknown reason still asks', () => {
 test('Allow waits for the reply to end', () => {
   const { rerender } = render(card({}, { isChatBusy: true }));
   expectAllowWaits('You can allow it once the reply has ended.');
+  rerender(card());
+  expectAllowCounts();
+});
+
+test('Allow waits for a decision about another command', () => {
+  const { rerender } = render(card({}, { isOtherDecisionPending: true }));
+  expectAllowWaits('You can allow it once your other decision has arrived.');
   rerender(card());
   expectAllowCounts();
 });
@@ -287,6 +296,13 @@ test('a long command says how long it is beside the buttons', () => {
   expectLength();
   rerender(card({ command: 'ls notes' }));
   expect(screen.queryByText(/The command has/)).toBeNull();
+});
+
+test('one long line says how many characters it has beside the buttons', () => {
+  render(card({ command: 'a'.repeat(501) }));
+  const sentence = screen.getByText('The command has 501 characters.');
+  expect(sentence.nextElementSibling?.className).toBe('decision-buttons');
+  expect(descriptionOf('Allow')).toContain('The command has 501 characters.');
 });
 
 // As a server that sends less than this page expects.
@@ -370,6 +386,9 @@ test('a decision on its way is shown in its button', () => {
   wait(5000);
   expect(isReady('Allowing')).toBe(false);
   expect(isReady('Deny')).toBe(false);
+  // The button says it, whatever else Allow would wait for.
+  rerender(card({ explanation: null }, { pending: 'allow', isChatBusy: true }));
+  expect(rowSentence()).toBe('');
   rerender(card({}, { pending: 'deny' }));
   expect(isReady('Denying')).toBe(false);
 });

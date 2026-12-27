@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isChatGone } from './api.ts';
-import { cardKind, waitingCommands } from './command-card-state.ts';
+import { cardKind, hasWords, waitingCommands } from './command-card-state.ts';
 import { joinDrafts, withoutArrived } from './drafts.ts';
-import { createExplanationLine, type ExplanationLine, hasWords } from './explanation-line.ts';
+import { createExplanationLine, type ExplanationLine } from './explanation-line.ts';
 import type {
   Answer,
   Api,

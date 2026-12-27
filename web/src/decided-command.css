@@ -65,6 +65,11 @@
   transition: background-color var(--motion-instant);
 }
 
+/* Further out the ring would lie on the frame of the card. */
+.decided-command-explanation-line:focus-visible {
+  outline-offset: -2px;
+}
+
 .decided-command-show {
   color: var(--color-link);
   font-weight: 500;

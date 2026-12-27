@@ -20,11 +20,19 @@ export function hasWords(text: string | null | undefined): text is string {
   return Boolean(text?.trim());
 }
 
-type AllowInput = { isChatBusy: boolean; hasExplanation: boolean; isCommandCut: boolean };
+type AllowInput = {
+  isChatBusy: boolean;
+  isOtherDecisionPending: boolean;
+  hasExplanation: boolean;
+  isCommandCut: boolean;
+};
 
 /** Why Allow cannot be pressed, or nothing when it can. */
 export function allowBlockedSentence(input: AllowInput): string | undefined {
   if (input.isChatBusy) return 'You can allow it once the reply has ended.';
+  if (input.isOtherDecisionPending) {
+    return 'You can allow it once your other decision has arrived.';
+  }
   if (!input.hasExplanation) return 'You can allow it once there is an explanation.';
   if (input.isCommandCut) return 'Show the whole command before you allow it.';
   return undefined;
@@ -43,7 +51,7 @@ export function whyItWaits(waitsBecause: string | null, hasWarning = true): stri
       return 'It waits because Gengar’s own check left the decision to you.';
     case 'protected_service':
       if (!hasWarning) return 'It waits for your decision.';
-      return 'It may do more than the warning below names.';
+      return 'It waits because of the warning below. It may do more than that.';
     case null:
       return undefined;
     default:
@@ -53,15 +61,23 @@ export function whyItWaits(waitsBecause: string | null, hasWarning = true): stri
 
 // As many as a waiting card shows before it cuts the command.
 const LINES_SHOWN = 12;
+// One line can be as long as the whole command, most of it blanks.
+const CHARACTERS_UNMENTIONED = 500;
 
 /**
  * Said beside the buttons of a long command: they can stand far below its first lines, and once it
- * is shown whole nothing else there tells its length.
+ * is shown whole nothing else there tells its length. Characters are code points, so a blank counts
+ * and an emoji made of several counts more than one. A line break is none.
  */
 export function longCommandSentence(command: string): string | undefined {
   const lines = command.replace(/\n$/, '').split('\n').length;
-  if (lines <= LINES_SHOWN) return undefined;
-  return `The command has ${new Intl.NumberFormat('en-US').format(lines)} lines.`;
+  const characters = [...command.replaceAll('\n', '')].length;
+  const format = new Intl.NumberFormat('en-US');
+  const lengths: string[] = [];
+  if (lines > LINES_SHOWN) lengths.push(`${format.format(lines)} lines`);
+  if (characters > CHARACTERS_UNMENTIONED) lengths.push(`${format.format(characters)} characters`);
+  if (lengths.length === 0) return undefined;
+  return `The command has ${lengths.join(' and ')}.`;
 }
 
 export function timeLimit(timeout: number | null): string | undefined {

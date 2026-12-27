@@ -37,6 +37,8 @@ type CommandCardProps = {
   place: Place;
   // A reply of the chat runs, or a message is on its way.
   isChatBusy: boolean;
+  // The decision about another command of the chat is on its way to the server.
+  isOtherDecisionPending: boolean;
   explanation: ExplanationState | undefined;
   onAskExplanation(): void;
   // The decision that is on its way to the server.
@@ -66,6 +68,7 @@ export function CommandCard(props: CommandCardProps) {
   const explanation = hasWords(command.explanation) ? command.explanation : null;
   const blockedSentence = allowBlockedSentence({
     isChatBusy,
+    isOtherDecisionPending: props.isOtherDecisionPending,
     hasExplanation: explanation !== null,
     isCommandCut,
   });
@@ -128,7 +131,8 @@ export function CommandCard(props: CommandCardProps) {
         <DecisionButtons
           key={command.id}
           canAllow={blockedSentence === undefined}
-          rowSentence={blockedSentence}
+          // The word in the button tells of the decision that is on its way.
+          rowSentence={pending === undefined ? blockedSentence : undefined}
           pending={pending}
           // A browser passes over the id of a part that is not there.
           describedBy={`${reasonId} ${warningId} ${lengthId}`}
