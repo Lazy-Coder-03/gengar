@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants } from 'node:fs';
 import { type FileHandle, lstat, open, readdir, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { CODE_RESULT_CHARACTERS } from './code-result-limit.ts';
 import { errorKind } from './replies.ts';
 
@@ -17,11 +17,14 @@ const SEARCH_MILLISECONDS = 10_000;
 // One long line or a pattern with large repeats can take grep more than 1 GB, and it runs inside
 // the memory limit of the server.
 const SEARCH_MEMORY_BYTES = 268_435_456;
+// Those behind the running one. The last of them waits up to 50 seconds for five searches.
+const WAITING_LIMIT = 5;
 
 const OUTSIDE = 'Only a path inside the copy can be read, without a link.';
 const GONE = 'This copy of the repo is gone; ask the same again.';
 const NOT_FOUND = 'There is no such file or folder in this copy.';
 const NOT_READ = 'This file or folder could not be read.';
+const BUSY = 'Too many searches and lists are waiting; ask again in a minute.';
 const NOT_STARTED = 'The search could not be started.';
 const NOT_COMPLETE =
   'The search is not complete: a line is too long, the pattern is not valid or too large, or a file could not be read.';
@@ -47,6 +50,8 @@ export async function readFile(
 
     const file = await open(place, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
+      // A folder on the way can have become a link since the checks. This is the file that is open.
+      if ((await realpath(`/proc/self/fd/${file.fd}`)) !== place) throw new RefusedError(OUTSIDE);
       return await numberedLines(file, from, to);
     } finally {
       await file.close();
@@ -56,40 +61,56 @@ export async function readFile(
   }
 }
 
-/** Gives the path of each file under `path`, as it is seen from the top of the copy. */
-export async function listFiles(input: Copy & { path?: string }): Promise<CodeFilesAnswer> {
-  try {
-    const folder = await checkedFolder(input);
-    const place = await placeInCopy(folder, input.path ?? '');
-    if (!(await lstat(place)).isDirectory()) throw new RefusedError('This path is not a folder.');
+let lastInQueue: Promise<unknown> = Promise.resolve();
+let unfinished = 0;
 
-    const files: string[] = [];
-    await addFilesUnder(place, files);
-    if (files.length === 0) return { text: 'This folder holds no file.', leftOut: '' };
-
-    const paths = files.slice(0, LISTED_FILES).map((file) => escaped(relative(folder, file)));
-    const { text, count } = linesThatFit(paths);
-    const leftOut =
-      count < files.length
-        ? `Only the first ${count} files are listed; list a folder below for others.`
-        : '';
-    return { text, leftOut };
-  } catch (error) {
-    return refusalFrom(error);
-  }
+/** Runs one search or list at a time, because each may take much of the server's memory. */
+async function inTurn(work: () => Promise<CodeFilesAnswer>): Promise<CodeFilesAnswer> {
+  if (unfinished > WAITING_LIMIT) return { refusal: BUSY };
+  unfinished += 1;
+  const answer = lastInQueue.then(work).finally(() => {
+    unfinished -= 1;
+  });
+  // Work that throws tells its own caller, and the next one runs all the same.
+  lastInQueue = answer.catch(() => {});
+  return answer;
 }
 
-let lastSearch: Promise<unknown> = Promise.resolve();
+/** Gives the path of each file under `path`, as it is seen from the top of the copy. */
+export function listFiles(input: Copy & { path?: string }): Promise<CodeFilesAnswer> {
+  return inTurn(() => listCopy(input));
+}
 
 /** Gives each matching line as its path, a tab, its number, a tab and its text. */
 export function searchFiles(
   input: Copy & { pattern: string; isRegularExpression?: boolean },
 ): Promise<CodeFilesAnswer> {
-  // One at a time, because each may take the whole memory limit of a search.
-  const search = lastSearch.then(() => searchCopy(input));
-  // A search that throws tells its own caller, and the next one runs all the same.
-  lastSearch = search.catch(() => {});
-  return search;
+  return inTurn(() => searchCopy(input));
+}
+
+async function listCopy(input: Copy & { path?: string }): Promise<CodeFilesAnswer> {
+  try {
+    const folder = await checkedFolder(input);
+    const place = await placeInCopy(folder, input.path ?? '');
+    if (!(await lstat(place)).isDirectory()) throw new RefusedError('This path is not a folder.');
+
+    const found: FoundFiles = { files: [], isFolderLeftOut: false };
+    await addFilesUnder(place, found);
+    const { files } = found;
+    const leftOut = found.isFolderLeftOut
+      ? ['A folder is left out, because its name is not UTF-8.']
+      : [];
+    if (files.length === 0) return { text: 'No file was found.', leftOut: leftOut.join(' ') };
+
+    const paths = files.slice(0, LISTED_FILES).map((file) => escaped(relative(folder, file)));
+    const { text, count } = linesThatFit(paths);
+    if (count < files.length) {
+      leftOut.push(`Only the first ${count} files are listed; list a folder below for others.`);
+    }
+    return { text, leftOut: leftOut.join(' ') };
+  } catch (error) {
+    return refusalFrom(error);
+  }
 }
 
 async function searchCopy(
@@ -182,7 +203,7 @@ async function numberedLines(file: FileHandle, from: number, to: number): Promis
   }
   if (isScanned && linesToSkip === 0) found += decoder.decode();
 
-  const lines = found.split('\n');
+  const lines = found.split(/\r?\n/);
   // What follows the last line break is no line.
   if (lines.at(-1) === '') lines.pop();
   const leftOut: string[] = [];
@@ -196,16 +217,22 @@ async function numberedLines(file: FileHandle, from: number, to: number): Promis
 
   const wanted = lines.slice(0, wantedLines);
   const { text, count, isCut } = linesThatFit(
-    wanted.map((line, index) => `${from + index}\t${line}`),
+    wanted.map((line, index) => `${from + index}\t${escapedText(line)}`),
   );
   if (isCut) leftOut.push(`Line ${from} is too long, so only its start is shown.`);
   if (count < wanted.length) leftOut.push(`Line ${from + count} and those after it do not fit.`);
   return { text, leftOut: leftOut.join(' ') };
 }
 
+type FoundFiles = { files: string[]; isFolderLeftOut: boolean };
+
 /** Adds files in the order of their paths, and stops at the first one over the limit. */
-async function addFilesUnder(folder: string, files: string[]): Promise<void> {
-  const entries = await readdir(folder, { withFileTypes: true });
+async function addFilesUnder(folder: string, found: FoundFiles): Promise<void> {
+  const entries = await entriesOf(folder);
+  if (entries === undefined) {
+    found.isFolderLeftOut = true;
+    return;
+  }
   // With its slash a folder sorts as the paths of its files do.
   const named = entries.map((entry) => ({
     entry,
@@ -214,11 +241,23 @@ async function addFilesUnder(folder: string, files: string[]): Promise<void> {
   named.sort((one, other) => (one.sortName < other.sortName ? -1 : 1));
 
   for (const { entry } of named) {
-    if (files.length > LISTED_FILES) return;
+    if (found.files.length > LISTED_FILES) return;
     const place = join(folder, entry.name);
     // A link counts as neither.
-    if (entry.isDirectory()) await addFilesUnder(place, files);
-    if (entry.isFile()) files.push(place);
+    if (entry.isDirectory()) await addFilesUnder(place, found);
+    if (entry.isFile()) found.files.push(place);
+  }
+}
+
+/** Gives nothing for a folder whose name is not UTF-8. */
+async function entriesOf(folder: string) {
+  try {
+    return await readdir(folder, { withFileTypes: true });
+  } catch (error) {
+    // Such a name was read with this character in it, and is not there or is a file under that name.
+    const isMissing = ['ENOENT', 'ENOTDIR'].includes(errorKind(error));
+    if (isMissing && basename(folder).includes('\ufffd')) return undefined;
+    throw error;
   }
 }
 
@@ -292,7 +331,9 @@ function matchesFrom(output: Buffer): { line: string; isCut: boolean }[] {
 
     const path = escaped(output.toString('utf8', start, pathEnd));
     const number = output.toString('utf8', pathEnd + 1, numberEnd);
-    const text = output.toString('utf8', numberEnd + 1, textEnd);
+    const line = output.toString('utf8', numberEnd + 1, textEnd);
+    // The carriage return of a CRLF line end is no part of the text.
+    const text = escapedText(lineBreak === -1 ? line : line.replace(/\r$/, ''));
     matches.push({
       line: `${path}\t${number}\t${cutAt(text, MATCH_CHARACTERS)}`,
       // Without its line break the match was cut when the search was stopped.
@@ -327,4 +368,9 @@ function escaped(path: string): string {
     const code = character.charCodeAt(0).toString(16).padStart(4, '0');
     return `\\u${code}`;
   });
+}
+
+/** The same for the text of a line, where a tab is common and starts no column. */
+function escapedText(text: string): string {
+  return text.split('\t').map(escaped).join('\t');
 }

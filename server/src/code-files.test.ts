@@ -9,6 +9,7 @@ import {
   open,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
   truncate,
@@ -37,6 +38,8 @@ const TEXT_CHARACTERS = 38_000;
 
 const { spawn: realSpawn } =
   await vi.importActual<typeof import('node:child_process')>('node:child_process');
+const { open: realOpen, readdir: realReaddir } =
+  await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
 
 let top: string;
 let copiesDirectory: string;
@@ -77,6 +80,23 @@ function list(path?: string) {
 
 function search(pattern: string, isRegularExpression = false) {
   return searchFiles({ folder, copiesDirectory, pattern, isRegularExpression });
+}
+
+/** Holds the next look into a folder until the given function is called. */
+function holdNextList(): () => void {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  vi.mocked(readdir).mockClear();
+  vi.mocked(readdir).mockImplementationOnce(async (...call) => {
+    await promise;
+    return realReaddir(...call);
+  });
+  return resolve;
+}
+
+/** Long enough for a list or a search that does not wait to look into a folder. */
+async function giveTimeToStart(): Promise<void> {
+  await vi.waitFor(() => expect(readdir).toHaveBeenCalled());
+  for (let turn = 0; turn < 200; turn += 1) await nextTurn();
 }
 
 function startedProcess(index = 0): ChildProcess {
@@ -168,8 +188,22 @@ test('lists the files of a folder in the order of their paths', async () => {
     leftOut: '',
   });
   expect(await list('a/')).toEqual({ text: 'a/b/c.ts\na/z.ts', leftOut: '' });
-  expect(await list('nothing')).toEqual({ text: 'This folder holds no file.', leftOut: '' });
+  expect(await list('nothing')).toEqual({ text: 'No file was found.', leftOut: '' });
   expect(await list('b.ts')).toEqual({ refusal: 'This path is not a folder.' });
+});
+
+test('passes over a folder whose name is not UTF-8, and says so', async () => {
+  const leftOut = 'A folder is left out, because its name is not UTF-8.';
+  const strange = Buffer.concat([Buffer.from(join(folder, 'd')), Buffer.from([0xff])]);
+  await mkdir(strange);
+  expect(await list()).toEqual({ text: 'No file was found.', leftOut });
+  await put('ok.ts', '');
+  expect(await list()).toEqual({ text: 'ok.ts', leftOut });
+  // The name that the folder is given in its place is that of a file.
+  await put('d\ufffd', '');
+  expect(await list()).toEqual({ text: 'd\ufffd\nok.ts', leftOut });
+  await put('really-\ufffd/a.ts', '');
+  expect(await list('really-\ufffd')).toEqual({ text: 'really-\ufffd/a.ts', leftOut: '' });
 });
 
 test('lists at most 1,000 files and says so', async () => {
@@ -237,6 +271,22 @@ test('nothing outside the copy is read: links', async () => {
   expect(await search(SECRET)).toEqual({ text: 'No match was found.', leftOut: '' });
 });
 
+test('nothing outside the copy is read: a parent folder swapped after the checks', async () => {
+  await put('src/secret.txt', 'inside\n');
+  let readBytes: ReturnType<typeof vi.spyOn> | undefined;
+  vi.mocked(open).mockImplementationOnce(async (...call) => {
+    await rename(join(folder, 'src'), join(folder, 'src-before'));
+    await symlink(top, join(folder, 'src'));
+    const file = await realOpen(...call);
+    readBytes = vi.spyOn(file, 'createReadStream');
+    return file;
+  });
+  expect(await read('src/secret.txt')).toEqual(OUTSIDE);
+  expect(readBytes).not.toHaveBeenCalled();
+  const file = await vi.mocked(open).mock.results[0]?.value;
+  expect(file.fd).toBe(-1);
+});
+
 test('nothing outside the copy is read: what is no plain file', async () => {
   const notAFile = { refusal: 'This path is not a file.' };
   await put('src/a.ts', '');
@@ -297,6 +347,13 @@ test('says that a copy is gone, or a file in it is missing', async () => {
   await put('file', 'text');
   expect(await read('file/below')).toEqual(NOT_FOUND);
   expect(await list('missing')).toEqual(NOT_FOUND);
+  await mkdir(join(folder, 'removed'));
+  vi.mocked(readdir).mockImplementationOnce(async (...call) => {
+    const entries = await realReaddir(...call);
+    await rm(join(folder, 'removed'), { recursive: true });
+    return entries;
+  });
+  expect(await list()).toEqual(NOT_FOUND);
   await rm(folder, { recursive: true });
   expect(await read('file')).toEqual(GONE);
   expect(await list()).toEqual(GONE);
@@ -424,6 +481,66 @@ test('one search at a time', async () => {
   } finally {
     vi.mocked(spawn).mockReset();
   }
+});
+
+test('lists and searches wait for each other', async () => {
+  await put('a.txt', 'needle\n');
+  const release = holdNextList();
+  const answers = [list(), list(), search('needle')];
+  await giveTimeToStart();
+  expect(readdir).toHaveBeenCalledTimes(1);
+  expect(spawn).not.toHaveBeenCalled();
+  release();
+  const listed = { text: 'a.txt', leftOut: '' };
+  expect(await Promise.all(answers)).toEqual([
+    listed,
+    listed,
+    { text: 'a.txt\t1\tneedle', leftOut: '' },
+  ]);
+});
+
+test('refuses a search or a list when five wait already', async () => {
+  const busy = { refusal: 'Too many searches and lists are waiting; ask again in a minute.' };
+  await put('a.txt', 'needle\n');
+  const release = holdNextList();
+  const running = list();
+  const waiting = [search('needle'), list(), search('needle'), list(), search('needle')];
+  const refused = [search('needle'), list()];
+  // They are answered while the first one still runs.
+  await giveTimeToStart();
+  release();
+  expect(await Promise.all(refused)).toEqual([busy, busy]);
+  for (const answer of [await running, ...(await Promise.all(waiting))]) {
+    expect(answer).toHaveProperty('text');
+  }
+  expect(await list()).toEqual({ text: 'a.txt', leftOut: '' });
+});
+
+test('the text of a line forges no other line', async () => {
+  const forged = 'needle\rother.ts\t7\tx\u2028other.ts\t8\ty\u2029\u0085\u001b';
+  const safe = 'needle\\u000dother.ts\t7\tx\\u2028other.ts\t8\ty\\u2029\\u0085\\u001b';
+  await put('a.txt', `${forged}\n`);
+  expect(await search('needle')).toEqual({ text: `a.txt\t1\t${safe}`, leftOut: '' });
+  expect(await read('a.txt')).toEqual({ text: `1\t${safe}`, leftOut: '' });
+
+  // The cut counts what is given, not what the file holds.
+  await put('a.txt', `needle${'\r'.repeat(100)}\n`);
+  expect(await search('needle')).toEqual({
+    text: `a.txt\t1\tneedle${'\\u000d'.repeat(82)}\\u`,
+    leftOut: 'A line is cut after 500 characters.',
+  });
+});
+
+test('the line end of a CRLF file is no part of the text', async () => {
+  await put('a.txt', 'needle\r\n\r\nneedle\r\r\nlast\r');
+  expect(await read('a.txt')).toEqual({
+    text: '1\tneedle\n2\t\n3\tneedle\\u000d\n4\tlast\\u000d',
+    leftOut: '',
+  });
+  expect(await search('needle')).toEqual({
+    text: 'a.txt\t1\tneedle\na.txt\t3\tneedle\\u000d',
+    leftOut: '',
+  });
 });
 
 test('a file name forges no path or line', async () => {
