@@ -1652,3 +1652,94 @@ test('a failure in a chat that is not open', async () => {
   ]);
   expect(chat.now.notice).toBeUndefined();
 });
+
+// A chat that is gone, known to this page only after it was left
+
+/** The owner is at the new chat when it is known that chat 7 is gone. */
+async function goneAfterLeaving(chat: Chat, how: string) {
+  if (how === 'deleted in this page') {
+    chat.goTo();
+    await press(() => chat.now.dropDeletedChat('7'));
+    return;
+  }
+  // Its first message was tried in chat 7, so the new chat reads that one.
+  createDrafts().write('new', { text: '', chatId: '7' });
+  chat.goTo();
+  await server.readChat.answer(gone);
+}
+
+const WAYS_GONE = ['deleted in this page', 'found gone by a read'];
+
+test.each(WAYS_GONE)('no act of a chat that was left goes on once it is %s', async (how) => {
+  const { chat } = await openWithDraft({ text: 'Leeks?', files: [five] });
+  const { addFiles, setText, send } = chat.now;
+  await goneAfterLeaving(chat, how);
+  let result: unknown;
+  await press(() => {
+    result = addFiles([textFile('a.txt'), textFile('b.txt')]);
+  });
+  expect(result).toEqual({ added: 0, notAdded: 2 });
+  expect(server.uploadFile.ask).not.toHaveBeenCalled();
+  act(() => setText('Rice?'));
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  await press(() => send(SONNET));
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  expect(chat.now).toMatchObject({ state: 'new', text: '', files: [], notice: undefined });
+});
+
+test.each([
+  ['Send', (chat: Chat) => chat.now.send(SONNET)],
+  ['typing', (chat: Chat) => chat.now.setText('Rice?')],
+])('%s alone in a chat that was left writes nothing once it is gone', async (_, use) => {
+  const { chat } = await openWithDraft({ text: 'Leeks?', files: [five] });
+  const left = { ...chat, now: chat.now };
+  await goneAfterLeaving(chat, 'deleted in this page');
+  // The page then takes the words for lost with the storage, not for sent in another tab.
+  localStorage.clear();
+  await press(() => use(left));
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+});
+
+test.each(WAYS_GONE)('a message whose answer is lost leaves no draft in a chat %s', async (how) => {
+  const { chat } = await openWithDraft({ text: 'Leeks?', files: [five] });
+  await chat.send();
+  await goneAfterLeaving(chat, how);
+  await server.sendMessage.answer(noConnection);
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  chat.goTo('7');
+  await server.readChat.answer(gone);
+  expect(chat.now).toMatchObject({ isGone: true, phase: 'idle', text: '', files: [] });
+});
+
+test.each(WAYS_GONE)('a clear that failed leaves no words in a chat %s', async (how) => {
+  const { chat } = await openWithDraft({ text: '' }, [sent('1', 'Leeks?', 'send-1')]);
+  await press(() => chat.now.clear());
+  await goneAfterLeaving(chat, how);
+  await server.clearChat.answer(refused(429, 'Too many requests'));
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+});
+
+test('files of a refused message do not go up for a chat found gone meanwhile', async () => {
+  const { chat, addAgain } = await refusedForItsFiles('5', '6');
+  createDrafts().write('new', { text: '', chatId: '7' });
+  chat.goTo();
+  // The read after the refusal is older than the one that finds the chat gone.
+  const [answerFirst] = server.readChat.waiting.splice(0, 1);
+  await server.readChat.answer(gone);
+  await act(async () => answerFirst?.(ok([])));
+  expect(server.readFile).not.toHaveBeenCalled();
+  expect(addAgain).not.toHaveBeenCalled();
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+});
+
+test('files still go to a chat that was left and is there', async () => {
+  const { chat } = await openWithDraft({ text: 'Leeks?' });
+  const { addFiles } = chat.now;
+  chat.goTo();
+  await press(() => chat.now.dropDeletedChat('8'));
+  await press(() => addFiles([textFile('a.txt')]));
+  await getsThere('8');
+  expect(storedIds()).toEqual(['8']);
+});

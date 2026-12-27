@@ -170,6 +170,7 @@ type KeptOutsideVisits = {
   explanationLine: ExplanationLine;
   stepExplanations: StepExplanations;
   filePlaces: FilePlaces;
+  goneChats: Set<string>; // the ids of chats this page knows to be gone
 };
 
 // By the key of a file, counted up from the first one shown. So a file keeps its row in every state,
@@ -236,8 +237,10 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     createStepExplanations((stepId) => latestOptions.current.api.explainToolCall(stepId)),
   );
   const [filePlaces] = useState<FilePlaces>(() => new Map());
+  const [goneChats] = useState(() => new Set<string>());
   const kept = {
     filePlaces,
+    goneChats,
     sentDecisions,
     lostDecisions,
     lostActs,
@@ -324,7 +327,7 @@ function createChatVisit(
   kept: KeptOutsideVisits,
 ) {
   const { sentDecisions, lostDecisions, lostActs } = kept;
-  const { explanationLine, stepExplanations, filePlaces } = kept;
+  const { explanationLine, stepExplanations, filePlaces, goneChats } = kept;
   const { api, drafts, uploads } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
   // The new chat's text moves to the made chat once that chat holds a message.
@@ -629,6 +632,7 @@ function createChatVisit(
    * text not sent to this very chat is removed for good. The new chat keeps its text.
    */
   function handleChatGone(goneChatId: string) {
+    goneChats.add(goneChatId);
     const isNewChat = draftKey === NEW_CHAT;
     // A first message on its way gets the same answer, and needs the chat's id until then.
     if (isNewChat && screen.phase === 'sending' && goneChatId === chatId) return;
@@ -675,6 +679,12 @@ function createChatVisit(
       decisions: {},
       commandNotices: {},
     });
+  }
+
+  /** A visit that was left is not told when its chat goes, so it looks before it writes. */
+  function isGoneByNow() {
+    if (goneChats.has(draftKey)) handleChatGone(draftKey);
+    return isGone(screen);
   }
 
   function forgetStepsAndCommandsOf(goneChatId: string) {
@@ -942,7 +952,7 @@ function createChatVisit(
     change({ phase: 'sending', notice: undefined, announcement: '' });
     const answer: Answer<string | undefined> =
       name === 'clear' ? await api.clearChat(chatId) : await api.compactChat(chatId);
-    if (isGone(screen)) return;
+    if (isGoneByNow()) return;
     if (!answer.ok && isChatGone(answer.failure)) {
       handleChatGone(chatId);
       return;
@@ -1356,7 +1366,7 @@ function createChatVisit(
 
   function setText(text: string) {
     // The box is empty while its text stands in the chat, and the draft still holds that text.
-    if (screen.phase === 'sending' || isGone(screen)) return;
+    if (screen.phase === 'sending' || isGoneByNow()) return;
     saveDraft(asTried({ text, files: draft.files, chatId: draft.chatId }));
     change({ text, notice: undefined });
   }
@@ -1557,7 +1567,7 @@ function createChatVisit(
   // The files in the box
 
   function addFiles(files: File[]): { added: number; notAdded: number } {
-    if (!uploads || isGone(screen)) return { added: 0, notAdded: files.length };
+    if (!uploads || isGoneByNow()) return { added: 0, notAdded: files.length };
     const result = uploads.add(draftKey, files, MOST_FILES - screen.files.length);
     if (result.added > 0) change({ notice: undefined });
     return result;
@@ -1658,7 +1668,7 @@ function createChatVisit(
 
   /** `given` is what is chosen now. A message that may have arrived keeps what it was tried with. */
   async function send(given: Choice) {
-    if (!canSend(screen)) return;
+    if (isGoneByNow() || !canSend(screen)) return;
     const stored = drafts.read(draftKey);
     if (isChangedElsewhere(stored)) {
       takeDraftOver(stored);
@@ -1767,7 +1777,7 @@ function createChatVisit(
 
   /** During any request of a send its chat can turn out gone, or be deleted here. */
   function isSendOver(thisSend: number) {
-    return isGone(screen) || droppedSends.has(thisSend);
+    return isGoneByNow() || droppedSends.has(thisSend);
   }
 
   /** The message stands in the chat from the press. The draft keeps it until the server has it. */
