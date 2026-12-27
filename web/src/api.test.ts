@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createApi, isChatGone } from './api.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
-import type { ChatMessage, ChatSummary } from './types.ts';
+import type { ChatMessage, ChatSummary, WholeToolCall } from './types.ts';
 
 const fetchFake = vi.fn<typeof fetch>();
 
@@ -245,6 +245,33 @@ test('explaining gives the text', async () => {
   expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
 });
 
+test('one whole step is read', async () => {
+  const step: WholeToolCall = {
+    id: '4',
+    replyId: '2',
+    parentToolCallId: null,
+    name: 'Read',
+    status: 'done',
+    input: { file_path: '/srv/notes/groceries.md' },
+    result: 'Bread, apples and tea',
+  };
+  answerWith(200, step);
+  expect(await createApi().readToolCall('4')).toEqual({ ok: true, value: step });
+  const { address, options } = sentRequest();
+  expect(address).toBe('/api/tool-calls/4');
+  expect(options).toMatchObject({ method: 'GET', credentials: 'same-origin' });
+});
+
+test('the command of a step is explained', async () => {
+  answerWith(200, { explanation: 'Deletes old.txt.' });
+  expect(await createApi().explainToolCall('4')).toEqual({ ok: true, value: 'Deletes old.txt.' });
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/tool-calls/4/explanation');
+  expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
 test('a command that was not explained is a refusal', async () => {
   const sentence = 'This command was not explained';
   answerWith(502, { error: sentence });
@@ -281,16 +308,19 @@ test('no answer within 20 seconds means no connection', async () => {
   expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
 });
 
-test('an explanation may take a minute', async () => {
-  fetchFake.mockImplementationOnce((_address, options) => rejectOnAbort(options?.signal));
-  const settled = vi.fn();
-  createApi().explainCommand('5').then(settled);
+test.each(['explainCommand', 'explainToolCall'] as const)(
+  'an explanation may take a minute: %s',
+  async (name) => {
+    fetchFake.mockImplementationOnce((_address, options) => rejectOnAbort(options?.signal));
+    const settled = vi.fn();
+    createApi()[name]('5').then(settled);
 
-  await vi.advanceTimersByTimeAsync(59_999);
-  expect(settled).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
-});
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+  },
+);
 
 test('an answer that stops partway counts against the same 20 seconds', async () => {
   fetchFake.mockImplementationOnce(async (_address, options) => {
@@ -345,6 +375,9 @@ test.each([
   ['sendMessage', 202, {}],
   ['decideCommand', 202, {}],
   ['explainCommand', 200, {}],
+  ['readToolCall', 200, {}],
+  ['readToolCall', 200, null],
+  ['explainToolCall', 200, {}],
 ] as const)('%s refuses a %i answer with the body %j', async (name, status, body) => {
   const api = createApi();
   const calls = {
@@ -355,6 +388,8 @@ test.each([
     sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1'),
     decideCommand: () => api.decideCommand('5', 'allow'),
     explainCommand: () => api.explainCommand('5'),
+    readToolCall: () => api.readToolCall('4'),
+    explainToolCall: () => api.explainToolCall('4'),
   };
   vi.stubGlobal('location', { reload: () => {} });
   reloadOnceForLogin();

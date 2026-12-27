@@ -328,3 +328,32 @@ test('a box that has left the page watches nothing', () => {
   unmount();
   expect(FakeResizeObserver.live.size).toBe(0);
 });
+
+function plainPieces() {
+  return [...document.querySelectorAll('.command-box-plain')].map(({ textContent }) => textContent);
+}
+
+test.each([
+  ['a command in ASCII', 'mv ~/a b; ls', ['mv ~/a b; ls']],
+  ['marks that go up', 'ls x\u0305\u0305; mv a b', ['ls ', '; mv a b']],
+  ['marks that hang down', 'ls \u0f0b\u0fac\u0fac ; mv a b', ['ls ', ' ; mv a b']],
+  ['a mark on a blank', 'ls \u0301a', ['ls', 'a']],
+  ['a letter outside ASCII', 'ls caf\u00e9.txt', ['ls caf', '.txt']],
+  ['no ASCII letter', '\u0e17\u0e35\u0e48', []],
+])('ASCII without a mark lies over the marks around it: %s', (_name, command, plain) => {
+  render(box({ command }));
+  expect(plainPieces()).toStrictEqual(plain);
+  expect(shownLines()).toStrictEqual([command]);
+});
+
+test.each([
+  ['vowel signs', '\u102c'],
+  ['letters', 'a'],
+  ['letters with a mark', 'a\u0301'],
+])('10,000 characters of %s are drawn at once', (_name, letter) => {
+  const command = letter.repeat(10_000 / letter.length);
+  const start = performance.now();
+  render(box({ command }));
+  expect(performance.now() - start).toBeLessThan(1_000);
+  expect(shownLines()).toStrictEqual([command]);
+});

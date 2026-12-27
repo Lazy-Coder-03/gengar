@@ -1,6 +1,6 @@
 import { cardKind, hasWords } from './command-card-state.ts';
-import type { ExplanationState } from './explanation-state.ts';
-import type { Answer, Api, Command, Failure } from './types.ts';
+import { type ExplanationState, stateAfter } from './explanation-state.ts';
+import type { Answer, Api, Command } from './types.ts';
 
 type AnswerListener = (commandId: string, answer: Answer<string>) => void;
 
@@ -74,7 +74,7 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
   function commandsInLine() {
     if (goneChatIds.has(shown.chatId)) return [];
     return shown.commands.filter(
-      ({ id, explanation }) => explanation === null && !askedChatIds.has(id),
+      ({ id, explanation }) => !hasWords(explanation) && !askedChatIds.has(id),
     );
   }
 
@@ -110,21 +110,13 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
   function withTexts<Message extends { commands: Command[] }>(messages: Message[]): Message[] {
     return messages.map((message) => {
       if (!message.commands.some(({ id }) => texts.has(id))) return message;
-      const commands = message.commands.map((command) => ({
-        ...command,
-        explanation: command.explanation ?? texts.get(command.id) ?? null,
-      }));
+      const commands = message.commands.map((command) => {
+        if (hasWords(command.explanation)) return command;
+        return { ...command, explanation: texts.get(command.id) ?? null };
+      });
       return { ...message, commands };
     });
   }
 
   return { subscribe, read: () => states, follow, show, askAgain, dropChat, withTexts };
-}
-
-function stateAfter(failure: Failure): ExplanationState {
-  if (failure.kind !== 'refused') return { kind: 'no-answer' };
-  // The model gave none. Another sentence says nothing more.
-  if (failure.status === 502) return { kind: 'none' };
-  const { status, sentence } = failure;
-  return { kind: 'refused', sentence, canAskAgain: status !== 409 };
 }

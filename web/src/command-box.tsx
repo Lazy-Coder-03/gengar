@@ -11,12 +11,30 @@ function hidesLines(view: HTMLElement, lines: HTMLElement) {
   return linesHeight >= view.getBoundingClientRect().height + 1;
 }
 
+// ASCII without a mark on it: every option and operator, and most names.
+const PLAIN_TEXT = /((?:[\x20-\x7e](?!\p{M}))+)/u;
+
+// How far marks reach over the rows around them depends on the font, so the plain text lies on top.
+function LineText({ line }: { line: string }) {
+  // Split by a group, so every second piece is plain.
+  return line.split(PLAIN_TEXT).map((piece, index) =>
+    index % 2 === 1 ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: a piece has no name but its number
+      <span key={index} className="command-box-plain">
+        {piece}
+      </span>
+    ) : (
+      piece
+    ),
+  );
+}
+
 function CommandLines({ command }: { command: string }) {
   return command.split('\n').map((line, index) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: a line has no name but its number
     <div key={index} className="command-box-line">
       {/* An empty block has no height, and a copy of the command would lose its line. */}
-      {line === '' ? <br /> : line}
+      {line === '' ? <br /> : <LineText line={line} />}
     </div>
   ));
 }
