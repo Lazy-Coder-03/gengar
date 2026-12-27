@@ -34,6 +34,14 @@ working session or idleflow run.
 
 <!-- progress start -->
 
+## 2026-12-26 — The page's half of file and photo upload (run 20261226-212147-files-page, Lazy-Coder-03)
+
+- Landed on `step-2/files-page`, 14 tasks merged there (T2 to T15), so the page half of #13 is whole: the types and requests (`web/src/types.ts`, `web/src/api.ts`); drafts that hold files (`web/src/drafts.ts`); still pictures drawn again before the upload (`web/src/picture.ts`, `web/src/file-words.ts`); uploads one after another (`web/src/uploads.ts`); the rows above the words, `Files` and pasting (`web/src/chosen-files.tsx`, `web/src/ledge.tsx`, `web/src/ledge-controls.tsx`); sent messages with their files and a picture view over the page (`web/src/sent-files.tsx`, `web/src/picture-view.tsx`); two tabs, `Edit and send again` (`web/src/use-chat.ts`, `web/src/messages.tsx`); a chat's name from files alone (`web/src/chat-name.ts`).
+- Checked: `npm run check` passes with 5,528 tests on `b6737e9`; all 15 browser specs pass one at a time in Chrome on phone and desktop (387 checks), none over the 2 GB limit. Not tried: the real API, a real phone, Safari, Firefox, HEIC, a screen reader.
+- Not live: nothing is pushed (no upstream for `step-2/files-page`), and GitHub jobs do not start (#143). Ticked: nothing; no milestone box is about uploads.
+- Left open: #49 (two tabs can take words put back out of the box), #204 (small points). Unseen UI checks: 1, a sent picture pressed by a finger, never seen rendered, so the UI is not reviewed by eye for it.
+- Next: the pull requests, one for each piece, under #218; the last one raises the browser job's time limit from 10 to 30 minutes, since the browser specs take 20 minutes here; then #219 (drop files on the page) and #203.
+
 ## 2026-12-26 — The controls of a chat: model and effort, the `/` list, and what the chat costs (run 20261226-082422-chat-controls, Lazy-Coder-03)
 
 - Landed on `step-2/always-allow`, 14 tasks merged there: model and effort in the message box and a sheet that chooses them (`web/src/ledge-controls.tsx`, `web/src/model-sheet.tsx`); the `/` list with clear, compact, context, model and effort (`web/src/command-list.tsx`, `web/src/commands.ts`); context and cost, with the credit read (`web/src/context-sheet.tsx`, `web/src/chat-figures.ts`, `web/src/use-credit.ts`); a question before a change to a model that the chat must read again (`web/src/model-choice.ts`, `docs/decisions.md`); clear and compact with their outcome read after a lost connection (`web/src/use-chat.ts`).
