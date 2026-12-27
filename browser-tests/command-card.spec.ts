@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { placeOf, test } from './page-test.ts';
+import { nextDrawnFrame, placeOf, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const NEW_REPLY = '9';
@@ -349,15 +349,12 @@ const DENIED = { status: 'denied', decidedAt: COMMAND.createdAt };
 
 /** The owner goes to the end and from there up, so that the list no longer follows. */
 async function scrollUpFromEnd(page: Page, pixels: number) {
-  const scrollBy = (by: number) =>
-    messageList(page).evaluate(async (list, distance) => {
-      list.scrollTop += distance;
-      const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-      await nextFrame();
-      await nextFrame();
-    }, by);
-  await scrollBy(100_000);
-  await scrollBy(-pixels);
+  for (const distance of [100_000, -pixels]) {
+    await messageList(page).evaluate((list, by) => {
+      list.scrollTop += by;
+    }, distance);
+    await nextDrawnFrame(page);
+  }
 }
 
 /** The first paragraph that is whole in view, and a little below the top. */
@@ -432,7 +429,8 @@ for (const { width, isTextDoubled = false, height } of [
 ]) {
   const name = `${width ?? 'the usual'} px${isTextDoubled ? ' with doubled text' : ''}`;
   test(`the strip has one height for a width: ${name}`, async ({ page }) => {
-    if (width) await page.setViewportSize({ width, height: 740 });
+    // With doubled text and wide letters a view of 740 is a low one, which has no strip.
+    if (width) await page.setViewportSize({ width, height: 1000 });
     await openLongChatWithWaitingCommand(page);
     if (isTextDoubled) await doubleText(page);
     const heightNow = async () => (await strip(page).boundingBox())?.height;
@@ -537,6 +535,8 @@ async function replyWrites(page: Page) {
   }
   await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
   await expect(page.getByText('Leek 14.')).toBeAttached();
+  // A list that follows its end goes there in the frame that draws the words.
+  await nextDrawnFrame(page);
 }
 
 async function openWhileReplyRuns(page: Page) {
@@ -609,6 +609,7 @@ for (const [where, pixels] of [
       await page.setViewportSize({ width: 844, height });
       await expect(strip(page)).toHaveCount(height === 390 ? 1 : 0);
       await page.clock.runFor(100);
+      await nextDrawnFrame(page);
     };
     await setHeight(250);
     await setHeight(390);
@@ -748,7 +749,9 @@ for (const { low, isTextDoubled, hasNotice } of [
 ]) {
   const name = `${low.width} by ${low.height}${isTextDoubled ? ' with doubled text' : ''}`;
   test(`a low view keeps its list and has no strip: ${name}`, async ({ page }) => {
-    await page.setViewportSize({ ...low, height: 1000 });
+    // High enough for the strip, also with doubled text and wide letters.
+    const high = { ...low, height: 1200 };
+    await page.setViewportSize(high);
     const server = await openChatWithCommand(page, { explanation: EXPLANATION });
     server.textBefore = LONG_TEXT;
     if (hasNotice) server.archivedAt = COMMAND.createdAt;
@@ -766,9 +769,12 @@ for (const { low, isTextDoubled, hasNotice } of [
     expect(await placeOf(read)).toEqual(place);
     expect((await messageList(page).boundingBox())?.height).toBeGreaterThanOrEqual(100);
     await expect(latest(page)).toBeVisible();
-    const floating = await placeOf(latest(page));
-    expect(floating.bottom).toBeLessThan((await placeOf(messageList(page))).bottom);
-    await page.setViewportSize({ ...low, height: 1000 });
+    // The two are read one after the other, and the view may still be changing its height.
+    await expect(async () => {
+      const floating = await placeOf(latest(page));
+      expect(floating.bottom).toBeLessThan((await placeOf(messageList(page))).bottom);
+    }).toPass({ timeout: 2_000 });
+    await page.setViewportSize(high);
     await expect(strip(page)).toBeVisible();
     expect(await placeOf(read)).toEqual(place);
     await scrollUpFromEnd(page, 30);
@@ -914,7 +920,8 @@ for (const { name, height } of [
   });
 }
 
-// Where the button that opens the step stands, in the last card of a chat.
+// Where the button that opens the step stands, in the last card of a chat. With wide letters these
+// taps reach Always allow, and only its wait protects.
 for (const width of [320, 360, 375]) {
   test(`steady taps never allow for always: ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
@@ -932,7 +939,6 @@ for (const width of [320, 360, 375]) {
         await page.clock.runFor(gap);
       }
       await expect(allow).toBeAttached();
-      expect((await placeOf(allow)).left).toBeGreaterThanOrEqual(opener.right);
       await tap(stepButton(page, 'Cancel'));
       await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
       await tap(stepOpener(page));

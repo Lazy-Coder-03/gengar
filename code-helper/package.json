@@ -1,0 +1,9 @@
+{
+  "name": "@gengar/code-helper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "exec node src/main.ts",
+    "types": "tsc --noEmit"
+  }
+}
