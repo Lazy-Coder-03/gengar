@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, useEffect, useId, useRef } from 'react';
+import { type MouseEvent, memo, type ReactNode, useEffect, useId, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { AlwaysAllowedCommands } from './always-allowed-commands.tsx';
 import { DELETED_HERE } from './archived-notice.ts';
@@ -78,7 +78,8 @@ function mainEmptySentence(archivedChats: ChatSummary[]): string {
   return 'No chats here. Your archived chats are under Archived, below.';
 }
 
-export function ChatList(props: ChatListProps) {
+/** Drawn only when what it is given changes: not with each piece of a reply or each letter typed. */
+export const ChatList = memo(function ChatList(props: ChatListProps) {
   const newChatRef = useRef<HTMLButtonElement>(null);
   const archivedRef = useRef<HTMLButtonElement>(null);
   const alwaysAllowedRef = useRef<HTMLButtonElement>(null);
@@ -205,7 +206,7 @@ export function ChatList(props: ChatListProps) {
       </div>
     </nav>
   );
-}
+});
 
 // New chat, or Back where the column shows another view.
 function focusColumnTop() {

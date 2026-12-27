@@ -35,6 +35,7 @@ import type { Api, ChatSummary, Drafts, Notice, OpenReplyStream, ShownMessage } 
 import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
 import { useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
+import { useSteady } from './use-steady.ts';
 
 // From this width the page has its desktop layout.
 const WIDE = '(min-width: 900px)';
@@ -399,17 +400,28 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   };
 
   // Shared by the column and the drawer. Both of its presses ask the server again.
-  const alwaysAllowedCommands: typeof alwaysAllowed = {
-    ...alwaysAllowed,
+  const alwaysAllowedHandlers = useSteady({
     read() {
       hideNotice();
       return alwaysAllowed.read();
     },
-    remove(id) {
+    remove(id: string) {
       hideNotice();
       return alwaysAllowed.remove(id);
     },
-  };
+  });
+  const alwaysAllowedCommands = useMemo(
+    () => ({ ...alwaysAllowed, ...alwaysAllowedHandlers }),
+    [alwaysAllowed, alwaysAllowedHandlers],
+  );
+  const listHandlers = useSteady({
+    onViewChange: showListView,
+    onMove: moveFromList,
+    onOpenMenu: openRowMenu,
+    onOpenChat: openListedChat,
+    onNewChat: startNewChat,
+    onRetry: reloadList,
+  });
 
   const stepExplaining: StepExplaining = {
     ...chat,
@@ -485,7 +497,6 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       chats={list.chats}
       archivedChats={list.archivedChats}
       view={listView}
-      onViewChange={showListView}
       alwaysAllowedCommands={alwaysAllowedCommands}
       refreshFailed={list.refreshFailed && !login.isReloading}
       openChatId={chatId}
@@ -493,11 +504,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       spokenByPage={spokenByPage}
       isReloading={login.isReloading}
       menuOpener={menu?.isOpen ? menu.opener : undefined}
-      onMove={moveFromList}
-      onOpenMenu={openRowMenu}
-      onOpenChat={openListedChat}
-      onNewChat={startNewChat}
-      onRetry={reloadList}
+      {...listHandlers}
     />
   );
 
