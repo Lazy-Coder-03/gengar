@@ -1,3 +1,4 @@
+import { formattedDate } from './formatted-date.ts';
 import type { Command, ShownMessage, ToolCall } from './types.ts';
 
 /** What stands in the reply for a command. Only one that is `waiting` may offer Allow and Deny. */
@@ -151,11 +152,7 @@ function decidedWhen(decidedAt: string | null, now: Date): string {
   // Intl throws on a time that cannot be read, which would take the whole page down.
   if (Number.isNaN(decided.getTime())) return '';
 
-  const time = formatted(decided, { hour: 'numeric', minute: '2-digit' });
+  const time = formattedDate(decided, { hour: 'numeric', minute: '2-digit' });
   if (decided.toDateString() === now.toDateString()) return ` at ${time}`;
-  return ` on ${formatted(decided, { day: 'numeric', month: 'short' })} at ${time}`;
-}
-
-function formatted(date: Date, options: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat(undefined, options).format(date);
+  return ` on ${formattedDate(decided, { day: 'numeric', month: 'short' })} at ${time}`;
 }
