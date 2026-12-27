@@ -118,6 +118,7 @@ function pullRow(number = 5): Json {
   return {
     ...issueRow(number),
     draft: true,
+    merged_at: null,
     head: { ref: 'feature/a', sha: COMMIT },
     base: { ref: 'main', sha: COMMIT },
   };
@@ -245,6 +246,35 @@ test.each(LOOKUPS)('$name answers its members and nothing else of GitHub', async
   expect(answer).toStrictEqual({ ok: true, ...lookup.answer });
   expect(findCalls).toEqual([ASKED_REPO]);
   expect(requests).toEqual(lookup.asked.map((path) => `${ROOT}${path}`));
+});
+
+// Whoever shortens a long answer cuts its end. What tells of missing rows has to stay, and of a pull
+// request the comments, which strangers can fill, are lost first.
+test('the members stand in an order that keeps the most when the end is cut', async () => {
+  const orders: Record<string, string[]> = {};
+  for (const lookup of LOOKUPS) {
+    answerAll(lookup);
+    orders[lookup.name] = Object.keys(await ask(lookup.name, lookup.body));
+  }
+  const issueRowMembers = ['number', 'title', 'state', 'author', 'updatedAt'];
+  expect(orders).toStrictEqual({
+    branches: ['ok', 'hasMore', 'branches'],
+    history: ['ok', 'hasMore', 'commits'],
+    commit: ['ok', 'commit', 'author', 'date', 'message', 'hasMore', 'files'],
+    issues: ['ok', 'hasMore', 'issues'],
+    issue: ['ok', ...issueRowMembers, 'body', 'hasMore', 'comments'],
+    pull_requests: ['ok', 'hasMore', 'pullRequests'],
+    pull_request: [
+      'ok',
+      ...issueRowMembers,
+      'body',
+      'branch',
+      'into',
+      'hasMore',
+      'files',
+      'comments',
+    ],
+  });
 });
 
 const REFUSED_VALUES: Record<string, unknown[]> = {
@@ -383,6 +413,24 @@ test('issues and pull requests apart: issue finds no pull request', async () => 
   answerWith('/issues/5', { ...issueRow(), pull_request: { url: 'https://api.example' } });
   expect(refusalOf(await ask('issue', { number: 5 }))).toBe('not_found');
   expect(requests).toEqual([`${ROOT}/issues/5`]);
+});
+
+// GitHub calls a merged pull request closed, as one that was turned down.
+test.each([
+  ['a date', { merged_at: DATE }, 'merged'],
+  ['null', { merged_at: null }, 'closed'],
+  ['missing', { merged_at: undefined }, 'closed'],
+  ['true', { merged_at: true }, 'closed'],
+  ['a number', { merged_at: 1_893_492_000 }, 'closed'],
+  ['a text that is no date', { merged_at: 'yesterday' }, 'closed'],
+])('a closed pull request with merged_at %s', async (_, change, state) => {
+  const pull = { ...pullRow(), state: 'closed', ...change };
+  answerWith('/pulls', [pull]);
+  answerWith('/pulls/5', pull);
+  answerWith('/issues/5/comments', []);
+  answerWith('/pulls/5/files', []);
+  expect(await ask('pull_requests')).toMatchObject({ pullRequests: [{ number: 5, state }] });
+  expect(await ask('pull_request', { number: 5 })).toMatchObject({ number: 5, state });
 });
 
 // Refusals

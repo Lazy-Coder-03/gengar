@@ -1,5 +1,6 @@
 // The seven lookups in GitHub that need no copy. The texts in their answers can be written by
 // anyone who may open an issue, so each member is read by itself and nothing else is passed on.
+// Whoever shortens a long answer cuts its end, so `hasMore` stands before the lists.
 
 import { dateField, numberField, ownMember, PATCH_CHARACTERS_LIMIT, textField } from './fields.ts';
 import {
@@ -82,7 +83,7 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
     const page = await askForPage(found, '/branches', {}, readBranchRow);
     if ('refusal' in page) return page;
     const { rows, hasMore } = page;
-    return { ok: true, branches: rows, hasMore } satisfies AnswerOf<'branches'>;
+    return { ok: true, hasMore, branches: rows } satisfies AnswerOf<'branches'>;
   }
 
   async function answerHistory(
@@ -98,7 +99,7 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
     const commits = await askForPage(found, '/commits', query, readCommitRow);
     if ('refusal' in commits) return commits;
     const { rows, hasMore } = commits;
-    return { ok: true, commits: rows, hasMore } satisfies AnswerOf<'history'>;
+    return { ok: true, hasMore, commits: rows } satisfies AnswerOf<'history'>;
   }
 
   async function answerCommit(found: FoundRepo, commit: string): Promise<Answer> {
@@ -112,8 +113,8 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
     return {
       ok: true,
       ...row,
-      files: files.rows,
       hasMore: files.hasMore,
+      files: files.rows,
     } satisfies AnswerOf<'commit'>;
   }
 
@@ -130,15 +131,15 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
       ok: true,
       ...row,
       body: textField(asked.body, 'body'),
-      comments: comments.rows,
       hasMore: comments.hasMore,
+      comments: comments.rows,
     } satisfies AnswerOf<'issue'>;
   }
 
   async function answerPullRequest(found: FoundRepo, number: number): Promise<Answer> {
     const asked = await ask(found, `/pulls/${number}`);
     if ('refusal' in asked) return asked;
-    const row = readIssueRow(asked.body);
+    const row = readPullRequestRow(asked.body);
     if (row === undefined) return refusal('github_unreachable');
 
     const comments = await askForComments(found, number);
@@ -154,11 +155,12 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
       ok: true,
       ...row,
       body: textField(asked.body, 'body'),
-      comments: comments.rows,
-      hasMore: comments.hasMore || files.hasMore,
       branch: textField(ownMember(asked.body, 'head'), 'ref'),
       into: textField(ownMember(asked.body, 'base'), 'ref'),
+      hasMore: comments.hasMore || files.hasMore,
       files: files.rows,
+      // Last, because on a public repo anyone can write long ones.
+      comments: comments.rows,
     } satisfies AnswerOf<'pull_request'>;
   }
 
@@ -170,19 +172,15 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
     );
     if ('refusal' in issues) return issues;
     const { rows, hasMore } = issues;
-    return { ok: true, issues: rows, hasMore } satisfies AnswerOf<'issues'>;
+    return { ok: true, hasMore, issues: rows } satisfies AnswerOf<'issues'>;
   }
 
-  async function answerPullRequests(
-    found: FoundRepo,
-    state: string,
-    page: number,
-  ): Promise<Answer> {
+  async function answerPullRequests(found: FoundRepo, state: State, page: number): Promise<Answer> {
     const query = { state, page: String(page) };
-    const pullRequests = await askForPage(found, '/pulls', query, readIssueRow);
+    const pullRequests = await askForPage(found, '/pulls', query, readPullRequestRow);
     if ('refusal' in pullRequests) return pullRequests;
     const { rows, hasMore } = pullRequests;
-    return { ok: true, pullRequests: rows, hasMore } satisfies AnswerOf<'pull_requests'>;
+    return { ok: true, hasMore, pullRequests: rows } satisfies AnswerOf<'pull_requests'>;
   }
 
   /** Every request goes to a repo of the list, with the login that can open it. */
@@ -336,6 +334,14 @@ function readIssueRow(row: unknown): IssueRow | undefined {
     author: textField(ownMember(row, 'user'), 'login'),
     updatedAt: dateField(row, 'updated_at'),
   };
+}
+
+function readPullRequestRow(row: unknown): IssueRow | undefined {
+  const pullRequest = readIssueRow(row);
+  if (pullRequest === undefined) return undefined;
+  // GitHub calls a merged one closed, which reads as if it was turned down.
+  const isMerged = dateField(row, 'merged_at') !== '';
+  return isMerged ? { ...pullRequest, state: 'merged' } : pullRequest;
 }
 
 function readComment(row: unknown): Comment | undefined {
