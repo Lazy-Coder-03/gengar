@@ -42,7 +42,13 @@ export function useChatAddress() {
     setChatId(id);
   }
 
-  return { chatId, openChat, openNewChat, replaceWithChat, forgetLastChat };
+  function replaceWithNewChat() {
+    history.replaceState(null, '', '/');
+    setChatId(undefined);
+  }
+
+  const replacing = { replaceWithChat, replaceWithNewChat };
+  return { chatId, openChat, openNewChat, ...replacing, forgetLastChat };
 }
 
 /** The bare address leads to the chat last open. A second call finds that chat's address there. */

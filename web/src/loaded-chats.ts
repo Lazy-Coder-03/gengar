@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isChatGone } from './api.ts';
 import { ownName } from './chat-name.ts';
 import type { Answer, Api, ChatSummary, Failure } from './types.ts';
 
@@ -78,10 +79,12 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
       const answeredLoadAtPress = answeredLoad.current;
       const ask = act === 'archive' ? api.archiveChat : api.unarchiveChat;
       const answer = await ask(chatId);
-      askingChatIds.current.delete(chatId);
+      const isStillAwaited = askingChatIds.current.delete(chatId);
       setList((before) => withMoveAnswered(before, chatId, answer));
 
       if (!answer.ok && answer.failure.kind === 'login-ended') loginEndedRef.current();
+      // The chat was deleted meanwhile, so the lists have nothing to learn from this answer.
+      if (!isStillAwaited) return;
       // The numbers differ when a list was being read at the press or has been asked for since. Such
       // a list may be from before the move or after it. A new load also drops the answer of one that
       // is still to come.
@@ -120,6 +123,17 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
     });
   }, []);
 
+  /** Takes a chat that was deleted out of both lists, and what its move had to tell with it. */
+  const markDeleted = useCallback(
+    (chatId: string) => {
+      askingChatIds.current.delete(chatId);
+      setList((before) => withoutChat(before, chatId));
+      // A list that is being read may be from before the delete.
+      if (newestLoad.current !== answeredLoad.current) reload();
+    },
+    [reload],
+  );
+
   useEffect(() => {
     reload();
   }, [reload]);
@@ -140,9 +154,9 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
 
   const { status, everyChat, heldMoves, refreshFailed } = list;
   const shown = useMemo(() => shownChats(everyChat, heldMoves), [everyChat, heldMoves]);
-  const presses = { reload, archive, putBack };
+  const changes = { reload, archive, putBack, markDeleted };
   const settling = { settleMoves, settleMove, releaseFailedMove };
-  return { status, ...shown, refreshFailed, ...presses, ...settling };
+  return { status, ...shown, refreshFailed, ...changes, ...settling };
 }
 
 function shownChats(everyChat: ChatSummary[], heldMoves: Map<string, HeldMove>) {
@@ -184,7 +198,7 @@ function withMoveAnswered(
   const { act } = held.move;
   if (!answer.ok) {
     const { failure } = answer;
-    const isGone = failure.kind === 'refused' && failure.status === 404;
+    const isGone = isChatGone(failure);
     const move: Move = isGone ? { act, step: 'gone' } : { act, step: 'failed', failure };
     return { ...list, heldMoves: new Map(list.heldMoves).set(chatId, { ...held, move }) };
   }
@@ -206,6 +220,13 @@ function afterDone(held: HeldMove): HeldMove | undefined {
   const { act } = held.move;
   if (held.staysInArchive === (act === 'archive')) return undefined;
   return { ...held, move: { act, step: 'done' } };
+}
+
+function withoutChat(list: LoadedChats, chatId: string): LoadedChats {
+  const everyChat = list.everyChat.filter(({ id }) => id !== chatId);
+  const heldMoves = new Map(list.heldMoves);
+  heldMoves.delete(chatId);
+  return { ...list, everyChat, heldMoves };
 }
 
 function withChatsRead(list: LoadedChats, chatsRead: ChatSummary[]): LoadedChats {

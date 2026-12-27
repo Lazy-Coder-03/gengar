@@ -135,6 +135,32 @@ test('the address of a chat just made takes the place of the bare one', () => {
   expect(localStorage.getItem(LAST_CHAT)).toBe('9');
 });
 
+test("the new chat replaces a deleted chat's address", async () => {
+  const page = loadPage('/chats/8');
+  act(() => page.current.openChat('7'));
+  const push = vi.spyOn(history, 'pushState');
+  const entries = history.length;
+  act(() => page.current.replaceWithNewChat());
+  expect(page.current.chatId).toBeUndefined();
+  expect(location.pathname).toBe('/');
+  expect(push).not.toHaveBeenCalled();
+  expect(history.length).toBe(entries);
+
+  await goBack();
+  await waitFor(() => expect(page.current.chatId).toBe('8'));
+  expect(location.pathname).toBe('/chats/8');
+});
+
+test('a reload after it stays at the new chat', () => {
+  const page = loadPage('/chats/7');
+  act(() => page.current.replaceWithNewChat());
+  expect(localStorage.getItem(LAST_CHAT)).toBeNull();
+
+  const { result: loadedAgain } = renderHook(() => useChatAddress());
+  expect(loadedAgain.current.chatId).toBeUndefined();
+  expect(location.pathname).toBe('/');
+});
+
 test('a chat that no longer exists is forgotten and its address stays', () => {
   const page = loadPage('/chats/7');
   act(() => page.current.forgetLastChat());

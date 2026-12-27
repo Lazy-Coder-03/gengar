@@ -5,6 +5,7 @@ import { ChatMenu, ChatMenuButton } from './chat-menu.tsx';
 
 const onArchive = vi.fn();
 const onPutBack = vi.fn();
+const onDelete = vi.fn();
 
 // The dialog remembers its last change from one test to the next. A browser's clock never goes back,
 // so each test starts later than any one before it ended.
@@ -37,7 +38,9 @@ type Chat = ComponentProps<typeof ChatMenu>['chat'];
 
 const kite: Chat = { id: '2', name: 'Build a kite', isArchived: false };
 
-function Page({ chat = kite }: { chat?: Chat }) {
+type PageProps = { chat?: Chat; canDelete?: boolean };
+
+function Page({ chat = kite, canDelete = false }: PageProps) {
   const [menu, setMenu] = useState({ isOpen: false, isMade: false });
   return (
     <>
@@ -53,6 +56,7 @@ function Page({ chat = kite }: { chat?: Chat }) {
           chat={chat}
           onArchive={onArchive}
           onPutBack={onPutBack}
+          onDelete={canDelete ? onDelete : undefined}
           onClose={() => setMenu({ isOpen: false, isMade: true })}
         />
       )}
@@ -76,8 +80,8 @@ function pass(milliseconds: number) {
   act(() => vi.advanceTimersByTime(milliseconds));
 }
 
-function openMenu(chat?: Chat) {
-  render(<Page chat={chat} />, { wrapper: StrictMode });
+function openMenu(chat?: Chat, canDelete?: boolean) {
+  render(<Page chat={chat} canDelete={canDelete} />, { wrapper: StrictMode });
   fireEvent.click(menuButton());
   pass(400);
 }
@@ -174,6 +178,50 @@ test('a held Enter opens the menu and archives nothing', () => {
   }
   expect(dialog().open).toBe(true);
   expect(onArchive).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['Archive', kite],
+  ['Put back', { ...kite, isArchived: true }],
+])('Delete stands apart and asks once, under %s', (act, chat) => {
+  openMenu(chat, true);
+  const line = screen.getByRole('separator');
+  expect(line.previousElementSibling).toBe(button(act));
+  expect(line.nextElementSibling).toBe(button('Delete'));
+  expect(button('Delete').className).toBe(button(act).className);
+  expect(document.activeElement).toBe(button(act));
+
+  fireEvent.click(button('Delete'));
+  expect(dialog().open).toBe(false);
+  expect(onDelete).toHaveBeenCalledTimes(1);
+  expect(onArchive).not.toHaveBeenCalled();
+  expect(onPutBack).not.toHaveBeenCalled();
+});
+
+test('a held Enter does not reach Delete', () => {
+  render(<Page canDelete />, { wrapper: StrictMode });
+  menuButton().focus();
+  pressEnter(false);
+  function hold() {
+    for (let repeat = 0; repeat < 20; repeat += 1) {
+      pass(50);
+      pressEnter(true);
+    }
+  }
+  hold();
+  expect(document.activeElement).toBe(button('Archive'));
+  pressEnter(false);
+  expect(onArchive).toHaveBeenCalledTimes(1);
+  hold();
+  expect(dialog().open).toBe(false);
+  expect(onArchive).toHaveBeenCalledTimes(1);
+  expect(onDelete).not.toHaveBeenCalled();
+});
+
+test('a menu without onDelete has no Delete', () => {
+  openMenu();
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  expect(screen.queryByRole('separator')).toBeNull();
 });
 
 test('a second tap right after the press that opened it does nothing in it', () => {
