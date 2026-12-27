@@ -594,13 +594,20 @@ test('find: a repo that is gone is listed for twice, and a failure then is the a
 });
 
 /**
- * Gives `login` 150 repos. In the listings with these numbers, counted from 1, the first repo goes
- * away between the two pages, so the first row of page 2 is on neither.
+ * Gives `login` the 150 repos that `rowsIn` has for each listing, counted from 1. In the listings
+ * with these numbers the first repo goes away between the two pages, so the first row of page 2 is
+ * on neither.
  */
-function slipIn(login: Login, listingNumbers: number[], rows = manyRows(150)): void {
+function slipIn(
+  login: Login,
+  listingNumbers: number[],
+  rowsIn: (listingNumber: number) => unknown[] = () => manyRows(150),
+): void {
   intercept = (request) => {
     if (request.login !== login) return undefined;
-    const slips = request.query.page === '2' && listingNumbers.includes(firstPagesAsked(login));
+    const listingNumber = firstPagesAsked(login);
+    const rows = rowsIn(listingNumber);
+    const slips = request.query.page === '2' && listingNumbers.includes(listingNumber);
     rowsOf.set(login, slips ? rows.slice(1) : rows);
     return undefined;
   };
@@ -693,15 +700,10 @@ test('find: a repo that a listing in between has is not called gone', async () =
   await repos.list();
 
   time += 10 * MINUTE;
-  slipIn(PERSONAL, [2, 4]);
-  const slipOfRepo101 = intercept;
+  // In the third listing the row that slips is another one.
   const swapped = manyRows(150);
   swapped.splice(100, 2, row('repo-102'), row('repo-101'));
-  slipIn(PERSONAL, [3], swapped);
-  const slipOfRepo102 = intercept;
-  intercept = (request) => {
-    return firstPagesAsked(PERSONAL) === 3 ? slipOfRepo102(request) : slipOfRepo101(request);
-  };
+  slipIn(PERSONAL, [2, 3, 4], (listing) => (listing === 3 ? swapped : manyRows(150)));
   expect(await outcome(repos, 'repo-101')).toBe(PERSONAL);
   expect(firstPagesAsked(PERSONAL)).toBe(5);
 });
@@ -756,7 +758,7 @@ test('find: a work repo that slips stays a work repo, also when the next listing
   const workRepo = { account: 'work', liveBranch: 'release' };
 
   time += 10 * MINUTE;
-  slipIn(WORK, [2, 4, 6], rows);
+  slipIn(WORK, [2, 4, 6], () => rows);
   expect(await find(repos, 'shop')).toMatchObject({ repo: workRepo, login: WORK });
   expect(firstPagesAsked(WORK)).toBe(3);
 
