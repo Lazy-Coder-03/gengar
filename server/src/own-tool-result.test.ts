@@ -9,6 +9,7 @@ import {
   createStandInModelApi,
   type ModelRequest,
   runTestAgent,
+  type ScriptedStep,
   testAgentEnvironment,
 } from './stand-in-model-api.ts';
 
@@ -23,6 +24,7 @@ const SAMPLES = {
   digits: '0,1;2.3:4-5/6(7)8[9]!',
 };
 type Kind = keyof typeof SAMPLES;
+type EchoInput = { kind: Kind; characters: number };
 const KINDS = Object.keys(SAMPLES) as Kind[];
 
 let folder: string;
@@ -77,10 +79,16 @@ function agentOptionsFor(apiUrl: string, events: string[]): Options {
 
 /** Lets the model ask for these results, and gives the requests it got and what ran, in order. */
 async function askForResults(
-  inputs: { kind: Kind; characters: number }[],
+  inputs: EchoInput[],
+): Promise<{ requests: ModelRequest[]; events: string[] }> {
+  return runScript(inputs.map((input) => ({ name: ECHO, input })));
+}
+
+async function runScript(
+  steps: ScriptedStep[],
 ): Promise<{ requests: ModelRequest[]; events: string[] }> {
   const events: string[] = [];
-  const api = await createStandInModelApi(inputs.map((input) => ({ name: ECHO, input })));
+  const api = await createStandInModelApi(steps);
   try {
     const messages = await runTestAgent('Go', agentOptionsFor(api.url, events));
     expect(messages.at(-1)).toMatchObject({ type: 'result', subtype: 'success', result: 'Done' });
@@ -112,9 +120,9 @@ test('a result of the largest size arrives whole', TEST_LIMIT, async () => {
 
   for (const [index, { kind, characters }] of inputs.entries()) {
     // The request right after the call, which is the first one that holds its result.
-    expect(requests[index + 1]?.toolResults[index]).toBe(textOfSize(kind, characters));
+    expect(requests[index + 1]?.toolResults[index]?.text).toBe(textOfSize(kind, characters));
   }
-  const larger = requests.at(-1)?.toolResults.at(-1);
+  const larger = requests.at(-1)?.toolResults.at(-1)?.text;
   const isWhole = larger === textOfSize(oneLarger.kind, oneLarger.characters);
   console.log(
     `Of ${oneLarger.characters} characters the model gets`,
@@ -131,17 +139,32 @@ test('a result over the limit of the program becomes a file path', TEST_LIMIT, a
   const [largest, tooLarge] = requests.at(-1)?.toolResults ?? [];
   console.log(
     `Of ${PROGRAM_RESULT_CHARACTERS + 1} characters the model gets`,
-    tooLarge?.slice(0, 300),
+    tooLarge?.text.slice(0, 300),
   );
-  expect(largest).toBe(textOfSize('ascii', PROGRAM_RESULT_CHARACTERS));
-  expect(tooLarge).toContain('Full output saved to: ');
-  expect(tooLarge?.length).toBeLessThan(3_000);
+  expect(largest?.text).toBe(textOfSize('ascii', PROGRAM_RESULT_CHARACTERS));
+  expect(tooLarge?.text).toContain('Full output saved to: ');
+  expect(tooLarge?.text.length).toBeLessThan(3_000);
 });
 
 test('the hook comes first', TEST_LIMIT, async () => {
   const { events } = await askForResults([{ kind: 'ascii', characters: 10 }]);
 
   expect(events).toStrictEqual([`hook ${ECHO}`, 'handler']);
+});
+
+test('one message can hold several calls', TEST_LIMIT, async () => {
+  const echo = (kind: Kind) => ({ name: ECHO, input: { kind, characters: 10 } });
+  const { requests } = await runScript([[echo('ascii'), echo('cjk')], echo('digits')]);
+
+  const both = [
+    { callId: 'toolu_1', text: textOfSize('ascii', 10) },
+    { callId: 'toolu_2', text: textOfSize('cjk', 10) },
+  ];
+  expect(requests.map((request) => request.toolResults)).toStrictEqual([
+    [],
+    both,
+    [...both, { callId: 'toolu_3', text: textOfSize('digits', 10) }],
+  ]);
 });
 
 test('an agent that hangs is ended at the time limit', TEST_LIMIT, async () => {

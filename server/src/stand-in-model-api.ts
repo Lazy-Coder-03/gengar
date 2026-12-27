@@ -16,6 +16,11 @@ const INVENTED_KEY = 'not-a-real-key';
 const AGENT_LIMIT_MILLISECONDS = 60_000;
 
 export type ScriptedCall = { name: string; input: object };
+/** What one message of the model asks for: one call, or several at once. */
+export type ScriptedStep = ScriptedCall | ScriptedCall[];
+
+/** The calls have the ids `toolu_1`, `toolu_2` and so on, in the order of the script. */
+export type ToolResult = { callId: string; text: string };
 
 export type ModelRequest = {
   /** Without the query. */
@@ -23,8 +28,8 @@ export type ModelRequest = {
   /** The key that came with it, so a test can see that it is the invented one. */
   key: string | undefined;
   toolNames: string[];
-  /** The text of every tool result in the conversation so far, the oldest first. */
-  toolResults: string[];
+  /** Every tool result in the conversation so far, the oldest first. */
+  toolResults: ToolResult[];
 };
 
 export type StandInModelApi = {
@@ -34,7 +39,7 @@ export type StandInModelApi = {
   close(): Promise<void>;
 };
 
-type Block = { type: string; text?: string; content?: string | Block[] };
+type Block = { type: string; text?: string; tool_use_id?: string; content?: string | Block[] };
 type MessagesBody = {
   model: string;
   stream?: boolean;
@@ -43,10 +48,11 @@ type MessagesBody = {
 };
 
 /**
- * Answers in the place of the Messages API, on a free port of this machine. The model it plays makes
- * the calls one after the other, each in a message of its own, and then says "Done".
+ * Answers in the place of the Messages API, on a free port of this machine. The model it plays takes
+ * the steps one after the other, each in a message of its own, and then says "Done". A step follows
+ * once every call before it has its result.
  */
-export async function createStandInModelApi(calls: ScriptedCall[]): Promise<StandInModelApi> {
+export async function createStandInModelApi(steps: ScriptedStep[]): Promise<StandInModelApi> {
   const requests: ModelRequest[] = [];
 
   const server = createServer(async (incoming, response) => {
@@ -62,7 +68,12 @@ export async function createStandInModelApi(calls: ScriptedCall[]): Promise<Stan
       response.writeHead(404).end('{}');
       return;
     }
-    sendTurn(response, body.model, calls[toolResults.length], toolResults.length);
+    const blocks = nextBlocks(steps, toolResults.length);
+    if (blocks === undefined) {
+      response.writeHead(400).end('{}');
+      return;
+    }
+    sendMessage(response, body.model, blocks);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -79,12 +90,13 @@ export async function createStandInModelApi(calls: ScriptedCall[]): Promise<Stan
   };
 }
 
-function toolResultsOf(body: MessagesBody | undefined): string[] {
-  const results: string[] = [];
+function toolResultsOf(body: MessagesBody | undefined): ToolResult[] {
+  const results: ToolResult[] = [];
   for (const { content } of body?.messages ?? []) {
     if (typeof content === 'string') continue;
     for (const block of content) {
-      if (block.type === 'tool_result') results.push(textOf(block.content));
+      if (block.type !== 'tool_result') continue;
+      results.push({ callId: block.tool_use_id ?? '', text: textOf(block.content) });
     }
   }
   return results;
@@ -96,29 +108,31 @@ function textOf(content: string | Block[] | undefined): string {
   return content.map((block) => block.text ?? `[${block.type}]`).join('\n');
 }
 
-function sendTurn(
-  response: ServerResponse,
-  model: string,
-  call: ScriptedCall | undefined,
-  turn: number,
-): void {
-  if (call === undefined) {
-    const text = { type: 'text_delta', text: 'Done' };
-    sendStream(response, model, { type: 'text', text: '' }, text, 'end_turn');
-    return;
+type StreamedBlock = { start: object; delta: object };
+
+/** What the model says after this many results, or nothing when a step has only some of its own. */
+function nextBlocks(steps: ScriptedStep[], resultCount: number): StreamedBlock[] | undefined {
+  let callsBefore = 0;
+  for (const step of steps) {
+    const calls = Array.isArray(step) ? step : [step];
+    if (resultCount === callsBefore) {
+      return calls.map((call, index) => callBlock(call, callsBefore + index + 1));
+    }
+    callsBefore += calls.length;
+    if (resultCount < callsBefore) return undefined;
   }
-  const start = { type: 'tool_use', id: `toolu_${turn + 1}`, name: call.name, input: {} };
-  const input = { type: 'input_json_delta', partial_json: JSON.stringify(call.input) };
-  sendStream(response, model, start, input, 'tool_use');
+  return [{ start: { type: 'text', text: '' }, delta: { type: 'text_delta', text: 'Done' } }];
 }
 
-function sendStream(
-  response: ServerResponse,
-  model: string,
-  start: object,
-  delta: object,
-  stopReason: string,
-): void {
+function callBlock(call: ScriptedCall, number: number): StreamedBlock {
+  return {
+    start: { type: 'tool_use', id: `toolu_${number}`, name: call.name, input: {} },
+    delta: { type: 'input_json_delta', partial_json: JSON.stringify(call.input) },
+  };
+}
+
+function sendMessage(response: ServerResponse, model: string, blocks: StreamedBlock[]): void {
+  const hasCall = blocks.some(({ start }) => 'name' in start);
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   const send = (type: string, data: object) =>
     response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
@@ -134,11 +148,13 @@ function sendStream(
       usage: { input_tokens: 1, output_tokens: 1 },
     },
   });
-  send('content_block_start', { index: 0, content_block: start });
-  send('content_block_delta', { index: 0, delta });
-  send('content_block_stop', { index: 0 });
+  for (const [index, { start, delta }] of blocks.entries()) {
+    send('content_block_start', { index, content_block: start });
+    send('content_block_delta', { index, delta });
+    send('content_block_stop', { index });
+  }
   send('message_delta', {
-    delta: { stop_reason: stopReason, stop_sequence: null },
+    delta: { stop_reason: hasCall ? 'tool_use' : 'end_turn', stop_sequence: null },
     usage: { output_tokens: 1 },
   });
   send('message_stop', {});
