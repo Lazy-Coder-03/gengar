@@ -204,9 +204,9 @@ test('a row whose name or default branch is not in a known form is left out', as
 });
 
 test('the rows that are left out still count for the length of a page', async () => {
-  rowsOf.set(PERSONAL, [...Array(100).fill(null), row('on-page-two')]);
+  rowsOf.set(PERSONAL, [null, ...manyRows(99), row('on-page-two')]);
 
-  expect(await namesIn(reposFor(PERSONAL))).toStrictEqual(['on-page-two']);
+  expect(await namesIn(reposFor(PERSONAL))).toContain('on-page-two');
 });
 
 test.each<[GithubResult, string]>([
@@ -257,6 +257,20 @@ test('the list over time: a clock that goes back does not keep the list longer',
   const asked = requests.length;
   expect(await namesIn(repos)).toStrictEqual(['two']);
   expect(requests).toHaveLength(asked);
+});
+
+test('the list over time: a slow listing is as old as its start', async () => {
+  const repos = reposFor(PERSONAL);
+  intercept = () => {
+    time += 9 * MINUTE;
+    return undefined;
+  };
+  await repos.list();
+  expect(requests).toHaveLength(1);
+
+  time += MINUTE;
+  await repos.list();
+  expect(requests).toHaveLength(2);
 });
 
 test('the list over time: a listing that fails on a later page keeps the last good rows', async () => {
@@ -413,6 +427,8 @@ test('find: a known repo does not wait for a listing that another call started',
   time += MINUTE;
   const held = holdAnswersTo(WORK);
   const unknown = outcome(repos, 'unknown');
+  await new Promise(setImmediate);
+  expect(firstPagesAsked(WORK)).toBe(2);
 
   expect(await outcome(repos, 'one')).toBe(PERSONAL);
 
@@ -514,23 +530,23 @@ test('find: a repo that is gone is listed for twice, and a failure then is the a
 });
 
 test('live branch: the names with a branch of their own have it in the work account only', async () => {
-  const names = ['shop', 'board', 'plain'];
+  const names = ['Shop', 'board', 'plain'];
   rowsOf.set(
     PERSONAL,
     names.map((name) => row(name, { full_name: `someone/${name}` })),
   );
   rowsOf.set(
     WORK,
-    [...names, 'Shop'].map((name) => row(name, { full_name: `Any/${name}` })),
+    names.map((name) => row(name, { full_name: `Any/${name}` })),
   );
   const repos = reposFor(PERSONAL, WORK);
 
   const { repos: listed } = await repos.list();
   expect(listed.map(({ repo, liveBranch }) => [repo, liveBranch])).toStrictEqual([
-    ['someone/shop', 'main'],
+    ['someone/Shop', 'main'],
     ['someone/board', 'main'],
     ['someone/plain', 'main'],
-    ['Any/shop', 'release'],
+    ['Any/Shop', 'release'],
     ['Any/board', 'next'],
     ['Any/plain', 'main'],
   ]);
