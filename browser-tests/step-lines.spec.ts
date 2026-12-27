@@ -806,10 +806,10 @@ const BESIDE_A_CARD: {
 ];
 
 test('text of a step never covers a card', async ({ page }) => {
-  // Without a font that stacks the marks they cover nothing, and the pictures prove nothing.
-  expect(await heightOfStack(page), 'a font that stacks Tibetan signs').toBeGreaterThan(20);
   test.skip(test.info().project.name !== 'phone', 'The widths are those of a phone');
   test.setTimeout(120_000);
+  // Without a font that stacks the marks they cover nothing, and the pictures prove nothing.
+  expect(await heightOfStack(page), 'a font that stacks Tibetan signs').toBeGreaterThan(20);
   const asking = toolCall('4', 'Bash', 7, { status: 'failed' });
   for (const { width, textSize } of [
     { width: 390, textSize: '100%' },
