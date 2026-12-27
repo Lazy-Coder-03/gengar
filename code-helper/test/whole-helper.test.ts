@@ -21,7 +21,7 @@ import {
 const MAIN = join(import.meta.dirname, '../src/main.ts');
 const TOKENS = { personal: 'not_a_real_login_1', work: 'not_a_real_login_2' };
 const NOTES = 'example-owner/notes';
-const SHOP = 'example-company/shop';
+const WEBSITE = 'example-company/website';
 const DATE = '2030-01-02T03:04:05Z';
 const GONE: StandInAnswer = { status: 404, body: { message: 'Not Found' } };
 // Long, because it only ends a wait that would never end. What a test waits for is a state.
@@ -304,7 +304,7 @@ function requestsFor(path: string): StandInRequest[] {
 test('the nine operations answer for a repo of each account', async () => {
   const commits = {
     [NOTES]: await addRepo(NOTES, 'personal'),
-    [SHOP]: await addRepo(SHOP, 'work'),
+    [WEBSITE]: await addRepo(WEBSITE, 'work'),
   };
   for (const [repo, commit] of Object.entries(commits)) addRows(repo, commit);
   await startHelper();
@@ -318,7 +318,7 @@ test('the nine operations answer for a repo of each account', async () => {
       { account: 'work', state: 'listed' },
     ],
     repos: [
-      { account: 'work', repo: SHOP, ...repoRow, pushedAt: DATE },
+      { account: 'work', repo: WEBSITE, ...repoRow, pushedAt: DATE },
       { account: 'personal', repo: NOTES, ...repoRow, pushedAt: DATE },
     ],
   });
@@ -404,8 +404,8 @@ function hostileEntries(marker: string): RepoEntry[] {
 
 /** Lists the hostile repo and answers of GitHub that try to choose a path or an option. */
 async function addHostileWorld(): Promise<string> {
-  const commit = await addRepo(SHOP, 'work', hostileEntries(join(folder, 'marker')));
-  addRows(SHOP, commit, HOSTILE_TITLE);
+  const commit = await addRepo(WEBSITE, 'work', hostileEntries(join(folder, 'marker')));
+  addRows(WEBSITE, commit, HOSTILE_TITLE);
   listed.work.push(
     listedRow('../../etc'),
     listedRow('example-company/..'),
@@ -432,11 +432,11 @@ test('hostile text chooses nothing', async () => {
   const listing = await ask('repos');
   expect(listing).toMatchObject({
     ok: true,
-    repos: [{ repo: SHOP }, { repo: 'example-company/moved' }],
+    repos: [{ repo: WEBSITE }, { repo: 'example-company/moved' }],
   });
-  const opened = await openCopy(SHOP);
+  const opened = await openCopy(WEBSITE);
   expect(opened).toMatchObject({ fileCount: 5, leftOut: { links: 2, submodules: 1 } });
-  await expectLookups(SHOP, commit, CUT_TITLE);
+  await expectLookups(WEBSITE, commit, CUT_TITLE);
 
   const moved = { repo: 'example-company/moved' };
   await expectRefusal(ask('open', moved), 'github_unreachable');
@@ -462,16 +462,16 @@ test('only reads, and no login shown', async () => {
     ['/remove', '{}'],
     ['/constructor', '{}'],
     ['/repos', '', 'GET'],
-    ['/open', JSON.stringify({ repo: SHOP }), 'DELETE'],
-    ['/open?repo=x', JSON.stringify({ repo: SHOP })],
+    ['/open', JSON.stringify({ repo: WEBSITE }), 'DELETE'],
+    ['/open?repo=x', JSON.stringify({ repo: WEBSITE })],
     ['/repos', '{"token":"x"}'],
-    ['/open', JSON.stringify({ repo: SHOP, folder: '/tmp' })],
+    ['/open', JSON.stringify({ repo: WEBSITE, folder: '/tmp' })],
     ['/open', JSON.stringify({ repo: '../../etc' })],
-    ['/open', JSON.stringify({ repo: SHOP, branch: '--upload-pack=x' })],
-    ['/history', JSON.stringify({ repo: SHOP, path: '../x' })],
-    ['/commit', JSON.stringify({ repo: SHOP, commit: '../x' })],
-    ['/issue', JSON.stringify({ repo: SHOP, number: '1' })],
-    ['/pull_requests', JSON.stringify({ repo: SHOP, state: 'merged' })],
+    ['/open', JSON.stringify({ repo: WEBSITE, branch: '--upload-pack=x' })],
+    ['/history', JSON.stringify({ repo: WEBSITE, path: '../x' })],
+    ['/commit', JSON.stringify({ repo: WEBSITE, commit: '../x' })],
+    ['/issue', JSON.stringify({ repo: WEBSITE, number: '1' })],
+    ['/pull_requests', JSON.stringify({ repo: WEBSITE, state: 'merged' })],
     ['/open', `"${TOKENS.work}"`],
   ];
   for (const [path, body, method] of refused) {
@@ -480,15 +480,15 @@ test('only reads, and no login shown', async () => {
   expect(github.requests).toEqual([]);
 
   await ask('repos');
-  await openCopy(SHOP);
-  await expectLookups(SHOP, commit, CUT_TITLE);
+  await openCopy(WEBSITE);
+  await expectLookups(WEBSITE, commit, CUT_TITLE);
   // An answer that repeats the login is dropped, whatever else it holds.
-  github.answer(`/repos/${SHOP}/issues/3`, ({ headers }) => ({
+  github.answer(`/repos/${WEBSITE}/issues/3`, ({ headers }) => ({
     body: { ...issueBody(3, 'A title'), body: headers.authorization },
   }));
-  await expectRefusal(ask('issue', { repo: SHOP, number: 3 }), 'github_unreachable');
-  github.answer(`/repos/${SHOP}/issues/4`, { status: 401, body: {} });
-  await expectRefusal(ask('issue', { repo: SHOP, number: 4 }), 'login_refused');
+  await expectRefusal(ask('issue', { repo: WEBSITE, number: 3 }), 'github_unreachable');
+  github.answer(`/repos/${WEBSITE}/issues/4`, { status: 401, body: {} });
+  await expectRefusal(ask('issue', { repo: WEBSITE, number: 4 }), 'login_refused');
 
   expect(new Set(github.requests.map((sent) => sent.method))).toStrictEqual(new Set(['GET']));
   const logins = new Set(github.requests.map((sent) => sent.headers.authorization));
