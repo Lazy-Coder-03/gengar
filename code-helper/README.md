@@ -74,7 +74,7 @@ The 32 places are the only bound on requests to GitHub, besides GitHub's own. gi
 - `StateDirectory=` with mode 0700. The copies folder has mode 750, the code helper's user and that group. The group must not be able to write to it.
 - `LoadCredential=` for the two login files.
 - `LimitCORE=1`, so that no core dump holds a login. At a limit of 0 the kernel still starts a dump program, and at 1 it starts none, while 1 byte is too small for a file.
-- `MemoryMax=1536M`, because 16 large answers of GitHub at once took 1,169 MB.
+- `MemoryMax=1536M`, because 16 large answers of GitHub at once took 1,169 MB. More than about 20 at once can pass it, and the restart below covers that.
 - `OOMPolicy=continue` and `Restart=on-failure`. A hostile repo can drive git to the memory limit: the first keeps the code helper when git is ended, the second brings it back when it is ended itself.
 - `LimitFSIZE=` just over the size of one copy.
 - `KillMode=control-group`, which is the default, so that a running git ends with the code helper.
@@ -132,8 +132,8 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 | `not_in_list` | all but `repos` | The name is misspelt, no login opens the repo, or its default branch has a name that cannot be asked for. Ask `repos` for the names |
 | `login_missing`, `login_refused` | all | The repo is in no list there is, and its name may be misspelt, or its own login failed. `repos` gives the state of each account. Tell whoever runs the code helper |
 | `rate_limited` | all | GitHub takes no more requests from a login for now. The repo may also be in no list, as above. Do not repeat it by yourself |
-| `github_unreachable` | all | GitHub gave no whole or settled answer. Ask again after a minute |
-| `not_found` | all but `repos` | Of `issue`, ask `pull_request` with the same number, and the other way round. Of `history`, the branch is usually gone: ask `branches` and name one. Of `open`, the login may not read that branch |
+| `github_unreachable` | all | GitHub gave no whole or settled answer, or one over 30,000,000 bytes, which gives this refusal every time. The repo may also be in no list, as above. Ask again once after a minute, then stop |
+| `not_found` | all but `repos` | Of `issue`, ask `pull_request` with the same number, and the other way round. Of `history`, the branch is usually gone: ask `branches` and name one. Of `commit`, the repo has no such commit. Of any other, the repo is gone since the last list, or the login may not read this part of it: tell whoever runs the code helper |
 | `no_such_branch` | `open` | Ask `branches` and name one, also when you named none |
 | `too_big` | `open` | No copy is possible, and the lookups still work. See point 6 below |
 | `access_gone` | `open` | The folders of the repo are gone. Use none of them |
@@ -144,7 +144,7 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 ## What a caller can rely on
 
 1. **A restart empties the copies folder.** Keep no folder from one request of yours to the next: ask `open` before you read, and read the folder of that answer. When the folder is missing, ask `open` again. Within the hour `open` fetches nothing and does not ask for the branch, though it can wait for a new list of the repos. A folder's name is random and never used twice, so a path never comes to hold other content.
-2. **`busy` means that this call made no copy and removed none to make room.** All places are taken, fetches before it took too long, there is no room without a copy used within the last hour, or the code helper is stopping. It can come at once or after a little over 20 minutes, so name no waiting time to the end user. A caller that stops waiting earlier can ask again: it then finds the copy or joins the wait.
+2. **`busy` means that this call made no copy and removed none to make room.** All places are taken, fetches before it took too long, room could only be made by removing a copy used within the last hour, or the code helper is stopping. It can come at once or after a little over 20 minutes, so name no waiting time to the end user. A caller that stops waiting earlier can ask again: it then finds the copy or joins the wait.
 3. **A replaced copy lives an hour.** When a branch has moved, `open` answers a new folder, and the old one stays whole for at least one hour. No copy is removed for room or age within an hour of its last `open`. A read that takes longer asks `open` again. Only lost access removes at once, also under a reader.
 4. **A copy is never answered unchecked after an hour.** When GitHub cannot be asked, `open` answers the refusal, and the copy stays for the next try. An old `fetchedAt` is no old copy: less than an hour ago the branch was still at `commit`.
 5. **`fetch_failed` can be lasting.** Git refuses the data of some repos. A fetch that broke off or took over 10 minutes gives it too. Do not repeat it by yourself.
