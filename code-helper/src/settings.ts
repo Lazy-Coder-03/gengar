@@ -40,10 +40,10 @@ function isFolder(name: FolderSetting, path: string): boolean {
 /** Only the origin, because the path of each request replaces any other path. */
 export function apiUrlFrom(value: string | undefined): string {
   const url = URL.parse(value ?? DEFAULT_API_URL);
-  const isAllowedHost =
+  const isAllowedSchemeAndHost =
     url?.protocol === 'https:' || (url?.protocol === 'http:' && url.hostname === '127.0.0.1');
   // The whole URL is longer than its origin when it has a login, a path, a query or a hash.
-  if (!isAllowedHost || url.href !== `${url.origin}/`) {
+  if (!isAllowedSchemeAndHost || url.href !== `${url.origin}/`) {
     throw new Error(
       'GENGAR_CODE_API_URL must be an https URL, or an http one of 127.0.0.1, with nothing after its host and port and no login',
     );
@@ -54,10 +54,13 @@ export function apiUrlFrom(value: string | undefined): string {
 /** Without a slash at its end, because `/owner/name.git` is added there. */
 export function gitUrlFrom(value: string | undefined): string {
   const url = URL.parse(value ?? DEFAULT_GIT_URL);
-  const isAllowedScheme = url?.protocol === 'https:' || url?.protocol === 'file:';
-  if (!isAllowedScheme || url.username || url.password || url.search || url.hash) {
+  // Git ignores the host of a file URL, so `file://srv/git` would be the folder `/git`.
+  const isAllowedSchemeAndHost =
+    url?.protocol === 'https:' || (url?.protocol === 'file:' && url.host === '');
+  // An empty query or hash is seen only in the whole URL.
+  if (!isAllowedSchemeAndHost || url.username || url.password || /[?#]/.test(url.href)) {
     throw new Error(
-      'GENGAR_CODE_GIT_URL must be an https or file URL without a login, a query or a hash',
+      'GENGAR_CODE_GIT_URL must be an https URL, or a file URL without a host, with no login, query or hash',
     );
   }
   return url.href.replace(/\/$/, '');

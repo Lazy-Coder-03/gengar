@@ -119,10 +119,13 @@ test.each([
   ['https://:secret@git.example', 'a password alone'],
   ['https://git.example/?token=secret', 'a query'],
   ['https://git.example/#secret', 'a hash'],
+  ['https://git-secret.example/?', 'an empty query'],
+  ['https://git-secret.example/#', 'an empty hash'],
+  ['file://secret/git', 'a folder that is one slash short'],
 ])('the git URL "%s" is refused and not shown: %s', (value) => {
   expect(errorOf(() => gitUrlFrom(value))).toStrictEqual(
     new Error(
-      'GENGAR_CODE_GIT_URL must be an https or file URL without a login, a query or a hash',
+      'GENGAR_CODE_GIT_URL must be an https URL, or a file URL without a host, with no login, query or hash',
     ),
   );
 });
