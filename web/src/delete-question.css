@@ -1,0 +1,181 @@
+/* In the middle of the screen at every width: the menu's Delete is at the bottom of a phone, and a
+   second tap there falls beside the question. The whole question scrolls only where its bands
+   do not fit at their least height. */
+.delete-question {
+  width: min(100% - var(--space-32), 400px);
+  max-width: none;
+  max-height: calc(100% - var(--space-32));
+  margin: auto;
+  padding: var(--space-16);
+  overflow-y: auto;
+  border-radius: var(--radius-8);
+  font: var(--font-body);
+}
+
+.delete-question[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* It fades without a slide, so that Delete stands still from the first frame. */
+.delete-question[open],
+.delete-question[open]::backdrop {
+  transition: opacity var(--motion-feedback);
+}
+
+@starting-style {
+  .delete-question[open],
+  .delete-question[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.delete-question-top,
+.delete-question-bottom {
+  flex: none;
+}
+
+.delete-question-top p {
+  margin: var(--space-8) 0 0;
+}
+
+/* Where the question scrolls, the name stays while its sentences are in view. A name that is higher
+   than half the screen scrolls in itself, or it would cover the sentences that go by under it. */
+.delete-question-heading {
+  position: sticky;
+  top: calc(-1 * var(--space-16));
+  max-height: 50dvh;
+  margin: 0;
+  overflow-y: auto;
+  background: var(--color-surface);
+  font: var(--font-heading);
+  overflow-wrap: anywhere;
+}
+
+.delete-question-stays {
+  color: var(--color-text-muted);
+}
+
+.delete-question-warning {
+  display: flex;
+  gap: var(--space-8);
+  color: var(--color-danger);
+}
+
+.delete-question-warning svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+.delete-question-warning span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.delete-question-middle {
+  flex: 0 1 auto;
+  /* Two rows of 44 px, and more with large text. */
+  min-height: 5.5rem;
+  margin-top: var(--space-16);
+  overflow-y: auto;
+  border-block: 1px solid var(--color-line);
+}
+
+.delete-question-middle:empty {
+  display: none;
+}
+
+/* As far apart as the row allows. When large text leaves no room for both, Delete drops below. */
+.delete-question-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-24);
+  margin-top: var(--space-24);
+}
+
+/* The border shows only with forced colours, which take the fill away. */
+.delete-question-button {
+  flex: none;
+  /* 104 by 48 at the default text size, and larger with the word in it. */
+  width: 6.5rem;
+  height: 3rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  font: var(--font-body);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-feedback),
+    color var(--motion-feedback);
+}
+
+.delete-question-button[data-act="keep"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.delete-question-button[data-act="delete"] {
+  margin-left: auto;
+  background: var(--color-danger);
+  color: var(--color-page);
+  font-weight: 700;
+}
+
+/* Without a fade: a button must not look ready for a moment longer than it is. */
+.delete-question-buttons .delete-question-button[aria-disabled="true"] {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+  transition: none;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. The fade stays the base one:
+   Delete can become ready under a mouse. */
+@media (hover: hover) {
+  .delete-question-button[data-act="keep"][aria-disabled="false"]:hover {
+    background: var(--color-line);
+  }
+
+  .delete-question-button[data-act="delete"][aria-disabled="false"]:hover {
+    background: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+  }
+}
+
+.delete-question-button[data-act="keep"][aria-disabled="false"]:active {
+  background: var(--color-line);
+  transition: background-color var(--motion-instant);
+}
+
+.delete-question-button[data-act="delete"][aria-disabled="false"]:active {
+  background: color-mix(in srgb, var(--color-danger) 75%, var(--color-text));
+  transition: background-color var(--motion-instant);
+}
+
+/* Room for two lines, so that the buttons stand still when a sentence of that length comes. */
+.delete-question-failure {
+  min-height: max(44px, 3rem);
+  margin-top: var(--space-8);
+}
+
+/* A longer sentence moves the buttons. Delete looks where it stands when a movement ends, so its
+   wait begins at its new place, and without that end its next press would be lost. */
+.delete-question-failure > * {
+  margin: 0;
+  animation: delete-question-failure-fade var(--motion-feedback);
+}
+
+@keyframes delete-question-failure-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Chrome may tell no end of a fade of 0 ms, which `feedback` is here. */
+@media (prefers-reduced-motion: reduce) {
+  .delete-question-failure > * {
+    animation-duration: 1ms;
+  }
+}
