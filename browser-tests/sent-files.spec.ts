@@ -253,6 +253,170 @@ test('the ending of a name of very wide letters stays in sight', async ({ page, 
   expect((await placeOf(ends.last())).left).toBeCloseTo((await placeOf(names.last())).left, 0);
 });
 
+function openButton(page: Page, name: string) {
+  return page.getByRole('button', { name: `Open picture ${name}` });
+}
+
+/** The view shows the picture whole, in its own shape, inside the page and no larger than it is. */
+async function expectShownWhole(page: Page, name: string, width: number, height: number) {
+  const view = page.getByRole('dialog', { name: `Picture ${name}` });
+  const picture = view.getByRole('img');
+  await expectDrawn(picture);
+  const screen = page.viewportSize();
+  if (!screen) throw new Error('The page has no size');
+  expect(await view.boundingBox()).toEqual({ x: 0, y: 0, ...screen });
+
+  const place = await placeOf(picture);
+  const box = await picture.boundingBox();
+  const area = await view.locator('.picture-view-area').boundingBox();
+  if (!box || !area) throw new Error('The view has no picture');
+  expect(box.width).toBeLessThanOrEqual(width + 0.5);
+  expect(box.height).toBeLessThanOrEqual(height + 0.5);
+  expect(box.width / box.height).toBeCloseTo(width / height, 1);
+  expect(place.left).toBeGreaterThanOrEqual(16);
+  expect(place.right).toBeLessThanOrEqual(screen.width - 16 + 0.5);
+  expect(box.y).toBeGreaterThanOrEqual(16);
+  expect(place.bottom).toBeLessThanOrEqual(area.y + area.height - 16 + 0.5);
+  // As large as that room allows.
+  const room = { width: area.width - 32, height: area.height - 32 };
+  const largest = Math.min(1, room.width / width, room.height / height);
+  expect(box.width).toBeCloseTo(width * largest, 0);
+
+  // Save and Close stay on the page, under the picture.
+  for (const control of [view.getByRole('link'), view.getByRole('button', { name: 'Close' })]) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+    const controlBox = await control.boundingBox();
+    expect(controlBox?.height).toBeGreaterThanOrEqual(44);
+    expect(controlBox?.y).toBeGreaterThanOrEqual(area.y + area.height);
+  }
+}
+
+const LONG_NAME = `${'the fence behind the shed '.repeat(8)}.png`;
+const SHAPES = [
+  { name: 'wide.png', width: 2400, height: 300 },
+  { name: 'tall.png', width: 300, height: 2400 },
+  { name: 'tiny.png', width: 24, height: 16 },
+  { name: LONG_NAME, width: 1200, height: 900 },
+];
+
+for (const { viewport, textSize } of [
+  { viewport: { width: 390, height: 844 }, textSize: '100%' },
+  { viewport: { width: 1440, height: 900 }, textSize: '100%' },
+  { viewport: { width: 320, height: 640 }, textSize: '200%' },
+]) {
+  test(`at ${viewport.width} px with ${textSize} text a picture opens whole and closes`, async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/');
+    const named: NamedFile[] = [];
+    for (const { name, width, height } of SHAPES) {
+      named.push({ name, bytes: await drawPng(page, width, height) });
+    }
+    const { chatId } = await sendFiles(request, 'Look at these', named);
+    await page.goto(`/chats/${chatId}`);
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+    let downloads = 0;
+    page.on('download', () => {
+      downloads += 1;
+    });
+
+    const list = page.locator('.message-list');
+    for (const { name, width, height } of SHAPES) {
+      const button = openButton(page, name);
+      await button.scrollIntoViewIfNeeded();
+      await expectDrawn(button.getByRole('img'));
+      const scrolled = await list.evaluate((element) => element.scrollTop);
+      await button.click();
+      await expectShownWhole(page, name, width, height);
+      const view = page.getByRole('dialog');
+      await expect(view.getByRole('button', { name: 'Close' })).toBeFocused();
+      const nameHeight = await view.locator('.picture-view-name').evaluate((element) => {
+        const { height } = element.getBoundingClientRect();
+        return height / Number.parseFloat(getComputedStyle(element).lineHeight);
+      });
+      expect(nameHeight).toBeLessThanOrEqual(2);
+
+      // For a moment after it opened no press counts.
+      await page.waitForTimeout(500);
+      if (name === 'wide.png') await page.keyboard.press('Escape');
+      else await view.getByRole('button', { name: 'Close' }).click();
+      await expect(view).toBeHidden();
+      await expect(button).toBeFocused();
+      expect(await list.evaluate((element) => element.scrollTop)).toBe(scrolled);
+      await page.waitForTimeout(500);
+    }
+    expect(downloads).toBe(0);
+  });
+}
+
+test('a picture that is partly in sight keeps its place when its view closes', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/');
+  const { chatId } = await sendFiles(request, 'A long list\n'.repeat(60), [
+    { name: 'garden.png', bytes: await drawPng(page, 800, 600) },
+  ]);
+  await page.goto(`/chats/${chatId}`);
+  const list = page.locator('.message-list');
+  const button = openButton(page, 'garden.png');
+  await button.evaluate((element) => element.scrollIntoView());
+  // Only the lower half of the picture stays in sight.
+  await list.evaluate((element) => element.scrollBy(0, 90));
+  const scrolled = await list.evaluate((element) => element.scrollTop);
+  const box = await button.boundingBox();
+  if (!box) throw new Error('No picture');
+  await page.mouse.click(box.x + 20, box.y + box.height - 20);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(button).toBeFocused();
+  expect(await list.evaluate((element) => element.scrollTop)).toBe(scrolled);
+});
+
+test('in the view a picture loads, fails, is tried again and is saved by its link alone', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/');
+  const { chatId, files } = await sendFiles(request, '', [
+    { name: 'garden.png', bytes: await drawPng(page, 800, 600) },
+  ]);
+  let letThrough = () => {};
+  const isLetThrough = new Promise<void>((resolve) => {
+    letThrough = resolve;
+  });
+  let isFailing = true;
+  await page.route('**/api/files/*', async (route) => {
+    if (isFailing) return route.abort();
+    await isLetThrough;
+    await route.continue();
+  });
+  await page.goto(`/chats/${chatId}`);
+  await openButton(page, 'garden.png, did not load').click();
+  const view = page.getByRole('dialog', { name: 'Picture garden.png' });
+  await expect(view.getByRole('alert')).toHaveText('This picture did not load.');
+  await page.waitForTimeout(500);
+
+  isFailing = false;
+  await view.getByRole('button', { name: 'Try again' }).click();
+  await expect(view.getByText('Loading')).toBeVisible();
+  letThrough();
+  await expectDrawn(view.getByRole('img'));
+  await expect(view.getByText('Loading')).toBeHidden();
+
+  const arriving = page.waitForEvent('download');
+  await view.getByRole('link', { name: 'Save' }).click();
+  const download = await arriving;
+  expect(download.suggestedFilename()).toBe('garden.png');
+  expect(new URL(download.url()).pathname).toBe(`/api/files/${files[0]?.id}`);
+});
+
 test('a press on a file saves it under its name, and its ring is whole', async ({
   page,
   request,
