@@ -1,7 +1,7 @@
 import { kindOfCommand } from './command-rules.ts';
 import type { CommandGate } from './model.ts';
 import { errorKind } from './replies.ts';
-import type { Store } from './store.ts';
+import { ReplyEndedError, type Store } from './store.ts';
 
 // The stored step of a call leaves out an input that is too long. A command or a description past
 // these limits could run without being shown.
@@ -40,12 +40,25 @@ export function createCommandGate({
   replyId,
   now,
 }: {
-  store: Pick<Store, 'useApproval' | 'useAllowedCommand' | 'addWaitingCommand'>;
+  store: Pick<
+    Store,
+    'useApproval' | 'useAllowedCommand' | 'addWaitingCommand' | 'noteCodeRead' | 'hasReadCode'
+  >;
   chatId: string;
   replyId: string;
   now: () => Date;
 }): CommandGate {
+  // Holds from the moment a code call begins, also while the store is slow or when it fails.
+  let isCodeNoted = false;
+  const hasReadCode = async () => isCodeNoted || (await store.hasReadCode(chatId));
+
   return {
+    async noteCodeRead() {
+      isCodeNoted = true;
+      const isStored = await store.noteCodeRead({ chatId, replyId });
+      if (!isStored) throw new ReplyEndedError(`Reply ${replyId} is not running`);
+    },
+
     async before({ callId, input }) {
       const read = readCommand(input);
       if ('refusal' in read) return { verdict: 'refuse', message: read.refusal };
@@ -59,9 +72,18 @@ export function createCommandGate({
         }
         // These need a decision each time, also when the same text was always allowed.
         if (isSudo || protectedService !== null) return { verdict: 'wait' };
-        if (await store.useAllowedCommand({ chatId, replyId, callId, input, command })) {
-          return { verdict: 'run' };
-        }
+        // Text in the code can ask for a command, also for one that is always allowed.
+        if (await hasReadCode()) return { verdict: 'wait' };
+        const isAlwaysAllowed = await store.useAllowedCommand({
+          chatId,
+          replyId,
+          callId,
+          input,
+          command,
+        });
+        // One message can hold a code call too, which may have begun during these checks.
+        if (isCodeNoted) return { verdict: 'wait' };
+        if (isAlwaysAllowed) return { verdict: 'run' };
       } catch (error) {
         console.error(`A command could not be checked (${errorKind(error)})`);
         return {
@@ -79,7 +101,9 @@ export function createCommandGate({
 
       const { command } = read;
       const { isSudo, protectedService, waitsBecause } = kindOfCommand(command);
+      const asksEachTime = isSudo || protectedService !== null;
       try {
+        const wasCodeRead = !asksEachTime && (await hasReadCode());
         const added = await store.addWaitingCommand({
           chatId,
           replyId,
@@ -88,7 +112,7 @@ export function createCommandGate({
           command,
           isSudo,
           protectedService,
-          waitsBecause: waitsBecause ?? 'asked_by_agent',
+          waitsBecause: wasCodeRead ? 'code_was_read' : (waitsBecause ?? 'asked_by_agent'),
         });
         if ('refused' in added) {
           return 'The command has not run in this call and was not stored for a decision, because too many commands wait already. Do not try it in another form.';

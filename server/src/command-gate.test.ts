@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createCommandGate } from './command-gate.ts';
 import { applyMigrations } from './migrate.ts';
-import { createStore } from './store.ts';
+import { createStore, ReplyEndedError } from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
 
 const url = testDatabaseUrlFrom(process.env);
@@ -25,7 +25,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function open({ isApproved = false, isAlwaysAllowed = false } = {}) {
+function open({ isApproved = false, isAlwaysAllowed = false, hasReadCode = false } = {}) {
   const store = {
     useApproval: vi.fn(async (_use: object) => isApproved),
     useAllowedCommand: vi.fn(async (_use: object) => isAlwaysAllowed),
@@ -36,6 +36,8 @@ function open({ isApproved = false, isAlwaysAllowed = false } = {}) {
         commandId: '3',
       }),
     ),
+    noteCodeRead: vi.fn(async (_reply: object) => true),
+    hasReadCode: vi.fn(async (_chatId: string) => hasReadCode),
   };
   return { store, gate: createCommandGate({ store, ...reply, now: () => now }) };
 }
@@ -44,6 +46,7 @@ function expectNoStoreCall(store: ReturnType<typeof open>['store']) {
   expect(store.useApproval).not.toHaveBeenCalled();
   expect(store.useAllowedCommand).not.toHaveBeenCalled();
   expect(store.addWaitingCommand).not.toHaveBeenCalled();
+  expect(store.hasReadCode).not.toHaveBeenCalled();
 }
 
 const refusedInputs: [name: string, input: unknown][] = [
@@ -227,6 +230,110 @@ describe('before a command', () => {
   });
 });
 
+describe('in a chat that read code', () => {
+  test.each(['ls', 'rm notes.md', 'mail ada', 'sudo ls', 'docker ps'])(
+    'a command waits, also when always allowed: %s',
+    async (command) => {
+      const { gate, store } = open({ hasReadCode: true, isAlwaysAllowed: true });
+      expect(await gate.before({ callId, input: { command } })).toStrictEqual({ verdict: 'wait' });
+      expect(store.useApproval).toHaveBeenCalledOnce();
+      expect(store.useAllowedCommand).not.toHaveBeenCalled();
+    },
+  );
+
+  test('the chat of the reply is the one that is asked about', async () => {
+    const { gate, store } = open();
+    await gate.before({ callId, input: { command: 'ls' } });
+    expect(store.hasReadCode).toHaveBeenCalledExactlyOnceWith(reply.chatId);
+  });
+
+  test.each(['ls', 'rm notes.md', 'docker ps'])('an approval runs once: %s', async (command) => {
+    const { gate } = open({ hasReadCode: true, isApproved: true });
+    expect(await gate.before({ callId, input: { command } })).toStrictEqual({ verdict: 'run' });
+  });
+
+  test.each([
+    ['sudo ls', 'sudo'],
+    ['docker ps', 'protected_service'],
+    ['rm notes.md', 'code_was_read'],
+    ['mail ada', 'code_was_read'],
+    ['ls', 'code_was_read'],
+  ])(
+    'code_was_read comes after sudo and a protected service: %s',
+    async (command, waitsBecause) => {
+      const { gate, store } = open({ hasReadCode: true });
+      const sentence = await gate.wait({ callId, input: { command } });
+      expect(sentence).toContain('It waits for a decision in the page.');
+      expect(store.addWaitingCommand).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ command, waitsBecause }),
+      );
+    },
+  );
+});
+
+describe('once a code call has begun', () => {
+  test('the mark is stored for the reply', async () => {
+    const { gate, store } = open();
+    await gate.noteCodeRead();
+    expect(store.noteCodeRead).toHaveBeenCalledExactlyOnceWith(reply);
+  });
+
+  test('a command waits without asking the store', async () => {
+    const { gate, store } = open({ isAlwaysAllowed: true });
+    await gate.noteCodeRead();
+    const input = { command: 'ls' };
+    expect(await gate.before({ callId, input })).toStrictEqual({ verdict: 'wait' });
+    await gate.wait({ callId, input });
+    expect(store.addWaitingCommand.mock.calls[0]?.[0]).toHaveProperty(
+      'waitsBecause',
+      'code_was_read',
+    );
+    expect(store.hasReadCode).not.toHaveBeenCalled();
+    expect(store.useAllowedCommand).not.toHaveBeenCalled();
+  });
+
+  test('a command waits also before the mark is stored', async () => {
+    const { gate, store } = open();
+    store.noteCodeRead.mockReturnValue(new Promise(() => {}));
+    void gate.noteCodeRead();
+    expect(await gate.before({ callId, input: { command: 'ls' } })).toStrictEqual({
+      verdict: 'wait',
+    });
+  });
+
+  test.each(['useApproval', 'hasReadCode', 'useAllowedCommand'] as const)(
+    'a command waits when the code call begins during %s',
+    async (method) => {
+      for (const isAlwaysAllowed of [false, true]) {
+        const { gate, store } = open();
+        store.useAllowedCommand.mockResolvedValue(isAlwaysAllowed);
+        const answer = method === 'useAllowedCommand' && isAlwaysAllowed;
+        store[method].mockImplementation(async () => {
+          await gate.noteCodeRead();
+          return answer;
+        });
+        expect(await gate.before({ callId, input: { command: 'ls' } })).toStrictEqual({
+          verdict: 'wait',
+        });
+      }
+    },
+  );
+
+  test('a mark that is not stored rejects, and commands wait all the same', async () => {
+    const ended = open();
+    ended.store.noteCodeRead.mockResolvedValue(false);
+    await expect(ended.gate.noteCodeRead()).rejects.toBeInstanceOf(ReplyEndedError);
+    const failed = open();
+    failed.store.noteCodeRead.mockRejectedValue(new TypeError('No connection'));
+    await expect(failed.gate.noteCodeRead()).rejects.toThrow('No connection');
+    for (const { gate } of [ended, failed]) {
+      expect(await gate.before({ callId, input: { command: 'ls' } })).toStrictEqual({
+        verdict: 'wait',
+      });
+    }
+  });
+});
+
 describe('a command that waits', () => {
   test.each([
     ['sudo docker ps', { isSudo: true, protectedService: 'docker', waitsBecause: 'sudo' }],
@@ -266,7 +373,7 @@ describe('every doubt is a no', () => {
   // The text of an error can hold the command.
   const failure = new TypeError('secret-text');
 
-  test.each(['useApproval', 'useAllowedCommand'] as const)(
+  test.each(['useApproval', 'hasReadCode', 'useAllowedCommand'] as const)(
     'when %s fails, the command is refused',
     async (method) => {
       const { gate, store } = open();
@@ -280,14 +387,17 @@ describe('every doubt is a no', () => {
     },
   );
 
-  test('when the store fails, the sentence says that nothing was stored', async () => {
-    const { gate, store } = open();
-    store.addWaitingCommand.mockRejectedValue(failure);
-    expect(await gate.wait({ callId, input: { command: 'sudo ls' } })).toBe(
-      'The command has not run in this call and was not stored for a decision, because the server failed. Do not try it in another form.',
-    );
-    expect(loggedErrors.mock.calls).toEqual([['A waiting command was not stored (TypeError)']]);
-  });
+  test.each(['addWaitingCommand', 'hasReadCode'] as const)(
+    'when %s fails, the sentence says that nothing was stored',
+    async (method) => {
+      const { gate, store } = open();
+      store[method].mockRejectedValue(failure);
+      expect(await gate.wait({ callId, input: { command: 'ls' } })).toBe(
+        'The command has not run in this call and was not stored for a decision, because the server failed. Do not try it in another form.',
+      );
+      expect(loggedErrors.mock.calls).toEqual([['A waiting command was not stored (TypeError)']]);
+    },
+  );
 
   test.each(refusedInputs)('%s is never stored to wait', async (_name, input) => {
     const { gate, store } = open();
