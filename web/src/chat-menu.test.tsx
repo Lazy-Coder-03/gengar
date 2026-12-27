@@ -5,6 +5,7 @@ import { ChatMenu, ChatMenuButton } from './chat-menu.tsx';
 
 const onArchive = vi.fn();
 const onPutBack = vi.fn();
+const onDelete = vi.fn();
 
 // The dialog remembers its last change from one test to the next. A browser's clock never goes back,
 // so each test starts later than any one before it ended.
@@ -53,6 +54,7 @@ function Page({ chat = kite }: { chat?: Chat }) {
           chat={chat}
           onArchive={onArchive}
           onPutBack={onPutBack}
+          onDelete={onDelete}
           onClose={() => setMenu({ isOpen: false, isMade: true })}
         />
       )}
@@ -101,6 +103,7 @@ test('the menu names the chat and starts at Archive', () => {
   expect([...dialog().querySelectorAll('button')].map((one) => one.textContent)).toEqual([
     'Close',
     'Archive',
+    'Delete',
   ]);
   expect(document.activeElement).toBe(button('Archive'));
 });
@@ -174,6 +177,44 @@ test('a held Enter opens the menu and archives nothing', () => {
   }
   expect(dialog().open).toBe(true);
   expect(onArchive).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['Archive', kite],
+  ['Put back', { ...kite, isArchived: true }],
+])('Delete stands apart and asks once, under %s', (act, chat) => {
+  openMenu(chat);
+  const line = screen.getByRole('separator');
+  expect(line.previousElementSibling).toBe(button(act));
+  expect(line.nextElementSibling).toBe(button('Delete'));
+  expect(button('Delete').className).toBe(button(act).className);
+  expect(document.activeElement).toBe(button(act));
+
+  fireEvent.click(button('Delete'));
+  expect(dialog().open).toBe(false);
+  expect(onDelete).toHaveBeenCalledTimes(1);
+  expect(onArchive).not.toHaveBeenCalled();
+  expect(onPutBack).not.toHaveBeenCalled();
+});
+
+test('a held Enter does not reach Delete', () => {
+  render(<Page />, { wrapper: StrictMode });
+  menuButton().focus();
+  pressEnter(false);
+  function hold() {
+    for (let repeat = 0; repeat < 20; repeat += 1) {
+      pass(50);
+      pressEnter(true);
+    }
+  }
+  hold();
+  expect(document.activeElement).toBe(button('Archive'));
+  pressEnter(false);
+  expect(onArchive).toHaveBeenCalledTimes(1);
+  hold();
+  expect(dialog().open).toBe(false);
+  expect(onArchive).toHaveBeenCalledTimes(1);
+  expect(onDelete).not.toHaveBeenCalled();
 });
 
 test('a second tap right after the press that opened it does nothing in it', () => {

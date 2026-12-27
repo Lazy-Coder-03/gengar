@@ -1,7 +1,10 @@
 import { allowReloadForLogin } from './login-ended.ts';
-import type { Answer, Api } from './types.ts';
+import type { Answer, Api, Failure } from './types.ts';
 
 const LONGEST_WAIT_MILLISECONDS = 20_000;
+// A small model writes the explanation, and the server makes one at a time.
+const LONGEST_EXPLANATION_WAIT_MILLISECONDS = 60_000;
+const NO_SUCH_CHAT = 'This chat does not exist'; // the server's own sentence
 
 export function createApi(): Api {
   return {
@@ -11,6 +14,7 @@ export function createApi(): Api {
     createChat: () => ask('POST', '/api/chats', (text) => promised(text, 'id')),
     archiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/archive`, expectNoBody),
     unarchiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/unarchive`, expectNoBody),
+    deleteChat: (chatId) => ask('DELETE', `/api/chats/${chatId}`, expectNoBody),
     sendMessage: (chatId, text, sendId) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
         text,
@@ -24,7 +28,21 @@ export function createApi(): Api {
         (answer) => (decision === 'allow' ? promised(answer, 'replyId') : undefined),
         { decision },
       ),
+    explainCommand: (commandId) =>
+      ask(
+        'POST',
+        `/api/commands/${commandId}/explanation`,
+        (answer) => promised(answer, 'explanation'),
+        undefined,
+        LONGEST_EXPLANATION_WAIT_MILLISECONDS,
+      ),
   };
+}
+
+/** A 404 with any other sentence comes from something in front of the server and proves nothing. */
+export function isChatGone(failure: Failure): boolean {
+  if (failure.kind !== 'refused') return false;
+  return failure.status === 404 && failure.sentence === NO_SUCH_CHAT;
 }
 
 /** Another page than the server's own, such as a proxy's, does not prove the login. */
@@ -44,16 +62,17 @@ function promised(text: string, field: string) {
 }
 
 async function ask<Value>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   address: string,
   valueFrom: (text: string) => Value,
   body?: object,
+  longestWait = LONGEST_WAIT_MILLISECONDS,
 ): Promise<Answer<Value>> {
   const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
   if (body) headers['Content-Type'] = 'application/json';
 
   const waiting = new AbortController();
-  const timer = setTimeout(() => waiting.abort(), LONGEST_WAIT_MILLISECONDS);
+  const timer = setTimeout(() => waiting.abort(), longestWait);
   let response: Response;
   let text: string;
   try {

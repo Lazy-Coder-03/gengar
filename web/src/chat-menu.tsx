@@ -1,4 +1,5 @@
 import { type MouseEvent, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { ChatDialog } from './chat-dialog.tsx';
 import './chat-menu.css';
 
@@ -37,7 +38,7 @@ export function ChatMenuButton({ label, isOpen, isDisabled, onOpen }: ChatMenuBu
 }
 
 // Behind an open drawer the message list takes no focus.
-function focusTargetWithoutButton() {
+export function focusTargetWithoutButton() {
   const inDrawer = '.chat-list-drawer[open] :is(.chat-list-new, .chat-list-back)';
   return (
     document.querySelector<HTMLElement>(inDrawer) ??
@@ -51,10 +52,12 @@ type ChatMenuProps = {
   chat: { id: string; name: string; isArchived: boolean };
   onArchive(): void;
   onPutBack(): void;
+  onDelete(): void;
   onClose(): void;
 };
 
-export function ChatMenu({ open, chat, onArchive, onPutBack, onClose }: ChatMenuProps) {
+export function ChatMenu(props: ChatMenuProps) {
+  const { open, chat, onArchive, onPutBack, onDelete, onClose } = props;
   const actRef = useRef<HTMLButtonElement>(null);
 
   // The browser starts at Close. This runs after the dialog was shown.
@@ -66,6 +69,12 @@ export function ChatMenu({ open, chat, onArchive, onPutBack, onClose }: ChatMenu
     onClose();
     if (chat.isArchived) onPutBack();
     else onArchive();
+  }
+
+  function pressDelete() {
+    // The focus is back on the menu's button before a question opens, which gives it back there.
+    flushSync(onClose);
+    onDelete();
   }
 
   return (
@@ -86,6 +95,10 @@ export function ChatMenu({ open, chat, onArchive, onPutBack, onClose }: ChatMenu
       </div>
       <button ref={actRef} type="button" className="chat-menu-act" onClick={pressAct}>
         {chat.isArchived ? 'Put back' : 'Archive'}
+      </button>
+      <hr className="chat-menu-line" />
+      <button type="button" className="chat-menu-act" onClick={pressDelete}>
+        Delete
       </button>
     </ChatDialog>
   );

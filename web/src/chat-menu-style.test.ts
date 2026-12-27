@@ -59,7 +59,15 @@ test('the desktop menu is anchored to the open button and flips', () => {
   expect(menu).toContain('inset: anchor(bottom) auto auto anchor(left);');
   expect(menu).toContain('margin: var(--space-4) 0;');
   expect(menu).toContain(
-    'position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;',
+    'position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --chat-menu-at-the-foot, --chat-menu-at-the-foot-to-the-left;',
+  );
+  // A low window has no room for the menu above or below the button of a row in the middle.
+  expect(stylesheet).toContain(
+    '@position-try --chat-menu-at-the-foot { inset: auto auto 0 anchor(left); }',
+  );
+  // With large text it is wider than the room to the right of the button.
+  expect(stylesheet).toContain(
+    '@position-try --chat-menu-at-the-foot-to-the-left { inset: auto anchor(right) 0 auto; }',
   );
   const look = declared('.chat-menu', desktopRules);
   expect(look).toContain('width: 15rem;');
@@ -123,4 +131,29 @@ test("the act's focus ring stands clear of the name, and the mark of a cut name 
   expect(name).toContain('width: fit-content;');
   expect(name).not.toContain('text-align');
   expect(declared('.chat-menu-act')).toContain('margin-top: var(--space-4);');
+});
+
+test('Delete is 25 px from the act above it', () => {
+  // The line's margins and the 4 px above an act fold into the larger one: 12, the line and 12.
+  const line = declared('.chat-menu-line');
+  expect(line).toContain('margin: var(--space-12) 0;');
+  expect(line).toContain('border: 0;');
+  expect(line).toContain('border-top: 1px solid var(--color-line);');
+  expect(declared('.chat-menu-act')).toContain('display: block;');
+  expect(declared('.chat-menu-act')).toContain('color: var(--color-text);');
+});
+
+test('a disabled menu button does not light up', () => {
+  const [usual = '', hovered = ''] = phoneRules.split('@media (hover: hover)');
+  expect(usual).not.toContain('aria-disabled');
+  const disabledHover = declared('.chat-menu-button[aria-disabled="true"]:hover', hovered);
+  expect(disabledHover).toContain('background: transparent;');
+  expect(disabledHover).toContain('color: var(--color-text-muted);');
+  // As strong as the pressed rule, so it has to come after it.
+  const disabled = '.chat-menu-button[aria-disabled="true"] {';
+  expect(declared(disabled.slice(0, -2))).toContain('background: transparent;');
+  expect(declared(disabled.slice(0, -2))).toContain('cursor: default;');
+  expect(phoneRules.indexOf(disabled)).toBeGreaterThan(
+    phoneRules.indexOf('.chat-menu-button:active'),
+  );
 });

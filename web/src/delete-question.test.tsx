@@ -1,0 +1,550 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { type ComponentProps, StrictMode, useState } from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { DeleteQuestion } from './delete-question.tsx';
+
+type QuestionProps = ComponentProps<typeof DeleteQuestion>;
+
+const onDelete = vi.fn();
+const onKeep = vi.fn();
+
+// The dialog remembers its last change from one test to the next. A browser's clock never goes back,
+// so each test starts later than any one before it ended.
+const LONGER_THAN_A_TEST = 60_000;
+let testCount = 0;
+// Where Delete stands on the screen. jsdom has no layout.
+let deleteTop = 0;
+
+// jsdom has no modal dialog: these do what the browser does that the question relies on.
+beforeEach(() => {
+  vi.useFakeTimers();
+  testCount += 1;
+  vi.advanceTimersByTime(testCount * LONGER_THAN_A_TEST);
+  deleteTop = 500;
+  HTMLDialogElement.prototype.showModal = function show() {
+    this.open = true;
+    this.querySelector('button')?.focus();
+  };
+  HTMLDialogElement.prototype.close = function hide() {
+    if (!this.open) return;
+    this.open = false;
+    setTimeout(() => this.dispatchEvent(new Event('close')));
+  };
+  // What stands in a closed dialog has no place yet.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const isHidden = this.closest('dialog')?.open === false;
+    return isHidden ? new DOMRect() : new DOMRect(200, deleteTop, 104, 48);
+  });
+});
+
+afterEach(() => {
+  // Taking the question out of the page is a change too, so it belongs on the test's clock.
+  cleanup();
+  vi.useRealTimers();
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+});
+
+type PageProps = Partial<QuestionProps> & { hasOpener?: boolean };
+
+// The question opens by a press and closes when it is told to keep the chat.
+function Page({ hasOpener = true, ...props }: PageProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      {hasOpener && (
+        <button type="button" onClick={() => setOpen(true)}>
+          Open
+        </button>
+      )}
+      <textarea aria-label="Field" />
+      <DeleteQuestion
+        open={open}
+        name="Kite plans"
+        extraSentences={[]}
+        phase="asking"
+        keepWord="Keep"
+        focusAfterClose={() => screen.queryByRole('textbox', { name: 'Field' })}
+        onDelete={onDelete}
+        onKeep={() => {
+          onKeep();
+          setOpen(false);
+        }}
+        {...props}
+      />
+    </>
+  );
+}
+
+function button(name: string) {
+  return screen.getByRole('button', { name });
+}
+
+function question() {
+  return document.querySelector('dialog') as HTMLDialogElement;
+}
+
+function pass(milliseconds: number) {
+  act(() => vi.advanceTimersByTime(milliseconds));
+}
+
+function openQuestion(props: PageProps = {}) {
+  const view = render(<Page {...props} />, { wrapper: StrictMode });
+  button('Open').focus();
+  fireEvent.click(button('Open'));
+  return view;
+}
+
+function openReady(props?: PageProps) {
+  const view = openQuestion(props);
+  pass(800);
+  return view;
+}
+
+/** What a browser sends for a finger that goes down on one element and up on another. */
+function tap(from: Element, to = from) {
+  fireEvent.pointerDown(from);
+  fireEvent.pointerUp(to);
+  fireEvent.click(to, { detail: 1 });
+}
+
+/** A key that goes down, and stays down. Enter clicks the button then, unless it is prevented. */
+function holdKey(target: Element, key: string, options: { repeat?: boolean } = {}) {
+  const isAllowed = fireEvent.keyDown(target, { key, ...options });
+  if (isAllowed && key === 'Enter') fireEvent.click(target);
+}
+
+/** A key that comes up. Space clicks the button then, unless it is prevented. */
+function releaseKey(target: Element, key: string) {
+  const isAllowed = fireEvent.keyUp(target, { key });
+  if (isAllowed && key === ' ') fireEvent.click(target);
+}
+
+function pressKey(target: Element, key: string) {
+  holdKey(target, key);
+  releaseKey(target, key);
+}
+
+// What the browser does on Escape and on a phone's Back.
+function askToClose() {
+  const isAllowed = fireEvent(question(), new Event('cancel', { cancelable: true }));
+  if (isAllowed) act(() => question().close());
+  pass(0);
+}
+
+test.each([
+  ['Kite plans', 'Delete “Kite plans”?', 'Kite plans'],
+  ['x'.repeat(80), `Delete “${'x'.repeat(80)}”?`, 'x'.repeat(80)],
+  [undefined, 'Delete this chat?', undefined],
+])('the heading names the chat or says this chat: %s', (name, heading, isolated) => {
+  openQuestion({ name });
+  const dialog = screen.getByRole('alertdialog', { name: heading });
+  const shown = within(dialog).getByRole('heading', { level: 2 });
+  expect(shown.textContent).toBe(heading);
+  // A name from right to left turns nothing around it.
+  expect(shown.querySelector('bdi')?.textContent).toBe(isolated);
+});
+
+test('the sentences are the description', () => {
+  openQuestion({
+    extraSentences: ['The reply that is running is stopped first.', 'The text goes too.'],
+  });
+  const description = document.getElementById(question().getAttribute('aria-describedby') ?? '');
+  const sentences = [...(description?.querySelectorAll('p') ?? [])];
+  expect(sentences.map((sentence) => sentence.textContent)).toEqual([
+    'Its messages, files, steps and commands are deleted for good.',
+    'The reply that is running is stopped first.',
+    'The text goes too.',
+    'Lasting facts and always allowed commands stay. What the chat cost still counts in your credit.',
+    'This cannot be undone.',
+  ]);
+  expect(sentences.at(-1)?.querySelector('svg')).not.toBeNull();
+});
+
+const STARTED = 'This chat was started on 3 January at 14:05.';
+
+test('the start of the chat stands under its name, and is described first', () => {
+  openQuestion({ startSentence: STARTED, extraSentences: ['The text goes too.'] });
+  const head = question().querySelector('.delete-question-head') as HTMLElement;
+  expect(Array.from(head.children, (part) => part.textContent)).toEqual([
+    'Delete “Kite plans”?',
+    STARTED,
+  ]);
+  const ids = question().getAttribute('aria-describedby')?.split(' ') ?? [];
+  const described = ids.map((id) => document.getElementById(id)?.textContent);
+  expect(described).toHaveLength(2);
+  expect(described[0]).toBe(STARTED);
+  expect(described[1]).toMatch(/^Its messages, files, steps and commands/);
+  expect(described[1]).not.toContain(STARTED);
+});
+
+test('without a start the name stands alone', () => {
+  openQuestion();
+  expect(question().querySelector('.delete-question-head')?.children).toHaveLength(1);
+  expect(question().getAttribute('aria-describedby')).not.toContain(' ');
+});
+
+const REPLY_STOPS = 'The reply that is running is stopped first.';
+const TEXT_GOES = 'The text goes too.';
+
+/** The sentences of this chat, each with whether it is over: not seen, with its room kept. */
+function extraSentences() {
+  const lines = question().querySelectorAll<HTMLElement>('.delete-question-extra');
+  return Array.from(lines, (line) => [line.textContent, line.dataset.over === 'true']);
+}
+
+test('a sentence that is no longer so keeps its room and Delete its place', () => {
+  // As the browser would place it: under every line there is.
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(() => {
+    const lines = question().querySelectorAll('.delete-question-top p').length;
+    return new DOMRect(200, 32 * lines, 104, 48);
+  });
+  const view = openReady({ extraSentences: [REPLY_STOPS, TEXT_GOES] });
+  view.rerender(<Page extraSentences={[TEXT_GOES]} />);
+  expect(extraSentences()).toEqual([
+    [REPLY_STOPS, true],
+    [TEXT_GOES, false],
+  ]);
+  view.rerender(<Page extraSentences={[]} />);
+  expect(extraSentences()).toEqual([
+    [REPLY_STOPS, true],
+    [TEXT_GOES, true],
+  ]);
+  // No new wait, at the change or at the press.
+  expect(button('Delete').getAttribute('aria-disabled')).toBe('false');
+  tap(button('Delete'));
+  expect(onDelete).toHaveBeenCalledTimes(1);
+
+  view.rerender(<Page extraSentences={[REPLY_STOPS]} />);
+  expect(extraSentences()).toEqual([
+    [REPLY_STOPS, false],
+    [TEXT_GOES, true],
+  ]);
+});
+
+test('a sentence that comes while the question is open is added', () => {
+  const view = openQuestion({ extraSentences: [TEXT_GOES] });
+  view.rerender(<Page extraSentences={[REPLY_STOPS, TEXT_GOES]} />);
+  expect(extraSentences()).toEqual([
+    [TEXT_GOES, false],
+    [REPLY_STOPS, false],
+  ]);
+});
+
+test('the next question starts without the sentences of the last', () => {
+  const view = openQuestion({ extraSentences: [REPLY_STOPS] });
+  pass(400);
+  view.rerender(<Page extraSentences={[]} />);
+  fireEvent.click(button('Keep'));
+  expect(question().open).toBe(false);
+  pass(400);
+  fireEvent.click(button('Open'));
+  expect(question().open).toBe(true);
+  expect(extraSentences()).toEqual([]);
+});
+
+test('children stand between the sentences and the buttons', () => {
+  openQuestion({ children: <p>Memories</p> });
+  const middle = screen.getByText('Memories').parentElement as HTMLElement;
+  expect(middle.className).toBe('delete-question-middle');
+  const isBefore = (one: Element, other: Element) =>
+    one.compareDocumentPosition(other) === Node.DOCUMENT_POSITION_FOLLOWING;
+  expect(isBefore(screen.getByText('This cannot be undone.'), middle)).toBe(true);
+  expect(isBefore(middle, button('Keep'))).toBe(true);
+  expect(isBefore(middle, screen.getByRole('alert'))).toBe(true);
+});
+
+test('children stand between the sentences and the buttons: without any the middle is empty', () => {
+  openQuestion();
+  // The stylesheet takes it away by `:empty`.
+  expect(question().querySelector('.delete-question-middle')?.childNodes).toHaveLength(0);
+});
+
+test('the focus starts on Keep and Enter keeps the chat', () => {
+  // A button in the middle comes first, and the browser would start there.
+  openReady({ children: <button type="button">Keep this memory</button> });
+  expect(document.activeElement).toBe(button('Keep'));
+  pressKey(button('Keep'), 'Enter');
+  expect(onKeep).toHaveBeenCalledTimes(1);
+  expect(onDelete).not.toHaveBeenCalled();
+  expect(question().open).toBe(false);
+});
+
+test('the focus starts on Keep and Enter keeps the chat: no ring is forced', () => {
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  openQuestion();
+  expect(focus.mock.contexts.at(-1)).toBe(button('Keep'));
+  expect(focus.mock.lastCall).toEqual([]);
+});
+
+test('no press within 800 ms deletes', () => {
+  openQuestion();
+  const early = button('Delete');
+  expect(early.getAttribute('aria-disabled')).toBe('true');
+  for (const wait of [0, 399, 1, 399]) {
+    pass(wait);
+    tap(button('Delete'));
+    pressKey(button('Delete'), 'Enter');
+    pressKey(button('Delete'), ' ');
+    fireEvent.click(button('Delete'));
+  }
+  pass(0);
+  expect(onDelete).not.toHaveBeenCalled();
+  expect(button('Delete').getAttribute('aria-disabled')).toBe('true');
+  expect(button('Delete').hasAttribute('disabled')).toBe(false);
+});
+
+test.each([
+  ['a tap', () => tap(button('Delete'))],
+  ['Enter', () => pressKey(button('Delete'), 'Enter')],
+  ['Space', () => pressKey(button('Delete'), ' ')],
+  ['the click of a screen reader', () => fireEvent.click(button('Delete'))],
+])('the first press after 800 ms deletes once: %s', (_, press) => {
+  openReady();
+  expect(button('Delete').getAttribute('aria-disabled')).toBe('false');
+  press();
+  expect(onDelete).toHaveBeenCalledTimes(1);
+  expect(onKeep).not.toHaveBeenCalled();
+});
+
+test('the first press after 800 ms deletes once: also when the question is opened again', () => {
+  openReady();
+  fireEvent.click(button('Keep'));
+  pass(400);
+  fireEvent.click(button('Open'));
+  pass(799);
+  tap(button('Delete'));
+  expect(onDelete).not.toHaveBeenCalled();
+  pass(1);
+  tap(button('Delete'));
+  expect(onDelete).toHaveBeenCalledTimes(1);
+});
+
+test('a double tap deletes once', () => {
+  openReady();
+  tap(button('Delete'));
+  tap(button('Delete'));
+  pass(300);
+  tap(button('Delete'));
+  expect(onDelete).toHaveBeenCalledTimes(1);
+});
+
+test.each(['Enter', ' '])('a held key deletes nothing: "%s"', (key) => {
+  openQuestion();
+  pass(700);
+  button('Delete').focus();
+  holdKey(button('Delete'), key);
+  for (let repeats = 0; repeats < 30; repeats += 1) {
+    pass(33);
+    holdKey(button('Delete'), key, { repeat: true });
+  }
+  releaseKey(button('Delete'), key);
+  expect(button('Delete').getAttribute('aria-disabled')).toBe('false');
+  expect(onDelete).not.toHaveBeenCalled();
+});
+
+test('a press begun before the question deletes nothing', () => {
+  render(<Page />, { wrapper: StrictMode });
+  pass(1000);
+  fireEvent.pointerDown(button('Open'));
+  fireEvent.click(button('Open'));
+  pass(5000);
+  fireEvent.pointerUp(button('Delete'));
+  fireEvent.click(button('Delete'), { detail: 1 });
+  expect(onDelete).not.toHaveBeenCalled();
+});
+
+test('a Delete that moved deletes nothing until it has stood still for 800 ms', () => {
+  openReady({ children: <p>Memories</p> });
+  deleteTop += 44;
+  tap(button('Delete'));
+  expect(onDelete).not.toHaveBeenCalled();
+  pass(800);
+  tap(button('Delete'));
+  expect(onDelete).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['Keep', () => fireEvent.click(button('Keep'))],
+  ['Escape', askToClose],
+  ['the scrim', () => fireEvent.click(question(), { clientX: 5, clientY: 5 })],
+])('closing sends nothing: %s', (_, close) => {
+  openReady();
+  close();
+  expect(question().open).toBe(false);
+  expect(document.activeElement).toBe(button('Open'));
+  pass(5000);
+  expect(onKeep).toHaveBeenCalledTimes(1);
+  expect(onDelete).not.toHaveBeenCalled();
+});
+
+test('closing sends nothing: the focus goes where it is told when the opener is gone', () => {
+  const { rerender } = openReady();
+  rerender(<Page hasOpener={false} />);
+  fireEvent.click(button('Keep'));
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Field' }));
+});
+
+function openDeleting() {
+  const view = openReady();
+  const pressed = button('Delete');
+  pressed.focus();
+  tap(pressed);
+  view.rerender(<Page phase="deleting" />);
+  onDelete.mockClear();
+  return { ...view, pressed };
+}
+
+test('nothing closes the question while it deletes', () => {
+  const { pressed } = openDeleting();
+  expect(button('Deleting')).toBe(pressed);
+  expect(document.activeElement).toBe(pressed);
+  for (const each of [button('Keep'), pressed]) {
+    expect(each.getAttribute('aria-disabled')).toBe('true');
+    expect(each.hasAttribute('disabled')).toBe(false);
+  }
+  pass(1000);
+  tap(button('Keep'));
+  pressKey(button('Keep'), 'Enter');
+  // A screen reader's click has no pointer and no key.
+  fireEvent.click(button('Keep'));
+  tap(pressed);
+  pressKey(pressed, 'Enter');
+  fireEvent.click(question(), { clientX: 5, clientY: 5 });
+  // Unless the key itself is stopped, Chrome closes on the second one without asking.
+  expect(fireEvent.keyDown(pressed, { key: 'Escape' })).toBe(false);
+  askToClose();
+  expect(question().open).toBe(true);
+  expect(onKeep).not.toHaveBeenCalled();
+  expect(onDelete).not.toHaveBeenCalled();
+});
+
+test('a question the browser closes while it deletes comes back', () => {
+  const { pressed, rerender } = openDeleting();
+  for (let times = 0; times < 3; times += 1) {
+    act(() => question().close());
+    expect(question().open).toBe(false);
+    pass(0);
+    expect(question().open).toBe(true);
+    expect(button('Deleting')).toBe(pressed);
+    expect(question().contains(document.activeElement)).toBe(true);
+  }
+  expect(onKeep).not.toHaveBeenCalled();
+  expect(onDelete).not.toHaveBeenCalled();
+
+  // It still closes for good once the answer is there, and the focus goes to the opener.
+  rerender(<Page phase="failed" failureSentence="Not deleted." keepWord="Close" />);
+  pass(400);
+  fireEvent.click(button('Close'));
+  expect(question().open).toBe(false);
+  expect(onKeep).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(button('Open'));
+});
+
+test('a failure stands under the buttons as an alert', () => {
+  const { rerender } = openDeleting();
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toBe('');
+  rerender(<Page phase="failed" failureSentence="Not deleted. The chat is still here." />);
+  // The same line, so that a screen reader hears what comes into it.
+  expect(screen.getByRole('alert')).toBe(alert);
+  expect(alert.textContent).toBe('Not deleted. The chat is still here.');
+  expect(alert.querySelector('svg')).not.toBeNull();
+  expect(button('Delete').compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  // While it is tried again the line is empty, and the same failure is told anew.
+  rerender(<Page phase="deleting" failureSentence="Not deleted. The chat is still here." />);
+  expect(alert.textContent).toBe('');
+});
+
+test('after a failure Delete waits 800 ms again', () => {
+  const { pressed, rerender } = openDeleting();
+  pass(5000);
+  rerender(<Page phase="failed" failureSentence="Not deleted." />);
+  expect(button('Delete')).toBe(pressed);
+  expect(document.activeElement).toBe(pressed);
+  pass(799);
+  expect(pressed.getAttribute('aria-disabled')).toBe('true');
+  tap(pressed);
+  pressKey(pressed, 'Enter');
+  expect(onDelete).not.toHaveBeenCalled();
+  pass(1);
+  tap(pressed);
+  expect(onDelete).toHaveBeenCalledTimes(1);
+});
+
+test('the left button says Close when told', () => {
+  const { rerender } = openDeleting();
+  rerender(<Page phase="failed" failureSentence="Not deleted." keepWord="Close" />);
+  expect(screen.queryByRole('button', { name: 'Keep' })).toBeNull();
+  fireEvent.click(button('Close'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+  expect(question().open).toBe(false);
+});
+
+test.each([
+  ['a finger', () => fireEvent.pointerDown(button('Keep')), 1],
+  ['Space', () => holdKey(button('Keep'), ' '), 0],
+])('a press on Keep begun while it deletes closes nothing: %s', (_, begin, detail) => {
+  const { rerender } = openDeleting();
+  pass(1000);
+  begin();
+  rerender(<Page phase="failed" failureSentence="Not deleted." keepWord="Close" />);
+  fireEvent.click(button('Close'), { detail });
+  expect(question().open).toBe(true);
+  expect(onKeep).not.toHaveBeenCalled();
+  // The next press stands for itself, also a screen reader's, which has no pointer and no key.
+  fireEvent.click(button('Close'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test('a press on Keep begun while it deletes and let go elsewhere spoils no later one', () => {
+  const { rerender } = openDeleting();
+  pass(1000);
+  fireEvent.pointerDown(button('Keep'));
+  rerender(<Page phase="failed" failureSentence="Not deleted." keepWord="Close" />);
+  tap(button('Close'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['Tab', () => fireEvent.keyDown(button('Keep'), { key: 'Tab' })],
+  ['Escape', () => fireEvent.keyDown(button('Keep'), { key: 'Escape' })],
+  ['a finger let go elsewhere', () => fireEvent.pointerDown(button('Keep'))],
+])("a screen reader's click on Close counts after %s on Keep while it deleted", (_, begin) => {
+  const { rerender } = openDeleting();
+  pass(1000);
+  begin();
+  rerender(<Page phase="failed" failureSentence="Not deleted." keepWord="Close" />);
+  fireEvent.click(button('Close'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test('a press on Keep begun while it deletes spoils none in the next question', () => {
+  const { rerender } = openDeleting();
+  pass(1000);
+  holdKey(button('Keep'), ' ');
+  rerender(<Page phase="deleting" open={false} />);
+  rerender(<Page open />);
+  pass(400);
+  fireEvent.click(button('Keep'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test('a failure is brought into view from its start, and the focus stays', () => {
+  const { pressed, rerender } = openDeleting();
+  const alert = screen.getByRole('alert');
+  question().getBoundingClientRect = () => new DOMRect(0, 16, 400, 268);
+  alert.getBoundingClientRect = () => new DOMRect(0, 316, 366, 288);
+  for (const time of ['first', 'second']) {
+    question().scrollTop = 50;
+    rerender(<Page phase="failed" failureSentence="Not deleted." />);
+    // A browser goes no further than the end, where a failure that fits is whole in sight.
+    expect(question().scrollTop, time).toBe(350);
+    expect(document.activeElement).toBe(pressed);
+    question().scrollTop = 50;
+    rerender(<Page phase="deleting" />);
+    expect(question().scrollTop).toBe(50);
+  }
+});

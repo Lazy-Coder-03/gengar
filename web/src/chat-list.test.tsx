@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { type ComponentProps, StrictMode, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ChatList, ChatListDrawer } from './chat-list.tsx';
 import { useLoadedChats } from './loaded-chats.ts';
@@ -596,10 +597,15 @@ type LiveProps = Partial<ComponentProps<typeof ChatList>> & {
 };
 
 // The list with the moves of a loaded page. "Archive it" and "Put it back" stand for the act of the
-// row's menu.
+// row's menu, "Delete it" for a delete that was answered, and "by a key" for one with a focus ring.
 function LiveList({ api, ...props }: LiveProps) {
   const loaded = useLoadedChats(api as unknown as Api, () => {});
-  const [menu, setMenu] = useState<{ opener: string; label: string; act(): void }>();
+  const [menu, setMenu] = useState<{
+    opener: string;
+    label: string;
+    act(): void;
+    remove(showedRing: boolean): void;
+  }>();
   return (
     <>
       <ChatListDrawer open={props.view !== 'archived'} onClose={() => loaded.settleMoves('chats')}>
@@ -614,14 +620,21 @@ function LiveList({ api, ...props }: LiveProps) {
           else loaded.putBack(chatId);
         },
         menuOpener: menu?.opener,
-        onOpenMenu: (chosen, opener, move) => {
+        onOpenMenu: (chosen, opener, { moveChat, tellDeleted }) => {
           if (loaded.moves[chosen.id]?.step === 'failed') loaded.settleMove(chosen.id);
           const isArchived = chosen.archivedAt !== null;
           const label = isArchived ? 'Put it back' : 'Archive it';
           setMenu({
             opener,
             label,
-            act: () => move(chosen.id, isArchived ? 'put-back' : 'archive'),
+            act: () => moveChat(chosen.id, isArchived ? 'put-back' : 'archive'),
+            remove(showedRing) {
+              flushSync(() => {
+                setMenu(undefined);
+                loaded.markDeleted(chosen.id);
+              });
+              tellDeleted(showedRing);
+            },
           });
         },
         ...props,
@@ -640,6 +653,16 @@ function LiveList({ api, ...props }: LiveProps) {
           }}
         >
           {menu.label}
+        </button>
+      )}
+      {menu && (
+        <button type="button" onClick={() => menu.remove(false)}>
+          Delete it
+        </button>
+      )}
+      {menu && (
+        <button type="button" onClick={() => menu.remove(true)}>
+          Delete it by a key
         </button>
       )}
       <button type="button" onClick={() => loaded.settleMoves(props.view ?? 'chats')}>
@@ -980,8 +1003,8 @@ test('of two lists only the pressed one speaks', async () => {
   const view = render(both({}));
   const [, second] = screen.getAllByRole('button', { name: 'Menu for Fix the gate' });
   fireEvent.click(second as HTMLElement);
-  const move = onOpenMenu.mock.calls[0]?.[2];
-  act(() => move('2', 'archive'));
+  const { moveChat } = onOpenMenu.mock.calls[0]?.[2] ?? {};
+  act(() => moveChat('2', 'archive'));
   expect(onMove).toHaveBeenCalledWith('2', 'archive');
   view.rerender(both({ 2: { act: 'archive', step: 'asking' } }));
   view.rerender(both({ 2: { act: 'archive', step: 'done' } }));
@@ -1197,4 +1220,110 @@ test('the focus in a row that leaves goes to the top of the list', async () => {
       .dispatchEvent(new MouseEvent('click', { bubbles: true })),
   );
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
+});
+
+// Deleted from a row
+
+async function deleteFrom(name: string, how = 'Delete it') {
+  await press(menuOf(name));
+  await press(screen.getByRole('button', { name: how }));
+}
+
+test('the list says Chat deleted', async () => {
+  await renderLive();
+  await deleteFrom('Fix the gate');
+  expect(said()).toBe('Chat deleted');
+  waitForUndo();
+  // It is not read out again as the next menu closes.
+  await press(menuOf('A soup for six'));
+  await press(screen.getByRole('button', { name: 'Close it' }));
+  expect(said()).toBe('');
+});
+
+test('the focus follows a deleted row', async () => {
+  await renderLive();
+  await deleteFrom('Fix the gate');
+  expect(rowOf('Fix the gate').hasAttribute('inert')).toBe(true);
+  expect(document.activeElement).toBe(menuOf('A soup for six'));
+  waitForUndo();
+  expect(screen.queryByText('Fix the gate')).toBeNull();
+});
+
+test('the focus after the last row goes to the one before, and then to New chat', async () => {
+  await renderLive();
+  await deleteFrom('A soup for six');
+  expect(document.activeElement).toBe(menuOf('Fix the gate'));
+  waitForUndo();
+  await deleteFrom('Plan the garden');
+  waitForUndo();
+  await deleteFrom('Fix the gate');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New chat' }));
+});
+
+test('the focus passes over a row without a menu', async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0);
+  waitForUndo();
+  await deleteFrom('Plan the garden');
+  expect(document.activeElement).toBe(menuOf('A soup for six'));
+});
+
+test('the focus follows a row that had left before its chat was deleted here', async () => {
+  const { api } = await renderLive();
+  await press(menuOf('Fix the gate'));
+  // Another tab has deleted the chat.
+  api.listChats.mockResolvedValue({ ok: true, value: [soup, garden] });
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  waitForRowsToClose();
+  expect(screen.queryByText('Fix the gate')).toBeNull();
+  await press(screen.getByRole('button', { name: 'Delete it' }));
+  expect(document.activeElement).toBe(menuOf('A soup for six'));
+});
+
+test('the focus goes to Back when the Archived view is empty', async () => {
+  await renderArchive();
+  await deleteFrom('Fix the gate');
+  expect(document.activeElement).toBe(menuOf('A soup for six'));
+  waitForUndo();
+  await deleteFrom('A soup for six');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
+  waitForRowsToClose();
+  expect(screen.getByText(/No archived chats/)).toBeDefined();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back' }));
+});
+
+test.each([
+  ['no ring after a tap on Delete', 'Delete it', false],
+  ['a ring after Delete by a key', 'Delete it by a key', true],
+])('%s', async (_, how, focusVisible) => {
+  await renderLive();
+  await press(menuOf('Fix the gate'));
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  await press(screen.getByRole('button', { name: how }));
+  expect(focus.mock.contexts.at(-1)).toBe(menuOf('A soup for six'));
+  expect(focus.mock.lastCall).toEqual([{ focusVisible }]);
+  focus.mockRestore();
+});
+
+test('a tap on the row that moved up opens nothing', async () => {
+  const onOpenChat = vi.fn();
+  await renderLive({ onOpenChat });
+  await deleteFrom('Fix the gate');
+  act(() => vi.advanceTimersByTime(399));
+  await press(screen.getByRole('link', { name: /soup/ }));
+  await press(menuOf('A soup for six'));
+  expect(onOpenChat).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Delete it' })).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  await press(screen.getByRole('link', { name: /soup/ }));
+  expect(onOpenChat.mock.calls).toEqual([['3']]);
+});
+
+test('an Undo row has no menu and so no Delete', async () => {
+  const { answer } = await renderLive();
+  await archive('Fix the gate');
+  await answer(0);
+  expect(undoIn('Fix the gate')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Menu for Fix the gate' })).toBeNull();
 });

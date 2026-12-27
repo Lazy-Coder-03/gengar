@@ -76,10 +76,12 @@ function setUp(strict = false) {
   const putBack = (chatId: string) => act(() => result.current.putBack(chatId));
   const settleMoves = (view: 'chats' | 'archived') => act(() => result.current.settleMoves(view));
   const settleMove = (chatId: string) => act(() => result.current.settleMove(chatId));
+  const markDeleted = (chatId: string) => act(() => result.current.markDeleted(chatId));
   const requests = { listChats, archiveChat, unarchiveChat };
   const releaseFailedMove = (chatId: string) => act(() => result.current.releaseFailedMove(chatId));
   const presses = { reload, archive, putBack, settleMoves, settleMove, releaseFailedMove };
-  return { ...requests, ...presses, onLoginEnded, answer, answerMove, result, unmount };
+  const calls = { ...requests, ...presses, markDeleted, onLoginEnded };
+  return { ...calls, answer, answerMove, result, unmount };
 }
 
 test('it loads at once', () => {
@@ -270,6 +272,29 @@ test('a list whose answer never comes is asked for anew when the page is seen ag
   see('visible');
   await answer(1, loaded(garden));
   expect(result.current).toMatchObject({ status: 'loaded', chats: [garden] });
+});
+
+test('it counts the lists it has read, and nothing else', async () => {
+  const { answer, answerMove, reload, archive, markDeleted, result } = setUp();
+  expect(result.current.listsRead).toBe(0);
+  await answer(0, loaded(garden, gate));
+  expect(result.current.listsRead).toBe(1);
+  archive('1');
+  await answerMove(0, done);
+  markDeleted('2');
+  expect(result.current.listsRead).toBe(1);
+
+  reload();
+  await answer(1, lost);
+  expect(result.current.listsRead).toBe(1);
+  reload();
+  reload();
+  // Dropped, because a later one was asked for.
+  await answer(2, loaded(garden));
+  expect(result.current.listsRead).toBe(1);
+  // The same chats again are still another list.
+  await answer(3, loaded(garden));
+  expect(result.current.listsRead).toBe(2);
 });
 
 test('a page that is gone reads nothing', () => {
@@ -652,6 +677,108 @@ test('settling one chat that is gone takes only that one away', async () => {
   expect(result.current.moves).toEqual({ 2: { act: 'archive', step: 'gone' } });
 });
 
+test('a 404 from something in front of the server is a failed move', async () => {
+  const { answer, answerMove, archive, settleMoves, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  const notFound = refused(404, 'The server answered 404');
+  await answerMove(0, notFound);
+  const failure = { kind: 'refused', status: 404, sentence: 'The server answered 404' };
+  expect(result.current.moves).toEqual({ 1: { act: 'archive', step: 'failed', failure } });
+  await answer(1, lost);
+  settleMoves('chats');
+  expect(result.current.chats).toEqual([garden, gate]);
+});
+
+test('a deleted chat leaves the list', async () => {
+  const { answer, markDeleted, listChats, result } = setUp();
+  await answer(0, loaded(garden, gate, archived(shed)));
+  markDeleted('1');
+  expect(result.current).toMatchObject({ chats: [gate], archivedChats: [archived(shed)] });
+  markDeleted('3');
+  expect(result.current).toMatchObject({ chats: [gate], archivedChats: [] });
+  markDeleted('9');
+  expect(result.current).toMatchObject({ status: 'loaded', chats: [gate], archivedChats: [] });
+  expect(listChats).toHaveBeenCalledTimes(1);
+});
+
+test('a deleted chat takes its Undo and its failure with it', async () => {
+  const { answer, answerMove, archive, putBack, reload, markDeleted, result } = setUp();
+  const hinges = archived(chat('4', 'Oil the hinges'));
+  await answer(0, loaded(garden, gate, archived(shed), hinges));
+  archive('1');
+  archive('2');
+  putBack('3');
+  putBack('4');
+  await answerMove(0, done);
+  await answerMove(1, lost);
+  await answerMove(2, noSuchChat);
+  await answer(2, loaded(archived(garden), gate, hinges));
+  const steps = Object.values(result.current.moves).map(({ step }) => step);
+  expect(steps).toEqual(['done', 'failed', 'gone', 'asking']);
+
+  for (const chatId of ['1', '2', '3', '4']) {
+    markDeleted(chatId);
+    expect(result.current.moves[chatId]).toBeUndefined();
+  }
+  expect(result.current).toMatchObject({ chats: [], archivedChats: [], moves: {} });
+  // A read that lacks a chat keeps it while it has a move. No deleted chat may still have one.
+  reload();
+  await answer(3, loaded());
+  expect(result.current).toMatchObject({ chats: [], archivedChats: [], moves: {} });
+});
+
+test('an older list brings no deleted chat back', async () => {
+  const { answer, reload, markDeleted, listChats, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  reload();
+  markDeleted('1');
+  expect(listChats).toHaveBeenCalledTimes(3);
+  await answer(1, loaded(garden, gate));
+  expect(result.current.chats).toEqual([gate]);
+
+  // What the dropped list was asked for is still wanted.
+  await answer(2, loaded(gate, shed));
+  expect(result.current.chats).toEqual([gate, shed]);
+});
+
+test('a chat deleted before the first list came is not in it', async () => {
+  const { answer, markDeleted, result } = setUp();
+  markDeleted('1');
+  await answer(0, loaded(garden, gate));
+  expect(result.current).toMatchObject({ status: 'loading', chats: [] });
+  await answer(1, loaded(gate));
+  expect(result.current).toMatchObject({ status: 'loaded', chats: [gate] });
+});
+
+test.each([
+  ['done', done],
+  ['lost', lost],
+  ['gone', noSuchChat],
+])('a move answered after the delete changes nothing: %s', async (_name, moveAnswer) => {
+  const { answer, answerMove, archive, reload, markDeleted, listChats, result } = setUp();
+  await answer(0, loaded(garden, gate));
+  archive('1');
+  reload();
+  await answer(1, lost);
+  markDeleted('1');
+  expect(result.current.refreshFailed).toBe(true);
+  await answerMove(0, moveAnswer);
+  expect(result.current).toMatchObject({ chats: [gate], archivedChats: [], moves: {} });
+  // The line about the failed read stays until somebody asks for the list.
+  expect(result.current.refreshFailed).toBe(true);
+  expect(listChats).toHaveBeenCalledTimes(2);
+});
+
+test('an ended login is told also by a move answered after the delete', async () => {
+  const { answer, answerMove, archive, markDeleted, onLoginEnded } = setUp();
+  await answer(0, loaded(garden));
+  archive('1');
+  markDeleted('1');
+  await answerMove(0, loginEnded);
+  expect(onLoginEnded).toHaveBeenCalledTimes(1);
+});
+
 /** The same numbers for the same seed (mulberry32). */
 function randomNumbers(seed: number) {
   let state = seed;
@@ -722,6 +849,7 @@ async function playInRandomOrder(seed: number, elsewhere: boolean) {
   const server = setUpServer();
   const { chats, onItsWay } = server;
   const late: RequestOnItsWay[] = [];
+  const deletedHere = new Set<string>();
   const { result, unmount } = renderHook(() => useLoadedChats(server.api, () => {}));
   const note = `seed ${seed}`;
 
@@ -750,9 +878,18 @@ async function playInRandomOrder(seed: number, elsewhere: boolean) {
     see('visible');
   }
 
+  function deleteHere(chatId: string) {
+    chats.delete(chatId);
+    deletedHere.add(chatId);
+    result.current.markDeleted(chatId);
+  }
+
   function doSomething() {
     const chatId = String(1 + random(4));
     const choice = random(elsewhere ? 17 : 15);
+    // Nothing on the page names a deleted chat any more.
+    if (deletedHere.has(chatId)) return;
+    if (random(20) === 0) return deleteHere(chatId);
     if (choice < 2) result.current.archive(chatId);
     else if (choice < 4) result.current.putBack(chatId);
     else if (choice < 5) result.current.reload();
@@ -785,7 +922,14 @@ async function playInRandomOrder(seed: number, elsewhere: boolean) {
     const { main, archive } = listsNow();
     const { moves } = result.current;
 
-    const asked = onItsWay.filter(({ kind }) => kind === 'move').map(({ chatId }) => chatId);
+    const listed = [...main, ...archive, ...Object.keys(moves)];
+    expect(
+      listed.filter((chatId) => deletedHere.has(chatId)),
+      note,
+    ).toEqual([]);
+
+    const onTheirWay = onItsWay.filter(({ kind }) => kind === 'move').map(({ chatId }) => chatId);
+    const asked = onTheirWay.filter((chatId) => chatId && !deletedHere.has(chatId));
     const asking = Object.keys(moves).filter((chatId) => moves[chatId]?.step === 'asking');
     expect(asked.toSorted(), note).toEqual(asking.toSorted());
     // A chat with a move stays in the list it was in, and no chat is in both.

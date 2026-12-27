@@ -16,6 +16,7 @@ const SENDING_WORD_MILLISECONDS = 200;
 // As long as the motion token `feedback`.
 const NOTICE_CLOSES_MILLISECONDS = 180;
 const PLACEHOLDER = 'Write a message';
+const TAKES_NOTHING = 'Nothing can be sent here';
 
 type LedgeProps = {
   chatKey: string;
@@ -25,16 +26,20 @@ type LedgeProps = {
   connectionLost: boolean;
   canSend: boolean;
   notice: Notice | undefined;
+  // The chat is gone: nothing can be written or sent, and no notice is shown.
+  takesNothing?: boolean;
   onSend(): void;
   onStop(): void;
 };
 
 // The message box: the field, its notice and the one button. Its edge shows whether a reply runs.
 export function Ledge(props: LedgeProps) {
-  const { text, phase, notice } = props;
+  const { text, phase, takesNothing = false } = props;
+  const notice = takesNothing ? undefined : props.notice;
+  const placeholder = takesNothing ? TAKES_NOTHING : PLACEHOLDER;
   const fieldId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
-  const ready = phase === 'idle' && props.canSend && text.trim() !== '';
+  const ready = phase === 'idle' && props.canSend && !takesNothing && text.trim() !== '';
   const canPress = phase === 'running' || ready;
   const isStopButton = phase === 'running' || phase === 'stopping';
   const ignoresPresses = useIgnoredAfterChange(isStopButton);
@@ -106,15 +111,15 @@ export function Ledge(props: LedgeProps) {
           </label>
           {/* The copy of the text behind the field is what makes the field grow with it, and with
               the placeholder too, which wraps when the text size is large. */}
-          <div className="ledge-grow" data-text={text || PLACEHOLDER}>
+          <div className="ledge-grow" data-text={text || placeholder}>
             <textarea
               ref={field}
               id={fieldId}
               className="ledge-field"
               rows={1}
-              placeholder={PLACEHOLDER}
+              placeholder={placeholder}
               value={text}
-              readOnly={phase === 'sending'}
+              readOnly={phase === 'sending' || takesNothing}
               onChange={(event) => props.onTextChange(event.target.value)}
               onKeyDown={pressKey}
             />

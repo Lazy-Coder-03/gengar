@@ -1,3 +1,4 @@
+import { formattedDate } from './formatted-date.ts';
 import type { Command, ShownMessage, ToolCall } from './types.ts';
 
 /** What stands in the reply for a command. Only one that is `waiting` may offer Allow and Deny. */
@@ -14,17 +15,31 @@ export function waitingCommands(messages: ShownMessage[]): Command[] {
   return commands.filter((command) => cardKind(command) === 'waiting');
 }
 
-type AllowInput = { isChatBusy: boolean; hasExplanation: boolean; isCommandCut: boolean };
+/** Whether there is anything to read in a text of the server, which can be missing or blank. */
+export function hasWords(text: string | null | undefined): text is string {
+  return Boolean(text?.trim());
+}
+
+type AllowInput = {
+  isChatBusy: boolean;
+  isOtherDecisionPending: boolean;
+  hasExplanation: boolean;
+  isCommandCut: boolean;
+};
 
 /** Why Allow cannot be pressed, or nothing when it can. */
 export function allowBlockedSentence(input: AllowInput): string | undefined {
   if (input.isChatBusy) return 'You can allow it once the reply has ended.';
+  if (input.isOtherDecisionPending) {
+    return 'You can allow it once your other decision has arrived.';
+  }
   if (!input.hasExplanation) return 'You can allow it once there is an explanation.';
   if (input.isCommandCut) return 'Show the whole command before you allow it.';
   return undefined;
 }
 
-export function whyItWaits(waitsBecause: string | null): string | undefined {
+/** Why a command waits. The warning of a protected service is on the card, unless it is missing. */
+export function whyItWaits(waitsBecause: string | null, hasWarning = true): string | undefined {
   switch (waitsBecause) {
     case 'delete':
       return 'It waits because it may delete files or lose work. It may do more than that.';
@@ -34,7 +49,9 @@ export function whyItWaits(waitsBecause: string | null): string | undefined {
       return 'It waits because it asks for administrator rights. It may do more than that.';
     case 'asked_by_agent':
       return 'It waits because Gengar’s own check left the decision to you.';
-    case 'protected_service': // the card's warning says it
+    case 'protected_service':
+      if (!hasWarning) return 'It waits for your decision.';
+      return 'It waits because of the warning below. It may do more than that.';
     case null:
       return undefined;
     default:
@@ -42,8 +59,29 @@ export function whyItWaits(waitsBecause: string | null): string | undefined {
   }
 }
 
+// As many as a waiting card shows before it cuts the command.
+const LINES_SHOWN = 12;
+// One line can be as long as the whole command, most of it blanks.
+const CHARACTERS_UNMENTIONED = 500;
+
+/**
+ * Said beside the buttons of a long command: they can stand far below its first lines, and once it
+ * is shown whole nothing else there tells its length. Characters are code points, so a blank counts
+ * and an emoji made of several counts more than one. A line break is none.
+ */
+export function longCommandSentence(command: string): string | undefined {
+  const lines = command.replace(/\n$/, '').split('\n').length;
+  const characters = [...command.replaceAll('\n', '')].length;
+  const format = new Intl.NumberFormat('en-US');
+  const lengths: string[] = [];
+  if (lines > LINES_SHOWN) lengths.push(`${format.format(lines)} lines`);
+  if (characters > CHARACTERS_UNMENTIONED) lengths.push(`${format.format(characters)} characters`);
+  if (lengths.length === 0) return undefined;
+  return `The command has ${lengths.join(' and ')}.`;
+}
+
 export function timeLimit(timeout: number | null): string | undefined {
-  if (timeout === null) return undefined;
+  if (typeof timeout !== 'number') return undefined;
   if (!Number.isInteger(timeout) || timeout < 1000) return timeLimitIn('millisecond', timeout);
   if (timeout >= 120_000 && timeout % 60_000 === 0) return timeLimitIn('minute', timeout / 60_000);
   return timeLimitIn('second', timeout / 1000);
@@ -106,11 +144,7 @@ function decidedWhen(decidedAt: string | null, now: Date): string {
   // Intl throws on a time that cannot be read, which would take the whole page down.
   if (Number.isNaN(decided.getTime())) return '';
 
-  const time = formatted(decided, { hour: 'numeric', minute: '2-digit' });
+  const time = formattedDate(decided, { hour: 'numeric', minute: '2-digit' });
   if (decided.toDateString() === now.toDateString()) return ` at ${time}`;
-  return ` on ${formatted(decided, { day: 'numeric', month: 'short' })} at ${time}`;
-}
-
-function formatted(date: Date, options: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat(undefined, options).format(date);
+  return ` on ${formattedDate(decided, { day: 'numeric', month: 'short' })} at ${time}`;
 }
