@@ -33,6 +33,16 @@ working session or idleflow run.
 ## Log
 
 <!-- progress start -->
+## 2026-12-25 — The cards of commands in the chat (run 20261224-102843-steps-and-cards-page, Lazy-Coder-03)
+
+- Landed on `step-2/steps-and-cards`, three pull requests, none merged yet: the card of a waiting and of a decided command (#157, `web/src/command-card.tsx`, `web/src/decided-command.tsx`); the explanations, asked for one at a time (#158, `web/src/explanation-line.ts`); the cards in the reply, with browser tests (#164, `web/src/reply.tsx`, `browser-tests/command-card.spec.ts`). Beside the run, on `main`: a command whose marks hide its text is refused (#163, `server/src/command-gate.ts`, `web/src/command-box.tsx`).
+- Merge order: the eight of the delete page first, then #157 and #158, then #164. #163 stands alone. Merging waits for GitHub Actions (#143).
+- Checked: `npm run check` at the head of T8 passed with 3,551 tests, and at the head of #163 with 2,927. `browser-tests/command-card.spec.ts` passed in the installed Chrome on this machine, 12 of 12; GitHub has not run it.
+- Not tried: a real screen reader, Safari, a real phone, the real model.
+- Not live, and commands stay off until #96, which needs #163 and #164 first. Ticked: nothing. "Command approval" is done when #96 is merged and live.
+- Left open: #153, #155, #156, #161.
+- Next: merge once #143 is settled; #96; step lines, markers, the waiting strip and the always allowed list; then #116; then #111 to #115.
+
 ## 2026-12-25 — Delete chats, the page (run 2 of 2 for #110) (run 20261224-211121-delete-page, Lazy-Coder-03)
 
 - Landed on `step-2/steps-and-cards`, eight pull requests, none merged yet: the delete question with its press guard (#146, `web/src/delete-question.tsx`); the server's answer to a delete, read by the page (#144, `web/src/api.ts`, `web/src/use-chat-deletion.ts`); a chat that is gone, said in every tab, with no unsent text kept (#145, `web/src/use-chat.ts`, `web/src/messages.tsx`); the list, the menu and the address take a delete (#147, `web/src/chat-menu.tsx`, `web/src/loaded-chats.ts`); another tab's delete reaches the open chat and its moves (#149, `web/src/app.tsx`); Delete in the menu of the open chat, with the fix of #148 (#150, `web/src/app.tsx`, `web/src/chat-menu.tsx`), and #151; Delete from a row of the chat list (#152, `web/src/chat-list.tsx`, `web/src/chat-list-rows.tsx`).
