@@ -936,3 +936,22 @@ test('a message put back twice is told twice', async () => {
   await press(editAgainButton());
   expect(statusLine()).toBe('The message is in the box again.');
 });
+
+test('a failed reply that answers no message has no button', async () => {
+  await openAfterFailure();
+  const failed = { id: '11', role: 'assistant', status: 'failed' };
+  messages['1']?.push(message('', failed as Partial<ChatMessage>));
+  await openPage('/chats/1');
+  expect(screen.getAllByRole('alert')).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: 'Edit and send again' })).toBeNull();
+});
+
+test('Edit and send again takes the place of the ended login', async () => {
+  await openAfterFailure();
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await choose('1.txt');
+  await upload(0).answer(loginEnded);
+  expect(noticeText()).toBe('Your login has ended.');
+  await press(editAgainButton());
+  expect(noticeText()).toBe(NOT_EMPTY);
+});

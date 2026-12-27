@@ -1790,6 +1790,7 @@ test('no message can be edited again while one is on its way', async () => {
 test('no message can be edited again while it is not known whether the chat was cleared', async () => {
   const { chat } = await afterFailure();
   await press(() => chat.now.clear());
+  expect(chat.now).toMatchObject({ phase: 'sending', canEditAgain: false });
   await server.clearChat.answer(noConnection);
   expect(chat.now).toMatchObject({ isActUnknown: true, canEditAgain: false });
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'first'), reply('2', 'failed')]));
@@ -2041,6 +2042,23 @@ test('a first message that the new chat still holds is put back and outlasts a r
   await server.readChat.answer(ok(found));
   expect(anew.now.text).toBe('Leeks?');
   expect(createDrafts().read('new')).toEqual({ text: '' });
+});
+
+test('a message put back leaves the same words of the new chat alone', async () => {
+  createDrafts().write('new', { text: 'Leeks?' });
+  const { chat } = await afterFailure();
+  await editAgain(chat);
+  expect(createDrafts().read('new').text).toBe('Leeks?');
+});
+
+test('a message put back takes an older notice away', async () => {
+  const chat = await removedAfterTry('never');
+  await chat.send();
+  await server.readChat.answer(ok(arrived));
+  await server.readChat.answer(ok([...arrived, reply('2', 'failed')]));
+  expect(chat.now.notice).toEqual({ text: HAD_ARRIVED });
+  await editAgain(chat);
+  expect(chat.now).toMatchObject({ text: 'Leeks?', notice: undefined });
 });
 
 test('nothing is put in the box of a chat that is gone', async () => {
