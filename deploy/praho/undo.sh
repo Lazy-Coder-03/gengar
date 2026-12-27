@@ -96,9 +96,14 @@ undo_everything() {
 }
 
 main() {
+  local key_problem
   need_root
   cd /
   if [[ $only_helper == yes ]]; then
+    key_problem=$(secret_file_problem "$key_file")
+    if [[ -n $key_problem ]] && systemctl is-active --quiet gengar; then
+      fail "the service would not start again after its restart: $key_problem"
+    fi
     remove_helper
   else
     undo_everything
