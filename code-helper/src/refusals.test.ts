@@ -60,6 +60,11 @@ test('an error is named by its code, else by its name', () => {
   expect(errorKind(new TypeError(message))).toBe('TypeError');
 });
 
+// Its code is an old number, 23 for a timeout, which says nothing in a log.
+test.each(['TimeoutError', 'AbortError'])('a DOMException is named %s, not by its code', (name) => {
+  expect(errorKind(new DOMException('not-a-real-login-1', name))).toBe(name);
+});
+
 test('a code that is not a code is passed over', () => {
   const message = 'not-a-real-login-1';
   for (const code of [undefined, null, { message }, [message]]) {

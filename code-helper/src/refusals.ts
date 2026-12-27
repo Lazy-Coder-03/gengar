@@ -32,6 +32,8 @@ export const refusal: Refusal = (kind, extra = {}) => {
 /** What a log line may say of an error. Its message can hold a login, a path or git's output. */
 export function errorKind(error: unknown): string {
   if (!(error instanceof Error)) return 'unknown error';
+  // A timeout or an abort. Its code is an old number that says less than its name.
+  if (error instanceof DOMException) return error.name;
   const code = 'code' in error ? error.code : undefined;
   return typeof code === 'string' || typeof code === 'number' ? String(code) : error.name;
 }
