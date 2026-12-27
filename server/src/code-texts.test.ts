@@ -236,6 +236,16 @@ describe('what was left out', () => {
     expect(text).toContain('More files may have changed, and the others cannot be asked for.');
   });
 
+  test('each file that is shown says that its patch was cut, also with hardly any room', () => {
+    const answer = { ...commit, files: largestFiles };
+    for (let limit = 1_000; limit < 8_000; limit += 100) {
+      const text = textOf('commit', answer, limit).split('Changed files')[1] ?? '';
+      const files = text.match(/^- src\/file-\d+\.ts .*$/gm) ?? [];
+      expect(files.length).toBeGreaterThan(0);
+      expect(text.match(/^ {2}\[cut\]$/gm)).toHaveLength(files.length);
+    }
+  });
+
   test('short patches stay whole beside a long one', () => {
     const files = [fileWith('long.ts', '+'.repeat(8_000)), fileWith('short.ts', '+short')];
     const text = textOf('commit', { ...commit, files }, 1_500);
