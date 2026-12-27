@@ -432,7 +432,8 @@ for (const { width, isTextDoubled = false, height } of [
 ]) {
   const name = `${width ?? 'the usual'} px${isTextDoubled ? ' with doubled text' : ''}`;
   test(`the strip has one height for a width: ${name}`, async ({ page }) => {
-    if (width) await page.setViewportSize({ width, height: 740 });
+    // With doubled text and wide letters a view of 740 is a low one, which has no strip.
+    if (width) await page.setViewportSize({ width, height: 1000 });
     await openLongChatWithWaitingCommand(page);
     if (isTextDoubled) await doubleText(page);
     const heightNow = async () => (await strip(page).boundingBox())?.height;
@@ -748,7 +749,9 @@ for (const { low, isTextDoubled, hasNotice } of [
 ]) {
   const name = `${low.width} by ${low.height}${isTextDoubled ? ' with doubled text' : ''}`;
   test(`a low view keeps its list and has no strip: ${name}`, async ({ page }) => {
-    await page.setViewportSize({ ...low, height: 1000 });
+    // High enough for the strip, also with doubled text and wide letters.
+    const high = { ...low, height: 1200 };
+    await page.setViewportSize(high);
     const server = await openChatWithCommand(page, { explanation: EXPLANATION });
     server.textBefore = LONG_TEXT;
     if (hasNotice) server.archivedAt = COMMAND.createdAt;
@@ -766,9 +769,12 @@ for (const { low, isTextDoubled, hasNotice } of [
     expect(await placeOf(read)).toEqual(place);
     expect((await messageList(page).boundingBox())?.height).toBeGreaterThanOrEqual(100);
     await expect(latest(page)).toBeVisible();
-    const floating = await placeOf(latest(page));
-    expect(floating.bottom).toBeLessThan((await placeOf(messageList(page))).bottom);
-    await page.setViewportSize({ ...low, height: 1000 });
+    // The two are read one after the other, and the view may still be changing its height.
+    await expect(async () => {
+      const floating = await placeOf(latest(page));
+      expect(floating.bottom).toBeLessThan((await placeOf(messageList(page))).bottom);
+    }).toPass({ timeout: 2_000 });
+    await page.setViewportSize(high);
     await expect(strip(page)).toBeVisible();
     expect(await placeOf(read)).toEqual(place);
     await scrollUpFromEnd(page, 30);
