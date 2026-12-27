@@ -1,6 +1,15 @@
-import { type ComponentProps, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
-import { useArchivedNotice, useMovesUnderWay } from './archived-notice.ts';
+import { focusMessageList, useArchivedNotice, useMovesUnderWay } from './archived-notice.ts';
 import { useChatAddress } from './chat-address.ts';
 import { ChatList, ChatListDrawer } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton } from './chat-menu.tsx';
@@ -53,7 +62,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const login = useEndedLogin();
   const { hideNotice } = login;
   const { chatId, openChat, openNewChat, replaceWithChat, forgetLastChat } = useChatAddress();
-  const list = useLoadedChats(api, login.handleEnded);
+  const { listApi, listsReadRef } = useCountedLists(api);
+  const list = useLoadedChats(listApi, login.handleEnded);
   const chat = useChat(chatId, {
     api,
     openReplyStream,
@@ -66,11 +76,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onChatListChanged: list.reload,
     onLoginEnded: login.handleEnded,
   });
-  const { settleMove } = list;
-  const statusLine = useStatusLine(chat.chatKey, chat.announcement);
+  const { settleMove, reload: reloadChats } = list;
+  const { isGone } = chat;
+  const isCovered = isDrawerOpen || menu?.isOpen === true;
+  const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
+  const statusLine = useStatusLine(chat.chatKey, announcement);
   // The message box shows one notice, and these come before the archived one.
   const otherNotice = login.notice ?? chat.notice;
-  const pageMoves = useMovesUnderWay(chatId, list, statusLine, otherNotice !== undefined);
+  const isOtherNoticeShown = otherNotice !== undefined;
+  const pageMoves = useMovesUnderWay(chatId, list, statusLine, isOtherNoticeShown);
   const archivedNotice = useArchivedNotice(
     chatId,
     list,
@@ -85,8 +99,17 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     isDrawerOpen,
     chatId,
     begunInList,
-    isOtherNoticeShown: otherNotice !== undefined,
+    isOtherNoticeShown,
   });
+
+  const isNoticeUnheard = isOtherNoticeShown || isCovered;
+  useDeletedElsewhere(chatId, chat, list, listsReadRef, begunInList, isNoticeUnheard);
+  const isGoneSaidByPage = isGone && chat.announcement !== '';
+  const spokenByPage = useMemo(() => {
+    if (chatId === undefined || !isGoneSaidByPage) return pageMoves.underWay;
+    // The page says that this chat is gone, so a list does not say it of a press made there.
+    return new Map<string, unknown>(pageMoves.underWay).set(chatId, undefined);
+  }, [chatId, isGoneSaidByPage, pageMoves.underWay]);
 
   // On a phone the keyboard would cover a reply that is being read.
   useEffect(() => {
@@ -108,8 +131,33 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }, [closeMenu, hideNotice, settleOnLeavingChat, isDrawerOpen, takeOverFromList]);
 
   useEffect(() => {
-    if (chat.isGone) forgetLastChat();
-  }, [chat.isGone, forgetLastChat]);
+    if (isGone) forgetLastChat();
+  }, [isGone, forgetLastChat]);
+
+  // A gone chat that is not announced leaves the line as it was, which may still point to its Undo.
+  const { say } = statusLine;
+  useEffect(() => {
+    if (isGone && !isGoneSaidByPage) say('');
+  }, [isGone, isGoneSaidByPage, say]);
+
+  // The list may still have the chat's row.
+  useEffect(() => {
+    if (isGone) reloadChats();
+  }, [isGone, reloadChats]);
+
+  useEffect(() => {
+    if (!isGone) return;
+    setMenu((before) => {
+      const isOfThisChat = before !== undefined && before.chat.id === chatId;
+      return isOfThisChat ? { ...before, isOpen: false } : before;
+    });
+  }, [isGone, chatId]);
+
+  const barFocusRef = useRef<BarFocus>(undefined);
+  useEffect(() => {
+    const lost = barFocusRef.current;
+    if (isGone && lost) focusMessageList(lost.showedRing);
+  }, [isGone]);
 
   // Whatever asks the server again hides the notice of an ended login. A login that is still refused
   // brings it back.
@@ -252,7 +300,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }
 
   // An archived chat is in no row of the main list, but it still opens by its address.
-  const listedChat = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
+  const listedNow = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
+  const listedChat = useLastListed(chatId, listedNow);
   // Until the list has the chat, its first message names it.
   const firstMessage = chat.messages.find(({ role }) => role === 'user');
   const namedBy = listedChat ?? { title: null, firstWords: firstWordsOf(firstMessage?.text ?? '') };
@@ -269,7 +318,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       refreshFailed={list.refreshFailed && !login.isReloading}
       openChatId={chatId}
       moves={list.moves}
-      spokenByPage={pageMoves.underWay}
+      spokenByPage={spokenByPage}
       isReloading={login.isReloading}
       menuOpener={menu?.isOpen ? menu.opener : undefined}
       onMove={moveFromList}
@@ -290,7 +339,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         menuButton={
           chatId !== undefined &&
           !chat.isGone && (
-            <ChatMenuButton
+            <BarMenuButton
+              focusRef={barFocusRef}
               label="Menu for this chat"
               isOpen={menu?.isOpen === true && menu.opener === BAR}
               onOpen={() => openBarMenu(chatId)}
@@ -333,6 +383,26 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       )}
     </>
   );
+}
+
+type BarFocus = { showedRing: boolean } | undefined;
+
+type BarMenuButtonProps = ComponentProps<typeof ChatMenuButton> & {
+  focusRef: RefObject<BarFocus>;
+};
+
+/** A gone chat takes this button away. What it had of the focus is kept, to give to the messages. */
+function BarMenuButton({ focusRef, ...button }: BarMenuButtonProps) {
+  // React runs what this returns while the button is still in the page.
+  useLayoutEffect(() => {
+    return () => {
+      const focused = document.activeElement;
+      focusRef.current = undefined;
+      if (!focused?.matches('.frame-bar .chat-menu-button')) return;
+      focusRef.current = { showedRing: focused.matches(':focus-visible') };
+    };
+  }, [focusRef]);
+  return <ChatMenuButton {...button} />;
 }
 
 type ReplyProps = {
@@ -448,6 +518,61 @@ function useSettledRows(list: ReturnType<typeof useLoadedChats>, page: PageState
   return { settleViewLeft, settleShownView, settleOnLeavingChat };
 }
 
+/** Counts the lists that were read. A move changes the list on screen too, and proves no new one. */
+function useCountedLists(api: Api) {
+  const listsReadRef = useRef(0);
+  const listApi = useMemo<Api>(() => {
+    async function listChats() {
+      const answer = await api.listChats();
+      if (answer.ok) listsReadRef.current += 1;
+      return answer;
+    }
+    return { ...api, listChats };
+  }, [api]);
+  return { listApi, listsReadRef };
+}
+
+/**
+ * Another tab can delete the open chat. A list without it, or a move that finds it deleted, makes
+ * the page read the chat, and only the answer to that tells whether it is gone.
+ */
+function useDeletedElsewhere(
+  chatId: string | undefined,
+  { isGone, readAgain }: ReturnType<typeof useChat>,
+  { chats, archivedChats, moves, settleMove }: ReturnType<typeof useLoadedChats>,
+  listsReadRef: RefObject<number>,
+  begunInList: ReadonlySet<string>,
+  isNoticeUnheard: boolean, // another one stands there, or a menu or the drawer covers it
+) {
+  const step = chatId === undefined ? undefined : moves[chatId]?.step;
+  const seen = useRef({ chatId, step, listsRead: 0 });
+
+  useEffect(() => {
+    const before = seen.current;
+    const listsRead = listsReadRef.current;
+    seen.current = { chatId, step, listsRead };
+    if (chatId === undefined) return;
+
+    const hasMoveJustGone = step === 'gone' && before.step !== 'gone' && before.chatId === chatId;
+    if (hasMoveJustGone) {
+      // A list says how a press ended only once, and has said so of a move that was done.
+      const isToldByList = begunInList.has(chatId) && before.step !== 'done';
+      const isToldByNotice = !begunInList.has(chatId) && !isNoticeUnheard;
+      readAgain(isToldByList || isToldByNotice);
+      return;
+    }
+    if (listsRead === before.listsRead) return;
+    // A row whose move is gone stands in the list until it is settled.
+    const isListed = [...chats, ...archivedChats].some(({ id }) => id === chatId);
+    if (!isListed || step === 'gone') readAgain();
+  }, [chatId, step, chats, archivedChats, begunInList, isNoticeUnheard, readAgain, listsReadRef]);
+
+  // The word of the move has been said by now, and its row closes.
+  useEffect(() => {
+    if (isGone && chatId !== undefined && step === 'gone') settleMove(chatId);
+  }, [isGone, chatId, step, settleMove]);
+}
+
 /** The first refused request reloads the page. Only a login refused after that is told. */
 function useEndedLogin() {
   const [state, setState] = useState<'unknown' | 'reloading' | 'ended'>('unknown');
@@ -470,6 +595,27 @@ function useEndedLogin() {
     handleEnded,
     hideNotice,
   };
+}
+
+/**
+ * A page behind a menu or the drawer is not heard, so the words of a gone chat wait until the last
+ * of them has closed. After that they stand, or a drawer opened later would have them said again.
+ */
+function useHeldBackWhileCovered(words: string, isGone: boolean, isCovered: boolean) {
+  const [isLetOut, setIsLetOut] = useState(false);
+  // In an effect, because the drawer closes in one of its own, which runs before this.
+  useEffect(() => {
+    setIsLetOut((before) => isGone && (before || !isCovered));
+  }, [isGone, isCovered]);
+  return isGone && !isLetOut ? '' : words;
+}
+
+/** The open chat as a list last had it, so that its name stays until a read tells that it is gone. */
+function useLastListed(chatId: string | undefined, listedNow: ChatSummary | undefined) {
+  const [last, setLast] = useState({ chatId, chat: listedNow });
+  const hasNews = listedNow !== undefined && listedNow !== last.chat;
+  if (last.chatId !== chatId || hasNews) setLast({ chatId, chat: listedNow });
+  return last.chat;
 }
 
 /** The page has one status line. What the page says stands in it until the chat says something else. */

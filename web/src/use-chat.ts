@@ -179,6 +179,9 @@ function createChatVisit(
   let isOnScreen = false;
   let showChange = () => {};
   let runningReplyId: string | undefined;
+  // The reply that a Stop pressed here may have stopped: a refused press is forgotten, one that got
+  // no answer is kept.
+  let replyIdStoppedHere: string | undefined;
   let closeStream = () => {};
   let loadTimer: ReturnType<typeof setTimeout> | undefined;
   let takenBackTimer: ReturnType<typeof setTimeout> | undefined;
@@ -386,6 +389,8 @@ function createChatVisit(
   function showLoaded(loadedChatId: string, messages: ChatMessage[]) {
     mayMissChange = false;
     isTextClearedElsewhere = false;
+    // The chat is there, so what was told is not true.
+    isGoneTold = false;
     for (const { sendId } of messages) forgetTried(sendId);
     const arrivedSendIds = sendIdsOf(messages);
     const draftBefore = draft;
@@ -506,6 +511,8 @@ function createChatVisit(
       mayMissChange = true;
     }
     if (mayMissChange) load();
+    // A delete stops the reply before it removes the chat, so a read at once may still find it.
+    if (status === 'stopped' && replyIdStoppedHere !== replyId) loadLater();
   }
 
   function handleConnection(isConnected: boolean) {
@@ -521,9 +528,16 @@ function createChatVisit(
   async function stop() {
     const replyId = runningReplyId;
     if (screen.phase !== 'running' || replyId === undefined) return;
+    replyIdStoppedHere = replyId;
     change({ phase: 'stopping', notice: withoutStopNotice() });
     const answer = await api.stopReply(replyId);
-    if (runningReplyId !== replyId) return;
+    // A refused Stop stopped nothing. One whose answer was lost may have.
+    const isRefused = !answer.ok && answer.failure.kind !== 'no-connection';
+    if (isRefused && replyIdStoppedHere === replyId) replyIdStoppedHere = undefined;
+    if (runningReplyId !== replyId) {
+      if (isRefused) readIfStoppedElsewhere(replyId);
+      return;
+    }
 
     if (answer.ok || hasReplyEnded(answer.failure)) {
       // The stream tells the end at once, unless it is dead without having noticed.
@@ -533,6 +547,14 @@ function createChatVisit(
     change({ phase: 'running' });
     if (answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
     else change({ notice: { text: NOT_STOPPED } });
+  }
+
+  /** For a Stop that was refused only after the reply had ended. */
+  function readIfStoppedElsewhere(replyId: string) {
+    // A load during a sending would end it on the page.
+    if (!isOnScreen || screen.phase !== 'idle') return;
+    const reply = screen.messages.find(({ id }) => id === replyId);
+    if (reply?.status === 'stopped') loadLater();
   }
 
   // It says to press Stop, which is wrong once the reply has ended.
@@ -581,6 +603,8 @@ function createChatVisit(
       const isWaiting = shownCommand(commandId)?.status === 'waiting';
       endDecision(commandId, isWaiting ? stillWaitsNotice(decision, answer, false) : undefined);
       if (isOnScreen && answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
+      // The command may have gone with its chat, and only a read of the chat tells.
+      if (isNotFound(answer.failure)) readAgain();
       return;
     }
     answeredDecisions.set(commandId, { decision, answer });
@@ -1144,6 +1168,10 @@ function mayStillBeStored(answer: DecisionAnswer) {
   if (answer.ok) return false;
   const { failure } = answer;
   return failure.kind === 'no-connection' || (failure.kind === 'refused' && failure.status >= 500);
+}
+
+function isNotFound(failure: Failure) {
+  return failure.kind === 'refused' && failure.status === 404;
 }
 
 function isConflict(answer: DecisionAnswer) {
