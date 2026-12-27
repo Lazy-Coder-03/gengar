@@ -76,6 +76,7 @@ test.each([
   ['http://localhost:5001/#secret', 'http to a name of this machine'],
   ['http://127.0.0.1.secret.example', 'a host that only starts as this machine'],
   ['ftp://api-secret.example', 'another scheme'],
+  ['ftp://127.0.0.1:5001', 'another scheme of this machine'],
   ['file:///srv/secret', 'a file'],
   ['https://secret@api.example', 'a name'],
   ['https://name:secret@api.example', 'a password'],

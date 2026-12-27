@@ -264,6 +264,16 @@ test('callers: one waits for its answer as long as the operation runs', async ()
   expect(vi.getTimerCount()).toBe(0);
 });
 
+test('callers: a closed connection leaves no timer behind', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const connected = once(server, 'connection');
+  const answer = send('/other', '{}');
+  const [socket] = await connected;
+  expect(vi.getTimerCount()).toBe(1);
+  await Promise.all([answer, once(socket, 'close')]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test('callers: one that goes before its body is whole runs nothing', async () => {
   const caller = await connectedCaller();
   const arrived = once(server, 'request');
