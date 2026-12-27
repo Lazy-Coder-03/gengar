@@ -182,6 +182,8 @@ export type Copy = {
 export type CopyStore = {
   emptyAtStart(): void;
   current(repo: string, branch: string): Copy | undefined;
+  /** The name of each repo that has a copy, also when all of them are replaced. */
+  reposWithCopies(): string[];
   newFolder(repo: string): string;
   newStoreFolder(): string;
   /** Marks the branch's current copy as replaced and used now, as `replace` does. */
@@ -204,6 +206,7 @@ export type CreateCopyStore = (dependencies: {
 
 export type Copies = {
   open(repo: string, branch?: string): Promise<Answer>;
+  /** Removes the old copies, and those of each repo that a whole list no longer has. */
   cleanUp(): Promise<void>;
   stop(): void;
 };
