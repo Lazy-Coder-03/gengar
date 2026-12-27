@@ -178,7 +178,8 @@ databaseTest('a command that already waits is kept, and a new one can wait for c
   await expect(addCommand('code_was_read')).rejects.toThrow('commands_waits_because_check');
 
   expect(await applyMigrations(pool)).toEqual(['0013_code_was_read.sql']);
-  expect((await pool.query('select * from commands')).rows).toEqual(before.rows);
+  const after = await pool.query('select * from commands');
+  expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, chat_had_read_code: false })));
   expect((await pool.query('select has_read_code from chats')).rows).toEqual([
     { has_read_code: false },
   ]);

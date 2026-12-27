@@ -390,7 +390,7 @@ An entry of `commands` is one [command of the agent](#running-commands) that wai
 | `waitsBecause` | `sudo`, `protected_service`, `code_was_read`, `delete`, `send` or `asked_by_agent`; null when `status` is `always_allowed` |
 | `warning` | a sentence that names the protected service, or null when there is none |
 | `cannotRunMessage` | why the command cannot be allowed, as a sentence, or null. Every sudo command has `Gengar has no sudo helper yet` |
-| `canAlwaysAllow` | false for a sudo command, for one that touches a protected service, for one with `code_was_read`, and for every command while its chat counts as one that [read code](#which-commands-wait) |
+| `canAlwaysAllow` | false for a sudo command, for one that touches a protected service, for one asked for in a chat that counted as one that [read code](#which-commands-wait), and for every command while its chat counts as one |
 | `isAlwaysAllowed` | true when `canAlwaysAllow` is true and exactly this text is [always allowed](#always-allow) at the moment of the read, whatever the `status`; a removal makes it false again, and so does code that the chat reads |
 | `explanation` | what the command does, in plain words, or null until it was [asked for](#explaining) |
 | `usedByToolCallId` | the `id` of the [step](#steps) that used the command, or null when it is not used or that step was not saved |
@@ -412,7 +412,7 @@ The server goes by the text of a command and by whether its chat has read code, 
 | `send` | has the word `mail`, `mailx`, `sendmail`, `msmtp` or `mutt` |
 | `asked_by_agent` | fits none of these, but the Agent SDK's own check asks for permission |
 
-A chat counts as one that has read code from the moment the agent begins to read, also when nothing could be read. Text in the code can ask the agent for a command, so from then on each command of the chat waits, also a harmless or an [always allowed](#always-allow) one. An approval still covers one run. Compacting the chat or a restart of the server changes nothing about it; only a clear ends it. When the server cannot find out whether the chat has read code, the command is refused.
+A chat counts as one that has read code from the moment the agent begins to read, also when nothing could be read. Text in the code can ask the agent for a command, so from then on each command of the chat waits, also a harmless or an [always allowed](#always-allow) one. An approval still covers one run. Compacting the chat or a restart of the server changes nothing about it; only a clear ends it. Allowing a command that was asked for before the clear, in the chat that had read code, makes the chat count as one again, because the agent is told the command's text. When the server cannot find out whether the chat has read code, the command is refused.
 
 Upper and lower case count the same, except in the options of git, and a word is also found in quotes, after a slash or in a file name such as `rm-old.txt`. So some harmless commands wait. The rules can be evaded; [Running commands](#running-commands) says how, and what holds then.
 

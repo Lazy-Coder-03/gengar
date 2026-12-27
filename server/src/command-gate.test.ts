@@ -38,6 +38,7 @@ function open({ isApproved = false, isAlwaysAllowed = false, hasReadCode = false
     ),
     noteCodeRead: vi.fn(async (_reply: object) => true),
     hasReadCode: vi.fn(async (_chatId: string) => hasReadCode),
+    hasReadCodeWhileRunning: vi.fn(async (_reply: object) => hasReadCode),
   };
   return { store, gate: createCommandGate({ store, ...reply, now: () => now }) };
 }
@@ -47,6 +48,7 @@ function expectNoStoreCall(store: ReturnType<typeof open>['store']) {
   expect(store.useAllowedCommand).not.toHaveBeenCalled();
   expect(store.addWaitingCommand).not.toHaveBeenCalled();
   expect(store.hasReadCode).not.toHaveBeenCalled();
+  expect(store.hasReadCodeWhileRunning).not.toHaveBeenCalled();
 }
 
 const refusedInputs: [name: string, input: unknown][] = [
@@ -244,6 +246,8 @@ describe('in a chat that read code', () => {
   test('the chat of the reply is the one that is asked about', async () => {
     const { gate, store } = open();
     await gate.before({ callId, input: { command: 'ls' } });
+    expect(store.hasReadCodeWhileRunning).toHaveBeenCalledExactlyOnceWith(reply);
+    await gate.wait({ callId, input: { command: 'ls' } });
     expect(store.hasReadCode).toHaveBeenCalledExactlyOnceWith(reply.chatId);
   });
 
@@ -289,6 +293,7 @@ describe('once a code call has begun', () => {
       'code_was_read',
     );
     expect(store.hasReadCode).not.toHaveBeenCalled();
+    expect(store.hasReadCodeWhileRunning).not.toHaveBeenCalled();
     expect(store.useAllowedCommand).not.toHaveBeenCalled();
   });
 
@@ -301,7 +306,7 @@ describe('once a code call has begun', () => {
     });
   });
 
-  test.each(['useApproval', 'hasReadCode', 'useAllowedCommand'] as const)(
+  test.each(['useApproval', 'hasReadCodeWhileRunning', 'useAllowedCommand'] as const)(
     'a command waits when the code call begins during %s',
     async (method) => {
       for (const isAlwaysAllowed of [false, true]) {
@@ -373,7 +378,7 @@ describe('every doubt is a no', () => {
   // The text of an error can hold the command.
   const failure = new TypeError('secret-text');
 
-  test.each(['useApproval', 'hasReadCode', 'useAllowedCommand'] as const)(
+  test.each(['useApproval', 'hasReadCodeWhileRunning', 'useAllowedCommand'] as const)(
     'when %s fails, the command is refused',
     async (method) => {
       const { gate, store } = open();

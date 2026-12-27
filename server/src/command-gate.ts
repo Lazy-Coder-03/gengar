@@ -42,7 +42,12 @@ export function createCommandGate({
 }: {
   store: Pick<
     Store,
-    'useApproval' | 'useAllowedCommand' | 'addWaitingCommand' | 'noteCodeRead' | 'hasReadCode'
+    | 'useApproval'
+    | 'useAllowedCommand'
+    | 'addWaitingCommand'
+    | 'noteCodeRead'
+    | 'hasReadCode'
+    | 'hasReadCodeWhileRunning'
   >;
   chatId: string;
   replyId: string;
@@ -50,7 +55,6 @@ export function createCommandGate({
 }): CommandGate {
   // Holds from the moment a code call begins, also while the store is slow or when it fails.
   let isCodeNoted = false;
-  const hasReadCode = async () => isCodeNoted || (await store.hasReadCode(chatId));
 
   return {
     async noteCodeRead() {
@@ -73,7 +77,9 @@ export function createCommandGate({
         // These need a decision each time, also when the same text was always allowed.
         if (isSudo || protectedService !== null) return { verdict: 'wait' };
         // Text in the code can ask for a command, also for one that is always allowed.
-        if (await hasReadCode()) return { verdict: 'wait' };
+        if (isCodeNoted || (await store.hasReadCodeWhileRunning({ chatId, replyId }))) {
+          return { verdict: 'wait' };
+        }
         const isAlwaysAllowed = await store.useAllowedCommand({
           chatId,
           replyId,
@@ -103,7 +109,8 @@ export function createCommandGate({
       const { isSudo, protectedService, waitsBecause } = kindOfCommand(command);
       const asksEachTime = isSudo || protectedService !== null;
       try {
-        const wasCodeRead = !asksEachTime && (await hasReadCode());
+        // A call can still ask while its reply is being stopped, so an ended reply is no failure here.
+        const wasCodeRead = !asksEachTime && (isCodeNoted || (await store.hasReadCode(chatId)));
         const added = await store.addWaitingCommand({
           chatId,
           replyId,

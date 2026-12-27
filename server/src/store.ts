@@ -144,7 +144,7 @@ type CommandRow = Omit<
   'warning' | 'cannotRunMessage' | 'canAlwaysAllow' | 'isAlwaysAllowed' | 'createdAt' | 'decidedAt'
 > & {
   isTextListed: boolean;
-  hasChatReadCode: boolean;
+  wasCodeRead: boolean;
   createdAt: string;
   decidedAt: string | null;
 };
@@ -271,6 +271,11 @@ export type Store = {
   noteCodeRead(input: { chatId: string; replyId: string }): Promise<boolean>;
   /** Whether the chat may have read code since its last clear. */
   hasReadCode(chatId: string): Promise<boolean>;
+  /**
+   * The same for a reply that runs. Fails for one that ended, because a clear may have come since,
+   * and the chat then says nothing of what that reply knows.
+   */
+  hasReadCodeWhileRunning(input: { chatId: string; replyId: string }): Promise<boolean>;
   /** Takes the chat out of the main list. False when there is no such chat. */
   archiveChat(chatId: string, now: Date): Promise<boolean>;
   /** False when there is no such chat. */
@@ -344,7 +349,8 @@ export type Store = {
   }): Promise<{ commandId: string } | { refused: 'too_many_waiting' }>;
   /**
    * Allows a waiting command and stores a running reply without a user message, in which the agent
-   * can run it. The reply has the model and effort of the one that asked.
+   * can run it. The reply has the model and effort of the one that asked. A command asked for in a
+   * chat that had read code marks its chat again, because the reply is told its text.
    */
   allowCommand(input: {
     commandId: string;
@@ -568,6 +574,17 @@ export function createStore(pool: Pool): Store {
     async hasReadCode(chatId) {
       const { rows } = await pool.query('select has_read_code from chats where id = $1', [chatId]);
       if (!rows[0]) throw new ChatNotFoundError(`Chat ${chatId} does not exist`);
+      return rows[0].has_read_code;
+    },
+
+    async hasReadCodeWhileRunning({ chatId, replyId }) {
+      // One statement, so no clear comes between the two answers.
+      const { rows } = await pool.query(
+        `select has_read_code from chats join messages on messages.chat_id = chats.id
+         where chats.id = $1 and messages.id = $2 and messages.status = 'running'`,
+        [chatId, replyId],
+      );
+      if (!rows[0]) throw new ReplyEndedError(`Reply ${replyId} is not running`);
       return rows[0].has_read_code;
     },
 
@@ -873,7 +890,7 @@ export function createStore(pool: Pool): Store {
                select from allowed_commands
                where allowed_commands.command = commands.command
              ),
-             'hasChatReadCode', (select has_read_code from chats where id = $1),
+             'wasCodeRead', chat_had_read_code or (select has_read_code from chats where id = $1),
              'explanation', (
                select explanation from explanations
                where explanations.command = commands.command
@@ -976,7 +993,15 @@ export function createStore(pool: Pool): Store {
            where chat_id = $1 and status = 'waiting' and input = $2::jsonb`,
           [chatId, storedInput],
         );
-        if (same.rows[0]) return { commandId: same.rows[0].id };
+        if (same.rows[0]) {
+          // Asked for again, now perhaps because of text in the code.
+          await client.query(
+            `update commands set chat_had_read_code = true
+             where id = $1 and (select has_read_code from chats where id = $2)`,
+            [same.rows[0].id, chatId],
+          );
+          return { commandId: same.rows[0].id };
+        }
 
         const waiting = await client.query(
           "select id from commands where reply_id = $1 and status = 'waiting'",
@@ -986,8 +1011,10 @@ export function createStore(pool: Pool): Store {
 
         const added = await client.query(
           `insert into commands (chat_id, reply_id, call_id, input, command, is_sudo,
-             protected_service, waits_because, status)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, 'waiting') returning id`,
+             protected_service, waits_because, status, chat_had_read_code)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, 'waiting',
+             $8 = 'code_was_read' or (select has_read_code from chats where id = $1)
+           ) returning id`,
           [
             chatId,
             replyId,
@@ -1021,7 +1048,7 @@ export function createStore(pool: Pool): Store {
         const sessionId = await lockChat(client, chatId);
         const { rows } = await client.query(
           `select commands.status, command, input, is_sudo, protected_service, model, effort,
-             has_read_code or waits_because = 'code_was_read' as was_code_read
+             chat_had_read_code, chat_had_read_code or has_read_code as was_code_read
            from commands join messages on messages.id = reply_id
              join chats on chats.id = commands.chat_id
            where commands.id = $1 for update of commands`,
@@ -1059,6 +1086,10 @@ export function createStore(pool: Pool): Store {
             'insert into allowed_commands (command) values ($1) on conflict do nothing',
             [command],
           );
+        }
+        // The chat may have been cleared since, and the new session is told the command's text.
+        if (rows[0].chat_had_read_code) {
+          await client.query('update chats set has_read_code = true where id = $1', [chatId]);
         }
         const { earlier, facts } = await readNewSessionContext(client, chatId, sessionId);
         const replyId = await insertReply(client, chatId, { model, effort });
@@ -1187,13 +1218,12 @@ export function createStore(pool: Pool): Store {
 
 function shownCommand({
   isTextListed,
-  hasChatReadCode,
+  wasCodeRead,
   createdAt,
   decidedAt,
   ...row
 }: CommandRow): Command {
-  const { isSudo, protectedService, waitsBecause } = row;
-  const wasCodeRead = hasChatReadCode || waitsBecause === 'code_was_read';
+  const { isSudo, protectedService } = row;
   const canAlwaysAllow = !isSudo && protectedService === null && !wasCodeRead;
   const warning =
     protectedService === null
