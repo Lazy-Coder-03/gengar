@@ -28,7 +28,7 @@ type KnownRepo = {
   removal?: Promise<void>;
   /** Aborted by the loss, so that a running fetch ends with it. */
   loss: AbortController;
-  /** The turns that wait or run, by commit and branch. */
+  /** The turns that a call can still join, by commit and branch. */
   turns: Map<string, Turn>;
 };
 
@@ -117,7 +117,10 @@ export const createCopies: CreateCopies = (dependencies) => {
     return shutdown.signal.aborted || known.removal !== undefined;
   }
 
-  /** Calls about the same commit share a turn until it ends, also when it ends in a refusal. */
+  /**
+   * Calls about the same commit share a turn and its answer until its git starts. Git then reads the
+   * branch after all of them asked, so what it reads is right for each.
+   */
   function sharedTurn(order: FetchOrder): Turn {
     const { turns } = order.known;
     // A commit has always 40 characters, so no two pairs give the same name.
@@ -127,25 +130,32 @@ export const createCopies: CreateCopies = (dependencies) => {
 
     const askedAt = now();
     const turn = inTurn(async () => {
+      let settled: Copy | RefusedAnswer | undefined;
       try {
-        return await fetchAtTurn(order, askedAt);
+        settled = await settleWithoutFetch(order, askedAt);
       } finally {
         turns.delete(name);
       }
+      if (settled !== undefined) return settled;
+      // Asked last, so that no git starts for a call that is off.
+      return isCalledOff(order.known) ? refusal('busy') : fetchCopy(order);
     });
     turns.set(name, turn);
     return turn;
   }
 
-  async function fetchAtTurn(order: FetchOrder, askedAt: Date): Promise<Copy | RefusedAnswer> {
+  /** Undefined when the copy has to be fetched and there is room for it. */
+  async function settleWithoutFetch(
+    order: FetchOrder,
+    askedAt: Date,
+  ): Promise<Copy | RefusedAnswer | undefined> {
     const { repo, login, branch, commit, known } = order;
     const waited = now().getTime() - askedAt.getTime();
     if (isCalledOff(known) || waited > WAIT_LIMIT_MILLISECONDS) return refusal('busy');
 
-    // An earlier turn can have been for the same branch. A copy checked since this call asked is no
-    // older than what GitHub told it, whichever commit it holds.
+    // An earlier turn can have been for the same branch.
     const copy = store.current(repo.repo, branch);
-    if (copy !== undefined && (copy.commit === commit || copy.checkedAt >= askedAt)) {
+    if (copy?.commit === commit) {
       store.markUsed(copy);
       return copy;
     }
@@ -166,11 +176,10 @@ export const createCopies: CreateCopies = (dependencies) => {
     }
 
     await store.cleanUp();
-    // Asked again after each wait, so that nothing is removed or fetched for a call that is off.
+    // Asked again, so that no other copy is removed for a call that is off.
     if (isCalledOff(known)) return refusal('busy');
     const hasRoom = await store.makeRoom(roomFor(size), limits.allBytes);
-    if (!hasRoom || isCalledOff(known)) return refusal('busy');
-    return fetchCopy(order);
+    return hasRoom ? undefined : refusal('busy');
   }
 
   async function fetchCopy(order: FetchOrder): Promise<Copy | RefusedAnswer> {

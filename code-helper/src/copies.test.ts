@@ -349,6 +349,16 @@ test.each([
   await running;
 });
 
+test('after the clock is set back, a branch that moved is fetched', async () => {
+  const old = await openCopy();
+  setBranch(SECOND);
+  time -= DAY;
+  const copy = await openCopy();
+  expect(copy.commit).toBe(SECOND);
+  expect(old.isReplaced).toBe(true);
+  await expectOnly([old, copy]);
+});
+
 test('the check counts from the start of a fetch, not from its end', async () => {
   const write = holdWrite();
   const opened = copies.open(REPO);
@@ -828,60 +838,92 @@ test('one at a time: a call takes a copy of its commit that an earlier turn happ
   expect(orders).toHaveLength(1);
 });
 
-test('one at a time: an older answer of GitHub does not bring an older copy back', async () => {
-  const gates = [holdWrite(), holdWrite(), holdWrite()];
-  const opened = [copies.open(OTHER_REPO)];
+test('one at a time: a copy found at the turn of a call counts as used then', async () => {
+  const gates = [holdWrite(), holdWrite()];
+  const opened = [copies.open(REPO), copies.open(OTHER_REPO)];
   await gates[0]?.reached;
-  setBranch(SECOND);
   opened.push(copies.open(REPO));
   await settlePromises();
-  setBranch(FIRST);
-  setBranch(FIRST, { branch: 'dev' });
-  opened.push(copies.open(REPO, 'dev'), copies.open(REPO));
-  await settlePromises();
-  setBranch(SECOND);
-  // The next fetch starts at the moment the calls asked, which is soon enough.
-  gates[0]?.release();
-  for (const gate of gates.slice(1)) {
+  for (const gate of gates) {
     await gate.reached;
-    time += 3 * MINUTE;
+    time += 4 * MINUTE;
     gate.release();
   }
-
-  const answers = await Promise.all(opened);
-  expect(orders).toHaveLength(3);
-  expect(answers[3]).toStrictEqual(answers[1]);
-  // It counts as used at the turn that found it.
-  expect(expectWhole(answers[3] as Answer).usedAt).toStrictEqual(new Date(START + 6 * MINUTE));
+  const [copy] = (await Promise.all(opened)).map(expectWhole);
+  expect(orders).toHaveLength(2);
+  expect(copy?.usedAt).toStrictEqual(new Date(START + 8 * MINUTE));
 });
 
-test.each<[RefusalKind, Written]>([
-  ['fetch_failed', { refusal: 'fetch_failed' }],
-  ['too_big', { refusal: 'too_big', sizeBytes: 2_000 }],
-])(
-  'one at a time: a turn that ends in %s answers all its calls and no later one',
-  async (kind, end) => {
-    const request = holdRequest(treePath(FIRST));
-    const write = holdWrite();
-    writeResults.push(() => end);
-    const running = copies.open(REPO);
-    await request.reached;
-    const joined = [copies.open(REPO), copies.open(REPO)];
-    await settlePromises();
-    request.release();
-    await write.reached;
-    joined.push(copies.open(REPO));
-    await settlePromises();
-    write.release();
+test('one at a time: a branch that moves and goes back during a fetch is fetched again', async () => {
+  const write = holdWrite();
+  writeResults.push(() => ({ commit: SECOND, fileCount: 1, sizeBytes: 100, leftOut: LEFT_OUT }));
+  const first = copies.open(REPO);
+  await write.reached;
+  // Git has read SECOND, and GitHub names FIRST again.
+  const second = copies.open(REPO);
+  await settlePromises();
+  write.release();
+  expect(await first).toMatchObject({ commit: SECOND });
+  expect(expectWhole(await second).commit).toBe(FIRST);
+  expect(orders).toHaveLength(2);
+});
 
-    const answer = await running;
-    expectRefusal(answer, kind);
-    expect(await Promise.all(joined)).toStrictEqual([answer, answer, answer]);
-    expect(requests.filter((path) => path.startsWith(treePath(FIRST)))).toHaveLength(1);
-    expect(orders).toHaveLength(1);
-    await expectOnly([await openCopy()]);
-  },
-);
+test('one at a time: calls that come together for a repo that is too big ask for one tree', async () => {
+  setTree([blob(1_001)]);
+  const answers = await Promise.all([copies.open(REPO), copies.open(REPO), copies.open(REPO)]);
+  for (const answer of answers) expectRefusal(answer, 'too_big');
+  expect(requests.filter((path) => path.startsWith(treePath(FIRST)))).toHaveLength(1);
+
+  // A refusal is not kept.
+  setTree([blob(1_000)]);
+  await expectOnly([await openCopy()]);
+});
+
+test('one at a time: calls that were told of two commits share no turn', async () => {
+  const write = holdWrite();
+  const running = copies.open(OTHER_REPO);
+  await write.reached;
+  setBranch(FIRST, { sizes: [1_001] });
+  const first = copies.open(REPO);
+  await settlePromises();
+  setBranch(SECOND);
+  const second = copies.open(REPO);
+  await settlePromises();
+  write.release();
+  await running;
+  expectRefusal(await first, 'too_big');
+  expect(expectWhole(await second).commit).toBe(SECOND);
+});
+
+test('one at a time: a turn is joined until its git starts, and the next one from then on', async () => {
+  const firstTree = holdRequest(treePath(FIRST));
+  const write = holdWrite();
+  writeResults.push(() => ({ refusal: 'fetch_failed' }));
+  const first = copies.open(REPO);
+  await firstTree.reached;
+  const joined = copies.open(REPO);
+  await settlePromises();
+  firstTree.release();
+  await write.reached;
+
+  const secondTree = holdRequest(treePath(FIRST));
+  const late = copies.open(REPO);
+  await settlePromises();
+  write.release();
+  expectRefusal(await first, 'fetch_failed');
+  expect(await joined).toStrictEqual(await first);
+
+  // The end of the first turn leaves the second one open to later calls.
+  await secondTree.reached;
+  const later = copies.open(REPO);
+  await settlePromises();
+  secondTree.release();
+  const copy = expectWhole(await late);
+  expect(await later).toStrictEqual(await late);
+  expect(requests.filter((path) => path.startsWith(treePath(FIRST)))).toHaveLength(2);
+  expect(orders).toHaveLength(2);
+  await expectOnly([copy]);
+});
 
 test('one at a time: calls about two branches at one commit share no turn', async () => {
   setBranch(FIRST, { branch: 'dev' });
