@@ -3,12 +3,15 @@
 // line, and longer texts are indented under it.
 
 const ROW_VALUE_CHARACTERS_LIMIT = 300;
+// The longest joined character that a cut leaves whole. Accents without end can be put on one letter.
+const JOINED_CHARACTER_LIMIT = 40;
 const COMMENTS_PER_PAGE = 30;
 // The code helper takes no page after this one.
 const LAST_PAGE_TO_ASK = 100;
 const NOT_GIVEN = 'not given';
 const TEXT_LINE_START = '\n  ';
 const CUT_MARK = `${TEXT_LINE_START}[cut]`;
+const JOINED_CHARACTERS = new Intl.Segmenter();
 const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
 
 const REPO_NAME = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
@@ -376,12 +379,18 @@ function reviewRow({ author, date, verdict, body }: Members): Row {
 function lineRow({ author, date, path, line, body }: Members): Row {
   // 0 is a comment on a whole file or on code that has changed since.
   const place = line === 0 ? 'no line now' : `line ${shown(line)}`;
-  return rowWithText(`- ${shown(author)}, ${shown(date)}, ${shown(path)}, ${place}`, body);
+  const about = `${shown(path)}, ${place}${pathWarning(path)}`;
+  return rowWithText(`- ${shown(author)}, ${shown(date)}, ${about}`, body);
 }
 
 function fileRow({ path, status, additions, deletions, patch }: Members): Row {
   const change = `${shown(status)}, +${shown(additions)} -${shown(deletions)}`;
-  return rowWithText(`- ${shown(path)} (${change})`, patch, 'patch');
+  return rowWithText(`- ${shown(path)} (${change}${pathWarning(path)})`, patch, 'patch');
+}
+
+/** Stands after the path, because a path can hold the same words but cannot take these away. */
+function pathWarning(path: unknown): string {
+  return shown(path) === path ? '' : ', path not exact';
 }
 
 function rowWithText(line: string, text: unknown, kind = 'text'): Row {
@@ -474,7 +483,17 @@ function shown(value: unknown): string {
   if (line.length <= ROW_VALUE_CHARACTERS_LIMIT) return line;
   // From the middle, because the end of a path is the name of the file.
   const half = ROW_VALUE_CHARACTERS_LIMIT / 2;
-  return `${line.slice(0, half)} [cut] ${line.slice(-half)}`.toWellFormed();
+  const start = line.slice(0, borderNear(line, half, 'before'));
+  const end = line.slice(borderNear(line, line.length - half, 'after'));
+  return `${start} [cut] ${end}`.toWellFormed();
+}
+
+/** Where to cut so that an emoji, a flag or a letter with its accents stays whole. */
+function borderNear(line: string, place: number, side: 'before' | 'after'): number {
+  const joined = JOINED_CHARACTERS.segment(line).containing(place);
+  if (joined === undefined || joined.index === place) return place;
+  if (joined.segment.length > JOINED_CHARACTER_LIMIT) return place;
+  return side === 'before' ? joined.index : joined.index + joined.segment.length;
 }
 
 function isCount(value: unknown): value is number {

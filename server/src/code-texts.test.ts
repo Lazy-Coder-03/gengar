@@ -254,6 +254,46 @@ describe('what was left out', () => {
     expect(text).toMatch(/^- src\/d+ \[cut\] d+\/two\.ts \(modified/m);
   });
 
+  const longStart = 's'.repeat(150);
+  const longEnd = 'e'.repeat(150);
+  test.each([
+    { what: 'a long path', path: `${longStart}/real/${longEnd}`, isExact: false },
+    { what: 'the path it is cut to', path: `${longStart} [cut] ${longEnd}`, isExact: true },
+    { what: 'a path with a plain space', path: 'src/a b.ts', isExact: true },
+    { what: 'a path with a no-break space', path: 'src/a\u00a0b.ts', isExact: false },
+    { what: 'a path with two spaces', path: 'src/a  b.ts', isExact: false },
+    { what: 'a path that imitates the words', path: 'a, path not exact', isExact: true },
+  ])('$what is named as exact: $isExact', ({ path, isExact }) => {
+    const ending = isExact ? '' : ', path not exact';
+    const files = [fileWith(path, '+new')];
+    for (const operation of ['commit', 'pull_request'] as const) {
+      const text = textOf(operation, { ...answers[operation][0], files }, LIMIT);
+      expect(text).toContain(` (modified, +1 -2${ending})\n  +new`);
+      expect(text.includes(`- ${path} (`)).toBe(isExact);
+    }
+    const lineComments = [{ ...commentWith('Why?'), path, line: 12 }];
+    const text = textOf('pull_request_reviews', { ...reviews, lineComments }, LIMIT);
+    expect(text).toContain(`, line 12${ending}\n  Why?`);
+  });
+
+  test.each([
+    { what: 'flags', whole: '🇮🇳', last: '', count: 37 },
+    { what: 'letters with an accent', whole: 'e\u0301', last: 'y', count: 74 },
+    { what: 'joined emoji', whole: '👩\u200d👩\u200d👧', last: '', count: 18 },
+  ])('the cut in a long value keeps $what whole', ({ whole, last, count }) => {
+    const title = `x${whole.repeat(200)}${last}`;
+    const part = whole.repeat(count);
+    const text = textOf('issues', { ok: true, hasMore: false, issues: [{ title }] }, LIMIT);
+    expect(text.endsWith(`: x${part} [cut] ${part}${last}`)).toBe(true);
+  });
+
+  test('one very long joined character is cut all the same', () => {
+    const accents = '\u0301'.repeat(150);
+    const title = `e${'\u0301'.repeat(1_000)}`;
+    const text = textOf('issues', { ok: true, hasMore: false, issues: [{ title }] }, LIMIT);
+    expect(text.endsWith(`: e${accents.slice(1)} [cut] ${accents}`)).toBe(true);
+  });
+
   test('short patches stay whole beside a long one', () => {
     const files = [fileWith('long.ts', '+'.repeat(8_000)), fileWith('short.ts', '+short')];
     const text = textOf('commit', { ...commit, files }, 1_500);
