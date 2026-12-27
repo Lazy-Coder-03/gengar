@@ -56,7 +56,8 @@ type Tab = {
 let chats: Map<string, ChatMessage[]>;
 // The texts that run without asking.
 let alwaysAllowedTexts = new Set<string>();
-// By id, the files the server has that belong to no message.
+// By id, the files the server has, and those of them that belong to no message.
+let filesOfServer = new Set<string>();
 let freeFiles = new Set<string>();
 let isShuttingDown = false;
 // The browser may tell a tab late.
@@ -78,6 +79,7 @@ beforeEach(() => {
   localStorage.clear();
   chats = new Map();
   alwaysAllowedTexts = new Set();
+  filesOfServer = new Set();
   freeFiles = new Set();
   isShuttingDown = false;
   areStorageEventsLate = false;
@@ -211,8 +213,14 @@ function readChat(chatId: string) {
 
 function storeFile() {
   const id = nextId();
+  filesOfServer.add(id);
   freeFiles.add(id);
   return ok({ id, mediaType: 'text/plain', sizeBytes: 5 });
+}
+
+function readFile(id: string) {
+  if (!filesOfServer.has(id)) return refused(404, 'This file does not exist');
+  return ok(new Blob(['the same bytes']));
 }
 
 function storeMessage(chatId: string, text: string, sendId: string, sentFiles: NamedFile[]) {
@@ -341,7 +349,7 @@ function createTab(chatId?: string): Tab {
         return ask('send', () => storeMessage(id, text, sendId, files), sendId);
       },
       uploadFile: () => ({ answer: ask('upload', storeFile), end: () => {} }),
-      readFile: () => Promise.resolve(ok(new Blob(['the same bytes']))),
+      readFile: (id) => Promise.resolve(readFile(id)),
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
       explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),
@@ -1796,6 +1804,7 @@ test('seven files after a join', async () => {
 /** The first tab's message was refused, because the server has its file no longer. */
 async function openWithFileGone() {
   const { first, second } = await openTwoTabsWithFile();
+  filesOfServer.clear();
   freeFiles.clear();
   await send(first);
   return { first, second };
@@ -1819,15 +1828,25 @@ test('files that go up again in one tab are there in the other', async () => {
   for (const tab of [first, second]) expect(tab.now).toMatchObject({ text: '', files: [] });
 });
 
-test('two tabs that upload the same files again send one message', async () => {
+/** Uploads the tabs asked for so far. */
+function uploadsAsked() {
+  return requests.filter(({ kind }) => kind === 'upload').length;
+}
+
+test('two tabs whose message was refused for the same file send one message', async () => {
   const { first, second } = await openWithFileGone();
   await send(second);
   await answer(first, 'send');
   await answer(second, 'send');
   await answer(first, 'read');
   await answer(second, 'read');
-  for (const tab of [first, second]) expect(rows(tab)).toEqual(['a.txt on-its-way']);
+  expect(rows(first)).toEqual(['a.txt on-its-way']);
+  // Only the tab where it was chosen has its bytes.
+  expect(rows(second)).toEqual(['a.txt failed']);
   await answerAll();
+  expect(rows(first)).toEqual(['a.txt there']);
+  const failed = second.now.files.find(({ state }) => state === 'failed');
+  await step(() => second.now.removeFile(failed?.key ?? ''));
   for (const tab of [first, second]) {
     expect(tab.now).toMatchObject({ text: 'Leeks?', canSend: true });
     expect(rows(tab)).toEqual(['a.txt there']);
@@ -1858,3 +1877,74 @@ test.each(['refused', 'lost'])(
     expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt']]);
   },
 );
+
+test('files that the other tab got there during the refusal do not go up once more', async () => {
+  const { first, second } = await openWithFileGone();
+  await send(second);
+  await answer(first, 'send');
+  await answer(first, 'read');
+  await answer(first, 'upload');
+  const before = uploadsAsked();
+  await answer(second, 'send');
+  await answerAll();
+  expect(uploadsAsked()).toBe(before);
+  for (const tab of [first, second]) {
+    expect(tab.now).toMatchObject({ text: 'Leeks?', canSend: true });
+    expect(rows(tab)).toEqual(['a.txt there']);
+  }
+  await send(second);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt']]);
+});
+
+// A message of another chat holds the files
+
+/** Both tabs are at the new chat, whose draft is Leeks with a.txt and b.txt. */
+async function openTwoTabsAtNewChat() {
+  chats.set('7', []);
+  const first = createTab();
+  const second = createTab();
+  await type(first, 'Leeks?');
+  await add(first, 'a.txt', 'b.txt');
+  await answerAll();
+  for (const tab of [first, second]) expect(rows(tab)).toEqual(['a.txt there', 'b.txt there']);
+  return { first, second };
+}
+
+async function expectStaysUnsent(tab: Tab) {
+  for (let presses = 0; presses < 3; presses += 1) {
+    await send(tab);
+    await answerAll();
+    await endReplies();
+    expect(tab.now.notice?.text).toMatch(/^Not sent: a file here was already sent in another chat/);
+  }
+  expect(tab.now.text).toBe('Leeks?');
+  expect(rows(tab)).toEqual(['a.txt there']);
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt', 'b.txt']]);
+}
+
+test('words sent from both tabs, once with a file less, are stored once', async () => {
+  const { first, second } = await openTwoTabsAtNewChat();
+  await send(first);
+  await remove(second, 'b.txt');
+  await send(second);
+  await answer(first, 'create');
+  await answer(first, 'send');
+  await endReplies();
+  await expectStaysUnsent(second);
+});
+
+test('words of a tab closed before its answer are stored once', async () => {
+  const { first, second } = await openTwoTabsAtNewChat();
+  await send(first);
+  await remove(second, 'b.txt');
+  await answer(first, 'create');
+  const sent = waiting(first, 'send');
+  reachServer(sent);
+  sent.isSettled = true;
+  await step(() => first.close());
+  await step(() => endReply(storedMessages()[1]?.id ?? '', 'done'));
+  await answerAll();
+  // Only now does the second tab press Send, long after the message was stored.
+  await expectStaysUnsent(second);
+});

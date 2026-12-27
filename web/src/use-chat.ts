@@ -60,10 +60,13 @@ const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
 const PART_ARRIVED =
   'Not sent: a part of this message had already arrived. Only the rest is still here. Press Send to send it.';
 const ALL_ARRIVED = 'Not sent again: this message had already arrived.';
-// The server's own sentence.
+// The server's own sentences.
 const FILES_NOT_FREE = 'A file of this message does not exist or already belongs to a message';
+const NO_SUCH_FILE = 'This file does not exist';
 const FILES_UP_AGAIN =
   'Not sent: the server no longer had these files as they were. They are on their way again.';
+const FILES_HELD_ELSEWHERE =
+  'Not sent: a file here was already sent in another chat. To send it here as well, remove the files and choose them again.';
 const DELETED = 'This chat was deleted.';
 const MISSING = 'This chat does not exist.';
 const TEXT_GONE = 'The text you had not sent is gone too.';
@@ -393,6 +396,8 @@ function createChatVisit(
   let notDoneNotice: Notice | undefined;
   // Tells why Send does nothing. It goes when the files change state or number.
   let filesWaitNotice: Notice | undefined;
+  // Tells that files go up again. It goes once none of them, known by their keys, is on its way.
+  let upAgain: { notice: Notice; keys: string[] } | undefined;
   let lookAgainTimer: ReturnType<typeof setTimeout> | undefined;
   let letExplanationsGo = () => {};
   let letStepExplanationsGo = () => {};
@@ -410,17 +415,23 @@ function createChatVisit(
     const isDraftInBox = inBox === draft && changed.text === draft.text;
     noteKeysAndPlaces(inBox.files);
     const files = rowsOf(inBox.files, screen.files);
-    const isNoticeOver =
+    const isWaitOver =
       changed.notice === filesWaitNotice && statesOf(files) !== statesOf(screen.files);
+    const isUpAgainOver =
+      changed.notice === upAgain?.notice && !files.some((row) => isOnItsWayAgain(row));
     if (isOnScreen) keysNotThere = uploadRows().map(({ key }) => key);
     screen = {
       ...changed,
       files,
-      notice: isNoticeOver ? undefined : changed.notice,
+      notice: isWaitOver || isUpAgainOver ? undefined : changed.notice,
       retryChoice: isDraftInBox ? draft.choice : undefined,
       replyChoice: changed.phase === 'idle' ? undefined : changed.replyChoice,
     };
     showChange();
+  }
+
+  function isOnItsWayAgain({ key, state }: ChosenFile) {
+    return state !== 'there' && state !== 'failed' && !!upAgain?.keys.includes(key);
   }
 
   function draftWithoutSent(messages: ShownMessage[]): Draft {
@@ -1575,14 +1586,37 @@ function createChatVisit(
   }
 
   /**
-   * Uploads the files of a message in the box anew, which stays the same message. False when it is
-   * another one by now: a message of this chat holds one of the files, so that left the box.
+   * The refusal is the same for a file that is gone and for one that another message holds, which
+   * the server still gives. Nothing when an answer does not tell.
    */
-  function uploadAgain(sendId: string): boolean {
-    const refused = [draft, ...(draft.parts ?? [])].find((part) => part.sendId === sendId);
-    if (!uploads || !refused?.files) return false;
-    uploads.addAgain(draftKey, refused.files, true);
-    return true;
+  async function filesGoneFromServer(refused: SentFile[]): Promise<SentFile[] | undefined> {
+    const gone: SentFile[] = [];
+    for (const file of refused) {
+      const answer = await api.readFile(file.id);
+      if (answer.ok) continue;
+      if (answer.failure.kind === 'login-ended' && isOnScreen) latestOptions.current.onLoginEnded();
+      if (!isFileGone(answer.failure)) return undefined;
+      gone.push(file);
+    }
+    return gone;
+  }
+
+  /**
+   * Uploads anew what is gone of the refused files, and gives the notice that tells it, or that all
+   * are held elsewhere. Nothing when the message no longer stands in the box with these files: a
+   * message of this chat holds one, or another tab has uploaded them.
+   */
+  function uploadAgain(sendId: string, refused: SentFile[], gone: SentFile[]): Notice | undefined {
+    const parts = [draft, ...(draft.parts ?? [])];
+    const inBox = parts.find((part) => part.sendId === sendId)?.files ?? [];
+    const isInBox = ({ id }: SentFile) => inBox.some((file) => file.id === id);
+    if (!uploads || !refused.some(isInBox)) return undefined;
+    if (gone.length === 0) return { text: FILES_HELD_ELSEWHERE };
+    const again = gone.filter(isInBox);
+    if (again.length === 0) return undefined;
+    uploads.addAgain(draftKey, again, true);
+    upAgain = { notice: { text: FILES_UP_AGAIN }, keys: again.map(({ id }) => fileKeyOf(id)) };
+    return upAgain.notice;
   }
 
   function tellWhyNotSent() {
@@ -1723,7 +1757,8 @@ function createChatVisit(
     // Files go up again also when the owner has left the chat meanwhile.
     if (hasConflict && (isOnScreen || areFilesRefused)) {
       const notice = refusalNotice(failure.sentence);
-      const hasArrived = await handleConflict(chatId, notice, sendId, thisSend, areFilesRefused);
+      const refused = areFilesRefused ? files : undefined;
+      const hasArrived = await handleConflict(chatId, notice, sendId, thisSend, refused);
       if (hasArrived) latestOptions.current.onChoiceSpent?.(chatId, choice);
       return;
     }
@@ -1887,7 +1922,7 @@ function createChatVisit(
     notice: Notice,
     sendId: string,
     thisSend: number,
-    areFilesRefused = false,
+    refusedFiles?: SentFile[],
   ) {
     const thisLoad = loadNumber;
     const answer = await api.readChat(sentTo);
@@ -1897,6 +1932,9 @@ function createChatVisit(
       return false;
     }
     const hasArrived = answer.ok && hasMessage(answer.value, sendId);
+    const refused = answer.ok && !hasArrived ? refusedFiles : undefined;
+    const gone = refused && (await filesGoneFromServer(refused));
+    if (isSendOver(thisSend)) return false;
     if (hasArrived) {
       forgetSentText(sendId);
       change({ phase: 'idle', text: '' });
@@ -1906,16 +1944,17 @@ function createChatVisit(
     }
     if (!isOnScreen) {
       if (hasArrived && draftKey === NEW_CHAT) latestOptions.current.onNewChatMade?.(sentTo);
-      if (areFilesRefused && answer.ok && !hasArrived) {
+      if (answer.ok && refused && gone) {
         // No load follows here that would take out the files another message holds.
         const filesInChat = answer.value.flatMap(({ files }) => files);
         forgetArrived(takeArrived(sendIdsOf(answer.value), filesInChat));
-        uploadAgain(sendId);
+        uploadAgain(sendId, refused, gone);
       }
       return hasArrived;
     }
-    // The owner left or the page was hidden meanwhile, so the answer may be old.
-    const isOutdated = thisLoad !== loadNumber;
+    // The owner left or the page was hidden meanwhile, or files were asked for after it, which can
+    // take long. So the answer may be old.
+    const isOutdated = thisLoad !== loadNumber || refused !== undefined;
     if (hasArrived) takeMissedChangeOver();
     if (answer.ok) {
       showLoaded(sentTo, answer.value);
@@ -1925,8 +1964,9 @@ function createChatVisit(
       handleNotLoaded(answer.failure);
     }
     if (hasArrived || holdsNothing(draft)) return hasArrived;
-    if (areFilesRefused && answer.ok && uploadAgain(sendId)) {
-      change({ notice: { text: FILES_UP_AGAIN } });
+    const filesNotice = refused && gone && uploadAgain(sendId, refused, gone);
+    if (filesNotice) {
+      change({ notice: filesNotice });
       return false;
     }
     const isReplyRunning = runningReplyId !== undefined;
@@ -2220,6 +2260,11 @@ function mayHaveArrived(failure: Failure) {
   if (isChatGone(failure)) return false;
   if (failure.kind !== 'refused') return failure.kind === 'no-connection';
   return failure.status < 400 || failure.status === 404 || failure.status >= 500;
+}
+
+/** A 404 with any other sentence comes from something in front of the server and proves nothing. */
+function isFileGone(failure: Failure) {
+  return isNotFound(failure) && failure.kind === 'refused' && failure.sentence === NO_SUCH_FILE;
 }
 
 function isNotFound(failure: Failure) {
