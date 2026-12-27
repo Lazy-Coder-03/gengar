@@ -4,8 +4,10 @@ import { errorKind } from './replies.ts';
 
 // The agent's call should end with an answer, while a fetch can go on for 20 minutes.
 const WAIT_MILLISECONDS = 50_000;
-// Room for the longest answer of the code helper, about 2,720,000 characters, written as JSON.
-const ANSWER_BYTES_LIMIT = 40_000_000;
+// The longest answer of the code helper has about 2,720,000 characters, and JSON writes one in at
+// most six bytes. No more than that, because many small values can take 30 times their bytes in
+// memory once parsed.
+const ANSWER_BYTES_LIMIT = 17_000_000;
 
 const HELPER_AWAY = {
   ok: false,
