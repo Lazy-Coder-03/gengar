@@ -1402,7 +1402,11 @@ function useStatusLine(chatKey: string, announcement: string) {
   useEffect(() => {
     if (wordsAgain === undefined) return;
     const timer = setTimeout(() => {
-      setLine((before) => ({ ...before, words: wordsAgain, wordsAgain: undefined }));
+      setLine((before) => {
+        // Something else was said, and only its drawing is still to come.
+        if (before.wordsAgain !== wordsAgain) return before;
+        return { ...before, words: wordsAgain, wordsAgain: undefined };
+      });
     }, EMPTY_LINE_MILLISECONDS);
     return () => clearTimeout(timer);
   }, [wordsAgain]);
@@ -1434,8 +1438,8 @@ function useSaidByCommandList(said: string, { say, takeBack }: ReturnType<typeof
 
 /** Once the last file on its way is there, and none of the others failed. */
 function useSaidOnceFilesAreThere(
-  { files }: ReturnType<typeof useChat>,
-  { say }: ReturnType<typeof useStatusLine>,
+  { chatKey, files }: ReturnType<typeof useChat>,
+  { sayIn }: ReturnType<typeof useStatusLine>,
 ) {
   const seen = useRef(files);
   useEffect(() => {
@@ -1444,8 +1448,8 @@ function useSaidOnceFilesAreThere(
     // By its key, which no file of another chat has.
     const waited = before.filter((file) => !isThere(file)).map(({ key }) => key);
     const hasOneCome = files.some((file) => isThere(file) && waited.includes(file.key));
-    if (hasOneCome && files.every(isThere)) say('All files are there');
-  }, [files, say]);
+    if (hasOneCome && files.every(isThere)) sayIn(chatKey, 'All files are there');
+  }, [chatKey, files, sayIn]);
 }
 
 function isThere({ state }: ChosenFile) {

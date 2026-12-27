@@ -16,10 +16,7 @@ import { createUploads } from './uploads.ts';
 
 const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
 const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
-const missing: Answer<never> = {
-  ok: false,
-  failure: { kind: 'refused', status: 404, sentence: 'This chat does not exist' },
-};
+const missing = refused(404, 'This chat does not exist');
 
 const createdAt = '2026-01-05T09:30:00.000Z';
 const FIVE = ['1.txt', '2.txt', '3.txt', '4.txt', '5.txt'];
@@ -105,6 +102,10 @@ function restore(name: 'showModal' | 'close', original: PropertyDescriptor | und
 
 function ok<Value>(value: Value): Answer<Value> {
   return { ok: true, value };
+}
+
+function refused(status: number, sentence: string): Answer<never> {
+  return { ok: false, failure: { kind: 'refused', status, sentence } };
 }
 
 function fakeApi() {
@@ -396,7 +397,7 @@ test('a press with five files', async () => {
   expect(openChooser).toHaveBeenCalledOnce();
   expect(notice()).toBeNull();
 
-  await chooseAndGetThere('5.txt');
+  await choose('5.txt');
   await press(filesButton());
   expect(openChooser).toHaveBeenCalledOnce();
   expect(noticeText()).toBe(FULL);
@@ -405,6 +406,11 @@ test('a press with five files', async () => {
   // It goes with the next letter, and with the next file taken out.
   write('W');
   expect(notice()).toBeNull();
+  await press(filesButton());
+  expect(noticeText()).toBe(FULL);
+  // Why the message waits takes its place, and gives it back.
+  await press(sendButton());
+  expect(noticeText()).toBe('Not sent: 1 file is still on its way.');
   await press(filesButton());
   expect(noticeText()).toBe(FULL);
   await press(screen.getByRole('button', { name: 'Remove file 1, 1.txt' }));
@@ -446,17 +452,6 @@ test('a Stop that fails is told in place of the limit', async () => {
   await press(screen.getByRole('button', { name: 'Stop' }));
   expect(api.stopReply).toHaveBeenCalledOnce();
   expect(noticeText()).toBe('Not stopped: no connection to the server. Press Stop to try again.');
-});
-
-test('why a message waits for its files takes the place of the limit', async () => {
-  await openPage('/chats/1');
-  await choose(...FIVE);
-  await press(filesButton());
-  expect(noticeText()).toBe(FULL);
-  await press(sendButton());
-  expect(noticeText()).toBe('Not sent: 5 files are still on their way.');
-  await press(filesButton());
-  expect(noticeText()).toBe(FULL);
 });
 
 test('a command goes without the files and leaves them', async () => {
@@ -526,42 +521,55 @@ test('what the status line says of files', async () => {
 });
 
 test('the same act twice in a row is said twice, unless something else was said since', async () => {
-  const waitForWords = () => act(() => vi.advanceTimersByTimeAsync(100));
+  const wait = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
   await openPage('/chats/1');
   await choose('image.png');
   await choose('image.png');
   // Empty first, for long enough that the same words are heard as new ones.
   expect(statusLine()).toBe('');
-  await waitForWords();
+  await wait(100);
   expect(statusLine()).toBe('1 file added');
   await choose('image.png');
-  await choose('4.txt', '5.txt');
-  await waitForWords();
-  expect(statusLine()).toBe('2 files added');
+  // Said just as the empty time ends, before it is drawn.
+  act(() => {
+    fireEvent.click(screen.getByRole('button', { name: 'Remove file 3, image.png' }));
+    vi.advanceTimersByTime(100);
+  });
+  expect(statusLine()).toBe('image.png removed');
 
-  await press(screen.getByRole('button', { name: 'Remove file 3, image.png' }));
   await waitForPresses();
+  write('/');
+  await wait(450); // the number of commands is said 50 ms later
   await press(screen.getByRole('button', { name: 'Remove file 2, image.png' }));
   expect(statusLine()).toBe('');
-  for (const index of [0, 1, 2]) await upload(index).answer(ok(answerFor(`${10 + index}`)));
-  await waitForWords();
+  await wait(50);
+  expect(statusLine()).toMatch(/commands$/);
+  await wait(100);
+  expect(statusLine()).toMatch(/commands$/);
+});
+
+test('a file that the server lost is said to be there again', async () => {
+  await openPage('/chats/1');
+  await chooseAndGetThere('leeks.txt');
+  const notFree = 'A file of this message does not exist or already belongs to a message';
+  api.sendMessage.mockResolvedValueOnce(refused(409, notFree));
+  api.readFile.mockResolvedValue(refused(404, 'This file does not exist'));
+  await press(sendButton());
+  await upload(1).answer(ok(answerFor('11')));
+  // Empty first, and then said anew.
+  expect(statusLine()).toBe('');
+  await act(() => vi.advanceTimersByTimeAsync(100));
   expect(statusLine()).toBe('All files are there');
 });
 
-test('a name that turns the direction is said with its code', async () => {
+test('the last file taken out gives the focus to Files, and its name is said with codes', async () => {
   await openPage('/chats/1');
-  await choose('a\u202egnp.exe');
-  await press(screen.getByRole('button', { name: 'Remove file 1, a[U+202E]gnp.exe' }));
-  expect(statusLine()).toBe('a[U+202E]gnp.exe removed');
-});
-
-test('the last file taken out gives the focus to Files', async () => {
-  await openPage('/chats/1');
-  await chooseAndGetThere('leeks.txt');
-  const remove = screen.getByRole('button', { name: 'Remove file 1, leeks.txt' });
+  await chooseAndGetThere('a\u202egnp.exe');
+  const remove = screen.getByRole('button', { name: 'Remove file 1, a[U+202E]gnp.exe' });
   remove.focus();
   await press(remove);
   expect(document.activeElement).toBe(filesButton());
+  expect(statusLine()).toBe('a[U+202E]gnp.exe removed');
 });
 
 test.each(['/chats/1', '/'])(
@@ -724,7 +732,7 @@ test('a refused file keeps the words', async () => {
   write('What do I need?');
   await choose('leeks.bin');
   const sentence = 'Only pictures, PDF files and plain text can be sent';
-  await upload(0).answer({ ok: false, failure: { kind: 'refused', status: 415, sentence } });
+  await upload(0).answer(refused(415, sentence));
   expect(rows()).toEqual([['leeks.bin', `${sentence}.`]]);
   expect(field().value).toBe('What do I need?');
   expect(screen.queryByRole('button', { name: /^Try file/ })).toBeNull();
