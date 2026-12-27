@@ -7,20 +7,82 @@ const stylesheet = readFileSync(join(import.meta.dirname, 'ledge.css'), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/\s+/g, ' ');
 
-// A media query ends at the first brace that closes right after another.
-const reducedMotionQuery = /@media \(prefers-reduced-motion: reduce\) \{(.*?\}) \}/;
-const reducedMotionRules = reducedMotionQuery.exec(stylesheet)?.[1] ?? '';
-const alwaysRules = stylesheet.replace(reducedMotionQuery, '');
-
 // What the first rule written with exactly these selectors declares.
-function declared(selectors: string, rules = alwaysRules): string {
+function declared(selectors: string): string {
   const escaped = selectors.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(rules)?.[1] ?? '';
+  return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(stylesheet)?.[1] ?? '';
 }
 
-const sendingAndRunning =
-  '.ledge[data-lamp="sending"] .ledge-lamp, .ledge[data-lamp="running"] .ledge-lamp';
-const lit = `${sendingAndRunning}, .ledge[data-lamp="lost"] .ledge-lamp`;
+const focused = '.ledge-column:has(.ledge-field:focus-visible)';
+
+test('the box has a radius of 14, and 6 px between its outside and what is in it', () => {
+  const box = declared('.ledge-column');
+  expect(box).toContain('background: var(--color-surface);');
+  expect(box).toContain('border-radius: var(--radius-14);');
+  expect(box).toContain('padding: 5px;');
+  expect(box).toContain('max-width: 600px;');
+  expect(declared('.ledge')).toContain('background: var(--color-page);');
+  expect(declared('.ledge')).toContain('padding: var(--space-8) ');
+});
+
+test('at rest, with a message ready or not, the edge is a thin line', () => {
+  expect(declared('.ledge-column')).toContain('border: 1px solid var(--color-edge);');
+  expect(stylesheet).not.toMatch(/data-state="(out|ready)"\] \.ledge-column/);
+});
+
+test('while a message is sent or a reply runs, the edge is violet', () => {
+  const edge = declared(
+    '.ledge[data-state="sending"] .ledge-column, .ledge[data-state="running"] .ledge-column',
+  );
+  expect(edge).toContain('border-color: var(--color-link);');
+  expect(edge).toContain('outline-color: var(--color-link);');
+  expect(edge).not.toContain('style');
+});
+
+test('with the connection lost, the edge is dashed and not violet', () => {
+  const edge = declared('.ledge[data-state="lost"] .ledge-column');
+  expect(edge).toContain('border-style: dashed;');
+  expect(edge).toContain('border-color: var(--color-text-muted);');
+});
+
+test('the focus ring of the field is on the box, never on the field', () => {
+  expect(declared('.ledge-field:focus-visible')).toBe(' outline: none; ');
+  expect(declared(focused)).toContain('outline-style: solid;');
+  expect(declared(focused)).toContain('outline-width: 2px;');
+  expect(declared('.ledge-column')).toContain('outline-color: var(--color-text-muted);');
+  expect(declared('.ledge-column')).toContain('outline-offset: -1px;');
+});
+
+test('with the connection lost, the focus ring is dashed too', () => {
+  const ring = declared(`.ledge[data-state="lost"] ${focused}`);
+  expect(ring).toContain('outline-style: dashed;');
+  expect(ring).toContain('border-color: transparent;');
+});
+
+test('the edge and the glow change over the feedback motion, and no size does', () => {
+  expect(declared('.ledge-column')).toContain('border-color var(--motion-feedback)');
+  expect(declared('.ledge-button::before')).toContain(
+    'transition: opacity var(--motion-feedback);',
+  );
+  const transitions = stylesheet.match(/transition:[^;]*;/g) ?? [];
+  expect(transitions).toHaveLength(5);
+  expect(transitions.join()).not.toMatch(/width|height|all/);
+});
+
+test('only a Send that is ready is violet and glows', () => {
+  const button = declared('.ledge-button');
+  expect(button).toContain('background: var(--color-selected);');
+  expect(button).toContain('color: var(--color-text);');
+  expect(declared('.ledge-button[aria-disabled="true"]')).toContain(
+    'color: var(--color-text-muted);',
+  );
+  const ready = declared('.ledge[data-state="ready"] .ledge-button');
+  expect(ready).toContain('background: var(--color-link);');
+  expect(ready).toContain('color: var(--color-page);');
+  expect(declared('.ledge-button::before')).toContain('opacity: 0;');
+  expect(declared('.ledge[data-state="ready"] .ledge-button::before')).toContain('opacity: 1;');
+  expect(stylesheet.match(/box-shadow/g)).toHaveLength(1);
+});
 
 test('a long notice wraps beside its mark', () => {
   const sentence = declared('.ledge-notice-sentence');
@@ -29,7 +91,49 @@ test('a long notice wraps beside its mark', () => {
 });
 
 test('the notice mark shares the left edge of the text below it', () => {
-  expect(declared('.ledge-notice')).toContain('margin-inline: calc(-1 * var(--space-4));');
+  expect(declared('.ledge-notice')).not.toContain('margin');
+  expect(declared('.ledge-notice-content')).toContain(
+    'padding: var(--space-4) var(--space-8) var(--space-8);',
+  );
+  expect(declared('.ledge-notice')).toContain('color: var(--color-danger);');
+});
+
+test('a plain notice is told in the colour of text', () => {
+  expect(declared('.ledge-notice[data-tone="plain"]')).toBe(' color: var(--color-text); ');
+});
+
+test('the busy word shows after 200 ms', () => {
+  expect(declared('.ledge-notice-label')).toContain('opacity: 0;');
+  expect(declared('.ledge-notice-label')).toContain(
+    'animation: ledge-notice-label-goes var(--motion-instant) 200ms backwards;',
+  );
+  expect(declared('.ledge-notice-busy-word')).toContain(
+    'animation: ledge-notice-busy-word-comes var(--motion-instant) 200ms backwards;',
+  );
+  expect(stylesheet).toContain('@keyframes ledge-notice-label-goes { from { opacity: 1; } }');
+  expect(stylesheet).toContain('@keyframes ledge-notice-busy-word-comes { from { opacity: 0; } }');
+});
+
+test('the busy word changes no size', () => {
+  expect(declared('.ledge-notice[data-tone="plain"] .quiet-button')).toBe(
+    ' padding: 0 var(--space-4); ',
+  );
+  expect(declared('.ledge-notice .quiet-button')).toContain('min-width: 6.5rem;');
+  expect(declared('.ledge-notice .quiet-button')).toContain('position: relative;');
+  expect(declared('.ledge-notice-busy-word')).toContain('position: absolute;');
+});
+
+test('the button has one place in every notice, however many lines the sentence takes', () => {
+  const button = declared('.ledge-notice .quiet-button');
+  expect(button).toContain('margin-left: auto;');
+  expect(button).toContain('align-self: flex-end;');
+});
+
+test('a busy button does not answer the pointer', () => {
+  const busy = declared('.ledge-notice .quiet-button[aria-disabled="true"]');
+  expect(busy).toContain('background: var(--color-selected);');
+  expect(busy).toContain('color: var(--color-text-muted);');
+  expect(busy).toContain('cursor: default;');
 });
 
 test('a notice grows and closes over its whole height', () => {
@@ -60,61 +164,32 @@ test('a notice stays for as long as the motion of its closing', () => {
   expect(tokens).toContain(`--motion-feedback: ${milliseconds}ms cubic-bezier`);
 });
 
-test('the focus ring stands clear of the text, which keeps the shared left edge', () => {
-  expect(declared('.ledge-grow')).toContain('margin-left: calc(-1 * var(--space-8));');
-  expect(declared('.ledge-field')).toContain('border-radius: var(--radius-8);');
-  expect(declared('.ledge-field:focus-visible')).toContain('outline-offset: 0;');
-});
-
-test('the action of a notice has the colours of the ledge', () => {
-  const action = declared('.ledge .quiet-button');
-  expect(action).toContain('background: var(--color-ledge-quiet);');
-  expect(action).toContain('color: var(--color-ledge-text);');
-});
-
 // A motion token holds a duration and an easing, so only the shorthand can take it.
 test('no rule sets a duration alone', () => {
   expect(stylesheet).not.toMatch(/(transition|animation)-duration/);
 });
 
 test.each([
-  '.ledge .ledge-button[aria-disabled="false"]:hover',
-  '.ledge .ledge-button[aria-disabled="false"]:active',
-])('%s changes the colour at once', (selectors) => {
-  expect(declared(selectors)).toContain('background: color-mix(');
-  expect(declared(selectors)).toContain('transition: background-color var(--motion-instant);');
+  ['Stop', '.ledge .ledge-button[aria-disabled="false"]:hover', 'var(--color-line)'],
+  ['Stop', '.ledge .ledge-button[aria-disabled="false"]:active', 'var(--color-line)'],
+  [
+    'Send',
+    '.ledge[data-state="ready"] .ledge-button:hover',
+    'color-mix(in srgb, var(--color-link) 85%, var(--color-text))',
+  ],
+  [
+    'Send',
+    '.ledge[data-state="ready"] .ledge-button:active',
+    'color-mix(in srgb, var(--color-link) 75%, var(--color-text))',
+  ],
+])('%s changes its colour with %s', (_word, selector, background) => {
+  expect(declared(selector)).toContain(`background: ${background};`);
 });
 
-test.each(['.ledge .quiet-button:hover', '.ledge .quiet-button:active'])(
-  '%s changes the colour',
-  (selectors) => {
-    expect(declared(selectors)).toContain('background: color-mix(');
-  },
-);
-
-test('the edge keeps its colour while it fades out', () => {
-  expect(declared('.ledge-lamp')).toContain('background: color-mix(');
-  expect(declared('.ledge-lamp-band')).toContain('display: none;');
-  expect(declared('.ledge[data-lamp="lost"] .ledge-lamp')).toContain('background: transparent;');
-  expect(declared('.ledge-lamp')).toContain('background-color 0s 180ms');
-  expect(declared(lit)).toContain('transition: opacity var(--motion-feedback);');
-});
-
-test('the edge is lit from the right once, from sending on', () => {
-  const rule = declared(lit);
-  expect(rule).toContain('transform-origin: right;');
-  expect(rule).toContain('animation: ledge-lamp-light var(--motion-feedback);');
-  expect(stylesheet.match(/animation: ledge-lamp-light/g)).toHaveLength(1);
-});
-
-test('under reduced motion the edge is full and still while sending and running', () => {
-  expect(declared(sendingAndRunning, reducedMotionRules)).toContain(
-    'background: var(--color-lamp);',
+test.each(['hover', 'active'])('a colour of %s comes at once', (state) => {
+  expect(declared(`.ledge .ledge-button[aria-disabled="false"]:${state}`)).toContain(
+    'transition: background-color var(--motion-instant);',
   );
-  expect(declared('.ledge[data-lamp="running"] .ledge-lamp-band', reducedMotionRules)).toContain(
-    'display: none;',
-  );
-  expect(reducedMotionRules).not.toContain('"lost"');
 });
 
 test('the button and one line of the field grow with the size of the text', () => {
@@ -123,6 +198,23 @@ test('the button and one line of the field grow with the size of the text', () =
   const field = declared('.ledge-field, .ledge-grow::after');
   expect(field).toContain('min-height: 2.75rem;');
   expect(field).toContain('padding: calc((2.75rem - 1.5rem) / 2) var(--space-8);');
+});
+
+test('the button drops under the field, to the right, when the placeholder has no room beside it', () => {
+  expect(declared('.ledge-row')).toContain('flex-wrap: wrap;');
+  // The longest word of the placeholder and the padding on both of its sides.
+  expect(declared('.ledge-grow')).toContain('flex: 1 1 calc(4.25rem + 2 * var(--space-8));');
+  expect(declared('.ledge-button')).toContain('margin-left: auto;');
+});
+
+test('typed text wraps anywhere, and the placeholder only between words', () => {
+  expect(declared('.ledge-field, .ledge-grow::after')).toContain('overflow-wrap: anywhere;');
+  // The copy sizes the field, so it has to break where the field does.
+  expect(
+    declared(
+      '.ledge-field:placeholder-shown, .ledge-grow:has(.ledge-field:placeholder-shown)::after',
+    ),
+  ).toBe(' overflow-wrap: normal; ');
 });
 
 test('the page can drop the bottom safe area', () => {
@@ -135,4 +227,20 @@ test('the sides of the screen stay clear, but for the side the chat list covers'
   expect(stylesheet).toContain(
     '@media (min-width: 900px) { .ledge { padding-left: var(--space-16); } }',
   );
+});
+
+test('a notice that is asked for waits 200 ms and keeps the room of what it will say', () => {
+  expect(declared('.ledge-notice[data-delayed]')).toContain(
+    'animation: ledge-notice-grow var(--motion-feedback) 200ms backwards;',
+  );
+  // The later rule wins: a notice that takes the room of another does not wait.
+  expect(stylesheet.indexOf('.ledge-notice[data-delayed]')).toBeLessThan(
+    stylesheet.indexOf('.ledge-notice[data-in-place]'),
+  );
+  const hidden = declared(
+    '.ledge-notice-sentence[data-asked] .ledge-notice-words, .ledge-notice-sentence[data-asked] ~ .quiet-button',
+  );
+  expect(hidden).toBe(' visibility: hidden; ');
+  expect(declared('.ledge-notice-while-asked')).toContain('position: absolute;');
+  expect(declared('.ledge-notice-while-asked')).toContain('color: var(--color-text-muted);');
 });

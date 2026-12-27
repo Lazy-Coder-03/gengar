@@ -1,7 +1,10 @@
 import { allowReloadForLogin } from './login-ended.ts';
-import type { Answer, Api } from './types.ts';
+import type { Answer, Api, Failure, WholeToolCall } from './types.ts';
 
 const LONGEST_WAIT_MILLISECONDS = 20_000;
+// A small model writes the explanation, and the server makes one at a time.
+const LONGEST_EXPLANATION_WAIT_MILLISECONDS = 60_000;
+const NO_SUCH_CHAT = 'This chat does not exist'; // the server's own sentence
 
 export function createApi(): Api {
   return {
@@ -9,18 +12,46 @@ export function createApi(): Api {
     listChats: () => ask('GET', '/api/chats', (text) => promised(text, 'chats')),
     readChat: (chatId) => ask('GET', `/api/chats/${chatId}`, (text) => promised(text, 'messages')),
     createChat: () => ask('POST', '/api/chats', (text) => promised(text, 'id')),
+    archiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/archive`, expectNoBody),
+    unarchiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/unarchive`, expectNoBody),
+    deleteChat: (chatId) => ask('DELETE', `/api/chats/${chatId}`, expectNoBody),
     sendMessage: (chatId, text, sendId) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
         text,
         sendId,
       }),
     stopReply: (replyId) => ask('POST', `/api/replies/${replyId}/stop`, () => undefined),
+    decideCommand: (commandId, decision) =>
+      ask(
+        'POST',
+        `/api/commands/${commandId}/decision`,
+        (answer) => (decision === 'deny' ? undefined : promised(answer, 'replyId')),
+        decision === 'always-allow' ? { decision: 'allow', alwaysAllow: true } : { decision },
+      ),
+    explainCommand: (commandId) => askExplanation(`/api/commands/${commandId}/explanation`),
+    listAlwaysAllowedCommands: () =>
+      ask('GET', '/api/always-allowed-commands', (text) => promised(text, 'alwaysAllowedCommands')),
+    removeAlwaysAllowedCommand: (id) =>
+      ask('DELETE', `/api/always-allowed-commands/${id}`, expectNoBody),
+    readToolCall: (id) => ask('GET', `/api/tool-calls/${id}`, wholeToolCall),
+    explainToolCall: (id) => askExplanation(`/api/tool-calls/${id}/explanation`),
   };
+}
+
+/** A 404 with any other sentence comes from something in front of the server and proves nothing. */
+export function isChatGone(failure: Failure): boolean {
+  if (failure.kind !== 'refused') return false;
+  return failure.status === 404 && failure.sentence === NO_SUCH_CHAT;
 }
 
 /** Another page than the server's own, such as a proxy's, does not prove the login. */
 function expectOk(text: string): undefined {
   if (JSON.parse(text).ok !== true) throw new Error('The answer is not ok');
+}
+
+/** `ask` takes any 2xx for success, and these routes say done with an empty one. */
+function expectNoBody(text: string): undefined {
+  if (text !== '') throw new Error('The answer has a body');
 }
 
 function promised(text: string, field: string) {
@@ -29,17 +60,34 @@ function promised(text: string, field: string) {
   return value;
 }
 
+/** The step is the whole answer, and its id tells that it is one. */
+function wholeToolCall(text: string): WholeToolCall {
+  promised(text, 'id');
+  return JSON.parse(text);
+}
+
+function askExplanation(address: string): Promise<Answer<string>> {
+  return ask(
+    'POST',
+    address,
+    (text) => promised(text, 'explanation'),
+    undefined,
+    LONGEST_EXPLANATION_WAIT_MILLISECONDS,
+  );
+}
+
 async function ask<Value>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   address: string,
   valueFrom: (text: string) => Value,
   body?: object,
+  longestWait = LONGEST_WAIT_MILLISECONDS,
 ): Promise<Answer<Value>> {
   const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
   if (body) headers['Content-Type'] = 'application/json';
 
   const waiting = new AbortController();
-  const timer = setTimeout(() => waiting.abort(), LONGEST_WAIT_MILLISECONDS);
+  const timer = setTimeout(() => waiting.abort(), longestWait);
   let response: Response;
   let text: string;
   try {

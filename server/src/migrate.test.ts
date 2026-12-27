@@ -1,6 +1,7 @@
 import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { applyMigrations } from './migrate.ts';
@@ -201,4 +202,27 @@ databaseTest('two starts at once apply each migration once', async () => {
   ]);
   expect(applied.flat().sort()).toEqual(['0001_first.sql', '0002_second.sql']);
   expect(await recordedMigrations()).toHaveLength(2);
+});
+
+databaseTest('a migration waits for none in another schema', async () => {
+  await pool.query('create table gate (id int)');
+  await writeFile(join(directory, '0001_gate.sql'), 'insert into gate values (1);');
+  const closedGate = await pool.connect();
+  const other = await createTestSchema(url as string);
+  try {
+    await closedGate.query('begin');
+    await closedGate.query('lock table gate');
+    const waiting = applyMigrations(pool, directory);
+    const isAtGate = "select from pg_locks where relation = 'gate'::regclass and not granted";
+    await expect.poll(async () => (await pool.query(isAtGate)).rowCount).toBe(1);
+    // The other one runs in full while this one still stands at the gate.
+    const tooLate = sleep(3000, 'it waited');
+    const applied = await Promise.race([applyMigrations(other.pool), tooLate]);
+    expect(applied).toContain('0001_messages.sql');
+    await closedGate.query('commit');
+    await expect(waiting).resolves.toEqual(['0001_gate.sql']);
+  } finally {
+    closedGate.release(true);
+    await other.drop();
+  }
 });

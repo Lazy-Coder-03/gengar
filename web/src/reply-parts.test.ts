@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { findToolCall, replyParts } from './reply-parts.ts';
+import { findToolCall, linesUnderSteps, replyParts } from './reply-parts.ts';
 import type { Command, ShownMessage, ToolCall } from './types.ts';
 
 function step(id: string, textPosition: number, parentToolCallId: string | null = null): ToolCall {
@@ -30,6 +30,7 @@ function command(id: string, askedByToolCallId: string | null, values: Partial<C
     warning: null,
     cannotRunMessage: null,
     canAlwaysAllow: true,
+    isAlwaysAllowed: false,
     explanation: null,
     usedByToolCallId: null,
     createdAt: '2026-01-05T09:30:00.000Z',
@@ -39,39 +40,190 @@ function command(id: string, askedByToolCallId: string | null, values: Partial<C
 }
 
 function reply(text: string, toolCalls: ToolCall[] = [], commands: Command[] = []): ShownMessage {
-  return { id: '2', role: 'assistant', text, status: 'done', error: null, toolCalls, commands };
+  return {
+    id: '2',
+    key: '2',
+    readLength: text.length,
+    role: 'assistant',
+    text,
+    status: 'done',
+    error: null,
+    toolCalls,
+    commands,
+  };
 }
 
-/** The parts in short: a text as it is, a card as the id of its command in brackets. */
-function shown(message: ShownMessage): string[] {
-  return replyParts(message).map((part) =>
-    part.kind === 'text' ? part.text : `[${part.command.id}]`,
-  );
+const NONE = { allowedStepIds: new Set<string>(), runEnds: new Set<string>() };
+
+/** The parts in short: a text as it is, a card as [its command], lines as <their steps>, a marker as -its step-. */
+function shown(message: ShownMessage, input: Partial<typeof NONE> = {}): string[] {
+  return replyParts(message, { ...NONE, ...input }).map((part) => {
+    if (part.kind === 'text') return part.text;
+    if (part.kind === 'command') return `[${part.command.id}]`;
+    if (part.kind === 'marker') return `-${part.step.id}-`;
+    const lines = part.lines.map(({ as, steps }) => {
+      const ids = steps.map(({ id }) => id).join('+');
+      return as === 'kind' ? ids : `${as} ${ids}`;
+    });
+    return `<${lines.join(', ')}>`;
+  });
 }
 
 function shownText(message: ShownMessage): string {
-  return replyParts(message)
+  return replyParts(message, NONE)
     .map((part) => (part.kind === 'text' ? part.text : ''))
     .join('');
 }
 
-test('a reply without cards is one piece', () => {
+test('a reply without steps is one piece', () => {
   const text = 'First.\n\nThen.';
-  const steps = [step('4', 6)];
-  expect(replyParts(reply(text, steps))).toEqual([{ kind: 'text', key: 'text-0', text }]);
-  const alwaysAllowed = command('1', '4', { status: 'always_allowed' });
-  expect(shown(reply(text, steps, [alwaysAllowed]))).toEqual([text]);
-  expect(replyParts(reply(''))).toEqual([]);
-  expect(replyParts(reply('', steps, [alwaysAllowed]))).toEqual([]);
+  const whole = { kind: 'text', key: 'text-0', text, start: 0 };
+  expect(replyParts(reply(text), NONE)).toEqual([whole]);
+  expect(replyParts(reply(''), NONE)).toEqual([]);
+});
+
+test('steps cut the text where they began', () => {
+  const steps = [step('4', 0), step('5', 6), step('6', 13)];
+  const message = reply('First.\n\nThen.', steps);
+  expect(shown(message)).toEqual(['<4>', 'First.', '<5>', '\n\nThen.', '<6>']);
+  const [, first, lines, then] = replyParts(message, NONE);
+  expect(first).toEqual({ kind: 'text', key: 'text-0', text: 'First.', start: 0 });
+  expect(lines).toEqual({
+    kind: 'steps',
+    key: 'steps-5',
+    lines: [{ key: 'line-5', as: 'kind', steps: [steps[1]] }],
+  });
+  expect(then).toEqual({ kind: 'text', key: 'text-1', text: '\n\nThen.', start: 6 });
+});
+
+test('steps that come out of their order stand in the order of the text', () => {
+  const steps = [step('4', 3), step('5', 1)];
+  expect(shown(reply('abcd', steps))).toEqual(['a', '<5>', 'bc', '<4>', 'd']);
+});
+
+test('steps with only blanks between them are one run', () => {
+  const names = ['Read', 'Read', 'Bash', 'Read'];
+  const steps = names.map((name, index) => ({ ...step(`${index + 4}`, index + 1), name }));
+  expect(shown(reply('a \n b', steps.slice(0, 3)))).toEqual(['a', '<4+5, 6>', ' b']);
+  expect(shown(reply('a \n b', steps))).toEqual(['a', '<4+5, 6, 7>', 'b']);
+  expect(shown(reply(' \n ', steps))).toEqual(['<4+5, 6, 7>']);
+});
+
+test('a run of more than 3 lines is one line', () => {
+  const names = ['Read', 'Bash', 'Read', 'Bash'];
+  const steps = names.map((name, index) => ({ ...step(`${index + 4}`, 1), name }));
+  expect(shown(reply('ab', steps))).toEqual(['a', '<run 4+5+6+7>', 'b']);
+});
+
+test('a run ends where it is told to', () => {
+  const steps = [step('4', 1), step('5', 1), step('6', 1), step('7', 1)];
+  const runEnds = new Set(['5']);
+  expect(shown(reply('ab', steps), { runEnds })).toEqual(['a', '<4+5>', '<6+7>', 'b']);
+  expect(shown(reply('ab', steps.slice(0, 2)), { runEnds })).toEqual(['a', '<4+5>', 'b']);
+});
+
+test('the step that ran an allowed command has a line of its own', () => {
+  const steps = [step('4', 0), step('5', 0), step('6', 0)];
+  const allowedStepIds = new Set(['5']);
+  expect(shown(reply('', steps), { allowedStepIds })).toEqual(['<4, allowed 5, 6>']);
+});
+
+test('a step under another cuts nothing and is in no line of the reply', () => {
+  const compaction = { ...step('7', 3, '4'), name: 'compact' };
+  const steps = [step('4', 1), step('5', 2, '4'), step('6', 3, '99'), compaction];
+  expect(shown(reply('abcd', steps))).toEqual(['a', '<4>', 'bcd']);
+});
+
+test('a compaction stands where it happened', () => {
+  const compaction = (id: string, place: number) => ({ ...step(id, place), name: 'compact' });
+  const steps = [step('4', 1), compaction('5', 1), step('6', 1), compaction('7', 2)];
+  const message = reply('abc', steps);
+  expect(shown(message)).toEqual(['a', '<4>', '-5-', '<6>', 'b', '-7-', 'c']);
+  expect(replyParts(message, NONE)[2]).toEqual({ kind: 'marker', key: 'marker-5', step: steps[1] });
+  expect(shown(reply('', [compaction('4', 0)]))).toEqual(['-4-']);
+  // The card of the command before it stands above it.
+  const asked = [step('4', 0), compaction('5', 0), step('6', 0)];
+  expect(shown(reply('', asked, [command('1', '4')]))).toEqual(['[1]', '-5-', '<6>']);
+});
+
+/** The lines under each step in short, as <their steps> for each run. */
+function shownUnder(message: ShownMessage, input: Partial<typeof NONE> = {}) {
+  const under = [...linesUnderSteps(message, { ...NONE, ...input })];
+  return under.map(([id, runs]) => {
+    const inShort = runs.map((lines) =>
+      lines.map(({ steps }) => steps.map((one) => one.id).join('+')).join(', '),
+    );
+    return `${id}: ${inShort.map((run) => `<${run}>`).join('')}`;
+  });
+}
+
+test('steps under a step are in lines by the rules of a run', () => {
+  const read = (id: string, parent: string) => ({ ...step(id, 0, parent), name: 'Read' });
+  const steps = [
+    step('4', 0),
+    step('5', 0, '4'),
+    read('6', '4'),
+    step('7', 0, '6'),
+    read('8', '4'),
+  ];
+  expect(shownUnder(reply('', steps))).toEqual(['4: <5, 6+8>', '6: <7>']);
+  // Of a kind of its own, and never joined.
+  const allowedStepIds = new Set(['8']);
+  expect(shownUnder(reply('', steps), { allowedStepIds })).toEqual(['4: <5, 6, 8>', '6: <7>']);
+  expect(shownUnder(reply('', steps), { runEnds: new Set(['6']) })).toEqual([
+    '4: <5, 6><8>',
+    '6: <7>',
+  ]);
+});
+
+test('a step with a card and a compaction are in no line under a step', () => {
+  const compaction = { ...step('7', 0, '4'), name: 'compact' };
+  const steps = [step('4', 0), step('5', 0, '4'), step('6', 0, '4'), compaction, step('8', 0, '4')];
+  const asked = [command('1', '6')];
+  expect(shownUnder(reply('', steps, asked))).toEqual(['4: <5+8>']);
+  // One that is opened and turns out to have asked ends its run all the same.
+  expect(shownUnder(reply('', steps, asked), { runEnds: new Set(['6']) })).toEqual(['4: <5><8>']);
+  expect(shownUnder(reply('', [step('4', 0), step('6', 0, '4')], asked))).toEqual([]);
+});
+
+test('the step that asked is the card', () => {
+  const steps = [step('4', 1), step('5', 1), step('6', 1)];
+  expect(shown(reply('ab', steps, [command('1', '5')]))).toEqual(['a', '<4>', '[1]', '<6>', 'b']);
+  // A command that is always allowed never waited, so its step is one like any other.
+  const alwaysAllowed = command('1', '5', { status: 'always_allowed' });
+  expect(shown(reply('ab', steps, [alwaysAllowed]))).toEqual(['a', '<4+5+6>', 'b']);
+});
+
+test("a run of 4 lines before and after a subagent's card comes", () => {
+  const steps = [
+    { ...step('3', 1), name: 'Read' },
+    step('4', 1),
+    { ...step('5', 1), name: 'Read' },
+    { ...step('6', 1), name: 'Agent' },
+    step('7', 1, '6'),
+  ];
+  const asked = [command('1', '7')];
+  expect(shown(reply('ab', steps))).toEqual(['a', '<run 3+4+5+6>', 'b']);
+  expect(shown(reply('ab', steps, asked))).toEqual(['a', '<run 3+4+5+6>', '[1]', 'b']);
+
+  // What comes after the card is a run of its own, whatever its kind.
+  const later = { ...step('8', 1), name: 'Agent' };
+  expect(shown(reply('ab', [...steps.slice(1), later], asked))).toEqual([
+    'a',
+    '<4, 5, 6>',
+    '[1]',
+    '<8>',
+    'b',
+  ]);
 });
 
 test('a card stands where its step asked', () => {
   const asked = command('1', '4');
-  const parts = replyParts(reply('I remove it now.', [step('3', 2), step('4', 8)], [asked]));
+  const parts = replyParts(reply('I remove it now.', [step('4', 8)], [asked]), NONE);
   expect(parts).toEqual([
-    { kind: 'text', key: 'text-0', text: 'I remove' },
+    { kind: 'text', key: 'text-0', text: 'I remove', start: 0 },
     { kind: 'command', key: 'command-1', command: asked },
-    { kind: 'text', key: 'text-1', text: ' it now.' },
+    { kind: 'text', key: 'text-1', text: ' it now.', start: 8 },
   ]);
 });
 
@@ -88,9 +240,9 @@ test.each(['waiting', 'allowed', 'denied', 'used', 'expired'])(
 
 test('a card at the start or the end has text on one side alone', () => {
   const steps = [step('4', 0), step('5', 4)];
-  expect(shown(reply('Text', steps, [command('1', '4')]))).toEqual(['[1]', 'Text']);
-  expect(shown(reply('Text', steps, [command('1', '5')]))).toEqual(['Text', '[1]']);
-  expect(shown(reply('', steps, [command('1', '4')]))).toEqual(['[1]']);
+  expect(shown(reply('Text', steps, [command('1', '4')]))).toEqual(['[1]', 'Text', '<5>']);
+  expect(shown(reply('Text', steps, [command('1', '5')]))).toEqual(['<4>', 'Text', '[1]']);
+  expect(shown(reply('', [step('4', 0)], [command('1', '4')]))).toEqual(['[1]']);
 });
 
 test('cards stand in the order of the text, and at one place in the order of the commands', () => {
@@ -99,9 +251,15 @@ test('cards stand in the order of the text, and at one place in the order of the
   expect(shown(reply('abcd', steps, commands))).toEqual(['a', '[7]', 'bc', '[9]', '[8]', 'd']);
 });
 
-test('a card asked for under a subagent stands at the outermost step', () => {
+test('cards whose steps began at different places keep that order over blanks', () => {
+  const steps = [step('4', 3), step('5', 5), step('6', 5, '4')];
+  const commands = [command('1', '5'), command('2', '6')];
+  expect(shown(reply('Go.\n\n', steps, commands))).toEqual(['Go.', '<4>', '[2]', '[1]']);
+});
+
+test('a card asked for under a subagent stands after the line of the outermost step', () => {
   const steps = [step('4', 1), step('5', 2, '4'), step('6', 3, '5')];
-  expect(shown(reply('abcd', steps, [command('1', '6')]))).toEqual(['a', '[1]', 'bcd']);
+  expect(shown(reply('abcd', steps, [command('1', '6')]))).toEqual(['a', '<4>', '[1]', 'bcd']);
 });
 
 test('a card under a parent that is not in the reply stands at the outermost step there is', () => {
@@ -142,7 +300,7 @@ test('no place of a step loses or doubles a character', () => {
       const steps = [step('4', first), step('5', second)];
       const message = reply(text, steps, [command('1', '4'), command('2', '5')]);
       expect(shownText(message)).toBe(text);
-      expect(replyParts(message).filter(({ kind }) => kind === 'command')).toHaveLength(2);
+      expect(replyParts(message, NONE).filter(({ kind }) => kind === 'command')).toHaveLength(2);
       for (const part of shown(message)) expect(part.isWellFormed()).toBe(true);
     }
   }
@@ -158,19 +316,20 @@ test('a place inside a character is moved behind it, and one past the end is the
 });
 
 test('growing text changes only the last piece', () => {
-  const steps = [step('4', 3), step('5', 5), step('6', 5)];
+  const steps = [step('4', 3), step('5', 5), step('6', 5), step('7', 5)];
   const commands = [command('1', '4'), command('2', '5'), command('3', '6')];
-  const before = replyParts(reply('One\n\nTwo', steps, commands));
-  const after = replyParts(reply('One\n\nTwo and three', steps, commands));
+  const before = replyParts(reply('One\n\nTwo', steps, commands), NONE);
+  const after = replyParts(reply('One\n\nTwo and three', steps, commands), NONE);
   expect(before.map(({ key }) => key)).toEqual([
     'text-0',
     'command-1',
     'command-2',
     'command-3',
+    'steps-7',
     'text-1',
   ]);
   expect(after.slice(0, -1)).toEqual(before.slice(0, -1));
-  expect(after.at(-1)).toEqual({ kind: 'text', key: 'text-1', text: 'Two and three' });
+  expect(after.at(-1)).toEqual({ kind: 'text', key: 'text-1', text: 'Two and three', start: 5 });
 });
 
 test('a step is found in a later reply', () => {

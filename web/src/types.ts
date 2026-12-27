@@ -1,4 +1,10 @@
-export type ChatSummary = { id: string; firstWords: string; createdAt: string };
+export type ChatSummary = {
+  id: string;
+  title: string | null; // null until the server has made one
+  firstWords: string; // empty when the chat has no message or its first one is files alone
+  createdAt: string;
+  archivedAt: string | null;
+};
 
 export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
 
@@ -15,6 +21,17 @@ export type ToolCall = {
   isResultCut: boolean;
 };
 
+// A step with all that is stored of it, as it is now.
+export type WholeToolCall = {
+  id: string;
+  replyId: string;
+  parentToolCallId: string | null;
+  name: string;
+  status: string;
+  input: unknown; // the value itself, not its JSON text
+  result: string | null;
+};
+
 export type Command = {
   id: string;
   replyId: string;
@@ -28,11 +45,15 @@ export type Command = {
   warning: string | null;
   cannotRunMessage: string | null;
   canAlwaysAllow: boolean;
+  isAlwaysAllowed: boolean; // its text runs without asking, at the moment of the read
   explanation: string | null;
   usedByToolCallId: string | null;
   createdAt: string;
   decidedAt: string | null;
 };
+
+// A command text that runs without asking, in every chat.
+export type AlwaysAllowedCommand = { id: string; command: string; createdAt: string };
 
 export type ChatMessage = {
   id: string;
@@ -54,13 +75,29 @@ export type Failure =
 
 export type Answer<Value> = { ok: true; value: Value } | { ok: false; failure: Failure };
 
+// `always-allow` allows the command and, from then on, its text in every chat.
+export type Decision = 'allow' | 'deny' | 'always-allow';
+
 export type Api = {
   checkLogin(): Promise<Answer<undefined>>;
   listChats(): Promise<Answer<ChatSummary[]>>;
   readChat(chatId: string): Promise<Answer<ChatMessage[]>>;
   createChat(): Promise<Answer<string>>; // the chat id
+  archiveChat(chatId: string): Promise<Answer<undefined>>;
+  unarchiveChat(chatId: string): Promise<Answer<undefined>>;
+  deleteChat(chatId: string): Promise<Answer<undefined>>;
   sendMessage(chatId: string, text: string, sendId: string): Promise<Answer<string>>; // the reply id
   stopReply(replyId: string): Promise<Answer<undefined>>;
+  // The id of the reply that an allow started, and nothing for a deny.
+  decideCommand(commandId: string, decision: Decision): Promise<Answer<string | undefined>>;
+  // What the command does. The first request for a text makes a paid call.
+  explainCommand(commandId: string): Promise<Answer<string>>;
+  listAlwaysAllowedCommands(): Promise<Answer<AlwaysAllowedCommand[]>>; // oldest first
+  // The id is the entry's own in that list, not the id of the command that was decided.
+  removeAlwaysAllowedCommand(id: string): Promise<Answer<undefined>>;
+  readToolCall(id: string): Promise<Answer<WholeToolCall>>;
+  // What the command of a step does. The first request for a text makes a paid call.
+  explainToolCall(id: string): Promise<Answer<string>>;
 };
 
 export type ReplyEnd = {
@@ -85,9 +122,13 @@ export type OpenReplyStream = (
   listener: ReplyStreamListener,
 ) => () => void;
 
-export type Draft = {
+export type DraftPart = {
   text: string;
   sendId?: string; // this exact text was tried
+  parts?: DraftPart[]; // the texts of two tabs it was joined from, top to bottom
+};
+
+export type Draft = DraftPart & {
   chatId?: string; // the chat a new chat's first send made
 };
 
@@ -115,9 +156,11 @@ export type Drafts = {
 };
 
 export type ShownMessage = {
-  id: string;
+  id: string; // for a message just sent and its reply, one of the page's own until the server gives one
+  key: string; // stays the same from the press on Send, over the answer and every load
   role: ChatMessage['role'];
   text: string;
+  readLength: number; // how much of the text was read from the server and did not stream in
   status: ReplyStatus | 'end-not-saved' | null;
   error: string | null;
   toolCalls: ToolCall[];
@@ -126,4 +169,12 @@ export type ShownMessage = {
 
 export type LedgePhase = 'idle' | 'sending' | 'running' | 'stopping';
 
-export type Notice = { text: string; action?: { label: string; onPress(): void } };
+export type Notice = {
+  text: string;
+  tone?: 'plain'; // tells how things are, and not that something went wrong
+  // Stands for an act that has no result yet. `text` and the button are hidden and keep their room.
+  textWhileAsked?: string;
+  isSaidByStatusLine?: boolean;
+  // With a busy word the act is under way: the button takes no press and soon shows the word.
+  action?: { label: string; onPress(): void; busyWord?: string };
+};

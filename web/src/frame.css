@@ -40,12 +40,19 @@
 }
 
 .frame-title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
-  overflow: hidden;
   font: var(--font-body);
   font-weight: 700;
+}
+
+/* The element that takes its direction from the name cuts it, so that any name keeps its
+   beginning. A short one from right to left stays at the left. */
+.frame-title bdi {
+  display: block;
+  overflow: hidden;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -75,20 +82,25 @@
   white-space: nowrap;
 }
 
+/* The room that is left stands between the chat's menu and New chat. */
+.frame-new-chat:last-child {
+  margin-left: auto;
+}
+
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .frame-open-chat-list:hover,
   .frame-new-chat:hover {
-    background: var(--color-surface);
+    background: var(--color-selected);
   }
 }
 
 .frame-open-chat-list:active,
 .frame-new-chat:active {
-  background: var(--color-selected);
+  background: var(--color-line);
 }
 
-/* The ledge is left without side padding, so that its background reaches the screen's edges. */
+/* The message box has its own padding at the sides of the screen. */
 .frame-main {
   display: flex;
   flex: 1;

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Ledge } from './ledge.tsx';
+import type { Notice } from './types.ts';
 
 type Props = Parameters<typeof Ledge>[0];
 
@@ -22,6 +23,7 @@ afterEach(() => {
 
 function renderLedge(changes: Partial<Props> = {}) {
   const props: Props = {
+    chatKey: '1',
     text: '',
     onTextChange: vi.fn(),
     phase: 'idle',
@@ -52,8 +54,8 @@ function mainButton() {
   return button;
 }
 
-function lamp() {
-  return document.querySelector('form')?.dataset.lamp;
+function state() {
+  return document.querySelector('form')?.dataset.state;
 }
 
 function cannotPress() {
@@ -69,18 +71,41 @@ test.each(['', '  \n '])('empty or only spaces (%j): Send cannot be pressed', (t
   expect(mainButton().textContent).toBe('Send');
   expect(cannotPress()).toBe(true);
   expect(mainButton().disabled).toBe(false);
-  expect(lamp()).toBe('out');
+  expect(state()).toBe('out');
   expect(field().placeholder).toBe('Write a message');
   expect(field().readOnly).toBe(false);
   fireEvent.click(mainButton());
   expect(props.onSend).not.toHaveBeenCalled();
 });
 
-test('text ready: the lamp is on Send and a press sends', () => {
+test('a box that takes nothing says so', () => {
+  const notice: Notice = { text: 'Not sent.', action: { label: 'Undo', onPress: vi.fn() } };
+  const { props, change } = renderLedge({ text: 'hello', phase: 'sending' });
+  field().focus();
+  change({ phase: 'idle', text: '', notice, takesNothing: true });
+  expect(field().placeholder).toBe('Nothing can be sent here');
+  expect(field().parentElement?.dataset.text).toBe('Nothing can be sent here');
+  expect(field().readOnly).toBe(true);
+  expect(document.activeElement).toBe(field());
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(document.querySelector('.ledge')?.textContent).not.toContain('Not sent.');
+  expect(state()).toBe('out');
+  expect(mainButton().textContent).toBe('Send');
+
+  // Whatever the page still says of the text.
+  change({ text: 'hello', canSend: true });
+  expect(cannotPress()).toBe(true);
+  fireEvent.click(mainButton());
+  fireEvent.keyDown(field(), { key: 'Enter' });
+  fireEvent.keyDown(field(), { key: 'Enter', repeat: true });
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+test('text ready: the state is ready and a press sends', () => {
   const { props } = renderLedge({ text: 'hello' });
   expect(mainButton().textContent).toBe('Send');
   expect(cannotPress()).toBe(false);
-  expect(lamp()).toBe('send');
+  expect(state()).toBe('ready');
   expect(field().readOnly).toBe(false);
   // The stylesheet sizes the field from this copy of its text.
   expect(field().parentElement?.dataset.text).toBe('hello');
@@ -91,7 +116,7 @@ test('text ready: the lamp is on Send and a press sends', () => {
 test('sending: the word changes after 200 ms and the field is read-only', () => {
   const { props, change } = renderLedge({ text: 'hello' });
   change({ phase: 'sending' });
-  expect(lamp()).toBe('sending');
+  expect(state()).toBe('sending');
   expect(cannotPress()).toBe(true);
   expect(field().readOnly).toBe(true);
   expect(field().value).toBe('hello');
@@ -124,41 +149,41 @@ test('a send answered at once leaves no word behind for the next', () => {
   expect(mainButton().textContent).toBe('Sending');
 });
 
-test('reply running: Stop, the lamp runs, the field takes the next message', () => {
+test('reply running: Stop, and the field takes the next message', () => {
   const { props } = renderLedge({ phase: 'running' });
   expect(mainButton().textContent).toBe('Stop');
   expect(cannotPress()).toBe(false);
-  expect(lamp()).toBe('running');
+  expect(state()).toBe('running');
   expect(field().readOnly).toBe(false);
   fireEvent.click(mainButton());
   expect(props.onStop).toHaveBeenCalledOnce();
 });
 
-test('stopping: cannot be pressed and the lamp still runs', () => {
+test('stopping: cannot be pressed, and the reply still counts as running', () => {
   const { props } = renderLedge({ phase: 'stopping', text: 'next' });
   expect(mainButton().textContent).toBe('Stopping');
   expect(cannotPress()).toBe(true);
-  expect(lamp()).toBe('running');
+  expect(state()).toBe('running');
   expect(field().readOnly).toBe(false);
   fireEvent.click(mainButton());
   expect(props.onStop).not.toHaveBeenCalled();
   expect(props.onSend).not.toHaveBeenCalled();
 });
 
-test('connection lost while running: Stop, and the lamp holds still', () => {
+test('connection lost while running: Stop, and the state is lost', () => {
   renderLedge({ phase: 'running', connectionLost: true });
   expect(mainButton().textContent).toBe('Stop');
   expect(cannotPress()).toBe(false);
-  expect(lamp()).toBe('lost');
+  expect(state()).toBe('lost');
   expect(field().readOnly).toBe(false);
 });
 
-test('not sent: the text is kept under the notice and the lamp is back on Send', () => {
+test('not sent: the text is kept under the notice and Send is ready again', () => {
   const { change } = renderLedge({ text: 'hello', phase: 'sending' });
   change({ phase: 'idle', notice: { text: 'Not sent.' } });
   expect(screen.getByRole('alert').textContent).toBe('Not sent.');
   expect(mainButton().textContent).toBe('Send');
-  expect(lamp()).toBe('send');
+  expect(state()).toBe('ready');
   expect(field().value).toBe('hello');
 });
 
@@ -166,7 +191,7 @@ test('cannot send: Send cannot be pressed and the field stays editable', () => {
   const { props } = renderLedge({ text: 'hello', canSend: false });
   expect(mainButton().textContent).toBe('Send');
   expect(cannotPress()).toBe(true);
-  expect(lamp()).toBe('out');
+  expect(state()).toBe('out');
   expect(field().readOnly).toBe(false);
   fireEvent.click(mainButton());
   expect(props.onSend).not.toHaveBeenCalled();
@@ -270,12 +295,12 @@ test('focus stays on Stop when it is pressed', () => {
 
 test.each<[Partial<Props>, string]>([
   [{ phase: 'idle' }, 'out'],
-  [{ phase: 'idle', text: 'hello' }, 'send'],
+  [{ phase: 'idle', text: 'hello' }, 'ready'],
   [{ phase: 'sending', text: 'hello' }, 'sending'],
   [{ phase: 'stopping' }, 'lost'],
-])('without a connection, %j has the lamp %s', (changes, place) => {
+])('without a connection, %j has the state %s', (changes, expected) => {
   renderLedge({ ...changes, connectionLost: true });
-  expect(lamp()).toBe(place);
+  expect(state()).toBe(expected);
 });
 
 test('focus stays in the field after a send', () => {
@@ -292,10 +317,25 @@ test('focus stays on a button that cannot be pressed', () => {
   expect(document.activeElement).toBe(mainButton());
 });
 
-test('focus stays in the field: a press anywhere on the ledge focuses it', () => {
-  renderLedge({ notice: { text: 'Not sent.' } });
+test('the copy behind an empty field has the placeholder, so the field grows with it', () => {
+  renderLedge({ text: '' });
+  expect(field().parentElement?.dataset.text).toBe(field().placeholder);
+});
+
+test('a press beside the box leaves the focus where it is', () => {
+  renderLedge();
   const form = document.querySelector('form') as HTMLFormElement;
   expect(fireEvent.mouseDown(form)).toBe(false);
+  expect(document.activeElement).not.toBe(field());
+  field().focus();
+  expect(fireEvent.mouseDown(form)).toBe(false);
+  expect(document.activeElement).toBe(field());
+});
+
+test('focus stays in the field: a press anywhere in the box focuses it', () => {
+  renderLedge({ notice: { text: 'Not sent.' } });
+  const box = document.querySelector('.ledge-column') as HTMLElement;
+  expect(fireEvent.mouseDown(box)).toBe(false);
   expect(document.activeElement).toBe(field());
   field().blur();
   fireEvent.mouseDown(screen.getByText('Not sent.'));
@@ -323,7 +363,9 @@ test('notice: an alert with the mark and its action as a quiet button', () => {
   expect(alert.textContent).toContain('Your login has ended.');
   expect(alert.querySelector('svg')).not.toBeNull();
   // The stylesheet wraps a long sentence by this class.
-  expect(screen.getByText('Your login has ended.').className).toBe('ledge-notice-sentence');
+  expect(
+    screen.getByText('Your login has ended.').closest('.ledge-notice-sentence'),
+  ).not.toBeNull();
   const action = screen.getByRole<HTMLButtonElement>('button', { name: 'Log in again' });
   expect(action.className).toBe('quiet-button');
   // A submit button would reload the page.
@@ -338,6 +380,104 @@ test('notice: none without one, and no button without an action', () => {
   expect(screen.queryByRole('alert')).toBeNull();
   change({ notice: { text: 'Not sent.' } });
   expect(screen.getByRole('alert').querySelector('button')).toBeNull();
+});
+
+function region() {
+  return screen.getByRole('status');
+}
+
+const archived: Notice = {
+  text: 'This chat is archived.',
+  tone: 'plain',
+  action: { label: 'Put back', onPress: vi.fn() },
+};
+
+test('a plain notice has no mark and is a status', () => {
+  const { change } = renderLedge();
+  // Many screen readers read only what comes into a status that was there before.
+  const before = region();
+  expect(before.textContent).toBe('');
+  change({ notice: archived });
+  expect(region()).toBe(before);
+  expect(region().textContent).toBe('This chat is archived.Put back');
+  expect(screen.queryByRole('alert')).toBeNull();
+  const notice = document.querySelector<HTMLElement>('.ledge-notice');
+  expect(notice?.dataset.tone).toBe('plain');
+  expect(notice?.querySelector('svg')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Put back' }));
+  expect(archived.action?.onPress).toHaveBeenCalledOnce();
+});
+
+test('a notice with the mark is an alert and in no status', () => {
+  const { change } = renderLedge({ notice: { text: 'Not sent.' } });
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByRole('alert').dataset.tone).toBeUndefined();
+  change({ notice: undefined });
+  // The words of a notice that closes are not read out once more.
+  expect(region().textContent).toBe('');
+});
+
+test('a plain notice keeps its look while it closes', () => {
+  const { change } = renderLedge({ notice: archived });
+  change({ notice: undefined });
+  expect(region().textContent).toBe('');
+  expect(closingNotice()?.dataset.tone).toBe('plain');
+  expect(closingNotice()?.querySelector('svg')).toBeNull();
+});
+
+test('a busy button takes no press', () => {
+  const onPress = vi.fn();
+  renderLedge({
+    notice: { ...archived, action: { label: 'Put back', onPress, busyWord: 'Putting back' } },
+  });
+  // Its name for a screen reader is the word alone, from the press on.
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Putting back' });
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  // A disabled button would lose the focus.
+  expect(button.disabled).toBe(false);
+  expect(button.querySelector('.ledge-notice-label')?.textContent).toBe('Put back');
+  expect(button.querySelector('.ledge-notice-busy-word')?.textContent).toBe('Putting back');
+  fireEvent.click(button);
+  expect(onPress).not.toHaveBeenCalled();
+});
+
+test('the same words for another chat are a new notice, which does not grow', () => {
+  const { change } = renderLedge({ notice: archived });
+  const notice = () => document.querySelector<HTMLElement>('.ledge-notice');
+  const first = notice();
+  change({ text: 'Hi' });
+  expect(notice()).toBe(first);
+  expect(first?.dataset.inPlace).toBeUndefined();
+  change({ chatKey: '2', notice: { ...archived } });
+  // A status is read out for what comes into it, and the same element stays unsaid.
+  expect(notice()).not.toBe(first);
+  expect(region().contains(notice())).toBe(true);
+  expect(notice()?.dataset.inPlace).toBe('true');
+});
+
+test('one notice for two chats does not grow for the second', () => {
+  const { change } = renderLedge({ notice: archived });
+  change({ chatKey: '2' });
+  expect(document.querySelector<HTMLElement>('.ledge-notice')?.dataset.inPlace).toBe('true');
+});
+
+test('a notice that comes with another chat grows', () => {
+  const { change } = renderLedge();
+  change({ chatKey: '2', notice: archived });
+  expect(document.querySelector<HTMLElement>('.ledge-notice')?.dataset.inPlace).toBeUndefined();
+});
+
+test('the button keeps the focus when it gets busy and when its try fails', () => {
+  const action = { label: 'Put back', onPress: vi.fn() };
+  const { change } = renderLedge({ notice: { ...archived, action } });
+  const button = screen.getByRole('button', { name: 'Put back' });
+  button.focus();
+  change({ notice: { ...archived, action: { ...action, busyWord: 'Putting back' } } });
+  expect(document.activeElement).toBe(button);
+  change({ notice: { text: 'Not put back.', action: { ...action, label: 'Try again' } } });
+  expect(document.activeElement).toBe(button);
+  expect(screen.getByRole('alert').textContent).toBe('Not put back.Try again');
+  expect(button.getAttribute('aria-disabled')).toBe('false');
 });
 
 function closingNotice() {
@@ -408,4 +548,23 @@ test('notice: each one closes for its whole time', () => {
   expect(closingNotice()?.textContent).toBe('Not stopped.');
   wait(1);
   expect(closingNotice()).toBeNull();
+});
+
+test('a notice with words for while it is asked grows after a moment, but not in place', () => {
+  const asked: Notice = { text: 'Archived.', tone: 'plain', textWhileAsked: 'Archiving' };
+  const { change } = renderLedge();
+  change({ notice: asked });
+  const notice = document.querySelector<HTMLElement>('.ledge-notice');
+  expect(notice?.dataset.delayed).toBe('true');
+  expect(notice?.querySelector('.ledge-notice-while-asked')?.textContent).toBe('Archiving');
+  // The stylesheet hides the result and the button by this mark.
+  expect(notice?.querySelector<HTMLElement>('.ledge-notice-sentence')?.dataset.asked).toBe('true');
+  // Its answer takes the words in the box that is growing.
+  change({ notice: { text: 'Archived.', tone: 'plain' } });
+  expect(document.querySelector('.ledge-notice')).toBe(notice);
+  expect(notice?.dataset.delayed).toBe('true');
+  expect(notice?.querySelector('.ledge-notice-while-asked')).toBeNull();
+
+  change({ chatKey: '2', notice: asked });
+  expect(document.querySelector<HTMLElement>('.ledge-notice')?.dataset.inPlace).toBe('true');
 });

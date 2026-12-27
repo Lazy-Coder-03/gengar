@@ -9,7 +9,8 @@
   font: var(--font-body);
 }
 
-.chat-list-name {
+.chat-list-name,
+.chat-list-heading {
   margin: 0;
   padding: 0 var(--space-12);
   font: var(--font-heading);
@@ -19,7 +20,7 @@
   flex: none;
   width: 100%;
   min-height: 44px;
-  border: 1px solid var(--color-text-muted);
+  border: 1px solid var(--color-edge);
   border-radius: var(--radius-8);
   background: transparent;
   color: var(--color-link);
@@ -39,10 +40,53 @@
   list-style: none;
 }
 
-.chat-list-row {
+/* A row that leaves gives its room back by its height. What it holds stands still and is cut off,
+   and the rows below move up. */
+.chat-list-item[data-leaving] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 0fr);
+  animation: chat-list-row-closes var(--motion-feedback);
+}
+
+.chat-list-item[data-leaving] > .chat-list-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes chat-list-row-closes {
+  from {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+.chat-list-line {
   display: flex;
   align-items: center;
-  gap: var(--space-12);
+  min-height: 44px;
+  border-radius: var(--radius-8);
+}
+
+.chat-list-item[data-open] .chat-list-line {
+  background: var(--color-selected);
+}
+
+.chat-list-start {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-list-end {
+  display: flex;
+  flex: none;
+}
+
+.chat-list-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
   min-height: 44px;
   padding: 0 var(--space-12);
   border-radius: var(--radius-8);
@@ -52,19 +96,39 @@
 }
 
 /* The list cuts off what reaches past it, so the ring is drawn inside the row. */
-.chat-list-row:focus-visible {
+.chat-list-row:focus-visible,
+.chat-list-line button:focus-visible {
   outline-offset: -2px;
 }
 
 .chat-list-row[aria-current="page"] {
-  background: var(--color-selected);
   font-weight: 500;
 }
 
-.chat-list-first-words {
+/* One line high. Where the name would get less than 8 rem, the date wraps below it and is cut off. */
+.chat-list-row-text {
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  column-gap: var(--space-12);
   min-width: 0;
+  height: 1.5rem;
   overflow: hidden;
+}
+
+.chat-list-chat-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+/* The element that takes its direction from the name cuts it, so that any name keeps its
+   beginning. A short one from right to left stays at the left with the others. */
+.chat-list-chat-name bdi {
+  display: block;
+  overflow: hidden;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -76,22 +140,180 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* One line high. Where the name would get less than 3 rem, the word wraps below it and is cut off:
+   Undo tells the state too, and only the name tells the chat. */
+.chat-list-moved {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap-reverse;
+  align-content: flex-end;
+  height: 1.5rem;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: 0 var(--space-12);
+  overflow: hidden;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.chat-list-moved-word {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.chat-list-moved bdi {
+  flex: 1 1 3rem;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+/* As wide as "Putting back" at the usual text size, so the press moves nothing. With large text it
+   takes no more of the row than it needs. */
+.chat-list-end-undo {
+  min-width: min(6.5rem, 40%);
+}
+
+.chat-list-undo {
+  flex: 1;
+  white-space: nowrap;
+}
+
+/* The clear edge parts the fills of two rows by 2 px, and shows in forced colours. The selector
+   beats the hover of a quiet button, whose `background` would undo the clip. */
+.chat-list-line .chat-list-end .chat-list-undo {
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  padding: 0 3px;
+  line-height: calc(1.5rem - 2px);
+}
+
+/* Archiving takes the date's place, and gives way before the name as the date does. */
+.chat-list-row[aria-disabled="true"] .chat-list-chat-name {
+  flex-basis: 2.5rem;
+}
+
+.chat-list-row[aria-disabled="true"],
+.chat-list-undo[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* Two words in one place: the second takes over when the answer is not there after 200 ms. */
+.chat-list-swap {
+  display: grid;
+  justify-items: end;
+}
+
+.chat-list-undo .chat-list-swap {
+  justify-items: center;
+}
+
+.chat-list-swap > * {
+  grid-area: 1 / 1;
+}
+
+.chat-list-before-wait {
+  opacity: 0;
+  animation: chat-list-goes var(--motion-instant) 200ms backwards;
+}
+
+.chat-list-after-wait {
+  animation: chat-list-comes var(--motion-instant) 200ms backwards;
+}
+
+@keyframes chat-list-goes {
+  from {
+    opacity: 1;
+  }
+}
+
+@keyframes chat-list-comes {
+  from {
+    opacity: 0;
+  }
+}
+
+.chat-list-gone {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 var(--space-12);
+  color: var(--color-text-muted);
+}
+
+.chat-list-back {
+  flex: none;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* The foot stays at the bottom also where no rows fill the room above it. */
+.chat-list-foot {
+  margin-top: auto;
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--color-line);
+}
+
+.chat-list-archived {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-text);
+  font: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .chat-list-new:hover,
+  .chat-list-back:hover,
+  .chat-list-archived:hover,
   .chat-list-row:hover {
     background: var(--color-selected);
   }
 
-  .chat-list-row[aria-current="page"]:hover {
+  /* On the open chat's row the usual step of hover would not show. */
+  .chat-list-row[aria-current="page"]:hover,
+  .chat-list-item[data-open] .chat-menu-button:not([aria-disabled="true"]):hover {
     background: var(--color-line);
+  }
+
+  .chat-list-row[aria-disabled="true"]:hover {
+    background: transparent;
   }
 }
 
 .chat-list-new:active,
+.chat-list-back:active,
+.chat-list-archived:active,
 .chat-list-row:active,
 .chat-list-row[aria-current="page"]:active {
   background: var(--color-line);
+}
+
+.chat-list-row[aria-disabled="true"]:active {
+  background: transparent;
 }
 
 .chat-list-skeleton-row {
@@ -126,6 +348,12 @@
   align-items: flex-start;
   gap: var(--space-8);
   padding: 0 var(--space-12);
+}
+
+/* After the rule above, whose padding would else take the room under Try again away. */
+.chat-list-row-failure {
+  padding-bottom: var(--space-8);
+  overflow-wrap: anywhere;
 }
 
 .chat-list-failure-line {

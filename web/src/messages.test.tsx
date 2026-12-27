@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ChatState, Message, ReplyStatus } from './messages.tsx';
-import type { ShownMessage } from './types.ts';
+import type { ShownMessage, ToolCall } from './types.ts';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -15,8 +15,10 @@ afterEach(() => {
 function reply(changes: Partial<ShownMessage> = {}): ShownMessage {
   return {
     id: '2',
+    key: '2',
     role: 'assistant',
     text: '',
+    readLength: 0,
     status: 'done',
     error: null,
     toolCalls: [],
@@ -30,7 +32,14 @@ function renderStatus(
   props: Partial<ComponentProps<typeof ReplyStatus>> = {},
 ) {
   return render(
-    <ReplyStatus message={reply(changes)} connectionLost={false} onNewChat={() => {}} {...props} />,
+    <ReplyStatus
+      message={reply(changes)}
+      awaitsFirstWord={false}
+      endsWithStepLine={false}
+      connectionLost={false}
+      onNewChat={() => {}}
+      {...props}
+    />,
   );
 }
 
@@ -75,15 +84,80 @@ test('a sent message keeps its line breaks and is not read as Markdown', () => {
   expect(screen.getAllByRole('heading')).toHaveLength(1);
 });
 
-test('running with no words shows "Working"', () => {
-  const { container } = renderStatus({ status: 'running' });
-  expect(container.textContent).toBe('Working');
-  expect(screen.queryByRole('alert')).toBeNull();
+test('only a message just sent is marked as arriving, and only one taken back as leaving', () => {
+  const role = 'assistant';
+  const { container, rerender } = render(<Message role={role}>Hi.</Message>);
+  const article = container.querySelector('article') as HTMLElement;
+  expect(article.dataset).toMatchObject({ role: 'assistant' });
+  expect(article.matches('[data-arrived], [data-leaving], [inert]')).toBe(false);
+  rerender(
+    <Message role={role} isArriving>
+      Hi.
+    </Message>,
+  );
+  expect(article.matches('[data-arrived]:not([data-leaving], [inert])')).toBe(true);
+  // Its words are in the message box again, so nobody reads or presses them here.
+  rerender(
+    <Message role={role} isLeaving>
+      Hi.
+    </Message>,
+  );
+  expect(article.matches('[data-leaving][inert]:not([data-arrived])')).toBe(true);
+  // The room is what gets smaller.
+  expect(article.matches('.messages-room > article')).toBe(true);
 });
 
-test('running with words shows nothing', () => {
+function isWorking(container: HTMLElement) {
+  return container.querySelector('.working-line') !== null;
+}
+
+test.each(['', 'Leeks'])(
+  'the working line stays until a word is shown, not until one arrived (%j)',
+  (text) => {
+    const { container } = renderStatus({ status: 'running', text }, { awaitsFirstWord: true });
+    expect(isWorking(container)).toBe(true);
+    expect(container.textContent).toBe('Working');
+    expect(screen.queryByRole('alert')).toBeNull();
+  },
+);
+
+test('the working line stays when a reply ended before its first word was shown', () => {
+  const { container } = renderStatus({ text: 'Yes.' }, { awaitsFirstWord: true });
+  expect(isWorking(container)).toBe(true);
+});
+
+test('running with words on screen shows nothing', () => {
   const { container } = renderStatus({ status: 'running', text: 'So far' });
-  expect(container.textContent).toBe('');
+  expect(container.innerHTML).toBe('');
+});
+
+function step(textPosition: number, status = 'running'): ToolCall {
+  return {
+    id: '4',
+    parentToolCallId: null,
+    name: 'Bash',
+    status,
+    textPosition,
+    inputText: '{}',
+    isInputCut: false,
+    result: null,
+    isResultCut: false,
+  };
+}
+
+test.each([
+  ['a step that runs at the end of the text', 'I look.', step(7), true],
+  ['blanks alone after the step', 'I look.\n\n', step(7), true],
+  ['a step that ended and nothing after it', 'I look.', step(7, 'done'), true],
+  ['a step that runs with text after it', 'I look. Now', step(7), false],
+])('the working line with %s: %s', (_, text, toolCall, isShown) => {
+  const { container } = renderStatus({ status: 'running', text, toolCalls: [toolCall] });
+  expect(isWorking(container)).toBe(isShown);
+});
+
+test('a reply that ended with a step has no working line', () => {
+  const { container } = renderStatus({ text: 'I look.', toolCalls: [step(7, 'done')] });
+  expect(container.innerHTML).toBe('');
 });
 
 test.each(['', 'So far'])('a lost connection is said under a running reply (%j)', (text) => {
@@ -91,6 +165,8 @@ test.each(['', 'So far'])('a lost connection is said under a running reply (%j)'
   expect(container.textContent).toBe(
     'Connection lost. The reply carries on, and this page is reconnecting.',
   );
+  // The line above it stands still.
+  expect(container.firstElementChild?.matches('.working-line[data-still]')).toBe(true);
 });
 
 test('a lost connection says nothing under a reply that ended', () => {
@@ -214,6 +290,27 @@ test('a missing chat says so and offers "New chat"', () => {
   expect(onNewChat).toHaveBeenCalledTimes(1);
 });
 
+test('a deleted chat says so and offers New chat', () => {
+  const onNewChat = vi.fn();
+  const { container } = render(
+    <ChatState state="deleted" onRetry={() => {}} onNewChat={onNewChat} />,
+  );
+  expect(container.textContent).toBe('This chat was deleted.New chat');
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+  expect(onNewChat).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['deleted', 'This chat was deleted.'],
+  ['missing', 'This chat does not exist.'],
+] as const)('a %s chat tells of a text that went with it', (state, sentence) => {
+  const { container } = render(
+    <ChatState state={state} isTextGone={true} onRetry={() => {}} onNewChat={() => {}} />,
+  );
+  const lines = Array.from(container.children, (line) => line.textContent);
+  expect(lines).toEqual([sentence, 'The text you had not sent is gone too.', 'New chat']);
+});
+
 // Each of these buttons leaves the page on its press and would take the focus with it.
 test.each([
   [
@@ -229,6 +326,8 @@ test.each([
     (press: () => void) => (
       <ReplyStatus
         message={reply({ status: 'end-not-saved' })}
+        awaitsFirstWord={false}
+        endsWithStepLine={false}
         connectionLost={false}
         onNewChat={press}
       />

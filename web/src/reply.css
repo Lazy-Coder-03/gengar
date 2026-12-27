@@ -1,0 +1,62 @@
+/* A card is a closed frame and no fill. A reply can draw neither its colour nor its sides, and text
+   between two cards stands outside both. The frame stands in the column's side padding, so what is
+   in it keeps the full column. */
+.reply-card {
+  margin: var(--space-24) calc(-1 * var(--space-12)) 0;
+  padding: var(--space-16) calc(var(--space-12) - 1px);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-8);
+}
+
+/* Each line of a step brings room of its own. */
+.reply-steps {
+  margin: var(--space-4) 0;
+}
+
+.reply-card
+  + :is(.reply-markdown, .reply-steps, .working-line, .messages-status, .messages-failure) {
+  margin-top: var(--space-24);
+}
+
+/* A new section stands closer to its own words than to the line above it. */
+.reply-steps + .reply-markdown > :is(h3, h4, h5, h6):first-child {
+  margin-top: var(--space-12);
+}
+
+/* Marks stacked on a letter stay with their text and never reach a card. At the sides the numbers
+   of a list may stand in the column's padding. */
+.reply-markdown {
+  clip-path: inset(-4px calc(-1 * var(--space-16)));
+}
+
+.reply-notice {
+  margin-top: var(--space-24);
+  animation: reply-notice-fade var(--motion-feedback);
+}
+
+@keyframes reply-notice-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.reply-notice-line {
+  display: flex;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--color-danger);
+}
+
+.reply-notice-line svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+.reply-notice-sentence {
+  flex: 1;
+  min-width: 0;
+}
+
+.reply-notice-button {
+  margin-top: var(--space-8);
+}

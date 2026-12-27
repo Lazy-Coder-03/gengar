@@ -29,7 +29,7 @@
 }
 
 .decision-buttons-button[data-decision="deny"] {
-  border: 1px solid var(--color-text-muted);
+  border: 1px solid var(--color-edge);
   background: transparent;
   color: var(--color-text);
 }
@@ -43,7 +43,7 @@
   transition: none;
 }
 
-/* Hover and pressed go one step towards the text colour. A phone keeps the hover colour after a
+/* Hover and pressed go one step up in light. A phone keeps the hover colour after a
    tap, as if still pressed. The fade stays the base one: a button can become ready under a mouse. */
 @media (hover: hover) {
   .decision-buttons-button[data-decision="allow"][aria-disabled="false"]:hover {
@@ -51,7 +51,7 @@
   }
 
   .decision-buttons-button[data-decision="deny"][aria-disabled="false"]:hover {
-    background: var(--color-surface);
+    background: var(--color-selected);
   }
 }
 
@@ -61,7 +61,7 @@
 }
 
 .decision-buttons-button[data-decision="deny"][aria-disabled="false"]:active {
-  background: var(--color-selected);
+  background: var(--color-line);
   transition: background-color var(--motion-instant);
 }
 

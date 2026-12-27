@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createApi } from './api.ts';
+import { createApi, isChatGone } from './api.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
-import type { ChatMessage, ChatSummary } from './types.ts';
+import type { AlwaysAllowedCommand, ChatMessage, ChatSummary, WholeToolCall } from './types.ts';
 
 const fetchFake = vi.fn<typeof fetch>();
 
@@ -47,8 +47,10 @@ function rejectOnAbort(signal: AbortSignal | null | undefined): Promise<never> {
 
 const chat: ChatSummary = {
   id: '7',
+  title: 'Leek supper',
   firstWords: 'What can I cook',
   createdAt: '2026-01-05T09:30:00.000Z',
+  archivedAt: null,
 };
 const message: ChatMessage = {
   id: '2',
@@ -126,6 +128,114 @@ test.each(routes)('$name calls its route without a body', async (route) => {
   expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
 });
 
+const moves = [
+  { name: 'archiveChat', move: 'archive' },
+  { name: 'unarchiveChat', move: 'unarchive' },
+] as const;
+
+test.each(moves)('archive and put back answer without a value: $name', async ({ name, move }) => {
+  answerWith(204);
+  expect(await createApi()[name]('7')).toEqual({ ok: true, value: undefined });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe(`/api/chats/7/${move}`);
+  expect(options?.method).toBe('POST');
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test.each(moves)('an answer with a body is not taken for done: $name', async ({ name }) => {
+  answerWith(200, { ok: true });
+  expect(await createApi()[name]('7')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
+test('delete answers without a value', async () => {
+  answerWith(204);
+  expect(await createApi().deleteChat('7')).toEqual({ ok: true, value: undefined });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/chats/7');
+  expect(options).toMatchObject({
+    method: 'DELETE',
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('a delete answered with a body is not taken for done', async () => {
+  answerWith(200, { ok: true });
+  expect(await createApi().deleteChat('7')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
+test('lists the always allowed commands', async () => {
+  // Oldest first, as the server gives them.
+  const commands: AlwaysAllowedCommand[] = [
+    { id: '3', command: 'rm old.txt', createdAt: '2026-01-05T09:30:00.000Z' },
+    { id: '4', command: 'npm publish', createdAt: '2026-01-06T09:30:00.000Z' },
+  ];
+  answerWith(200, { alwaysAllowedCommands: commands });
+  expect(await createApi().listAlwaysAllowedCommands()).toEqual({ ok: true, value: commands });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/always-allowed-commands');
+  expect(options).toMatchObject({ method: 'GET', credentials: 'same-origin', redirect: 'manual' });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('a list without its commands is not taken for an empty one', async () => {
+  answerWith(200, { ok: true });
+  expect(await createApi().listAlwaysAllowedCommands()).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
+test('removes an always allowed command', async () => {
+  answerWith(204);
+  const answer = await createApi().removeAlwaysAllowedCommand('3');
+  expect(answer).toEqual({ ok: true, value: undefined });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/always-allowed-commands/3');
+  expect(options).toMatchObject({
+    method: 'DELETE',
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test.each([
+  [404, { error: 'This always allowed command does not exist' }],
+  [500, { error: 'Something went wrong on the server' }],
+  // Another page than the server's own proves no removal.
+  [200, { ok: true }],
+])('a removal that is refused: %i', async (status, body) => {
+  answerWith(status, body);
+  const sentence = 'error' in body ? body.error : 'The server answered 200';
+  expect(await createApi().removeAlwaysAllowedCommand('3')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status, sentence },
+  });
+});
+
+test('only a 404 says that a chat is gone', () => {
+  const sentence = 'This chat does not exist';
+  expect(isChatGone({ kind: 'refused', status: 404, sentence })).toBe(true);
+  expect(isChatGone({ kind: 'refused', status: 502, sentence })).toBe(false);
+  expect(isChatGone({ kind: 'login-ended' })).toBe(false);
+});
+
 test('sendMessage sends the text and its sendId as JSON', async () => {
   answerWith(202, { replyId: '3' });
   expect(await createApi().sendMessage('7', 'Leeks?', 'send-1')).toEqual({ ok: true, value: '3' });
@@ -141,6 +251,113 @@ test('sendMessage sends the text and its sendId as JSON', async () => {
   expect(Object.fromEntries(headers)).toEqual({
     'content-type': 'application/json',
     'x-requested-with': 'XMLHttpRequest',
+  });
+});
+
+test('allowing gives the new reply', async () => {
+  answerWith(202, { replyId: '3' });
+  expect(await createApi().decideCommand('5', 'allow')).toEqual({ ok: true, value: '3' });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/commands/5/decision');
+  expect(options).toMatchObject({
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(options?.body).toBe('{"decision":"allow"}');
+  expect(Object.fromEntries(headers)).toEqual({
+    'content-type': 'application/json',
+    'x-requested-with': 'XMLHttpRequest',
+  });
+});
+
+test('denying has no body to read', async () => {
+  answerWith(204);
+  expect(await createApi().decideCommand('5', 'deny')).toEqual({ ok: true, value: undefined });
+  const { address, options } = sentRequest();
+  expect(address).toBe('/api/commands/5/decision');
+  expect(options?.body).toBe('{"decision":"deny"}');
+});
+
+test('a decision for always carries alwaysAllow', async () => {
+  answerWith(202, { replyId: '3' });
+  const answer = await createApi().decideCommand('5', 'always-allow');
+  expect(answer).toEqual({ ok: true, value: '3' });
+  const { address, options } = sentRequest();
+  expect(address).toBe('/api/commands/5/decision');
+  expect(JSON.parse(String(options?.body))).toEqual({ decision: 'allow', alwaysAllow: true });
+});
+
+test.each([
+  ['allow', 202, { replyId: '3' }],
+  ['deny', 204, undefined],
+] as const)('a plain decision carries no alwaysAllow: %s', async (decision, status, body) => {
+  answerWith(status, body);
+  await createApi().decideCommand('5', decision);
+  expect(JSON.parse(String(sentRequest().options?.body))).toEqual({ decision });
+});
+
+test('a 202 to a decision for always without a replyId is a lost answer', async () => {
+  answerWith(202, { ok: true });
+  expect(await createApi().decideCommand('5', 'always-allow')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 202, sentence: 'The server answered 202' },
+  });
+});
+
+test.each(['allow', 'deny'] as const)('a decision that is refused: %s', async (decision) => {
+  const sentence = 'This command no longer waits for a decision';
+  answerWith(409, { error: sentence });
+  expect(await createApi().decideCommand('5', decision)).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 409, sentence },
+  });
+});
+
+test('explaining gives the text', async () => {
+  answerWith(200, { explanation: 'Deletes old.txt.' });
+  expect(await createApi().explainCommand('5')).toEqual({ ok: true, value: 'Deletes old.txt.' });
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/commands/5/explanation');
+  expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('one whole step is read', async () => {
+  const step: WholeToolCall = {
+    id: '4',
+    replyId: '2',
+    parentToolCallId: null,
+    name: 'Read',
+    status: 'done',
+    input: { file_path: '/srv/notes/groceries.md' },
+    result: 'Bread, apples and tea',
+  };
+  answerWith(200, step);
+  expect(await createApi().readToolCall('4')).toEqual({ ok: true, value: step });
+  const { address, options } = sentRequest();
+  expect(address).toBe('/api/tool-calls/4');
+  expect(options).toMatchObject({ method: 'GET', credentials: 'same-origin' });
+});
+
+test('the command of a step is explained', async () => {
+  answerWith(200, { explanation: 'Deletes old.txt.' });
+  expect(await createApi().explainToolCall('4')).toEqual({ ok: true, value: 'Deletes old.txt.' });
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/tool-calls/4/explanation');
+  expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('a command that was not explained is a refusal', async () => {
+  const sentence = 'This command was not explained';
+  answerWith(502, { error: sentence });
+  expect(await createApi().explainCommand('5')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 502, sentence },
   });
 });
 
@@ -170,6 +387,20 @@ test('no answer within 20 seconds means no connection', async () => {
   await vi.advanceTimersByTimeAsync(1);
   expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
 });
+
+test.each(['explainCommand', 'explainToolCall'] as const)(
+  'an explanation may take a minute: %s',
+  async (name) => {
+    fetchFake.mockImplementationOnce((_address, options) => rejectOnAbort(options?.signal));
+    const settled = vi.fn();
+    createApi()[name]('5').then(settled);
+
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+  },
+);
 
 test('an answer that stops partway counts against the same 20 seconds', async () => {
   fetchFake.mockImplementationOnce(async (_address, options) => {
@@ -222,6 +453,11 @@ test.each([
   ['readChat', 200, { messages: null }],
   ['createChat', 201, {}],
   ['sendMessage', 202, {}],
+  ['decideCommand', 202, {}],
+  ['explainCommand', 200, {}],
+  ['readToolCall', 200, {}],
+  ['readToolCall', 200, null],
+  ['explainToolCall', 200, {}],
 ] as const)('%s refuses a %i answer with the body %j', async (name, status, body) => {
   const api = createApi();
   const calls = {
@@ -230,6 +466,10 @@ test.each([
     readChat: () => api.readChat('7'),
     createChat: () => api.createChat(),
     sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1'),
+    decideCommand: () => api.decideCommand('5', 'allow'),
+    explainCommand: () => api.explainCommand('5'),
+    readToolCall: () => api.readToolCall('4'),
+    explainToolCall: () => api.explainToolCall('4'),
   };
   vi.stubGlobal('location', { reload: () => {} });
   reloadOnceForLogin();

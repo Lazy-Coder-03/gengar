@@ -30,6 +30,11 @@ TasksMax=256
 # The agent's commands share this memory. One that the kernel ends for it must not stop the service.
 OOMPolicy=continue
 
+# The memory of the server holds the API key, so a crash must leave no copy of it in a file. Ubuntu
+# hands each crash to a program, and the kernel then ignores a limit of 0. At 1 it starts no program,
+# and one byte is too small for a file.
+LimitCORE=1
+
 # ProtectKernelTunables, ProtectKernelLogs and ProtectHostname are left out. Each covers a part of
 # /proc, and the kernel then refuses the sandbox of the agent's commands a /proc of its own.
 NoNewPrivileges=yes

@@ -145,4 +145,6 @@ test('what stands in place of a text is quiet, and Ask again is 44 px high', () 
   expect(declared('.explanation-note')).toContain('color: var(--color-text-muted);');
   expect(stylesheet).not.toContain('--color-danger');
   expect(declared('.explanation-ask-again')).toContain('min-height: 44px;');
+  expect(declared('.explanation-ask-again:hover')).toContain('var(--color-selected)');
+  expect(declared('.explanation-ask-again:active')).toContain('var(--color-line)');
 });

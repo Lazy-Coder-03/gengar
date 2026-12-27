@@ -1,0 +1,87 @@
+/* It takes the place of the waiting card, and does not slide. */
+.decided-command {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  animation: decided-command-fade var(--motion-feedback);
+}
+
+@keyframes decided-command-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.decided-command-heading,
+.decided-command-notice,
+.decided-command-sentence,
+.decided-command-warning {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.decided-command-heading {
+  font: var(--font-body);
+}
+
+.decided-command-decision {
+  font-weight: 700;
+}
+
+/* When it is brought into view, up to three lines of what was decided come with it. */
+.decided-command-notice {
+  scroll-margin-top: calc(4.5rem + var(--space-12));
+  animation: decided-command-fade var(--motion-feedback);
+}
+
+/* The decision is made, so it only tells. */
+.decided-command-warning {
+  color: var(--color-text-muted);
+}
+
+/* The line is 44 px high and brings room of its own. */
+.decided-command-explanation {
+  margin-top: calc(-1 * var(--space-8));
+}
+
+/* The words start at the column's edge, and the hover colour outside it. */
+.decided-command-explanation-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: var(--space-12);
+  width: calc(100% + 2 * var(--space-8));
+  min-height: 44px;
+  margin: 0 calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* Further out the ring would lie on the frame of the card. */
+.decided-command-explanation-line:focus-visible {
+  outline-offset: -2px;
+}
+
+.decided-command-show {
+  color: var(--color-link);
+  font-weight: 500;
+}
+
+.decided-command-explanation-line:active {
+  background: var(--color-line);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .decided-command-explanation-line:hover {
+    background: var(--color-selected);
+  }
+}

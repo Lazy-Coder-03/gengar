@@ -11,25 +11,85 @@
   margin-top: var(--space-32);
   margin-left: auto;
   padding: var(--space-8) var(--space-12);
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-14);
   background: var(--color-sent);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Marks stacked on a letter of a pasted text would be drawn over a card beside it. */
+  clip-path: inset(0 round var(--radius-14));
 }
 
-/* A message just sent comes from the ledge's side. A transform leaves its place as measured. */
-.messages-message[data-arrived="true"] {
-  animation: messages-arrive var(--motion-feedback);
+/* A message just sent comes from the message box. A transform leaves its place as measured. */
+.messages-message[data-arrived] {
+  animation: messages-arrive var(--motion-arrive);
+}
+
+/* Its reply comes a little after it. */
+.messages-message[data-role="assistant"][data-arrived] {
+  animation: messages-reply-arrive var(--motion-arrive) 80ms backwards;
+}
+
+/* The words are in the message box again. */
+.messages-message[data-leaving] {
+  animation: messages-leave var(--motion-exit) forwards;
+}
+
+/* Meanwhile its room closes, so what is above follows without a jump. The message stands still and
+   is cut off. The row can get smaller than the message's margin and padding. */
+.messages-room:has(> .messages-message[data-leaving]) {
+  display: grid;
+  grid-template-rows: minmax(0, 0fr);
+  align-items: start;
+  overflow: hidden;
+  animation: messages-give-room-back var(--motion-exit);
+}
+
+/* Deny and Allow are moved once, not in every frame. */
+.message-list-contents:has(.decision-buttons)
+  .messages-room:has(> .messages-message[data-leaving]) {
+  animation: none;
 }
 
 @keyframes messages-arrive {
   from {
     opacity: 0;
-    transform: translateY(var(--space-16));
+    transform: translateY(var(--space-24));
   }
 }
 
-.messages-message:first-child {
+@keyframes messages-reply-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-12));
+  }
+}
+
+@keyframes messages-leave {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes messages-give-room-back {
+  from {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .messages-room:has(> .messages-message[data-leaving]) {
+    animation: none;
+  }
+}
+
+/* Without the movement the delay would only keep the reply away. */
+@media (prefers-reduced-motion: reduce) {
+  .messages-message[data-role="assistant"][data-arrived] {
+    animation: none;
+  }
+}
+
+.messages-room:first-child > .messages-message {
   margin-top: 0;
 }
 
@@ -41,6 +101,47 @@
 
 .messages-status {
   color: var(--color-text-muted);
+}
+
+/* The second line under a chat that is gone. */
+.messages-text-gone {
+  margin: var(--space-4) 0 0;
+  color: var(--color-text-muted);
+}
+
+/* They come while the reply is watched, and do not slide. */
+.messages-status,
+.messages-failure {
+  animation: messages-status-fade var(--motion-feedback);
+}
+
+@keyframes messages-status-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Before the first word is shown, the reply's text is there and empty. */
+.reply-markdown:not(:empty) + .working-line {
+  margin-top: var(--space-12);
+}
+
+/* As high as the working line, so nothing moves when they take turns under a step line. A long subject is cut, and marks stacked on a letter with it. */
+.messages-live-row {
+  height: 1.5rem;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.messages-live-subject {
+  font: var(--font-code);
+}
+
+.working-line + .messages-status {
+  margin-top: var(--space-8);
 }
 
 .messages-failure {
@@ -88,7 +189,7 @@
   width: 60%;
   height: 2.5rem;
   margin-left: auto;
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-14);
 }
 
 .messages-skeleton-line {

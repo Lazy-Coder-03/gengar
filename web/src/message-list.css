@@ -1,4 +1,4 @@
-/* Holds "Go to latest" over the bottom of the list, right above the ledge. */
+/* Holds "Go to latest" over the bottom of the list, right above the ledge, or the strip there. */
 .message-list-area {
   position: relative;
   display: flex;
@@ -35,6 +35,11 @@
   outline-offset: -2px;
 }
 
+/* With the strip, "Go to latest" stands in that and covers nothing. */
+.message-list-area:has(.waiting-strip[data-shown="true"]) .message-list {
+  scroll-padding-bottom: var(--space-12);
+}
+
 /* At least as tall as the view, so the new chat's sentence can sit at the bottom. */
 .message-list-contents {
   display: flex;
@@ -52,6 +57,12 @@
   animation: none;
 }
 
+/* In a low view while a command waits: the last line stands 12 px above a floating button, also one
+   whose words take two lines. */
+.message-list-area[data-has-button-room="true"] .message-list-contents {
+  padding-bottom: calc(3rem + var(--space-4) + var(--space-12));
+}
+
 @keyframes message-list-fade {
   from {
     opacity: 0;
@@ -60,7 +71,8 @@
 
 .message-list-latest.quiet-button {
   position: absolute;
-  bottom: var(--space-12);
+  /* 12 px above the message box, which has 8 px of the page over it. */
+  bottom: var(--space-4);
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;

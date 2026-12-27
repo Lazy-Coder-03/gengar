@@ -33,6 +33,61 @@ working session or idleflow run.
 ## Log
 
 <!-- progress start -->
+
+## 2026-12-25 — Step lines and markers in a reply (run 20261225-102548-step-lines, Lazy-Coder-03)
+
+- Landed on `step-2/step-lines`, six pull requests against `main` (#171, #173, #175, #176, #177, #178), none merged: a reply shows its steps as lines between its text and its cards (`web/src/reply.tsx`, `web/src/step-line.tsx`); a press opens a line to its input, result and explanation (`web/src/step-details.tsx`, `web/src/text-block.tsx`); markers for a clear or a compaction (`web/src/marker.tsx`); browser tests in `browser-tests/step-lines.spec.ts`.
+- Checked: `npm run check` exit 0 with 3,983 tests after the last merge; all browser tests in the installed Chrome 124 passed, 12 skipped. Not tried: the real API, a real reply, a real screen reader, Safari, Firefox, a real phone.
+- Not live: GitHub Actions starts no job (#143). Ticked: nothing.
+- Left open: #172 (a command of several lines shows only its first line), #179, and the Result line of a decided card (plan "Not doing").
+- Next: merge in the order #164, #163, #169, #171, #173, #175, #176, #177, #178 once #143 is settled; #172; the strip above the message box and Always allow; #96; the notes of #165; the go-live issue after #96; then #116 and #111 to #115.
+
+## 2026-12-25 — A limit for slow replies (run 20261225-071813-reply-time-limit, Lazy-Coder-03)
+
+- Landed on `step-2/reply-time-limit`, not merged yet: a reply that could take the parser too long is plain text before it is parsed (`takesLongToParse` in `web/src/reply-markdown.tsx`, `openingCodeLength` in `web/src/markdown-pieces.ts`). Pull request #169 (#43) stands on `main` alone and conflicts with #164 in `README.md` and `docs/design-system.md`.
+- Checked: `npm run check` with 3,610 tests on the task's branch. On #169's own branch types, lint, build, 1,843 web tests and all browser tests in the installed Chrome (67 passed, 5 skipped by screen size).
+- Not tried: a real phone, Safari, Firefox. GitHub Actions starts no job (#143).
+- Left open: #167 (marks reach a few pixels into the line above), #168 (text of two writing directions in turn).
+- Next: merge once #143 is settled; #96; step lines, markers, the waiting strip and the always allowed list; then #116; then #111 to #115.
+## 2026-12-25 — The cards of commands in the chat (run 20261224-102843-steps-and-cards-page, Lazy-Coder-03)
+
+- Landed on `step-2/steps-and-cards`, three pull requests, none merged yet: the card of a waiting and of a decided command (#157, `web/src/command-card.tsx`, `web/src/decided-command.tsx`); the explanations, asked for one at a time (#158, `web/src/explanation-line.ts`); the cards in the reply, with browser tests (#164, `web/src/reply.tsx`, `browser-tests/command-card.spec.ts`). Beside the run, on `main`: a command whose marks hide its text is refused (#163, `server/src/command-gate.ts`, `web/src/command-box.tsx`).
+- Merge order: the eight of the delete page first, then #157 and #158, then #164. #163 stands alone. Merging waits for GitHub Actions (#143).
+- Checked: `npm run check` at the head of T8 passed with 3,551 tests, and at the head of #163 with 2,927. `browser-tests/command-card.spec.ts` passed in the installed Chrome on this machine, 12 of 12; GitHub has not run it.
+- Not tried: a real screen reader, Safari, a real phone, the real model.
+- Not live, and commands stay off until #96, which needs #163 and #164 first. Ticked: nothing. "Command approval" is done when #96 is merged and live.
+- Left open: #153, #155, #156, #161.
+- Next: merge once #143 is settled; #96; step lines, markers, the waiting strip and the always allowed list; then #116; then #111 to #115.
+
+## 2026-12-25 — Delete chats, the page (run 2 of 2 for #110) (run 20261224-211121-delete-page, Lazy-Coder-03)
+
+- Landed on `step-2/steps-and-cards`, eight pull requests, none merged yet: the delete question with its press guard (#146, `web/src/delete-question.tsx`); the server's answer to a delete, read by the page (#144, `web/src/api.ts`, `web/src/use-chat-deletion.ts`); a chat that is gone, said in every tab, with no unsent text kept (#145, `web/src/use-chat.ts`, `web/src/messages.tsx`); the list, the menu and the address take a delete (#147, `web/src/chat-menu.tsx`, `web/src/loaded-chats.ts`); another tab's delete reaches the open chat and its moves (#149, `web/src/app.tsx`); Delete in the menu of the open chat, with the fix of #148 (#150, `web/src/app.tsx`, `web/src/chat-menu.tsx`), and #151; Delete from a row of the chat list (#152, `web/src/chat-list.tsx`, `web/src/chat-list-rows.tsx`).
+- Merge order: #144, #145, #147, #149, #150, #146, #151, #152. #144 to #147 and #149 to #151 are approved by the project's reviewer; #152 waits for its review. Merging waits for GitHub Actions, which has started no job since 24 December because of a payment or spending limit (#143).
+- Checked: `npm run check` at the head of T7 passed with 3,302 tests. `browser-tests/archive-and-delete.spec.ts` passed in the installed Chrome on this machine (23 passed, 5 skipped by screen size); GitHub has not run it on these commits.
+- Not tried: a real screen reader, Safari, Firefox, a real phone. The screens were seen in Chrome at phone and desktop size.
+- Not live: the live page runs `634ab66`; #123 asks for `9a87e69`. Ticked: nothing, since no milestone box describes delete. Left open: #153 (small points).
+- Next: merge once #143 is settled; ask in #123 for the new commit; the command card (run 20261224-102843-steps-and-cards-page, tasks T6 to T8); then #96; then #116; then #111 to #115.
+
+## 2026-12-24 — Archive chats, the page (run 1 of 2 for #110) (run 20261224-150958-archive-page, Lazy-Coder-03)
+
+- Merged to `main`, seven of the eight tasks: chat names by title and a main list without archived chats (#131, `web/src/chat-name.ts`, `web/src/chat-list.tsx`, `web/src/frame.tsx`); the dialog that a chat's menu stands in, with its press guard (#132, `web/src/chat-dialog.tsx`); schemas that migrate side by side (#133, `server/src/migrate.ts`); archive and put back in the list's state (#134, `web/src/loaded-chats.ts`); the Archived view at the foot of the list (#135, `web/src/chat-list.tsx`, `web/src/app.tsx`); the archived notice above the message box (#136, `web/src/archived-notice.ts`); the menu beside the open chat's title (#137, `web/src/chat-menu.tsx`); the menu in each row, with Undo in the row (#138, `web/src/chat-list-rows.tsx`).
+- Merged: #140 (commit 9a87e69), put back from the Archived view and rows that close (`web/src/app.tsx`, `browser-tests/archive-and-delete.spec.ts`). All its checks passed.
+- Checked: `npm run check` on the run branch passed with 2,881 tests. The browser spec `browser-tests/archive-and-delete.spec.ts` passed on GitHub Actions in #137 and #138.
+- Not live: the live page still runs commit `634ab66`. Issue #123 asks for a newer commit to be put live.
+- Open: when the drawer is closed and opened again before an answer, the row shows the result and a screen reader is not told. The screens were looked at in Chrome; a real screen reader, Safari and Firefox were not tried.
+- Ticked: nothing. No milestone box describes the archive.
+- Next: the command card (run 20261224-102843-steps-and-cards-page, tasks T6 to T8), then #96, then #116, then #111 to #115.
+
+## 2026-12-24 — New look and steady text (run 20261224-123005-new-look, Lazy-Coder-03)
+
+- Merged to `main`: the dark violet look and the icon (#122, `web/src/tokens.css`, `web/src/ledge.css`, `web/public/`), and words that flow at an even pace (#125, `web/src/use-paced-text.ts`, `web/src/reply-markdown.tsx`).
+- In review: #128, the message in the chat from the press, the working line, the text flow connected, and drafts in two tabs that keep their parts (`web/src/working-line.tsx`, `web/src/use-chat.ts`); and #127, the gliding list and the first tap after a slide (#119, `web/src/message-list.tsx`).
+- Measured in Chrome: 290 characters in 25 steps of at most 20, where before there were 5 jumps of up to 59; no frame over 50 ms on a long reply with the processor slowed 4 times. Not tested: Safari, a real phone.
+- Issue #123 asks for the look to be put live. A second issue follows once #128 and #127 are merged.
+- Open from the reviews: #124 (stars of unfinished bold show for a moment) and #126 (two new chats made at once).
+- Ticked: nothing. The older log lines that name the lamp stay as they are.
+- Next: the page half of #110 (archive and delete), the command card (run 20261224-102843-steps-and-cards-page, parked, tasks T6 to T8), then #96, then #116.
+
 ## 2026-12-24 — Command approval, the server half (#27) (run 20261224-065332-command-approval-server, Lazy-Coder-03)
 
 - Merged to `main`, eight of nine tasks: the command rules (`server/src/command-rules.ts`), the gate before each command (`server/src/command-gate.ts`), waiting commands and approvals used once in the store with migration `0009` (`server/src/store.ts`), Allow as a new reply (`server/src/replies.ts`), the decision and "always allow" routes (`server/src/routes.ts`, `README.md`), the agent's command options and bounded tool calls (`server/src/model.ts`), and the sandbox settings with the CI proof that the key cannot be read in the service unit (`server/src/sandbox.ts`, `deploy/praho/`, `.github/workflows/ci.yml`).

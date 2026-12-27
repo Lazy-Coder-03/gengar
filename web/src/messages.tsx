@@ -1,18 +1,38 @@
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
+import { isCompaction } from './reply-parts.ts';
+import { stepSubject } from './step-words.ts';
 import type { ShownMessage } from './types.ts';
+import { WorkingLine } from './working-line.tsx';
 import './messages.css';
 
 const SKELETON_WAIT_MILLISECONDS = 300;
 
-type MessageProps = { role: ShownMessage['role']; children: ReactNode };
+type MessageProps = {
+  role: ShownMessage['role'];
+  // It was sent just now, or is the reply to that, and rises into place.
+  isArriving?: boolean;
+  // It was not sent, and fades out while its words are in the message box again.
+  isLeaving?: boolean;
+  children: ReactNode;
+};
 
-export function Message({ role, children }: MessageProps) {
+export function Message(props: MessageProps) {
+  const { role, isArriving = false, isLeaving = false, children } = props;
   return (
-    <article className="messages-message" data-role={role}>
-      <h2 className="visually-hidden">{role === 'user' ? 'You' : 'Gengar'}</h2>
-      {children}
-    </article>
+    // The room it takes in the list, which it gives back while it leaves.
+    <div className="messages-room">
+      <article
+        className="messages-message"
+        data-role={role}
+        data-arrived={isArriving || undefined}
+        data-leaving={isLeaving || undefined}
+        inert={isLeaving}
+      >
+        <h2 className="visually-hidden">{role === 'user' ? 'You' : 'Gengar'}</h2>
+        {children}
+      </article>
+    </div>
   );
 }
 
@@ -51,22 +71,60 @@ function failureSentence(message: ShownMessage) {
   return `${whatHappened} ${message.error}.`;
 }
 
-type ReplyStatusProps = { message: ShownMessage; connectionLost: boolean; onNewChat(): void };
+/** Whether nothing but steps came after the text, such as the one whose card stands there. */
+function endsWithStep({ text, toolCalls }: ShownMessage) {
+  return toolCalls.some(({ textPosition }) => text.slice(textPosition).trim() === '');
+}
 
-// The one line under a reply that says how it stands. A reply that is done has none.
-export function ReplyStatus({ message, connectionLost, onNewChat }: ReplyStatusProps) {
+type ReplyStatusProps = {
+  message: ShownMessage;
+  // Its first word is not on screen yet, which can be a moment after it came or the reply ended.
+  awaitsFirstWord: boolean;
+  // The lines of its steps are the last thing in it.
+  endsWithStepLine: boolean;
+  // Whether the details of a step are on screen.
+  isStepOpen?(stepId: string): boolean;
+  connectionLost: boolean;
+  onNewChat(): void;
+};
+
+/** Says what the last step line is about right now. It is as high as the working line. */
+function LiveRow({ message, isStepOpen }: Pick<ReplyStatusProps, 'message' | 'isStepOpen'>) {
+  const { toolCalls } = message;
+  const step = toolCalls.findLast((one) => one.status === 'running' && !isCompaction(one));
+  // Under its own open details its subject would look like the first of its result.
+  if (!step || isStepOpen?.(step.id)) return <WorkingLine isStill={false} />;
+  const { text, isFromAgent } = stepSubject(step);
+  if (!isFromAgent) return <p className="messages-live-row">{text}</p>;
+  return (
+    <p className="messages-live-row">
+      <span className="messages-live-subject" dir="ltr" translate="no">
+        {text}
+      </span>
+    </p>
+  );
+}
+
+// What stands under a reply's words and says how it goes. A reply that is done has nothing.
+export function ReplyStatus(props: ReplyStatusProps) {
+  const { message, awaitsFirstWord, endsWithStepLine, connectionLost, onNewChat } = props;
   const { status } = message;
 
-  if (status === 'running') {
-    if (connectionLost) {
-      return (
-        <p className="messages-status">
-          Connection lost. The reply carries on, and this page is reconnecting.
-        </p>
-      );
-    }
-    if (message.text !== '') return null;
-    return <p className="messages-status">Working</p>;
+  if (status === 'running' && endsWithStepLine && !connectionLost) {
+    return <LiveRow message={message} isStepOpen={props.isStepOpen} />;
+  }
+  if (status === 'running' || awaitsFirstWord) {
+    if (!connectionLost && !awaitsFirstWord && !endsWithStep(message)) return null;
+    return (
+      <>
+        <WorkingLine isStill={connectionLost} />
+        {connectionLost && (
+          <p className="messages-status">
+            Connection lost. The reply carries on, and this page is reconnecting.
+          </p>
+        )}
+      </>
+    );
   }
   if (status === 'stopped') return <p className="messages-status">Stopped</p>;
   if (status === 'interrupted') {
@@ -104,13 +162,15 @@ function SkeletonMessages() {
 }
 
 type ChatStateProps = {
-  state: 'new' | 'loading' | 'not-loaded' | 'missing';
+  state: 'new' | 'loading' | 'not-loaded' | 'missing' | 'deleted';
+  // A text not sent went with the chat that is gone.
+  isTextGone?: boolean;
   onRetry(): void;
   onNewChat(): void;
 };
 
 // What the message list shows while it has no messages.
-export function ChatState({ state, onRetry, onNewChat }: ChatStateProps) {
+export function ChatState({ state, isTextGone, onRetry, onNewChat }: ChatStateProps) {
   function retry(event: MouseEvent) {
     keepFocusInList(event);
     onRetry();
@@ -130,9 +190,11 @@ export function ChatState({ state, onRetry, onNewChat }: ChatStateProps) {
       </>
     );
   }
+  const sentence = state === 'deleted' ? 'This chat was deleted.' : 'This chat does not exist.';
   return (
     <>
-      <p className="messages-missing">This chat does not exist.</p>
+      <p className="messages-missing">{sentence}</p>
+      {isTextGone && <p className="messages-text-gone">The text you had not sent is gone too.</p>}
       <NewChatButton onNewChat={onNewChat} />
     </>
   );
