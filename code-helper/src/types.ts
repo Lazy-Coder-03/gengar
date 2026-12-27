@@ -129,7 +129,7 @@ export type WriteCopy = (order: {
   limits: CopyLimits;
   signal: AbortSignal;
 }) => Promise<
-  | { commit: string; fileCount: number; sizeBytes: number; leftOut: LeftOut }
+  | { commit: string; fileCount: number; folderCount: number; sizeBytes: number; leftOut: LeftOut }
   | ({ refusal: 'too_big' } & TooBigNumbers)
   | { refusal: 'fetch_failed' }
 >;
@@ -141,6 +141,7 @@ export type Copy = {
   commit: string;
   folder: string;
   fileCount: number;
+  folderCount: number;
   sizeBytes: number;
   leftOut: LeftOut;
   fetchedAt: Date;
