@@ -203,7 +203,9 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
           </div>
         )}
         {list.status === 'loaded' && entries.length === 0 && (
-          <p className="chat-list-empty">No command is always allowed.</p>
+          <p className="chat-list-empty">
+            No command is always allowed. You can choose it on the card of a waiting command.
+          </p>
         )}
         {entries.length > 0 && (
           <ul className="always-allowed-commands-list">

@@ -38,6 +38,33 @@ export function allowBlockedSentence(input: AllowInput): string | undefined {
   return undefined;
 }
 
+type AlwaysAllowRowInput = Pick<Command, 'canAlwaysAllow' | 'isAlwaysAllowed'> & {
+  // The decision about this command is on its way.
+  isDecisionPending: boolean;
+  blockedSentence: string | undefined;
+};
+
+/** What the row under Deny and Allow holds: a sentence, the offer of Always allow, or nothing. */
+export function alwaysAllowRow(input: AlwaysAllowRowInput): {
+  sentence?: string;
+  isOffered: boolean;
+} {
+  if (input.isDecisionPending) return { isOffered: false };
+  if (input.blockedSentence !== undefined) {
+    return { sentence: input.blockedSentence, isOffered: false };
+  }
+  if (!input.canAlwaysAllow) {
+    return { sentence: 'A command like this always asks.', isOffered: false };
+  }
+  if (input.isAlwaysAllowed) {
+    return {
+      sentence: 'You always allow this command now, but this one asked before that.',
+      isOffered: false,
+    };
+  }
+  return { isOffered: true };
+}
+
 /** Why a command waits. The warning of a protected service is on the card, unless it is missing. */
 export function whyItWaits(waitsBecause: string | null, hasWarning = true): string | undefined {
   switch (waitsBecause) {

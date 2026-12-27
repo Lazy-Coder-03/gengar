@@ -219,3 +219,21 @@ test('the caller names the buttons and says what a press does', () => {
   // The stylesheet keeps the width of these words.
   expect(button('Allowing').dataset.words).toBe('Always allow');
 });
+
+test('a button in the row describes neither Deny nor Allow', () => {
+  render(
+    <DecisionButtons
+      canAllow
+      rowSentence={undefined}
+      rowButton={<button type="button">More</button>}
+      pending={undefined}
+      describedBy="reason"
+      deny={{ words: 'Deny', onPress: () => {} }}
+      allow={{ words: 'Allow', onPress: () => {} }}
+    />,
+  );
+  expect(row().contains(button('More'))).toBe(true);
+  for (const name of ['Deny', 'Allow']) {
+    expect(button(name).getAttribute('aria-describedby')).toBe('reason');
+  }
+});

@@ -1,5 +1,6 @@
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
+import { useAlwaysAllowStep } from './always-allow-step-state.ts';
 import { CommandCard } from './command-card.tsx';
 import { cardKind, waitingCommands } from './command-card-state.ts';
 import { DecidedCommand } from './decided-command.tsx';
@@ -313,6 +314,8 @@ function ReplyCommand({ command, chat }: { command: Command; chat: ReplyChat }) 
   const showWholeCommand = () => setIsCommandWhole(true);
   const keepFocusOnCard = useFocusKeptOnCard();
   const notice = chat.commandNotices[id];
+  const pending = chat.decisions[id];
+  const alwaysAllowStep = useAlwaysAllowStep(command, pending);
 
   if (cardKind(command) === 'decided') {
     const isReplyRunning = chat.phase === 'running' || chat.phase === 'stopping';
@@ -343,10 +346,11 @@ function ReplyCommand({ command, chat }: { command: Command; chat: ReplyChat }) 
         isOtherDecisionPending={isOtherDecisionPending}
         explanation={chat.explanations[id]}
         onAskExplanation={() => chat.askExplanation(id)}
-        pending={chat.decisions[id]}
+        pending={pending}
         notice={notice}
         isCommandWhole={isCommandWhole}
         onShowWholeCommand={showWholeCommand}
+        alwaysAllowStep={alwaysAllowStep}
         onDecide={(decision: Decision) => chat.decide(id, decision)}
       />
     </div>

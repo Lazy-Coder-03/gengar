@@ -1,8 +1,12 @@
-import { useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
+import { ALWAYS_ALLOW, AlwaysAllowStep } from './always-allow-step.tsx';
+import type { AlwaysAllowStepState } from './always-allow-step-state.ts';
 import { CommandBox } from './command-box.tsx';
 import {
   allowBlockedSentence,
+  alwaysAllowRow,
   cardKind,
   hasWords,
   longCommandSentence,
@@ -34,6 +38,63 @@ function PlaceAmongWaiting({ index, count }: Place) {
   );
 }
 
+function bringWithStartIntoView(part: HTMLElement | null) {
+  bringIntoView(part);
+  // The start again, since a browser leaves a part alone that reaches out of the view at both ends.
+  bringIntoView(part?.querySelector<HTMLElement>('[data-start]') ?? null);
+}
+
+/** For a button that can get the focus while a key is held: only a key that goes down on it counts. */
+function useOwnKeysOnly() {
+  const hasSpaceDown = useRef(false);
+
+  function handleKeyDown(event: KeyboardEvent) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.repeat) event.preventDefault();
+    else hasSpaceDown.current = event.key === ' ';
+  }
+
+  // A Space clicks when it comes up.
+  function handleKeyUp(event: KeyboardEvent) {
+    if (event.key !== ' ') return;
+    if (!hasSpaceDown.current) event.preventDefault();
+    hasSpaceDown.current = false;
+  }
+
+  return { onKeyDown: handleKeyDown, onKeyUp: handleKeyUp };
+}
+
+/**
+ * Keeps the focus on the card when the part that has it goes. It then goes to the first button of an
+ * open step, which is Cancel, or to the button that opens the step.
+ */
+function useFocusKeptAtStep() {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const hasLostFocus = useRef(false);
+
+  // React runs what this returns while the part is still in the page.
+  const rememberFocusOnRemoval = useCallback((part: HTMLElement | null) => {
+    return () => {
+      hasLostFocus.current = part?.contains(document.activeElement) === true;
+    };
+  }, []);
+
+  function focusStep() {
+    const card = cardRef.current;
+    const button = card?.querySelector<HTMLElement>(
+      '.always-allow-step button, .command-card-always',
+    );
+    (button ?? card)?.focus({ preventScroll: true });
+  }
+
+  useLayoutEffect(() => {
+    if (hasLostFocus.current && document.activeElement === document.body) focusStep();
+    hasLostFocus.current = false;
+  });
+
+  return { cardRef, rememberFocusOnRemoval, focusStep };
+}
+
 type CommandCardProps = {
   command: Command;
   place: Place;
@@ -48,13 +109,16 @@ type CommandCardProps = {
   notice: string | undefined;
   isCommandWhole: boolean;
   onShowWholeCommand(): void;
+  alwaysAllowStep: AlwaysAllowStepState;
   onDecide(decision: Decision): void;
 };
 
 // A command that waits for a decision, or that waits and can never be allowed.
 export function CommandCard(props: CommandCardProps) {
   const { command, place, isChatBusy, pending, notice, isCommandWhole } = props;
-  const cardRef = useRef<HTMLDivElement>(null);
+  const { alwaysAllowStep: step } = props;
+  const { cardRef, rememberFocusOnRemoval, focusStep } = useFocusKeptAtStep();
+  const ownKeysOnly = useOwnKeysOnly();
   // Until the box has been measured, nobody can say that the whole command was seen.
   const [isCommandCut, setIsCommandCut] = useState(true);
   const reasonId = useId();
@@ -77,6 +141,26 @@ export function CommandCard(props: CommandCardProps) {
     isCommandCut,
   });
 
+  const canAllow = blockedSentence === undefined;
+  const row = alwaysAllowRow({
+    isDecisionPending: pending !== undefined,
+    blockedSentence,
+    canAlwaysAllow: command.canAlwaysAllow,
+    isAlwaysAllowed: command.isAlwaysAllowed,
+  });
+
+  function openStep() {
+    flushSync(step.open);
+    bringWithStartIntoView(cardRef.current?.querySelector('.always-allow-step') ?? null);
+  }
+
+  // The safe way out, so it needs no wait.
+  function closeStepOnEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !step.isShown || pending !== undefined) return;
+    flushSync(step.close);
+    focusStep();
+  }
+
   // Ask again leaves on its press and would take the focus with it.
   function askAgain() {
     cardRef.current?.focus({ preventScroll: true });
@@ -92,6 +176,7 @@ export function CommandCard(props: CommandCardProps) {
       aria-label={isOneOfSeveral ? `${heading}, ${placeWords(place)}` : heading}
       data-command-id={kind === 'waiting' ? command.id : undefined}
       tabIndex={-1}
+      onKeyDown={closeStepOnEscape}
     >
       <div className="command-card-top">
         <h3 className="command-card-heading">{heading}</h3>
@@ -129,13 +214,37 @@ export function CommandCard(props: CommandCardProps) {
           {length}
         </p>
       )}
-      {kind === 'waiting' && (
-        // Another command never takes over the wait of this one's buttons.
+      {kind === 'waiting' && step.isShown && (
+        <AlwaysAllowStep
+          key={command.id}
+          ref={rememberFocusOnRemoval}
+          canAllow={canAllow}
+          rowSentence={pending === undefined ? blockedSentence : undefined}
+          isPending={pending !== undefined}
+          onCancel={step.close}
+          onAllow={() => props.onDecide('always-allow')}
+        />
+      )}
+      {kind === 'waiting' && !step.isShown && (
+        // New ones after the step, and for another command, so that none takes over a wait.
         <DecisionButtons
           key={command.id}
-          canAllow={blockedSentence === undefined}
+          canAllow={canAllow}
           // The word in the button tells of the decision that is on its way.
-          rowSentence={pending === undefined ? blockedSentence : undefined}
+          rowSentence={row.sentence}
+          rowButton={
+            row.isOffered ? (
+              <button
+                ref={rememberFocusOnRemoval}
+                type="button"
+                className="command-card-always"
+                onClick={openStep}
+                {...ownKeysOnly}
+              >
+                {ALWAYS_ALLOW}
+              </button>
+            ) : undefined
+          }
           pending={pending === 'always-allow' ? 'allow' : pending}
           // A browser passes over the id of a part that is not there.
           describedBy={`${reasonId} ${warningId} ${lengthId}`}
@@ -158,9 +267,12 @@ export function CommandCard(props: CommandCardProps) {
       )}
       {notice !== undefined && (
         // Another notice is a new element, so it is told, fades in and comes into view as well.
-        <p key={notice} ref={bringIntoView} className="command-card-notice" role="alert">
+        <p key={notice} ref={bringWithStartIntoView} className="command-card-notice" role="alert">
           <AlertMark />
-          <span className="command-card-words">{notice}</span>
+          <span className="command-card-words">
+            <span data-start />
+            {notice}
+          </span>
         </p>
       )}
     </div>

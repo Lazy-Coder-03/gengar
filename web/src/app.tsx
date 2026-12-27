@@ -110,6 +110,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       list.reload();
     },
     onLoginEnded: login.handleEnded,
+    onAlwaysAllowed: () => readAlwaysAllowedInView(),
   });
   // One for the page, because the column and the drawer show the same list.
   const alwaysAllowed = useAlwaysAllowedCommands({

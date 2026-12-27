@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
 import { MessageList } from './message-list.tsx';
+import { Reply, type ReplyChat } from './reply.tsx';
 import type { StepExplanation } from './step-explanations.ts';
 import { StepLine } from './step-line.tsx';
-import type { Answer, ToolCall, WholeToolCall } from './types.ts';
+import type { Answer, Command, ToolCall, WholeToolCall } from './types.ts';
 import { BROUGHT_INTO_VIEW, bringIntoView } from './use-counted-press.ts';
 
 // jsdom has no layout: the tests say how tall the view and its contents are.
@@ -28,6 +29,8 @@ let frameMilliseconds = 16;
 let buttonsTop = 0;
 // Where the last message ends, which is above the end of contents that keep room.
 let lastMessageBottom = 0;
+// How much higher the step of Always allow is than the buttons it replaces.
+const STEP_GROWS_BY = 116;
 let viewWidth = 390;
 // Where the explanation of the opened step stands in the contents, and how high it is.
 let explanationTop = 0;
@@ -56,7 +59,8 @@ class FakeResizeObserver {
 function shownHeight() {
   const contents = document.querySelector<HTMLElement>('.message-list-contents');
   const room = document.querySelector('.message-list-area[data-has-button-room="true"]');
-  const height = contentsHeight + (room ? buttonRoom : 0);
+  const step = document.querySelector('.always-allow-step') ? STEP_GROWS_BY : 0;
+  const height = contentsHeight + step + (room ? buttonRoom : 0);
   return Math.max(height, Number.parseFloat(contents?.style.minHeight || '0'));
 }
 
@@ -132,9 +136,11 @@ beforeEach(() => {
     // The lines of the command box, of which it shows a part until it is opened.
     if (this.parentElement?.matches('.command-box-command')) return new DOMRect(0, 0, 358, 4000);
     if (this.dataset.mostLines) return new DOMRect(0, 0, 358, 240);
-    if (this === list()) return new DOMRect(0, 0, 390, listHeight());
-    const contentsTop = -list().scrollTop;
-    const contents = list().firstElementChild;
+    // Asked for in every frame, where a search by role would take too long.
+    const messages = document.querySelector('.message-list') as HTMLElement;
+    if (this === messages) return new DOMRect(0, 0, 390, listHeight());
+    const contentsTop = -messages.scrollTop;
+    const contents = messages.firstElementChild;
     if (this === contents) return new DOMRect(0, contentsTop, 390, shownHeight());
     if (this.matches('.explanation')) {
       return new DOMRect(16, contentsTop + explanationTop, viewWidth - 32, explanationHeight);
@@ -217,7 +223,57 @@ function OpenedStep({ explanation }: { explanation: StepExplanation | undefined 
   );
 }
 
+const waitingCommand: Command = {
+  id: '5',
+  replyId: '2',
+  askedByToolCallId: null,
+  command: 'rm old.txt',
+  timeout: null,
+  status: 'waiting',
+  isSudo: false,
+  protectedService: null,
+  waitsBecause: 'delete',
+  warning: null,
+  cannotRunMessage: null,
+  canAlwaysAllow: true,
+  isAlwaysAllowed: false,
+  explanation: 'It deletes a file.',
+  usedByToolCallId: null,
+  createdAt: '2026-01-05T09:30:00.000Z',
+  decidedAt: null,
+};
+
+/** The real card in its reply. Its command counts as shown whole once that button was pressed. */
+function CommandInReply({ status, decisions, notice }: NonNullable<Shown['card']>) {
+  const message: ReplyChat['messages'][number] = {
+    id: '2',
+    key: '2',
+    readLength: 0,
+    role: 'assistant',
+    text: '',
+    status: 'done',
+    error: null,
+    toolCalls: [],
+    commands: [{ ...waitingCommand, status: status ?? 'waiting' }],
+  };
+  const chat: ReplyChat = {
+    messages: [message],
+    phase: 'idle',
+    connectionLost: false,
+    commandRead: 'none',
+    retryCommandRead: () => {},
+    explanations: {},
+    askExplanation: () => {},
+    decisions: decisions ?? {},
+    commandNotices: notice === undefined ? {} : { '5': notice },
+    decide: onDecide,
+    readStep,
+  };
+  return <Reply message={message} chat={chat} onNewChat={() => {}} />;
+}
+
 type Shown = {
+  card?: { status?: string; decisions?: ReplyChat['decisions']; notice?: string };
   chatKey?: string;
   sentCount?: number;
   sentTops?: number[];
@@ -257,6 +313,7 @@ function view(shown: Shown) {
             </div>
           ))}
           {canOpen && <OpenedParts />}
+          {shown.card && <CommandInReply {...shown.card} />}
           <div className="reply-steps" data-running={runs || undefined}>
             {hasStep && <OpenedStep explanation={shown.explanation} />}
           </div>
@@ -2538,4 +2595,142 @@ test('the strip takes no press just after it came', () => {
   wait(1);
   fireEvent.click(latest());
   expect(list().scrollTop).toBe(end());
+});
+
+const OPENS_STEP = 'Always allow this command';
+const scrollIntoView = vi.fn();
+
+/** The list at its end with a waiting command in it that can be always allowed. */
+function openWithCommand() {
+  // In view, so that a key counts on them.
+  buttonsTop = 950;
+  scrollIntoView.mockReset();
+  // The browser goes just as far as the step needs, which ends 40 px above the end of the contents.
+  scrollIntoView.mockImplementation(function (this: HTMLElement) {
+    if (this.matches('.always-allow-step')) list().scrollTop = end() - 40;
+  });
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
+  const opened = openAtEnd({ card: {} });
+  fireEvent.click(screen.getByText('Show the whole command'));
+  // So the list follows again.
+  ownerScrollsTo(end() - 100);
+  ownerScrollsTo(end());
+  resize();
+  expect(list().scrollTop).toBe(end());
+  return opened;
+}
+
+function openStep() {
+  fireEvent.click(screen.getByRole('button', { name: OPENS_STEP }));
+}
+
+function cancel() {
+  return screen.getByRole('button', { name: 'Cancel' });
+}
+
+test('an opened step stays where it was', () => {
+  openWithCommand();
+  const top = list().scrollTop;
+  openStep();
+  // Only so far that the whole step is in view, in the same task.
+  expect(list().scrollTop).toBe(top + STEP_GROWS_BY - 40);
+  const calls = scrollIntoView.mock.contexts.length;
+  expect(scrollIntoView.mock.contexts[0]).toBe(document.querySelector('.always-allow-step'));
+  resize();
+  textArrives();
+  expect(list().scrollTop).toBe(top + STEP_GROWS_BY - 40);
+  expect(scrollIntoView).toHaveBeenCalledTimes(calls);
+  expect(latestShows()).toBe(true);
+});
+
+const pending: Shown = { card: { decisions: { '5': 'always-allow' } } };
+const refused: Shown = { card: { notice: 'Not allowed. The credit is used up.' } };
+const waysToClose: [string, (rerender: (view: ReactNode) => void) => void][] = [
+  ['Cancel with the mouse', () => fireEvent.click(cancel())],
+  ['Cancel with Enter', () => fireEvent.keyDown(cancel(), { key: 'Enter' })],
+  ['Escape', () => fireEvent.keyDown(cancel(), { key: 'Escape' })],
+  [
+    'a refusal',
+    (rerender) => {
+      rerender(view(pending));
+      rerender(view(refused));
+    },
+  ],
+  ['a decision elsewhere', (rerender) => rerender(view({ card: { status: 'denied' } }))],
+];
+
+test.each(waysToClose)('following goes on after the step closed: %s', (_, close) => {
+  const { rerender } = openWithCommand();
+  openStep();
+  resize();
+  wait(800);
+  close(rerender);
+  expect(document.querySelector('.always-allow-step')).toBeNull();
+  resize();
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+  expect(latestShows()).toBe(false);
+});
+
+test.each(waysToClose)('a list that did not follow does not begin to: %s', (_, close) => {
+  const { rerender } = openWithCommand();
+  ownerScrollsTo(end() - 30);
+  openStep();
+  resize();
+  wait(800);
+  close(rerender);
+  resize();
+  const top = list().scrollTop;
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+});
+
+test('an owner who scrolled up from the open step is left there', () => {
+  openWithCommand();
+  openStep();
+  resize();
+  ownerScrollsTo(end() - 200);
+  fireEvent.keyDown(cancel(), { key: 'Escape' });
+  resize();
+  const top = list().scrollTop;
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+});
+
+test('an uncounted tap on Cancel does not start following', () => {
+  openWithCommand();
+  openStep();
+  tellOfSize();
+  fireEvent.click(cancel(), { detail: 1 });
+  const top = list().scrollTop;
+  textArrives();
+  expect(cancel()).toBeDefined();
+  expect(list().scrollTop).toBe(top);
+});
+
+test('a decided command whose reply comes with it is followed as after Allow', () => {
+  const { rerender } = openWithCommand();
+  openStep();
+  resize();
+  rerender(view(pending));
+  contentsHeight += 200;
+  lastMessageBottom += 200;
+  rerender(view({ card: { status: 'used' } }));
+  resize();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('a step that goes with the strip leaves the text where it is read', () => {
+  const { rerender } = openWithCommand();
+  viewHeight -= STRIP_HEIGHT;
+  const waiting = { '5': 900 };
+  rerender(view({ card: {}, waiting }));
+  openStep();
+  tellOfSize();
+  ownerScrollsTo(end() - 100);
+  const top = list().scrollTop;
+  viewHeight += STRIP_HEIGHT;
+  rerender(view({ card: { status: 'denied' } }));
+  tellOfSize();
+  expect(list().scrollTop).toBe(top);
 });

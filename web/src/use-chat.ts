@@ -72,6 +72,8 @@ type ChatOptions = {
   // The chat made for the new chat's first message is gone. The text stays the new chat's.
   onMadeChatGone?(chatId: string): void;
   onLoginEnded(): void;
+  // The server may have put a command on the list of always allowed ones.
+  onAlwaysAllowed?(): void;
 };
 
 type DecisionAnswer = Answer<string | undefined>;
@@ -715,6 +717,7 @@ function createChatVisit(
       if (isNotFound(answer.failure)) readAgain();
       return;
     }
+    if (waitsForRead) latestOptions.current.onAlwaysAllowed?.();
     answeredDecisions.set(commandId, { decision, answer });
     if (!isHeardOrGone && mayStillBeStored(answer)) noteLost(commandId, decision);
     // Coming back reads the chat, because the command still waits in what was shown last.
@@ -774,6 +777,8 @@ function createChatVisit(
       } else {
         endDecision(commandId);
         if (isDone) stored.add(DECISION_WORDS[decision].stored);
+        // The list was read when the answer was lost, maybe before the server stored the decision.
+        if (isDone && pressedAlwaysAllow && !answer.ok) latestOptions.current.onAlwaysAllowed?.();
       }
     }
     answeredDecisions.clear();
@@ -783,8 +788,10 @@ function createChatVisit(
     for (const command of commands) {
       if (command.status === 'waiting') continue;
       const lost = lostDecisions.get(command.id);
-      if (lost && isStored(command, lost.decision))
+      if (lost && isStored(command, lost.decision)) {
         stored.add(DECISION_WORDS[lost.decision].stored);
+        if (lost.decision === 'always-allow') latestOptions.current.onAlwaysAllowed?.();
+      }
       stopLookingFor(command.id);
       const notice = screen.commandNotices[command.id];
       if (notice === ALREADY_DECIDED) continue;

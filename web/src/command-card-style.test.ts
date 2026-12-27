@@ -99,3 +99,32 @@ test('the focus ring of a card is drawn on its own frame', () => {
   // The frame stands 4 px from the edge of a phone.
   expect(frame).toContain('outline-offset: -1px;');
 });
+
+test('Always allow this command is a text button in the row under Deny and Allow', () => {
+  const opener = declared(waiting, '.command-card-always');
+  expect(opener).toContain('min-height: 44px;');
+  expect(opener).toContain('color: var(--color-link);');
+  expect(opener).toContain('font-weight: 500;');
+  expect(opener).toContain('background: transparent;');
+  // Its words stand at the left edge of the column, and its fill reaches out from there.
+  expect(opener).toContain('margin-left: calc(-1 * var(--space-8));');
+  expect(opener).toContain('padding: 0 var(--space-8);');
+  const hover =
+    '@media (hover: hover) { .command-card-always:hover { background: var(--color-selected); }';
+  expect(waiting).toContain(hover);
+  // After the hover colour, which would win under a mouse otherwise.
+  expect(waiting.split(hover)[1]).toMatch(
+    /^ } \.command-card-always:active { background: var\(--color-line\); }/,
+  );
+  // The ring would run along the frame of the card.
+  expect(declared(waiting, '.command-card-always:focus-visible')).toContain(
+    'outline-offset: -2px;',
+  );
+  // Always allow does not come under it, but for large text, where both take the whole width.
+  expect(opener).toContain('max-width: max(calc(100% - 8rem), 9rem);');
+});
+
+test('the step begins where the buttons began', () => {
+  const place = declared(waiting, '.command-card > .always-allow-step');
+  expect(place).toContain('margin-top: var(--space-4);');
+});
