@@ -1,4 +1,4 @@
-import type { Refusal, RefusalKind } from './types.ts';
+import type { Refusal, RefusalKind, TooBigAnswer, TooBigNumbers } from './types.ts';
 
 const MESSAGES: Record<RefusalKind, string> = {
   bad_request: 'The request is not in the form the code helper takes.',
@@ -19,9 +19,11 @@ const MESSAGES: Record<RefusalKind, string> = {
 
 const TOO_BIG_NUMBERS = ['sizeBytes', 'limitBytes', 'fileCount', 'limitFiles'] as const;
 
-export const refusal: Refusal = (kind, extra = {}) => {
-  const answer: ReturnType<Refusal> = { ok: false, refusal: kind, message: MESSAGES[kind] };
-  if (kind !== 'too_big') return answer;
+export const refusal: Refusal = (kind: RefusalKind, extra: TooBigNumbers = {}) => {
+  const message = MESSAGES[kind];
+  if (kind !== 'too_big') return { ok: false, refusal: kind, message };
+
+  const answer: TooBigAnswer = { ok: false, refusal: kind, message };
   // One by one, so nothing else a caller passes along gets into an answer.
   for (const name of TOO_BIG_NUMBERS) {
     if (extra[name] !== undefined) answer[name] = extra[name];

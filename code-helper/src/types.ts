@@ -26,12 +26,18 @@ export type TooBigNumbers = {
   limitFiles?: number;
 };
 
-export type Answer =
-  | { ok: true; [member: string]: unknown }
-  | ({ ok: false; refusal: RefusalKind; message: string } & TooBigNumbers);
+export type TooBigAnswer = { ok: false; refusal: 'too_big'; message: string } & TooBigNumbers;
 
-/** The numbers go into the answer for `too_big` only. */
-export type Refusal = (kind: RefusalKind, extra?: TooBigNumbers) => Answer;
+export type RefusedAnswer =
+  TooBigAnswer | { ok: false; refusal: Exclude<RefusalKind, 'too_big'>; message: string };
+
+/** The answer of any operation. `AnswerOf` has the members of a certain one. */
+export type Answer = { ok: true; [member: string]: unknown } | RefusedAnswer;
+
+export type Refusal = {
+  (kind: RefusalKind): RefusedAnswer;
+  (kind: 'too_big', extra: TooBigNumbers): RefusedAnswer;
+};
 
 /** `members` are the only ones a request body may hold. */
 export type Operation = {
@@ -184,3 +190,84 @@ export type CreateCopies = (dependencies: {
 }) => Copies;
 
 export type CreateLookups = (dependencies: { repos: Repos; githubGet: GithubGet }) => Operations;
+
+/** Which issues or pull requests a list holds. */
+export type State = 'open' | 'closed' | 'all';
+
+// The members of the answers. A text, number or boolean that GitHub left out is empty, 0 or false.
+// Dates are texts in the form `YYYY-MM-DDTHH:MM:SSZ`.
+
+export type RepoList = { repos: Repo[]; accounts: AccountState[] };
+
+export type OpenedCopy = {
+  account: Account;
+  repo: string;
+  branch: string;
+  commit: string;
+  /** An absolute path. */
+  folder: string;
+  fetchedAt: string;
+  fileCount: number;
+  sizeBytes: number;
+  leftOut: LeftOut;
+};
+
+export type BranchList = { branches: { name: string; commit: string }[]; hasMore: boolean };
+
+export type CommitRow = { commit: string; author: string; date: string; message: string };
+
+export type History = { commits: CommitRow[]; hasMore: boolean };
+
+export type ChangedFile = {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch: string;
+};
+
+export type CommitDetail = CommitRow & { files: ChangedFile[]; hasMore: boolean };
+
+/** An issue or a pull request in a list. */
+export type IssueRow = {
+  number: number;
+  title: string;
+  state: string;
+  author: string;
+  updatedAt: string;
+};
+
+export type IssueList = { issues: IssueRow[]; hasMore: boolean };
+
+export type PullRequestList = { pullRequests: IssueRow[]; hasMore: boolean };
+
+export type Comment = { author: string; date: string; body: string };
+
+export type IssueDetail = IssueRow & { body: string; comments: Comment[]; hasMore: boolean };
+
+/** `branch` is to be merged into the branch `into`. */
+export type PullRequestDetail = IssueDetail & {
+  branch: string;
+  into: string;
+  files: ChangedFile[];
+};
+
+/** What each operation takes and, when it is not refused, answers. */
+export type OperationShapes = {
+  repos: { input: Record<string, never>; answer: RepoList };
+  open: { input: { repo: string; branch?: string }; answer: OpenedCopy };
+  branches: { input: { repo: string }; answer: BranchList };
+  history: {
+    input: { repo: string; branch?: string; path?: string; page?: number };
+    answer: History;
+  };
+  commit: { input: { repo: string; commit: string }; answer: CommitDetail };
+  issues: { input: { repo: string; state?: State; page?: number }; answer: IssueList };
+  issue: { input: { repo: string; number: number }; answer: IssueDetail };
+  pull_requests: { input: { repo: string; state?: State; page?: number }; answer: PullRequestList };
+  pull_request: { input: { repo: string; number: number }; answer: PullRequestDetail };
+};
+
+/** The whole answer of one operation, such as `AnswerOf<'open'>`. */
+export type AnswerOf<Name extends keyof OperationShapes> =
+  ({ ok: true } & OperationShapes[Name]['answer']) | RefusedAnswer;

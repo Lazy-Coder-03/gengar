@@ -1,3 +1,5 @@
+import type { State } from './types.ts';
+
 // These values come from a caller, or from GitHub or git. They become part of a folder's name, of
 // an argument of git or of a request to GitHub, so only known forms are let through.
 const REPO_NAME = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
@@ -14,8 +16,7 @@ const PAGE_LIMIT = 100;
 // address that is too long.
 const PATH_CHARACTERS_LIMIT = 1_000;
 
-const STATES = ['open', 'closed', 'all'] as const;
-export type State = (typeof STATES)[number];
+const STATES: State[] = ['open', 'closed', 'all'];
 
 /** A repo as `owner/name`. */
 export function readRepoName(value: unknown): string | undefined {
