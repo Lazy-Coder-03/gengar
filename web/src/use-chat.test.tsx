@@ -106,6 +106,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
   const onChatListChanged = vi.fn();
   const onMadeChatGone = vi.fn();
   const onLoginEnded = vi.fn();
+  const onAlwaysAllowed = vi.fn();
   const drafts = createDrafts();
   const view = renderHook(
     (props: { chatId: string | undefined }) =>
@@ -145,6 +146,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
         onChatListChanged,
         onMadeChatGone,
         onLoginEnded,
+        onAlwaysAllowed,
       }),
     { initialProps: { chatId }, reactStrictMode },
   );
@@ -157,6 +159,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
     onChatListChanged,
     onMadeChatGone,
     onLoginEnded,
+    onAlwaysAllowed,
     unmount: view.unmount,
     goTo: (next?: string) => view.rerender({ chatId: next }),
     type: (text: string) => act(() => view.result.current.setText(text)),
@@ -2532,6 +2535,24 @@ test('coming back to a chat with a waiting command reads it, also after a send',
   expect(shownCommands(chat)).toEqual(['1 waiting']);
 });
 
+// Its text can have left the list of always allowed ones meanwhile.
+test('coming back during a send to a chat with a decided command reads it after the answer', async () => {
+  const askedWith = (isAlwaysAllowed: boolean) =>
+    withCommands(reply('2', 'Asked.', 'done'), { ...command('1', 'used'), isAlwaysAllowed });
+  const chat = await openLoaded('7', [askedWith(true)]);
+  chat.type('Rice?');
+  await chat.send();
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.goTo('7');
+  await server.sendMessage.answer(ok('4'));
+  await server.readChat.answer(
+    ok([askedWith(false), sent('3', 'Rice?', 'send-1'), reply('4', '', 'running')]),
+  );
+  const shown = chat.now.messages.flatMap(({ commands }) => commands);
+  expect(shown.map(({ isAlwaysAllowed }) => isAlwaysAllowed)).toEqual([false]);
+});
+
 // Decisions about commands
 
 const ALLOW_LOST = 'Not allowed: your decision did not arrive. Press Allow to try again.';
@@ -3209,6 +3230,15 @@ test('Always allow obeys the rules of Allow', async () => {
   await chat.decide('5', 'deny');
   await chat.decide('5', 'always-allow');
   expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', 'deny');
+});
+
+test('Always allow is not sent for a command that can never be always allowed', async () => {
+  const chat = await openLoaded('7', chatWith({ ...explained('5'), canAlwaysAllow: false }));
+  await chat.decide('5', 'always-allow');
+  expect(server.decideCommand.ask).not.toHaveBeenCalled();
+  expect(chat.now.decisions).toEqual({});
+  await chat.decide('5', 'allow');
+  expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', 'allow');
 });
 
 test('Always allow sends one request', async () => {
@@ -5511,3 +5541,51 @@ test.each([ok([]), noConnection])(
     expect(storedDraft('7')).toBeNull();
   },
 );
+
+const listNews: [string, Answer<string | undefined>, number][] = [
+  ['stored', ok('6'), 1],
+  ['decided before', conflict, 1],
+  ['lost', noConnection, 1],
+  ['refused', refused(402, 'The credit is used up'), 0],
+  ['ended login', { ok: false, failure: { kind: 'login-ended' } }, 0],
+];
+
+test.each(listNews)(
+  'an Always allow tells that the list may have grown: %s',
+  async (_, answer, times) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'always-allow');
+    expect(chat.onAlwaysAllowed).not.toHaveBeenCalled();
+    await server.decideCommand.answer(answer);
+    expect(chat.onAlwaysAllowed).toHaveBeenCalledTimes(times);
+  },
+);
+
+test.each<[string, Answer<string | undefined>, 'allowed' | 'denied', number]>([
+  ['lost, and stored', noConnection, 'allowed', 2],
+  ['lost, and denied elsewhere', noConnection, 'denied', 1],
+  ['stored', ok('6'), 'allowed', 1],
+])('the read after an Always allow tells it again: %s', async (_, answer, status, times) => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'always-allow');
+  await server.decideCommand.answer(answer);
+  await server.readChat.answer(ok(decidedChat(status, status === 'allowed')));
+  expect(chat.onAlwaysAllowed).toHaveBeenCalledTimes(times);
+});
+
+test('a lost Always allow that was stored late tells it again, and a plain Allow never', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'always-allow');
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  expect(chat.onAlwaysAllowed).toHaveBeenCalledTimes(1);
+  await wait(3_000);
+  await server.readChat.answer(ok(decidedChat('allowed', true)));
+  expect(chat.onAlwaysAllowed).toHaveBeenCalledTimes(2);
+
+  const other = await openLoaded('8', chatWith(explained('5')));
+  await other.decide('5', 'allow');
+  await server.decideCommand.answer(ok('6'));
+  await server.readChat.answer(ok(decidedChat('allowed', true, 'running')));
+  expect(other.onAlwaysAllowed).not.toHaveBeenCalled();
+});

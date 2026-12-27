@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { ALWAYS_ALLOW_STEP_CLOSED, ALWAYS_ALLOW_STEP_OPENED } from './always-allow-step-state.ts';
 import { EXPLANATION_GREW } from './explanation.tsx';
 import { BROUGHT_INTO_VIEW } from './use-counted-press.ts';
 import { WaitingStrip } from './waiting-strip.tsx';
@@ -199,8 +200,7 @@ function noteScroll(list: HTMLElement, position: Position) {
   // Such as by the scrollbar. The glide itself remembers where it went.
   if (Math.abs(top - previousTop) >= 1) endGlideForOwner(list, position);
   const below = pixelsBelow(list);
-  // The end as it is, or as it was before text arrived that the owner had not seen.
-  const reachedEnd = below <= AT_END_PIXELS || position.lastEnd - top <= AT_END_PIXELS;
+  const reachedEnd = reachesEnd(list, position);
   // Zoom leaves fractions of a pixel.
   if (below <= 1) {
     if (isLedToEnd(list, position, top)) position.isFollowing = true;
@@ -239,10 +239,15 @@ function stayAtOpened(_: HTMLElement, position: Position) {
   position.isFollowing = false;
 }
 
+// The end as it is, or as it was before text arrived that the owner had not seen.
+function reachesEnd(list: HTMLElement, position: Position) {
+  return pixelsBelow(list) <= AT_END_PIXELS || position.lastEnd - placeOf(list) <= AT_END_PIXELS;
+}
+
 // A look at a part and back changes nothing for a list that followed, if it is at its end again.
 function goOnAfterClosed(list: HTMLElement, position: Position) {
   const followed = position.isFollowing || position.followsOnceClosed;
-  position.isFollowing = followed && pixelsBelow(list) <= AT_END_PIXELS;
+  position.isFollowing = followed && reachesEnd(list, position);
   position.followsOnceClosed = followed && !position.isFollowing;
   // Where the browser put a list that got shorter is not the owner's scroll.
   rememberPlace(list, position);
@@ -515,7 +520,8 @@ export function MessageList(props: MessageListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const contentsRef = useRef<HTMLDivElement>(null);
   const positionRef = useRef(unopened(chatKey, sentCount));
-  const lastShownCommandId = useRef('');
+  // The commands up to the one shown last, which may have been decided since.
+  const passedCommandIds = useRef<string[]>([]);
   const [wayOut, setWayOut] = useState<ReturnType<typeof wayOutOf>>('none');
 
   // After every render and before the browser paints, as the messages may just have arrived.
@@ -627,6 +633,22 @@ export function MessageList(props: MessageListProps) {
       },
       { signal },
     );
+    // Only once a room too high is gone does it show whether the list is at its end again.
+    const partClosed = () => {
+      if (contentsRef.current) keepRoomAtEnd(list, contentsRef.current, positionRef.current);
+      update(goOnAfterClosed);
+    };
+    // The step can be opened and closed by a key, which makes no click, and by an answer.
+    document.addEventListener(ALWAYS_ALLOW_STEP_OPENED, () => update(stayAtOpened), { signal });
+    document.addEventListener(
+      ALWAYS_ALLOW_STEP_CLOSED,
+      () => {
+        // Any other list keeps its place, as with everything that gets lower by itself.
+        const { isFollowing, followsOnceClosed } = positionRef.current;
+        if (isFollowing || followsOnceClosed) partClosed();
+      },
+      { signal },
+    );
     let isClosing = false;
     // Before React draws, when the button still tells what the press will do.
     document.addEventListener(
@@ -642,10 +664,8 @@ export function MessageList(props: MessageListProps) {
       (event) => {
         if (!event.composedPath().includes(list)) return;
         if (!(event.target as Element).closest(OPENS_A_PART)) return;
-        // Only once a room too high is gone does it show whether the list is at its end again.
-        const contents = contentsRef.current;
-        if (isClosing && contents) keepRoomAtEnd(list, contents, positionRef.current);
-        update(isClosing ? goOnAfterClosed : stayAtOpened);
+        if (isClosing) partClosed();
+        else update(stayAtOpened);
       },
       { signal },
     );
@@ -683,12 +703,12 @@ export function MessageList(props: MessageListProps) {
   function showWaitingCommand() {
     const list = listRef.current;
     if (!list) return;
-    // One that no longer waits, or was the last, is followed by the first.
-    const next = waitingCommandIds.indexOf(lastShownCommandId.current) + 1;
-    const id = waitingCommandIds[next] ?? waitingCommandIds[0];
+    // The last one is followed by the first.
+    const next = waitingCommandIds.find((id) => !passedCommandIds.current.includes(id));
+    const id = next ?? waitingCommandIds[0];
     const card = waitingCardsOf(list).find(({ dataset }) => dataset.commandId === id);
     if (!id || !card) return;
-    lastShownCommandId.current = id;
+    passedCommandIds.current = waitingCommandIds.slice(0, waitingCommandIds.indexOf(id) + 1);
     placeAtTop(frameOf(card), list, positionRef.current);
     // The ring answers a tap too, also when nothing has moved.
     card.focus({ preventScroll: true, focusVisible: true });

@@ -66,6 +66,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  HTMLElement.prototype.scrollIntoView = () => {};
   HTMLDialogElement.prototype.showModal = function show() {
     this.open = true;
   };
@@ -90,6 +91,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   restore('showModal', showModal);
   restore('close', close);
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   // The next test's first press would fall in the moment after the menu closed.
   if (hasOpenedMenu) await waitForButton();
   hasOpenedMenu = false;
@@ -1369,10 +1371,10 @@ function menuButton() {
 }
 
 /** Opens the menu of the chat on screen and lets the moment pass in which no press counts. */
-async function openMenu() {
+async function openMenu(waitForPresses = waitForButton) {
   hasOpenedMenu = true;
   await press(menuButton());
-  await waitForButton();
+  await waitForPresses();
   return within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
 }
 
@@ -1782,14 +1784,18 @@ function rowMenu(drawer: ReturnType<typeof within>, name: string) {
 }
 
 /** Archives a chat through the menu of its row. */
-async function archiveFromRow(list: ReturnType<typeof within>, name: string) {
+async function archiveFromRow(
+  list: ReturnType<typeof within>,
+  name: string,
+  waitForPresses = waitForButton,
+) {
   hasOpenedMenu = true;
   await press(rowMenu(list, name));
-  await waitForButton();
+  await waitForPresses();
   const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
   await press(menu.getByRole('button', { name: 'Archive' }));
   // For a moment after the menu closed no press counts, and Undo waits as long.
-  await waitForButton();
+  await waitForPresses();
 }
 
 function column() {
@@ -3012,15 +3018,15 @@ function isToldInQuestion(sentence: string) {
 }
 
 /** Presses Delete in the bar's menu. For a moment after the question opened no press counts. */
-async function askToDelete() {
-  const menu = await openMenu();
+async function askToDelete(waitForPresses = waitForButton) {
+  const menu = await openMenu(waitForPresses);
   await press(menu.getByRole('button', { name: 'Delete' }));
-  await waitForButton();
+  await waitForPresses();
 }
 
 /** Delete takes a press only after it has stood still for 800 ms. */
-async function pressDeleteInQuestion() {
-  await wait(850);
+async function pressDeleteInQuestion(waitForDelete = () => wait(850)) {
+  await waitForDelete();
   await press(question().getByRole('button', { name: 'Delete' }));
 }
 
@@ -4606,3 +4612,550 @@ test('Show waiting command leads to the cards in the order of the chat', async (
     expect(document.activeElement).toBe(card);
   }
 });
+
+const ALWAYS_ALLOWED = 'Always allowed commands';
+const LOST_REMOVAL =
+  'The server’s answer did not come. The command may already be removed. Press Remove to try again.';
+const alreadyRemoved: Answer<never> = {
+  ok: false,
+  failure: {
+    kind: 'refused',
+    status: 404,
+    sentence: 'This always allowed command does not exist',
+  },
+};
+
+/** A clock that the test moves. A press has a time of the real one, which says nothing here. */
+function holdClock() {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(Number.POSITIVE_INFINITY);
+}
+
+/** Longer than any time in which no press counts, in short parts as in `wait`. */
+async function passTime() {
+  for (let part = 0; part < 20; part += 1) {
+    await act(async () => void vi.advanceTimersByTime(50));
+  }
+}
+
+/** From now on the server lists these texts, the last as the newest. */
+function alwaysAllow(...texts: string[]) {
+  const entries = texts.map((command) => ({ id: `id of ${command}`, command, createdAt }));
+  api.listAlwaysAllowedCommands.mockResolvedValue(ok(entries));
+}
+
+async function openAlwaysAllowed(list: List) {
+  await press(list.getByRole('button', { name: ALWAYS_ALLOWED }));
+}
+
+/** The commands in the view, and none where the view is not open. */
+function alwaysAllowedIn(list: List) {
+  return list
+    .queryAllByRole('button', { name: /^(Remove|Removing) / })
+    .map((button: HTMLElement) => button.getAttribute('aria-label'));
+}
+
+/** Presses Remove after the pause that follows each change of the view. */
+async function removeEntry(list: List, text: string) {
+  act(() => vi.advanceTimersByTime(500));
+  await press(list.getByRole('button', { name: `Remove ${text}` }));
+}
+
+/** What the view's own line says to a screen reader. */
+function saidOfRemovals(list: List) {
+  const view = list.getByRole('region', { name: ALWAYS_ALLOWED });
+  // The other line in the view tells how a move in the chat list ended.
+  return within(view).getAllByRole('status')[0]?.textContent;
+}
+
+test('the way into the always allowed view and back', async () => {
+  alwaysAllow('rm old.txt', 'rm new.txt');
+  await openPage('/chats/1');
+  let drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+  expect(drawer.getByRole('heading', { level: 2 }).textContent).toBe(ALWAYS_ALLOWED);
+  expect(alwaysAllowedIn(drawer)).toEqual(['Remove rm new.txt', 'Remove rm old.txt']);
+  // The hidden column shows the same list, and does not take the focus.
+  expect(alwaysAllowedIn(column())).toEqual(alwaysAllowedIn(drawer));
+  expect(document.activeElement).toBe(drawer.getByRole('button', { name: 'Back' }));
+  expect(drawerIsOpen()).toBe(true);
+  expect(document.location.pathname).toBe('/chats/1');
+
+  await press(drawer.getByRole('button', { name: 'Back' }));
+  expect(document.activeElement).toBe(drawer.getByRole('button', { name: ALWAYS_ALLOWED }));
+  await openAlwaysAllowed(drawer);
+  fireEvent.click(screen.getByRole('dialog', { name: 'Chat list' }));
+  expect(drawerIsOpen()).toBe(false);
+  drawer = await openDrawer();
+  expect(drawer.getByRole('button', { name: 'New chat' })).toBeDefined();
+  expect(drawer.queryByRole('heading', { name: ALWAYS_ALLOWED })).toBeNull();
+});
+
+test('the column keeps the always allowed view until Back', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  await press(screen.getByRole('button', { name: 'New chat' }));
+  await goTo('/chats/2');
+  expect(column().getByRole('heading', { name: ALWAYS_ALLOWED })).toBeDefined();
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(listed(/Repot the fern/)).toBe(true);
+});
+
+test('Undo rows end as the always allowed view opens, and a failure behind it waits', async () => {
+  holdClock();
+  isDesktop = true;
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern', passTime);
+  const answer = holdArchive();
+  await archiveFromRow(column(), 'Build a kite', passTime);
+  api.listChats.mockResolvedValue(ok([archivedFern, kite]));
+  await openAlwaysAllowed(column());
+  await answer(noConnection);
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(column().queryByRole('button', { name: 'Undo' })).toBeNull();
+  expect(listed(/Repot the fern/)).toBe(false);
+  expect(column().getByText('Not archived: no connection to the server.')).toBeDefined();
+});
+
+test('the list is read when the view opens and when the page is looked at again', async () => {
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await lookAtPage();
+  const drawer = await openDrawer();
+  expect(api.listAlwaysAllowedCommands).not.toHaveBeenCalled();
+  await openAlwaysAllowed(drawer);
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(1);
+
+  alwaysAllow('rm new.txt');
+  await lookAtPage();
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(2);
+  expect(alwaysAllowedIn(drawer)).toEqual(['Remove rm new.txt']);
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm new.txt']);
+
+  await press(drawer.getByRole('button', { name: 'Back' }));
+  await lookAtPage();
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(2);
+  await openAlwaysAllowed(drawer);
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(3);
+});
+
+test('an ended login in the view shows the notice at the message box', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  isDesktop = true;
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.removeAlwaysAllowedCommand.mockResolvedValueOnce(loginEnded);
+  await removeEntry(column(), 'rm old.txt');
+  expect(loginNotice()).not.toBeNull();
+  expect(saidOfRemovals(column())).toBe('Not removed. Your login has ended.');
+
+  // Whatever asks the server again takes the notice away.
+  const answerRemoval = holdNext(api.removeAlwaysAllowedCommand);
+  await removeEntry(column(), 'rm old.txt');
+  expect(loginNotice()).toBeNull();
+  await answerRemoval(loginEnded);
+  expect(loginNotice()).not.toBeNull();
+  await press(column().getByRole('button', { name: 'Back' }));
+  await openAlwaysAllowed(column());
+  expect(loginNotice()).toBeNull();
+});
+
+test('the view shows no failure while the page loads anew for a login', async () => {
+  isDesktop = true;
+  api.listAlwaysAllowedCommands.mockResolvedValue(loginEnded);
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(loginNotice()).toBeNull();
+  expect(column().queryByText('The list did not load.')).toBeNull();
+  expect(column().getByText('These run without asking, in every chat.')).toBeDefined();
+});
+
+test.each([
+  ['a 204', ok(undefined), 'Removed'],
+  ["the server's 404", alreadyRemoved, 'Removed'],
+  ['a read without it after a lost answer', noConnection, LOST_REMOVAL],
+])('a removal reads the open chat again: %s', async (_name, answer, words) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const decided: Partial<Command> = { status: 'allowed', decidedAt: createdAt };
+  const card = (isAlwaysAllowed: boolean) =>
+    ok([replyWithCommand({ ...decided, isAlwaysAllowed })]);
+  api.readChat.mockResolvedValue(card(true));
+  alwaysAllow('rm old.txt', 'rm new.txt');
+  await openPage('/chats/1');
+  const runsWithoutAsking = () => messageList().textContent?.includes('runs without asking');
+  expect(runsWithoutAsking()).toBe(true);
+  const drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+
+  api.readChat.mockClear();
+  api.readChat.mockResolvedValue(card(false));
+  api.removeAlwaysAllowedCommand.mockResolvedValue(answer);
+  alwaysAllow('rm new.txt');
+  await removeEntry(drawer, 'rm old.txt');
+  expect(alwaysAllowedIn(drawer)).toEqual(['Remove rm new.txt']);
+  expect(saidOfRemovals(drawer)).toBe(words);
+  expect(api.readChat.mock.calls).toEqual([['1']]);
+  expect(runsWithoutAsking()).toBe(false);
+});
+
+test('a removal answered after the chat was changed reads the chat now open', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  isDesktop = true;
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  const answerRemoval = holdNext(api.removeAlwaysAllowedCommand);
+  await removeEntry(column(), 'rm old.txt');
+  await goTo('/chats/2');
+  await settle();
+  api.readChat.mockClear();
+  await answerRemoval(ok(undefined));
+  expect(api.readChat.mock.calls).toEqual([['2']]);
+  expect(alwaysAllowedIn(column())).toEqual([]);
+});
+
+test.each([
+  ['done', ok(undefined), [], 'Removed'],
+  ['done elsewhere', alreadyRemoved, [], 'Removed'],
+  ['lost, and done', noConnection, [], LOST_REMOVAL],
+  ['lost, and not done', noConnection, ['rm old.txt'], LOST_REMOVAL],
+])('a removal answered after Back and a new opening: %s', async (_name, answer, left, words) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  alwaysAllow('rm old.txt', 'rm new.txt');
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+  const answerRemoval = holdNext(api.removeAlwaysAllowedCommand);
+  await removeEntry(drawer, 'rm old.txt');
+  await press(drawer.getByRole('button', { name: 'Back' }));
+  // The read of the new opening is from before the removal, and is answered after it.
+  const answerRead = holdNext(api.listAlwaysAllowedCommands);
+  await openAlwaysAllowed(drawer);
+  expect(alwaysAllowedIn(drawer)).toEqual(['Remove rm new.txt', 'Removing rm old.txt']);
+
+  alwaysAllow(...left, 'rm new.txt');
+  await answerRemoval(answer);
+  await answerRead(ok([{ id: 'id of rm old.txt', command: 'rm old.txt', createdAt }]));
+  await settle();
+  const removeOld = left.map((text) => `Remove ${text}`);
+  // With a 204 the late answer lacks the newer entry, and is the latest that the server gave.
+  const removeNew = answer.ok ? [] : ['Remove rm new.txt'];
+  expect(alwaysAllowedIn(drawer)).toEqual([...removeNew, ...removeOld]);
+  expect(saidOfRemovals(drawer)).toBe(words);
+  expect(drawer.queryAllByText(LOST_REMOVAL)).toHaveLength(
+    left.length + (words === LOST_REMOVAL ? 1 : 0),
+  );
+});
+
+test('a removal answered while the view is closed is not said when it opens again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+  const answerRemoval = holdNext(api.removeAlwaysAllowedCommand);
+  await removeEntry(drawer, 'rm old.txt');
+  await press(drawer.getByRole('button', { name: 'Back' }));
+  await answerRemoval(ok(undefined));
+  expect(document.activeElement).toBe(drawer.getByRole('button', { name: ALWAYS_ALLOWED }));
+
+  alwaysAllow();
+  await openAlwaysAllowed(drawer);
+  expect(drawer.getByText(/^No command is always allowed\./)).toBeDefined();
+  expect(saidOfRemovals(drawer)).toBe('');
+});
+
+test('of the two drawings of the view only the one in use has the focus', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  alwaysAllow('rm old.txt', 'rm new.txt');
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await openAlwaysAllowed(drawer);
+  drawer.getByRole('button', { name: 'Remove rm new.txt' }).focus();
+  await removeEntry(drawer, 'rm new.txt');
+  expect(document.activeElement).toBe(drawer.getByRole('button', { name: 'Remove rm old.txt' }));
+  await removeEntry(drawer, 'rm old.txt');
+  expect(document.activeElement).toBe(drawer.getByRole('heading', { name: ALWAYS_ALLOWED }));
+});
+
+test('a chat deleted elsewhere while the view is open leaves the view as it is', async () => {
+  isDesktop = true;
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  deleteElsewhere([kite]);
+  await lookAtPage();
+  expect(goneSentence()).not.toBeNull();
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm old.txt']);
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(listed(/Repot the fern/)).toBe(false);
+  expect(listed(/Build a kite/)).toBe(true);
+});
+
+test('a delete from the menu of the bar leaves the view as it is', async () => {
+  holdClock();
+  isDesktop = true;
+  alwaysAllow('rm old.txt');
+  await openPage('/chats/1');
+  await openAlwaysAllowed(column());
+  await askToDelete(passTime);
+  serverWithout('1');
+  await pressDeleteInQuestion(passTime);
+  expect(document.location.pathname).toBe('/');
+  expect(statusLine()).toBe('Chat deleted');
+  expect(document.activeElement).toBe(field());
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm old.txt']);
+});
+
+test('the first list tells the open chat of a removal in another tab', async () => {
+  isDesktop = true;
+  const decided: Partial<Command> = { status: 'allowed', decidedAt: createdAt };
+  api.readChat.mockResolvedValue(ok([replyWithCommand({ ...decided, isAlwaysAllowed: true })]));
+  await openPage('/chats/1');
+  api.readChat.mockResolvedValue(ok([replyWithCommand(decided)]));
+  await openAlwaysAllowed(column());
+  expect(column().getByText(/^No command is always allowed\./)).toBeDefined();
+  expect(messageList().textContent).not.toContain('runs without asking');
+});
+
+const readsOneRun = 'It is not always allowed. This decision covers one run.';
+const explainedCommand: Partial<Command> = { explanation: 'It deletes a file.' };
+const isListed: Partial<Command> = { ...explainedCommand, isAlwaysAllowed: true };
+
+function commandButton(name: string) {
+  return screen.getByRole('button', { name });
+}
+
+/** A chat with a waiting command, and the clock in the hands of the test. */
+async function openChatToAlwaysAllow() {
+  giveCommandsAHeight();
+  holdClock();
+  api.readChat.mockImplementation(async (chatId) =>
+    ok(chatId === '1' ? [replyWithCommand(explainedCommand)] : [message('user', 'Another')]),
+  );
+  await openPage('/chats/1');
+}
+
+/** Both presses, the second as soon as it counts. */
+async function pressAlwaysAllow() {
+  await press(commandButton('Always allow this command'));
+  await passTime();
+  await press(commandButton('Always allow'));
+}
+
+function decisionWords() {
+  return [...document.querySelectorAll('.decision-buttons button')].map((each) => each.textContent);
+}
+
+const DECIDE = ['Deny', 'Allow', 'Always allow this command'];
+
+test('Always allow in two presses sends one decision for always', async () => {
+  await openChatToAlwaysAllow();
+  const answer = holdNext(api.decideCommand);
+  await pressAlwaysAllow();
+  await press(commandButton('Allowing'));
+  expect(api.decideCommand.mock.calls).toEqual([['5', 'always-allow']]);
+  expect(decisionWords()).toEqual(['Cancel', 'Allowing']);
+
+  const allowed = replyWithCommand({ ...isListed, status: 'allowed', decidedAt: createdAt });
+  const next = message('assistant', '', { id: '31', status: 'running' });
+  api.readChat.mockResolvedValue(ok([allowed, next]));
+  await answer(ok('31'));
+  await settle();
+  expect(statusWords()).toContain('Command always allowed');
+  expect(messageList().textContent).toContain('You always allow it, so it runs without asking.');
+  expect(decisionWords()).toEqual([]);
+  expect(Object.keys(streams)).toEqual(['31']);
+  expect(api.decideCommand).toHaveBeenCalledTimes(1);
+});
+
+const refusals: [string, Answer<never>, string][] = [
+  [
+    'a refusal',
+    { ok: false, failure: { kind: 'refused', status: 402, sentence: 'The credit is used up' } },
+    'Not allowed. The credit is used up. The command still waits.',
+  ],
+  [
+    'a lost answer that still waits',
+    noConnection,
+    'Not allowed: your decision did not arrive. Press Always allow this command to try again.',
+  ],
+];
+
+test.each(refusals)(
+  'a refused Always allow returns to Deny and Allow with its notice: %s',
+  async (_, answer, sentence) => {
+    await openChatToAlwaysAllow();
+    api.decideCommand.mockResolvedValue(answer);
+    const shown: Element[] = [];
+    HTMLElement.prototype.scrollIntoView = function show() {
+      shown.push(this);
+    };
+    await press(commandButton('Always allow this command'));
+    await passTime();
+    commandButton('Always allow').focus();
+    await press(commandButton('Always allow'));
+    await settle();
+    expect(decisionWords()).toEqual(DECIDE);
+    expect(screen.getByRole('alert').textContent).toBe(sentence);
+    // Its start again, for a view that is lower than the notice.
+    const notice = screen.getByRole('alert');
+    expect(shown.slice(-2)).toEqual([notice, notice.querySelector('[data-start]')]);
+    expect(document.activeElement).toBe(commandButton('Always allow this command'));
+
+    // Neither Deny nor Allow takes the next tap of the same finger.
+    await press(commandButton('Allow'));
+    expect(api.decideCommand).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a refused Always allow returns to Deny and Allow: an ended login has no notice here', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await openChatToAlwaysAllow();
+  api.decideCommand.mockResolvedValue(loginEnded);
+  await pressAlwaysAllow();
+  expect(decisionWords()).toEqual(DECIDE);
+  expect(loginNotice()).not.toBeNull();
+  expect(screen.queryByText(/^Not allowed/)).toBeNull();
+});
+
+test('an Always allow that covers one run says so on the decided card', async () => {
+  await openChatToAlwaysAllow();
+  api.decideCommand.mockResolvedValue(ok('31'));
+  await press(commandButton('Always allow this command'));
+  await passTime();
+  const allowed = replyWithCommand({ status: 'allowed', decidedAt: createdAt });
+  api.readChat.mockResolvedValue(ok([allowed]));
+  await press(commandButton('Always allow'));
+  await settle();
+  expect(screen.getByRole('alert').textContent).toBe(readsOneRun);
+});
+
+test('an Always allow reads the open list again', async () => {
+  isDesktop = true;
+  await openChatToAlwaysAllow();
+  await openAlwaysAllowed(column());
+  expect(column().getByText(/^No command is always allowed\./)).toBeDefined();
+  // The answer comes when the owner is at another chat, beside the same list.
+  const answer = holdNext(api.decideCommand);
+  await pressAlwaysAllow();
+  await goTo('/chats/2');
+  alwaysAllow('rm old.txt');
+  await answer(ok('31'));
+  await settle();
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm old.txt']);
+
+  const reads = api.listAlwaysAllowedCommands.mock.calls.length;
+  await press(column().getByRole('button', { name: 'Back' }));
+  await goTo('/chats/1');
+  await pressAlwaysAllow();
+  expect(api.listAlwaysAllowedCommands).toHaveBeenCalledTimes(reads);
+});
+
+test('an Always allow whose answer was lost reads the open list once it shows', async () => {
+  isDesktop = true;
+  await openChatToAlwaysAllow();
+  await openAlwaysAllowed(column());
+  // The server stores it after the list was read, and before the chat is.
+  api.decideCommand.mockResolvedValue(noConnection);
+  alwaysAllow('rm old.txt');
+  api.listAlwaysAllowedCommands.mockResolvedValueOnce(ok([]));
+  await press(commandButton('Always allow this command'));
+  await passTime();
+  const allowed = replyWithCommand({ ...isListed, status: 'allowed', decidedAt: createdAt });
+  api.readChat.mockResolvedValue(ok([allowed]));
+  await press(commandButton('Always allow'));
+  await settle();
+  expect(alwaysAllowedIn(column())).toEqual(['Remove rm old.txt']);
+});
+
+test('a pending Always allow shows its step in a chat opened again', async () => {
+  await openChatToAlwaysAllow();
+  const answer = holdNext(api.decideCommand);
+  await pressAlwaysAllow();
+  await goTo('/chats/2');
+  expect(decisionWords()).toEqual([]);
+  await goTo('/chats/1');
+  expect(decisionWords()).toEqual(['Cancel', 'Allowing']);
+  await passTime();
+  await press(commandButton('Allowing'));
+  await press(commandButton('Cancel'));
+  fireEvent.keyDown(commandButton('Cancel'), { key: 'Escape' });
+  expect(decisionWords()).toEqual(['Cancel', 'Allowing']);
+  await answer(noConnection);
+  await settle();
+  expect(decisionWords()).toEqual(DECIDE);
+  expect(api.decideCommand).toHaveBeenCalledTimes(1);
+
+  // A step that was only open is closed.
+  await press(commandButton('Always allow this command'));
+  await goTo('/chats/2');
+  await goTo('/chats/1');
+  expect(decisionWords()).toEqual(DECIDE);
+});
+
+test('a command decided elsewhere closes the step', async () => {
+  await openChatToAlwaysAllow();
+  await press(commandButton('Always allow this command'));
+  commandButton('Always allow').focus();
+  api.readChat.mockResolvedValue(
+    ok([replyWithCommand({ ...explainedCommand, status: 'denied', decidedAt: createdAt })]),
+  );
+  fireEvent(document, new Event('visibilitychange'));
+  await settle();
+  expect(decisionWords()).toEqual([]);
+  const decided = screen.getByRole('group', { name: /^You denied this command/ });
+  expect(document.activeElement).toBe(decided);
+  expect(api.decideCommand).not.toHaveBeenCalled();
+});
+
+/** A list whose every item counts how often the page reads this part of it to draw it. */
+function countingReads<Item extends object>(items: Item[], part: keyof Item) {
+  const reads = { count: 0 };
+  const counted = items.map((item) => {
+    const value = item[part];
+    return Object.defineProperty({ ...item }, part, {
+      enumerable: true,
+      get() {
+        reads.count += 1;
+        return value;
+      },
+    });
+  });
+  return { counted, reads };
+}
+
+test.each(['chats', 'always allowed commands'])(
+  'text that arrives or is typed draws no row again: %s',
+  async (view) => {
+    isDesktop = true;
+    // Not open, as the name of the open chat stands in the bar too.
+    const [, other] = chats as [ChatSummary, ChatSummary];
+    const listed = countingReads([other], 'firstWords');
+    const allowed = countingReads(
+      [{ id: '7', command: 'rm old.txt', createdAt: '2026-12-25T10:00:00.000Z' }],
+      'command',
+    );
+    api.listChats.mockResolvedValue(ok(listed.counted));
+    api.listAlwaysAllowedCommands.mockResolvedValue(ok(allowed.counted));
+    api.readChat.mockResolvedValue(
+      ok([message('assistant', 'Bread', { id: '30', status: 'running', lastEventNumber: 0 })]),
+    );
+    await openPage('/chats/1');
+    const { reads } = view === 'chats' ? listed : allowed;
+    if (view !== 'chats') await openAlwaysAllowed(column());
+    await settle();
+    expect(reads.count).toBeGreaterThan(0);
+
+    reads.count = 0;
+    await act(async () => stream('30').onText(' and cheese'));
+    await act(async () => stream('30').onText(' and leeks'));
+    fireEvent.change(field(), { target: { value: 'And the pot?' } });
+    await settle();
+    expect(reads.count).toBe(0);
+  },
+);

@@ -8,9 +8,12 @@
 }
 
 .decision-buttons-button {
+  display: grid;
   flex: none;
+  place-content: center;
+  justify-items: center;
   /* 104 by 48 at the default text size, and larger with the word in it. */
-  width: 6.5rem;
+  min-width: 6.5rem;
   height: 3rem;
   padding: 0;
   border: 0;
@@ -21,6 +24,13 @@
   transition:
     background-color var(--motion-feedback),
     color var(--motion-feedback);
+}
+
+/* The words at rest, unseen, so that the button keeps its width while it says others. */
+.decision-buttons-button::after {
+  height: 0;
+  visibility: hidden;
+  content: attr(data-words);
 }
 
 .decision-buttons-button[data-decision="allow"] {

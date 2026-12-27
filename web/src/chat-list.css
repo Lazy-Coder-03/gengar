@@ -270,7 +270,9 @@
   border-top: 1px solid var(--color-line);
 }
 
-.chat-list-archived {
+/* A block, so that nothing stands between two rows, however many lines each has. */
+.chat-list-foot-row {
+  display: block;
   width: 100%;
   min-height: 44px;
   padding: 0 var(--space-12);
@@ -288,7 +290,7 @@
 @media (hover: hover) {
   .chat-list-new:hover,
   .chat-list-back:hover,
-  .chat-list-archived:hover,
+  .chat-list-foot-row:hover,
   .chat-list-row:hover {
     background: var(--color-selected);
   }
@@ -306,7 +308,7 @@
 
 .chat-list-new:active,
 .chat-list-back:active,
-.chat-list-archived:active,
+.chat-list-foot-row:active,
 .chat-list-row:active,
 .chat-list-row[aria-current="page"]:active {
   background: var(--color-line);
