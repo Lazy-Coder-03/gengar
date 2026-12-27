@@ -9,6 +9,8 @@ let warn: ReturnType<typeof vi.spyOn>;
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'logins-'));
+  // Both files are there. A test writes over the ones it needs or removes one.
+  for (const account of ['personal', 'work']) await writeFile(loginFile(account), '');
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -16,6 +18,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await rm(directory, { recursive: true });
 });
+
+function loginFile(account: string): string {
+  return join(directory, `login-${account}`);
+}
 
 test('each line of the two files is a login of its account', async () => {
   await writeFile(
@@ -34,9 +40,19 @@ test('each line of the two files is a login of its account', async () => {
 });
 
 test('a missing file gives no login for its account alone', async () => {
+  await rm(loginFile('personal'));
   await writeFile(join(directory, 'login-work'), 'not_a_real_login_1\n');
   expect(readLogins(directory)).toStrictEqual([{ account: 'work', token: 'not_a_real_login_1' }]);
-  expect(warn).not.toHaveBeenCalled();
+  expect(warn.mock.calls).toStrictEqual([['The account personal has no login file']]);
+});
+
+test('with no file at all there is a line for each account', async () => {
+  for (const account of ['personal', 'work']) await rm(loginFile(account));
+  expect(readLogins(directory)).toStrictEqual([]);
+  expect(warn.mock.calls).toStrictEqual([
+    ['The account personal has no login file'],
+    ['The account work has no login file'],
+  ]);
 });
 
 test('an empty file gives no login for its account alone', async () => {
@@ -77,7 +93,8 @@ test.each([
 });
 
 test('a file that cannot be read is an error with its code only', async () => {
-  await mkdir(join(directory, 'login-work'));
+  await rm(loginFile('work'));
+  await mkdir(loginFile('work'));
   let thrown: unknown;
   try {
     readLogins(directory);

@@ -63,7 +63,7 @@ function stop(): void {
   }, STOP_LIMIT_MILLISECONDS).unref();
 }
 
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, stop);
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, stop);
 
 // Listening comes first: it fails when another helper runs, whose copies must stay. All of the
 // callback runs before the first request is read.

@@ -55,7 +55,7 @@ export function refuseFoldersThatOverlap(
   const allFolders = [...outerFolders, realFolder('GENGAR_CODE_LISTEN_PATH', dirname(listenPath))];
   for (const outer of outerFolders) {
     for (const inner of allFolders) {
-      if (inner === outer || !isIn(outer.path, inner.path)) continue;
+      if (inner === outer || !isIn(inner.path, outer.path)) continue;
       throw new Error(`${inner.name} must not lie in the folder of ${outer.name}`);
     }
   }
@@ -70,7 +70,7 @@ function realFolder(name: RealFolder['name'], path: string): RealFolder {
 }
 
 /** Also true when both are the same folder. */
-function isIn(outer: string, inner: string): boolean {
+function isIn(inner: string, outer: string): boolean {
   return relative(outer, inner).split('/')[0] !== '..';
 }
 

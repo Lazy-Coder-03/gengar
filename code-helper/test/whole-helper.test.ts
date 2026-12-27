@@ -572,15 +572,28 @@ test('a start that fails says why and removes nothing', async () => {
   expect(await readFile(join(kept, 'file'), 'utf8')).toBe('kept');
 });
 
+test('a start without a login file says so and goes on', async () => {
+  await rm(join(folder, 'credentials', 'login-work'));
+  const helper = startProcess();
+  await vi.waitFor(() => expect(helper.printed()).toContain('code helper listening\n'), WAIT);
+  expect(helper.printed()).toContain('The account work has no login file\n');
+  await expectRefusal(ask('open', { repo: NOTES }), 'login_missing');
+});
+
+/** The settings of a helper that runs this code before its own. */
+function withCodeBefore(code: string): Record<string, string> {
+  return { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(code)}` };
+}
+
 test('a helper that listens has set the timer of its daily clean-up', async () => {
-  const tellTimers = `
+  const helper = startProcess(
+    withCodeBefore(`
     const start = setInterval;
     globalThis.setInterval = (work, delay) => {
       console.log('A timer of', delay);
       return start(work, delay);
-    };`;
-  const preload = `data:text/javascript,${encodeURIComponent(tellTimers)}`;
-  const helper = startProcess({ NODE_OPTIONS: `--import=${preload}` });
+    };`),
+  );
   await vi.waitFor(() => expect(helper.printed()).toContain('code helper listening\n'), WAIT);
   expect(helper.printed()).toContain('A timer of 86400000\n');
 });
@@ -593,6 +606,32 @@ async function stopAndTime(helper: Helper, signal: NodeJS.Signals = 'SIGTERM'): 
   expect(existsSync(socketPath)).toBe(false);
   return performance.now() - start;
 }
+
+test('a stop during the start lets it end and leaves no socket', async () => {
+  await mkdir(join(copies, 'repos'));
+  const reached = join(folder, 'reached');
+  const goOn = join(folder, 'go-on');
+  // The start stands still in the middle of emptying the folders until the test lets it go on.
+  const helper = startProcess(
+    withCodeBefore(`
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const remove = fs.rmSync;
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      fs.rmSync = (...given) => {
+        fs.writeFileSync(${JSON.stringify(reached)}, '');
+        while (!fs.existsSync(${JSON.stringify(goOn)})) Atomics.wait(pause, 0, 0, 10);
+        remove(...given);
+      };
+      syncBuiltinESMExports();`),
+  );
+  await vi.waitFor(() => expect(existsSync(reached)).toBe(true), WAIT);
+  expect(existsSync(socketPath)).toBe(true);
+  helper.child.kill('SIGTERM');
+  await writeFile(goOn, '');
+  expect(await helper.ended).toStrictEqual({ code: 0, signal: null });
+  expect(existsSync(socketPath)).toBe(false);
+});
 
 test('a stop in the middle of a fetch ends the helper and its git', async () => {
   await addHangingRepo(NOTES);
@@ -627,8 +666,12 @@ test('a stop waits for no caller and for no answer of GitHub', async () => {
   const waiting = await startHelper();
   const cutOff = expect(ask('repos')).rejects.toThrow();
   await vi.waitFor(() => expect(github.requests).toHaveLength(2), WAIT);
-  // The request itself would go on for 20 seconds.
-  expect(await stopAndTime(waiting)).toBeLessThan(15_000);
+  const start = performance.now();
+  waiting.child.kill('SIGTERM');
+  await vi.waitFor(() => expect(existsSync(socketPath)).toBe(false), WAIT);
+  // A second signal changes nothing. The request itself would go on for 20 seconds.
+  await stopAndTime(waiting);
+  expect(performance.now() - start).toBeLessThan(8_000);
   expect(waiting.printed()).toContain('stopped before its last work had ended\n');
   await cutOff;
 });
