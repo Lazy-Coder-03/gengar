@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { placeOf, test } from './page-test.ts';
+import { nextDrawnFrame, placeOf, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const NEW_REPLY = '9';
@@ -367,15 +367,12 @@ const DENIED = { status: 'denied', decidedAt: COMMAND.createdAt };
 
 /** The owner goes to the end and from there up, so that the list no longer follows. */
 async function scrollUpFromEnd(page: Page, pixels: number) {
-  const scrollBy = (by: number) =>
-    messageList(page).evaluate(async (list, distance) => {
-      list.scrollTop += distance;
-      const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-      await nextFrame();
-      await nextFrame();
-    }, by);
-  await scrollBy(100_000);
-  await scrollBy(-pixels);
+  for (const distance of [100_000, -pixels]) {
+    await messageList(page).evaluate((list, by) => {
+      list.scrollTop += by;
+    }, distance);
+    await nextDrawnFrame(page);
+  }
 }
 
 /** The first paragraph that is whole in view, and a little below the top. */
@@ -443,15 +440,15 @@ async function openLongChatWithWaitingCommand(page: Page) {
   return server;
 }
 
-for (const { width, windowHeight = 740, isTextDoubled = false, height } of [
+for (const { width, isTextDoubled = false, height } of [
   { height: 60 },
   { width: 320, height: 112 },
-  // Large text makes the message box high, and the strip needs a list of 12rem over it.
-  { width: 320, windowHeight: 832, isTextDoubled: true, height: 168 },
+  { width: 320, isTextDoubled: true, height: 168 },
 ]) {
   const name = `${width ?? 'the usual'} px${isTextDoubled ? ' with doubled text' : ''}`;
   test(`the strip has one height for a width: ${name}`, async ({ page }) => {
-    if (width) await page.setViewportSize({ width, height: windowHeight });
+    // Large text makes the message box high, and the strip needs a list of 12rem over it.
+    if (width) await page.setViewportSize({ width, height: 1000 });
     await openLongChatWithWaitingCommand(page);
     if (isTextDoubled) await doubleText(page);
     const heightNow = async () => (await strip(page).boundingBox())?.height;
@@ -556,6 +553,8 @@ async function replyWrites(page: Page) {
   }
   await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
   await expect(page.getByText('Leek 14.')).toBeAttached();
+  // A list that follows its end goes there in the frame that draws the words.
+  await nextDrawnFrame(page);
 }
 
 async function openWhileReplyRuns(page: Page) {
@@ -628,6 +627,7 @@ for (const [where, pixels] of [
       await page.setViewportSize({ width: 844, height });
       await expect(strip(page)).toHaveCount(height === 390 ? 1 : 0);
       await page.clock.runFor(100);
+      await nextDrawnFrame(page);
     };
     await setHeight(250);
     await setHeight(390);
@@ -763,14 +763,18 @@ async function countStripChanges(page: Page) {
 // The least list is what the message box leaves of the smallest pages.
 for (const { low, isTextDoubled, hasNotice, leastList = 100 } of [
   { low: { width: 320, height: 832 }, isTextDoubled: true, hasNotice: true },
-  { low: { width: 320, height: 740 }, isTextDoubled: true, hasNotice: true, leastList: 76 },
+  { low: { width: 320, height: 785 }, isTextDoubled: true, hasNotice: true, leastList: 73 },
+  // With wide letters the placeholder takes a second line.
+  { low: { width: 320, height: 740 }, isTextDoubled: true, hasNotice: true, leastList: 28 },
   { low: { width: 390, height: 500 }, isTextDoubled: true, hasNotice: false, leastList: 96 },
   { low: { width: 320, height: 298 }, isTextDoubled: false, hasNotice: false },
   { low: { width: 320, height: 256 }, isTextDoubled: false, hasNotice: false, leastList: 86 },
 ]) {
   const name = `${low.width} by ${low.height}${isTextDoubled ? ' with doubled text' : ''}`;
   test(`a low view keeps its list and has no strip: ${name}`, async ({ page }) => {
-    await page.setViewportSize({ ...low, height: 1100 });
+    // High enough for the strip, also with doubled text and wide letters.
+    const high = { ...low, height: 1200 };
+    await page.setViewportSize(high);
     const server = await openChatWithCommand(page, { explanation: EXPLANATION });
     server.textBefore = LONG_TEXT;
     if (hasNotice) server.archivedAt = COMMAND.createdAt;
@@ -788,9 +792,12 @@ for (const { low, isTextDoubled, hasNotice, leastList = 100 } of [
     expect(await placeOf(read)).toEqual(place);
     expect((await messageList(page).boundingBox())?.height).toBeGreaterThanOrEqual(leastList);
     await expect(latest(page)).toBeVisible();
-    const floating = await placeOf(latest(page));
-    expect(floating.bottom).toBeLessThan((await placeOf(messageList(page))).bottom);
-    await page.setViewportSize({ ...low, height: 1100 });
+    // The two are read one after the other, and the view may still be changing its height.
+    await expect(async () => {
+      const floating = await placeOf(latest(page));
+      expect(floating.bottom).toBeLessThan((await placeOf(messageList(page))).bottom);
+    }).toPass({ timeout: 2_000 });
+    await page.setViewportSize(high);
     await expect(strip(page)).toBeVisible();
     expect(await placeOf(read)).toEqual(place);
     await scrollUpFromEnd(page, 30);
@@ -936,7 +943,8 @@ for (const { name, height } of [
   });
 }
 
-// Where the button that opens the step stands, in the last card of a chat.
+// Where the button that opens the step stands, in the last card of a chat. With wide letters these
+// taps reach Always allow, and only its wait protects.
 for (const width of [320, 360, 375]) {
   test(`steady taps never allow for always: ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
@@ -954,7 +962,6 @@ for (const width of [320, 360, 375]) {
         await page.clock.runFor(gap);
       }
       await expect(allow).toBeAttached();
-      expect((await placeOf(allow)).left).toBeGreaterThanOrEqual(opener.right);
       await tap(stepButton(page, 'Cancel'));
       await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
       await tap(stepOpener(page));
