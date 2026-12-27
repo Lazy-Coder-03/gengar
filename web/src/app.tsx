@@ -1405,17 +1405,18 @@ function useSaidByCommandList(said: string, { say, takeBack }: ReturnType<typeof
 
 /** Once the last file on its way is there, and none of the others failed. */
 function useSaidOnceFilesAreThere(
-  { chatKey, files }: ReturnType<typeof useChat>,
+  { files }: ReturnType<typeof useChat>,
   { say }: ReturnType<typeof useStatusLine>,
 ) {
-  const seen = useRef({ chatKey, files });
+  const seen = useRef(files);
   useEffect(() => {
     const before = seen.current;
-    seen.current = { chatKey, files };
-    if (before.chatKey !== chatKey || !files.every(isThere)) return;
-    const waited = before.files.filter((file) => !isThere(file)).map(({ key }) => key);
-    if (files.some(({ key }) => waited.includes(key))) say('All files are there');
-  }, [chatKey, files, say]);
+    seen.current = files;
+    // By its key, which no file of another chat has.
+    const waited = before.filter((file) => !isThere(file)).map(({ key }) => key);
+    const hasOneCome = files.some((file) => isThere(file) && waited.includes(file.key));
+    if (hasOneCome && files.every(isThere)) say('All files are there');
+  }, [files, say]);
 }
 
 function isThere({ state }: ChosenFile) {

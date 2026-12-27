@@ -460,6 +460,22 @@ test('a command goes without the files and leaves them', async () => {
   expect(api.sendMessage).not.toHaveBeenCalled();
 });
 
+test('no file can be added before the chat has loaded', async () => {
+  let answerRead = () => {};
+  const isLetGo = new Promise<void>((resolve) => {
+    answerRead = resolve;
+  });
+  api.readChat.mockImplementation(async () => {
+    await isLetGo;
+    return ok([message('Question 1')]);
+  });
+  await openPage('/chats/1');
+  expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull();
+  answerRead();
+  await settleAll();
+  expect(filesButton()).toBeDefined();
+});
+
 test('files pasted into the field are added', async () => {
   await openPage('/chats/1');
   const clipboardData = { files: filesNamed(['shot.png']), getData: () => '' };
@@ -615,6 +631,57 @@ test('the login ends during an upload', async () => {
   expect(noticeText()).toBe('Your login has ended.');
 });
 
+test('what is pressed at the files takes the place of the ended login', async () => {
+  const ended = 'Your login has ended.';
+  await openPage('/chats/1');
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await choose('1.txt', '2.txt');
+  await upload(0).answer(noConnection);
+  await upload(1).answer(loginEnded);
+  expect(noticeText()).toBe(ended);
+  await press(sendButton());
+  expect(noticeText()).toBe('Not sent: 2 files did not get there. Their rows say why.');
+
+  await choose('3.txt', '4.txt');
+  await upload(2).answer(loginEnded);
+  expect(noticeText()).toBe(ended);
+  // Each of these asks the server again, or changes the box.
+  await press(screen.getByRole('button', { name: 'Try file 1 again, 1.txt' }));
+  expect(notice()).toBeNull();
+  await upload(3).answer(loginEnded);
+  expect(noticeText()).toBe(ended);
+  await choose('5.txt');
+  expect(notice()).toBeNull();
+  await upload(4).answer(loginEnded);
+  expect(noticeText()).toBe(ended);
+  await press(screen.getByRole('button', { name: 'Remove file 5, 5.txt' }));
+  expect(notice()).toBeNull();
+
+  await choose('5.txt');
+  await upload(5).answer(loginEnded);
+  expect(noticeText()).toBe(ended);
+  await press(filesButton());
+  expect(noticeText()).toBe(FULL);
+});
+
+test('why a message waits comes before how it goes again', async () => {
+  const choice = { model: 'opus', effort: 'high' };
+  const tried = { text: 'What do I need?', sendId: 'tried', choice };
+  localStorage.setItem('gengar.draft.1', JSON.stringify(tried));
+  await openPage('/chats/1');
+  await press(screen.getByRole('button', { name: /^Model and effort/ }));
+  await waitForPresses();
+  await press(screen.getByRole('radio', { name: 'Haiku' }));
+  await waitForPresses();
+  const goesAgain =
+    'This message goes again with Opus, high. Haiku, high counts from the next one.';
+  expect(noticeText()).toBe(goesAgain);
+  await choose('leeks.txt');
+  expect(noticeText()).toBe(goesAgain);
+  await press(sendButton());
+  expect(noticeText()).toBe('Not sent: 1 file is still on its way.');
+});
+
 test('a refused file keeps the words', async () => {
   await openPage('/chats/1');
   write('What do I need?');
@@ -634,7 +701,7 @@ test('a refused file keeps the words', async () => {
   expect(api.sendMessage.mock.calls[0]?.[4]).toEqual([]);
 });
 
-test('a chat left before the upload has its answer', async () => {
+test("a chat left before the upload's answer", async () => {
   await openPage('/chats/1');
   write('What do I need?');
   await choose('leeks.txt', 'onions.txt');
@@ -671,7 +738,7 @@ test('a chat left before the upload has its answer', async () => {
 });
 
 test.each([true, false])(
-  'the page made anew before the answer to a send: arrived %s',
+  "the page made anew before the send's answer: arrived %s",
   async (hasArrived) => {
     await openPage('/chats/1');
     await chooseAndGetThere('leeks.txt');
