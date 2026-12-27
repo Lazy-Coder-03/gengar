@@ -30,6 +30,7 @@ function command(values: Partial<Command> = {}): Command {
     warning: null,
     cannotRunMessage: null,
     canAlwaysAllow: true,
+    isAlwaysAllowed: false,
     explanation: null,
     usedByToolCallId: null,
     createdAt: '2026-01-05T09:30:00.000Z',
@@ -252,12 +253,38 @@ test.each([
     'This page does not know what came of it.',
   ],
 ])(
-  'what was decided and what came of it: %s, its step %s',
+  'a command not always allowed keeps its line: %s, its step %s',
   (status, stepStatus, input, decision, outcome) => {
     const usedBy = stepStatus === undefined ? undefined : step(stepStatus);
     expect(decidedLine(decided(status), usedBy, input)).toEqual({ decision, outcome });
   },
 );
+
+const ALWAYS = 'You always allow it, so it runs without asking.';
+
+test.each([
+  ['denied', undefined, NO_REPLY_RUNS, `It did not run. ${ALWAYS}`],
+  ['allowed', undefined, REPLY_RUNS, `It has not run yet. ${ALWAYS}`],
+  ['used', 'running', REPLY_RUNS, `Gengar is working on it. ${ALWAYS}`],
+  ['used', 'done', NO_REPLY_RUNS, `It ran. ${ALWAYS}`],
+  ['used', 'failed', NO_REPLY_RUNS, `It failed. It may have run in part, or not at all. ${ALWAYS}`],
+  ['used', undefined, NO_REPLY_RUNS, `${NOT_KNOWN} ${ALWAYS}`],
+  // Nothing more is claimed of a status that this page does not know.
+  ['expired', undefined, NO_REPLY_RUNS, 'This page does not know what came of it.'],
+])(
+  'an always allowed command ends its line with that: %s, its step %s',
+  (status, stepStatus, input, outcome) => {
+    const usedBy = stepStatus === undefined ? undefined : step(stepStatus);
+    const always = { ...decided(status), isAlwaysAllowed: true };
+    expect(decidedLine(always, usedBy, input).outcome).toBe(outcome);
+  },
+);
+
+test('an always allowed command that has not run', () => {
+  const always = { ...decided('allowed'), isAlwaysAllowed: true };
+  const line = decidedLine(always, undefined, NO_REPLY_RUNS);
+  expect(line).toEqual({ decision: ALLOWED, outcome: `It did not run then. ${ALWAYS}` });
+});
 
 test.each([
   new Date(2026, 0, 4, 14, 32),

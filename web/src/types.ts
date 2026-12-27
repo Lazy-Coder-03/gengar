@@ -45,11 +45,15 @@ export type Command = {
   warning: string | null;
   cannotRunMessage: string | null;
   canAlwaysAllow: boolean;
+  isAlwaysAllowed: boolean; // its text runs without asking, at the moment of the read
   explanation: string | null;
   usedByToolCallId: string | null;
   createdAt: string;
   decidedAt: string | null;
 };
+
+// A command text that runs without asking, in every chat.
+export type AlwaysAllowedCommand = { id: string; command: string; createdAt: string };
 
 export type ChatMessage = {
   id: string;
@@ -71,7 +75,8 @@ export type Failure =
 
 export type Answer<Value> = { ok: true; value: Value } | { ok: false; failure: Failure };
 
-export type Decision = 'allow' | 'deny';
+// `always-allow` allows the command and, from then on, its text in every chat.
+export type Decision = 'allow' | 'deny' | 'always-allow';
 
 export type Api = {
   checkLogin(): Promise<Answer<undefined>>;
@@ -87,6 +92,9 @@ export type Api = {
   decideCommand(commandId: string, decision: Decision): Promise<Answer<string | undefined>>;
   // What the command does. The first request for a text makes a paid call.
   explainCommand(commandId: string): Promise<Answer<string>>;
+  listAlwaysAllowedCommands(): Promise<Answer<AlwaysAllowedCommand[]>>; // oldest first
+  // The id is the entry's own in that list, not the id of the command that was decided.
+  removeAlwaysAllowedCommand(id: string): Promise<Answer<undefined>>;
   readToolCall(id: string): Promise<Answer<WholeToolCall>>;
   // What the command of a step does. The first request for a text makes a paid call.
   explainToolCall(id: string): Promise<Answer<string>>;

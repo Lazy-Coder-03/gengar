@@ -25,10 +25,14 @@ export function createApi(): Api {
       ask(
         'POST',
         `/api/commands/${commandId}/decision`,
-        (answer) => (decision === 'allow' ? promised(answer, 'replyId') : undefined),
-        { decision },
+        (answer) => (decision === 'deny' ? undefined : promised(answer, 'replyId')),
+        decision === 'always-allow' ? { decision: 'allow', alwaysAllow: true } : { decision },
       ),
     explainCommand: (commandId) => askExplanation(`/api/commands/${commandId}/explanation`),
+    listAlwaysAllowedCommands: () =>
+      ask('GET', '/api/always-allowed-commands', (text) => promised(text, 'alwaysAllowedCommands')),
+    removeAlwaysAllowedCommand: (id) =>
+      ask('DELETE', `/api/always-allowed-commands/${id}`, expectNoBody),
     readToolCall: (id) => ask('GET', `/api/tool-calls/${id}`, wholeToolCall),
     explainToolCall: (id) => askExplanation(`/api/tool-calls/${id}/explanation`),
   };

@@ -58,6 +58,7 @@ const WAITING: Command = {
   warning: null,
   cannotRunMessage: null,
   canAlwaysAllow: true,
+  isAlwaysAllowed: false,
   explanation: 'It lists the files.',
   usedByToolCallId: null,
   createdAt: '2026-12-25T09:00:00.000Z',
@@ -391,6 +392,13 @@ test('a decision on its way is shown in its button', () => {
   expect(rowSentence()).toBe('');
   rerender(card({}, { pending: 'deny' }));
   expect(isReady('Denying')).toBe(false);
+});
+
+test('an Always allow on its way is shown as an allow', () => {
+  render(card({}, { pending: 'always-allow' }));
+  wait(5000);
+  expect(isReady('Allowing')).toBe(false);
+  expect(isReady('Deny')).toBe(false);
 });
 
 test('another command in the same place gets a wait of its own', () => {

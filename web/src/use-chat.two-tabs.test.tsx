@@ -45,6 +45,8 @@ type Tab = {
 };
 
 let chats: Map<string, ChatMessage[]>;
+// The texts that run without asking.
+let alwaysAllowedTexts = new Set<string>();
 let isShuttingDown = false;
 // The browser may tell a tab late.
 let areStorageEventsLate = false;
@@ -61,6 +63,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
   chats = new Map();
+  alwaysAllowedTexts = new Set();
   isShuttingDown = false;
   areStorageEventsLate = false;
   requests = [];
@@ -162,7 +165,15 @@ function createChat() {
 function readChat(chatId: string) {
   const messages = chats.get(chatId);
   if (!messages) return refused(404, 'This chat does not exist');
-  return ok(messages.map((stored) => ({ ...stored })));
+  return ok(
+    messages.map((stored) => ({
+      ...stored,
+      commands: stored.commands.map((command) => ({
+        ...command,
+        isAlwaysAllowed: alwaysAllowedTexts.has(command.command),
+      })),
+    })),
+  );
 }
 
 function storeMessage(chatId: string, text: string, sendId: string) {
@@ -202,6 +213,7 @@ function decideCommand(commandId: string, decision: Decision) {
   }
   if (messages.some(({ status }) => status === 'running')) return refused(409, 'Already running');
   storeStatus(messages, commandId, 'allowed');
+  if (decision === 'always-allow') alwaysAllowedTexts.add(command.command);
   const answer = message('assistant', '', null);
   messages.push(answer);
   return ok(answer.id);
@@ -281,6 +293,10 @@ function createTab(chatId?: string): Tab {
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
       explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),
+      listAlwaysAllowedCommands: () =>
+        Promise.reject(new Error('Only the chat list reads the always allowed commands')),
+      removeAlwaysAllowedCommand: () =>
+        Promise.reject(new Error('Only the chat list removes an always allowed command')),
       readToolCall: () => Promise.reject(new Error('Only the opened details read a step')),
       explainToolCall: () => Promise.reject(new Error('Only an opened step is explained')),
     },
@@ -880,6 +896,7 @@ function waitingCommand(id: string, replyId: string): Command {
     warning: null,
     cannotRunMessage: null,
     canAlwaysAllow: true,
+    isAlwaysAllowed: false,
     explanation: 'Deletes old.txt.',
     usedByToolCallId: null,
     createdAt: '2026-01-05T09:30:00.000Z',
@@ -1001,6 +1018,120 @@ test('a conflict that no reply explains gives the sentence of the server', async
     1: 'Not allowed. It cannot run. The command still waits.',
   });
 });
+
+const NOT_ALWAYS = { 1: 'It is not always allowed. This decision covers one run.' };
+
+/** The rules that hold in any order of events, for a tab where one press was made. */
+function expectOnlyWhatIsKnown(tab: Tab) {
+  const command = tab.now.messages[0]?.commands[0];
+  const isKnown = command?.isAlwaysAllowed === true;
+  if (tab.now.announcement.includes('Command always allowed')) expect(isKnown).toBe(true);
+  if (tab.now.commandNotices[1] === NOT_ALWAYS[1]) {
+    expect(isKnown).toBe(false);
+    expect(['allowed', 'used']).toContain(command?.status);
+  }
+  const sent = requests.filter((request) => request.tab === tab && request.kind === 'decide');
+  expect(sent).toHaveLength(1);
+}
+
+/** Does each thing in turn, and checks the rules after every one. */
+async function playOut(tab: Tab, events: (() => Promise<void>)[]) {
+  await decide(tab, 'always-allow');
+  expectOnlyWhatIsKnown(tab);
+  for (const event of events) {
+    await event();
+    expectOnlyWhatIsKnown(tab);
+  }
+}
+
+const reach = (tab: Tab, kind: Request['kind']) => step(() => reachServer(waiting(tab, kind)));
+const lose = (tab: Tab) => step(() => giveAnswer(waiting(tab, 'decide'), noConnection));
+const lookAgain = () => step(() => document.dispatchEvent(new Event('visibilitychange')));
+
+async function replyEnds() {
+  await step(() => {
+    for (const { id, status } of storedMessages()) if (status === 'running') endReply(id, 'done');
+  });
+  await answerAll();
+}
+
+test.each(['answered', 'lost'])(
+  "Always allow against the other tab's allow once: %s",
+  async (answered) => {
+    const { first, second } = await openTwoTabsWithCommand();
+    const tell = () => (answered === 'lost' ? lose(second) : answer(second, 'decide'));
+    await playOut(second, [
+      // The other tab is first at the server.
+      () => decide(first, 'allow'),
+      () => answer(first, 'decide'),
+      () => reach(second, 'decide'),
+      tell,
+      () => answer(second, 'read'),
+    ]);
+    expect(second.now.commandNotices).toEqual(NOT_ALWAYS);
+    expect(second.now.decisions).toEqual({});
+    await replyEnds();
+    expectOnlyWhatIsKnown(second);
+    expect(second.now.commandNotices).toEqual(NOT_ALWAYS);
+
+    // Allowed for always from another card with the same text.
+    alwaysAllowedTexts.add('rm old.txt');
+    await step(() => second.now.readAgain());
+    expectOnlyWhatIsKnown(second);
+    await answerAll();
+    expectOnlyWhatIsKnown(second);
+    expect(second.now.commandNotices).toEqual({});
+  },
+);
+
+test.each(['answered', 'lost'])(
+  "the other tab's allow once comes second to Always allow: %s",
+  async (answered) => {
+    const { first, second } = await openTwoTabsWithCommand();
+    await playOut(second, [
+      () => reach(second, 'decide'),
+      () => decide(first, 'allow'),
+      () => answer(first, 'decide'),
+      () => (answered === 'lost' ? lose(second) : answer(second, 'decide')),
+      () => answer(second, 'read'),
+    ]);
+    expect(second.now.commandNotices).toEqual({});
+    expect(second.now.announcement).toContain('Command always allowed');
+    await answerAll();
+    expect(first.now.commandNotices).toEqual(ALREADY_DECIDED);
+    expect(first.now.announcement).not.toContain('Command always allowed');
+    await replyEnds();
+    expect(second.now.commandNotices).toEqual({});
+  },
+);
+
+test.each(['before the answer', 'before the read', 'during the read'])(
+  "Always allow against the other tab's removal %s",
+  async (moment) => {
+    const { second } = await openTwoTabsWithCommand();
+    const remove = () => step(() => alwaysAllowedTexts.delete('rm old.txt'));
+    const nothing = async () => {};
+    await playOut(second, [
+      () => reach(second, 'decide'),
+      moment === 'before the answer' ? remove : nothing,
+      () => answer(second, 'decide'),
+      moment === 'before the read' ? remove : nothing,
+      () => reach(second, 'read'),
+      moment === 'during the read' ? remove : nothing,
+      () => answer(second, 'read'),
+    ]);
+    const isReadBefore = moment === 'during the read';
+    expect(second.now.commandNotices).toEqual(isReadBefore ? {} : NOT_ALWAYS);
+    expect(second.now.announcement.includes('Command always allowed')).toBe(isReadBefore);
+
+    await replyEnds();
+    await lookAgain();
+    await answerAll();
+    expectOnlyWhatIsKnown(second);
+    expect(second.now.messages[0]?.commands[0]?.isAlwaysAllowed).toBe(false);
+    expect(second.now.commandNotices).toEqual(isReadBefore ? {} : NOT_ALWAYS);
+  },
+);
 
 /** The first tab deletes the chat, and the second reads it as its list no longer has it. */
 async function deleteInFirstTab(second: Tab) {

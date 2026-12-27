@@ -98,6 +98,8 @@ function timeLimitIn(unit: 'minute' | 'second' | 'millisecond', value: number): 
   return `Time limit: ${format.format(value)}`;
 }
 
+const RUNS_WITHOUT_ASKING = 'You always allow it, so it runs without asking.';
+
 type DecidedInput = { isReplyRunning: boolean; now: Date };
 
 /** What was decided about a command, and what is known to have come of it. */
@@ -108,25 +110,31 @@ export function decidedLine(
 ): { decision: string; outcome: string } {
   const when = decidedWhen(command.decidedAt, now);
   const allowed = `You allowed this command${when}.`;
+  // How things stand now, whatever was decided then.
+  const end = command.isAlwaysAllowed ? ` ${RUNS_WITHOUT_ASKING}` : '';
 
   switch (command.status) {
     case 'denied':
-      return { decision: `You denied this command${when}.`, outcome: 'It did not run.' };
-    case 'allowed':
-      return {
-        decision: allowed,
-        outcome: isReplyRunning
-          ? 'It has not run yet.'
-          : 'It has not run, and it can run only within 5 minutes of that.',
-      };
+      return { decision: `You denied this command${when}.`, outcome: `It did not run.${end}` };
+    case 'allowed': {
+      const outcome = allowedOutcome(command.isAlwaysAllowed, isReplyRunning);
+      return { decision: allowed, outcome: outcome + end };
+    }
     case 'used':
-      return { decision: allowed, outcome: usedOutcome(usedBy, isReplyRunning) };
+      return { decision: allowed, outcome: usedOutcome(usedBy, isReplyRunning) + end };
     default:
       return {
         decision: 'This command no longer waits.',
         outcome: 'This page does not know what came of it.',
       };
   }
+}
+
+function allowedOutcome(isAlwaysAllowed: boolean, isReplyRunning: boolean): string {
+  if (isReplyRunning) return 'It has not run yet.';
+  // A later run without asking is a command of its own, so this one stays `allowed` for good.
+  if (isAlwaysAllowed) return 'It did not run then.';
+  return 'It has not run, and it can run only within 5 minutes of that.';
 }
 
 function usedOutcome(usedBy: ToolCall | undefined, isReplyRunning: boolean): string {

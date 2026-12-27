@@ -92,6 +92,7 @@ function command(id: string, changes: Partial<Command> = {}): Command {
     warning: null,
     cannotRunMessage: null,
     canAlwaysAllow: true,
+    isAlwaysAllowed: false,
     explanation: 'It deletes a file.',
     usedByToolCallId: null,
     createdAt: '2026-01-05T09:30:00.000Z',
@@ -638,6 +639,13 @@ test('a command that is always allowed says why it did not ask', () => {
   render(page(messages));
   fireEvent.click(button('Ran a command'));
   expect(screen.getByText(/^You always allow this command/)).toBeDefined();
+});
+
+test('a command that ran without asking and has no step draws nothing', () => {
+  const ran = command('5', { status: 'always_allowed', isAlwaysAllowed: true });
+  render(page([reply(BEFORE, { commands: [ran] })]));
+  expect(shownParts()).toEqual([BEFORE]);
+  expect(screen.queryByRole('group')).toBeNull();
 });
 
 test('text that a step follows is whole at once', () => {
