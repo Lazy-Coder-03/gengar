@@ -246,6 +246,14 @@ describe('what was left out', () => {
     }
   });
 
+  test.each(['commit', 'pull_request'] as const)('%s keeps the end of a long path', (operation) => {
+    const paths = ['one.ts', 'two.ts'].map((name) => `src/${'d'.repeat(390)}/${name}`);
+    const files = paths.map((path) => fileWith(path, '+new'));
+    const text = textOf(operation, { ...answers[operation][0], files }, LIMIT);
+    expect(text).toMatch(/^- src\/d+ \[cut\] d+\/one\.ts \(modified/m);
+    expect(text).toMatch(/^- src\/d+ \[cut\] d+\/two\.ts \(modified/m);
+  });
+
   test('short patches stay whole beside a long one', () => {
     const files = [fileWith('long.ts', '+'.repeat(8_000)), fileWith('short.ts', '+short')];
     const text = textOf('commit', { ...commit, files }, 1_500);
@@ -370,7 +378,15 @@ describe('refusals', () => {
       expect(text).toContain('The name of the repo may also be misspelt.');
       expect(refusalText('open', refused(refusal))).toContain('Ask `repos` for the state');
       expect(refusalText('open', refused(refusal), LISTED)).not.toContain('not listed');
-      expect(refusalText('repos', refused(refusal), accounts)).not.toContain('misspelt');
+    },
+  );
+
+  test.each(['login_missing', 'login_refused', 'rate_limited', 'github_unreachable'])(
+    'repos with %s names both accounts and does not ask for itself',
+    (refusal) => {
+      const text = refusalText('repos', refused(refusal));
+      expect(text).toContain('Neither account is listed, personal nor work.');
+      expect(text).not.toMatch(/`repos`|misspelt/);
     },
   );
 
@@ -421,6 +437,7 @@ describe('an answer of another shape', () => {
     const repos = textOf('repos', { ok: true, repos: 5 }, LIMIT, { nameFilter: 'shop' });
     expect(repos).toContain('Account work: state not known.\nThis list is not whole');
     expect(repos).toContain('Repos, in a form that cannot be read (0):');
+    expect(repos).not.toContain('Left out');
   });
 
   test('a refusal without a usable message or accounts', () => {

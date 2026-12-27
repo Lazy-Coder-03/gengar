@@ -140,6 +140,9 @@ function limitOf(limit: unknown): string {
 }
 
 function loginStep(operation: CodeOperation, accounts: unknown): string {
+  // The code helper refuses `repos` only when it could list no account.
+  if (operation === 'repos') return 'Neither account is listed, personal nor work.';
+
   const steps: string[] = [];
   if (accounts === undefined) {
     steps.push('Ask `repos` for the state of each account.');
@@ -148,7 +151,7 @@ function loginStep(operation: CodeOperation, accounts: unknown): string {
     const names = notListed.map(({ account, state }) => `${account} (${state})`);
     if (names.length > 0) steps.push(`Accounts that are not listed: ${names.join(', ')}.`);
   }
-  if (operation !== 'repos') steps.push('The name of the repo may also be misspelt.');
+  steps.push('The name of the repo may also be misspelt.');
   return steps.join(' ');
 }
 
@@ -252,10 +255,12 @@ function reposContent(answer: Members, nameFilter: string | undefined): Content 
   }
   if (nameFilter === undefined) {
     notes.push('Ask with a part of the name to get only the repos that have it.');
-    return { notes, sections: [section('Repos', answer.repos, repoRow)] };
+  }
+  const { repos } = answer;
+  if (nameFilter === undefined || !Array.isArray(repos)) {
+    return { notes, sections: [section('Repos', repos, repoRow)] };
   }
 
-  const repos: unknown[] = Array.isArray(answer.repos) ? answer.repos : [];
   const wanted = nameFilter.toLowerCase();
   const found = repos.filter((row) => {
     const { repo } = membersOf(row);
@@ -263,8 +268,7 @@ function reposContent(answer: Members, nameFilter: string | undefined): Content 
   });
   const leftOutCount = repos.length - found.length;
   notes.push(`Left out: ${leftOutCount} repos without "${shown(nameFilter)}" in their name.`);
-  const rows = Array.isArray(answer.repos) ? found : answer.repos;
-  return { notes, sections: [section('Repos', rows, repoRow)] };
+  return { notes, sections: [section('Repos', found, repoRow)] };
 }
 
 /** Without the folder, which no command of the agent can open. */
@@ -387,31 +391,40 @@ function rowWithText(line: string, text: unknown, kind = 'text'): Row {
   return { line, text: lines.map((part) => TEXT_LINE_START + part).join('') };
 }
 
-/** Rows keep their order until one does not fit. What is then left goes to their texts. */
+/** Divides the room that the rows leave among their texts. */
 function fitSections(sections: Section[], roomForAll: number): FittedSection[] {
-  let room = roomForAll;
-  const fitted = sections.map((given) => {
-    const rows: FittedRow[] = [];
-    for (const row of given.rows) {
-      // Each text keeps room for its mark, so a row always shows that its text was cut.
-      const textRoom = Math.min(row.text.length, CUT_MARK.length);
-      const needed = 1 + row.line.length + textRoom;
-      if (needed > room) break;
-      room -= needed;
-      rows.push({ ...row, room: textRoom });
-    }
-    return { section: given, rows };
-  });
-
+  const { fitted, roomLeft } = pickRows(sections, roomForAll);
   const patches = fitted.filter(({ section }) => section.hasPatches).flatMap(({ rows }) => rows);
   const words = fitted.filter(({ section }) => !section.hasPatches).flatMap(({ rows }) => rows);
   let missing = 0;
-  for (const { text, room: given } of patches) missing += text.length - given;
+  for (const { text, room: alreadyShown } of patches) missing += text.length - alreadyShown;
   // Up to 100 patches would else leave a few words of each comment.
-  const roomForWords = Math.max(Math.floor(room / 2), room - missing);
-  const leftForPatches = room - shareRoom(words, roomForWords);
+  const roomForWords = Math.max(Math.floor(roomLeft / 2), roomLeft - missing);
+  const leftForPatches = roomLeft - shareRoom(words, roomForWords);
   shareRoom(patches, leftForPatches);
   return fitted;
+}
+
+/** The rows of each section, in their order, until one does not fit. */
+function pickRows(
+  sections: Section[],
+  roomForAll: number,
+): { fitted: FittedSection[]; roomLeft: number } {
+  const fitted: FittedSection[] = [];
+  let roomLeft = roomForAll;
+  for (const section of sections) {
+    const rows: FittedRow[] = [];
+    for (const row of section.rows) {
+      // Each text keeps room for its mark, so a row always shows that its text was cut.
+      const textRoom = Math.min(row.text.length, CUT_MARK.length);
+      const needed = 1 + row.line.length + textRoom;
+      if (needed > roomLeft) break;
+      roomLeft -= needed;
+      rows.push({ ...row, room: textRoom });
+    }
+    fitted.push({ section, rows });
+  }
+  return { fitted, roomLeft };
 }
 
 /** Short texts stay whole and the long ones share the rest evenly. Returns how much was used. */
@@ -459,7 +472,9 @@ function shown(value: unknown): string {
     .toWellFormed();
   if (line === '') return NOT_GIVEN;
   if (line.length <= ROW_VALUE_CHARACTERS_LIMIT) return line;
-  return `${line.slice(0, ROW_VALUE_CHARACTERS_LIMIT).toWellFormed()} [cut]`;
+  // From the middle, because the end of a path is the name of the file.
+  const half = ROW_VALUE_CHARACTERS_LIMIT / 2;
+  return `${line.slice(0, half)} [cut] ${line.slice(-half)}`.toWellFormed();
 }
 
 function isCount(value: unknown): value is number {
