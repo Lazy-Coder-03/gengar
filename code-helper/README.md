@@ -133,7 +133,7 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 | `login_missing`, `login_refused` | all | The repo is in no list there is, and its name may be misspelt, or its own login failed. `repos` gives the state of each account. Tell whoever runs the code helper |
 | `rate_limited` | all | GitHub takes no more requests from a login for now. The repo may also be in no list, as above. Do not repeat it by yourself |
 | `github_unreachable` | all | GitHub gave no whole or settled answer, or one over 30,000,000 bytes, which gives this refusal every time. The repo may also be in no list, as above. Ask again once after a minute, then stop |
-| `not_found` | all but `repos` | Of `issue`, ask `pull_request` with the same number, and the other way round. Of `history`, the branch is usually gone: ask `branches` and name one. Of `commit`, the repo has no such commit. Of any other, the repo is gone since the last list, or the login may not read this part of it: tell whoever runs the code helper |
+| `not_found` | all but `repos` | Of `issue`, ask `pull_request` with the same number, and the other way round. Of `history`, the branch is usually gone: ask `branches` and name one. Of `commit`, the repo has no such commit. Of `issues`, the repo can have its issues turned off. Else the repo is gone since the last list, or the login may not read this part of it: tell whoever runs the code helper |
 | `no_such_branch` | `open` | Ask `branches` and name one, also when you named none |
 | `too_big` | `open` | No copy is possible, and the lookups still work. See point 6 below |
 | `access_gone` | `open` | The folders of the repo are gone. Use none of them |
