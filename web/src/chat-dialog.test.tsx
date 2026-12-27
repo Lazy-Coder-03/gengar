@@ -353,6 +353,37 @@ test('a press begun within 400 ms presses nothing, however late it ends', () => 
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 
+/** A browser gives the focus to what is pressed with a `mousedown` that is not prevented. */
+function takesFocus(target: HTMLElement) {
+  return fireEvent.mouseDown(target);
+}
+
+test('a dropped press takes no focus', () => {
+  openDialogAndWait();
+  fireEvent.click(button('Done'));
+  const field = screen.getByRole('textbox', { name: 'Field' });
+  pass(399);
+  fireEvent.pointerDown(field);
+  // A finger's `mousedown` comes when it is lifted.
+  pass(300);
+  expect(takesFocus(field)).toBe(false);
+  fireEvent.click(field, { detail: 1 });
+
+  fireEvent.pointerDown(field);
+  expect(takesFocus(field)).toBe(true);
+});
+
+test('a press begun before the close and let go after it takes no focus', () => {
+  openDialogAndWait();
+  const field = screen.getByRole('textbox', { name: 'Field' });
+  fireEvent.pointerDown(field);
+  fireEvent.click(button('Done'));
+  pass(399);
+  expect(takesFocus(field)).toBe(false);
+  pass(1);
+  expect(takesFocus(field)).toBe(true);
+});
+
 test('a press begun within 400 ms and let go elsewhere spoils no later one', () => {
   openDialog();
   fireEvent.pointerDown(button('Inside'));

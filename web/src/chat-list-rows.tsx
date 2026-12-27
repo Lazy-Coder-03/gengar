@@ -14,6 +14,7 @@ import { DELETED, DONE, failureSentence, NOT_DONE, UNDER_WAY } from './archived-
 import type { ChatListProps } from './chat-list.tsx';
 import { ChatMenuButton } from './chat-menu.tsx';
 import { chatName } from './chat-name.ts';
+import { formattedDate } from './formatted-date.ts';
 import type { Act, Move } from './loaded-chats.ts';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary } from './types.ts';
@@ -27,7 +28,7 @@ function shownDate(createdAt: string): string {
   } else if (created.getFullYear() === now.getFullYear()) {
     options = { day: 'numeric', month: 'short' };
   }
-  return new Intl.DateTimeFormat(undefined, options).format(created);
+  return formattedDate(created, options);
 }
 
 // As long as the motion token `feedback`.
@@ -36,8 +37,21 @@ const ROW_CLOSES_MILLISECONDS = 180;
 const OPPOSITE = { archive: 'put-back', 'put-back': 'archive' } as const;
 
 // The button that a list keeps at its top: New chat, or Back in the Archived view.
-function listTopButton(row: Element) {
-  return row.closest('nav')?.querySelector<HTMLElement>('.chat-list-new, .chat-list-back');
+function topButtonOf(list: Element | null) {
+  return list?.querySelector<HTMLElement>('.chat-list-new, .chat-list-back');
+}
+
+/**
+ * Moves the focus on from the row of a deleted chat: to the menu of the next row, else of the one
+ * before it, else to the top of the list. That row may be closing, or gone already.
+ */
+export function focusAfterDeletedRow(list: Element, deleted: ChatSummary, focusVisible: boolean) {
+  const rows = Array.from(list.querySelectorAll<HTMLElement>('.chat-list-item:not([inert])'));
+  const rowsWithMenu = rows.filter((row) => row.querySelector('.chat-menu-button'));
+  const next = rowsWithMenu.find((row) => (row.dataset.createdAt ?? '') < deleted.createdAt);
+  const row = next ?? rowsWithMenu.at(-1);
+  const target = row?.querySelector<HTMLElement>('.chat-menu-button') ?? topButtonOf(list);
+  target?.focus({ focusVisible });
 }
 
 // A held Enter clicks again and again, and the focus lands on the button that leads back.
@@ -75,7 +89,7 @@ function useKeptFocus() {
       `[data-place="${lost.place}"] :is(a, button, [tabindex])`,
     );
     // A chat that is gone leaves nothing in its row.
-    const target = successor ?? listTopButton(row);
+    const target = successor ?? topButtonOf(row.closest('nav'));
     target?.focus({ focusVisible: lost.showedRing });
   });
 
@@ -289,7 +303,7 @@ function useClosingRow({ chat, isLeaving, onClosed, rowsMovedAtRef }: RowProps) 
     rowsMovedAtRef.current = performance.now();
     const focused = document.activeElement;
     if (!focused || !row.contains(focused)) return;
-    listTopButton(row)?.focus({ focusVisible: focused.matches(':focus-visible') });
+    topButtonOf(row.closest('nav'))?.focus({ focusVisible: focused.matches(':focus-visible') });
   }, [isLeaving, rowsMovedAtRef]);
 
   useEffect(() => {
@@ -383,6 +397,7 @@ function Row(props: RowProps) {
     <li
       ref={itemRef}
       className="chat-list-item"
+      data-created-at={chat.createdAt}
       data-open={(props.isOpen && !isUndoRow && !isGone) || undefined}
       data-leaving={props.isLeaving || undefined}
       inert={props.isLeaving}

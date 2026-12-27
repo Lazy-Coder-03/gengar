@@ -156,3 +156,10 @@ test('a row that leaves closes over feedback', () => {
   expect(clip).toContain('min-height: 0;');
   expect(clip).toContain('overflow: hidden;');
 });
+
+test("the open chat's row does not light up a disabled menu button", () => {
+  const lighter = '.chat-list-item[data-open] .chat-menu-button:not([aria-disabled="true"]):hover';
+  expect(usualRules).toContain(`${lighter} { background: var(--color-line); }`);
+  // Every other colour of the button is in chat-menu.css.
+  expect(usualRules.split('.chat-menu-button')).toHaveLength(2);
+});

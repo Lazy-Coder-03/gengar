@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createApi } from './api.ts';
+import { createApi, isChatGone } from './api.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import type { ChatMessage, ChatSummary } from './types.ts';
 
@@ -152,6 +152,36 @@ test.each(moves)('an answer with a body is not taken for done: $name', async ({ 
   });
 });
 
+test('delete answers without a value', async () => {
+  answerWith(204);
+  expect(await createApi().deleteChat('7')).toEqual({ ok: true, value: undefined });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/chats/7');
+  expect(options).toMatchObject({
+    method: 'DELETE',
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('a delete answered with a body is not taken for done', async () => {
+  answerWith(200, { ok: true });
+  expect(await createApi().deleteChat('7')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
+test('only a 404 says that a chat is gone', () => {
+  const sentence = 'This chat does not exist';
+  expect(isChatGone({ kind: 'refused', status: 404, sentence })).toBe(true);
+  expect(isChatGone({ kind: 'refused', status: 502, sentence })).toBe(false);
+  expect(isChatGone({ kind: 'login-ended' })).toBe(false);
+});
+
 test('sendMessage sends the text and its sendId as JSON', async () => {
   answerWith(202, { replyId: '3' });
   expect(await createApi().sendMessage('7', 'Leeks?', 'send-1')).toEqual({ ok: true, value: '3' });
@@ -205,6 +235,25 @@ test.each(['allow', 'deny'] as const)('a decision that is refused: %s', async (d
   });
 });
 
+test('explaining gives the text', async () => {
+  answerWith(200, { explanation: 'Deletes old.txt.' });
+  expect(await createApi().explainCommand('5')).toEqual({ ok: true, value: 'Deletes old.txt.' });
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/commands/5/explanation');
+  expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('a command that was not explained is a refusal', async () => {
+  const sentence = 'This command was not explained';
+  answerWith(502, { error: sentence });
+  expect(await createApi().explainCommand('5')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 502, sentence },
+  });
+});
+
 test('a 401 means the login ended', async () => {
   answerWith(401, { error: 'Login needed' });
   expect(await createApi().listChats()).toEqual({ ok: false, failure: { kind: 'login-ended' } });
@@ -227,6 +276,17 @@ test('no answer within 20 seconds means no connection', async () => {
   answer.then(settled);
 
   await vi.advanceTimersByTimeAsync(19_999);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+test('an explanation may take a minute', async () => {
+  fetchFake.mockImplementationOnce((_address, options) => rejectOnAbort(options?.signal));
+  const settled = vi.fn();
+  createApi().explainCommand('5').then(settled);
+
+  await vi.advanceTimersByTimeAsync(59_999);
   expect(settled).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
@@ -284,6 +344,7 @@ test.each([
   ['createChat', 201, {}],
   ['sendMessage', 202, {}],
   ['decideCommand', 202, {}],
+  ['explainCommand', 200, {}],
 ] as const)('%s refuses a %i answer with the body %j', async (name, status, body) => {
   const api = createApi();
   const calls = {
@@ -293,6 +354,7 @@ test.each([
     createChat: () => api.createChat(),
     sendMessage: () => api.sendMessage('7', 'Leeks?', 'send-1'),
     decideCommand: () => api.decideCommand('5', 'allow'),
+    explainCommand: () => api.explainCommand('5'),
   };
   vi.stubGlobal('location', { reload: () => {} });
   reloadOnceForLogin();

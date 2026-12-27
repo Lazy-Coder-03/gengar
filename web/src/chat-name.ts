@@ -18,6 +18,15 @@ export function chatName(chat: NamedBy): string {
   return ownName(chat) ?? 'Chat';
 }
 
+/**
+ * For comparing only, never shown: two names with one key look the same, or nearly so. Blanks that
+ * the page draws as one, characters it does not draw and letter case make no difference.
+ */
+export function nameKey(name: string | undefined): string | undefined {
+  const drawn = name?.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+  return drawn?.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 /** A first message as the list cuts it, so that the name does not change when the list has it. */
 export function firstWordsOf(text: string): string {
   // Twice as many code units hold every one of the characters, however long the text is.

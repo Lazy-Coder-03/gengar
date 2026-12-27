@@ -130,6 +130,13 @@
   text-align: left;
 }
 
+/* So far apart that a thumb which slips from one act meets no other. */
+.chat-menu-line {
+  margin: var(--space-12) 0;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .chat-menu-button:hover,
@@ -142,12 +149,22 @@
   .chat-menu-close:hover {
     color: var(--color-link);
   }
+
+  .chat-menu-button[aria-disabled="true"]:hover {
+    background: transparent;
+    color: var(--color-text-muted);
+  }
 }
 
 .chat-menu-button:active,
 .chat-menu-close:active,
 .chat-menu-act:active {
   background: var(--color-line);
+}
+
+.chat-menu-button[aria-disabled="true"] {
+  background: transparent;
+  cursor: default;
 }
 
 /* A small panel at its button, or in the middle where the browser cannot place it there. */
@@ -209,7 +226,19 @@
       position-try-fallbacks:
         flip-block,
         flip-inline,
-        flip-block flip-inline;
+        flip-block flip-inline,
+        --chat-menu-at-the-foot,
+        --chat-menu-at-the-foot-to-the-left;
+    }
+
+    /* Over its button, where a low window has room for it neither above nor below. */
+    @position-try --chat-menu-at-the-foot {
+      inset: auto auto 0 anchor(left);
+    }
+
+    /* Large text makes it wider than the room to the right of the button. */
+    @position-try --chat-menu-at-the-foot-to-the-left {
+      inset: auto anchor(right) 0 auto;
     }
   }
 }

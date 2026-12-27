@@ -12,6 +12,8 @@ import './message-list.css';
 const AT_END_PIXELS = 64;
 // In this time a glide goes 63 % of the way that is left.
 const GLIDE_MILLISECONDS = 80;
+// What opens more of a card, as Show the whole command does.
+const OPENS_A_PART = '.command-box-show-whole, [aria-expanded]';
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 // What the list remembers about the chat on screen between renders.
@@ -186,6 +188,12 @@ function letGo(list: HTMLElement, position: Position, pointer: string) {
   if (goesOn) goToEnd(list, position);
 }
 
+// What the owner opened grows where it stands. Taken for new text of a reply, it would be passed
+// over unread, and Allow under it brought into view.
+function stayAtOpened(_: HTMLElement, position: Position) {
+  position.isFollowing = false;
+}
+
 // The end of a touch that was never told would hold the list for good.
 function forgetTouchesBut(down: string[], { heldBy }: Position) {
   for (const pointer of heldBy) {
@@ -347,6 +355,15 @@ export function MessageList({ chatKey, sentCount, children }: MessageListProps) 
       takeOver: () => update(endGlideForOwner),
     });
     document.addEventListener('visibilitychange', () => update(settle), { signal });
+    // On the document this comes after React has drawn what was opened, and the button may be gone.
+    document.addEventListener(
+      'click',
+      (event) => {
+        if (!event.composedPath().includes(list)) return;
+        if ((event.target as Element).closest(OPENS_A_PART)) update(stayAtOpened);
+      },
+      { signal },
+    );
     return () => {
       listening.abort();
       stopGlide(positionRef.current);

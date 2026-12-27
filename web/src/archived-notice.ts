@@ -7,6 +7,7 @@ export const NOT_DONE = { archive: 'Not archived', 'put-back': 'Not put back' };
 export const DONE = { archive: 'Archived', 'put-back': 'Put back' };
 export const UNDER_WAY = { archive: 'Archiving', 'put-back': 'Putting back' };
 export const DELETED = 'This chat was already deleted.';
+export const DELETED_HERE = 'Chat deleted';
 
 const ARCHIVED = 'This chat is archived. A new message puts it back in the list.';
 const ARCHIVED_HERE = 'Archived. A new message puts this chat back in the list.';
@@ -114,7 +115,13 @@ export function useMovesUnderWay(
     setBegunInList(new Set());
   }, [begunInList, moves]);
 
-  return { underWay, begunInList, press, pressInList, takeOverFromList };
+  /** For a chat that was deleted: how a move of it ended is no news any more. */
+  const forget = useCallback((chatId: string) => {
+    setUnderWay((before) => new Map([...before].filter(([id]) => id !== chatId)));
+    setBegunInList((before) => new Set([...before].filter((id) => id !== chatId)));
+  }, []);
+
+  return { underWay, begunInList, press, pressInList, takeOverFromList, forget };
 }
 
 /** Says and does what the end of a press in the open chat asks for. */
@@ -129,10 +136,10 @@ function answerOwner(
   // Words that came since the press, such as Replying, are newer than the press.
   if (end === 'done' && words === '')
     say(pressed.act === 'archive' ? archivedWords : DONE['put-back']);
-  if (pressed.act === 'put-back') {
+  if (pressed.act === 'put-back' || end === 'gone') {
     // The button had the focus and is gone. Whoever writes meanwhile keeps the focus.
     if (document.activeElement === document.body) focusMessageList(pressed.showedRing);
-  } else if (end === 'done' && (pressed.retriedFailure || hasFailed)) {
+  } else if (pressed.retriedFailure || hasFailed) {
     // Undo stands where Try again was, where a second Enter would take the archive back.
     archiveEndedAt.current = performance.now();
     if (isOnNoticeOrNowhere()) focusMessageList(noticeButtonShowsRing());
@@ -324,6 +331,6 @@ function isOnNoticeOrNowhere() {
 }
 
 /** After a tap nothing had the focus, and the browser would draw a ring around the whole list. */
-function focusMessageList(focusVisible: boolean) {
+export function focusMessageList(focusVisible: boolean) {
   document.querySelector<HTMLElement>('.message-list')?.focus({ focusVisible });
 }

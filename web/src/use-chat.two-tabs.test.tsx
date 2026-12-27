@@ -16,7 +16,7 @@ const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection
 /** A request waits for the test to let it reach the server, and then to give its answer back. */
 type Request = {
   tab: Tab;
-  kind: 'read' | 'create' | 'send' | 'stop' | 'decide';
+  kind: 'read' | 'create' | 'send' | 'stop' | 'decide' | 'explain';
   sendId: string | undefined;
   reach(): Answer<unknown>;
   settle(answer: Answer<unknown>): void;
@@ -274,11 +274,13 @@ function createTab(chatId?: string): Tab {
       listChats: () => Promise.reject(new Error('Only the chat list reads the chats')),
       archiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
       unarchiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
+      deleteChat: () => Promise.reject(new Error('Only the delete question deletes chats')),
       readChat: (id) => ask('read', () => readChat(id)),
       createChat: () => ask('create', createChat),
       sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId), sendId),
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
+      explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),
     },
     openReplyStream(replyId, _after, listener) {
       const stream = { tab, replyId, listener, isClosed: false, isLost: false };
@@ -996,6 +998,53 @@ test('a conflict that no reply explains gives the sentence of the server', async
   expect(first.now.commandNotices).toEqual({
     1: 'Not allowed. It cannot run. The command still waits.',
   });
+});
+
+/** The first tab deletes the chat, and the second reads it as its list no longer has it. */
+async function deleteInFirstTab(second: Tab) {
+  chats.delete('7');
+  await step(() => second.now.readAgain());
+}
+
+test.each(['', 'Leeks?'])(
+  'the second tab says the chat was deleted, with and without a text: %j',
+  async (text) => {
+    const { second } = await openTwoTabs(text);
+    await deleteInFirstTab(second);
+    expect(second.now).toMatchObject({ state: 'loaded', text });
+    await answer(second, 'read');
+    const textGone = text === '' ? '' : ' The text you had not sent is gone too.';
+    expect(second.now).toMatchObject({ state: 'deleted', text: '', isTextGone: text !== '' });
+    expect(second.now.announcement).toBe(`This chat was deleted.${textGone}`);
+  },
+);
+
+test('the second tab keeps no draft afterwards', async () => {
+  const { first, second } = await openTwoTabs('Leeks?');
+  await type(second, 'Leeks, and rice?');
+  await deleteInFirstTab(second);
+  await answer(second, 'read');
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  await step(() => second.now.setText('Typed too late'));
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+  // The text has left the first tab too, which then finds the chat gone.
+  await answerAll();
+  expect(first.now).toMatchObject({ state: 'deleted', text: '', isTextGone: true });
+});
+
+test('a chat just made is not taken for deleted', async () => {
+  const tab = createTab();
+  await type(tab, 'Leeks?');
+  await send(tab);
+  await answer(tab, 'create');
+  await answer(tab, 'send');
+  await type(tab, 'And rice?');
+  // The list on screen is from before the chat.
+  await step(() => tab.now.readAgain());
+  await answerAll();
+  expect(tab.now).toMatchObject({ state: 'loaded', text: 'And rice?', phase: 'running' });
+  expect(shown(tab)).toEqual(['Leeks?']);
+  expect(createDrafts().read(`${tab.chatId}`).text).toBe('And rice?');
 });
 
 test('a storage cleared as a whole gets the text back', async () => {

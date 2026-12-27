@@ -165,9 +165,11 @@ test('a Put back pressed while another one ends is not forgotten', () => {
     archivedChats: [chatOf('4', archivedAt), chatOf('5', archivedAt)],
     moves: {} as Record<string, Move>,
     refreshFailed: false,
+    listsRead: 1,
     reload: vi.fn(),
     archive: vi.fn(),
     putBack: vi.fn(),
+    markDeleted: vi.fn(),
     settleMoves: vi.fn(),
     settleMove: vi.fn(),
     releaseFailedMove: vi.fn(),
@@ -226,9 +228,11 @@ test('a finished Put back settles its own chat only', () => {
     archivedChats: [chatOf('4', '2026-12-24T10:00:00Z')],
     moves: {} as Record<string, Move>,
     refreshFailed: false,
+    listsRead: 1,
     reload: vi.fn(),
     archive: vi.fn(),
     putBack: vi.fn(),
+    markDeleted: vi.fn(),
     settleMoves: vi.fn(),
     settleMove: vi.fn(),
     releaseFailedMove: vi.fn(),
@@ -254,4 +258,91 @@ test('a finished Put back settles its own chat only', () => {
   });
   expect(list.settleMove).toHaveBeenCalledWith('4');
   expect(list.settleMoves).not.toHaveBeenCalled();
+});
+
+test("a gone move's notice leaves with the chat", () => {
+  const shelf: ChatSummary = {
+    id: '4',
+    title: 'Paint the shelf',
+    firstWords: '',
+    createdAt: '2026-12-24T09:00:00Z',
+    archivedAt: '2026-12-24T10:00:00Z',
+  };
+  const list = {
+    status: 'loaded' as const,
+    chats: [shelf],
+    archivedChats: [] as ChatSummary[],
+    moves: { 4: { act: 'archive', step: 'done' } } as Record<string, Move>,
+    refreshFailed: false,
+    listsRead: 1,
+    reload: vi.fn(),
+    archive: vi.fn(),
+    putBack: vi.fn(),
+    markDeleted: vi.fn(),
+    settleMoves: vi.fn(),
+    settleMove: vi.fn(),
+    releaseFailedMove: vi.fn(),
+  };
+  const { result, rerender } = renderHook(
+    ({ list }) => {
+      const underWay = useMovesUnderWay('4', list, { words: '', say: vi.fn() }, false);
+      return useArchivedNotice('4', list, underWay, '', false);
+    },
+    { initialProps: { list } },
+  );
+  expect(result.current?.text).toBe(ARCHIVED_HERE);
+  rerender({ list: { ...list, moves: { 4: { act: 'put-back', step: 'gone' } } } });
+  expect(result.current).toMatchObject({ text: 'This chat was already deleted.', tone: 'plain' });
+  rerender({ list: { ...list, chats: [], moves: {} } });
+  expect(result.current).toBeUndefined();
+});
+
+test("a forgotten chat's press says nothing", () => {
+  const shelf: ChatSummary = {
+    id: '4',
+    title: 'Paint the shelf',
+    firstWords: '',
+    createdAt: '2026-12-24T09:00:00Z',
+    archivedAt: '2026-12-24T10:00:00Z',
+  };
+  const list = {
+    status: 'loaded' as const,
+    chats: [] as ChatSummary[],
+    archivedChats: [shelf],
+    moves: {} as Record<string, Move>,
+    refreshFailed: false,
+    listsRead: 1,
+    reload: vi.fn(),
+    archive: vi.fn(),
+    putBack: vi.fn(),
+    markDeleted: vi.fn(),
+    settleMoves: vi.fn(),
+    settleMove: vi.fn(),
+    releaseFailedMove: vi.fn(),
+  };
+  const status = { words: '', say: vi.fn() };
+  const asking = { 4: { act: 'put-back', step: 'asking' } } as Record<string, Move>;
+  const { result, rerender } = renderHook(
+    ({ list }) => useMovesUnderWay('4', list, status, false),
+    { initialProps: { list } },
+  );
+  act(() => {
+    result.current.press('4', { act: 'put-back' });
+    result.current.press('5', { act: 'put-back' });
+    rerender({ list: { ...list, moves: { ...asking, 5: { act: 'put-back', step: 'asking' } } } });
+  });
+  status.say.mockClear();
+  act(() => {
+    result.current.forget('4');
+    rerender({ list: { ...list, archivedChats: [], moves: {} } });
+  });
+  expect(status.say).not.toHaveBeenCalled();
+  expect(result.current.underWay.has('4')).toBe(false);
+
+  act(() => {
+    result.current.pressInList('6', 'archive');
+    result.current.pressInList('7', 'archive');
+  });
+  act(() => result.current.forget('6'));
+  expect([...result.current.begunInList]).toEqual(['7']);
 });
