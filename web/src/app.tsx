@@ -24,6 +24,7 @@ import type { ChatFigures } from './chat-figures.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.tsx';
 import { chatName, firstWordsOf, madeName, nameKey, ownName } from './chat-name.ts';
+import { ChosenFiles } from './chosen-files.tsx';
 import { waitingCommands } from './command-card-state.ts';
 import { CommandList, commandRowId } from './command-list.tsx';
 import { COMMANDS, type CommandName, whatSendDoes } from './commands.ts';
@@ -50,17 +51,20 @@ import { ModelSheet } from './model-sheet.tsx';
 import { Question } from './question.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { SentFiles } from './sent-files.tsx';
+import { withCodes } from './shown-characters.ts';
 import { CLEARED_SENTENCE } from './step-words.ts';
 import type {
   Api,
   ChatSummary,
   Choice,
+  ChosenFile,
   Drafts,
   Model,
   Notice,
   OpenReplyStream,
   ShownMessage,
 } from './types.ts';
+import type { Uploads } from './uploads.ts';
 import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
 import { type ActName, useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
@@ -71,6 +75,11 @@ import { useSteady } from './use-steady.ts';
 
 // From this width the page has its desktop layout.
 const WIDE = '(min-width: 900px)';
+
+// What one message takes. `use-chat.ts` holds to it when files are added and sent.
+const MOST_FILES = 5;
+
+const UPLOAD_LOGIN_ENDED = 'gengar-upload-login-ended';
 
 const LOGIN_ENDED: Notice = {
   text: 'Your login has ended.',
@@ -139,15 +148,35 @@ type OpenSheet = {
   isByCommand: boolean;
 };
 
-// The notice after Send with words behind a command, for as long as they stand in the box.
-type WordsAfterCommand = { chatKey: string; text: string; notice: Notice };
+// A notice that goes at the next change of the message box.
+type BoxNotice = {
+  chatKey: string; // the stay at a chat that it is for
+  // The words and files it was first shown with. Missing until then, because the files that were
+  // added at the same press are known only at the next drawing.
+  shownWith?: string;
+  notice: Notice;
+};
+
+// What of a chat was not sent. Files count first, with or without words.
+type Unsent = 'nothing' | 'text' | 'files';
 
 // The opener of the bar's menu button. A row's names its list and its chat.
 const BAR = 'bar';
 
-type AppProps = { api: Api; openReplyStream: OpenReplyStream; drafts: Drafts };
+type AppProps = {
+  api: Api;
+  openReplyStream: OpenReplyStream;
+  drafts: Drafts;
+  // Tells of an ended login through `tellUploadLoginEnded`.
+  uploads: Uploads;
+};
 
-export function App({ api, openReplyStream, drafts }: AppProps) {
+/** For the uploads, which are made before the app and go on whatever chat is open. */
+export function tellUploadLoginEnded() {
+  document.dispatchEvent(new Event(UPLOAD_LOGIN_ENDED));
+}
+
+export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   // Held here, because the column and the drawer show the same view.
   const [listView, setListView] = useState<ChatListView>('chats');
@@ -177,6 +206,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     api,
     openReplyStream,
     drafts,
+    uploads,
     newSendId: () => crypto.randomUUID(),
     onChatCreated(createdChatId) {
       replaceWithChat(createdChatId);
@@ -225,9 +255,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   });
   useWaitUnderCommandList(commandList.isOpen);
   const sendDoes = whatSendDoes(chat.text, commandList.isClosedByEscape, OFFERED);
-  const [wordsAfter, setWordsAfter] = useState<WordsAfterCommand>();
-  const isWordsAfterShown = wordsAfter?.chatKey === chat.chatKey && wordsAfter.text === chat.text;
-  if (wordsAfter && !isWordsAfterShown) setWordsAfter(undefined);
+  const boxNotice = useBoxNotice(chat);
   // One for the page, because the column and the drawer show the same list.
   const alwaysAllowed = useAlwaysAllowedCommands({
     api,
@@ -260,14 +288,18 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
   const statusLine = useStatusLine(chat.chatKey, announcement);
   useSaidByCommandList(commandList.said, statusLine);
+  useSaidOnceFilesAreThere(chat, statusLine);
   const goesAgainNotice = useGoesAgainNotice(
     // Until the chat was read the control names no choice either.
     chat.figures && chat.retryChoice,
     modelChoice.shown,
   );
   // The message box shows one notice, and these come before the archived one.
-  const wordsAfterNotice = isWordsAfterShown ? wordsAfter.notice : undefined;
-  const otherNotice = login.notice ?? wordsAfterNotice ?? goesAgainNotice ?? chat.notice;
+  // A message goes nowhere before its files are there, so why comes before how it goes again.
+  const chatNotice = chat.blocksSend
+    ? (chat.notice ?? goesAgainNotice)
+    : (goesAgainNotice ?? chat.notice);
+  const otherNotice = login.notice ?? boxNotice.shown ?? chatNotice;
   const isOtherNoticeShown = otherNotice !== undefined;
   const pageMoves = useMovesUnderWay(chatId, list, statusLine, isOtherNoticeShown);
   const archivedNotice = useArchivedNotice(
@@ -325,8 +357,9 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   const barFocusRef = useRef<LostFocus>(undefined);
   const controlFocusRef = useRef<LostFocus>(undefined);
+  const fileRowFocusRef = useRef<LostFocus>(undefined);
   useEffect(() => {
-    const lost = barFocusRef.current ?? controlFocusRef.current;
+    const lost = barFocusRef.current ?? controlFocusRef.current ?? fileRowFocusRef.current;
     if (isGone && lost) focusMessageList(lost.showedRing);
   }, [isGone]);
 
@@ -452,8 +485,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     // The page's line may have told of the delete before, and the same words are not heard again.
     say('');
     setDeletedChat(undefined);
-    whatElseGoes.startAnew(drafts.read(menuChat.id).text.trim() !== '');
+    whatElseGoes.startAnew(unsentIn(menuChat.id));
     deletion.ask(menuChat.id);
+  }
+
+  function unsentIn(id: string): Unsent {
+    const { text, files = [] } = drafts.read(id);
+    // Another tab may be uploading a file for that chat.
+    uploads.look(id);
+    return unsentOf(text, files.length + uploads.rows(id).length);
   }
 
   function confirmDelete() {
@@ -530,7 +570,44 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   function tellWordsAfter(name: CommandName) {
     hideNotice();
     const text = `Not sent. /${name} takes no words after it. To send this as text, start it with a space.`;
-    setWordsAfter({ chatKey: chat.chatKey, text: chat.text, notice: { text } });
+    boxNotice.tell(chat.chatKey, { text });
+  }
+
+  function mayAddFile() {
+    if (chat.files.length < MOST_FILES) return true;
+    hideNotice();
+    const text = `A message takes ${MOST_FILES} files. Remove one first.`;
+    boxNotice.tell(chat.chatKey, { text, tone: 'plain' });
+    return false;
+  }
+
+  /** For the chat in which `Files` was pressed. Another one can be open by now. */
+  function addFiles(files: File[]) {
+    hideNotice();
+    const { added, notAdded } = chat.addFiles(files);
+    const addedWords = added === 1 ? '1 file added' : `${added} files added`;
+    if (added > 0) statusLine.sayIn(chat.chatKey, addedWords);
+    if (notAdded === 0) return;
+    const rest = notAdded === 1 ? '1 was not added' : `${notAdded} were not added`;
+    const text = `A message takes ${MOST_FILES} files. ${rest}.`;
+    boxNotice.tell(chat.chatKey, { text, tone: 'plain' });
+  }
+
+  function removeFile({ key, name }: ChosenFile) {
+    hideNotice();
+    chat.removeFile(key);
+    say(`${withCodes(name)} removed`);
+  }
+
+  function tryFileAgain(key: string) {
+    hideNotice();
+    chat.tryFileAgain(key);
+  }
+
+  function tellWhyNotSent() {
+    hideNotice();
+    boxNotice.hide();
+    chat.tellWhyNotSent();
   }
 
   function openSheetOf(kind: OpenSheet['kind'], isByCommand: boolean) {
@@ -685,7 +762,9 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       >
         {message.role === 'user' ? (
           <>
-            {message.files.length > 0 && <SentFiles files={message.files} />}
+            {message.files.length > 0 && (
+              <SentFiles files={message.files} drawingOf={uploads.drawingOf} />
+            )}
             {/* Blanks beside files would show as an empty line. */}
             {message.text.trim() !== '' && <p className="messages-words">{message.text}</p>}
           </>
@@ -818,6 +897,24 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
               )
             }
             commandList={commandList.isOpen ? commandListParts : undefined}
+            files={{
+              chosen: chat.files,
+              rows: (
+                <FileRows
+                  key={chat.chatKey}
+                  focusRef={fileRowFocusRef}
+                  files={chat.files}
+                  onRemove={removeFile}
+                  onTryAgain={tryFileAgain}
+                />
+              ),
+              isLoaded: chat.figures !== undefined,
+              // A command goes without the files and leaves them in the box.
+              blocksSend: chat.blocksSend && sendDoes.kind === 'text',
+              mayAdd: mayAddFile,
+              add: addFiles,
+              tellWhyNotSent,
+            }}
             onSend={pressSend}
             onStop={stop}
           />
@@ -968,8 +1065,33 @@ function BarMenuButton({ focusRef, ...button }: BarMenuButtonProps) {
 type LedgeControlsProps = { focusRef: RefObject<LostFocus>; children: ReactNode };
 
 function LedgeControls({ focusRef, children }: LedgeControlsProps) {
-  useLostFocus(focusRef, '.ledge-controls button');
+  useLostFocus(focusRef, '.ledge-controls button, button.ledge-files');
   return children;
+}
+
+type FileRowsProps = {
+  focusRef: RefObject<LostFocus>;
+  files: ChosenFile[];
+  onRemove(file: ChosenFile): void;
+  onTryAgain(key: string): void;
+};
+
+function FileRows({ focusRef, files, onRemove, onTryAgain }: FileRowsProps) {
+  useLostFocus(focusRef, '.chosen-files button');
+
+  function remove(key: string) {
+    const file = files.find((each) => each.key === key);
+    if (file) onRemove(file);
+  }
+
+  return (
+    <ChosenFiles
+      files={files}
+      onRemove={remove}
+      onTryAgain={onTryAgain}
+      onLastRemoved={focusFilesControl}
+    />
+  );
 }
 
 /** A gone chat takes a button away. What it had of the focus is kept, to give to the messages. */
@@ -1105,6 +1227,13 @@ function useEndedLogin(onEnded: () => void) {
     setState(isReloading.current ? 'reloading' : 'ended');
   }
 
+  const takeFromUploads = useEffectEvent(handleEnded);
+  useEffect(() => {
+    const take = () => takeFromUploads();
+    document.addEventListener(UPLOAD_LOGIN_ENDED, take);
+    return () => document.removeEventListener(UPLOAD_LOGIN_ENDED, take);
+  }, []);
+
   const hideNotice = useCallback(() => {
     setState((before) => (before === 'ended' ? 'unknown' : before));
   }, []);
@@ -1196,19 +1325,43 @@ function useLastListed(chatId: string | undefined, listedNow: ChatSummary | unde
  * known of a chat that is not open. While `isTold` is false, with no question about the open chat or
  * while it deletes, it stays as it was last.
  */
-function useWhatElseGoes({ phase, state, text }: ReturnType<typeof useChat>, isTold: boolean) {
-  const isReplyRunning = phase !== 'idle';
-  // The new chat's text can stand in the chat made for it, and stays when that one is deleted.
-  const hasUnsentText = state !== 'new' && text.trim() !== '';
-  const [last, setLast] = useState({ isReplyRunning, hasUnsentText });
-  const hasNews = last.isReplyRunning !== isReplyRunning || last.hasUnsentText !== hasUnsentText;
-  if (isTold && hasNews) setLast({ isReplyRunning, hasUnsentText });
+function useWhatElseGoes(chat: ReturnType<typeof useChat>, isTold: boolean) {
+  const isReplyRunning = chat.phase !== 'idle';
+  // What the new chat holds can stand in the chat made for it, and stays when that one is deleted.
+  const unsent = chat.state === 'new' ? 'nothing' : unsentOf(chat.text, chat.files.length);
+  const [last, setLast] = useState({ isReplyRunning, unsent });
+  const hasNews = last.isReplyRunning !== isReplyRunning || last.unsent !== unsent;
+  if (isTold && hasNews) setLast({ isReplyRunning, unsent });
 
   const sentences: string[] = [];
   if (last.isReplyRunning) sentences.push('The reply that is running is stopped first.');
-  if (last.hasUnsentText) sentences.push('The text you have not sent goes too.');
-  const startAnew = (hasUnsentText: boolean) => setLast({ isReplyRunning: false, hasUnsentText });
+  if (last.unsent === 'text') sentences.push('The text you have not sent goes too.');
+  if (last.unsent === 'files') sentences.push('What you have not sent goes too.');
+  const startAnew = (unsentThere: Unsent) =>
+    setLast({ isReplyRunning: false, unsent: unsentThere });
   return { sentences, startAnew };
+}
+
+function unsentOf(text: string, fileCount: number): Unsent {
+  if (fileCount > 0) return 'files';
+  return text.trim() === '' ? 'nothing' : 'text';
+}
+
+/** One at a time: a later one takes the place of the one before. */
+function useBoxNotice({ chatKey, text, files }: ReturnType<typeof useChat>) {
+  const [told, setTold] = useState<BoxNotice>();
+  const box = JSON.stringify([text, ...files.map(({ key }) => key)]);
+  const isForThisChat = told?.chatKey === chatKey;
+  if (told && isForThisChat && told.shownWith === undefined) setTold({ ...told, shownWith: box });
+  const isBoxAsShown = isForThisChat && (told.shownWith ?? box) === box;
+  // One for a chat that was left before it was shown waits until that chat is open again.
+  const isOver = told?.shownWith !== undefined && !isBoxAsShown;
+  if (isOver) setTold(undefined);
+  return {
+    shown: isBoxAsShown ? told.notice : undefined,
+    tell: (toldChatKey: string, notice: Notice) => setTold({ chatKey: toldChatKey, notice }),
+    hide: () => setTold(undefined),
+  };
 }
 
 /** The day as the chat list writes it, with the month in full, and the time. */
@@ -1231,10 +1384,14 @@ function useStatusLine(chatKey: string, announcement: string) {
     setLine({ chatKey, announcement, words: announcement });
   }
   const say = useCallback((words: string) => setLine((before) => ({ ...before, words })), []);
+  /** Says nothing once another chat is open. */
+  const sayIn = useCallback((saidChatKey: string, words: string) => {
+    setLine((before) => (before.chatKey === saidChatKey ? { ...before, words } : before));
+  }, []);
   const takeBack = useCallback((words: string) => {
     setLine((before) => (before.words === words ? { ...before, words: '' } : before));
   }, []);
-  return { words: line.words, say, takeBack };
+  return { words: line.words, say, sayIn, takeBack };
 }
 
 /** The number of commands or the line without a match, for as long as nothing else was said since. */
@@ -1244,6 +1401,25 @@ function useSaidByCommandList(said: string, { say, takeBack }: ReturnType<typeof
     say(said);
     return () => takeBack(said);
   }, [said, say, takeBack]);
+}
+
+/** Once the last file on its way is there, and none of the others failed. */
+function useSaidOnceFilesAreThere(
+  { chatKey, files }: ReturnType<typeof useChat>,
+  { say }: ReturnType<typeof useStatusLine>,
+) {
+  const seen = useRef({ chatKey, files });
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { chatKey, files };
+    if (before.chatKey !== chatKey || !files.every(isThere)) return;
+    const waited = before.files.filter((file) => !isThere(file)).map(({ key }) => key);
+    if (files.some(({ key }) => waited.includes(key))) say('All files are there');
+  }, [chatKey, files, say]);
+}
+
+function isThere({ state }: ChosenFile) {
+  return state === 'there';
 }
 
 /**
@@ -1306,4 +1482,9 @@ function focusAfterDelete(focusVisible: boolean) {
 
 function focusMessageField() {
   document.querySelector<HTMLElement>('.ledge-field')?.focus();
+}
+
+/** Not the field, which would open a phone's keyboard. */
+function focusFilesControl() {
+  document.querySelector<HTMLElement>('button.ledge-files')?.focus();
 }

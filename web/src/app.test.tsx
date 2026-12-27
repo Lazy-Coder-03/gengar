@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
-import { App } from './app.tsx';
+import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
 import type {
@@ -15,6 +15,7 @@ import type {
   ShownMessage,
   ToolCall,
 } from './types.ts';
+import { createUploads } from './uploads.ts';
 
 const markdown = vi.hoisted(() => ({ parsed: [] as string[] }));
 
@@ -231,9 +232,11 @@ function stream(replyId: string): ReplyStreamListener {
 
 async function openPage(address?: string) {
   if (address) history.replaceState(null, '', address);
+  const drafts = createDrafts();
+  const uploads = createUploads({ api, drafts, onLoginEnded: tellUploadLoginEnded });
   const view = render(
     <StrictMode>
-      <App api={api} openReplyStream={openStream} drafts={createDrafts()} />
+      <App api={api} openReplyStream={openStream} drafts={drafts} uploads={uploads} />
     </StrictMode>,
   );
   await settle();
@@ -5275,7 +5278,7 @@ function countingReads<Item extends object>(items: Item[], part: keyof Item) {
 }
 
 test.each(['chats', 'always allowed commands'])(
-  'text that arrives or is typed draws no row again: %s',
+  'text that arrives or is typed, and a file on its way, draws no row again: %s',
   async (view) => {
     isDesktop = true;
     // Not open, as the name of the open chat stands in the bar too.
@@ -5319,6 +5322,19 @@ test.each(['chats', 'always allowed commands'])(
     // Before the running reply lets out more of its words.
     expect(markdown.parsed).toEqual([]);
     await settle();
+    // Nor do files that are chosen, and the percents of their upload.
+    let tellPercent = (_: number) => {};
+    api.uploadFile.mockImplementationOnce((_bytes, onProgress) => {
+      tellPercent = onProgress;
+      return { answer: new Promise(() => {}), end() {} };
+    });
+    const chooser = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(chooser, { target: { files: [new File(['Leeks'], 'leeks.txt')] } });
+    await settle();
+    markdown.parsed = [];
+    act(() => tellPercent(40));
+    expect(screen.getByText('On its way, 40%')).toBeDefined();
+    expect(markdown.parsed).toEqual([]);
     expect(reads.count).toBe(0);
     expect(modelControl.timesDrawn).toBe(0);
     expect(contextControl.timesDrawn).toBe(0);
