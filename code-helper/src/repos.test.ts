@@ -15,7 +15,13 @@ const LIVE_BRANCHES = new Map<string, LiveBranch>([
   ['example-owner/shop', 'release'],
   ['example-owner/board', 'next'],
   ['example-owner/app', { isNewest: true }],
+  ['example-owner/empty', { isNewest: true }],
 ]);
+
+const CUT_LINE =
+  'The newest branch of example-owner/app is looked for among its first 500 branches only';
+const NOT_FOUND_LINE =
+  'No newest branch of example-owner/app was found: the one found last is live, else the default branch';
 
 const UNREACHABLE: GithubResult = { status: 'unreachable' };
 const REFUSED: GithubResult = { status: 'login_refused' };
@@ -921,11 +927,38 @@ test.each([
 
     expect(await liveBranchOfApp(reposFor(WORK))).toBe(branch);
     expect(branchPagesAsked()).toHaveLength(10);
-    const line =
-      'The newest branch of example-owner/app is looked for among its first 500 branches only';
-    expect(lines).toStrictEqual(Array(logged).fill(line));
+    expect(lines).toStrictEqual(Array(logged).fill(CUT_LINE));
   },
 );
+
+test.each([
+  ['second', 6],
+  ['third', 11],
+])('live branch: a list first cut in the %s reading gives one log line', async (_, page) => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(499);
+  beforeBranchPages((count) => {
+    // A name that changes in the second reading makes a third one needed.
+    if (count === 6) branchDates.other = '2020-01-01T00:00:00Z';
+    if (count === page) branchDates.another = '2020-01-01T00:00:00Z';
+    return undefined;
+  });
+
+  await liveBranchOfApp(reposFor(WORK));
+  expect(lines.filter((line) => line === CUT_LINE)).toHaveLength(1);
+});
+
+test('live branch: branches whose names are not taken are counted in one log line', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(150);
+  branchDates['fix#12'] = '2029-12-30T00:00:00Z';
+  branchDates['feature/@x'] = '2029-12-31T00:00:00Z';
+
+  expect(await liveBranchOfApp(reposFor(WORK))).toBe('b150');
+  expect(lines).toStrictEqual([
+    'Branches of example-owner/app left out of the search for the newest, for their names: 2',
+  ]);
+});
 
 test.each([
   ['page 2', 2],
@@ -988,6 +1021,7 @@ test('live branch: names that keep changing leave the last branch live for 10 mi
   expect(await liveBranchOfApp(repos)).toBe('b150');
   // Three readings, and no commit is asked for.
   expect(lookupsAsked()).toHaveLength(6);
+  expect(lines).toStrictEqual([NOT_FOUND_LINE]);
 
   intercept = () => undefined;
   time += 10 * MINUTE;
@@ -1010,6 +1044,30 @@ test('live branch: a repeated lookup asks only for what it lacks', async () => {
     `/repos/example-owner/app/git/commits/${commitOf(115)}`,
   ]);
   expect(branchPagesAsked()).toStrictEqual(['1', '2', '1', '2']);
+});
+
+test('live branch: only the dates of commits in the last reading are kept, by repo', async () => {
+  rowsOf.set(WORK, [row('app'), row('empty')]);
+  branchDates = { main: '2029-01-01T00:00:00Z', next: '2029-02-01T00:00:00Z' };
+  const repos = reposFor(WORK);
+  intercept = ({ path }) => {
+    return path === '/repos/example-owner/empty/branches' ? { status: 'ok', body: [] } : undefined;
+  };
+  const commitsAskedAnHourLater = async () => {
+    time += HOUR;
+    await find(repos, 'empty');
+    requests = [];
+    await liveBranchOfApp(repos);
+    return lookupsAsked().filter(({ path }) => !path.endsWith('/branches')).length;
+  };
+  await liveBranchOfApp(repos);
+  expect(await commitsAskedAnHourLater()).toBe(0);
+
+  branchDates.next = '2029-03-01T00:00:00Z';
+  expect(await commitsAskedAnHourLater()).toBe(1);
+  // Back on its earlier commit, whose date was dropped.
+  branchDates.next = '2029-02-01T00:00:00Z';
+  expect(await commitsAskedAnHourLater()).toBe(1);
 });
 
 test('live branch: at most ten commits are asked for at a time', async () => {
@@ -1093,9 +1151,11 @@ test.each<[string, string, GithubResult]>([
     time += 10 * MINUTE - 1;
     expect(await liveBranchOfApp(repos)).toBe('main');
     expect(requests).toHaveLength(asked);
+    expect(lines).toStrictEqual([NOT_FOUND_LINE]);
 
     time += 1;
     expect(await liveBranchOfApp(repos)).toBe('next');
+    expect(lines).toHaveLength(1);
   },
 );
 

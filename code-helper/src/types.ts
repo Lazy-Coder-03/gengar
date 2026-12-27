@@ -85,7 +85,8 @@ export type Repo = {
    *
    * The newest branch is looked up at most once an hour. It is an old one when later lookups failed,
    * and the default branch when none was found since the start or the one found is no longer among
-   * the first 500. When `open` without a branch answers `no_such_branch`, that branch is gone: ask
+   * the first 500. A branch whose name has other characters than `A-Z a-z 0-9 . _ / -` is passed
+   * over, also when it is the newest. When `open` without a branch answers `no_such_branch`, that branch is gone: ask
    * `branches` and name one.
    */
   liveBranch: string;
