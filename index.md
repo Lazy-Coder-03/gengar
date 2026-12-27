@@ -74,6 +74,7 @@ everything outside the markers.
 
 ## Recent runs
 <!-- idleflow:generated runs -->
+- 2026-12-27 Lazy-Coder-03: run `20261226-212147-files-page`, 14 task(s) merged
 - 2026-12-26 Lazy-Coder-03: run `20261226-082422-chat-controls`, 14 task(s) merged
 - 2026-12-26 Lazy-Coder-03: run `20261225-210015-always-allow`, 5 task(s) merged
 - 2026-12-25 Lazy-Coder-03: run `20261225-102548-step-lines`, 6 task(s) merged
@@ -83,5 +84,4 @@ everything outside the markers.
 - 2026-12-24 Lazy-Coder-03: run `20261224-150958-archive-page`, 8 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-123005-new-look`, 4 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-065332-command-approval-server`, 6 task(s) merged
-- 2026-12-24 Lazy-Coder-03: run `20261224-052715-file-upload-server`, 5 task(s) merged
 <!-- idleflow:end -->
