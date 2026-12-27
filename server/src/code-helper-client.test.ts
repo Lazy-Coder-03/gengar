@@ -15,7 +15,7 @@ const AWAY = {
   refusal: 'helper_away',
   message: 'The code helper gave no usable answer; ask again once after a minute, then stop.',
 };
-const ANSWER_BYTES_LIMIT = 40_000_000;
+const ANSWER_BYTES_LIMIT = 17_000_000;
 
 let folder: string;
 let socketPath: string;
@@ -156,7 +156,7 @@ test('says that the helper is away when the answer is cut after its headers', as
   expect(await reasonForAway()).toBe('ECONNRESET');
 });
 
-test('takes an answer of 40,000,000 bytes and no longer one', async () => {
+test('takes an answer of 17,000,000 bytes and no longer one', async () => {
   const start = '{"ok":true,"text":"';
   const longest = `${start}${'a'.repeat(ANSWER_BYTES_LIMIT - start.length - 2)}"}`;
   let body = longest;
