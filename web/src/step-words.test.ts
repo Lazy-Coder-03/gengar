@@ -278,7 +278,7 @@ function fromPage(text: string) {
 }
 
 test('the subject of each kind', () => {
-  expect(subject('Bash', '{"command": "\\n  \\r\\nls -l\\nrm x"}')).toEqual(fromAgent('ls -l'));
+  expect(subject('Bash', '{"command": "\\n  \\r\\nls -l\\nrm x"}')).toEqual(fromAgent('ls -l …'));
   const path = '{"file_path": "/home/me/notes/groceries.md"}';
   expect(subject('Read', path)).toEqual(fromAgent('…/notes/groceries.md'));
   expect(subject('Write', path)).toEqual(fromAgent('…/notes/groceries.md'));
@@ -328,6 +328,18 @@ test('a subject is at most 200 characters', () => {
   const query = (length: number) => JSON.stringify({ query: 'a'.repeat(length) });
   expect(subject('WebSearch', query(198)).text).toBe(`“${'a'.repeat(198)}”`);
   expect(subject('WebSearch', query(199)).text).toBe(`“${'a'.repeat(197)}…”`);
+});
+
+test('the subject of a command of several lines shows that it goes on', () => {
+  const command = (text: string) => subject('Bash', JSON.stringify({ command: text })).text;
+  expect(command('# Tidy up\nrm -r notes')).toBe('# Tidy up …');
+  expect(command('cd /srv\r\n\r\nrm -r notes')).toBe('cd /srv …');
+  expect(command('ls\n\u200B')).toBe('ls …');
+  expect(command('\u200B\nrm x')).toBe('[U+200B] …');
+  expect(command('\n ls -l \n\n')).toBe('ls -l');
+  expect(command(`${'a'.repeat(198)}\nls`)).toBe(`${'a'.repeat(198)} …`);
+  expect(command(`${'a'.repeat(199)}\nls`)).toBe(`${'a'.repeat(199)}…`);
+  expect(command(`${'a'.repeat(200)}\nls`)).toBe(`${'a'.repeat(199)}…`);
 });
 
 test('a subject cannot turn or be empty to the eye', () => {

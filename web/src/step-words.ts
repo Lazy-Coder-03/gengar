@@ -258,8 +258,12 @@ export function stepSubject(step: ToolCall): { text: string; isFromAgent: boolea
 function subjectOfInput(kind: KnownKind, input: unknown): string | undefined {
   switch (kind) {
     case 'command': {
-      const lines = textMember(input, 'command')?.split(/\r\n|\r|\n/);
-      return lines?.find(hasWords)?.trim();
+      const command = textMember(input, 'command')?.trim();
+      const line = command
+        ?.split(/\r\n|\r|\n/)
+        .find(hasWords)
+        ?.trim();
+      return line === undefined || line === command ? line : `${withCodes(line)} …`;
     }
     case 'read':
     case 'write':
