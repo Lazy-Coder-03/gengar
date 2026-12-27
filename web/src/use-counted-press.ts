@@ -31,6 +31,30 @@ function isApart(one: number, other: number) {
   return Math.abs(one - other) >= MOVED_AT_LEAST_PIXELS;
 }
 
+// What lies over a part of the button. The foot of the list stands above the strip for waiting commands
+// and the message box, so it tells of both.
+function coversOf(button: HTMLElement) {
+  const { bottom } = button.getBoundingClientRect();
+  const foot = button.closest('.message-list')?.getBoundingClientRect().bottom ?? bottom;
+  const latest = findGoToLatest(button);
+  const latestPlace = latest?.getBoundingClientRect();
+  return {
+    foot,
+    isCutByFoot: bottom - foot >= MOVED_AT_LEAST_PIXELS,
+    latestTop: latestPlace?.top ?? 0,
+    isUnderLatest: latest?.dataset.shown === 'true' && isUnder(button, latest),
+  };
+}
+
+type Covers = ReturnType<typeof coversOf>;
+
+// A cover went from over the button, or a part of it. A button that the owner scrolled out from under
+// one was not uncovered by the page.
+function wasUncovered(before: Covers, now: Covers) {
+  if (before.isCutByFoot && now.foot - before.foot >= MOVED_AT_LEAST_PIXELS) return true;
+  return before.isUnderLatest && isApart(now.latestTop, before.latestTop);
+}
+
 // More than half of the button is above or below what the list shows.
 function isOutOfSight(button: HTMLElement) {
   const list = button.closest('.message-list')?.getBoundingClientRect();
@@ -52,11 +76,11 @@ export function bringIntoView(element: HTMLElement | null) {
   document.dispatchEvent(new Event(BROUGHT_INTO_VIEW));
 }
 
-// Calls `restartIfMoved` whenever the button may have moved, until the signal.
+// Calls `restartIfChanged` whenever the button may have moved or been uncovered, until the signal.
 function followMoves(
   button: HTMLElement,
   signal: AbortSignal,
-  restartIfMoved: (isOwnersScroll: boolean) => void,
+  restartIfChanged: (isOwnersScroll: boolean) => void,
 ) {
   let pageChangedAt = Number.NEGATIVE_INFINITY;
 
@@ -71,12 +95,12 @@ function followMoves(
 
   function handlePageChange() {
     notePageChange();
-    restartIfMoved(false);
+    restartIfChanged(false);
   }
 
   function handleScroll() {
     const isOwnersScroll = performance.now() - pageChangedAt > PAGE_SCROLLS_WITHIN_MILLISECONDS;
-    restartIfMoved(isOwnersScroll);
+    restartIfChanged(isOwnersScroll);
   }
 
   // A scroll does not bubble.
@@ -85,8 +109,8 @@ function followMoves(
   document.addEventListener('click', notePageChange, { capture: true, signal });
   document.addEventListener(BRINGS_INTO_VIEW, notePageChange, { signal });
   // What slides in changes no size and scrolls nothing, so only the end of its movement tells.
-  document.addEventListener('animationend', () => restartIfMoved(false), { signal });
-  document.addEventListener('transitionend', () => restartIfMoved(false), { signal });
+  document.addEventListener('animationend', () => restartIfChanged(false), { signal });
+  document.addEventListener('transitionend', () => restartIfChanged(false), { signal });
 
   // The page moves along with the visible part in a listener of its own. By the next frame it has.
   const viewport = window.visualViewport;
@@ -118,27 +142,40 @@ function followMoves(
   });
 }
 
+function findGoToLatest(button: HTMLElement) {
+  const area = button.closest('.message-list-area');
+  return area?.querySelector<HTMLElement>('.message-list-latest');
+}
+
+// The part of the button below the foot of the list does not count as under the cover.
 function isUnder(button: HTMLElement, cover: HTMLElement) {
   const below = button.getBoundingClientRect();
   const above = cover.getBoundingClientRect();
-  const sharesRows = below.top < above.bottom && below.bottom > above.top;
+  const foot = button.closest('.message-list')?.getBoundingClientRect().bottom ?? below.bottom;
+  const sharesRows = below.top < above.bottom && Math.min(below.bottom, foot) > above.top;
   const sharesColumns = below.left < above.right && below.right > above.left;
   return sharesRows && sharesColumns;
 }
 
-// Calls `restart` when "Go to latest" no longer lies over the button, until the signal. It floats over
-// the last messages, unless the strip for waiting commands holds it.
-function followGoToLatest(button: HTMLElement, signal: AbortSignal, restart: () => void) {
-  const latest = button
-    .closest('.message-list-area')
-    ?.querySelector<HTMLElement>('.message-list-latest');
+// Calls `restart` when "Go to latest" hides that lay over the button, until the signal, and
+// `lookAtCovers` whenever it shows or hides. It floats over the last messages, unless the strip for
+// waiting commands holds it.
+function followGoToLatest(
+  button: HTMLElement,
+  signal: AbortSignal,
+  { restart, lookAtCovers }: { restart(): void; lookAtCovers(): void },
+) {
+  const latest = findGoToLatest(button);
   if (!latest) return;
 
   const handleGone = () => {
     if (latest.dataset.shown === 'false' && isUnder(button, latest)) restart();
   };
 
-  const observer = new MutationObserver(handleGone);
+  const observer = new MutationObserver(() => {
+    handleGone();
+    lookAtCovers();
+  });
   observer.observe(latest, { attributeFilter: ['data-shown'] });
   // It takes every tap until it has faded out, and the owner can scroll a button under it meanwhile.
   latest.addEventListener('transitionend', handleGone, { signal });
@@ -154,6 +191,7 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
   // The state reaches a handler only with the next render, so the handlers go by this.
   const isReadyNow = useRef(false);
   const place = useRef({ top: 0, left: 0, topInContents: 0 });
+  const covers = useRef<Covers>(undefined);
   // The press of a finger or mouse whose click is still to come.
   const pointerPress = useRef<'may count' | 'spoiled'>(undefined);
 
@@ -166,6 +204,14 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
   function restartWait() {
     endReadiness();
     setRestarts((count) => count + 1);
+  }
+
+  // Remembers what lies over the button, and says whether the page took something from there.
+  function updateCoversAndCheckUncovered() {
+    if (!buttonRef.current) return false;
+    const before = covers.current;
+    covers.current = coversOf(buttonRef.current);
+    return before !== undefined && wasUncovered(before, covers.current);
   }
 
   // Remembers where the button stands, and says whether anything but the owner's scroll moved it.
@@ -198,12 +244,22 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
   // Without `flushSync` the browser would paint the button once more as ready.
   const restartBeforePaint = useEffectEvent(() => flushSync(restartWait));
 
-  const restartIfMoved = useEffectEvent((isOwnersScroll: boolean) => {
-    if (updatePlaceAndCheckMove(isOwnersScroll)) restartBeforePaint();
+  // Remembers the place and the covers, and says whether the page moved the button or uncovered it.
+  function updateAndCheckChange(isOwnersScroll: boolean) {
+    const wasMoved = updatePlaceAndCheckMove(isOwnersScroll);
+    return updateCoversAndCheckUncovered() || wasMoved;
+  }
+
+  const restartIfChanged = useEffectEvent((isOwnersScroll: boolean) => {
+    if (updateAndCheckChange(isOwnersScroll)) restartBeforePaint();
+  });
+
+  const restartIfUncovered = useEffectEvent(() => {
+    if (updateCoversAndCheckUncovered()) restartBeforePaint();
   });
 
   const beginPointerPress = useEffectEvent((event: PointerEvent) => {
-    restartIfMoved(false);
+    restartIfChanged(false);
     // VoiceOver on an iPhone names the wrong element here. Its events have no size.
     const isFromScreenReader = event.width === 0 && event.height === 0;
     const isOnButton = isFromScreenReader || event.target === buttonRef.current;
@@ -214,9 +270,10 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     const button = buttonRef.current;
     if (!button) return;
     place.current = placeOf(button);
+    covers.current = coversOf(button);
     const listening = new AbortController();
     const { signal } = listening;
-    followMoves(button, signal, (isOwnersScroll) => restartIfMoved(isOwnersScroll));
+    followMoves(button, signal, (isOwnersScroll) => restartIfChanged(isOwnersScroll));
 
     // What hid the page or lay over the button is gone, and a tap meant for it can still come. A
     // small window over the page leaves it visible, so the focus counts too.
@@ -225,7 +282,10 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     window.addEventListener('focus', handleUncovered, { signal });
     // The `close` of a dialog does not bubble.
     document.addEventListener('close', handleUncovered, { capture: true, signal });
-    followGoToLatest(button, signal, handleUncovered);
+    followGoToLatest(button, signal, {
+      restart: handleUncovered,
+      lookAtCovers: () => restartIfUncovered(),
+    });
 
     const forgetPointerPress = () => {
       pointerPress.current = undefined;
@@ -258,8 +318,8 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
   }, []);
 
   function press() {
-    // The page may have moved the button without an event yet.
-    if (updatePlaceAndCheckMove(false)) {
+    // The page may have moved or uncovered the button without an event yet.
+    if (updateAndCheckChange(false)) {
       restartWait();
       return;
     }

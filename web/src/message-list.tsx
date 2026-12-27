@@ -188,7 +188,8 @@ function isLedToEnd(list: HTMLElement, position: Position, top: number) {
 function noteScroll(list: HTMLElement, position: Position) {
   const top = placeOf(list);
   // A bounce past the end, or contents that shrank, leave the old position beyond the old or new end.
-  // Not so for a list just put at its end: whole pixels could tell of a move that was none.
+  // Not so for a list put in place: its heights are whole pixels, so its end can seem to lie above
+  // its place, which is no move of the owner.
   const previousTop = position.wasPutInPlace
     ? position.lastScrollTop
     : Math.min(position.lastScrollTop, position.lastEnd);
@@ -370,6 +371,7 @@ function keepRoomAtEnd(list: HTMLElement, contents: HTMLElement, position: Posit
   }
 }
 
+// A list that does not follow keeps its place when its view changes its height.
 // A view that grows by the strip that goes leaves the text that is read where it is. Where less than
 // that lies below, the browser has moved the list up to its new end by now, so it goes back, and the
 // contents keep the room for that. A list that follows its end goes along instead.
@@ -397,6 +399,16 @@ function keepPlace(list: HTMLElement, contents: HTMLElement, position: Position)
 function keepPlaceInGrownView(list: HTMLElement, contents: HTMLElement, position: Position) {
   const hasGrown = list.clientHeight > position.seenViewHeight;
   if (position.wasPutInPlace && hasGrown) keepPlace(list, contents, position);
+}
+
+// Before the strip comes or goes for the height of the area. The browser may have moved the list up to
+// the end of a higher view, and with the strip drawn that would look like the owner scrolling.
+function keepPlaceBeforeStrip(list: HTMLElement, contents: HTMLElement, position: Position) {
+  if (!position.isOpened) return;
+  keepPlace(list, contents, position);
+  noteScroll(list, position);
+  // The area can grow by as much as the strip then takes, and the list would seem to have its old size.
+  rememberSize(list, position);
 }
 
 // The page goes to a card, and not to the end, so the text that comes must not push the card away.
@@ -464,7 +476,8 @@ type MessageListProps = {
 export function MessageList(props: MessageListProps) {
   const { chatKey, sentCount, waitingCommandIds, children } = props;
   const [isLow, setIsLow] = useState(false);
-  const hasStrip = waitingCommandIds.length > 0 && !isLow;
+  const hasWaiting = waitingCommandIds.length > 0;
+  const hasStrip = hasWaiting && !isLow;
   const areaRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const contentsRef = useRef<HTMLDivElement>(null);
@@ -478,6 +491,9 @@ export function MessageList(props: MessageListProps) {
     const area = areaRef.current;
     if (!list || !area) return;
     if (isTooLowForStrip(area) !== isLow) {
+      if (hasWaiting && contentsRef.current) {
+        keepPlaceBeforeStrip(list, contentsRef.current, positionRef.current);
+      }
       // React draws again and comes back here before the browser paints. A chat is opened only then.
       setIsLow(!isLow);
       return;
@@ -510,10 +526,14 @@ export function MessageList(props: MessageListProps) {
   });
 
   // Before the browser paints, and before the list is moved for its new height.
-  const drawStripForHeight = useEffectEvent((area: HTMLElement) => {
-    const isLowNow = isTooLowForStrip(area);
-    if (isLowNow !== isLow) flushSync(() => setIsLow(isLowNow));
-  });
+  const drawStripForHeight = useEffectEvent(
+    (area: HTMLElement, list: HTMLElement, contents: HTMLElement) => {
+      const isLowNow = isTooLowForStrip(area);
+      if (isLowNow === isLow) return;
+      if (hasWaiting) keepPlaceBeforeStrip(list, contents, positionRef.current);
+      flushSync(() => setIsLow(isLowNow));
+    },
+  );
 
   // Text that arrives changes the height of the contents; the keyboard changes that of the view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each chat has new contents to watch
@@ -523,7 +543,7 @@ export function MessageList(props: MessageListProps) {
     const area = areaRef.current;
     if (!list || !contents || !area) return;
     const observer = new ResizeObserver(() => {
-      drawStripForHeight(area);
+      drawStripForHeight(area, list, contents);
       const position = positionRef.current;
       keepPlaceInGrownView(list, contents, position);
       // The owner may have scrolled up and the event of it not yet arrived.
@@ -536,7 +556,8 @@ export function MessageList(props: MessageListProps) {
     });
     observer.observe(list);
     observer.observe(contents);
-    // With the area, the browser tells of a list that the strip changed before it paints.
+    // A size watcher tells in the same frame only of boxes deeper than the shallowest one it has just
+    // told of, so the area is watched to hear of the list that the strip changes.
     observer.observe(area);
     return () => observer.disconnect();
   }, [chatKey]);
