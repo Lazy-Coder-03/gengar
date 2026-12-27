@@ -327,7 +327,7 @@ describe('file names', () => {
   test.each([
     ['a part git should have refused', fileRow('../escape', 2)],
     ['a folder part git should have refused', folderRow('a/.git')],
-    ['a kind of entry that is not known', `160001 commit ${'1'.repeat(40)}       -\tfolder`],
+    ['a kind of entry that is not known', `100600 blob ${'1'.repeat(40)}       2\ta.txt`],
     ['a file without a size', `100644 blob ${'1'.repeat(40)}       -\ta.txt`],
     ['a row that is cut', '100644 blob 111'],
   ])('a list with %s is refused before a file is written', async (_what, row) => {
@@ -476,6 +476,7 @@ describe('the contents git prints', () => {
     ['of another object', `${'2'.repeat(40)} blob 6\nabcdef\n`],
     ['missing', `${id} missing\n`],
     ['followed by more output', `${id} blob 6\nabcdef\nmore`],
+    ['followed by another byte than a line break', `${id} blob 6\nabcdefg`],
     ['without its last line break', `${id} blob 6\nabcdef`],
   ])('a content that is %s fails the copy', async (_what, output) => {
     standInFor('cat-file').end(output);
@@ -591,6 +592,21 @@ describe('what is left behind', () => {
     expectNothingLeft();
   });
 
+  test.each([
+    ['no commit', '* 0 1 refs/copy/head\n'],
+    ['another branch', `* 0 ${'1'.repeat(40)} refs/heads/other\n`],
+  ])('a fetch that names %s leaves nothing', async (_what, printed) => {
+    vi.mocked(runGit).mockImplementation(async (call) => {
+      if (call.subcommand !== 'fetch') return realRunGit(call);
+      return { exitCode: 0, stdout: Buffer.from(printed), stderr: '' };
+    });
+    listIs([]);
+
+    expect(await write()).toEqual(FETCH_FAILED);
+    expect(warn.mock.calls).toEqual([['A copy could not be written (GIT_COMMIT_MISSING)']]);
+    expectNothingLeft();
+  });
+
   test('a fetch that hangs leaves nothing once the signal is aborted', async () => {
     await makeHangingRepo(origin);
     try {
@@ -683,6 +699,7 @@ describe('what is left behind', () => {
   test.each([
     ['a file where a folder is needed', [fileRow('a', 2), folderRow('a')]],
     ['a folder where a file is needed', [folderRow('a'), fileRow('a', 2)]],
+    ['the same folder twice', [folderRow('a'), folderRow('a')]],
     ['the same file twice', [fileRow('a', 2), fileRow('a', 2)]],
   ])('%s leaves nothing', async (_what, rows) => {
     await makeBareRepo(origin, [{ path: 'x', content: 'x\n' }]);
