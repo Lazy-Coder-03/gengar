@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { placeOf, test } from './page-test.ts';
+import { nextDrawnFrame, placeOf, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const NEW_REPLY = '9';
@@ -345,15 +345,12 @@ const DENIED = { status: 'denied', decidedAt: COMMAND.createdAt };
 
 /** The owner goes to the end and from there up, so that the list no longer follows. */
 async function scrollUpFromEnd(page: Page, pixels: number) {
-  const scrollBy = (by: number) =>
-    messageList(page).evaluate(async (list, distance) => {
-      list.scrollTop += distance;
-      const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-      await nextFrame();
-      await nextFrame();
-    }, by);
-  await scrollBy(100_000);
-  await scrollBy(-pixels);
+  for (const distance of [100_000, -pixels]) {
+    await messageList(page).evaluate((list, by) => {
+      list.scrollTop += by;
+    }, distance);
+    await nextDrawnFrame(page);
+  }
 }
 
 /** The first paragraph that is whole in view, and a little below the top. */
@@ -534,6 +531,8 @@ async function replyWrites(page: Page) {
   }
   await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
   await expect(page.getByText('Leek 14.')).toBeAttached();
+  // A list that follows its end goes there in the frame that draws the words.
+  await nextDrawnFrame(page);
 }
 
 async function openWhileReplyRuns(page: Page) {
@@ -606,6 +605,7 @@ for (const [where, pixels] of [
       await page.setViewportSize({ width: 844, height });
       await expect(strip(page)).toHaveCount(height === 390 ? 1 : 0);
       await page.clock.runFor(100);
+      await nextDrawnFrame(page);
     };
     await setHeight(250);
     await setHeight(390);
