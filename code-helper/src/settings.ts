@@ -1,5 +1,5 @@
-import { statSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, relative } from 'node:path';
 import { errorKind } from './refusals.ts';
 
 const DEFAULT_API_URL = 'https://api.github.com';
@@ -33,6 +33,45 @@ function isFolder(name: FolderSetting, path: string): boolean {
   } catch (error) {
     throw new Error(`${name} could not be read (${errorKind(error)})`);
   }
+}
+
+type RealFolder = { name: FolderSetting | 'GENGAR_CODE_LISTEN_PATH'; path: string };
+
+/**
+ * Throws when a folder of one setting is that of another or lies in it. Each start empties a folder
+ * in the state folder and one in the copies folder, and would remove what another setting has there.
+ */
+export function refuseFoldersThatOverlap(
+  listenPath: string,
+  folders: Record<FolderSetting, string>,
+): void {
+  // The links are followed, because two paths can lead to one folder.
+  const outerFolders: RealFolder[] = [
+    realFolder('CREDENTIALS_DIRECTORY', folders.CREDENTIALS_DIRECTORY),
+    realFolder('GENGAR_CODE_STATE_DIRECTORY', folders.GENGAR_CODE_STATE_DIRECTORY),
+    realFolder('GENGAR_CODE_COPIES_DIRECTORY', folders.GENGAR_CODE_COPIES_DIRECTORY),
+  ];
+  // The socket may stand beside the folders, so its own folder can hold them.
+  const allFolders = [...outerFolders, realFolder('GENGAR_CODE_LISTEN_PATH', dirname(listenPath))];
+  for (const outer of outerFolders) {
+    for (const inner of allFolders) {
+      if (inner === outer || !isIn(inner.path, outer.path)) continue;
+      throw new Error(`${inner.name} must not lie in the folder of ${outer.name}`);
+    }
+  }
+}
+
+function realFolder(name: RealFolder['name'], path: string): RealFolder {
+  try {
+    return { name, path: realpathSync(path) };
+  } catch (error) {
+    throw new Error(`${name} could not be read (${errorKind(error)})`);
+  }
+}
+
+/** Also true when both are the same folder. */
+function isIn(inner: string, outer: string): boolean {
+  return relative(outer, inner).split('/')[0] !== '..';
 }
 
 // The messages leave a URL out, because it can hold a password.

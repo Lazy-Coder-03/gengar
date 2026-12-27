@@ -13,7 +13,7 @@ export const readLogins: ReadLogins = (credentialsDirectory) => {
 
 function readLoginsOf(account: Account, credentialsDirectory: string): Login[] {
   const fileName = `login-${account}`;
-  const lines = readLoginFile(join(credentialsDirectory, fileName), fileName).split('\n');
+  const lines = readLoginFile(join(credentialsDirectory, fileName), account).split('\n');
   // What follows the last line break is a line only when it holds something.
   if (lines.at(-1) === '') lines.pop();
 
@@ -30,12 +30,15 @@ function readLoginsOf(account: Account, credentialsDirectory: string): Login[] {
 }
 
 /** A missing file reads as an empty one: its account has no login. */
-function readLoginFile(path: string, fileName: string): string {
+function readLoginFile(path: string, account: Account): string {
   try {
     return readFileSync(path, 'utf8');
   } catch (error) {
     const kind = errorKind(error);
-    if (kind === 'ENOENT') return '';
-    throw new Error(`The file ${fileName} could not be read (${kind})`);
+    if (kind === 'ENOENT') {
+      console.warn(`The account ${account} has no login file`);
+      return '';
+    }
+    throw new Error(`The file login-${account} could not be read (${kind})`);
   }
 }

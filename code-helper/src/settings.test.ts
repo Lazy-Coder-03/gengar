@@ -1,8 +1,14 @@
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { apiUrlFrom, folderFrom, gitUrlFrom, listenPathFrom } from './settings.ts';
+import {
+  apiUrlFrom,
+  folderFrom,
+  gitUrlFrom,
+  listenPathFrom,
+  refuseFoldersThatOverlap,
+} from './settings.ts';
 
 let directory: string;
 
@@ -55,6 +61,66 @@ test('a folder that does not exist, or is a file, is refused', async () => {
   );
   expect(folderOf(file)).toThrow(new Error('GENGAR_CODE_COPIES_DIRECTORY must be a folder'));
 });
+
+test('folders beside each other are taken, also with the socket beside them', async () => {
+  const folders = await makeFolders();
+  expect(() => refuseFoldersThatOverlap(join(directory, 'socket'), folders)).not.toThrow();
+  // One name only starts as the other does.
+  const longer = `${folders.GENGAR_CODE_STATE_DIRECTORY}-copies`;
+  await mkdir(longer);
+  const changed = { ...folders, GENGAR_CODE_COPIES_DIRECTORY: longer };
+  expect(() => refuseFoldersThatOverlap(join(directory, 'socket'), changed)).not.toThrow();
+});
+
+const FOLDER_SETTINGS = [
+  'CREDENTIALS_DIRECTORY',
+  'GENGAR_CODE_STATE_DIRECTORY',
+  'GENGAR_CODE_COPIES_DIRECTORY',
+] as const;
+
+test.each(
+  FOLDER_SETTINGS.flatMap((outer) => {
+    const others = FOLDER_SETTINGS.filter((name) => name !== outer);
+    return others.map((inner) => [inner, outer] as const);
+  }),
+)('%s in the folder of %s is refused, also through a link', async (inner, outer) => {
+  const folders = await makeFolders();
+  const below = join(folders[outer], 'repos', 'deep');
+  await mkdir(below, { recursive: true });
+  const link = join(directory, 'link');
+  await symlink(below, link);
+
+  const message = `${inner} must not lie in the folder of ${outer}`;
+  for (const path of [below, link]) {
+    expect(() =>
+      refuseFoldersThatOverlap(join(directory, 'socket'), { ...folders, [inner]: path }),
+    ).toThrow(new Error(message));
+  }
+  expect(() =>
+    refuseFoldersThatOverlap(join(directory, 'socket'), { ...folders, [inner]: folders[outer] }),
+  ).toThrow(/ must not lie in the folder of /);
+});
+
+test('a socket in a folder that a start could empty, or in none, is refused', async () => {
+  const folders = await makeFolders();
+  const inState = join(folders.GENGAR_CODE_STATE_DIRECTORY, 'socket');
+  expect(() => refuseFoldersThatOverlap(inState, folders)).toThrow(
+    new Error('GENGAR_CODE_LISTEN_PATH must not lie in the folder of GENGAR_CODE_STATE_DIRECTORY'),
+  );
+  expect(() => refuseFoldersThatOverlap(join(directory, 'none', 'socket'), folders)).toThrow(
+    new Error('GENGAR_CODE_LISTEN_PATH could not be read (ENOENT)'),
+  );
+});
+
+async function makeFolders() {
+  const folders = {
+    CREDENTIALS_DIRECTORY: join(directory, 'credentials'),
+    GENGAR_CODE_STATE_DIRECTORY: join(directory, 'state'),
+    GENGAR_CODE_COPIES_DIRECTORY: join(directory, 'copies'),
+  };
+  for (const folder of Object.values(folders)) await mkdir(folder);
+  return folders;
+}
 
 test("GitHub's API has a default URL", () => {
   expect(apiUrlFrom(undefined)).toBe('https://api.github.com');
