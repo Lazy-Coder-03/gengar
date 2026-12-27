@@ -21,8 +21,10 @@ const ASK_AGAIN_MILLISECONDS = 60 * 1000;
 const ROWS_PER_PAGE = 100;
 // A listing always ends, also when GitHub gives full pages without end.
 const PAGES_LIMIT = 100;
-// Each branch costs a request.
-const LIVE_BRANCH_CANDIDATES = 30;
+// One page, the largest GitHub gives. Each branch in it costs a request.
+const LIVE_BRANCH_CANDIDATES = 100;
+// GitHub limits a login that sends many requests at the same time.
+const REQUESTS_AT_A_TIME = 10;
 
 // In the work account, by the repo's name. For all other repos the default branch is live.
 const FIXED_LIVE_BRANCHES = new Map([
@@ -202,17 +204,28 @@ function readListedRepo(row: unknown, account: Account): ListedRepo | undefined 
   };
 }
 
-/** Each repo once, by its name in lower case, under the first login that gives it. */
+/**
+ * Each repo once, by its name in lower case. A repo that a work login gives is a work repo, also
+ * when only a personal login can open it now: work code stays apart.
+ */
 function reposByName(listings: LoginListing[]): Map<string, FoundRepo> {
-  const listed = listings.filter((listing) => listing.state === 'listed');
+  const work = listings.filter((listing) => listing.login.account === 'work');
+  const personal = listings.filter((listing) => listing.login.account === 'personal');
+  const workFirst = [...work, ...personal];
+  const listed = workFirst.filter((listing) => listing.state === 'listed');
   // The repos of a login that failed are old, and that login may no longer open them.
-  const failed = listings.filter((listing) => listing.state !== 'listed');
+  const failed = workFirst.filter((listing) => listing.state !== 'listed');
 
   const found = new Map<string, FoundRepo>();
   for (const { login, repos } of [...listed, ...failed]) {
     for (const repo of repos) {
       const name = repo.repo.toLowerCase();
-      if (!found.has(name)) found.set(name, { repo, login });
+      const earlier = found.get(name);
+      if (earlier === undefined) {
+        found.set(name, { repo, login });
+      } else if (login.account === 'work') {
+        found.set(name, { repo: { ...earlier.repo, account: 'work' }, login: earlier.login });
+      }
     }
   }
   return found;
@@ -250,12 +263,17 @@ async function lookUpNewestBranch(
     const commit = readFullCommit(ownMember(ownMember(row, 'commit'), 'sha'));
     if (name !== undefined && commit !== undefined) branches.push({ name, commit });
   }
-  const dates = await Promise.all(
-    branches.map(({ commit }) =>
-      dateOfCommit(githubGet, login, `${repoPath}/git/commits/${commit}`),
-    ),
-  );
-  if (dates.includes('')) return undefined;
+  const dates: string[] = [];
+  for (let start = 0; start < branches.length; start += REQUESTS_AT_A_TIME) {
+    const someBranches = branches.slice(start, start + REQUESTS_AT_A_TIME);
+    const someDates = await Promise.all(
+      someBranches.map(({ commit }) =>
+        dateOfCommit(githubGet, login, `${repoPath}/git/commits/${commit}`),
+      ),
+    );
+    if (someDates.includes('')) return undefined;
+    dates.push(...someDates);
+  }
 
   let newest: { name: string; date: string } | undefined;
   for (const [index, { name }] of branches.entries()) {

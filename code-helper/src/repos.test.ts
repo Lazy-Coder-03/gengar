@@ -117,15 +117,6 @@ test('the list holds the repos of every login, with the members of a repo only',
   expect(await reposFor(PERSONAL, WORK).list()).toStrictEqual({
     repos: [
       {
-        account: 'personal',
-        repo: 'example-owner/one',
-        defaultBranch: 'main',
-        liveBranch: 'main',
-        isPrivate: false,
-        isArchived: true,
-        pushedAt: '2029-12-31T10:00:00Z',
-      },
-      {
         account: 'work',
         repo: 'example-owner/two',
         defaultBranch: 'trunk',
@@ -133,6 +124,15 @@ test('the list holds the repos of every login, with the members of a repo only',
         isPrivate: true,
         isArchived: false,
         pushedAt: '',
+      },
+      {
+        account: 'personal',
+        repo: 'example-owner/one',
+        defaultBranch: 'main',
+        liveBranch: 'main',
+        isPrivate: false,
+        isArchived: true,
+        pushedAt: '2029-12-31T10:00:00Z',
       },
     ] satisfies Repo[],
     accounts: [
@@ -177,15 +177,70 @@ test('a listing ends at its 100th page, and one that would go on has failed', as
   expect(pagesOfWork.at(-1)).toBe('100');
 });
 
-test('a repo that two logins give is listed once, under the first', async () => {
-  rowsOf.set(PERSONAL, [row('shared')]);
-  rowsOf.set(WORK, [row('Shared'), row('other')]);
+test('a repo that two logins of an account give is listed once, under the first', async () => {
+  rowsOf.set(WORK, [row('shared')]);
+  rowsOf.set(SECOND_WORK, [row('Shared'), row('other')]);
+  const repos = reposFor(WORK, SECOND_WORK);
 
-  const { repos } = await reposFor(PERSONAL, WORK).list();
-  expect(repos.map(({ account, repo }) => [account, repo])).toStrictEqual([
-    ['personal', 'example-owner/shared'],
-    ['work', 'example-owner/other'],
+  expect(await namesIn(repos)).toStrictEqual(['shared', 'other']);
+  expect(await outcome(repos, 'shared')).toBe(WORK);
+  expect(await outcome(repos, 'other')).toBe(SECOND_WORK);
+});
+
+test.each([
+  ['first', [WORK, PERSONAL]],
+  ['last', [PERSONAL, WORK]],
+])('a repo that both accounts list is a work repo when the work login is %s', async (_, logins) => {
+  rowsOf.set(PERSONAL, [row('Shop'), row('own')]);
+  rowsOf.set(WORK, [row('shop')]);
+  const repos = reposFor(...logins);
+
+  const { repos: listed } = await repos.list();
+  expect(listed.map(({ account, repo }) => [account, repo])).toStrictEqual([
+    ['work', 'example-owner/shop'],
+    ['personal', 'example-owner/own'],
   ]);
+  expect(await find(repos, 'shop')).toMatchObject({
+    repo: { account: 'work', liveBranch: 'release' },
+    login: WORK,
+  });
+});
+
+test('a repo in the old rows of a work login stays a work repo, with a login that works', async () => {
+  for (const login of [PERSONAL, WORK, SECOND_WORK]) rowsOf.set(login, [row('board')]);
+  rowsOf.set(PERSONAL, [row('board'), row('own')]);
+  const repos = reposFor(PERSONAL, WORK, SECOND_WORK);
+  await repos.list();
+  const workRepo = { account: 'work', liveBranch: 'next' };
+
+  // Another work login comes before the personal one.
+  time += 10 * MINUTE;
+  let failing = [WORK];
+  intercept = ({ login }) => (failing.includes(login) ? REFUSED : undefined);
+  expect(await find(repos, 'board')).toMatchObject({ repo: workRepo, login: SECOND_WORK });
+
+  time += 10 * MINUTE;
+  failing = [WORK, SECOND_WORK];
+  expect(await find(repos, 'board')).toMatchObject({ repo: workRepo, login: PERSONAL });
+  expect((await repos.list()).repos).toMatchObject([workRepo, { account: 'personal' }]);
+
+  time += 10 * MINUTE;
+  failing = [PERSONAL, WORK, SECOND_WORK];
+  expect(await find(repos, 'board')).toMatchObject({ repo: workRepo, login: WORK });
+});
+
+test('a repo that the work logins list no longer is a personal one', async () => {
+  rowsOf.set(PERSONAL, [row('board')]);
+  rowsOf.set(WORK, [row('board')]);
+  const repos = reposFor(PERSONAL, WORK);
+  await repos.list();
+
+  time += 10 * MINUTE;
+  rowsOf.set(WORK, []);
+  expect(await find(repos, 'board')).toMatchObject({
+    repo: { account: 'personal', liveBranch: 'main' },
+    login: PERSONAL,
+  });
 });
 
 test('a row whose name or default branch is not in a known form is left out', async () => {
@@ -543,12 +598,12 @@ test('live branch: the names with a branch of their own have it in the work acco
 
   const { repos: listed } = await repos.list();
   expect(listed.map(({ repo, liveBranch }) => [repo, liveBranch])).toStrictEqual([
-    ['someone/Shop', 'main'],
-    ['someone/board', 'main'],
-    ['someone/plain', 'main'],
     ['Any/Shop', 'release'],
     ['Any/board', 'next'],
     ['Any/plain', 'main'],
+    ['someone/Shop', 'main'],
+    ['someone/board', 'main'],
+    ['someone/plain', 'main'],
   ]);
   expect(await repos.find('any/board')).toMatchObject({ repo: { liveBranch: 'next' } });
   expect(requests).toHaveLength(2);
@@ -579,7 +634,7 @@ test('live branch: app has the branch with the newest commit', async () => {
   expect(lookupsAsked()[0]).toStrictEqual({
     login: WORK,
     path: '/repos/example-owner/app/branches',
-    query: { per_page: '30' },
+    query: { per_page: '100' },
   });
 });
 
@@ -591,14 +646,47 @@ test('live branch: the default branch is taken before others with a commit as ne
   expect(await liveBranchOfApp(reposFor(WORK))).toBe('main');
 });
 
-test('live branch: of more than 30 branches the first 30 are looked at', async () => {
-  rowsOf.set(WORK, [row('app')]);
-  for (let day = 1; day <= 31; day += 1) {
-    branchDates[`b${day}`] = `2029-01-${String(day).padStart(2, '0')}T00:00:00Z`;
+/** Gives `app` branches `b1`, `b2` and so on, each with a newer commit than the one before. */
+function setBranches(count: number): void {
+  for (let day = 1; day <= count; day += 1) {
+    const date = new Date(Date.UTC(2029, 0, day)).toISOString().replace('.000Z', 'Z');
+    branchDates[`b${day}`] = date;
   }
+}
 
-  expect(await liveBranchOfApp(reposFor(WORK))).toBe('b30');
-  expect(lookupsAsked()).toHaveLength(31);
+test('live branch: of more than 100 branches the first 100 are looked at', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(101);
+
+  expect(await liveBranchOfApp(reposFor(WORK))).toBe('b100');
+  expect(lookupsAsked()).toHaveLength(101);
+});
+
+test('live branch: at most ten commits are asked for at a time', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(25);
+  let underWay = 0;
+  let mostUnderWay = 0;
+  intercept = async () => {
+    underWay += 1;
+    mostUnderWay = Math.max(mostUnderWay, underWay);
+    await new Promise(setImmediate);
+    underWay -= 1;
+    return undefined;
+  };
+
+  expect(await liveBranchOfApp(reposFor(WORK))).toBe('b25');
+  expect(mostUnderWay).toBe(10);
+});
+
+test('live branch: no more commits are asked for after one that cannot be read', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(100);
+  intercept = ({ path }) => (path.endsWith(commitOf(12)) ? { status: 'rate_limited' } : undefined);
+
+  expect(await liveBranchOfApp(reposFor(WORK))).toBe('main');
+  // The branches, and two times ten commits.
+  expect(lookupsAsked()).toHaveLength(21);
 });
 
 test('live branch: it is kept an hour, and calls at once share one lookup', async () => {
