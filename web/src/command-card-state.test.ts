@@ -3,6 +3,8 @@ import {
   allowBlockedSentence,
   cardKind,
   decidedLine,
+  hasWords,
+  longCommandSentence,
   timeLimit,
   waitingCommands,
   whyItWaits,
@@ -38,6 +40,10 @@ function command(values: Partial<Command> = {}): Command {
 
 function decided(status: string, decidedAt = EARLIER_TODAY): Command {
   return command({ status, decidedAt: decidedAt.toISOString() });
+}
+
+function linesOf(count: number): string {
+  return Array.from({ length: count }, (_, index) => `echo ${index}`).join('\n');
 }
 
 function step(status: string): ToolCall {
@@ -133,13 +139,48 @@ test.each([
   ['send', 'It waits because it may send mail.'],
   ['sudo', 'It waits because it asks for administrator rights. It may do more than that.'],
   ['asked_by_agent', 'It waits because Gengar’s own check left the decision to you.'],
-  ['protected_service', undefined],
+  ['protected_service', 'It may do more than the warning below names.'],
   [null, undefined],
   ['spends_money', 'It waits for your decision.'],
   ['constructor', 'It waits for your decision.'],
   ['', 'It waits for your decision.'],
 ])('why it waits: %j', (waitsBecause, sentence) => {
   expect(whyItWaits(waitsBecause)).toBe(sentence);
+});
+
+test('a protected service without a warning only asks', () => {
+  expect(whyItWaits('protected_service', false)).toBe('It waits for your decision.');
+});
+
+test.each([
+  ['It lists files.', true],
+  ['', false],
+  [' \n\t ', false],
+  [null, false],
+  [undefined, false],
+])('whether a text has words: %j', (text, expected) => {
+  expect(hasWords(text)).toBe(expected);
+});
+
+test.each([
+  ['', undefined],
+  [linesOf(12), undefined],
+  [`${linesOf(12)}\n`, undefined],
+  [linesOf(13), 'The command has 13 lines.'],
+  [`${linesOf(13)}\n`, 'The command has 13 lines.'],
+  // Blank lines count, and only the last line break is no line of its own.
+  [`echo 1${'\n'.repeat(12)}echo 2`, 'The command has 13 lines.'],
+  [`${linesOf(12)}\n\n`, 'The command has 13 lines.'],
+  [linesOf(8003), 'The command has 8,003 lines.'],
+  // One real line, however many rows it is drawn on.
+  ['a'.repeat(10_000), undefined],
+])('a long command says how many lines it has', (text, sentence) => {
+  expect(longCommandSentence(text)).toBe(sentence);
+});
+
+test('a time limit that is missing is left out', () => {
+  // As a server that sends less than this page expects.
+  expect(timeLimit(undefined as unknown as null)).toBeUndefined();
 });
 
 test.each([

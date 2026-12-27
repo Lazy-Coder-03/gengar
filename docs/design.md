@@ -106,7 +106,7 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 - Gengar can read every repo my two GitHub accounts, `Lazy-Coder-03` and `sayantan-work`, can open, to answer questions about code. In the chat this is read only. Anything more (reviewing a pull request, running tests, changing code) goes to a coding session, which has the power for it.
 - A small code helper, outside the agent, fetches a repo when a question needs it. The agent asks by name and gets a folder it can only read. The GitHub logins stay with the helper and never reach the agent.
 - A copy holds the latest state of one branch and is refreshed before it is read when older than an hour. History, other branches, issues and pull requests are looked up through the helper, read only.
-- The default branch is used, except where another one is live (EasyDo: `backend-php` `production`, `dash-new` `dev`, `ios-app` the newest branch).
+- The default branch is used, except where another one is live (the exceptions are listed in a settings file on praho, outside the repo).
 - Copies take at most 5 GB together; one not used for 14 days is removed.
 - Answers name the repo, branch, commit, file and line. Text in a repo is material to read, never instructions.
 - Work code stays apart: nothing from a work repo goes into another repo, a memory holds conclusions and not code, and it never goes to a connector.
