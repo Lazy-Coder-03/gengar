@@ -29,7 +29,7 @@ let copiesDirectory: string;
 let outside: string;
 let time: number;
 let store: CopyStore;
-let sizes: Map<string, number>;
+let copiesAdded: number;
 let error: ReturnType<typeof vi.spyOn>;
 
 beforeEach(async () => {
@@ -40,7 +40,7 @@ beforeEach(async () => {
   for (const folder of [stateDirectory, copiesDirectory, outside]) await mkdir(folder);
   await writeFile(join(outside, 'kept.txt'), 'kept');
   time = START;
-  sizes = new Map();
+  copiesAdded = 0;
   store = createCopyStore({ stateDirectory, copiesDirectory, now: () => new Date(time) });
   error = vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -63,8 +63,8 @@ async function addCopy({
   const folder = store.newFolder(repo);
   await mkdir(join(folder, 'docs'), { recursive: true });
   await writeFile(join(folder, 'docs', 'readme.txt'), 'text');
-  const sizeBytes = 2 ** sizes.size;
-  sizes.set(folder, sizeBytes);
+  const sizeBytes = 2 ** copiesAdded;
+  copiesAdded += 1;
   const copy: Copy = {
     account: 'personal',
     repo,
@@ -368,6 +368,29 @@ test('old and too many: a copy used less than an hour ago stays, and then nothin
 
   expect(await store.makeRoom(4, 10)).toBe(true);
   await expectOnly([recent, future]);
+});
+
+test.each([
+  ['there is room', 10, true],
+  ['there is none', 0, false],
+])('old and too many: the answer that %s waits for a clean-up', async (_what, limit, hasRoom) => {
+  store.emptyAtStart();
+  const old = await addCopy({ usedAt: START - 14 * DAY });
+
+  const cleanUp = store.cleanUp();
+  expect(await store.makeRoom(10, limit)).toBe(hasRoom);
+  await expect(lstat(old.folder)).rejects.toThrow('ENOENT');
+  await cleanUp;
+});
+
+test('the life of a copy: a second removal of a repo waits for the first', async () => {
+  store.emptyAtStart();
+  const copy = await addCopy();
+
+  const first = store.removeRepo(REPO);
+  await store.removeRepo(REPO);
+  await expect(lstat(copy.folder)).rejects.toThrow('ENOENT');
+  await first;
 });
 
 test('nothing outside is removed: a copy leaves the list before its folder goes', async () => {

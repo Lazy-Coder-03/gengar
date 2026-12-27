@@ -25,6 +25,8 @@ export const createCopyStore: CreateCopyStore = ({ stateDirectory, copiesDirecto
   const storesFolder = join(resolve(stateDirectory), 'stores');
   const reposFolder = join(resolve(copiesDirectory), 'repos');
   let copies: Copy[] = [];
+  /** Ends when every removal asked for so far is done. It never fails. */
+  let removals = Promise.resolve();
 
   function current(repo: string, branch: string): Copy | undefined {
     return copies.find(
@@ -53,10 +55,16 @@ export const createCopyStore: CreateCopyStore = ({ stateDirectory, copiesDirecto
     return millisecondsSinceUse(copy) >= UNUSED_MILLISECONDS;
   }
 
-  /** Every removal of a copy goes through here. */
-  async function removeFolders(folders: string[]): Promise<void> {
+  /**
+   * Every removal of a copy goes through here. The list changes at once. The folders go after those
+   * of earlier calls, which are no longer in the list but still take room and can still be read.
+   */
+  function removeFolders(folders: string[]): Promise<void> {
     copies = copies.filter((copy) => !folders.includes(copy.folder));
-    for (const folder of folders) await removeFromDisk(folder, reposFolder);
+    removals = removals.then(async () => {
+      for (const folder of folders) await removeFromDisk(folder, reposFolder);
+    });
+    return removals;
   }
 
   return {
@@ -130,9 +138,9 @@ export const createCopyStore: CreateCopyStore = ({ stateDirectory, copiesDirecto
       }
 
       // Removing some of them would cost their next fetch and still make too little room.
-      if (bytesAfter > limitBytes) return false;
-      await removeFolders(foldersToRemove);
-      return true;
+      const hasRoom = bytesAfter <= limitBytes;
+      await removeFolders(hasRoom ? foldersToRemove : []);
+      return hasRoom;
     },
   };
 };
