@@ -1,0 +1,28 @@
+/* Above the message box while a command waits. Without one this holds only "Go to latest", which
+   then floats over the end of the list and takes no room here. */
+.waiting-strip[data-shown="true"] {
+  flex: none;
+  padding: var(--space-8) 0;
+  background: var(--color-surface);
+}
+
+.waiting-strip[data-shown="true"] .waiting-strip-column {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  max-width: calc(600px + 2 * var(--space-16));
+  margin: 0 auto;
+  padding: 0 var(--space-16);
+}
+
+/* At 360 px both then fit in one row. */
+.waiting-strip[data-shown="true"] .quiet-button {
+  padding: 0 var(--space-12);
+}
+
+/* Its room is kept while it is hidden, or a scroll would change the height of the list. */
+.waiting-strip[data-shown="true"] .message-list-latest.quiet-button {
+  position: static;
+  margin-left: auto;
+  transform: none;
+}

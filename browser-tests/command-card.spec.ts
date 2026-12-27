@@ -318,3 +318,179 @@ test('a lost answer shows what is stored', async ({ page }) => {
   await page.waitForTimeout(AFTER_THE_WAIT_MILLISECONDS);
   expect(server.decisions).toEqual([{ decision: 'allow' }]);
 });
+
+const LONG_TEXT = Array.from({ length: 60 }, (_, index) => `Bed ${index + 1} is dry.`).join('\n\n');
+
+function messageList(page: Page) {
+  return page.getByRole('group', { name: 'Messages' });
+}
+
+function strip(page: Page) {
+  return page.locator('.waiting-strip[data-shown="true"]');
+}
+
+/** As when another tab decided the command: a page that is looked at again reads the chat. */
+async function lookAgain(page: Page, server: Server, changes: Partial<typeof COMMAND>) {
+  server.command = { ...server.command, ...changes };
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+}
+
+const WAITS = { status: 'waiting', decidedAt: null };
+const DENIED = { status: 'denied', decidedAt: COMMAND.createdAt };
+
+/** The owner goes to the end and from there up, so that the list no longer follows. */
+async function scrollUpFromEnd(page: Page, pixels: number) {
+  const scrollBy = (by: number) =>
+    messageList(page).evaluate(async (list, distance) => {
+      list.scrollTop += distance;
+      const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      await nextFrame();
+      await nextFrame();
+    }, by);
+  await scrollBy(100_000);
+  await scrollBy(-pixels);
+}
+
+/** The first paragraph that is whole in view, and a little below the top. */
+async function paragraphInView(page: Page) {
+  const index = await messageList(page).evaluate((list) => {
+    const paragraphs = [...list.querySelectorAll('.reply-markdown p')];
+    const top = list.getBoundingClientRect().top + 16;
+    return paragraphs.findIndex((paragraph) => paragraph.getBoundingClientRect().top > top);
+  });
+  return page.locator('.reply-markdown p').nth(index);
+}
+
+for (const [where, pixels] of [
+  ['in its middle', 1200],
+  ['30 px from its end', 30],
+] as const) {
+  test(`the text being read does not move for the strip: a list ${where}`, async ({ page }) => {
+    await page.clock.install();
+    const server = await openChatWithCommand(page, { ...DENIED, explanation: EXPLANATION });
+    server.textBefore = LONG_TEXT;
+    await page.goto(CHAT);
+    await expect(page.getByRole('heading', { name: /^You denied this command/ })).toBeVisible();
+
+    await scrollUpFromEnd(page, pixels);
+    let read = await paragraphInView(page);
+    let place = await placeOf(read);
+    await lookAgain(page, server, WAITS);
+    await expect(strip(page)).toBeVisible();
+    expect(await placeOf(read)).toEqual(place);
+
+    await scrollUpFromEnd(page, pixels);
+    read = await paragraphInView(page);
+    place = await placeOf(read);
+    await lookAgain(page, server, DENIED);
+    await expect(strip(page)).toHaveCount(0);
+    expect(await placeOf(read)).toEqual(place);
+
+    server.textAfter = LONG_TEXT;
+    await lookAgain(page, server, {});
+    await expect(page.getByText('Bed 60 is dry.')).toHaveCount(2);
+    await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+    expect(await placeOf(read)).toEqual(place);
+  });
+}
+
+function showWaiting(page: Page) {
+  return page.getByRole('button', { name: 'Show waiting command' });
+}
+
+function latest(page: Page) {
+  return page.locator('.message-list-latest');
+}
+
+async function openLongChatWithWaitingCommand(page: Page) {
+  const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+  server.textBefore = LONG_TEXT;
+  await page.goto(CHAT);
+  await expect(strip(page)).toBeVisible();
+  return server;
+}
+
+for (const { width, isTextDoubled = false, height } of [
+  { height: 60 },
+  { width: 320, height: 112 },
+  { width: 320, isTextDoubled: true, height: 168 },
+]) {
+  const name = `${width ?? 'the usual'} px${isTextDoubled ? ' with doubled text' : ''}`;
+  test(`the strip has one height for a width: ${name}`, async ({ page }) => {
+    if (width) await page.setViewportSize({ width, height: 740 });
+    await openLongChatWithWaitingCommand(page);
+    await page.evaluate(
+      (size) => {
+        document.documentElement.style.fontSize = size;
+      },
+      isTextDoubled ? '200%' : '',
+    );
+    const heightNow = async () => (await strip(page).boundingBox())?.height;
+    for (const pixels of [1200, 30, 0]) {
+      await scrollUpFromEnd(page, pixels);
+      await expect(latest(page)).toHaveAttribute('data-shown', String(pixels === 1200));
+      expect(await heightNow()).toBeCloseTo(height, 0);
+    }
+    const [row, list] = [await placeOf(strip(page)), await placeOf(messageList(page))];
+    expect([row.left, row.right]).toEqual([list.left, list.right]);
+    const show = await placeOf(showWaiting(page));
+    expect(show.right).toBeLessThanOrEqual(row.right - 16);
+  });
+}
+
+test('Go to latest stands in the strip', async ({ page }) => {
+  await page.clock.install();
+  const server = await openChatWithCommand(page, { ...DENIED, explanation: EXPLANATION });
+  server.textBefore = LONG_TEXT;
+  await page.goto(CHAT);
+  await expect(page.getByRole('heading', { name: /^You denied this command/ })).toBeVisible();
+  await scrollUpFromEnd(page, 1200);
+  await expect(latest(page)).toBeVisible();
+  const floating = await latest(page).boundingBox();
+  if (!floating) throw new Error('Go to latest is not drawn');
+  const place = () => messageList(page).evaluate((list) => list.scrollTop);
+  const before = await place();
+
+  // From here on the clock stands still, so the strip has only just come.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await lookAgain(page, server, WAITS);
+  await expect(strip(page)).toBeVisible();
+  const middle = { x: floating.x + floating.width / 2, y: floating.y + floating.height / 2 };
+  await page.mouse.click(middle.x, middle.y);
+  await latest(page).click({ force: true });
+  expect(await place()).toBe(before);
+
+  const box = await latest(page).boundingBox();
+  const row = await strip(page).boundingBox();
+  expect(box?.y).toBeGreaterThan(row?.y ?? Number.NaN);
+  const inStrip = await placeOf(latest(page));
+  expect(inStrip.bottom).toBeLessThan((await placeOf(strip(page))).bottom);
+  expect((await placeOf(showWaiting(page))).right).toBeLessThan(box?.x ?? 0);
+
+  await page.clock.runFor(400);
+  await latest(page).click();
+  await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+  await expect(latest(page)).toHaveAttribute('data-shown', 'false');
+  await expect(decisionButton(page, 'Deny')).toBeInViewport({ ratio: 1 });
+  // The list ends where the strip begins.
+  expect((await placeOf(messageList(page))).bottom).toBeCloseTo(row?.y ?? Number.NaN, 0);
+});
+
+test('the keyboard alone finds a waiting command', async ({ page }) => {
+  await page.clock.install();
+  await openLongChatWithWaitingCommand(page);
+  await messageList(page).evaluate((list) => list.scrollTo(0, 0));
+  await expect(waitingCard(page)).not.toBeInViewport();
+  await page.clock.runFor(400);
+  const isOnShow = () => showWaiting(page).evaluate((button) => button === document.activeElement);
+  for (let presses = 0; presses < 20 && !(await isOnShow()); presses += 1) {
+    await page.keyboard.press('Tab');
+  }
+  await page.keyboard.press('Enter');
+  await expect(waitingCard(page)).toBeFocused();
+  await expect(waitingCard(page)).toBeInViewport({ ratio: 1 });
+  const ring = await waitingCard(page).evaluate((card) => getComputedStyle(card).outlineStyle);
+  expect(ring).toBe('solid');
+  await page.keyboard.press('Tab');
+  await expect(decisionButton(page, 'Deny')).toBeFocused();
+});

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { StrictMode, useState } from 'react';
+import { type ReactNode, StrictMode, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
@@ -123,6 +123,9 @@ beforeEach(() => {
     if (this === contents?.lastElementChild) {
       return new DOMRect(16, contentsTop, 358, lastMessageBottom);
     }
+    if (this.matches('.reply-card')) {
+      return new DOMRect(4, contentsTop + Number(this.dataset.top), 382, 300);
+    }
     return new DOMRect(16, contentsTop + buttonsTop, 104, 48);
   });
 });
@@ -201,19 +204,32 @@ type Shown = {
   hasStep?: boolean;
   explanation?: StepExplanation;
   runs?: boolean;
+  // The waiting commands of the chat, each with the place of its card in the contents.
+  waiting?: Record<string, number>;
 };
 
 function view(shown: Shown) {
   const { chatKey = '1', sentCount = 0, sentTops = [100, 500] } = shown;
   const { canDecide = false, canOpen = false, hasStep = false, runs = false } = shown;
+  const waiting = Object.entries(shown.waiting ?? {});
   return (
     <StrictMode>
-      <MessageList chatKey={chatKey} sentCount={sentCount}>
+      <MessageList
+        chatKey={chatKey}
+        sentCount={sentCount}
+        waitingCommandIds={waiting.map(([id]) => id)}
+      >
         {sentTops.map((top) => (
           <article key={top} data-role="user" data-top={top} />
         ))}
         <article data-role="assistant" data-top="900">
           <p>Leeks like a deep soil.</p>
+          {waiting.map(([id, top]) => (
+            <div key={id} className="reply-card" data-top={top}>
+              {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for form controls */}
+              <div data-command-id={id} role="group" aria-label={`Command ${id}`} tabIndex={-1} />
+            </div>
+          ))}
           {canOpen && <OpenedParts />}
           <div className="reply-steps" data-running={runs || undefined}>
             {hasStep && <OpenedStep explanation={shown.explanation} />}
@@ -1765,5 +1781,341 @@ test('any other press leaves the list following', () => {
   fireEvent.click(screen.getByText('Deny'));
   fireEvent.click(screen.getByText('Leeks like a deep soil.'));
   textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
+const STRIP_HEIGHT = 60;
+
+function showWaiting() {
+  return screen.getByRole('button', { name: 'Show waiting command' });
+}
+
+function wait(milliseconds: number) {
+  act(() => vi.advanceTimersByTime(milliseconds));
+}
+
+/** The room at the end of the contents, in the style that keeps it. */
+function keptHeight() {
+  return (list().firstElementChild as HTMLElement).style.minHeight;
+}
+
+/** The strip takes its height from the view in the drawing it comes with, and gives it back. */
+function stripComes(rerender: (view: ReactNode) => void, shown: Shown = {}) {
+  viewHeight -= STRIP_HEIGHT;
+  rerender(view({ waiting: { '5': 900 }, ...shown }));
+}
+
+function stripGoes(rerender: (view: ReactNode) => void, shown: Shown = {}) {
+  viewHeight += STRIP_HEIGHT;
+  rerender(view(shown));
+}
+
+describe('the strip comes and goes', () => {
+  test.each<[string, () => void, number, number, number]>([
+    ['a list that follows keeps its end', () => {}, 660, 660, 600],
+    ['a list that is held keeps its place', () => finger.down(), 600, 600, 600],
+    ['a list scrolled up keeps its place', () => ownerScrollsTo(300), 300, 300, 300],
+    ['a list near its end keeps its place', () => ownerScrollsTo(570), 570, 630, 630],
+  ])('%s', (_, act, withStrip, scrolledTo, without) => {
+    const { rerender } = openAtEnd();
+    act();
+    stripComes(rerender);
+    // At once, before anything is painted, but for the list that follows.
+    if (withStrip <= 600) expect(list().scrollTop).toBe(withStrip);
+    resize();
+    expect(list().scrollTop).toBe(withStrip);
+    if (scrolledTo !== withStrip) {
+      ownerScrollsTo(end());
+      ownerScrollsTo(scrolledTo);
+    }
+    stripGoes(rerender);
+    expect(list().scrollTop).toBe(without);
+    fireEvent.scroll(list());
+    resize();
+    expect(list().scrollTop).toBe(without);
+  });
+
+  test('a list that follows keeps no room and goes on following', () => {
+    const { rerender } = openAtEnd({ waiting: { '5': 900 } });
+    stripGoes(rerender);
+    resize();
+    expect(keptHeight()).toBe('');
+    textArrives();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  /** With the strip there, the list was scrolled up until so many pixels lay below the view. */
+  function openAbove(pixels: number, shown: Shown = {}) {
+    viewHeight -= STRIP_HEIGHT;
+    const waits = { waiting: { '5': 900 }, ...shown };
+    const { rerender } = openAtEnd(waits);
+    ownerScrollsTo(end() - pixels);
+    return rerender;
+  }
+
+  test.each([2, 30, 59, 60, 61])('with %d px below, the list does not begin to follow', (below) => {
+    const rerender = openAbove(below);
+    const top = list().scrollTop;
+    stripGoes(rerender);
+    fireEvent.scroll(list());
+    resize();
+    expect(list().scrollTop).toBe(top);
+    // A drawing for something else, and new text, at first in the room that is kept.
+    rerender(view({}));
+    textArrives(20);
+    textArrives(400);
+    expect(list().scrollTop).toBe(top);
+    expect(latestShows()).toBe(true);
+  });
+
+  test('a scroll of the owner whose event has not arrived is kept', () => {
+    const rerender = openAbove(30);
+    list().scrollTop = 400;
+    stripGoes(rerender);
+    fireEvent.scroll(list());
+    resize();
+    expect(list().scrollTop).toBe(400);
+  });
+
+  test("the owner's next scroll gives the room back", () => {
+    const rerender = openAbove(30);
+    stripGoes(rerender);
+    resize();
+    expect(keptHeight()).toBe('1030px');
+    ownerScrollsTo(620);
+    expect(keptHeight()).toBe('1020px');
+    ownerScrollsTo(500);
+    expect(end()).toBe(600);
+    expect(list().scrollTop).toBe(500);
+  });
+
+  test('a list held at its end keeps its place too, and follows once it is let go', () => {
+    viewHeight -= STRIP_HEIGHT;
+    const { rerender } = openAtEnd({ waiting: { '5': 900 } });
+    finger.down();
+    stripGoes(rerender);
+    resize();
+    expect(list().scrollTop).toBe(660);
+    finger.up();
+    resize();
+    expect(list().scrollTop).toBe(660);
+    textArrives(200);
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('a card that gets lower when it is decided is made up for too', () => {
+    const rerender = openAbove(30);
+    contentsHeight -= 100;
+    lastMessageBottom -= 100;
+    stripGoes(rerender);
+    resize();
+    expect(list().scrollTop).toBe(630);
+  });
+
+  test('the room is at most half a view', () => {
+    const rerender = openAbove(30);
+    contentsHeight -= 300;
+    lastMessageBottom -= 300;
+    stripGoes(rerender);
+    resize();
+    expect(keptHeight()).toBe(`${lastMessageBottom + 200}px`);
+    expect(list().scrollTop).toBe(end());
+    textArrives(400);
+    expect(list().scrollTop).toBe(lastMessageBottom + 200 - 400);
+  });
+
+  test('room that was there before the strip came moves nothing', () => {
+    const shown = { runs: true };
+    const { rerender } = openAtEnd(shown);
+    resize();
+    contentsHeight -= 180;
+    lastMessageBottom = 1000 - 190;
+    rerender(view(shown));
+    ownerScrollsTo(590);
+    expect(keptHeight()).toBe('1000px');
+    stripComes(rerender, shown);
+    resize();
+    expect(list().scrollTop).toBe(590);
+    // As much as half of the lower view allows, for the way back to the end.
+    expect(keptHeight()).toBe('980px');
+    stripGoes(rerender, shown);
+    resize();
+    expect(list().scrollTop).toBe(590);
+  });
+
+  test('a send at that moment goes to the end, without the room', () => {
+    const rerender = openAbove(30);
+    stripGoes(rerender, { sentCount: 1 });
+    expect(keptHeight()).toBe('');
+    drawFrames();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('another chat takes over no room', () => {
+    const rerender = openAbove(30);
+    stripGoes(rerender, { chatKey: '2', sentTops: [100, 300] });
+    resize();
+    expect(list().scrollTop).toBe(300);
+    expect(keptHeight()).toBe('');
+  });
+});
+
+test('a chat opens at the last sent message with the strip', () => {
+  viewHeight -= STRIP_HEIGHT;
+  render(view({ sentTops: [100, 620], waiting: { '5': 900 } }));
+  // Less than 340 px follow it, and a view without the strip would stop at 600.
+  expect(list().scrollTop).toBe(620);
+  resize();
+  expect(list().scrollTop).toBe(620);
+});
+
+test('Go to latest is the same element in the strip and floating', () => {
+  const { rerender } = render(view({}));
+  const button = latest();
+  button.focus();
+  stripComes(rerender);
+  expect(latest()).toBe(button);
+  expect(button.closest('.message-list-area')).not.toBeNull();
+  expect(button.closest('.waiting-strip')?.getAttribute('data-shown')).toBe('true');
+  expect(document.activeElement).toBe(button);
+  expect(showWaiting().compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  stripGoes(rerender);
+  expect(latest()).toBe(button);
+  expect(button.closest('.waiting-strip')?.getAttribute('data-shown')).toBe('false');
+  expect(document.activeElement).toBe(button);
+  expect(screen.queryByRole('button', { name: 'Show waiting command' })).toBeNull();
+});
+
+/** The browser would draw a ring on the button, or not. */
+function givesRing(button: HTMLElement, hasRing: boolean) {
+  const matches = button.matches.bind(button);
+  vi.spyOn(button, 'matches').mockImplementation((selector: string) =>
+    selector === ':focus-visible' ? hasRing : matches(selector),
+  );
+}
+
+test.each([true, false])('the focus of Go to latest that hides goes to the list: %s', (hasRing) => {
+  render(view({}));
+  latest().focus();
+  givesRing(latest(), hasRing);
+  const focus = vi.spyOn(list(), 'focus');
+  ownerScrollsTo(end());
+  expect(latestShows()).toBe(false);
+  expect(document.activeElement).toBe(list());
+  expect(focus.mock.calls).toEqual([[{ focusVisible: hasRing }]]);
+});
+
+test.each([true, false])('the focus goes to the list when the strip goes: %s', (hasRing) => {
+  const { rerender } = render(view({ waiting: { '5': 900 } }));
+  showWaiting().focus();
+  givesRing(showWaiting(), hasRing);
+  const focus = vi.spyOn(list(), 'focus');
+  rerender(view({}));
+  expect(document.activeElement).toBe(list());
+  expect(focus.mock.calls).toEqual([[{ focusVisible: hasRing }]]);
+});
+
+test('a strip that goes leaves a focus elsewhere where it is', () => {
+  const { rerender } = render(view({ canOpen: true, waiting: { '5': 900 } }));
+  showWaiting().focus();
+  const elsewhere = screen.getByRole('button', { name: 'Explanation' });
+  elsewhere.focus();
+  rerender(view({ canOpen: true }));
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+function focusedCommand() {
+  return (document.activeElement as HTMLElement).dataset.commandId;
+}
+
+function pressShowWaiting() {
+  fireEvent.click(showWaiting());
+  fireEvent.scroll(list());
+  return [focusedCommand(), list().scrollTop];
+}
+
+test('Show waiting command goes to the next card and round to the first', () => {
+  contentsHeight = 3000;
+  const { rerender } = render(view({ waiting: { first: 1000, second: 1500, last: 2900 } }));
+  wait(400);
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  // The top of the frame stands 16 px under that of the list.
+  expect(pressShowWaiting()).toEqual(['first', 984]);
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true, focusVisible: true }]]);
+  // Where the owner scrolled in between changes nothing.
+  ownerScrollsTo(100);
+  expect(pressShowWaiting()).toEqual(['second', 1484]);
+  // As near as the end allows.
+  expect(pressShowWaiting()).toEqual(['last', 2600]);
+  expect(pressShowWaiting()).toEqual(['first', 984]);
+  // One that comes meanwhile stands in the order of the chat.
+  rerender(view({ waiting: { first: 1000, new: 1200, second: 1500, last: 2900 } }));
+  expect(pressShowWaiting()).toEqual(['new', 1184]);
+  // The place of one that no longer waits does not count.
+  rerender(view({ waiting: { first: 1000, second: 1500, last: 2900 } }));
+  expect(pressShowWaiting()).toEqual(['first', 984]);
+});
+
+test('the list no longer follows after Show waiting command', () => {
+  openAtEnd({ waiting: { '5': 976 }, runs: true });
+  wait(400);
+  expect(pressShowWaiting()).toEqual(['5', 600]);
+  resize();
+  textArrives();
+  textArrives();
+  expect(list().scrollTop).toBe(600);
+  expect(latestShows()).toBe(true);
+  // At its end again it does.
+  ownerScrollsTo(end());
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('the list no longer follows after Show waiting command: nor once an opened part is closed', () => {
+  const shown = { waiting: { '5': 586 }, hasStep: true };
+  openAtEnd(shown);
+  pressStep(200);
+  wait(400);
+  expect(pressShowWaiting()).toEqual(['5', 570]);
+  pressStep(-200);
+  textArrives();
+  expect(list().scrollTop).toBe(570);
+});
+
+test('Show waiting command ends a glide, and scrolls at once', () => {
+  const { rerender } = openAtEnd();
+  textComes(300);
+  drawFrame();
+  rerender(view({ waiting: { '5': 500 } }));
+  wait(400);
+  textComes(300);
+  expect(pressShowWaiting()).toEqual(['5', 484]);
+  drawFrames();
+  expect(list().scrollTop).toBe(484);
+});
+
+test('a card already in place only gets the focus', () => {
+  render(view({ waiting: { '5': 516 } }));
+  wait(400);
+  const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set');
+  fireEvent.click(showWaiting());
+  expect(focusedCommand()).toBe('5');
+  expect(scrolled).not.toHaveBeenCalled();
+});
+
+test('the strip takes no press just after it came', () => {
+  isMotionReduced = true;
+  const { rerender } = render(view({}));
+  wait(5000);
+  stripComes(rerender);
+  wait(399);
+  fireEvent.click(latest());
+  fireEvent.click(showWaiting());
+  // Drawing it again is no coming.
+  rerender(view({ waiting: { '5': 900 } }));
+  expect(list().scrollTop).toBe(500);
+  expect(focusedCommand()).toBeUndefined();
+  wait(1);
+  fireEvent.click(latest());
   expect(list().scrollTop).toBe(end());
 });

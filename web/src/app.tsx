@@ -20,6 +20,7 @@ import { useChatAddress } from './chat-address.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.tsx';
 import { chatName, firstWordsOf, nameKey, ownName } from './chat-name.ts';
+import { waitingCommands } from './command-card-state.ts';
 import { DeleteQuestion } from './delete-question.tsx';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
@@ -439,6 +440,9 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     );
   }
 
+  // A chat that loads or is gone has no messages here.
+  const waitingCommandIds = waitingCommands(chat.messages).map(({ id }) => id);
+
   // An archived chat is in no row of the main list, but it still opens by its address.
   const listedNow = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
   const listedChat = useLastListed(chatId, listedNow);
@@ -507,7 +511,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         onOpenChatList={openDrawer}
         onNewChat={startNewChat}
       >
-        <MessageList chatKey={chat.chatKey} sentCount={chat.sentCount}>
+        <MessageList
+          chatKey={chat.chatKey}
+          sentCount={chat.sentCount}
+          waitingCommandIds={waitingCommandIds}
+        >
           {messagesOrState()}
         </MessageList>
       </Frame>
