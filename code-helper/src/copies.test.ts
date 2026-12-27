@@ -23,7 +23,10 @@ const START = Date.parse('2030-01-01T00:00:00Z');
 const REPO = 'example-owner/example-repo';
 const OTHER_REPO = 'example-owner/other-repo';
 const LOGIN = { account: 'work' as const, token: 'not-a-real-login-1' };
-const LIMITS = { bytes: 1_000, files: 4, allBytes: 3_000 };
+/** Each file of a copy takes a block of the disk besides its content. */
+const BLOCK = 4_096;
+/** All copies together have room for four with one file of 1,000 bytes. */
+const LIMITS = { bytes: 1_000, files: 4, allBytes: 4 * (1_000 + BLOCK) };
 const LEFT_OUT = { links: 1, submodules: 2 };
 const FIRST = 'a'.repeat(40);
 const SECOND = 'b'.repeat(40);
@@ -166,10 +169,13 @@ async function writeCopy(order: Order): Promise<Written> {
 
   const repo = order.url.replace('https://git.example/', '').replace(/\.git$/, '');
   const body = okBody(branchPath(repo, order.branch)) as { commit: { sha: string } };
-  const { tree } = okBody(treePath(body.commit.sha, repo)) as { tree: { size: number }[] };
+  const { tree } = okBody(treePath(body.commit.sha, repo)) as {
+    tree: { type: string; size?: number }[];
+  };
   await writeFile(join(order.folder, 'whole.txt'), body.commit.sha);
-  const sizeBytes = tree.reduce((sum, row) => sum + row.size, 0);
-  return { commit: body.commit.sha, fileCount: tree.length, sizeBytes, leftOut: LEFT_OUT };
+  const files = tree.filter((row) => row.type === 'blob');
+  const sizeBytes = files.reduce((sum, row) => sum + (row.size ?? 0), 0);
+  return { commit: body.commit.sha, fileCount: files.length, sizeBytes, leftOut: LEFT_OUT };
 }
 
 function okBody(path: string): unknown {
@@ -242,7 +248,7 @@ async function expectOnly(expected: Copy[]): Promise<void> {
   const folders = expected.map((copy) => copy.folder);
   expect((await foldersOnDisk()).sort()).toStrictEqual(folders.sort());
   // At a time before every use no copy may be removed, so asking for room only tells the sum.
-  const bytes = expected.reduce((sum, copy) => sum + copy.sizeBytes, 0);
+  const bytes = expected.reduce((sum, copy) => sum + copy.sizeBytes + copy.fileCount * BLOCK, 0);
   const timeBefore = time;
   time = 0;
   expect(await store.makeRoom(0, bytes)).toBe(true);
@@ -401,7 +407,7 @@ test('the life of a copy: a fetch stopped partway leaves no copy and no folder',
   const { folder } = await write.reached;
   expect(existsSync(folder)).toBe(true);
   copies.stop();
-  expectRefusal(await opened, 'fetch_failed');
+  expectRefusal(await opened, 'busy');
   await expectOnly([]);
 });
 
@@ -425,17 +431,21 @@ test.each(LOSSES)(
     time += HOUR;
     const write = holdWrite();
     const opened = copies.open(REPO);
-    const { folder } = await write.reached;
+    const { folder, signal } = await write.reached;
+    const next = copies.open(OTHER_REPO);
+    await settlePromises();
+    expect(orders).toHaveLength(2);
+    expect(signal.aborted).toBe(false);
 
     lose();
-    // It does not wait for the fetch.
     expectRefusal(await copies.open(REPO, 'lost'), 'access_gone');
     expect(existsSync(old.folder)).toBe(false);
 
-    write.release();
+    // The write is never released: the loss ends it, and the next turn starts.
+    expect(signal.aborted).toBe(true);
     expectRefusal(await opened, 'access_gone');
     expect(existsSync(folder)).toBe(false);
-    await expectOnly([]);
+    await expectOnly([expectWhole(await next)]);
   },
 );
 
@@ -524,8 +534,6 @@ test('the life of a copy: a repo that comes back is fetched, also beside its old
   found.set(REPO, before);
 
   const opened = copies.open(REPO);
-  await settlePromises();
-  write.release();
   expectRefusal(await old, 'access_gone');
   await expectOnly([expectWhole(await opened)]);
 });
@@ -621,26 +629,34 @@ test('limits: a live branch with a name git would misread is unreadable', async 
   expect(requests).toStrictEqual([]);
 });
 
+test('limits: each file takes room besides its content, and a folder takes none', async () => {
+  setTree([blob(1), blob(1), blob(1), { path: 'docs', type: 'tree' }]);
+  const makeRoom = vi.spyOn(store, 'makeRoom');
+  expect(await copies.open(REPO)).toMatchObject({ fileCount: 3, sizeBytes: 3 });
+  expect(makeRoom).toHaveBeenCalledWith(3 * BLOCK + 3, LIMITS.allBytes);
+});
+
 test('limits: room is made before the fetch, and without room the call is told to wait', async () => {
-  const names = ['one', 'two', 'three', 'four'];
+  const names = ['one', 'two', 'three', 'four', 'five'];
   for (const branch of names) setBranch(FIRST, { branch, sizes: [1_000] });
   const one = await openCopy(REPO, 'one');
   time += 1;
   const two = await openCopy(REPO, 'two');
   const three = await openCopy(REPO, 'three');
+  const four = await openCopy(REPO, 'four');
 
   time = START + HOUR - 1;
-  expectRefusal(await copies.open(REPO, 'four'), 'busy');
-  expect(orders).toHaveLength(3);
-  await expectOnly([one, two, three]);
+  expectRefusal(await copies.open(REPO, 'five'), 'busy');
+  expect(orders).toHaveLength(4);
+  await expectOnly([one, two, three, four]);
 
   time = START + HOUR;
   const write = holdWrite();
-  const opened = copies.open(REPO, 'four');
+  const opened = copies.open(REPO, 'five');
   await write.reached;
   expect(existsSync(one.folder)).toBe(false);
   write.release();
-  await expectOnly([two, three, expectWhole(await opened)]);
+  await expectOnly([two, three, four, expectWhole(await opened)]);
 });
 
 const HIDDEN = ['not_found', 'forbidden'] as const;
@@ -793,17 +809,80 @@ test('one at a time: two calls for one branch give one fetch and one folder', as
   await expectOnly([copy]);
 });
 
-test('one at a time: a copy found at the turn of a call counts as used then', async () => {
-  const gates = [holdWrite(), holdWrite()];
-  const opened = [copies.open(REPO), copies.open(OTHER_REPO), copies.open(REPO)];
+test('one at a time: an older answer of GitHub does not bring an older copy back', async () => {
+  const gates = [holdWrite(), holdWrite(), holdWrite()];
+  const opened = [copies.open(OTHER_REPO)];
+  await gates[0]?.reached;
+  setBranch(SECOND);
+  opened.push(copies.open(REPO));
+  await settlePromises();
+  setBranch(FIRST);
+  setBranch(FIRST, { branch: 'dev' });
+  opened.push(copies.open(REPO, 'dev'), copies.open(REPO));
+  await settlePromises();
+  setBranch(SECOND);
   for (const gate of gates) {
     await gate.reached;
-    time += 4 * MINUTE;
+    time += 3 * MINUTE;
     gate.release();
   }
-  const [copy] = (await Promise.all(opened)).map(expectWhole);
-  expect(orders).toHaveLength(2);
-  expect(copy?.usedAt).toStrictEqual(new Date(START + 8 * MINUTE));
+
+  const answers = await Promise.all(opened);
+  expect(orders).toHaveLength(3);
+  expect(answers[3]).toStrictEqual(answers[1]);
+  // It counts as used at the turn that found it.
+  expect(expectWhole(answers[3] as Answer).usedAt).toStrictEqual(new Date(START + 9 * MINUTE));
+});
+
+test.each<[RefusalKind, Written]>([
+  ['fetch_failed', { refusal: 'fetch_failed' }],
+  ['too_big', { refusal: 'too_big', sizeBytes: 2_000 }],
+])(
+  'one at a time: a turn that ends in %s answers all its calls and no later one',
+  async (kind, end) => {
+    const request = holdRequest(treePath(FIRST));
+    const write = holdWrite();
+    writeResults.push(() => end);
+    const running = copies.open(REPO);
+    await request.reached;
+    const joined = [copies.open(REPO), copies.open(REPO)];
+    await settlePromises();
+    request.release();
+    await write.reached;
+    joined.push(copies.open(REPO));
+    await settlePromises();
+    write.release();
+
+    const answer = await running;
+    expectRefusal(answer, kind);
+    expect(await Promise.all(joined)).toStrictEqual([answer, answer, answer]);
+    expect(requests.filter((path) => path.startsWith(treePath(FIRST)))).toHaveLength(1);
+    expect(orders).toHaveLength(1);
+    await expectOnly([await openCopy()]);
+  },
+);
+
+test('one at a time: calls about two branches at one commit share no turn', async () => {
+  setBranch(FIRST, { branch: 'dev' });
+  const answers = await Promise.all([copies.open(REPO), copies.open(REPO, 'dev')]);
+  expect(orders.map((order) => order.branch)).toStrictEqual(['main', 'dev']);
+  await expectOnly(answers.map(expectWhole));
+});
+
+test('the account is the one the repo has at the call, also in a shared turn and a kept copy', async () => {
+  const write = holdWrite();
+  const first = copies.open(REPO);
+  await write.reached;
+  found.set(REPO, { repo: { ...repoNamed(REPO), account: 'personal' }, login: LOGIN });
+  const second = copies.open(REPO);
+  await settlePromises();
+  write.release();
+  expect(await first).toMatchObject({ account: 'work' });
+  expect(await second).toMatchObject({ account: 'personal' });
+  expect(await copies.open(REPO)).toMatchObject({ account: 'personal' });
+  time += HOUR;
+  expect(await copies.open(REPO)).toMatchObject({ account: 'personal' });
+  expect(orders).toHaveLength(1);
 });
 
 test('one at a time: a call that asked about a newer commit fetches it', async () => {
@@ -813,6 +892,7 @@ test('one at a time: a call that asked about a newer commit fetches it', async (
   const { folder } = await write.reached;
   await writeFile(join(folder, 'whole.txt'), FIRST);
   setBranch(SECOND, { sizes: [200] });
+  time += 1;
   const second = copies.open(REPO);
   await settlePromises();
   write.release();
@@ -876,7 +956,7 @@ test('one at a time: a stop ends the fetch that runs and starts none that waits'
 
   copies.stop();
   expect(signal.aborted).toBe(true);
-  expectRefusal(await running, 'fetch_failed');
+  expectRefusal(await running, 'busy');
   expectRefusal(await waiting, 'busy');
   expectRefusal(await copies.open(OTHER_REPO), 'busy');
   expect(requests).toStrictEqual([branchPath(OTHER_REPO)]);

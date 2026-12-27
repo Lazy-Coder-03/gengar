@@ -1,17 +1,9 @@
 import { existsSync } from 'node:fs';
+import { roomFor } from './copy-store.ts';
 import { ownMember } from './fields.ts';
 import { readBranch, readFullCommit } from './inputs.ts';
 import { refusal } from './refusals.ts';
-import type {
-  Answer,
-  AnswerOf,
-  Copy,
-  CreateCopies,
-  Login,
-  RefusedAnswer,
-  Repo,
-  TooBigNumbers,
-} from './types.ts';
+import type { Answer, AnswerOf, Copy, CreateCopies, Login, RefusedAnswer, Repo } from './types.ts';
 
 // Within this time a copy is answered without a request to GitHub.
 const FRESH_MILLISECONDS = 60 * 60 * 1000;
@@ -34,7 +26,14 @@ type KnownRepo = {
   folders: string[];
   /** Set when the accounts have lost the repo. A call that began before then sees it here. */
   removal?: Promise<void>;
+  /** Aborted by the loss, so that a running fetch ends with it. */
+  loss: AbortController;
+  /** The turns that wait or run, by commit and branch. */
+  turns: Map<string, Turn>;
 };
+
+/** Every call that shares the turn gets its result. */
+type Turn = Promise<Copy | RefusedAnswer>;
 
 /** The branch was at `commit` when GitHub was asked. */
 type FetchOrder = {
@@ -45,7 +44,8 @@ type FetchOrder = {
   known: KnownRepo;
 };
 
-type RepoSize = Required<Pick<TooBigNumbers, 'sizeBytes' | 'fileCount'>>;
+/** `entryCount` counts the folders, links and submodules too. */
+type RepoSize = { sizeBytes: number; fileCount: number; entryCount: number };
 
 export const createCopies: CreateCopies = (dependencies) => {
   const { repos, githubGet, writeCopy, store, now, gitUrl, limits } = dependencies;
@@ -65,15 +65,17 @@ export const createCopies: CreateCopies = (dependencies) => {
   function knownRepo(repo: string): KnownRepo {
     // GitHub takes the name of a repo in any case.
     const name = repo.toLowerCase();
-    const known = knownRepos.get(name) ?? { folders: [] };
+    const known = knownRepos.get(name) ?? newKnownRepo();
     knownRepos.set(name, known);
     return known;
   }
 
-  /** Never waits for a turn. A fetch of the repo that runs or waits ends without a copy. */
+  /** Never waits for a turn. A fetch of the repo that runs is ended, and one that waits never starts. */
   async function removeRepo(repo: string): Promise<void> {
     const removal = store.removeRepo(repo);
-    knownRepo(repo).removal = removal;
+    const known = knownRepo(repo);
+    known.removal = removal;
+    known.loss.abort();
     knownRepos.delete(repo.toLowerCase());
     await removal;
   }
@@ -115,14 +117,35 @@ export const createCopies: CreateCopies = (dependencies) => {
     return shutdown.signal.aborted || known.removal !== undefined;
   }
 
+  /** Calls about the same commit share a turn until it ends, also when it ends in a refusal. */
+  function sharedTurn(order: FetchOrder): Turn {
+    const { turns } = order.known;
+    // A commit has always 40 characters, so no two pairs give the same name.
+    const name = `${order.commit}${order.branch}`;
+    const shared = turns.get(name);
+    if (shared !== undefined) return shared;
+
+    const askedAt = now();
+    const turn = inTurn(async () => {
+      try {
+        return await fetchAtTurn(order, askedAt);
+      } finally {
+        turns.delete(name);
+      }
+    });
+    turns.set(name, turn);
+    return turn;
+  }
+
   async function fetchAtTurn(order: FetchOrder, askedAt: Date): Promise<Copy | RefusedAnswer> {
     const { repo, login, branch, commit, known } = order;
     const waited = now().getTime() - askedAt.getTime();
     if (isCalledOff(known) || waited > WAIT_LIMIT_MILLISECONDS) return refusal('busy');
 
-    // The turn before can have been for the same branch.
+    // An earlier turn can have been for the same branch. A copy checked since this call asked is no
+    // older than what GitHub told it, whichever commit it holds.
     const copy = store.current(repo.repo, branch);
-    if (copy?.commit === commit) {
+    if (copy !== undefined && (copy.commit === commit || copy.checkedAt >= askedAt)) {
       store.markUsed(copy);
       return copy;
     }
@@ -132,15 +155,20 @@ export const createCopies: CreateCopies = (dependencies) => {
     if (tree.status !== 'ok') return refusal(REFUSAL_FOR[tree.status]);
     const size = readSize(tree.body);
     if (size === undefined) return refusal('github_unreachable');
-    if (size.sizeBytes > limits.bytes || size.fileCount > limits.files) {
+    if (size.sizeBytes > limits.bytes || size.entryCount > limits.files) {
       store.replace(repo.repo, branch);
-      return refusal('too_big', { ...size, limitBytes: limits.bytes, limitFiles: limits.files });
+      return refusal('too_big', {
+        sizeBytes: size.sizeBytes,
+        limitBytes: limits.bytes,
+        fileCount: size.entryCount,
+        limitFiles: limits.files,
+      });
     }
 
     await store.cleanUp();
     // Asked again after each wait, so that nothing is removed or fetched for a call that is off.
     if (isCalledOff(known)) return refusal('busy');
-    const hasRoom = await store.makeRoom(size.sizeBytes, limits.allBytes);
+    const hasRoom = await store.makeRoom(roomFor(size), limits.allBytes);
     if (!hasRoom || isCalledOff(known)) return refusal('busy');
     return fetchCopy(order);
   }
@@ -152,7 +180,7 @@ export const createCopies: CreateCopies = (dependencies) => {
     const startedAt = now();
     let isAdded = false;
     try {
-      const written = await withTimeLimit((signal) =>
+      const written = await withTimeLimit(known.loss.signal, (signal) =>
         writeCopy({
           url: `${gitUrl}/${repo.repo}.git`,
           branch,
@@ -165,7 +193,9 @@ export const createCopies: CreateCopies = (dependencies) => {
       );
       if (known.removal !== undefined) return refusal('access_gone');
       if ('refusal' in written) {
-        if (written.refusal === 'fetch_failed') return refusal('fetch_failed');
+        // After a stop the same call works again, and `fetch_failed` would tell the caller to give up.
+        const isStopped = shutdown.signal.aborted;
+        if (written.refusal === 'fetch_failed') return refusal(isStopped ? 'busy' : 'fetch_failed');
         store.replace(repo.repo, branch);
         return refusal('too_big', written);
       }
@@ -195,6 +225,7 @@ export const createCopies: CreateCopies = (dependencies) => {
   }
 
   async function withTimeLimit<Result>(
+    lossSignal: AbortSignal,
     work: (signal: AbortSignal) => Promise<Result>,
   ): Promise<Result> {
     const limit = new AbortController();
@@ -202,7 +233,7 @@ export const createCopies: CreateCopies = (dependencies) => {
       limit.abort(new DOMException('The fetch took too long', 'TimeoutError'));
     }, FETCH_LIMIT_MILLISECONDS);
     try {
-      return await work(AbortSignal.any([shutdown.signal, limit.signal]));
+      return await work(AbortSignal.any([shutdown.signal, lossSignal, limit.signal]));
     } finally {
       clearTimeout(timer);
     }
@@ -226,14 +257,12 @@ export const createCopies: CreateCopies = (dependencies) => {
     if (copy?.commit === commit) {
       store.markChecked(copy);
       store.markUsed(copy);
-      return answerWith(copy);
+      return answerWith(copy, repo);
     }
 
-    const askedAt = now();
-    const order = { repo, login, branch, commit, known };
-    const fetched = await inTurn(() => fetchAtTurn(order, askedAt));
+    const fetched = await sharedTurn({ repo, login, branch, commit, known });
     if (known.removal !== undefined) return answerAccessGone(known.removal);
-    return 'refusal' in fetched ? fetched : answerWith(fetched);
+    return 'refusal' in fetched ? fetched : answerWith(fetched, repo);
   }
 
   return {
@@ -250,7 +279,7 @@ export const createCopies: CreateCopies = (dependencies) => {
       const copy = store.current(repo.repo, branch);
       if (copy === undefined || !isFresh(copy)) return openChecked(repo, login, branch);
       store.markUsed(copy);
-      return answerWith(copy);
+      return answerWith(copy, repo);
     },
 
     cleanUp: () => store.cleanUp(),
@@ -267,6 +296,10 @@ async function answerAccessGone(removal: Promise<void>): Promise<Answer> {
   return refusal('access_gone');
 }
 
+function newKnownRepo(): KnownRepo {
+  return { folders: [], loss: new AbortController(), turns: new Map() };
+}
+
 function repoPath({ repo }: Repo): string {
   return `/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
 }
@@ -279,21 +312,24 @@ function readSize(tree: unknown): RepoSize | undefined {
   const rows = ownMember(tree, 'tree');
   if (!Array.isArray(rows)) return undefined;
   let sizeBytes = 0;
+  let fileCount = 0;
   for (const row of rows) {
     const size = ownMember(row, 'size');
+    const isFile = ownMember(row, 'type') === 'blob';
+    if (isFile) fileCount += 1;
     // Only a folder and a submodule have none.
-    if (size === undefined && ownMember(row, 'type') !== 'blob') continue;
+    if (size === undefined && !isFile) continue;
     if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return undefined;
     sizeBytes += size;
   }
-  // Folders and submodules count too, as they do when the copy is written.
-  return { sizeBytes, fileCount: rows.length };
+  return { sizeBytes, fileCount, entryCount: rows.length };
 }
 
-function answerWith(copy: Copy): Answer {
+/** The account is that of the repo now: it can change while the copy stays. */
+function answerWith(copy: Copy, { account }: Repo): Answer {
   return {
     ok: true,
-    account: copy.account,
+    account,
     repo: copy.repo,
     branch: copy.branch,
     commit: copy.commit,

@@ -11,6 +11,9 @@ const IN_USE_MILLISECONDS = 60 * 60 * 1000;
 // A repo nobody asked about for two weeks is fetched again when it is needed.
 const UNUSED_MILLISECONDS = 14 * 24 * 60 * 60 * 1000;
 
+// The disk gives out whole blocks, so a file of one byte takes as much.
+const BLOCK_BYTES = 4_096;
+
 const RANDOM_NAME = /^[0-9a-f]{32}$/;
 
 // Only the helper reads the stores. The copies are also read by its group.
@@ -129,12 +132,12 @@ export const createCopyStore: CreateCopyStore = ({ stateDirectory, copiesDirecto
       removable.sort((one, other) => one.usedAt.getTime() - other.usedAt.getTime());
 
       let bytesAfter = bytesNeeded;
-      for (const copy of copies) bytesAfter += copy.sizeBytes;
+      for (const copy of copies) bytesAfter += roomFor(copy);
       const foldersToRemove: string[] = [];
       for (const copy of removable) {
         if (bytesAfter <= limitBytes) break;
         foldersToRemove.push(copy.folder);
-        bytesAfter -= copy.sizeBytes;
+        bytesAfter -= roomFor(copy);
       }
 
       // Removing some of them would cost their next fetch and still make too little room.
@@ -144,6 +147,11 @@ export const createCopyStore: CreateCopyStore = ({ stateDirectory, copiesDirecto
     },
   };
 };
+
+/** The bytes that the files of a copy count for in the limit of all copies. */
+export function roomFor({ sizeBytes, fileCount }: Pick<Copy, 'sizeBytes' | 'fileCount'>): number {
+  return sizeBytes + fileCount * BLOCK_BYTES;
+}
 
 /** GitHub takes the name of a repo in any case. The name of a branch it does not. */
 function isSameRepo(one: string, other: string): boolean {
