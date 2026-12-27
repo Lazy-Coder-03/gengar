@@ -183,6 +183,7 @@ type KeptOutsideVisits = {
 type FilePlaces = Map<string, number>;
 
 // Messages now known to be in the chat, and what the box may still hold of them.
+// The ids of a whole chat stand in its order.
 type Arrived = { sendIds: Set<string | null>; files: SentFile[]; tried: TriedText[] };
 
 type Screen = {
@@ -736,7 +737,7 @@ function createChatVisit(
     const draftBefore = draft;
     const hasArrived =
       withoutArrived(draft, arrived.sendIds) !== draft ||
-      arrived.tried.some((tried) => withoutWordsOf(draft, tried) !== draft);
+      arrived.tried.some((tried) => withoutWordsOf(draft, tried, arrived.sendIds) !== draft);
     forgetArrived(arrived);
     const hasDraftShrunk = draft !== draftBefore;
     if (hasArrived) tellMessageArrived();
@@ -1787,7 +1788,7 @@ function createChatVisit(
     // Words tried with other files may have arrived with those, and would be stored twice too. One
     // without a choice was refused.
     const triedWithOtherFiles = [...triedMessages.values()].filter(
-      (tried) => tried.choice && withoutWordsOf(sentDraft, tried) !== sentDraft,
+      (tried) => tried.choice && withoutWordsOf(sentDraft, tried, new Set()) !== sentDraft,
     );
     if (sentDraft.parts || triedWithOtherFiles.length > 0) {
       const read = await api.readChat(chatId);
@@ -1883,10 +1884,13 @@ function createChatVisit(
   /** Another tab may have changed the draft meanwhile, also when the browser did not tell. */
   function putBackInBox(sendId: string) {
     const stored = drafts.read(draftKey);
+    // Another tab has seen the message in the chat, and put it back since.
+    if (putBackIds(stored).includes(sendId)) {
+      takeDraftOver(stored);
+      return;
+    }
     if (sameMessage(stored, draft)) {
-      // Another tab has seen the message in the chat, and put it back since.
-      const isPutBack = stored.putBackFrom === sendId;
-      if (isPutBack || stored.chatId !== draft.chatId) takeDraftOver(stored);
+      if (stored.chatId !== draft.chatId) takeDraftOver(stored);
       else if (draft.choice && !stored.choice) {
         saveDraft(draft);
         keepChoiceInMadeChat(sendId, draft.choice);
@@ -2250,7 +2254,7 @@ function holdsMessage(draft: Draft, sendId: string) {
  */
 function withoutSent(draft: Draft, { sendIds, files, tried }: Arrived) {
   let left = withoutFiles(withoutArrived(draft, sendIds), files);
-  for (const message of tried) left = withoutWordsOf(left, message);
+  for (const message of tried) left = withoutWordsOf(left, message, sendIds);
   return left;
 }
 
@@ -2262,21 +2266,32 @@ function withoutFiles(draft: Draft, files: SentFile[] = []) {
 
 /**
  * Takes out the words of a message that was tried with other files: one of them was removed since,
- * or another added. Words put back from that very message stay. The draft itself comes back when it
- * holds no such words.
+ * or another added. Words put back from that message, or from one below it in the chat, stay. The
+ * draft itself comes back when it holds no such words.
  */
-function withoutWordsOf(draft: Draft, tried: TriedText): Draft {
+function withoutWordsOf(draft: Draft, tried: TriedText, inChat: Arrived['sendIds']): Draft {
   if (draft.sendId === tried.sendId) return draft;
   // A part of files alone gives the whole draft the same words as the part that was put back.
-  const isPutBack = putBackIds(draft).includes(tried.sendId);
+  const isPutBack = isPutBackSince(draft, tried.sendId, inChat);
   if (!isPutBack && isTriedWithOtherFiles(draft, tried)) return withoutWords(draft);
   const parts = draft.parts ?? [];
-  const left = parts.map((part) => withoutWordsOf(part, tried));
+  const left = parts.map((part) => withoutWordsOf(part, tried, inChat));
   if (left.every((part, index) => part === parts[index])) return draft;
 
   let joined: Draft = { text: '' };
   for (const part of left) joined = joinDrafts(joined, part);
   return holdsNothing(joined) ? joined : { ...joined, chatId: draft.chatId };
+}
+
+/**
+ * What was put back twice names the second message only. The first one stands above that in the
+ * chat, and a tab may find it only now.
+ */
+function isPutBackSince(draft: Draft, sendId: string, inChat: Arrived['sendIds']) {
+  const order = [...inChat];
+  return putBackIds(draft).some(
+    (putBackFrom) => putBackFrom === sendId || order.indexOf(sendId) < order.indexOf(putBackFrom),
+  );
 }
 
 /** The messages in the chat that the draft or its parts were put back from. */
