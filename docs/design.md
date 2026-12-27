@@ -169,7 +169,7 @@ Gengar works like Claude Code's auto mode, using the Agent SDK's own `auto` perm
 - The explanation is written by a separate small model call that sees only the command, not the chat. A web page or message that tricks the agent can't also write a comforting explanation. For commands that run by themselves it is written when the step is opened, to save credit. For a card it is there before the buttons.
 - **Gengar has sudo through a small root helper, not free sudo.** The `gengar` Linux user has no sudo rights itself. The helper runs a short fixed list of read-only commands at once (service status, logs, disk). Everything else needs an approval made by a tap in the page, valid for that exact command, once, for 5 minutes.
 - Protected services (cloudflared, tailscale, n8n and Docker, whatsapp-connect-mcp, mac-alert-receiver) always need a tap and show a warning.
-- "Always allow this" can be set for a non-sudo command from its card, and undone in settings. It is never offered for sudo.
+- "Always allow this" can be set from its card for a command that uses no sudo and touches no protected service, and is undone under Always allowed commands, below the chat list. It is never offered for sudo.
 - Every command, its explanation, the decision and the result are saved in Postgres.
 - Coding sessions have no sudo: they run as `gengar-agent` (see above), started with `no-new-privileges` as a second lock.
 

@@ -68,7 +68,7 @@ type HostProps = {
 };
 
 function Host({ api, isReloading = false, isOpen = true, onBack, onDrawn }: HostProps) {
-  const list = useAlwaysAllowedCommands({ api, onLoginEnded: () => {} });
+  const list = useAlwaysAllowedCommands({ api, onLoginEnded: () => {}, onGone: () => {} });
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => onDrawn(list));
   if (!isOpen) return null;
@@ -134,6 +134,9 @@ function passThePause() {
   paint();
   pass(PAUSE_MILLISECONDS);
 }
+
+const NONE_YET =
+  'No command is always allowed. You can choose it on the card of a waiting command.';
 
 /** The view with these entries, long enough after they came for a press to count. */
 async function setUpWith(...entries: AlwaysAllowedCommand[]) {
@@ -261,8 +264,32 @@ test('a slow load shows the skeleton rows', async () => {
 test('the empty list says so', async () => {
   await setUpWith();
   const heading = screen.getByRole('heading', { level: 2 });
-  expect(heading.nextElementSibling?.textContent).toBe('No command is always allowed.');
+  expect(heading.nextElementSibling?.textContent).toBe(NONE_YET);
   expect(screen.queryByRole('list')).toBeNull();
+});
+
+test('an empty list that is read again says nothing until the answer', async () => {
+  const { container, read, answerRead } = await setUpWith();
+  read();
+  expect(screen.queryByText(INTRODUCTION)).toBeNull();
+  expect(screen.queryByText(NONE_YET)).toBeNull();
+  pass(300);
+  expect(skeletonRows(container)).toBe(5);
+  read();
+  expect(screen.queryByText(INTRODUCTION)).toBeNull();
+  await answerRead(2, listOf(newest));
+  expect(screen.getByText(INTRODUCTION)).toBeDefined();
+});
+
+test('a list emptied while it is read says nothing, and after a failed read it is not known', async () => {
+  const { read, answerRead, answerRemoval } = await setUpWith(newest);
+  fireEvent.click(button('Remove rm three.txt'));
+  read();
+  await answerRemoval(0, done);
+  expect(screen.queryByText(INTRODUCTION)).toBeNull();
+  await answerRead(1, noConnection);
+  read();
+  expect(screen.getByText(INTRODUCTION)).toBeDefined();
 });
 
 test('a list that did not load can be tried again', async () => {
@@ -498,4 +525,9 @@ test('a held Enter removes one entry', async () => {
   expect(fireEvent.keyDown(remove, { key: 'Enter' })).toBe(true);
   expect(fireEvent.keyDown(remove, { key: 'Enter', repeat: true })).toBe(false);
   expect(fireEvent.keyDown(button('Back'), { key: 'Enter', repeat: true })).toBe(false);
+});
+
+test('the empty list says how to fill it', async () => {
+  await setUpWith();
+  expect(screen.getByText(NONE_YET)).toBeDefined();
 });

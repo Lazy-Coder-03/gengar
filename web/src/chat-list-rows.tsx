@@ -35,9 +35,46 @@ export function shownDate(createdAt: string): string {
 // As long as the motion token `feedback`.
 const ROW_CLOSES_MILLISECONDS = 180;
 
+// A quick load passes without a flash of grey blocks.
+export function SkeletonRows() {
+  const [isSlow, setIsSlow] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setIsSlow(true), 300);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (!isSlow) return null;
+  return (
+    <ul className="chat-list-rows" aria-hidden="true">
+      {[1, 2, 3, 4, 5].map((row) => (
+        <li key={row} className="chat-list-skeleton-row">
+          <span className="skeleton chat-list-skeleton" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type LoadFailureProps = { sentence: string; onRetry(): void };
+
+export function LoadFailure({ sentence, onRetry }: LoadFailureProps) {
+  return (
+    <div className="chat-list-failure">
+      <p className="chat-list-failure-line" role="alert">
+        <AlertMark />
+        <span>{sentence}</span>
+      </p>
+      <button type="button" className="quiet-button" onClick={onRetry}>
+        Try again
+      </button>
+    </div>
+  );
+}
+
 const OPPOSITE = { archive: 'put-back', 'put-back': 'archive' } as const;
 
-// The button that a list keeps at its top: New chat, or Back in the Archived view.
+// The button that a list keeps at its top: New chat, or Back in another view.
 function topButtonOf(list: Element | null) {
   return list?.querySelector<HTMLElement>('.chat-list-new, .chat-list-back');
 }

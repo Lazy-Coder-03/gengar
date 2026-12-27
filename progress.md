@@ -34,6 +34,15 @@ working session or idleflow run.
 
 <!-- progress start -->
 
+## 2026-12-26 — The strip for waiting commands, Always allow, and the list of always allowed commands (run 20261225-210015-always-allow, Lazy-Coder-03)
+
+- Landed on `step-2/always-allow`, five tasks merged on that branch: the chat read and the decided card's line (`web/src/use-chat.ts`, `web/src/command-card-state.ts`, `server/src/store.ts`); the strip for a waiting command with Show waiting command and Go to latest (`web/src/waiting-strip.tsx`, `web/src/message-list.tsx`); the list of always allowed commands (`web/src/always-allowed-commands.tsx`, `web/src/use-always-allowed-commands.ts`); its way in from the chat list's foot (`web/src/chat-list.tsx`); Always allow on a waiting card in two presses (`web/src/decision-buttons.tsx`, `web/src/command-card.tsx`).
+- Checked: `npm run check` passes with 4,339 tests. All nine browser spec files pass in Chrome; one spec that stopped the clock before the list was painted was fixed, and 80 of 80 runs pass.
+- Not tried: a real phone, a real screen reader, Safari, Firefox, an Always allow from the page against the real server. One UI check was never seen rendered (a real finger on a real phone), so the UI is not reviewed by eye for it.
+- Not live: pull requests #184 to #196 stand on `main`, none merged; GitHub starts no job (#143). Ticked: nothing.
+- Left open: findings on #194 to #196 (waiting for review); #192.
+- Next: #194 to #196; #192; the leftovers of this run; #97 after #96 merges; then #116.
+
 ## 2026-12-25 — Step lines and markers in a reply (run 20261225-102548-step-lines, Lazy-Coder-03)
 
 - Landed on `step-2/step-lines`, six pull requests against `main` (#171, #173, #175, #176, #177, #178), none merged: a reply shows its steps as lines between its text and its cards (`web/src/reply.tsx`, `web/src/step-line.tsx`); a press opens a line to its input, result and explanation (`web/src/step-details.tsx`, `web/src/text-block.tsx`); markers for a clear or a compaction (`web/src/marker.tsx`); browser tests in `browser-tests/step-lines.spec.ts`.

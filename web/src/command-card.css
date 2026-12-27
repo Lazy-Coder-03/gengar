@@ -55,6 +55,11 @@
   font-weight: 500;
 }
 
+/* The mark beside the words starts higher than they do, by a height that depends on the font. */
+.command-card-notice [data-start] {
+  scroll-margin-top: var(--space-8);
+}
+
 /* At its full height from the first frame, so nothing slides. */
 .command-card-notice {
   animation: command-card-fade var(--motion-feedback);
@@ -75,6 +80,46 @@
 /* With the gap 16 px, so that they stand apart from what is read. */
 .command-card > .decision-buttons {
   margin-top: var(--space-4);
+}
+
+/* In the same place. */
+.command-card > .always-allow-step {
+  margin-top: var(--space-4);
+}
+
+/* Its words stand at the left edge of the column. */
+.command-card-always {
+  min-height: 44px;
+  /* On a narrow phone its words take two lines, so that Always allow, 135 px wide at the right end,
+     does not come under the same finger. With large text both need the whole width. */
+  max-width: max(calc(100% - 8rem), 9rem);
+  margin-left: calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .command-card-always:hover {
+    background: var(--color-selected);
+  }
+}
+
+.command-card-always:active {
+  background: var(--color-line);
+}
+
+/* Inside, since the button reaches to the frame of the card. */
+.command-card-always:focus-visible {
+  outline-offset: -2px;
 }
 
 /* On the frame of the card, also of a decided one: a ring inside it would be a second frame, close to

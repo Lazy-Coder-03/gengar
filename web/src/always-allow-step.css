@@ -1,0 +1,40 @@
+/* A slide would carry the buttons under a finger, so the step fades in where it stands. */
+.always-allow-step {
+  scroll-margin-bottom: var(--space-12);
+  animation: always-allow-step-fade var(--motion-feedback);
+}
+
+@keyframes always-allow-step-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* At least as high as Deny and Allow with the row under them, so that Always allow stands below the
+   place of the press that opened the step. */
+.always-allow-step-texts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-height: calc(3rem + var(--space-8) + max(44px, 3rem));
+}
+
+.always-allow-step-texts > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.always-allow-step-undo {
+  color: var(--color-text-muted);
+}
+
+.always-allow-step .decision-buttons {
+  margin-top: var(--space-16);
+}
+
+/* The one decision button that is wider than its least width. It stays at the right end also where it
+   drops below Cancel. */
+.always-allow-step .decision-buttons-button[data-decision="allow"] {
+  margin-left: auto;
+  padding: 0 var(--space-16);
+}
