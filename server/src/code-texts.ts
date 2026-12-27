@@ -5,6 +5,8 @@
 const ROW_VALUE_CHARACTERS_LIMIT = 300;
 // The longest joined character that a cut leaves whole. Accents without end can be put on one letter.
 const JOINED_CHARACTER_LIMIT = 40;
+// The code helper gives far fewer. A faulty one could give so many that they fill the memory.
+const ROWS_LIMIT = 5_000;
 const COMMENTS_PER_PAGE = 30;
 // The code helper takes no page after this one.
 const LAST_PAGE_TO_ASK = 100;
@@ -13,6 +15,15 @@ const TEXT_LINE_START = '\n  ';
 const CUT_MARK = `${TEXT_LINE_START}[cut]`;
 const JOINED_CHARACTERS = new Intl.Segmenter();
 const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
+
+// These hold characters that are not seen by themselves: the flag of Scotland, a key such as 1 in a
+// box, and emoji with a skin tone, a form or others joined to them.
+const EMOJI =
+  /\p{RGI_Emoji_Tag_Sequence}|\p{Emoji_Keycap_Sequence}|\p{ExtPict}[\ufe0e\ufe0f\p{EMod}]?(?:\u200d\p{ExtPict}[\ufe0e\ufe0f\p{EMod}]?)*/v;
+// U+2800 and U+1D159 are drawn as nothing, though they count as symbols.
+const UNSEEN = /[[\p{Cc}\p{Cf}\p{DI}\u2800\u{1d159}]--[\t\n\v\f\r\u0085]]+/v;
+const EMOJI_OR_UNSEEN = new RegExp(`(${EMOJI.source})|${UNSEEN.source}`, 'gv');
+const UNSEEN_MARK = '[unseen]';
 
 const REPO_NAME = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 const BRANCH_NAME = /^[\w./-]{1,255}$/;
@@ -46,7 +57,8 @@ type Members = Record<string, unknown>;
 /** `text` starts with a line break, or is empty. */
 type Row = { line: string; text: string };
 
-type Section = { title: string; rows: Row[]; hasPatches?: boolean };
+/** `count` is how many rows were given, also when `rows` has fewer. */
+type Section = { title: string; count: number; rows: Row[]; hasPatches?: boolean };
 
 /** `notes` are never left out for length. */
 type Content = { notes: string[]; sections: Section[] };
@@ -65,9 +77,7 @@ export function textOf(
 ): string {
   const { notes, sections } = contentOf(operation, answer, asked);
   const head = [firstLine(operation, answer, asked), ...notes];
-  const longestTitles = sections.map((section) =>
-    titleLine(section, section.rows.length, section.rows.length),
-  );
+  const longestTitles = sections.map((section) => titleLine(section, section.count, section.count));
   const room = limitCharacters - [...head, ...longestTitles].join('\n').length;
   const lines = fitSections(sections, Math.max(0, room)).flatMap(sectionLines);
   // Half a character, given or left by a cut, would make the whole request to the model invalid.
@@ -169,7 +179,9 @@ function accountStates(accounts: unknown): { account: string; state: string }[] 
 function firstLine(operation: CodeOperation, answer: Members, asked: Asked): string {
   const parts = [`Answer of \`${operation}\``];
   const repo = nameIn(REPO_NAME, answer.repo, asked.repo);
-  const branch = nameIn(BRANCH_NAME, answer.branch, asked.branch);
+  // Whoever opens a pull request from a fork names its branch, so that name is no part of this line.
+  const isPullRequest = operation === 'pull_request';
+  const branch = isPullRequest ? undefined : nameIn(BRANCH_NAME, answer.branch, asked.branch);
   const commit = nameIn(COMMIT_NAME, answer.commit, asked.commit);
   const number = [answer.number, asked.number].find(isCount);
   if (repo !== undefined) parts.push(`repo ${repo}`);
@@ -226,12 +238,12 @@ function contentOf(operation: CodeOperation, answer: Members, asked: Asked): Con
     case 'pull_request':
       return {
         notes: [
-          `From branch ${shown(answer.branch)}, which can be a fork's, into ${shown(answer.into)}.`,
+          `From branch ${branchInNote(answer.branch)}, which can be a fork's, into ${branchInNote(answer.into)}.`,
           commentsNote(answer),
           moreFilesNote(answer),
         ],
         sections: [
-          section('Pull request', [answer], issueWithBodyRow),
+          section('Pull request', [answer], pullRequestRow),
           commentsSection(answer),
           filesSection(answer),
         ],
@@ -320,8 +332,11 @@ function commentsNote({ commentCount, commentsPage: page, comments }: Members): 
 }
 
 function section(title: string, rows: unknown, toRow: (members: Members) => Row): Section {
-  if (!Array.isArray(rows)) return { title: `${title}, in a form that cannot be read`, rows: [] };
-  return { title, rows: rows.map((row) => toRow(membersOf(row))) };
+  if (!Array.isArray(rows)) {
+    return { title: `${title}, in a form that cannot be read`, count: 0, rows: [] };
+  }
+  const firstRows = rows.slice(0, ROWS_LIMIT);
+  return { title, count: rows.length, rows: firstRows.map((row) => toRow(membersOf(row))) };
 }
 
 function filesSection(answer: Members): Section {
@@ -355,17 +370,42 @@ function branchRow({ name, commit }: Members): Row {
   return { line: `- ${shown(name)}, commit ${shown(commit)}`, text: '' };
 }
 
-function commitRow({ commit, author, date, message }: Members): Row {
-  return rowWithText(`- ${shown(commit)} by ${shown(author)}, ${shown(date)}`, message);
+/** A note is the server's own line, so only a plain name may stand in it. */
+function branchInNote(name: unknown): string {
+  if (isBranchName(name)) return quoted(name);
+  if (typeof name !== 'string' || name === '') return NOT_GIVEN;
+  return '(a name with other characters, in the row of the pull request)';
 }
 
-function issueRow({ number, title, state, author, updatedAt }: Members): Row {
-  const about = `${shown(state)}, by ${shown(author)}, updated ${shown(updatedAt)}`;
-  return { line: `- ${shown(number)} (${about}): ${shown(title)}`, text: '' };
+function isBranchName(name: unknown): boolean {
+  return nameIn(BRANCH_NAME, name) !== undefined;
+}
+
+function commitRow({ commit, author, date, message }: Members): Row {
+  return rowWithText(`- ${shown(commit)} by ${quoted(author)}, ${shown(date)}`, message);
+}
+
+function issueRow(issue: Members): Row {
+  return { line: issueLine(issue), text: '' };
 }
 
 function issueWithBodyRow(issue: Members): Row {
-  return rowWithText(issueRow(issue).line, issue.body);
+  return rowWithText(issueLine(issue), issue.body);
+}
+
+function pullRequestRow(pullRequest: Members): Row {
+  const { branch, into, body } = pullRequest;
+  const otherNames: string[] = [];
+  if (!isBranchName(branch)) otherNames.push(`from branch ${quoted(branch)}`);
+  if (!isBranchName(into)) otherNames.push(`into branch ${quoted(into)}`);
+  return rowWithText(issueLine(pullRequest, otherNames), body);
+}
+
+/** The title comes last, because it can hold anything. */
+function issueLine(issue: Members, more: string[] = []): string {
+  const { number, title, state, author, updatedAt } = issue;
+  const about = [shown(state), `by ${shown(author)}`, `updated ${shown(updatedAt)}`, ...more];
+  return `- ${shown(number)} (${about.join(', ')}): ${shown(title)}`;
 }
 
 function commentRow({ author, date, body }: Members): Row {
@@ -379,24 +419,24 @@ function reviewRow({ author, date, verdict, body }: Members): Row {
 function lineRow({ author, date, path, line, body }: Members): Row {
   // 0 is a comment on a whole file or on code that has changed since.
   const place = line === 0 ? 'no line now' : `line ${shown(line)}`;
-  const about = `${shown(path)}, ${place}${pathWarning(path)}`;
+  const about = `${quoted(path)}, ${place}${pathWarning(path)}`;
   return rowWithText(`- ${shown(author)}, ${shown(date)}, ${about}`, body);
 }
 
 function fileRow({ path, status, additions, deletions, patch }: Members): Row {
   const change = `${shown(status)}, +${shown(additions)} -${shown(deletions)}`;
-  return rowWithText(`- ${shown(path)} (${change}${pathWarning(path)})`, patch, 'patch');
+  return rowWithText(`- ${quoted(path)} (${change}${pathWarning(path)})`, patch, 'patch');
 }
 
 /** Stands after the path, because a path can hold the same words but cannot take these away. */
 function pathWarning(path: unknown): string {
-  return shown(path) === path ? '' : ', path not exact';
+  return quoted(path) === `\`${path}\`` ? '' : ', path not exact';
 }
 
 function rowWithText(line: string, text: unknown, kind = 'text'): Row {
   if (typeof text !== 'string' || text === '')
     return { line: `${line}, no ${kind} given`, text: '' };
-  const lines = text.split(LINE_BREAK);
+  const lines = withUnseenMarked(text).split(LINE_BREAK);
   return { line, text: lines.map((part) => TEXT_LINE_START + part).join('') };
 }
 
@@ -451,7 +491,7 @@ function shareRoom(rows: FittedRow[], roomForAll: number): number {
 
 function sectionLines({ section, rows }: FittedSection): string[] {
   const cutCount = rows.filter(({ text, room }) => text.length > room).length;
-  const title = titleLine(section, section.rows.length - rows.length, cutCount);
+  const title = titleLine(section, section.count - rows.length, cutCount);
   return [title, ...rows.map((row) => row.line + shownText(row))];
 }
 
@@ -460,8 +500,8 @@ function shownText({ text, room }: FittedRow): string {
   return text.slice(0, room - CUT_MARK.length) + CUT_MARK;
 }
 
-function titleLine({ title, rows, hasPatches }: Section, leftOut: number, cut: number): string {
-  const counts = [String(rows.length)];
+function titleLine({ title, count, hasPatches }: Section, leftOut: number, cut: number): string {
+  const counts = [String(count)];
   if (leftOut > 0) counts.push(`${leftOut} left out for length`);
   if (cut > 0) counts.push(`${cut} with a cut ${hasPatches ? 'patch' : 'text'}`);
   return `${title} (${counts.join(', ')}):`;
@@ -471,11 +511,22 @@ function membersOf(value: unknown): Members {
   return typeof value === 'object' && value !== null ? (value as Members) : {};
 }
 
+/** The backticks show where the value ends, so it cannot imitate what stands after it. */
+function quoted(value: unknown): string {
+  if (typeof value !== 'string' || value === '') return shown(value);
+  return `\`${shown(value).replaceAll('`', "'")}\``;
+}
+
+/** What a person cannot see on GitHub, the model is told about and does not read. */
+function withUnseenMarked(text: string): string {
+  return text.replace(EMOJI_OR_UNSEEN, (_found, emoji?: string) => emoji ?? UNSEEN_MARK);
+}
+
 /** Always one line, so that no value looks like a row or a note of its own. */
 function shown(value: unknown): string {
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (typeof value !== 'string') return NOT_GIVEN;
-  const line = value
+  const line = withUnseenMarked(value)
     .replace(/[\s\p{Cc}]+/gu, ' ')
     .trim()
     .toWellFormed();
