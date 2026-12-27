@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import { createServer as createSocketServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createCodeHelperClient } from './code-helper-client.ts';
@@ -69,15 +69,32 @@ async function reasonForAway(operation = 'repos'): Promise<string> {
 test('posts one JSON object and gives the answer', async () => {
   const requests: unknown[] = [];
   await startHelper(async (request, response) => {
-    requests.push({ method: request.method, url: request.url, body: await text(request) });
+    const { method, url, headers } = request;
+    requests.push({ method, url, connection: headers.connection, body: await text(request) });
     response.end('{"ok":true,"branches":["main","größe"],"hasMore":false}');
   });
   const answer = await createClient().ask('branches', { repo: 'example-owner/notes', page: 2 });
   expect(answer).toEqual({ ok: true, branches: ['main', 'größe'], hasMore: false });
   expect(requests).toEqual([
-    { method: 'POST', url: '/branches', body: '{"repo":"example-owner/notes","page":2}' },
+    {
+      method: 'POST',
+      url: '/branches',
+      connection: 'close',
+      body: '{"repo":"example-owner/notes","page":2}',
+    },
   ]);
   expect(log).not.toHaveBeenCalled();
+});
+
+test('keeps a character whose bytes come in two pieces', async () => {
+  const bytes = Buffer.from('{"ok":true,"text":"ö"}');
+  const middle = bytes.indexOf('ö') + 1;
+  await startHelper((_request, response) => {
+    response.write(bytes.subarray(0, middle));
+    // Later, because pieces that come together are read as one.
+    setTimeout(() => response.end(bytes.subarray(middle)), 50);
+  });
+  expect(await createClient().ask('repos', {})).toEqual({ ok: true, text: 'ö' });
 });
 
 test('says that the helper is away when there is no socket', async () => {
@@ -90,16 +107,22 @@ test('says that the helper is away when the connection is refused', async () => 
   expect(await reasonForAway()).toBe('ECONNREFUSED');
 });
 
-test('says that the helper is away when the connection closes without an answer', async () => {
-  const closing = createSocketServer((connection) => {
-    connection.once('data', () => connection.end());
+test.each([
+  ['closes without an answer', ''],
+  [
+    'goes on after the headers with what is no HTTP',
+    'HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\nno length of a piece\r\n',
+  ],
+])('says that the helper is away when the connection %s', async (_name, sent) => {
+  const broken = createSocketServer((connection) => {
+    connection.once('data', () => connection.end(sent));
   }).listen(socketPath);
-  await once(closing, 'listening');
+  await once(broken, 'listening');
   try {
     expect(await reasonForAway()).toBe('ECONNRESET');
   } finally {
-    closing.close();
-    await once(closing, 'close');
+    broken.close();
+    await once(broken, 'close');
   }
 });
 
@@ -180,6 +203,8 @@ test.each([
   ['`ok`', '{"refusal":"busy","message":"text-of-the-answer"}'],
   ['the kind of a refusal', '{"ok":false,"message":"text-of-the-answer"}'],
   ['the sentence of a refusal', '{"ok":false,"refusal":"text-of-the-answer"}'],
+  ['a text as the kind', '{"ok":false,"refusal":7,"message":"text-of-the-answer"}'],
+  ['a text as the sentence', '{"ok":false,"refusal":"busy","message":["text-of-the-answer"]}'],
 ])('what an answer may hold: not one without %s', async (_name, body) => {
   await answerWith(body);
   expect(await reasonForAway()).toBe('an answer in another form');
@@ -207,6 +232,8 @@ test.each([
   7,
   '',
   'repos/example-owner/notes/0123',
+  // It leads into the copies from the folder the server runs in.
+  relative(process.cwd(), `${COPIES}/repos/example-owner/notes/0123`),
   '/etc',
   COPIES,
   `${COPIES}/repos`,
