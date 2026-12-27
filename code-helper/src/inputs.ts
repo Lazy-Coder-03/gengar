@@ -8,7 +8,10 @@ const CONTROL_CHARACTER = /\p{Cc}/u;
 
 // The largest number a signed 32-bit integer holds.
 const NUMBER_LIMIT = 2_147_483_647;
+// At 30 rows a page these are the newest 3,000 rows, more than a question needs.
 const PAGE_LIMIT = 100;
+// The path goes into the address of a request, where one character can take nine. Servers refuse an
+// address that is too long.
 const PATH_CHARACTERS_LIMIT = 1_000;
 
 const STATES = ['open', 'closed', 'all'] as const;
