@@ -2149,6 +2149,35 @@ test('words put back stay when they were sent and refused before', async () => {
   expect(other.now.text).toBe('Leeks?');
 });
 
+test('words put back stay when the tab that finds the first message brings another file', async () => {
+  const { waitingTab, other } = await putBackBesideWaitingTab();
+  await waitingTab.add('list-6.txt');
+  await getsThere('6');
+  await findFirstMessage('9');
+  expect(waitingTab.now.text).toBe('Leeks?');
+  expect(other.now.text).toBe('Leeks?');
+  expect(storedIds('9')?.toSorted()).toEqual(['6', '8']);
+});
+
+test.each(['as they are', 'changed and written again'])(
+  'words put back stay with a file added after a try, %s',
+  async (words) => {
+    const { other } = await putBackBesideWaitingTab();
+    await other.send();
+    await server.sendMessage.answer(refused(429, 'Too many requests'));
+    await other.add('list-6.txt');
+    await getsThere('6');
+    expect(createDrafts().read('9').parts).toHaveLength(2);
+    if (words === 'changed and written again') {
+      other.type('Leeks? And');
+      other.type('Leeks?');
+    }
+    await findFirstMessage('9');
+    expect(other.now.text).toBe('Leeks?');
+    expect(storedIds('9')).toEqual(['8', '6']);
+  },
+);
+
 test('the same words written after the box was emptied are no words put back', async () => {
   const { other } = await putBackBesideWaitingTab();
   await other.remove('list-5.txt');

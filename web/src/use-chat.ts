@@ -1379,7 +1379,7 @@ function createChatVisit(
     // The box is empty while its text stands in the chat, and the draft still holds that text.
     if (screen.phase === 'sending' || takeInIfGone()) return;
     // What is written in an emptied box is not what was put back there.
-    const putBackFrom = holdsNothing(draft) ? undefined : draft.putBackFrom;
+    const putBackFrom = holdsNothing(draft) ? undefined : putBackIds(draft)[0];
     saveDraft(asTried({ text, files: draft.files, chatId: draft.chatId, putBackFrom }));
     change({ text, notice: undefined });
   }
@@ -2268,8 +2268,10 @@ function withoutFiles(draft: Draft, files: SentFile[] = []) {
  * holds no such words.
  */
 function withoutWordsOf(draft: Draft, tried: TriedText): Draft {
-  if (draft.sendId === tried.sendId || draft.putBackFrom === tried.sendId) return draft;
-  if (isTriedWithOtherFiles(draft, tried)) return withoutWords(draft);
+  if (draft.sendId === tried.sendId) return draft;
+  // A part of files alone gives the whole draft the same words as the part that was put back.
+  const isPutBack = putBackIds(draft).includes(tried.sendId);
+  if (!isPutBack && isTriedWithOtherFiles(draft, tried)) return withoutWords(draft);
   const parts = draft.parts ?? [];
   const left = parts.map((part) => withoutWordsOf(part, tried));
   if (left.every((part, index) => part === parts[index])) return draft;
@@ -2277,6 +2279,12 @@ function withoutWordsOf(draft: Draft, tried: TriedText): Draft {
   let joined: Draft = { text: '' };
   for (const part of left) joined = joinDrafts(joined, part);
   return holdsNothing(joined) ? joined : { ...joined, chatId: draft.chatId };
+}
+
+/** The messages in the chat that the draft or its parts were put back from. */
+function putBackIds({ putBackFrom, parts = [] }: DraftPart): string[] {
+  const inParts = parts.flatMap(putBackIds);
+  return putBackFrom === undefined ? inParts : [putBackFrom, ...inParts];
 }
 
 function withoutWords({ files = [], chatId }: Draft): Draft {
