@@ -45,7 +45,7 @@ A line whose repo is in neither account has no effect, and nothing says so. Afte
 
 The code helper listens on the socket and nowhere else. It is ready when it has printed `code helper listening`. A caller that cannot connect yet tries again.
 
-At first only the code helper's own user can connect. Then the code helper gives the socket mode 660, empties the two folders below and prints its line; when one of these steps fails, the start fails. Anything already at the path stops the start with nothing removed.
+At first only the code helper's own user can connect: a new socket that its group may write to, or that others have any right to, stops the start. Then the code helper gives the socket mode 660, empties the two folders below and prints its line; when one of these steps fails, the start fails. Anything already at the path stops the start with nothing removed.
 
 `SIGTERM` and `SIGINT` stop the code helper: it ends a running git, closes every connection and removes the socket. That takes about 2 seconds at most. A code helper that is killed, or whose start fails after it listens, leaves the socket behind, and the next start fails until it is removed.
 
