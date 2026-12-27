@@ -75,7 +75,6 @@ function post(input: {
       signal,
     });
     asked.on('response', resolveResponse);
-    // It stays after the response, because an error without a listener would end the server.
     asked.on('error', reject);
     asked.end(JSON.stringify(body));
   });
