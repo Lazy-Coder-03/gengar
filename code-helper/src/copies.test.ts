@@ -561,12 +561,17 @@ test.each(['cleanUp', 'makeRoom', 'newFolder', 'newStoreFolder', 'add'] as const
 );
 
 test.each([
-  ['bytes', [600, 401], { sizeBytes: 1_001, fileCount: 2 }],
-  ['files', [1, 2, 3, 4, 5], { sizeBytes: 15, fileCount: 5 }],
-])('limits: a tree over the %s is refused, with nothing fetched', async (_, sizes, numbers) => {
+  ['bytes', [blob(600), blob(401)], { sizeBytes: 1_001, fileCount: 2 }],
+  [
+    'files',
+    [blob(1), blob(2), blob(3), { type: 'tree' }, { type: 'commit' }],
+    { sizeBytes: 6, fileCount: 5 },
+  ],
+])('limits: a tree over the %s is refused, with nothing fetched', async (_, tree, numbers) => {
   const old = await openCopy();
   time += HOUR;
-  setBranch(SECOND, { sizes });
+  setBranch(SECOND);
+  setTree(tree, { commit: SECOND });
   const answer = await copies.open(REPO);
   expectRefusal(answer, 'too_big');
   expect(answer).toMatchObject({ ...numbers, limitBytes: 1_000, limitFiles: 4 });
@@ -809,6 +814,20 @@ test('one at a time: two calls for one branch give one fetch and one folder', as
   await expectOnly([copy]);
 });
 
+test('one at a time: a call takes a copy of its commit that an earlier turn happened to fetch', async () => {
+  const write = holdWrite();
+  const first = copies.open(REPO);
+  await write.reached;
+  time += 1;
+  setBranch(SECOND);
+  const second = copies.open(REPO);
+  await settlePromises();
+  write.release();
+  expect(await first).toMatchObject({ commit: SECOND });
+  expect(await second).toStrictEqual(await first);
+  expect(orders).toHaveLength(1);
+});
+
 test('one at a time: an older answer of GitHub does not bring an older copy back', async () => {
   const gates = [holdWrite(), holdWrite(), holdWrite()];
   const opened = [copies.open(OTHER_REPO)];
@@ -821,7 +840,9 @@ test('one at a time: an older answer of GitHub does not bring an older copy back
   opened.push(copies.open(REPO, 'dev'), copies.open(REPO));
   await settlePromises();
   setBranch(SECOND);
-  for (const gate of gates) {
+  // The next fetch starts at the moment the calls asked, which is soon enough.
+  gates[0]?.release();
+  for (const gate of gates.slice(1)) {
     await gate.reached;
     time += 3 * MINUTE;
     gate.release();
@@ -831,7 +852,7 @@ test('one at a time: an older answer of GitHub does not bring an older copy back
   expect(orders).toHaveLength(3);
   expect(answers[3]).toStrictEqual(answers[1]);
   // It counts as used at the turn that found it.
-  expect(expectWhole(answers[3] as Answer).usedAt).toStrictEqual(new Date(START + 9 * MINUTE));
+  expect(expectWhole(answers[3] as Answer).usedAt).toStrictEqual(new Date(START + 6 * MINUTE));
 });
 
 test.each<[RefusalKind, Written]>([
