@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { runGit, startGit } from './git-runner.ts';
 import { readFullCommit } from './inputs.ts';
 import { errorKind } from './refusals.ts';
-import type { GitCall, LeftOut, WriteCopy } from './types.ts';
+import type { CopyLimits, GitCall, LeftOut, TooBigNumbers, WriteCopy } from './types.ts';
 
 // The group of the code helper's user may read a copy, and nothing in one can be run.
 const FOLDER_MODE = 0o750;
@@ -13,11 +13,13 @@ const FILE_MODE = 0o640;
 const MESSAGES_BYTES_LIMIT = 1_000_000;
 // The list is held in memory. One of 100,000 files with paths of 100 bytes takes 16,000,000.
 const LIST_BYTES_LIMIT = 50_000_000;
+// Linux takes no path of more than 4,096 bytes. A repo can nest its folders without end.
+const ROW_LENGTH_LIMIT = 5_000;
 
 // Git also knows protocols that run a program, such as `ext`.
 const PROTOCOLS = ['https:', 'http:', 'file:'];
 const BRANCH_IN_STORE = 'refs/copy/head';
-const LIST_ROW = /^(\d{6}) (?:blob|commit) ([0-9a-f]{40}) +(\d+|-)\t(.*)$/s;
+const LIST_ROW = /^(\d{6}) (?:blob|tree|commit) ([0-9a-f]{40}) +(\d+|-)\t(.*)$/s;
 
 type Order = Parameters<WriteCopy>[0];
 
@@ -25,30 +27,28 @@ type Order = Parameters<WriteCopy>[0];
 type Store = Pick<GitCall, 'gitFolder' | 'homeFolder' | 'settings' | 'signal'>;
 
 /** `path` is in the form `pathInCopy` gives. */
-type ListedFile = { objectId: string; sizeBytes: number; path: string };
+type ListedEntry =
+  | { kind: 'folder'; path: string }
+  | { kind: 'file'; path: string; objectId: string; sizeBytes: number };
 
-type FileList = { files: ListedFile[]; sizeBytes: number; leftOut: LeftOut };
+/** A folder stands before what is in it. */
+type RepoList = { entries: ListedEntry[]; fileCount: number; sizeBytes: number; leftOut: LeftOut };
+
+type StartedGit = { child: ReturnType<typeof startGit>; closed: Promise<unknown[]> };
 
 /**
  * Fetches one commit into a store and writes its files from there. It never lets git check the
  * files out: that would make links, and could run a filter or a hook.
  */
 export const writeCopy: WriteCopy = async (order) => {
-  const { limits } = order;
-  const limitNumbers = { limitBytes: limits.bytes, limitFiles: limits.files };
   try {
     const store = await makeStore(order);
     const commit = await fetchBranch(store, order);
+    const list = await listRepo(store, commit, order);
+    if ('refusal' in list) return list;
 
-    const list = await listFiles(store, commit, order.folder);
-    if (list === undefined) return { refusal: 'too_big', ...limitNumbers };
-    const { files, sizeBytes, leftOut } = list;
-    const fileCount = files.length;
-    if (sizeBytes > limits.bytes || fileCount > limits.files) {
-      return { refusal: 'too_big', sizeBytes, fileCount, ...limitNumbers };
-    }
-
-    await writeFolder(store, order.folder, files);
+    const { entries, fileCount, sizeBytes, leftOut } = list;
+    await writeFolder(store, order.folder, entries);
     return { commit, fileCount, sizeBytes, leftOut };
   } catch (error) {
     // Whatever failed, of git or of the disk, there is no copy and the caller is told only that.
@@ -106,36 +106,70 @@ async function runToSuccess(
   args: string[],
   failureCode: string,
 ): Promise<Buffer> {
-  const maximumOutputBytes = subcommand === 'ls-tree' ? LIST_BYTES_LIMIT : MESSAGES_BYTES_LIMIT;
+  const maximumOutputBytes = MESSAGES_BYTES_LIMIT;
   const result = await runGit({ ...store, subcommand, arguments: args, maximumOutputBytes });
   // What git printed stays out of the error: it can name a path or the URL.
   if (result.exitCode !== 0) throw errorWithCode('Git failed.', failureCode);
   return result.stdout;
 }
 
-/** Undefined when the list itself is too long to hold. */
-async function listFiles(
+/** Lists the commit, and ends git as soon as a limit is passed: a small repo can list without end. */
+async function listRepo(
   store: Store,
   commit: string,
-  folder: string,
-): Promise<FileList | undefined> {
-  let printed: Buffer;
+  { folder, limits }: Order,
+): Promise<RepoList | ({ refusal: 'too_big' } & TooBigNumbers)> {
+  const list: RepoList = {
+    entries: [],
+    fileCount: 0,
+    sizeBytes: 0,
+    leftOut: { links: 0, submodules: 0 },
+  };
+  // `-t` lists the folders too, also those that hold nothing.
+  const git = await startReading(store, 'ls-tree', ['-r', '-t', '-z', '--long', commit], '');
+  let listBytes = 0;
+  let unfinishedRow = '';
   try {
-    const args = ['-r', '-z', '--long', commit];
-    printed = await runToSuccess(store, 'ls-tree', args, 'GIT_LIST_FAILED');
-  } catch (error) {
-    if (errorKind(error) === 'GIT_OUTPUT_TOO_LARGE') return undefined;
-    throw error;
+    for await (const piece of git.child.stdout) {
+      // One character a byte, since a name need not be UTF-8. Each row ends with a NUL.
+      const rows = (unfinishedRow + piece.toString('latin1')).split('\0');
+      unfinishedRow = rows.pop() ?? '';
+      for (const row of rows) {
+        addRow(list, row, folder);
+        if (isOverLimit(list, limits)) return tooBig(list, limits);
+      }
+      if (unfinishedRow.length > ROW_LENGTH_LIMIT) throw brokenList();
+      listBytes += piece.length;
+      if (listBytes > LIST_BYTES_LIMIT) return tooBig(list, limits);
+    }
+  } finally {
+    await stopReading(git);
   }
-
-  const list: FileList = { files: [], sizeBytes: 0, leftOut: { links: 0, submodules: 0 } };
-  // One character a byte, since a name need not be UTF-8. Each row ends with a NUL.
-  const rows = printed.toString('latin1').split('\0').slice(0, -1);
-  for (const row of rows) addRow(list, row, folder);
+  await expectSuccess(git, store.signal);
+  if (unfinishedRow !== '') throw brokenList();
   return list;
 }
 
-function addRow(list: FileList, row: string, folder: string): void {
+function isOverLimit(list: RepoList, limits: CopyLimits): boolean {
+  return list.sizeBytes > limits.bytes || entryCount(list) > limits.files;
+}
+
+/** A folder takes room on the disk as a file does, and each row of the list takes time. */
+function entryCount({ entries, leftOut }: RepoList): number {
+  return entries.length + leftOut.links + leftOut.submodules;
+}
+
+function tooBig(list: RepoList, limits: CopyLimits): { refusal: 'too_big' } & TooBigNumbers {
+  return {
+    refusal: 'too_big',
+    sizeBytes: list.sizeBytes,
+    limitBytes: limits.bytes,
+    fileCount: entryCount(list),
+    limitFiles: limits.files,
+  };
+}
+
+function addRow(list: RepoList, row: string, folder: string): void {
   const [, mode, objectId = '', size, name = ''] = LIST_ROW.exec(row) ?? [];
   if (mode === '120000') {
     list.leftOut.links += 1;
@@ -146,19 +180,24 @@ function addRow(list: FileList, row: string, folder: string): void {
     return;
   }
 
-  const isFile = mode === '100644' || mode === '100755';
   const path = pathInCopy(folder, Buffer.from(name, 'latin1'));
-  if (!isFile || size === '-' || path === undefined) {
-    throw errorWithCode('The repo holds an entry that is not written.', 'ENTRY_REFUSED');
+  if (path === undefined) throw brokenList();
+  if (mode === '040000') {
+    list.entries.push({ kind: 'folder', path });
+    return;
   }
+
+  const isFile = mode === '100644' || mode === '100755';
+  if (!isFile || size === '-') throw brokenList();
   const sizeBytes = Number(size);
-  list.files.push({ objectId, sizeBytes, path });
+  list.entries.push({ kind: 'file', path, objectId, sizeBytes });
+  list.fileCount += 1;
   list.sizeBytes += sizeBytes;
 }
 
 /**
- * The whole path of a file of the repo, with one character for each byte, or undefined when no file
- * may be written there. `folder` is an absolute path without parts such as `..`.
+ * The whole path of a file or folder of the repo, with one character for each byte, or undefined when
+ * nothing may be written there. `folder` is an absolute path without parts such as `..`.
  */
 export function pathInCopy(folder: string, name: Buffer): string | undefined {
   const root = Buffer.from(folder).toString('latin1');
@@ -175,64 +214,77 @@ function isRefusedPart(part: string): boolean {
   return ['', '.', '..', '.git'].includes(part.toLowerCase());
 }
 
-/** Makes the folder with every file in it, or leaves none. */
-async function writeFolder(store: Store, folder: string, files: ListedFile[]): Promise<void> {
+/** Makes the folder with every entry in it, or leaves none. */
+async function writeFolder(store: Store, folder: string, entries: ListedEntry[]): Promise<void> {
   const firstMade = await mkdir(folder, { recursive: true, mode: FOLDER_MODE });
   // Somebody else's folder, so it is not removed either.
   if (firstMade === undefined) throw errorWithCode('The folder is there already.', 'FOLDER_EXISTS');
 
   try {
-    await writeFiles(store, folder, files);
+    await writeEntries(store, entries);
   } catch (error) {
     await removeFolder(folder);
     throw error;
   }
 }
 
-async function writeFiles(store: Store, folder: string, files: ListedFile[]): Promise<void> {
-  const git = startGit({ ...store, subcommand: 'cat-file', arguments: ['--batch'] });
-  const closed = once(git, 'close');
-  // Git did not start and can lack its pipes. This throws the error that says why.
-  if (git.pid === undefined) await closed;
+async function writeEntries(store: Store, entries: ListedEntry[]): Promise<void> {
+  // All folders come first: nobody reads what git prints while a folder is made.
+  for (const folder of entries.filter((entry) => entry.kind === 'folder')) {
+    store.signal.throwIfAborted();
+    await mkdir(Buffer.from(folder.path, 'latin1'), { mode: FOLDER_MODE });
+  }
 
-  // Git ended before it read every id. Its output then ends early too, and that fails the copy.
-  git.stdin.on('error', () => {});
-  git.stdin.end(files.map((file) => `${file.objectId}\n`).join(''));
-  git.stderr.resume();
-
+  const files = entries.filter((entry) => entry.kind === 'file');
+  const objectIds = files.map((file) => `${file.objectId}\n`).join('');
+  const git = await startReading(store, 'cat-file', ['--batch'], objectIds);
   try {
-    const output = createOutputReader(git.stdout);
-    const root = Buffer.from(folder).toString('latin1');
-    const madeFolders = new Set<string>();
+    const output = createOutputReader(git.child.stdout);
     for (const file of files) {
+      // The abort ends git, but what git printed before can hold many small files.
+      store.signal.throwIfAborted();
       await output.expectText(`${file.objectId} blob ${file.sizeBytes}\n`);
-      await makeFoldersOf(file.path, root, madeFolders);
       await writeFile(file.path, output.take(file.sizeBytes));
       await output.expectText('\n');
     }
     await output.expectEnd();
   } finally {
-    // After a failure git still has output to give. Without a reader it ends.
-    git.stdout.destroy();
-    await closed;
+    await stopReading(git);
   }
-
-  const [exitCode] = await closed;
-  if (exitCode !== 0) throw errorWithCode('Git failed.', 'GIT_CONTENT_FAILED');
-  // An abort can cut the output of a git that has exited well.
-  store.signal.throwIfAborted();
+  await expectSuccess(git, store.signal);
 }
 
-/** Makes the folders between `root` and the file. One that is there but not in `madeFolders` fails. */
-async function makeFoldersOf(path: string, root: string, madeFolders: Set<string>): Promise<void> {
-  const names = path.slice(root.length + 1).split('/');
-  let folder = root;
-  for (const name of names.slice(0, -1)) {
-    folder = `${folder}/${name}`;
-    if (madeFolders.has(folder)) continue;
-    await mkdir(Buffer.from(folder, 'latin1'), { mode: FOLDER_MODE });
-    madeFolders.add(folder);
-  }
+/** Starts git with `input`. The caller reads its output at once, since git's exit drops the unread. */
+async function startReading(
+  store: Store,
+  subcommand: string,
+  args: string[],
+  input: string,
+): Promise<StartedGit> {
+  const child = startGit({ ...store, subcommand, arguments: args });
+  const closed = once(child, 'close');
+  // Git did not start and can lack its pipes. This throws the error that says why.
+  if (child.pid === undefined) await closed;
+
+  // Git ended before it read all of the input. Its output then ends early, and that is noticed.
+  child.stdin.on('error', () => {});
+  child.stdin.end(input);
+  child.stderr.resume();
+  return { child, closed };
+}
+
+/** Waits for the end of git. A git that still has output to give ends for want of a reader. */
+async function stopReading({ child, closed }: StartedGit): Promise<void> {
+  child.stdout.destroy();
+  await closed;
+}
+
+/** Output that was read to its end is whole only after this. */
+async function expectSuccess({ closed }: StartedGit, signal: AbortSignal): Promise<void> {
+  const [exitCode] = await closed;
+  if (exitCode !== 0) throw errorWithCode('Git failed.', 'GIT_READ_FAILED');
+  // An abort can cut the output of a git that has exited well.
+  signal.throwIfAborted();
 }
 
 async function writeFile(path: string, content: AsyncIterable<Buffer>): Promise<void> {
@@ -276,6 +328,11 @@ function createOutputReader(output: AsyncIterable<Buffer>) {
   }
 
   return { take, expectText, expectEnd };
+}
+
+/** Git listed what no copy can hold, or not in the form that is read here. */
+function brokenList(): Error {
+  return errorWithCode('Git did not print a list that can be written.', 'GIT_LIST_BROKEN');
 }
 
 /** Git gave other contents than it listed, or not all of them. */

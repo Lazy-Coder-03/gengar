@@ -11,10 +11,11 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { open, rm } from 'node:fs/promises';
+import { mkdir, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { makeBareRepo, makeHangingRepo, releaseHangingRepo } from '../test/bare-repos.ts';
@@ -27,9 +28,9 @@ vi.mock('node:child_process', { spy: true });
 vi.mock('node:fs/promises', { spy: true });
 vi.mock('./git-runner.ts', { spy: true });
 
-const { runGit: realRunGit } =
+const { runGit: realRunGit, startGit: realStartGit } =
   await vi.importActual<typeof import('./git-runner.ts')>('./git-runner.ts');
-const { open: realOpen } =
+const { mkdir: realMkdir, open: realOpen } =
   await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
 
 const TOKEN = 'not_a_real_login_1';
@@ -58,6 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.mocked(mkdir).mockReset();
   vi.mocked(open).mockReset();
   vi.mocked(rm).mockReset();
   vi.mocked(runGit).mockReset();
@@ -112,16 +114,10 @@ function expectNothingLeft(): void {
   expect(readdirSync(state)).toEqual([]);
 }
 
-/** The next `ls-tree` lists these rows, whatever the repo holds. */
-function nextListIs(rows: string[]): void {
-  vi.mocked(runGit).mockImplementation(async (call) => {
-    if (call.subcommand !== 'ls-tree') return realRunGit(call);
-    return { exitCode: 0, stdout: Buffer.from(rows.map((row) => `${row}\0`).join('')), stderr: '' };
-  });
-}
+type StartedGit = ReturnType<typeof startGit>;
 
-/** The next `cat-file` prints what the test writes to the stream that this gives. */
-function nextContentsComeFrom(exitCode = 0): PassThrough {
+/** In place of this subcommand, git prints what the test writes to the stream that this gives. */
+function standInFor(subcommand: string, exitCode = 0): PassThrough {
   const stdout = new PassThrough();
   const child = Object.assign(new EventEmitter(), {
     // No process has this number.
@@ -131,8 +127,33 @@ function nextContentsComeFrom(exitCode = 0): PassThrough {
     stderr: new PassThrough(),
   });
   stdout.once('close', () => child.emit('close', exitCode));
-  vi.mocked(startGit).mockReturnValueOnce(child as unknown as ReturnType<typeof startGit>);
+  startsInstead(subcommand, () => child as unknown as StartedGit);
   return stdout;
+}
+
+function startsInstead(subcommand: string, start: () => StartedGit): void {
+  const before = vi.mocked(startGit).getMockImplementation() ?? realStartGit;
+  vi.mocked(startGit).mockImplementation((call) => {
+    return call.subcommand === subcommand ? start() : (before(call) as StartedGit);
+  });
+}
+
+/** Git lists these rows, whatever the repo holds. */
+function listIs(rows: string[]): void {
+  standInFor('ls-tree').end(rows.map((row) => `${row}\0`).join(''));
+}
+
+function fileRow(name: string, sizeBytes: number, id = '1'.repeat(40)): string {
+  return `100644 blob ${id} ${String(sizeBytes).padStart(7)}\t${name}`;
+}
+
+function folderRow(name: string): string {
+  return `040000 tree ${'1'.repeat(40)}       -\t${name}`;
+}
+
+function expectNoFileRead(): void {
+  const subcommands = vi.mocked(startGit).mock.calls.map(([call]) => call.subcommand);
+  expect(subcommands).not.toContain('cat-file');
 }
 
 test('a copy holds every file byte for byte, and the answer names its commit', async () => {
@@ -182,7 +203,7 @@ test('git gets fixed arguments, and only the protocol of the URL is allowed', as
       pathToFileURL(origin).href,
       '+refs/heads/main:refs/copy/head',
     ],
-    ['ls-tree', '-r', '-z', '--long', commit],
+    ['ls-tree', '-r', '-t', '-z', '--long', commit],
     ['cat-file', '--batch'],
   ]);
   for (const [call] of calls) expect(call.settings).toEqual({ 'protocol.file.allow': 'always' });
@@ -227,6 +248,18 @@ test('a hostile repo yields only plain files', async () => {
   const expected = Object.entries(files).map(([path, content]) => [path, plainFile(content)]);
   expect(writtenFiles()).toEqual(Object.fromEntries(expected));
   expect(existsSync(marker)).toBe(false);
+});
+
+test('contents that git prints before the slow making of a folder ends are not lost', async () => {
+  await makeBareRepo(origin, [{ path: 'src/a.txt', content: 'a\n' }]);
+  vi.mocked(mkdir).mockImplementation(async (...args) => {
+    // Longer than git takes to print this content and exit.
+    if (String(args[0]).endsWith('/src')) await setTimeout(300);
+    return realMkdir(...args);
+  });
+
+  expect(await write()).toMatchObject({ fileCount: 1 });
+  expect(writtenFiles()).toEqual({ 'src/a.txt': plainFile('a\n') });
 });
 
 describe('file names', () => {
@@ -287,69 +320,131 @@ describe('file names', () => {
     ]);
 
     expect(await write()).toEqual(FETCH_FAILED);
-    expect(startGit).not.toHaveBeenCalled();
+    expectNoFileRead();
     expectNothingLeft();
   });
 
   test.each([
-    ['a part git should have refused', `100644 blob ${'1'.repeat(40)}       2\t../escape`],
-    ['a kind of entry that is not known', `040000 tree ${'1'.repeat(40)}       -\tfolder`],
+    ['a part git should have refused', fileRow('../escape', 2)],
+    ['a folder part git should have refused', folderRow('a/.git')],
+    ['a kind of entry that is not known', `160001 commit ${'1'.repeat(40)}       -\tfolder`],
     ['a file without a size', `100644 blob ${'1'.repeat(40)}       -\ta.txt`],
     ['a row that is cut', '100644 blob 111'],
   ])('a list with %s is refused before a file is written', async (_what, row) => {
     await makeBareRepo(origin, [{ path: 'a.txt', content: 'a\n' }]);
-    nextListIs([row]);
+    listIs([row]);
 
     expect(await write()).toEqual(FETCH_FAILED);
-    expect(startGit).not.toHaveBeenCalled();
+    expectNoFileRead();
     expectNothingLeft();
   });
 });
 
 describe('limits', () => {
-  // 12 bytes in 2 files. The link is not in the copy and does not count.
-  beforeEach(async () => {
-    await makeBareRepo(origin, [
+  // 12 bytes, and 6 entries: 2 files, 2 folders, a link and a submodule.
+  async function makeRepoOfSix(): Promise<string> {
+    return makeBareRepo(origin, [
       { path: 'five', content: '12345' },
-      { path: 'seven', content: '1234567' },
+      { path: 'a/b/seven', content: '1234567' },
       { path: 'link', linkTo: 'five' },
+      { path: 'library', submoduleCommit: '1'.repeat(40) },
     ]);
-  });
+  }
 
   test('a repo at both limits is copied', async () => {
-    expect(await write({ limits: { bytes: 12, files: 2 } })).toMatchObject({
+    const commit = await makeRepoOfSix();
+
+    expect(await write({ limits: { bytes: 12, files: 6 } })).toStrictEqual({
+      commit,
       fileCount: 2,
       sizeBytes: 12,
+      leftOut: { links: 1, submodules: 1 },
     });
   });
 
-  test.each([
-    { bytes: 11, files: 2 },
-    { bytes: 12, files: 1 },
-  ])('a repo over a limit of $bytes bytes and $files files is refused', async (limits) => {
-    expect(await write({ limits })).toStrictEqual({
+  test('a repo with more bytes than allowed is refused', async () => {
+    await makeRepoOfSix();
+
+    expect(await write({ limits: { bytes: 11, files: 6 } })).toMatchObject({
       refusal: 'too_big',
       sizeBytes: 12,
-      limitBytes: limits.bytes,
-      fileCount: 2,
-      limitFiles: limits.files,
+      limitBytes: 11,
+      limitFiles: 6,
     });
-    expect(startGit).not.toHaveBeenCalled();
+    expectNoFileRead();
     expect(readdirSync(copies)).toEqual([]);
     expectNothingLeft();
   });
 
-  test('a list that is too long to hold is refused as too big', async () => {
-    vi.mocked(runGit).mockImplementation((call) => {
-      if (call.subcommand !== 'ls-tree') return realRunGit(call);
-      return realRunGit({ ...call, maximumOutputBytes: 10 });
-    });
+  test('a repo with more files, folders, links and submodules than allowed is refused', async () => {
+    await makeRepoOfSix();
 
-    expect(await write({ limits: { bytes: 12, files: 2 } })).toStrictEqual({
+    expect(await write({ limits: { bytes: 12, files: 5 } })).toMatchObject({
       refusal: 'too_big',
       limitBytes: 12,
-      limitFiles: 2,
+      fileCount: 6,
+      limitFiles: 5,
     });
+    expectNoFileRead();
+    expect(readdirSync(copies)).toEqual([]);
+    expectNothingLeft();
+  });
+
+  test.each([
+    ['files', (index: number) => fileRow(`${index}`, 0), 0, 4],
+    ['folders', (index: number) => folderRow(`${index}`), 0, 4],
+    ['links', (index: number) => `120000 blob ${'1'.repeat(40)}       4\t${index}`, 0, 4],
+    ['submodules', (index: number) => `160000 commit ${'1'.repeat(40)}       -\t${index}`, 0, 4],
+    ['bytes', (index: number) => fileRow(`${index}`, 60), 120, 2],
+  ])('a list of %s without end stops at the limit', async (_what, row, sizeBytes, fileCount) => {
+    await makeBareRepo(origin, []);
+    const list = standInFor('ls-tree');
+    // The list goes on after these, so an answer comes only from a writer that stops by itself.
+    for (let index = 0; index < 10; index += 1) list.write(`${row(index)}\0`);
+
+    expect(await write({ limits: { bytes: 100, files: 3 } })).toStrictEqual({
+      refusal: 'too_big',
+      sizeBytes,
+      limitBytes: 100,
+      fileCount,
+      limitFiles: 3,
+    });
+    expect(list.destroyed).toBe(true);
+    expectNoFileRead();
+    expectNothingLeft();
+  });
+
+  test('a list that is too long to hold is refused as too big', async () => {
+    await makeBareRepo(origin, []);
+    const list = standInFor('ls-tree');
+    const rows = Array.from({ length: 1_000 }, (_, index) => fileRow(`${index}`.repeat(1_200), 0));
+    const part = `${rows.join('\0')}\0`;
+    for (let written = 0; written <= 50_000_000; written += part.length) list.write(part);
+
+    expect(await write({ limits: { bytes: 1, files: 1_000_000 } })).toMatchObject({
+      refusal: 'too_big',
+      limitFiles: 1_000_000,
+    });
+    expectNothingLeft();
+  });
+
+  test('a row without end fails the copy', async () => {
+    await makeBareRepo(origin, []);
+    standInFor('ls-tree').write(fileRow('a/'.repeat(5_000), 0));
+
+    expect(await write()).toEqual(FETCH_FAILED);
+    expectNothingLeft();
+  });
+
+  test.each([
+    ['of a git that failed at its end', `${fileRow('a.txt', 2)}\0`, 1],
+    ['that ends inside a row', fileRow('a.txt', 2), 0],
+  ])('a list %s fails the copy', async (_what, output, exitCode) => {
+    await makeBareRepo(origin, []);
+    standInFor('ls-tree', exitCode).end(output);
+
+    expect(await write()).toEqual(FETCH_FAILED);
+    expectNoFileRead();
     expectNothingLeft();
   });
 });
@@ -359,11 +454,11 @@ describe('the contents git prints', () => {
 
   beforeEach(async () => {
     await makeBareRepo(origin, [{ path: 'a.txt', content: 'a\n' }]);
-    nextListIs([`100644 blob ${id}       6\tsix.txt`]);
+    listIs([fileRow('six.txt', 6)]);
   });
 
   test('a file is written while its content still comes', async () => {
-    const contents = nextContentsComeFrom();
+    const contents = standInFor('cat-file');
     const writing = write();
     contents.write(`${id} blob 6\nabc`);
     await vi.waitFor(() => expect(readFileSync(join(copy, 'six.txt'), 'utf8')).toBe('abc'), WAIT);
@@ -383,7 +478,7 @@ describe('the contents git prints', () => {
     ['followed by more output', `${id} blob 6\nabcdef\nmore`],
     ['without its last line break', `${id} blob 6\nabcdef`],
   ])('a content that is %s fails the copy', async (_what, output) => {
-    nextContentsComeFrom().end(output);
+    standInFor('cat-file').end(output);
 
     expect(await write()).toEqual(FETCH_FAILED);
     expect(warn.mock.calls).toEqual([['A copy could not be written (GIT_CONTENT_BROKEN)']]);
@@ -391,14 +486,14 @@ describe('the contents git prints', () => {
   });
 
   test('whole contents of a git that failed at its end fail the copy', async () => {
-    nextContentsComeFrom(1).end(`${id} blob 6\nabcdef\n`);
+    standInFor('cat-file', 1).end(`${id} blob 6\nabcdef\n`);
 
     expect(await write()).toEqual(FETCH_FAILED);
     expectNothingLeft();
   });
 
   test('whole contents fail the copy when the signal was aborted', async () => {
-    const contents = nextContentsComeFrom();
+    const contents = standInFor('cat-file');
     const writing = write();
     contents.write(`${id} blob 6\nabc`);
     await vi.waitFor(() => expect(existsSync(join(copy, 'six.txt'))).toBe(true), WAIT);
@@ -410,8 +505,8 @@ describe('the contents git prints', () => {
   });
 
   test('a git that did not start and has no pipes fails the copy', async () => {
-    const child = new EventEmitter() as ReturnType<typeof startGit>;
-    vi.mocked(startGit).mockImplementationOnce(() => {
+    startsInstead('cat-file', () => {
+      const child = new EventEmitter() as StartedGit;
       const shortage = Object.assign(new Error('spawn git EMFILE'), { code: 'EMFILE' });
       process.nextTick(() => child.emit('error', shortage));
       return child;
@@ -524,6 +619,35 @@ describe('what is left behind', () => {
     expectNothingLeft();
   });
 
+  test('an abort ends the making of folders and files that need nothing more of git', async () => {
+    await makeBareRepo(origin, []);
+    listIs([folderRow('a'), folderRow('b'), fileRow('c', 0), fileRow('d', 0)]);
+    const id = '1'.repeat(40);
+    standInFor('cat-file').end(`${id} blob 0\n\n${id} blob 0\n\n`);
+    vi.mocked(open).mockImplementationOnce((...args) => {
+      controller.abort();
+      return realOpen(...args);
+    });
+
+    expect(await write()).toEqual(FETCH_FAILED);
+    expect(open).toHaveBeenCalledOnce();
+
+    controller = new AbortController();
+    listIs([folderRow('a'), folderRow('b')]);
+    standInFor('cat-file').end();
+    vi.mocked(mkdir).mockClear();
+    vi.mocked(mkdir).mockImplementation((...args) => {
+      if (String(args[0]).endsWith('/a')) controller.abort();
+      return realMkdir(...args);
+    });
+
+    expect(await write()).toEqual(FETCH_FAILED);
+    const made = vi.mocked(mkdir).mock.calls.map(([path]) => String(path));
+    expect(made).toContain(join(copy, 'a'));
+    expect(made).not.toContain(join(copy, 'b'));
+    expectNothingLeft();
+  });
+
   test('a folder that cannot be written to leaves nothing', async () => {
     await makeBareRepo(origin, [{ path: 'a.txt', content: 'a\n' }]);
     chmodSync(copies, 0o500);
@@ -557,14 +681,14 @@ describe('what is left behind', () => {
   });
 
   test.each([
-    ['a file where a folder is needed', ['a', 'a/b']],
-    ['a folder where a file is needed', ['a/b', 'a']],
-    ['the same file twice', ['a', 'a']],
-  ])('%s leaves nothing', async (_what, names) => {
+    ['a file where a folder is needed', [fileRow('a', 2), folderRow('a')]],
+    ['a folder where a file is needed', [folderRow('a'), fileRow('a', 2)]],
+    ['the same file twice', [fileRow('a', 2), fileRow('a', 2)]],
+  ])('%s leaves nothing', async (_what, rows) => {
     await makeBareRepo(origin, [{ path: 'x', content: 'x\n' }]);
     // The id git gives to the content `x\n`.
     const id = '587be6b4c3f93f93c489c0111bba5596147a26cb';
-    nextListIs(names.map((name) => `100644 blob ${id}       2\t${name}`));
+    listIs(rows.map((row) => row.replace('1'.repeat(40), id)));
 
     expect(await write()).toEqual(FETCH_FAILED);
     expect(warn.mock.calls).toEqual([['A copy could not be written (EEXIST)']]);
