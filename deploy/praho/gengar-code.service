@@ -57,6 +57,13 @@ LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# The server's unit has none of these. The first four would refuse the sandbox of the agent's commands
+# its namespaces and a /proc of its own. Here only git runs, on the data of repos that may be hostile.
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
 UMask=0027
 
 [Install]

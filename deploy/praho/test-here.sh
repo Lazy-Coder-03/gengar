@@ -143,6 +143,10 @@ missing_protections() {
     grep --invert-match --line-regexp --fixed-strings --file "$unit"
 }
 check "it has every protection of the server's unit" [ -z "$(missing_protections)" ]
+for line in ProtectKernelTunables=yes ProtectKernelLogs=yes ProtectHostname=yes RestrictNamespaces=yes \
+  SystemCallArchitectures=native; do
+  check "and one of its own, $line" has "$line"
+done
 # systemd looks for the program of ExecStart=, and Node may be elsewhere here.
 mkdir "$test_folder/unit"
 sed 's|^ExecStart=/usr/bin/node|ExecStart=/usr/bin/env node|' "$unit" >"$test_folder/unit/gengar-code.service"
@@ -188,17 +192,18 @@ groups_of() {
   echo "$1"
   grep --files-with-matches --line-regexp --recursive "$1" "$TEST_STATE/groups" | sed 's|.*/||' || true
 }
+has_unit_file() { [[ -f $TEST_ROOT/etc/systemd/system/$1.service ]]; }
 unit_state() { cat "$TEST_STATE/services/$1" 2>/dev/null || echo inactive; }
 start_unit() {
   echo active >"$TEST_STATE/services/$1"
   if [[ -e $TEST_STATE/fails-$1 ]]; then echo activating >"$TEST_STATE/services/$1"; fi
   if [[ $1 == gengar ]]; then
-    rm --force "$TEST_STATE/server-has-tools"
+    rm --force "$TEST_STATE/server-has-tools" "$TEST_STATE/server-in-group"
     if has_code_lines; then : >"$TEST_STATE/server-has-tools"; fi
+    if groups_of gengar | grep --quiet gengar-code; then : >"$TEST_STATE/server-in-group"; fi
     return
   fi
   stop_helper_socket
-  [[ -f $TEST_ROOT/etc/systemd/system/gengar-code.service ]] || refuse "no unit"
   if [[ -e $TEST_STATE/fails-gengar-code || -e $TEST_STATE/no-socket ]]; then return; fi
   mkdir "$TEST_ROOT/run/gengar-code"
   /usr/bin/python3 -c 'import os, stat, sys; os.mknod(sys.argv[1], stat.S_IFSOCK | 0o660)' \
@@ -298,29 +303,49 @@ case $name in
     note "answered $status"
     echo "$status"
     ;;
-  sleep) ;;
+  sleep)
+    if [[ -e $TEST_STATE/ends-soon-gengar-code ]]; then echo activating >"$TEST_STATE/services/gengar-code"; fi
+    ;;
   systemctl)
+    # For a unit without a file it ends as systemd 255 does.
     case $1 in
       show) unit_state "$2" ;;
-      is-active) [[ $(unit_state "$last") == active ]] ;;
-      is-enabled) [[ -e $TEST_STATE/enabled-$last ]] ;;
+      is-active)
+        [[ $(unit_state "$last") != active ]] || exit 0
+        if has_unit_file "$last"; then exit 3; else exit 4; fi
+        ;;
+      is-enabled)
+        has_unit_file "$last" || exit 4
+        [[ -e $TEST_STATE/enabled-$last ]]
+        ;;
       *)
         note "$@"
         case $1 in
-          daemon-reload | reset-failed) ;;
+          daemon-reload) ;;
+          # Also for a unit that is only not loaded.
+          reset-failed) [[ $(unit_state "$last") != inactive ]] ;;
           restart)
+            has_unit_file "$last" || exit 5
             [[ ! -e $TEST_STATE/refuses-$last ]] || exit 1
             start_unit "$last"
             ;;
-          try-restart) if [[ $(unit_state "$last") != inactive ]]; then start_unit "$last"; fi ;;
+          try-restart)
+            has_unit_file "$last" || exit 5
+            if [[ $(unit_state "$last") != inactive ]]; then start_unit "$last"; fi
+            ;;
           stop)
+            has_unit_file "$last" || [[ $(unit_state "$last") != inactive ]] || exit 5
             [[ ! -e $TEST_STATE/refuses-stop-$last ]] || exit 1
             [[ ! -e $TEST_STATE/goes-on-after-stop-$last ]] || exit 0
             rm --force "$TEST_STATE/services/$last"
             if [[ $last == gengar-code ]]; then stop_helper_socket; fi
             ;;
-          enable) : >"$TEST_STATE/enabled-$last" ;;
+          enable)
+            has_unit_file "$last" || exit 1
+            : >"$TEST_STATE/enabled-$last"
+            ;;
           disable)
+            has_unit_file "$last" || exit 1
             [[ ! -e $TEST_STATE/refuses-disable-$last ]] || exit 1
             rm "$TEST_STATE/enabled-$last"
             ;;
@@ -333,9 +358,9 @@ case $name in
 esac
 STAND_IN
 chmod 755 "$stand_ins/stand-in"
-changing=(chmod curl find getent gpasswd groupdel id install ln mkdir mktemp mv rm rmdir runuser sed
+stand_in_names=(chmod curl find getent gpasswd groupdel id install ln mkdir mktemp mv rm rmdir runuser sed
   sleep stat systemctl touch userdel useradd usermod)
-for name in "${changing[@]}"; do ln --symbolic stand-in "$stand_ins/$name"; done
+for name in "${stand_in_names[@]}"; do ln --symbolic stand-in "$stand_ins/$name"; done
 # These only read.
 for name in bash cat cut dirname grep readlink test; do
   ln --symbolic "$(type -P "$name")" "$stand_ins/$name"
@@ -349,12 +374,15 @@ with_stand_ins() {
 # set_owner user:group path
 set_owner() { echo "$1" >"$state/owners/${2//\//,}"; }
 
-# A machine as Ubuntu leaves it, with the key file of the server.
-new_machine() {
+delete_machine() {
   if [[ -d $root ]]; then
     chmod --recursive u+rwX "$root"
     rm --recursive "$root" "$state"
   fi
+}
+# A machine as Ubuntu leaves it, with the key file of the server.
+new_machine() {
+  delete_machine
   mkdir --parents "$root"/etc/{gengar,systemd/system,apparmor.d} "$root"/{checkout,opt,run,var/lib} \
     "$state"/{users,groups,owners,services}
   install --mode 600 /dev/null "$root/etc/gengar/api-key"
@@ -401,7 +429,7 @@ services_ran() {
 no_service_ran() { ! grep --quiet --extended-regexp '^systemctl (restart|try-restart|stop) ' "$log"; }
 service_is() { [[ $(cat "$state/services/$1" 2>/dev/null || echo inactive) == "$2" ]]; }
 starts_at_boot() { [[ -e $state/enabled-$1 ]]; }
-settings_name_code() { grep --quiet GENGAR_CODE "$root/etc/gengar/settings.env"; }
+settings_name_code() { grep --quiet --no-messages GENGAR_CODE "$root/etc/gengar/settings.env"; }
 machine() {
   (cd "$test_folder" && find root state -not -name log -not -name play-pid -printf '%p %m %s %T@ %l\n' | sort)
 }
@@ -416,6 +444,20 @@ for call in 'rm /outside/file' 'touch file' "mv $root/opt /outside" "rm $root/..
   check "and it is noted" [ -s "$state/refused" ]
   rm "$state/refused"
 done
+while read -r verb expected; do
+  status=0
+  with_stand_ins "$stand_ins/systemctl" "$verb" gengar || status=$?
+  check "systemctl $verb of a unit without a file ends with $expected" [ "$status" = "$expected" ]
+done <<'ANSWERS'
+restart 5
+try-restart 5
+stop 5
+enable 1
+disable 1
+reset-failed 1
+is-active 4
+is-enabled 4
+ANSWERS
 for name in sudo node npm apt-get psql docker apparmor_parser sysctl journalctl; do
   check "there is no $name in a play" [ ! -e "$stand_ins/$name" ]
 done
@@ -532,11 +574,22 @@ setup
 check "the code helper starts again when the folder was gone" only_helper_restarted
 
 echo "== the server stays when the helper fails"
-set_up_machine() {
+new_machine_with_logins() {
   new_machine
   add_logins
+}
+# Kept after the first time and copied from then on, because each setup takes a while.
+set_up_machine() {
+  if [[ -d $test_folder/set-up ]]; then
+    delete_machine
+    cp --archive "$test_folder/set-up/." "$test_folder"
+    return
+  fi
+  new_machine_with_logins
   setup
   check "a machine with the code helper" ended_well
+  mkdir "$test_folder/set-up"
+  cp --archive "$root" "$state" "$test_folder/set-up"
 }
 # helper_fails why
 helper_fails() {
@@ -546,7 +599,7 @@ helper_fails() {
   check "$1: the marker of the server is gone" [ ! -e "$root/opt/gengar/restart-needed" ]
   check "$1: that of the code helper stays" [ -e "$root/opt/gengar/helper-restart-needed" ]
 }
-for failure in fails-gengar-code no-socket refuses-gengar-code; do
+for failure in fails-gengar-code no-socket refuses-gengar-code ends-soon-gengar-code; do
   new_machine
   add_logins
   : >"$state/$failure"
@@ -680,13 +733,13 @@ check "it does this and nothing else, in this order" [ "$(<"$log")" = "$(
 systemctl stop gengar-code
 systemctl disable --quiet gengar-code
 find /var/lib/gengar-code-copies -mindepth 1 -delete
+gpasswd --delete gengar gengar-code
 sed --in-place /etc/gengar/settings.env
 systemctl try-restart gengar
 rm /etc/systemd/system/gengar-code.service
 systemctl daemon-reload
 rm --recursive /var/lib/gengar-code-copies
 rm --recursive /var/lib/gengar-code
-gpasswd --delete gengar gengar-code
 userdel gengar-code
 rm /opt/gengar/helper-restart-needed
 STEPS
@@ -727,7 +780,10 @@ setup_left_helper_out() {
     ! starts_at_boot gengar-code && ! settings_name_code && no_server_marker
 }
 no_server_marker() { [[ ! -e $root/opt/gengar/restart-needed ]]; }
-undo_took_helper_out() { ended_well && server_has_no_tools && nothing_of_helper && ! settings_name_code; }
+# As the server was at its last start, when there was one.
+server_is_apart() { [[ ! -e $state/server-has-tools && ! -e $state/server-in-group ]]; }
+undo_took_first_helper_out() { ended_well && server_is_apart && nothing_of_helper && ! settings_name_code; }
+undo_took_helper_out() { undo_took_first_helper_out && service_is gengar active; }
 undo_took_all_out() { ended_well && nothing_of_helper && [[ ! -e $root/opt/gengar ]] && service_is gengar inactive; }
 setup_has_helper() {
   ended_well && no_marker && service_is gengar active && [[ -e $state/server-has-tools ]] &&
@@ -739,7 +795,7 @@ stops_anywhere() {
   local prepare=$1 stopped_run=$2 next_run=$3 result=$4 stop_after=0
   while true; do
     stop_after=$((stop_after + 1))
-    set_up_machine >/dev/null
+    set_up_machine
     $prepare
     echo "$stop_after" >"$state/stop-after"
     $stopped_run
@@ -757,6 +813,8 @@ stops_anywhere login_goes setup setup setup_left_helper_out
 stops_anywhere : undo_helper undo_helper undo_took_helper_out
 stops_anywhere : undo_helper setup setup_has_helper
 stops_anywhere : undo undo undo_took_all_out
+stops_anywhere new_machine_with_logins setup undo_helper undo_took_first_helper_out
+stops_anywhere new_machine_with_logins setup undo undo_took_all_out
 
 echo "== the code helper or a copy does not go"
 stays_as_it_was() {
@@ -821,6 +879,33 @@ ln --symbolic "$root/opt" "$root/var/lib/gengar-code-copies"
 check "it refuses a link" refuses delete_copies_in "$root/var/lib/gengar-code-copies"
 check "and deletes nothing" [ ! -s "$log" -a -d "$root/opt/gengar" ]
 rm "$root/var/lib/gengar-code-copies"
+
+echo "== the undo of the code helper without the server's key file"
+set_up_machine
+rm "$root/etc/gengar/api-key"
+undo --code-helper
+check "it ends with status 1" [ "$status" = 1 ]
+check "it says why" says "/etc/gengar/api-key does not exist"
+check "it changes nothing" [ ! -s "$log" ]
+rm "$state/services/gengar"
+undo --code-helper
+check "with gengar stopped it goes on" ended_well
+check "and nothing of the code helper is left" nothing_of_helper
+
+echo "== an undo that finds only one leftover of the code helper"
+for leftover in group lines; do
+  new_machine
+  setup
+  if [[ $leftover == group ]]; then
+    echo gengar >"$state/groups/gengar-code"
+    : >"$state/server-in-group"
+  else
+    echo GENGAR_CODE_SOCKET=/run/gengar-code/helper.sock >>"$root/etc/gengar/settings.env"
+    : >"$state/server-has-tools"
+  fi
+  undo --code-helper
+  check "$leftover: gengar restarts without it" undo_took_helper_out
+done
 
 echo "== the options of the undo"
 undo --code-helper --delete-data

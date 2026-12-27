@@ -66,7 +66,8 @@ restart_helper() {
   systemctl reset-failed gengar-code 2>/dev/null || true
   if systemctl restart gengar-code; then
     for _ in {1..30}; do
-      if helper_is_up; then
+      # Twice, because its socket is there before its start is done, which can still fail.
+      if helper_is_up && sleep 1 && helper_is_up; then
         rm --force "$helper_restart_marker"
         return
       fi
@@ -133,15 +134,24 @@ stop_helper_and_delete_copies() {
 }
 
 disconnect_server_from_helper() {
-  local code_lines='^GENGAR_CODE_(SOCKET|COPIES_DIRECTORY)='
+  local code_lines='^GENGAR_CODE_(SOCKET|COPIES_DIRECTORY)=' restart=no
+  # An undo may have stopped before the restart. The unit goes only after it.
+  if [[ -f $helper_unit_file ]]; then restart=yes; fi
+  # Before the restart, since a process keeps the groups it started with, and the number of a deleted
+  # group goes to the next new one.
+  if server_is_in_helper_group; then
+    restart=yes
+    change "take $service_user out of the group $helper_user" gpasswd --delete "$service_user" "$helper_user"
+  fi
   if [[ -f $settings_file ]] && grep --quiet --extended-regexp "$code_lines" "$settings_file"; then
+    restart=yes
     change "take the two lines of the code helper out of $settings_file" \
       sed --in-place --regexp-extended "/$code_lines/d" "$settings_file"
-  elif [[ ! -f $helper_unit_file ]]; then
-    return
   fi
-  # Also with the lines gone and the unit still there: an undo may have stopped in between.
-  change "restart the service, if it runs, without the code helper" systemctl try-restart gengar
+  # systemctl fails for a unit without a file, as after a first setup that stopped early.
+  if [[ $restart == yes && -f $unit_file ]]; then
+    change "restart the service, if it runs, without the code helper" systemctl try-restart gengar
+  fi
 }
 
 delete_helper_user() {
@@ -162,9 +172,6 @@ remove_helper() {
     need_helper_folder "$folder"
     [[ ! -d $folder ]] || change "delete $folder" rm --recursive "$folder"
   done
-  if server_is_in_helper_group; then
-    change "take $service_user out of the group $helper_user" gpasswd --delete "$service_user" "$helper_user"
-  fi
   home=$(getent passwd "$helper_user" | cut --delimiter : --fields 6 || true)
   if [[ -n $home && $home != "$helper_state_directory" ]]; then
     echo "Kept: the user $helper_user, which setup.sh did not make."
