@@ -251,7 +251,7 @@ test('a repo that the work logins list no longer is a personal one', async () =>
   time += 10 * MINUTE;
   rowsOf.set(WORK, []);
   expect(await find(repos, 'board')).toMatchObject({
-    repo: { account: 'personal' },
+    repo: { account: 'personal', liveBranch: 'next' },
     login: PERSONAL,
   });
 });

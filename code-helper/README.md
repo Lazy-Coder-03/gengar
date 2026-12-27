@@ -39,6 +39,8 @@ example-owner/app *
 
 Empty lines and lines that start with `#` are left out. The file is read once, at the start, and without it there are no exceptions. A line in another form, or a repo that stands there twice, stops the start, and the log names the line's number but not the line. The names of private repos belong in this file and not in the code.
 
+A line whose repo is in neither account has no effect, and nothing says so. After a start, look in the answer of `repos` at the `liveBranch` of each repo in the file, also when a repo was renamed or moved.
+
 ## Listening
 
 The code helper listens on the socket and nowhere else. It is ready when it has printed `code helper listening`. A caller that cannot connect yet tries again.
