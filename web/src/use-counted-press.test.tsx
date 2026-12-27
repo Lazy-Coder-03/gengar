@@ -1,10 +1,13 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { beforeEach, expect, test, vi } from 'vitest';
-import { useCountedPress } from './use-counted-press.ts';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { MessageList } from './message-list.tsx';
+import { bringIntoView, useCountedPress } from './use-counted-press.ts';
 
 const LIST_HEIGHT = 600;
 const BUTTON_HEIGHT = 48;
+// Where "Go to latest" stands over the list.
+const LATEST = new DOMRect(135, 552, 120, 44);
 
 // jsdom has no layout: the tests say where the button and the list's contents stand on the page.
 let top = 0;
@@ -49,6 +52,7 @@ beforeEach(() => {
     this: HTMLElement,
   ) {
     if (this.className === 'message-list') return new DOMRect(0, 0, 390, LIST_HEIGHT);
+    if (this.classList.contains('message-list-latest')) return LATEST;
     if (this.className === 'message-list-contents') return new DOMRect(0, contentsTop, 390, 2000);
     return new DOMRect(left, top, 104, BUTTON_HEIGHT);
   });
@@ -79,13 +83,18 @@ type Shown = { canPress?: boolean; messages?: string[]; hasButton?: boolean };
 function page({ canPress = true, messages = ['1'], hasButton = true }: Shown = {}) {
   return (
     <StrictMode>
-      <div className="message-list">
-        <div className="message-list-contents">
-          {messages.map((message) => (
-            <article key={message}>{message}</article>
-          ))}
-          <article>{hasButton && <PressButton canPress={canPress} />}</article>
+      <div className="message-list-area">
+        <div className="message-list">
+          <div className="message-list-contents">
+            {messages.map((message) => (
+              <article key={message}>{message}</article>
+            ))}
+            <article>{hasButton && <PressButton canPress={canPress} />}</article>
+          </div>
         </div>
+        <button type="button" className="message-list-latest" data-shown={false}>
+          Go to latest
+        </button>
       </div>
       <button type="button">Elsewhere</button>
       <dialog />
@@ -406,6 +415,17 @@ test('panning a zoomed page by hand leaves the button ready', () => {
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 
+test('a list that brings something into view starts the wait again', () => {
+  HTMLElement.prototype.scrollIntoView = () => moveContents(-60);
+  renderReady();
+  // Long after any press or new size, so nothing else says that the page did it.
+  wait(5000);
+  act(() => bringIntoView(elsewhere()));
+  fireEvent.scroll(document.querySelector('.message-list') as Element);
+  expectWaitStartedAgain();
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+});
+
 test('scrolling by hand does not', () => {
   renderReady();
   scrollTo(250);
@@ -653,6 +673,116 @@ test('a press of VoiceOver counts', () => {
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 
+// The real list, 100 px above its end, so that "Go to latest" shows. It goes 64 px above the end.
+function renderReadyInList(place: { left: number; top: number }) {
+  const end = 1400;
+  let scrollTop = end - 100;
+  contentsTop = -scrollTop;
+  left = place.left;
+  top = place.top;
+  const prototype = HTMLElement.prototype;
+  vi.spyOn(prototype, 'scrollHeight', 'get').mockReturnValue(end + LIST_HEIGHT);
+  vi.spyOn(prototype, 'clientHeight', 'get').mockReturnValue(LIST_HEIGHT);
+  Object.defineProperty(prototype, 'scrollTop', {
+    configurable: true,
+    get: () => scrollTop,
+    set: (wanted: number) => {
+      const before = scrollTop;
+      scrollTop = Math.min(wanted, end);
+      moveContents(before - scrollTop);
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(prototype, 'scrollTop');
+  });
+  render(
+    <MessageList chatKey="one" sentCount={0}>
+      <article className="decision-buttons">
+        <PressButton canPress={true} />
+      </article>
+    </MessageList>,
+  );
+  wait(800);
+  expect(isReady()).toBe(true);
+  expect(latest().dataset.shown).toBe('true');
+}
+
+function latest() {
+  return screen.getByRole('button', { name: 'Go to latest' });
+}
+
+function list() {
+  return screen.getByRole('group', { name: 'Messages' });
+}
+
+async function scrollListByHand(pixels: number) {
+  await act(async () => {
+    list().scrollTop += pixels;
+    fireEvent.scroll(list());
+  });
+}
+
+// The list goes to its end, unless a finger holds it.
+async function pressLatest() {
+  await act(async () => {
+    const before = list().scrollTop;
+    tap(latest());
+    if (list().scrollTop !== before) fireEvent.scroll(list());
+  });
+}
+
+test.each([
+  ['a press on it', pressLatest],
+  ['the owner who scrolled near the end', () => scrollListByHand(40)],
+  [
+    'a press on it while a finger holds the list still',
+    async () => {
+      const finger = { identifier: 1, target: list() };
+      fireEvent.touchStart(list(), { touches: [finger], changedTouches: [finger] });
+      await pressLatest();
+      expect(list().scrollTop).toBe(1300);
+    },
+  ],
+])('what lay over the button is gone: after %s the wait starts again', async (_, letItGo) => {
+  renderReadyInList({ left: 150, top: 560 });
+  await letItGo();
+  expect(latest().dataset.shown).toBe('false');
+  expectWaitStartedAgain();
+});
+
+test('what lay over the button is gone: one that came under it while it faded waits too', async () => {
+  renderReadyInList({ left: 150, top: LATEST.bottom + 40 });
+  await scrollListByHand(40);
+  expect(isReady()).toBe(true);
+  await scrollListByHand(10);
+  expect(isReady()).toBe(true);
+  fireEvent.transitionEnd(latest());
+  expectWaitStartedAgain();
+});
+
+test('a button that lies under "Go to latest" keeps its time while that is there', () => {
+  renderReadyInList({ left: 150, top: 560 });
+  // Such as the end of its hover colour.
+  fireEvent.transitionEnd(latest());
+  expect(isReady()).toBe(true);
+});
+
+// Where it stands once the list was scrolled by 40 px: right at each side of "Go to latest".
+test.each([
+  ['above it', 150, LATEST.top - BUTTON_HEIGHT],
+  ['below it', 150, LATEST.bottom],
+  ['left of it', LATEST.left - 104, 560],
+  ['right of it', LATEST.right, 560],
+])('a button that nothing covered stays ready: %s', async (_, buttonLeft, buttonTop) => {
+  renderReadyInList({ left: buttonLeft, top: buttonTop + 40 });
+  await scrollListByHand(40);
+  expect(latest().dataset.shown).toBe('false');
+  fireEvent.transitionEnd(latest());
+  expect(isReady()).toBe(true);
+  tap();
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
 test('a button that is gone stops watching', () => {
   const listen = vi.spyOn(EventTarget.prototype, 'addEventListener');
   const watch = vi.spyOn(MutationObserver.prototype, 'observe');
@@ -665,7 +795,8 @@ test('a button that is gone stops watching', () => {
   // React listens on its own root and never lets go of it.
   const ours = listen.mock.calls.filter((_, index) => {
     const target = listen.mock.contexts[index];
-    return target === document || target === window || target === viewport;
+    const watched: unknown[] = [document, window, viewport, latest()];
+    return watched.includes(target);
   });
   const signals = ours.map(([, , options]) => (options as AddEventListenerOptions).signal);
   expect(signals.length).toBeGreaterThan(0);
