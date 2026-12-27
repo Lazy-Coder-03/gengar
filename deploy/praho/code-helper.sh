@@ -85,19 +85,53 @@ start_helper() {
   fi
 }
 
-stop_helper() {
+helper_is_stopped() {
   local state
   # One that waits to be restarted is not active, and must be stopped too.
-  state=$(systemctl show gengar-code --property ActiveState --value)
-  if [[ $state != inactive && $state != failed ]]; then
-    change "stop the code helper" systemctl stop gengar-code
+  state=$(systemctl show gengar-code --property ActiveState --value) ||
+    fail "systemd does not say whether the code helper runs"
+  [[ $state == inactive || $state == failed ]]
+}
+
+stop_helper() {
+  if ! helper_is_stopped; then
+    change "stop the code helper" systemctl stop gengar-code || fail "the code helper could not be stopped"
+    [[ $dry_run == yes ]] || helper_is_stopped || fail "the code helper still runs after its stop"
   fi
   if systemctl is-enabled --quiet gengar-code 2>/dev/null; then
-    change "no longer start the code helper at boot" systemctl disable --quiet gengar-code
+    change "no longer start the code helper at boot" systemctl disable --quiet gengar-code ||
+      fail "the start of the code helper at boot could not be turned off"
   fi
 }
 
-# Before the code helper goes, so that the server never asks one that is gone.
+# need_helper_folder path. Before each delete, so that a wrong or empty name deletes nothing. Only the
+# end is compared, because test-here.sh has the folders below its temp folder.
+need_helper_folder() {
+  case $1 in
+    */var/lib/gengar-code-copies | */var/lib/gengar-code) ;;
+    *) fail "\"$1\" is not a folder of the code helper, so it is not deleted" ;;
+  esac
+  [[ ! -L $1 ]] || fail "$1 is a link, so it is not deleted"
+}
+
+delete_copies() {
+  need_helper_folder "$copies_directory"
+  [[ -d $copies_directory ]] || return 0
+  local first_entry
+  first_entry=$(find "$copies_directory" -mindepth 1 -maxdepth 1 -print -quit) ||
+    fail "$copies_directory could not be read"
+  [[ -n $first_entry ]] || return 0
+  change "delete the copies in $copies_directory" find "$copies_directory" -mindepth 1 -delete ||
+    fail "the copies in $copies_directory could not be deleted"
+}
+
+# Always before the server loses its code lines: without them its commands can read the copies, and no
+# chat is marked for it. Until the server restarts, its code tools answer that the helper is away.
+stop_helper_and_delete_copies() {
+  stop_helper
+  delete_copies
+}
+
 disconnect_server_from_helper() {
   local code_lines='^GENGAR_CODE_(SOCKET|COPIES_DIRECTORY)='
   if [[ -f $settings_file ]] && grep --quiet --extended-regexp "$code_lines" "$settings_file"; then
@@ -118,12 +152,14 @@ delete_helper_user() {
 
 remove_helper() {
   local folder home
-  stop_helper
+  stop_helper_and_delete_copies
+  disconnect_server_from_helper
   if [[ -f $helper_unit_file ]]; then
     change "delete $helper_unit_file" rm "$helper_unit_file"
     change "make systemd forget it" systemctl daemon-reload
   fi
   for folder in "$copies_directory" "$helper_state_directory"; do
+    need_helper_folder "$folder"
     [[ ! -d $folder ]] || change "delete $folder" rm --recursive "$folder"
   done
   if server_is_in_helper_group; then
