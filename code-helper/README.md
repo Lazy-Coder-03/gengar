@@ -74,6 +74,7 @@ A copy holds plain files and folders only. None of its files can be run, whateve
 | operations at the same time | 32, and 24 of one operation |
 | a request, from the connection to its last byte | 10 seconds and 4,096 bytes of body |
 | reading an answer | 10 seconds, then it is cut off |
+| the copies of a repo that left the lists are removed | by the next `open` of it, or by the clean-up once a day |
 | one request to GitHub | 20 seconds and 30,000,000 bytes |
 | the newest branch of a repo with `*` in `live-branches` is kept | 1 hour, and 10 minutes when its lookup failed |
 | the list of repos is kept | 10 minutes, and 1 minute when a login failed or a repo was not in it |
@@ -160,7 +161,7 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 
 1. **A restart empties the copies folder.** Keep no folder from one request of yours to the next: ask `open` before you read, and read the folder of that answer. When the folder is missing, ask `open` again. Within the hour `open` fetches nothing and does not ask for the branch, though it can wait for a new list of the repos. A folder's name is random and never used twice, so a path never comes to hold other content.
 2. **`busy` means that this call made no copy and removed none to make room.** All places are taken, fetches before it took too long, room could only be made by removing a copy used within the last hour, or the code helper is stopping. It can come at once or after a little over 20 minutes, so name no waiting time to the end user. A caller that stops waiting earlier can ask again: it then finds the copy or joins the wait.
-3. **A replaced copy lives an hour.** When a branch has moved, `open` answers a new folder, and the old one stays whole for at least one hour. No copy is removed for room or age within an hour of its last `open`. A read that takes longer asks `open` again. Only lost access removes at once, also under a reader.
+3. **A replaced copy lives an hour.** When a branch has moved, `open` answers a new folder, and the old one stays whole for at least one hour. No copy is removed for room or age within an hour of its last `open`. A read that takes longer asks `open` again. Only lost access removes at once, also under a reader: at an `open` of the repo or at the daily clean-up. The clean-up asks for each repo that has a copy and removes its copies only when every account is listed and none has it. It leaves a repo that is being fetched to the next day.
 4. **A copy is never answered unchecked after an hour.** When GitHub cannot be asked, `open` answers the refusal, and the copy stays for the next try. An old `fetchedAt` is no old copy: less than an hour ago the branch was still at `commit`.
 5. **`fetch_failed` can be lasting.** Git refuses the data of some repos. A fetch that broke off or took over 10 minutes gives it too. Do not repeat it by yourself.
 6. **The numbers of `too_big` are what was counted when a limit was passed.** The repo has at least as much. `fileCount` counts folders, links and submodules there too, and files alone in the copy that `open` answers.

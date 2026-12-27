@@ -119,3 +119,18 @@ test('old copies are cleaned up once a day, by a timer that keeps no process ali
   vi.advanceTimersByTime(DAY);
   expect(cleanUp).toHaveBeenCalledTimes(2);
 });
+
+test('a daily clean-up that fails is logged by its kind, and the next day has its own', async () => {
+  vi.useFakeTimers();
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanUp.mockRejectedValueOnce(new TypeError('text that may hold a path'));
+  const timer = cleanUpDaily(copies);
+
+  await vi.advanceTimersByTimeAsync(DAY);
+  expect(error.mock.calls).toStrictEqual([['The daily clean-up failed (TypeError)']]);
+  await vi.advanceTimersByTimeAsync(DAY);
+  expect(cleanUp).toHaveBeenCalledTimes(2);
+  expect(error).toHaveBeenCalledOnce();
+  clearInterval(timer);
+  error.mockRestore();
+});

@@ -23,6 +23,8 @@ type KnownRepo = {
   loss: AbortController;
   /** The turns that a call can still join, by commit and branch. */
   turns: Map<string, Turn>;
+  /** How many calls wait for a turn or its fetch. */
+  waitingCalls: number;
 };
 
 /** Every call that shares the turn gets its result. */
@@ -81,6 +83,14 @@ export const createCopies: CreateCopies = (dependencies) => {
     return refusal(hasCopy ? 'access_gone' : 'not_in_list');
   }
 
+  async function removeIfLost(repo: string): Promise<void> {
+    const found = await repos.find(repo);
+    const isNotInList = 'refusal' in found && found.refusal === 'not_in_list';
+    // Read only now: a fetch can start or end while the list is asked for.
+    const isFetching = (knownRepos.get(repo.toLowerCase())?.waitingCalls ?? 0) > 0;
+    if (isNotInList && !isFetching) await answerNotInList(repo);
+  }
+
   function isFresh(copy: Copy): boolean {
     const age = now().getTime() - copy.checkedAt.getTime();
     // A time in the future means that the clock was set back, so the age is not known.
@@ -135,6 +145,16 @@ export const createCopies: CreateCopies = (dependencies) => {
     });
     turns.set(name, turn);
     return turn;
+  }
+
+  async function waitForTurn(order: FetchOrder): Turn {
+    const { known } = order;
+    known.waitingCalls += 1;
+    try {
+      return await sharedTurn(order);
+    } finally {
+      known.waitingCalls -= 1;
+    }
   }
 
   /** Undefined when the copy has to be fetched and there is room for it. */
@@ -263,7 +283,7 @@ export const createCopies: CreateCopies = (dependencies) => {
       return answerWith(copy, repo);
     }
 
-    const fetched = await sharedTurn({ repo, login, branch, commit, known });
+    const fetched = await waitForTurn({ repo, login, branch, commit, known });
     if (known.removal !== undefined) return answerAccessGone(known.removal);
     return 'refusal' in fetched ? fetched : answerWith(fetched, repo);
   }
@@ -285,7 +305,13 @@ export const createCopies: CreateCopies = (dependencies) => {
       return answerWith(copy, repo);
     },
 
-    cleanUp: () => store.cleanUp(),
+    async cleanUp() {
+      await store.cleanUp();
+      for (const repo of store.reposWithCopies()) {
+        if (shutdown.signal.aborted) return;
+        await removeIfLost(repo);
+      }
+    },
 
     stop() {
       shutdown.abort();
@@ -300,7 +326,7 @@ async function answerAccessGone(removal: Promise<void>): Promise<Answer> {
 }
 
 function newKnownRepo(): KnownRepo {
-  return { folders: [], loss: new AbortController(), turns: new Map() };
+  return { folders: [], loss: new AbortController(), turns: new Map(), waitingCalls: 0 };
 }
 
 /**

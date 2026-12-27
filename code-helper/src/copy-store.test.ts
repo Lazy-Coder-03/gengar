@@ -259,6 +259,19 @@ test('the life of a copy: a repo that is no longer open to the accounts loses ev
   await expectOnly([otherName, otherOwner]);
 });
 
+test('the life of a copy: a repo is named while it has a copy, also a replaced one', async () => {
+  store.emptyAtStart();
+  await addCopy();
+  await addCopy({ branch: 'dev' });
+  await addCopy({ repo: 'example-owner/other-repo' });
+  store.replace(REPO, 'main');
+  store.replace(REPO, 'dev');
+  expect(store.reposWithCopies()).toStrictEqual([REPO, 'example-owner/other-repo']);
+
+  await store.removeRepo(REPO);
+  expect(store.reposWithCopies()).toStrictEqual(['example-owner/other-repo']);
+});
+
 test('the life of a copy: a repo is the same one in capitals', async () => {
   store.emptyAtStart();
   const first = await addCopy({ repo: 'Example-Owner/Example-Repo' });
