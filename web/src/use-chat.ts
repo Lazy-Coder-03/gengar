@@ -60,6 +60,10 @@ const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
 const PART_ARRIVED =
   'Not sent: a part of this message had already arrived. Only the rest is still here. Press Send to send it.';
 const ALL_ARRIVED = 'Not sent again: this message had already arrived.';
+// The server's own sentence.
+const FILES_NOT_FREE = 'A file of this message does not exist or already belongs to a message';
+const FILES_UP_AGAIN =
+  'Not sent: the server no longer had these files as they were. They are on their way again.';
 const DELETED = 'This chat was deleted.';
 const MISSING = 'This chat does not exist.';
 const TEXT_GONE = 'The text you had not sent is gone too.';
@@ -1570,6 +1574,17 @@ function createChatVisit(
     uploads?.tryAgain(draftKey, key);
   }
 
+  /**
+   * Uploads the files of a message in the box anew, which stays the same message. False when it is
+   * another one by now: a message of this chat holds one of the files, so that left the box.
+   */
+  function uploadAgain(sendId: string): boolean {
+    const refused = [draft, ...(draft.parts ?? [])].find((part) => part.sendId === sendId);
+    if (!uploads || !refused?.files) return false;
+    uploads.addAgain(draftKey, refused.files, true);
+    return true;
+  }
+
   function tellWhyNotSent() {
     const text = whyFilesWait(screen.files);
     if (text === undefined) return;
@@ -1703,13 +1718,12 @@ function createChatVisit(
     const { failure } = answer;
     if (isSurelyNotSent(failure, isFirstTry)) forgetChoice(sendId);
     if (mayHaveArrived(failure)) latestOptions.current.onChoiceSpent?.(draftKey, choice);
-    if (failure.kind === 'refused' && failure.status === 409 && isOnScreen) {
-      const hasArrived = await handleConflict(
-        chatId,
-        refusalNotice(failure.sentence),
-        sendId,
-        thisSend,
-      );
+    const hasConflict = failure.kind === 'refused' && failure.status === 409;
+    const areFilesRefused = hasConflict && failure.sentence === FILES_NOT_FREE;
+    // Files go up again also when the owner has left the chat meanwhile.
+    if (hasConflict && (isOnScreen || areFilesRefused)) {
+      const notice = refusalNotice(failure.sentence);
+      const hasArrived = await handleConflict(chatId, notice, sendId, thisSend, areFilesRefused);
       if (hasArrived) latestOptions.current.onChoiceSpent?.(chatId, choice);
       return;
     }
@@ -1778,7 +1792,11 @@ function createChatVisit(
       keepTriesAgain();
       return;
     }
-    const joined = joinDrafts(stored, draft);
+    // The files of the message may have gone up again in another tab. It then stands there already,
+    // under the same sendId and with other file ids.
+    const isThereAlready = holdsMessage(stored, sendId);
+    const notThere = isThereAlready ? withoutArrived(draft, new Set([sendId])) : draft;
+    const joined = joinDrafts(stored, notThere);
     // Another tab may have put the same message back already.
     if (sameMessage(joined, stored)) {
       const { choice } = draft;
@@ -1861,10 +1879,16 @@ function createChatVisit(
   }
 
   /**
-   * Only the loaded chat tells whether a running reply is the cause. Answers whether the message had
-   * arrived after all.
+   * Only the loaded chat tells whether a running reply is the cause, and whether files the server
+   * refused may go up again. Answers whether the message had arrived after all.
    */
-  async function handleConflict(sentTo: string, notice: Notice, sendId: string, thisSend: number) {
+  async function handleConflict(
+    sentTo: string,
+    notice: Notice,
+    sendId: string,
+    thisSend: number,
+    areFilesRefused = false,
+  ) {
     const thisLoad = loadNumber;
     const answer = await api.readChat(sentTo);
     if (isSendOver(thisSend)) return false;
@@ -1882,6 +1906,12 @@ function createChatVisit(
     }
     if (!isOnScreen) {
       if (hasArrived && draftKey === NEW_CHAT) latestOptions.current.onNewChatMade?.(sentTo);
+      if (areFilesRefused && answer.ok && !hasArrived) {
+        // No load follows here that would take out the files another message holds.
+        const filesInChat = answer.value.flatMap(({ files }) => files);
+        forgetArrived(takeArrived(sendIdsOf(answer.value), filesInChat));
+        uploadAgain(sendId);
+      }
       return hasArrived;
     }
     // The owner left or the page was hidden meanwhile, so the answer may be old.
@@ -1895,6 +1925,10 @@ function createChatVisit(
       handleNotLoaded(answer.failure);
     }
     if (hasArrived || holdsNothing(draft)) return hasArrived;
+    if (areFilesRefused && answer.ok && uploadAgain(sendId)) {
+      change({ notice: { text: FILES_UP_AGAIN } });
+      return false;
+    }
     const isReplyRunning = runningReplyId !== undefined;
     change({ notice: isReplyRunning ? { text: REPLY_RUNNING } : notice });
     return false;
