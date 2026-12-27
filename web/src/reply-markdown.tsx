@@ -13,7 +13,7 @@ import {
 } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { markdownPieces } from './markdown-pieces.ts';
+import { markdownPieces, openingCodeLength } from './markdown-pieces.ts';
 import { withMarksClosed } from './unfinished-marks.ts';
 import { usePacedText } from './use-paced-text.ts';
 
@@ -21,6 +21,11 @@ type ReplyElement = NonNullable<ExtraProps['node']>;
 type MarkdownNode = { type: string; align?: unknown[] | null; children?: MarkdownNode[] };
 
 const mostTableCells = 5000;
+// One text of 6,000 characters is just over it. A slower one just under it can still hold the page
+// for about 1 to 1.5 seconds on a desktop.
+const mostParsingWork = 6000 ** 2;
+// Each piece takes time to draw, however short it is.
+const workOfOnePiece = 7000;
 
 const InsideLink = createContext(false);
 
@@ -101,10 +106,22 @@ const nothingNew: number[] = [];
 
 // Text arrives many times a second, and drawing all of a long reply each time would stop the page.
 function Pieces({ text, newFrom, isUnfinished }: NewWords & { isUnfinished: boolean }) {
+  const [refusedText, setRefusedText] = useState<string>();
+  // A refused reply stays plain while it grows: it keeps its look, and no step checks it again.
+  if (refusedText !== undefined && text.startsWith(refusedText)) return <PlainText text={text} />;
+
   const pieces = markdownPieces(text);
   // The limit for tables is for the whole reply, so one that may go over it is drawn whole.
   const mostCells = pieces.reduce((sum, piece) => sum + mostCellsIn(piece), 0);
   const drawnPieces = mostCells > mostTableCells ? [text] : pieces;
+  const parsedTexts = drawnPieces.map((piece, index) => {
+    const isStillWritten = isUnfinished && index === drawnPieces.length - 1;
+    return isStillWritten ? withMarksClosed(piece) : piece;
+  });
+  if (takesLongToParse(parsedTexts)) {
+    setRefusedText(text);
+    return <PlainText text={text} />;
+  }
   let end = 0;
   return drawnPieces.map((piece, index) => {
     // Between two pieces are only blank lines.
@@ -114,19 +131,28 @@ function Pieces({ text, newFrom, isUnfinished }: NewWords & { isUnfinished: bool
     const newFromStart = newInPiece.map((from) => from - start);
     // All of the text after the first new word is new.
     if ((newFrom[0] ?? Infinity) <= start) newFromStart.unshift(0);
-    const isStillWritten = isUnfinished && index === drawnPieces.length - 1;
     return (
       // biome-ignore lint/suspicious/noArrayIndexKey: a piece keeps its place while the text grows.
       <Fragment key={index}>
         {/* Drawn whole, a reply has this between its blocks too. */}
         {index > 0 && '\n'}
         <MarkdownPiece
-          text={isStillWritten ? withMarksClosed(piece) : piece}
+          text={parsedTexts[index] ?? piece}
           newFrom={newFromStart.length > 0 ? newFromStart : nothingNew}
         />
       </Fragment>
     );
   });
+}
+
+// The parser's time for a text can grow with the square of its length. Fenced code at its start takes
+// time that grows with its length only, but it makes the text after it slower to parse.
+function takesLongToParse(texts: string[]): boolean {
+  let work = 0;
+  for (const text of texts) {
+    work += (text.length - openingCodeLength(text)) * text.length + workOfOnePiece;
+  }
+  return work > mostParsingWork;
 }
 
 /** Never less than the tables in it have. The line under a header has a mark between two columns. */
@@ -292,7 +318,7 @@ function PlainText({ text }: { text: string }) {
   return (
     <>
       <p className="reply-markdown-note">
-        This reply is too complex to format, so it is shown as plain text.
+        This reply is too long or too complex to format, so it is shown as plain text.
       </p>
       <p className="reply-markdown-plain">{text}</p>
     </>
