@@ -1967,6 +1967,7 @@ function commandIn(chatId: string, replyId: string) {
     isSudo: false,
     protectedService: null,
     waitsBecause: 'delete' as const,
+    isCodeNoted: false,
   };
 }
 
@@ -2966,6 +2967,7 @@ const codeRequest = {
   input: { command: 'ls' },
   command: 'ls',
   waitsBecause: 'code_was_read' as const,
+  isCodeNoted: true,
 };
 
 async function readShownCommands(chatId: string) {
@@ -3052,10 +3054,59 @@ databaseTest('a command asked for again in a chat that read code keeps that', as
   expect(await addWaiting(commandIn(chatId, replyId))).toBe(commandId);
   await store.finishReply({ replyId, status: 'done' });
   await store.clearChat(chatId);
+  // Nor does the new session, which has read none, take it away by asking too.
+  const nextReplyId = await startReplyIn(chatId);
+  expect(await addWaiting(commandIn(chatId, nextReplyId))).toBe(commandId);
+  await store.finishReply({ replyId: nextReplyId, status: 'done' });
   expect(await readShownCommands(chatId)).toMatchObject([{ canAlwaysAllow: false }]);
   await store.allowCommand({ chatId, commandId, alwaysAllow: false, now: decisionTime });
   expect(await store.hasReadCode(chatId)).toBe(true);
 });
+
+databaseTest('a command asked for after its reply was stopped counts as from code', async () => {
+  const chatId = await chatThatReadCode();
+  const replyId = await startReplyIn(chatId);
+  const gate = createCommandGate({ store, chatId, replyId, now: () => decisionTime });
+  await store.finishReply({ replyId, status: 'stopped' });
+  await store.clearChat(chatId);
+  await gate.wait({ callId: 'call-1', input: { command: 'ls' } });
+  const [late] = await readShownCommands(chatId);
+  expect(late).toMatchObject({ status: 'waiting', canAlwaysAllow: false });
+
+  const decision = { chatId, alwaysAllow: false, now: decisionTime };
+  const allowed = await store.allowCommand({ ...decision, commandId: `${late?.id}` });
+  expect(await store.hasReadCode(chatId)).toBe(true);
+  const nextGate = createCommandGate({
+    store,
+    chatId,
+    replyId: allowed.replyId,
+    now: () => decisionTime,
+  });
+  const next = { callId: 'call-2', input: { command: 'pwd' } };
+  expect(await nextGate.before(next)).toEqual({ verdict: 'wait' });
+});
+
+databaseTest.each(['ls', 'docker ps', 'sudo ls'])(
+  'a command keeps a note of code that only its gate knows: %s',
+  async (command) => {
+    const input = { command };
+    for (const isAskedBefore of [false, true]) {
+      const chatId = await store.createChat();
+      const replyId = await startReplyIn(chatId);
+      const failing = { ...store, noteCodeRead: () => Promise.reject(new Error()) };
+      const gate = createCommandGate({ store: failing, chatId, replyId, now: () => decisionTime });
+      if (isAskedBefore) await gate.wait({ callId: 'call-1', input });
+      await expect(gate.noteCodeRead()).rejects.toThrow();
+      await gate.wait({ callId: 'call-2', input });
+      const { rows } = await pool.query(
+        'select chat_had_read_code from commands where chat_id = $1',
+        [chatId],
+      );
+      expect(rows).toEqual([{ chat_had_read_code: true }]);
+      expect(await store.hasReadCode(chatId)).toBe(false);
+    }
+  },
+);
 
 databaseTest('a command from before any code leaves its chat unmarked', async () => {
   const { chatId, commandId } = await waitingCommand();

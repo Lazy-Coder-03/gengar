@@ -120,6 +120,7 @@ export function createCommandGate({
           isSudo,
           protectedService,
           waitsBecause: wasCodeRead ? 'code_was_read' : (waitsBecause ?? 'asked_by_agent'),
+          isCodeNoted,
         });
         if ('refused' in added) {
           return 'The command has not run in this call and was not stored for a decision, because too many commands wait already. Do not try it in another form.';

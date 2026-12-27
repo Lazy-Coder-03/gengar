@@ -356,6 +356,7 @@ describe('a command that waits', () => {
       input,
       command,
       ...kind,
+      isCodeNoted: false,
     });
     const whenItCanRun = kind.isSudo
       ? 'It uses sudo, so it cannot run until a sudo helper exists.'
