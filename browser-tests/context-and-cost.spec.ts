@@ -144,23 +144,23 @@ test('the number changes in place once the reply has ended', async ({ page, requ
   expect(await contextControl(page).boundingBox()).toEqual(before);
 });
 
-for (const { width, height, breaks } of [
-  { width: 390, height: 94, breaks: false },
-  { width: 320, height: 98, breaks: true },
-  { width: 1440, height: 94, breaks: false },
+for (const { width, height, contextHeight, gap } of [
+  { width: 390, height: 98, contextHeight: 48, gap: 8 },
+  { width: 320, height: 98, contextHeight: 48, gap: 0 },
+  { width: 1440, height: 94, contextHeight: 44, gap: 8 },
 ]) {
-  test(`the box is as high as before with both controls at ${width} px`, async ({ page }) => {
+  test(`the box is ${height} high with both controls at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/');
     await expect(contextControl(page)).toHaveText('0% full');
     expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(height, 0);
     const model = await sizeOf(page, '.ledge-controls-model');
     const context = await sizeOf(page, '.ledge-controls-context');
-    expect(context.x - model.x - model.width).toBeCloseTo(8, 0);
+    expect(context.x - model.x - model.width).toBeCloseTo(gap, 0);
     expect(context.y).toBeCloseTo(model.y, 0);
-    expect(context.height).toBeCloseTo(breaks ? 48 : 44, 0);
+    expect(context.height).toBeCloseTo(contextHeight, 0);
     expect((await sizeOf(page, '.ledge-button')).x).toBeGreaterThanOrEqual(
-      context.x + context.width + 8,
+      context.x + context.width + 4,
     );
     // No number is wider than the largest one.
     await contextControl(page).evaluate((control) => {
@@ -210,7 +210,8 @@ for (const height of [568, 700]) {
     expect((await placeOf(page.locator('.ledge-column'))).bottom - bottom).toBeCloseTo(6, 0);
     const model = await sizeOf(page, '.ledge-controls-model');
     const context = await sizeOf(page, '.ledge-controls-context');
-    expect(context.x).toBeGreaterThan(model.x + model.width);
+    // Beside it, with no gap in so narrow a box.
+    expect(context.x).toBeCloseTo(model.x + model.width, 0);
   });
 }
 

@@ -77,7 +77,7 @@ function cutOffInBox(page: Page) {
 }
 
 for (const { width, height } of [
-  { width: 390, height: 94 },
+  { width: 390, height: 98 },
   { width: 320, height: 98 },
   { width: 1440, height: 94 },
 ]) {
@@ -129,10 +129,10 @@ test('a long text scrolls in the box, and two lines always show', async ({ page 
   await resizeTo(page, 390, 844);
   await setVisibleHeight(page, '600px');
   await field(page).fill('One line of a long text\n'.repeat(40));
-  // 40 % of the visible height and 12 px, the most the box may have with its row.
-  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(252, 0);
+  // 40 % of the visible height and 12 px, and 4 px more for a control on two lines.
+  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(256, 0);
   await setVisibleHeight(page, '240px');
-  expect((await sizeOf(page, '.ledge-field')).height).toBeCloseTo(62, 0);
+  expect((await sizeOf(page, '.ledge-words')).height).toBeCloseTo(62, 0);
 });
 
 test('low and wide', async ({ page }) => {
@@ -143,18 +143,19 @@ test('low and wide', async ({ page }) => {
   expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(94, 0);
 
   await setVisibleHeight(page, '380px');
-  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(56, 0);
+  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(60, 0);
   const text = await sizeOf(page, '.ledge-field');
   const model = await sizeOf(page, '.ledge-controls-model');
   const context = await sizeOf(page, '.ledge-controls-context');
   const button = await sizeOf(page, '.ledge-button');
-  // The words of each control on one line, and the field takes what is left.
-  expect(model.height).toBeCloseTo(44, 0);
-  expect(context.height).toBeCloseTo(44, 0);
+  // The controls break, and the field takes what is left.
+  expect(model.height).toBeCloseTo(48, 0);
+  expect(context.height).toBeCloseTo(48, 0);
   expect(text.x + text.width + 8).toBeCloseTo(model.x, 0);
   expect(model.x + model.width + 8).toBeCloseTo(context.x, 0);
   expect(context.x + context.width + 8).toBeCloseTo(button.x, 0);
-  expect(text.y).toBeCloseTo(button.y, 0);
+  // Its words stand level with those of the button, to a pixel.
+  expect(Math.abs(text.y - button.y)).toBeLessThanOrEqual(1);
   expect(await cutOffInBox(page)).toEqual([]);
 
   // A box under 34rem keeps the two lines, however low the page is.

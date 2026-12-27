@@ -1,4 +1,4 @@
-import { type MouseEvent, memo } from 'react';
+import { type ChangeEvent, type MouseEvent, memo, useRef } from 'react';
 import type { ChatFigures } from './chat-figures.ts';
 import { percent } from './figure-words.ts';
 import { choiceWords, FIRST_CHOICE } from './model-choice.ts';
@@ -68,6 +68,45 @@ export const ContextControl = memo(function ContextControl(props: ContextControl
   );
 });
 
+type FilesControlProps = {
+  // False while the chat loads and when it did not load.
+  isLoaded: boolean;
+  // Asked before the chooser opens.
+  mayAdd(): boolean;
+  onChosen(files: File[]): void;
+};
+
+/** A press opens the browser's own chooser. It names no types, or a phone would grey out text files. */
+export function FilesControl({ isLoaded, mayAdd, onChosen }: FilesControlProps) {
+  const chooser = useRef<HTMLInputElement>(null);
+  if (!isLoaded) return <span className="ledge-files" data-room="Files" aria-hidden="true" />;
+
+  function openChooser() {
+    if (mayAdd()) chooser.current?.click();
+  }
+
+  function takeChosen({ currentTarget: input }: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(input.files ?? []);
+    // Else the same file, chosen once more after it was removed, would be no change.
+    input.value = '';
+    if (files.length > 0) onChosen(files);
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="ledge-files"
+        aria-label="Add files"
+        onClick={(event) => openFrom(event, openChooser)}
+      >
+        Files
+      </button>
+      <input ref={chooser} type="file" multiple hidden onChange={takeChosen} />
+    </>
+  );
+}
+
 /** Undefined when a reply has ended since the last clear and none told the use. */
 function fullnessWords({ contextUse, hasEndedReplySinceClear }: ChatFigures): string | undefined {
   if (contextUse) return `${percent(contextUse.tokens, contextUse.limitTokens)} full`;
@@ -75,7 +114,7 @@ function fullnessWords({ contextUse, hasEndedReplySinceClear }: ChatFigures): st
 }
 
 function openFrom(event: MouseEvent<HTMLButtonElement>, onOpen: () => void) {
-  // Safari gives a pressed button no focus, and the sheet gives it back to what had it.
+  // Safari gives a pressed button no focus, and what opens gives it back to what had it.
   event.currentTarget.focus();
   onOpen();
 }

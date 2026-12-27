@@ -1,7 +1,10 @@
 import {
+  type ClipboardEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -9,15 +12,20 @@ import {
   useState,
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
-import type { LedgePhase, Notice } from './types.ts';
+import { FilesControl } from './ledge-controls.tsx';
+import type { ChosenFile, LedgePhase, Notice } from './types.ts';
 import './ledge.css';
 
 const IGNORE_PRESSES_MILLISECONDS = 400;
 const SENDING_WORD_MILLISECONDS = 200;
 // As long as the motion token `feedback`.
 const NOTICE_CLOSES_MILLISECONDS = 180;
+// Longer than the rows take to grow, which is the same token, because a busy page starts late.
+const KEEP_IN_VIEW_MILLISECONDS = 300;
 const PLACEHOLDER = 'Write a message';
 const TAKES_NOTHING = 'Nothing can be sent here';
+const TAKES_FOCUS = '.ledge-controls button, .ledge-files';
+const NO_FILES: ChosenFile[] = [];
 
 type LedgeProps = {
   chatKey: string;
@@ -33,6 +41,8 @@ type LedgeProps = {
   controls?: ReactNode;
   // Given while the list of commands shows.
   commandList?: CommandListParts;
+  // Without it the box takes no files.
+  files?: FilesParts;
   onSend(): void;
   onStop(): void;
 };
@@ -45,15 +55,34 @@ type CommandListParts = {
   pressKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean;
 };
 
-// The message box: its notice, the field, and a row with the controls and the one main button. Its
-// edge shows whether a reply runs.
+type FilesParts = {
+  chosen: ChosenFile[];
+  // The rows of `chosen`. Given also without files, so that the last row can close.
+  rows: ReactNode;
+  // False while the chat loads and when it did not load.
+  isLoaded: boolean;
+  // The message cannot go with these files. False for a command, which goes without them.
+  blocksSend: boolean;
+  // Asked before the chooser opens. Tells why where it answers no.
+  mayAdd(): boolean;
+  add(files: File[]): void;
+  tellWhyNotSent(): void;
+};
+
+// The message box: its notice, the chosen files, the field, and a row with the controls, Files and
+// the one main button. Its edge shows whether a reply runs.
 export function Ledge(props: LedgeProps) {
   const { text, phase, takesNothing = false, commandList } = props;
   const notice = takesNothing ? undefined : props.notice;
+  const files = takesNothing ? undefined : props.files;
+  const chosen = files?.chosen ?? NO_FILES;
   const placeholder = takesNothing ? TAKES_NOTHING : PLACEHOLDER;
   const fieldId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
-  const ready = phase === 'idle' && props.canSend && !takesNothing && text.trim() !== '';
+  const { area, rows } = useRowsInView(chosen, field);
+  const holdsSomething = text.trim() !== '' || chosen.length > 0;
+  const filesWait = phase === 'idle' && files?.blocksSend === true;
+  const ready = phase === 'idle' && props.canSend && !takesNothing && !filesWait && holdsSomething;
   const canPress = phase === 'running' || ready;
   const isStopButton = phase === 'running' || phase === 'stopping';
   const ignoresPresses = useIgnoredAfterChange(isStopButton);
@@ -62,7 +91,9 @@ export function Ledge(props: LedgeProps) {
   const isAlert = notice !== undefined && notice.tone !== 'plain';
 
   function pressButton() {
-    if (ignoresPresses.current || !canPress) return;
+    if (ignoresPresses.current) return;
+    if (filesWait) files?.tellWhyNotSent();
+    if (!canPress) return;
     if (phase === 'running') {
       props.onStop();
       return;
@@ -76,15 +107,30 @@ export function Ledge(props: LedgeProps) {
     if (event.key !== 'Enter' || event.shiftKey) return;
     // Safari reports the Enter that confirms an input method word only by its key code.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (window.matchMedia('(pointer: coarse)').matches) return;
+    if (hasCoarsePointer()) return;
     event.preventDefault();
+    if (filesWait) files?.tellWhyNotSent();
     if (ready) props.onSend();
+  }
+
+  function pasteFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const { clipboardData } = event;
+    // A spreadsheet copies its cells as a picture too, and the text is what is meant.
+    if (!files || clipboardData.files.length === 0 || clipboardData.getData('text/plain')) return;
+    event.preventDefault();
+    files.add(Array.from(clipboardData.files));
+  }
+
+  function addChosen(chosenNow: File[]) {
+    files?.add(chosenNow);
+    // So that Enter sends. On a phone the keyboard would open over the files.
+    if (!hasCoarsePointer()) field.current?.focus();
   }
 
   function pressLedge(event: MouseEvent) {
     const pressed = event.target as Element;
     // A control takes the focus, so a phone's keyboard closes and what it opens has the screen.
-    if (pressed === field.current || pressed.closest('.ledge-controls button')) return;
+    if (pressed === field.current || pressed.closest(TAKES_FOCUS)) return;
     // Keeps the focus in the field, so a phone's keyboard does not close and open again.
     event.preventDefault();
     if (pressed.closest('button') || !pressed.closest('.ledge-column')) return;
@@ -125,29 +171,36 @@ export function Ledge(props: LedgeProps) {
           <label className="visually-hidden" htmlFor={fieldId}>
             Message
           </label>
-          {/* Directly before the field, where a swipe back from the field finds it. */}
-          {commandList?.element}
-          {/* The copy of the text behind the field is what makes the field grow with it, and with
-              the placeholder too, which wraps when the text size is large. */}
-          <div className="ledge-grow" data-text={text || placeholder}>
-            <textarea
-              ref={field}
-              id={fieldId}
-              className="ledge-field"
-              rows={1}
-              placeholder={placeholder}
-              value={text}
-              readOnly={phase === 'sending' || takesNothing}
-              onChange={(event) => props.onTextChange(event.target.value)}
-              onKeyDown={pressKey}
-              aria-autocomplete={commandList && 'list'}
-              aria-haspopup={commandList && 'listbox'}
-              aria-controls={commandList?.listId}
-              aria-activedescendant={commandList?.markedId}
-            />
+          <div ref={area} className="ledge-words">
+            {files && <div ref={rows}>{files.rows}</div>}
+            {/* Directly before the field, where a swipe back from the field finds it. */}
+            {commandList?.element}
+            {/* The copy of the text behind the field is what makes the field grow with it, and with
+                the placeholder too, which wraps when the text size is large. */}
+            <div className="ledge-grow" data-text={text || placeholder}>
+              <textarea
+                ref={field}
+                id={fieldId}
+                className="ledge-field"
+                rows={1}
+                placeholder={placeholder}
+                value={text}
+                readOnly={phase === 'sending' || takesNothing}
+                onChange={(event) => props.onTextChange(event.target.value)}
+                onKeyDown={pressKey}
+                onPaste={pasteFiles}
+                aria-autocomplete={commandList && 'list'}
+                aria-haspopup={commandList && 'listbox'}
+                aria-controls={commandList?.listId}
+                aria-activedescendant={commandList?.markedId}
+              />
+            </div>
           </div>
           <div className="ledge-row">
             {props.controls && <div className="ledge-controls">{props.controls}</div>}
+            {files && (
+              <FilesControl isLoaded={files.isLoaded} mayAdd={files.mayAdd} onChosen={addChosen} />
+            )}
             <button
               type="button"
               className="ledge-button"
@@ -161,6 +214,73 @@ export function Ledge(props: LedgeProps) {
       </div>
     </form>
   );
+}
+
+function hasCoarsePointer() {
+  return window.matchMedia('(pointer: coarse)').matches;
+}
+
+/**
+ * Scrolls the area of the rows and the words. After files were added it stands at its end, with the
+ * newest file and the words in view. The row of a file that failed comes into view, but not while
+ * the owner writes.
+ */
+function useRowsInView(chosen: ChosenFile[], field: RefObject<HTMLTextAreaElement | null>) {
+  const area = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
+  const keysBefore = useRef<string[]>([]);
+  const alertsBefore = useRef<Element[]>([]);
+  const stopKeeping = useRef(() => {});
+
+  /** Rows grow as they come, so what is to be seen is shown again at every height. */
+  const keepInView = useCallback((row: Element | undefined) => {
+    stopKeeping.current();
+    if (!area.current || !rows.current) return;
+    const scrolled = area.current;
+    const show = () => (row ? scrollToRow(scrolled, row) : scrollToEnd(scrolled));
+    show();
+    const growing = new ResizeObserver(show);
+    growing.observe(rows.current);
+    const timer = setTimeout(() => {
+      show();
+      growing.disconnect();
+    }, KEEP_IN_VIEW_MILLISECONDS);
+    stopKeeping.current = () => {
+      clearTimeout(timer);
+      growing.disconnect();
+    };
+  }, []);
+
+  useEffect(() => () => stopKeeping.current(), []);
+
+  useLayoutEffect(() => {
+    const isAdded = chosen.some(({ key }) => !keysBefore.current.includes(key));
+    keysBefore.current = chosen.map(({ key }) => key);
+    // Only a failure that is news is an alert, and each has an element of its own.
+    const alerts = Array.from(rows.current?.querySelectorAll('[role="alert"]') ?? []);
+    const newAlert = alerts.find((alert) => !alertsBefore.current.includes(alert));
+    alertsBefore.current = alerts;
+
+    const failedRow = newAlert?.closest('li') ?? undefined;
+    if (failedRow && document.activeElement !== field.current) keepInView(failedRow);
+    else if (isAdded) keepInView(undefined);
+  }, [chosen, field, keepInView]);
+
+  return { area, rows };
+}
+
+function scrollToEnd(area: HTMLElement) {
+  area.scrollTop = area.scrollHeight;
+}
+
+/** Only as far as it has to. Of a row that is higher than the area the top shows. */
+function scrollToRow(area: HTMLElement, row: Element) {
+  const view = area.getBoundingClientRect();
+  const { top, bottom } = row.getBoundingClientRect();
+  const above = top - view.top;
+  const below = bottom - view.bottom;
+  if (above < 0) area.scrollTop += above;
+  else if (below > 0) area.scrollTop += Math.min(above, below);
 }
 
 function NoticeContents({ notice }: { notice: Notice }) {

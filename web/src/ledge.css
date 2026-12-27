@@ -1,23 +1,25 @@
 .ledge {
+  --ledge-beside-box: calc((100% - 600px) / 2);
   /* The page sets --safe-area-bottom to 0px while the on-screen keyboard is open. */
-  padding: var(--space-8) calc(var(--space-16) + env(safe-area-inset-right))
+  padding: var(--space-8)
+    max(calc(var(--space-16) + env(safe-area-inset-right)), var(--ledge-beside-box))
     calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)))
-    calc(var(--space-16) + env(safe-area-inset-left));
+    max(calc(var(--space-16) + env(safe-area-inset-left)), var(--ledge-beside-box));
   background: var(--color-page);
-  /* The width between the padding decides where the button stands. */
+  /* The width between the padding is the box's, and decides where the button stands. */
   container-type: inline-size;
 }
 
 /* The chat list's column lies between the message box and the left edge of the screen. */
 @media (min-width: 900px) {
   .ledge {
-    padding-left: var(--space-16);
+    padding-left: max(var(--space-16), var(--ledge-beside-box));
   }
 }
 
 /* The box itself, as wide as the column of the messages above it. */
 .ledge-column {
-  /* What the button takes on a line of its own. */
+  /* What Files and the button take on a line of their own. */
   --ledge-button-line: 0px;
   /* The command list is placed against the box. */
   position: relative;
@@ -55,14 +57,6 @@
   transition:
     border-color var(--motion-feedback),
     outline-color var(--motion-feedback);
-}
-
-/* The box has no room for the button beside the controls: 10rem of controls, 6rem of button, 8 px
-   between them and the 12 px of the box's border and padding. */
-@container (width < calc(16rem + 20px)) {
-  .ledge-column {
-    --ledge-button-line: calc(2.75rem + var(--space-8));
-  }
 }
 
 .ledge[data-state="sending"] .ledge-column,
@@ -262,7 +256,7 @@
   }
 }
 
-/* The field at the full width, and under it the row with the controls and the button. Where the
+/* Files and field at the full width, and under them the row with the controls and the button. Where the
    page is lower than 24rem and the box at least 34rem wide, both share one line. The page's height
    is the measured one, because no media query sees an iPhone's keyboard. The 12 px are the box's
    border and padding, and the factor makes any pixel over a limit the whole width. */
@@ -280,13 +274,43 @@
   gap: 0 var(--space-8);
 }
 
-/* Beside the row it is as high as the row, so its words stand level with those of the button. */
-.ledge-grow {
-  display: grid;
+/* The rows of the files need the width. */
+.ledge-contents:has(.chosen-files) {
+  --ledge-line: 100%;
+}
+
+/* Files and words share the room and scroll as one. The command list is placed against the box, so
+   nothing here may be positioned, or the list would be cut off. */
+.ledge-words {
+  display: flex;
   flex: 1;
-  grid-template-columns: minmax(0, 1fr);
+  flex-direction: column;
   align-self: stretch;
   min-width: var(--ledge-line);
+  /* The row takes 44 px of what the box may have. Two lines always show. */
+  max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);
+  overflow: hidden auto;
+}
+
+/* Without a scrollbar, a line at the upper edge tells that more lies above. The cover over it moves
+   with the rows and hides it at their start. */
+.ledge-words:has(.chosen-files) {
+  background:
+    linear-gradient(var(--color-surface) 0 0) top / 100% var(--space-4) no-repeat local,
+    linear-gradient(var(--color-line) 0 0) top / 100% 1px no-repeat scroll;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.ledge-words > * {
+  flex: none;
+}
+
+/* Beside the row it is in the middle, so its words stand level with those of the button. */
+.ledge-grow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: auto 0;
 }
 
 /* Both rest on the bottom, so the button stays put when the controls take two lines. */
@@ -298,19 +322,19 @@
   min-width: var(--ledge-line);
 }
 
-/* The words break before the button drops to a line of its own, which it does when large text
-   leaves no room for the longest of them. */
+/* The words break before the button drops to another line. */
 .ledge-controls {
   display: flex;
-  flex: 1 1 10rem;
+  flex: 1 1 auto;
   gap: var(--space-8);
-  min-width: 0;
+  width: min-content;
   /* Short words ask for no more room than they need. */
   max-width: max-content;
 }
 
 /* Each is a button, or its room while the chat loads. */
-.ledge-controls > * {
+.ledge-controls > *,
+.ledge-files {
   display: flex;
   align-items: center;
   min-width: min-content;
@@ -327,10 +351,19 @@
   transition: background-color var(--motion-instant);
 }
 
-/* While the chat loads, the words of a first choice hold the room. */
-.ledge-controls-model[data-room]::before {
+/* While the chat loads, the words of a first choice, and the word Files, hold the room. */
+.ledge-controls-model[data-room]::before,
+.ledge-files[data-room]::before {
   content: attr(data-room);
   visibility: hidden;
+}
+
+/* As high as the controls beside it. */
+.ledge-files {
+  flex: none;
+  align-self: stretch;
+  justify-content: center;
+  min-width: 44px;
 }
 
 /* A new number moves nothing: the words of the largest one hold the room in every state. */
@@ -355,38 +388,70 @@
 
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
-  .ledge-controls > button:hover {
+  .ledge-controls > button:hover,
+  button.ledge-files:hover {
     background: var(--color-selected);
     color: var(--color-text);
   }
 }
 
-.ledge-controls > button:active {
+.ledge-controls > button:active,
+button.ledge-files:active {
   background: var(--color-line);
   color: var(--color-text);
 }
 
-/* The words are on two lines whatever the choice, so a choice does not change the box's height.
-   With large text their longest words fill the width, so they give up 4 px each at the right. Where
-   a wider font leaves no room for both, one drops under the other. */
-@media (max-width: 339px) {
+/* On two lines whatever the choice, so a choice does not change the box's height. */
+@container (width < 26rem) {
+  .ledge-controls-model {
+    width: min-content;
+  }
+}
+
+/* On a page under 360 px both are on two lines, and all give up 4 px at each side, so that Send
+   stands beside them. */
+@container (width < 328px) {
   .ledge-controls {
-    flex-wrap: wrap;
+    gap: 0;
+  }
+
+  .ledge-controls > *,
+  .ledge-files {
+    padding: 0 var(--space-4);
   }
 
   .ledge-controls > * {
     width: min-content;
-    padding-right: var(--space-4);
+  }
+
+  .ledge-row {
+    column-gap: var(--space-4);
   }
 }
 
-/* The field and the copy of its text share one cell, so the copy's height is the field's. */
+/* The box has no room for all of the row: 15.25rem for the words and the button, enough for a wide
+   font too, and 84 px of padding, gaps and border, or 44 px in the box under 328 px. Files goes with
+   the button to a line under the controls, which wrap where a wide font leaves no room for both. */
+@container (width < calc(15.25rem + 44px)) or (
+  (width >= 328px) and (width < calc(15.25rem + 84px))
+) {
+  .ledge-column {
+    --ledge-button-line: calc(2.75rem + var(--space-8));
+  }
+
+  .ledge-controls {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    max-width: none;
+  }
+}
+
+/* The field and the copy of its text share one cell, so the copy's height is the field's. What does
+   not fit scrolls in the area around it. */
 .ledge-field,
 .ledge-grow::after {
   grid-area: 1 / 1;
   min-height: 2.375rem;
-  /* The row takes 44 px of what the box may have. Two lines always show. */
-  max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);
   /* The words of one line stand level with the button's when both share a line. */
   padding: calc((2.75rem - 1.5rem) / 2) var(--space-8) 0.25rem;
   font: var(--font-body);
@@ -408,7 +473,7 @@
   background: transparent;
   color: var(--color-text);
   resize: none;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 /* The ring is on the box. */
