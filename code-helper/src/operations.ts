@@ -5,7 +5,7 @@ import type { AnswerOf, Copies, GithubGet, Operation, Operations, Repos } from '
 
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 
-/** The nine operations a caller can ask for. */
+/** The ten operations a caller can ask for. */
 export function createOperations({
   repos,
   githubGet,

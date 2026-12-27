@@ -248,10 +248,7 @@ export type OpenedCopy = {
   leftOut: LeftOut;
 };
 
-/**
- * The first 30 branches by name, not the latest ones, and no other page can be asked for. `open` and
- * `history` also take a branch beyond it.
- */
+/** 30 branches a page, by name and not by their age. `open` and `history` take one of any page. */
 export type BranchList = { branches: { name: string; commit: string }[]; hasMore: boolean };
 
 export type CommitRow = { commit: string; author: string; date: string; message: string };
@@ -270,7 +267,7 @@ export type ChangedFile = {
 };
 
 /**
- * `hasMore` is true when files were left out, and there is no page to ask for them. The commit can
+ * The first 100 files, and `hasMore` is true when there can be others. The commit can
  * come from a fork, and `author` is what its committer wrote. It is the repo's own only when the
  * `history` of a branch has it.
  */
@@ -299,21 +296,50 @@ export type PullRequestList = { pullRequests: IssueRow[]; hasMore: boolean };
 
 export type Comment = { author: string; date: string; body: string };
 
-/** The oldest 30 comments. With `hasMore` the latest can be missing, and there is no page to ask for them. */
-export type IssueDetail = IssueRow & { body: string; comments: Comment[]; hasMore: boolean };
+/**
+ * 30 comments a page, counted from the oldest. `commentsPage` is the page of `comments`: the last one
+ * when the caller named none, so the newest comments, which can be fewer than 30. The pages before it
+ * have the older ones. `commentCount` is how many there are on all pages. `comments` is empty past the
+ * last page, also when comments were deleted between the count and the page.
+ */
+export type CommentsPage = { commentCount: number; commentsPage: number; comments: Comment[] };
+
+export type IssueDetail = IssueRow & { body: string } & CommentsPage;
 
 /**
  * `branch` is to be merged into the branch `into`. It can be a branch of a fork, and `open` and
- * `history` read that name as the repo's own branch. `hasMore` is about the files too.
+ * `history` read that name as the repo's own branch. `files` are the first 100, and `hasMore` is about
+ * them alone.
  *
- * `comments` are those of the conversation. Comments on lines of code and the verdicts of reviews are
- * not in the answer, and `hasMore` does not tell of them.
+ * `comments` are those of the conversation. `pull_request_reviews` has the reviews and the comments on
+ * lines of code.
  */
 export type PullRequestDetail = IssueDetail & {
   branch: string;
   into: string;
   files: ChangedFile[];
+  hasMore: boolean;
 };
+
+export type Verdict = 'approved' | 'changes_requested' | 'commented' | 'dismissed' | 'pending';
+
+/** `verdict` is empty when GitHub gives a state that is none of these. */
+export type Review = { author: string; date: string; verdict: Verdict | ''; body: string };
+
+/** `line` is 0 when the comment has no line now, such as one on a whole file or on older code. */
+export type LineComment = {
+  author: string;
+  date: string;
+  path: string;
+  line: number;
+  body: string;
+};
+
+/**
+ * One page of both lists: 100 reviews, the oldest first, and 30 comments on lines of code, the newest
+ * first. `hasMore` is true when either list can have more, and the other one can then be empty.
+ */
+export type ReviewList = { reviews: Review[]; lineComments: LineComment[]; hasMore: boolean };
 
 /**
  * What each operation takes and, when it is not refused, answers. A member that is not wanted is left
@@ -324,23 +350,31 @@ export type PullRequestDetail = IssueDetail & {
  *   left out. A branch with another character cannot be asked for and is missing from `branches`.
  * - `commit`: 7 to 40 of `0-9a-f`.
  * - `number`: a whole number from 1.
- * - `page`: 1 to 100, and 1 when left out.
+ * - `page`: 1 to 100, and 1 when left out. Of `issue` and `pull_request` it is the page of the
+ *   comments, and the last one when left out.
  * - `state`: `open` when left out. `merged` is none that can be asked for.
  * - `path`: relative to the repo, at most 1,000 characters, with no leading `/` and no part `..`.
  */
 export type OperationShapes = {
   repos: { input: Record<string, never>; answer: RepoList };
   open: { input: { repo: string; branch?: string }; answer: OpenedCopy };
-  branches: { input: { repo: string }; answer: BranchList };
+  branches: { input: { repo: string; page?: number }; answer: BranchList };
   history: {
     input: { repo: string; branch?: string; path?: string; page?: number };
     answer: History;
   };
   commit: { input: { repo: string; commit: string }; answer: CommitDetail };
   issues: { input: { repo: string; state?: State; page?: number }; answer: IssueList };
-  issue: { input: { repo: string; number: number }; answer: IssueDetail };
+  issue: { input: { repo: string; number: number; page?: number }; answer: IssueDetail };
   pull_requests: { input: { repo: string; state?: State; page?: number }; answer: PullRequestList };
-  pull_request: { input: { repo: string; number: number }; answer: PullRequestDetail };
+  pull_request: {
+    input: { repo: string; number: number; page?: number };
+    answer: PullRequestDetail;
+  };
+  pull_request_reviews: {
+    input: { repo: string; number: number; page?: number };
+    answer: ReviewList;
+  };
 };
 
 /** The whole answer of one operation, such as `AnswerOf<'open'>`. */

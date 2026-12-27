@@ -1,6 +1,6 @@
 # Code helper
 
-The code helper is a small service that reads the GitHub repos of two accounts, personal and work. It fetches a copy of a repo when a caller asks for it, and looks up branches, commits, issues and pull requests. It only reads: it sends GitHub nothing but `GET` requests and fetches of git. The logins stay in it, and no answer or log line holds one.
+The code helper is a small service that reads the GitHub repos of two accounts, personal and work. It fetches a copy of a repo when a caller asks for it, and looks up branches, commits, issues, pull requests and their reviews. It only reads: it sends GitHub nothing but `GET` requests and fetches of git. The logins stay in it, and no answer or log line holds one.
 
 It needs Node 24 or newer and git in `/usr/bin` or `/bin`. It has no npm dependency.
 
@@ -138,7 +138,7 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 
 ## Refusals
 
-"All" are the nine operations. `repos` gives one of the four about logins and GitHub only when no account is listed.
+"All" are the ten operations. `repos` gives one of the four about logins and GitHub only when no account is listed.
 
 | Refusal | Given by | What it means and what the caller does |
 |---|---|---|
@@ -147,7 +147,7 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 | `login_missing`, `login_refused` | all | The repo is in no list there is, and its name may be misspelt, or its own login failed. `repos` gives the state of each account. Tell whoever runs the code helper |
 | `rate_limited` | all | GitHub takes no more requests from a login for now. The repo may also be in no list, as above. Do not repeat it by yourself |
 | `github_unreachable` | all | GitHub gave no whole or settled answer, or one over 30,000,000 bytes, which gives this refusal every time. The repo may also be in no list, as above. Ask again once after a minute, then stop |
-| `not_found` | all but `repos` | Of `issue`, ask `pull_request` with the same number, and the other way round. Of `history`, the branch is usually gone: ask `branches` and name one. Of `commit`, the repo has no such commit. Of `issues`, the repo can have its issues turned off. Else the repo is gone since the last list, or the login may not read this part of it: tell whoever runs the code helper |
+| `not_found` | all but `repos` | Of `issue`, ask `pull_request` with the same number, and the other way round. Of `pull_request_reviews`, the number can be that of an issue. Of `history`, the branch is usually gone: ask `branches` and name one. Of `commit`, the repo has no such commit. Of `issues`, the repo can have its issues turned off. Else the repo is gone since the last list, or the login may not read this part of it: tell whoever runs the code helper |
 | `no_such_branch` | `open` | Ask `branches` and name one, also when you named none |
 | `too_big` | `open` | No copy is possible, and the lookups still work. See point 6 below |
 | `access_gone` | `open` | The folders of the repo are gone. Use none of them |
@@ -168,11 +168,12 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 
 - **The list of repos** is whole only when both accounts are `listed`. The repos of another account are those of its last whole list since the start, or none. A repo that both accounts can open is a work repo. Until the work login has listed once since the start, it counts as personal.
 - **The live branch** is the one taken when a caller names none. It is the one that `live-branches` gives the repo, else the default branch. The newest one can be old when later lookups failed. It is the default branch when none was found since the start or the one found is no longer among the first 100.
-- **`hasMore`** means that there may be more. Go on while it is true before you say that there is nothing: `issues` leaves out the pull requests that GitHub counts among them, so a page can be empty and still have more. Page 100 is the last one. `branches` has one page, and `open` and `history` also take a branch that is not in it. One commit, issue or pull request has the oldest 30 comments and the first 100 files, and no next page.
-- **The comments of a pull request** are those of the conversation. Comments on lines of code and the verdicts of reviews are not in the answer, and `hasMore` does not tell of them.
+- **`hasMore`** means that there may be more. Go on while it is true before you say that there is nothing: `issues` leaves out the pull requests that GitHub counts among them, so a page can be empty and still have more. Page 100 is the last one that can be asked for. `branches` has 30 a page, by name. One commit or pull request has its first 100 files, and `hasMore` there is about the files alone. `issue` has no `hasMore`.
+- **The comments** of an issue or a pull request come 30 a page, counted from the oldest. Without `page` the answer has the last page, so the newest comments, which can be fewer than 30. `commentsPage` says which page it is and `commentCount` how many comments there are: for older ones, ask for the page before.
+- **The reviews of a pull request** are in `pull_request_reviews`, with the comments on lines of code; `pull_request` has the comments of the conversation alone. One page has 100 reviews, the oldest first, and 30 line comments, the newest first, and `hasMore` tells of either list. The `verdict` is `approved`, `changes_requested`, `commented`, `dismissed`, `pending`, or empty for a state the code helper does not know. A line comment on a whole file or on code that has changed since has `line` 0.
 - **Its state** is `open`, `closed` or `merged`. Asking for `closed` lists the merged ones too.
 - **Whose commit.** `commit` also finds commits of forks, and the author is what the committer wrote. A commit is the repo's own only when the `history` of a branch has it. The `branch` of a pull request can be a fork's, and `open` and `history` read that name as the repo's own branch.
-- **Long answers.** A text over 20,000 characters or a patch over 8,000 is cut and ends with a line `[cut]`. An answer as a whole has no limit: `pull_request` can have about 1,830,000 characters, `commit` 1,230,000, `issue` 620,000 and `history` 600,000. A caller that shortens one says what it left out.
+- **Long answers.** A text over 20,000 characters or a patch over 8,000 is cut and ends with a line `[cut]`. An answer as a whole has no limit: `pull_request_reviews` can have about 2,720,000 characters, `pull_request` 1,830,000, `commit` 1,230,000, `issue` 620,000 and `history` 600,000. A caller that shortens one says what it left out.
 
 ## Reading a copy
 
