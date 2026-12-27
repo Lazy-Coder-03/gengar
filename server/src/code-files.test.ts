@@ -206,6 +206,57 @@ test('passes over a folder whose name is not UTF-8, and says so', async () => {
   expect(await list('really-\ufffd')).toEqual({ text: 'really-\ufffd/a.ts', leftOut: '' });
 });
 
+test('walks a folder once when another one reads as the same name', async () => {
+  // Walked by the name alone, each level would double the walk, and no file ends it.
+  const level = Buffer.from('/d\ufffd');
+  const strange = Buffer.concat([Buffer.from('/d'), Buffer.from([0xff])]);
+  let place = Buffer.from(folder);
+  for (let depth = 0; depth < 60; depth += 1) {
+    await mkdir(Buffer.concat([place, strange]));
+    place = Buffer.concat([place, level]);
+    await mkdir(place);
+  }
+  vi.mocked(readdir).mockClear();
+  expect(await list()).toEqual({
+    text: 'No file was found.',
+    leftOut: 'A folder is left out, because its name is not UTF-8.',
+  });
+  expect(readdir).toHaveBeenCalledTimes(61);
+});
+
+test('looks into at most 10,000 folders for a list', { timeout: 30_000 }, async () => {
+  await put('z/a.ts', '');
+  // It comes after the folder that is one too many, so it is not listed as if nothing were missing.
+  await put('zz.ts', '');
+  for (let index = 0; index < 9_998; index += 1) await mkdir(join(folder, `f${index}`));
+  expect(await list()).toEqual({ text: 'z/a.ts\nzz.ts', leftOut: '' });
+  await mkdir(join(folder, 'g'));
+  expect(await list()).toEqual({
+    text: 'No file was found.',
+    leftOut: 'The list stopped after 10000 folders.',
+  });
+});
+
+test('ends a list after 10 seconds with the files found so far', async () => {
+  await put('a/a.ts', '');
+  await put('b/b.ts', '');
+  await put('c/c.ts', '');
+  vi.useFakeTimers({ toFake: ['performance'] });
+  // The look into the folder of the copy takes 10 seconds, and the one into the first folder more.
+  vi.mocked(readdir).mockImplementationOnce(async (...call) => {
+    vi.advanceTimersByTime(10_000);
+    return realReaddir(...call);
+  });
+  vi.mocked(readdir).mockImplementationOnce(async (...call) => {
+    vi.advanceTimersByTime(1);
+    return realReaddir(...call);
+  });
+  expect(await list()).toEqual({
+    text: 'a/a.ts',
+    leftOut: 'The list stopped after 10 seconds.',
+  });
+});
+
 test('lists at most 1,000 files and says so', async () => {
   const names = Array.from({ length: 1_000 }, (_, index) => `f${String(index).padStart(4, '0')}`);
   for (const name of names) await put(`many/${name}`, '');

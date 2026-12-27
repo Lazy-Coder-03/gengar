@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants } from 'node:fs';
 import { type FileHandle, lstat, open, readdir, realpath } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { CODE_RESULT_CHARACTERS } from './code-result-limit.ts';
 import { errorKind } from './replies.ts';
 
@@ -10,14 +10,16 @@ import { errorKind } from './replies.ts';
 const TEXT_CHARACTERS = CODE_RESULT_CHARACTERS - 2_000;
 const SCANNED_BYTES = 20_000_000;
 const LISTED_FILES = 1_000;
+const WALKED_FOLDERS = 10_000;
 const GIVEN_MATCHES = 200;
 const MATCH_CHARACTERS = 500;
 const SEARCH_BYTES = 2_000_000;
-const SEARCH_MILLISECONDS = 10_000;
+// For one search or one list, since the others wait for it.
+const TURN_MILLISECONDS = 10_000;
 // One long line or a pattern with large repeats can take grep more than 1 GB, and it runs inside
 // the memory limit of the server.
 const SEARCH_MEMORY_BYTES = 268_435_456;
-// Those behind the running one. The last of them waits up to 50 seconds for five searches.
+// Those behind the running one. The last of them waits for five turns, so about 50 seconds.
 const WAITING_LIMIT = 5;
 
 const OUTSIDE = 'Only a path inside the copy can be read, without a link.';
@@ -94,12 +96,18 @@ async function listCopy(input: Copy & { path?: string }): Promise<CodeFilesAnswe
     const place = await placeInCopy(folder, input.path ?? '');
     if (!(await lstat(place)).isDirectory()) throw new RefusedError('This path is not a folder.');
 
-    const found: FoundFiles = { files: [], isFolderLeftOut: false };
-    await addFilesUnder(place, found);
-    const { files } = found;
-    const leftOut = found.isFolderLeftOut
-      ? ['A folder is left out, because its name is not UTF-8.']
-      : [];
+    const walk: Walk = {
+      files: [],
+      folderCount: 0,
+      endsAt: performance.now() + TURN_MILLISECONDS,
+      isFolderLeftOut: false,
+    };
+    await addFilesUnder(place, walk);
+    const { files, problem } = walk;
+    const leftOut = problem === undefined ? [] : [problem];
+    if (walk.isFolderLeftOut) {
+      leftOut.push('A folder is left out, because its name is not UTF-8.');
+    }
     if (files.length === 0) return { text: 'No file was found.', leftOut: leftOut.join(' ') };
 
     const paths = files.slice(0, LISTED_FILES).map((file) => escaped(relative(folder, file)));
@@ -224,40 +232,45 @@ async function numberedLines(file: FileHandle, from: number, to: number): Promis
   return { text, leftOut: leftOut.join(' ') };
 }
 
-type FoundFiles = { files: string[]; isFolderLeftOut: boolean };
+type Walk = {
+  files: string[];
+  folderCount: number;
+  /** On the clock of `performance.now()`. */
+  endsAt: number;
+  isFolderLeftOut: boolean;
+  /** Set when a limit ended the walk early. */
+  problem?: string;
+};
 
-/** Adds files in the order of their paths, and stops at the first one over the limit. */
-async function addFilesUnder(folder: string, found: FoundFiles): Promise<void> {
-  const entries = await entriesOf(folder);
-  if (entries === undefined) {
-    found.isFolderLeftOut = true;
+/** Adds files in the order of their paths, until there is one too many or a limit is reached. */
+async function addFilesUnder(folder: string, walk: Walk): Promise<void> {
+  if (walk.folderCount === WALKED_FOLDERS) {
+    walk.problem = `The list stopped after ${WALKED_FOLDERS} folders.`;
     return;
   }
-  // With its slash a folder sorts as the paths of its files do.
-  const named = entries.map((entry) => ({
-    entry,
-    sortName: entry.isDirectory() ? `${entry.name}/` : entry.name,
-  }));
+  if (performance.now() > walk.endsAt) {
+    walk.problem = `The list stopped after ${TURN_MILLISECONDS / 1_000} seconds.`;
+    return;
+  }
+  walk.folderCount += 1;
+
+  const entries = await readdir(folder, { withFileTypes: true, encoding: 'buffer' });
+  const named = entries.map((entry) => {
+    const name = entry.name.toString('utf8');
+    // With its slash a folder sorts as the paths of its files do.
+    return { entry, name, sortName: entry.isDirectory() ? `${name}/` : name };
+  });
   named.sort((one, other) => (one.sortName < other.sortName ? -1 : 1));
 
-  for (const { entry } of named) {
-    if (found.files.length > LISTED_FILES) return;
-    const place = join(folder, entry.name);
+  for (const { entry, name } of named) {
+    if (walk.problem !== undefined || walk.files.length > LISTED_FILES) return;
+    const place = join(folder, name);
     // A link counts as neither.
-    if (entry.isDirectory()) await addFilesUnder(place, found);
-    if (entry.isFile()) found.files.push(place);
-  }
-}
-
-/** Gives nothing for a folder whose name is not UTF-8. */
-async function entriesOf(folder: string) {
-  try {
-    return await readdir(folder, { withFileTypes: true });
-  } catch (error) {
-    // Such a name was read with this character in it, and is not there or is a file under that name.
-    const isMissing = ['ENOENT', 'ENOTDIR'].includes(errorKind(error));
-    if (isMissing && basename(folder).includes('\ufffd')) return undefined;
-    throw error;
+    if (entry.isFile()) walk.files.push(place);
+    if (!entry.isDirectory()) continue;
+    // A name that is not UTF-8 reads as another one, and that can be the name of a folder too.
+    if (Buffer.from(name).equals(entry.name)) await addFilesUnder(place, walk);
+    else walk.isFolderLeftOut = true;
   }
 }
 
@@ -278,8 +291,8 @@ async function runGrep(folder: string, pattern: string, isRegularExpression: boo
     if (size > SEARCH_BYTES) stop(`The search stopped after ${SEARCH_BYTES} bytes of matches.`);
   });
   const timer = setTimeout(
-    () => stop(`The search stopped after ${SEARCH_MILLISECONDS / 1_000} seconds.`),
-    SEARCH_MILLISECONDS,
+    () => stop(`The search stopped after ${TURN_MILLISECONDS / 1_000} seconds.`),
+    TURN_MILLISECONDS,
   );
   const [exitCode] = await once(grep, 'close');
   clearTimeout(timer);
