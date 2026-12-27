@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createApi } from './api.ts';
+import { createApi, isChatGone } from './api.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import type { ChatMessage, ChatSummary } from './types.ts';
 
@@ -150,6 +150,36 @@ test.each(moves)('an answer with a body is not taken for done: $name', async ({ 
     ok: false,
     failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
   });
+});
+
+test('delete answers without a value', async () => {
+  answerWith(204);
+  expect(await createApi().deleteChat('7')).toEqual({ ok: true, value: undefined });
+
+  const { address, options, headers } = sentRequest();
+  expect(address).toBe('/api/chats/7');
+  expect(options).toMatchObject({
+    method: 'DELETE',
+    credentials: 'same-origin',
+    redirect: 'manual',
+  });
+  expect(options?.body).toBeUndefined();
+  expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
+});
+
+test('a delete answered with a body is not taken for done', async () => {
+  answerWith(200, { ok: true });
+  expect(await createApi().deleteChat('7')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  });
+});
+
+test('only a 404 says that a chat is gone', () => {
+  const sentence = 'This chat does not exist';
+  expect(isChatGone({ kind: 'refused', status: 404, sentence })).toBe(true);
+  expect(isChatGone({ kind: 'refused', status: 502, sentence })).toBe(false);
+  expect(isChatGone({ kind: 'login-ended' })).toBe(false);
 });
 
 test('sendMessage sends the text and its sendId as JSON', async () => {

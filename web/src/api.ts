@@ -1,7 +1,8 @@
 import { allowReloadForLogin } from './login-ended.ts';
-import type { Answer, Api } from './types.ts';
+import type { Answer, Api, Failure } from './types.ts';
 
 const LONGEST_WAIT_MILLISECONDS = 20_000;
+const NO_SUCH_CHAT = 'This chat does not exist'; // the server's own sentence
 
 export function createApi(): Api {
   return {
@@ -11,6 +12,7 @@ export function createApi(): Api {
     createChat: () => ask('POST', '/api/chats', (text) => promised(text, 'id')),
     archiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/archive`, expectNoBody),
     unarchiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/unarchive`, expectNoBody),
+    deleteChat: (chatId) => ask('DELETE', `/api/chats/${chatId}`, expectNoBody),
     sendMessage: (chatId, text, sendId) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
         text,
@@ -25,6 +27,12 @@ export function createApi(): Api {
         { decision },
       ),
   };
+}
+
+/** A 404 with any other sentence comes from something in front of the server and proves nothing. */
+export function isChatGone(failure: Failure): boolean {
+  if (failure.kind !== 'refused') return false;
+  return failure.status === 404 && failure.sentence === NO_SUCH_CHAT;
 }
 
 /** Another page than the server's own, such as a proxy's, does not prove the login. */
@@ -44,7 +52,7 @@ function promised(text: string, field: string) {
 }
 
 async function ask<Value>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   address: string,
   valueFrom: (text: string) => Value,
   body?: object,

@@ -274,6 +274,7 @@ function createTab(chatId?: string): Tab {
       listChats: () => Promise.reject(new Error('Only the chat list reads the chats')),
       archiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
       unarchiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
+      deleteChat: () => Promise.reject(new Error('Only the delete question deletes chats')),
       readChat: (id) => ask('read', () => readChat(id)),
       createChat: () => ask('create', createChat),
       sendMessage: (id, text, sendId) => ask('send', () => storeMessage(id, text, sendId), sendId),
