@@ -12,6 +12,7 @@ import {
 } from './reply-markdown.tsx';
 import { findToolCall, type ReplyPart, replyParts } from './reply-parts.ts';
 import { StepLine } from './step-line.tsx';
+import type { StepLine as StepLineOfRun } from './step-lines.ts';
 import type { Command, Decision, ShownMessage, ToolCall } from './types.ts';
 import type { useChat } from './use-chat.ts';
 import './reply.css';
@@ -32,6 +33,7 @@ export type ReplyChat = Pick<
   | 'decisions'
   | 'commandNotices'
   | 'decide'
+  | 'readStep'
 >;
 
 type ReplyProps = {
@@ -43,8 +45,11 @@ type ReplyProps = {
 export function Reply({ message, chat, onNewChat }: ReplyProps) {
   const { text, status } = message;
   const { connectionLost } = chat;
-  const allowedStepIds = stepsOfAllowedCommands(chat.messages);
-  const parts = replyParts(message, { allowedStepIds, runEnds: new Set() });
+  const opened = useOpenedSteps();
+  const allowedStepIds = stepsOfCommands(chat.messages, 'used');
+  const alwaysAllowedStepIds = stepsOfCommands(chat.messages, 'always_allowed');
+  const parts = replyParts(message, { allowedStepIds, runEnds: opened.runEnds });
+  const lines = parts.flatMap((part) => (part.kind === 'steps' ? part.lines : []));
   const textParts = parts.filter((part) => part.kind === 'text');
   const lastText = textParts.at(-1);
   const readLength = useWholeLength(message, lastText?.start ?? 0);
@@ -67,9 +72,20 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
         }
         if (part.kind === 'steps') {
           return (
-            <div key={part.key} className="reply-steps">
+            // The list keeps the room of lines that fold while this says that the reply runs.
+            <div key={part.key} className="reply-steps" data-running={isRunning || undefined}>
               {part.lines.map((line) => (
-                <StepLine key={line.key} line={line} stepsUnder={stepsUnder} />
+                <StepLine
+                  key={line.key}
+                  line={line}
+                  stepsUnder={stepsUnder}
+                  alwaysAllowedStepIds={alwaysAllowedStepIds}
+                  isOpen={opened.isLineOpen(line)}
+                  openRowIds={opened.rowIds}
+                  onPress={() => opened.pressLine(line, part.lines)}
+                  onPressRow={opened.pressRow}
+                  readStep={chat.readStep}
+                />
               ))}
             </div>
           );
@@ -95,6 +111,7 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
         message={message}
         awaitsFirstWord={!hasWords && !endsWithStepLine && (isRunning || isEnding)}
         endsWithStepLine={endsWithStepLine}
+        isStepOpen={(stepId) => lines.some((line) => opened.isStepOpen(line, stepId))}
         connectionLost={connectionLost}
         onNewChat={onNewChat}
       />
@@ -120,10 +137,53 @@ function useWholeLength({ text, readLength }: ShownMessage, lastTextStart: numbe
   return Math.max(readLength, last.wholeLength);
 }
 
-function stepsOfAllowedCommands(messages: ShownMessage[]): Set<string> {
+/** What the owner opened in a reply, kept by the ids of steps, since lines come and go. */
+function useOpenedSteps() {
+  const [lineStepIds, setLineStepIds] = useState<ReadonlySet<string>>(new Set());
+  const [rowIds, setRowIds] = useState<ReadonlySet<string>>(new Set());
+  const [runEnds, setRunEnds] = useState<ReadonlySet<string>>(new Set());
+
+  function isLineOpen({ steps }: StepLineOfRun) {
+    return steps.some(({ id }) => lineStepIds.has(id));
+  }
+
+  /** Whether the step is of this line and its details are open. */
+  function isStepOpen(line: StepLineOfRun, stepId: string) {
+    if (!isLineOpen(line) || !line.steps.some(({ id }) => id === stepId)) return false;
+    return line.steps.length === 1 || rowIds.has(stepId);
+  }
+
+  /** Later steps then form a run of their own, so no line on screen folds or grows. */
+  function pressLine(line: StepLineOfRun, run: StepLineOfRun[]) {
+    const isOpen = isLineOpen(line);
+    setLineStepIds((ids) => {
+      const changed = new Set(ids);
+      for (const { id } of line.steps) {
+        if (isOpen) changed.delete(id);
+        else changed.add(id);
+      }
+      return changed;
+    });
+    const last = run.at(-1)?.steps.at(-1);
+    if (last) setRunEnds((ids) => new Set(ids).add(last.id));
+  }
+
+  function pressRow(stepId: string) {
+    setRowIds((ids) => {
+      const changed = new Set(ids);
+      if (!changed.delete(stepId)) changed.add(stepId);
+      return changed;
+    });
+  }
+
+  return { isLineOpen, isStepOpen, rowIds, runEnds, pressLine, pressRow };
+}
+
+/** The steps that ran a command of this status. */
+function stepsOfCommands(messages: ShownMessage[], commandStatus: string): Set<string> {
   const ids = new Set<string>();
   for (const { status, usedByToolCallId } of messages.flatMap(({ commands }) => commands)) {
-    if (status === 'used' && usedByToolCallId !== null) ids.add(usedByToolCallId);
+    if (status === commandStatus && usedByToolCallId !== null) ids.add(usedByToolCallId);
   }
   return ids;
 }

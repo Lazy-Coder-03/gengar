@@ -82,14 +82,18 @@ type ReplyStatusProps = {
   awaitsFirstWord: boolean;
   // The lines of its steps are the last thing in it.
   endsWithStepLine: boolean;
+  // Whether the details of a step are on screen.
+  isStepOpen?(stepId: string): boolean;
   connectionLost: boolean;
   onNewChat(): void;
 };
 
 /** Says what the last step line is about right now. It is as high as the working line. */
-function LiveRow({ toolCalls }: { toolCalls: ShownMessage['toolCalls'] }) {
+function LiveRow({ message, isStepOpen }: Pick<ReplyStatusProps, 'message' | 'isStepOpen'>) {
+  const { toolCalls } = message;
   const step = toolCalls.findLast((one) => one.status === 'running' && !isCompaction(one));
-  if (!step) return <WorkingLine isStill={false} />;
+  // Under its own open details its subject would look like the first of its result.
+  if (!step || isStepOpen?.(step.id)) return <WorkingLine isStill={false} />;
   const { text, isFromAgent } = stepSubject(step);
   if (!isFromAgent) return <p className="messages-live-row">{text}</p>;
   return (
@@ -107,7 +111,7 @@ export function ReplyStatus(props: ReplyStatusProps) {
   const { status } = message;
 
   if (status === 'running' && endsWithStepLine && !connectionLost) {
-    return <LiveRow toolCalls={message.toolCalls} />;
+    return <LiveRow message={message} isStepOpen={props.isStepOpen} />;
   }
   if (status === 'running' || awaitsFirstWord) {
     if (!connectionLost && !awaitsFirstWord && !endsWithStep(message)) return null;

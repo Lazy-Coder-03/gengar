@@ -308,6 +308,7 @@ const chat: ReplyChat = {
   decisions: {},
   commandNotices: {},
   decide() {},
+  readStep: async () => ({ ok: false, failure: { kind: 'no-connection' } }),
 };
 
 const emptyReply: ShownMessage = {

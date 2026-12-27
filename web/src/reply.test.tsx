@@ -19,6 +19,7 @@ vi.mock('react-markdown', async (importOriginal) => {
 const decide = vi.fn<ReplyChat['decide']>();
 const askExplanation = vi.fn<ReplyChat['askExplanation']>();
 const retryCommandRead = vi.fn<ReplyChat['retryCommandRead']>();
+const readStep = vi.fn<ReplyChat['readStep']>();
 const focus = vi.spyOn(HTMLElement.prototype, 'focus');
 
 const ROW_HEIGHT = 20;
@@ -34,6 +35,7 @@ beforeEach(() => {
   decide.mockReset();
   askExplanation.mockReset();
   retryCommandRead.mockReset();
+  readStep.mockReset();
   focus.mockClear();
   markdown.parsed = [];
   vi.useFakeTimers();
@@ -131,6 +133,7 @@ function chatWith(messages: ShownMessage[], changes: Partial<ReplyChat> = {}): R
     decisions: {},
     commandNotices: {},
     decide,
+    readStep,
     ...changes,
   };
 }
@@ -151,10 +154,18 @@ function page(messages: ShownMessage[], changes: Partial<ReplyChat> = {}) {
   );
 }
 
-/** What stands in the first reply, in order: a text as it is, a card by its heading. */
+/** What stands in the first reply, in order: a text as it is, a card by its heading, lines by their words. */
 function shownParts() {
   const parts = [...(document.querySelector('article')?.children ?? [])];
-  return parts.map((part) => part.querySelector('.reply-card h3')?.textContent ?? part.textContent);
+  return parts.map((part) => {
+    if (part.matches('.reply-steps')) return wordsOfLines(part).join('');
+    return part.querySelector('.reply-card h3')?.textContent ?? part.textContent;
+  });
+}
+
+/** The words of the lines and rows, without their Show. */
+function wordsOfLines(part: ParentNode = document) {
+  return [...part.querySelectorAll('.step-line-words')].map(({ textContent }) => textContent);
 }
 
 function button(name: string) {
@@ -199,11 +210,8 @@ test('lines stand between the text before and after them', () => {
     'A command failed',
     'Stopped',
   ]);
-  const lines = document.querySelectorAll('.reply-steps:nth-child(2) > .step-line');
-  expect([...lines].map(({ textContent }) => textContent)).toEqual([
-    'A command failed',
-    'Read a file',
-  ]);
+  const [run] = document.querySelectorAll('.reply-steps');
+  expect(wordsOfLines(run)).toEqual(['A command failed', 'Read a file']);
 });
 
 test('the step that ran an allowed command says so', () => {
@@ -212,11 +220,10 @@ test('the step that ran an allowed command says so', () => {
     const first = replyWith({ status, usedByToolCallId: '8' });
     return [first, reply('', { id: '9', key: '9', toolCalls })];
   };
-  const lines = () => [...document.querySelectorAll('.step-line')].map((line) => line.textContent);
   const { rerender } = render(page(later('used')));
-  expect(lines()).toEqual(['Ran a command', 'Ran the command you allowed']);
+  expect(wordsOfLines()).toEqual(['Ran a command', 'Ran the command you allowed']);
   rerender(page(later('always_allowed')));
-  expect(lines()).toEqual(['A command failed', 'Ran 2\u00A0commands']);
+  expect(wordsOfLines()).toEqual(['A command failed', 'Ran 2\u00A0commands']);
 });
 
 test('the line of a subagent counts the steps of that subagent', () => {
@@ -258,6 +265,25 @@ test('the live row names the newest step', () => {
     page([running('First.', [first, { ...second, name: 'Agent' }, under])], { phase: 'running' }),
   );
   expect(row()?.textContent).toBe('cat leeks.md');
+});
+
+test('the live row does not name a step whose details are open', () => {
+  const steps = [commandStep('4', 'ls notes', 'done'), commandStep('5', 'wc notes')];
+  const { unmount } = render(page([running('First.', steps)], { phase: 'running' }));
+  const row = () => shownParts().at(-1);
+  const line = button('2\u00A0commands: 1\u00A0done, 1\u00A0running');
+  fireEvent.click(line);
+  expect(row()).toBe('wc notes');
+  fireEvent.click(screen.getByRole('button', { name: /^wc notes/ }));
+  expect(row()).toBe('Working');
+  // Its details are out of sight with the line.
+  fireEvent.click(line);
+  expect(row()).toBe('wc notes');
+  unmount();
+  // A step that has a line of its own, which opens its details at once.
+  render(page([running('First.', steps.slice(1))], { phase: 'running' }));
+  fireEvent.click(screen.getAllByRole('button', { expanded: false }).at(-1) as HTMLElement);
+  expect(row()).toBe('Working');
 });
 
 test('the live row shows a word of the page as such', () => {
@@ -410,6 +436,102 @@ test('the row that waits for a word goes with Stop and a failure, and stands sti
   expect(shownParts()).toEqual(['First.', 'Ran a command', '', 'Working']);
   letWordsFlow();
   expect(shownParts()).toEqual(['First.', 'Ran a command', 'Then']);
+});
+
+/** A step of a kind of its own, at the start of the reply. */
+function otherStep(id: string, name: string, status = 'done'): ToolCall {
+  return { ...step(id, 0, status), name, inputText: '{}' };
+}
+
+function showSteps(toolCalls: ToolCall[], changes: Partial<ShownMessage> = {}) {
+  return page([running('', toolCalls, changes)], { phase: 'running' });
+}
+
+test('an opened line ends its run', () => {
+  const [bash, read, grep] = [
+    otherStep('4', 'Bash'),
+    otherStep('5', 'Read'),
+    otherStep('6', 'Grep'),
+  ] as const;
+  const { rerender } = render(showSteps([bash, read]));
+  // A line that is not the last one, so the whole run ends and not the line alone.
+  const line = button('Ran a command');
+  fireEvent.click(line);
+  expect(line.getAttribute('aria-expanded')).toBe('true');
+
+  // The next step is of the kind of the last line, and does not join it.
+  const later = [otherStep('7', 'Read'), grep, otherStep('8', 'Write')];
+  rerender(showSteps([bash, read, ...later]));
+  const lines = ['Ran a command', 'Read a file'];
+  expect(wordsOfLines()).toEqual([...lines, 'Read a file', 'Searched files', 'Changed a file']);
+  expect(document.querySelectorAll('.reply-steps')).toHaveLength(2);
+  // The run after it folds by itself.
+  rerender(showSteps([bash, read, ...later, otherStep('9', 'WebFetch')]));
+  expect(wordsOfLines()).toEqual([...lines, '4\u00A0steps']);
+  expect(line.isConnected).toBe(true);
+  expect(document.querySelectorAll('.step-details')).toHaveLength(1);
+
+  // Closed again it does not join either, which would take it from under the finger.
+  fireEvent.click(line);
+  expect(document.querySelectorAll('.step-details')).toHaveLength(0);
+  expect(wordsOfLines()).toEqual([...lines, '4\u00A0steps']);
+});
+
+test('the focus of a line that folds goes to the line in its place', () => {
+  const steps = ['Bash', 'Read', 'Grep'].map((name, index) => otherStep(String(index + 4), name));
+  const { rerender } = render(showSteps(steps));
+  button('Read a file').focus();
+  focus.mockClear();
+  rerender(showSteps([...steps, otherStep('7', 'Write')]));
+  expect(document.activeElement).toBe(button('4\u00A0steps'));
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+});
+
+test('the lines tell the list whether their reply runs', () => {
+  const isRunning = () => document.querySelector('.reply-steps[data-running]') !== null;
+  const toolCalls = [otherStep('4', 'Read')];
+  const { rerender } = render(showSteps(toolCalls));
+  expect(isRunning()).toBe(true);
+  rerender(page([reply('', { toolCalls })]));
+  expect(isRunning()).toBe(false);
+});
+
+test('a read keeps what was opened', async () => {
+  const steps = [otherStep('4', 'Read', 'running'), otherStep('5', 'Read', 'running')];
+  const { rerender } = render(showSteps(steps));
+  fireEvent.click(button('Reading 2\u00A0files'));
+  const result = { result: 'le', isResultCut: true };
+  const ended = steps.map((one) => ({ ...one, status: 'done', ...result }));
+  rerender(showSteps(ended));
+  const rows = screen.getAllByRole('button', { name: 'Read' });
+  fireEvent.click(rows[1] as HTMLElement);
+  const value = { id: '5', replyId: '2', parentToolCallId: null, name: 'Read', input: {} };
+  readStep.mockResolvedValue({ ok: true, value: { ...value, status: 'done', result: 'leeks' } });
+  await act(async () => fireEvent.click(button('Show all')));
+  expect(readStep.mock.calls).toEqual([['5']]);
+
+  // The chat read again gives steps of the same ids, here after the reply's end.
+  const again = ended.map((one) => ({ ...one }));
+  rerender(page([reply('Done.', { toolCalls: again })]));
+  expect(document.querySelectorAll('.step-details')).toHaveLength(1);
+  expect(document.querySelector('.step-details')?.textContent).toContain('leeksShow less');
+  expect(button('Read 2\u00A0files').getAttribute('aria-expanded')).toBe('true');
+});
+
+test('a line stays open when the first of its steps turns out to have asked for a command', () => {
+  const steps = [step('4', 0), step('5', 0, 'done')];
+  const { rerender } = render(showSteps(steps));
+  fireEvent.click(button('2\u00A0commands: 1\u00A0done, 1\u00A0failed'));
+  rerender(showSteps(steps, { commands: [command('9', { askedByToolCallId: '4' })] }));
+  expect(button('Ran a command').getAttribute('aria-expanded')).toBe('true');
+});
+
+test('a command that is always allowed says why it did not ask', () => {
+  const ran = command('5', { status: 'always_allowed', usedByToolCallId: '4' });
+  const messages = [reply('', { toolCalls: [step('4', 0, 'done')], commands: [ran] })];
+  render(page(messages));
+  fireEvent.click(button('Ran a command'));
+  expect(screen.getByText(/^You always allow this command/)).toBeDefined();
 });
 
 test('text that a step follows is whole at once', () => {

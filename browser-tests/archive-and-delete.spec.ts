@@ -350,6 +350,10 @@ test('a question open over Back deletes its own chat and leaves the page there',
   const size = test.info().project.name;
   const before = await makeChat(request, `Fold the tarps, ${size}`);
   const chatId = await makeChat(request, `Tar the shed, ${size}`);
+  // Its end would be announced over the words this test waits for.
+  await expect
+    .poll(async () => (await request.get(`/api/chats/${before}`)).text())
+    .not.toMatch(/"status":"running"/);
   await page.goto(`/chats/${before}`);
   const list = await openChatList(page);
   await list.locator(`a[href="/chats/${chatId}"]`).click();

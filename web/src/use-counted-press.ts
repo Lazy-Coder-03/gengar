@@ -41,13 +41,15 @@ function isOutOfSight(button: HTMLElement) {
 }
 
 const BRINGS_INTO_VIEW = 'gengar-brings-into-view';
+export const BROUGHT_INTO_VIEW = 'gengar-brought-into-view';
 
 // Shows an element that has just come. Decision buttons that this moves wait again: without the
-// event they would take it for a scroll of the owner.
+// first event they would take it for a scroll of the owner. The second one tells the list the same.
 export function bringIntoView(element: HTMLElement | null) {
   if (!element) return;
   document.dispatchEvent(new Event(BRINGS_INTO_VIEW));
   element.scrollIntoView({ block: 'nearest' });
+  document.dispatchEvent(new Event(BROUGHT_INTO_VIEW));
 }
 
 // Calls `restartIfMoved` whenever the button may have moved, until the signal.

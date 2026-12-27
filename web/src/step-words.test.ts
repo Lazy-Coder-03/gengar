@@ -448,3 +448,10 @@ test('the sentence of a marker', () => {
   expect(compaction('paused')).toBe('The chat was not compacted.');
   expect(CLEARED_SENTENCE).toBe('Chat cleared. Gengar starts anew from here.');
 });
+
+test('an input that indentation makes far longer is shown in one line', () => {
+  let nested: unknown = Array.from({ length: 49_900 }, () => 1);
+  for (let level = 0; level < 19; level += 1) nested = [nested];
+  expect(shownInput('Write', nested).text).toBe(JSON.stringify(nested));
+  expect(shownInput('Write', { a: 1 }).text).toBe('{\n  "a": 1\n}');
+});

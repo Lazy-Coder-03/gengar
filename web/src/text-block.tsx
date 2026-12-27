@@ -1,6 +1,7 @@
-import { type ClipboardEvent, useRef } from 'react';
+import { type ClipboardEvent, useMemo, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
+import { codeOf, TURNS_TEXT } from './shown-characters.ts';
 import { bringIntoView } from './use-counted-press.ts';
 import './text-block.css';
 
@@ -15,13 +16,7 @@ const TOO_LONG_STRETCH = new RegExp(`(?<![^ \\t\\n])[^ \\t\\n]{${LONGEST_STRETCH
 const BELONGS_TO_WHAT_IS_BEFORE = /^(?:\p{M}|\r?\n)/u;
 // Marks can go on without end.
 const MOST_STEPS_BACK = 30;
-// They turn the order of the letters after them, also against the stylesheet.
-const TURNS_TEXT = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 const PART_OF_CODE_AT_END = /\[(?:U(?:\+[0-9A-F]{0,4})?)?$/;
-
-function codeOf(character: string): string {
-  return `[U+${character.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`;
-}
 
 /** The place in the stored text of a place in the drawn one, where codes stand for characters. */
 function storedPlace(text: string, drawnPlace: number): number {
@@ -98,9 +93,14 @@ type TextBlockProps = {
 export function TextBlock(props: TextBlockProps) {
   const { text, isCut, isWhole, isLoading, notice, onShowAll, onShowLess } = props;
   const topRef = useRef<HTMLDivElement>(null);
-  const drawn = text.replace(TURNS_TEXT, codeOf);
-  const beginning = beginningOf(drawn);
-  const hasButton = isCut || beginning.length < drawn.length;
+  // A reply that runs draws its blocks again for each word, and a long text takes time.
+  const { pieces, isLong } = useMemo(() => {
+    const drawn = text.replace(TURNS_TEXT, codeOf);
+    const beginning = beginningOf(drawn);
+    const isLong = beginning.length < drawn.length;
+    return { pieces: piecesOf(isWhole ? drawn : beginning), isLong };
+  }, [text, isWhole]);
+  const hasButton = isCut || isLong;
 
   function press() {
     if (isLoading) return;
@@ -140,10 +140,10 @@ export function TextBlock(props: TextBlockProps) {
   return (
     <div className="text-block">
       {/* Without a height, so that also a block higher than the view shows its top. */}
-      <div ref={topRef} />
+      <div ref={topRef} className="text-block-top" />
       {/* A browser that translates the page must not touch the text. */}
       <div className="text-block-text" dir="ltr" translate="no" onCopy={copy}>
-        {piecesOf(isWhole ? drawn : beginning).map((piece, index) => (
+        {pieces.map((piece, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: a piece has no name but its number
           <div key={index} className="text-block-piece">
             {piece}

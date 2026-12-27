@@ -1,0 +1,25 @@
+/* At their full height from the first frame, so nothing slides. What follows stands further away than
+   the parts from each other. */
+.step-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  margin: var(--space-4) 0 var(--space-24);
+  animation: step-details-fade var(--motion-feedback);
+}
+
+@keyframes step-details-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.step-details-label,
+.step-details-sentence {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.step-details-label {
+  margin-bottom: var(--space-4);
+}
