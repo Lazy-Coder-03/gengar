@@ -3,6 +3,7 @@ import { AlertMark } from './alert-mark.tsx';
 import { CommandCard } from './command-card.tsx';
 import { cardKind, waitingCommands } from './command-card-state.ts';
 import { DecidedCommand } from './decided-command.tsx';
+import { Marker } from './marker.tsx';
 import { ReplyStatus } from './messages.tsx';
 import {
   type FormattingWork,
@@ -10,9 +11,11 @@ import {
   mostParsingWork,
   ReplyMarkdown,
 } from './reply-markdown.tsx';
-import { findToolCall, type ReplyPart, replyParts } from './reply-parts.ts';
+import { findToolCall, linesUnderSteps, type ReplyPart, replyParts } from './reply-parts.ts';
+import { type Explanations, hasExplanation } from './step-details.tsx';
 import { StepLine } from './step-line.tsx';
 import type { StepLine as StepLineOfRun } from './step-lines.ts';
+import { compactionSentence } from './step-words.ts';
 import type { Command, Decision, ShownMessage, ToolCall } from './types.ts';
 import type { useChat } from './use-chat.ts';
 import './reply.css';
@@ -36,25 +39,35 @@ export type ReplyChat = Pick<
   | 'readStep'
 >;
 
+/** The explanations of the steps the owner opens. */
+export type StepExplaining = Explanations & Pick<ReturnType<typeof useChat>, 'openStepExplanation'>;
+
 type ReplyProps = {
   message: ShownMessage;
   chat: ReplyChat;
+  // Without them no step has an explanation.
+  explanations?: StepExplaining;
   onNewChat(): void;
 };
 
-export function Reply({ message, chat, onNewChat }: ReplyProps) {
+export function Reply({ message, chat, explanations, onNewChat }: ReplyProps) {
   const { text, status } = message;
   const { connectionLost } = chat;
-  const opened = useOpenedSteps();
+  // The only place where the page asks for the explanation of a step by itself, which can be paid.
+  const opened = useOpenedSteps((step) => {
+    if (hasExplanation(step)) explanations?.openStepExplanation(step.id);
+  });
   const allowedStepIds = stepsOfCommands(chat.messages, 'used');
   const alwaysAllowedStepIds = stepsOfCommands(chat.messages, 'always_allowed');
-  const parts = replyParts(message, { allowedStepIds, runEnds: opened.runEnds });
+  const partsInput = { allowedStepIds, runEnds: opened.runEnds };
+  const parts = replyParts(message, partsInput);
+  const linesUnder = linesUnderSteps(message, partsInput);
   const lines = parts.flatMap((part) => (part.kind === 'steps' ? part.lines : []));
   const textParts = parts.filter((part) => part.kind === 'text');
   const lastText = textParts.at(-1);
   const readLength = useWholeLength(message, lastText?.start ?? 0);
   const plainKeys = usePlainParts(textParts);
-  const stepsUnder = countStepsUnder(message.toolCalls);
+  const stepsUnder = countSteps(linesUnder);
   const endsWithStepLine = parts.at(-1)?.kind === 'steps';
   const { hasWords, tellShown } = useHasWords(parts, lastText?.key);
   const isRunning = status === 'running';
@@ -63,6 +76,33 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
   const endsAtOnce = isCutShort || (!isRunning && status !== 'done');
   const isEnding = useIsEnding(status === 'done' && !hasWords && readLength < text.length);
   const isLastOfChat = chat.messages.at(-1)?.id === message.id;
+
+  function drawRun(run: StepLineOfRun[]) {
+    return run.map((line) => (
+      <StepLine
+        key={line.key}
+        line={line}
+        stepsUnder={stepsUnder}
+        alwaysAllowedStepIds={alwaysAllowedStepIds}
+        isOpen={opened.isLineOpen(line)}
+        openRowIds={opened.stepIds}
+        onPress={() => opened.pressLine(line, run)}
+        onPressRow={opened.pressStep}
+        readStep={chat.readStep}
+        explanations={explanations}
+        drawStepsUnder={(step) => linesUnder.get(step.id)?.flatMap(drawRun)}
+      />
+    ));
+  }
+
+  /** Whether the details of a step are in sight, in one of these lines or anywhere under them. */
+  function isStepOpen(among: StepLineOfRun[], stepId: string): boolean {
+    const openSteps = among.filter(opened.isLineOpen).flatMap(({ steps }) => steps);
+    return openSteps.some(({ id }) => {
+      if (!opened.stepIds.has(id)) return false;
+      return id === stepId || isStepOpen(linesUnder.get(id)?.flat() ?? [], stepId);
+    });
+  }
 
   return (
     <>
@@ -73,22 +113,18 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
         if (part.kind === 'steps') {
           return (
             // The list keeps the room of lines that fold while this says that the reply runs.
-            <div key={part.key} className="reply-steps" data-running={isRunning || undefined}>
-              {part.lines.map((line) => (
-                <StepLine
-                  key={line.key}
-                  line={line}
-                  stepsUnder={stepsUnder}
-                  alwaysAllowedStepIds={alwaysAllowedStepIds}
-                  isOpen={opened.isLineOpen(line)}
-                  openRowIds={opened.rowIds}
-                  onPress={() => opened.pressLine(line, part.lines)}
-                  onPressRow={opened.pressRow}
-                  readStep={chat.readStep}
-                />
-              ))}
+            <div
+              key={part.key}
+              ref={passFocusToList}
+              className="reply-steps"
+              data-running={isRunning || undefined}
+            >
+              {drawRun(part.lines)}
             </div>
           );
+        }
+        if (part.kind === 'marker') {
+          return <Marker key={part.key} sentence={compactionSentence(part.step)} />;
         }
         const isPlain = plainKeys.has(part.key);
         // Text that something follows is whole at once, so no word comes above a card or a line.
@@ -111,7 +147,7 @@ export function Reply({ message, chat, onNewChat }: ReplyProps) {
         message={message}
         awaitsFirstWord={!hasWords && !endsWithStepLine && (isRunning || isEnding)}
         endsWithStepLine={endsWithStepLine}
-        isStepOpen={(stepId) => lines.some((line) => opened.isStepOpen(line, stepId))}
+        isStepOpen={(stepId) => isStepOpen(lines, stepId)}
         connectionLost={connectionLost}
         onNewChat={onNewChat}
       />
@@ -137,24 +173,33 @@ function useWholeLength({ text, readLength }: ShownMessage, lastTextStart: numbe
   return Math.max(readLength, last.wholeLength);
 }
 
-/** What the owner opened in a reply, kept by the ids of steps, since lines come and go. */
-function useOpenedSteps() {
+/**
+ * What the owner opened in a reply, kept by the ids of steps, since lines come and go. `onOpenStep` is
+ * told of each press that opens the details of a step.
+ */
+function useOpenedSteps(onOpenStep: (step: ToolCall) => void) {
+  // The steps of the open lines of several, and the steps whose details are open.
   const [lineStepIds, setLineStepIds] = useState<ReadonlySet<string>>(new Set());
-  const [rowIds, setRowIds] = useState<ReadonlySet<string>>(new Set());
+  const [stepIds, setStepIds] = useState<ReadonlySet<string>>(new Set());
   const [runEnds, setRunEnds] = useState<ReadonlySet<string>>(new Set());
 
+  // The line of one step opens its details. When only one step of an open line is left, they open
+  // only if its row was open: opening them can cost a paid request.
   function isLineOpen({ steps }: StepLineOfRun) {
-    return steps.some(({ id }) => lineStepIds.has(id));
-  }
-
-  /** Whether the step is of this line and its details are open. */
-  function isStepOpen(line: StepLineOfRun, stepId: string) {
-    if (!isLineOpen(line) || !line.steps.some(({ id }) => id === stepId)) return false;
-    return line.steps.length === 1 || rowIds.has(stepId);
+    const openIds = steps.length === 1 ? stepIds : lineStepIds;
+    return steps.some(({ id }) => openIds.has(id));
   }
 
   /** Later steps then form a run of their own, so no line on screen folds or grows. */
   function pressLine(line: StepLineOfRun, run: StepLineOfRun[]) {
+    const last = run.at(-1)?.steps.at(-1);
+    if (last) setRunEnds((ids) => new Set(ids).add(last.id));
+
+    const [first, second] = line.steps;
+    if (first && !second) {
+      pressStep(first);
+      return;
+    }
     const isOpen = isLineOpen(line);
     setLineStepIds((ids) => {
       const changed = new Set(ids);
@@ -164,19 +209,18 @@ function useOpenedSteps() {
       }
       return changed;
     });
-    const last = run.at(-1)?.steps.at(-1);
-    if (last) setRunEnds((ids) => new Set(ids).add(last.id));
   }
 
-  function pressRow(stepId: string) {
-    setRowIds((ids) => {
+  function pressStep(step: ToolCall) {
+    if (!stepIds.has(step.id)) onOpenStep(step);
+    setStepIds((ids) => {
       const changed = new Set(ids);
-      if (!changed.delete(stepId)) changed.add(stepId);
+      if (!changed.delete(step.id)) changed.add(step.id);
       return changed;
     });
   }
 
-  return { isLineOpen, isStepOpen, rowIds, runEnds, pressLine, pressRow };
+  return { isLineOpen, stepIds, runEnds, pressLine, pressStep };
 }
 
 /** The steps that ran a command of this status. */
@@ -188,11 +232,10 @@ function stepsOfCommands(messages: ShownMessage[], commandStatus: string): Set<s
   return ids;
 }
 
-function countStepsUnder(toolCalls: ToolCall[]): Map<string, number> {
+function countSteps(linesUnder: ReadonlyMap<string, StepLineOfRun[][]>): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const { parentToolCallId } of toolCalls) {
-    if (parentToolCallId === null) continue;
-    counts.set(parentToolCallId, (counts.get(parentToolCallId) ?? 0) + 1);
+  for (const [stepId, runs] of linesUnder) {
+    counts.set(stepId, runs.flat().flatMap(({ steps }) => steps).length);
   }
   return counts;
 }
@@ -322,6 +365,15 @@ function useFocusKeptOnCard() {
       hadFocus.current = place.contains(document.activeElement);
     };
   }, []);
+}
+
+/** Lines that all go, as when a card takes the place of the only one, leave the focus in the list. */
+function passFocusToList(lines: HTMLDivElement) {
+  // React runs what this returns while the lines are still in the page, and before that of each.
+  return () => {
+    if (!lines.contains(document.activeElement)) return;
+    lines.closest<HTMLElement>('.message-list')?.focus({ preventScroll: true });
+  };
 }
 
 function CommandNotLoaded({ onRetry }: { onRetry(): void }) {

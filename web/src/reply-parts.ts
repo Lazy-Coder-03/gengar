@@ -6,7 +6,8 @@ export type ReplyPart =
   // `start` is where the piece begins in the whole text.
   | { kind: 'text'; key: string; text: string; start: number }
   | { kind: 'command'; key: string; command: Command }
-  | { kind: 'steps'; key: string; lines: StepLine[] };
+  | { kind: 'steps'; key: string; lines: StepLine[] }
+  | { kind: 'marker'; key: string; step: ToolCall };
 
 type PartsInput = {
   // The steps that ran a command the owner allowed.
@@ -17,17 +18,19 @@ type PartsInput = {
 
 /**
  * Cuts a reply where its steps began. A step has a line there, or the card of the command it asked
- * for. Text that only grows changes the last piece alone.
+ * for, or the marker of a compaction. Text that only grows changes the last piece alone.
  */
 export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[] {
   const { text, toolCalls, commands } = message;
   const { cardsAfterStep, withoutPlace } = placedCards(toolCalls, commands);
-  const askingStepIds = new Set(
-    [...cardsAfterStep.values()].flat().map((command) => command.askedByToolCallId),
-  );
+  const askingStepIds = stepsWithCard(commands);
+  const isOutermost = (step: ToolCall) => step.parentToolCallId === null;
   const hasLine = (step: ToolCall) =>
-    step.parentToolCallId === null && !isCompaction(step) && !askingStepIds.has(step.id);
-  const steps = toolCalls.filter((step) => hasLine(step) || cardsAfterStep.has(step.id));
+    isOutermost(step) && !isCompaction(step) && !askingStepIds.has(step.id);
+  const isMarker = (step: ToolCall) => isOutermost(step) && isCompaction(step);
+  const steps = toolCalls.filter(
+    (step) => hasLine(step) || isMarker(step) || cardsAfterStep.has(step.id),
+  );
   steps.sort((one, other) => one.textPosition - other.textPosition);
 
   const parts: ReplyPart[] = [];
@@ -78,6 +81,11 @@ export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[
       endCards();
       run.push(step);
     }
+    if (isMarker(step)) {
+      endCards();
+      endRun();
+      parts.push({ kind: 'marker', key: `marker-${step.id}`, step });
+    }
     const cardsHere = cardsAfterStep.get(step.id) ?? [];
     if (cardsHere.length > 0 || input.runEnds.has(step.id)) endRun();
     for (const command of cardsHere) cards.add(command);
@@ -87,6 +95,39 @@ export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[
   endCards();
   for (const command of withoutPlace) addCard(command);
   return parts;
+}
+
+/**
+ * The lines of the steps directly under each step, by the id of that step, and each of its runs
+ * apart. A step with a card has none here, since a card never stands in something that closes.
+ */
+export function linesUnderSteps(message: ShownMessage, input: PartsInput) {
+  const askingStepIds = stepsWithCard(message.commands);
+  const runsUnder = new Map<string, ToolCall[][]>();
+  for (const step of message.toolCalls) {
+    if (step.parentToolCallId === null || isCompaction(step)) continue;
+    const runs = runsUnder.get(step.parentToolCallId) ?? [[]];
+    runsUnder.set(step.parentToolCallId, runs);
+    if (!askingStepIds.has(step.id)) runs.at(-1)?.push(step);
+    if (input.runEnds.has(step.id)) runs.push([]);
+  }
+
+  const linesUnder = new Map<string, StepLine[][]>();
+  for (const [stepId, runs] of runsUnder) {
+    const filled = runs.filter((run) => run.length > 0);
+    if (filled.length === 0) continue;
+    linesUnder.set(
+      stepId,
+      filled.map((run) => stepLines(run, input.allowedStepIds)),
+    );
+  }
+  return linesUnder;
+}
+
+/** The steps that asked for a command with a card. The card stands for the step. */
+function stepsWithCard(commands: Command[]): Set<string | null> {
+  const withCard = commands.filter((command) => cardKind(command) !== 'none');
+  return new Set(withCard.map((command) => command.askedByToolCallId));
 }
 
 /** A compaction of the chat is stored as a step, and is nothing the agent did for the owner. */

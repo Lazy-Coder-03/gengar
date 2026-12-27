@@ -32,7 +32,7 @@ function OpenedByItsButtons(props: Partial<ComponentProps<typeof StepLine>> & { 
       isOpen={isOpen}
       openRowIds={openRowIds}
       onPress={() => setIsOpen(!isOpen)}
-      onPressRow={(id) => setOpenRowIds(new Set([id]))}
+      onPressRow={({ id }) => setOpenRowIds(new Set([id]))}
     />
   );
 }
@@ -61,7 +61,7 @@ test('a line says what was done', () => {
   expect(wordsOf([step('4', 'Bash')], 'allowed')).toBe('Ran the command you allowed');
 });
 
-test('a line of a subagent counts the steps directly under it', () => {
+test('a working subagent counts its steps', () => {
   const subagent = [step('4', 'Agent', 'running')];
   const stepsUnder = new Map([
     ['4', 3],

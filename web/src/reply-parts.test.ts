@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { findToolCall, replyParts } from './reply-parts.ts';
+import { findToolCall, linesUnderSteps, replyParts } from './reply-parts.ts';
 import type { Command, ShownMessage, ToolCall } from './types.ts';
 
 function step(id: string, textPosition: number, parentToolCallId: string | null = null): ToolCall {
@@ -54,11 +54,12 @@ function reply(text: string, toolCalls: ToolCall[] = [], commands: Command[] = [
 
 const NONE = { allowedStepIds: new Set<string>(), runEnds: new Set<string>() };
 
-/** The parts in short: a text as it is, a card as [its command], and lines as <their steps>. */
+/** The parts in short: a text as it is, a card as [its command], lines as <their steps>, a marker as -its step-. */
 function shown(message: ShownMessage, input: Partial<typeof NONE> = {}): string[] {
   return replyParts(message, { ...NONE, ...input }).map((part) => {
     if (part.kind === 'text') return part.text;
     if (part.kind === 'command') return `[${part.command.id}]`;
+    if (part.kind === 'marker') return `-${part.step.id}-`;
     const lines = part.lines.map(({ as, steps }) => {
       const ids = steps.map(({ id }) => id).join('+');
       return as === 'kind' ? ids : `${as} ${ids}`;
@@ -126,10 +127,62 @@ test('the step that ran an allowed command has a line of its own', () => {
   expect(shown(reply('', steps), { allowedStepIds })).toEqual(['<4, allowed 5, 6>']);
 });
 
-test('a step under another and a compaction cut nothing and are in no line', () => {
-  const steps = [step('4', 1), step('5', 2, '4'), step('6', 3, '99')];
-  const compaction = { ...step('7', 3), name: 'compact' };
-  expect(shown(reply('abcd', [...steps, compaction]))).toEqual(['a', '<4>', 'bcd']);
+test('a step under another cuts nothing and is in no line of the reply', () => {
+  const compaction = { ...step('7', 3, '4'), name: 'compact' };
+  const steps = [step('4', 1), step('5', 2, '4'), step('6', 3, '99'), compaction];
+  expect(shown(reply('abcd', steps))).toEqual(['a', '<4>', 'bcd']);
+});
+
+test('a compaction stands where it happened', () => {
+  const compaction = (id: string, place: number) => ({ ...step(id, place), name: 'compact' });
+  const steps = [step('4', 1), compaction('5', 1), step('6', 1), compaction('7', 2)];
+  const message = reply('abc', steps);
+  expect(shown(message)).toEqual(['a', '<4>', '-5-', '<6>', 'b', '-7-', 'c']);
+  expect(replyParts(message, NONE)[2]).toEqual({ kind: 'marker', key: 'marker-5', step: steps[1] });
+  expect(shown(reply('', [compaction('4', 0)]))).toEqual(['-4-']);
+  // The card of the command before it stands above it.
+  const asked = [step('4', 0), compaction('5', 0), step('6', 0)];
+  expect(shown(reply('', asked, [command('1', '4')]))).toEqual(['[1]', '-5-', '<6>']);
+});
+
+/** The lines under each step in short, as <their steps> for each run. */
+function shownUnder(message: ShownMessage, input: Partial<typeof NONE> = {}) {
+  const under = [...linesUnderSteps(message, { ...NONE, ...input })];
+  return under.map(([id, runs]) => {
+    const inShort = runs.map((lines) =>
+      lines.map(({ steps }) => steps.map((one) => one.id).join('+')).join(', '),
+    );
+    return `${id}: ${inShort.map((run) => `<${run}>`).join('')}`;
+  });
+}
+
+test('steps under a step are in lines by the rules of a run', () => {
+  const read = (id: string, parent: string) => ({ ...step(id, 0, parent), name: 'Read' });
+  const steps = [
+    step('4', 0),
+    step('5', 0, '4'),
+    read('6', '4'),
+    step('7', 0, '6'),
+    read('8', '4'),
+  ];
+  expect(shownUnder(reply('', steps))).toEqual(['4: <5, 6+8>', '6: <7>']);
+  // Of a kind of its own, and never joined.
+  const allowedStepIds = new Set(['8']);
+  expect(shownUnder(reply('', steps), { allowedStepIds })).toEqual(['4: <5, 6, 8>', '6: <7>']);
+  expect(shownUnder(reply('', steps), { runEnds: new Set(['6']) })).toEqual([
+    '4: <5, 6><8>',
+    '6: <7>',
+  ]);
+});
+
+test('a step with a card and a compaction are in no line under a step', () => {
+  const compaction = { ...step('7', 0, '4'), name: 'compact' };
+  const steps = [step('4', 0), step('5', 0, '4'), step('6', 0, '4'), compaction, step('8', 0, '4')];
+  const asked = [command('1', '6')];
+  expect(shownUnder(reply('', steps, asked))).toEqual(['4: <5+8>']);
+  // One that is opened and turns out to have asked ends its run all the same.
+  expect(shownUnder(reply('', steps, asked), { runEnds: new Set(['6']) })).toEqual(['4: <5><8>']);
+  expect(shownUnder(reply('', [step('4', 0), step('6', 0, '4')], asked))).toEqual([]);
 });
 
 test('the step that asked is the card', () => {

@@ -1,0 +1,12 @@
+.marker {
+  margin: var(--space-32) 0 var(--space-16);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-text-muted);
+}
+
+/* The next message brings room of its own, and that adds up with a margin at the end of a message. */
+.message-list-contents > .marker,
+.marker:last-child {
+  margin-bottom: 0;
+}

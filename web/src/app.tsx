@@ -25,9 +25,11 @@ import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
 import { type Act, type ChatListView, useLoadedChats } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
+import { Marker } from './marker.tsx';
 import { MessageList } from './message-list.tsx';
 import { ChatState, Message } from './messages.tsx';
-import { Reply, type ReplyChat } from './reply.tsx';
+import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
+import { CLEARED_SENTENCE } from './step-words.ts';
 import type { Api, ChatSummary, Drafts, Notice, OpenReplyStream, ShownMessage } from './types.ts';
 import { useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
@@ -381,7 +383,16 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     },
   };
 
+  const stepExplaining: StepExplaining = {
+    ...chat,
+    askStepExplanation(stepId) {
+      hideNotice();
+      chat.askStepExplanation(stepId);
+    },
+  };
+
   function drawMessage(message: ShownMessage, isLeaving: boolean) {
+    if (message.role === 'clear') return <Marker key={message.key} sentence={CLEARED_SENTENCE} />;
     return (
       <Message
         key={message.key}
@@ -392,7 +403,12 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         {message.role === 'user' ? (
           message.text
         ) : (
-          <Reply message={message} chat={replyChat} onNewChat={startNewChat} />
+          <Reply
+            message={message}
+            chat={replyChat}
+            explanations={stepExplaining}
+            onNewChat={startNewChat}
+          />
         )}
       </Message>
     );
