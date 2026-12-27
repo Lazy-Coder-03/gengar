@@ -3,6 +3,7 @@
 // Whoever shortens a long answer cuts its end, so `hasMore` stands before the lists.
 
 import { dateField, numberField, ownMember, PATCH_CHARACTERS_LIMIT, textField } from './fields.ts';
+import { repoPath } from './github.ts';
 import {
   readBranch,
   readCommit,
@@ -13,7 +14,7 @@ import {
   readRepoName,
   readState,
 } from './inputs.ts';
-import { refusal } from './refusals.ts';
+import { refusal, refusalOfGithub } from './refusals.ts';
 import type {
   Answer,
   AnswerOf,
@@ -35,14 +36,6 @@ const ROWS_PER_PAGE = 30;
 // The most GitHub gives in one page.
 const FILES_PER_PAGE = 100;
 
-const REFUSAL_FOR = {
-  not_found: 'not_found',
-  forbidden: 'not_found',
-  login_refused: 'login_refused',
-  rate_limited: 'rate_limited',
-  unreachable: 'github_unreachable',
-} as const;
-
 type FoundRepo = { repo: Repo; login: Login };
 
 /** One page of a list of GitHub. */
@@ -58,9 +51,8 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
     path: string,
     query: Record<string, string> = {},
   ): Promise<{ body: unknown } | RefusedAnswer> {
-    const repoPath = repo.repo.split('/').map(encodeURIComponent).join('/');
-    const result = await githubGet(login, `/repos/${repoPath}${path}`, query);
-    return result.status === 'ok' ? { body: result.body } : refusal(REFUSAL_FOR[result.status]);
+    const result = await githubGet(login, `${repoPath(repo)}${path}`, query);
+    return result.status === 'ok' ? { body: result.body } : refusalOfGithub(result.status);
   }
 
   async function askForPage<Row>(

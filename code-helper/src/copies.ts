@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
 import { roomFor } from './copy-store.ts';
 import { ownMember } from './fields.ts';
+import { repoPath } from './github.ts';
 import { readBranch, readFullCommit } from './inputs.ts';
-import { refusal } from './refusals.ts';
+import { refusal, refusalOfGithub } from './refusals.ts';
 import type { Answer, AnswerOf, Copy, CreateCopies, Login, RefusedAnswer, Repo } from './types.ts';
 
 // Within this time a copy is answered without a request to GitHub.
@@ -11,14 +12,6 @@ const FRESH_MILLISECONDS = 60 * 60 * 1000;
 const WAIT_LIMIT_MILLISECONDS = 10 * 60 * 1000;
 // A fetch that hangs would keep all others waiting.
 const FETCH_LIMIT_MILLISECONDS = 10 * 60 * 1000;
-
-const REFUSAL_FOR = {
-  not_found: 'not_found',
-  forbidden: 'not_found',
-  login_refused: 'login_refused',
-  rate_limited: 'rate_limited',
-  unreachable: 'github_unreachable',
-} as const;
 
 /** A repo from its first `open` until the accounts lose it. */
 type KnownRepo = {
@@ -44,8 +37,8 @@ type FetchOrder = {
   known: KnownRepo;
 };
 
-/** `entryCount` counts the folders, links and submodules too. */
-type RepoSize = { sizeBytes: number; fileCount: number; entryCount: number };
+/** `entryCount` counts files, folders, links and submodules. */
+type RepoSize = { sizeBytes: number; entryCount: number };
 
 export const createCopies: CreateCopies = (dependencies) => {
   const { repos, githubGet, writeCopy, store, now, gitUrl, limits } = dependencies;
@@ -106,7 +99,7 @@ export const createCopies: CreateCopies = (dependencies) => {
       await removeRepo(repo.repo);
       return refusal('access_gone');
     }
-    if (result.status !== 'ok') return refusal(REFUSAL_FOR[result.status]);
+    if (result.status !== 'ok') return refusalOfGithub(result.status);
 
     store.replace(repo.repo, branch);
     return refusal(status === 'not_found' ? 'no_such_branch' : 'not_found');
@@ -162,7 +155,7 @@ export const createCopies: CreateCopies = (dependencies) => {
 
     const path = `${repoPath(repo)}/git/trees/${commit}`;
     const tree = await githubGet(login, path, { recursive: '1' });
-    if (tree.status !== 'ok') return refusal(REFUSAL_FOR[tree.status]);
+    if (tree.status !== 'ok') return refusalOfGithub(tree.status);
     const size = readSize(tree.body);
     if (size === undefined) return refusal('github_unreachable');
     if (size.sizeBytes > limits.bytes || size.entryCount > limits.files) {
@@ -178,7 +171,7 @@ export const createCopies: CreateCopies = (dependencies) => {
     await store.cleanUp();
     // Asked again, so that no other copy is removed for a call that is off.
     if (isCalledOff(known)) return refusal('busy');
-    const hasRoom = await store.makeRoom(roomFor(size), limits.allBytes);
+    const hasRoom = await store.makeRoom(roomFor(size.sizeBytes, size.entryCount), limits.allBytes);
     return hasRoom ? undefined : refusal('busy');
   }
 
@@ -216,6 +209,7 @@ export const createCopies: CreateCopies = (dependencies) => {
         commit: written.commit,
         folder,
         fileCount: written.fileCount,
+        folderCount: written.folderCount,
         sizeBytes: written.sizeBytes,
         leftOut: written.leftOut,
         fetchedAt: startedAt,
@@ -256,7 +250,7 @@ export const createCopies: CreateCopies = (dependencies) => {
     if (result.status === 'not_found' || result.status === 'forbidden') {
       return answerBranchNotShown(result.status, repo, login, branch);
     }
-    if (result.status !== 'ok') return refusal(REFUSAL_FOR[result.status]);
+    if (result.status !== 'ok') return refusalOfGithub(result.status);
     const commit = readFullCommit(ownMember(ownMember(result.body, 'commit'), 'sha'));
     if (commit === undefined) return refusal('github_unreachable');
     if (known.removal !== undefined) return answerAccessGone(known.removal);
@@ -309,10 +303,6 @@ function newKnownRepo(): KnownRepo {
   return { folders: [], loss: new AbortController(), turns: new Map() };
 }
 
-function repoPath({ repo }: Repo): string {
-  return `/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
-}
-
 /**
  * The sum of what GitHub listed, or undefined when a size cannot be read. A list that GitHub cut
  * short is summed as it is: the fetch measures the whole repo.
@@ -321,17 +311,15 @@ function readSize(tree: unknown): RepoSize | undefined {
   const rows = ownMember(tree, 'tree');
   if (!Array.isArray(rows)) return undefined;
   let sizeBytes = 0;
-  let fileCount = 0;
   for (const row of rows) {
     const size = ownMember(row, 'size');
     const isFile = ownMember(row, 'type') === 'blob';
-    if (isFile) fileCount += 1;
     // Only a folder and a submodule have none.
     if (size === undefined && !isFile) continue;
     if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return undefined;
     sizeBytes += size;
   }
-  return { sizeBytes, fileCount, entryCount: rows.length };
+  return { sizeBytes, entryCount: rows.length };
 }
 
 /** The account is that of the repo now: it can change while the copy stays. */

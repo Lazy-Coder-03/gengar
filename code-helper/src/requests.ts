@@ -11,7 +11,7 @@ const REQUEST_TIME_LIMIT_MILLISECONDS = 10_000;
 const ANSWER_TIME_LIMIT_MILLISECONDS = 10_000;
 // Of all operations together. It bounds the requests to GitHub, the calls that wait for a fetch and
 // the answers in memory.
-const RUNNING_LIMIT = 32;
+const PLACE_LIMIT = 32;
 // Calls of `open` can wait long for a fetch, and the other operations still need places.
 const SAME_OPERATION_LIMIT = 24;
 
@@ -24,8 +24,8 @@ export const createRequestServer: CreateRequestServer = (operations) => {
   const takenPlaces: string[] = [];
 
   function hasPlaceFor(name: string): boolean {
-    const sameOperation = takenPlaces.filter((taken) => taken === name);
-    return takenPlaces.length < RUNNING_LIMIT && sameOperation.length < SAME_OPERATION_LIMIT;
+    const placesOfThisOperation = takenPlaces.filter((taken) => taken === name);
+    return takenPlaces.length < PLACE_LIMIT && placesOfThisOperation.length < SAME_OPERATION_LIMIT;
   }
 
   async function readCall(request: IncomingMessage): Promise<Call | undefined> {

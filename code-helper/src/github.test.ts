@@ -413,8 +413,8 @@ function mayLoad(node: ImportNode, file: string): boolean {
   if (ALLOWED_MODULES.includes(module)) return true;
   if (module === 'node:child_process') return file === 'git-runner.ts';
   if (module === 'node:http') return node.type === 'ImportDeclaration' && takesOnlyServer(node);
-  // The scan sees only the files in the folder.
-  const isOwnFile = /^\.\.?\/.*\.ts$/.test(module);
+  // The scan sees only the files in the folder, and not the tests among them.
+  const isOwnFile = /^\.\.?\/.*(?<!\.test)\.ts$/.test(module);
   return isOwnFile && resolve('/src', dirname(file), module).startsWith('/src/');
 }
 
@@ -437,8 +437,8 @@ async function brokenRequestRules(folder: string): Promise<string[]> {
     }
     for (const node of nodesIn(parseAst(await readFile(path, 'utf8'), { lang: 'ts' }))) {
       const name = nameUsedBy(node);
-      const isItsPlace = file === 'github.ts' && name === 'fetch';
-      if (REFUSED_NAMES.includes(name) && !isItsPlace) broken.add(`${file} uses ${name}`);
+      const isFetchInGithubFile = file === 'github.ts' && name === 'fetch';
+      if (REFUSED_NAMES.includes(name) && !isFetchInGithubFile) broken.add(`${file} uses ${name}`);
       if (loadsModule(node) && !mayLoad(node, file)) broken.add(`${file} loads a refused module`);
     }
   }
@@ -493,6 +493,7 @@ test("the helper's code holds no request that writes", async () => {
     ['http-all.ts', "import * as http from 'node:http';", loads],
     ['http-later.ts', "const { request } = await import('node:http');", loads],
     ['http-short.ts', "import http from 'http';", loads],
+    ['uses-a-test.ts', "import { send } from './skipped.test.ts';", loads],
     ['outside.ts', "import { send } from '../server/send.ts';", loads],
 
     ['module.mts', '', 'is not a .ts file'],

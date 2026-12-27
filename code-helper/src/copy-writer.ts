@@ -49,7 +49,8 @@ export const writeCopy: WriteCopy = async (order) => {
 
     const { entries, fileCount, sizeBytes, leftOut } = list;
     await writeFolder(store, order.folder, entries);
-    return { commit, fileCount, sizeBytes, leftOut };
+    const folderCount = entries.length - fileCount;
+    return { commit, fileCount, folderCount, sizeBytes, leftOut };
   } catch (error) {
     // Whatever failed, of git or of the disk, there is no copy and the caller is told only that.
     console.warn(`A copy could not be written (${errorKind(error)})`);

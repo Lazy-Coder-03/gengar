@@ -172,6 +172,7 @@ test('a copy holds every file byte for byte, and the answer names its commit', a
   expect(await write()).toStrictEqual({
     commit,
     fileCount: 5,
+    folderCount: 2,
     sizeBytes: 6_000_017,
     leftOut: { links: 0, submodules: 0 },
   });
@@ -362,6 +363,7 @@ describe('limits', () => {
     expect(await write({ limits: { bytes: 12, files: 6 } })).toStrictEqual({
       commit,
       fileCount: 2,
+      folderCount: 2,
       sizeBytes: 12,
       leftOut: { links: 1, submodules: 1 },
     });

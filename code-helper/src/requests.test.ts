@@ -11,7 +11,7 @@ import type { Answer, Operations } from './types.ts';
 
 const TIME_LIMIT_MILLISECONDS = 10_000;
 const BODY_BYTES_LIMIT = 4_096;
-const RUNNING_LIMIT = 32;
+const PLACE_LIMIT = 32;
 const SAME_OPERATION_LIMIT = 24;
 const LARGE_TEXT = 'a'.repeat(5_000_000);
 const SECRET = 'not_a_real_login_1';
@@ -310,22 +310,22 @@ async function untilRunning(calls: unknown[], count: number): Promise<void> {
 
 const OPEN_REQUEST = 'POST /open HTTP/1.1\r\nhost: helper\r\ncontent-length: 2\r\n\r\n{}';
 
-test('32 operations run at a time, and one more is busy and runs nothing', async () => {
+test('32 calls take a place, and one more is busy and runs nothing', async () => {
   const calls = holdOpen();
-  const answers = await fillPlaces(calls, RUNNING_LIMIT - 1);
+  const answers = await fillPlaces(calls, PLACE_LIMIT - 1);
   expect(await send('/repos', '{}')).toStrictEqual(received({ ok: true, repos: [] }));
-  answers.push(...(await fillPlaces(calls, RUNNING_LIMIT)));
+  answers.push(...(await fillPlaces(calls, PLACE_LIMIT)));
 
   expect(await send('/repos', '{}')).toStrictEqual(received(refusal('busy')));
   expect(await send('/history', '{}')).toStrictEqual(received(refusal('busy')));
   expect(await send('/open', '[]')).toStrictEqual(BAD_REQUEST);
-  expect(calls).toHaveLength(RUNNING_LIMIT);
+  expect(calls).toHaveLength(PLACE_LIMIT);
 
   for (const call of calls) call.resolve({ ok: true });
   expect(await Promise.all(answers)).toStrictEqual(answers.map(() => received({ ok: true })));
 });
 
-test('one operation runs 24 times at a time, and the others still answer', async () => {
+test('one operation takes 24 places, and the others still answer', async () => {
   const calls = holdOpen();
   const answers = await fillPlaces(calls, SAME_OPERATION_LIMIT);
   expect(await send('/open', '{}')).toStrictEqual(received(refusal('busy')));
@@ -344,12 +344,12 @@ test('one operation runs 24 times at a time, and the others still answer', async
 
 test('a place is free when its answer is read, also after an error', async () => {
   const calls = holdOpen();
-  const answers = await fillPlaces(calls, RUNNING_LIMIT);
+  const answers = await fillPlaces(calls, PLACE_LIMIT);
 
   calls[0]?.resolve({ ok: true });
   await answers[0];
   answers.push(send('/open', '{}'));
-  await untilRunning(calls, RUNNING_LIMIT + 1);
+  await untilRunning(calls, PLACE_LIMIT + 1);
   expect(await send('/repos', '{}')).toStrictEqual(received(refusal('busy')));
 
   calls[1]?.reject(new Error(SECRET));
@@ -367,7 +367,7 @@ test('the place of a caller that has gone is free when its operation ends', asyn
   caller.write(OPEN_REQUEST);
   const [incoming] = await arrived;
   await untilRunning(calls, 1);
-  const answers = await fillPlaces(calls, RUNNING_LIMIT);
+  const answers = await fillPlaces(calls, PLACE_LIMIT);
 
   const closed = once(incoming.socket, 'close');
   caller.destroy();
@@ -378,7 +378,7 @@ test('the place of a caller that has gone is free when its operation ends', asyn
   expect(await send('/repos', '{}')).toStrictEqual(received({ ok: true, repos: [] }));
   // One place and no more.
   answers.push(send('/open', '{}'));
-  await untilRunning(calls, RUNNING_LIMIT + 1);
+  await untilRunning(calls, PLACE_LIMIT + 1);
   expect(await send('/repos', '{}')).toStrictEqual(received(refusal('busy')));
 
   for (const call of calls) call.resolve({ ok: true });
@@ -393,7 +393,7 @@ test('an answer that is not read keeps its place for 10 seconds, then its connec
   caller.write(OPEN_REQUEST);
   const [incoming] = await arrived;
   await untilRunning(calls, 1);
-  const answers = await fillPlaces(calls, RUNNING_LIMIT);
+  const answers = await fillPlaces(calls, PLACE_LIMIT);
   // The time begins with the answer, however long the operations run.
   vi.advanceTimersByTime(100 * TIME_LIMIT_MILLISECONDS);
 

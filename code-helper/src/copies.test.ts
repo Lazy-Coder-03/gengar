@@ -23,7 +23,7 @@ const START = Date.parse('2030-01-01T00:00:00Z');
 const REPO = 'example-owner/example-repo';
 const OTHER_REPO = 'example-owner/other-repo';
 const LOGIN = { account: 'work' as const, token: 'not-a-real-login-1' };
-/** Each file of a copy takes a block of the disk besides its content. */
+/** Each file and each folder of a copy takes a block of the disk besides the content. */
 const BLOCK = 4_096;
 /** All copies together have room for four with one file of 1,000 bytes. */
 const LIMITS = { bytes: 1_000, files: 4, allBytes: 4 * (1_000 + BLOCK) };
@@ -175,7 +175,13 @@ async function writeCopy(order: Order): Promise<Written> {
   await writeFile(join(order.folder, 'whole.txt'), body.commit.sha);
   const files = tree.filter((row) => row.type === 'blob');
   const sizeBytes = files.reduce((sum, row) => sum + (row.size ?? 0), 0);
-  return { commit: body.commit.sha, fileCount: files.length, sizeBytes, leftOut: LEFT_OUT };
+  const folderCount = tree.filter((row) => row.type === 'tree').length;
+  const { sha } = body.commit;
+  return { commit: sha, fileCount: files.length, folderCount, sizeBytes, leftOut: LEFT_OUT };
+}
+
+function writtenAt(commit: string, { fileCount = 1, sizeBytes = 100 } = {}): Written {
+  return { commit, fileCount, folderCount: 0, sizeBytes, leftOut: LEFT_OUT };
 }
 
 function okBody(path: string): unknown {
@@ -248,7 +254,8 @@ async function expectOnly(expected: Copy[]): Promise<void> {
   const folders = expected.map((copy) => copy.folder);
   expect((await foldersOnDisk()).sort()).toStrictEqual(folders.sort());
   // At a time before every use no copy may be removed, so asking for room only tells the sum.
-  const bytes = expected.reduce((sum, copy) => sum + copy.sizeBytes + copy.fileCount * BLOCK, 0);
+  const roomOf = (copy: Copy) => copy.sizeBytes + (copy.fileCount + copy.folderCount) * BLOCK;
+  const bytes = expected.reduce((sum, copy) => sum + roomOf(copy), 0);
   const timeBefore = time;
   time = 0;
   expect(await store.makeRoom(0, bytes)).toBe(true);
@@ -259,7 +266,7 @@ async function expectOnly(expected: Copy[]): Promise<void> {
 test('a first open asks for the branch, sums the tree, fetches and answers the copy', async () => {
   time = START + 789;
   setTree([{ path: 'docs', type: 'tree' }, blob(100), blob(23)]);
-  writeResults.push(() => ({ commit: SECOND, fileCount: 2, sizeBytes: 120, leftOut: LEFT_OUT }));
+  writeResults.push(() => writtenAt(SECOND, { fileCount: 2, sizeBytes: 120 }));
 
   const answer = await copies.open(REPO);
 
@@ -644,11 +651,24 @@ test('limits: a live branch with a name git would misread is unreadable', async 
   expect(requests).toStrictEqual([]);
 });
 
-test('limits: each file takes room besides its content, and a folder takes none', async () => {
+test('limits: each file and each folder takes room besides the content', async () => {
   setTree([blob(1), blob(1), blob(1), { path: 'docs', type: 'tree' }]);
   const makeRoom = vi.spyOn(store, 'makeRoom');
   expect(await copies.open(REPO)).toMatchObject({ fileCount: 3, sizeBytes: 3 });
-  expect(makeRoom).toHaveBeenCalledWith(3 * BLOCK + 3, LIMITS.allBytes);
+  expect(makeRoom).toHaveBeenCalledWith(4 * BLOCK + 3, LIMITS.allBytes);
+});
+
+test('limits: copies of nested folders fill the room of all copies', async () => {
+  for (const branch of ['one', 'two', 'three']) setBranch(FIRST, { branch });
+  // Two folders in each copy, and all copies have room for four.
+  setTree([
+    { path: 'docs', type: 'tree' },
+    { path: 'docs/old', type: 'tree' },
+  ]);
+  const one = await openCopy(REPO, 'one');
+  const two = await openCopy(REPO, 'two');
+  expectRefusal(await copies.open(REPO, 'three'), 'busy');
+  await expectOnly([one, two]);
 });
 
 test('limits: room is made before the fetch, and without room the call is told to wait', async () => {
@@ -856,7 +876,7 @@ test('one at a time: a copy found at the turn of a call counts as used then', as
 
 test('one at a time: a branch that moves and goes back during a fetch is fetched again', async () => {
   const write = holdWrite();
-  writeResults.push(() => ({ commit: SECOND, fileCount: 1, sizeBytes: 100, leftOut: LEFT_OUT }));
+  writeResults.push(() => writtenAt(SECOND));
   const first = copies.open(REPO);
   await write.reached;
   // Git has read SECOND, and GitHub names FIRST again.
@@ -950,7 +970,7 @@ test('the account is the one the repo has at the call, also in a shared turn and
 
 test('one at a time: a call that asked about a newer commit fetches it', async () => {
   const write = holdWrite();
-  writeResults.push(() => ({ commit: FIRST, fileCount: 1, sizeBytes: 100, leftOut: LEFT_OUT }));
+  writeResults.push(() => writtenAt(FIRST));
   const first = copies.open(REPO);
   const { folder } = await write.reached;
   await writeFile(join(folder, 'whole.txt'), FIRST);

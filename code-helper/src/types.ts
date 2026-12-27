@@ -18,10 +18,13 @@ export type RefusalKind =
   | 'fetch_failed'
   | 'failed';
 
-/** What GitHub or git listed of a repo that is too big. It can be less than the whole size. */
+/**
+ * How far counting a repo had come when it passed a limit. The whole repo has at least as much.
+ */
 export type TooBigNumbers = {
   sizeBytes?: number;
   limitBytes?: number;
+  /** Folders, links and submodules count here too. */
   fileCount?: number;
   limitFiles?: number;
 };
@@ -70,13 +73,27 @@ export type Repo = {
   /** `owner/name` */
   repo: string;
   defaultBranch: string;
+  /**
+   * The branch an operation takes when its caller names none. In the work account it is `release`
+   * for `shop`, `next` for `board` and the newest branch for `app`. For every other repo
+   * it is the default branch.
+   *
+   * The newest branch is looked up at most once an hour. It is an old one when later lookups failed,
+   * and the default branch when none was found since the start or the one found is no longer among
+   * the first 100. When `open` without a branch answers `no_such_branch`, that branch is gone: ask
+   * `branches` and name one.
+   */
   liveBranch: string;
   isPrivate: boolean;
   isArchived: boolean;
   pushedAt: string;
 };
 
-/** `listed` only when each login of the account listed to the end, else what its first failed one met. */
+/**
+ * `listed` only when each login of the account listed to the end, else what its first failed one met.
+ * The repos of an account that is not `listed` are those of its last whole listing since the start,
+ * or none. `github_unreachable`: GitHub gave no whole or settled answer; ask again after a minute.
+ */
 export type AccountState = {
   account: Account;
   state: 'listed' | 'login_missing' | 'login_refused' | 'rate_limited' | 'github_unreachable';
@@ -84,7 +101,11 @@ export type AccountState = {
 
 export type Repos = {
   list(): Promise<{ repos: Repo[]; accounts: AccountState[] }>;
-  /** `not_in_list` only when every account is listed, else the refusal of the account that failed. */
+  /**
+   * `login` is the one to ask GitHub with, and `repo.account` says whose repo it is. `not_in_list`
+   * comes only when every account is listed, else the refusal of the first one that is not: the repo
+   * is then in no list there is, though its name may be misspelt. `list` has the state of each.
+   */
   find(repo: string): Promise<{ repo: Repo; login: Login } | { refusal: RefusalKind }>;
 };
 
@@ -129,7 +150,7 @@ export type WriteCopy = (order: {
   limits: CopyLimits;
   signal: AbortSignal;
 }) => Promise<
-  | { commit: string; fileCount: number; sizeBytes: number; leftOut: LeftOut }
+  | { commit: string; fileCount: number; folderCount: number; sizeBytes: number; leftOut: LeftOut }
   | ({ refusal: 'too_big' } & TooBigNumbers)
   | { refusal: 'fetch_failed' }
 >;
@@ -141,6 +162,7 @@ export type Copy = {
   commit: string;
   folder: string;
   fileCount: number;
+  folderCount: number;
   sizeBytes: number;
   leftOut: LeftOut;
   fetchedAt: Date;
@@ -195,9 +217,16 @@ export type CreateLookups = (dependencies: { repos: Repos; githubGet: GithubGet 
 export type State = 'open' | 'closed' | 'all';
 
 // The members of the answers. A text, number or boolean that GitHub left out is empty, 0 or false.
+// A text that was too long ends with a line `[cut]`.
 // Dates are texts in the form `YYYY-MM-DDTHH:MM:SSZ`.
+// `hasMore` says that there may be more rows than these. Rows that cannot be read are left out, so a
+// page can be empty and still have more. Page 100 is the last one that can be asked for.
 
-export type RepoList = { repos: Repo[]; accounts: AccountState[] };
+/**
+ * Every repo in one answer. Only when both accounts are `listed` is the list whole, with the repos of
+ * the work account first.
+ */
+export type RepoList = { accounts: AccountState[]; repos: Repo[] };
 
 export type OpenedCopy = {
   account: Account;
@@ -206,29 +235,45 @@ export type OpenedCopy = {
   commit: string;
   /** An absolute path. */
   folder: string;
+  /** An old date is no old copy: less than an hour ago the branch was still at `commit`. */
   fetchedAt: string;
   fileCount: number;
   sizeBytes: number;
   leftOut: LeftOut;
 };
 
+/**
+ * The first 30 branches by name, not the latest ones, and no other page can be asked for. `open` and
+ * `history` also take a branch beyond it.
+ */
 export type BranchList = { branches: { name: string; commit: string }[]; hasMore: boolean };
 
 export type CommitRow = { commit: string; author: string; date: string; message: string };
 
+/** Also empty when the repo has nothing at the `path`. */
 export type History = { commits: CommitRow[]; hasMore: boolean };
 
 export type ChangedFile = {
+  /** The new path of a renamed file. The old one is not given. */
   path: string;
   status: string;
   additions: number;
   deletions: number;
+  /** Also empty for a binary file and for a very large one. */
   patch: string;
 };
 
+/**
+ * `hasMore` is true when files were left out, and there is no page to ask for them. The commit can
+ * come from a fork, and `author` is what its committer wrote. It is the repo's own only when the
+ * `history` of a branch has it.
+ */
 export type CommitDetail = CommitRow & { files: ChangedFile[]; hasMore: boolean };
 
-/** An issue or a pull request in a list. */
+/**
+ * An issue or a pull request in a list. `state` is `open` or `closed`, and for a pull request also
+ * `merged`. Asking for the closed pull requests lists the merged ones too.
+ */
 export type IssueRow = {
   number: number;
   title: string;
@@ -237,22 +282,46 @@ export type IssueRow = {
   updatedAt: string;
 };
 
+/**
+ * The newest first, by when they were made. GitHub counts pull requests among the issues and they are
+ * taken out here, so a page can be short or empty and still have more.
+ */
 export type IssueList = { issues: IssueRow[]; hasMore: boolean };
 
+/** The newest first, by when they were made. */
 export type PullRequestList = { pullRequests: IssueRow[]; hasMore: boolean };
 
 export type Comment = { author: string; date: string; body: string };
 
+/** The oldest 30 comments. With `hasMore` the latest can be missing, and there is no page to ask for them. */
 export type IssueDetail = IssueRow & { body: string; comments: Comment[]; hasMore: boolean };
 
-/** `branch` is to be merged into the branch `into`. */
+/**
+ * `branch` is to be merged into the branch `into`. It can be a branch of a fork, and `open` and
+ * `history` read that name as the repo's own branch. `hasMore` is about the files too.
+ *
+ * `comments` are those of the conversation. Comments on lines of code and the verdicts of reviews are
+ * not in the answer, and `hasMore` does not tell of them.
+ */
 export type PullRequestDetail = IssueDetail & {
   branch: string;
   into: string;
   files: ChangedFile[];
 };
 
-/** What each operation takes and, when it is not refused, answers. */
+/**
+ * What each operation takes and, when it is not refused, answers. A member that is not wanted is left
+ * out, not null. A value in another form is a `bad_request`.
+ *
+ * - `repo`: `owner/name`, in any case.
+ * - `branch`: 1 to 255 letters, digits and `.`, `_`, `/`, `-`, in its exact case. The live branch when
+ *   left out. A branch with another character cannot be asked for and is missing from `branches`.
+ * - `commit`: 7 to 40 of `0-9a-f`.
+ * - `number`: a whole number from 1.
+ * - `page`: 1 to 100, and 1 when left out.
+ * - `state`: `open` when left out. `merged` is none that can be asked for.
+ * - `path`: relative to the repo, at most 1,000 characters, with no leading `/` and no part `..`.
+ */
 export type OperationShapes = {
   repos: { input: Record<string, never>; answer: RepoList };
   open: { input: { repo: string; branch?: string }; answer: OpenedCopy };

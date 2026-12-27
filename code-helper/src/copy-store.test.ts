@@ -51,19 +51,21 @@ afterEach(async () => {
 });
 
 /**
- * Adds a copy with a real folder. Each one is twice as big as the one before. Its count of files is
- * 0 unless it is given, so that only its size takes room.
+ * Adds a copy with a real folder. Each one is twice as big as the one before. Its counts of files
+ * and folders are 0 unless they are given, so that only its size takes room.
  */
 async function addCopy({
   repo = REPO,
   branch = 'main',
   usedAt = time,
   fileCount = 0,
+  folderCount = 0,
 }: {
   repo?: string;
   branch?: string;
   usedAt?: number;
   fileCount?: number;
+  folderCount?: number;
 } = {}): Promise<Copy> {
   const folder = store.newFolder(repo);
   await mkdir(join(folder, 'docs'), { recursive: true });
@@ -77,6 +79,7 @@ async function addCopy({
     commit: 'a'.repeat(40),
     folder,
     fileCount,
+    folderCount,
     sizeBytes,
     leftOut: { links: 0, submodules: 0 },
     fetchedAt: new Date(time),
@@ -344,11 +347,11 @@ test('old and too many: nothing is removed when the new bytes fit to the last on
   await expectOnly([]);
 });
 
-test('old and too many: each file takes 4,096 bytes of room besides its content', async () => {
+test('old and too many: each file and each folder takes 4,096 bytes of room besides', async () => {
   store.emptyAtStart();
-  expect(roomFor({ sizeBytes: 10, fileCount: 3 })).toBe(12_298);
+  expect(roomFor(10, 3)).toBe(12_298);
   // Of 1 and 2 bytes.
-  const old = await addCopy({ branch: 'old', usedAt: START - 2 * HOUR, fileCount: 2 });
+  const old = await addCopy({ branch: 'old', usedAt: START - 2 * HOUR, folderCount: 2 });
   const recent = await addCopy({ branch: 'recent', fileCount: 1 });
   expect(await store.makeRoom(10, 3 * 4_096 + 13)).toBe(true);
   expect(await foldersOnDisk()).toHaveLength(2);
