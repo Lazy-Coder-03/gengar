@@ -82,6 +82,8 @@
   gap: var(--space-8);
   margin: 0;
   color: var(--color-danger);
+  /* Where the sentence takes two lines, centred lines would leave the mark far from them. */
+  text-align: left;
 }
 
 .picture-view-failure svg {

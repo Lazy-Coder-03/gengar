@@ -58,6 +58,10 @@ test('the name takes two lines at most, and the row is 44 px high', () => {
   expect(declared('.picture-view-close')).toContain('margin-left: auto;');
 });
 
+test('the mark of a failure stays beside its sentence', () => {
+  expect(declared('.picture-view-failure')).toContain('text-align: left;');
+});
+
 test('it fades in over feedback and out over exit', () => {
   expect(declared('.picture-view')).toContain('transition: opacity var(--motion-exit),');
   expect(declared('.picture-view')).toContain('display var(--motion-exit) allow-discrete;');
