@@ -299,13 +299,18 @@ test('a git that hangs and was started as a stream is ended when the signal is a
 });
 
 test('a git that something else ended is an error', async () => {
+  await makeHangingOrigin();
   await runGit(initCall());
-  const running = runGit(call('init', ['--bare', '--quiet', '--template=']));
+  const fetching = runGit(fetchCall('main'));
+  const ended = expect(fetching).rejects.toMatchObject({ code: 'GIT_ENDED' });
   const child = vi.mocked(spawn).mock.results.at(-1)?.value;
+  await waitUntilGitHangs();
 
-  child.kill('SIGKILL');
+  // The whole group, since a process that git started would hold the output open.
+  process.kill(-child.pid, 'SIGKILL');
 
-  await expect(running).rejects.toMatchObject({ code: 'GIT_ENDED' });
+  await ended;
+  await waitUntilNoGitRuns();
 });
 
 test('an abort sends no signal once git itself has exited, and still ends the wait', async () => {
