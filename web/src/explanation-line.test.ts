@@ -94,6 +94,15 @@ test('a command is asked for once, and again only when the owner asks', async ()
   expect(asked()).toEqual(['5', '5']);
 });
 
+test.each(['', ' \n'])('an explanation without words is asked for: %j', async (explanation) => {
+  const messages = [reply(command('5', { explanation }))];
+  line.show('7', messages[0]?.commands ?? []);
+  expect(asked()).toEqual(['5']);
+  expect(line.read()).toEqual({ 5: { kind: 'on-its-way' } });
+  await answer({ ok: true, value: 'Deletes old.txt.' });
+  expect(line.withTexts(messages)[0]?.commands[0]?.explanation).toBe('Deletes old.txt.');
+});
+
 test('a chat that is gone gets no request and no answer, also when it is shown again', async () => {
   const heard = vi.fn();
   line.follow(heard);
