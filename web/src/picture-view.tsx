@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { ChatDialog } from './chat-dialog.tsx';
+import { nameParts } from './file-words.ts';
 import { withCodes } from './shown-characters.ts';
 import type { SentFile } from './types.ts';
 import './picture-view.css';
@@ -18,15 +19,18 @@ type PictureViewProps = {
   open: boolean;
   // Where the focus goes when what had it before is gone.
   focusAfterClose(): HTMLElement | null;
+  onLoaded(): void;
   onClose(): void;
 };
 
 /** One sent picture over the whole page, as large as the page allows. */
-export function PictureView({ file, open, focusAfterClose, onClose }: PictureViewProps) {
+export function PictureView(props: PictureViewProps) {
+  const { file, open, focusAfterClose, onLoaded, onClose } = props;
   const closeRef = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
   const name = withCodes(file.name);
   const label = `Picture ${name}`;
+  const { start, end } = nameParts(name);
 
   // The dialog has opened by now, with its focus on Save, which stands first.
   useLayoutEffect(() => {
@@ -47,9 +51,22 @@ export function PictureView({ file, open, focusAfterClose, onClose }: PictureVie
       focusAfterClose={focusAfterClose}
       onClose={onClose}
     >
-      <ViewedPicture key={attempt} address={addressOf(file)} label={label} onTryAgain={tryAgain} />
+      <ViewedPicture
+        key={attempt}
+        address={addressOf(file)}
+        label={label}
+        onLoaded={onLoaded}
+        onTryAgain={tryAgain}
+      />
       <p className="picture-view-name" dir="ltr" translate="no">
-        {name}
+        {/* Whole for a screen reader, which would read the drawn parts as two names. */}
+        <span className="visually-hidden">{name}</span>
+        <span className="picture-view-name-start" aria-hidden="true">
+          {start}
+        </span>
+        <span className="picture-view-name-end" aria-hidden="true">
+          {end}
+        </span>
       </p>
       <div className="picture-view-row">
         <a className="picture-view-save" href={addressOf(file)} download={file.name}>
@@ -68,10 +85,15 @@ export function PictureView({ file, open, focusAfterClose, onClose }: PictureVie
   );
 }
 
-type ViewedPictureProps = { address: string; label: string; onTryAgain(): void };
+type ViewedPictureProps = {
+  address: string;
+  label: string;
+  onLoaded(): void;
+  onTryAgain(): void;
+};
 
 /** One request for the picture, and what has come of it. */
-function ViewedPicture({ address, label, onTryAgain }: ViewedPictureProps) {
+function ViewedPicture({ address, label, onLoaded, onTryAgain }: ViewedPictureProps) {
   const [load, setLoad] = useState<'waiting' | 'there' | 'failed'>('waiting');
   const [isSlow, setIsSlow] = useState(false);
 
@@ -103,7 +125,10 @@ function ViewedPicture({ address, label, onTryAgain }: ViewedPictureProps) {
         data-waiting={load === 'waiting' || undefined}
         src={address}
         alt={label}
-        onLoad={() => setLoad('there')}
+        onLoad={() => {
+          setLoad('there');
+          onLoaded();
+        }}
         onError={() => setLoad('failed')}
       />
     </div>

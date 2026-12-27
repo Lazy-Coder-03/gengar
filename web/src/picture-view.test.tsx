@@ -7,6 +7,7 @@ import type { SentFile } from './types.ts';
 const tree: SentFile = { id: '7', name: 'tree.jpg', mediaType: 'image/jpeg', sizeBytes: 2_100_000 };
 
 const onClose = vi.fn();
+const onLoaded = vi.fn();
 
 // A dialog remembers its last change, so each test starts later than any one before it ended.
 const LONGER_THAN_A_TEST = 60_000;
@@ -38,9 +39,16 @@ function pass(milliseconds: number) {
 }
 
 function openView(file: SentFile = tree) {
-  render(<PictureView file={file} open focusAfterClose={() => null} onClose={onClose} />, {
-    wrapper: StrictMode,
-  });
+  render(
+    <PictureView
+      file={file}
+      open
+      focusAfterClose={() => null}
+      onLoaded={onLoaded}
+      onClose={onClose}
+    />,
+    { wrapper: StrictMode },
+  );
 }
 
 function picture() {
@@ -51,10 +59,27 @@ test('named by the picture', () => {
   openView();
   const view = screen.getByRole('dialog', { name: 'Picture tree.jpg' });
   expect([...view.classList]).toEqual(['chat-dialog', 'picture-view']);
-  expect(view.querySelector('.picture-view-name')?.textContent).toBe('tree.jpg');
+  expect(view.querySelector('.picture-view-name > *')?.textContent).toBe('tree.jpg');
   expect(picture().getAttribute('src')).toBe('/api/files/7');
   expect(picture().getAttribute('alt')).toBe('Picture tree.jpg');
   expect(picture().hasAttribute('loading')).toBe(false);
+});
+
+test('a long name stands whole for a screen reader, and keeps its end in a part of its own', () => {
+  openView({ ...tree, name: 'the fence behind the shed.jpg' });
+  const [whole, start, end] = document.querySelector('.picture-view-name')?.children ?? [];
+  expect(whole?.className).toBe('visually-hidden');
+  expect(whole?.textContent).toBe('the fence behind the shed.jpg');
+  expect(start?.textContent).toBe('the fence behind the ');
+  expect(end?.textContent).toBe('shed.jpg');
+  expect([start, end].map((part) => part?.getAttribute('aria-hidden'))).toEqual(['true', 'true']);
+});
+
+test('it tells when its picture has loaded', () => {
+  openView();
+  expect(onLoaded).not.toHaveBeenCalled();
+  fireEvent.load(picture());
+  expect(onLoaded).toHaveBeenCalledTimes(1);
 });
 
 test('the focus starts on Close', () => {
@@ -126,5 +151,10 @@ test('Save carries the stored name', () => {
   expect(save.getAttribute('download')).toBe(name);
   // What is drawn and read shows the character that turns the direction as its code.
   expect(screen.getByRole('dialog', { name: 'Picture holiday[U+202E]gpj.jpg' })).toBeTruthy();
-  expect(document.querySelector('.picture-view-name')?.textContent).toBe('holiday[U+202E]gpj.jpg');
+  const drawnName = document.querySelector('.picture-view-name > *');
+  expect(drawnName?.textContent).toBe('holiday[U+202E]gpj.jpg');
+  const drawnParts = document.querySelectorAll('.picture-view-name > [aria-hidden]');
+  expect(Array.from(drawnParts, (part) => part.textContent).join('')).toBe(
+    'holiday[U+202E]gpj.jpg',
+  );
 });

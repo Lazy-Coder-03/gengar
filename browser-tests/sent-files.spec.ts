@@ -291,7 +291,8 @@ async function expectShownWhole(page: Page, name: string, width: number, height:
   }
 }
 
-const LONG_NAME = `${'the fence behind the shed '.repeat(8)}.png`;
+// 200 letters and an ending.
+const LONG_NAME = `${'the fence behind the shed '.repeat(8).slice(0, 196)}.png`;
 const SHAPES = [
   { name: 'wide.png', width: 2400, height: 300 },
   { name: 'tall.png', width: 300, height: 2400 },
@@ -334,11 +335,17 @@ for (const { viewport, textSize } of [
       await expectShownWhole(page, name, width, height);
       const view = page.getByRole('dialog');
       await expect(view.getByRole('button', { name: 'Close' })).toBeFocused();
-      const nameHeight = await view.locator('.picture-view-name').evaluate((element) => {
+      // One line, with the end of the name in sight.
+      const line = view.locator('.picture-view-name');
+      const lines = await line.evaluate((element) => {
         const { height } = element.getBoundingClientRect();
         return height / Number.parseFloat(getComputedStyle(element).lineHeight);
       });
-      expect(nameHeight).toBeLessThanOrEqual(2);
+      expect(lines).toBeCloseTo(1, 1);
+      const end = view.locator('.picture-view-name-end');
+      await expect(end).toHaveText(name.slice(-8));
+      await expect(end).toBeInViewport({ ratio: 1 });
+      expect((await placeOf(end)).right).toBeLessThanOrEqual((await placeOf(line)).right + 0.5);
 
       // For a moment after it opened no press counts.
       await page.waitForTimeout(500);
@@ -415,6 +422,31 @@ test('in the view a picture loads, fails, is tried again and is saved by its lin
   const download = await arriving;
   expect(download.suggestedFilename()).toBe('garden.png');
   expect(new URL(download.url()).pathname).toBe(`/api/files/${files[0]?.id}`);
+
+  // Seen in the view, so the message asks for it again.
+  await view.getByRole('button', { name: 'Close' }).click();
+  await expectDrawn(openButton(page, 'garden.png').getByRole('img'));
+});
+
+test('Back with the view open closes it and leaves the focus on the messages', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  const before = await sendFiles(request, 'The chat before', []);
+  const { chatId } = await sendFiles(request, '', [
+    { name: 'garden.png', bytes: await drawPng(page, 800, 600) },
+  ]);
+  await page.goto(`/chats/${before.chatId}`);
+  await page.locator(`.frame-column a[href="/chats/${chatId}"]`).click();
+  await openButton(page, 'garden.png').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(`/chats/${before.chatId}`);
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.locator('.message-list')).toBeFocused();
 });
 
 test('a press on a file saves it under its name, and its ring is whole', async ({

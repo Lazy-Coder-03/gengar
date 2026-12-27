@@ -91,15 +91,24 @@
   margin-top: var(--space-4);
 }
 
-/* Two lines at most. A margin and no padding, in which a third line would show. */
+/* One line, as the name in a row of files: where it is too long, its end stays in sight. */
 .picture-view-name {
-  display: -webkit-box;
+  display: flex;
   flex: none;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  justify-content: flex-end;
   margin: 0 var(--space-16);
   overflow: hidden;
-  overflow-wrap: anywhere;
+  white-space: pre;
+}
+
+.picture-view-name-start {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picture-view-name-end {
+  flex: none;
+  margin-right: auto;
 }
 
 .picture-view-row {
@@ -119,6 +128,8 @@
   justify-content: center;
   min-width: 44px;
   min-height: 44px;
+  /* The word begins where the picture and the name do, and the hover colour outside it. */
+  margin-left: calc(-1 * var(--space-8));
   padding: 0 var(--space-8);
   border-radius: var(--radius-8);
   color: var(--color-link);

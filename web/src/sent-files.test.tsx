@@ -216,6 +216,40 @@ test('a picture that did not load in the chat is asked for again when opened', (
   expect(picture.getAttribute('src')).toBe('/api/files/7');
 });
 
+test('the focus goes to the messages when the chat leaves while the view is open', () => {
+  const list = (isShown: boolean) => (
+    <div className="message-list" tabIndex={-1}>
+      {isShown && <SentFiles files={[tree]} />}
+    </div>
+  );
+  const { rerender } = render(list(true));
+  fireEvent.click(pictureButton('tree.jpg'));
+  rerender(list(false));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector('.message-list'));
+});
+
+test('a picture that loads in the view is asked for again by its message, once', () => {
+  render(<SentFiles files={[tree, leaf]} />);
+  const [first, second] = screen.getAllByRole('img');
+  if (!first || !second) throw new Error('A picture is missing');
+  fireEvent.error(first);
+  fireEvent.error(second);
+  fireEvent.click(pictureButton('tree.jpg, did not load'));
+  fireEvent.load(within(screen.getByRole('dialog')).getByRole('img'));
+  pass(400);
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+  const again = within(pictureButton('tree.jpg')).getByRole('img');
+  expect(again.getAttribute('src')).toBe('/api/files/7');
+  expect(again.tagName).toBe('IMG');
+  // The other one was not seen.
+  expect(pictureButton('leaf.png, did not load')).toBeTruthy();
+
+  fireEvent.error(again);
+  expect(pictureButton('tree.jpg, did not load')).toBeTruthy();
+});
+
 test('a file is saved under its name', () => {
   const name = 'plan for the kitchen, second version, with prices.pdf';
   render(<SentFiles files={[{ ...offer, name }]} />);

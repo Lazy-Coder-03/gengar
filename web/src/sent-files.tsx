@@ -1,5 +1,6 @@
 import { memo, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { focusTargetWithoutButton } from './chat-menu.tsx';
 import { fileWords, nameParts } from './file-words.ts';
 import { addressOf, PictureView } from './picture-view.tsx';
 import { withCodes } from './shown-characters.ts';
@@ -13,9 +14,8 @@ type SentFilesProps = {
 };
 
 // The last picture pressed. Its view stays in the page once closed, or it could not fade out.
-type PictureViewed = {
+type LastOpened = {
   file: SentFile;
-  button: HTMLButtonElement;
   opening: number;
   isOpen: boolean;
 };
@@ -24,13 +24,15 @@ type PictureViewed = {
 export const SentFiles = memo(function SentFiles({ files, drawingOf }: SentFilesProps) {
   const pictures = files.filter(isPicture);
   const otherFiles = files.filter((file) => !isPicture(file));
-  const [viewed, setViewed] = useState<PictureViewed>();
+  const [lastOpened, setLastOpened] = useState<LastOpened>();
+  // The last picture that loaded in its view, so its message can ask for it again.
+  const [loadedId, setLoadedId] = useState<string>();
 
   function openPicture(file: SentFile, button: HTMLButtonElement) {
     // The view gives the focus back to what had it, and Safari gives a pressed button none. A
     // scroll would move the chat from where the owner was.
     button.focus({ preventScroll: true });
-    setViewed({ file, button, opening: (viewed?.opening ?? 0) + 1, isOpen: true });
+    setLastOpened({ file, opening: (lastOpened?.opening ?? 0) + 1, isOpen: true });
   }
 
   return (
@@ -42,7 +44,12 @@ export const SentFiles = memo(function SentFiles({ files, drawingOf }: SentFiles
             className="sent-files-room"
             data-alone={pictures.length === 1 || undefined}
           >
-            <SentPicture file={file} drawing={drawingOf?.(file.id)} onOpen={openPicture} />
+            <SentPicture
+              file={file}
+              drawing={drawingOf?.(file.id)}
+              hasLoadedInView={loadedId === file.id}
+              onOpen={openPicture}
+            />
           </li>
         ))}
         {otherFiles.map((file) => (
@@ -53,14 +60,16 @@ export const SentFiles = memo(function SentFiles({ files, drawingOf }: SentFiles
       </ul>
       {/* Outside the chat's list, which would take a key or a wheel in the view as its own and stop
           following the reply. */}
-      {viewed &&
+      {lastOpened &&
         createPortal(
           <PictureView
-            key={viewed.opening}
-            file={viewed.file}
-            open={viewed.isOpen}
-            focusAfterClose={() => viewed.button}
-            onClose={() => setViewed({ ...viewed, isOpen: false })}
+            key={lastOpened.opening}
+            file={lastOpened.file}
+            open={lastOpened.isOpen}
+            // Asked only when the picture is gone, as after Back with the view open.
+            focusAfterClose={focusTargetWithoutButton}
+            onLoaded={() => setLoadedId(lastOpened.file.id)}
+            onClose={() => setLastOpened({ ...lastOpened, isOpen: false })}
           />,
           document.body,
         )}
@@ -75,15 +84,22 @@ function isPicture({ mediaType }: SentFile) {
 type SentPictureProps = {
   file: SentFile;
   drawing: HTMLCanvasElement | undefined;
+  hasLoadedInView: boolean;
   onOpen(file: SentFile, button: HTMLButtonElement): void;
 };
 
 type LoadState = 'waiting' | 'there' | 'failed';
 
 /** A picture of a message, which a press opens. */
-function SentPicture({ file, drawing, onOpen }: SentPictureProps) {
+function SentPicture({ file, drawing, hasLoadedInView, onOpen }: SentPictureProps) {
   const [cannotCopy, setCannotCopy] = useState(false);
   const [load, setLoad] = useState<LoadState>('waiting');
+  const [hasAskedAgain, setHasAskedAgain] = useState(false);
+  // Once, or a picture that fails here and loads in the view would be asked for without end.
+  if (hasLoadedInView && load === 'failed' && !hasAskedAgain) {
+    setHasAskedAgain(true);
+    setLoad('waiting');
+  }
   const name = withCodes(file.name);
   const label = `Picture ${name}`;
   const hasCopy = drawing !== undefined && !cannotCopy;

@@ -45,11 +45,24 @@ test('the picture is whole, 16 px from the edges and never larger than it is', (
   expect(stylesheet).not.toContain('object-fit');
 });
 
-test('the name takes two lines at most, and the row is 44 px high', () => {
+test('a long name takes one line and is cut before its end', () => {
   const name = declared('.picture-view-name');
-  expect(name).toContain('-webkit-line-clamp: 2;');
-  expect(name).toContain('overflow: hidden;');
+  for (const rule of ['display: flex;', 'overflow: hidden;', 'white-space: pre;']) {
+    expect(name).toContain(rule);
+  }
   expect(name).toContain('margin: 0 var(--space-16);');
+  expect(declared('.picture-view-name-start')).toContain('text-overflow: ellipsis;');
+  const end = declared('.picture-view-name-end');
+  expect(end).toContain('flex: none;');
+  expect(end).toContain('margin-right: auto;');
+});
+
+test('the word Save begins where the picture and the name do', () => {
+  expect(declared('.picture-view-save')).toContain('padding: 0 var(--space-8);');
+  expect(declared('.picture-view-save')).toContain('margin-left: calc(-1 * var(--space-8));');
+});
+
+test('the row is 44 px high', () => {
   const row = declared('.picture-view-row');
   expect(row).toContain('min-height: 44px;');
   expect(row).toContain('margin: var(--space-8) var(--space-16) var(--space-16);');

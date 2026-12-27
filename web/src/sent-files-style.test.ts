@@ -57,10 +57,20 @@ test('a press on a picture takes its whole room, and the button shows no frame o
     expect(button).toContain(rule);
   }
   expect(button).toContain('background: transparent;');
+});
+
+// A picture can fill its room, so a colour behind the button alone would not show.
+test('the hover and press colour of a picture reaches 4 px beyond its room', () => {
+  const ground = declared('.sent-files-open::before');
+  for (const rule of ['position: absolute;', 'inset: calc(-1 * var(--space-4));']) {
+    expect(ground).toContain(rule);
+  }
+  expect(ground).toContain('border-radius: var(--radius-8);');
+  expect(ground).toContain('transition: background-color var(--motion-instant);');
   expect(stylesheet).toContain(
-    '@media (hover: hover) { .sent-files-open:hover { background: var(--color-selected); } }',
+    '@media (hover: hover) { .sent-files-open:hover::before { background: var(--color-selected); } }',
   );
-  expect(declared('.sent-files-open:active')).toBe(' background: var(--color-selected); ');
+  expect(declared('.sent-files-open:active::before')).toBe(' background: var(--color-selected); ');
 });
 
 test('a file is a row of at least 48 px at the default text size', () => {
