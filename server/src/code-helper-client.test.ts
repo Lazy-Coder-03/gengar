@@ -108,18 +108,24 @@ test('says that the helper is away when the connection is refused', async () => 
 });
 
 test.each([
-  ['closes without an answer', ''],
+  ['closes without an answer', '', 'ECONNRESET'],
+  [
+    'changes to another protocol',
+    'HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: x\r\n\r\n',
+    'a close without an answer',
+  ],
   [
     'goes on after the headers with what is no HTTP',
     'HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\nno length of a piece\r\n',
+    'ECONNRESET',
   ],
-])('says that the helper is away when the connection %s', async (_name, sent) => {
+])('says that the helper is away when the connection %s', async (_name, sent, reason) => {
   const broken = createSocketServer((connection) => {
     connection.once('data', () => connection.end(sent));
   }).listen(socketPath);
   await once(broken, 'listening');
   try {
-    expect(await reasonForAway()).toBe('ECONNRESET');
+    expect(await reasonForAway()).toBe(reason);
   } finally {
     broken.close();
     await once(broken, 'close');
