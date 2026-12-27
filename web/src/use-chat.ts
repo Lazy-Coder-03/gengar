@@ -1778,7 +1778,10 @@ function createChatVisit(
       draft = { ...draft, chatId };
       // Another tab may have written a newer message there, and a file may have got there.
       if (sameMessage(stored, draft)) saveDraft(draft);
-      else if (holdsMessage(stored, sendId)) drafts.write(draftKey, { ...stored, chatId });
+      // What it holds beside this message may be on its way to the chat it names.
+      else if (holdsMessage(stored, sendId)) {
+        drafts.write(draftKey, { ...stored, chatId: stored.chatId ?? chatId });
+      }
     }
     // Once a file is removed, only this tells later that the words may have arrived with it.
     if (draftKey === NEW_CHAT || files) {
