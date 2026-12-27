@@ -782,6 +782,44 @@ for (const { low, isTextDoubled, hasNotice } of [
   });
 }
 
+/**
+ * What each new height of the list's area is painted with: the height, and whether the strip shows.
+ * A size watcher made after the page's own is told after it, just before the browser paints.
+ */
+async function watchPaintedStrips(page: Page) {
+  await page.evaluate(() => {
+    const painted: { height: number; hasStrip: boolean }[] = [];
+    Reflect.set(window, 'paintedStrips', painted);
+    const area = document.querySelector<HTMLElement>('.message-list-area');
+    const row = document.querySelector<HTMLElement>('.waiting-strip');
+    if (!area || !row) throw new Error('There is no list with a strip');
+    new ResizeObserver(() => {
+      painted.push({ height: area.clientHeight, hasStrip: row.dataset.shown === 'true' });
+    }).observe(area);
+  });
+  return (): Promise<{ height: number; hasStrip: boolean }[]> =>
+    page.evaluate(() => Reflect.get(window, 'paintedStrips'));
+}
+
+test('the strip comes and goes in the very frame of a new height', async ({ page }) => {
+  const width = page.viewportSize()?.width ?? 390;
+  await page.setViewportSize({ width, height: 1000 });
+  await openChatWithCommand(page);
+  await page.goto(CHAT);
+  await expect(strip(page)).toBeVisible();
+  const paintedStrips = await watchPaintedStrips(page);
+  for (const height of [256, 1000, 256, 1000]) {
+    await page.setViewportSize({ width, height });
+    await expect(strip(page)).toHaveCount(height === 256 ? 0 : 1);
+  }
+  const painted = await paintedStrips();
+  // 12rem, the least height of the area that has a strip.
+  expect(painted.map(({ hasStrip }) => hasStrip)).toEqual(
+    painted.map(({ height }) => height >= 192),
+  );
+  expect(painted.filter(({ hasStrip }) => !hasStrip).length).toBeGreaterThanOrEqual(2);
+});
+
 function stepButton(page: Page, name: 'Cancel' | 'Always allow' | 'Allowing') {
   return waitingCard(page).getByRole('button', { name, exact: true });
 }

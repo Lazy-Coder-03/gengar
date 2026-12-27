@@ -520,7 +520,8 @@ export function MessageList(props: MessageListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const contentsRef = useRef<HTMLDivElement>(null);
   const positionRef = useRef(unopened(chatKey, sentCount));
-  const lastShownCommandId = useRef('');
+  // The commands up to the one shown last, which may have been decided since.
+  const passedCommandIds = useRef<string[]>([]);
   const [wayOut, setWayOut] = useState<ReturnType<typeof wayOutOf>>('none');
 
   // After every render and before the browser paints, as the messages may just have arrived.
@@ -702,12 +703,12 @@ export function MessageList(props: MessageListProps) {
   function showWaitingCommand() {
     const list = listRef.current;
     if (!list) return;
-    // One that no longer waits, or was the last, is followed by the first.
-    const next = waitingCommandIds.indexOf(lastShownCommandId.current) + 1;
-    const id = waitingCommandIds[next] ?? waitingCommandIds[0];
+    // The last one is followed by the first.
+    const next = waitingCommandIds.find((id) => !passedCommandIds.current.includes(id));
+    const id = next ?? waitingCommandIds[0];
     const card = waitingCardsOf(list).find(({ dataset }) => dataset.commandId === id);
     if (!id || !card) return;
-    lastShownCommandId.current = id;
+    passedCommandIds.current = waitingCommandIds.slice(0, waitingCommandIds.indexOf(id) + 1);
     placeAtTop(frameOf(card), list, positionRef.current);
     // The ring answers a tap too, also when nothing has moved.
     card.focus({ preventScroll: true, focusVisible: true });
