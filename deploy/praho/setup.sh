@@ -319,7 +319,12 @@ main() {
   set_up_agent_directory "$state_directory/work"
   set_up_directory "$settings_directory" root 755
   set_up_directory "$install_directory" root 755
-  [[ -n $helper_problem ]] || set_up_helper
+  if [[ -n $helper_problem ]]; then
+    echo "The code helper is left out: $helper_problem. Correct that, then run this again to use it."
+    stop_helper_and_delete_copies
+  else
+    set_up_helper
+  fi
   set_up_role
   set_up_database
   set_up_sandbox_packages
@@ -328,10 +333,6 @@ main() {
   set_up_settings
   set_up_unit
   [[ $dry_run == yes ]] || check_node
-  if [[ -n $helper_problem ]]; then
-    echo "The code helper is left out: $helper_problem. Correct that, then run this again to use it."
-    stop_helper
-  fi
   start_service
   report_changes
 }

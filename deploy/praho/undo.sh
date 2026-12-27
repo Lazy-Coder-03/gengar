@@ -42,6 +42,8 @@ undo_everything() {
     [[ $answer == 'delete all chats' ]] || fail "nothing was changed"
   fi
 
+  # First, so that nothing else is gone when the code helper cannot be stopped.
+  remove_helper
   # A service waiting to be restarted is not active, and must be stopped too.
   state=$(systemctl show gengar --property ActiveState --value)
   if [[ $state != inactive && $state != failed ]]; then
@@ -50,8 +52,6 @@ undo_everything() {
   if systemctl is-enabled --quiet gengar 2>/dev/null; then
     change "no longer start it at boot" systemctl disable --quiet gengar
   fi
-  # Before the installed releases go, since it runs from one of them.
-  remove_helper
   if [[ -f $unit_file ]]; then
     change "delete $unit_file" rm "$unit_file"
     change "make systemd forget it" systemctl daemon-reload
@@ -99,7 +99,6 @@ main() {
   need_root
   cd /
   if [[ $only_helper == yes ]]; then
-    disconnect_server_from_helper
     remove_helper
   else
     undo_everything
