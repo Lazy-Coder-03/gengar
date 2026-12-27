@@ -7,15 +7,26 @@ import type { CreateRequestServer, Operation } from './types.ts';
 const BODY_BYTES_LIMIT = 4_096;
 // From the connection to the last byte of the request. The answer can take longer.
 const REQUEST_TIME_LIMIT_MILLISECONDS = 10_000;
-// Of all operations together. It bounds the requests to GitHub and the calls that wait for a fetch.
+// From the moment the answer is ready until the connection has taken all of it.
+const ANSWER_TIME_LIMIT_MILLISECONDS = 10_000;
+// Of all operations together. It bounds the requests to GitHub, the calls that wait for a fetch and
+// the answers in memory.
 const RUNNING_LIMIT = 32;
+// Calls of `open` can wait long for a fetch, and the other operations still need places.
+const SAME_OPERATION_LIMIT = 24;
 
 type Call = { name: string; operation: Operation; body: Record<string, unknown> };
 
 /** Each request is `POST /<operation>` with a JSON object. Every answer to one has status 200. */
 export const createRequestServer: CreateRequestServer = (operations) => {
   const requestTimers = new WeakMap<Socket, NodeJS.Timeout>();
-  let runningCount = 0;
+  /** The name of the operation in each place that is taken. */
+  const takenPlaces: string[] = [];
+
+  function hasPlaceFor(name: string): boolean {
+    const sameOperation = takenPlaces.filter((taken) => taken === name);
+    return takenPlaces.length < RUNNING_LIMIT && sameOperation.length < SAME_OPERATION_LIMIT;
+  }
 
   async function readCall(request: IncomingMessage): Promise<Call | undefined> {
     if (request.method !== 'POST' || !request.url?.startsWith('/')) return undefined;
@@ -34,27 +45,29 @@ export const createRequestServer: CreateRequestServer = (operations) => {
     return Object.keys(body).every(isNamed) ? { name, operation, body } : undefined;
   }
 
-  /** The answer as JSON. */
-  async function run({ name, operation, body }: Call): Promise<string> {
-    if (runningCount >= RUNNING_LIMIT) return JSON.stringify(refusal('busy'));
-    runningCount += 1;
-    try {
-      return JSON.stringify(await operation.run(body));
-    } catch (error) {
-      console.error(`The operation ${name} failed (${errorKind(error)})`);
-      return JSON.stringify(refusal('failed'));
-    } finally {
-      runningCount -= 1;
-    }
-  }
-
   const server = createServer(async (request, response) => {
+    const { socket } = request;
+    // Watched from the start, because the caller can go before its answer is ready.
+    const closed = new Promise<void>((resolve) => response.once('close', () => resolve()));
+
+    /** Ends when the connection has taken the whole answer or is closed. */
+    async function send(answer: string): Promise<void> {
+      const timer = setTimeout(() => socket.destroy(), ANSWER_TIME_LIMIT_MILLISECONDS);
+      // The connection ends with its answer, also when a part of the request is not read.
+      response.setHeader('connection', 'close');
+      response.setHeader('content-type', 'application/json');
+      response.end(answer);
+      await closed;
+      clearTimeout(timer);
+    }
+
     const call = await readCall(request);
-    const answer = call ? await run(call) : JSON.stringify(refusal('bad_request'));
-    // The connection ends with its answer, also when a part of the request is not read.
-    response.setHeader('connection', 'close');
-    response.setHeader('content-type', 'application/json');
-    response.end(answer);
+    if (call === undefined) return send(JSON.stringify(refusal('bad_request')));
+    if (!hasPlaceFor(call.name)) return send(JSON.stringify(refusal('busy')));
+
+    takenPlaces.push(call.name);
+    await send(await run(call));
+    takenPlaces.splice(takenPlaces.indexOf(call.name), 1);
   });
   // A second one sent along with the first would run, and its answer could not be sent.
   server.maxRequestsPerSocket = 1;
@@ -97,4 +110,14 @@ function parseObject(text: string): Record<string, unknown> | undefined {
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   return value as Record<string, unknown>;
+}
+
+/** The answer as JSON. */
+async function run({ name, operation, body }: Call): Promise<string> {
+  try {
+    return JSON.stringify(await operation.run(body));
+  } catch (error) {
+    console.error(`The operation ${name} failed (${errorKind(error)})`);
+    return JSON.stringify(refusal('failed'));
+  }
 }
