@@ -20,9 +20,15 @@ const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
 // box, and emoji with a skin tone, a form or others joined to them.
 const EMOJI =
   /\p{RGI_Emoji_Tag_Sequence}|\p{Emoji_Keycap_Sequence}|\p{ExtPict}[\ufe0e\ufe0f\p{EMod}]?(?:\u200d\p{ExtPict}[\ufe0e\ufe0f\p{EMod}]?)*/v;
+// Bengali, Hindi and Persian words need one such character between two letters. A letter or mark
+// that is itself not seen does not count, such as U+3164.
+const JOINER_IN_WORD = /(?<=[[\p{L}\p{M}]--\p{DI}])[\u200c\u200d](?=[[\p{L}\p{M}]--\p{DI}])/v;
 // U+2800 and U+1D159 are drawn as nothing, though they count as symbols.
 const UNSEEN = /[[\p{Cc}\p{Cf}\p{DI}\u2800\u{1d159}]--[\t\n\v\f\r\u0085]]+/v;
-const EMOJI_OR_UNSEEN = new RegExp(`(${EMOJI.source})|${UNSEEN.source}`, 'gv');
+const KEPT_OR_UNSEEN = new RegExp(
+  `(${EMOJI.source}|${JOINER_IN_WORD.source})|${UNSEEN.source}`,
+  'gv',
+);
 const UNSEEN_MARK = '[unseen]';
 
 const REPO_NAME = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
@@ -430,7 +436,10 @@ function fileRow({ path, status, additions, deletions, patch }: Members): Row {
 
 /** Stands after the path, because a path can hold the same words but cannot take these away. */
 function pathWarning(path: unknown): string {
-  return quoted(path) === `\`${path}\`` ? '' : ', path not exact';
+  const isShownWhole = quoted(path) === `\`${path}\``;
+  // The joiner is in the row, but nobody sees that the path has it.
+  const hasJoiner = typeof path === 'string' && JOINER_IN_WORD.test(path);
+  return isShownWhole && !hasJoiner ? '' : ', path not exact';
 }
 
 function rowWithText(line: string, text: unknown, kind = 'text'): Row {
@@ -519,7 +528,7 @@ function quoted(value: unknown): string {
 
 /** What a person cannot see on GitHub, the model is told about and does not read. */
 function withUnseenMarked(text: string): string {
-  return text.replace(EMOJI_OR_UNSEEN, (_found, emoji?: string) => emoji ?? UNSEEN_MARK);
+  return text.replace(KEPT_OR_UNSEEN, (_found, kept?: string) => kept ?? UNSEEN_MARK);
 }
 
 /** Always one line, so that no value looks like a row or a note of its own. */

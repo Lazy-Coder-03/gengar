@@ -545,7 +545,9 @@ describe('an answer of another shape', () => {
 
   test.each([
     ['a zero-width space', '\u200b'],
-    ['a zero-width joiner between letters', '\u200d'],
+    ['a run of joiners between letters', '\u200d\u200d'],
+    ['a run of a joiner and a non-joiner', '\u200d\u200c'],
+    ['a joiner beside a variation selector', '\u200d\ufe0f'],
     ['a byte order mark', '\ufeff'],
     ['a direction mark', '\u202e'],
     ['a soft hyphen', '\u00ad'],
@@ -567,6 +569,22 @@ describe('an answer of another shape', () => {
     expect(text).not.toContain(unseen);
     expect(text.match(/a\[unseen\]b/g)).toHaveLength(5);
     expect(text).toContain('- `a[unseen]b` (modified, +1 -2, path not exact)');
+  });
+
+  test.each([
+    ['Bengali', '\u09b0\u200d\u09cd\u09af\u09be\u09ac'],
+    ['Persian', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645'],
+  ])('a %s word keeps its joiner, and a path with it is not exact', (_what, word) => {
+    const answer = { ...pullRequest, title: word, body: word, files: [fileWith(word, word)] };
+    const text = textOf('pull_request', answer, LIMIT);
+    expect(text).toContain(`: ${word}\n  ${word}\n`);
+    expect(text).toContain(`- \`${word}\` (modified, +1 -2, path not exact)\n  ${word}`);
+  });
+
+  test.each(['\u200c', '\u200d'])('a joiner at the edge of a word is shown as a mark', (joiner) => {
+    const body = `${joiner}a b${joiner} c${joiner}1`;
+    const text = textOf('issue', { ...issue, body }, LIMIT);
+    expect(text).toContain('\n  [unseen]a b[unseen] c[unseen]1\n');
   });
 
   test.each([
