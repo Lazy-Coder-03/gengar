@@ -1,7 +1,14 @@
-import { type RefObject, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { AlertMark } from './alert-mark.tsx';
-import { LoadFailure, SkeletonRows } from './chat-list.tsx';
-import { ignoreHeldEnter, shownDate } from './chat-list-rows.tsx';
+import { ignoreHeldEnter, LoadFailure, SkeletonRows, shownDate } from './chat-list-rows.tsx';
 import { CommandBox } from './command-box.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import { withCodes } from './shown-characters.ts';
@@ -17,7 +24,7 @@ const NAMED_CHARACTERS = 80;
  * Where a part that leaves the view had the focus, the next entry's Remove gets it, else the one
  * before, else the heading, with the ring only when the old one showed it.
  */
-function useKeptFocus(commands: AlwaysAllowedCommand[]) {
+function useFocusAfterRemoval(commands: AlwaysAllowedCommand[]) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const drawnIdsRef = useRef<string[]>([]);
   const lostRef = useRef<{ id: string; showedRing: boolean }>(null);
@@ -111,6 +118,8 @@ type AlwaysAllowedCommandsProps = {
   isReloading: boolean;
   backRef: RefObject<HTMLButtonElement | null>;
   onBack(): void;
+  // What else the panel tells a screen reader. It stands inside, or the drawer could scroll to it.
+  children?: ReactNode;
 };
 
 /** What runs without asking, in the place of the chat list, and the way to take it back. */
@@ -121,7 +130,7 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
   const [wholeIds, setWholeIds] = useState<string[]>([]);
   // A view that opens later does not say again what was said before.
   const [countAtOpening] = useState(said.count);
-  const { headingRef, rememberFocusOnRemoval } = useKeptFocus(commands);
+  const { headingRef, rememberFocusOnRemoval } = useFocusAfterRemoval(commands);
 
   const hasFailed = list.status === 'failed' && !isReloading;
   const isLoading = list.status !== 'loaded' && !hasFailed;
@@ -182,7 +191,7 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
         Always allowed commands
       </h2>
       <div className="always-allowed-commands-box">
-        {(isLoading || entries.length > 0) && (
+        {((isLoading && !list.isKnownEmpty) || entries.length > 0) && (
           <p className="always-allowed-commands-introduction">
             These run without asking, in every chat.
           </p>
@@ -221,6 +230,7 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
       <p className="visually-hidden" role="status">
         {isSpoken && <span key={said.count}>{said.words}</span>}
       </p>
+      {props.children}
     </section>
   );
 }

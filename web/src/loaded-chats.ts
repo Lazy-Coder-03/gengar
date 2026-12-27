@@ -5,8 +5,8 @@ import type { Answer, Api, ChatSummary, Failure } from './types.ts';
 
 export type Act = 'archive' | 'put-back';
 
-// The two lists a chat can stand in.
-export type ChatListView = 'chats' | 'archived';
+// The two lists a chat can stand in, and the commands that take the place of the main one.
+export type ChatListView = 'chats' | 'archived' | 'always-allowed';
 
 export type Move = {
   act: Act;
@@ -100,12 +100,16 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
   const putBack = useCallback((chatId: string) => void askToMove(chatId, 'put-back'), [askToMove]);
   /**
    * Lets the chats of one view go to the list they belong in, but those whose move has no answer
-   * yet. The other view's chats keep what they have to tell.
+   * yet. The other view's chats keep what they have to tell. The always allowed commands hide the
+   * main list, so of its moves only the done ones settle there, and the rest waits to be seen.
    */
   const settleMoves = useCallback((view: ChatListView) => {
     const isArchivedView = view === 'archived';
     setList((before) =>
-      withMovesSettled(before, (_, held) => held.staysInArchive === isArchivedView),
+      withMovesSettled(before, (_, { move, staysInArchive }) => {
+        if (view === 'always-allowed' && move.step !== 'done') return false;
+        return staysInArchive === isArchivedView;
+      }),
     );
   }, []);
   /** Settles one chat and leaves the Undo and the failure of the others. */
@@ -142,23 +146,28 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
 
   // Another tab may have changed the chats while this one was not looked at. Until the answer
   // nothing changes: the click that brings the window back can be on a row.
-  useEffect(() => {
-    function handleVisibility() {
-      if (document.visibilityState === 'visible') readList();
-    }
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', readList);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', readList);
-    };
-  }, [readList]);
+  useReadAtEachLook(readList);
 
   const { status, everyChat, heldMoves, refreshFailed, listsRead } = list;
   const shown = useMemo(() => shownChats(everyChat, heldMoves), [everyChat, heldMoves]);
   const changes = { reload, archive, putBack, markDeleted };
   const settling = { settleMoves, settleMove, releaseFailedMove };
   return { status, ...shown, refreshFailed, listsRead, ...changes, ...settling };
+}
+
+/** Reads when the page is looked at again. `read` stays the same function between two draws. */
+export function useReadAtEachLook(read: () => void) {
+  useEffect(() => {
+    function handleVisibility() {
+      if (document.visibilityState === 'visible') read();
+    }
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', read);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', read);
+    };
+  }, [read]);
 }
 
 function shownChats(everyChat: ChatSummary[], heldMoves: Map<string, HeldMove>) {
