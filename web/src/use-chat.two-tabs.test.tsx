@@ -1010,6 +1010,34 @@ test('the made chat known from another tab is used, and left when it is gone', a
   expect(first.chatId).not.toBe(made);
 });
 
+test('a first message without an answer stays with its chat while another tab makes one', async () => {
+  chats.set('7', []);
+  const first = createTab();
+  const second = createTab();
+  await type(first, 'Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  await answer(first, 'create');
+  const hanging = waiting(first, 'send');
+  await step(() => giveAnswer(hanging, noConnection));
+  await step(() => first.goTo('7'));
+  await answer(second, 'create');
+  await answer(second, 'send');
+  await endReplies();
+  // The box of the second chat does not take the words over, so a press there sends nothing.
+  await send(second);
+  await answerAll();
+  await step(() => first.goTo());
+  await answerAll();
+  expect(first.now.text).toBe('Leeks?');
+  await send(first);
+  await answerAll();
+  // The first try gets there after all.
+  reachServer(hanging);
+  expect(storedTexts()).toEqual(['Leeks?', 'Rice?']);
+});
+
 function waitingCommand(id: string, replyId: string): Command {
   return {
     id,
@@ -1336,7 +1364,7 @@ function holdsLines(text: string, lines: string) {
 }
 
 // Seed 81 fails: a first message typed again in a second new chat can be stored in both (#49).
-const SEEDS = Array.from({ length: 80 }, (_, at) => at + 1);
+const SEEDS = [...Array.from({ length: 80 }, (_, at) => at + 1), 5291];
 
 test.each(SEEDS)(
   'no message is lost, hidden or paid for twice in a random order of events (seed %d)',
