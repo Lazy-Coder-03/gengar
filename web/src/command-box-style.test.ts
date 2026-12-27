@@ -32,9 +32,15 @@ test('marks do not reach the line above', () => {
 test('plain letters lie over the marks of their neighbours, on the colour of the box', () => {
   const plain = declared('.command-box-plain');
   expect(plain).toContain('position: relative;');
-  const background = 'background: var(--color-surface);';
-  expect(plain).toContain(background);
-  expect(declared('.command-box')).toContain(background);
+  expect(plain).toContain('background: var(--command-box-fill, var(--color-surface));');
+});
+
+// A place that sets the fill sets it for both, or each piece of plain text would show as a patch.
+test('both fills come from one property', () => {
+  const fills = stylesheet.match(/background: var\(--c[^;]*surface[^;]*;/g);
+  const fill = 'background: var(--command-box-fill, var(--color-surface));';
+  expect(fills).toEqual([fill, fill]);
+  expect(declared('.command-box')).toContain(fill);
 });
 
 test('the wrapped rest of a line is set in by 2 characters', () => {
@@ -52,7 +58,7 @@ test('a rule that adds no height stands between two lines of the command', () =>
 
 test('the box is code on the surface colour, with a radius of 8 and a padding of 12', () => {
   const box = declared('.command-box');
-  expect(box).toContain('background: var(--color-surface);');
+  expect(box).toContain('background: var(--command-box-fill, var(--color-surface));');
   expect(box).toContain('border-radius: var(--radius-8);');
   expect(box).toContain('padding: var(--space-12);');
   expect(declared('.command-box-command')).toContain('font: var(--font-code);');

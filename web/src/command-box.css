@@ -1,7 +1,8 @@
+/* A place on `surface` sets `--command-box-fill` to `page`. */
 .command-box {
   padding: var(--space-12);
   border-radius: var(--radius-8);
-  background: var(--color-surface);
+  background: var(--command-box-fill, var(--color-surface));
 }
 
 /* `clip`, because a selection or a search can scroll `hidden` and move the first lines out of
@@ -37,7 +38,7 @@
 /* In one wrapped line, marks of a row reach over its neighbours. Plain text lies on top of them. */
 .command-box-plain {
   position: relative;
-  background: var(--color-surface);
+  background: var(--command-box-fill, var(--color-surface));
 }
 
 /* Marks where a real line starts: one led by 2 blanks would look like the wrapped rest of the line
