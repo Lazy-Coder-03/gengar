@@ -580,6 +580,23 @@ test('a start without a login file says so and goes on', async () => {
   await expectRefusal(ask('open', { repo: NOTES }), 'login_missing');
 });
 
+test('a line of live-branches that cannot be read stops the start without saying it', async () => {
+  await writeFile(join(folder, 'credentials', 'live-branches'), 'example-owner/secret-name\n');
+  const helper = startProcess();
+  expect(await helper.ended).toStrictEqual({ code: 1, signal: null });
+  expect(helper.printed()).toContain('Line 1 of live-branches is not a repo and its branch');
+  expect(helper.printed()).not.toContain('secret-name');
+});
+
+test('a repo in live-branches has the branch that stands there', async () => {
+  await addRepo(NOTES, 'personal');
+  await writeFile(join(folder, 'credentials', 'live-branches'), `${NOTES} release\n`);
+  await startHelper();
+  expect(await ask('repos')).toMatchObject({
+    repos: [{ repo: NOTES, defaultBranch: 'main', liveBranch: 'release' }],
+  });
+});
+
 /** The settings of a helper that runs this code before its own. */
 function withCodeBefore(code: string): Record<string, string> {
   return { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(code)}` };

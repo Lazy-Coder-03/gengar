@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from 'vitest';
 import { createRepos } from './repos.ts';
-import type { GithubGet, GithubResult, Login, Repo, Repos } from './types.ts';
+import type { GithubGet, GithubResult, LiveBranch, Login, Repo, Repos } from './types.ts';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -10,6 +10,12 @@ const START = Date.parse('2030-01-01T00:00:00Z');
 const PERSONAL: Login = { account: 'personal', token: 'not_a_real_login_1' };
 const WORK: Login = { account: 'work', token: 'not_a_real_login_2' };
 const SECOND_WORK: Login = { account: 'work', token: 'not_a_real_login_3' };
+
+const LIVE_BRANCHES = new Map<string, LiveBranch>([
+  ['example-owner/shop', 'release'],
+  ['example-owner/board', 'next'],
+  ['example-owner/app', { isNewest: true }],
+]);
 
 const UNREACHABLE: GithubResult = { status: 'unreachable' };
 const REFUSED: GithubResult = { status: 'login_refused' };
@@ -82,7 +88,8 @@ function manyRows(count: number): unknown[] {
 }
 
 function reposFor(...logins: Login[]): Repos {
-  return createRepos({ logins, githubGet, now: () => new Date(time) });
+  const now = () => new Date(time);
+  return createRepos({ logins, liveBranches: LIVE_BRANCHES, githubGet, now });
 }
 
 async function namesIn(repos: Repos): Promise<string[]> {
@@ -244,7 +251,7 @@ test('a repo that the work logins list no longer is a personal one', async () =>
   time += 10 * MINUTE;
   rowsOf.set(WORK, []);
   expect(await find(repos, 'board')).toMatchObject({
-    repo: { account: 'personal', liveBranch: 'main' },
+    repo: { account: 'personal' },
     login: PERSONAL,
   });
 });
@@ -793,28 +800,20 @@ test('the states of the accounts come before the repos, which can be many', asyn
   expect(Object.keys(await reposFor(PERSONAL, WORK).list())).toStrictEqual(['accounts', 'repos']);
 });
 
-test('live branch: the names with a branch of their own have it in the work account only', async () => {
-  const names = ['Shop', 'board', 'plain'];
-  rowsOf.set(
-    PERSONAL,
-    names.map((name) => row(name, { full_name: `someone/${name}` })),
-  );
-  rowsOf.set(
-    WORK,
-    names.map((name) => row(name, { full_name: `Any/${name}` })),
-  );
+test('live branch: the repos of the file have theirs, and all others the default branch', async () => {
+  // The same name under another owner is another repo.
+  rowsOf.set(PERSONAL, [row('Board'), row('shop', { full_name: 'someone/shop' })]);
+  rowsOf.set(WORK, [row('Shop'), row('plain')]);
   const repos = reposFor(PERSONAL, WORK);
 
   const { repos: listed } = await repos.list();
   expect(listed.map(({ repo, liveBranch }) => [repo, liveBranch])).toStrictEqual([
-    ['Any/Shop', 'release'],
-    ['Any/board', 'next'],
-    ['Any/plain', 'main'],
-    ['someone/Shop', 'main'],
-    ['someone/board', 'main'],
-    ['someone/plain', 'main'],
+    ['example-owner/Shop', 'release'],
+    ['example-owner/plain', 'main'],
+    ['example-owner/Board', 'next'],
+    ['someone/shop', 'main'],
   ]);
-  expect(await repos.find('any/board')).toMatchObject({ repo: { liveBranch: 'next' } });
+  expect(await find(repos, 'shop')).toMatchObject({ repo: { liveBranch: 'release' } });
   expect(requests).toHaveLength(2);
 });
 
