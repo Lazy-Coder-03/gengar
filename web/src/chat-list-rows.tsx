@@ -14,6 +14,7 @@ import { DELETED, DONE, failureSentence, NOT_DONE, UNDER_WAY } from './archived-
 import type { ChatListProps } from './chat-list.tsx';
 import { ChatMenuButton } from './chat-menu.tsx';
 import { chatName } from './chat-name.ts';
+import { formattedDate } from './formatted-date.ts';
 import type { Act, Move } from './loaded-chats.ts';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary } from './types.ts';
@@ -27,7 +28,7 @@ function shownDate(createdAt: string): string {
   } else if (created.getFullYear() === now.getFullYear()) {
     options = { day: 'numeric', month: 'short' };
   }
-  return new Intl.DateTimeFormat(undefined, options).format(created);
+  return formattedDate(created, options);
 }
 
 // As long as the motion token `feedback`.
