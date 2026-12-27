@@ -1743,6 +1743,7 @@ async function addWaiting(
     isSudo,
     protectedService,
     waitsBecause: 'delete',
+    isCodeNoted: false,
   });
   if ('refused' in added) throw new Error(added.refused);
   await store.finishReply({ replyId, status: 'done' });

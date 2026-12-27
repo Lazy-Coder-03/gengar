@@ -347,7 +347,7 @@ export type Store = {
     protectedService: string | null;
     waitsBecause: WaitsBecause;
     /** The reply began to read code, also when the mark of its chat could not be stored. */
-    isCodeNoted?: boolean;
+    isCodeNoted: boolean;
   }): Promise<{ commandId: string } | { refused: 'too_many_waiting' }>;
   /**
    * Allows a waiting command and stores a running reply without a user message, in which the agent
@@ -976,7 +976,7 @@ export function createStore(pool: Pool): Store {
       isSudo,
       protectedService,
       waitsBecause,
-      isCodeNoted = false,
+      isCodeNoted,
     }) {
       return inTransaction(pool, async (client) => {
         // The reply is locked before its chat, as when a reply ends, so the two cannot deadlock.
@@ -989,11 +989,16 @@ export function createStore(pool: Pool): Store {
         if (!reply.rows[0]) throw new Error(`Reply ${replyId} does not exist in chat ${chatId}`);
         // Two calls at once would both find no such command, or the same free place.
         await lockChat(client, chatId);
-        const chat = await client.query('select has_read_code from chats where id = $1', [chatId]);
-        // A clear can have taken the mark away since the reply ended, so what that reply had read is
-        // not known any more, and its command counts as asked for after code was read.
-        const hasReplyEnded = reply.rows[0].status !== 'running';
-        const hadReadCode = isCodeNoted || hasReplyEnded || chat.rows[0].has_read_code;
+        // A clear after the reply took the mark away, so whether that reply had read code is not known
+        // any more, and its command counts as asked for after code was read.
+        const chat = await client.query(
+          `select has_read_code or exists (
+             select from messages where chat_id = $1 and role = 'clear' and id > $2
+           ) as may_have_read_code
+           from chats where id = $1`,
+          [chatId, replyId],
+        );
+        const hadReadCode = isCodeNoted || chat.rows[0].may_have_read_code;
 
         const storedInput = cleanJson(withoutDescription(input));
         const same = await client.query(

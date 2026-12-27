@@ -3063,7 +3063,7 @@ databaseTest('a command asked for again in a chat that read code keeps that', as
   expect(await store.hasReadCode(chatId)).toBe(true);
 });
 
-databaseTest('a command asked for after its reply was stopped counts as from code', async () => {
+databaseTest('a command asked for after a stop and a clear counts as from code', async () => {
   const chatId = await chatThatReadCode();
   const replyId = await startReplyIn(chatId);
   const gate = createCommandGate({ store, chatId, replyId, now: () => decisionTime });
@@ -3084,6 +3084,31 @@ databaseTest('a command asked for after its reply was stopped counts as from cod
   });
   const next = { callId: 'call-2', input: { command: 'pwd' } };
   expect(await nextGate.before(next)).toEqual({ verdict: 'wait' });
+});
+
+databaseTest('a command asked for after a stop alone says nothing of code', async () => {
+  const chatId = await store.createChat();
+  // A clear from before the reply says nothing about it.
+  await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done' });
+  await store.clearChat(chatId);
+  const replyId = await startReplyIn(chatId);
+  const gate = createCommandGate({ store, chatId, replyId, now: () => decisionTime });
+  await store.finishReply({ replyId, status: 'stopped' });
+  await gate.wait({ callId: 'call-1', input: { command: 'rm old.txt' } });
+  const [late] = await readShownCommands(chatId);
+  expect(late).toMatchObject({ waitsBecause: 'delete', canAlwaysAllow: true });
+
+  const decision = { chatId, alwaysAllow: false, now: decisionTime };
+  const allowed = await store.allowCommand({ ...decision, commandId: `${late?.id}` });
+  expect(await store.hasReadCode(chatId)).toBe(false);
+  const nextGate = createCommandGate({
+    store,
+    chatId,
+    replyId: allowed.replyId,
+    now: () => decisionTime,
+  });
+  const next = { callId: 'call-2', input: { command: 'ls' } };
+  expect(await nextGate.before(next)).toEqual({ verdict: 'check' });
 });
 
 databaseTest.each(['ls', 'docker ps', 'sudo ls'])(
