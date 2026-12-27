@@ -74,9 +74,14 @@ export type Repo = {
   repo: string;
   defaultBranch: string;
   /**
-   * The branch an operation takes when its caller names none. For `app` of the work account it
-   * is the newest branch found since the start, which is an old one when later lookups failed. It is
-   * the default branch when none was found, or when the one found is no longer among the first 100.
+   * The branch an operation takes when its caller names none. In the work account it is `release`
+   * for `shop`, `next` for `board` and the newest branch for `app`. For every other repo
+   * it is the default branch.
+   *
+   * The newest branch is looked up at most once an hour. It is an old one when later lookups failed,
+   * and the default branch when none was found since the start or the one found is no longer among
+   * the first 100. When `open` without a branch answers `no_such_branch`, that branch is gone: ask
+   * `branches` and name one.
    */
   liveBranch: string;
   isPrivate: boolean;
@@ -212,6 +217,7 @@ export type CreateLookups = (dependencies: { repos: Repos; githubGet: GithubGet 
 export type State = 'open' | 'closed' | 'all';
 
 // The members of the answers. A text, number or boolean that GitHub left out is empty, 0 or false.
+// A text that was too long ends with a line `[cut]`.
 // Dates are texts in the form `YYYY-MM-DDTHH:MM:SSZ`.
 // `hasMore` says that there may be more rows than these. Rows that cannot be read are left out, so a
 // page can be empty and still have more. Page 100 is the last one that can be asked for.
@@ -236,18 +242,24 @@ export type OpenedCopy = {
   leftOut: LeftOut;
 };
 
-/** The first page, and no other can be asked for. `open` and `history` also take a branch beyond it. */
+/**
+ * The first 30 branches by name, not the latest ones, and no other page can be asked for. `open` and
+ * `history` also take a branch beyond it.
+ */
 export type BranchList = { branches: { name: string; commit: string }[]; hasMore: boolean };
 
 export type CommitRow = { commit: string; author: string; date: string; message: string };
 
+/** Also empty when the repo has nothing at the `path`. */
 export type History = { commits: CommitRow[]; hasMore: boolean };
 
 export type ChangedFile = {
+  /** The new path of a renamed file. The old one is not given. */
   path: string;
   status: string;
   additions: number;
   deletions: number;
+  /** Also empty for a binary file and for a very large one. */
   patch: string;
 };
 
@@ -270,8 +282,13 @@ export type IssueRow = {
   updatedAt: string;
 };
 
+/**
+ * The newest first, by when they were made. GitHub counts pull requests among the issues and they are
+ * taken out here, so a page can be short or empty and still have more.
+ */
 export type IssueList = { issues: IssueRow[]; hasMore: boolean };
 
+/** The newest first, by when they were made. */
 export type PullRequestList = { pullRequests: IssueRow[]; hasMore: boolean };
 
 export type Comment = { author: string; date: string; body: string };
@@ -282,6 +299,9 @@ export type IssueDetail = IssueRow & { body: string; comments: Comment[]; hasMor
 /**
  * `branch` is to be merged into the branch `into`. It can be a branch of a fork, and `open` and
  * `history` read that name as the repo's own branch. `hasMore` is about the files too.
+ *
+ * `comments` are those of the conversation. Comments on lines of code and the verdicts of reviews are
+ * not in the answer, and `hasMore` does not tell of them.
  */
 export type PullRequestDetail = IssueDetail & {
   branch: string;
@@ -289,7 +309,19 @@ export type PullRequestDetail = IssueDetail & {
   files: ChangedFile[];
 };
 
-/** What each operation takes and, when it is not refused, answers. */
+/**
+ * What each operation takes and, when it is not refused, answers. A member that is not wanted is left
+ * out, not null. A value in another form is a `bad_request`.
+ *
+ * - `repo`: `owner/name`, in any case.
+ * - `branch`: 1 to 255 letters, digits and `.`, `_`, `/`, `-`, in its exact case. The live branch when
+ *   left out. A branch with another character cannot be asked for and is missing from `branches`.
+ * - `commit`: 7 to 40 of `0-9a-f`.
+ * - `number`: a whole number from 1.
+ * - `page`: 1 to 100, and 1 when left out.
+ * - `state`: `open` when left out. `merged` is none that can be asked for.
+ * - `path`: relative to the repo, at most 1,000 characters, with no leading `/` and no part `..`.
+ */
 export type OperationShapes = {
   repos: { input: Record<string, never>; answer: RepoList };
   open: { input: { repo: string; branch?: string }; answer: OpenedCopy };

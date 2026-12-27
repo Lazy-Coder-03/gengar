@@ -17,7 +17,7 @@ const MESSAGES: Record<RefusalKind, string> = {
   access_gone: 'The accounts can no longer open that repo; its copy is removed.',
   login_refused: 'GitHub refused the login.',
   login_missing:
-    "The code helper has no login for one of the accounts, and the repo is not in the other one's list.",
+    "The code helper has no login for at least one of the two accounts, so that account's repos are not known.",
   rate_limited: 'GitHub answers no more requests for now.',
   github_unreachable: 'GitHub could not be reached.',
   busy: 'The code helper is busy; ask again later.',
