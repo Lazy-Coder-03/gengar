@@ -120,8 +120,8 @@ test('the control and the sheet tell the figures of the chat', async ({ page, re
 
 test('replies without a cost are not known, and never $0.00', async ({ page, request }) => {
   await openChatOf(page, request, { reply: UNKNOWN, credit: CREDIT });
-  await expect(contextControl(page)).toHaveText('Context');
-  await expect(contextControl(page)).toHaveAccessibleName('Context and cost: not known');
+  await expect(contextControl(page)).toHaveText('?% full');
+  await expect(contextControl(page)).toHaveAccessibleName('Context and cost: ?% full, not known');
   await openSheet(page);
   expect((await rows(page)).slice(0, 3)).toEqual([
     'Held by the model: Not known',
@@ -170,13 +170,34 @@ for (const { width, height, contextHeight, gap } of [
   });
 }
 
+for (const width of [360, 320]) {
+  test(`the box is 98 high at ${width} px when the use is not known`, async ({ page, request }) => {
+    await openChatOf(page, request, { reply: UNKNOWN });
+    await page.setViewportSize({ width, height: 740 });
+    await expect(contextControl(page)).toHaveText('?% full');
+    expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(98, 0);
+  });
+}
+
+test('at 360 px Send stays beside the controls with text at 110 %', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto('/');
+  await expect(contextControl(page)).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '110%';
+  });
+  const model = await sizeOf(page, '.ledge-controls-model');
+  const button = await sizeOf(page, '.ledge-button');
+  expect(button.y + button.height).toBeCloseTo(model.y + model.height, 0);
+});
+
 test('the longest words fit at 320 px with large text', async ({ page, request }) => {
   await openChatOf(page, request, { reply: UNKNOWN });
   await page.setViewportSize({ width: 320, height: 700 });
   await page.evaluate(() => {
     document.documentElement.style.fontSize = '200%';
   });
-  await expect(contextControl(page)).toHaveText('Context');
+  await expect(contextControl(page)).toHaveText('?% full');
   const box = await placeOf(page.locator('.ledge-column'));
   for (const control of [modelControl(page), contextControl(page)]) {
     expect((await placeOf(control)).right).toBeLessThanOrEqual(box.right - 6);
@@ -204,7 +225,7 @@ for (const height of [568, 700]) {
     const notice = page.locator('.ledge-notice:not([data-closing])');
     await expect(notice).toContainText('Not sent: no connection');
     await notice.evaluate(waitForMotion);
-    await expect(contextControl(page)).toHaveText('Context');
+    await expect(contextControl(page)).toHaveText('?% full');
     const { bottom } = await placeOf(send);
     expect(bottom).toBeLessThanOrEqual(height);
     expect((await placeOf(page.locator('.ledge-column'))).bottom - bottom).toBeCloseTo(6, 0);

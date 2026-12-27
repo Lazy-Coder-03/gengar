@@ -6346,8 +6346,8 @@ test('the first reply after a clear runs: the row and the control say the same',
   act(() => stream('30').onFinished({ status: 'failed', saved: true }));
   await settle();
   expect(sheetRows()[0]).toBe('Held by the model: Not known');
-  expect(document.querySelector('.ledge-controls-context')?.textContent).toBe('Context');
-  expect(fullnessControl().getAttribute('aria-label')).toBe('Context and cost: not known');
+  expect(document.querySelector('.ledge-controls-context')?.textContent).toBe('?% full');
+  expect(fullnessControl().getAttribute('aria-label')).toBe('Context and cost: ?% full, not known');
 });
 
 test("the sheet shows the chat's rows", async () => {

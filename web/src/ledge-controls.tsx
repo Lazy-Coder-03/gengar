@@ -1,5 +1,6 @@
 import { type ChangeEvent, type MouseEvent, memo, useRef } from 'react';
 import type { ChatFigures } from './chat-figures.ts';
+import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { percent } from './figure-words.ts';
 import { choiceWords, FIRST_CHOICE } from './model-choice.ts';
 import type { Choice } from './types.ts';
@@ -53,55 +54,69 @@ export const ContextControl = memo(function ContextControl(props: ContextControl
   // The stylesheet keeps its room in every state.
   if (!figures) return <span className="ledge-controls-context" aria-hidden="true" />;
 
-  const words = fullnessWords(figures);
+  const known = fullnessWords(figures);
+  // No longer than a number, so that Send keeps its place beside it.
+  const words = known ?? '?% full';
   return (
     <button
       type="button"
       className="ledge-controls-context"
-      aria-label={`Context and cost: ${words ?? 'not known'}`}
+      aria-label={`Context and cost: ${known ?? `${words}, not known`}`}
       aria-haspopup="dialog"
       aria-expanded={isOpen}
       onClick={(event) => openFrom(event, onOpen)}
     >
-      {words ?? 'Context'}
+      {words}
     </button>
   );
 });
 
 type FilesControlProps = {
+  // The chat takes nothing: no button, but what was chosen for another one still arrives.
+  takesNothing: boolean;
   // False while the chat loads and when it did not load.
   isLoaded: boolean;
   // Asked before the chooser opens.
   mayAdd(): boolean;
+  // The one given at the press gets the files, whatever chat is shown by then.
   onChosen(files: File[]): void;
 };
 
 /** A press opens the browser's own chooser. It names no types, or a phone would grey out text files. */
-export function FilesControl({ isLoaded, mayAdd, onChosen }: FilesControlProps) {
+export function FilesControl(props: FilesControlProps) {
+  const { takesNothing, isLoaded, mayAdd, onChosen } = props;
   const chooser = useRef<HTMLInputElement>(null);
-  if (!isLoaded) return <span className="ledge-files" data-room="Files" aria-hidden="true" />;
+  const takeForPressedChat = useRef(onChosen);
 
   function openChooser() {
-    if (mayAdd()) chooser.current?.click();
+    if (!mayAdd()) return;
+    takeForPressedChat.current = onChosen;
+    chooser.current?.click();
   }
 
   function takeChosen({ currentTarget: input }: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(input.files ?? []);
     // Else the same file, chosen once more after it was removed, would be no change.
     input.value = '';
-    if (files.length > 0) onChosen(files);
+    if (files.length > 0) takeForPressedChat.current(files);
   }
 
   return (
     <>
-      <button
-        type="button"
-        className="ledge-files"
-        aria-label="Add files"
-        onClick={(event) => openFrom(event, openChooser)}
-      >
-        Files
-      </button>
+      {!takesNothing && !isLoaded && (
+        <span className="ledge-files" data-room="Files" aria-hidden="true" />
+      )}
+      {!takesNothing && isLoaded && (
+        <button
+          type="button"
+          className="ledge-files"
+          aria-label="Add files"
+          onClick={(event) => openFrom(event, openChooser)}
+          onKeyDown={ignoreHeldEnter}
+        >
+          Files
+        </button>
+      )}
       <input ref={chooser} type="file" multiple hidden onChange={takeChosen} />
     </>
   );

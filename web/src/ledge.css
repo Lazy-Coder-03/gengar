@@ -1,5 +1,6 @@
 .ledge {
-  --ledge-beside-box: calc((100% - 600px) / 2);
+  --ledge-box-width: 600px;
+  --ledge-beside-box: calc((100% - var(--ledge-box-width)) / 2);
   /* The page sets --safe-area-bottom to 0px while the on-screen keyboard is open. */
   padding: var(--space-8)
     max(calc(var(--space-16) + env(safe-area-inset-right)), var(--ledge-beside-box))
@@ -25,7 +26,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  max-width: 600px;
+  max-width: var(--ledge-box-width);
   /* What the title bar and the padding around the box leave of the page. On a page too low for it
      the box keeps the room of one line of the notice, the highest field, the controls on two lines,
      the button where it stands under them, and its own padding, or its frame would cut through the
@@ -275,29 +276,31 @@
 }
 
 /* The rows of the files need the width. */
-.ledge-contents:has(.chosen-files) {
+.ledge-contents[data-with-files] {
   --ledge-line: 100%;
 }
 
-/* Files and words share the room and scroll as one. The command list is placed against the box, so
-   nothing here may be positioned, or the list would be cut off. */
+/* The command list is placed against the box, so nothing here may be positioned, or the list would
+   be cut off. */
 .ledge-words {
   display: flex;
   flex: 1;
   flex-direction: column;
   align-self: stretch;
   min-width: var(--ledge-line);
-  /* The row takes 44 px of what the box may have. Two lines always show. */
-  max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);
-  overflow: hidden auto;
 }
 
-/* Without a scrollbar, a line at the upper edge tells that more lies above. The cover over it moves
-   with the rows and hides it at their start. */
-.ledge-words:has(.chosen-files) {
+/* Files and words share the room the words have alone, and scroll as one. Without a scrollbar, a
+   line at an edge tells that more lies there. The covers over the lines move with what scrolls, and
+   hide them at its start and its end, also while only the padding under the words is out of sight. */
+.ledge-contents[data-with-files] .ledge-words {
+  max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);
+  overflow: hidden auto;
   background:
     linear-gradient(var(--color-surface) 0 0) top / 100% var(--space-4) no-repeat local,
-    linear-gradient(var(--color-line) 0 0) top / 100% 1px no-repeat scroll;
+    linear-gradient(var(--color-surface) 0 0) bottom / 100% var(--space-12) no-repeat local,
+    linear-gradient(var(--color-line) 0 0) top / 100% 1px no-repeat scroll,
+    linear-gradient(var(--color-line) 0 0) bottom / 100% 1px no-repeat scroll;
   overscroll-behavior: contain;
   scrollbar-width: none;
 }
@@ -408,9 +411,9 @@ button.ledge-files:active {
   }
 }
 
-/* On a page under 360 px both are on two lines, and all give up 4 px at each side, so that Send
+/* On a page under 376 px both are on two lines, and all give up 4 px at each side, so that Send
    stands beside them. */
-@container (width < 328px) {
+@container (width < 344px) {
   .ledge-controls {
     gap: 0;
   }
@@ -430,10 +433,10 @@ button.ledge-files:active {
 }
 
 /* The box has no room for all of the row: 15.25rem for the words and the button, enough for a wide
-   font too, and 84 px of padding, gaps and border, or 44 px in the box under 328 px. Files goes with
+   font too, and 84 px of padding, gaps and border, or 44 px in the box under 344 px. Files goes with
    the button to a line under the controls, which wrap where a wide font leaves no room for both. */
 @container (width < calc(15.25rem + 44px)) or (
-  (width >= 328px) and (width < calc(15.25rem + 84px))
+  (width >= 344px) and (width < calc(15.25rem + 84px))
 ) {
   .ledge-column {
     --ledge-button-line: calc(2.75rem + var(--space-8));
@@ -446,12 +449,13 @@ button.ledge-files:active {
   }
 }
 
-/* The field and the copy of its text share one cell, so the copy's height is the field's. What does
-   not fit scrolls in the area around it. */
+/* The field and the copy of its text share one cell, so the copy's height is the field's. */
 .ledge-field,
 .ledge-grow::after {
   grid-area: 1 / 1;
   min-height: 2.375rem;
+  /* The row takes 44 px of what the box may have. Two lines always show. */
+  max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);
   /* The words of one line stand level with the button's when both share a line. */
   padding: calc((2.75rem - 1.5rem) / 2) var(--space-8) 0.25rem;
   font: var(--font-body);
@@ -473,7 +477,7 @@ button.ledge-files:active {
   background: transparent;
   color: var(--color-text);
   resize: none;
-  overflow: hidden;
+  overflow-y: auto;
 }
 
 /* The ring is on the box. */
@@ -485,6 +489,13 @@ button.ledge-files:active {
 .ledge-field:placeholder-shown,
 .ledge-grow:has(.ledge-field:placeholder-shown)::after {
   overflow-wrap: normal;
+}
+
+/* As high as the text, because the area around it scrolls. */
+.ledge-contents[data-with-files] .ledge-field,
+.ledge-contents[data-with-files] .ledge-grow::after {
+  max-height: none;
+  overflow: hidden;
 }
 
 .ledge-field::placeholder {

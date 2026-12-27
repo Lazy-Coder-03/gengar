@@ -15,7 +15,7 @@ function declared(selectors: string): string {
 
 // The box is too narrow for the words, Files and the button on one line.
 const WITHOUT_ROOM =
-  '@container (width < calc(15.25rem + 44px)) or ( (width >= 328px) and (width < calc(15.25rem + 84px)) )';
+  '@container (width < calc(15.25rem + 44px)) or ( (width >= 344px) and (width < calc(15.25rem + 84px)) )';
 
 const focused = '.ledge-column:has(.ledge-field:focus-visible)';
 
@@ -24,7 +24,8 @@ test('the box has a radius of 14, and 6 px between its outside and what is in it
   expect(box).toContain('background: var(--color-surface);');
   expect(box).toContain('border-radius: var(--radius-14);');
   expect(box).toContain('padding: 5px;');
-  expect(box).toContain('max-width: 600px;');
+  expect(declared('.ledge')).toContain('--ledge-box-width: 600px;');
+  expect(box).toContain('max-width: var(--ledge-box-width);');
   expect(declared('.ledge')).toContain('background: var(--color-page);');
   expect(declared('.ledge')).toContain('padding: var(--space-8) ');
 });
@@ -203,7 +204,9 @@ test('the box on a low page counts a line of the button only where it has one', 
   expect(box).toContain('--ledge-button-line: 0px;');
   // The width that is asked for is the box's, on a wide page too.
   expect(declared('.ledge')).toContain('container-type: inline-size;');
-  expect(declared('.ledge')).toContain('--ledge-beside-box: calc((100% - 600px) / 2);');
+  expect(declared('.ledge')).toContain(
+    '--ledge-beside-box: calc((100% - var(--ledge-box-width)) / 2);',
+  );
   expect(stylesheet).toContain(
     `${WITHOUT_ROOM} { .ledge-column { --ledge-button-line: calc(2.75rem + var(--space-8)); }`,
   );
@@ -256,29 +259,40 @@ test('one line of the field is 38 high, and the button 44, and both grow with th
   expect(field).toContain('padding: calc((2.75rem - 1.5rem) / 2) var(--space-8) 0.25rem;');
 });
 
-test('files and words scroll as one where the box is as high as it may be, and two lines show', () => {
+const MOST_OF_THE_PAGE = 'max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);';
+
+test('without files the field scrolls where the box is as high as it may be, and shows two lines', () => {
+  expect(declared('.ledge-field, .ledge-grow::after')).toContain(MOST_OF_THE_PAGE);
+  expect(declared('.ledge-field')).toContain('overflow-y: auto;');
   const area = declared('.ledge-words');
-  expect(area).toContain('max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);');
-  expect(area).toContain('overflow: hidden auto;');
+  expect(area).not.toContain('max-height');
+  expect(area).not.toContain('overflow');
   // The command list is placed against the box, and would be cut off.
   expect(area).not.toContain('position:');
   expect(declared('.ledge-words > *')).toBe(' flex: none; ');
-  // The field is as high as its text.
-  expect(declared('.ledge-field, .ledge-grow::after')).not.toContain('max-height');
-  expect(declared('.ledge-field')).toContain('overflow: hidden;');
 });
 
-test('a line at the upper edge tells that more lies above the files in sight', () => {
-  const area = declared('.ledge-words:has(.chosen-files)');
-  expect(area).toContain(
-    'background: linear-gradient(var(--color-surface) 0 0) top / 100% var(--space-4) no-repeat local, linear-gradient(var(--color-line) 0 0) top / 100% 1px no-repeat scroll;',
-  );
+test('files and words scroll as one, in the room the words have alone', () => {
+  const area = declared('.ledge-contents[data-with-files] .ledge-words');
+  expect(area).toContain(MOST_OF_THE_PAGE);
+  expect(area).toContain('overflow: hidden auto;');
   expect(area).toContain('scrollbar-width: none;');
+  expect(
+    declared(
+      '.ledge-contents[data-with-files] .ledge-field, .ledge-contents[data-with-files] .ledge-grow::after',
+    ),
+  ).toBe(' max-height: none; overflow: hidden; ');
+});
+
+test('a line at either edge tells that more lies there, only with files', () => {
+  expect(declared('.ledge-contents[data-with-files] .ledge-words')).toContain(
+    'background: linear-gradient(var(--color-surface) 0 0) top / 100% var(--space-4) no-repeat local, linear-gradient(var(--color-surface) 0 0) bottom / 100% var(--space-12) no-repeat local, linear-gradient(var(--color-line) 0 0) top / 100% 1px no-repeat scroll, linear-gradient(var(--color-line) 0 0) bottom / 100% 1px no-repeat scroll;',
+  );
   expect(declared('.ledge-words')).not.toContain('background');
 });
 
 test('with files, field and controls never share a line', () => {
-  expect(declared('.ledge-contents:has(.chosen-files)')).toBe(' --ledge-line: 100%; ');
+  expect(declared('.ledge-contents[data-with-files]')).toBe(' --ledge-line: 100%; ');
 });
 
 test('field and row have a line each, and one together where the page is low and the box wide', () => {
@@ -363,7 +377,7 @@ test('on a phone the model is on two lines whatever the choice', () => {
 
 test('on the narrowest phones both controls take two lines, and 4 px beside the words', () => {
   expect(stylesheet).toContain(
-    '@container (width < 328px) { .ledge-controls { gap: 0; } .ledge-controls > *, .ledge-files { padding: 0 var(--space-4); } .ledge-controls > * { width: min-content; } .ledge-row { column-gap: var(--space-4); } }',
+    '@container (width < 344px) { .ledge-controls { gap: 0; } .ledge-controls > *, .ledge-files { padding: 0 var(--space-4); } .ledge-controls > * { width: min-content; } .ledge-row { column-gap: var(--space-4); } }',
   );
 });
 

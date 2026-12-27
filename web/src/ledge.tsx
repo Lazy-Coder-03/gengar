@@ -20,11 +20,11 @@ const IGNORE_PRESSES_MILLISECONDS = 400;
 const SENDING_WORD_MILLISECONDS = 200;
 // As long as the motion token `feedback`.
 const NOTICE_CLOSES_MILLISECONDS = 180;
-// Longer than the rows take to grow, which is the same token, because a busy page starts late.
-const KEEP_IN_VIEW_MILLISECONDS = 300;
+// Longer than a row takes to grow or close, which is the same token, because a busy page starts late.
+const ROWS_MOVE_MILLISECONDS = 300;
 const PLACEHOLDER = 'Write a message';
 const TAKES_NOTHING = 'Nothing can be sent here';
-const TAKES_FOCUS = '.ledge-controls button, .ledge-files';
+const TAKES_FOCUS = '.ledge-controls button, button.ledge-files';
 const NO_FILES: ChosenFile[] = [];
 
 type LedgeProps = {
@@ -72,14 +72,19 @@ type FilesParts = {
 // The message box: its notice, the chosen files, the field, and a row with the controls, Files and
 // the one main button. Its edge shows whether a reply runs.
 export function Ledge(props: LedgeProps) {
-  const { text, phase, takesNothing = false, commandList } = props;
+  const { chatKey, text, phase, takesNothing = false, commandList } = props;
   const notice = takesNothing ? undefined : props.notice;
   const files = takesNothing ? undefined : props.files;
   const chosen = files?.chosen ?? NO_FILES;
   const placeholder = takesNothing ? TAKES_NOTHING : PLACEHOLDER;
   const fieldId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
-  const { area, rows } = useRowsInView(chosen, field);
+  const takesFiles = files !== undefined;
+  const scroll = useSharedScroll({ chatKey, chosen, text, takesFiles, field });
+  const shownChatKey = useRef(chatKey);
+  useLayoutEffect(() => {
+    shownChatKey.current = chatKey;
+  }, [chatKey]);
   const holdsSomething = text.trim() !== '' || chosen.length > 0;
   const filesWait = phase === 'idle' && files?.blocksSend === true;
   const ready = phase === 'idle' && props.canSend && !takesNothing && !filesWait && holdsSomething;
@@ -87,7 +92,7 @@ export function Ledge(props: LedgeProps) {
   const isStopButton = phase === 'running' || phase === 'stopping';
   const ignoresPresses = useIgnoredAfterChange(isStopButton);
   const word = useButtonWord(phase);
-  const { closingNotice, isInPlace, isDelayed } = useNoticeMotion(notice, props.chatKey);
+  const { closingNotice, isInPlace, isDelayed } = useNoticeMotion(notice, chatKey);
   const isAlert = notice !== undefined && notice.tone !== 'plain';
 
   function pressButton() {
@@ -123,8 +128,9 @@ export function Ledge(props: LedgeProps) {
 
   function addChosen(chosenNow: File[]) {
     files?.add(chosenNow);
+    if (shownChatKey.current !== chatKey) return;
     // So that Enter sends. On a phone the keyboard would open over the files.
-    if (!hasCoarsePointer()) field.current?.focus();
+    if (!hasCoarsePointer()) field.current?.focus({ preventScroll: true });
   }
 
   function pressLedge(event: MouseEvent) {
@@ -134,7 +140,8 @@ export function Ledge(props: LedgeProps) {
     // Keeps the focus in the field, so a phone's keyboard does not close and open again.
     event.preventDefault();
     if (pressed.closest('button') || !pressed.closest('.ledge-column')) return;
-    field.current?.focus();
+    // A long text stays where the owner has scrolled it.
+    field.current?.focus({ preventScroll: true });
   }
 
   return (
@@ -150,7 +157,7 @@ export function Ledge(props: LedgeProps) {
           {notice && (
             // Keyed by the chat, or the same words for the next one would not be read out.
             <div
-              key={props.chatKey}
+              key={chatKey}
               className="ledge-notice"
               data-tone={notice.tone}
               data-in-place={isInPlace || undefined}
@@ -167,12 +174,12 @@ export function Ledge(props: LedgeProps) {
             <NoticeContents notice={closingNotice} />
           </div>
         )}
-        <div className="ledge-contents">
+        <div className="ledge-contents" data-with-files={scroll.isShared || undefined}>
           <label className="visually-hidden" htmlFor={fieldId}>
             Message
           </label>
-          <div ref={area} className="ledge-words">
-            {files && <div ref={rows}>{files.rows}</div>}
+          <div ref={scroll.area} className="ledge-words" onScroll={scroll.noteView}>
+            {files && <div ref={scroll.rows}>{files.rows}</div>}
             {/* Directly before the field, where a swipe back from the field finds it. */}
             {commandList?.element}
             {/* The copy of the text behind the field is what makes the field grow with it, and with
@@ -189,6 +196,7 @@ export function Ledge(props: LedgeProps) {
                 onChange={(event) => props.onTextChange(event.target.value)}
                 onKeyDown={pressKey}
                 onPaste={pasteFiles}
+                onScroll={scroll.noteView}
                 aria-autocomplete={commandList && 'list'}
                 aria-haspopup={commandList && 'listbox'}
                 aria-controls={commandList?.listId}
@@ -198,8 +206,13 @@ export function Ledge(props: LedgeProps) {
           </div>
           <div className="ledge-row">
             {props.controls && <div className="ledge-controls">{props.controls}</div>}
-            {files && (
-              <FilesControl isLoaded={files.isLoaded} mayAdd={files.mayAdd} onChosen={addChosen} />
+            {props.files && (
+              <FilesControl
+                takesNothing={takesNothing}
+                isLoaded={props.files.isLoaded}
+                mayAdd={props.files.mayAdd}
+                onChosen={addChosen}
+              />
             )}
             <button
               type="button"
@@ -220,40 +233,79 @@ function hasCoarsePointer() {
   return window.matchMedia('(pointer: coarse)').matches;
 }
 
+type SharedScrollParts = {
+  chatKey: string;
+  chosen: ChosenFile[];
+  text: string;
+  takesFiles: boolean;
+  field: RefObject<HTMLTextAreaElement | null>;
+};
+
 /**
- * Scrolls the area of the rows and the words. After files were added it stands at its end, with the
- * newest file and the words in view. The row of a file that failed comes into view, but not while
- * the owner writes.
+ * With files, their rows and the words scroll as one area; without, the field scrolls by itself.
+ *
+ * - After files were added the area stands at its end, with the newest file and the words in view.
+ * - An owner in the middle of a long text stays there when rows come, grow or go.
+ * - The row of a file that failed comes into view, but not while the owner writes.
  */
-function useRowsInView(chosen: ChosenFile[], field: RefObject<HTMLTextAreaElement | null>) {
+function useSharedScroll({ chatKey, chosen, text, takesFiles, field }: SharedScrollParts) {
+  const isShared = useStaysAfter(chosen.length > 0);
   const area = useRef<HTMLDivElement>(null);
   const rows = useRef<HTMLDivElement>(null);
+  // Noted as it changes, because the browser has moved it by the time rows have come or gone.
+  const view = useRef({ wordsAbove: 0, isAtEnd: true });
+  const chatBefore = useRef<string>(undefined);
   const keysBefore = useRef<string[]>([]);
   const alertsBefore = useRef<Element[]>([]);
-  const stopKeeping = useRef(() => {});
+  // What is shown again at every height while rows grow.
+  const show = useRef<() => void>(undefined);
+  const showTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  /** Rows grow as they come, so what is to be seen is shown again at every height. */
-  const keepInView = useCallback((row: Element | undefined) => {
-    stopKeeping.current();
-    if (!area.current || !rows.current) return;
-    const scrolled = area.current;
-    const show = () => (row ? scrollToRow(scrolled, row) : scrollToEnd(scrolled));
-    show();
-    const growing = new ResizeObserver(show);
-    growing.observe(rows.current);
-    const timer = setTimeout(() => {
-      show();
-      growing.disconnect();
-    }, KEEP_IN_VIEW_MILLISECONDS);
-    stopKeeping.current = () => {
-      clearTimeout(timer);
-      growing.disconnect();
+  const noteView = useCallback(() => {
+    if (!area.current || !field.current) return;
+    const rowsHeight = rows.current?.offsetHeight ?? 0;
+    view.current = {
+      // Less than nothing while a part of the rows is in view.
+      wordsAbove: area.current.scrollTop + field.current.scrollTop - rowsHeight,
+      isAtEnd: isAtEnd(area.current) && isAtEnd(field.current),
     };
-  }, []);
+  }, [field]);
 
-  useEffect(() => () => stopKeeping.current(), []);
+  const showWhileRowsGrow = useCallback(
+    (showIt: () => void) => {
+      clearTimeout(showTimer.current);
+      show.current = showIt;
+      showIt();
+      noteView();
+      showTimer.current = setTimeout(() => {
+        show.current = undefined;
+      }, ROWS_MOVE_MILLISECONDS);
+    },
+    [noteView],
+  );
 
   useLayoutEffect(() => {
+    if (!takesFiles || !area.current || !rows.current) return;
+    const [scrolled, shownRows] = [area.current, rows.current];
+    const sizes = new ResizeObserver(() => {
+      if (show.current) show.current();
+      else keepView(scrolled, shownRows, view.current);
+      noteView();
+    });
+    sizes.observe(shownRows);
+    // A phone's keyboard makes it lower.
+    sizes.observe(scrolled);
+    return () => sizes.disconnect();
+  }, [takesFiles, noteView]);
+
+  useLayoutEffect(() => {
+    if (!isShared && field.current) field.current.scrollTop = view.current.wordsAbove;
+  }, [isShared, field]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new text moves the end
+  useLayoutEffect(() => {
+    const isOtherChat = chatBefore.current !== chatKey;
+    chatBefore.current = chatKey;
     const isAdded = chosen.some(({ key }) => !keysBefore.current.includes(key));
     keysBefore.current = chosen.map(({ key }) => key);
     // Only a failure that is news is an alert, and each has an element of its own.
@@ -261,12 +313,48 @@ function useRowsInView(chosen: ChosenFile[], field: RefObject<HTMLTextAreaElemen
     const newAlert = alerts.find((alert) => !alertsBefore.current.includes(alert));
     alertsBefore.current = alerts;
 
-    const failedRow = newAlert?.closest('li') ?? undefined;
-    if (failedRow && document.activeElement !== field.current) keepInView(failedRow);
-    else if (isAdded) keepInView(undefined);
-  }, [chosen, field, keepInView]);
+    const [scrolled, shownRows] = [area.current, rows.current];
+    if (!scrolled || !shownRows) return;
+    const failedRow = newAlert?.closest('li');
+    const before = view.current;
+    if (failedRow && document.activeElement !== field.current) {
+      showWhileRowsGrow(() => scrollToRow(scrolled, failedRow));
+    } else if (isAdded && !isOtherChat && before.wordsAbove >= 0) {
+      showWhileRowsGrow(() => keepView(scrolled, shownRows, before));
+    } else if (isAdded) {
+      showWhileRowsGrow(() => scrollToEnd(scrolled));
+    } else {
+      noteView();
+    }
+  }, [chatKey, chosen, text, field, noteView, showWhileRowsGrow]);
 
-  return { area, rows };
+  return { isShared, area, rows, noteView };
+}
+
+type View = { wordsAbove: number; isAtEnd: boolean };
+
+/** At its end the area stays there, else at the same words. With rows in view it is left alone. */
+function keepView(area: HTMLElement, rows: HTMLElement, view: View) {
+  if (view.isAtEnd) scrollToEnd(area);
+  else if (view.wordsAbove >= 0) area.scrollTop = rows.offsetHeight + view.wordsAbove;
+}
+
+/** True as long as `isTrue`, and until rows that go have closed. */
+function useStaysAfter(isTrue: boolean) {
+  const [stays, setStays] = useState(isTrue);
+  if (isTrue && !stays) setStays(true);
+  const isEnding = stays && !isTrue;
+  useEffect(() => {
+    if (!isEnding) return;
+    const timer = setTimeout(() => setStays(false), ROWS_MOVE_MILLISECONDS);
+    return () => clearTimeout(timer);
+  }, [isEnding]);
+  return stays;
+}
+
+function isAtEnd({ scrollHeight, clientHeight, scrollTop }: HTMLElement) {
+  // The browser shows the caret of the last line and leaves the padding under it out of sight.
+  return scrollHeight - clientHeight - scrollTop <= 12;
 }
 
 function scrollToEnd(area: HTMLElement) {

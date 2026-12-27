@@ -7,7 +7,7 @@ import type { ChosenFile, Notice } from './types.ts';
 type Props = Parameters<typeof Ledge>[0];
 
 let touchDevice = false;
-let sizeWatchers: (() => void)[] = [];
+let sizeWatchers: { element: Element; callback: () => void }[] = [];
 
 // jsdom has no ResizeObserver.
 class FakeResizeObserver {
@@ -17,12 +17,12 @@ class FakeResizeObserver {
     this.callback = callback;
   }
 
-  observe() {
-    sizeWatchers.push(this.callback);
+  observe(element: Element) {
+    sizeWatchers.push({ element, callback: this.callback });
   }
 
   disconnect() {
-    sizeWatchers = sizeWatchers.filter((callback) => callback !== this.callback);
+    sizeWatchers = sizeWatchers.filter(({ callback }) => callback !== this.callback);
   }
 }
 
@@ -780,6 +780,9 @@ test('no Files where nothing can be sent', () => {
   expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull();
   expect(document.querySelector('.ledge-files')).toBeNull();
   expect(screen.queryByRole('list')).toBeNull();
+  change({ files: { ...files, isLoaded: false } });
+  expect(document.querySelector('.ledge-files')).toBeNull();
+  change({ files });
   fireEvent.paste(field(), { clipboardData: clipboard([textFile()]) });
   fireEvent.click(mainButton());
   expect(files.add).not.toHaveBeenCalled();
@@ -818,6 +821,54 @@ test('a press on Files may take the focus, and one on a row leaves it in the fie
   expect(fireEvent.mouseDown(filesButton())).toBe(true);
   expect(fireEvent.mouseDown(screen.getByRole('button', { name: /^Remove/ }))).toBe(false);
   expect(document.activeElement).toBe(field());
+});
+
+test('files go to the chat where Files was pressed, whatever is shown by then', () => {
+  const pressedIn = filesParts();
+  const shownThen = filesParts();
+  const { change } = renderLedge({ files: pressedIn });
+  const choose = () => fireEvent.change(chooser(), { target: { files: [textFile()] } });
+  fireEvent.click(filesButton());
+  // The other chat loads, is gone, then stands there.
+  change({ chatKey: '2', files: filesParts({ isLoaded: false }) });
+  choose();
+  expect(pressedIn.add).toHaveBeenCalledTimes(1);
+  change({ files: shownThen, takesNothing: true });
+  choose();
+  expect(pressedIn.add).toHaveBeenCalledTimes(2);
+  change({ takesNothing: false });
+  choose();
+  expect(pressedIn.add).toHaveBeenCalledTimes(3);
+  expect(shownThen.add).not.toHaveBeenCalled();
+  expect(document.activeElement).not.toBe(field());
+
+  fireEvent.click(filesButton());
+  choose();
+  expect(shownThen.add).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(field());
+});
+
+test('a press on the room of Files leaves the focus in the field', () => {
+  renderLedge({ files: filesParts({ isLoaded: false }) });
+  field().focus();
+  const room = document.querySelector('.ledge-files') as HTMLElement;
+  expect(fireEvent.mouseDown(room)).toBe(false);
+  expect(document.activeElement).toBe(field());
+});
+
+test('a held Enter presses Files once', () => {
+  renderLedge({ files: filesParts() });
+  expect(fireEvent.keyDown(filesButton(), { key: 'Enter' })).toBe(true);
+  expect(fireEvent.keyDown(filesButton(), { key: 'Enter', repeat: true })).toBe(false);
+});
+
+test('a press in the box and a choice leave a long text where it is scrolled to', () => {
+  renderLedge({ files: filesParts() });
+  const focus = vi.spyOn(field(), 'focus');
+  fireEvent.mouseDown(document.querySelector('.ledge-column') as HTMLElement);
+  fireEvent.click(filesButton());
+  fireEvent.change(chooser(), { target: { files: [textFile()] } });
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }], [{ preventScroll: true }]]);
 });
 
 function clipboard(files: File[], text = '') {
@@ -887,11 +938,23 @@ test('the files stand above the words in one area, with the command list before 
   expect(field().parentElement?.previousElementSibling?.id).toBe('commands');
 });
 
-/** jsdom has no layout: an area of 100 px that shows part of 300, and rows of 50 px. */
+/** jsdom has no layout: an area of 100 px, words of 300 px, and rows of 50 px. */
 function drawArea() {
   const area = document.querySelector('.ledge-words') as HTMLElement;
-  let height = 300;
-  Object.defineProperty(area, 'scrollHeight', { get: () => height });
+  const rows = area.firstElementChild as HTMLElement;
+  let rowsHeight = 0;
+  let areaHeight = 100;
+  let wordsHeight = 300;
+  const wordsAlone = () => !('withFiles' in (area.parentElement as HTMLElement).dataset);
+  const define = (element: HTMLElement, name: string, get: () => number) =>
+    Object.defineProperty(element, name, { get, configurable: true });
+  define(area, 'clientHeight', () => areaHeight);
+  define(area, 'scrollHeight', () => (wordsAlone() ? areaHeight : rowsHeight + wordsHeight));
+  define(rows, 'offsetHeight', () => rowsHeight);
+  define(field(), 'clientHeight', () =>
+    wordsAlone() ? Math.min(areaHeight, wordsHeight) : wordsHeight,
+  );
+  define(field(), 'scrollHeight', () => wordsHeight);
   area.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
   vi.spyOn(HTMLLIElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLLIElement,
@@ -899,55 +962,143 @@ function drawArea() {
     const place = Array.from(this.parentElement?.children ?? []).indexOf(this);
     return new DOMRect(0, place * 50 - area.scrollTop, 100, 50);
   });
+  const tellSizeOf = (changed: Element) => {
+    for (const { element, callback } of sizeWatchers) if (element === changed) callback();
+  };
+  const scrollTo = (element: HTMLElement, top: number) => {
+    element.scrollTop = top;
+    fireEvent.scroll(element);
+  };
+  scrollTo(field(), 200);
   return {
     area,
-    growTo(next: number) {
-      height = next;
-      for (const callback of sizeWatchers) callback();
+    scrollTo,
+    growRowsTo(height: number) {
+      rowsHeight = height;
+      tellSizeOf(rows);
+    },
+    lowerAreaTo(height: number) {
+      areaHeight = height;
+      tellSizeOf(area);
+    },
+    setWordsHeight(height: number) {
+      wordsHeight = height;
     },
   };
 }
 
 test('the area stands at its end after files were added', () => {
   const { change } = renderLedge({ files: filesParts() });
-  const { area, growTo } = drawArea();
-  const chosen = [chosenFile('a'), chosenFile('b')];
-  change({ files: filesParts({ chosen }) });
-  expect(area.scrollTop).toBe(300);
+  const { area, growRowsTo, scrollTo } = drawArea();
+  change({ files: filesParts({ chosen: [chosenFile('a'), chosenFile('b')] }) });
+  scrollTo(field(), 0);
   // The rows grow as they come.
-  growTo(350);
+  growRowsTo(50);
   expect(area.scrollTop).toBe(350);
+  growRowsTo(100);
+  expect(area.scrollTop).toBe(400);
   wait(300);
-  expect(sizeWatchers).toEqual([]);
 
-  // A file that changes, goes or is drawn again moves nothing.
-  area.scrollTop = 20;
+  // With a row in sight a file that changes or goes moves nothing.
+  scrollTo(area, 20);
   change({ files: filesParts({ chosen: [chosenFile('a', { percent: 40 }), chosenFile('b')] }) });
   change({ files: filesParts({ chosen: [chosenFile('b')] }) });
+  growRowsTo(50);
   change({ text: 'hello' });
   expect(area.scrollTop).toBe(20);
+  change({ files: filesParts({ chosen: [chosenFile('b'), chosenFile('c')] }) });
+  expect(area.scrollTop).toBe(350);
+});
+
+test('a row that comes or goes leaves the owner at the place in a long text', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo, scrollTo } = drawArea();
+  scrollTo(field(), 120);
+  change({ files: filesParts({ chosen: [chosenFile('a')] }) });
+  // The field is as high as its text from here on, so the browser sets it to its start.
+  scrollTo(field(), 0);
+  growRowsTo(30);
+  growRowsTo(50);
+  expect(area.scrollTop).toBe(170);
+  wait(300);
+
+  scrollTo(area, 190);
+  change({ files: filesParts() });
+  growRowsTo(0);
+  expect(area.scrollTop).toBe(140);
+  // The words scroll alone once the row has closed.
+  const contents = document.querySelector<HTMLElement>('.ledge-contents');
+  expect(contents?.dataset.withFiles).toBe('true');
+  wait(300);
+  expect(contents?.dataset.withFiles).toBeUndefined();
+  expect(field().scrollTop).toBe(140);
+});
+
+test('the files of another chat bring the area to its end', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo, scrollTo } = drawArea();
+  scrollTo(field(), 120);
+  change({ chatKey: '2', files: filesParts({ chosen: [chosenFile('a')] }) });
+  scrollTo(field(), 0);
+  growRowsTo(50);
+  expect(area.scrollTop).toBe(350);
+});
+
+test('what is in view stays when a row gets higher or a keyboard opens', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo, lowerAreaTo, scrollTo } = drawArea();
+  change({ files: filesParts({ chosen: [chosenFile('a')] }) });
+  scrollTo(field(), 0);
+  growRowsTo(50);
+  wait(300);
+  // Where the browser leaves it after a letter at the end.
+  scrollTo(area, 245);
+  growRowsTo(94);
+  expect(area.scrollTop).toBe(394);
+  area.scrollTop = 0;
+  lowerAreaTo(60);
+  expect(area.scrollTop).toBe(394);
+  scrollTo(area, 170);
+  growRowsTo(100);
+  expect(area.scrollTop).toBe(176);
+});
+
+test('files added to a text that has got shorter bring the area to its end', () => {
+  const { change } = renderLedge({ text: 'peas', files: filesParts() });
+  const { area, scrollTo, setWordsHeight } = drawArea();
+  scrollTo(field(), 0);
+  setWordsHeight(38);
+  // Nothing scrolls, so the browser tells of nothing.
+  change({ text: '' });
+  change({ files: filesParts({ chosen: [chosenFile('a')] }) });
+  expect(area.scrollTop).toBe(38);
 });
 
 test('the area is let go of when the box leaves the page', () => {
   const { change, unmount } = renderLedge({ files: filesParts() });
-  drawArea();
+  const { area } = drawArea();
   change({ files: filesParts({ chosen: [chosenFile('a')] }) });
-  expect(sizeWatchers).toHaveLength(1);
   unmount();
   expect(sizeWatchers).toEqual([]);
+  area.scrollTop = 20;
+  wait(300);
+  expect(area.scrollTop).toBe(20);
 });
 
-test('the row of a file that fails comes into view, but not while the owner writes', () => {
+function chosenWith(failed: string[]) {
   const keys = ['a', 'b', 'c', 'd', 'e'];
-  const chosenWith = (failed: string[], isNews = true) =>
-    keys.map((key) => (failed.includes(key) ? failedFile(key, isNews) : chosenFile(key)));
-  const { change } = renderLedge({ files: filesParts({ chosen: [] }) });
-  const { area } = drawArea();
+  return keys.map((key) => (failed.includes(key) ? failedFile(key) : chosenFile(key)));
+}
+
+test('the row of a file that fails comes into view, but not while the owner writes', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo, scrollTo } = drawArea();
   change({ files: filesParts({ chosen: chosenWith([]) }) });
+  growRowsTo(250);
   wait(300);
 
   field().focus();
-  area.scrollTop = 120;
+  scrollTo(area, 120);
   change({ files: filesParts({ chosen: chosenWith(['a']) }) });
   expect(area.scrollTop).toBe(120);
 
@@ -961,10 +1112,25 @@ test('the row of a file that fails comes into view, but not while the owner writ
   expect(area.scrollTop).toBe(100);
 });
 
+test('a file that fails while the rows still grow stays in view', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo } = drawArea();
+  filesButton().focus();
+  change({ files: filesParts({ chosen: chosenWith([]) }) });
+  growRowsTo(100);
+  wait(200);
+  change({ files: filesParts({ chosen: chosenWith(['b']) }) });
+  expect(area.scrollTop).toBe(50);
+  growRowsTo(200);
+  // The time of the choice is over, and that of the failure is not.
+  wait(150);
+  growRowsTo(250);
+  expect(area.scrollTop).toBe(50);
+});
+
 test('a failure found when the draft was opened moves nothing', () => {
-  const { change } = renderLedge({ files: filesParts({ chosen: [] }) });
+  const { change } = renderLedge({ files: filesParts() });
   const { area } = drawArea();
-  const chosen = [failedFile('a', false), chosenFile('b')];
-  change({ files: filesParts({ chosen }) });
+  change({ files: filesParts({ chosen: [failedFile('a', false), chosenFile('b')] }) });
   expect(area.scrollTop).toBe(300);
 });

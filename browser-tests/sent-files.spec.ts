@@ -234,12 +234,16 @@ test('the ending of a name of very wide letters stays in sight', async ({ page, 
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto('/');
   const { chatId } = await sendFiles(request, '', [
-    { name: `${'\uFDFD'.repeat(9)}.txt`, bytes: Buffer.from(NOTES) },
+    { name: `${'W'.repeat(9)}.txt`, bytes: Buffer.from(NOTES) },
     { name: 'a.txt', bytes: Buffer.from(NOTES) },
   ]);
   await page.goto(`/chats/${chatId}`);
   const names = page.locator('.sent-files-name');
   const ends = page.locator('.sent-files-name-end');
+  // Wide whatever font the system has.
+  await ends.first().evaluate((element) => {
+    (element as HTMLElement).style.letterSpacing = '3rem';
+  });
   const wide = await placeOf(ends.first());
   const wideRow = await placeOf(names.first());
   // Else the letters are no wider than the row, and this shows nothing.

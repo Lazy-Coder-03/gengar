@@ -61,7 +61,7 @@ test.each([
   ['a known use', { contextUse: contextUse(84_000) }, '42% full', '42% full'],
   ['a new or just cleared chat', {}, '0% full', '0% full'],
   ['a first reply that runs', { holdsNothing: false }, '0% full', '0% full'],
-  ['a use that is not known', { hasEndedReplySinceClear: true }, 'Context', 'not known'],
+  ['a use that is not known', { hasEndedReplySinceClear: true }, '?% full', '?% full, not known'],
 ])('the context control says how full the context is: %s', (_, figures, words, spoken) => {
   render(<ContextControl figures={{ ...newChat, ...figures }} isOpen={false} onOpen={() => {}} />);
   const control = screen.getByRole('button', { name: `Context and cost: ${spoken}` });

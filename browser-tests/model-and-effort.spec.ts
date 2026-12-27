@@ -132,7 +132,21 @@ test('a long text scrolls in the box, and two lines always show', async ({ page 
   // 40 % of the visible height and 12 px, and 4 px more for a control on two lines.
   expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(256, 0);
   await setVisibleHeight(page, '240px');
-  expect((await sizeOf(page, '.ledge-words')).height).toBeCloseTo(62, 0);
+  expect((await sizeOf(page, '.ledge-field')).height).toBeCloseTo(62, 0);
+});
+
+test('the caret goes along when a page of a long text is turned', async ({ page }) => {
+  await page.goto('/');
+  await resizeTo(page, 390, 844);
+  await field(page).fill('One line of a long text\n'.repeat(60));
+  const caret = () =>
+    field(page).evaluate((element) => (element as HTMLTextAreaElement).selectionStart);
+  const end = await caret();
+  await field(page).press('PageUp');
+  await expect.poll(caret).toBeLessThan(end);
+  await field(page).press('Control+Home');
+  await field(page).press('PageDown');
+  await expect.poll(caret).toBeGreaterThan(0);
 });
 
 test('low and wide', async ({ page }) => {
