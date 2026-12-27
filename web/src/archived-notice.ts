@@ -114,7 +114,13 @@ export function useMovesUnderWay(
     setBegunInList(new Set());
   }, [begunInList, moves]);
 
-  return { underWay, begunInList, press, pressInList, takeOverFromList };
+  /** For a chat that was deleted: how a move of it ended is no news any more. */
+  const forget = useCallback((chatId: string) => {
+    setUnderWay((before) => new Map([...before].filter(([id]) => id !== chatId)));
+    setBegunInList((before) => new Set([...before].filter((id) => id !== chatId)));
+  }, []);
+
+  return { underWay, begunInList, press, pressInList, takeOverFromList, forget };
 }
 
 /** Says and does what the end of a press in the open chat asks for. */

@@ -1456,12 +1456,10 @@ test("an archived chat's menu puts it back, and the focus stays on its button", 
   expect(document.activeElement).toBe(menuButton());
 });
 
-test('the menu keeps the act it had at the press, when the answer comes meanwhile', async () => {
+test('the menu keeps the act it had when it opened, when a list comes meanwhile', async () => {
   await openPage('/chats/1');
-  const answer = holdArchive();
-  await archiveFromBar();
   const menu = await openMenu();
-  await answer(ok(undefined));
+  await readList(archivedFern);
   expect(menu.getByRole('button', { name: 'Archive' })).toBeDefined();
 });
 
@@ -1681,26 +1679,26 @@ test('a press on Undo while the archive is asked starts nothing', async () => {
   expect(statusLine()).toBe(ARCHIVED_SAID);
 });
 
-test('a Put back in the menu while the archive is asked starts nothing', async () => {
+test('the menu offers no Put back while the archive is asked', async () => {
   await openPage('/chats/1');
   const answer = holdArchive();
   await archiveFromBar();
   await readList(archivedFern);
-  const menu = await openMenu();
-  await press(menu.getByRole('button', { name: 'Put back' }));
+  await press(menuButton());
+  expect(document.querySelector('.chat-menu[open]')).toBeNull();
   await answer(ok(undefined));
   expect(api.unarchiveChat).not.toHaveBeenCalled();
   expect(statusLine()).toBe(ARCHIVED_SAID);
 });
 
-test('an Archive in the menu while the put back is asked starts nothing', async () => {
+test('the menu offers no Archive while the put back is asked', async () => {
   await openArchived();
   const answer = holdPutBack();
   await press(putBackButton());
   api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
   await act(async () => void window.dispatchEvent(new Event('focus')));
-  const menu = await openMenu();
-  await press(menu.getByRole('button', { name: 'Archive' }));
+  await press(menuButton());
+  expect(document.querySelector('.chat-menu[open]')).toBeNull();
   await answer(ok(undefined));
   expect(api.archiveChat).not.toHaveBeenCalled();
   expect(statusLine()).toBe('Put back');
@@ -2960,4 +2958,712 @@ test('a chat that turns out gone moves the focus of nothing but its menu button'
   await settle();
   expect(goneSentence()).not.toBeNull();
   expect(document.activeElement).toBe(field());
+});
+
+// Delete in the menu of the open chat
+
+const REPLY_STOPS = 'The reply that is running is stopped first.';
+const TEXT_GOES = 'The text you have not sent goes too.';
+
+function questionDialog() {
+  return document.querySelector<HTMLDialogElement>('.delete-question[open]');
+}
+
+function question() {
+  return within(questionDialog() as HTMLElement);
+}
+
+/** Whether the question says a sentence of this chat. One that is over keeps only its room. */
+function isToldInQuestion(sentence: string) {
+  const line = question().queryByText(sentence);
+  return line !== null && line.dataset.over !== 'true';
+}
+
+/** Presses Delete in the bar's menu. For a moment after the question opened no press counts. */
+async function askToDelete() {
+  const menu = await openMenu();
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  await waitForButton();
+}
+
+/** Delete takes a press only after it has stood still for 800 ms. */
+async function pressDeleteInQuestion() {
+  await wait(850);
+  await press(question().getByRole('button', { name: 'Delete' }));
+}
+
+/** The server as it is after the delete: without the chat, and with every other one. */
+function serverWithout(goneId: string) {
+  api.listChats.mockResolvedValue(ok(chats.filter(({ id }) => id !== goneId)));
+  api.readChat.mockImplementation(async (chatId) =>
+    chatId === goneId ? missing : ok([message('user', `Question ${chatId}`)]),
+  );
+}
+
+/** Answers the delete only when the test says so. A success leaves the server without the chat. */
+function holdDelete(goneId = '1') {
+  const give = holdNext(api.deleteChat);
+  return async (given: Answer<undefined>) => {
+    if (given.ok || given === missing) serverWithout(goneId);
+    await give(given);
+    await settle();
+  };
+}
+
+function chatListButton() {
+  return screen.getByRole('button', { name: 'Open the chat list' });
+}
+
+const waysToKeep: [string, () => Promise<unknown>][] = [
+  ['Keep', () => press(question().getByRole('button', { name: 'Keep' }))],
+  [
+    'Escape',
+    async () => {
+      const dialog = questionDialog() as HTMLDialogElement;
+      // As the browser reports a dialog that it closed.
+      dialog.open = false;
+      await act(async () => void fireEvent(dialog, new Event('close')));
+    },
+  ],
+  [
+    'the scrim',
+    async () => {
+      // The question has no size in jsdom, so any place is beside it.
+      fireEvent.click(questionDialog() as HTMLElement, { clientX: -9, clientY: -9 });
+      await settle();
+    },
+  ],
+];
+
+test.each(waysToKeep)('opening and closing the question sends nothing: %s', async (_, close) => {
+  await openPage('/chats/1');
+  menuButton().focus();
+  const listsRead = api.listChats.mock.calls.length;
+  await askToDelete();
+  expect(document.querySelector('.chat-menu[open]')).toBeNull();
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(false);
+  expect(isToldInQuestion(TEXT_GOES)).toBe(false);
+
+  await wait(850);
+  await close();
+  await settle();
+  expect(questionDialog()).toBeNull();
+  expect(document.activeElement).toBe(menuButton());
+  expect(api.deleteChat).not.toHaveBeenCalled();
+  expect(api.listChats).toHaveBeenCalledTimes(listsRead);
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(statusLine()).toBe('');
+});
+
+test('a second tap after Delete in the menu presses nothing', async () => {
+  await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: 'And in winter?' } });
+  const menu = await openMenu();
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  fireEvent.click(questionDialog() as HTMLElement, { clientX: -9, clientY: -9 });
+  expect(questionDialog()).not.toBeNull();
+  await press(question().getByRole('button', { name: 'Delete' }));
+
+  await waitForButton();
+  await press(question().getByRole('button', { name: 'Keep' }));
+  await press(screen.getByRole('button', { name: 'Send' }));
+  expect(api.sendMessage).not.toHaveBeenCalled();
+  expect(field().value).toBe('And in winter?');
+  expect(api.deleteChat).not.toHaveBeenCalled();
+});
+
+test('a double tap on Delete sends one request, and a press before 800 ms none', async () => {
+  await openPage('/chats/1');
+  holdDelete();
+  await askToDelete();
+  const button = question().getByRole('button', { name: 'Delete' });
+  await press(button);
+  expect(api.deleteChat).not.toHaveBeenCalled();
+  await wait(850);
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await settle();
+  await wait(850);
+  await press(button);
+  expect(api.deleteChat.mock.calls).toEqual([['1']]);
+});
+
+test('the question tells of a running reply and of an unsent text', async () => {
+  await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: '  ' } });
+  await askToDelete();
+  expect(isToldInQuestion(TEXT_GOES)).toBe(false);
+  await press(question().getByRole('button', { name: 'Keep' }));
+  await waitForButton();
+
+  await sendText('And in winter?');
+  await askToDelete();
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(true);
+  expect(isToldInQuestion(TEXT_GOES)).toBe(false);
+  // The reply can end while the question is open.
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(false);
+  // Its room stays, so that nothing moves, and the next question has none.
+  expect(question().queryByText(REPLY_STOPS)).not.toBeNull();
+  await press(question().getByRole('button', { name: 'Keep' }));
+  await waitForButton();
+
+  fireEvent.change(field(), { target: { value: 'And in spring?' } });
+  await askToDelete();
+  expect(isToldInQuestion(TEXT_GOES)).toBe(true);
+  expect(question().queryByText(REPLY_STOPS)).toBeNull();
+});
+
+test('what the question says stands still while it deletes and after Back', async () => {
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  fireEvent.change(field(), { target: { value: 'And in spring?' } });
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  // The server stops the reply first.
+  act(() => stream('30').onFinished({ status: 'stopped', saved: true }));
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(true);
+  await goTo('/chats/2');
+  expect(isToldInQuestion(REPLY_STOPS)).toBe(true);
+  expect(isToldInQuestion(TEXT_GOES)).toBe(true);
+  await answer(noConnection);
+  expect(isToldInQuestion(TEXT_GOES)).toBe(true);
+});
+
+test('a chat without a name yet is asked about without one', async () => {
+  api.listChats.mockReturnValue(new Promise(() => {}));
+  api.readChat.mockReturnValue(new Promise(() => {}));
+  await openPage('/chats/1');
+  await askToDelete();
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete this chat?');
+});
+
+test('the question keeps the name the chat had when its menu opened', async () => {
+  await openPage('/chats/1');
+  const menu = await openMenu();
+  await readList({ ...(chats[0] as ChatSummary), title: 'Fern in winter' });
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
+});
+
+test("a row's menu has no Delete yet", async () => {
+  await openPage('/chats/1');
+  hasOpenedMenu = true;
+  await press(rowMenu(column(), 'Repot the fern'));
+  const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
+  expect(menu.getByRole('button', { name: 'Archive' })).toBeDefined();
+  expect(menu.queryByRole('button', { name: 'Delete' })).toBeNull();
+});
+
+test('deleted from the bar, the page shows the new chat', async () => {
+  isDesktop = true;
+  await openPage('/chats/2');
+  history.pushState(null, '', '/chats/1');
+  await act(async () => void window.dispatchEvent(new PopStateEvent('popstate')));
+  const push = vi.spyOn(history, 'pushState');
+  const entries = history.length;
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  expect(question().getByRole('button', { name: 'Deleting' })).toBeDefined();
+  expect(document.location.pathname).toBe('/chats/1');
+
+  await answer(ok(undefined));
+  expect(questionDialog()).toBeNull();
+  expect(document.location.pathname).toBe('/');
+  expect(title()).toBe('New chat');
+  expect(shownMessages()).toEqual([]);
+  expect(localStorage.getItem('gengar.lastChat')).toBeNull();
+  await wait(250);
+  expect(column().queryByRole('link', { name: /Repot the fern/ })).toBeNull();
+  expect(column().getByRole('link', { name: /Build a kite/ })).toBeDefined();
+  expect(api.deleteChat.mock.calls).toEqual([['1']]);
+
+  // The chat's own entry became the new chat's, so Back leads to what was open before it.
+  expect(push).not.toHaveBeenCalled();
+  expect(history.length).toBe(entries);
+  history.back();
+  await wait(50);
+  expect(document.location.pathname).toBe('/chats/2');
+});
+
+test("a delete drops the chat's stored text and keeps the new chat's", async () => {
+  localStorage.setItem('gengar.draft.new', JSON.stringify({ text: 'Plan a picnic' }));
+  localStorage.setItem('gengar.draft.2', JSON.stringify({ text: 'And the tail?' }));
+  const firstSends = [
+    { sendId: 'a', chatId: '1', text: 'Repot the fern' },
+    { sendId: 'b', chatId: '2', text: 'Build a kite' },
+  ];
+  localStorage.setItem('gengar.firstSends', JSON.stringify(firstSends));
+  await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: 'And in winter?' } });
+  expect(localStorage.getItem('gengar.draft.1')).not.toBeNull();
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  expect(localStorage.getItem('gengar.draft.1')).not.toBeNull();
+
+  const keptAtTheMove: (string | null)[] = [];
+  const replace = history.replaceState.bind(history);
+  vi.spyOn(history, 'replaceState').mockImplementation((...to) => {
+    keptAtTheMove.push(localStorage.getItem('gengar.draft.1'));
+    keptAtTheMove.push(localStorage.getItem('gengar.firstSends'));
+    replace(...to);
+  });
+  await answer(ok(undefined));
+  expect(keptAtTheMove).toEqual([null, JSON.stringify([firstSends[1]])]);
+  expect(field().value).toBe('Plan a picnic');
+  expect(localStorage.getItem('gengar.draft.2')).toContain('And the tail?');
+  expect(localStorage.getItem('gengar.draft.1')).toBeNull();
+});
+
+test.each<[string, boolean, boolean]>([
+  ['a phone, by touch', false, false],
+  ['a phone, by key', false, true],
+  ['a desktop, by mouse', true, false],
+  ['a desktop, by key', true, true],
+])(
+  'the focus after a delete goes by width and shows no ring after a tap: %s',
+  async (_, isWide, showedRing) => {
+    isDesktop = isWide;
+    await openPage('/chats/1');
+    menuButton().focus();
+    await askToDelete();
+    api.deleteChat.mockImplementation(async () => {
+      serverWithout('1');
+      return ok(undefined);
+    });
+    // jsdom does not know how the focus came.
+    const find = document.querySelector.bind(document);
+    vi.spyOn(document, 'querySelector').mockImplementation((selector: string) => {
+      if (!selector.endsWith(':focus-visible')) return find(selector);
+      return showedRing ? find(selector.replace(':focus-visible', '')) : null;
+    });
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    await pressDeleteInQuestion();
+    await settle();
+    expect(document.location.pathname).toBe('/');
+    const focused = isWide ? field() : chatListButton();
+    expect(document.activeElement).toBe(focused);
+    expect(focus.mock.contexts.at(-1)).toBe(focused);
+    expect(focus.mock.lastCall).toEqual([{ focusVisible: showedRing }]);
+  },
+);
+
+test('Chat deleted is said once, by the page', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  const heard = followStatusLine();
+  await answer(ok(undefined));
+  await wait(250);
+  // What stood in the line goes with the chat.
+  expect(heard.filter(([words]) => words !== '')).toEqual([['Chat deleted', false]]);
+  expect(statusLine()).toBe('Chat deleted');
+  expect(listLines()).toBe('');
+});
+
+test("the bar's menu waits for a move that is asked", async () => {
+  await openPage('/chats/1');
+  const answer = holdArchive();
+  await archiveFromBar();
+  expect(menuButton().getAttribute('aria-disabled')).toBe('true');
+  await press(menuButton());
+  expect(document.querySelector('.chat-menu[open]')).toBeNull();
+  await answer(ok(undefined));
+  expect(menuButton().getAttribute('aria-disabled')).toBeNull();
+  const menu = await openMenu();
+  expect(menu.getByRole('button', { name: 'Put back' })).toBeDefined();
+});
+
+test.each(['the bar', 'its row'])(
+  'a chat deleted with its Undo leaves no Undo behind: archived from %s',
+  async (from) => {
+    isDesktop = true;
+    await openPage('/chats/1');
+    if (from === 'the bar') await archiveFromBar();
+    else await archiveFromRow(column(), 'Repot the fern');
+    expect(column().queryByRole('button', { name: 'Undo' })).not.toBeNull();
+    const linesBefore = listLines();
+    await askToDelete();
+    const answer = holdDelete();
+    await pressDeleteInQuestion();
+    const heard = followStatusLine();
+    const undoRow = column().getByRole('button', { name: 'Undo' });
+    const kiteRow = column().getByRole('link', { name: /Build a kite/ });
+    await answer(ok(undefined));
+    // For a moment the rows move up under the finger.
+    await press(undoRow);
+    await press(kiteRow);
+    expect(document.location.pathname).toBe('/');
+    expect(api.unarchiveChat).not.toHaveBeenCalled();
+
+    await wait(450);
+    expect(column().queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(ledgeNotice()).toBeNull();
+    expect(heard.filter(([words]) => words !== '')).toEqual([['Chat deleted', false]]);
+    expect(listLines()).toBe(linesBefore);
+  },
+);
+
+test.each<[string, 'archive' | 'put-back', string]>([
+  ['the bar', 'archive', '1'],
+  ['its row', 'archive', '1'],
+  ['the bar', 'put-back', '4'],
+  ['its row', 'put-back', '4'],
+])(
+  'a chat deleted after a failed archive leaves no failure behind: from %s, %s',
+  async (from, moveAct, id) => {
+    isDesktop = true;
+    api.listChats.mockResolvedValue(ok([...chats, shelf]));
+    api.archiveChat.mockResolvedValue(noConnection);
+    api.unarchiveChat.mockResolvedValue(noConnection);
+    await openPage(`/chats/${id}`);
+    const isArchive = moveAct === 'archive';
+    if (!isArchive) await press(column().getByRole('button', { name: 'Archived' }));
+    if (from === 'its row') {
+      const name = isArchive ? 'Repot the fern' : 'Paint the shelf';
+      await actFromRow(column(), name, isArchive ? 'Archive' : 'Put back');
+    } else if (isArchive) await archiveFromBar();
+    else await press(putBackButton());
+    expect(ledgeNotice()).toContain('no connection');
+    expect(column().queryByRole('button', { name: 'Try again' })).not.toBeNull();
+    const linesBefore = listLines();
+
+    await askToDelete();
+    const answer = holdDelete(id);
+    await pressDeleteInQuestion();
+    const heard = followStatusLine();
+    await answer(ok(undefined));
+    await wait(450);
+    expect(ledgeNotice()).toBeNull();
+    expect(column().queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(heard.filter(([words]) => words !== '')).toEqual([['Chat deleted', false]]);
+    expect(listLines()).toBe(linesBefore);
+  },
+);
+
+test.each([
+  ['204', ok(undefined)],
+  ['404', missing],
+])('Back during a delete leaves the page where Back led: %s', async (_, given) => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: 'And in winter?' } });
+  await askToDelete();
+  const answer = holdDelete();
+  await goTo('/chats/2');
+  // The question still names its own chat, and its Delete is for that one.
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
+  await pressDeleteInQuestion();
+  expect(api.deleteChat.mock.calls).toEqual([['1']]);
+  await answer(given);
+
+  expect(questionDialog()).toBeNull();
+  expect(document.location.pathname).toBe('/chats/2');
+  expect(title()).toBe('Build a kite');
+  expect(statusLine()).toBe('Chat deleted');
+  expect(document.activeElement).toBe(field());
+  expect(localStorage.getItem('gengar.draft.1')).toBeNull();
+  expect(localStorage.getItem('gengar.lastChat')).toBe('2');
+  await wait(250);
+  expect(column().queryByRole('link', { name: /Repot the fern/ })).toBeNull();
+  expect(api.deleteChat).toHaveBeenCalledTimes(1);
+});
+
+test('Back during a delete leaves the text of the chat it led to', async () => {
+  await openPage('/chats/2');
+  fireEvent.change(field(), { target: { value: 'And the tail?' } });
+  await goTo('/chats/1');
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await goTo('/chats/2');
+  await answer(ok(undefined));
+  expect(field().value).toBe('And the tail?');
+  expect(localStorage.getItem('gengar.draft.2')).toContain('And the tail?');
+  expect(document.activeElement).toBe(chatListButton());
+});
+
+test('Back and Forward to the chat during its delete end at the new chat', async () => {
+  await openPage('/chats/1');
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await goTo('/chats/2');
+  await goTo('/chats/1');
+  await answer(ok(undefined));
+  expect(document.location.pathname).toBe('/');
+  expect(title()).toBe('New chat');
+  expect(statusLine()).toBe('Chat deleted');
+  await goTo('/chats/1');
+  await settle();
+  expect(within(messageList()).getByText('This chat does not exist.')).toBeDefined();
+});
+
+test('a failure after Back stands in the question', async () => {
+  await openPage('/chats/1');
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await goTo('/chats/2');
+  await answer(noConnection);
+  expect(question().getByRole('alert').textContent).toContain('The chat may already be deleted.');
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
+  expect(document.location.pathname).toBe('/chats/2');
+  expect(column().queryByRole('link', { name: /Repot the fern/, hidden: true })).not.toBeNull();
+  expect(statusLine()).toBe('');
+
+  const listsRead = api.listChats.mock.calls.length;
+  await waitForButton();
+  await press(question().getByRole('button', { name: 'Close' }));
+  expect(questionDialog()).toBeNull();
+  expect(api.listChats).toHaveBeenCalledTimes(listsRead + 1);
+  expect(api.deleteChat).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(menuButton());
+});
+
+test('a delete whose answer was lost shows the gone chat once the question is closed', async () => {
+  await openPage('/chats/1');
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await answer(noConnection);
+  serverWithout('1');
+  await waitForButton();
+  const heard = followStatusLine();
+  await press(question().getByRole('button', { name: 'Close' }));
+  await settle();
+  expect(goneSentence()).not.toBeNull();
+  expect(heard).toEqual([[DELETED, false]]);
+});
+
+test('a question for a chat deleted elsewhere ends as deleted', async () => {
+  await openPage('/chats/1');
+  await askToDelete();
+  const heard = followStatusLine();
+  serverWithout('1');
+  await lookAtPage();
+  await settle();
+  expect(goneSentence()).not.toBeNull();
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
+  // The page behind the question is not heard.
+  expect(heard).toEqual([]);
+
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await answer(missing);
+  expect(questionDialog()).toBeNull();
+  expect(document.location.pathname).toBe('/');
+  expect(heard).toEqual([['Chat deleted', false]]);
+});
+
+test('a chat deleted elsewhere is told once its question is closed with Keep', async () => {
+  await openPage('/chats/1');
+  menuButton().focus();
+  await askToDelete();
+  const heard = followStatusLine();
+  serverWithout('1');
+  await lookAtPage();
+  await settle();
+  await press(question().getByRole('button', { name: 'Keep' }));
+  expect(heard).toEqual([[DELETED, false]]);
+  expect(document.activeElement).toBe(messageList());
+  expect(api.deleteChat).not.toHaveBeenCalled();
+});
+
+test('an ended login during a delete reloads the page once', async () => {
+  await openPage('/chats/1');
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await answer(loginEnded);
+  expect(reload).toHaveBeenCalledTimes(1);
+  // The page is about to load anew, so nothing says that the delete failed.
+  expect(question().queryByText(/Your login has ended/)).toBeNull();
+  expect(question().getByRole('button', { name: 'Deleting' })).toBeDefined();
+});
+
+test('an ended login that is still refused is told by the question and then by the page', async () => {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await openPage('/chats/1');
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await answer(loginEnded);
+  expect(reload).not.toHaveBeenCalled();
+  expect(question().getByText('Not deleted. Your login has ended.')).toBeDefined();
+  expect(ledgeNotice()).toContain('Your login has ended.');
+
+  // Another try takes the page's notice away, as every request does.
+  holdDelete();
+  await pressDeleteInQuestion();
+  expect(ledgeNotice()).toBeNull();
+  expect(api.deleteChat).toHaveBeenCalledTimes(2);
+});
+
+test('no second question opens over the first', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await askToDelete();
+  await goTo('/chats/2');
+  // A browser lets no press through to the page behind the question.
+  const menu = await openMenu();
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  await waitForButton();
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
+  await pressDeleteInQuestion();
+  expect(api.deleteChat.mock.calls).toEqual([['1']]);
+});
+
+test('a message to the deleted chat whose answer was lost leaves no text behind', async () => {
+  await openPage('/chats/1');
+  const answerSend = holdSend();
+  await sendText('And in winter?');
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await answer(ok(undefined));
+  await answerSend(noConnection);
+  await settle();
+  expect(localStorage.getItem('gengar.draft.1')).toBeNull();
+  expect(field().value).toBe('');
+  expect(document.location.pathname).toBe('/');
+  expect(ledgeNotice()).toBeNull();
+});
+
+/** The new chat's first message, whose chat was made and whose answer was lost, seen in that chat. */
+async function openMadeChatWithLostMessage() {
+  await openPage();
+  api.sendMessage.mockResolvedValue(noConnection);
+  api.readChat.mockResolvedValue(noConnection);
+  await sendText('Plan a picnic');
+  await press((await openDrawer()).getByRole('link', { name: /Plan a picnic/ }));
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(field().value).toBe('Plan a picnic');
+}
+
+/** Sends the new chat's first message, opens the chat made for it from the list and deletes it. */
+async function deleteMadeChatWhileSending() {
+  await openPage();
+  const answerSend = holdSend();
+  await sendText('Plan a picnic');
+  await press((await openDrawer()).getByRole('link', { name: /Plan a picnic/ }));
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(shownMessages()).toEqual(['YouPlan a picnic', 'GengarWorking']);
+  await askToDelete();
+  const answer = holdDelete('3');
+  await pressDeleteInQuestion();
+  await answer(ok(undefined));
+  return answerSend;
+}
+
+test.each<[string, Answer<string>]>([
+  ['202', ok('30')],
+  ['404', missing],
+  ['a lost one', noConnection],
+  ['a conflict', { ok: false, failure: { kind: 'refused', status: 409, sentence: 'Busy' } }],
+])('a late answer does not lead to the chat deleted here: %s', async (_, late) => {
+  const answerSend = await deleteMadeChatWhileSending();
+  expect(document.location.pathname).toBe('/');
+  expect(shownMessages()).toEqual([]);
+  expect(workingLine()).toBeNull();
+  expect(statusLine()).toBe('Chat deleted');
+  expect(field()).toMatchObject({ value: '', readOnly: false });
+  fireEvent.change(field(), { target: { value: 'Mend the kite' } });
+
+  await answerSend(late);
+  await settle();
+  expect(document.location.pathname).toBe('/');
+  expect(title()).toBe('New chat');
+  expect(shownMessages()).toEqual([]);
+  expect(field().value).toBe('Mend the kite');
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('Chat deleted');
+  expect(streams).toEqual({});
+  expect(localStorage.getItem('gengar.draft.3')).toBeNull();
+  expect(JSON.parse(localStorage.getItem('gengar.draft.new') ?? '')).toEqual({
+    text: 'Mend the kite',
+  });
+});
+
+test('a first message on its way stays when another chat is deleted here', async () => {
+  await openPage('/chats/1');
+  await askToDelete();
+  await goTo('/');
+  const answerSend = holdSend();
+  await sendText('Plan a picnic');
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  await answer(ok(undefined));
+  expect(shownMessages()).toEqual(['YouPlan a picnic', 'GengarWorking']);
+  await answerSend(ok('30'));
+  expect(document.location.pathname).toBe('/chats/3');
+});
+
+test('a made chat that is gone leads back to the new chat with its text', async () => {
+  await openMadeChatWithLostMessage();
+  api.sendMessage.mockResolvedValue(missing);
+  serverWithout('3');
+  await waitForButton();
+  await press(screen.getByRole('button', { name: 'Send' }));
+  await settle();
+  expect(document.location.pathname).toBe('/');
+  expect(title()).toBe('New chat');
+  expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
+  expect(field().value).toBe('Plan a picnic');
+  expect(ledgeNotice()).toContain('Your message is still here.');
+  await wait(250);
+  expect(column().queryByRole('link', { name: /Plan a picnic/ })).toBeNull();
+
+  // The text goes to a chat of its own.
+  api.createChat.mockResolvedValue(ok('5'));
+  api.sendMessage.mockResolvedValue(ok('50'));
+  await press(screen.getByRole('button', { name: 'Send' }));
+  expect(api.sendMessage).toHaveBeenLastCalledWith('5', 'Plan a picnic', expect.any(String));
+});
+
+test('a made chat found gone from the new chat leaves the address alone', async () => {
+  const draft = { text: 'Plan a picnic', sendId: 'send-0', chatId: '3' };
+  localStorage.setItem('gengar.draft.new', JSON.stringify(draft));
+  serverWithout('3');
+  const replace = vi.spyOn(history, 'replaceState');
+  await openPage();
+  expect(JSON.parse(localStorage.getItem('gengar.draft.new') ?? '')).toEqual({
+    text: 'Plan a picnic',
+  });
+  expect(field().value).toBe('Plan a picnic');
+  expect(replace).not.toHaveBeenCalled();
+});
+
+test('the menu of a made chat that is gone closes', async () => {
+  await openMadeChatWithLostMessage();
+  await openMenu();
+  serverWithout('3');
+  await lookAtPage();
+  await settle();
+  expect(document.location.pathname).toBe('/');
+  expect(document.querySelector('.chat-menu[open]')).toBeNull();
+  expect(field().value).toBe('Plan a picnic');
+});
+
+test('a made chat deleted from the bar leaves the text of the new chat untied', async () => {
+  await openMadeChatWithLostMessage();
+  await askToDelete();
+  // The text is the new chat's, and stays.
+  expect(isToldInQuestion(TEXT_GOES)).toBe(false);
+  const answer = holdDelete('3');
+  await pressDeleteInQuestion();
+  await answer(ok(undefined));
+  expect(document.location.pathname).toBe('/');
+  expect(field().value).toBe('Plan a picnic');
+  expect(JSON.parse(localStorage.getItem('gengar.draft.new') ?? '')).toEqual({
+    text: 'Plan a picnic',
+  });
+  expect(statusLine()).toBe('Chat deleted');
 });

@@ -1,4 +1,5 @@
 import { type MouseEvent, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { ChatDialog } from './chat-dialog.tsx';
 import './chat-menu.css';
 
@@ -37,7 +38,7 @@ export function ChatMenuButton({ label, isOpen, isDisabled, onOpen }: ChatMenuBu
 }
 
 // Behind an open drawer the message list takes no focus.
-function focusTargetWithoutButton() {
+export function focusTargetWithoutButton() {
   const inDrawer = '.chat-list-drawer[open] :is(.chat-list-new, .chat-list-back)';
   return (
     document.querySelector<HTMLElement>(inDrawer) ??
@@ -71,7 +72,8 @@ export function ChatMenu(props: ChatMenuProps) {
   }
 
   function pressDelete() {
-    onClose();
+    // The focus is back on the menu's button before a question opens, which gives it back there.
+    flushSync(onClose);
     onDelete?.();
   }
 

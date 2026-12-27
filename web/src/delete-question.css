@@ -52,6 +52,12 @@
   overflow-wrap: anywhere;
 }
 
+/* No longer so. Its room stays, or the buttons would move under the finger, and a screen reader
+   skips it. */
+.delete-question-extra[data-over="true"] {
+  visibility: hidden;
+}
+
 .delete-question-stays {
   color: var(--color-text-muted);
 }

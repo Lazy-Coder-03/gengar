@@ -32,10 +32,22 @@ function DeleteButton({ isDeleting, onDelete }: DeleteButtonProps) {
   );
 }
 
+/** Every sentence since the question opened, so that Delete stands still when one is over. */
+function useSentencesSinceOpening(open: boolean, sentences: string[]) {
+  const [since, setSince] = useState({ open, sentences });
+  // While drawing, so that no frame shows the sentences of the question before.
+  if (since.open !== open) setSince({ open, sentences: open ? sentences : since.sentences });
+  const added = sentences.filter((sentence) => !since.sentences.includes(sentence));
+  if (open && since.open && added.length > 0) {
+    setSince({ open, sentences: [...since.sentences, ...added] });
+  }
+  return since.sentences;
+}
+
 type DeleteQuestionProps = {
   open: boolean;
   name?: string;
-  // What else goes with this chat as it stands now.
+  // What else goes with this chat as it stands now. One that is no longer so keeps its room.
   extraSentences: string[];
   phase: 'asking' | 'deleting' | 'failed';
   failureSentence?: string;
@@ -54,6 +66,7 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
   const descriptionId = useId();
   const keepRef = useRef<HTMLButtonElement>(null);
   const failureRef = useRef<HTMLDivElement>(null);
+  const sentencesSinceOpening = useSentencesSinceOpening(open, props.extraSentences);
   // What went down on Keep while it could not be pressed, and whose click is still to come.
   const spoiledKeepPress = useRef<'pointer' | 'key'>(undefined);
   const [isShown, setIsShown] = useState(false);
@@ -142,8 +155,14 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
         </h2>
         <div id={descriptionId}>
           <p>Its messages, files, steps and commands are deleted for good.</p>
-          {props.extraSentences.map((sentence) => (
-            <p key={sentence}>{sentence}</p>
+          {sentencesSinceOpening.map((sentence) => (
+            <p
+              key={sentence}
+              className="delete-question-extra"
+              data-over={!props.extraSentences.includes(sentence)}
+            >
+              {sentence}
+            </p>
           ))}
           <p className="delete-question-stays">
             Lasting facts and always allowed commands stay. What the chat cost still counts in your

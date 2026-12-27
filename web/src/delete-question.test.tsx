@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { type ComponentProps, StrictMode, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -161,6 +163,72 @@ test('the sentences are the description', () => {
     'This cannot be undone.',
   ]);
   expect(sentences.at(-1)?.querySelector('svg')).not.toBeNull();
+});
+
+const REPLY_STOPS = 'The reply that is running is stopped first.';
+const TEXT_GOES = 'The text goes too.';
+
+/** The sentences of this chat, each with whether it is over: not seen, with its room kept. */
+function extraSentences() {
+  const lines = question().querySelectorAll<HTMLElement>('.delete-question-extra');
+  return Array.from(lines, (line) => [line.textContent, line.dataset.over === 'true']);
+}
+
+test('a sentence that is no longer so keeps its room and Delete its place', () => {
+  // As the browser would place it: under every line there is.
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(() => {
+    const lines = question().querySelectorAll('.delete-question-top p').length;
+    return new DOMRect(200, 32 * lines, 104, 48);
+  });
+  const view = openReady({ extraSentences: [REPLY_STOPS, TEXT_GOES] });
+  view.rerender(<Page extraSentences={[TEXT_GOES]} />);
+  expect(extraSentences()).toEqual([
+    [REPLY_STOPS, true],
+    [TEXT_GOES, false],
+  ]);
+  view.rerender(<Page extraSentences={[]} />);
+  expect(extraSentences()).toEqual([
+    [REPLY_STOPS, true],
+    [TEXT_GOES, true],
+  ]);
+  // No new wait, at the change or at the press.
+  expect(button('Delete').getAttribute('aria-disabled')).toBe('false');
+  tap(button('Delete'));
+  expect(onDelete).toHaveBeenCalledTimes(1);
+
+  view.rerender(<Page extraSentences={[REPLY_STOPS]} />);
+  expect(extraSentences()).toEqual([
+    [REPLY_STOPS, false],
+    [TEXT_GOES, true],
+  ]);
+});
+
+test('a sentence that is over is neither seen nor read out', () => {
+  const stylesheet = readFileSync(join(import.meta.dirname, 'delete-question.css'), 'utf8');
+  expect(stylesheet).toMatch(
+    /\.delete-question-extra\[data-over="true"\] \{\s*visibility: hidden;\s*\}/,
+  );
+});
+
+test('a sentence that comes while the question is open is added', () => {
+  const view = openQuestion({ extraSentences: [TEXT_GOES] });
+  view.rerender(<Page extraSentences={[REPLY_STOPS, TEXT_GOES]} />);
+  expect(extraSentences()).toEqual([
+    [TEXT_GOES, false],
+    [REPLY_STOPS, false],
+  ]);
+});
+
+test('the next question starts without the sentences of the last', () => {
+  const view = openQuestion({ extraSentences: [REPLY_STOPS] });
+  pass(400);
+  view.rerender(<Page extraSentences={[]} />);
+  fireEvent.click(button('Keep'));
+  expect(question().open).toBe(false);
+  pass(400);
+  fireEvent.click(button('Open'));
+  expect(question().open).toBe(true);
+  expect(extraSentences()).toEqual([]);
 });
 
 test('children stand between the sentences and the buttons', () => {
