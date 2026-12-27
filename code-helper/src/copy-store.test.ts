@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createCopyStore } from './copy-store.ts';
+import { createCopyStore, roomFor } from './copy-store.ts';
 import type { Copy, CopyStore } from './types.ts';
 
 const HOUR = 60 * 60 * 1000;
@@ -50,15 +50,20 @@ afterEach(async () => {
   await rm(directory, { recursive: true });
 });
 
-/** Adds a copy with a real folder. Each one is twice as big as the one before. */
+/**
+ * Adds a copy with a real folder. Each one is twice as big as the one before. Its count of files is
+ * 0 unless it is given, so that only its size takes room.
+ */
 async function addCopy({
   repo = REPO,
   branch = 'main',
   usedAt = time,
+  fileCount = 0,
 }: {
   repo?: string;
   branch?: string;
   usedAt?: number;
+  fileCount?: number;
 } = {}): Promise<Copy> {
   const folder = store.newFolder(repo);
   await mkdir(join(folder, 'docs'), { recursive: true });
@@ -71,7 +76,7 @@ async function addCopy({
     branch,
     commit: 'a'.repeat(40),
     folder,
-    fileCount: 1,
+    fileCount,
     sizeBytes,
     leftOut: { links: 0, submodules: 0 },
     fetchedAt: new Date(time),
@@ -337,6 +342,21 @@ test('old and too many: nothing is removed when the new bytes fit to the last on
   await expectOnly([copy]);
   expect(await store.makeRoom(10, 10)).toBe(true);
   await expectOnly([]);
+});
+
+test('old and too many: each file takes 4,096 bytes of room besides its content', async () => {
+  store.emptyAtStart();
+  expect(roomFor({ sizeBytes: 10, fileCount: 3 })).toBe(12_298);
+  // Of 1 and 2 bytes.
+  const old = await addCopy({ branch: 'old', usedAt: START - 2 * HOUR, fileCount: 2 });
+  const recent = await addCopy({ branch: 'recent', fileCount: 1 });
+  expect(await store.makeRoom(10, 3 * 4_096 + 13)).toBe(true);
+  expect(await foldersOnDisk()).toHaveLength(2);
+  expect(await store.makeRoom(10, 4_096 + 11)).toBe(false);
+  expect(store.current(REPO, 'old')).toBe(old);
+
+  expect(await store.makeRoom(10, 3 * 4_096 + 12)).toBe(true);
+  expect(await foldersOnDisk()).toStrictEqual([recent.folder]);
 });
 
 test('old and too many: a replaced copy counts, and stays for its hour', async () => {
