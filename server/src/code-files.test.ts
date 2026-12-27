@@ -152,6 +152,32 @@ test('says from which line a file does not fit', async () => {
   });
 });
 
+test('says that lines can follow a first line that is cut', async () => {
+  const start = `2\t${'x'.repeat(TEXT_CHARACTERS - 2)}`;
+  const isCut = 'Line 2 is too long, so only its start is shown.';
+  // The end of the line lies beyond the piece in which the text is full.
+  await put('a.txt', `first\n${'x'.repeat(100_000)}\nthird\n`);
+  const leftOut = `${isCut} Any line after line 2 is not shown.`;
+  expect(await read('a.txt', { from: 2 })).toEqual({ text: start, leftOut });
+  expect(await read('a.txt', { from: 2, to: 3 })).toEqual({ text: start, leftOut });
+  expect(await read('a.txt', { from: 2, to: 2 })).toEqual({ text: start, leftOut: isCut });
+  // Read to its end, so it is known that no line follows.
+  await put('a.txt', `first\n${'x'.repeat(TEXT_CHARACTERS - 6)}\r`);
+  expect(await read('a.txt', { from: 2 })).toEqual({
+    text: `2\t${'x'.repeat(TEXT_CHARACTERS - 6)}\\u00`,
+    leftOut: isCut,
+  });
+});
+
+test('refuses what is no line number', async () => {
+  await put('a.txt', 'one\ntwo\n');
+  const refusal = 'A line number is a whole number of at least 1.';
+  for (const wrong of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(await read('a.txt', { from: wrong })).toEqual({ refusal });
+    expect(await read('a.txt', { to: wrong })).toEqual({ refusal });
+  }
+});
+
 test('reads at most 20,000,000 bytes of a file', async () => {
   const leftOut = 'Only the first 20000000 bytes of this file are read.';
   const content = Buffer.alloc(20_000_004, 'x');
@@ -224,13 +250,25 @@ test('walks a folder once when another one reads as the same name', async () => 
   expect(readdir).toHaveBeenCalledTimes(61);
 });
 
-test('looks into at most 10,000 folders for a list', { timeout: 30_000 }, async () => {
+test('looks into at most 10,000 folders for a list', async () => {
+  await mkdir(join(folder, 'f'));
   await put('z/a.ts', '');
   // It comes after the folder that is one too many, so it is not listed as if nothing were missing.
   await put('zz.ts', '');
-  for (let index = 0; index < 9_998; index += 1) await mkdir(join(folder, `f${index}`));
+  // The other limit of a list stays out of this, however slow the machine is.
+  vi.useFakeTimers({ toFake: ['performance'] });
+  // One empty folder stands for many, because making them takes long.
+  function repeatEmptyFolder(times: number): void {
+    vi.mocked(readdir).mockImplementationOnce(async (...call) => {
+      const [empty, ...others] = await realReaddir(...call);
+      if (empty === undefined) throw new Error('The folder of the copy is empty.');
+      return [...Array(times).fill(empty), ...others];
+    });
+  }
+  // With the folder of the copy and `z` these are 10,000.
+  repeatEmptyFolder(9_998);
   expect(await list()).toEqual({ text: 'z/a.ts\nzz.ts', leftOut: '' });
-  await mkdir(join(folder, 'g'));
+  repeatEmptyFolder(9_999);
   expect(await list()).toEqual({
     text: 'No file was found.',
     leftOut: 'The list stopped after 10000 folders.',
@@ -410,6 +448,22 @@ test('says that a copy is gone, or a file in it is missing', async () => {
   expect(await list()).toEqual(GONE);
   expect(await search('text')).toEqual(GONE);
   expect(spawn).not.toHaveBeenCalled();
+});
+
+test('says that a copy is gone when it was removed during a list or a search', async () => {
+  vi.mocked(readdir).mockImplementationOnce(async (...call) => {
+    const entries = await realReaddir(...call);
+    await rm(folder, { recursive: true });
+    return entries;
+  });
+  expect(await list()).toEqual(GONE);
+
+  await mkdir(folder);
+  vi.mocked(spawn).mockImplementationOnce((_command, _args, options) =>
+    realSpawn('/bin/sh', ['-c', 'rmdir "$PWD"; exec grep -rn needle'], options),
+  );
+  expect(await search('needle')).toEqual(GONE);
+  expect(startedProcess().exitCode).toBe(1);
 });
 
 test('refuses a file that may not be read, and logs only the kind', async () => {

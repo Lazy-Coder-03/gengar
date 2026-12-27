@@ -43,9 +43,14 @@ class RefusedError extends Error {}
 export async function readFile(
   input: Copy & { path: string; from?: number; to?: number },
 ): Promise<CodeFilesAnswer> {
-  const { path, from = 1, to = Number.POSITIVE_INFINITY } = input;
+  const { path, from = 1, to } = input;
   try {
-    if (from > to) throw new RefusedError('The first line to read lies after the last one.');
+    if (!isLineNumber(from) || (to !== undefined && !isLineNumber(to))) {
+      throw new RefusedError('A line number is a whole number of at least 1.');
+    }
+    if (to !== undefined && from > to) {
+      throw new RefusedError('The first line to read lies after the last one.');
+    }
     const place = await placeInCopy(await checkedFolder(input), path);
     // Before it is opened, because opening a device can already do something.
     if (!(await lstat(place)).isFile()) throw new RefusedError('This path is not a file.');
@@ -54,7 +59,7 @@ export async function readFile(
     try {
       // A folder on the way can have become a link since the checks. This is the file that is open.
       if ((await realpath(`/proc/self/fd/${file.fd}`)) !== place) throw new RefusedError(OUTSIDE);
-      return await numberedLines(file, from, to);
+      return await numberedLines(file, from, to ?? Number.POSITIVE_INFINITY);
     } finally {
       await file.close();
     }
@@ -103,6 +108,8 @@ async function listCopy(input: Copy & { path?: string }): Promise<CodeFilesAnswe
       isFolderLeftOut: false,
     };
     await addFilesUnder(place, walk);
+    // Files that went with the copy would be missing without a word.
+    await checkedFolder(input);
     const { files, problem } = walk;
     const leftOut = problem === undefined ? [] : [problem];
     if (walk.isFolderLeftOut) {
@@ -130,6 +137,8 @@ async function searchCopy(
     if (/[\0\n]/.test(pattern)) throw new RefusedError('A pattern is one line of text.');
     const folder = await checkedFolder(input);
     const { output, problem } = await runGrep(folder, pattern, isRegularExpression);
+    // Matches that went with the copy would be missing without a word.
+    await checkedFolder(input);
 
     const matches = matchesFrom(output);
     const leftOut = problem === undefined ? [] : [problem];
@@ -183,6 +192,10 @@ function refusalFrom(error: unknown): { refusal: string } {
   return { refusal: NOT_READ };
 }
 
+function isLineNumber(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+
 async function numberedLines(file: FileHandle, from: number, to: number): Promise<CodeFilesAnswer> {
   const { size } = await file.stat();
   if (size === 0) return { text: 'This file is empty.', leftOut: '' };
@@ -228,6 +241,10 @@ async function numberedLines(file: FileHandle, from: number, to: number): Promis
     wanted.map((line, index) => `${from + index}\t${escapedText(line)}`),
   );
   if (isCut) leftOut.push(`Line ${from} is too long, so only its start is shown.`);
+  if (!isScanned && lines.length === 1 && wantedLines > 1) {
+    // The reading stopped in this line or at its end, so whether another one follows is not known.
+    leftOut.push(`Any line after line ${from} is not shown.`);
+  }
   if (count < wanted.length) leftOut.push(`Line ${from + count} and those after it do not fit.`);
   return { text, leftOut: leftOut.join(' ') };
 }
@@ -346,7 +363,9 @@ function matchesFrom(output: Buffer): { line: string; isCut: boolean }[] {
     const number = output.toString('utf8', pathEnd + 1, numberEnd);
     const line = output.toString('utf8', numberEnd + 1, textEnd);
     // The carriage return of a CRLF line end is no part of the text.
-    const text = escapedText(lineBreak === -1 ? line : line.replace(/\r$/, ''));
+    const whole = lineBreak === -1 ? line : line.replace(/\r$/, '');
+    // Escaping 2 MB would hold up the server. One character more than is given shows the cut.
+    const text = escapedText(whole.slice(0, MATCH_CHARACTERS + 1));
     matches.push({
       line: `${path}\t${number}\t${cutAt(text, MATCH_CHARACTERS)}`,
       // Without its line break the match was cut when the search was stopped.
