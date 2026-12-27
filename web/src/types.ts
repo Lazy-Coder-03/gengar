@@ -74,6 +74,8 @@ export type Api = {
   stopReply(replyId: string): Promise<Answer<undefined>>;
   // The id of the reply that an allow started, and nothing for a deny.
   decideCommand(commandId: string, decision: Decision): Promise<Answer<string | undefined>>;
+  // What the command does. The first request for a text makes a paid call.
+  explainCommand(commandId: string): Promise<Answer<string>>;
 };
 
 export type ReplyEnd = {
