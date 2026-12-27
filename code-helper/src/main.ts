@@ -55,6 +55,7 @@ const repos = createRepos({
   liveBranches: readLiveBranches(credentialsDirectory),
   githubGet,
   now,
+  log: (line) => console.warn(line),
 });
 const store = createCopyStore({ stateDirectory, copiesDirectory, now });
 const copies = createCopies({ repos, githubGet, writeCopy, store, now, gitUrl, limits: LIMITS });

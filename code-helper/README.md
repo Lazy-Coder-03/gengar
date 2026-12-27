@@ -82,6 +82,7 @@ The 32 places are the only bound on requests to GitHub, besides GitHub's own. gi
 
 ## What the service needs
 
+| the branches among which the newest one is looked for | the first 500 by name |
 - One service that runs `/usr/bin/node src/main.ts` in `code-helper/`, with no socket unit.
 - A user of its own, and as `Group=` the group whose members may ask and read copies. Another user must be refused at the socket.
 - `RuntimeDirectory=` with mode 0750 for the socket. systemd makes it empty at each start, so nothing is left at the path.
@@ -167,7 +168,7 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 ## Reading the answers
 
 - **The list of repos** is whole only when both accounts are `listed`. The repos of another account are those of its last whole list since the start, or none. A repo that both accounts can open is a work repo. Until the work login has listed once since the start, it counts as personal.
-- **The live branch** is the one taken when a caller names none. It is the one that `live-branches` gives the repo, else the default branch. The newest one can be old when later lookups failed. It is the default branch when none was found since the start or the one found is no longer among the first 100.
+- **The live branch** is the one taken when a caller names none. It is the one that `live-branches` gives the repo, else the default branch. The newest one can be old when later lookups failed. It is the default branch when none was found since the start or the one found is no longer among the first 500. Of a repo with 500 branches or more each lookup writes the log line `The newest branch of <owner/name> is looked for among its first 500 branches only`.
 - **`hasMore`** means that there may be more. Go on while it is true before you say that there is nothing: `issues` leaves out the pull requests that GitHub counts among them, so a page can be empty and still have more. Page 100 is the last one that can be asked for. `branches` has 30 a page, by name. One commit or pull request has its first 100 files, and `hasMore` there is about the files alone. `issue` has no `hasMore`.
 - **The comments** of an issue or a pull request come 30 a page, counted from the oldest. Without `page` the answer has the last page, so the newest comments, which can be fewer than 30. `commentsPage` says which page it is and `commentCount` how many comments there are: for older ones, ask for the page before.
 - **The reviews of a pull request** are in `pull_request_reviews`, with the comments on lines of code; `pull_request` has the comments of the conversation alone. One page has 100 reviews, the oldest first, and 30 line comments, the newest first, and `hasMore` tells of either list. The `verdict` is `approved`, `changes_requested`, `commented`, `dismissed`, `pending`, or empty for a state the code helper does not know. A line comment on a whole file or on code that has changed since has `line` 0.

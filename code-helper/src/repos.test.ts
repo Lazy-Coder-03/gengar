@@ -28,14 +28,20 @@ let requests: Request[];
 let rowsOf: Map<Login, unknown[]>;
 /** The date of the newest commit of each branch of `app`. */
 let branchDates: Record<string, string>;
+/** Each branch at each date it had, in the order they came. A branch has a new commit at each date. */
+let commitsMade: string[];
 /** Runs before each answer. What it returns is the answer in place of the usual one. */
 let intercept: (request: Request) => GithubResult | undefined | Promise<GithubResult | undefined>;
+/** The lines for the log. */
+let lines: string[];
 
 beforeEach(() => {
+  lines = [];
   time = START;
   requests = [];
   rowsOf = new Map();
   branchDates = {};
+  commitsMade = [];
   intercept = () => undefined;
 });
 
@@ -46,15 +52,16 @@ const githubGet: GithubGet = async (login, path, query = {}) => {
   if (intercepted !== undefined) return intercepted;
   if (path === '/user/repos') return { status: 'ok', body: pageOf(rowsOf.get(login) ?? [], query) };
 
-  const names = Object.keys(branchDates);
   if (path === '/repos/example-owner/app/branches') {
-    const rows = names.map((name, index) => ({ name, commit: { sha: commitOf(index) } }));
+    const rows = Object.entries(branchDates).map(([name, date]) => {
+      return { name, commit: { sha: commitAt(`${name} ${date}`) } };
+    });
     return { status: 'ok', body: pageOf(rows, query) };
   }
-  const index = names.findIndex(
-    (_, position) => path === `/repos/example-owner/app/git/commits/${commitOf(position)}`,
+  const commit = commitsMade.find(
+    (_, index) => path === `/repos/example-owner/app/git/commits/${commitOf(index)}`,
   );
-  const date = branchDates[names[index] ?? ''];
+  const date = commit?.split(' ')[1];
   if (date === undefined) return { status: 'not_found' };
   return { status: 'ok', body: { author: { date: '2031-01-01T00:00:00Z' }, committer: { date } } };
 };
@@ -65,6 +72,12 @@ function pageOf(rows: unknown[], query: Record<string, string>): unknown[] {
   return rows.slice(start, start + size);
 }
 
+function commitAt(branchAndDate: string): string {
+  if (!commitsMade.includes(branchAndDate)) commitsMade.push(branchAndDate);
+  return commitOf(commitsMade.indexOf(branchAndDate));
+}
+
+/** The commit that came at this place, from 0 on. */
 function commitOf(index: number): string {
   return index.toString(16).padStart(40, '0');
 }
@@ -89,7 +102,8 @@ function manyRows(count: number): unknown[] {
 
 function reposFor(...logins: Login[]): Repos {
   const now = () => new Date(time);
-  return createRepos({ logins, liveBranches: LIVE_BRANCHES, githubGet, now });
+  const log = (line: string) => lines.push(line);
+  return createRepos({ logins, liveBranches: LIVE_BRANCHES, githubGet, now, log });
 }
 
 async function namesIn(repos: Repos): Promise<string[]> {
@@ -842,7 +856,7 @@ test('live branch: app has the branch with the newest commit', async () => {
   expect(lookupsAsked()[0]).toStrictEqual({
     login: WORK,
     path: '/repos/example-owner/app/branches',
-    query: { per_page: '100' },
+    query: { per_page: '100', page: '1' },
   });
 });
 
@@ -862,12 +876,128 @@ function setBranches(count: number): void {
   }
 }
 
-test('live branch: of more than 100 branches the first 100 are looked at', async () => {
-  rowsOf.set(WORK, [row('app')]);
-  setBranches(101);
+/** The pages of branches that were asked for, in order. */
+function branchPagesAsked(): string[] {
+  const asked = requests.filter(({ path }) => path.endsWith('/branches'));
+  return asked.map(({ query }) => query.page ?? '');
+}
 
-  expect(await liveBranchOfApp(reposFor(WORK))).toBe('b100');
-  expect(lookupsAsked()).toHaveLength(101);
+/** Runs before the answer to each request for a page of branches, with the number of the request. */
+function beforeBranchPages(work: (count: number) => GithubResult | undefined): void {
+  let count = 0;
+  intercept = ({ path }) => {
+    if (!path.endsWith('/branches')) return undefined;
+    count += 1;
+    return work(count);
+  };
+}
+
+test('live branch: the newest of the branches is found on page 3', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(250);
+
+  expect(await liveBranchOfApp(reposFor(WORK))).toBe('b250');
+  expect(branchPagesAsked()).toStrictEqual(['1', '2', '3', '1', '2', '3']);
+  expect(lines).toStrictEqual([]);
+});
+
+test('live branch: one short page of branches is read once', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(99);
+
+  expect(await liveBranchOfApp(reposFor(WORK))).toBe('b99');
+  expect(branchPagesAsked()).toStrictEqual(['1']);
+});
+
+test.each([
+  [499, 'b499', 0],
+  [500, 'b500', 1],
+  [501, 'b500', 1],
+])(
+  'live branch: of %i branches %s is the newest, with %i log lines',
+  async (count, branch, logged) => {
+    rowsOf.set(WORK, [row('app')]);
+    setBranches(count);
+
+    expect(await liveBranchOfApp(reposFor(WORK))).toBe(branch);
+    expect(branchPagesAsked()).toHaveLength(10);
+    const line =
+      'The newest branch of example-owner/app is looked for among its first 500 branches only';
+    expect(lines).toStrictEqual(Array(logged).fill(line));
+  },
+);
+
+test.each([
+  ['page 2', 2],
+  ['page 1 of the second reading', 3],
+  ['page 2 of the second reading', 4],
+])('live branch: when %s of the branches fails, the lookup has failed', async (_, failing) => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(150);
+  const repos = reposFor(WORK);
+  beforeBranchPages((count) => (count === failing ? UNREACHABLE : undefined));
+
+  expect(await liveBranchOfApp(repos)).toBe('main');
+  expect(lookupsAsked()).toHaveLength(failing);
+  time += 10 * MINUTE - 1;
+  expect(await liveBranchOfApp(repos)).toBe('main');
+  expect(lookupsAsked()).toHaveLength(failing);
+  time += 1;
+  expect(await liveBranchOfApp(repos)).toBe('b150');
+});
+
+test('live branch: a branch removed between two pages does not hide the newest one', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(150);
+  // The first of page 2, which is the last of page 1 once another one is gone.
+  branchDates.b101 = '2029-12-31T00:00:00Z';
+  beforeBranchPages((count) => {
+    if (count === 2) delete branchDates.b1;
+    return undefined;
+  });
+
+  expect(await liveBranchOfApp(reposFor(WORK))).toBe('b101');
+  expect(branchPagesAsked()).toStrictEqual(['1', '2', '1', '2', '1', '2']);
+});
+
+test('live branch: names that keep changing leave the last branch live for 10 minutes', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(150);
+  const repos = reposFor(WORK);
+  expect(await liveBranchOfApp(repos)).toBe('b150');
+
+  branchDates.b140 = '2029-12-31T00:00:00Z';
+  requests = [];
+  time += HOUR;
+  beforeBranchPages((count) => {
+    delete branchDates[`b${count}`];
+    return undefined;
+  });
+  expect(await liveBranchOfApp(repos)).toBe('b150');
+  // Three readings, and no commit is asked for.
+  expect(lookupsAsked()).toHaveLength(6);
+
+  intercept = () => undefined;
+  time += 10 * MINUTE;
+  expect(await liveBranchOfApp(repos)).toBe('b140');
+});
+
+test('live branch: a repeated lookup asks only for what it lacks', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(120);
+  const repos = reposFor(WORK);
+  intercept = ({ path }) => (path.endsWith(commitOf(115)) ? UNREACHABLE : undefined);
+  expect(await liveBranchOfApp(repos)).toBe('main');
+
+  intercept = () => undefined;
+  requests = [];
+  time += 10 * MINUTE;
+  expect(await liveBranchOfApp(repos)).toBe('b120');
+  const commits = lookupsAsked().filter(({ path }) => !path.endsWith('/branches'));
+  expect(commits.map(({ path }) => path)).toStrictEqual([
+    `/repos/example-owner/app/git/commits/${commitOf(115)}`,
+  ]);
+  expect(branchPagesAsked()).toStrictEqual(['1', '2', '1', '2']);
 });
 
 test('live branch: at most ten commits are asked for at a time', async () => {
@@ -889,7 +1019,7 @@ test('live branch: at most ten commits are asked for at a time', async () => {
 
 test('live branch: no more commits are asked for after one that cannot be read', async () => {
   rowsOf.set(WORK, [row('app')]);
-  setBranches(100);
+  setBranches(99);
   intercept = ({ path }) => (path.endsWith(commitOf(12)) ? { status: 'rate_limited' } : undefined);
 
   expect(await liveBranchOfApp(reposFor(WORK))).toBe('main');
@@ -964,7 +1094,8 @@ test('live branch: when a lookup fails, the last branch that was found stays liv
   expect(await liveBranchOfApp(repos)).toBe('next');
 
   branchDates.main = '2029-03-01T00:00:00Z';
-  intercept = ({ path }) => (path.endsWith(commitOf(1)) ? UNREACHABLE : undefined);
+  // The new commit of main. The dates of the others are known.
+  intercept = ({ path }) => (path.endsWith(commitOf(2)) ? UNREACHABLE : undefined);
   time += HOUR;
   expect(await liveBranchOfApp(repos)).toBe('next');
   time += 10 * MINUTE;
@@ -987,7 +1118,7 @@ test('live branch: a branch that is deleted is not live, also when the lookup fa
   time += HOUR;
   expect(await liveBranchOfApp(repos)).toBe('next');
 
-  intercept = ({ path }) => (path.endsWith(commitOf(1)) ? UNREACHABLE : undefined);
+  intercept = ({ path }) => (path.endsWith(commitOf(2)) ? UNREACHABLE : undefined);
   time += 10 * MINUTE;
   expect(await liveBranchOfApp(repos)).toBe('main');
 });
