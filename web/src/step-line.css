@@ -1,0 +1,18 @@
+/* Quiet, since what was said counts more than how it came about. */
+.step-line {
+  min-height: 44px;
+  margin: 0;
+  /* One line of text stands in the middle, and large text keeps some room. */
+  padding: max(var(--space-8), (44px - 1.5rem) / 2) 0;
+  color: var(--color-text-muted);
+  font: var(--font-body);
+  overflow-wrap: anywhere;
+  /* Marks stacked on a letter of a tool's name would be drawn over a card or a line beside it. */
+  clip-path: inset(0);
+}
+
+/* The agent's word: its writing direction does not reorder the page's own words. */
+.step-line-tool {
+  font: var(--font-code);
+  unicode-bidi: isolate;
+}

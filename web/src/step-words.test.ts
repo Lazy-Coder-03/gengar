@@ -28,9 +28,10 @@ function step(name: string, status = 'done', values: Partial<ToolCall> = {}): To
   };
 }
 
-/** A line's words in one string, with the tool's name in brackets. */
+/** A line's words in one string, with the tool's name in brackets and ordinary blanks. */
 function joined({ before, tool, after }: LineWords): string {
-  return tool === undefined ? before + after : `${before}[${tool}]${after}`;
+  const words = tool === undefined ? before + after : `${before}[${tool}]${after}`;
+  return words.replaceAll('\u00A0', ' ');
 }
 
 function line(name: string, statuses: string[], stepsUnder = 0): string {
@@ -191,6 +192,24 @@ test.each([
   expect(joined(lineWords([step('Bash', status)], 'allowed', 0))).toBe(words);
 });
 
+test('no line breaks between a number and what it counts', () => {
+  const kinds = ['Bash', 'Read', 'Edit', 'Grep', 'WebSearch', 'WebFetch', 'Agent', 'Skill 2 x'];
+  const mixed = ['done', 'running', 'failed', 'interrupted', 'taken_back'];
+  const lines = [lineWords([step('Agent', 'running')], 'kind', 12)];
+  for (const statuses of [['running', 'running'], ['done', 'done'], ['paused', 'paused'], mixed]) {
+    for (const name of kinds) {
+      const steps = statuses.map((status) => step(name, status));
+      lines.push(lineWords(steps, 'kind', 0), lineWords(steps, 'run', 0));
+    }
+  }
+  for (const { before, after } of lines) {
+    expect(before + after).toMatch(/\d\u00A0/);
+    expect(before + after).not.toMatch(/\d /);
+  }
+  // The name is the agent's, and stays as it is.
+  expect(lineWords([step('Skill 2 x')], 'kind', 0).tool).toBe('Skill 2 x');
+});
+
 test('steps so far', () => {
   expect(line('Agent', ['running'], 1)).toBe('A subagent is working, 1 step so far');
   expect(line('Agent', ['running'], 2)).toBe('A subagent is working, 2 steps so far');
@@ -209,7 +228,7 @@ test('a tool’s name is shown apart', () => {
   expect(lineWords([step('Skill'), step('Skill')], 'kind', 0)).toEqual({
     before: 'Used ',
     tool: 'Skill',
-    after: ' 2 times',
+    after: ' 2\u00A0times',
   });
   expect(line('{n} {tool}', ['done', 'done'])).toBe('Used [{n} {tool}] 2 times');
   expect(line('a'.repeat(40), ['done'])).toBe(`Used [${'a'.repeat(40)}]`);
@@ -228,6 +247,15 @@ test('only a connector’s tool gets blanks', () => {
   expect(line('mcp__a__b\nc', ['done'])).toBe('Used [a: b\nc]');
   expect(line('mcp__gmail', ['done'])).toBe('Used [mcp__gmail]');
   expect(line('my_mcp__gmail__send_message', ['done'])).toBe('Used [my_mcp__gmail__send_message]');
+});
+
+test('a tool’s name cannot turn or empty its line', () => {
+  expect(line('\u2069\u202Exyz', ['failed'])).toBe('[[U+2069][U+202E]xyz] failed');
+  expect(line('\u200B', ['done'])).toBe('Used [[U+200B]]');
+  // The codes are there before the name is cut.
+  const cut = `${'a'.repeat(32)}[U+202E]`;
+  expect(line(`${'a'.repeat(32)}\u202E`, ['done'])).toBe(`Used [${cut}]`);
+  expect(line(`${'a'.repeat(32)}\u202Eb`, ['done'])).toBe(`Used [${cut}…]`);
 });
 
 test('the input is read only when it is whole JSON', () => {
@@ -300,6 +328,20 @@ test('a subject is at most 200 characters', () => {
   const query = (length: number) => JSON.stringify({ query: 'a'.repeat(length) });
   expect(subject('WebSearch', query(198)).text).toBe(`“${'a'.repeat(198)}”`);
   expect(subject('WebSearch', query(199)).text).toBe(`“${'a'.repeat(197)}…”`);
+});
+
+test('a subject cannot turn or be empty to the eye', () => {
+  const command = (text: string) => subject('Bash', JSON.stringify({ command: text }));
+  expect(command('ls \u202Egpj.exe')).toEqual(fromAgent('ls [U+202E]gpj.exe'));
+  expect(command('\u200B')).toEqual(fromAgent('[U+200B]'));
+  expect(command(`${'a'.repeat(199)}\u202E`).text).toBe(`${'a'.repeat(199)}…`);
+  expect(subject('Read', '{"file_path": "/a/b/\u3164"}')).toEqual(fromAgent('…/b/\u3164'));
+  expect(subject('Read', '{"file_path": "\u3164"}')).toEqual(fromAgent('[U+3164]'));
+  expect(subject('Grep', '{"pattern": "\u200B"}')).toEqual(fromAgent('“[U+200B]”'));
+  const query = JSON.stringify({ query: `${'a'.repeat(190)}\u202E` });
+  expect(subject('WebSearch', query).text).toBe(`“${'a'.repeat(190)}[U+202E]”`);
+  expect(subject('Agent', '{"description": "می\u200Cخواهم"}')).toEqual(fromAgent('می\u200Cخواهم'));
+  expect(subject('\u202E', '{}')).toEqual(fromAgent('[U+202E]'));
 });
 
 test('the sentence of a step that did not end', () => {
