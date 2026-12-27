@@ -1122,6 +1122,48 @@ test('a tab whose chat is deleted still knows a message of the other tab', async
   expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
 });
 
+test('a message inside a joined text that was tried is stored once', async () => {
+  const { first, second, sent } = await openWithTwoMadeChats();
+  reachServer(sent);
+  await step(() => giveAnswer(sent, noConnection));
+  await send(second);
+  await type(first, 'Beans?');
+  // The look at the chats gets no answer, so the joined text comes back and is joined again.
+  for (const read of requests.filter(isWaiting)) await step(() => giveAnswer(read, noConnection));
+  for (let presses = 0; presses < 4; presses += 1) {
+    for (const tab of [second, first]) {
+      await send(tab);
+      await endReplies();
+    }
+  }
+  const lines = storedTexts().flatMap((text) => text.split('\n'));
+  expect(lines.sort()).toEqual(['Beans?', 'Leeks?', 'Rice?']);
+});
+
+test('a message with a file that arrived in its own chat leaves the box', async () => {
+  const first = createTab();
+  const second = createTab();
+  await type(first, 'Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await add(second, 'a.txt');
+  await answer(second, 'upload');
+  await send(second);
+  for (const tab of [first, second]) {
+    await answer(tab, 'create');
+    const sent = waiting(tab, 'send');
+    reachServer(sent);
+    await step(() => giveAnswer(sent, noConnection));
+  }
+  await endReplies();
+  for (const tab of [second, first, second]) {
+    await send(tab);
+    await endReplies();
+  }
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+  for (const tab of [first, second]) expect([tab.now.text, ...rows(tab)]).toEqual(['']);
+});
+
 function waitingCommand(id: string, replyId: string): Command {
   return {
     id,
