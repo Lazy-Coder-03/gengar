@@ -213,8 +213,8 @@ test('a repo that a personal login gives twice stays a personal one', async () =
 });
 
 test('a repo in the old rows of a work login stays a work repo, with a login that works', async () => {
-  for (const login of [PERSONAL, WORK, SECOND_WORK]) rowsOf.set(login, [row('board')]);
-  rowsOf.set(PERSONAL, [row('board'), row('own')]);
+  for (const login of [WORK, SECOND_WORK]) rowsOf.set(login, [row('Board')]);
+  rowsOf.set(PERSONAL, [row('Board'), row('own')]);
   const repos = reposFor(PERSONAL, WORK, SECOND_WORK);
   await repos.list();
   const workRepo = { account: 'work', liveBranch: 'next' };

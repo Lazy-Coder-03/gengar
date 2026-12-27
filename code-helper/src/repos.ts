@@ -100,7 +100,7 @@ export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
         listings = await listAgain(listings);
         const listed = accountsIn(listings);
         known = accountsIn(listings, known);
-        // After a failure nothing is sure, and another listing would not change that.
+        // What a failed login has is unknown, so a second listing could not settle it.
         if (!isEveryAccountListed(listings)) return overviewOf(listings, known);
 
         const missed = [...known.keys()].filter((name) => listed.get(name) !== known.get(name));
