@@ -960,6 +960,18 @@ test('live branch: a branch removed between two pages does not hide the newest o
   expect(branchPagesAsked()).toStrictEqual(['1', '2', '1', '2', '1', '2']);
 });
 
+test('live branch: a branch added at the end between two readings is read twice too', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  setBranches(150);
+  beforeBranchPages((count) => {
+    if (count === 3) branchDates.new = '2029-12-31T00:00:00Z';
+    return undefined;
+  });
+
+  expect(await liveBranchOfApp(reposFor(WORK))).toBe('new');
+  expect(branchPagesAsked()).toHaveLength(6);
+});
+
 test('live branch: names that keep changing leave the last branch live for 10 minutes', async () => {
   rowsOf.set(WORK, [row('app')]);
   setBranches(150);
