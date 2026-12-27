@@ -12,6 +12,9 @@ const ANSWER_BYTES_LIMIT = 30_000_000;
 // The characters `encodeURIComponent` leaves or writes. A `\` is not among them: a URL reads it as
 // a `/`, so `/\host` would change the host as `//host` does.
 const PATH = /^(\/[A-Za-z0-9._~!'()*%-]+)+$/;
+// A whole part `..`, also when it or the slash beside it is encoded: a server can decode a part
+// before it reads the path. A repo may be named `a..b`.
+const PARENT_PART = /(?:\/|%2f|%5c)(?:\.|%2e){2}(?=\/|%2f|%5c|$)/i;
 
 type HttpAnswer = {
   status: number;
@@ -35,8 +38,8 @@ export function createGithubGet({ apiUrl }: { apiUrl: string }): GithubGet {
 }
 
 function urlFor(apiUrl: string, path: string, query: Record<string, string>): URL {
-  const isPlainPath = PATH.test(path) && !path.includes('..');
-  // A URL also reads `%2e%2e` as `..`, so its path has to be the one that was given.
+  const isPlainPath = PATH.test(path) && !PARENT_PART.test(path);
+  // A URL leaves out a part such as `.`, so its path has to be the one that was given.
   if (!isPlainPath || new URL(path, apiUrl).pathname !== path) {
     throw new Error('A path for GitHub is not in the form the code helper sends');
   }
@@ -83,7 +86,8 @@ async function readText(response: Response): Promise<string | undefined> {
 
 /** `fetch` gives every network failure the same name and puts the error with the code in `cause`. */
 function failureKind(error: unknown): string {
-  return errorKind(error instanceof Error && error.cause instanceof Error ? error.cause : error);
+  if (error instanceof Error && error.cause instanceof Error) return errorKind(error.cause);
+  return errorKind(error);
 }
 
 function resultOf(answer: HttpAnswer, token: string): GithubResult {

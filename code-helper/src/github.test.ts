@@ -1,8 +1,12 @@
+import { EventEmitter, once } from 'node:events';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { inspect } from 'node:util';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { parseAst } from 'vitest/node';
 import {
   createStandInGithub,
   type StandInAnswer,
@@ -37,6 +41,19 @@ async function openSecondServer(): Promise<StandInGithub> {
   const second = await createStandInGithub();
   cleanups.push(() => second.close());
   return second;
+}
+
+/** For an answer that the stand-in cannot give: one in pieces, or one that breaks off. */
+async function openServerThat(answers: (response: ServerResponse) => void): Promise<GithubGet> {
+  const server = createServer((_request, response) => answers(response));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  cleanups.push(async () => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const { port } = server.address() as AddressInfo;
+  return createGithubGet({ apiUrl: `http://127.0.0.1:${port}` });
 }
 
 test('a request is a GET with the login in its header', async () => {
@@ -171,6 +188,51 @@ test('GitHub has the same 20 seconds to end its answer', async () => {
   expect(warn.mock.calls).toStrictEqual([['A request to GitHub failed (TimeoutError)']]);
 });
 
+test('a piece of an answer gives GitHub no more time', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const pieces = new EventEmitter();
+  const realFetch = globalThis.fetch;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+    const response = await realFetch(url, options);
+    const watched = new TransformStream({
+      transform(piece, controller) {
+        controller.enqueue(piece);
+        pieces.emit('read');
+      },
+    });
+    return new Response(response.body?.pipeThrough(watched), response);
+  });
+  const answering = Promise.withResolvers<ServerResponse>();
+  const getInPieces = await openServerThat((response) => {
+    response.write('[');
+    answering.resolve(response);
+  });
+
+  const firstPiece = once(pieces, 'read');
+  const settled = vi.fn();
+  const result = getInPieces(LOGIN, '/user/repos').finally(settled);
+  await firstPiece;
+  await vi.advanceTimersByTimeAsync(12_000);
+
+  const secondPiece = once(pieces, 'read');
+  (await answering.promise).write('1');
+  await secondPiece;
+  await vi.advanceTimersByTimeAsync(TIME_LIMIT_MILLISECONDS - 12_000 - 1);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await result).toStrictEqual({ status: 'unreachable' });
+  expect(warn.mock.calls).toStrictEqual([['A request to GitHub failed (TimeoutError)']]);
+});
+
+test('an answer that breaks off is not read, also when what came is JSON', async () => {
+  const getBrokenOff = await openServerThat((response) => {
+    response.writeHead(200, { 'content-length': '100' });
+    response.write('[]', () => response.socket?.destroy());
+  });
+  expect(await getBrokenOff(LOGIN, '/user/repos')).toStrictEqual({ status: 'unreachable' });
+  expect(warn.mock.calls).toStrictEqual([['A request to GitHub failed (UND_ERR_SOCKET)']]);
+});
+
 test('an answer leaves no timer behind', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   github.answer('/user/repos', { body: [] });
@@ -218,7 +280,11 @@ test('a path stays on its host', async () => {
     `.${secondHost}/user`,
     '/repos/../user',
     '/repos/..',
-    '/repos/a..b',
+    '/repos/..%2Fuser',
+    '/repos/%2e%2e%2Fuser',
+    '/repos/..%5Cuser',
+    '/repos/a%2F..%2Fuser',
+    '/repos/a%5C..',
     '/repos/%2e%2e/user',
     '/repos/.%2E/user',
     '/repos/./user',
@@ -242,6 +308,15 @@ test('a path stays on its host', async () => {
   expect(fetched).not.toHaveBeenCalled();
   expect(github.requests).toHaveLength(0);
   expect(second.requests).toHaveLength(0);
+});
+
+test('two dots inside a name are sent as they are', async () => {
+  const paths = ['/repos/o/a..b', '/repos/o/a..', '/repos/o/..b', '/repos/o/...', '/o/fix%2Fa..b'];
+  for (const path of paths) {
+    github.answer(path, { body: [] });
+    expect(await githubGet(LOGIN, path), path).toStrictEqual({ status: 'ok', body: [] });
+  }
+  expect(github.requests.map((request) => request.path)).toStrictEqual(paths);
 });
 
 test('a login does not follow a redirect', async () => {
@@ -290,31 +365,84 @@ test('a login is never shown', async () => {
   expect(inspect([seen, calls], { depth: 10, showHidden: true })).not.toContain(LOGIN.token);
 });
 
-const TYPES_OF_HTTP = /import type [^'";]+ from 'node:http'/g;
-const SERVER_OF_HTTP = /import \{((?:\s*(?:createServer|type \w+),?)+)\s*\} from 'node:http'/g;
-// As in `import('node:http').Server`. A module loaded while the code runs has no such member.
-const TYPE_IN_PLACE = /import\('node:http'\)\.[A-Z]/g;
+// None of these can open a connection or start a program.
+const ALLOWED_MODULES = [
+  'node:crypto',
+  'node:events',
+  'node:fs',
+  'node:fs/promises',
+  'node:path',
+  'node:stream',
+  'node:stream/promises',
+  'node:url',
+];
+// The last one loads a module without an import.
+const REFUSED_NAMES = ['fetch', 'WebSocket', 'EventSource', 'getBuiltinModule'];
+
+type CodeNode = { type: string; [member: string]: unknown };
+type ImportNode = CodeNode & {
+  source: { value?: unknown };
+  specifiers?: { imported?: { name?: string }; importKind?: string }[];
+};
+
+/** Every node of parsed code. Comments are not among them, and quoted text is no `Identifier`. */
+function* nodesIn(value: unknown): Generator<CodeNode> {
+  if (typeof value !== 'object' || value === null) return;
+  if ('type' in value && typeof value.type === 'string') yield value as CodeNode;
+  for (const member of Object.values(value)) yield* nodesIn(member);
+}
+
+/** The name in `fetch(url)`, `{ fetch }`, `globalThis.fetch` and `globalThis['fetch']`. */
+function nameUsedBy(node: CodeNode): string {
+  if (node.type === 'Identifier') return String(node.name);
+  if (node.type !== 'MemberExpression') return '';
+  return String((node.property as { value?: unknown }).value);
+}
+
+/** False for `import type` and `import('node:http').Server`, which are gone when the code runs. */
+function loadsModule(node: CodeNode): node is ImportNode {
+  if (node.importKind === 'type' || node.exportKind === 'type') return false;
+  if (node.type === 'ImportExpression' || node.type === 'ImportDeclaration') return true;
+  return node.type.startsWith('Export') && Boolean(node.source);
+}
+
+function mayLoad(node: ImportNode, file: string): boolean {
+  const module = node.source.value;
+  // A name that is put together while the code runs cannot be checked.
+  if (typeof module !== 'string') return false;
+  if (ALLOWED_MODULES.includes(module)) return true;
+  if (module === 'node:child_process') return file === 'git-runner.ts';
+  if (module === 'node:http') return node.type === 'ImportDeclaration' && takesOnlyServer(node);
+  // The scan sees only the files in the folder.
+  const isOwnFile = /^\.\.?\/.*\.ts$/.test(module);
+  return isOwnFile && resolve('/src', dirname(file), module).startsWith('/src/');
+}
+
+function takesOnlyServer(node: ImportNode): boolean {
+  const values = (node.specifiers ?? []).filter((specifier) => specifier.importKind !== 'type');
+  return values.every((specifier) => specifier.imported?.name === 'createServer');
+}
 
 /** The rules that keep every request in `github.ts`, which only sends GET, and what breaks them. */
 async function brokenRequestRules(folder: string): Promise<string[]> {
-  const broken: string[] = [];
-  const names = await readdir(folder, { recursive: true });
-  for (const name of names.sort()) {
-    if (!name.endsWith('.ts') || name.endsWith('.test.ts')) continue;
-    const code = await readFile(join(folder, name), 'utf8');
-    if (name !== 'github.ts' && /\bfetch\(/.test(code)) broken.push(`${name} calls fetch`);
-    if (/['"`](node:)?(https|http2|net|tls)['"`]/.test(code)) {
-      broken.push(`${name} imports a module that opens connections`);
+  // A set, because `{ fetch }` holds the name twice.
+  const broken = new Set<string>();
+  for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory() || entry.name.endsWith('.test.ts')) continue;
+    const path = join(entry.parentPath, entry.name);
+    const file = relative(folder, path);
+    if (!file.endsWith('.ts')) {
+      broken.add(`${file} is not a .ts file`);
+      continue;
     }
-    const otherUses = code
-      .replaceAll(TYPES_OF_HTTP, '')
-      .replaceAll(SERVER_OF_HTTP, '')
-      .replaceAll(TYPE_IN_PLACE, '');
-    if (/['"`](node:)?http['"`]/.test(otherUses)) {
-      broken.push(`${name} imports more of node:http than its server`);
+    for (const node of nodesIn(parseAst(await readFile(path, 'utf8'), { lang: 'ts' }))) {
+      const name = nameUsedBy(node);
+      const isItsPlace = file === 'github.ts' && name === 'fetch';
+      if (REFUSED_NAMES.includes(name) && !isItsPlace) broken.add(`${file} uses ${name}`);
+      if (loadsModule(node) && !mayLoad(node, file)) broken.add(`${file} loads a refused module`);
     }
   }
-  return broken;
+  return [...broken].sort();
 }
 
 test("the helper's code holds no request that writes", async () => {
@@ -323,33 +451,57 @@ test("the helper's code holds no request that writes", async () => {
   const folder = await mkdtemp(join(tmpdir(), 'request-rules-'));
   cleanups.push(() => rm(folder, { recursive: true }));
   await mkdir(join(folder, 'inner'));
-  const connects = 'imports a module that opens connections';
-  const usesHttp = 'imports more of node:http than its server';
+  const loads = 'loads a refused module';
   const planted: [name: string, code: string, broken?: string][] = [
     ['github.ts', 'await fetch(url);'],
-    ['a.test.ts', "import { request } from 'node:https'; await fetch(url);"],
-    ['b-server.ts', "import { createServer, type Server } from 'node:http';"],
-    ['c-server.ts', "import {\n  createServer,\n  type Server,\n} from 'node:http';"],
-    ['d-types.ts', "import type { Server } from 'node:http';\nlet a: import('node:http').Server;"],
-    ['e-names.ts', "store.fetched(1); prefetch(2); const net = 'fetch_failed';"],
-    ['f.ts', "await fetch(url, { method: 'POST' });", 'calls fetch'],
-    ['g.ts', 'await globalThis.fetch(url);', 'calls fetch'],
-    ['h.ts', "import { request } from 'node:https';", connects],
-    ['i.ts', "import { connect } from 'node:http2';", connects],
-    ['j.ts', "import { connect } from 'node:net';", connects],
-    ['k.ts', "const { connect } = await import('node:tls');", connects],
-    ['l.ts', "import { request } from 'node:http';", usesHttp],
-    ['m.ts', "import { createServer, request } from 'node:http';", usesHttp],
-    ['n.ts', "import http from 'node:http';", usesHttp],
-    ['o.ts', "import * as http from 'node:http';", usesHttp],
-    ['p.ts', "const { request } = await import('node:http');", usesHttp],
-    ['q.ts', "import type { Server } from 'node:http';\nimport http from 'http';", usesHttp],
-    ['inner/github.ts', 'await fetch(url);', 'calls fetch'],
+    ['git-runner.ts', "import { spawn } from 'node:child_process';\nspawn('git', ['fetch']);"],
+    ['skipped.test.ts', "import { request } from 'node:https'; await fetch(url);"],
+    ['server.ts', "import { createServer, type Server } from 'node:http';"],
+    ['types.ts', "import type { Server } from 'node:https';\nlet a: import('node:http').Server;"],
+    ['words.ts', "// fetch(url)\nprefetch('fetch', { 'fetch.fsckObjects': /'/ }); /* WebSocket */"],
+    ['files.ts', "import { join } from 'node:path';\nexport { a } from './inner/own.ts';"],
+    ['inner/own.ts', "import { words } from '../words.ts';"],
+
+    ['call.ts', "await fetch(url, { method: 'POST' });", 'uses fetch'],
+    ['global.ts', 'await globalThis.fetch(url);', 'uses fetch'],
+    ['quoted.ts', "await globalThis['fetch'](url);", 'uses fetch'],
+    ['called.ts', 'await fetch.call(undefined, url);', 'uses fetch'],
+    ['handed.ts', 'createSender({ fetch });', 'uses fetch'],
+    ['renamed.ts', 'const send = fetch;', 'uses fetch'],
+    ['optional.ts', 'await fetch?.(url);', 'uses fetch'],
+    ['after-quote.ts', "const quote = /'/; fetch(url); const other = /'/;", 'uses fetch'],
+    ['inner/github.ts', 'await fetch(url);', 'uses fetch'],
+    ['socket.ts', 'new WebSocket(url);', 'uses WebSocket'],
+    ['events.ts', 'new EventSource(url);', 'uses EventSource'],
+    ['built-in.ts', "process.getBuiltinModule('node:https');", 'uses getBuiltinModule'],
+
+    ['https.ts', "import { request } from 'node:https';", loads],
+    ['http2.ts', "import { connect } from 'node:http2';", loads],
+    ['net.ts', "import { connect } from 'node:net';", loads],
+    ['tls.ts', "const { connect } = await import('node:tls');", loads],
+    ['dgram.ts', "import { createSocket } from 'node:dgram';", loads],
+    ['inner-http.ts', "import { ClientRequest } from '_http_client';", loads],
+    ['package.ts', "import { request } from 'undici';", loads],
+    ['joined.ts', "await import('node:' + name);", loads],
+    ['passed-on.ts', "export { request } from 'node:https';", loads],
+    ['all-passed-on.ts', "export * from 'node:http';", loads],
+    ['program.ts', "import { spawn } from 'node:child_process';", loads],
+    ['inner/git-runner.ts', "import { spawn } from 'node:child_process';", loads],
+    ['http-request.ts', "import { createServer, request } from 'node:http';", loads],
+    ['http-renamed.ts', "import { request as createServer } from 'node:http';", loads],
+    ['http-default.ts', "import http from 'node:http';", loads],
+    ['http-all.ts', "import * as http from 'node:http';", loads],
+    ['http-later.ts', "const { request } = await import('node:http');", loads],
+    ['http-short.ts', "import http from 'http';", loads],
+    ['outside.ts', "import { send } from '../server/send.ts';", loads],
+
+    ['module.mts', '', 'is not a .ts file'],
+    ['script.js', '', 'is not a .ts file'],
   ];
   for (const [name, code] of planted) await writeFile(join(folder, name), code);
 
   const expected = planted.filter(([, , broken]) => broken !== undefined);
-  expect((await brokenRequestRules(folder)).sort()).toStrictEqual(
+  expect(await brokenRequestRules(folder)).toStrictEqual(
     expected.map(([name, , broken]) => `${name} ${broken}`).sort(),
   );
 });
