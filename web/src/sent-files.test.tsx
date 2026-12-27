@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Message } from './messages.tsx';
 import { SentFiles } from './sent-files.tsx';
 import type { SentFile } from './types.ts';
@@ -15,17 +15,44 @@ const offer: SentFile = {
 };
 const notes: SentFile = { id: '10', name: 'notes.txt', mediaType: 'text/plain', sizeBytes: 300 };
 
+// A dialog remembers its last change, so each test starts later than any one before it ended.
+const LONGER_THAN_A_TEST = 60_000;
+let testCount = 0;
+
+// jsdom has no modal dialog: these do what the browser does that the view relies on.
+beforeEach(() => {
+  vi.useFakeTimers();
+  testCount += 1;
+  vi.advanceTimersByTime(testCount * LONGER_THAN_A_TEST);
+  HTMLDialogElement.prototype.showModal = function show() {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function hide() {
+    this.open = false;
+  };
+});
+
 afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+function pass(milliseconds: number) {
+  act(() => vi.advanceTimersByTime(milliseconds));
+}
+
+function pictureButton(name: string) {
+  return screen.getByRole('button', { name: `Open picture ${name}` });
+}
 
 function rows() {
   return within(screen.getByRole('list', { name: 'Files' })).getAllByRole('listitem');
 }
 
 function nameOf(row: HTMLElement) {
-  const shown = within(row).queryByRole('img') ?? within(row).getByRole('link');
-  return shown.getAttribute('alt') ?? shown.getAttribute('aria-label');
+  const shown = within(row).queryByRole('button') ?? within(row).getByRole('link');
+  return shown.getAttribute('aria-label');
 }
 
 /** jsdom draws nothing, so this tells what would be drawn. */
@@ -52,8 +79,8 @@ test('pictures, files, then words', () => {
     </Message>,
   );
   expect(rows().map(nameOf)).toEqual([
-    'Picture tree.jpg',
-    'Picture leaf.png',
+    'Open picture tree.jpg',
+    'Open picture leaf.png',
     'Save offer.pdf, PDF, 1.2 MB',
     'Save notes.txt, Text, 300 bytes',
   ]);
@@ -100,6 +127,7 @@ test('a picture that did not load keeps its room', () => {
   expect(room?.hasAttribute('data-alone')).toBe(true);
   expect(room?.textContent).toBe('Did not load');
   expect(screen.getByRole('img', { name: 'Picture tree.jpg, did not load' })).toBeTruthy();
+  expect(pictureButton('tree.jpg, did not load')).toBeTruthy();
   expect(document.querySelector('img')).toBeNull();
 });
 
@@ -128,6 +156,64 @@ test('a drawing that cannot be copied leaves the picture to the server', () => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   render(<SentFiles files={[tree]} drawingOf={makeDrawing} />);
   expect(screen.getByRole('img').getAttribute('src')).toBe('/api/files/7');
+});
+
+test('a picture opens', () => {
+  render(<SentFiles files={[tree, leaf]} drawingOf={makeDrawing} />);
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  fireEvent.click(pictureButton('leaf.png'));
+  const view = screen.getByRole('dialog', { name: 'Picture leaf.png' });
+  expect(view.parentElement).toBe(document.body);
+  // From the server, also where the message shows the page's own drawing.
+  const picture = within(view).getByRole('img', { name: 'Picture leaf.png' });
+  expect(picture.tagName).toBe('IMG');
+  expect(picture.getAttribute('src')).toBe('/api/files/9');
+  expect(within(view).getByRole('button', { name: 'Close' })).toBe(document.activeElement);
+});
+
+test('a press on a picture saves nothing', () => {
+  const clicks = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+  render(<SentFiles files={[tree]} />);
+  fireEvent.click(pictureButton('tree.jpg'));
+  pass(400);
+  expect(clicks).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog').querySelectorAll('a[download]')).toHaveLength(1);
+});
+
+test('the focus returns to the picture', () => {
+  render(<SentFiles files={[tree, leaf]} />);
+  const button = pictureButton('leaf.png');
+  const focus = vi.spyOn(button, 'focus');
+  // As in Safari, which gives a pressed button no focus.
+  fireEvent.click(button);
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  pass(400);
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(button);
+});
+
+test('a picture opens again as new, after one that did not load in the view', () => {
+  render(<SentFiles files={[tree]} />);
+  fireEvent.click(pictureButton('tree.jpg'));
+  fireEvent.error(within(screen.getByRole('dialog')).getByRole('img'));
+  pass(400);
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  pass(400);
+
+  fireEvent.click(pictureButton('tree.jpg'));
+  const picture = within(screen.getByRole('dialog')).getByRole('img');
+  expect(picture.getAttribute('src')).toBe('/api/files/7');
+  expect(document.querySelectorAll('dialog')).toHaveLength(1);
+});
+
+test('a picture that did not load in the chat is asked for again when opened', () => {
+  render(<SentFiles files={[tree]} />);
+  fireEvent.error(screen.getByRole('img'));
+  fireEvent.click(pictureButton('tree.jpg, did not load'));
+  const picture = within(screen.getByRole('dialog')).getByRole('img');
+  expect(picture.getAttribute('src')).toBe('/api/files/7');
 });
 
 test('a file is saved under its name', () => {

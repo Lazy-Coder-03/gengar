@@ -28,7 +28,7 @@ test('one picture has a room of 240 by 180, several have squares of 116 in two c
 test('a room is filled until its picture is there, and where it did not load', () => {
   const unfilled = declared('.sent-files-room') + declared('.sent-files-room[data-alone]');
   expect(unfilled).not.toContain('background');
-  expect(declared('.sent-files-room:has(> [data-waiting], > .sent-files-failed)')).toContain(
+  expect(declared('.sent-files-room:has([data-waiting], .sent-files-failed)')).toContain(
     'background: var(--color-selected);',
   );
   expect(declared('.sent-files-failed')).toContain('color: var(--color-text-muted);');
@@ -49,6 +49,18 @@ test('a picture stands whole at the upper left, and never gives its room a size'
 test('a picture fades in once it is there', () => {
   expect(declared('.sent-files-picture')).toContain('transition: opacity var(--motion-feedback);');
   expect(declared('.sent-files-picture[data-waiting]')).toBe(' opacity: 0; ');
+});
+
+test('a press on a picture takes its whole room, and the button shows no frame of its own', () => {
+  const button = declared('.sent-files-open');
+  for (const rule of ['position: absolute;', 'inset: 0;', 'padding: 0;', 'border: 0;']) {
+    expect(button).toContain(rule);
+  }
+  expect(button).toContain('background: transparent;');
+  expect(stylesheet).toContain(
+    '@media (hover: hover) { .sent-files-open:hover { background: var(--color-selected); } }',
+  );
+  expect(declared('.sent-files-open:active')).toBe(' background: var(--color-selected); ');
 });
 
 test('a file is a row of at least 48 px at the default text size', () => {

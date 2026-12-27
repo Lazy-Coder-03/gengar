@@ -1,0 +1,149 @@
+/* Over the whole page at every width, on the page's own ground. The display is set only while it
+   is open, and the direction here, so that it keeps its shape while it fades out. */
+.picture-view {
+  position: fixed;
+  inset: 0;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    var(--safe-area-bottom, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+  overflow-y: auto;
+  border: 0;
+  background: var(--color-page);
+  font: var(--font-body);
+  opacity: 0;
+  transition:
+    opacity var(--motion-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.picture-view[open] {
+  display: flex;
+  opacity: 1;
+  transition:
+    opacity var(--motion-feedback),
+    overlay var(--motion-feedback) allow-discrete,
+    display var(--motion-feedback) allow-discrete;
+}
+
+@starting-style {
+  .picture-view[open] {
+    opacity: 0;
+  }
+}
+
+/* No scrim: nothing of the page shows around it. */
+.picture-view::backdrop {
+  background: transparent;
+}
+
+/* All the room that the name and the row leave. Where large text leaves almost none, the whole view
+   scrolls. */
+.picture-view-area {
+  position: relative;
+  flex: 1;
+  min-height: 6rem;
+}
+
+/* Whole, in the middle, and never larger than its own pixels. */
+.picture-view-picture {
+  position: absolute;
+  inset: var(--space-16);
+  max-width: calc(100% - var(--space-32));
+  max-height: calc(100% - var(--space-32));
+  margin: auto;
+}
+
+.picture-view-picture[data-waiting] {
+  opacity: 0;
+}
+
+.picture-view-state {
+  position: absolute;
+  inset: var(--space-16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: var(--space-8);
+  margin: 0;
+  overflow-y: auto;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.picture-view-failure {
+  display: flex;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--color-danger);
+}
+
+.picture-view-failure svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+/* Two lines at most. A margin and no padding, in which a third line would show. */
+.picture-view-name {
+  display: -webkit-box;
+  flex: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 0 var(--space-16);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.picture-view-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-height: 44px;
+  margin: var(--space-8) var(--space-16) var(--space-16);
+}
+
+.picture-view-save {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-8);
+  color: var(--color-link);
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color var(--motion-instant);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .picture-view-save:hover {
+    background: var(--color-selected);
+  }
+}
+
+.picture-view-save:active {
+  background: var(--color-selected);
+}
+
+.picture-view-close {
+  margin-left: auto;
+}
+
+/* It comes and goes at once. */
+@media (prefers-reduced-motion: reduce) {
+  .picture-view,
+  .picture-view[open] {
+    transition: none;
+  }
+}

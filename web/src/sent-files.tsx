@@ -1,5 +1,7 @@
 import { memo, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { fileWords, nameParts } from './file-words.ts';
+import { addressOf, PictureView } from './picture-view.tsx';
 import { withCodes } from './shown-characters.ts';
 import type { SentFile } from './types.ts';
 import './sent-files.css';
@@ -10,27 +12,59 @@ type SentFilesProps = {
   drawingOf?(fileId: string): HTMLCanvasElement | undefined;
 };
 
+// The last picture pressed. Its view stays in the page once closed, or it could not fade out.
+type PictureViewed = {
+  file: SentFile;
+  button: HTMLButtonElement;
+  opening: number;
+  isOpen: boolean;
+};
+
 /** The files of a sent message: its pictures, then every other file. */
 export const SentFiles = memo(function SentFiles({ files, drawingOf }: SentFilesProps) {
   const pictures = files.filter(isPicture);
   const otherFiles = files.filter((file) => !isPicture(file));
+  const [viewed, setViewed] = useState<PictureViewed>();
+
+  function openPicture(file: SentFile, button: HTMLButtonElement) {
+    // The view gives the focus back to what had it, and Safari gives a pressed button none. A
+    // scroll would move the chat from where the owner was.
+    button.focus({ preventScroll: true });
+    setViewed({ file, button, opening: (viewed?.opening ?? 0) + 1, isOpen: true });
+  }
+
   return (
-    <ul className="sent-files" aria-label="Files">
-      {pictures.map((file) => (
-        <li
-          key={file.id}
-          className="sent-files-room"
-          data-alone={pictures.length === 1 || undefined}
-        >
-          <SentPicture file={file} drawing={drawingOf?.(file.id)} />
-        </li>
-      ))}
-      {otherFiles.map((file) => (
-        <li key={file.id} className="sent-files-row">
-          <FileLink file={file} />
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="sent-files" aria-label="Files">
+        {pictures.map((file) => (
+          <li
+            key={file.id}
+            className="sent-files-room"
+            data-alone={pictures.length === 1 || undefined}
+          >
+            <SentPicture file={file} drawing={drawingOf?.(file.id)} onOpen={openPicture} />
+          </li>
+        ))}
+        {otherFiles.map((file) => (
+          <li key={file.id} className="sent-files-row">
+            <FileLink file={file} />
+          </li>
+        ))}
+      </ul>
+      {/* Outside the chat's list, which would take a key or a wheel in the view as its own and stop
+          following the reply. */}
+      {viewed &&
+        createPortal(
+          <PictureView
+            key={viewed.opening}
+            file={viewed.file}
+            open={viewed.isOpen}
+            focusAfterClose={() => viewed.button}
+            onClose={() => setViewed({ ...viewed, isOpen: false })}
+          />,
+          document.body,
+        )}
+    </>
   );
 });
 
@@ -38,19 +72,36 @@ function isPicture({ mediaType }: SentFile) {
   return mediaType.startsWith('image/');
 }
 
-function addressOf({ id }: SentFile) {
-  return `/api/files/${id}`;
-}
+type SentPictureProps = {
+  file: SentFile;
+  drawing: HTMLCanvasElement | undefined;
+  onOpen(file: SentFile, button: HTMLButtonElement): void;
+};
 
-type SentPictureProps = { file: SentFile; drawing: HTMLCanvasElement | undefined };
+type LoadState = 'waiting' | 'there' | 'failed';
 
-function SentPicture({ file, drawing }: SentPictureProps) {
+/** A picture of a message, which a press opens. */
+function SentPicture({ file, drawing, onOpen }: SentPictureProps) {
   const [cannotCopy, setCannotCopy] = useState(false);
-  const label = `Picture ${withCodes(file.name)}`;
-  if (drawing && !cannotCopy) {
-    return <DrawingCopy drawing={drawing} label={label} onFailed={() => setCannotCopy(true)} />;
-  }
-  return <LoadedPicture address={addressOf(file)} label={label} />;
+  const [load, setLoad] = useState<LoadState>('waiting');
+  const name = withCodes(file.name);
+  const label = `Picture ${name}`;
+  const hasCopy = drawing !== undefined && !cannotCopy;
+  const failure = load === 'failed' ? ', did not load' : '';
+  return (
+    <button
+      type="button"
+      className="sent-files-open"
+      aria-label={`Open picture ${name}${failure}`}
+      onClick={(event) => onOpen(file, event.currentTarget)}
+    >
+      {hasCopy ? (
+        <DrawingCopy drawing={drawing} label={label} onFailed={() => setCannotCopy(true)} />
+      ) : (
+        <LoadedPicture address={addressOf(file)} label={label} load={load} onLoadEnd={setLoad} />
+      )}
+    </button>
+  );
 }
 
 type DrawingCopyProps = { drawing: HTMLCanvasElement; label: string; onFailed(): void };
@@ -76,11 +127,15 @@ function DrawingCopy({ drawing, label, onFailed }: DrawingCopyProps) {
   return <canvas ref={canvasRef} className="sent-files-picture" role="img" aria-label={label} />;
 }
 
-type LoadedPictureProps = { address: string; label: string };
+type LoadedPictureProps = {
+  address: string;
+  label: string;
+  load: LoadState;
+  onLoadEnd(load: LoadState): void;
+};
 
-function LoadedPicture({ address, label }: LoadedPictureProps) {
-  const [state, setState] = useState<'waiting' | 'there' | 'failed'>('waiting');
-  if (state === 'failed') {
+function LoadedPicture({ address, label, load, onLoadEnd }: LoadedPictureProps) {
+  if (load === 'failed') {
     return (
       <span className="sent-files-failed" role="img" aria-label={`${label}, did not load`}>
         Did not load
@@ -90,12 +145,12 @@ function LoadedPicture({ address, label }: LoadedPictureProps) {
   return (
     <img
       className="sent-files-picture"
-      data-waiting={state === 'waiting' || undefined}
+      data-waiting={load === 'waiting' || undefined}
       src={address}
       alt={label}
       loading="lazy"
-      onLoad={() => setState('there')}
-      onError={() => setState('failed')}
+      onLoad={() => onLoadEnd('there')}
+      onError={() => onLoadEnd('failed')}
     />
   );
 }
