@@ -2035,6 +2035,7 @@ databaseTest('a command waits', async () => {
     is_sudo: false,
     protected_service: 'n8n',
     waits_because: 'protected_service',
+    chat_had_read_code: false,
     status: 'waiting',
     created_at: expect.any(Date),
     decided_at: null,
@@ -3012,6 +3013,94 @@ databaseTest(
   },
 );
 
+databaseTest.each([
+  ['code_was_read', codeRequest],
+  ['protected_service', protectedRequest],
+])(
+  'a %s command allowed after a clear marks its chat as one that read code',
+  async (_name, kind) => {
+    const chatId = await store.createChat();
+    const replyId = await startReplyIn(chatId);
+    await store.noteCodeRead({ chatId, replyId });
+    const commandId = await addWaiting({ ...commandIn(chatId, replyId), ...kind });
+    await store.finishReply({ replyId, status: 'done' });
+    await store.clearChat(chatId);
+
+    const decision = { chatId, commandId, alwaysAllow: false, now: decisionTime };
+    await expect(store.allowCommand({ ...decision, refusal: 'No credit' })).rejects.toBeInstanceOf(
+      PaidCallRefusedError,
+    );
+    expect(await store.hasReadCode(chatId)).toBe(false);
+    const allowed = await store.allowCommand(decision);
+    expect(await store.hasReadCode(chatId)).toBe(true);
+    const gate = createCommandGate({
+      store,
+      chatId,
+      replyId: allowed.replyId,
+      now: () => decisionTime,
+    });
+    const before = (input: object) => gate.before({ callId: 'call-2', input });
+    expect(await before(kind.input)).toEqual({ verdict: 'run' });
+    expect(await before({ command: 'pwd' })).toEqual({ verdict: 'wait' });
+  },
+);
+
+databaseTest('a command asked for again in a chat that read code keeps that', async () => {
+  const { chatId, commandId } = await waitingCommand();
+  const replyId = await startReplyIn(chatId);
+  await store.noteCodeRead({ chatId, replyId });
+  expect(await addWaiting(commandIn(chatId, replyId))).toBe(commandId);
+  await store.finishReply({ replyId, status: 'done' });
+  await store.clearChat(chatId);
+  expect(await readShownCommands(chatId)).toMatchObject([{ canAlwaysAllow: false }]);
+  await store.allowCommand({ chatId, commandId, alwaysAllow: false, now: decisionTime });
+  expect(await store.hasReadCode(chatId)).toBe(true);
+});
+
+databaseTest('a command from before any code leaves its chat unmarked', async () => {
+  const { chatId, commandId } = await waitingCommand();
+  const replyId = await startReplyIn(chatId);
+  expect(await addWaiting(commandIn(chatId, replyId))).toBe(commandId);
+  await store.finishReply({ replyId, status: 'done' });
+  await store.allowCommand({ chatId, commandId, alwaysAllow: false, now: decisionTime });
+  expect(await store.hasReadCode(chatId)).toBe(false);
+});
+
+databaseTest('a denied command tells the new session nothing of code', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  await store.noteCodeRead({ chatId, replyId });
+  const commandId = await addWaiting({ ...commandIn(chatId, replyId), ...codeRequest });
+  await store.finishReply({ replyId, status: 'done' });
+  await store.clearChat(chatId);
+  await store.denyCommand(commandId, decisionTime);
+  expect(await store.startReply(messageIn(chatId))).toMatchObject({ earlier: [], facts: [] });
+  expect(await store.hasReadCode(chatId)).toBe(false);
+});
+
+databaseTest('the gate of a stopped reply refuses, also after a clear', async () => {
+  const chatId = await chatThatReadCode();
+  await alwaysAllow('rm list.txt');
+  const replyId = await startReplyIn(chatId);
+  const gate = createCommandGate({ store, chatId, replyId, now: () => decisionTime });
+  const before = (command: string) => gate.before({ callId: 'call-1', input: { command } });
+  await store.finishReply({ replyId, status: 'stopped' });
+  await store.clearChat(chatId);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await before('ls')).toMatchObject({ verdict: 'refuse' });
+    expect(await before('rm list.txt')).toMatchObject({ verdict: 'refuse' });
+    // Nor does a newer reply of the chat count for it.
+    await startReplyIn(chatId);
+    expect(await before('ls')).toMatchObject({ verdict: 'refuse' });
+  } finally {
+    vi.restoreAllMocks();
+  }
+  // It can still ask to wait, as while a reply is being stopped.
+  await gate.wait({ callId: 'call-1', input: { command: 'ls' } });
+  expect(await readShownCommands(chatId)).toMatchObject([{ command: 'ls', status: 'waiting' }]);
+});
+
 databaseTest('the life of the mark', { timeout: 20_000 }, async () => {
   const chatId = await store.createChat();
   let milliseconds = 0;
@@ -3111,8 +3200,38 @@ databaseTest('the life of the mark', { timeout: 20_000 }, async () => {
   await store.finishReply({ replyId: late.replyId, status: 'done' });
   await expectMarked();
 
+  // Two commands still wait when the chat is cleared.
+  replyId = await startReplyIn(chatId);
+  const askingGate = gateOf(replyId);
+  const protectedCall = { callId: 'call-2', input: protectedRequest.input };
+  await askingGate.wait(request);
+  await askingGate.wait(protectedCall);
+  await store.finishReply({ replyId, status: 'stopped' });
+  const left = (await readShownCommands(chatId)).filter(({ status }) => status === 'waiting');
+  expect(left.map(({ waitsBecause }) => waitsBecause)).toEqual([
+    'code_was_read',
+    'protected_service',
+  ]);
+
   await store.clearChat(chatId);
   await expectUnmarked();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect(await askingGate.before(request)).toMatchObject({ verdict: 'refuse' });
+  vi.restoreAllMocks();
+  await expectUnmarked();
+
+  // Each brings its text into the new session, so the chat is marked until the next clear.
+  milliseconds += 1;
+  const nextDecision = { ...decision, now: afterDecision(milliseconds) };
+  for (const [index, call] of [request, protectedCall].entries()) {
+    const old = await store.allowCommand({ ...nextDecision, commandId: `${left[index]?.id}` });
+    expect(await store.hasReadCode(chatId)).toBe(true);
+    expect(await gateOf(old.replyId).before(call)).toEqual({ verdict: 'run' });
+    await store.finishReply({ replyId: old.replyId, status: 'done' });
+    await expectMarked();
+    await store.clearChat(chatId);
+    await expectUnmarked();
+  }
   // What is left of a reply from before the clear marks nothing.
   await expect(notingGate.noteCodeRead()).rejects.toBeInstanceOf(ReplyEndedError);
   await expectUnmarked();
