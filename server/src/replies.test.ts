@@ -1387,6 +1387,7 @@ databaseTest(
         isSudo: false,
         protectedService: null,
         waitsBecause: 'delete',
+        isCodeNoted: false,
       });
       if ('refused' in added) throw new Error(added.refused);
       await store.markRunningRepliesInterrupted();

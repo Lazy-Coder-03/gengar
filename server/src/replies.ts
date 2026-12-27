@@ -37,7 +37,10 @@ type NewMessage = {
 type Approval = {
   commandId: string;
   chatId: string;
-  /** Also lets the same command text run without asking from now on. */
+  /**
+   * Also lets the same command text run without asking from now on, in every chat that has read no
+   * code. Refused in a chat that has.
+   */
   alwaysAllow: boolean;
   /** Why no paid call may start. */
   refusal?: string;

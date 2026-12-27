@@ -110,7 +110,7 @@ export function createCommandGate({
       const asksEachTime = isSudo || protectedService !== null;
       try {
         // A call can still ask while its reply is being stopped, so an ended reply is no failure here.
-        const wasCodeRead = !asksEachTime && (isCodeNoted || (await store.hasReadCode(chatId)));
+        const waitsForCode = !asksEachTime && (isCodeNoted || (await store.hasReadCode(chatId)));
         const added = await store.addWaitingCommand({
           chatId,
           replyId,
@@ -119,7 +119,7 @@ export function createCommandGate({
           command,
           isSudo,
           protectedService,
-          waitsBecause: wasCodeRead ? 'code_was_read' : (waitsBecause ?? 'asked_by_agent'),
+          waitsBecause: waitsForCode ? 'code_was_read' : (waitsBecause ?? 'asked_by_agent'),
           isCodeNoted,
         });
         if ('refused' in added) {
