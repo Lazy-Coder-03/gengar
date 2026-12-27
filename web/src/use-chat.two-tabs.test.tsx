@@ -1274,7 +1274,7 @@ test.each(['', 'Leeks?'])(
     await deleteInFirstTab(second);
     expect(second.now).toMatchObject({ state: 'loaded', text });
     await answer(second, 'read');
-    const textGone = text === '' ? '' : ' The text you had not sent is gone too.';
+    const textGone = text === '' ? '' : ' What you had not sent is gone too.';
     expect(second.now).toMatchObject({ state: 'deleted', text: '', isTextGone: text !== '' });
     expect(second.now.announcement).toBe(`This chat was deleted.${textGone}`);
   },

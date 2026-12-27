@@ -1801,9 +1801,7 @@ test('a reply stopped from elsewhere makes the page read the chat', async () => 
   expect(chat.now).toMatchObject({ state: 'loaded', text: 'And rice?', isGone: false });
   await server.readChat.answer(refused(404, 'This chat does not exist'));
   expect(chat.now).toMatchObject({ state: 'deleted', text: '', isTextGone: true });
-  expect(chat.now.announcement).toBe(
-    'This chat was deleted. The text you had not sent is gone too.',
-  );
+  expect(chat.now.announcement).toBe('This chat was deleted. What you had not sent is gone too.');
   await wait(60_000);
   expect(server.readChat.ask).toHaveBeenCalledTimes(2);
 });
@@ -3371,9 +3369,7 @@ test.each([refused(404, 'This command does not exist'), refused(404, 'The server
     expect(chat.now).toMatchObject({ state: 'loaded', text: 'Leeks?', decisions: {} });
     await server.readChat.answer(refused(404, 'This chat does not exist'));
     expect(chat.now).toMatchObject({ state: 'deleted', text: '', commandNotices: {} });
-    expect(chat.now.announcement).toBe(
-      'This chat was deleted. The text you had not sent is gone too.',
-    );
+    expect(chat.now.announcement).toBe('This chat was deleted. What you had not sent is gone too.');
   },
 );
 
@@ -5316,7 +5312,7 @@ test('the reply of an allowed command keeps its key when the chat is read', asyn
 
 const gone = refused(404, 'This chat does not exist');
 const DELETED = 'This chat was deleted.';
-const TEXT_GONE = 'The text you had not sent is gone too.';
+const TEXT_GONE = 'What you had not sent is gone too.';
 
 // Each could pass for a deleted chat, or comes in its place, and proves nothing of this one.
 const notGone: Answer<never>[] = [

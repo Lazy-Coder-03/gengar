@@ -801,7 +801,7 @@ test.each(['open', 'not open'])('a gone chat ends its uploads: %s', async (where
 });
 
 test.each([
-  ['words', { text: 'Leeks?' }, 'The text you had not sent is gone too.'],
+  ['words', { text: 'Leeks?' }, 'What you had not sent is gone too.'],
   ['files', { text: '', files: [five] }, 'What you had not sent is gone too.'],
   ['words and files', { text: 'Leeks?', files: [five] }, 'What you had not sent is gone too.'],
 ])('what is gone with a gone chat: %s', async (_what, draft: Draft, sentence) => {

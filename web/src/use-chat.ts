@@ -75,8 +75,7 @@ export const BOX_NOT_EMPTY: Notice = {
 };
 const DELETED = 'This chat was deleted.';
 const MISSING = 'This chat does not exist.';
-const TEXT_GONE = 'The text you had not sent is gone too.';
-const FILES_GONE = 'What you had not sent is gone too.';
+const NOT_SENT_GONE = 'What you had not sent is gone too.';
 const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try again.';
 
 const CLEARED = 'Chat cleared';
@@ -664,11 +663,10 @@ function createChatVisit(
     clearTimeout(takenBackTimer);
     clearTimeout(lookAgainTimer);
     const wasLoaded = screen.state === 'loaded';
-    const hadFiles = screen.files.length > 0 || notSent.some(({ files = [] }) => files.length > 0);
-    const isTextGone = hadFiles || notSent.some(hasSomethingToSend);
+    const isTextGone = screen.files.length > 0 || notSent.some(hasSomethingToSend);
     draft = { text: '' };
     const sentences = [wasLoaded ? DELETED : MISSING];
-    if (isTextGone) sentences.push(hadFiles ? FILES_GONE : TEXT_GONE);
+    if (isTextGone) sentences.push(NOT_SENT_GONE);
     // An address without a chat is no news of its own, but a lost text is.
     const isNews = wasLoaded || isTextGone;
     change({
