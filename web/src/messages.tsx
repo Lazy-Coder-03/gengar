@@ -1,5 +1,6 @@
-import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
+import { isPressTooSoonAfter } from './press-pause.ts';
 import { isCompaction } from './reply-parts.ts';
 import { stepSubject } from './step-words.ts';
 import type { ShownMessage } from './types.ts';
@@ -64,6 +65,37 @@ function NewChatButton({ onNewChat }: { onNewChat(): void }) {
   );
 }
 
+function EditAgainButton({ onEditAgain }: { onEditAgain(): void }) {
+  const pressedAt = useRef(Number.NEGATIVE_INFINITY);
+
+  // It stays after a press, so the second tap of a double tap would find the box full.
+  function press() {
+    if (isPressTooSoonAfter(pressedAt.current)) return;
+    pressedAt.current = performance.now();
+    onEditAgain();
+  }
+
+  return (
+    <button
+      ref={passFocusToList}
+      type="button"
+      className="quiet-button messages-button"
+      onClick={press}
+    >
+      Edit and send again
+    </button>
+  );
+}
+
+/** For a button that goes without a press, as when another tab has sent the next message. */
+function passFocusToList(button: HTMLButtonElement) {
+  // React runs what this returns while the button is still in the page.
+  return () => {
+    if (document.activeElement !== button) return;
+    button.closest<HTMLElement>('.message-list')?.focus({ preventScroll: true });
+  };
+}
+
 // The server's sentences come without a full stop.
 function failureSentence(message: ShownMessage) {
   const whatHappened = message.text === '' ? 'No reply.' : 'The reply broke off.';
@@ -86,6 +118,8 @@ type ReplyStatusProps = {
   isStepOpen?(stepId: string): boolean;
   connectionLost: boolean;
   onNewChat(): void;
+  // Puts the message above a failed reply in the box again. Without it there is no button.
+  onEditAgain?(): void;
 };
 
 /** Says what the last step line is about right now. It is as high as the working line. */
@@ -108,6 +142,7 @@ function LiveRow({ message, isStepOpen }: Pick<ReplyStatusProps, 'message' | 'is
 // What stands under a reply's words and says how it goes. A reply that is done has nothing.
 export function ReplyStatus(props: ReplyStatusProps) {
   const { message, awaitsFirstWord, endsWithStepLine, connectionLost, onNewChat } = props;
+  const { onEditAgain } = props;
   const { status } = message;
 
   if (status === 'running' && endsWithStepLine && !connectionLost) {
@@ -127,10 +162,18 @@ export function ReplyStatus(props: ReplyStatusProps) {
     );
   }
   if (status === 'stopped') return <p className="messages-status">Stopped</p>;
-  if (status === 'interrupted') {
-    return <p className="messages-status">Cut off when the server restarted.</p>;
+  if (status === 'interrupted' || status === 'failed') {
+    return (
+      <>
+        {status === 'interrupted' ? (
+          <p className="messages-status">Cut off when the server restarted.</p>
+        ) : (
+          <FailureLine sentence={failureSentence(message)} />
+        )}
+        {onEditAgain && <EditAgainButton onEditAgain={onEditAgain} />}
+      </>
+    );
   }
-  if (status === 'failed') return <FailureLine sentence={failureSentence(message)} />;
   if (status === 'end-not-saved') {
     return (
       <>
@@ -163,7 +206,7 @@ function SkeletonMessages() {
 
 type ChatStateProps = {
   state: 'new' | 'loading' | 'not-loaded' | 'missing' | 'deleted';
-  // A text not sent went with the chat that is gone.
+  // A text or files not sent went with the chat that is gone.
   isTextGone?: boolean;
   onRetry(): void;
   onNewChat(): void;
@@ -194,7 +237,7 @@ export function ChatState({ state, isTextGone, onRetry, onNewChat }: ChatStatePr
   return (
     <>
       <p className="messages-missing">{sentence}</p>
-      {isTextGone && <p className="messages-text-gone">The text you had not sent is gone too.</p>}
+      {isTextGone && <p className="messages-text-gone">What you had not sent is gone too.</p>}
       <NewChatButton onNewChat={onNewChat} />
     </>
   );

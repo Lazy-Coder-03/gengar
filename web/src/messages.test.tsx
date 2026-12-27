@@ -238,6 +238,72 @@ test('a reply whose end was not saved says so and offers a new chat', () => {
   expect(onNewChat).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  ['failed', 'No reply.'],
+  ['interrupted', 'Cut off when the server restarted.'],
+] as const)('Edit and send again under a failed reply: %s', (status, sentence) => {
+  const onEditAgain = vi.fn();
+  const { container } = renderStatus({ status }, { onEditAgain });
+  const button = screen.getByRole('button', { name: 'Edit and send again' });
+  expect(button.className).toBe('quiet-button messages-button');
+  expect(button.getAttribute('type')).toBe('button');
+  expect(button.previousElementSibling?.textContent).toBe(sentence);
+  expect(container.lastElementChild).toBe(button);
+  fireEvent.click(button);
+  expect(onEditAgain).toHaveBeenCalledTimes(1);
+});
+
+test('no second press for 400 ms', () => {
+  const onEditAgain = vi.fn();
+  renderStatus({ status: 'failed' }, { onEditAgain });
+  const button = screen.getByRole('button', { name: 'Edit and send again' });
+  fireEvent.click(button);
+  wait(399);
+  fireEvent.click(button);
+  expect(onEditAgain).toHaveBeenCalledTimes(1);
+  wait(1);
+  fireEvent.click(button);
+  expect(onEditAgain).toHaveBeenCalledTimes(2);
+});
+
+test.each(['failed', 'interrupted'] as const)('no button without the handler: %s', (status) => {
+  renderStatus({ status });
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+test.each(['running', 'done', 'stopped', 'end-not-saved'] as const)(
+  'a reply that is %s cannot be sent again',
+  (status) => {
+    renderStatus({ status, text: 'So far' }, { onEditAgain: () => {} });
+    expect(screen.queryByRole('button', { name: 'Edit and send again' })).toBeNull();
+  },
+);
+
+test.each([true, false])(
+  'Edit and send again leaves its focus to the message list when it goes: focused %s',
+  (isFocused) => {
+    const list = (onEditAgain?: () => void) => (
+      <StrictMode>
+        <div className="message-list" tabIndex={-1}>
+          <ReplyStatus
+            message={reply({ status: 'failed' })}
+            awaitsFirstWord={false}
+            endsWithStepLine={false}
+            connectionLost={false}
+            onNewChat={() => {}}
+            onEditAgain={onEditAgain}
+          />
+        </div>
+      </StrictMode>
+    );
+    const { container, rerender } = render(list(() => {}));
+    if (isFocused) screen.getByRole('button', { name: 'Edit and send again' }).focus();
+    rerender(list());
+    const focused = isFocused ? container.firstElementChild : document.body;
+    expect(document.activeElement).toBe(focused);
+  },
+);
+
 test('the new chat shows its one sentence', () => {
   const { container } = render(<ChatState state="new" onRetry={() => {}} onNewChat={() => {}} />);
   expect(container.textContent).toBe('The reply keeps going while you are away.');
@@ -309,7 +375,7 @@ test.each([
     <ChatState state={state} isTextGone={true} onRetry={() => {}} onNewChat={() => {}} />,
   );
   const lines = Array.from(container.children, (line) => line.textContent);
-  expect(lines).toEqual([sentence, 'The text you had not sent is gone too.', 'New chat']);
+  expect(lines).toEqual([sentence, 'What you had not sent is gone too.', 'New chat']);
 });
 
 // Each of these buttons leaves the page on its press and would take the focus with it.

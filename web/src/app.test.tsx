@@ -2330,7 +2330,7 @@ test('a deleted chat has no menu and takes no message', async () => {
 
   const list = within(screen.getByRole('group', { name: 'Messages' }));
   expect(list.getByText('This chat was deleted.')).toBeDefined();
-  expect(list.getByText('The text you had not sent is gone too.')).toBeDefined();
+  expect(list.getByText('What you had not sent is gone too.')).toBeDefined();
   expect(statusLine()).toBe('This chat was deleted. The text you had not sent is gone too.');
   expect(title()).toBe('Chat');
   expect(document.title).toBe('Chat – Gengar');
@@ -2378,7 +2378,7 @@ test.each(waysToLeave)(
     api.readChat.mockResolvedValue(missing);
     await goTo('/chats/1');
     expect(screen.getByText('This chat does not exist.')).toBeDefined();
-    expect(screen.queryByText(/The text you had not sent/)).toBeNull();
+    expect(screen.queryByText(/What you had not sent/)).toBeNull();
     expect(field().value).toBe('');
   },
 );

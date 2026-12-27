@@ -49,9 +49,11 @@ type ReplyProps = {
   // Without them no step has an explanation.
   explanations?: StepExplaining;
   onNewChat(): void;
+  // For a failed reply whose message can be put in the box again.
+  onEditAgain?(): void;
 };
 
-export function Reply({ message, chat, explanations, onNewChat }: ReplyProps) {
+export function Reply({ message, chat, explanations, onNewChat, onEditAgain }: ReplyProps) {
   const { text, status } = message;
   const { connectionLost } = chat;
   // The only place where the page asks for the explanation of a step by itself, which can be paid.
@@ -151,6 +153,7 @@ export function Reply({ message, chat, explanations, onNewChat }: ReplyProps) {
         isStepOpen={(stepId) => isStepOpen(lines, stepId)}
         connectionLost={connectionLost}
         onNewChat={onNewChat}
+        onEditAgain={onEditAgain}
       />
       {isLastOfChat && chat.commandRead === 'failed' && (
         <CommandNotLoaded onRetry={chat.retryCommandRead} />

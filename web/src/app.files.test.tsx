@@ -826,3 +826,113 @@ test.each([
   expect(screen.getByText('This chat was deleted.')).toBeDefined();
   expect(document.activeElement).toBe(document.querySelector('.message-list'));
 });
+
+// Sending again after a reply that failed
+
+const NOT_EMPTY = 'The message box is not empty. Send what is in it first, or empty it.';
+
+/** Chat 1, whose reply to a message with these files failed. */
+async function openAfterFailure(...ids: string[]) {
+  const files = ids.map((id) => ({ ...answerFor(id), name: `list-${id}.txt` }));
+  const failed = { id: '9', role: 'assistant', status: 'failed', error: 'The model is busy' };
+  messages['1'] = [
+    message('What do I need?', { id: '8', sendId: 'first', files }),
+    message('', failed as Partial<ChatMessage>),
+  ];
+  api.readFile.mockImplementation(async (id) => ok(new Blob([`the bytes of ${id}`])));
+  await openPage('/chats/1');
+}
+
+function editAgainButton() {
+  return screen.getByRole('button', { name: 'Edit and send again' });
+}
+
+test('Edit and send again puts the message in the box', async () => {
+  await openAfterFailure('4', '5');
+  editAgainButton().focus();
+  fireEvent.click(editAgainButton());
+  // Within the press, or a phone opens no keyboard.
+  expect(document.activeElement).toBe(field());
+  expect(field().value).toBe('What do I need?');
+  expect(rows()).toEqual([
+    ['list-4.txt', 'Getting ready'],
+    ['list-5.txt', 'Getting ready'],
+  ]);
+  expect(statusLine()).toBe('The message is in the box again.');
+  await settleAll();
+  expect(await upload(0).bytes.text()).toBe('the bytes of 4');
+  await upload(0).answer(ok(answerFor('10')));
+  await upload(1).answer(ok(answerFor('11')));
+  expect(statusLine()).toBe('All files are there');
+  expect(sentNames()).toEqual([['list-4.txt', 'list-5.txt']]);
+  expect(api.sendMessage).not.toHaveBeenCalled();
+});
+
+test('it is sent as a new message', async () => {
+  await openAfterFailure('4');
+  await press(editAgainButton());
+  await upload(0).answer(ok(answerFor('10')));
+  await press(sendButton());
+  expect(api.sendMessage).toHaveBeenCalledOnce();
+  const [chatId, text, sendId, , files] = api.sendMessage.mock.calls[0] ?? [];
+  expect([chatId, text, files]).toEqual([
+    '1',
+    'What do I need?',
+    [{ ...answerFor('10'), name: 'list-4.txt' }],
+  ]);
+  expect(sendId).not.toBe('first');
+  // The first one stays with its failure, and only the last message can be sent again.
+  expect(sentNames()).toEqual([['list-4.txt'], ['list-4.txt']]);
+  expect(screen.getByRole('alert').textContent).toBe('No reply. The model is busy.');
+  expect(screen.queryByRole('button', { name: 'Edit and send again' })).toBeNull();
+  expect(field().value).toBe('');
+  act(() => streams['30']?.onFinished({ status: 'failed', error: 'Busy', saved: true }));
+  expect(screen.getAllByRole('button', { name: 'Edit and send again' })).toHaveLength(1);
+});
+
+test('with something in the box the press only tells', async () => {
+  await openAfterFailure('4');
+  write('And for two?');
+  editAgainButton().focus();
+  await press(editAgainButton());
+  expect(noticeText()).toBe(NOT_EMPTY);
+  expect(notice()?.dataset.tone).toBe('plain');
+  expect(field().value).toBe('And for two?');
+  expect(rows()).toEqual([]);
+  expect(statusLine()).toBe('');
+  expect(document.activeElement).toBe(editAgainButton());
+  expect(api.readFile).not.toHaveBeenCalled();
+  write('');
+  expect(notice()).toBeNull();
+});
+
+test('why the press only tells comes before every other notice', async () => {
+  const choice = { model: 'opus', effort: 'high' };
+  const tried = { text: 'And for two?', sendId: 'tried', choice };
+  localStorage.setItem('gengar.draft.1', JSON.stringify(tried));
+  await openAfterFailure();
+  await press(screen.getByRole('button', { name: /^Model and effort/ }));
+  await waitForPresses();
+  await press(screen.getByRole('radio', { name: 'Haiku' }));
+  await waitForPresses();
+  expect(noticeText()).toMatch(/^This message goes again with Opus/);
+  await press(editAgainButton());
+  expect(noticeText()).toBe(NOT_EMPTY);
+  await choose('1.txt', '2.txt', '3.txt', '4.txt', '5.txt', '6.txt');
+  expect(noticeText()).toBe('1 not added. A message takes 5 files.');
+  await waitForPresses();
+  await press(editAgainButton());
+  expect(noticeText()).toBe(NOT_EMPTY);
+});
+
+test('a message put back twice is told twice', async () => {
+  await openAfterFailure();
+  await press(editAgainButton());
+  write('');
+  await choose('1.txt');
+  await press(screen.getByRole('button', { name: 'Remove file 1, 1.txt' }));
+  expect(statusLine()).toBe('1.txt removed');
+  await waitForPresses();
+  await press(editAgainButton());
+  expect(statusLine()).toBe('The message is in the box again.');
+});

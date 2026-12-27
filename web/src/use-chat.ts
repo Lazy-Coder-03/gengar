@@ -43,7 +43,7 @@ import type { Uploads } from './uploads.ts';
 
 const NEW_CHAT = 'new';
 const LONGEST_TEXT = 100_000;
-const MOST_FILES = 5;
+export const MOST_FILES = 5; // in one message
 const LOAD_AGAIN_MILLISECONDS = 3_000;
 // After a read that still shows a command as waiting although the answer to its decision was lost.
 const LOOK_AGAIN_MILLISECONDS = [3_000, 10_000, 30_000];
@@ -67,6 +67,12 @@ const FILES_UP_AGAIN =
   'Not sent: the server no longer had these files as they were. They are on their way again.';
 const FILES_HELD_ELSEWHERE =
   'Not sent: a file here was already sent in another chat. To send it here as well, remove the files and choose them again.';
+export const IN_BOX_AGAIN = 'The message is in the box again.';
+/** Answers a press on a button that stands in the chat. */
+export const BOX_NOT_EMPTY: Notice = {
+  text: 'The message box is not empty. Send what is in it first, or empty it.',
+  tone: 'plain',
+};
 const DELETED = 'This chat was deleted.';
 const MISSING = 'This chat does not exist.';
 const TEXT_GONE = 'The text you had not sent is gone too.';
@@ -286,15 +292,17 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     chatKey: visit.chatKey,
     canSend: canSend(screen),
     blocksSend: whyFilesWait(screen.files) !== undefined,
+    canEditAgain: messageToEditAgain(screen) !== undefined,
     isGone: isGone(screen),
     isActUnknown: screen.unknownAct !== undefined,
-    notice: tooLongNotice(screen.text) ?? unknownActNotice(screen) ?? screen.notice,
+    notice: noticeToShow(screen),
     sentCount,
     setText: visit.setText,
     addFiles: visit.addFiles,
     removeFile: visit.removeFile,
     tryFileAgain: visit.tryFileAgain,
     tellWhyNotSent: visit.tellWhyNotSent,
+    editAgain: visit.editAgain,
     send: visit.send,
     stop: visit.stop,
     refuseAct: visit.refuseAct,
@@ -681,8 +689,11 @@ function createChatVisit(
     });
   }
 
-  /** A visit that was left is not told when its chat goes, so it looks before it writes. */
-  function isGoneByNow() {
+  /**
+   * A visit that was left is not told when its chat goes, so it looks before it writes. Answers
+   * whether the chat is gone.
+   */
+  function takeInIfGone() {
     if (goneChats.has(draftKey)) handleChatGone(draftKey);
     return isGone(screen);
   }
@@ -952,7 +963,7 @@ function createChatVisit(
     change({ phase: 'sending', notice: undefined, announcement: '' });
     const answer: Answer<string | undefined> =
       name === 'clear' ? await api.clearChat(chatId) : await api.compactChat(chatId);
-    if (isGoneByNow()) return;
+    if (takeInIfGone()) return;
     if (!answer.ok && isChatGone(answer.failure)) {
       handleChatGone(chatId);
       return;
@@ -1366,7 +1377,7 @@ function createChatVisit(
 
   function setText(text: string) {
     // The box is empty while its text stands in the chat, and the draft still holds that text.
-    if (screen.phase === 'sending' || isGoneByNow()) return;
+    if (screen.phase === 'sending' || takeInIfGone()) return;
     saveDraft(asTried({ text, files: draft.files, chatId: draft.chatId }));
     change({ text, notice: undefined });
   }
@@ -1567,7 +1578,7 @@ function createChatVisit(
   // The files in the box
 
   function addFiles(files: File[]): { added: number; notAdded: number } {
-    if (!uploads || isGoneByNow()) return { added: 0, notAdded: files.length };
+    if (!uploads || takeInIfGone()) return { added: 0, notAdded: files.length };
     const result = uploads.add(draftKey, files, MOST_FILES - screen.files.length);
     if (result.added > 0) change({ notice: undefined });
     return result;
@@ -1612,11 +1623,15 @@ function createChatVisit(
   }
 
   /**
-   * Uploads anew what is gone of the refused files, and gives the notice that tells it, or that all
-   * are held elsewhere. Nothing when the message no longer stands in the box with these files: a
+   * Uploads anew what is gone of the refused files. Gives the notice that tells it, or that all are
+   * held elsewhere. Nothing when the message no longer stands in the box with these files: a
    * message of this chat holds one, or another tab has uploaded them.
    */
-  function uploadAgain(sendId: string, refused: SentFile[], gone: SentFile[]): Notice | undefined {
+  function answerRefusedFiles(
+    sendId: string,
+    refused: SentFile[],
+    gone: SentFile[],
+  ): Notice | undefined {
     const parts = [draft, ...(draft.parts ?? [])];
     const inBox = parts.find((part) => part.sendId === sendId)?.files ?? [];
     const isInBox = ({ id }: SentFile) => inBox.some((file) => file.id === id);
@@ -1634,6 +1649,48 @@ function createChatVisit(
     if (text === undefined) return;
     filesWaitNotice = { text, tone: 'plain' };
     change({ notice: filesWaitNotice });
+  }
+
+  /**
+   * Puts the message whose reply failed in the empty box, as a new one whose files go up again. With
+   * something in the box it only tells. Answers whether the message is in the box.
+   */
+  function editAgain(): boolean {
+    const message = takeInIfGone() ? undefined : messageToEditAgain(screen);
+    if (!message) return false;
+    takeUnheardDraftOver();
+    if (!isBoxEmpty()) {
+      change({ notice: BOX_NOT_EMPTY });
+      return false;
+    }
+    settleInNewChat(message);
+    saveDraft(asTried({ text: message.text, chatId: draft.chatId }));
+    // A sent file belongs to its message for good.
+    uploads?.addAgain(draftKey, message.files, false);
+    change({ text: draft.text, notice: undefined, announcement: IN_BOX_AGAIN });
+    return true;
+  }
+
+  /** What another tab put in the box, when the browser did not tell yet. */
+  function takeUnheardDraftOver() {
+    uploads?.look(draftKey);
+    const stored = drafts.read(draftKey);
+    if (isBoxEmpty() && hasSomethingToSend(stored)) takeDraftOver(stored);
+  }
+
+  function isBoxEmpty() {
+    return screen.text.trim() === '' && screen.files.length === 0;
+  }
+
+  /**
+   * The new chat may still hold a message that arrived here. Left there, the first try would take the
+   * same words out of this box after a reload.
+   */
+  function settleInNewChat({ key, text, files }: ShownMessage) {
+    if (drafts.read(NEW_CHAT).chatId !== draftKey) return;
+    const tried = { text, sendId: key, files };
+    forgetStored(NEW_CHAT, { sendIds: new Set([key]), files, tried: [tried] });
+    drafts.forgetTriedText(key);
   }
 
   /**
@@ -1668,7 +1725,7 @@ function createChatVisit(
 
   /** `given` is what is chosen now. A message that may have arrived keeps what it was tried with. */
   async function send(given: Choice) {
-    if (isGoneByNow() || !canSend(screen)) return;
+    if (takeInIfGone() || !canSend(screen)) return;
     const stored = drafts.read(draftKey);
     if (isChangedElsewhere(stored)) {
       takeDraftOver(stored);
@@ -1777,7 +1834,7 @@ function createChatVisit(
 
   /** During any request of a send its chat can turn out gone, or be deleted here. */
   function isSendOver(thisSend: number) {
-    return isGoneByNow() || droppedSends.has(thisSend);
+    return takeInIfGone() || droppedSends.has(thisSend);
   }
 
   /** The message stands in the chat from the press. The draft keeps it until the server has it. */
@@ -1958,7 +2015,7 @@ function createChatVisit(
         // No load follows here that would take out the files another message holds.
         const filesInChat = answer.value.flatMap(({ files }) => files);
         forgetArrived(takeArrived(sendIdsOf(answer.value), filesInChat));
-        uploadAgain(sendId, refused, gone);
+        answerRefusedFiles(sendId, refused, gone);
       }
       return hasArrived;
     }
@@ -1974,10 +2031,12 @@ function createChatVisit(
       handleNotLoaded(answer.failure);
     }
     if (hasArrived || holdsNothing(draft)) return hasArrived;
-    const filesNotice = refused && gone && uploadAgain(sendId, refused, gone);
-    if (filesNotice) {
-      change({ notice: filesNotice });
-      return false;
+    if (refused && gone) {
+      const filesNotice = answerRefusedFiles(sendId, refused, gone);
+      if (filesNotice) {
+        change({ notice: filesNotice });
+        return false;
+      }
     }
     const isReplyRunning = runningReplyId !== undefined;
     change({ notice: isReplyRunning ? { text: REPLY_RUNNING } : notice });
@@ -1997,6 +2056,7 @@ function createChatVisit(
     removeFile,
     tryFileAgain,
     tellWhyNotSent,
+    editAgain,
     send,
     stop,
     refuseAct,
@@ -2080,6 +2140,21 @@ function canSend(screen: Screen) {
   if (unknownAct) return false;
   if (whyFilesWait(files) !== undefined || charactersTooMany(text) > 0) return false;
   return phase === 'idle' && (text.trim() !== '' || files.length > 0);
+}
+
+/** The last one of the chat, when its reply failed or was cut off and nothing runs. */
+function messageToEditAgain({ phase, unknownAct, messages }: Screen): ShownMessage | undefined {
+  // An act that is not known to be done may be a compaction that runs.
+  if (phase !== 'idle' || unknownAct) return undefined;
+  const [message, reply] = messages.slice(-2);
+  const hasFailed = reply?.status === 'failed' || reply?.status === 'interrupted';
+  return hasFailed && message?.role === 'user' ? message : undefined;
+}
+
+function noticeToShow(screen: Screen): Notice | undefined {
+  // It answers a press, and goes with the next change of the box.
+  if (screen.notice === BOX_NOT_EMPTY) return BOX_NOT_EMPTY;
+  return tooLongNotice(screen.text) ?? unknownActNotice(screen) ?? screen.notice;
 }
 
 // The server counts characters, of which an emoji is one with a length of two.

@@ -139,3 +139,9 @@ test('a failure is in the danger colour, and its sentence wraps beside the mark'
 test('a failure with nothing above it starts where the other states do', () => {
   expect(declared('.messages-failure:first-child')).toContain('margin-top: 0;');
 });
+
+test('a button stands 8 px under its sentence, and is no wider than its words', () => {
+  expect(declared('.messages-button')).toBe(
+    ' align-self: flex-start; margin-top: var(--space-8); ',
+  );
+});
