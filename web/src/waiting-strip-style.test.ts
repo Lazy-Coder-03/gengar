@@ -8,6 +8,7 @@ const stylesheet = readFileSync(join(import.meta.dirname, 'waiting-strip.css'), 
   .replace(/\s+/g, ' ');
 
 const STRIP = '.waiting-strip[data-shown="true"]';
+const FLOATS = '.waiting-strip[data-floats="true"]';
 
 // What the first rule written with exactly this selector declares.
 function declared(selector: string): string {
@@ -43,11 +44,22 @@ test('the room of Go to latest is kept while it is hidden', () => {
 });
 
 test('nothing of the strip moves or fades', () => {
-  expect(stylesheet).not.toMatch(/transition|animation|@keyframes/);
+  expect(stylesheet).not.toMatch(/transition: (?!none)|animation|@keyframes/);
+});
+
+test('without the strip Show waiting command floats, and Go to latest goes at once', () => {
+  const floating = declared(`${FLOATS} .waiting-strip-show`);
+  expect(floating).toContain('position: absolute;');
+  expect(floating).toContain('bottom: var(--space-4);');
+  expect(floating).toContain('left: 50%;');
+  expect(floating).toContain('max-width: calc(100% - 2 * var(--space-16));');
+  expect(declared(`${FLOATS} .message-list-latest.quiet-button`)).toContain('transition: none;');
 });
 
 test('without a waiting command the strip has no look and takes no room', () => {
   const selectors = [...stylesheet.matchAll(/([^{}]+)\{/g)].map(([, selector]) => selector?.trim());
-  expect(selectors).toHaveLength(4);
-  for (const selector of selectors) expect(selector?.startsWith(STRIP)).toBe(true);
+  expect(selectors).toHaveLength(6);
+  for (const selector of selectors) {
+    expect([STRIP, FLOATS].some((shown) => selector?.startsWith(shown))).toBe(true);
+  }
 });

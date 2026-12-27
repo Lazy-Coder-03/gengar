@@ -1,5 +1,5 @@
-/* Above the message box while a command waits. Without one this holds only "Go to latest", which
-   then floats over the end of the list and takes no room here. */
+/* Above the message box while a command waits. Without one, or without room for the strip, one of the
+   two buttons at most floats over the end of the list and takes no room here. */
 .waiting-strip[data-shown="true"] {
   flex: none;
   padding: var(--space-8) 0;
@@ -25,4 +25,19 @@
   position: static;
   margin-left: auto;
   transform: none;
+}
+
+/* Where "Go to latest" floats otherwise. With large text its words wrap. */
+.waiting-strip[data-floats="true"] .waiting-strip-show {
+  position: absolute;
+  bottom: var(--space-4);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--space-16));
+  transform: translateX(-50%);
+}
+
+/* It goes at once, or both would be there while it fades. */
+.waiting-strip[data-floats="true"] .message-list-latest.quiet-button {
+  transition: none;
 }

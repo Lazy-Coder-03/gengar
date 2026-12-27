@@ -31,18 +31,24 @@ function isApart(one: number, other: number) {
   return Math.abs(one - other) >= MOVED_AT_LEAST_PIXELS;
 }
 
+// What can lie over the last messages: "Go to latest", or in a low view "Show waiting command". While
+// the strip holds them they cover no message.
+const FLOATS_OVER_LIST = '.message-list-latest, .waiting-strip-show';
+
 // What lies over a part of the button. The foot of the list stands above the strip for waiting commands
 // and the message box, so it tells of both.
 function coversOf(button: HTMLElement) {
   const { bottom } = button.getBoundingClientRect();
   const foot = button.closest('.message-list')?.getBoundingClientRect().bottom ?? bottom;
-  const latest = findGoToLatest(button);
-  const latestPlace = latest?.getBoundingClientRect();
+  const floating = button.closest('.message-list-area')?.querySelectorAll(FLOATS_OVER_LIST) ?? [];
   return {
     foot,
     isCutByFoot: bottom - foot >= MOVED_AT_LEAST_PIXELS,
-    latestTop: latestPlace?.top ?? 0,
-    isUnderLatest: latest?.dataset.shown === 'true' && isUnder(button, latest),
+    above: [...floating]
+      // "Go to latest" takes every tap until it has faded out.
+      .filter((cover) => getComputedStyle(cover).visibility === 'visible')
+      .filter((cover) => isUnder(button, cover))
+      .map((cover) => ({ cover, top: cover.getBoundingClientRect().top })),
   };
 }
 
@@ -52,7 +58,9 @@ type Covers = ReturnType<typeof coversOf>;
 // one was not uncovered by the page.
 function wasUncovered(before: Covers, now: Covers) {
   if (before.isCutByFoot && now.foot - before.foot >= MOVED_AT_LEAST_PIXELS) return true;
-  return before.isUnderLatest && isApart(now.latestTop, before.latestTop);
+  return before.above.some(({ cover, top }) => {
+    return !cover.isConnected || isApart(cover.getBoundingClientRect().top, top);
+  });
 }
 
 // More than half of the button is above or below what the list shows.
@@ -148,7 +156,7 @@ function findGoToLatest(button: HTMLElement) {
 }
 
 // The part of the button below the foot of the list does not count as under the cover.
-function isUnder(button: HTMLElement, cover: HTMLElement) {
+function isUnder(button: HTMLElement, cover: Element) {
   const below = button.getBoundingClientRect();
   const above = cover.getBoundingClientRect();
   const foot = button.closest('.message-list')?.getBoundingClientRect().bottom ?? below.bottom;
@@ -158,8 +166,7 @@ function isUnder(button: HTMLElement, cover: HTMLElement) {
 }
 
 // Calls `restart` when "Go to latest" hides that lay over the button, until the signal, and
-// `lookAtCovers` whenever it shows or hides. It floats over the last messages, unless the strip for
-// waiting commands holds it.
+// `lookAtCovers` whenever it shows or hides, or "Show waiting command" beside it comes or goes.
 function followGoToLatest(
   button: HTMLElement,
   signal: AbortSignal,
@@ -176,7 +183,11 @@ function followGoToLatest(
     handleGone();
     lookAtCovers();
   });
-  observer.observe(latest, { attributeFilter: ['data-shown'] });
+  observer.observe(latest.parentElement ?? latest, {
+    attributeFilter: ['data-shown'],
+    childList: true,
+    subtree: true,
+  });
   // It takes every tap until it has faded out, and the owner can scroll a button under it meanwhile.
   latest.addEventListener('transitionend', handleGone, { signal });
   signal.addEventListener('abort', () => observer.disconnect());

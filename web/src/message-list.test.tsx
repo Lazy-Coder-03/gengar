@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { type ReactNode, StrictMode, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
 import { MessageList } from './message-list.tsx';
@@ -15,6 +15,8 @@ let viewHeight = 0;
 let contentsHeight = 0;
 // The height that the list and the strip share. Without it the list is as high as `viewHeight`.
 let areaHeight: number | undefined;
+// What the stylesheet keeps free at the end in a low view while a command waits.
+let buttonRoom = 0;
 // How far past the end a browser reports the position while it bounces.
 let bounce = 0;
 // The browser keeps the position in whole pixels.
@@ -53,7 +55,9 @@ class FakeResizeObserver {
 /** The height of the contents with the room that is kept at their end. */
 function shownHeight() {
   const contents = document.querySelector<HTMLElement>('.message-list-contents');
-  return Math.max(contentsHeight, Number.parseFloat(contents?.style.minHeight || '0'));
+  const room = document.querySelector('.message-list-area[data-has-button-room="true"]');
+  const height = contentsHeight + (room ? buttonRoom : 0);
+  return Math.max(height, Number.parseFloat(contents?.style.minHeight || '0'));
 }
 
 const STRIP_HEIGHT = 60;
@@ -66,6 +70,7 @@ function listHeight() {
 
 beforeEach(() => {
   areaHeight = undefined;
+  buttonRoom = 0;
   viewHeight = 400;
   viewWidth = 390;
   explanationTop = 0;
@@ -139,6 +144,9 @@ beforeEach(() => {
     }
     if (this.matches('.reply-card')) {
       return new DOMRect(4, contentsTop + Number(this.dataset.top), 382, 300);
+    }
+    if (this.matches('.reply-card .decision-buttons-row')) {
+      return new DOMRect(16, contentsTop + Number(this.dataset.top), 358, 48);
     }
     return new DOMRect(16, contentsTop + buttonsTop, 104, 48);
   });
@@ -220,6 +228,8 @@ type Shown = {
   runs?: boolean;
   // The waiting commands of the chat, each with the place of its card in the contents.
   waiting?: Record<string, number>;
+  // Those cards have Deny and Allow, which end 52 px above the foot of the frame.
+  hasRow?: boolean;
 };
 
 function view(shown: Shown) {
@@ -241,7 +251,9 @@ function view(shown: Shown) {
           {waiting.map(([id, top]) => (
             <div key={id} className="reply-card" data-top={top}>
               {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for form controls */}
-              <div data-command-id={id} role="group" aria-label={`Command ${id}`} tabIndex={-1} />
+              <div data-command-id={id} role="group" aria-label={`Command ${id}`} tabIndex={-1}>
+                {shown.hasRow && <div className="decision-buttons-row" data-top={top + 200} />}
+              </div>
             </div>
           ))}
           {canOpen && <OpenedParts />}
@@ -2327,6 +2339,123 @@ describe('a list in a low area', () => {
     rerender(view({ ...waits, chatKey: '2', sentTops: [100, 300] }));
     expect(keptHeight()).toBe('');
     expect(list().scrollTop).toBe(300);
+  });
+
+  const waitsFarAbove: Shown = { waiting: { '5': 100 } };
+  const floating = () => screen.queryByRole('button', { name: 'Show waiting command' });
+
+  test('one of the two buttons floats, at the end the way to a command out of sight', () => {
+    areaHeight = 150;
+    openAtEnd(waitsFarAbove);
+    expect([strip(), floating() !== null, latestShows()]).toEqual([null, true, false]);
+    expect(list().scrollTop).toBe(850);
+    ownerScrollsTo(780);
+    expect([floating(), latestShows()]).toEqual([null, true]);
+    ownerScrollsTo(end());
+    expect([floating() !== null, latestShows()]).toEqual([true, false]);
+    // The card ends at 400.
+    contentsHeight = 545;
+    lastMessageBottom = 521;
+    resize();
+    expect([list().scrollTop, floating(), latestShows()]).toEqual([395, null, false]);
+  });
+
+  test('the empty foot of a card is no card in sight, the last of its buttons is', () => {
+    areaHeight = 150;
+    // The card ends at 400, its buttons at 348.
+    contentsHeight = 498;
+    lastMessageBottom = 474;
+    openAtEnd({ ...waitsFarAbove, hasRow: true });
+    expect([list().scrollTop, floating() !== null]).toEqual([348, true]);
+    ownerScrollsTo(347);
+    expect(floating()).toBeNull();
+  });
+
+  test('the button also floats for a card just below what a list near its end shows', () => {
+    areaHeight = 150;
+    openAtEnd({ waiting: { '5': 945 } });
+    expect(floating()).toBeNull();
+    ownerScrollsTo(790);
+    expect([floating() !== null, latestShows()]).toEqual([true, false]);
+  });
+
+  describe('the room for the floating button', () => {
+    beforeEach(() => {
+      areaHeight = 150;
+      buttonRoom = 80;
+      const style = document.createElement('style');
+      style.textContent =
+        '[data-has-button-room="true"] .message-list-contents { padding-bottom: 80px }';
+      document.head.append(style);
+      onTestFinished(() => style.remove());
+    });
+
+    test('takes nothing from the room that step lines give back', () => {
+      openAtEnd({ ...waitsFarAbove, runs: true });
+      resize();
+      contentsHeight -= 30;
+      lastMessageBottom -= 30;
+      resize();
+      expect(list().scrollTop).toBe(930);
+    });
+
+    test('stays while the button comes and goes', () => {
+      openAtEnd(waitsFarAbove);
+      expect([list().scrollTop, floating() !== null]).toEqual([930, true]);
+      ownerScrollsTo(800);
+      expect([end(), list().scrollTop, floating()]).toEqual([930, 800, null]);
+    });
+
+    test.each([
+      ['at its end follows it', 0, 850, 930],
+      ['30 px above its end keeps its place', 30, 900, 900],
+      ['further up keeps its place', 200, 730, 730],
+    ])('goes and comes with the waiting command: a list %s', (_, above, without, again) => {
+      const { rerender } = openAtEnd(waitsFarAbove);
+      ownerScrollsTo(end() - above);
+      rerender(view({}));
+      resize();
+      expect(list().scrollTop).toBe(without);
+      rerender(view({ ...waitsFarAbove, canDecide: true }));
+      resize();
+      expect(list().scrollTop).toBe(again);
+    });
+  });
+
+  test('a double tap on the floating button does not lead straight back', () => {
+    areaHeight = 150;
+    openAtEnd({ ...waitsFarAbove, canDecide: true });
+    wait(399);
+    fireEvent.click(showWaiting());
+    expect(focusedCommand()).toBeUndefined();
+    wait(1);
+    fireEvent.click(showWaiting());
+    // Before the browser tells of the scroll.
+    expect([focusedCommand(), floating(), latestShows()]).toEqual(['5', null, true]);
+    wait(399);
+    fireEvent.click(latest());
+    expect(list().scrollTop).toBe(84);
+    wait(1);
+    fireEvent.click(latest());
+    expect([list().scrollTop, floating() !== null, latestShows()]).toEqual([850, true, false]);
+    wait(399);
+    fireEvent.click(showWaiting());
+    expect(list().scrollTop).toBe(850);
+  });
+
+  test('the floating button hands its focus to the list, and keeps it in the strip', () => {
+    areaHeight = 150;
+    openAtEnd(waitsFarAbove);
+    showWaiting().focus();
+    areaHeight = 400;
+    tellOfSize();
+    expect(strip()).not.toBeNull();
+    expect(document.activeElement).toBe(showWaiting());
+    areaHeight = 150;
+    tellOfSize();
+    expect(document.activeElement).toBe(showWaiting());
+    ownerScrollsTo(700);
+    expect(document.activeElement).toBe(list());
   });
 
   // The browser tells of the new height, or the chat is drawn first, as with text in the message box.

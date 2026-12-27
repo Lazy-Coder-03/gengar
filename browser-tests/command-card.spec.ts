@@ -656,6 +656,74 @@ test('a tap meant for the strip that goes decides nothing', async ({ page }) => 
   await expect.poll(() => server.decisions).toEqual([{ decision: 'allow' }]);
 });
 
+for (const { width, height, isTextDoubled } of [
+  { width: 390, height: 310, isTextDoubled: false },
+  { width: 390, height: 508, isTextDoubled: true },
+  { width: 320, height: 508, isTextDoubled: true },
+]) {
+  const name = `${width} by ${height}${isTextDoubled ? ' with doubled text' : ''}`;
+  test(`a low view tells at its end of a command far above: ${name}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.clock.install();
+    const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+    server.textAfter = LONG_TEXT;
+    await page.goto(CHAT);
+    await expect(waitingCard(page)).toBeAttached();
+    if (isTextDoubled) await doubleText(page);
+    await expect(strip(page)).toHaveCount(0);
+    await scrollUpFromEnd(page, 300);
+    await expect(latest(page)).toBeVisible();
+    await expect(showWaiting(page)).toHaveCount(0);
+    const listPlace = await placeOf(messageList(page));
+
+    await scrollUpFromEnd(page, 0);
+    await expect(showWaiting(page)).toBeInViewport({ ratio: 1 });
+    // Also not while it would fade.
+    expect(await latest(page).evaluate((button) => getComputedStyle(button).visibility)).toBe(
+      'hidden',
+    );
+    expect(await placeOf(messageList(page))).toEqual(listPlace);
+    const button = await showWaiting(page).boundingBox();
+    if (!button) throw new Error('Show waiting command is not drawn');
+    expect(button.x).toBeGreaterThanOrEqual(0);
+    expect(button.x + button.width).toBeLessThanOrEqual(width);
+    expect(button.y + button.height).toBeLessThanOrEqual(listPlace.bottom);
+
+    const lastLine = page.locator('.reply-markdown p').last();
+    const endPlace = await placeOf(lastLine);
+    expect(endPlace.bottom).toBeLessThanOrEqual(button.y);
+    // The owner scrolls the button away, and nothing moves but by that.
+    await messageList(page).evaluate((list) => {
+      list.scrollTop -= 70;
+    });
+    await expect(showWaiting(page)).toHaveCount(0);
+    await expect(latest(page)).toBeVisible();
+    expect((await placeOf(lastLine)).bottom).toBe(endPlace.bottom + 70);
+    await scrollUpFromEnd(page, 0);
+    await expect(showWaiting(page)).toBeVisible();
+    expect(await placeOf(lastLine)).toEqual(endPlace);
+
+    // A double tap: Go to latest comes under the second one.
+    const tapThere = () =>
+      page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+    await page.clock.runFor(400);
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+    await tapThere();
+    await expect(waitingCard(page)).toBeFocused();
+    await expect(showWaiting(page)).toHaveCount(0);
+    await expect(latest(page)).toBeVisible();
+    const card = await placeOf(waitingCard(page));
+    await tapThere();
+    await page.clock.runFor(300);
+    expect(await placeOf(waitingCard(page))).toEqual(card);
+    await expect(waitingCard(page)).toBeInViewport();
+    await page.clock.runFor(100);
+    await tapThere();
+    await expect(showWaiting(page)).toBeVisible();
+    expect(server.decisions).toEqual([]);
+  });
+}
+
 /** How often the strip came or went from now on. */
 async function countStripChanges(page: Page) {
   await page.evaluate(() => {

@@ -51,6 +51,8 @@ type Position = {
   keptAtWidth: number;
   // Whether the strip for waiting commands took its height from the view at the last render.
   hasStrip: boolean;
+  // Whether the contents had room at their end for the floating button then.
+  hasButtonRoom: boolean;
   // The page put a list that does not follow where it stands, and the owner has not scrolled since.
   // It keeps that place in a view that grows, and does not begin to follow.
   wasPutInPlace: boolean;
@@ -73,6 +75,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     seenViewHeight: 0,
     keptAtWidth: 0,
     hasStrip: false,
+    hasButtonRoom: false,
     wasPutInPlace: false,
   };
 }
@@ -348,8 +351,10 @@ function isRunning(contents: HTMLElement) {
   return contents.querySelector('.reply-steps[data-running]') !== null;
 }
 
+// The padding is no kept room. In a low view it can be half as high as the list.
 function roomBelowMessages(contents: HTMLElement) {
-  const { bottom } = contents.getBoundingClientRect();
+  const padding = Number.parseFloat(getComputedStyle(contents).paddingBottom || '0');
+  const bottom = contents.getBoundingClientRect().bottom - padding;
   return bottom - (contents.lastElementChild?.getBoundingClientRect().bottom ?? bottom);
 }
 
@@ -454,8 +459,34 @@ function keepPlaceUnder(
   position.movedItselfTo = position.lastScrollTop;
 }
 
+function waitingCardsOf(list: HTMLElement) {
+  return [...list.querySelectorAll<HTMLElement>('[data-command-id]')];
+}
+
+function frameOf(card: HTMLElement) {
+  return card.closest('.reply-card') ?? card;
+}
+
 function isAwayFromEnd(list: HTMLElement, position: Position) {
   return !position.isFollowing && pixelsBelow(list) > AT_END_PIXELS;
+}
+
+// The empty foot of the card, under Deny and Allow, tells nobody that a command waits.
+function isInSight(card: HTMLElement, list: HTMLElement) {
+  const view = list.getBoundingClientRect();
+  const frame = frameOf(card);
+  const { top } = frame.getBoundingClientRect();
+  const lastPart = card.querySelector('.decision-buttons-row') ?? frame;
+  const { bottom } = lastPart.getBoundingClientRect();
+  return bottom > view.top && top < view.bottom;
+}
+
+// Which button leads to what is out of sight. In a low view only this one floats over the list.
+function wayOutOf(list: HTMLElement, position: Position) {
+  if (isAwayFromEnd(list, position)) return 'to latest';
+  const cards = waitingCardsOf(list);
+  if (cards.length === 0 || cards.some((card) => isInSight(card, list))) return 'none';
+  return 'to waiting command';
 }
 
 // The height of the area does not change with the strip, so the strip cannot switch to and fro.
@@ -478,12 +509,14 @@ export function MessageList(props: MessageListProps) {
   const [isLow, setIsLow] = useState(false);
   const hasWaiting = waitingCommandIds.length > 0;
   const hasStrip = hasWaiting && !isLow;
+  // Also while the button is not there, so its coming and going moves nothing.
+  const hasButtonRoom = hasWaiting && isLow;
   const areaRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const contentsRef = useRef<HTMLDivElement>(null);
   const positionRef = useRef(unopened(chatKey, sentCount));
   const lastShownCommandId = useRef('');
-  const [isAway, setIsAway] = useState(false);
+  const [wayOut, setWayOut] = useState<ReturnType<typeof wayOutOf>>('none');
 
   // After every render and before the browser paints, as the messages may just have arrived.
   useLayoutEffect(() => {
@@ -504,11 +537,12 @@ export function MessageList(props: MessageListProps) {
     }
     const position = positionRef.current;
     if (contentsRef.current) {
-      const hasStripChanged = position.isOpened && hasStrip !== position.hasStrip;
-      if (hasStripChanged) keepPlace(list, contentsRef.current, position);
+      const hasChanged = hasStrip !== position.hasStrip || hasButtonRoom !== position.hasButtonRoom;
+      if (position.isOpened && hasChanged) keepPlace(list, contentsRef.current, position);
       else keepPlaceInGrownView(list, contentsRef.current, position);
     }
     position.hasStrip = hasStrip;
+    position.hasButtonRoom = hasButtonRoom;
     if (sentCount > position.sentCount) {
       position.isOpened = true;
       // What was sent stands where the room was.
@@ -522,7 +556,7 @@ export function MessageList(props: MessageListProps) {
     }
     position.sentCount = sentCount;
     if (contentsRef.current) keepRoomAtEnd(list, contentsRef.current, position);
-    setIsAway(isAwayFromEnd(list, position));
+    setWayOut(wayOutOf(list, position));
   });
 
   // Before the browser paints, and before the list is moved for its new height.
@@ -552,7 +586,7 @@ export function MessageList(props: MessageListProps) {
       if (position.isFollowing && hasNewSize(list, position)) followNewSize(list, position);
       rememberSize(list, position);
       keepRoomAtEnd(list, contents, position);
-      setIsAway(isAwayFromEnd(list, position));
+      setWayOut(wayOutOf(list, position));
     });
     observer.observe(list);
     observer.observe(contents);
@@ -571,7 +605,7 @@ export function MessageList(props: MessageListProps) {
       // A hidden page is not told that its view grew.
       if (contentsRef.current) keepPlaceInGrownView(list, contentsRef.current, positionRef.current);
       change(list, positionRef.current);
-      setIsAway(isAwayFromEnd(list, positionRef.current));
+      setWayOut(wayOutOf(list, positionRef.current));
     };
     followOwner(list, signal, {
       hold: (pointer) => update((_, position) => hold(list, position, pointer)),
@@ -633,7 +667,7 @@ export function MessageList(props: MessageListProps) {
     if (contentsRef.current && !position.isFollowing && !isOwn) {
       giveRoomBack(list, contentsRef.current, position);
     }
-    setIsAway(isAwayFromEnd(list, position));
+    setWayOut(wayOutOf(list, position));
   }
 
   function goToLatest(event: MouseEvent) {
@@ -643,7 +677,7 @@ export function MessageList(props: MessageListProps) {
     // focus in the message box, where it keeps the keyboard open.
     if (document.activeElement === event.currentTarget) list.focus();
     goToEnd(list, positionRef.current);
-    setIsAway(false);
+    setWayOut(wayOutOf(list, positionRef.current));
   }
 
   function showWaitingCommand() {
@@ -652,17 +686,20 @@ export function MessageList(props: MessageListProps) {
     // One that no longer waits, or was the last, is followed by the first.
     const next = waitingCommandIds.indexOf(lastShownCommandId.current) + 1;
     const id = waitingCommandIds[next] ?? waitingCommandIds[0];
-    const cards = [...list.querySelectorAll<HTMLElement>('[data-command-id]')];
-    const card = cards.find(({ dataset }) => dataset.commandId === id);
+    const card = waitingCardsOf(list).find(({ dataset }) => dataset.commandId === id);
     if (!id || !card) return;
     lastShownCommandId.current = id;
-    placeAtTop(card.closest('.reply-card') ?? card, list, positionRef.current);
+    placeAtTop(frameOf(card), list, positionRef.current);
     // The ring answers a tap too, also when nothing has moved.
     card.focus({ preventScroll: true, focusVisible: true });
+    // A second tap can come before the browser tells of the scroll.
+    setWayOut(wayOutOf(list, positionRef.current));
   }
 
+  const placeWithoutStrip = wayOut === 'to waiting command' ? 'floating' : 'nowhere';
+
   return (
-    <div ref={areaRef} className="message-list-area">
+    <div ref={areaRef} className="message-list-area" data-has-button-room={hasButtonRoom}>
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for form controls */}
       <div
         ref={listRef}
@@ -679,8 +716,8 @@ export function MessageList(props: MessageListProps) {
         </div>
       </div>
       <WaitingStrip
-        isShown={hasStrip}
-        isAway={isAway}
+        place={hasStrip ? 'strip' : placeWithoutStrip}
+        isAway={wayOut === 'to latest'}
         onShowWaiting={showWaitingCommand}
         onGoToLatest={goToLatest}
       />

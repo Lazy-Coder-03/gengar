@@ -57,6 +57,12 @@
   animation: none;
 }
 
+/* In a low view while a command waits: the last line stands 12 px above a floating button, also one
+   whose words take two lines. */
+.message-list-area[data-has-button-room="true"] .message-list-contents {
+  padding-bottom: calc(3rem + var(--space-4) + var(--space-12));
+}
+
 @keyframes message-list-fade {
   from {
     opacity: 0;

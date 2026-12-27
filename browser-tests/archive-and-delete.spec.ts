@@ -222,6 +222,7 @@ test("the browser's Back closes the chat list and the menu over it", async ({ pa
   await page.goBack();
   await expect(page).toHaveURL(`/chats/${first}`);
   await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
   // The Undo ends with the chat that was left.
   await openChatList(page);
   await expect(list.locator(`a[href="/chats/${second}"]`)).toBeVisible();
