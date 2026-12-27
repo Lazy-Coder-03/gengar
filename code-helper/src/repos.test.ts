@@ -547,14 +547,16 @@ test('find: a repo that moves between the logins during a listing is not called 
 
   time += 10 * MINUTE;
   // The first login has answered without the repo when it leaves the second one.
-  intercept = ({ login }) => {
+  intercept = async ({ login }) => {
     if (login === WORK) {
+      await new Promise(setImmediate);
       rowsOf.set(PERSONAL, [row('moved')]);
       rowsOf.set(WORK, []);
     }
     return undefined;
   };
   expect(await outcome(repos, 'moved')).toBe(PERSONAL);
+  expect(firstPagesAsked(PERSONAL)).toBe(3);
 });
 
 test('find: a repo that slips to a page already read is not called gone', async () => {
@@ -587,7 +589,129 @@ test('find: a repo that is gone is listed for twice, and a failure then is the a
 
   time += MINUTE;
   expect(await outcome(repos, 'gone')).toBe('not_in_list');
+  expect(firstPagesAsked(PERSONAL)).toBe(5);
+});
+
+/**
+ * Gives `login` 150 repos. In the listings with these numbers, counted from 1, the first repo goes
+ * away between the two pages, so the first row of page 2 is on neither.
+ */
+function slipIn(login: Login, listingNumbers: number[], rows = manyRows(150)): void {
+  intercept = (request) => {
+    if (request.login !== login) return undefined;
+    const slips = request.query.page === '2' && listingNumbers.includes(firstPagesAsked(login));
+    rowsOf.set(login, slips ? rows.slice(1) : rows);
+    return undefined;
+  };
+}
+
+/** Lets page 2 of the listing with this number fail. The rest stays as it was. */
+function failSecondPageOf(login: Login, listingNumber: number): void {
+  const before = intercept;
+  intercept = (request) => {
+    const isPage = request.login === login && request.query.page === '2';
+    if (isPage && firstPagesAsked(login) === listingNumber) return UNREACHABLE;
+    return before(request);
+  };
+}
+
+test('find: a repo that slips again after a listing that failed is not called gone', async () => {
+  rowsOf.set(PERSONAL, manyRows(150));
+  const repos = reposFor(PERSONAL, WORK);
+  await repos.list();
+
+  time += 10 * MINUTE;
+  slipIn(PERSONAL, [2, 4]);
+  failSecondPageOf(PERSONAL, 3);
+  expect(await outcome(repos, 'repo-101')).toBe('github_unreachable');
+
+  time += MINUTE;
+  expect(await outcome(repos, 'repo-101')).toBe(PERSONAL);
+  expect(firstPagesAsked(PERSONAL)).toBe(5);
+});
+
+test('find: a repo that moves to a login that fails, and slips there, is not called gone', async () => {
+  rowsOf.set(PERSONAL, [row('repo-101')]);
+  const repos = reposFor(PERSONAL, WORK);
+  await repos.list();
+
+  time += 10 * MINUTE;
+  rowsOf.set(PERSONAL, []);
+  intercept = ({ login }) => (login === WORK ? { status: 'rate_limited' } : undefined);
+  expect(await outcome(repos, 'repo-101')).toBe('rate_limited');
+  // The login that failed makes the answer uncertain, so a second listing would show nothing.
+  expect(firstPagesAsked(PERSONAL)).toBe(2);
+
+  time += MINUTE;
+  slipIn(WORK, [3]);
+  expect(await outcome(repos, 'repo-101')).toBe(WORK);
+});
+
+test('find: a repo that slips in the second listing only is not called gone', async () => {
+  rowsOf.set(PERSONAL, [...manyRows(150), row('gone')]);
+  const repos = reposFor(PERSONAL, WORK);
+  await repos.list();
+
+  time += 10 * MINUTE;
+  slipIn(PERSONAL, [3]);
+  expect(await outcome(repos, 'repo-101')).toBe(PERSONAL);
+  expect(await outcome(repos, 'gone')).toBe('not_in_list');
   expect(firstPagesAsked(PERSONAL)).toBe(4);
+});
+
+test('find: a new repo that slips in the second listing is not called unknown', async () => {
+  rowsOf.set(PERSONAL, [row('gone')]);
+  const repos = reposFor(PERSONAL, WORK);
+  await repos.list();
+
+  time += 10 * MINUTE;
+  slipIn(PERSONAL, [3]);
+  expect(await outcome(repos, 'repo-101')).toBe(PERSONAL);
+});
+
+test('find: a work repo that slips stays a work repo, also when the next listing fails', async () => {
+  const rows = manyRows(150);
+  rows[100] = row('shop');
+  rowsOf.set(PERSONAL, [row('shop')]);
+  rowsOf.set(WORK, rows);
+  const repos = reposFor(PERSONAL, WORK);
+  await repos.list();
+  const workRepo = { account: 'work', liveBranch: 'release' };
+
+  time += 10 * MINUTE;
+  slipIn(WORK, [2, 4, 6], rows);
+  expect(await find(repos, 'shop')).toMatchObject({ repo: workRepo, login: WORK });
+  expect(firstPagesAsked(WORK)).toBe(3);
+
+  time += 10 * MINUTE;
+  failSecondPageOf(WORK, 5);
+  expect(await find(repos, 'shop')).toMatchObject({ repo: workRepo, login: PERSONAL });
+
+  time += MINUTE;
+  expect(await find(repos, 'shop')).toMatchObject({ repo: workRepo, login: WORK });
+  expect(firstPagesAsked(WORK)).toBe(7);
+});
+
+test('find: a known repo is asked for again a minute after a login failed', async () => {
+  for (const login of [PERSONAL, WORK]) rowsOf.set(login, [row('shop')]);
+  const repos = reposFor(PERSONAL, WORK);
+  intercept = ({ login }) => (login === WORK ? UNREACHABLE : undefined);
+  expect(await find(repos, 'shop')).toMatchObject({ repo: { account: 'personal' } });
+  intercept = () => undefined;
+
+  time += MINUTE - 1;
+  expect(await find(repos, 'shop')).toMatchObject({ repo: { account: 'personal' } });
+  expect(requests).toHaveLength(2);
+
+  time += 1;
+  expect(await find(repos, 'shop')).toMatchObject({
+    repo: { account: 'work', liveBranch: 'release' },
+    login: WORK,
+  });
+});
+
+test('the states of the accounts come before the repos, which can be many', async () => {
+  expect(Object.keys(await reposFor(PERSONAL, WORK).list())).toStrictEqual(['accounts', 'repos']);
 });
 
 test('live branch: the names with a branch of their own have it in the work account only', async () => {
@@ -733,23 +857,44 @@ test.each<[string, string, GithubResult]>([
   ['there is no branch', 'branches', { status: 'ok', body: [] }],
   ['one commit cannot be read', commitOf(1), { status: 'rate_limited' }],
   ['one commit has no date', commitOf(1), { status: 'ok', body: { committer: {} } }],
-])('live branch: the default branch for a minute when %s', async (_, pathEnd, answer) => {
+])(
+  'live branch: the default branch for 10 minutes when %s, if none was found',
+  async (_, pathEnd, answer) => {
+    rowsOf.set(WORK, [row('app')]);
+    branchDates = { main: '2029-01-01T00:00:00Z', next: '2029-02-01T00:00:00Z' };
+    // The newest of those that can be read would be a wrong answer.
+    branchDates.older = '2029-01-15T00:00:00Z';
+    const repos = reposFor(WORK);
+    intercept = ({ path }) => (path.endsWith(`/${pathEnd}`) ? answer : undefined);
+    expect(await liveBranchOfApp(repos)).toBe('main');
+    intercept = () => undefined;
+
+    const asked = requests.length;
+    time += 10 * MINUTE - 1;
+    expect(await liveBranchOfApp(repos)).toBe('main');
+    expect(requests).toHaveLength(asked);
+
+    time += 1;
+    expect(await liveBranchOfApp(repos)).toBe('next');
+  },
+);
+
+test('live branch: when a lookup fails, the last branch that was found stays live', async () => {
   rowsOf.set(WORK, [row('app')]);
   branchDates = { main: '2029-01-01T00:00:00Z', next: '2029-02-01T00:00:00Z' };
-  // The newest of those that can be read would be a wrong answer.
-  branchDates.older = '2029-01-15T00:00:00Z';
   const repos = reposFor(WORK);
-  intercept = ({ path }) => (path.endsWith(`/${pathEnd}`) ? answer : undefined);
-  expect(await liveBranchOfApp(repos)).toBe('main');
-  intercept = () => undefined;
-
-  const asked = requests.length;
-  time += MINUTE - 1;
-  expect(await liveBranchOfApp(repos)).toBe('main');
-  expect(requests).toHaveLength(asked);
-
-  time += 1;
   expect(await liveBranchOfApp(repos)).toBe('next');
+
+  branchDates.main = '2029-03-01T00:00:00Z';
+  intercept = ({ path }) => (path.endsWith(commitOf(1)) ? UNREACHABLE : undefined);
+  time += HOUR;
+  expect(await liveBranchOfApp(repos)).toBe('next');
+  time += 10 * MINUTE;
+  expect(await liveBranchOfApp(repos)).toBe('next');
+
+  intercept = () => undefined;
+  time += 10 * MINUTE;
+  expect(await liveBranchOfApp(repos)).toBe('main');
 });
 
 test('live branch: a login that was replaced is not used for the next lookup', async () => {

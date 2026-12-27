@@ -12,12 +12,17 @@ import type {
 
 const ACCOUNTS: Account[] = ['personal', 'work'];
 
+// A new repo is found sooner, so this only bounds how long a repo that is gone still counts.
 const LIST_KEPT_MILLISECONDS = 10 * 60 * 1000;
+// A lookup of the newest branch can take 101 requests. The 5,000 an hour that GitHub allows a login
+// are for all its repos, so neither a good lookup nor a failed one is made again soon.
 const LIVE_BRANCH_KEPT_MILLISECONDS = 60 * 60 * 1000;
-// A repo that was not found, or an answer that failed, is asked for again after this long. A caller
+const LIVE_BRANCH_ASK_AGAIN_MILLISECONDS = 10 * 60 * 1000;
+// For a repo that was not found, or a login that failed, the list is asked for again after this long. A caller
 // that asks on and on would otherwise use up what GitHub allows a login.
 const ASK_AGAIN_MILLISECONDS = 60 * 1000;
 
+// The most GitHub gives, so a listing takes the fewest requests.
 const ROWS_PER_PAGE = 100;
 // A listing always ends, also when GitHub gives full pages without end.
 const PAGES_LIMIT = 100;
@@ -33,8 +38,8 @@ const FIXED_LIVE_BRANCHES = new Map([
 ]);
 const NEWEST_BRANCH_IS_LIVE = 'app';
 
-/** What GitHub lists of a repo. Its live branch is looked up apart. */
-type ListedRepo = Omit<Repo, 'liveBranch'>;
+/** What GitHub lists of a repo. */
+type ListedRepo = Omit<Repo, 'account' | 'liveBranch'>;
 
 type FailedState = Exclude<AccountState['state'], 'listed' | 'login_missing'>;
 
@@ -45,7 +50,25 @@ type LoginListing = {
   repos: ListedRepo[];
 };
 
-type FoundRepo = { repo: ListedRepo; login: Login };
+type FoundRepo = { repo: Omit<Repo, 'liveBranch'>; login: Login };
+
+/** What the listings of all logins say together. */
+type RepoOverview = {
+  /** By the repo's name in lower case. */
+  repos: Map<string, FoundRepo>;
+  accounts: AccountState[];
+  hasFailedLogin: boolean;
+};
+
+/** Accounts by the repo's name in lower case. */
+type AccountsOfRepos = Map<string, Account>;
+
+type NewestBranch = {
+  kept: Kept<string | undefined>;
+  lastFound: string | undefined;
+};
+
+type Branch = { name: string; commit: string };
 
 type Kept<Result> = {
   /** The last result when it is new enough, else that of the run under way or of a new one. */
@@ -53,24 +76,40 @@ type Kept<Result> = {
 };
 
 export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
-  // Replaced only when every login has answered, so no call sees half of a listing.
   let listings: LoginListing[] = logins.map((login) => ({
     login,
     state: 'github_unreachable',
     repos: [],
   }));
-  const keptListings = createKept<LoginListing[]>(now);
+  /**
+   * Every repo that was listed since the start. One leaves, or turns from work to personal, only
+   * when two listings to the end agree, however many listings failed in between.
+   */
+  let known: AccountsOfRepos = new Map();
+  const keptOverview = createKept<RepoOverview>(now);
   /** By the repo's name in lower case. */
-  const keptNewestBranches = new Map<string, Kept<string | undefined>>();
+  const newestBranches = new Map<string, NewestBranch>();
 
-  function listingsNoOlderThan(milliseconds: number): Promise<LoginListing[]> {
-    return keptListings.noOlderThan(milliseconds, async () => {
-      let after = await listAgain(listings);
-      // A repo can move to a login that has answered already, or to a page that is already read.
-      // Only a second listing without it shows that it is gone.
-      if (hasLostRepo(listings, after)) after = await listAgain(after);
-      listings = after;
-      return after;
+  function overviewNoOlderThan(milliseconds: number): Promise<RepoOverview> {
+    return keptOverview.noOlderThan(milliseconds, async () => {
+      const missedBefore = new Set<string>();
+      let missedNow: string[];
+      // A repo can move to a login that has answered already, or to a page that is already read, so
+      // a listing can miss one that is there. It ends when a listing misses no other repo.
+      do {
+        listings = await listAgain(listings);
+        const listed = accountsIn(listings);
+        known = accountsIn(listings, known);
+        // After a failure nothing is sure, and another listing would not change that.
+        if (!isEveryAccountListed(listings)) return overviewOf(listings, known);
+
+        const missed = [...known.keys()].filter((name) => listed.get(name) !== known.get(name));
+        missedNow = missed.filter((name) => !missedBefore.has(name));
+        for (const name of missedNow) missedBefore.add(name);
+      } while (missedNow.length > 0);
+
+      known = accountsIn(listings);
+      return overviewOf(listings, known);
     });
   }
 
@@ -82,7 +121,7 @@ export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
     return { ...repo, liveBranch: await liveBranchOf(repo, login) };
   }
 
-  async function liveBranchOf(repo: ListedRepo, login: Login): Promise<string> {
+  async function liveBranchOf(repo: FoundRepo['repo'], login: Login): Promise<string> {
     if (repo.account !== 'work') return repo.defaultBranch;
     const name = repo.repo.toLowerCase().split('/')[1] ?? '';
     if (name === NEWEST_BRANCH_IS_LIVE) {
@@ -93,34 +132,39 @@ export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
 
   async function newestBranchOf(repo: ListedRepo, login: Login): Promise<string | undefined> {
     const key = repo.repo.toLowerCase();
-    const kept = keptNewestBranches.get(key) ?? createKept<string | undefined>(now);
-    keptNewestBranches.set(key, kept);
+    const newest = newestBranches.get(key) ?? { kept: createKept(now), lastFound: undefined };
+    newestBranches.set(key, newest);
 
-    const lookUp = () => lookUpNewestBranch(githubGet, login, repo);
-    const branch = await kept.noOlderThan(LIVE_BRANCH_KEPT_MILLISECONDS, lookUp);
-    return branch ?? kept.noOlderThan(ASK_AGAIN_MILLISECONDS, lookUp);
+    const lookUp = async () => {
+      const branch = await lookUpNewestBranch(githubGet, login, repo);
+      if (branch !== undefined) newest.lastFound = branch;
+      return branch;
+    };
+    const branch = await newest.kept.noOlderThan(LIVE_BRANCH_KEPT_MILLISECONDS, lookUp);
+    if (branch !== undefined) return branch;
+    await newest.kept.noOlderThan(LIVE_BRANCH_ASK_AGAIN_MILLISECONDS, lookUp);
+    return newest.lastFound;
   }
 
   return {
     async list() {
-      let current = await listingsNoOlderThan(LIST_KEPT_MILLISECONDS);
-      const hasFailed = current.some((listing) => listing.state !== 'listed');
-      if (hasFailed) current = await listingsNoOlderThan(ASK_AGAIN_MILLISECONDS);
+      let current = await overviewNoOlderThan(LIST_KEPT_MILLISECONDS);
+      if (current.hasFailedLogin) current = await overviewNoOlderThan(ASK_AGAIN_MILLISECONDS);
 
-      const found = [...reposByName(current).values()];
-      return { repos: await Promise.all(found.map(withLiveBranch)), accounts: statesOf(current) };
+      const repos = await Promise.all([...current.repos.values()].map(withLiveBranch));
+      return { accounts: current.accounts, repos };
     },
 
     async find(repo) {
       const name = repo.toLowerCase();
-      let current = await listingsNoOlderThan(LIST_KEPT_MILLISECONDS);
-      if (!reposByName(current).has(name)) {
-        current = await listingsNoOlderThan(ASK_AGAIN_MILLISECONDS);
+      let current = await overviewNoOlderThan(LIST_KEPT_MILLISECONDS);
+      if (current.hasFailedLogin || !current.repos.has(name)) {
+        current = await overviewNoOlderThan(ASK_AGAIN_MILLISECONDS);
       }
 
-      const found = reposByName(current).get(name);
+      const found = current.repos.get(name);
       if (found !== undefined) return { repo: await withLiveBranch(found), login: found.login };
-      for (const { state } of statesOf(current)) {
+      for (const { state } of current.accounts) {
         if (state !== 'listed') return { refusal: state };
       }
       // Copies are removed on this answer, so it needs a whole list from every account.
@@ -176,7 +220,7 @@ async function listLogin(githubGet: GithubGet, before: LoginListing): Promise<Lo
     if (!Array.isArray(answer.body)) return { ...before, state: 'github_unreachable' };
 
     for (const row of answer.body) {
-      const repo = readListedRepo(row, login.account);
+      const repo = readListedRepo(row);
       if (repo !== undefined) repos.push(repo);
     }
     if (answer.body.length < ROWS_PER_PAGE) return { login, state: 'listed', repos };
@@ -190,12 +234,11 @@ function failedStateOf(status: Exclude<GithubResult['status'], 'ok'>): FailedSta
   return status === 'rate_limited' ? 'rate_limited' : 'github_unreachable';
 }
 
-function readListedRepo(row: unknown, account: Account): ListedRepo | undefined {
+function readListedRepo(row: unknown): ListedRepo | undefined {
   const repo = readRepoName(ownMember(row, 'full_name'));
   const defaultBranch = readBranch(ownMember(row, 'default_branch'));
   if (repo === undefined || defaultBranch === undefined) return undefined;
   return {
-    account,
     repo,
     defaultBranch,
     isPrivate: booleanField(row, 'private'),
@@ -204,11 +247,34 @@ function readListedRepo(row: unknown, account: Account): ListedRepo | undefined 
   };
 }
 
+/** Adds the listed repos to `earlier`. A repo that a work login gives is a work repo. */
+function accountsIn(
+  listings: LoginListing[],
+  earlier: AccountsOfRepos = new Map(),
+): AccountsOfRepos {
+  const accounts = new Map(earlier);
+  for (const { login, repos } of listings) {
+    for (const { repo } of repos) {
+      const name = repo.toLowerCase();
+      if (login.account === 'work' || !accounts.has(name)) accounts.set(name, login.account);
+    }
+  }
+  return accounts;
+}
+
+function overviewOf(listings: LoginListing[], known: AccountsOfRepos): RepoOverview {
+  return {
+    repos: reposByName(listings, known),
+    accounts: statesOf(listings),
+    hasFailedLogin: listings.some((listing) => listing.state !== 'listed'),
+  };
+}
+
 /**
- * Each repo once, by its name in lower case. A repo that a work login gives is a work repo, also
- * when only a personal login can open it now: work code stays apart.
+ * Each repo once. A work repo stays one, also when only a personal login can open it now: work code
+ * stays apart.
  */
-function reposByName(listings: LoginListing[]): Map<string, FoundRepo> {
+function reposByName(listings: LoginListing[], known: AccountsOfRepos): Map<string, FoundRepo> {
   const work = listings.filter((listing) => listing.login.account === 'work');
   const personal = listings.filter((listing) => listing.login.account === 'personal');
   const workFirst = [...work, ...personal];
@@ -220,20 +286,16 @@ function reposByName(listings: LoginListing[]): Map<string, FoundRepo> {
   for (const { login, repos } of [...listed, ...failed]) {
     for (const repo of repos) {
       const name = repo.repo.toLowerCase();
-      const earlier = found.get(name);
-      if (earlier === undefined) {
-        found.set(name, { repo, login });
-      } else if (login.account === 'work') {
-        found.set(name, { repo: { ...earlier.repo, account: 'work' }, login: earlier.login });
-      }
+      if (found.has(name)) continue;
+      found.set(name, { repo: { ...repo, account: known.get(name) ?? login.account }, login });
     }
   }
   return found;
 }
 
-function hasLostRepo(before: LoginListing[], after: LoginListing[]): boolean {
-  const namesAfter = reposByName(after);
-  return [...reposByName(before).keys()].some((name) => !namesAfter.has(name));
+/** Also false when an account has no login. */
+function isEveryAccountListed(listings: LoginListing[]): boolean {
+  return statesOf(listings).every(({ state }) => state === 'listed');
 }
 
 function statesOf(listings: LoginListing[]): AccountState[] {
@@ -252,17 +314,39 @@ async function lookUpNewestBranch(
   { repo, defaultBranch }: ListedRepo,
 ): Promise<string | undefined> {
   const repoPath = `/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
+  const branches = await listBranches(githubGet, login, repoPath);
+  const dates = await datesOfCommits(githubGet, login, repoPath, branches);
+  if (dates === undefined) return undefined;
+  return newestOf(branches, dates, defaultBranch);
+}
+
+/** Empty when GitHub does not give them. */
+async function listBranches(
+  githubGet: GithubGet,
+  login: Login,
+  repoPath: string,
+): Promise<Branch[]> {
   const answer = await githubGet(login, `${repoPath}/branches`, {
     per_page: String(LIVE_BRANCH_CANDIDATES),
   });
-  if (answer.status !== 'ok' || !Array.isArray(answer.body)) return undefined;
+  if (answer.status !== 'ok' || !Array.isArray(answer.body)) return [];
 
-  const branches: { name: string; commit: string }[] = [];
+  const branches: Branch[] = [];
   for (const row of answer.body) {
     const name = readBranch(ownMember(row, 'name'));
     const commit = readFullCommit(ownMember(ownMember(row, 'commit'), 'sha'));
     if (name !== undefined && commit !== undefined) branches.push({ name, commit });
   }
+  return branches;
+}
+
+/** The date of each branch's commit. Undefined, with no more requests, when one cannot be read. */
+async function datesOfCommits(
+  githubGet: GithubGet,
+  login: Login,
+  repoPath: string,
+  branches: Branch[],
+): Promise<string[] | undefined> {
   const dates: string[] = [];
   for (let start = 0; start < branches.length; start += REQUESTS_AT_A_TIME) {
     const someBranches = branches.slice(start, start + REQUESTS_AT_A_TIME);
@@ -274,7 +358,10 @@ async function lookUpNewestBranch(
     if (someDates.includes('')) return undefined;
     dates.push(...someDates);
   }
+  return dates;
+}
 
+function newestOf(branches: Branch[], dates: string[], defaultBranch: string): string | undefined {
   let newest: { name: string; date: string } | undefined;
   for (const [index, { name }] of branches.entries()) {
     const date = dates[index] ?? '';
