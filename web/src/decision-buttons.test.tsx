@@ -25,7 +25,8 @@ function card({ canAllow = true, rowSentence, pending }: Shown = {}) {
         rowSentence={rowSentence}
         pending={pending}
         describedBy="reason"
-        onDecide={onDecide}
+        deny={{ words: 'Deny', pendingWords: 'Denying', onPress: () => onDecide('deny') }}
+        allow={{ words: 'Allow', pendingWords: 'Allowing', onPress: () => onDecide('allow') }}
       />
     </StrictMode>
   );
@@ -188,4 +189,33 @@ test('both buttons are described by the card and by the row under them', () => {
       'You can allow it once the reply has ended.',
     ]);
   }
+});
+
+test('the caller names the buttons and says what a press does', () => {
+  const onCancel = vi.fn();
+  const onAllow = vi.fn();
+  const other = (pending?: 'allow') => (
+    <DecisionButtons
+      canAllow
+      rowSentence={undefined}
+      pending={pending}
+      describedBy="reason"
+      deny={{ words: 'Cancel', onPress: onCancel }}
+      allow={{ words: 'Always allow', pendingWords: 'Allowing', onPress: onAllow }}
+    />
+  );
+  const { rerender } = render(other());
+  wait(800);
+  tap(button('Cancel'));
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(onAllow).not.toHaveBeenCalled();
+  tap(button('Always allow'));
+  expect(onAllow).toHaveBeenCalledTimes(1);
+  rerender(other('allow'));
+  expect(screen.getAllByRole('button').map((each) => each.textContent)).toEqual([
+    'Cancel',
+    'Allowing',
+  ]);
+  // The stylesheet keeps the width of these words.
+  expect(button('Allowing').dataset.words).toBe('Always allow');
 });

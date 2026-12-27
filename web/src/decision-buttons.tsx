@@ -2,24 +2,38 @@ import { useId } from 'react';
 import { useCountedPress } from './use-counted-press.ts';
 import './decision-buttons.css';
 
+type DecisionButton = {
+  words: string;
+  // While its press is on its way to the server.
+  pendingWords?: string;
+  onPress(): void;
+};
+
 type DecisionButtonsProps = {
+  // At the left end, and waits for nothing.
+  deny: DecisionButton;
+  // At the right end, and filled.
+  allow: DecisionButton;
   canAllow: boolean;
   // Why Allow cannot be pressed.
   rowSentence: string | undefined;
   // The decision that is on its way to the server.
   pending: 'allow' | 'deny' | undefined;
   describedBy: string;
-  onDecide(decision: 'allow' | 'deny'): void;
 };
 
-// Deny and Allow for one command. Another command needs buttons of its own, by a `key`, or the wait
-// would not start again for it.
+function shownWords({ words, pendingWords = words }: DecisionButton, isPending: boolean) {
+  return isPending ? pendingWords : words;
+}
+
+// Deny and Allow for one command, in the words of the caller. Another command needs buttons of its
+// own, by a `key`, or the wait would not start again for it.
 export function DecisionButtons(props: DecisionButtonsProps) {
-  const { canAllow, rowSentence, pending, onDecide } = props;
+  const { canAllow, rowSentence, pending } = props;
   const rowId = useId();
   const isPending = pending !== undefined;
-  const deny = useCountedPress(!isPending, () => onDecide('deny'));
-  const allow = useCountedPress(canAllow && !isPending, () => onDecide('allow'));
+  const deny = useCountedPress(!isPending, props.deny.onPress);
+  const allow = useCountedPress(canAllow && !isPending, props.allow.onPress);
   const describedBy = `${props.describedBy} ${rowId}`;
 
   return (
@@ -30,24 +44,26 @@ export function DecisionButtons(props: DecisionButtonsProps) {
           type="button"
           className="decision-buttons-button"
           data-decision="deny"
+          data-words={props.deny.words}
           aria-disabled={!deny.isReady}
           aria-describedby={describedBy}
           onClick={deny.handleClick}
           onKeyDown={deny.handleKeyDown}
         >
-          {pending === 'deny' ? 'Denying' : 'Deny'}
+          {shownWords(props.deny, pending === 'deny')}
         </button>
         <button
           ref={allow.buttonRef}
           type="button"
           className="decision-buttons-button"
           data-decision="allow"
+          data-words={props.allow.words}
           aria-disabled={!allow.isReady}
           aria-describedby={describedBy}
           onClick={allow.handleClick}
           onKeyDown={allow.handleKeyDown}
         >
-          {pending === 'allow' ? 'Allowing' : 'Allow'}
+          {shownWords(props.allow, pending === 'allow')}
         </button>
       </div>
       {/* Also there when it is empty, so that nothing moves when a sentence comes or goes. */}

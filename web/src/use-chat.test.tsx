@@ -3229,6 +3229,15 @@ test('Always allow obeys the rules of Allow', async () => {
   expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', 'deny');
 });
 
+test('Always allow is not sent for a command that can never be always allowed', async () => {
+  const chat = await openLoaded('7', chatWith({ ...explained('5'), canAlwaysAllow: false }));
+  await chat.decide('5', 'always-allow');
+  expect(server.decideCommand.ask).not.toHaveBeenCalled();
+  expect(chat.now.decisions).toEqual({});
+  await chat.decide('5', 'allow');
+  expect(server.decideCommand.ask).toHaveBeenCalledExactlyOnceWith('5', 'allow');
+});
+
 test('Always allow sends one request', async () => {
   const chat = await openLoaded('7', chatWith(explained('5'), explained('8')));
   await chat.decide('5', 'always-allow');

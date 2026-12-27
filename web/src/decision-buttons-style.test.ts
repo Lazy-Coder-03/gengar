@@ -27,12 +27,21 @@ test('with large text they stack 24 px apart', () => {
   expect(row).toContain('gap: var(--space-24);');
 });
 
-test('each button is 104 by 48 px and grows with the text', () => {
+test('a button is at least 104 wide and grows with its words', () => {
   const button = declared('.decision-buttons-button');
   expect(button).toContain('flex: none;');
-  expect(button).toContain('width: 6.5rem;');
+  expect(button).toContain('min-width: 6.5rem;');
+  expect(button).not.toMatch(/(?:^|[ ;])(?:max-)?width:/);
   expect(button).toContain('height: 3rem;');
   expect(button).toContain('font-weight: 700;');
+});
+
+// The words at rest are laid out unseen under the pending ones.
+test('a button keeps its width when its word changes', () => {
+  const atRest = declared('.decision-buttons-button::after');
+  expect(atRest).toContain('content: attr(data-words);');
+  expect(atRest).toContain('visibility: hidden;');
+  expect(atRest).toContain('height: 0;');
 });
 
 test('Allow is filled, and Deny has a border', () => {
