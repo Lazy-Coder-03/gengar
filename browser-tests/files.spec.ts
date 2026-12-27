@@ -385,6 +385,33 @@ test('a refused file says why', async ({ page }) => {
   await expect(field(page)).toHaveValue('What is this?');
 });
 
+test('Send over a keyboard shows the file that failed', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 430 });
+  await page.goto('/');
+  const buffer = Buffer.from([1, 0, 2, 0]);
+  const refused = { name: 'data.bin', mimeType: 'application/octet-stream', buffer };
+  await choose(page, [textFile('1.txt'), refused, ...['3.txt', '4.txt', '5.txt'].map(textFile)]);
+  await expect(rows(page).getByText('Text, 21 bytes')).toHaveCount(4);
+  await field(page).pressSequentially('What is in them?');
+  const failure = rows(page).getByRole('alert');
+  expect(await isInSight(failure)).toBe(false);
+  await pressWaitingSend(page);
+  await expect(box(page)).toContainText('Not sent: 1 file did not get there. Its row says why.');
+  await page.waitForTimeout(300); // until the notice has grown
+  expect(await isInSight(failure)).toBe(true);
+  // In sight it stays where it is, here 2 px lower.
+  const area = page.locator('.ledge-words');
+  const scrolledTo = await area.evaluate((element) => {
+    element.scrollTop -= 2;
+    return element.scrollTop;
+  });
+  await pressWaitingSend(page);
+  expect(await area.evaluate((element) => element.scrollTop)).toBe(scrolledTo);
+  await page.keyboard.type('W');
+  await expect(field(page)).toHaveValue('What is in them?W');
+  expect(await isInSight(failure)).toBe(false);
+});
+
 test('sent files after a reload', async ({ page }) => {
   await page.goto('/');
   const buffer = withCameraDataInJpeg(await drawPicture(page, 'image/jpeg', 400, 300), 1);
@@ -435,6 +462,8 @@ test('files that are there outlast a reload, and one on its way does not', async
 });
 
 test('by keyboard', async ({ page }) => {
+  // Else Playwright begins to catch choosers at the press, and may miss the one of a quick Enter.
+  page.on('filechooser', () => {});
   await page.goto('/');
   await field(page).focus();
   // The model, the context, and Files.
@@ -533,8 +562,10 @@ for (const { width, height, textSize, atRest, overFull } of [
     await page.goto('/');
     await setTextSize(page, textSize);
     await expect(files(page)).toBeVisible();
-    expect(await boxHeight(page)).toBeCloseTo(atRest, 0);
     expect(await partsOutsideBox(page)).toEqual([]);
+    // Whether the words of the empty field need a second line depends on the font.
+    await field(page).fill('W');
+    expect(await boxHeight(page)).toBeCloseTo(atRest, 0);
 
     const drawn = await drawPicture(page, 'image/jpeg', 400, 300);
     await choose(page, [
@@ -562,7 +593,8 @@ for (const { width, height, textSize, atRest, overFull } of [
     // The last line of the words stays in sight, but for the padding under it.
     await page.keyboard.type(' It has to be cheap.');
     const { bottom } = await placeOf(page.locator('.ledge-words'));
-    expect((await placeOf(field(page))).bottom - bottom).toBeLessThanOrEqual(12);
+    const padding = 12 * (Number.parseInt(textSize, 10) / 100);
+    expect((await placeOf(field(page))).bottom - bottom).toBeLessThanOrEqual(padding);
     await expect(send(page)).toBeInViewport({ ratio: 1 });
     await expect(files(page)).toBeInViewport({ ratio: 1 });
   });

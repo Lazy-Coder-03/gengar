@@ -23,7 +23,7 @@ const missing: Answer<never> = {
 
 const createdAt = '2026-01-05T09:30:00.000Z';
 const FIVE = ['1.txt', '2.txt', '3.txt', '4.txt', '5.txt'];
-const FULL = 'A message takes 5 files. Remove one first.';
+const FULL = 'Remove a file first. A message takes 5.';
 const TEXT_GOES = 'The text you have not sent goes too.';
 const ALL_GOES = 'What you have not sent goes too.';
 
@@ -416,7 +416,7 @@ test('a press with five files', async () => {
 test('seven chosen, five added', async () => {
   await openPage('/chats/1');
   await choose(...FIVE, '6.txt', '7.txt');
-  const twoLeft = 'A message takes 5 files. 2 were not added.';
+  const twoLeft = '2 not added. A message takes 5 files.';
   expect(rows().map(([name]) => name)).toEqual(FIVE);
   expect(noticeText()).toBe(twoLeft);
   expect(notice()?.dataset.tone).toBe('plain');
@@ -431,10 +431,21 @@ test('seven chosen, five added', async () => {
   await upload(1).answer(noConnection);
   await choose('8.txt');
   expect(rows().map(([name]) => name)).toEqual(FIVE);
-  expect(noticeText()).toBe('A message takes 5 files. 1 was not added.');
+  expect(noticeText()).toBe('1 not added. A message takes 5 files.');
   expect(statusLine()).toBe('5 files added');
   write('W');
   expect(notice()).toBeNull();
+});
+
+test('a Stop that fails is told in place of the limit', async () => {
+  await openPage('/chats/1');
+  write('What do I need?');
+  await press(sendButton());
+  await choose(...FIVE, '6.txt', '7.txt');
+  await waitForPresses();
+  await press(screen.getByRole('button', { name: 'Stop' }));
+  expect(api.stopReply).toHaveBeenCalledOnce();
+  expect(noticeText()).toBe('Not stopped: no connection to the server. Press Stop to try again.');
 });
 
 test('why a message waits for its files takes the place of the limit', async () => {
@@ -514,6 +525,29 @@ test('what the status line says of files', async () => {
   expect(upload(5).end).toHaveBeenCalled();
 });
 
+test('the same act twice in a row is said twice, unless something else was said since', async () => {
+  const waitForWords = () => act(() => vi.advanceTimersByTimeAsync(100));
+  await openPage('/chats/1');
+  await choose('image.png');
+  await choose('image.png');
+  // Empty first, for long enough that the same words are heard as new ones.
+  expect(statusLine()).toBe('');
+  await waitForWords();
+  expect(statusLine()).toBe('1 file added');
+  await choose('image.png');
+  await choose('4.txt', '5.txt');
+  await waitForWords();
+  expect(statusLine()).toBe('2 files added');
+
+  await press(screen.getByRole('button', { name: 'Remove file 3, image.png' }));
+  await waitForPresses();
+  await press(screen.getByRole('button', { name: 'Remove file 2, image.png' }));
+  expect(statusLine()).toBe('');
+  for (const index of [0, 1, 2]) await upload(index).answer(ok(answerFor(`${10 + index}`)));
+  await waitForWords();
+  expect(statusLine()).toBe('All files are there');
+});
+
 test('a name that turns the direction is said with its code', async () => {
   await openPage('/chats/1');
   await choose('a\u202egnp.exe');
@@ -530,22 +564,25 @@ test('the last file taken out gives the focus to Files', async () => {
   expect(document.activeElement).toBe(filesButton());
 });
 
-test('files chosen after another chat was opened go to the chat of the press', async () => {
-  await openPage('/chats/1');
-  await press(filesButton());
-  await goTo('/chats/2');
-  await choose(...FIVE, '6.txt');
-  expect(rows()).toEqual([]);
-  expect(statusLine()).toBe('');
-  expect(notice()).toBeNull();
+test.each(['/chats/1', '/'])(
+  'files chosen after another chat was opened go to the chat of the press: %s',
+  async (address) => {
+    await openPage(address);
+    await press(filesButton());
+    await goTo('/chats/2');
+    await choose(...FIVE, '6.txt');
+    expect(rows()).toEqual([]);
+    expect(statusLine()).toBe('');
+    expect(notice()).toBeNull();
 
-  await goTo('/chats/1');
-  expect(rows()).toHaveLength(5);
-  expect(noticeText()).toBe('A message takes 5 files. 1 was not added.');
-  await goTo('/chats/2');
-  await goTo('/chats/1');
-  expect(notice()).toBeNull();
-});
+    await goTo(address);
+    expect(rows()).toHaveLength(5);
+    expect(noticeText()).toBe('1 not added. A message takes 5 files.');
+    await goTo('/chats/2');
+    await goTo(address);
+    expect(notice()).toBeNull();
+  },
+);
 
 async function openQuestion(openMenu: () => Promise<void>) {
   await waitForPresses();

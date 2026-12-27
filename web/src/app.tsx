@@ -79,6 +79,9 @@ const WIDE = '(min-width: 900px)';
 // What one message takes. `use-chat.ts` holds to it when files are added and sent.
 const MOST_FILES = 5;
 
+// Long enough for the browser to draw the empty line. The same words are not heard again without it.
+const EMPTY_LINE_MILLISECONDS = 100;
+
 const UPLOAD_LOGIN_ENDED = 'gengar-upload-login-ended';
 
 const LOGIN_ENDED: Notice = {
@@ -151,10 +154,19 @@ type OpenSheet = {
 // A notice that goes at the next change of the message box.
 type BoxNotice = {
   chatKey: string; // the stay at a chat that it is for
+  isForNewChat: boolean; // each stay at the new chat has a key of its own, and any of them shows it
   // The words and files it was first shown with. Missing until then, because the files that were
   // added at the same press are known only at the next drawing.
   shownWith?: string;
   notice: Notice;
+};
+
+// What the page's status line says, for the open chat.
+type StatusLine = {
+  chatKey: string;
+  announcement: string;
+  words: string;
+  wordsAgain?: string; // the line is empty until it says these once more
 };
 
 // What of a chat was not sent. Files count first, with or without words.
@@ -570,14 +582,14 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   function tellWordsAfter(name: CommandName) {
     hideNotice();
     const text = `Not sent. /${name} takes no words after it. To send this as text, start it with a space.`;
-    boxNotice.tell(chat.chatKey, { text });
+    boxNotice.tell({ text });
   }
 
   function mayAddFile() {
     if (chat.files.length < MOST_FILES) return true;
     hideNotice();
-    const text = `A message takes ${MOST_FILES} files. Remove one first.`;
-    boxNotice.tell(chat.chatKey, { text, tone: 'plain' });
+    const text = `Remove a file first. A message takes ${MOST_FILES}.`;
+    boxNotice.tell({ text, tone: 'plain' });
     return false;
   }
 
@@ -588,15 +600,14 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     const addedWords = added === 1 ? '1 file added' : `${added} files added`;
     if (added > 0) statusLine.sayIn(chat.chatKey, addedWords);
     if (notAdded === 0) return;
-    const rest = notAdded === 1 ? '1 was not added' : `${notAdded} were not added`;
-    const text = `A message takes ${MOST_FILES} files. ${rest}.`;
-    boxNotice.tell(chat.chatKey, { text, tone: 'plain' });
+    const text = `${notAdded} not added. A message takes ${MOST_FILES} files.`;
+    boxNotice.tell({ text, tone: 'plain' });
   }
 
   function removeFile({ key, name }: ChosenFile) {
     hideNotice();
     chat.removeFile(key);
-    say(`${withCodes(name)} removed`);
+    statusLine.sayIn(chat.chatKey, `${withCodes(name)} removed`);
   }
 
   function tryFileAgain(key: string) {
@@ -608,6 +619,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     hideNotice();
     boxNotice.hide();
     chat.tellWhyNotSent();
+    showFirstFailedFile();
   }
 
   function openSheetOf(kind: OpenSheet['kind'], isByCommand: boolean) {
@@ -685,6 +697,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
 
   function stop() {
     hideNotice();
+    boxNotice.hide();
     chat.stop();
   }
 
@@ -1348,10 +1361,11 @@ function unsentOf(text: string, fileCount: number): Unsent {
 }
 
 /** One at a time: a later one takes the place of the one before. */
-function useBoxNotice({ chatKey, text, files }: ReturnType<typeof useChat>) {
+function useBoxNotice({ chatKey, state, text, files }: ReturnType<typeof useChat>) {
   const [told, setTold] = useState<BoxNotice>();
   const box = JSON.stringify([text, ...files.map(({ key }) => key)]);
-  const isForThisChat = told?.chatKey === chatKey;
+  const isNewChat = state === 'new';
+  const isForThisChat = told?.chatKey === chatKey || (told?.isForNewChat === true && isNewChat);
   if (told && isForThisChat && told.shownWith === undefined) setTold({ ...told, shownWith: box });
   const isBoxAsShown = isForThisChat && (told.shownWith ?? box) === box;
   // One for a chat that was left before it was shown waits until that chat is open again.
@@ -1359,7 +1373,8 @@ function useBoxNotice({ chatKey, text, files }: ReturnType<typeof useChat>) {
   if (isOver) setTold(undefined);
   return {
     shown: isBoxAsShown ? told.notice : undefined,
-    tell: (toldChatKey: string, notice: Notice) => setTold({ chatKey: toldChatKey, notice }),
+    /** For the chat that was open when this was given out. */
+    tell: (notice: Notice) => setTold({ chatKey, isForNewChat: isNewChat, notice }),
     hide: () => setTold(undefined),
   };
 }
@@ -1379,14 +1394,28 @@ function startSentenceOf(createdAt: string) {
 
 /** The page has one status line. What the page says stands in it until the chat says something else. */
 function useStatusLine(chatKey: string, announcement: string) {
-  const [line, setLine] = useState({ chatKey, announcement, words: announcement });
+  const [line, setLine] = useState<StatusLine>({ chatKey, announcement, words: announcement });
   if (line.chatKey !== chatKey || line.announcement !== announcement) {
     setLine({ chatKey, announcement, words: announcement });
   }
-  const say = useCallback((words: string) => setLine((before) => ({ ...before, words })), []);
-  /** Says nothing once another chat is open. */
+  const { wordsAgain } = line;
+  useEffect(() => {
+    if (wordsAgain === undefined) return;
+    const timer = setTimeout(() => {
+      setLine((before) => ({ ...before, words: wordsAgain, wordsAgain: undefined }));
+    }, EMPTY_LINE_MILLISECONDS);
+    return () => clearTimeout(timer);
+  }, [wordsAgain]);
+  const say = useCallback((words: string) => {
+    setLine((before) => ({ ...before, words, wordsAgain: undefined }));
+  }, []);
+  /** Says nothing once another chat is open, and says the same words again. */
   const sayIn = useCallback((saidChatKey: string, words: string) => {
-    setLine((before) => (before.chatKey === saidChatKey ? { ...before, words } : before));
+    setLine((before) => {
+      if (before.chatKey !== saidChatKey) return before;
+      if (before.words === words) return { ...before, words: '', wordsAgain: words };
+      return { ...before, words, wordsAgain: undefined };
+    });
   }, []);
   const takeBack = useCallback((words: string) => {
     setLine((before) => (before.words === words ? { ...before, words: '' } : before));
@@ -1488,4 +1517,15 @@ function focusMessageField() {
 /** Not the field, which would open a phone's keyboard. */
 function focusFilesControl() {
   document.querySelector<HTMLElement>('button.ledge-files')?.focus();
+}
+
+/** From its top, unless all of it is in sight. The caret stays, and the next letter leads back. */
+function showFirstFailedFile() {
+  const failure = document.querySelector('.chosen-files-failure');
+  const row = failure?.closest('.chosen-files-item');
+  const area = failure?.closest('.ledge-words');
+  if (!row || !area) return;
+  const view = area.getBoundingClientRect();
+  const { top, bottom } = row.getBoundingClientRect();
+  if (top < view.top || bottom > view.bottom) area.scrollTop += top - view.top;
 }
