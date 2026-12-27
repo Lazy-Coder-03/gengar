@@ -244,9 +244,11 @@ type SharedScrollParts = {
 /**
  * With files, their rows and the words scroll as one area; without, the field scrolls by itself.
  *
- * - After files were added the area stands at its end, with the newest file and the words in view.
- * - An owner in the middle of a long text stays there when rows come, grow or go.
- * - The row of a file that failed comes into view, but not while the owner writes.
+ * - After files were added the area stands at its end, or at the newest row where a long text leaves
+ *   that no room. The next letter brings the browser back to the caret.
+ * - An owner in the middle of a long text stays there when rows grow or go.
+ * - The row of a file that failed comes into view, but not while the owner writes, unless the file
+ *   was refused at once.
  */
 function useSharedScroll({ chatKey, chosen, text, takesFiles, field }: SharedScrollParts) {
   const isShared = useStaysAfter(chosen.length > 0);
@@ -255,6 +257,7 @@ function useSharedScroll({ chatKey, chosen, text, takesFiles, field }: SharedScr
   // Noted as it changes, because the browser has moved it by the time rows have come or gone.
   const view = useRef({ wordsAbove: 0, isAtEnd: true });
   const chatBefore = useRef<string>(undefined);
+  const textBefore = useRef(text);
   const keysBefore = useRef<string[]>([]);
   const alertsBefore = useRef<Element[]>([]);
   // What is shown again at every height while rows grow.
@@ -302,10 +305,11 @@ function useSharedScroll({ chatKey, chosen, text, takesFiles, field }: SharedScr
     if (!isShared && field.current) field.current.scrollTop = view.current.wordsAbove;
   }, [isShared, field]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new text moves the end
   useLayoutEffect(() => {
     const isOtherChat = chatBefore.current !== chatKey;
     chatBefore.current = chatKey;
+    if (textBefore.current !== text) show.current = undefined;
+    textBefore.current = text;
     const isAdded = chosen.some(({ key }) => !keysBefore.current.includes(key));
     keysBefore.current = chosen.map(({ key }) => key);
     // Only a failure that is news is an alert, and each has an element of its own.
@@ -316,13 +320,16 @@ function useSharedScroll({ chatKey, chosen, text, takesFiles, field }: SharedScr
     const [scrolled, shownRows] = [area.current, rows.current];
     if (!scrolled || !shownRows) return;
     const failedRow = newAlert?.closest('li');
-    const before = view.current;
-    if (failedRow && document.activeElement !== field.current) {
+    const newestRow = isOtherChat ? null : shownRows.querySelector('li:last-child');
+    const rowToSee = failedRow ?? newestRow;
+    const isRefusedAtOnce = failedRow && show.current !== undefined;
+    if (isAdded || isRefusedAtOnce) {
+      showWhileRowsGrow(() => {
+        scrollToEnd(scrolled);
+        if (rowToSee) scrollToRow(scrolled, rowToSee);
+      });
+    } else if (failedRow && document.activeElement !== field.current) {
       showWhileRowsGrow(() => scrollToRow(scrolled, failedRow));
-    } else if (isAdded && !isOtherChat && before.wordsAbove >= 0) {
-      showWhileRowsGrow(() => keepView(scrolled, shownRows, before));
-    } else if (isAdded) {
-      showWhileRowsGrow(() => scrollToEnd(scrolled));
     } else {
       noteView();
     }

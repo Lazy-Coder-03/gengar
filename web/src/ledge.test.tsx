@@ -938,7 +938,7 @@ test('the files stand above the words in one area, with the command list before 
   expect(field().parentElement?.previousElementSibling?.id).toBe('commands');
 });
 
-/** jsdom has no layout: an area of 100 px, words of 300 px, and rows of 50 px. */
+/** jsdom has no layout: an area of 100 px, words of 300 px, and rows that share a height. */
 function drawArea() {
   const area = document.querySelector('.ledge-words') as HTMLElement;
   const rows = area.firstElementChild as HTMLElement;
@@ -955,12 +955,20 @@ function drawArea() {
     wordsAlone() ? Math.min(areaHeight, wordsHeight) : wordsHeight,
   );
   define(field(), 'scrollHeight', () => wordsHeight);
-  area.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+  let areaScrollTop = 0;
+  Object.defineProperty(area, 'scrollTop', {
+    get: () => areaScrollTop,
+    set: (top: number) => {
+      areaScrollTop = Math.max(0, Math.min(top, area.scrollHeight - areaHeight));
+    },
+  });
+  area.getBoundingClientRect = () => new DOMRect(0, 0, 100, areaHeight);
   vi.spyOn(HTMLLIElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLLIElement,
   ) {
-    const place = Array.from(this.parentElement?.children ?? []).indexOf(this);
-    return new DOMRect(0, place * 50 - area.scrollTop, 100, 50);
+    const items = Array.from(this.parentElement?.children ?? []);
+    const height = rowsHeight / items.length;
+    return new DOMRect(0, items.indexOf(this) * height - area.scrollTop, 100, height);
   });
   const tellSizeOf = (changed: Element) => {
     for (const { element, callback } of sizeWatchers) if (element === changed) callback();
@@ -989,37 +997,78 @@ function drawArea() {
 
 test('the area stands at its end after files were added', () => {
   const { change } = renderLedge({ files: filesParts() });
-  const { area, growRowsTo, scrollTo } = drawArea();
-  change({ files: filesParts({ chosen: [chosenFile('a'), chosenFile('b')] }) });
+  const { area, growRowsTo, scrollTo, setWordsHeight } = drawArea();
+  setWordsHeight(38);
   scrollTo(field(), 0);
+  const [a, b, c] = [chosenFile('a'), chosenFile('b'), chosenFile('c')];
+  change({ files: filesParts({ chosen: [a, b, c] }) });
   // The rows grow as they come.
-  growRowsTo(50);
-  expect(area.scrollTop).toBe(350);
   growRowsTo(100);
-  expect(area.scrollTop).toBe(400);
+  expect(area.scrollTop).toBe(38);
+  growRowsTo(150);
+  expect(area.scrollTop).toBe(88);
   wait(300);
 
   // With a row in sight a file that changes or goes moves nothing.
   scrollTo(area, 20);
-  change({ files: filesParts({ chosen: [chosenFile('a', { percent: 40 }), chosenFile('b')] }) });
-  change({ files: filesParts({ chosen: [chosenFile('b')] }) });
-  growRowsTo(50);
+  change({ files: filesParts({ chosen: [chosenFile('a', { percent: 40 }), b, c] }) });
+  change({ files: filesParts({ chosen: [b, c] }) });
+  growRowsTo(120);
   change({ text: 'hello' });
   expect(area.scrollTop).toBe(20);
-  change({ files: filesParts({ chosen: [chosenFile('b'), chosenFile('c')] }) });
-  expect(area.scrollTop).toBe(350);
+  change({ files: filesParts({ chosen: [b, c, chosenFile('d')] }) });
+  expect(area.scrollTop).toBe(58);
 });
 
-test('a row that comes or goes leaves the owner at the place in a long text', () => {
+test.each([
+  ['at its start', 0],
+  ['in its middle', 120],
+  ['at its end', 200],
+])('the newest row shows after files were added to a long text, seen %s', (_, top) => {
   const { change } = renderLedge({ files: filesParts() });
   const { area, growRowsTo, scrollTo } = drawArea();
-  scrollTo(field(), 120);
+  field().focus();
+  scrollTo(field(), top);
   change({ files: filesParts({ chosen: [chosenFile('a')] }) });
   // The field is as high as its text from here on, so the browser sets it to its start.
   scrollTo(field(), 0);
   growRowsTo(30);
   growRowsTo(50);
-  expect(area.scrollTop).toBe(170);
+  expect(area.scrollTop).toBe(0);
+  wait(300);
+
+  scrollTo(area, 170);
+  change({ files: filesParts({ chosen: [chosenFile('a'), chosenFile('b')] }) });
+  growRowsTo(100);
+  expect(area.scrollTop).toBe(50);
+});
+
+test('a letter typed while a row still grows gives the view back to the words', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo, scrollTo } = drawArea();
+  change({ files: filesParts({ chosen: [chosenFile('a')] }) });
+  scrollTo(field(), 0);
+  growRowsTo(20);
+  change({ text: 'x' });
+  // The browser brings the caret into view.
+  scrollTo(area, 150);
+  growRowsTo(50);
+  expect(area.scrollTop).toBe(180);
+
+  // A file that only gets further does not.
+  const chosen = [chosenFile('a'), chosenFile('b')];
+  change({ files: filesParts({ chosen }) });
+  change({ files: filesParts({ chosen: [...chosen] }) });
+  growRowsTo(100);
+  expect(area.scrollTop).toBe(50);
+});
+
+test('a row that goes leaves the owner at the place in a long text', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo, scrollTo } = drawArea();
+  change({ files: filesParts({ chosen: [chosenFile('a')] }) });
+  scrollTo(field(), 0);
+  growRowsTo(50);
   wait(300);
 
   scrollTo(area, 190);
@@ -1037,16 +1086,15 @@ test('a row that comes or goes leaves the owner at the place in a long text', ()
 test('the files of another chat bring the area to its end', () => {
   const { change } = renderLedge({ files: filesParts() });
   const { area, growRowsTo, scrollTo } = drawArea();
-  scrollTo(field(), 120);
   change({ chatKey: '2', files: filesParts({ chosen: [chosenFile('a')] }) });
   scrollTo(field(), 0);
   growRowsTo(50);
-  expect(area.scrollTop).toBe(350);
+  expect(area.scrollTop).toBe(250);
 });
 
 test('what is in view stays when a row gets higher or a keyboard opens', () => {
   const { change } = renderLedge({ files: filesParts() });
-  const { area, growRowsTo, lowerAreaTo, scrollTo } = drawArea();
+  const { area, growRowsTo, lowerAreaTo, scrollTo, setWordsHeight } = drawArea();
   change({ files: filesParts({ chosen: [chosenFile('a')] }) });
   scrollTo(field(), 0);
   growRowsTo(50);
@@ -1054,24 +1102,20 @@ test('what is in view stays when a row gets higher or a keyboard opens', () => {
   // Where the browser leaves it after a letter at the end.
   scrollTo(area, 245);
   growRowsTo(94);
-  expect(area.scrollTop).toBe(394);
+  expect(area.scrollTop).toBe(294);
   area.scrollTop = 0;
   lowerAreaTo(60);
-  expect(area.scrollTop).toBe(394);
+  expect(area.scrollTop).toBe(334);
   scrollTo(area, 170);
   growRowsTo(100);
   expect(area.scrollTop).toBe(176);
-});
 
-test('files added to a text that has got shorter bring the area to its end', () => {
-  const { change } = renderLedge({ text: 'peas', files: filesParts() });
-  const { area, scrollTo, setWordsHeight } = drawArea();
-  scrollTo(field(), 0);
-  setWordsHeight(38);
+  scrollTo(area, 340);
   // Nothing scrolls, so the browser tells of nothing.
-  change({ text: '' });
-  change({ files: filesParts({ chosen: [chosenFile('a')] }) });
-  expect(area.scrollTop).toBe(38);
+  setWordsHeight(600);
+  change({ text: 'longer than before' });
+  growRowsTo(110);
+  expect(area.scrollTop).toBe(350);
 });
 
 test('the area is let go of when the box leaves the page', () => {
@@ -1106,8 +1150,10 @@ test('the row of a file that fails comes into view, but not while the owner writ
   // Above the area, then below it, then in sight.
   change({ files: filesParts({ chosen: chosenWith(['a', 'b']) }) });
   expect(area.scrollTop).toBe(50);
+  wait(300);
   change({ files: filesParts({ chosen: chosenWith(['a', 'b', 'd']) }) });
   expect(area.scrollTop).toBe(100);
+  wait(300);
   change({ files: filesParts({ chosen: chosenWith(['a', 'b', 'c', 'd']) }) });
   expect(area.scrollTop).toBe(100);
 });
@@ -1119,18 +1165,35 @@ test('a file that fails while the rows still grow stays in view', () => {
   change({ files: filesParts({ chosen: chosenWith([]) }) });
   growRowsTo(100);
   wait(200);
-  change({ files: filesParts({ chosen: chosenWith(['b']) }) });
-  expect(area.scrollTop).toBe(50);
-  growRowsTo(200);
+  change({ files: filesParts({ chosen: chosenWith(['d']) }) });
+  expect(area.scrollTop).toBe(60);
   // The time of the choice is over, and that of the failure is not.
   wait(150);
   growRowsTo(250);
-  expect(area.scrollTop).toBe(50);
+  expect(area.scrollTop).toBe(150);
 });
 
-test('a failure found when the draft was opened moves nothing', () => {
+test('a file refused at once shows its row, also with the focus in the field', () => {
   const { change } = renderLedge({ files: filesParts() });
-  const { area } = drawArea();
+  const { area, growRowsTo } = drawArea();
+  field().focus();
+  change({ files: filesParts({ chosen: chosenWith([]) }) });
+  growRowsTo(250);
+  expect(area.scrollTop).toBe(200);
+  change({ files: filesParts({ chosen: chosenWith(['b']) }) });
+  expect(area.scrollTop).toBe(50);
+
+  // In the very moment of the choice.
+  const refused = [...chosenWith(['b']), failedFile('f'), chosenFile('g')];
+  change({ files: filesParts({ chosen: refused }) });
+  growRowsTo(350);
+  expect(area.scrollTop).toBe(250);
+});
+
+test('a failure found when the draft was opened does not count as one', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo } = drawArea();
   change({ files: filesParts({ chosen: [failedFile('a', false), chosenFile('b')] }) });
-  expect(area.scrollTop).toBe(300);
+  growRowsTo(100);
+  expect(area.scrollTop).toBe(50);
 });
