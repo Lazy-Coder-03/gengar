@@ -126,8 +126,8 @@ function isUnder(button: HTMLElement, cover: HTMLElement) {
   return sharesRows && sharesColumns;
 }
 
-// Calls `restart` when "Go to latest", which the list draws over its last messages, no longer lies
-// over the button, until the signal.
+// Calls `restart` when "Go to latest" no longer lies over the button, until the signal. It floats over
+// the last messages, unless the strip for waiting commands holds it.
 function followGoToLatest(button: HTMLElement, signal: AbortSignal, restart: () => void) {
   const latest = button
     .closest('.message-list-area')

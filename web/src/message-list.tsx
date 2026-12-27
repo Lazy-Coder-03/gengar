@@ -2,10 +2,12 @@ import {
   type MouseEvent,
   type ReactNode,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { EXPLANATION_GREW } from './explanation.tsx';
 import { BROUGHT_INTO_VIEW } from './use-counted-press.ts';
 import { WaitingStrip } from './waiting-strip.tsx';
@@ -21,6 +23,8 @@ const OPENS_A_PART = '.command-box-show-whole, .text-block-button, [aria-expande
 const CLOSES_A_PART = '.text-block-button[data-whole="true"], [aria-expanded="true"]';
 // So far under the top of the list stands the frame of a card that was asked for.
 const CARD_BELOW_TOP_PIXELS = 16;
+// In a lower area the strip would leave the list too little to read, or nothing.
+const STRIP_NEEDS_REM = 12;
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 // What the list remembers about the chat on screen between renders.
@@ -47,6 +51,9 @@ type Position = {
   keptAtWidth: number;
   // Whether the strip for waiting commands took its height from the view at the last render.
   hasStrip: boolean;
+  // The page put a list that does not follow where it stands, and the owner has not scrolled since.
+  // It keeps that place in a view that grows, and does not begin to follow.
+  wasPutInPlace: boolean;
   // Where it went to keep the place of what is read. The scroll event of that is still to come.
   movedItselfTo?: number;
 };
@@ -66,6 +73,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     seenViewHeight: 0,
     keptAtWidth: 0,
     hasStrip: false,
+    wasPutInPlace: false,
   };
 }
 
@@ -180,7 +188,10 @@ function isLedToEnd(list: HTMLElement, position: Position, top: number) {
 function noteScroll(list: HTMLElement, position: Position) {
   const top = placeOf(list);
   // A bounce past the end, or contents that shrank, leave the old position beyond the old or new end.
-  const previousTop = Math.min(position.lastScrollTop, position.lastEnd);
+  // Not so for a list just put at its end: whole pixels could tell of a move that was none.
+  const previousTop = position.wasPutInPlace
+    ? position.lastScrollTop
+    : Math.min(position.lastScrollTop, position.lastEnd);
   // Such as by the scrollbar. The glide itself remembers where it went.
   if (Math.abs(top - previousTop) >= 1) endGlideForOwner(list, position);
   const below = pixelsBelow(list);
@@ -196,6 +207,7 @@ function noteScroll(list: HTMLElement, position: Position) {
     if (reachedEnd) position.isFollowing = true;
     position.followsOnceClosed = false;
   }
+  if (position.isFollowing || (below > 1 && top !== previousTop)) position.wasPutInPlace = false;
   if (!position.isFollowing) stopGlide(position);
   rememberPlace(list, position);
 }
@@ -234,8 +246,9 @@ function goOnAfterClosed(list: HTMLElement, position: Position) {
 
 // The page itself scrolled, as to a notice. That can end the following, and never starts it.
 function notePageScroll(list: HTMLElement, position: Position) {
-  const { isFollowing, followsOnceClosed } = position;
+  const { isFollowing, followsOnceClosed, wasPutInPlace } = position;
   noteScroll(list, position);
+  position.wasPutInPlace = wasPutInPlace;
   position.isFollowing &&= isFollowing;
   position.followsOnceClosed = followsOnceClosed || (isFollowing && !position.isFollowing);
 }
@@ -357,32 +370,41 @@ function keepRoomAtEnd(list: HTMLElement, contents: HTMLElement, position: Posit
   }
 }
 
-// The strip takes its height from the view and gives it back, and the text that is read stays where
-// it is. Where less than that lies below, the browser has led the list to its end by now, so it goes
-// back, and the contents keep the room for that. A list that follows its end goes along instead.
-function keepPlaceForStrip(list: HTMLElement, contents: HTMLElement, position: Position) {
+// A view that grows by the strip that goes leaves the text that is read where it is. Where less than
+// that lies below, the browser has moved the list up to its new end by now, so it goes back, and the
+// contents keep the room for that. A list that follows its end goes along instead.
+function keepPlace(list: HTMLElement, contents: HTMLElement, position: Position) {
   if (position.isFollowing && position.heldBy.size === 0) return;
-  // Anywhere else than at the end the owner has scrolled, and the event of it has not yet arrived.
-  const wasLed = pixelsBelow(list) <= 1 && placeOf(list) < position.lastScrollTop;
-  const top = wasLed ? position.lastScrollTop : placeOf(list);
+  // A list moved up and now at its end was moved by the browser. Any other move is the owner's,
+  // whose event has not arrived.
+  const wasMovedToEndByBrowser = pixelsBelow(list) <= 1 && placeOf(list) < position.lastScrollTop;
+  const top = wasMovedToEndByBrowser ? position.lastScrollTop : placeOf(list);
   const keptBefore = Number.parseFloat(contents.style.minHeight || '0');
   contents.style.minHeight = '';
   const { height } = contents.getBoundingClientRect();
   const needed = Math.max(top + list.getBoundingClientRect().height, keptBefore);
   if (needed > height) {
     // More than half a view would be taken away again.
-    const most = Math.floor(height - roomBelowMessages(contents) + list.clientHeight / 2);
-    contents.style.minHeight = `${Math.min(needed, most)}px`;
+    const mostHeight = Math.floor(height - roomBelowMessages(contents) + list.clientHeight / 2);
+    contents.style.minHeight = `${Math.min(needed, mostHeight)}px`;
     position.keptAtWidth = list.clientWidth;
   }
   scrollList(list, position, top);
+  position.wasPutInPlace = !position.isFollowing;
 }
 
-// The page goes to a card, and not to the end, so the text that comes must not push the card away. A
-// glide ends with the following.
+// A keyboard takes the kept room with it when it opens, and gives the view back when it closes.
+function keepPlaceInGrownView(list: HTMLElement, contents: HTMLElement, position: Position) {
+  const hasGrown = list.clientHeight > position.seenViewHeight;
+  if (position.wasPutInPlace && hasGrown) keepPlace(list, contents, position);
+}
+
+// The page goes to a card, and not to the end, so the text that comes must not push the card away.
+// Ending the following also ends a running glide.
 function placeAtTop(frame: Element, list: HTMLElement, position: Position) {
   position.isFollowing = false;
   position.followsOnceClosed = false;
+  position.wasPutInPlace = true;
   const belowTop = frame.getBoundingClientRect().top - list.getBoundingClientRect().top;
   const distance = belowTop - CARD_BELOW_TOP_PIXELS;
   if (Math.abs(distance) >= 1) scrollList(list, position, placeOf(list) + distance);
@@ -424,6 +446,12 @@ function isAwayFromEnd(list: HTMLElement, position: Position) {
   return !position.isFollowing && pixelsBelow(list) > AT_END_PIXELS;
 }
 
+// The height of the area does not change with the strip, so the strip cannot switch to and fro.
+function isTooLowForStrip(area: HTMLElement) {
+  const { fontSize } = getComputedStyle(document.documentElement);
+  return area.clientHeight < STRIP_NEEDS_REM * Number.parseFloat(fontSize);
+}
+
 type MessageListProps = {
   chatKey: string;
   sentCount: number;
@@ -435,7 +463,9 @@ type MessageListProps = {
 // The one scrolling box of the chat.
 export function MessageList(props: MessageListProps) {
   const { chatKey, sentCount, waitingCommandIds, children } = props;
-  const hasStrip = waitingCommandIds.length > 0;
+  const [isLow, setIsLow] = useState(false);
+  const hasStrip = waitingCommandIds.length > 0 && !isLow;
+  const areaRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const contentsRef = useRef<HTMLDivElement>(null);
   const positionRef = useRef(unopened(chatKey, sentCount));
@@ -445,14 +475,22 @@ export function MessageList(props: MessageListProps) {
   // After every render and before the browser paints, as the messages may just have arrived.
   useLayoutEffect(() => {
     const list = listRef.current;
-    if (!list) return;
+    const area = areaRef.current;
+    if (!list || !area) return;
+    if (isTooLowForStrip(area) !== isLow) {
+      // React draws again and comes back here before the browser paints. A chat is opened only then.
+      setIsLow(!isLow);
+      return;
+    }
     if (positionRef.current.chatKey !== chatKey) {
       stopGlide(positionRef.current);
       positionRef.current = unopened(chatKey, sentCount, positionRef.current.heldBy);
     }
     const position = positionRef.current;
-    if (hasStrip !== position.hasStrip && contentsRef.current) {
-      keepPlaceForStrip(list, contentsRef.current, position);
+    if (contentsRef.current) {
+      const hasStripChanged = position.isOpened && hasStrip !== position.hasStrip;
+      if (hasStripChanged) keepPlace(list, contentsRef.current, position);
+      else keepPlaceInGrownView(list, contentsRef.current, position);
     }
     position.hasStrip = hasStrip;
     if (sentCount > position.sentCount) {
@@ -471,14 +509,23 @@ export function MessageList(props: MessageListProps) {
     setIsAway(isAwayFromEnd(list, position));
   });
 
+  // Before the browser paints, and before the list is moved for its new height.
+  const drawStripForHeight = useEffectEvent((area: HTMLElement) => {
+    const isLowNow = isTooLowForStrip(area);
+    if (isLowNow !== isLow) flushSync(() => setIsLow(isLowNow));
+  });
+
   // Text that arrives changes the height of the contents; the keyboard changes that of the view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each chat has new contents to watch
   useEffect(() => {
     const list = listRef.current;
     const contents = contentsRef.current;
-    if (!list || !contents) return;
+    const area = areaRef.current;
+    if (!list || !contents || !area) return;
     const observer = new ResizeObserver(() => {
+      drawStripForHeight(area);
       const position = positionRef.current;
+      keepPlaceInGrownView(list, contents, position);
       // The owner may have scrolled up and the event of it not yet arrived.
       noteScroll(list, position);
       // The first call comes with nothing changed, and must not move a list just opened.
@@ -489,6 +536,8 @@ export function MessageList(props: MessageListProps) {
     });
     observer.observe(list);
     observer.observe(contents);
+    // With the area, the browser tells of a list that the strip changed before it paints.
+    observer.observe(area);
     return () => observer.disconnect();
   }, [chatKey]);
 
@@ -498,6 +547,8 @@ export function MessageList(props: MessageListProps) {
     const listening = new AbortController();
     const { signal } = listening;
     const update = (change: (list: HTMLElement, position: Position) => void) => {
+      // A hidden page is not told that its view grew.
+      if (contentsRef.current) keepPlaceInGrownView(list, contentsRef.current, positionRef.current);
       change(list, positionRef.current);
       setIsAway(isAwayFromEnd(list, positionRef.current));
     };
@@ -553,6 +604,7 @@ export function MessageList(props: MessageListProps) {
     const list = listRef.current;
     if (!list) return;
     const position = positionRef.current;
+    if (contentsRef.current) keepPlaceInGrownView(list, contentsRef.current, position);
     const isOwn = placeOf(list) === position.movedItselfTo;
     position.movedItselfTo = undefined;
     noteScroll(list, position);
@@ -589,7 +641,7 @@ export function MessageList(props: MessageListProps) {
   }
 
   return (
-    <div className="message-list-area">
+    <div ref={areaRef} className="message-list-area">
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for form controls */}
       <div
         ref={listRef}

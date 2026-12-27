@@ -14,7 +14,7 @@ function showsRing(button: HTMLElement) {
 }
 
 type WaitingStripProps = {
-  // A command waits for a decision.
+  // A command waits for a decision, and there is room for the strip.
   isShown: boolean;
   // The list is away from its end, so "Go to latest" shows.
   isAway: boolean;
@@ -30,13 +30,13 @@ export function WaitingStrip(props: WaitingStripProps) {
   const { isShown, isAway, onShowWaiting, onGoToLatest } = props;
   const cameAt = useRef(Number.NEGATIVE_INFINITY);
   const latestRef = useRef<HTMLButtonElement>(null);
-  const focusThatWent = useRef<{ showedRing: boolean }>(undefined);
+  const lostFocusRef = useRef<{ showedRing: boolean }>(undefined);
 
   // React runs what this returns while the button is still in the page.
-  const keepFocusThatGoes = useCallback((button: HTMLButtonElement) => {
+  const rememberFocusOnRemoval = useCallback((button: HTMLButtonElement) => {
     return () => {
       if (document.activeElement !== button) return;
-      focusThatWent.current = { showedRing: showsRing(button) };
+      lostFocusRef.current = { showedRing: showsRing(button) };
     };
   }, []);
 
@@ -45,8 +45,8 @@ export function WaitingStrip(props: WaitingStripProps) {
       cameAt.current = performance.now();
       return;
     }
-    if (focusThatWent.current) focusMessageList(focusThatWent.current.showedRing);
-    focusThatWent.current = undefined;
+    if (lostFocusRef.current) focusMessageList(lostFocusRef.current.showedRing);
+    lostFocusRef.current = undefined;
   }, [isShown]);
 
   useLayoutEffect(() => {
@@ -67,7 +67,7 @@ export function WaitingStrip(props: WaitingStripProps) {
       <div className="waiting-strip-column">
         {isShown && (
           <button
-            ref={keepFocusThatGoes}
+            ref={rememberFocusOnRemoval}
             type="button"
             className="quiet-button"
             onClick={unlessJustCome(onShowWaiting)}
