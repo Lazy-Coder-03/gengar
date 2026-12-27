@@ -112,3 +112,4 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-26 | Always allowed commands stand in the chat list's panel, with their way in below Archived; the page has no settings | One list needs no page of its own, and the card can name the place in a few words |
 | 2026-12-26 | When a command leaves the list, the open chat is read again | A card must not go on saying that its command runs without asking |
 | 2026-12-26 | While a waiting command is out of sight, a strip above the message box says so; in a low view a button floats there instead | A reply that waits looks like one that has stopped |
+| 2026-12-28 | The page's status line has no queue: newer news takes the place of older | A queue would hold back news that matters now, such as a reply that failed, behind news that is over. The cost: when a reply ends within moments of a delete, a screen reader may skip "Chat deleted". The chat is gone from the list either way |
