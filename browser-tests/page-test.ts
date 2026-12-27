@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { type APIRequestContext, test as base, expect, type Locator } from '@playwright/test';
+import {
+  type APIRequestContext,
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+} from '@playwright/test';
 
 export const WHOLE_REPLY = 'This is a scripted reply.';
 // Five pieces, 600 ms apart, and time for a slow machine.
@@ -41,4 +47,22 @@ export async function placeOf(locator: Locator) {
   const box = await locator.boundingBox();
   if (!box) throw new Error(`Nothing is drawn for ${locator}`);
   return { left: box.x, right: box.x + box.width, bottom: box.y + box.height };
+}
+
+/**
+ * Waits for a frame that the browser draws, also where the test holds the clock: frames asked for in
+ * the page are then only as real as that clock. By the end of it the page has got the scroll events
+ * and the changes of size from before this call.
+ */
+export async function nextDrawnFrame(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const observer = new ResizeObserver(() => {
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(document.documentElement);
+      }),
+  );
 }
