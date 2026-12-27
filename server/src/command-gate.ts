@@ -17,6 +17,19 @@ const MEMBER_NAME_CHARACTERS_LIMIT = 50;
 export const UNSHOWN_CHARACTER =
   /(?![\n\t ])[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\ufffc\u{1d159}]/u;
 
+// Marks that stack on a letter are drawn over the lines above it. `\p{Mc}` is not counted, because
+// those stand beside their letter, several of them in a Burmese word.
+const STACKED_MARKS = /[\p{Mn}\p{Me}]{5}/u;
+// On a quote, an operator or a blank a mark is easily overlooked, and the shell reads it as part of
+// a name.
+const MARK_WITHOUT_LETTER = /(?:^|[\0-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])\p{M}/u;
+// A browser takes very long to wrap thousands of marks in a row, also of those beside a letter.
+const MARKS_IN_A_ROW = /\p{M}{17}/u;
+// What is drawn as one letter never wraps, so the end of a long one is past the edge of the page.
+// Hangul and Indic letters join in this way without a mark.
+const JOINED_CHARACTERS_LIMIT = 16;
+const letters = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
 const ACCEPTED_MEMBERS = new Set(['command', 'description', 'timeout']);
 const MEMBERS_TEXT = '`command`, `description` and `timeout` only';
 
@@ -139,7 +152,19 @@ function textProblem(member: string, text: string, charactersLimit: number): str
     return `\`${member}\` is longer than ${charactersLimit} characters. Shorten or split it.`;
   }
   const codePoint = text.match(UNSHOWN_CHARACTER)?.[0].codePointAt(0);
-  if (codePoint === undefined) return undefined;
+  if (codePoint === undefined) {
+    if (showsMarksClearly(text)) return undefined;
+    return `\`${member}\` holds marks or joined letters that the page does not show clearly: a mark that stands on no letter, or too many in one place. Leave them out.`;
+  }
   const codePointName = `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
   return `\`${member}\` holds ${codePointName}, which the page does not show clearly. Leave it out, or write a plain space in its place.`;
+}
+
+function showsMarksClearly(text: string): boolean {
+  const problems = [STACKED_MARKS, MARK_WITHOUT_LETTER, MARKS_IN_A_ROW];
+  if (problems.some((problem) => problem.test(text))) return false;
+  for (const { segment } of letters.segment(text)) {
+    if ([...segment].length > JOINED_CHARACTERS_LIMIT) return false;
+  }
+  return true;
 }
