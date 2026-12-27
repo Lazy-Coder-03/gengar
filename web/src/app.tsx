@@ -108,8 +108,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }, [closeMenu, hideNotice, settleOnLeavingChat, isDrawerOpen, takeOverFromList]);
 
   useEffect(() => {
-    if (chat.state === 'missing') forgetLastChat();
-  }, [chat.state, forgetLastChat]);
+    if (chat.isGone) forgetLastChat();
+  }, [chat.isGone, forgetLastChat]);
 
   // Whatever asks the server again hides the notice of an ended login. A login that is still refused
   // brings it back.
@@ -240,7 +240,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }
 
   function emptyChat(state: ComponentProps<typeof ChatState>['state']) {
-    return <ChatState key="state" state={state} onRetry={retryLoad} onNewChat={startNewChat} />;
+    return (
+      <ChatState
+        key="state"
+        state={state}
+        isTextGone={chat.isTextGone}
+        onRetry={retryLoad}
+        onNewChat={startNewChat}
+      />
+    );
   }
 
   // An archived chat is in no row of the main list, but it still opens by its address.
@@ -275,11 +283,13 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   return (
     <>
       <Frame
-        title={ownName(namedBy)}
+        // The list may still have a chat that is gone.
+        title={chat.isGone ? undefined : ownName(namedBy)}
         isNewChat={chatId === undefined}
         announcement={statusLine.words}
         menuButton={
-          chatId !== undefined && (
+          chatId !== undefined &&
+          !chat.isGone && (
             <ChatMenuButton
               label="Menu for this chat"
               isOpen={menu?.isOpen === true && menu.opener === BAR}
@@ -297,6 +307,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
             connectionLost={chat.connectionLost}
             canSend={chat.canSend}
             notice={otherNotice ?? archivedNotice}
+            takesNothing={chat.isGone}
             onSend={send}
             onStop={stop}
           />

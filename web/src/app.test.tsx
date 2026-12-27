@@ -2064,3 +2064,70 @@ test('a failure that another notice kept out of the message box survives New cha
   const drawer = await openDrawer();
   expect(drawer.getByRole('button', { name: 'Try again' })).toBeDefined();
 });
+
+// A chat that is gone
+
+test('a deleted chat has no menu and takes no message', async () => {
+  isDesktop = true;
+  // The list still has the chat, by its name and as an archived one.
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  await openPage('/chats/4');
+  expect(title()).toBe('Paint the shelf');
+  api.sendMessage.mockResolvedValue(missing);
+  field().focus();
+  await sendText('And the brackets?');
+
+  const list = within(screen.getByRole('group', { name: 'Messages' }));
+  expect(list.getByText('This chat was deleted.')).toBeDefined();
+  expect(list.getByText('The text you had not sent is gone too.')).toBeDefined();
+  expect(statusLine()).toBe('This chat was deleted. The text you had not sent is gone too.');
+  expect(title()).toBe('Chat');
+  expect(document.title).toBe('Chat – Gengar');
+  expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
+  expect(ledgeNotice()).toBeNull();
+  expect(field()).toMatchObject({ value: '', readOnly: true });
+  expect(field().placeholder).toBe('Nothing can be sent here');
+  expect(document.activeElement).toBe(field());
+
+  fireEvent.keyDown(field(), { key: 'Enter' });
+  fireEvent.keyDown(field(), { key: 'Enter', repeat: true });
+  await press(screen.getByRole('button', { name: 'Send' }));
+  expect(api.sendMessage).toHaveBeenCalledTimes(1);
+  expect(localStorage.getItem('gengar.lastChat')).toBeNull();
+
+  await press(list.getByRole('button', { name: 'New chat' }));
+  expect(document.location.pathname).toBe('/');
+  expect(field()).toMatchObject({ value: '', readOnly: false, placeholder: 'Write a message' });
+  expect(statusLine()).toBe('');
+});
+
+const waysToLeave: [string, () => Promise<unknown>][] = [
+  ['another chat', () => press(column().getByRole('link', { name: /Build a kite/ }))],
+  ['New chat', () => press(screen.getByText('New chat', { selector: '.frame-new-chat' }))],
+  ['Back', () => goTo('/chats/2')],
+];
+
+test.each(waysToLeave)(
+  'a 404 for a chat the owner has left touches nothing on screen: %s',
+  async (_, leave) => {
+    await openPage('/chats/1');
+    const answer = holdSend();
+    await sendText('And in winter?');
+    await leave();
+    fireEvent.change(field(), { target: { value: 'And the tail?' } });
+    const drawnBefore = document.body.innerHTML;
+    expect(localStorage.getItem('gengar.draft.1')).not.toBeNull();
+
+    await answer(missing);
+    expect(document.body.innerHTML).toBe(drawnBefore);
+    expect(field().value).toBe('And the tail?');
+    expect(statusLine()).toBe('');
+    expect(localStorage.getItem('gengar.draft.1')).toBeNull();
+
+    api.readChat.mockResolvedValue(missing);
+    await goTo('/chats/1');
+    expect(screen.getByText('This chat does not exist.')).toBeDefined();
+    expect(screen.queryByText(/The text you had not sent/)).toBeNull();
+    expect(field().value).toBe('');
+  },
+);

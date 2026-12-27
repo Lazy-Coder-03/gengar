@@ -78,6 +78,29 @@ test.each(['', '  \n '])('empty or only spaces (%j): Send cannot be pressed', (t
   expect(props.onSend).not.toHaveBeenCalled();
 });
 
+test('a box that takes nothing says so', () => {
+  const notice: Notice = { text: 'Not sent.', action: { label: 'Undo', onPress: vi.fn() } };
+  const { props, change } = renderLedge({ text: 'hello', phase: 'sending' });
+  field().focus();
+  change({ phase: 'idle', text: '', notice, takesNothing: true });
+  expect(field().placeholder).toBe('Nothing can be sent here');
+  expect(field().parentElement?.dataset.text).toBe('Nothing can be sent here');
+  expect(field().readOnly).toBe(true);
+  expect(document.activeElement).toBe(field());
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(document.querySelector('.ledge')?.textContent).not.toContain('Not sent.');
+  expect(state()).toBe('out');
+  expect(mainButton().textContent).toBe('Send');
+
+  // Whatever the page still says of the text.
+  change({ text: 'hello', canSend: true });
+  expect(cannotPress()).toBe(true);
+  fireEvent.click(mainButton());
+  fireEvent.keyDown(field(), { key: 'Enter' });
+  fireEvent.keyDown(field(), { key: 'Enter', repeat: true });
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
 test('text ready: the state is ready and a press sends', () => {
   const { props } = renderLedge({ text: 'hello' });
   expect(mainButton().textContent).toBe('Send');

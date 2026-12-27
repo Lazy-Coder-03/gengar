@@ -101,6 +101,12 @@
   color: var(--color-text-muted);
 }
 
+/* The second line under a chat that is gone. */
+.messages-text-gone {
+  margin: var(--space-4) 0 0;
+  color: var(--color-text-muted);
+}
+
 /* They come while the reply is watched, and do not slide. */
 .messages-status,
 .messages-failure {
