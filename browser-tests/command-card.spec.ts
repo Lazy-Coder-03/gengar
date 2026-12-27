@@ -21,6 +21,7 @@ const COMMAND = {
   warning: null,
   cannotRunMessage: null,
   canAlwaysAllow: true,
+  isAlwaysAllowed: false,
   explanation: null as string | null,
   usedByToolCallId: null as string | null,
   createdAt: '2026-01-05T09:30:00.000Z',
@@ -71,9 +72,12 @@ function messagesOf({ textBefore, textAfter, command, newReplyStatus }: Server) 
   return newReplyStatus === 'none' ? messages : [...messages, newReply];
 }
 
-function storeDecision(server: Server, decision: 'allow' | 'deny') {
+type SentDecision = { decision: 'allow' | 'deny'; alwaysAllow?: boolean };
+
+function storeDecision(server: Server, { decision, alwaysAllow = false }: SentDecision) {
   const status = decision === 'allow' ? 'allowed' : 'denied';
-  server.command = { ...server.command, status, decidedAt: new Date().toISOString() };
+  const decidedAt = new Date().toISOString();
+  server.command = { ...server.command, status, decidedAt, isAlwaysAllowed: alwaysAllow };
 }
 
 /** The test answers for the server, because no chat of the scripted agent has a command. */
@@ -105,7 +109,7 @@ async function openChatWithCommand(page: Page, changes: Partial<typeof COMMAND> 
   await page.route('**/api/commands/5/decision', async (route) => {
     const body = route.request().postDataJSON();
     server.decisions.push(body);
-    storeDecision(server, body.decision);
+    storeDecision(server, body);
     if (server.losesDecisionAnswer) await route.abort();
     else if (body.decision === 'deny') await route.fulfill({ status: 204 });
     else {
@@ -777,3 +781,248 @@ for (const { low, isTextDoubled, hasNotice } of [
     expect(await stripChanges()).toEqual(['false', 'true']);
   });
 }
+
+function stepButton(page: Page, name: 'Cancel' | 'Always allow' | 'Allowing') {
+  return waitingCard(page).getByRole('button', { name, exact: true });
+}
+
+function stepOpener(page: Page) {
+  return waitingCard(page).getByRole('button', { name: 'Always allow this command' });
+}
+
+function openedStep(page: Page) {
+  return waitingCard(page).getByRole('group', { name: 'Always allow this command' });
+}
+
+/** Stops the clock of the page, so that only `runFor` moves it. */
+async function holdClock(page: Page) {
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+}
+
+const FOR_ALWAYS = [{ decision: 'allow', alwaysAllow: true }];
+
+for (const isTextDoubled of [false, true]) {
+  const size = isTextDoubled ? '320 px with doubled text' : 'the usual size';
+  test(`the second row stands below the first press: ${size}`, async ({ page }) => {
+    if (isTextDoubled) await page.setViewportSize({ width: 320, height: 740 });
+    await openChatWithCommand(page, { explanation: EXPLANATION });
+    await page.goto(CHAT);
+    if (isTextDoubled) await doubleText(page);
+    const topOfCard = async () => (await waitingCard(page).boundingBox())?.y ?? Number.NaN;
+    const firstPress = (await placeOf(stepOpener(page))).bottom - (await topOfCard());
+    await stepOpener(page).click();
+    // Its first line is in view, also where the step is higher than the view.
+    const start = (await openedStep(page).locator('[data-start]').boundingBox())?.y ?? Number.NaN;
+    const listTop = (await messageList(page).boundingBox())?.y ?? Number.NaN;
+    expect(start).toBeGreaterThanOrEqual(listTop - 1);
+
+    const [cancel, allow] = [stepButton(page, 'Cancel'), stepButton(page, 'Always allow')];
+    for (const button of [cancel, allow]) {
+      const top = (await button.boundingBox())?.y ?? Number.NaN;
+      expect(top - (await topOfCard())).toBeGreaterThan(firstPress);
+    }
+
+    const step = await placeOf(openedStep(page));
+    const [left, right] = [await placeOf(cancel), await placeOf(allow)];
+    expect(left.left).toBeCloseTo(step.left, 0);
+    expect(right.right).toBeCloseTo(Math.min(step.right, step.left + 360), 0);
+    // Side by side, or Cancel first and the other 24 px under it.
+    if (isTextDoubled) expect(right.bottom - left.bottom).toBeCloseTo(120, 0);
+    else expect(right.left - left.right).toBeGreaterThanOrEqual(24);
+    const sideways = await page.evaluate(() =>
+      [...document.querySelectorAll('.message-list, .always-allow-step, .always-allow-step *')].map(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    );
+    expect(Math.max(...sideways)).toBeLessThanOrEqual(0);
+  });
+}
+
+for (const { name, height } of [
+  { name: 'with the strip', height: undefined },
+  { name: 'in a low view', height: 300 },
+]) {
+  test(`a double tap allows nothing: ${name}`, async ({ page }) => {
+    if (height) await page.setViewportSize({ width: 390, height });
+    await page.clock.install();
+    const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+    server.textBefore = LONG_TEXT;
+    server.textAfter = LONG_TEXT;
+    await page.goto(CHAT);
+    await expect(waitingCard(page)).toBeAttached();
+    await expect(strip(page)).toHaveCount(height ? 0 : 1);
+    // The button that opens the step stands at the foot of the view.
+    await stepOpener(page).evaluate((opener) => opener.scrollIntoView({ block: 'end' }));
+    await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+    await expectReady(decisionButton(page, 'Allow'));
+    await holdClock(page);
+
+    // At the right end of its words, where Always allow comes.
+    const { right, bottom } = await placeOf(stepOpener(page));
+    const tapThere = async () => {
+      if (test.info().project.name === 'phone') await page.touchscreen.tap(right - 12, bottom - 24);
+      else await page.mouse.click(right - 12, bottom - 24);
+    };
+    await tapThere();
+    const allow = stepButton(page, 'Always allow');
+    await expect(allow).toBeAttached();
+    for (let taps = 0; taps < 3; taps += 1) {
+      await page.clock.runFor(150);
+      await tapThere();
+      await tap(allow);
+    }
+    await expect(allow).toHaveAttribute('aria-disabled', 'true');
+    expect(server.decisions).toEqual([]);
+
+    await allow.evaluate((button) => button.scrollIntoView({ block: 'nearest' }));
+    await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+    await expectReady(allow);
+    await tap(allow);
+    await expect.poll(() => server.decisions).toEqual(FOR_ALWAYS);
+  });
+}
+
+// Where the button that opens the step stands, in the last card of a chat. With wide letters these
+// taps reach Always allow, and only its wait protects.
+for (const width of [320, 360, 375]) {
+  test(`steady taps never allow for always: ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    await page.clock.install();
+    const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+    server.textBefore = LONG_TEXT;
+    await page.goto(CHAT);
+    await scrollUpFromEnd(page, 0);
+    await holdClock(page);
+    const allow = stepButton(page, 'Always allow');
+    const opener = await placeOf(stepOpener(page));
+    for (const gap of [400, 200]) {
+      for (let taps = 0; taps < 9; taps += 1) {
+        await page.mouse.click(opener.right - 8, opener.bottom - 24);
+        await page.clock.runFor(gap);
+      }
+      await expect(allow).toBeAttached();
+      await tap(stepButton(page, 'Cancel'));
+      await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+      await tap(stepOpener(page));
+      for (let taps = 0; taps < 8; taps += 1) {
+        await page.clock.runFor(gap);
+        await tap(allow);
+      }
+      await page.keyboard.press('Escape');
+      await messageList(page).evaluate((list) => {
+        list.scrollTop = list.scrollHeight;
+      });
+      await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
+    }
+    expect(server.decisions).toEqual([]);
+  });
+}
+
+test('a notice higher than the view shows its start', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await openChatWithCommand(page, { explanation: EXPLANATION });
+  await page.route('**/api/commands/5/decision', (route) => route.abort());
+  await page.goto(CHAT);
+  await doubleText(page);
+  await stepOpener(page).click();
+  const allow = stepButton(page, 'Always allow');
+  await allow.scrollIntoViewIfNeeded();
+  await expectReady(allow);
+  await tap(allow);
+  const notice = page.getByRole('alert').filter({ hasText: 'Not allowed: your decision' });
+  await expect(notice).toBeVisible();
+  await expect(notice.locator('svg')).toBeInViewport({ ratio: 1 });
+  // Not above the list, where the bar of the page would lie over it.
+  const topOf = async (part: Locator) => (await part.boundingBox())?.y ?? Number.NaN;
+  const top = await topOf(notice.locator('svg'));
+  expect(top).toBeGreaterThanOrEqual(await topOf(messageList(page)));
+});
+
+test('two presses allow for always', async ({ page }) => {
+  await page.clock.install();
+  const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+  server.textBefore = LONG_TEXT;
+  await page.goto(CHAT);
+  await scrollUpFromEnd(page, 0);
+  await holdClock(page);
+  await tap(stepOpener(page));
+  await expect(openedStep(page)).toBeInViewport({ ratio: 1 });
+  const listEnd = (await placeOf(messageList(page))).bottom;
+  expect(listEnd - (await placeOf(openedStep(page))).bottom).toBeGreaterThanOrEqual(12);
+
+  const allow = stepButton(page, 'Always allow');
+  await page.clock.runFor(700);
+  await tap(allow);
+  expect(server.decisions).toEqual([]);
+  // 800 ms after that tap, and not after the step came.
+  await page.clock.runFor(700);
+  await expect(allow).toHaveAttribute('aria-disabled', 'true');
+  await page.clock.runFor(200);
+  await expectReady(allow);
+  await tap(allow);
+  const decided = page.getByRole('heading', {
+    name: /^You allowed this command .* You always allow it, so it runs without asking\.$/,
+  });
+  await page.clock.runFor(100);
+  await expect(decided).toBeVisible();
+  expect(server.decisions).toEqual(FOR_ALWAYS);
+});
+
+test('Always allow keeps its width while it says Allowing', async ({ page }) => {
+  await openChatWithCommand(page, { explanation: EXPLANATION });
+  await page.route('**/api/commands/5/decision', () => {});
+  await page.goto(CHAT);
+  await stepOpener(page).click();
+  const allow = stepButton(page, 'Always allow');
+  await expectReady(allow);
+  const before = await allow.boundingBox();
+  await tap(allow);
+  const pending = stepButton(page, 'Allowing');
+  await expect(pending).toBeVisible();
+  expect(await pending.boundingBox()).toEqual(before);
+  expect(before?.width).toBeGreaterThan(104);
+  await expect(openedStep(page)).toMatchAriaSnapshot(`
+    - group "Always allow this command":
+      - paragraph
+      - paragraph
+      - button "Cancel"
+      - button "Allowing"
+  `);
+});
+
+test('the keyboard alone allows for always', async ({ page }) => {
+  const server = await openChatWithCommand(page, { explanation: EXPLANATION });
+  await page.goto(CHAT);
+  await expectReady(decisionButton(page, 'Allow'));
+  const isOnOpener = () => stepOpener(page).evaluate((each) => each === document.activeElement);
+  for (let presses = 0; presses < 20 && !(await isOnOpener()); presses += 1) {
+    await page.keyboard.press('Tab');
+  }
+  // The keyboard repeats a key that is held.
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(stepButton(page, 'Cancel')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(openedStep(page)).toHaveCount(0);
+  await expect(stepOpener(page)).toBeFocused();
+
+  await page.keyboard.press('Space');
+  await expect(stepButton(page, 'Cancel')).toBeFocused();
+  // A held Space cancels, and opens nothing as it comes up on the other button.
+  await expectReady(stepButton(page, 'Cancel'));
+  for (let repeats = 0; repeats < 3; repeats += 1) await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await expect(stepOpener(page)).toBeFocused();
+  await expect(openedStep(page)).toHaveCount(0);
+  await page.keyboard.press('Space');
+  await expect(stepButton(page, 'Cancel')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(stepButton(page, 'Always allow')).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(server.decisions).toEqual([]);
+  await expectReady(stepButton(page, 'Always allow'));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('group', { name: /^You allowed this command/ })).toBeFocused();
+  expect(server.decisions).toEqual(FOR_ALWAYS);
+});
