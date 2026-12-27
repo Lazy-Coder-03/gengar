@@ -1426,7 +1426,11 @@ test('each reply gets its own gate', async () => {
   store.addChat('2');
   const gates = new Map<string, CommandGate>();
   const commandGateFor = ({ chatId, replyId }: { chatId: string; replyId: string }) => {
-    const gate: CommandGate = { before: async () => ({ verdict: 'run' }), wait: async () => '' };
+    const gate: CommandGate = {
+      before: async () => ({ verdict: 'run' }),
+      wait: async () => '',
+      noteCodeRead: async () => {},
+    };
     gates.set(`chat ${chatId}, reply ${replyId}`, gate);
     return gate;
   };

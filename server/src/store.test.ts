@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Socket } from 'node:net';
 import { Pool, type PoolClient } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createCommandGate } from './command-gate.ts';
 import { applyMigrations } from './migrate.ts';
 import type { ModelTotals } from './model.ts';
 import {
@@ -19,6 +20,7 @@ import {
   MESSAGE_TEXT_FILE_BYTES_LIMIT,
   NothingToCompactError,
   PaidCallRefusedError,
+  ReplyEndedError,
   SendIdReusedError,
   SHOWN_CHARACTERS,
   type Store,
@@ -1407,6 +1409,21 @@ const operations: Operation[] = [
     prepare: async () => {
       const { commandId } = await waitingCommand();
       return { run: (failing) => failing.denyCommand(commandId, decisionTime) };
+    },
+  },
+  {
+    name: 'noteCodeRead',
+    prepare: async () => {
+      const chatId = await store.createChat();
+      const replyId = await startReplyIn(chatId);
+      return { run: (failing) => failing.noteCodeRead({ chatId, replyId }), expected: true };
+    },
+  },
+  {
+    name: 'clearChat of a chat that read code',
+    prepare: async () => {
+      const chatId = await chatThatReadCode();
+      return { run: (failing) => failing.clearChat(chatId) };
     },
   },
 ];
@@ -2869,6 +2886,236 @@ databaseTest('the life of a command goes on after a restart', async () => {
   const use = { chatId, replyId, callId: 'call-2', input: commandInput, now: decisionTime };
   expect(await store.useApproval(use)).toBe(true);
   expect(await readCommand(commandId)).toMatchObject({ status: 'used' });
+});
+
+/** Its reply has ended. */
+async function chatThatReadCode(): Promise<string> {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  expect(await store.noteCodeRead({ chatId, replyId })).toBe(true);
+  await store.finishReply({ replyId, status: 'done' });
+  return chatId;
+}
+
+databaseTest('a chat has read code from the note until its clear', async () => {
+  const chatId = await store.createChat();
+  const otherChatId = await store.createChat();
+  await startReplyIn(otherChatId);
+  expect(await store.hasReadCode(chatId)).toBe(false);
+  const replyId = await startReplyIn(chatId);
+  expect(await store.hasReadCode(chatId)).toBe(false);
+
+  expect(await store.noteCodeRead({ chatId, replyId })).toBe(true);
+  expect(await store.noteCodeRead({ chatId, replyId })).toBe(true);
+  expect(await store.hasReadCode(chatId)).toBe(true);
+  expect(await store.hasReadCode(otherChatId)).toBe(false);
+
+  await expect(store.clearChat(chatId)).rejects.toBeInstanceOf(ChatBusyError);
+  expect(await store.hasReadCode(chatId)).toBe(true);
+  await store.finishReply({ replyId, status: 'done' });
+  await store.clearChat(chatId);
+  expect((await store.readChat(chatId))?.at(-1)?.role).toBe('clear');
+  expect(await store.hasReadCode(chatId)).toBe(false);
+  await expect(store.hasReadCode('999')).rejects.toBeInstanceOf(ChatNotFoundError);
+});
+
+databaseTest('code is noted only for a running reply of the chat', async () => {
+  const chatId = await store.createChat();
+  const otherChatId = await store.createChat();
+  const otherReplyId = await startReplyIn(otherChatId);
+  const { userMessageId, replyId } = await store.startReply(messageIn(chatId));
+  for (const id of [otherReplyId, userMessageId, '999']) {
+    expect(await store.noteCodeRead({ chatId, replyId: id })).toBe(false);
+  }
+  for (const status of ['done', 'stopped', 'failed'] as const) {
+    const endedId = status === 'done' ? replyId : await startReplyIn(chatId);
+    await store.finishReply({ replyId: endedId, status });
+    expect(await store.noteCodeRead({ chatId, replyId: endedId })).toBe(false);
+  }
+  const interruptedId = await startReplyIn(chatId);
+  await store.markRunningRepliesInterrupted();
+  expect(await store.noteCodeRead({ chatId, replyId: interruptedId })).toBe(false);
+  // Another reply of the chat that runs does not count for the one that ended.
+  await startReplyIn(chatId);
+  expect(await store.noteCodeRead({ chatId, replyId })).toBe(false);
+  expect(await store.hasReadCode(chatId)).toBe(false);
+  expect(await store.hasReadCode(otherChatId)).toBe(false);
+});
+
+databaseTest('a note of code waits for the end of its reply and then marks nothing', async () => {
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query("update messages set status = 'stopped' where id = $1", [replyId]);
+    const noting = store.noteCodeRead({ chatId, replyId });
+    await connectionBlockedBy(other);
+    // Fails at once if the store already holds the chat, which could deadlock with a reply ending.
+    await other.query('select id from chats where id = $1 for update nowait', [chatId]);
+    await other.query('commit');
+    expect(await noting).toBe(false);
+    expect(await store.hasReadCode(chatId)).toBe(false);
+  } finally {
+    other.release(true);
+  }
+});
+
+const codeRequest = {
+  input: { command: 'ls' },
+  command: 'ls',
+  waitsBecause: 'code_was_read' as const,
+};
+
+async function readShownCommands(chatId: string) {
+  return ((await store.readChat(chatId)) ?? []).flatMap((message) => message.commands);
+}
+
+databaseTest('a code_was_read command cannot be allowed for always', async () => {
+  // The chat is not marked, as after a clear, so the reason alone has to refuse it.
+  const waiting = await waitingCommand(codeRequest);
+  await alwaysAllow(codeRequest.command);
+  expect(await readShownCommands(waiting.chatId)).toMatchObject([
+    { waitsBecause: 'code_was_read', canAlwaysAllow: false, isAlwaysAllowed: false },
+  ]);
+
+  const before = await readAllTables();
+  const forAlways = store.allowCommand({ ...waiting, alwaysAllow: true, now: decisionTime });
+  await expect(forAlways).rejects.toMatchObject({
+    constructor: CommandCannotRunError,
+    message: 'A command in a chat that read code cannot always be allowed',
+  });
+  expect(await readAllTables()).toEqual(before);
+  await store.allowCommand({ ...waiting, alwaysAllow: false, now: decisionTime });
+});
+
+databaseTest(
+  'a command that waited before its chat read code is not allowed for always',
+  async () => {
+    const { chatId, commandId } = await waitingCommand();
+    await alwaysAllow(commandInput.command);
+    const canBeAlways = { canAlwaysAllow: true, isAlwaysAllowed: true };
+    expect(await readShownCommands(chatId)).toMatchObject([canBeAlways]);
+
+    const replyId = await startReplyIn(chatId);
+    await store.noteCodeRead({ chatId, replyId });
+    await store.finishReply({ replyId, status: 'done' });
+    expect(await readShownCommands(chatId)).toMatchObject([
+      { waitsBecause: 'delete', canAlwaysAllow: false, isAlwaysAllowed: false },
+    ]);
+    const decision = { chatId, commandId, alwaysAllow: true, now: decisionTime };
+    await expect(store.allowCommand(decision)).rejects.toBeInstanceOf(CommandCannotRunError);
+
+    await store.clearChat(chatId);
+    expect(await readShownCommands(chatId)).toMatchObject([canBeAlways]);
+    await store.allowCommand(decision);
+  },
+);
+
+databaseTest('the life of the mark', { timeout: 20_000 }, async () => {
+  const chatId = await store.createChat();
+  let milliseconds = 0;
+  let replyId = '';
+  const gateOf = (id: string, gateStore = store) =>
+    createCommandGate({
+      store: gateStore,
+      chatId,
+      replyId: id,
+      now: () => afterDecision(milliseconds),
+    });
+  /** What a new reply of the chat is told about each command. The reply ends after that. */
+  async function verdicts() {
+    replyId = await startReplyIn(chatId);
+    const gate = gateOf(replyId);
+    const read = async (command: string) =>
+      (await gate.before({ callId: 'call-1', input: { command } })).verdict;
+    const found = { harmless: await read('ls'), alwaysAllowed: await read('rm list.txt') };
+    await store.finishReply({ replyId, status: 'done', session });
+    return found;
+  }
+  async function expectMarked() {
+    expect(await store.hasReadCode(chatId)).toBe(true);
+    expect(await verdicts()).toEqual({ harmless: 'wait', alwaysAllowed: 'wait' });
+    expect(await store.hasReadCode(chatId)).toBe(true);
+  }
+  async function expectUnmarked() {
+    expect(await store.hasReadCode(chatId)).toBe(false);
+    expect(await verdicts()).toEqual({ harmless: 'check', alwaysAllowed: 'run' });
+    expect(await store.hasReadCode(chatId)).toBe(false);
+  }
+  /** Every query of the note fails once. What it says holds in the gate at once all the same. */
+  async function noteFailingPartway(isMarked: boolean) {
+    replyId = await startReplyIn(chatId);
+    // `begin`, the lock of the reply, the mark and `commit`.
+    for (const failingQuery of [1, 2, 3, 4]) {
+      const gate = gateOf(replyId, createStore(poolFailingAtQuery(failingQuery)));
+      await expect(gate.noteCodeRead()).rejects.toBeInstanceOf(PlannedFailure);
+      expect(await store.hasReadCode(chatId)).toBe(isMarked);
+    }
+    const gate = gateOf(replyId, { ...store, noteCodeRead: () => Promise.reject(new Error()) });
+    await expect(gate.noteCodeRead()).rejects.toThrow();
+    const request = { callId: 'call-1', input: { command: 'ls' } };
+    expect(await gate.before(request)).toEqual({ verdict: 'wait' });
+    await store.finishReply({ replyId, status: 'failed' });
+  }
+
+  await alwaysAllow('rm list.txt');
+  await expectUnmarked();
+  await noteFailingPartway(false);
+  await expectUnmarked();
+
+  // Noted, and a command of the same reply waits.
+  replyId = await startReplyIn(chatId);
+  const notingGate = gateOf(replyId);
+  await notingGate.noteCodeRead();
+  const request = { callId: 'call-1', input: { command: 'ls' } };
+  expect(await notingGate.before(request)).toEqual({ verdict: 'wait' });
+  await notingGate.wait(request);
+  await store.finishReply({ replyId, status: 'done', session });
+  const [command] = (await readShownCommands(chatId)).filter(({ status }) => status === 'waiting');
+  expect(command).toMatchObject({ command: 'ls', waitsBecause: 'code_was_read' });
+  await expectMarked();
+
+  const compaction = await store.startCompaction(chatId);
+  await store.finishReply({ replyId: compaction.replyId, status: 'done', session });
+  await expectMarked();
+
+  const interruptedId = await startReplyIn(chatId);
+  expect(await store.markRunningRepliesInterrupted()).toBeGreaterThan(0);
+  await expectMarked();
+
+  await pool.query('update chats set session_id = null where id = $1', [chatId]);
+  await expectMarked();
+
+  await expect(gateOf(interruptedId).noteCodeRead()).rejects.toBeInstanceOf(ReplyEndedError);
+  await expectMarked();
+  await noteFailingPartway(true);
+  await expectMarked();
+
+  // An approval counts once.
+  const decision = { chatId, alwaysAllow: false, now: decisionTime };
+  const allowed = await store.allowCommand({ ...decision, commandId: `${command?.id}` });
+  milliseconds = 1;
+  const approvedGate = gateOf(allowed.replyId);
+  expect(await approvedGate.before(request)).toEqual({ verdict: 'run' });
+  expect(await approvedGate.before(request)).toEqual({ verdict: 'wait' });
+  await approvedGate.wait(request);
+  await store.finishReply({ replyId: allowed.replyId, status: 'done' });
+  await expectMarked();
+
+  // And not after 5 minutes.
+  const [second] = (await readShownCommands(chatId)).filter(({ status }) => status === 'waiting');
+  const late = await store.allowCommand({ ...decision, commandId: `${second?.id}` });
+  milliseconds = APPROVAL_MILLISECONDS;
+  expect(await gateOf(late.replyId).before(request)).toEqual({ verdict: 'wait' });
+  await store.finishReply({ replyId: late.replyId, status: 'done' });
+  await expectMarked();
+
+  await store.clearChat(chatId);
+  await expectUnmarked();
+  // What is left of a reply from before the clear marks nothing.
+  await expect(notingGate.noteCodeRead()).rejects.toBeInstanceOf(ReplyEndedError);
+  await expectUnmarked();
 });
 
 databaseTest('the table itself refuses an allowed sudo command', async () => {
