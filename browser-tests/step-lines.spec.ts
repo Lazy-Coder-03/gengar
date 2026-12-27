@@ -91,33 +91,90 @@ function textEvents(page: Page): Promise<{ sent: number; longestFrame: number }>
   return page.evaluate(() => Reflect.get(window, 'textEvents'));
 }
 
+type Press = { pressedAt: number; shownAt: number; wasWhole: boolean };
+
+/** Where to press New chat, found before the page is busy. */
+async function placeOfNewChat(page: Page) {
+  const box = await page.getByRole('button', { name: 'New chat' }).boundingBox();
+  if (!box) throw new Error('New chat is not drawn');
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/**
+ * Presses New chat and says when it was pressed and when its page was drawn. The page keeps the time
+ * itself: a locator of Playwright's reads the whole page, which in a large chat takes longer than the
+ * answer to the press.
+ */
+async function pressNewChat(page: Page, { x, y }: { x: number; y: number }): Promise<Press> {
+  await page.evaluate(() => {
+    const record = { pressedAt: Number.NaN, shownAt: Number.NaN, wasWhole: false };
+    Reflect.set(window, 'press', record);
+    const note = (event: Event) => {
+      record.pressedAt = event.timeStamp;
+      record.wasWhole = document.querySelector('.text-block-button[data-whole="true"]') !== null;
+    };
+    document.addEventListener('pointerdown', note, { capture: true, once: true });
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('h1')?.textContent !== 'New chat') return;
+      observer.disconnect();
+      requestAnimationFrame(() => setTimeout(() => (record.shownAt = performance.now())));
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await page.mouse.click(x, y);
+  await page.waitForFunction(() => Reflect.get(window, 'press').shownAt > 0, undefined, {
+    timeout: 60_000,
+  });
+  return page.evaluate(() => Reflect.get(window, 'press'));
+}
+
 test('a reply with hundreds of steps keeps a press answered', async ({ page }) => {
+  // Loading so many takes most of the usual limit on a slow machine, which should still measure.
+  test.setTimeout(120_000);
   await openChatWithHundredsOfSteps(page);
   await expect(page.locator('.step-line')).toHaveCount(2 * STEPS);
-  await expect.poll(async () => (await textEvents(page)).sent).toBeGreaterThan(TEXT_EVENTS / 4);
+  // A busy machine takes its time to draw so many.
+  const sent = async () => (await textEvents(page)).sent;
+  await expect.poll(sent, { timeout: 60_000 }).toBeGreaterThan(TEXT_EVENTS / 4);
 
-  const pressedAt = performance.now();
-  await page.getByRole('button', { name: 'New chat' }).click();
-  await page.getByRole('heading', { level: 1, name: 'New chat' }).waitFor();
-  const milliseconds = Math.round(performance.now() - pressedAt);
-  const { sent, longestFrame } = await textEvents(page);
-  console.log(`New chat ${milliseconds} ms after its press, after ${sent} text events`);
+  const newChat = await placeOfNewChat(page);
+  const { pressedAt, shownAt } = await pressNewChat(page, newChat);
+  const milliseconds = Math.round(shownAt - pressedAt);
+  const { sent: sentAtPress, longestFrame } = await textEvents(page);
+  console.log(`New chat ${milliseconds} ms after its press, after ${sentAtPress} text events`);
   console.log(`The longest frame until then took ${Math.round(longestFrame)} ms`);
-  expect(sent, 'text events sent at the press').toBeLessThan(TEXT_EVENTS);
+  expect(sentAtPress, 'text events sent at the press').toBeLessThan(TEXT_EVENTS);
   expect(milliseconds, 'milliseconds until New chat').toBeLessThanOrEqual(MOST_MILLISECONDS);
 });
 
-/** A chat whose reply runs. What it does next comes from the test, by `sendEvent`. */
-async function openRunningChat(page: Page) {
-  const createdAt = '2026-01-05T09:30:00.000Z';
-  const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
-  const text = 'I look at every bed in turn, and tell you which of them needs water.\n\n'.repeat(
-    20,
-  );
-  const messages = [
-    { ...shared, id: '1', role: 'user', status: null, text: 'Water the beds', sendId: 'a-1' },
-    { ...shared, id: RUNNING_REPLY, role: 'assistant', sendId: null, status: 'running', text },
-  ].map((message) => ({ ...message, lastEventNumber: message.status === 'running' ? 0 : null }));
+const MESSAGE = {
+  error: null,
+  lastEventNumber: null as number | null,
+  sendId: null as string | null,
+  createdAt: '2026-01-05T09:30:00.000Z',
+  toolCalls: [] as object[],
+  commands: [] as object[],
+};
+
+function userMessage(id: string, text: string) {
+  return { ...MESSAGE, id, role: 'user', status: null, text, sendId: `a-${id}` };
+}
+
+function replyMessage(id: string, text: string, changes: Partial<typeof MESSAGE> = {}) {
+  return { ...MESSAGE, id, role: 'assistant', status: 'done', text, ...changes };
+}
+
+function runningReply(text: string, changes: Partial<typeof MESSAGE> = {}) {
+  return { ...replyMessage(RUNNING_REPLY, text, changes), status: 'running', lastEventNumber: 0 };
+}
+
+function toolCall(id: string, name: string, textPosition: number, changes: object = {}) {
+  return { ...step(id, name, textPosition), isResultCut: false, ...changes };
+}
+
+/** The test answers for the server. What a running reply does next comes from `sendEvent`. */
+async function openChatWithSteps(page: Page, messages: object[]) {
+  await page.route('**/api/chats', (route) => route.fulfill({ json: { chats: [] } }));
   await page.route(`**/api${CHAT}`, (route) => route.fulfill({ json: { messages } }));
   await page.addInitScript(() => {
     let number = 0;
@@ -140,9 +197,21 @@ async function openRunningChat(page: Page) {
   });
   await page.goto(CHAT);
   await page.evaluate(() => document.fonts.ready);
+}
+
+const LONG_TEXT = 'I look at every bed in turn, and tell you which of them needs water.\n\n'.repeat(
+  20,
+);
+
+/** A chat whose reply runs, scrolled to its end. */
+async function openRunningChat(page: Page, changes: Partial<typeof MESSAGE> = {}) {
+  await openChatWithSteps(page, [
+    userMessage('1', 'Water the beds'),
+    runningReply(LONG_TEXT, changes),
+  ]);
   await page.waitForFunction(() => 'sendEvent' in window);
   await page.getByRole('button', { name: 'Go to latest' }).click();
-  return { textPosition: text.length };
+  return { textPosition: LONG_TEXT.length };
 }
 
 function sendEvent(page: Page, name: string, data: object) {
@@ -335,4 +404,428 @@ test('an explanation that arrives above the end of the chat leaves the end where
     ({ scrollHeight, scrollTop, clientHeight }) => scrollHeight - scrollTop - clientHeight,
   );
   expect(below).toBeLessThan(1);
+});
+
+const WAITING_COMMAND = {
+  id: '5',
+  replyId: RUNNING_REPLY,
+  askedByToolCallId: '4',
+  command: 'rm old.txt',
+  timeout: null,
+  status: 'waiting',
+  isSudo: false,
+  protectedService: null,
+  waitsBecause: 'delete',
+  warning: null,
+  cannotRunMessage: null,
+  canAlwaysAllow: true,
+  explanation: EXPLANATION,
+  usedByToolCallId: null,
+  createdAt: MESSAGE.createdAt,
+  decidedAt: null,
+};
+
+test('a reply shows its steps in reading order', async ({ page }) => {
+  const texts = ['First I look.', 'Now the rest.', 'All is done.'];
+  const text = texts.join('\n\n');
+  const afterFirst = text.indexOf('Now');
+  const afterSecond = text.indexOf('All');
+  const input = { inputText: '{"command":"rm old.txt"}' };
+  const toolCalls = [
+    toolCall('10', 'Read', afterFirst),
+    toolCall('11', 'Read', afterFirst),
+    ...['Read', 'Bash', 'Grep', 'WebSearch', 'Write'].map((name, index) =>
+      toolCall(String(20 + index), name, afterSecond),
+    ),
+    toolCall('4', 'Bash', afterSecond, { ...input, status: 'failed' }),
+    toolCall('30', 'compact', afterSecond, { inputText: '{}' }),
+  ];
+  await openChatWithSteps(page, [
+    userMessage('1', 'Water the beds'),
+    { ...MESSAGE, id: '2', role: 'clear', status: null, text: '' },
+    userMessage('3', 'Water them again'),
+    replyMessage('6', text, { toolCalls, commands: [{ ...WAITING_COMMAND, replyId: '6' }] }),
+  ]);
+
+  const parts = page
+    .locator('.message-list-contents')
+    .locator('.marker, .reply-markdown, .step-line, .reply-card');
+  await expect(parts).toHaveText([
+    'Chat cleared. Gengar starts anew from here.',
+    texts[0] ?? '',
+    /^Read 2\s+files/,
+    texts[1] ?? '',
+    /^5\s+steps/,
+    /^Gengar wants to run a command/,
+    /^Chat compacted\./,
+    texts[2] ?? '',
+  ]);
+  const tops = [];
+  for (const part of await parts.all()) tops.push((await part.boundingBox())?.y ?? Number.NaN);
+  expect(tops).toEqual([...tops].sort((one, other) => one - other));
+  const sideways = await page.evaluate(() =>
+    [document.documentElement, document.querySelector('.message-list')].map(
+      (element) => (element?.scrollWidth ?? Number.NaN) - (element?.clientWidth ?? Number.NaN),
+    ),
+  );
+  expect(sideways).toEqual([0, 0]);
+});
+
+const LAST_LINE = 'This is the last line of the result.';
+
+/** 130,000 characters: the unit again and again, then one line that tells the end. */
+function wholeResult(unit: string) {
+  const end = `\n${LAST_LINE}`;
+  const length = 130_000 - end.length;
+  return `${unit.repeat(Math.ceil(length / unit.length)).slice(0, length)}${end}`;
+}
+
+const ORDINARY_LINES = 'Water the leeks and the mint early in the day.\n';
+
+/** A reply with two reads, the first of which has a result that came cut. Answers the read of it. */
+async function openChatWithCutResult(page: Page, result: string) {
+  const cut = { result: result.slice(0, 200), isResultCut: true };
+  const toolCalls = [toolCall('10', 'Read', 7, cut), toolCall('11', 'Read', 7)];
+  await openChatWithSteps(page, [
+    userMessage('1', 'Water the beds'),
+    // Long after the steps, or the browser itself would bring a closed block back into view.
+    replyMessage('2', `I look.\n\n${LONG_TEXT.repeat(2)}`, { toolCalls }),
+  ]);
+  const reads = { count: 0 };
+  await page.route('**/api/tool-calls/10', (route) => {
+    reads.count += 1;
+    const whole = { replyId: '2', input: { file_path: 'notes/leeks.md' }, result };
+    return route.fulfill({ json: { ...toolCall('10', 'Read', 7), ...whole } });
+  });
+  return reads;
+}
+
+function partsOfOpenedStep(page: Page) {
+  const line = page.getByRole('button', { name: 'Read 2 files' });
+  const row = page.locator('.step-line-rows .step-line').first();
+  const block = page.locator('.step-details .text-block').last();
+  const showAll = page.getByRole('button', { name: 'Show all' });
+  const showLess = page.getByRole('button', { name: 'Show less' });
+  return { line, row, block, showAll, showLess };
+}
+
+async function expectTargetHeight(target: Locator) {
+  expect((await target.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+}
+
+test('one thumb opens and closes a step', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'Taps are for the phone');
+  const reads = await openChatWithCutResult(page, wholeResult(ORDINARY_LINES));
+  const { line, row, block, showAll, showLess } = partsOfOpenedStep(page);
+
+  await expectTargetHeight(line);
+  await line.tap();
+  await expectTargetHeight(row);
+  await row.tap();
+  await expectTargetHeight(showAll);
+  await showAll.tap();
+  await expect(block.locator('.text-block-piece').last()).toContainText(LAST_LINE);
+  await expect(showLess).toBeInViewport({ ratio: 1 });
+  await expectTargetHeight(showLess);
+  expect(reads.count).toBe(1);
+
+  // Far from its top, with the button still in view.
+  await page.locator('.message-list').evaluate((list) => list.scrollBy(0, 3_000));
+  await expect(block.locator('.text-block-top')).not.toBeInViewport();
+  await showLess.tap();
+  await expect(block.locator('.text-block-piece').first()).toBeInViewport();
+
+  await row.tap();
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+  await expectTargetHeight(row);
+  await line.tap();
+  await expect(line).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.step-details')).toHaveCount(0);
+});
+
+async function tabTo(page: Page, target: Locator, key = 'Tab') {
+  const isThere = () => target.evaluate((element) => element === document.activeElement);
+  for (let presses = 0; presses < 30 && !(await isThere()); presses += 1) {
+    await page.keyboard.press(key);
+  }
+  await expect(target).toBeFocused();
+}
+
+test('the keyboard alone opens and closes a step', async ({ page }) => {
+  test.skip(test.info().project.name !== 'desktop', 'A keyboard is for the desktop');
+  const reads = await openChatWithCutResult(page, wholeResult(ORDINARY_LINES));
+  const { line, row, block, showAll, showLess } = partsOfOpenedStep(page);
+
+  await tabTo(page, line);
+  await page.keyboard.press('Enter');
+  await tabTo(page, row);
+  await page.keyboard.press('Enter');
+  await tabTo(page, showAll);
+  await expectTargetHeight(showAll);
+  await page.keyboard.press('Enter');
+  await expect(block.locator('.text-block-piece').last()).toContainText(LAST_LINE);
+  await expect(showLess).toBeInViewport({ ratio: 1 });
+  await expect(showLess).toBeFocused();
+  await expectTargetHeight(showLess);
+  expect(reads.count).toBe(1);
+
+  await page.locator('.message-list').evaluate((list) => list.scrollBy(0, 3_000));
+  await expect(block.locator('.text-block-top')).not.toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(block.locator('.text-block-piece').first()).toBeInViewport();
+
+  await tabTo(page, row, 'Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+  await tabTo(page, line, 'Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.step-details')).toHaveCount(0);
+});
+
+for (const { name, unit } of [
+  { name: 'ordinary lines', unit: ORDINARY_LINES },
+  { name: 'Burmese vowel signs', unit: 'ကိုကူကဲကေကာကံ' },
+  { name: 'Javanese without a blank', unit: 'ꦲꦤꦕꦫꦏꦢꦠꦱꦮꦭꦥ꧀ꦝꦗꦪꦚꦩꦒꦧꦛꦔ' },
+  { name: 'Mongolian without a blank', unit: 'ᠮᠣᠩᠭᠣᠯᠪᠢᠴᠢᠭ' },
+  { name: 'one-letter lines', unit: 'a\n' },
+]) {
+  test(`the page stays usable with a whole result of ${name}`, async ({ page }) => {
+    // Enough for a page that stands still to be measured, rather than to end the test.
+    test.setTimeout(90_000);
+    await openChatWithCutResult(page, wholeResult(unit));
+    const { line, row, showAll } = partsOfOpenedStep(page);
+    await line.click();
+    await row.click();
+    const newChat = await placeOfNewChat(page);
+    await showAll.scrollIntoViewIfNeeded();
+    await page.evaluate(() => {
+      const note = (event: Event) => Reflect.set(window, 'shownAllAt', event.timeStamp);
+      document.addEventListener('click', note, { capture: true, once: true });
+    });
+    const answered = page.waitForResponse('**/api/tool-calls/10');
+    await showAll.click();
+    await (await answered).finished();
+
+    const { pressedAt, shownAt, wasWhole } = await pressNewChat(page, newChat);
+    const milliseconds = Math.round(shownAt - pressedAt);
+    const shownAllAt: number = await page.evaluate(() => Reflect.get(window, 'shownAllAt'));
+    const sinceShowAll = Math.round(shownAt - shownAllAt);
+    console.log(`New chat ${milliseconds} ms after its press, ${sinceShowAll} ms after Show all`);
+
+    expect(wasWhole, 'the whole result was drawn at the press').toBe(true);
+    // The press can come after the drawing. All since Show all holds the longest that it could wait.
+    expect(sinceShowAll, 'milliseconds since Show all').toBeLessThanOrEqual(MOST_MILLISECONDS);
+  });
+}
+
+function scrolledBelow(page: Page) {
+  return page
+    .locator('.message-list')
+    .evaluate(
+      ({ scrollHeight, scrollTop, clientHeight }) => scrollHeight - scrollTop - clientHeight,
+    );
+}
+
+/** Where the top of an element stands, once it has come to rest. */
+async function restingTop(element: Locator) {
+  let last = Number.NaN;
+  let top = (await element.boundingBox())?.y ?? Number.NaN;
+  while (top !== last) {
+    last = top;
+    await element.page().waitForTimeout(300);
+    top = (await element.boundingBox())?.y ?? Number.NaN;
+  }
+  return last;
+}
+
+test('what was opened stays under the thumb while text arrives', async ({ page }) => {
+  test.setTimeout(60_000);
+  let { textPosition } = await openRunningChat(page);
+  const latest = page.locator('.message-list-latest');
+  const lines = page.locator('.step-line');
+  for (let round = 1; round <= 10; round += 1) {
+    await takeStep(page, String(20 + round), 'Read', textPosition);
+    await expect(lines).toHaveCount(round);
+    if ((await latest.getAttribute('data-shown')) === 'true') await latest.click();
+    await expect.poll(() => scrolledBelow(page)).toBeLessThan(1);
+    const line = lines.last();
+    const before = await restingTop(line);
+
+    // The text comes in the very event of the press.
+    const text = `Bed ${round} is dry, and needs water before the sun is high. `.repeat(6);
+    await page.evaluate((words) => {
+      const send = () => Reflect.get(window, 'sendEvent')('text', { text: words });
+      document.addEventListener('click', send, { capture: true, once: true });
+    }, text);
+    if (test.info().project.name === 'phone') await line.tap();
+    else await line.click();
+    textPosition += text.length;
+
+    await expect(line).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('.reply-markdown').last()).toContainText(`Bed ${round} is dry`);
+    expect(await restingTop(line), `press ${round}`).toBeCloseTo(before, 0);
+  }
+});
+
+test('Deny becomes ready while steps come and go', async ({ page }) => {
+  const asking = toolCall('4', 'Bash', LONG_TEXT.length, { status: 'failed' });
+  const { textPosition } = await openRunningChat(page, {
+    toolCalls: [asking],
+    commands: [WAITING_COMMAND],
+  });
+  const deny = page.getByRole('button', { name: 'Deny' });
+  await expect(deny).toBeInViewport();
+  const running = toolCall('', 'Read', textPosition, { status: 'running' });
+
+  const { ready, frames, steps } = await page.evaluate(async (read) => {
+    const button = document.querySelector('[data-decision="deny"]');
+    const record = { ready: 0, frames: 0, steps: 0 };
+    const send = (name: string, data: object) => Reflect.get(window, 'sendEvent')(name, data);
+    const startAndFinishStep = () => {
+      record.steps += 1;
+      const started = { ...read, id: String(100 + record.steps) };
+      send('tool_call_started', started);
+      setTimeout(() => send('tool_call_finished', { ...started, status: 'done' }), 300);
+    };
+    startAndFinishStep();
+    const timer = setInterval(startAndFinishStep, 600);
+    const end = performance.now() + 10_000;
+    await new Promise<void>((resolve) => {
+      const look = () => {
+        record.frames += 1;
+        if (button?.getAttribute('aria-disabled') === 'false') record.ready += 1;
+        if (performance.now() < end) requestAnimationFrame(look);
+        else resolve();
+      };
+      requestAnimationFrame(look);
+    });
+    clearInterval(timer);
+    return record;
+  }, running);
+  const share = ready / frames;
+  console.log(`Deny was ready for ${Math.round(share * 100)} % of 10 s, over ${steps} steps`);
+
+  expect(share).toBeGreaterThan(0.5);
+  await expect(page.locator('.step-line')).toHaveCount(1);
+  await expect(deny).toBeInViewport();
+});
+
+/** How many pixels of two pictures differ by more than the shade of a round corner does. */
+async function changedPixels(page: Page, one: Buffer, other: Buffer) {
+  const pictures = [one.toString('base64'), other.toString('base64')];
+  return page.evaluate(async (encoded) => {
+    const colours = async (picture = '') => {
+      const bytes = Uint8Array.from(atob(picture), (character) => character.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      if (!context) throw new Error('This browser cannot read a picture');
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, image.width, image.height).data;
+    };
+    const before = await colours(encoded[0]);
+    const after = await colours(encoded[1]);
+    if (before.length !== after.length) return Number.POSITIVE_INFINITY;
+    let changed = 0;
+    for (let pixel = 0; pixel < before.length; pixel += 4) {
+      const differs = [0, 1, 2].some(
+        (channel) => Math.abs((before[pixel + channel] ?? 0) - (after[pixel + channel] ?? 0)) > 4,
+      );
+      if (differs) changed += 1;
+    }
+    return changed;
+  }, pictures);
+}
+
+// Tibetan signs, since in the code font the marks of Latin letters all stand in one place. Each sign
+// stands further up than the one before, and each letter below `ཀ` further down.
+function stacked(text: string, count = 90) {
+  const above = '\u0F7C'.repeat(count);
+  const below = `ཀ${'\u0F92'.repeat(count)}`;
+  return text.replaceAll(/[a-z]/g, `$&${above}${below}`);
+}
+
+type Marks = (text: string, count?: number) => string;
+
+// One of the agent's words beside a waiting card: the steps before or after it, and what is pressed
+// so that the word is on screen.
+const BESIDE_A_CARD: {
+  name: string;
+  before?(mark: Marks): object[];
+  after?(mark: Marks): object[];
+  presses?: string[];
+}[] = [
+  {
+    name: 'a subject',
+    after: (mark) => [
+      toolCall('12', 'Read', 7, {
+        status: 'running',
+        inputText: JSON.stringify({ file_path: mark('q') }),
+      }),
+    ],
+  },
+  // A name is cut after 40 characters.
+  { name: 'a tool’s name', after: (mark) => [toolCall('12', mark('q', 18), 7)] },
+  {
+    name: 'a row',
+    before: (mark) =>
+      ['10', '11'].map((id) =>
+        toolCall(id, 'Read', 0, { inputText: JSON.stringify({ file_path: mark('q') }) }),
+      ),
+    presses: ['.step-line'],
+  },
+  {
+    name: 'an input',
+    before: (mark) => [
+      toolCall('10', 'Read', 0, { inputText: JSON.stringify({ file_path: mark('q') }) }),
+    ],
+    presses: ['.step-line'],
+  },
+  {
+    name: 'a result',
+    before: (mark) => [toolCall('10', 'Read', 0, { result: mark('q') })],
+    presses: ['.step-line'],
+  },
+];
+
+test('text of a step never covers a card', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'The widths are those of a phone');
+  test.setTimeout(120_000);
+  const asking = toolCall('4', 'Bash', 7, { status: 'failed' });
+  for (const { width, textSize } of [
+    { width: 390, textSize: '100%' },
+    { width: 320, textSize: '200%' },
+  ]) {
+    // High enough for the card and what stands beside it, without a scroll.
+    await page.setViewportSize({ width, height: 2_000 });
+    for (const { name, before, after, presses = [] } of BESIDE_A_CARD) {
+      const pictureOfCard = async (mark: Marks) => {
+        const toolCalls = [...(before?.(mark) ?? []), asking, ...(after?.(mark) ?? [])];
+        await openChatWithSteps(page, [
+          userMessage('1', 'Water the beds'),
+          runningReply('I look.', { toolCalls, commands: [WAITING_COMMAND] }),
+        ]);
+        await page.evaluate((size) => {
+          document.documentElement.style.fontSize = size;
+        }, textSize);
+        for (const pressed of presses) await page.locator(pressed).first().click();
+        await expect(page.getByRole('button', { name: 'Deny' })).toHaveAttribute(
+          'aria-disabled',
+          'false',
+        );
+        const card = page.locator('.reply-card');
+        const picture = await card.screenshot({ animations: 'disabled' });
+        const words = await page.locator('.message-list-contents').textContent();
+        return { picture, words };
+      };
+      // The same letters with no mark on them, so that the lines break at the same places.
+      const alone = await pictureOfCard((text) => stacked(text, 0));
+      const beside = await pictureOfCard(stacked);
+      expect(beside.words, `${name} has its marks on screen`).toContain('\u0F92\u0F92');
+      const changed = await changedPixels(page, alone.picture, beside.picture);
+      console.log(
+        `${changed} pixels of the card changed by ${name}, ${width} px, text ${textSize}`,
+      );
+      expect.soft(changed, `${name} at ${width} px`).toBe(0);
+    }
+  }
 });
