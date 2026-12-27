@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 
 const LAST_CHAT = 'gengar.lastChat';
 
@@ -7,12 +7,24 @@ export function isChatId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9]{1,18}$/.test(value);
 }
 
-/** The chat the page's address names. Without one the page shows the new chat. */
-export function useChatAddress() {
+/** One id for one chat, as the server reads it: 001 is chat 1, whose text and row go by 1. */
+function plainChatId(value: unknown): string | undefined {
+  return isChatId(value) ? BigInt(value).toString() : undefined;
+}
+
+/**
+ * The chat the page's address names. Without one the page shows the new chat. `onBackOrForward` is
+ * called while the chat that is left still stands.
+ */
+export function useChatAddress(onBackOrForward?: () => void) {
   const [chatId, setChatId] = useState(chatAtPageLoad);
+  const tellOfBackOrForward = useEffectEvent(() => onBackOrForward?.());
 
   useEffect(() => {
+    // The page has one listener for both. A browser lets React draw between two, and drawing puts a
+    // new listener in the place of the second, which is then never called.
     function followAddress() {
+      tellOfBackOrForward();
       setChatId(chatFromAddress());
     }
     window.addEventListener('popstate', followAddress);
@@ -61,7 +73,7 @@ function chatAtPageLoad(): string | undefined {
 
 function chatFromAddress(): string | undefined {
   const [, id] = location.pathname.match(/^\/chats\/([^/]*)$/) ?? [];
-  return isChatId(id) ? id : undefined;
+  return plainChatId(id);
 }
 
 function chatAddress(chatId: string) {
@@ -70,8 +82,7 @@ function chatAddress(chatId: string) {
 
 function readLastChat(): string | undefined {
   try {
-    const id = localStorage.getItem(LAST_CHAT);
-    return isChatId(id) ? id : undefined;
+    return plainChatId(localStorage.getItem(LAST_CHAT));
   } catch {
     // The browser refuses its storage, so no chat was kept.
     return undefined;

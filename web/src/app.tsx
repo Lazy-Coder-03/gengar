@@ -61,9 +61,9 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }, []);
   const login = useEndedLogin();
   const { hideNotice } = login;
-  const { chatId, openChat, openNewChat, replaceWithChat, forgetLastChat } = useChatAddress();
-  const { listApi, listsReadRef } = useCountedLists(api);
-  const list = useLoadedChats(listApi, login.handleEnded);
+  const { chatId, openChat, openNewChat, replaceWithChat, forgetLastChat } =
+    useChatAddress(leaveByHistory);
+  const list = useLoadedChats(api, login.handleEnded);
   const chat = useChat(chatId, {
     api,
     openReplyStream,
@@ -103,7 +103,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   });
 
   const isNoticeUnheard = isOtherNoticeShown || isCovered;
-  useDeletedElsewhere(chatId, chat, list, listsReadRef, begunInList, isNoticeUnheard);
+  useDeletedElsewhere(chatId, chat, list, begunInList, isNoticeUnheard);
   const isGoneSaidByPage = isGone && chat.announcement !== '';
   const spokenByPage = useMemo(() => {
     if (chatId === undefined || !isGoneSaidByPage) return pageMoves.underWay;
@@ -115,20 +115,6 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   useEffect(() => {
     if (window.matchMedia(WIDE).matches) focusMessageField();
   }, []);
-
-  // Back can change the chat while the drawer is open.
-  useEffect(() => {
-    function leaveChat() {
-      setIsDrawerOpen(false);
-      closeMenu();
-      hideNotice();
-      settleOnLeavingChat();
-      // The column stays in view, and its list is still heard.
-      if (isDrawerOpen) takeOverFromList();
-    }
-    window.addEventListener('popstate', leaveChat);
-    return () => window.removeEventListener('popstate', leaveChat);
-  }, [closeMenu, hideNotice, settleOnLeavingChat, isDrawerOpen, takeOverFromList]);
 
   useEffect(() => {
     if (isGone) forgetLastChat();
@@ -158,6 +144,16 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     const lost = barFocusRef.current;
     if (isGone && lost) focusMessageList(lost.showedRing);
   }, [isGone]);
+
+  // Back can change the chat while the drawer is open.
+  function leaveByHistory() {
+    setIsDrawerOpen(false);
+    closeMenu();
+    hideNotice();
+    settleOnLeavingChat();
+    // The column stays in view, and its list is still heard.
+    if (isDrawerOpen) takeOverFromList();
+  }
 
   // Whatever asks the server again hides the notice of an ended login. A login that is still refused
   // brings it back.
@@ -518,20 +514,6 @@ function useSettledRows(list: ReturnType<typeof useLoadedChats>, page: PageState
   return { settleViewLeft, settleShownView, settleOnLeavingChat };
 }
 
-/** Counts the lists that were read. A move changes the list on screen too, and proves no new one. */
-function useCountedLists(api: Api) {
-  const listsReadRef = useRef(0);
-  const listApi = useMemo<Api>(() => {
-    async function listChats() {
-      const answer = await api.listChats();
-      if (answer.ok) listsReadRef.current += 1;
-      return answer;
-    }
-    return { ...api, listChats };
-  }, [api]);
-  return { listApi, listsReadRef };
-}
-
 /**
  * Another tab can delete the open chat. A list without it, or a move that finds it deleted, makes
  * the page read the chat, and only the answer to that tells whether it is gone.
@@ -539,8 +521,7 @@ function useCountedLists(api: Api) {
 function useDeletedElsewhere(
   chatId: string | undefined,
   { isGone, readAgain }: ReturnType<typeof useChat>,
-  { chats, archivedChats, moves, settleMove }: ReturnType<typeof useLoadedChats>,
-  listsReadRef: RefObject<number>,
+  { chats, archivedChats, moves, listsRead, settleMove }: ReturnType<typeof useLoadedChats>,
   begunInList: ReadonlySet<string>,
   isNoticeUnheard: boolean, // another one stands there, or a menu or the drawer covers it
 ) {
@@ -549,7 +530,6 @@ function useDeletedElsewhere(
 
   useEffect(() => {
     const before = seen.current;
-    const listsRead = listsReadRef.current;
     seen.current = { chatId, step, listsRead };
     if (chatId === undefined) return;
 
@@ -565,7 +545,7 @@ function useDeletedElsewhere(
     // A row whose move is gone stands in the list until it is settled.
     const isListed = [...chats, ...archivedChats].some(({ id }) => id === chatId);
     if (!isListed || step === 'gone') readAgain();
-  }, [chatId, step, chats, archivedChats, begunInList, isNoticeUnheard, readAgain, listsReadRef]);
+  }, [chatId, step, chats, archivedChats, listsRead, begunInList, isNoticeUnheard, readAgain]);
 
   // The word of the move has been said by now, and its row closes.
   useEffect(() => {

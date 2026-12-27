@@ -22,6 +22,7 @@ type LoadedChats = {
   everyChat: ChatSummary[];
   heldMoves: Map<string, HeldMove>;
   refreshFailed: boolean;
+  listsRead: number; // a move changes the chats too, and proves no new list
 };
 
 export function useLoadedChats(api: Api, onLoginEnded: () => void) {
@@ -30,6 +31,7 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
     everyChat: [],
     heldMoves: new Map(),
     refreshFailed: false,
+    listsRead: 0,
   });
   const newestLoad = useRef(0);
   const answeredLoad = useRef(0);
@@ -152,11 +154,11 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
     };
   }, [readList]);
 
-  const { status, everyChat, heldMoves, refreshFailed } = list;
+  const { status, everyChat, heldMoves, refreshFailed, listsRead } = list;
   const shown = useMemo(() => shownChats(everyChat, heldMoves), [everyChat, heldMoves]);
   const changes = { reload, archive, putBack, markDeleted };
   const settling = { settleMoves, settleMove, releaseFailedMove };
-  return { status, ...shown, refreshFailed, ...changes, ...settling };
+  return { status, ...shown, refreshFailed, listsRead, ...changes, ...settling };
 }
 
 function shownChats(everyChat: ChatSummary[], heldMoves: Map<string, HeldMove>) {
@@ -239,7 +241,8 @@ function withChatsRead(list: LoadedChats, chatsRead: ChatSummary[]): LoadedChats
   // Whoever shows the rows sorts them by date, so these keep their place at the end too.
   const goneButHeld = list.everyChat.filter(({ id }) => heldMoves.has(id) && !readById.has(id));
   const everyChat = [...chatsRead, ...goneButHeld];
-  return { status: 'loaded', everyChat, heldMoves, refreshFailed: false };
+  const listsRead = list.listsRead + 1;
+  return { status: 'loaded', everyChat, heldMoves, refreshFailed: false, listsRead };
 }
 
 function afterRead(held: HeldMove, chat: ChatSummary | undefined): HeldMove | undefined {

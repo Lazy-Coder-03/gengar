@@ -29,7 +29,7 @@ export function useChatDeletion(options: ChatDeletionOptions) {
     optionsRef.current = options;
   });
 
-  const change = useCallback((next: Question | undefined) => {
+  const setQuestionNow = useCallback((next: Question | undefined) => {
     questionRef.current = next;
     setQuestion(next);
   }, []);
@@ -37,32 +37,32 @@ export function useChatDeletion(options: ChatDeletionOptions) {
   const ask = useCallback(
     (chatId: string) => {
       if (questionRef.current?.phase === 'deleting') return;
-      change({ chatId, phase: 'asking', keepWord: 'Keep', mayBeDeleted: false });
+      setQuestionNow({ chatId, phase: 'asking', keepWord: 'Keep', mayBeDeleted: false });
     },
-    [change],
+    [setQuestionNow],
   );
 
   const keep = useCallback(() => {
     const asked = questionRef.current;
     if (!asked || asked.phase === 'deleting') return;
-    change(undefined);
+    setQuestionNow(undefined);
     // The chat may be gone although its delete failed here.
     if (asked.phase === 'failed') optionsRef.current.reloadList();
-  }, [change]);
+  }, [setQuestionNow]);
 
   const confirm = useCallback(async () => {
     const asked = questionRef.current;
     if (!asked || asked.phase === 'deleting') return;
     const { chatId, mayBeDeleted } = asked;
-    change({ ...asked, phase: 'deleting', failureSentence: undefined });
+    setQuestionNow({ ...asked, phase: 'deleting', failureSentence: undefined });
 
     const answer = await answerToDelete(api, chatId);
     if (answer.ok || isChatGone(answer.failure)) {
-      change(undefined);
+      setQuestionNow(undefined);
       optionsRef.current.onDeleted(chatId);
       return;
     }
-    change({
+    setQuestionNow({
       chatId,
       phase: 'failed',
       failureSentence: sentenceFor(answer.failure, mayBeDeleted),
@@ -70,7 +70,7 @@ export function useChatDeletion(options: ChatDeletionOptions) {
       mayBeDeleted: mayBeDeleted || isAnswerLost(answer.failure),
     });
     if (answer.failure.kind === 'login-ended') optionsRef.current.onLoginEnded();
-  }, [api, change]);
+  }, [api, setQuestionNow]);
 
   return {
     askedChatId: question?.chatId,
@@ -87,8 +87,9 @@ async function answerToDelete(api: Api, chatId: string): Promise<Answer<undefine
   try {
     return await api.deleteChat(chatId);
   } catch {
-    // It can break off after the server's answer, where the browser refuses storage. The question
-    // could then never be closed.
+    // `deleteChat` gives a failure for whatever happens to the request. It rejects only when the
+    // server has answered and the browser refuses its storage, where `allowReloadForLogin` writes.
+    // Without an answer here the question would stay at Deleting and could never be closed.
     return { ok: false, failure: { kind: 'no-connection' } };
   }
 }

@@ -270,6 +270,74 @@ test('Back closes the drawer', async () => {
   expect(drawerIsOpen()).toBe(false);
 });
 
+/**
+ * A browser lets React draw after each listener, where jsdom calls them all first. So a listener
+ * that the drawing takes away or adds is not called.
+ */
+function drawAfterEachPopstateListener() {
+  const add = window.addEventListener.bind(window);
+  const remove = window.removeEventListener.bind(window);
+  const drawing = new Map<unknown, EventListener>();
+  vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener, options) => {
+    if (type !== 'popstate') return add(type, listener, options);
+    const drawAfter = (event: Event) => act(() => (listener as EventListener)(event));
+    drawing.set(listener, drawAfter);
+    add(type, drawAfter, options);
+  });
+  vi.spyOn(window, 'removeEventListener').mockImplementation((type: string, listener, options) => {
+    remove(type, drawing.get(listener) ?? listener, options);
+  });
+}
+
+/** What the browser does for Back and Forward, without an `act` around all of it. */
+async function goInHistory(address: string) {
+  history.pushState(null, '', address);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await settle();
+}
+
+test('Back closes the drawer when the page redraws between the listeners', async () => {
+  drawAfterEachPopstateListener();
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await archiveFromRow(drawer, 'Build a kite');
+  expect(drawer.getByRole('button', { name: 'Undo' })).toBeDefined();
+  await press(rowMenu(drawer, 'Repot the fern'));
+  expect(document.querySelector('.chat-menu[open]')).not.toBeNull();
+
+  await goInHistory('/chats/2');
+  expect(title()).toBe('Build a kite');
+  expect(document.querySelector('dialog[open]')).toBeNull();
+  // The Undo of the row was settled, as the chat list tells.
+  await wait(250);
+  expect(column().queryByRole('button', { name: 'Undo' })).toBeNull();
+});
+
+test('Back takes the notice of an ended login away when the page redraws between', async () => {
+  drawAfterEachPopstateListener();
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await openPage('/chats/1');
+  api.sendMessage.mockResolvedValue(loginEnded);
+  await sendText('And in winter?');
+  expect(loginNotice()).not.toBeNull();
+  await goInHistory('/chats/2');
+  expect(title()).toBe('Build a kite');
+  expect(loginNotice()).toBeNull();
+});
+
+test('Back settles the chat that is left, not the one it leads to', async () => {
+  drawAfterEachPopstateListener();
+  api.archiveChat.mockResolvedValue(noConnection);
+  await openPage('/chats/2');
+  await archiveFromBar();
+  await goInHistory('/chats/1');
+  await archiveFromBar();
+  expect(ledgeNotice()).toContain('Not archived');
+  await goInHistory('/chats/3');
+  await goInHistory('/chats/1');
+  expect(ledgeNotice()).toBeNull();
+});
+
 test('New chat in the drawer closes it and focuses the message field', async () => {
   await openPage('/chats/1');
   screen.getByRole('button', { name: 'Open the chat list' }).focus();
@@ -2703,7 +2771,7 @@ test.each(['the drawer', "the bar's menu"])(
   },
 );
 
-test('an Undo above the box answered behind the drawer is announced once it has closed', async () => {
+test('an Undo above the box answered behind the drawer: the gone chat is announced once it has closed', async () => {
   await openPage('/chats/1');
   await archiveFromBar();
   const answerUndo = holdPutBack();

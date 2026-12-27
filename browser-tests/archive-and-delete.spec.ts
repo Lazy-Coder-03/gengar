@@ -170,3 +170,30 @@ test('a long name without blanks scrolls nothing sideways at 320 px', async ({ p
   await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible();
   await expectNoSidewaysScroll();
 });
+
+test("the browser's Back closes the chat list and the menu over it", async ({ page, request }) => {
+  const size = test.info().project.name;
+  const first = await makeChat(request, `Prune the plum, ${size}`);
+  const second = await makeChat(request, `Net the pond, ${size}`);
+  await page.goto(`/chats/${first}`);
+  let list = await openChatList(page);
+  await list.locator(`a[href="/chats/${second}"]`).click();
+  await expect(page).toHaveURL(`/chats/${second}`);
+
+  list = await openChatList(page);
+  await expect(list.locator(`a[href="/chats/${first}"]`)).toBeVisible();
+  await pressInRowMenu(page, list, `Prune the plum, ${size}`, 'Archive');
+  const undo = list.getByRole('button', { name: 'Undo' });
+  await expect(undo).toBeVisible();
+  await list.getByRole('button', { name: `Menu for Net the pond, ${size}`, exact: true }).click();
+  await expect(page.locator('dialog.chat-menu')).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(`/chats/${first}`);
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  // The Undo ends with the chat that was left.
+  await openChatList(page);
+  await expect(list.locator(`a[href="/chats/${second}"]`)).toBeVisible();
+  await expect(undo).toBeHidden();
+  await expect(list.locator(`a[href="/chats/${first}"]`)).toBeHidden();
+});
