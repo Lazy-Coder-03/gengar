@@ -531,6 +531,8 @@ async function replyWrites(page: Page) {
   }
   await page.clock.runFor(AFTER_THE_WAIT_MILLISECONDS);
   await expect(page.getByText('Leek 14.')).toBeAttached();
+  // A list that follows its end goes there in the frame that draws the words.
+  await nextDrawnFrame(page);
 }
 
 async function openWhileReplyRuns(page: Page) {
@@ -603,6 +605,7 @@ for (const [where, pixels] of [
       await page.setViewportSize({ width: 844, height });
       await expect(strip(page)).toHaveCount(height === 390 ? 1 : 0);
       await page.clock.runFor(100);
+      await nextDrawnFrame(page);
     };
     await setHeight(250);
     await setHeight(390);
