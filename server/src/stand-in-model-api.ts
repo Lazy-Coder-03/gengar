@@ -1,9 +1,9 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createServer, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { json } from 'node:stream/consumers';
 import {
   type Options,
@@ -14,6 +14,14 @@ import {
 
 const INVENTED_KEY = 'not-a-real-key';
 const AGENT_LIMIT_MILLISECONDS = 60_000;
+
+// The Agent SDK adds these to the environment it is given.
+const VARIABLES_OF_THE_SDK = [
+  'BUN_ENABLE_CRASH_REPORTING',
+  'CLAUDE_AGENT_SDK_VERSION',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SDK_READS_SESSION_STATE',
+];
 
 export type ScriptedCall = { name: string; input: object };
 /** What one message of the model asks for: one call, or several at once. */
@@ -57,7 +65,8 @@ export async function createStandInModelApi(steps: ScriptedStep[]): Promise<Stan
 
   const server = createServer(async (incoming, response) => {
     const path = new URL(incoming.url ?? '/', 'http://127.0.0.1').pathname;
-    const body = incoming.method === 'POST' ? ((await json(incoming)) as MessagesBody) : undefined;
+    const body = incoming.method === 'POST' ? await readBody(incoming) : undefined;
+    if (body === 'cut off') return;
     const toolNames = (body?.tools ?? []).map((tool) => tool.name);
     const toolResults = toolResultsOf(body);
     const key = incoming.headers['x-api-key']?.toString();
@@ -88,6 +97,16 @@ export async function createStandInModelApi(steps: ScriptedStep[]): Promise<Stan
       await closed;
     },
   };
+}
+
+/** An agent that is ended while it sends a request cuts it off, and then nobody waits for an answer. */
+async function readBody(incoming: IncomingMessage): Promise<MessagesBody | 'cut off'> {
+  try {
+    return (await json(incoming)) as MessagesBody;
+  } catch (error) {
+    if (!incoming.complete) return 'cut off';
+    throw error;
+  }
 }
 
 function toolResultsOf(body: MessagesBody | undefined): ToolResult[] {
@@ -170,23 +189,29 @@ export function testAgentEnvironment(apiUrl: string, folder: string): Record<str
     ANTHROPIC_API_KEY: INVENTED_KEY,
     ANTHROPIC_BASE_URL: apiUrl,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    // Without it, the settings of the machine or of a test can name another address and login.
+    CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
   };
 }
 
 /**
  * Runs the agent's real program to its end and gives its messages. At the time limit the program is
- * ended and the run fails. `options.env` holds at least what `testAgentEnvironment` gives.
+ * ended and the run fails. `options.env` holds what `testAgentEnvironment` gives. A test that needs
+ * one more variable there also names it in `moreVariables`.
  */
 export async function runTestAgent(
   prompt: string,
   options: Options,
-  limitMilliseconds = AGENT_LIMIT_MILLISECONDS,
+  {
+    limitMilliseconds = AGENT_LIMIT_MILLISECONDS,
+    moreVariables = [],
+  }: { limitMilliseconds?: number; moreVariables?: string[] } = {},
 ): Promise<SDKMessage[]> {
   const abortController = new AbortController();
   let agent: ChildProcess | undefined;
   const spawnClaudeCodeProcess = ({ command, args, cwd, env }: SpawnOptions) => {
     // Checked here, because this is the environment the program really gets.
-    refuseRealAccess(env);
+    refuseRealAccess(env, moreVariables);
     const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'inherit'] });
     agent = child;
     return child;
@@ -213,22 +238,41 @@ export async function runTestAgent(
 }
 
 /** A forgotten setting must not lead a test to a real login or to the real API. */
-function refuseRealAccess(env: SpawnOptions['env']): void {
-  if (!env.ANTHROPIC_BASE_URL?.startsWith('http://127.0.0.1:')) {
+function refuseRealAccess(env: SpawnOptions['env'], moreVariables: string[]): void {
+  const allowed = [
+    ...Object.keys(testAgentEnvironment('', '')),
+    ...VARIABLES_OF_THE_SDK,
+    ...moreVariables,
+  ];
+  const others = Object.keys(env).filter((name) => !allowed.includes(name));
+  if (others.length > 0) {
+    throw new Error(`The agent of a test must not get the variables ${others.join(', ')}`);
+  }
+  if (!isStandInAddress(env.ANTHROPIC_BASE_URL)) {
     throw new Error('The agent of a test must ask the stand-in on 127.0.0.1');
   }
-  const hasToken = Object.keys(env).some((name) => name.includes('TOKEN'));
-  if (env.ANTHROPIC_API_KEY !== INVENTED_KEY || hasToken) {
-    throw new Error('The agent of a test must have the invented key and no other login');
+  if (env.ANTHROPIC_API_KEY !== INVENTED_KEY) {
+    throw new Error('The agent of a test must have the invented key');
   }
-  for (const directory of [env.HOME, env.CLAUDE_CONFIG_DIR]) {
-    if (!directory?.startsWith(tmpdir() + sep)) {
-      throw new Error('The agent of a test must have its home and config in the temporary folder');
-    }
+  if (!isInTemporaryFolder(env.HOME) || !isInTemporaryFolder(env.CLAUDE_CONFIG_DIR)) {
+    throw new Error('The agent of a test must have its home and config in the temporary folder');
   }
   if (env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC !== '1') {
     throw new Error('The agent of a test must send nothing but its requests to the model');
   }
+  if (env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST !== '1') {
+    throw new Error('The agent of a test must take no address or login from settings');
+  }
+}
+
+function isStandInAddress(address = ''): boolean {
+  if (!URL.canParse(address)) return false;
+  const { protocol, hostname, username, password } = new URL(address);
+  return protocol === 'http:' && hostname === '127.0.0.1' && username === '' && password === '';
+}
+
+function isInTemporaryFolder(directory = ''): boolean {
+  return resolve(directory).startsWith(resolve(tmpdir()) + sep);
 }
 
 async function end(agent: ChildProcess): Promise<void> {
