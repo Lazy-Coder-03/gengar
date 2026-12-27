@@ -38,8 +38,12 @@ function removeButtons(page: Page) {
   return view(page).getByRole('button', { name: /^Remove / });
 }
 
+function entries(page: Page) {
+  return view(page).getByRole('listitem');
+}
+
 function entry(page: Page, place: number) {
-  return view(page).getByRole('listitem').nth(place);
+  return entries(page).nth(place);
 }
 
 // Tibetan signs, since in the code font the marks of Latin letters all stand in one place. Each sign
@@ -141,9 +145,12 @@ test('a second tap does not remove the next entry', async ({ page }) => {
   const removedIds = await openPageWith(page, 'rm one.txt', 'rm two.txt', 'rm three.txt');
   await openView(page);
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  // The pause after the list has come runs from a painted frame, which may be still to come.
+  await page.clock.runFor(500);
   const place = await middleOf(removeButtons(page).first());
   await tapAt(page, place);
-  await expect(removeButtons(page)).toHaveCount(2);
+  // The entries, since a button has another name from the press until its entry goes.
+  await expect(entries(page)).toHaveCount(2);
   expect(await middleOf(removeButtons(page).first())).toEqual(place);
 
   await tapAt(page, place);
@@ -151,7 +158,7 @@ test('a second tap does not remove the next entry', async ({ page }) => {
   await tapAt(page, place);
   await page.clock.runFor(400);
   await tapAt(page, place);
-  await expect(removeButtons(page)).toHaveCount(1);
+  await expect(entries(page)).toHaveCount(1);
   expect(removedIds).toEqual(['1', '2']);
 });
 
