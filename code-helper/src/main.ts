@@ -3,6 +3,7 @@ import { createCopies } from './copies.ts';
 import { createCopyStore } from './copy-store.ts';
 import { writeCopy } from './copy-writer.ts';
 import { createGithubGet } from './github.ts';
+import { readLiveBranches } from './live-branches.ts';
 import { readLogins } from './logins.ts';
 import { cleanUpDaily, createOperations } from './operations.ts';
 import { createRepos } from './repos.ts';
@@ -46,7 +47,12 @@ const gitUrl = gitUrlFrom(environment.GENGAR_CODE_GIT_URL);
 const githubGet = createGithubGet({ apiUrl: apiUrlFrom(environment.GENGAR_CODE_API_URL) });
 
 const now = () => new Date();
-const repos = createRepos({ logins: readLogins(credentialsDirectory), githubGet, now });
+const repos = createRepos({
+  logins: readLogins(credentialsDirectory),
+  liveBranches: readLiveBranches(credentialsDirectory),
+  githubGet,
+  now,
+});
 const store = createCopyStore({ stateDirectory, copiesDirectory, now });
 const copies = createCopies({ repos, githubGet, writeCopy, store, now, gitUrl, limits: LIMITS });
 const server = createRequestServer(createOperations({ repos, githubGet, copies }));

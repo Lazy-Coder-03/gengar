@@ -27,6 +27,20 @@ The files are read once, at the start, so a new token needs a new start. The sta
 
 The start does not check the logins. Ask `repos` after it: each account is `listed`, and the repos of every owner are there.
 
+## Live branches
+
+The default branch of a repo is its live branch, the one taken when a caller names none. A file `live-branches` in the credentials folder lists the exceptions, one repo a line with its branch, or `*` when its newest branch is the live one:
+
+```
+# The repos whose default branch is not live
+example-owner/shop release
+example-owner/app *
+```
+
+Empty lines and lines that start with `#` are left out. The file is read once, at the start, and without it there are no exceptions. A line in another form, or a repo that stands there twice, stops the start, and the log names the line's number but not the line. The names of private repos belong in this file and not in the code.
+
+A line whose repo is in neither account has no effect, and nothing says so. After a start, look in the answer of `repos` at the `liveBranch` of each repo in the file, also when a repo was renamed or moved.
+
 ## Listening
 
 The code helper listens on the socket and nowhere else. It is ready when it has printed `code helper listening`. A caller that cannot connect yet tries again.
@@ -61,7 +75,7 @@ A copy holds plain files and folders only. None of its files can be run, whateve
 | a request, from the connection to its last byte | 10 seconds and 4,096 bytes of body |
 | reading an answer | 10 seconds, then it is cut off |
 | one request to GitHub | 20 seconds and 30,000,000 bytes |
-| the newest branch of `app` is kept | 1 hour, and 10 minutes when its lookup failed |
+| the newest branch of a repo with `*` in `live-branches` is kept | 1 hour, and 10 minutes when its lookup failed |
 | the list of repos is kept | 10 minutes, and 1 minute when a login failed or a repo was not in it |
 
 The 32 places are the only bound on requests to GitHub, besides GitHub's own. git itself has no limit of size during a fetch, so the service needs the memory and file limits below.
@@ -72,7 +86,7 @@ The 32 places are the only bound on requests to GitHub, besides GitHub's own. gi
 - A user of its own, and as `Group=` the group whose members may ask and read copies. Another user must be refused at the socket.
 - `RuntimeDirectory=` with mode 0750 for the socket. systemd makes it empty at each start, so nothing is left at the path.
 - `StateDirectory=` with mode 0700. The copies folder has mode 750, the code helper's user and that group. The group must not be able to write to it.
-- `LoadCredential=` for the two login files.
+- `LoadCredential=` for the two login files and `live-branches`. systemd refuses the start when a file it names is missing, so an empty one stands for no exceptions.
 - `LimitCORE=1`, so that no core dump holds a login. At a limit of 0 the kernel still starts a dump program, and at 1 it starts none, while 1 byte is too small for a file.
 - `MemoryMax=1536M`, because 16 large answers of GitHub at once took 1,169 MB. More than about 20 at once can pass it, and the restart below covers that.
 - `OOMPolicy=continue` and `Restart=on-failure`. A hostile repo can drive git to the memory limit: the first keeps the code helper when git is ended, the second brings it back when it is ended itself.
@@ -152,8 +166,8 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 
 ## Reading the answers
 
-- **The list of repos** is whole only when both accounts are `listed`. The repos of another account are those of its last whole list since the start, or none. A repo that both accounts can open is a work repo. Until the work login has listed once since the start, it counts as personal, with its default branch as the live one.
-- **The live branch** is the one taken when a caller names none. In the work account it is `release` for `shop`, `next` for `board` and the newest branch for `app`; for every other repo it is the default branch. The newest one can be old when later lookups failed. It is the default branch when none was found since the start or the one found is no longer among the first 100.
+- **The list of repos** is whole only when both accounts are `listed`. The repos of another account are those of its last whole list since the start, or none. A repo that both accounts can open is a work repo. Until the work login has listed once since the start, it counts as personal.
+- **The live branch** is the one taken when a caller names none. It is the one that `live-branches` gives the repo, else the default branch. The newest one can be old when later lookups failed. It is the default branch when none was found since the start or the one found is no longer among the first 100.
 - **`hasMore`** means that there may be more. Go on while it is true before you say that there is nothing: `issues` leaves out the pull requests that GitHub counts among them, so a page can be empty and still have more. Page 100 is the last one. `branches` has one page, and `open` and `history` also take a branch that is not in it. One commit, issue or pull request has the oldest 30 comments and the first 100 files, and no next page.
 - **The comments of a pull request** are those of the conversation. Comments on lines of code and the verdicts of reviews are not in the answer, and `hasMore` does not tell of them.
 - **Its state** is `open`, `closed` or `merged`. Asking for `closed` lists the merged ones too.

@@ -57,6 +57,12 @@ export type CreateRequestServer = (operations: Operations) => import('node:http'
 /** An account can have several logins, one for each owner of repos. */
 export type ReadLogins = (credentialsDirectory: string) => Login[];
 
+/** The name of a branch, or that the newest branch is live. */
+export type LiveBranch = string | { isNewest: true };
+
+/** Only repos whose live branch is not the default one, by `owner/name` in lower case. */
+export type ReadLiveBranches = (credentialsDirectory: string) => Map<string, LiveBranch>;
+
 export type GithubResult =
   | { status: 'ok'; body: unknown }
   | { status: 'not_found' | 'forbidden' | 'login_refused' | 'rate_limited' | 'unreachable' };
@@ -74,9 +80,8 @@ export type Repo = {
   repo: string;
   defaultBranch: string;
   /**
-   * The branch an operation takes when its caller names none. In the work account it is `release`
-   * for `shop`, `next` for `board` and the newest branch for `app`. For every other repo
-   * it is the default branch.
+   * The branch an operation takes when its caller names none: the one the file `live-branches` gives
+   * the repo, else the default branch.
    *
    * The newest branch is looked up at most once an hour. It is an old one when later lookups failed,
    * and the default branch when none was found since the start or the one found is no longer among
@@ -111,6 +116,7 @@ export type Repos = {
 
 export type CreateRepos = (dependencies: {
   logins: Login[];
+  liveBranches: ReturnType<ReadLiveBranches>;
   githubGet: GithubGet;
   now: () => Date;
 }) => Repos;

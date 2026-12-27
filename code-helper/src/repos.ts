@@ -35,13 +35,6 @@ const LIVE_BRANCH_CANDIDATES = 100;
 // GitHub limits a login that sends many requests at the same time.
 const REQUESTS_AT_A_TIME = 10;
 
-// In the work account, by the repo's name. For all other repos the default branch is live.
-const FIXED_LIVE_BRANCHES = new Map([
-  ['shop', 'release'],
-  ['board', 'next'],
-]);
-const NEWEST_BRANCH_IS_LIVE = 'app';
-
 /** What GitHub lists of a repo. */
 type ListedRepo = Omit<Repo, 'account' | 'liveBranch'>;
 
@@ -79,7 +72,7 @@ type Kept<Result> = {
   noOlderThan(milliseconds: number, run: () => Promise<Result>): Promise<Result>;
 };
 
-export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
+export const createRepos: CreateRepos = ({ logins, liveBranches, githubGet, now }) => {
   let listings: LoginListing[] = logins.map((login) => ({
     login,
     state: 'github_unreachable',
@@ -134,12 +127,9 @@ export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
   }
 
   async function liveBranchOf(repo: FoundRepo['repo'], login: Login): Promise<string> {
-    if (repo.account !== 'work') return repo.defaultBranch;
-    const name = repo.repo.toLowerCase().split('/')[1] ?? '';
-    if (name === NEWEST_BRANCH_IS_LIVE) {
-      return (await newestBranchOf(repo, login)) ?? repo.defaultBranch;
-    }
-    return FIXED_LIVE_BRANCHES.get(name) ?? repo.defaultBranch;
+    const liveBranch = liveBranches.get(repo.repo.toLowerCase()) ?? repo.defaultBranch;
+    if (typeof liveBranch === 'string') return liveBranch;
+    return (await newestBranchOf(repo, login)) ?? repo.defaultBranch;
   }
 
   async function newestBranchOf(repo: ListedRepo, login: Login): Promise<string | undefined> {
