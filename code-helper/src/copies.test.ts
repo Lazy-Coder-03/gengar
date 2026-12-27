@@ -351,6 +351,7 @@ test('the check counts from the start of a fetch, not from its end', async () =>
   write.release();
   const copy = expectWhole(await opened);
   expect(copy.checkedAt).toStrictEqual(new Date(START));
+  expect(copy.fetchedAt).toStrictEqual(new Date(START));
   expect(copy.usedAt).toStrictEqual(new Date(time));
 });
 
@@ -471,7 +472,7 @@ test.each([
     const opened = copies.open(REPO);
     await request.reached;
     found.delete(REPO);
-    expectRefusal(await copies.open(REPO), 'access_gone');
+    expectRefusal(await copies.open(REPO.toUpperCase()), 'access_gone');
     request.release();
     expectRefusal(await opened, 'access_gone');
     expect(orders).toHaveLength(1);
@@ -480,18 +481,23 @@ test.each([
 );
 
 test('the life of a copy: a lost repo whose old commit is still shown is not answered', async () => {
-  await openCopy();
+  const copy = await openCopy();
   time += HOUR;
+  const other = holdWrite();
+  const running = copies.open(OTHER_REPO);
+  await other.reached;
   const request = holdRequest(branchPath());
   const opened = copies.open(REPO);
   await request.reached;
   found.delete(REPO);
   const removal = copies.open(REPO);
   request.release();
+  // The answer waits for the removal, and not for the fetch that runs.
   expectRefusal(await opened, 'access_gone');
-  // The answer comes after the folders are gone, not before.
-  await expectOnly([]);
+  expect(existsSync(copy.folder)).toBe(false);
   await removal;
+  other.release();
+  await running;
 });
 
 test('the life of a copy: one that a clean-up takes during the request is fetched again', async () => {
@@ -514,7 +520,7 @@ test('the life of a copy: a repo that comes back is fetched, also beside its old
   await write.reached;
   const before = found.get(REPO) as FindResult;
   found.delete(REPO);
-  expectRefusal(await copies.open(REPO), 'not_in_list');
+  expectRefusal(await copies.open(REPO.toUpperCase()), 'not_in_list');
   found.set(REPO, before);
 
   const opened = copies.open(REPO);
@@ -690,6 +696,20 @@ test('access: a repo that left the list loses its copies, the replaced one too',
   expectRefusal(await copies.open(REPO), 'not_in_list');
 });
 
+test('access: a repo that left the list loses an older copy when a newer one is gone', async () => {
+  setBranch(FIRST, { branch: 'dev' });
+  const older = await openCopy();
+  await openCopy(REPO, 'dev');
+  time += 13 * DAY;
+  await openCopy();
+  time += DAY;
+  await copies.cleanUp();
+  await expectOnly([older]);
+  found.delete(REPO);
+  expectRefusal(await copies.open(REPO), 'access_gone');
+  await expectOnly([]);
+});
+
 test('access: a repo outside the list has no copy to lose when a clean-up took it', async () => {
   await openCopy();
   time += 14 * DAY;
@@ -771,6 +791,19 @@ test('one at a time: two calls for one branch give one fetch and one folder', as
   expect(await second).toStrictEqual(await first);
   expect(orders).toHaveLength(1);
   await expectOnly([copy]);
+});
+
+test('one at a time: a copy found at the turn of a call counts as used then', async () => {
+  const gates = [holdWrite(), holdWrite()];
+  const opened = [copies.open(REPO), copies.open(OTHER_REPO), copies.open(REPO)];
+  for (const gate of gates) {
+    await gate.reached;
+    time += 4 * MINUTE;
+    gate.release();
+  }
+  const [copy] = (await Promise.all(opened)).map(expectWhole);
+  expect(orders).toHaveLength(2);
+  expect(copy?.usedAt).toStrictEqual(new Date(START + 8 * MINUTE));
 });
 
 test('one at a time: a call that asked about a newer commit fetches it', async () => {
@@ -880,7 +913,11 @@ test.each(['cleanUp', 'makeRoom'] as const)(
       copies.stop();
       return real(...values);
     });
+    const makeRoom = name === 'makeRoom' ? spy : vi.spyOn(store, 'makeRoom');
+    makeRoom.mockClear();
     expectRefusal(await copies.open(OTHER_REPO), 'busy');
+    // A call that is off takes no other copy's room.
+    expect(makeRoom).toHaveBeenCalledTimes(name === 'makeRoom' ? 1 : 0);
     expect(orders).toStrictEqual([]);
     await expectOnly([]);
   },
