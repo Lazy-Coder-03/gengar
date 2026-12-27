@@ -92,10 +92,11 @@ export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
 
   function overviewNoOlderThan(milliseconds: number): Promise<RepoOverview> {
     return keptOverview.noOlderThan(milliseconds, async () => {
-      const missedBefore = new Set<string>();
-      let missedNow: string[];
+      // Each repo that was missed, and how: listed as personal only, or not at all.
+      const missesBefore = new Set<string>();
+      let newMisses: string[];
       // A repo can move to a login that has answered already, or to a page that is already read, so
-      // a listing can miss one that is there. It ends when a listing misses no other repo.
+      // a listing can miss one that is there. It ends when each miss was already met the same way.
       do {
         listings = await listAgain(listings);
         const listed = accountsIn(listings);
@@ -104,9 +105,10 @@ export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
         if (!isEveryAccountListed(listings)) return overviewOf(listings, known);
 
         const missed = [...known.keys()].filter((name) => listed.get(name) !== known.get(name));
-        missedNow = missed.filter((name) => !missedBefore.has(name));
-        for (const name of missedNow) missedBefore.add(name);
-      } while (missedNow.length > 0);
+        const misses = missed.map((name) => `${name} ${listed.get(name) ?? 'not listed'}`);
+        newMisses = misses.filter((miss) => !missesBefore.has(miss));
+        for (const miss of newMisses) missesBefore.add(miss);
+      } while (newMisses.length > 0);
 
       known = accountsIn(listings);
       return overviewOf(listings, known);

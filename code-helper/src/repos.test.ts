@@ -556,7 +556,8 @@ test('find: a repo that moves between the logins during a listing is not called 
     return undefined;
   };
   expect(await outcome(repos, 'moved')).toBe(PERSONAL);
-  expect(firstPagesAsked(PERSONAL)).toBe(3);
+  // Gone in one listing and personal in the next, so a third one has to agree.
+  expect(firstPagesAsked(PERSONAL)).toBe(4);
 });
 
 test('find: a repo that slips to a page already read is not called gone', async () => {
@@ -667,6 +668,22 @@ test('find: a new repo that slips in the second listing is not called unknown', 
   time += 10 * MINUTE;
   slipIn(PERSONAL, [3]);
   expect(await outcome(repos, 'repo-101')).toBe(PERSONAL);
+});
+
+test('find: a repo that leaves the work login and then slips is a personal one, not gone', async () => {
+  rowsOf.set(PERSONAL, manyRows(150));
+  rowsOf.set(WORK, [row('repo-101')]);
+  const repos = reposFor(PERSONAL, WORK);
+  expect(await find(repos, 'repo-101')).toMatchObject({ repo: { account: 'work' }, login: WORK });
+
+  time += 10 * MINUTE;
+  rowsOf.set(WORK, []);
+  slipIn(PERSONAL, [3]);
+  expect(await find(repos, 'repo-101')).toMatchObject({
+    repo: { account: 'personal' },
+    login: PERSONAL,
+  });
+  expect(firstPagesAsked(PERSONAL)).toBe(4);
 });
 
 test('find: a work repo that slips stays a work repo, also when the next listing fails', async () => {
