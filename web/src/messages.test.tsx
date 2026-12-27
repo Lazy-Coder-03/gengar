@@ -257,11 +257,16 @@ test('no second press for 400 ms', () => {
   const onEditAgain = vi.fn();
   renderStatus({ status: 'failed' }, { onEditAgain });
   const button = screen.getByRole('button', { name: 'Edit and send again' });
+  // Until it is prevented, the browser gives the focus to what is pressed.
+  expect(fireEvent.mouseDown(button)).toBe(true);
   fireEvent.click(button);
   wait(399);
+  // By then the focus is in the message box, and a phone's keyboard would close.
+  expect(fireEvent.mouseDown(button)).toBe(false);
   fireEvent.click(button);
   expect(onEditAgain).toHaveBeenCalledTimes(1);
   wait(1);
+  expect(fireEvent.mouseDown(button)).toBe(true);
   fireEvent.click(button);
   expect(onEditAgain).toHaveBeenCalledTimes(2);
 });

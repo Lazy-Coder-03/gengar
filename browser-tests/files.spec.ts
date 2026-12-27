@@ -174,7 +174,7 @@ function files(page: Page) {
 }
 
 function send(page: Page) {
-  return page.getByRole('button', { name: 'Send' });
+  return page.getByRole('button', { name: 'Send', exact: true });
 }
 
 /** It is marked as disabled, and still says why it takes no press. */
@@ -492,7 +492,7 @@ test('a message with a photo goes again after a failed reply', async ({ page, re
   await expect(messages.last().getByRole('img', { name: 'Picture garden.jpg' })).toBeVisible();
   await expect(sentence).toBeVisible();
   await expect(editAgain).toHaveCount(0);
-  await expect(page.getByText(WHOLE_REPLY)).toBeVisible(REPLY_TIMEOUT);
+  await expect(page.getByText(WHOLE_REPLY)).toHaveCount(2, REPLY_TIMEOUT);
 
   await page.reload();
   const pictures = messages.locator('img');

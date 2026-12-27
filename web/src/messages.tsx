@@ -75,11 +75,17 @@ function EditAgainButton({ onEditAgain }: { onEditAgain(): void }) {
     onEditAgain();
   }
 
+  // Else that second tap would take the focus out of the message box.
+  function leaveFocus(event: MouseEvent) {
+    if (isPressTooSoonAfter(pressedAt.current)) event.preventDefault();
+  }
+
   return (
     <button
       ref={passFocusToList}
       type="button"
       className="quiet-button messages-button"
+      onMouseDown={leaveFocus}
       onClick={press}
     >
       Edit and send again
