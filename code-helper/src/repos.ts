@@ -12,20 +12,23 @@ import type {
 
 const ACCOUNTS: Account[] = ['personal', 'work'];
 
-// A new repo is found sooner, so this only bounds how long a repo that is gone still counts.
+// What `list` says can be this old. `find` asks again sooner for a repo it does not have.
 const LIST_KEPT_MILLISECONDS = 10 * 60 * 1000;
 // A lookup of the newest branch can take 101 requests. The 5,000 an hour that GitHub allows a login
 // are for all its repos, so neither a good lookup nor a failed one is made again soon.
 const LIVE_BRANCH_KEPT_MILLISECONDS = 60 * 60 * 1000;
 const LIVE_BRANCH_ASK_AGAIN_MILLISECONDS = 10 * 60 * 1000;
-// For a repo that was not found, or a login that failed, the list is asked for again after this long. A caller
-// that asks on and on would otherwise use up what GitHub allows a login.
+// For a repo that was not found, or a login that failed, the list is asked for again after this
+// long. A caller that asks on and on would otherwise use up what GitHub allows a login.
 const ASK_AGAIN_MILLISECONDS = 60 * 1000;
 
 // The most GitHub gives, so a listing takes the fewest requests.
 const ROWS_PER_PAGE = 100;
 // A listing always ends, also when GitHub gives full pages without end.
 const PAGES_LIMIT = 100;
+// How often one run lists every login at most. Two or three listings settle ordinary changes.
+// Somebody who keeps renaming repos could keep a run going until a login has no requests left.
+const LISTINGS_LIMIT = 5;
 // One page, the largest GitHub gives. Each branch in it costs a request.
 const LIVE_BRANCH_CANDIDATES = 100;
 // GitHub limits a login that sends many requests at the same time.
@@ -83,7 +86,7 @@ export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
   }));
   /**
    * Every repo that was listed since the start. One leaves, or turns from work to personal, only
-   * when two listings to the end agree, however many listings failed in between.
+   * when two listings that follow each other miss it in the same way.
    */
   let known: AccountsOfRepos = new Map();
   const keptOverview = createKept<RepoOverview>(now);
@@ -92,27 +95,33 @@ export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
 
   function overviewNoOlderThan(milliseconds: number): Promise<RepoOverview> {
     return keptOverview.noOlderThan(milliseconds, async () => {
-      // Each repo that was missed, and how: listed as personal only, or not at all.
-      const missesBefore = new Set<string>();
-      let newMisses: string[];
-      // A repo can move to a login that has answered already, or to a page that is already read, so
-      // a listing can miss one that is there. It ends when each miss was already met the same way.
-      do {
-        listings = await listAgain(listings);
-        const listed = accountsIn(listings);
-        known = accountsIn(listings, known);
-        // What a failed login has is unknown, so a second listing could not settle it.
-        if (!isEveryAccountListed(listings)) return overviewOf(listings, known);
-
-        const missed = [...known.keys()].filter((name) => listed.get(name) !== known.get(name));
-        const misses = missed.map((name) => `${name} ${listed.get(name) ?? 'not listed'}`);
-        newMisses = misses.filter((miss) => !missesBefore.has(miss));
-        for (const miss of newMisses) missesBefore.add(miss);
-      } while (newMisses.length > 0);
-
-      known = accountsIn(listings);
+      await listUntilMissesRepeat();
       return overviewOf(listings, known);
     });
+  }
+
+  /**
+   * A repo can move to a login that has answered already, or to a page that is already read, so a
+   * listing can miss one that is there. The next listing then has it.
+   */
+  async function listUntilMissesRepeat(): Promise<void> {
+    let missedBefore = new Set<string>();
+    for (let count = 1; count <= LISTINGS_LIMIT; count += 1) {
+      listings = await listAgain(listings);
+      const accountsNow = accountsIn(listings);
+      known = accountsIn(listings, known);
+      // What a failed login has is unknown, so a second listing could not settle it.
+      if (!isEveryAccountListed(listings)) return;
+
+      const missedNow = missedRepos(known, accountsNow);
+      if (missedNow.every((missed) => missedBefore.has(missed))) {
+        known = accountsNow;
+        return;
+      }
+      missedBefore = new Set(missedNow);
+    }
+    // What the logins have is not settled, so no repo may be called gone.
+    listings = listings.map((listing) => ({ ...listing, state: 'github_unreachable' }));
   }
 
   function listAgain(before: LoginListing[]): Promise<LoginListing[]> {
@@ -138,7 +147,12 @@ export const createRepos: CreateRepos = ({ logins, githubGet, now }) => {
     newestBranches.set(key, newest);
 
     const lookUp = async () => {
-      const branch = await lookUpNewestBranch(githubGet, login, repo);
+      const branches = await listBranches(githubGet, login, repo);
+      if (branches === undefined) return undefined;
+      const isLastFoundThere = branches.some(({ name }) => name === newest.lastFound);
+      if (!isLastFoundThere) newest.lastFound = undefined;
+
+      const branch = await newestOf(githubGet, login, repo, branches);
       if (branch !== undefined) newest.lastFound = branch;
       return branch;
     };
@@ -264,6 +278,12 @@ function accountsIn(
   return accounts;
 }
 
+/** The known repos that are missed, each with how: listed as personal only, or not at all. */
+function missedRepos(known: AccountsOfRepos, accountsNow: AccountsOfRepos): string[] {
+  const names = [...known.keys()].filter((name) => accountsNow.get(name) !== known.get(name));
+  return names.map((name) => `${name} ${accountsNow.get(name) ?? 'not listed'}`);
+}
+
 function overviewOf(listings: LoginListing[], known: AccountsOfRepos): RepoOverview {
   return {
     repos: reposByName(listings, known),
@@ -309,29 +329,20 @@ function statesOf(listings: LoginListing[]): AccountState[] {
   });
 }
 
-/** Undefined when a request fails: the newest of the other branches could be the wrong one. */
-async function lookUpNewestBranch(
-  githubGet: GithubGet,
-  login: Login,
-  { repo, defaultBranch }: ListedRepo,
-): Promise<string | undefined> {
-  const repoPath = `/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
-  const branches = await listBranches(githubGet, login, repoPath);
-  const dates = await datesOfCommits(githubGet, login, repoPath, branches);
-  if (dates === undefined) return undefined;
-  return newestOf(branches, dates, defaultBranch);
+function pathOf({ repo }: ListedRepo): string {
+  return `/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
 }
 
-/** Empty when GitHub does not give them. */
+/** Undefined when GitHub does not give them. */
 async function listBranches(
   githubGet: GithubGet,
   login: Login,
-  repoPath: string,
-): Promise<Branch[]> {
-  const answer = await githubGet(login, `${repoPath}/branches`, {
+  repo: ListedRepo,
+): Promise<Branch[] | undefined> {
+  const answer = await githubGet(login, `${pathOf(repo)}/branches`, {
     per_page: String(LIVE_BRANCH_CANDIDATES),
   });
-  if (answer.status !== 'ok' || !Array.isArray(answer.body)) return [];
+  if (answer.status !== 'ok' || !Array.isArray(answer.body)) return undefined;
 
   const branches: Branch[] = [];
   for (const row of answer.body) {
@@ -346,7 +357,7 @@ async function listBranches(
 async function datesOfCommits(
   githubGet: GithubGet,
   login: Login,
-  repoPath: string,
+  repo: ListedRepo,
   branches: Branch[],
 ): Promise<string[] | undefined> {
   const dates: string[] = [];
@@ -354,7 +365,7 @@ async function datesOfCommits(
     const someBranches = branches.slice(start, start + REQUESTS_AT_A_TIME);
     const someDates = await Promise.all(
       someBranches.map(({ commit }) =>
-        dateOfCommit(githubGet, login, `${repoPath}/git/commits/${commit}`),
+        dateOfCommit(githubGet, login, `${pathOf(repo)}/git/commits/${commit}`),
       ),
     );
     if (someDates.includes('')) return undefined;
@@ -363,14 +374,23 @@ async function datesOfCommits(
   return dates;
 }
 
-function newestOf(branches: Branch[], dates: string[], defaultBranch: string): string | undefined {
+/** Undefined when a commit cannot be read: the newest of the others could be the wrong one. */
+async function newestOf(
+  githubGet: GithubGet,
+  login: Login,
+  repo: ListedRepo,
+  branches: Branch[],
+): Promise<string | undefined> {
+  const dates = await datesOfCommits(githubGet, login, repo, branches);
+  if (dates === undefined) return undefined;
+
   let newest: { name: string; date: string } | undefined;
   for (const [index, { name }] of branches.entries()) {
     const date = dates[index] ?? '';
     // Dates in this form are in order as texts. A new branch starts on a commit of another one, and
     // until it has its own the default branch comes first.
     const isNewer = newest === undefined || date > newest.date;
-    const isDefaultAsNew = date === newest?.date && name === defaultBranch;
+    const isDefaultAsNew = date === newest?.date && name === repo.defaultBranch;
     if (isNewer || isDefaultAsNew) newest = { name, date };
   }
   return newest?.name;

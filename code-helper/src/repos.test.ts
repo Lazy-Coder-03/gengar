@@ -683,7 +683,67 @@ test('find: a repo that leaves the work login and then slips is a personal one, 
     repo: { account: 'personal' },
     login: PERSONAL,
   });
-  expect(firstPagesAsked(PERSONAL)).toBe(4);
+  // Personal, on no page, and then personal in two listings that follow each other.
+  expect(firstPagesAsked(PERSONAL)).toBe(5);
+});
+
+test('find: a repo that a listing in between has is not called gone', async () => {
+  rowsOf.set(PERSONAL, manyRows(150));
+  const repos = reposFor(PERSONAL, WORK);
+  await repos.list();
+
+  time += 10 * MINUTE;
+  slipIn(PERSONAL, [2, 4]);
+  const slipOfRepo101 = intercept;
+  const swapped = manyRows(150);
+  swapped.splice(100, 2, row('repo-102'), row('repo-101'));
+  slipIn(PERSONAL, [3], swapped);
+  const slipOfRepo102 = intercept;
+  intercept = (request) => {
+    return firstPagesAsked(PERSONAL) === 3 ? slipOfRepo102(request) : slipOfRepo101(request);
+  };
+  expect(await outcome(repos, 'repo-101')).toBe(PERSONAL);
+  expect(firstPagesAsked(PERSONAL)).toBe(5);
+});
+
+/** Gives the first repo of the personal login a new name in each listing up to this number. */
+function renameUntil(lastListingNumber: number): void {
+  intercept = ({ login }) => {
+    const listingNumber = Math.min(firstPagesAsked(PERSONAL), lastListingNumber);
+    if (login === PERSONAL) rowsOf.set(PERSONAL, [row(`name-${listingNumber}`), row('stays')]);
+    return undefined;
+  };
+}
+
+test('find: a repo renamed at each listing ends the run after five, with nothing gone', async () => {
+  renameUntil(6);
+  const repos = reposFor(PERSONAL, WORK);
+  await repos.list();
+
+  time += 10 * MINUTE;
+  expect(await outcome(repos, 'name-1')).toBe('github_unreachable');
+  expect(firstPagesAsked(PERSONAL)).toBe(6);
+  expect(await outcome(repos, 'stays')).toBe(PERSONAL);
+  expect((await repos.list()).accounts).toStrictEqual([
+    { account: 'personal', state: 'github_unreachable' },
+    { account: 'work', state: 'github_unreachable' },
+  ]);
+  expect(firstPagesAsked(PERSONAL)).toBe(6);
+
+  time += MINUTE;
+  expect(await outcome(repos, 'name-1')).toBe('not_in_list');
+  expect(await outcome(repos, 'name-6')).toBe(PERSONAL);
+  expect(firstPagesAsked(PERSONAL)).toBe(8);
+});
+
+test('find: a fifth listing that agrees with the fourth is the answer', async () => {
+  renameUntil(5);
+  const repos = reposFor(PERSONAL, WORK);
+  await repos.list();
+
+  time += 10 * MINUTE;
+  expect(await outcome(repos, 'name-1')).toBe('not_in_list');
+  expect(firstPagesAsked(PERSONAL)).toBe(6);
 });
 
 test('find: a work repo that slips stays a work repo, also when the next listing fails', async () => {
@@ -910,6 +970,23 @@ test('live branch: when a lookup fails, the last branch that was found stays liv
   expect(await liveBranchOfApp(repos)).toBe('next');
 
   intercept = () => undefined;
+  time += 10 * MINUTE;
+  expect(await liveBranchOfApp(repos)).toBe('main');
+});
+
+test('live branch: a branch that is deleted is not live, also when the lookup fails', async () => {
+  rowsOf.set(WORK, [row('app')]);
+  branchDates = { main: '2029-01-01T00:00:00Z', next: '2029-02-01T00:00:00Z' };
+  const repos = reposFor(WORK);
+  expect(await liveBranchOfApp(repos)).toBe('next');
+
+  // While the branches cannot be read, nothing says that it is deleted.
+  branchDates = { main: '2029-01-01T00:00:00Z', other: '2029-01-02T00:00:00Z' };
+  intercept = ({ path }) => (path.endsWith('/branches') ? UNREACHABLE : undefined);
+  time += HOUR;
+  expect(await liveBranchOfApp(repos)).toBe('next');
+
+  intercept = ({ path }) => (path.endsWith(commitOf(1)) ? UNREACHABLE : undefined);
   time += 10 * MINUTE;
   expect(await liveBranchOfApp(repos)).toBe('main');
 });
