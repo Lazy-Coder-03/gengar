@@ -45,6 +45,7 @@ jobs:
             --command 'select pg_reload_conf()'
           psql "$TEST_DATABASE_URL" --no-align --tuples-only --command 'show fsync' | grep --line-regexp off
       - run: shellcheck --external-sources scripts/*.sh deploy/praho/*.sh
+      - run: bash deploy/praho/test-here.sh
       - run: npm ci
       - run: npm run check
       - run: npx tsc -p deploy/praho/sandbox-check

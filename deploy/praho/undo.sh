@@ -1,88 +1,111 @@
 #!/usr/bin/env bash
 # Removes what setup.sh installed. The chats, the user and the agent's config and work folders stay
 # unless --delete-data is given. The API key file, the packages bubblewrap and socat, and the
-# AppArmor profile for bwrap stay even then.
+# AppArmor profile for bwrap stay even then. --code-helper removes the code helper alone. Its login
+# files always stay.
 set -euo pipefail
 
 directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=deploy/praho/common.sh
 source "$directory/common.sh"
+# shellcheck source=deploy/praho/code-helper.sh
+source "$directory/code-helper.sh"
 
-delete_data=no
+usage="Usage: sudo $0 [--delete-data | --code-helper] [--dry-run]"
+delete_data=no only_helper=no
 for option in "$@"; do
   case $option in
     --dry-run) dry_run=yes ;;
     --delete-data) delete_data=yes ;;
-    *) fail "unknown option $option. Usage: sudo $0 [--delete-data] [--dry-run]" ;;
+    --code-helper) only_helper=yes ;;
+    *) fail "unknown option $option. $usage" ;;
   esac
 done
-need_root
-cd /
+if [[ $delete_data == yes && $only_helper == yes ]]; then
+  fail "--delete-data and --code-helper do not go together. $usage"
+fi
 
-database=''
-role=no
-if [[ $delete_data == yes ]]; then
-  # Before anything is deleted, so a Postgres that is down stops this at once.
-  database=$(database_state)
-  if role_exists; then role=yes; fi
-  if [[ $database == other ]]; then
-    fail "the database gengar was not made by setup.sh, so it is not deleted"
+undo_everything() {
+  local database='' role=no answer state leftover
+  if [[ $delete_data == yes ]]; then
+    # Before anything is deleted, so a Postgres that is down stops this at once.
+    database=$(database_state)
+    if role_exists; then role=yes; fi
+    if [[ $database == other ]]; then
+      fail "the database gengar was not made by setup.sh, so it is not deleted"
+    fi
   fi
-fi
 
-if [[ $delete_data == yes && $dry_run == no ]]; then
-  echo "This deletes every saved chat for good. Type: delete all chats"
-  read -r answer
-  [[ $answer == 'delete all chats' ]] || fail "nothing was changed"
-fi
-
-# A service waiting to be restarted is not active, and must be stopped too.
-state=$(systemctl show gengar --property ActiveState --value)
-if [[ $state != inactive && $state != failed ]]; then
-  change "stop the service" systemctl stop gengar
-fi
-if systemctl is-enabled --quiet gengar 2>/dev/null; then
-  change "no longer start it at boot" systemctl disable --quiet gengar
-fi
-if [[ -f $unit_file ]]; then
-  change "delete $unit_file" rm "$unit_file"
-  change "make systemd forget it" systemctl daemon-reload
-fi
-if [[ -d $install_directory ]]; then
-  change "delete the installed releases in $install_directory" rm --recursive "$install_directory"
-fi
-if [[ -f $settings_file ]]; then
-  change "delete $settings_file" rm "$settings_file"
-fi
-
-if [[ $delete_data == yes ]]; then
-  if [[ -n $database ]]; then
-    change "delete the database gengar and every chat in it" runuser -u postgres -- dropdb gengar
+  if [[ $delete_data == yes && $dry_run == no ]]; then
+    echo "This deletes every saved chat for good. Type: delete all chats"
+    read -r answer
+    [[ $answer == 'delete all chats' ]] || fail "nothing was changed"
   fi
-  if [[ $role == yes ]]; then
-    change "delete the Postgres role gengar" runuser -u postgres -- dropuser gengar
-  fi
-  if [[ -d $state_directory ]]; then
-    change "delete $state_directory, with the agent's config folder and the agent's work folder" \
-      rm --recursive "$state_directory"
-  fi
-  if id "$service_user" >/dev/null 2>&1; then
-    change "delete the Linux user $service_user" userdel "$service_user"
-  fi
-else
-  echo "Kept: the database gengar, $state_directory with the agent's config folder and the agent's work folder, and the user $service_user. --delete-data deletes them."
-fi
 
-for leftover in "$settings_directory"/.settings.* "$(dirname "$sandbox_profile")"/.bwrap.*; do
-  [[ ! -e $leftover ]] || change "delete $leftover, left by a run that stopped" rm "$leftover"
-done
+  # A service waiting to be restarted is not active, and must be stopped too.
+  state=$(systemctl show gengar --property ActiveState --value)
+  if [[ $state != inactive && $state != failed ]]; then
+    change "stop the service" systemctl stop gengar
+  fi
+  if systemctl is-enabled --quiet gengar 2>/dev/null; then
+    change "no longer start it at boot" systemctl disable --quiet gengar
+  fi
+  # Before the installed releases go, since it runs from one of them.
+  remove_helper
+  if [[ -f $unit_file ]]; then
+    change "delete $unit_file" rm "$unit_file"
+    change "make systemd forget it" systemctl daemon-reload
+  fi
+  if [[ -d $install_directory ]]; then
+    change "delete the installed releases in $install_directory" rm --recursive "$install_directory"
+  fi
+  if [[ -f $settings_file ]]; then
+    change "delete $settings_file" rm "$settings_file"
+  fi
 
-if [[ -e $key_file ]]; then
-  echo "Kept: the API key in $key_file. Delete it by hand when it is no longer needed."
-elif [[ -d $settings_directory ]]; then
-  change "delete the empty folder $settings_directory" rmdir "$settings_directory"
-fi
-if [[ -e $sandbox_profile ]]; then
-  echo "Kept: the AppArmor profile $sandbox_profile, and the packages bubblewrap and socat. Another program may use them. $directory/README.md says how to delete the profile."
-fi
-report_changes
+  if [[ $delete_data == yes ]]; then
+    if [[ -n $database ]]; then
+      change "delete the database gengar and every chat in it" runuser -u postgres -- dropdb gengar
+    fi
+    if [[ $role == yes ]]; then
+      change "delete the Postgres role gengar" runuser -u postgres -- dropuser gengar
+    fi
+    if [[ -d $state_directory ]]; then
+      change "delete $state_directory, with the agent's config folder and the agent's work folder" \
+        rm --recursive "$state_directory"
+    fi
+    if id "$service_user" >/dev/null 2>&1; then
+      change "delete the Linux user $service_user" userdel "$service_user"
+    fi
+  else
+    echo "Kept: the database gengar, $state_directory with the agent's config folder and the agent's work folder, and the user $service_user. --delete-data deletes them."
+  fi
+
+  for leftover in "$settings_directory"/.settings.* "$(dirname "$sandbox_profile")"/.bwrap.*; do
+    [[ ! -e $leftover ]] || change "delete $leftover, left by a run that stopped" rm "$leftover"
+  done
+
+  if [[ -e $key_file ]]; then
+    echo "Kept: the API key in $key_file. Delete it by hand when it is no longer needed."
+  elif [[ -d $settings_directory ]]; then
+    change "delete the empty folder $settings_directory" rmdir "$settings_directory"
+  fi
+  if [[ -e $sandbox_profile ]]; then
+    echo "Kept: the AppArmor profile $sandbox_profile, and the packages bubblewrap and socat. Another program may use them. $directory/README.md says how to delete the profile."
+  fi
+}
+
+main() {
+  need_root
+  cd /
+  if [[ $only_helper == yes ]]; then
+    disconnect_server_from_helper
+    remove_helper
+  else
+    undo_everything
+  fi
+  report_changes
+}
+
+# test-here.sh reads this file for its functions and starts nothing.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main; exit; fi
