@@ -23,6 +23,7 @@ import {
   releaseHangingRepo,
 } from '../test/bare-repos.ts';
 import { runGit, startGit } from './git-runner.ts';
+import { errorKind } from './refusals.ts';
 import type { GitCall } from './types.ts';
 
 // The real functions run; the spy only tells whether a process was started.
@@ -110,10 +111,18 @@ function gitProcesses(): number[] {
 function environmentOf(pid: number | string | undefined): string[] {
   try {
     return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').filter(Boolean);
-  } catch {
+  } catch (error) {
     // The process ended in the meantime, or belongs to another user.
-    return [];
+    if (['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes(errorKind(error))) return [];
+    throw error;
   }
+}
+
+/** The next start gives this child and starts nothing. Without a `pid` it stands for a failed start. */
+function nextStartGives(pid: number | undefined, exitCode: number | null = null): ChildProcess {
+  const child = Object.assign(new EventEmitter(), { pid, exitCode, signalCode: null });
+  vi.mocked(spawn).mockReturnValueOnce(child as ChildProcess);
+  return child as ChildProcess;
 }
 
 async function waitUntilNoGitRuns(): Promise<void> {
@@ -178,6 +187,15 @@ test('a program that cannot start is an error', async () => {
   const missing = join(folder, 'missing');
 
   await expect(runGit(initCall({ homeFolder: missing }))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('a git that cannot start for want of file descriptors is an error', async () => {
+  // Such a child has no pipes, and its error comes a moment later.
+  const child = nextStartGives(undefined);
+  const shortage = Object.assign(new Error('spawn git EMFILE'), { code: 'EMFILE' });
+  process.nextTick(() => child.emit('error', shortage));
+
+  await expect(runGit(initCall())).rejects.toBe(shortage);
 });
 
 test('environment: git gets the fixed variables, the fixed settings and those of the caller', async () => {
@@ -257,7 +275,9 @@ test('a git that hangs is ended with its whole group when the signal is aborted'
 test('a git that hangs after too much output is ended with its whole group', async () => {
   await makeHangingOrigin();
   await runGit(initCall());
-  const uploadPack = '--upload-pack=head -c 2000 /dev/zero >&2; git-upload-pack';
+  const pipe = join(origin, 'packed-refs');
+  // `cat` waits on the pipe before the output comes, and does not end by itself when git is gone.
+  const uploadPack = `--upload-pack=cat ${pipe} >&2 & head -c 2000 /dev/zero >&2; git-upload-pack`;
 
   const fetching = runGit(fetchCall('main', [uploadPack], { maximumOutputBytes: 1_000 }));
 
@@ -310,8 +330,7 @@ test.each([undefined, 0, 1, -7, 2.5, Number.NaN])(
   (pid) => {
     // Nothing is signalled for real, also when the check is broken: minus 1 means every process.
     const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
-    const child = Object.assign(new EventEmitter(), { pid, exitCode: null, signalCode: null });
-    vi.mocked(spawn).mockReturnValueOnce(child as ChildProcess);
+    nextStartGives(pid);
     startGit(initCall());
 
     controller.abort();
@@ -319,6 +338,35 @@ test.each([undefined, 0, 1, -7, 2.5, Number.NaN])(
     expect(kill).not.toHaveBeenCalled();
   },
 );
+
+test.each([
+  { code: 'ESRCH', outcome: 'is ignored, since the group has ended', isThrown: false },
+  { code: 'EPERM', outcome: 'is thrown', isThrown: true },
+])('the error $code of the signal to the group $outcome', ({ code, isThrown }) => {
+  const failure = Object.assign(new Error('kill'), { code });
+  const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+    throw failure;
+  });
+  // Never aborted, so the real `kill` is not reached after the test. No process has this number.
+  const { signal } = new AbortController();
+  const added = vi.spyOn(signal, 'addEventListener');
+  nextStartGives(4_194_305);
+  startGit(initCall({ signal }));
+  const endGit = added.mock.calls[0]?.[1] as () => void;
+
+  if (isThrown) expect(endGit).toThrow(failure);
+  else expect(endGit).not.toThrow();
+  expect(kill).toHaveBeenCalledWith(-4_194_305, 'SIGKILL');
+});
+
+test('an abort leaves a git that did not start and has no pipes alone', () => {
+  const { signal } = new AbortController();
+  const added = vi.spyOn(signal, 'addEventListener');
+  nextStartGives(undefined, -24);
+  startGit(initCall({ signal }));
+
+  expect(added.mock.calls[0]?.[1]).not.toThrow();
+});
 
 test('no process starts for a signal that is aborted already', async () => {
   controller.abort();

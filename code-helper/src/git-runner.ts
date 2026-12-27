@@ -1,5 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { errorKind } from './refusals.ts';
 import type { GitCall, RunGit } from './types.ts';
 
 const SUBCOMMANDS = ['init', 'fetch', 'ls-tree', 'cat-file'];
@@ -26,13 +27,15 @@ const FIXED_SETTINGS = {
  */
 export const runGit: RunGit = async ({ maximumOutputBytes, ...call }) => {
   const child = startGit(call);
+  // Git did not start and can lack its pipes. This throws the error that says why.
+  if (child.pid === undefined) await once(child, 'close');
   child.stdin.end();
 
   let outputBytes = 0;
   function keepIn(chunks: Buffer[]) {
     return (chunk: Buffer) => {
       outputBytes += chunk.length;
-      if (outputBytes > maximumOutputBytes) return endGroup(child);
+      if (outputBytes > maximumOutputBytes) return stopWaitingForGit(child);
       chunks.push(chunk);
     };
   }
@@ -58,9 +61,14 @@ export const runGit: RunGit = async ({ maximumOutputBytes, ...call }) => {
 };
 
 /**
- * Starts git for a caller that reads its output as a stream. The caller handles the `error` of the
- * child and, when it writes to it, of its stdin. The output is whole only when the exit code is 0:
- * a git that is ended has none.
+ * Starts git for a caller that reads its output as a stream.
+ *
+ * The caller listens for the `error` of the child before it touches the pipes: a child without a
+ * `pid` did not start and can lack them. When it writes to stdin, it handles the `error` of that too.
+ *
+ * The caller starts to read at once, since output that nobody reads is dropped when git exits. The
+ * output is whole only when the stream came to its `end`, the exit code is 0 and the signal is not
+ * aborted: an abort after git has exited cuts the output, and the exit code is 0 all the same.
  */
 export function startGit(
   call: Omit<GitCall, 'maximumOutputBytes'>,
@@ -77,9 +85,9 @@ export function startGit(
     detached: true,
   });
 
-  const endThisGroup = () => endGroup(child);
-  call.signal.addEventListener('abort', endThisGroup);
-  child.once('close', () => call.signal.removeEventListener('abort', endThisGroup));
+  const stopWaiting = () => stopWaitingForGit(child);
+  call.signal.addEventListener('abort', stopWaiting);
+  child.once('close', () => call.signal.removeEventListener('abort', stopWaiting));
   return child;
 }
 
@@ -105,20 +113,32 @@ function gitEnvironment(homeFolder: string, settings: Record<string, string>) {
   return environment;
 }
 
-function endGroup(child: ChildProcessWithoutNullStreams): void {
+/** Brings the child to its `close`: by ending git or, when git has exited, by closing its output. */
+function stopWaitingForGit(child: ChildProcessWithoutNullStreams): void {
+  // Git did not start, so there is nothing to end, and its pipes can be missing.
+  if (child.pid === undefined) return;
+
   const hasExited = child.exitCode !== null || child.signalCode !== null;
-  if (hasExited) {
-    // Its number can belong to a stranger by now, so no signal is sent. A process that git left
-    // behind can still hold the output open, and without this the wait for `close` has no end.
-    child.stdout.destroy();
-    child.stderr.destroy();
+  if (!hasExited) {
+    endGroup(child.pid);
     return;
   }
 
-  const groupId = child.pid;
-  // Git did not start. Minus 0 or minus 1 would also signal processes that are not git's.
-  if (groupId === undefined || !Number.isInteger(groupId) || groupId <= 1) return;
-  process.kill(-groupId, 'SIGKILL');
+  // Its number can belong to a stranger by now, so no signal is sent. A process that git left
+  // behind can still hold the output open, and without this the wait for `close` has no end.
+  child.stdout.destroy();
+  child.stderr.destroy();
+}
+
+function endGroup(groupId: number): void {
+  // Minus 0 or minus 1 would also signal processes that are not git's.
+  if (!Number.isInteger(groupId) || groupId <= 1) return;
+  try {
+    process.kill(-groupId, 'SIGKILL');
+  } catch (error) {
+    // The whole group has ended, and the child's `exit` event is still to come.
+    if (errorKind(error) !== 'ESRCH') throw error;
+  }
 }
 
 function errorWithCode(message: string, code: string): Error {
