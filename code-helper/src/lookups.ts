@@ -1,6 +1,6 @@
-// The seven lookups in GitHub that need no copy. The texts in their answers can be written by
+// The eight lookups in GitHub that need no copy. The texts in their answers can be written by
 // anyone who may open an issue, so each member is read by itself and nothing else is passed on.
-// Whoever shortens a long answer cuts its end, so `hasMore` stands before the lists.
+// Whoever shortens a long answer cuts its end, so what tells of missing rows stands before the lists.
 
 import { dateField, numberField, ownMember, PATCH_CHARACTERS_LIMIT, textField } from './fields.ts';
 import { repoPath } from './github.ts';
@@ -21,20 +21,33 @@ import type {
   BranchList,
   ChangedFile,
   Comment,
+  CommentsPage,
   CommitRow,
   CreateLookups,
   IssueRow,
+  LineComment,
   Login,
   Operation,
   RefusedAnswer,
   Repo,
+  Review,
   State,
+  Verdict,
 } from './types.ts';
 
 // The answers go to a model, which pays for each row it reads.
 const ROWS_PER_PAGE = 30;
 // The most GitHub gives in one page.
 const FILES_PER_PAGE = 100;
+const REVIEWS_PER_PAGE = 100;
+
+const VERDICTS = new Map<unknown, Verdict>([
+  ['APPROVED', 'approved'],
+  ['CHANGES_REQUESTED', 'changes_requested'],
+  ['COMMENTED', 'commented'],
+  ['DISMISSED', 'dismissed'],
+  ['PENDING', 'pending'],
+]);
 
 type FoundRepo = { repo: Repo; login: Login };
 
@@ -60,21 +73,35 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
     path: string,
     query: Record<string, string>,
     readRow: ReadRow<Row>,
+    rowsPerPage = ROWS_PER_PAGE,
   ): Promise<Page<Row> | RefusedAnswer> {
-    const asked = await ask(found, path, { ...query, per_page: String(ROWS_PER_PAGE) });
+    const asked = await ask(found, path, { ...query, per_page: String(rowsPerPage) });
     if ('refusal' in asked) return asked;
-    return readRows(asked.body, ROWS_PER_PAGE, readRow) ?? refusal('github_unreachable');
+    return readRows(asked.body, rowsPerPage, readRow) ?? refusal('github_unreachable');
   }
 
-  function askForComments(found: FoundRepo, number: number) {
+  /** `issue` is what GitHub gave for the issue or the pull request. */
+  async function askForComments(
+    found: FoundRepo,
+    number: number,
+    issue: unknown,
+    namedPage: number | undefined,
+  ): Promise<CommentsPage | RefusedAnswer> {
+    const commentCount = numberField(issue, 'comments');
+    // GitHub gives the oldest first and takes no other order here, so the newest are on the last page.
+    const lastPage = Math.max(1, Math.ceil(commentCount / ROWS_PER_PAGE));
+    const commentsPage = namedPage ?? lastPage;
     // GitHub keeps the comments of a pull request with those of the issues.
-    return askForPage(found, `/issues/${number}/comments`, {}, readComment);
+    const path = `/issues/${number}/comments`;
+    const comments = await askForPage(found, path, { page: String(commentsPage) }, readComment);
+    if ('refusal' in comments) return comments;
+    return { commentCount, commentsPage, comments: comments.rows };
   }
 
-  async function answerBranches(found: FoundRepo): Promise<Answer> {
-    const page = await askForPage(found, '/branches', {}, readBranchRow);
-    if ('refusal' in page) return page;
-    const { rows, hasMore } = page;
+  async function answerBranches(found: FoundRepo, page: number): Promise<Answer> {
+    const branches = await askForPage(found, '/branches', { page: String(page) }, readBranchRow);
+    if ('refusal' in branches) return branches;
+    const { rows, hasMore } = branches;
     return { ok: true, hasMore, branches: rows } satisfies AnswerOf<'branches'>;
   }
 
@@ -110,32 +137,40 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
     } satisfies AnswerOf<'commit'>;
   }
 
-  async function answerIssue(found: FoundRepo, number: number): Promise<Answer> {
+  async function answerIssue(
+    found: FoundRepo,
+    number: number,
+    commentsPage: number | undefined,
+  ): Promise<Answer> {
     const asked = await ask(found, `/issues/${number}`);
     if ('refusal' in asked) return asked;
     if (isPullRequest(asked.body)) return refusal('not_found');
     const row = readIssueRow(asked.body);
     if (row === undefined) return refusal('github_unreachable');
 
-    const comments = await askForComments(found, number);
+    const comments = await askForComments(found, number, asked.body, commentsPage);
     if ('refusal' in comments) return comments;
     return {
       ok: true,
       ...row,
       body: textField(asked.body, 'body'),
-      hasMore: comments.hasMore,
-      comments: comments.rows,
+      ...comments,
     } satisfies AnswerOf<'issue'>;
   }
 
-  async function answerPullRequest(found: FoundRepo, number: number): Promise<Answer> {
+  async function answerPullRequest(
+    found: FoundRepo,
+    number: number,
+    commentsPage: number | undefined,
+  ): Promise<Answer> {
     const asked = await ask(found, `/pulls/${number}`);
     if ('refusal' in asked) return asked;
     const row = readPullRequestRow(asked.body);
     if (row === undefined) return refusal('github_unreachable');
 
-    const comments = await askForComments(found, number);
-    if ('refusal' in comments) return comments;
+    const askedComments = await askForComments(found, number, asked.body, commentsPage);
+    if ('refusal' in askedComments) return askedComments;
+    const { comments, ...commentNumbers } = askedComments;
 
     const filesPath = `/pulls/${number}/files`;
     const askedFiles = await ask(found, filesPath, { per_page: String(FILES_PER_PAGE) });
@@ -149,11 +184,31 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
       body: textField(asked.body, 'body'),
       branch: textField(ownMember(asked.body, 'head'), 'ref'),
       into: textField(ownMember(asked.body, 'base'), 'ref'),
-      hasMore: comments.hasMore || files.hasMore,
+      hasMore: files.hasMore,
+      ...commentNumbers,
       files: files.rows,
       // Last, because on a public repo anyone can write long ones.
-      comments: comments.rows,
+      comments,
     } satisfies AnswerOf<'pull_request'>;
+  }
+
+  async function answerReviews(found: FoundRepo, number: number, page = 1): Promise<Answer> {
+    const path = `/pulls/${number}`;
+    // GitHub gives the reviews oldest first and takes no other order.
+    const query = { page: String(page) };
+    const reviews = await askForPage(found, `${path}/reviews`, query, readReview, REVIEWS_PER_PAGE);
+    if ('refusal' in reviews) return reviews;
+
+    const newestFirst = { ...query, sort: 'created', direction: 'desc' };
+    const lineComments = await askForPage(found, `${path}/comments`, newestFirst, readLineComment);
+    if ('refusal' in lineComments) return lineComments;
+
+    return {
+      ok: true,
+      hasMore: reviews.hasMore || lineComments.hasMore,
+      reviews: reviews.rows,
+      lineComments: lineComments.rows,
+    } satisfies AnswerOf<'pull_request_reviews'>;
   }
 
   async function answerIssues(found: FoundRepo, state: State, page: number): Promise<Answer> {
@@ -185,11 +240,12 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
   }
 
   const branches: Operation = {
-    members: ['repo'],
+    members: ['repo', 'page'],
     async run(body) {
       const repoName = readRepoName(body.repo);
-      if (repoName === undefined) return refusal('bad_request');
-      return withRepo(repoName, answerBranches);
+      const page = readPage(body.page);
+      if (repoName === undefined || page === undefined) return refusal('bad_request');
+      return withRepo(repoName, (found) => answerBranches(found, page));
     },
   };
 
@@ -241,17 +297,21 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
     };
   }
 
-  /** One issue or one pull request. */
+  /** One issue or one pull request. `namedPage` is undefined when the caller names none. */
   function numberOperation(
-    answer: (found: FoundRepo, number: number) => Promise<Answer>,
+    answer: (found: FoundRepo, number: number, namedPage: number | undefined) => Promise<Answer>,
   ): Operation {
     return {
-      members: ['repo', 'number'],
+      members: ['repo', 'number', 'page'],
       async run(body) {
         const repoName = readRepoName(body.repo);
         const number = readNumber(body.number);
-        if (repoName === undefined || number === undefined) return refusal('bad_request');
-        return withRepo(repoName, (found) => answer(found, number));
+        const page = readPage(body.page);
+        if (repoName === undefined || number === undefined || page === undefined) {
+          return refusal('bad_request');
+        }
+        const namedPage = body.page === undefined ? undefined : page;
+        return withRepo(repoName, (found) => answer(found, number, namedPage));
       },
     };
   }
@@ -264,6 +324,7 @@ export const createLookups: CreateLookups = ({ repos, githubGet }) => {
     issue: numberOperation(answerIssue),
     pull_requests: listOperation(answerPullRequests),
     pull_request: numberOperation(answerPullRequest),
+    pull_request_reviews: numberOperation(answerReviews),
   };
 };
 
@@ -344,4 +405,21 @@ function readComment(row: unknown): Comment | undefined {
     date: dateField(row, 'created_at'),
     body: textField(row, 'body'),
   };
+}
+
+function readReview(row: unknown): Review | undefined {
+  if (typeof row !== 'object' || row === null) return undefined;
+  return {
+    author: textField(ownMember(row, 'user'), 'login'),
+    date: dateField(row, 'submitted_at'),
+    verdict: VERDICTS.get(ownMember(row, 'state')) ?? '',
+    body: textField(row, 'body'),
+  };
+}
+
+function readLineComment(row: unknown): LineComment | undefined {
+  const comment = readComment(row);
+  if (comment === undefined) return undefined;
+  const { author, date, body } = comment;
+  return { author, date, path: textField(row, 'path'), line: numberField(row, 'line'), body };
 }

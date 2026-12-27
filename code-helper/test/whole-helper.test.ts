@@ -203,7 +203,8 @@ async function addHangingRepo(repo: string): Promise<void> {
 
 function issueBody(number: number, title: string): object {
   const user = { login: 'someone', id: 7 };
-  return { number, title, state: 'open', user, updated_at: DATE, body: 'A text', locked: false };
+  const others = { comments: 1, locked: false };
+  return { number, title, state: 'open', user, updated_at: DATE, body: 'A text', ...others };
 }
 
 function commitBody(commit: string, message = 'A message'): object {
@@ -226,6 +227,10 @@ function addRows(repo: string, commit: string, title = 'A title'): void {
   github.answer(`${root}/pulls`, { body: [pullRequest] });
   github.answer(`${root}/pulls/2`, { body: pullRequest });
   github.answer(`${root}/pulls/2/files`, { body: [file] });
+  github.answer(`${root}/pulls/2/reviews`, {
+    body: [{ ...comment, state: 'CHANGES_REQUESTED', submitted_at: DATE }],
+  });
+  github.answer(`${root}/pulls/2/comments`, { body: [{ ...comment, path: 'a.ts', line: 2 }] });
   for (const number of [1, 2]) {
     github.answer(`${root}/issues/${number}/comments`, { body: [comment] });
   }
@@ -237,7 +242,8 @@ async function expectLookups(repo: string, commit: string, title = 'A title'): P
   const issue = { number: 1, title, state: 'open', author: 'someone', updatedAt: DATE };
   const pullRequest = { ...issue, number: 2 };
   const files = [{ path: 'a.ts', status: 'modified', additions: 2, deletions: 1, patch: '@@' }];
-  const comments = [{ author: 'someone', date: DATE, body: title }];
+  const comment = { author: 'someone', date: DATE, body: title };
+  const comments = { commentCount: 1, commentsPage: 1, comments: [comment] };
   const ok = { ok: true, hasMore: false };
 
   const main = { name: 'main', commit };
@@ -246,10 +252,10 @@ async function expectLookups(repo: string, commit: string, title = 'A title'): P
   expect(await ask('commit', { repo, commit })).toStrictEqual({ ...ok, ...row, files });
   expect(await ask('issues', { repo })).toStrictEqual({ ...ok, issues: [issue] });
   expect(await ask('issue', { repo, number: 1 })).toStrictEqual({
-    ...ok,
+    ok: true,
     ...issue,
     body: 'A text',
-    comments,
+    ...comments,
   });
   expect(await ask('pull_requests', { repo })).toStrictEqual({
     ...ok,
@@ -259,10 +265,15 @@ async function expectLookups(repo: string, commit: string, title = 'A title'): P
     ...ok,
     ...pullRequest,
     body: 'A text',
-    comments,
+    ...comments,
     branch: 'topic',
     into: 'main',
     files,
+  });
+  expect(await ask('pull_request_reviews', { repo, number: 2 })).toStrictEqual({
+    ...ok,
+    reviews: [{ ...comment, verdict: 'changes_requested' }],
+    lineComments: [{ ...comment, path: 'a.ts', line: 2 }],
   });
 }
 
@@ -302,7 +313,7 @@ function requestsFor(path: string): StandInRequest[] {
   return github.requests.filter((sent) => sent.path === path);
 }
 
-test('the nine operations answer for a repo of each account', async () => {
+test('the ten operations answer for a repo of each account', async () => {
   const commits = {
     [NOTES]: await addRepo(NOTES, 'personal'),
     [WEBSITE]: await addRepo(WEBSITE, 'work'),
