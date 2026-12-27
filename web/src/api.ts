@@ -1,7 +1,9 @@
 import { allowReloadForLogin } from './login-ended.ts';
-import type { Answer, Api, Failure } from './types.ts';
+import type { Answer, Api, Failure, WholeToolCall } from './types.ts';
 
 const LONGEST_WAIT_MILLISECONDS = 20_000;
+// A small model writes the explanation, and the server makes one at a time.
+const LONGEST_EXPLANATION_WAIT_MILLISECONDS = 60_000;
 const NO_SUCH_CHAT = 'This chat does not exist'; // the server's own sentence
 
 export function createApi(): Api {
@@ -26,6 +28,9 @@ export function createApi(): Api {
         (answer) => (decision === 'allow' ? promised(answer, 'replyId') : undefined),
         { decision },
       ),
+    explainCommand: (commandId) => askExplanation(`/api/commands/${commandId}/explanation`),
+    readToolCall: (id) => ask('GET', `/api/tool-calls/${id}`, wholeToolCall),
+    explainToolCall: (id) => askExplanation(`/api/tool-calls/${id}/explanation`),
   };
 }
 
@@ -51,17 +56,34 @@ function promised(text: string, field: string) {
   return value;
 }
 
+/** The step is the whole answer, and its id tells that it is one. */
+function wholeToolCall(text: string): WholeToolCall {
+  promised(text, 'id');
+  return JSON.parse(text);
+}
+
+function askExplanation(address: string): Promise<Answer<string>> {
+  return ask(
+    'POST',
+    address,
+    (text) => promised(text, 'explanation'),
+    undefined,
+    LONGEST_EXPLANATION_WAIT_MILLISECONDS,
+  );
+}
+
 async function ask<Value>(
   method: 'GET' | 'POST' | 'DELETE',
   address: string,
   valueFrom: (text: string) => Value,
   body?: object,
+  longestWait = LONGEST_WAIT_MILLISECONDS,
 ): Promise<Answer<Value>> {
   const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
   if (body) headers['Content-Type'] = 'application/json';
 
   const waiting = new AbortController();
-  const timer = setTimeout(() => waiting.abort(), LONGEST_WAIT_MILLISECONDS);
+  const timer = setTimeout(() => waiting.abort(), longestWait);
   let response: Response;
   let text: string;
   try {

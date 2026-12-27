@@ -25,18 +25,17 @@ import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
 import { type Act, type ChatListView, useLoadedChats } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
+import { Marker } from './marker.tsx';
 import { MessageList } from './message-list.tsx';
-import { ChatState, Message, ReplyStatus } from './messages.tsx';
-import { ReplyMarkdown } from './reply-markdown.tsx';
+import { ChatState, Message } from './messages.tsx';
+import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
+import { CLEARED_SENTENCE } from './step-words.ts';
 import type { Api, ChatSummary, Drafts, Notice, OpenReplyStream, ShownMessage } from './types.ts';
 import { useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
 
 // From this width the page has its desktop layout.
 const WIDE = '(min-width: 900px)';
-
-// Within this time after a reply's end all its words are on screen.
-const LAST_WORDS_MILLISECONDS = 500;
 
 const LOGIN_ENDED: Notice = {
   text: 'Your login has ended.',
@@ -366,7 +365,34 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     chat.retryLoad();
   }
 
+  // A press on a card takes the page's notice away before it asks the server, as a press on the
+  // ledge does.
+  const replyChat: ReplyChat = {
+    ...chat,
+    decide(commandId, decision) {
+      hideNotice();
+      chat.decide(commandId, decision);
+    },
+    askExplanation(commandId) {
+      hideNotice();
+      chat.askExplanation(commandId);
+    },
+    retryCommandRead() {
+      hideNotice();
+      chat.retryCommandRead();
+    },
+  };
+
+  const stepExplaining: StepExplaining = {
+    ...chat,
+    askStepExplanation(stepId) {
+      hideNotice();
+      chat.askStepExplanation(stepId);
+    },
+  };
+
   function drawMessage(message: ShownMessage, isLeaving: boolean) {
+    if (message.role === 'clear') return <Marker key={message.key} sentence={CLEARED_SENTENCE} />;
     return (
       <Message
         key={message.key}
@@ -379,8 +405,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         ) : (
           <Reply
             message={message}
-            connectionLost={chat.connectionLost}
-            isStopping={chat.phase === 'stopping'}
+            chat={replyChat}
+            explanations={stepExplaining}
             onNewChat={startNewChat}
           />
         )}
@@ -534,54 +560,6 @@ function BarMenuButton({ focusRef, ...button }: BarMenuButtonProps) {
     };
   }, [focusRef]);
   return <ChatMenuButton {...button} />;
-}
-
-type ReplyProps = {
-  message: ShownMessage;
-  connectionLost: boolean;
-  isStopping: boolean;
-  onNewChat(): void;
-};
-
-function Reply({ message, connectionLost, isStopping, onNewChat }: ReplyProps) {
-  const { text, readLength, status } = message;
-  const [hasWords, setHasWords] = useState(false);
-  const isRunning = status === 'running';
-  const isCutShort = isRunning && (connectionLost || isStopping);
-  // Only a reply that ends by itself lets its last words flow.
-  const endsAtOnce = isCutShort || (!isRunning && status !== 'done');
-  const isEnding = useIsEnding(status === 'done' && !hasWords && readLength < text.length);
-
-  return (
-    <>
-      {text !== '' && (
-        <ReplyMarkdown
-          text={text}
-          readLength={readLength}
-          isArriving={isRunning}
-          endsAtOnce={endsAtOnce}
-          onShown={setHasWords}
-        />
-      )}
-      <ReplyStatus
-        message={message}
-        awaitsFirstWord={!hasWords && (isRunning || isEnding)}
-        connectionLost={connectionLost}
-        onNewChat={onNewChat}
-      />
-    </>
-  );
-}
-
-/** A short reply can end before its first word is on screen. One of marks alone never shows a word. */
-function useIsEnding(hasEndedUnseen: boolean) {
-  const [isOver, setIsOver] = useState(false);
-  useEffect(() => {
-    if (!hasEndedUnseen) return;
-    const timer = setTimeout(() => setIsOver(true), LAST_WORDS_MILLISECONDS);
-    return () => clearTimeout(timer);
-  }, [hasEndedUnseen]);
-  return hasEndedUnseen && !isOver;
 }
 
 type PageState = {

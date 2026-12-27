@@ -21,6 +21,12 @@ test('a sent message keeps its line breaks, to the right and at most 85 % wide',
   expect(sent).toContain('overflow-wrap: anywhere;');
 });
 
+// A pasted text can hold them, and a card can stand right above or below the message.
+test('marks stacked on a letter of a sent message stay in its box', () => {
+  const sent = declared('.messages-message[data-role="user"]');
+  expect(sent).toContain('clip-path: inset(0 round var(--radius-14));');
+});
+
 test('skeletons never move', () => {
   const skeletonRules = stylesheet.match(/[^{}]*messages-skeleton[^{}]*\{[^}]*\}/g) ?? [];
   expect(skeletonRules).toHaveLength(3);
@@ -92,6 +98,24 @@ test('the working line has room above it only below words that are shown', () =>
     'margin-top: var(--space-12);',
   );
   expect(declared('.working-line + .messages-status')).toContain('margin-top: var(--space-8);');
+});
+
+test('the live row keeps one height', () => {
+  const row = declared('.messages-live-row');
+  const workingLine = readFileSync(join(import.meta.dirname, 'working-line.css'), 'utf8');
+  expect(row).toContain('height: 1.5rem;');
+  expect(workingLine).toContain('height: 1.5rem;');
+  expect(row).toContain('margin: 0;');
+  for (const rule of ['overflow: hidden;', 'white-space: nowrap;', 'text-overflow: ellipsis;']) {
+    expect(row).toContain(rule);
+  }
+  expect(row).toContain('color: var(--color-text-muted);');
+  expect(declared('.messages-live-subject')).toContain('font: var(--font-code);');
+});
+
+// The 4 px under the lines hold for the row, the working line and the first word alike.
+test('what stands under a step line has no room of its own above it', () => {
+  expect(stylesheet).not.toContain('.reply-steps');
 });
 
 test('the word on a text that went stands close under the first, in the muted colour', () => {

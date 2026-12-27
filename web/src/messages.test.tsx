@@ -35,6 +35,7 @@ function renderStatus(
     <ReplyStatus
       message={reply(changes)}
       awaitsFirstWord={false}
+      endsWithStepLine={false}
       connectionLost={false}
       onNewChat={() => {}}
       {...props}
@@ -326,6 +327,7 @@ test.each([
       <ReplyStatus
         message={reply({ status: 'end-not-saved' })}
         awaitsFirstWord={false}
+        endsWithStepLine={false}
         connectionLost={false}
         onNewChat={press}
       />

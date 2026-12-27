@@ -1,0 +1,94 @@
+/* Brought into view, it takes the label along that stands above the block. */
+.text-block-top {
+  scroll-margin-top: calc(1.5rem + var(--space-12));
+}
+
+/* `clip`, because a selection or a search can scroll `hidden` and move the first lines out of
+   sight. */
+.text-block-text {
+  padding: var(--space-12);
+  overflow: clip;
+  border-radius: var(--radius-8);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: var(--font-code);
+}
+
+/* A right-to-left letter would turn the order of what stands around it. `unicode-bidi` is not
+   inherited, so it stands on each piece. With `pre-wrap`, a long run of blanks would hang past the
+   edge and hide what follows it. Marks stacked on a letter are cut near the piece; the 4 px keep
+   the foot of Burmese and Tibetan vowel signs. */
+.text-block-piece {
+  clip-path: inset(0 -100vmax -4px);
+  unicode-bidi: bidi-override;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+
+/* The words start at the block's edge, and the hover colour outside it. */
+.text-block-button {
+  display: block;
+  min-height: 44px;
+  margin-left: calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* A long text can be left from anywhere in it. The button stands above "Go to latest", as far from
+   the foot of the list as its `scroll-padding-bottom`. */
+.text-block-button[data-whole="true"] {
+  position: sticky;
+  bottom: calc(2.75rem + 2 * var(--space-12));
+  background: var(--color-page);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .text-block-button:hover {
+    background: var(--color-selected);
+  }
+}
+
+.text-block-button:active {
+  background: var(--color-line);
+}
+
+/* Last, so that it holds under a pointer too. */
+.text-block-button[aria-disabled="true"] {
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* At its full height from the first frame, so nothing slides. */
+.text-block-notice {
+  display: flex;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--color-danger);
+  animation: text-block-fade var(--motion-feedback);
+}
+
+@keyframes text-block-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.text-block-notice svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+.text-block-notice-sentence {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

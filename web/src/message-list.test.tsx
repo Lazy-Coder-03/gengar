@@ -1,8 +1,14 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
 import { MessageList } from './message-list.tsx';
+import type { StepExplanation } from './step-explanations.ts';
+import { StepLine } from './step-line.tsx';
+import type { Answer, ToolCall, WholeToolCall } from './types.ts';
+import { BROUGHT_INTO_VIEW, bringIntoView } from './use-counted-press.ts';
 
 // jsdom has no layout: the tests say how tall the view and its contents are.
 let viewHeight = 0;
@@ -16,7 +22,14 @@ let isHidden = false;
 let frameMilliseconds = 16;
 // Where Deny and Allow stand in the contents.
 let buttonsTop = 0;
+// Where the last message ends, which is above the end of contents that keep room.
+let lastMessageBottom = 0;
+let viewWidth = 390;
+// Where the explanation of the opened step stands in the contents, and how high it is.
+let explanationTop = 0;
+let explanationHeight = 24;
 const onDecide = vi.fn();
+const readStep = vi.fn<() => Promise<Answer<WholeToolCall>>>();
 const scrollTops = new WeakMap<Element, number>();
 
 class FakeResizeObserver {
@@ -35,8 +48,17 @@ class FakeResizeObserver {
   }
 }
 
+/** The height of the contents with the room that is kept at their end. */
+function shownHeight() {
+  const contents = document.querySelector<HTMLElement>('.message-list-contents');
+  return Math.max(contentsHeight, Number.parseFloat(contents?.style.minHeight || '0'));
+}
+
 beforeEach(() => {
   viewHeight = 400;
+  viewWidth = 390;
+  explanationTop = 0;
+  explanationHeight = 24;
   contentsHeight = 1000;
   bounce = 0;
   keepsWholePixels = false;
@@ -44,7 +66,9 @@ beforeEach(() => {
   isHidden = false;
   frameMilliseconds = 16;
   buttonsTop = 1300;
+  lastMessageBottom = 976;
   onDecide.mockReset();
+  readStep.mockReset();
   FakeResizeObserver.live.clear();
   vi.useFakeTimers();
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
@@ -59,8 +83,9 @@ beforeEach(() => {
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => isHidden);
   const prototype = HTMLElement.prototype;
   vi.spyOn(prototype, 'clientHeight', 'get').mockImplementation(() => viewHeight);
+  vi.spyOn(prototype, 'clientWidth', 'get').mockImplementation(() => viewWidth);
   vi.spyOn(prototype, 'scrollHeight', 'get').mockImplementation(() =>
-    Math.max(contentsHeight, viewHeight),
+    Math.max(shownHeight(), viewHeight),
   );
   Object.defineProperty(prototype, 'offsetTop', {
     configurable: true,
@@ -72,22 +97,32 @@ beforeEach(() => {
   Object.defineProperty(prototype, 'scrollTop', {
     configurable: true,
     get(this: HTMLElement) {
-      const end = Math.max(contentsHeight - viewHeight, 0) + bounce;
+      const end = Math.max(shownHeight() - viewHeight, 0) + bounce;
       // What was cut off does not come back when there is room again.
       const top = Math.min(scrollTops.get(this) ?? 0, end);
       scrollTops.set(this, top);
       return top;
     },
     set(this: HTMLElement, top: number) {
-      const end = Math.max(contentsHeight - viewHeight, 0) + bounce;
+      const end = Math.max(shownHeight() - viewHeight, 0) + bounce;
       const place = Math.min(Math.max(top, 0), end);
       scrollTops.set(this, keepsWholePixels ? Math.floor(place) : place);
     },
   });
   vi.spyOn(prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    // The lines of the command box, of which it shows a part until it is opened.
+    if (this.parentElement?.matches('.command-box-command')) return new DOMRect(0, 0, 358, 4000);
+    if (this.dataset.mostLines) return new DOMRect(0, 0, 358, 240);
     if (this === list()) return new DOMRect(0, 0, 390, viewHeight);
     const contentsTop = -list().scrollTop;
-    if (this === list().firstElementChild) return new DOMRect(0, contentsTop, 390, contentsHeight);
+    const contents = list().firstElementChild;
+    if (this === contents) return new DOMRect(0, contentsTop, 390, shownHeight());
+    if (this.matches('.explanation')) {
+      return new DOMRect(16, contentsTop + explanationTop, viewWidth - 32, explanationHeight);
+    }
+    if (this === contents?.lastElementChild) {
+      return new DOMRect(16, contentsTop, 358, lastMessageBottom);
+    }
     return new DOMRect(16, contentsTop + buttonsTop, 104, 48);
   });
 });
@@ -99,13 +134,78 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLElement.prototype, 'offsetTop');
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollTop');
 });
 
-type Shown = { chatKey?: string; sentCount?: number; sentTops?: number[]; canDecide?: boolean };
+/** What can be opened in a card: a long command, and the explanation of a decided one. */
+function OpenedParts() {
+  const [isWhole, setIsWhole] = useState(false);
+  const [isExplained, setIsExplained] = useState(false);
+  return (
+    <>
+      <CommandBox
+        command="rm old.txt"
+        mostLines={12}
+        isWhole={isWhole}
+        onShowWhole={() => setIsWhole(true)}
+        onCutChange={() => {}}
+      />
+      <button type="button" aria-expanded={isExplained} onClick={() => setIsExplained(true)}>
+        <span>Explanation</span>
+      </button>
+    </>
+  );
+}
+
+const toolCall: ToolCall = {
+  id: '4',
+  parentToolCallId: null,
+  name: 'Read',
+  status: 'done',
+  textPosition: 0,
+  inputText: '{"file_path":"leeks.md"}',
+  isInputCut: false,
+  result: 'Leeks',
+  isResultCut: true,
+};
+
+const commandCall: ToolCall = { ...toolCall, name: 'Bash', inputText: '{"command":"rm old.txt"}' };
+
+/** The step of a command when it has an explanation, and one that read a file when not. */
+function OpenedStep({ explanation }: { explanation: StepExplanation | undefined }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const step = explanation ? commandCall : toolCall;
+  const stepExplanations: Record<string, StepExplanation> = explanation ? { '4': explanation } : {};
+  return (
+    <StepLine
+      line={{ key: 'line-4', as: 'kind', steps: [step] }}
+      explanations={{ stepExplanations, askStepExplanation: () => {} }}
+      stepsUnder={new Map()}
+      alwaysAllowedStepIds={new Set()}
+      isOpen={isOpen}
+      openRowIds={new Set()}
+      onPress={() => setIsOpen(!isOpen)}
+      onPressRow={() => {}}
+      readStep={readStep}
+    />
+  );
+}
+
+type Shown = {
+  chatKey?: string;
+  sentCount?: number;
+  sentTops?: number[];
+  canDecide?: boolean;
+  canOpen?: boolean;
+  hasStep?: boolean;
+  explanation?: StepExplanation;
+  runs?: boolean;
+};
 
 function view(shown: Shown) {
-  const { chatKey = '1', sentCount = 0, sentTops = [100, 500], canDecide = false } = shown;
+  const { chatKey = '1', sentCount = 0, sentTops = [100, 500] } = shown;
+  const { canDecide = false, canOpen = false, hasStep = false, runs = false } = shown;
   return (
     <StrictMode>
       <MessageList chatKey={chatKey} sentCount={sentCount}>
@@ -114,6 +214,10 @@ function view(shown: Shown) {
         ))}
         <article data-role="assistant" data-top="900">
           <p>Leeks like a deep soil.</p>
+          {canOpen && <OpenedParts />}
+          <div className="reply-steps" data-running={runs || undefined}>
+            {hasStep && <OpenedStep explanation={shown.explanation} />}
+          </div>
           {canDecide && (
             <DecisionButtons
               canAllow
@@ -186,7 +290,19 @@ function textArrives(height = 100) {
 }
 
 function end() {
-  return contentsHeight - viewHeight;
+  return shownHeight() - viewHeight;
+}
+
+/** A press on the step line, after which the contents are higher or lower before the click is over. */
+function pressStep(growsBy: number) {
+  const drawAndGrow = () => {
+    flushSync(() => {});
+    contentsHeight += growsBy;
+    lastMessageBottom += growsBy;
+  };
+  document.body.addEventListener('click', drawAndGrow, { once: true });
+  fireEvent.click(screen.getByRole('button', { name: /^(Read a file|Ran a command)$/ }));
+  resize();
 }
 
 /** A chat opened and then read down to its end, where the list follows. */
@@ -1063,5 +1179,591 @@ test('a finger that comes up does not move a list with decision buttons', () => 
   // It still follows, with the next text.
   show({ canDecide: false });
   textArrives(24);
+  expect(list().scrollTop).toBe(end());
+});
+
+describe.each([
+  ['a waiting card', true],
+  ['a decided card', false],
+])('in %s', (_, canDecide) => {
+  test.each(['Show the whole command', 'Explanation'])(
+    'what was opened stays where it was: a press on %s',
+    (name) => {
+      openAtEnd({ canDecide, canOpen: true });
+      const top = list().scrollTop;
+      fireEvent.click(screen.getByText(name));
+      textArrives(4000);
+      expect(list().scrollTop).toBe(top);
+      expect(latestShows()).toBe(true);
+      // Neither does the reply that goes on, nor a scroll while the owner reads.
+      ownerScrollsTo(top + 40);
+      textArrives();
+      expect(list().scrollTop).toBe(top + 40);
+
+      fireEvent.click(latest());
+      drawFrames();
+      textArrives();
+      expect(list().scrollTop).toBe(end());
+    },
+  );
+});
+
+test('a command shown whole stays where it was when the list was still gliding', () => {
+  openAtEnd({ canOpen: true });
+  textComes();
+  drawFrame();
+  const top = list().scrollTop;
+  fireEvent.click(screen.getByText('Show the whole command'));
+  textArrives(4000);
+  expect(top).toBeLessThan(700);
+  expect(list().scrollTop).toBe(top);
+});
+
+test('a command shown whole stays where it was: also when its button has gone by then', () => {
+  openAtEnd({ canOpen: true });
+  const top = list().scrollTop;
+  const button = screen.getByText('Show the whole command');
+  // A browser lets React draw before the click reaches the document.
+  const drawAndGrow = () => {
+    flushSync(() => {});
+    contentsHeight += 4000;
+  };
+  document.body.addEventListener('click', drawAndGrow, { once: true });
+  fireEvent.click(button);
+  expect(button.isConnected).toBe(false);
+  ownerScrollsTo(top + 10);
+  resize();
+  expect(list().scrollTop).toBe(top + 10);
+});
+
+test('an opened step line stays where it was', () => {
+  openAtEnd({ hasStep: true });
+  const top = list().scrollTop;
+  fireEvent.click(screen.getByRole('button', { name: 'Read a file' }));
+  textArrives(4000);
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+  expect(latestShows()).toBe(true);
+});
+
+const ON_ITS_WAY: StepExplanation = { text: null, state: { kind: 'on-its-way' } };
+const CAME: StepExplanation = { text: 'Deletes old.txt.', state: undefined };
+
+test.each([
+  ['a long chat', 1000],
+  ['a chat shorter than the view', 200],
+])('an explanation that arrives in an opened step moves nothing: %s', (_, height) => {
+  contentsHeight = height;
+  lastMessageBottom = height - 24;
+  const shown = { hasStep: true, sentTops: [0], runs: true };
+  const { rerender } = openAtEnd({ ...shown, explanation: ON_ITS_WAY });
+  const top = list().scrollTop;
+  pressStep(120);
+  rerender(view({ ...shown, explanation: CAME }));
+  expect(screen.getByText('Deletes old.txt.')).toBeDefined();
+  lastMessageBottom += 250;
+  textArrives(250);
+  expect(list().scrollTop).toBe(top);
+  // Nor does the reply that goes on, before the owner has gone to the end.
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+  ownerScrollsTo(end());
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
+/** The explanation gets higher, and the contents with it, before the browser tells of any size. */
+function explanationGrows(growsBy: number, draw: () => void) {
+  explanationHeight += growsBy;
+  contentsHeight += growsBy;
+  lastMessageBottom += growsBy;
+  draw();
+}
+
+describe('an explanation that arrives while the owner reads', () => {
+  const shown: Shown = { hasStep: true, explanation: ON_ITS_WAY };
+
+  /** The owner has opened the step and reads at 700, away from the end. */
+  function openAndRead(changes: Shown = {}) {
+    contentsHeight = 2000;
+    lastMessageBottom = 1976;
+    const { rerender } = openAtEnd({ ...shown, ...changes });
+    pressStep(120);
+    ownerScrollsTo(700);
+    return (more: Shown = {}) =>
+      rerender(view({ ...shown, ...changes, explanation: CAME, ...more }));
+  }
+
+  test('above the view leaves the text where it is', () => {
+    explanationTop = 600;
+    const draw = openAndRead();
+    explanationGrows(100, draw);
+    // At once, before anything is painted.
+    expect(list().scrollTop).toBe(800);
+    fireEvent.scroll(list());
+    resize();
+    expect(list().scrollTop).toBe(800);
+    // It is no way of the owner to the end.
+    textArrives();
+    expect(list().scrollTop).toBe(800);
+  });
+
+  test.each([
+    ['partly in the view', 690],
+    ['in the view', 800],
+    ['below the view', 1500],
+  ])('%s moves nothing', (_, top) => {
+    explanationTop = top;
+    const draw = openAndRead();
+    explanationGrows(100, draw);
+    resize();
+    expect(list().scrollTop).toBe(700);
+  });
+
+  test('above the view close to the end does not start the following', () => {
+    explanationTop = 100;
+    const draw = openAndRead();
+    ownerScrollsTo(end() - 70);
+    explanationGrows(100, draw);
+    resize();
+    expect(end() - list().scrollTop).toBe(70);
+    const top = list().scrollTop;
+    textArrives();
+    expect(list().scrollTop).toBe(top);
+  });
+
+  test('moves nothing under a finger on the list', () => {
+    explanationTop = 100;
+    const draw = openAndRead();
+    finger.down();
+    explanationGrows(100, draw);
+    resize();
+    expect(list().scrollTop).toBe(700);
+  });
+
+  test('leaves the text where it is in a list that follows, which goes on to its end', () => {
+    explanationTop = 100;
+    const draw = openAndRead();
+    ownerScrollsTo(end());
+    const atEnd = list().scrollTop;
+    explanationGrows(100, draw);
+    expect(list().scrollTop).toBe(atEnd + 100);
+    tellOfSize();
+    expect(drawFrames().every((top) => top === atEnd + 100)).toBe(true);
+
+    // Also in the middle of a glide, which neither ends nor starts anew.
+    textComes(200);
+    drawFrame();
+    drawFrame();
+    const top = list().scrollTop;
+    const below = end() - top;
+    expect(below).toBeGreaterThan(0);
+    explanationGrows(100, draw);
+    expect(list().scrollTop).toBe(top + 100);
+    expect(end() - list().scrollTop).toBe(below);
+    tellOfSize();
+    const places = drawFrames();
+    expect(places.length).toBeGreaterThan(1);
+    expect([...places].sort((one, other) => one - other)).toEqual(places);
+    expect(list().scrollTop).toBe(end());
+    textArrives();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('is no growth when only the width of the list is another one', () => {
+    explanationTop = 100;
+    const draw = openAndRead();
+    viewWidth = 300;
+    explanationGrows(24, draw);
+    expect(list().scrollTop).toBe(700);
+  });
+
+  test('gives none of the kept room back, and stands in it too', () => {
+    explanationTop = 100;
+    const kept = () => (list().firstElementChild as HTMLElement).style.minHeight;
+    contentsHeight = 2000;
+    lastMessageBottom = 1976;
+    const { rerender } = openAtEnd({ ...shown, runs: true });
+    resize();
+    expect(kept()).toBe('2000px');
+    contentsHeight -= 150;
+    lastMessageBottom -= 150;
+    pressStep(20);
+    // Up a little while the reply runs, which gives nothing back.
+    ownerScrollsTo(1580);
+    rerender(view(shown));
+    expect(kept()).toBe('2000px');
+    explanationGrows(100, () => rerender(view({ ...shown, explanation: CAME })));
+    fireEvent.scroll(list());
+    resize();
+    expect(list().scrollTop).toBe(1680);
+    expect(kept()).toBe('2100px');
+    // The owner's own scroll does.
+    ownerScrollsTo(1650);
+    expect(kept()).toBe('2050px');
+  });
+
+  test('under a card leaves its buttons ready', () => {
+    buttonsTop = 750;
+    explanationTop = 900;
+    const draw = openAndRead({ canDecide: true });
+    for (let frame = 0; frame < 60; frame += 1) drawFrame();
+    explanationGrows(100, draw);
+    resize();
+    tapAllow();
+    expect(onDecide.mock.calls).toEqual([['allow']]);
+  });
+});
+
+test('no press counts on a card that an explanation above it has just moved', () => {
+  const shown = { hasStep: true, canDecide: true };
+  buttonsTop = 850;
+  const { rerender } = openAtEnd({ ...shown, explanation: ON_ITS_WAY });
+  pressStep(120);
+  const top = list().scrollTop;
+  for (let frame = 0; frame < 60; frame += 1) drawFrame();
+  expect(allow().getAttribute('aria-disabled')).toBe('false');
+
+  rerender(view({ ...shown, explanation: CAME }));
+  buttonsTop += 72;
+  // Before the browser has told of the new size, and after that.
+  tapAllow();
+  textComes(72);
+  tapAllow();
+  for (let frame = 0; frame < 49; frame += 1) drawFrame();
+  tapAllow();
+  expect(onDecide).not.toHaveBeenCalled();
+  expect(list().scrollTop).toBe(top);
+  for (let frame = 0; frame < 5; frame += 1) drawFrame();
+  tapAllow();
+  expect(onDecide.mock.calls).toEqual([['allow']]);
+});
+
+test('Show all of a text block stays where it was', async () => {
+  let answer = (_: Answer<WholeToolCall>) => {};
+  readStep.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const { rerender } = openAtEnd({ hasStep: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Read a file' }));
+  textArrives(200);
+  ownerScrollsTo(end());
+  const top = list().scrollTop;
+  fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+  // The chat is drawn again while the text is on its way, and nothing has grown yet.
+  rerender(view({ hasStep: true }));
+  const { id, name, status } = toolCall;
+  const step = { id, name, status, replyId: '2', parentToolCallId: null, input: {} };
+  await act(async () => answer({ ok: true, value: { ...step, result: 'Leeks and beans' } }));
+  textArrives(4000);
+  expect(list().scrollTop).toBe(top);
+});
+
+test.each<[string, () => void]>([
+  ['the owner has scrolled since', () => ownerScrollsTo(end() - 100)],
+  ['more than 64 px have come below', () => textArrives(65)],
+])('a list does not follow once what was opened is closed when %s', (_, change) => {
+  openAtEnd({ hasStep: true });
+  pressStep(200);
+  change();
+  pressStep(-200);
+  const top = list().scrollTop;
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+});
+
+test('a list follows after the way of the owner to its end alone, in any order of events', () => {
+  isMotionReduced = true;
+  HTMLElement.prototype.scrollIntoView = () => {};
+  let seed = 7;
+  const random = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+  for (let round = 0; round < 20; round += 1) {
+    viewHeight = 400;
+    contentsHeight = 200 + random(2) * 800;
+    lastMessageBottom = contentsHeight - 24;
+    const shown = { hasStep: true, sentTops: [0], explanation: ON_ITS_WAY };
+    const { rerender, unmount } = render(view({ ...shown, runs: true }));
+    ownerScrollsTo(end());
+    let follows = contentsHeight === 200 || end() > 0;
+    let followedBefore = false;
+    let opened = 0;
+    let runs = true;
+    const startOrEnd = () => {
+      runs = random(2) === 0;
+      rerender(view({ ...shown, runs }));
+    };
+    const changeHeight = (by: number) => {
+      lastMessageBottom += by;
+      textArrives(by);
+    };
+    // One pixel less can be what zoom leaves.
+    const isStillAtEnd = (from: number) =>
+      from - list().scrollTop === 1 && end() - list().scrollTop <= 1;
+    const scroll = (to: number) => {
+      const top = list().scrollTop;
+      ownerScrollsTo(Math.max(0, Math.min(to, end())));
+      if (list().scrollTop === top || isStillAtEnd(top)) return;
+      if (list().scrollTop < top) follows = false;
+      else if (end() - list().scrollTop <= 64) follows = true;
+      followedBefore = false;
+    };
+    // As to a notice: this never starts the following.
+    const pageScrolls = (by: number) => {
+      const top = list().scrollTop;
+      list().scrollTop = top + by;
+      act(() => bringIntoView(list()));
+      fireEvent.scroll(list());
+      if (list().scrollTop >= top || isStillAtEnd(top)) return;
+      followedBefore ||= follows;
+      follows = false;
+    };
+    const press = () => {
+      followedBefore ||= follows;
+      opened = opened === 0 ? 20 + random(300) : -opened;
+      pressStep(opened);
+      follows = opened < 0 && followedBefore && end() - list().scrollTop <= 64;
+      if (opened < 0) opened = 0;
+      if (follows) followedBefore = false;
+    };
+    const resizeView = () => {
+      const below = end() - list().scrollTop;
+      viewHeight = 300 + random(5) * 50;
+      resize();
+      if (below > 1 && end() - list().scrollTop <= 0) follows = true;
+    };
+    // Above the view it takes the list along, so that the text on screen stands still.
+    const explain = () => {
+      if (opened === 0) press();
+      const top = list().scrollTop;
+      const bottom = 1 + random(random(2) === 0 ? contentsHeight : top + 1);
+      explanationTop = bottom - explanationHeight;
+      const growsBy = 2 + random(200);
+      const isAbove = bottom <= top;
+      opened += growsBy;
+      explanationGrows(growsBy, () => rerender(view({ ...shown, runs, explanation: CAME })));
+      const place = isAbove ? top + growsBy : top;
+      expect(list().scrollTop, 'explanation, at once').toBe(place);
+      fireEvent.scroll(list());
+      resize();
+      expect(list().scrollTop, 'explanation').toBe(follows ? Math.max(end(), 0) : place);
+    };
+    // While a reply runs, a list that followed does so again once the owner is back.
+    const goesUpAndBack = () => {
+      const top = list().scrollTop;
+      const wasFollowing = follows;
+      scroll(top - 2 - random(60));
+      scroll(top);
+      follows ||= wasFollowing && runs;
+    };
+    const events: [string, () => void][] = [
+      ['up', () => scroll(list().scrollTop - 2 - random(300))],
+      ['down', () => scroll(list().scrollTop + 2 + random(300))],
+      ['to the end', () => scroll(end())],
+      ['a little up and back', goesUpAndBack],
+      ['press', press],
+      ['grow', () => changeHeight(random(300))],
+      ['fold', () => changeHeight(-2 * random(Math.min(65, contentsHeight - opened - 150)))],
+      ['the start or end of a reply', startOrEnd],
+      ['page scroll', () => pageScrolls(random(600) - 300)],
+      ['resize', resizeView],
+      ['explanation', explain],
+    ];
+    const played: string[] = [];
+    for (let step = 0; step < 25; step += 1) {
+      const [name, play] = events[random(events.length)] as (typeof events)[number];
+      play();
+      played.push(name);
+      // New text shows whether the list follows. No fold is of its height, which would look like none.
+      const top = list().scrollTop;
+      const endBefore = end();
+      changeHeight(31);
+      // In the room that is kept it moves nothing.
+      const expected = follows && end() !== endBefore ? Math.max(end(), 0) : top;
+      expect(list().scrollTop, played.join(', ')).toBe(expected);
+    }
+    unmount();
+  }
+});
+
+test.each<[string, () => void]>([
+  ['the change of size', () => {}],
+  ['the scroll event', () => fireEvent.scroll(list())],
+])('contents that shrink do not make a list follow that was scrolled up, %s first', (_, tell) => {
+  openAtEnd();
+  textArrives();
+  ownerScrollsTo(end() - 80);
+  contentsHeight -= 88;
+  tell();
+  resize();
+  const top = list().scrollTop;
+  expect(top).toBe(end());
+  textArrives(400);
+  expect(list().scrollTop).toBe(top);
+  expect(latestShows()).toBe(true);
+
+  // The owner's own scroll to the end does.
+  ownerScrollsTo(end());
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
+test('a scroll of the page to the end does not make a list follow', () => {
+  openAtEnd({ hasStep: true });
+  pressStep(200);
+  let below = 10;
+  HTMLElement.prototype.scrollIntoView = () => {
+    list().scrollTop = end() - below;
+  };
+  act(() => bringIntoView(list()));
+  fireEvent.scroll(list());
+  const top = list().scrollTop;
+  textArrives();
+  expect(list().scrollTop).toBe(top);
+  // Closed again at its end, it follows as before, also when the page led it a little up.
+  pressStep(-200);
+  textArrives(100);
+  expect(list().scrollTop).toBe(end());
+  below = 30;
+  act(() => bringIntoView(list()));
+  pressStep(20);
+  pressStep(-20);
+  textArrives();
+  expect(list().scrollTop).toBe(end());
+});
+
+describe('the room that a running reply keeps', () => {
+  function keptHeight() {
+    return (list().firstElementChild as HTMLElement).style.minHeight;
+  }
+
+  test('is as high as the contents were at the end, and stays until the owner scrolls or sends', () => {
+    const { rerender } = openAtEnd({ runs: true });
+    textArrives();
+    expect(keptHeight()).toBe('1100px');
+    // Three lines became one, and the contents stay as high as they were.
+    lastMessageBottom = 976 + 100 - 88;
+    rerender(view({ runs: true }));
+    expect(keptHeight()).toBe('1100px');
+    rerender(view({ runs: false }));
+    expect(keptHeight()).toBe('1100px');
+    // It goes only as far as it is out of view, so the text on screen does not drop.
+    ownerScrollsTo(end() - 30);
+    expect(list().scrollTop).toBe(670);
+    expect(keptHeight()).toBe('1070px');
+    // Nor does a reply that does not run keep any.
+    lastMessageBottom = 976;
+    rerender(view({ sentCount: 1 }));
+    expect(keptHeight()).toBe('');
+    lastMessageBottom += 100;
+    textArrives();
+    expect(keptHeight()).toBe('');
+  });
+
+  test('moves nothing when something is opened after the reply has ended', () => {
+    const { rerender } = openAtEnd({ runs: true, hasStep: true });
+    resize();
+    contentsHeight -= 88;
+    lastMessageBottom -= 88;
+    rerender(view({ hasStep: true }));
+    for (const growsBy of [20, -20]) {
+      pressStep(growsBy);
+      expect(list().scrollTop).toBe(600);
+    }
+  });
+
+  test('stays while the owner scrolls a little up and back, and the list then follows', () => {
+    const { rerender } = openAtEnd({ runs: true });
+    resize();
+    contentsHeight -= 88;
+    lastMessageBottom -= 88;
+    rerender(view({ runs: true }));
+    ownerScrollsTo(560);
+    expect(keptHeight()).toBe('1000px');
+    ownerScrollsTo(600);
+    textArrives(300);
+    expect(list().scrollTop).toBe(812);
+    expect(end()).toBe(812);
+  });
+
+  test('that is too high goes before a closed part decides whether the list follows', () => {
+    openAtEnd({ runs: true, hasStep: true });
+    pressStep(300);
+    ownerScrollsTo(end());
+    resize();
+    expect(keptHeight()).toBe('1300px');
+    // The page scrolled, not the owner.
+    list().scrollTop -= 100;
+    act(() => void document.dispatchEvent(new Event(BROUGHT_INTO_VIEW)));
+    pressStep(-300);
+    expect(keptHeight()).toBe('1000px');
+    textArrives();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('goes when the list gets another width', () => {
+    const { rerender } = openAtEnd({ runs: true });
+    resize();
+    rerender(view({}));
+    expect(keptHeight()).toBe('1000px');
+    viewWidth = 700;
+    contentsHeight -= 150;
+    lastMessageBottom -= 150;
+    resize();
+    expect(keptHeight()).toBe('');
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('does not grow with a scroll in what the owner opened', () => {
+    const { rerender } = openAtEnd({ runs: true, hasStep: true });
+    resize();
+    rerender(view({ hasStep: true }));
+    pressStep(500);
+    ownerScrollsTo(800);
+    pressStep(-500);
+    expect(keptHeight()).toBe('1000px');
+  });
+
+  test('does not grow with what the owner opens', () => {
+    openAtEnd({ runs: true, hasStep: true });
+    resize();
+    fireEvent.click(screen.getByRole('button', { name: 'Read a file' }));
+    lastMessageBottom += 200;
+    textArrives(200);
+    expect(keptHeight()).toBe('1000px');
+  });
+
+  test('is never more than half a view, nor there in a chat shorter than the view', () => {
+    const { rerender } = openAtEnd({ runs: true });
+    resize();
+    lastMessageBottom = 1000 - 200;
+    rerender(view({ runs: true }));
+    expect(keptHeight()).toBe('1000px');
+    lastMessageBottom -= 1;
+    rerender(view({ runs: true }));
+    expect(keptHeight()).toBe('');
+
+    lastMessageBottom = 976;
+    viewHeight = 1000;
+    resize();
+    expect(keptHeight()).toBe('');
+  });
+});
+
+test('any other press leaves the list following', () => {
+  openAtEnd({ canDecide: true });
+  // Such as the button of a menu.
+  const elsewhere = document.createElement('button');
+  elsewhere.setAttribute('aria-expanded', 'false');
+  document.body.append(elsewhere);
+  fireEvent.click(elsewhere);
+  elsewhere.remove();
+  fireEvent.click(screen.getByText('Deny'));
+  fireEvent.click(screen.getByText('Leeks like a deep soil.'));
+  textArrives();
   expect(list().scrollTop).toBe(end());
 });

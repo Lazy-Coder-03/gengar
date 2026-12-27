@@ -40,6 +40,18 @@ function isOutOfSight(button: HTMLElement) {
   return middle < list.top || middle > list.bottom;
 }
 
+const BRINGS_INTO_VIEW = 'gengar-brings-into-view';
+export const BROUGHT_INTO_VIEW = 'gengar-brought-into-view';
+
+// Shows an element that has just come. Decision buttons that this moves wait again: without the
+// first event they would take it for a scroll of the owner. The second one tells the list the same.
+export function bringIntoView(element: HTMLElement | null) {
+  if (!element) return;
+  document.dispatchEvent(new Event(BRINGS_INTO_VIEW));
+  element.scrollIntoView({ block: 'nearest' });
+  document.dispatchEvent(new Event(BROUGHT_INTO_VIEW));
+}
+
 // Calls `restartIfMoved` whenever the button may have moved, until the signal.
 function followMoves(
   button: HTMLElement,
@@ -71,6 +83,7 @@ function followMoves(
   document.addEventListener('scroll', handleScroll, { capture: true, signal });
   // A button such as "Go to latest" scrolls the list without a change of any size.
   document.addEventListener('click', notePageChange, { capture: true, signal });
+  document.addEventListener(BRINGS_INTO_VIEW, notePageChange, { signal });
   // What slides in changes no size and scrolls nothing, so only the end of its movement tells.
   document.addEventListener('animationend', () => restartIfMoved(false), { signal });
   document.addEventListener('transitionend', () => restartIfMoved(false), { signal });
@@ -103,6 +116,33 @@ function followMoves(
     sizes.disconnect();
     messages.disconnect();
   });
+}
+
+function isUnder(button: HTMLElement, cover: HTMLElement) {
+  const below = button.getBoundingClientRect();
+  const above = cover.getBoundingClientRect();
+  const sharesRows = below.top < above.bottom && below.bottom > above.top;
+  const sharesColumns = below.left < above.right && below.right > above.left;
+  return sharesRows && sharesColumns;
+}
+
+// Calls `restart` when "Go to latest", which the list draws over its last messages, no longer lies
+// over the button, until the signal.
+function followGoToLatest(button: HTMLElement, signal: AbortSignal, restart: () => void) {
+  const latest = button
+    .closest('.message-list-area')
+    ?.querySelector<HTMLElement>('.message-list-latest');
+  if (!latest) return;
+
+  const handleGone = () => {
+    if (latest.dataset.shown === 'false' && isUnder(button, latest)) restart();
+  };
+
+  const observer = new MutationObserver(handleGone);
+  observer.observe(latest, { attributeFilter: ['data-shown'] });
+  // It takes every tap until it has faded out, and the owner can scroll a button under it meanwhile.
+  latest.addEventListener('transitionend', handleGone, { signal });
+  signal.addEventListener('abort', () => observer.disconnect());
 }
 
 // For a button that a mistaken tap must not press. A press counts only when the button could be
@@ -185,6 +225,7 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     window.addEventListener('focus', handleUncovered, { signal });
     // The `close` of a dialog does not bubble.
     document.addEventListener('close', handleUncovered, { capture: true, signal });
+    followGoToLatest(button, signal, handleUncovered);
 
     const forgetPointerPress = () => {
       pointerPress.current = undefined;
@@ -243,7 +284,8 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     const button = buttonRef.current;
     // The focus stays on a button that was scrolled away, where Space is meant to turn the page.
     if (button && isOutOfSight(button)) {
-      button.scrollIntoView({ block: 'nearest' });
+      // The other button of the card comes into view with it, and waits again as well.
+      bringIntoView(button);
       restartWait();
       return;
     }
