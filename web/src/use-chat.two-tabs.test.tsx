@@ -1038,6 +1038,63 @@ test('a first message without an answer stays with its chat while another tab ma
   expect(storedTexts()).toEqual(['Leeks?', 'Rice?']);
 });
 
+/** The first tab's message got no answer, and the second one's is on its way to a chat of its own. */
+async function openWithTwoMadeChats() {
+  const first = createTab();
+  const second = createTab();
+  await type(first, 'Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  await answer(first, 'create');
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  await answer(second, 'create');
+  const [firstChatId = ''] = chats.keys();
+  return { first, second, firstChatId, sent: waiting(second, 'send') };
+}
+
+test('a first message whose answer is lost is stored once when two tabs made a chat', async () => {
+  const { second, sent } = await openWithTwoMadeChats();
+  reachServer(sent);
+  await step(() => giveAnswer(sent, noConnection));
+  await endReplies();
+  await send(second);
+  await endReplies();
+  expect(storedTexts()).toEqual(['Rice?']);
+  expect(second.now.text).toBe('Leeks?');
+  await send(second);
+  await answerAll();
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a first message is stored once after a reload when two tabs made a chat', async () => {
+  const { second, sent } = await openWithTwoMadeChats();
+  reachServer(sent);
+  const back = await reload(second);
+  await endReplies();
+  for (let presses = 0; presses < 2; presses += 1) {
+    await send(back);
+    await endReplies();
+  }
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a first message stays known when the chat of the other tab is deleted', async () => {
+  const { first, firstChatId, second, sent } = await openWithTwoMadeChats();
+  chats.delete(firstChatId);
+  await step(() => first.now.retryLoad());
+  for (const request of requests.filter(isWaiting)) {
+    if (request !== sent) await answer(request.tab, request.kind);
+  }
+  await answer(second, 'send');
+  await endReplies();
+  for (const tab of [first, second]) {
+    await send(tab);
+    await endReplies();
+  }
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
 function waitingCommand(id: string, replyId: string): Command {
   return {
     id,
