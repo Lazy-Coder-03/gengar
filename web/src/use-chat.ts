@@ -1569,23 +1569,33 @@ function createChatVisit(
     if (chatId !== goneChatId) return;
     // A read from before the chat went would lead the page to it.
     cancelLoad();
-    chatId = undefined;
     triedMessages.clear();
     mayMissChange = false;
-    draft = { text: draft.text, files: draft.files };
+    draft = untiedFromGoneChat(draft);
+    chatId = draft.chatId;
+    noteTried();
     change({ text: draft.text });
     if (isOnScreen) latestOptions.current.onMadeChatGone?.(goneChatId);
   }
 
-  /** A part that another tab tried in a chat of its own is still known as that message. */
-  function untiedFromGoneChat({ text, files, sendId, parts = [] }: Draft): Draft {
-    const chatIds = parts.map((part) => part.sendId && drafts.madeChat(part.sendId));
-    const otherChatId = chatIds.find((id) => id);
-    if (sendId !== undefined || !otherChatId) return { text, files };
-    const partsLeft = parts.map((part, at) =>
-      chatIds[at] ? part : { text: part.text, files: part.files },
-    );
-    return { text, files, parts: partsLeft, chatId: otherChatId };
+  /** What another tab tried in a chat of its own is still known as that message. */
+  function untiedFromGoneChat(kept: Draft): Draft {
+    const [otherChatId] = madeChatsOf(kept);
+    return { ...withoutUnknownSends(kept), chatId: otherChatId };
+  }
+
+  function withoutUnknownSends(part: DraftPart): DraftPart {
+    if (part.sendId !== undefined && drafts.madeChat(part.sendId) !== undefined) return part;
+    const { text, files } = part;
+    if (madeChatsOf(part).length === 0) return { text, files };
+    return { text, files, parts: part.parts?.map(withoutUnknownSends) };
+  }
+
+  /** Two tabs at the new chat can each make one, and a joined text holds the messages of both. */
+  function madeChatsOf({ sendId, parts = [] }: DraftPart): string[] {
+    const madeChatId = sendId === undefined ? undefined : drafts.madeChat(sendId);
+    const chatIdsOfParts = parts.flatMap(madeChatsOf);
+    return madeChatId === undefined ? chatIdsOfParts : [madeChatId, ...chatIdsOfParts];
   }
 
   // The files in the box
@@ -1739,12 +1749,6 @@ function createChatVisit(
 
   // Sending
 
-  /** Two tabs at the new chat can each make one, and a joined text holds the messages of both. */
-  function otherChatsOf({ parts = [] }: Draft, sentTo: string) {
-    const chatIds = parts.flatMap((part) => (part.sendId && drafts.madeChat(part.sendId)) || []);
-    return new Set(chatIds.filter((id) => id !== sentTo));
-  }
-
   /** `given` is what is chosen now. A message that may have arrived keeps what it was tried with. */
   async function send(given: Choice) {
     if (takeInIfGone() || !canSend(screen)) return;
@@ -1801,6 +1805,8 @@ function createChatVisit(
         drafts.write(draftKey, { ...stored, chatId: stored.chatId ?? chatId });
       }
     }
+    // Read before the chat of this message is noted below.
+    const otherChatIds = new Set(madeChatsOf(sentDraft).filter((id) => id !== chatId));
     // Once a file is removed, only this tells later that the words may have arrived with it.
     if (draftKey === NEW_CHAT || files) {
       drafts.keepMadeChat(chatId, { text, sendId, choice, files });
@@ -1836,7 +1842,7 @@ function createChatVisit(
         return;
       }
     }
-    for (const otherChatId of otherChatsOf(sentDraft, chatId)) {
+    for (const otherChatId of otherChatIds) {
       const read = await api.readChat(otherChatId);
       if (isSendOver(thisSend)) return;
       if (!read.ok) {

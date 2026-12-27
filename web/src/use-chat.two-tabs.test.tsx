@@ -1095,6 +1095,33 @@ test('a first message stays known when the chat of the other tab is deleted', as
   expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
 });
 
+test('two first messages that both lost their answer are each stored once', async () => {
+  const { first, second } = await openWithTwoMadeChats();
+  const [hanging] = requests.filter(({ kind }) => kind === 'send');
+  if (hanging) reachServer(hanging);
+  const sent = waiting(second, 'send');
+  reachServer(sent);
+  await step(() => giveAnswer(sent, noConnection));
+  await endReplies();
+  for (const tab of [second, first, second]) {
+    await send(tab);
+    await endReplies();
+  }
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a tab whose chat is deleted still knows a message of the other tab', async () => {
+  const { first, firstChatId, sent } = await openWithTwoMadeChats();
+  chats.delete(firstChatId);
+  await answer(first, 'read');
+  reachServer(sent);
+  await send(first);
+  await endReplies();
+  await send(first);
+  await endReplies();
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
 function waitingCommand(id: string, replyId: string): Command {
   return {
     id,
