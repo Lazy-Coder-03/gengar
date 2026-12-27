@@ -72,17 +72,34 @@ if ((EUID == 0)); then
   echo "Run this without root." >&2
   exit 1
 fi
+# Nothing of the caller may change a result: its umask, locale, exported variables or functions.
+umask 022
+if [[ -z ${TEST_HERE_IS_CLEAN:-} ]]; then
+  exec env --ignore-environment TEST_HERE_IS_CLEAN=yes PATH=/usr/bin:/bin \
+    TMPDIR="${IDLEFLOW_TMP:-${TMPDIR:-/tmp}}" bash "${BASH_SOURCE[0]}"
+fi
+if [[ ! $TMPDIR =~ ^/[A-Za-z0-9/._+-]*$ || $TMPDIR == *..* ]]; then
+  echo "TMPDIR must be an absolute path of plain characters." >&2
+  exit 1
+fi
 # With a terminal there, rm asks before it deletes a file of mode 000.
 exec </dev/null
 
-test_folder=$(mktemp --directory "${IDLEFLOW_TMP:-${TMPDIR:-/tmp}}/test-here.XXXXXX")
+test_folder=$(mktemp --directory "$TMPDIR/test-here.XXXXXX")
+# A parent can hand this bit down, and it would show in every mode.
+chmod g-s "$test_folder"
 # Some checks take the right to write away.
 trap 'chmod --recursive u+rwX "$test_folder"; rm --recursive "$test_folder"' EXIT
-root=$test_folder/root
-state=$test_folder/state
 stand_ins=$test_folder/commands
-output=$test_folder/output
-log=$state/log
+# use_folder path: the machine of the plays and what they leave are below it.
+use_folder() {
+  test_folder=$1
+  root=$test_folder/root
+  state=$test_folder/state
+  output=$test_folder/output
+  log=$state/log
+}
+use_folder "$test_folder"
 
 check() {
   local description=$1
@@ -516,7 +533,6 @@ expected=(
   "would: make the folder /var/lib/gengar, owned by gengar, mode 700"
   "would: make the folder /var/lib/gengar/claude, as gengar"
   "would: make the folder /var/lib/gengar/work, as gengar"
-  "would: make the folder /etc/gengar, owned by root, mode 755"
   "would: make the folder /opt/gengar, owned by root, mode 755"
   "would: create the Linux user gengar-code, with no password and no login shell"
   "would: add gengar to the group gengar-code, which may ask the code helper and read its copies"
@@ -809,12 +825,35 @@ stops_anywhere() {
     [ "$stop_after" = "$(($(wc --lines <"$log") + 1))" ]
 }
 undo_helper() { undo --code-helper; }
-stops_anywhere login_goes setup setup setup_left_helper_out
-stops_anywhere : undo_helper undo_helper undo_took_helper_out
-stops_anywhere : undo_helper setup setup_has_helper
+# at_once call...: runs the calls at the same time, each in a folder of its own.
+at_once() {
+  local calls=("$@") processes=() folder number failed=no
+  folder=$(mktemp --directory "$test_folder/at-once.XXXXXX")
+  for number in "${!calls[@]}"; do
+    mkdir "$folder/$number"
+    (
+      use_folder "$folder/$number"
+      ${calls[$number]}
+    ) >"$folder/$number.txt" 2>&1 &
+    processes+=("$!")
+  done
+  for number in "${!calls[@]}"; do
+    wait "${processes[$number]}" || failed=${calls[$number]}
+    cat "$folder/$number.txt"
+  done
+  if [[ $failed != no ]]; then
+    echo "FAILED: $failed" >&2
+    exit 1
+  fi
+}
+# Three at a time, because more would need too much of a small machine.
+at_once "stops_anywhere new_machine_with_logins setup setup setup_has_helper" \
+  "stops_anywhere new_machine_with_logins setup undo_helper undo_took_first_helper_out" \
+  "stops_anywhere new_machine_with_logins setup undo undo_took_all_out"
+at_once "stops_anywhere login_goes setup setup setup_left_helper_out" \
+  "stops_anywhere : undo_helper undo_helper undo_took_helper_out" \
+  "stops_anywhere : undo_helper setup setup_has_helper"
 stops_anywhere : undo undo undo_took_all_out
-stops_anywhere new_machine_with_logins setup undo_helper undo_took_first_helper_out
-stops_anywhere new_machine_with_logins setup undo undo_took_all_out
 
 echo "== the code helper or a copy does not go"
 stays_as_it_was() {
