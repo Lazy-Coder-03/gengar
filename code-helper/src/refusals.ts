@@ -1,4 +1,11 @@
-import type { Refusal, RefusalKind, TooBigAnswer, TooBigNumbers } from './types.ts';
+import type {
+  GithubResult,
+  Refusal,
+  RefusalKind,
+  RefusedAnswer,
+  TooBigAnswer,
+  TooBigNumbers,
+} from './types.ts';
 
 const MESSAGES: Record<RefusalKind, string> = {
   bad_request: 'The request is not in the form the code helper takes.',
@@ -9,7 +16,8 @@ const MESSAGES: Record<RefusalKind, string> = {
   too_big: 'The repo is too big for a copy.',
   access_gone: 'The accounts can no longer open that repo; its copy is removed.',
   login_refused: 'GitHub refused the login.',
-  login_missing: 'The code helper has no login for that account.',
+  login_missing:
+    "The code helper has no login for one of the accounts, and the repo is not in the other one's list.",
   rate_limited: 'GitHub answers no more requests for now.',
   github_unreachable: 'GitHub could not be reached.',
   busy: 'The code helper is busy; ask again later.',
@@ -30,6 +38,19 @@ export const refusal: Refusal = (kind: RefusalKind, extra: TooBigNumbers = {}) =
   }
   return answer;
 };
+
+const KIND_FOR_STATUS = {
+  not_found: 'not_found',
+  forbidden: 'not_found',
+  login_refused: 'login_refused',
+  rate_limited: 'rate_limited',
+  unreachable: 'github_unreachable',
+} as const;
+
+/** The refusal for a request that GitHub did not answer with what was asked for. */
+export function refusalOfGithub(status: Exclude<GithubResult['status'], 'ok'>): RefusedAnswer {
+  return refusal(KIND_FOR_STATUS[status]);
+}
 
 /** What a log line may say of an error. Its message can hold a login, a path or git's output. */
 export function errorKind(error: unknown): string {

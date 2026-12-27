@@ -1,4 +1,5 @@
 import { booleanField, dateField, ownMember } from './fields.ts';
+import { repoPath } from './github.ts';
 import { readBranch, readFullCommit, readRepoName } from './inputs.ts';
 import type {
   Account,
@@ -329,17 +330,13 @@ function statesOf(listings: LoginListing[]): AccountState[] {
   });
 }
 
-function pathOf({ repo }: ListedRepo): string {
-  return `/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
-}
-
 /** Undefined when GitHub does not give them. */
 async function listBranches(
   githubGet: GithubGet,
   login: Login,
   repo: ListedRepo,
 ): Promise<Branch[] | undefined> {
-  const answer = await githubGet(login, `${pathOf(repo)}/branches`, {
+  const answer = await githubGet(login, `${repoPath(repo)}/branches`, {
     per_page: String(LIVE_BRANCH_CANDIDATES),
   });
   if (answer.status !== 'ok' || !Array.isArray(answer.body)) return undefined;
@@ -365,7 +362,7 @@ async function datesOfCommits(
     const someBranches = branches.slice(start, start + REQUESTS_AT_A_TIME);
     const someDates = await Promise.all(
       someBranches.map(({ commit }) =>
-        dateOfCommit(githubGet, login, `${pathOf(repo)}/git/commits/${commit}`),
+        dateOfCommit(githubGet, login, `${repoPath(repo)}/git/commits/${commit}`),
       ),
     );
     if (someDates.includes('')) return undefined;

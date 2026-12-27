@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { errorKind, refusal } from './refusals.ts';
+import { errorKind, refusal, refusalOfGithub } from './refusals.ts';
 import type {
   Answer,
   AnswerOf,
@@ -26,7 +26,10 @@ const SENTENCES: [RefusalKind, string][] = [
   ['too_big', 'The repo is too big for a copy.'],
   ['access_gone', 'The accounts can no longer open that repo; its copy is removed.'],
   ['login_refused', 'GitHub refused the login.'],
-  ['login_missing', 'The code helper has no login for that account.'],
+  [
+    'login_missing',
+    "The code helper has no login for one of the accounts, and the repo is not in the other one's list.",
+  ],
   ['rate_limited', 'GitHub answers no more requests for now.'],
   ['github_unreachable', 'GitHub could not be reached.'],
   ['busy', 'The code helper is busy; ask again later.'],
@@ -58,6 +61,17 @@ test('a repo that is too big can have only some of the numbers', () => {
     fileCount: 20,
     limitFiles: 10,
   });
+});
+
+test.each([
+  ['not_found', 'not_found'],
+  // The end user cannot act on the difference, and GitHub itself often hides it.
+  ['forbidden', 'not_found'],
+  ['login_refused', 'login_refused'],
+  ['rate_limited', 'rate_limited'],
+  ['unreachable', 'github_unreachable'],
+] as const)('what GitHub answers as %s is refused as %s', (status, kind) => {
+  expect(refusalOfGithub(status)).toStrictEqual(refusal(kind));
 });
 
 test('nothing but the four numbers gets into a refusal', () => {

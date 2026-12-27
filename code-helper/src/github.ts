@@ -2,7 +2,7 @@
 
 import { ownMember } from './fields.ts';
 import { errorKind } from './refusals.ts';
-import type { GithubGet, GithubResult } from './types.ts';
+import type { GithubGet, GithubResult, Repo } from './types.ts';
 
 // From the start of the request to the last byte of its answer.
 const TIME_LIMIT_MILLISECONDS = 20_000;
@@ -35,6 +35,11 @@ export function createGithubGet({ apiUrl }: { apiUrl: string }): GithubGet {
     }
     return resultOf(answer, login.token);
   };
+}
+
+/** Where GitHub's API has the repo. The path of a part of it goes after this. */
+export function repoPath({ repo }: Pick<Repo, 'repo'>): string {
+  return `/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 function urlFor(apiUrl: string, path: string, query: Record<string, string>): URL {
