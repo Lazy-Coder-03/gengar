@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chatName, firstWordsOf, ownName } from './chat-name.ts';
+import { chatName, firstWordsOf, nameKey, ownName } from './chat-name.ts';
 
 test('a title names the chat', () => {
   const chat = { title: 'Leek soup', firstWords: 'What can I cook with leeks?' };
@@ -40,4 +40,23 @@ test('a line break counts as a blank', () => {
     'one two three four',
   );
   expect(chatName({ title: 'Leek\nsoup', firstWords: '' })).toBe('Leek soup');
+});
+
+test.each([
+  ['several blanks', 'Build  a\t kite'],
+  ['a blank at each end', ' Build a kite '],
+  ['a no-break space', 'Build a\u00a0kite'],
+  ['a zero-width space', 'Build a ki\u200bte'],
+  ['a direction character', '\u202eBuild a kite\u2066'],
+  ['an invisible character between blanks', 'Build \u200b a kite'],
+  ['a wide letter', '\uff22uild a kite'],
+  ['letter case', 'BUILD a Kite'],
+])('names that look the same have one key: %s', (_, name) => {
+  expect(nameKey(name)).toBe(nameKey('Build a kite'));
+});
+
+test('names that look different have different keys', () => {
+  expect(nameKey('Build a kite')).not.toBe(nameKey('Build a site'));
+  expect(nameKey('Build a kite')).not.toBe(nameKey('Build akite'));
+  expect(nameKey(undefined)).toBeUndefined();
 });

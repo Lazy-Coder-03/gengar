@@ -149,12 +149,22 @@
   .chat-menu-close:hover {
     color: var(--color-link);
   }
+
+  .chat-menu-button[aria-disabled="true"]:hover {
+    background: transparent;
+    color: var(--color-text-muted);
+  }
 }
 
 .chat-menu-button:active,
 .chat-menu-close:active,
 .chat-menu-act:active {
   background: var(--color-line);
+}
+
+.chat-menu-button[aria-disabled="true"] {
+  background: transparent;
+  cursor: default;
 }
 
 /* A small panel at its button, or in the middle where the browser cannot place it there. */
@@ -216,7 +226,19 @@
       position-try-fallbacks:
         flip-block,
         flip-inline,
-        flip-block flip-inline;
+        flip-block flip-inline,
+        --chat-menu-at-the-foot,
+        --chat-menu-at-the-foot-to-the-left;
+    }
+
+    /* Over its button, where a low window has room for it neither above nor below. */
+    @position-try --chat-menu-at-the-foot {
+      inset: auto auto 0 anchor(left);
+    }
+
+    /* Large text makes it wider than the room to the right of the button. */
+    @position-try --chat-menu-at-the-foot-to-the-left {
+      inset: auto anchor(right) 0 auto;
     }
   }
 }

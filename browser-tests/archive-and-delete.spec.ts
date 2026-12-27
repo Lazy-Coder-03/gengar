@@ -142,6 +142,37 @@ test("the last row's menu stays inside the window on a desktop", async ({ page, 
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(300);
 });
 
+test("a row's menu stays inside a low window with text of double size", async ({
+  page,
+  request,
+}) => {
+  test.skip(test.info().project.name !== 'desktop', 'Only a desktop has the menu at its row');
+  for (const name of ['Prop the gate', 'Coil the hose', 'Rinse the pails']) {
+    await makeChat(request, name);
+  }
+  await page.setViewportSize({ width: 960, height: 420 });
+  await page.goto('/');
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '32px';
+  });
+  const buttons = page.locator('.frame-column .chat-list-item .chat-menu-button');
+  const menu = page.locator('dialog.chat-menu');
+  for (const row of [0, 1, 2]) {
+    await buttons.nth(row).click();
+    await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+    for (const part of [menu, menu.getByRole('button', { name: 'Delete' })]) {
+      const box = await part.boundingBox();
+      if (!box) throw new Error('The menu is not drawn');
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(960);
+      expect(box.y + box.height).toBeLessThanOrEqual(420);
+    }
+    await menu.getByRole('button', { name: 'Close' }).click();
+    await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  }
+});
+
 test('a long name without blanks scrolls nothing sideways at 320 px', async ({ page, request }) => {
   const name = `${'Hedgerow'.repeat(8)}${test.info().project.name}`;
   await makeChat(request, name);
@@ -376,4 +407,127 @@ test('Delete stands still when the reply ends under the open question', async ({
     await question.getByRole('button', { name: 'Keep' }).click();
     await expect(question).toBeHidden();
   }
+});
+
+/** Asks from the row's menu, deletes and waits until the row has closed. */
+async function deleteFromRow(page: Page, list: Locator, name: string, isByKey: boolean) {
+  await pressInRowMenu(page, list, name, 'Delete');
+  const question = page.getByRole('alertdialog', { name: `Delete “${name}”?` });
+  const deleteButton = question.getByRole('button', { name: 'Delete' });
+  await expect(deleteButton).toHaveAttribute('aria-disabled', 'false');
+  if (isByKey) {
+    await page.keyboard.press('Tab');
+    await expect(deleteButton).toBeFocused();
+    await page.keyboard.press('Enter');
+  } else if (test.info().project.name === 'phone') await deleteButton.tap();
+  else await deleteButton.click();
+  await expect(question).toBeHidden();
+  await expect(list.locator('.chat-list-item', { hasText: name })).toHaveCount(0);
+  // The question has faded and no press is dropped any more.
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+}
+
+function showsRing(control: Locator) {
+  return control.evaluate((element) => element.matches(':focus-visible'));
+}
+
+test('chats are deleted from their rows, and the focus follows', async ({ page, request }) => {
+  const size = test.info().project.name;
+  const oldest = await makeChat(request, `Wax the sledge, ${size}`);
+  const middle = await makeChat(request, `Twine the beans, ${size}`);
+  const newest = await makeChat(request, `Rake the moss, ${size}`);
+  const deletes: string[] = [];
+  page.on('request', (sent) => {
+    if (sent.method() === 'DELETE') deletes.push(new URL(sent.url()).pathname);
+  });
+  await page.goto('/');
+  const list = await openChatList(page);
+  await expect(list.locator(`a[href="/chats/${middle}"]`)).toBeVisible();
+
+  await deleteFromRow(page, list, `Twine the beans, ${size}`, false);
+  const nextRow = list.locator('.chat-list-item', {
+    has: page.locator(`a[href="/chats/${oldest}"]`),
+  });
+  const nextMenu = nextRow.locator('.chat-menu-button');
+  await expect(nextMenu).toBeFocused();
+  await expectTarget(nextMenu);
+  expect(await showsRing(nextMenu)).toBe(false);
+  await expect(list).toBeVisible();
+  await expect(list.locator('[role="status"]')).toHaveText('Chat deleted');
+  await expect(page.locator('.frame > [role="status"]')).toHaveText('');
+  await expect(page).toHaveURL('/');
+  expect(deletes).toEqual([`/api/chats/${middle}`]);
+  expect((await request.get(`/api/chats/${middle}`)).status()).toBe(404);
+  expect((await request.get(`/api/chats/${oldest}`)).status()).toBe(200);
+
+  await deleteFromRow(page, list, `Rake the moss, ${size}`, true);
+  await expect(nextMenu).toBeFocused();
+  expect(await showsRing(nextMenu)).toBe(true);
+  expect(deletes).toEqual([`/api/chats/${middle}`, `/api/chats/${newest}`]);
+  expect(await sidewaysScroll(page)).toBe(0);
+});
+
+test('the open chat is deleted from the Archived view, which stays', async ({ page, request }) => {
+  const size = test.info().project.name;
+  const name = `Stake the peas, ${size}`;
+  const chatId = await makeChat(request, name);
+  await page.goto(`/chats/${chatId}`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+  const menu = await openBarMenu(page);
+  await menu.getByRole('button', { name: 'Archive' }).click();
+  await expect(page.getByText(ARCHIVED_HERE)).toBeVisible();
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  const list = await openChatList(page);
+  await list.getByRole('button', { name: 'Archived', exact: true }).click();
+  await expect(list.locator(`a[href="/chats/${chatId}"]`)).toBeVisible();
+
+  await deleteFromRow(page, list, name, false);
+  await expect(list.getByRole('heading', { name: 'Archived' })).toBeVisible();
+  // Other tests may have left chats here. Without one the focus goes to Back.
+  const focused = list.locator('.chat-menu-button:focus, .chat-list-back:focus');
+  await expect(focused).toHaveCount(1);
+  await expectTarget(focused);
+  await expect(page).toHaveURL('/');
+  await expect(page.locator('h1')).toHaveText('New chat');
+  await expect(page.getByText(ARCHIVED_HERE)).toHaveCount(0);
+  expect((await request.get(`/api/chats/${chatId}`)).status()).toBe(404);
+});
+
+test('the start of one of two chats of one name stays in sight on a low screen', async ({
+  page,
+  request,
+}) => {
+  test.skip(test.info().project.name !== 'phone', 'A desktop has more room');
+  const name = 'Clear the brambles behind the shed and burn what is dry';
+  await makeChat(request, name);
+  const chatId = await makeChat(request, name);
+  await page.setViewportSize({ width: 390, height: 320 });
+  await page.goto(`/chats/${chatId}`);
+  await expect(page.locator(`a[href="/chats/${chatId}"]`)).toHaveCount(2);
+  const menu = await openBarMenu(page);
+  await menu.getByRole('button', { name: 'Delete' }).tap();
+  const question = page.getByRole('alertdialog', { name: `Delete “${name}”?` });
+  await expect(question).toBeVisible();
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+
+  // It opens at its end, where the buttons are.
+  expect(await question.evaluate((dialog) => dialog.scrollTop)).toBeGreaterThan(0);
+  const start = question.getByText('This chat was started on');
+  const heading = await placeOf(question.getByRole('heading'));
+  const box = await start.boundingBox();
+  const frame = await question.boundingBox();
+  if (!box || !frame) throw new Error('The question is not drawn');
+  expect(box.y).toBeGreaterThanOrEqual(heading.bottom);
+  expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height);
+  // Nothing covers it, and its block does not cut it off.
+  for (const y of [box.y + 1, box.y + box.height - 1]) {
+    const isSeen = await start.evaluate(
+      (element, at) => document.elementFromPoint(at.x, at.y) === element,
+      { x: box.x + 5, y },
+    );
+    expect(isSeen).toBe(true);
+  }
+  await expect(question).toHaveAccessibleDescription(/^This chat was started on/);
+  await question.getByRole('button', { name: 'Keep' }).tap();
+  await expect(question).toBeHidden();
 });

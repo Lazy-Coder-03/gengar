@@ -33,15 +33,15 @@ test('only the middle band scrolls', () => {
   expect(declared('.delete-question')).toContain('overflow-y: auto;');
 });
 
-test('the name stays in sight where the question scrolls, and takes half the screen at most', () => {
-  const heading = declared('.delete-question-heading');
-  expect(heading).toContain('position: sticky;');
-  expect(heading).toContain('top: calc(-1 * var(--space-16));');
+test('the name and the start stay in sight where the question scrolls, and take half the screen at most', () => {
+  const head = declared('.delete-question-head');
+  expect(head).toContain('position: sticky;');
+  expect(head).toContain('top: calc(-1 * var(--space-16));');
   // The sentences go by under it.
-  expect(heading).toContain('background: var(--color-surface);');
+  expect(head).toContain('background: var(--color-surface);');
   // A higher one would cover them for as long as they are there. The rest of its name scrolls.
-  expect(heading).toContain('max-height: 50dvh;');
-  expect(heading).toContain('overflow-y: auto;');
+  expect(head).toContain('max-height: 50dvh;');
+  expect(head).toContain('overflow-y: auto;');
 });
 
 test('an empty middle band shows nothing', () => {
@@ -116,4 +116,8 @@ test('a failure fades in, whose end tells Delete that a long one moved it', () =
   // Chrome may tell no end of a fade of 0 ms, which `feedback` is with reduced motion.
   const reducedMotionRules = stylesheet.split('@media (prefers-reduced-motion: reduce)')[1];
   expect(reducedMotionRules).toContain('.delete-question-failure > * { animation-duration: 1ms; }');
+});
+
+test('a sentence that is over is neither seen nor read out', () => {
+  expect(declared('.delete-question-extra[data-over="true"]')).toBe(' visibility: hidden; ');
 });

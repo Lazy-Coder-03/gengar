@@ -52,7 +52,7 @@ type ChatMenuProps = {
   chat: { id: string; name: string; isArchived: boolean };
   onArchive(): void;
   onPutBack(): void;
-  onDelete?(): void;
+  onDelete(): void;
   onClose(): void;
 };
 
@@ -74,7 +74,7 @@ export function ChatMenu(props: ChatMenuProps) {
   function pressDelete() {
     // The focus is back on the menu's button before a question opens, which gives it back there.
     flushSync(onClose);
-    onDelete?.();
+    onDelete();
   }
 
   return (
@@ -96,14 +96,10 @@ export function ChatMenu(props: ChatMenuProps) {
       <button ref={actRef} type="button" className="chat-menu-act" onClick={pressAct}>
         {chat.isArchived ? 'Put back' : 'Archive'}
       </button>
-      {onDelete && (
-        <>
-          <hr className="chat-menu-line" />
-          <button type="button" className="chat-menu-act" onClick={pressDelete}>
-            Delete
-          </button>
-        </>
-      )}
+      <hr className="chat-menu-line" />
+      <button type="button" className="chat-menu-act" onClick={pressDelete}>
+        Delete
+      </button>
     </ChatDialog>
   );
 }

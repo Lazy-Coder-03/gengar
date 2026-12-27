@@ -39,15 +39,19 @@
   margin: var(--space-8) 0 0;
 }
 
-/* Where the question scrolls, the name stays while its sentences are in view. A name that is higher
-   than half the screen scrolls in itself, or it would cover the sentences that go by under it. */
-.delete-question-heading {
+/* Where the question scrolls, the name stays while its sentences are in view, and with it the
+   sentence that tells the chat from another one of its name. When both are higher than half the
+   screen they scroll in themselves, or they would cover the sentences that go by under them. */
+.delete-question-head {
   position: sticky;
   top: calc(-1 * var(--space-16));
   max-height: 50dvh;
-  margin: 0;
   overflow-y: auto;
   background: var(--color-surface);
+}
+
+.delete-question-heading {
+  margin: 0;
   font: var(--font-heading);
   overflow-wrap: anywhere;
 }

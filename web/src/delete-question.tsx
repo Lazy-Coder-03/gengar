@@ -47,6 +47,8 @@ function useSentencesSinceOpening(open: boolean, sentences: string[]) {
 type DeleteQuestionProps = {
   open: boolean;
   name?: string;
+  // Tells this chat from another one of its name, so it stands with the name.
+  startSentence?: string;
   // What else goes with this chat as it stands now. One that is no longer so keeps its room.
   extraSentences: string[];
   phase: 'asking' | 'deleting' | 'failed';
@@ -62,7 +64,8 @@ type DeleteQuestionProps = {
 
 // Asks once before a chat is deleted for good. While the delete runs, nothing closes it.
 export function DeleteQuestion(props: DeleteQuestionProps) {
-  const { open, name, phase, onKeep } = props;
+  const { open, name, startSentence, phase, onKeep } = props;
+  const startId = useId();
   const descriptionId = useId();
   const keepRef = useRef<HTMLButtonElement>(null);
   const failureRef = useRef<HTMLDivElement>(null);
@@ -137,22 +140,25 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
       open={isDialogOpen}
       label={name === undefined ? 'Delete this chat?' : `Delete “${name}”?`}
       role="alertdialog"
-      describedBy={descriptionId}
+      describedBy={startSentence ? `${startId} ${descriptionId}` : descriptionId}
       canClose={!isDeleting}
       focusAfterClose={props.focusAfterClose}
       className="delete-question"
       onClose={handleClose}
     >
       <div className="delete-question-top">
-        <h2 className="delete-question-heading">
-          {name === undefined ? (
-            'Delete this chat?'
-          ) : (
-            <>
-              Delete “<bdi>{name}</bdi>”?
-            </>
-          )}
-        </h2>
+        <div className="delete-question-head">
+          <h2 className="delete-question-heading">
+            {name === undefined ? (
+              'Delete this chat?'
+            ) : (
+              <>
+                Delete “<bdi>{name}</bdi>”?
+              </>
+            )}
+          </h2>
+          {startSentence && <p id={startId}>{startSentence}</p>}
+        </div>
         <div id={descriptionId}>
           <p>Its messages, files, steps and commands are deleted for good.</p>
           {sentencesSinceOpening.map((sentence) => (

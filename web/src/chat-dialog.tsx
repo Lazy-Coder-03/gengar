@@ -42,6 +42,12 @@ function notePointerPress(event: Event) {
   hasEarlyPointerPress = isEarly(event);
 }
 
+// A press that counts nowhere leaves the focus where it is, too: in a field it would open a phone's
+// keyboard. The browser gives the focus after `mousedown`, which a finger sends as it is lifted.
+function dropEarlyMouseDown(event: globalThis.MouseEvent) {
+  if (hasEarlyPointerPress || isEarly(event)) drop(event);
+}
+
 function endsEarlyPointerPress(click: globalThis.MouseEvent) {
   // A click without a pointer, such as a screen reader's, has the detail 0.
   if (click.detail === 0) return false;
@@ -75,6 +81,7 @@ function dropEarlyOrHeldKey(event: globalThis.KeyboardEvent) {
 // They outlive each dialog, which may be out of the page as soon as it closes.
 document.addEventListener('click', dropEarlyClick, { capture: true });
 document.addEventListener('pointerdown', notePointerPress, { capture: true });
+document.addEventListener('mousedown', dropEarlyMouseDown, { capture: true });
 document.addEventListener('keydown', dropEarlyOrHeldKey, { capture: true });
 
 type ChatDialogProps = {
