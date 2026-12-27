@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import {
   chmodSync,
   existsSync,
@@ -15,7 +15,6 @@ import { mkdir, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { makeBareRepo, makeHangingRepo, releaseHangingRepo } from '../test/bare-repos.ts';
@@ -151,9 +150,13 @@ function folderRow(name: string): string {
   return `040000 tree ${'1'.repeat(40)}       -\t${name}`;
 }
 
+function startedGit(subcommand: string): StartedGit | undefined {
+  const { calls, results } = vi.mocked(startGit).mock;
+  return results[calls.findIndex(([call]) => call.subcommand === subcommand)]?.value;
+}
+
 function expectNoFileRead(): void {
-  const subcommands = vi.mocked(startGit).mock.calls.map(([call]) => call.subcommand);
-  expect(subcommands).not.toContain('cat-file');
+  expect(startedGit('cat-file')).toBeUndefined();
 }
 
 test('a copy holds every file byte for byte, and the answer names its commit', async () => {
@@ -253,8 +256,10 @@ test('a hostile repo yields only plain files', async () => {
 test('contents that git prints before the slow making of a folder ends are not lost', async () => {
   await makeBareRepo(origin, [{ path: 'src/a.txt', content: 'a\n' }]);
   vi.mocked(mkdir).mockImplementation(async (...args) => {
-    // Longer than git takes to print this content and exit.
-    if (String(args[0]).endsWith('/src')) await setTimeout(300);
+    // A `cat-file` that runs already prints everything and ends before the folder is there. When
+    // none has started, there is nothing to wait for.
+    const reading = startedGit('cat-file');
+    if (String(args[0]).endsWith('/src') && reading) await once(reading, 'close');
     return realMkdir(...args);
   });
 
