@@ -55,6 +55,11 @@
   font-weight: 500;
 }
 
+/* The mark beside the words starts higher than they do, by a height that depends on the font. */
+.command-card-notice [data-start] {
+  scroll-margin-top: var(--space-8);
+}
+
 /* At its full height from the first frame, so nothing slides. */
 .command-card-notice {
   animation: command-card-fade var(--motion-feedback);
