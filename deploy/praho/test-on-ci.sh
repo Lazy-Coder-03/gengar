@@ -104,6 +104,7 @@ check "the key is not on its command line" refuses sudo grep --quiet --text "$du
 check "the service received the key" sudo grep --quiet "$dummy_key" /run/credentials/gengar.service/api-key
 check "another user cannot read the received key" refuses cat /run/credentials/gengar.service/api-key
 check "gengar cannot read the saved key file" refuses sudo -u gengar cat /etc/gengar/api-key
+check "the service has the core limit at which the kernel starts no crash program" grep --quiet --extended-regexp "^Max core file size +1 +1 " "/proc/$pid/limits"
 check "gengar has no sudo rights" refuses sudo -u gengar sudo --non-interactive true
 check "gengar cannot change its own code" refuses sudo -u gengar touch /opt/gengar/current/server/src/main.ts
 check "the memory limit is on" [ "$(systemctl show gengar --property MemoryMax --value)" = 1610612736 ]
