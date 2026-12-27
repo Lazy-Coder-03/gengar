@@ -808,8 +808,9 @@ test('text of a step never covers a card', async ({ page }) => {
     { width: 390, textSize: '100%' },
     { width: 320, textSize: '200%' },
   ]) {
-    // High enough for the card and what stands beside it, without a scroll.
-    await page.setViewportSize({ width, height: 2_000 });
+    // High enough for the card and what stands beside it, without a scroll. With doubled text and
+    // wide letters the card alone takes 1,530 px.
+    await page.setViewportSize({ width, height: 3_000 });
     for (const { name, before, after, presses = [] } of BESIDE_A_CARD) {
       const pictureOfCard = async (mark: Marks) => {
         const toolCalls = [...(before?.(mark) ?? []), asking, ...(after?.(mark) ?? [])];
@@ -826,6 +827,10 @@ test('text of a step never covers a card', async ({ page }) => {
           'false',
         );
         const card = page.locator('.reply-card');
+        // The title or the strip over an end of the card would be in the picture too.
+        const list = page.locator('.message-list');
+        expect(await list.evaluate((box) => box.scrollHeight - box.clientHeight)).toBe(0);
+        await expect(card).toBeInViewport({ ratio: 1 });
         const picture = await card.screenshot({ animations: 'disabled' });
         const words = await page.locator('.message-list-contents').textContent();
         return { picture, words };
