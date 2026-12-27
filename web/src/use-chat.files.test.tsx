@@ -1319,6 +1319,41 @@ test('no answer to the read after the refusal uploads nothing, and Send asks aga
   expect(messagesAsked()[1]).toEqual(messagesAsked()[0]);
 });
 
+test('no answer to the read after the owner left uploads nothing', async () => {
+  const { chat, addAgain } = await refusedForItsFiles();
+  chat.goTo('8');
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(ok([]));
+  expect(addAgain).not.toHaveBeenCalled();
+  expect(createDrafts().read('7')).toMatchObject({ text: 'Leeks?', sendId: 'send-1' });
+  expect(storedIds()).toEqual(['5', '6']);
+});
+
+test('a message refused for a reply that runs uploads nothing', async () => {
+  const { chat, uploads } = await openWithDraft({ text: 'Leeks?', files: [five] });
+  const addAgain = vi.spyOn(uploads, 'addAgain');
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'This chat already has a reply running'));
+  await server.readChat.answer(ok([]));
+  expect(addAgain).not.toHaveBeenCalled();
+  expect(names(chat)).toEqual(['list-5.txt there']);
+  expect(chat.now.notice?.text).toMatch(/already has a reply running/);
+});
+
+test('a file that landed during a send stays when another tab kept only the message', async () => {
+  const { chat } = await openWithDraft({ text: 'Leeks?', files: [five] });
+  await chat.send();
+  const onlyTheMessage = createDrafts().read('7');
+  await chat.add('a.txt');
+  await getsThere('8');
+  createDrafts().write('7', onlyTheMessage);
+  await server.sendMessage.answer(refused(503, 'The server is shutting down'));
+  await server.readChat.answer(ok([]));
+  expect(chat.now.text).toBe('Leeks?');
+  expect(names(chat)).toEqual(['list-5.txt there', 'a.txt there']);
+  expect(storedIds()).toEqual(['5', '8']);
+});
+
 test.each(['open', 'left'])(
   'a file that another message of the chat holds does not go up again: %s',
   async (where) => {
