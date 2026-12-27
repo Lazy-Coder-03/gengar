@@ -76,6 +76,8 @@ function post(input: {
     });
     asked.on('response', resolveResponse);
     asked.on('error', reject);
+    // A change to another protocol (status 101) ends in neither a response nor an error.
+    asked.on('close', () => reject(new UnusableAnswerError('a close without an answer')));
     asked.end(JSON.stringify(body));
   });
 }
