@@ -721,3 +721,34 @@ test('another tab adds a file', () => {
   setItem.mockRestore();
   letGo();
 });
+
+// A message put back in the box on purpose
+
+const eight = { id: '8', name: 'list.txt', mediaType: 'text/plain', sizeBytes: 5 };
+const nine = { ...eight, id: '9' };
+
+test('the message that a draft was put back from outlasts a reload, also in a part', () => {
+  const putBack = { text: 'Leeks?', files: [eight], putBackFrom: 'send-1' };
+  createDrafts().write('7', putBack);
+  expect(createDrafts().read('7')).toEqual(putBack);
+  const joined = joinDrafts({ text: 'Rice?' }, putBack);
+  expect(joined.parts).toEqual([{ text: 'Rice?' }, putBack]);
+  createDrafts().write('7', joined);
+  expect(createDrafts().read('7')).toEqual(joined);
+});
+
+test.each([7, null, '', 'a b', ['send-1'], 'a'.repeat(65)])(
+  'a stored id of the message put back that reads %j is dropped',
+  (putBackFrom) => {
+    localStorage.setItem('gengar.draft.7', JSON.stringify({ text: 'Leeks?', putBackFrom }));
+    expect(createDrafts().read('7')).toEqual({ text: 'Leeks?' });
+  },
+);
+
+test('a draft put back stays so when its files change', () => {
+  const putBack = { text: 'Leeks?', putBackFrom: 'send-1' };
+  const withOne = withFile(putBack, eight);
+  expect(withOne).toEqual({ ...putBack, files: [eight] });
+  expect(withFileAgain(withOne, '8', nine)).toEqual({ ...putBack, files: [nine] });
+  expect(withoutFile(withOne, '8')).toEqual(putBack);
+});

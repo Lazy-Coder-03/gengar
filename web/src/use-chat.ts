@@ -1378,14 +1378,17 @@ function createChatVisit(
   function setText(text: string) {
     // The box is empty while its text stands in the chat, and the draft still holds that text.
     if (screen.phase === 'sending' || takeInIfGone()) return;
-    saveDraft(asTried({ text, files: draft.files, chatId: draft.chatId }));
+    // What is written in an emptied box is not what was put back there.
+    const putBackFrom = holdsNothing(draft) ? undefined : draft.putBackFrom;
+    saveDraft(asTried({ text, files: draft.files, chatId: draft.chatId, putBackFrom }));
     change({ text, notice: undefined });
   }
 
   /** A message tried before, unchanged or written again, is still the same one. */
   function asTried(written: Draft): Draft {
     const tried = triedMessages.get(messageKeyAsSent(written));
-    if (!tried) return written;
+    // The one it was put back from has arrived, and would only give its old reply again.
+    if (!tried || tried.sendId === written.putBackFrom) return written;
     return { ...written, sendId: tried.sendId, choice: tried.choice };
   }
 
@@ -1664,7 +1667,10 @@ function createChatVisit(
       return false;
     }
     settleInNewChat(message);
-    saveDraft(asTried({ text: message.text, chatId: draft.chatId }));
+    // Another tab may have brought the first try to mind again after this one saw it arrive.
+    takeArrived(new Set([message.key]));
+    const { text, key: putBackFrom } = message;
+    saveDraft(asTried({ text, chatId: draft.chatId, putBackFrom }));
     // A sent file belongs to its message for good.
     uploads?.addAgain(draftKey, message.files, false);
     change({ text: draft.text, notice: undefined, announcement: IN_BOX_AGAIN });
@@ -1880,7 +1886,9 @@ function createChatVisit(
   function putBackInBox(sendId: string) {
     const stored = drafts.read(draftKey);
     if (sameMessage(stored, draft)) {
-      if (stored.chatId !== draft.chatId) takeDraftOver(stored);
+      // Another tab has seen the message in the chat, and put it back since.
+      const isPutBack = stored.putBackFrom === sendId;
+      if (isPutBack || stored.chatId !== draft.chatId) takeDraftOver(stored);
       else if (draft.choice && !stored.choice) {
         saveDraft(draft);
         keepChoiceInMadeChat(sendId, draft.choice);
@@ -2256,10 +2264,11 @@ function withoutFiles(draft: Draft, files: SentFile[] = []) {
 
 /**
  * Takes out the words of a message that was tried with other files: one of them was removed since,
- * or another added. The draft itself comes back when it holds no such words.
+ * or another added. Words put back from that very message stay. The draft itself comes back when it
+ * holds no such words.
  */
 function withoutWordsOf(draft: Draft, tried: TriedText): Draft {
-  if (draft.sendId === tried.sendId) return draft;
+  if (draft.sendId === tried.sendId || draft.putBackFrom === tried.sendId) return draft;
   if (isTriedWithOtherFiles(draft, tried)) return withoutWords(draft);
   const parts = draft.parts ?? [];
   const left = parts.map((part) => withoutWordsOf(part, tried));
