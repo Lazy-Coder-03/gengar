@@ -13,7 +13,6 @@ const MAIN = join(import.meta.dirname, '../src/main.ts');
 const STAND_IN = join(import.meta.dirname, 'stand-in-process.ts');
 const FAILING_MODEL = join(import.meta.dirname, 'failing-model-process.ts');
 const FILE_LIST = join(import.meta.dirname, '../../deploy/praho/meaning-model-files.txt');
-const { PATH } = process.env;
 const realModelDirectory = process.env.GENGAR_MEANING_MODEL_DIRECTORY;
 // Long, because it only ends a wait that would never end. What a test waits for is a state.
 const WAIT = { timeout: 30_000, interval: 10 };
@@ -64,7 +63,7 @@ function start(
   const [program = '', ...values] = command;
   const child = spawn(program, values, {
     // Nothing else of this environment, so no setting of the machine changes a test.
-    env: { PATH, ...settings },
+    env: { PATH: process.env.PATH, ...settings },
     stdio: ['ignore', 'pipe', 'pipe', handedSocket ?? 'ignore'],
   });
   let printed = '';
@@ -76,9 +75,9 @@ function start(
     errors += piece;
   });
   const ended = once(child, 'close').then(([code, signal]) => ({ code, signal, errors }));
-  const process = { child, printed: () => printed, ended };
-  started.push(process);
-  return process;
+  const startedProcess = { child, printed: () => printed, ended };
+  started.push(startedProcess);
+  return startedProcess;
 }
 
 const listening = () => vi.waitFor(() => connectTo(socketPath), WAIT);
