@@ -1,6 +1,8 @@
 // Compares the token estimate of the memory notes with the counts of the API, for each model the
-// chat offers. The owner runs it by hand, because it needs a key and the network:
-//   ANTHROPIC_API_KEY=... node scripts/check-memory-tokens.ts
+// chat offers. The owner runs it by hand, because it needs a key and the network. The key is
+// read without being shown first, so that it stands in no history file:
+//   read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+//   node scripts/check-memory-tokens.ts
 // It fails when an estimate is lower than a count. Then `LETTERS_A_TOKEN` in
 // `server/src/memory-tokens.ts` becomes 1.
 import { estimatedTokens } from '../server/src/memory-tokens.ts';

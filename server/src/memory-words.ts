@@ -20,7 +20,7 @@ const UNSEEN_BUT_JOINERS = new RegExp(`(?![\\u200c\\u200d])${UNSEEN.source}`, 'g
 // U+FF9E and U+FF9F are letters that become marks when they are normalised.
 const MARK = '[\\p{M}\\uff9e\\uff9f]';
 const JOINER = '[\\u200c\\u200d]';
-const MARKS_PAST_FOUR = new RegExp(`(${MARK}(?:${JOINER}?${MARK}){3})(?:${JOINER}?${MARK})+`, 'gv');
+const MARKS_PAST_FOUR = new RegExp(`(${MARK}(?:${JOINER}*${MARK}){3})(?:${JOINER}*${MARK})+`, 'gv');
 
 // Their words need a joiner or a non-joiner between two letters. In other scripts nobody would see
 // that one splits a word.
@@ -48,7 +48,11 @@ const JOINED_CHARACTERS = new Intl.Segmenter();
 // The tag around the notes. Inside a memory it could end them early.
 const NOTES_TAG = /memory[\p{Pd}\u2212\u2043_]+notes/iu;
 
-const WORD = /[\p{L}\p{Nd}][\p{L}\p{M}\p{Nd}]*/gu;
+// Letters and digits that are drawn as symbols: circled, squared, regional indicators and Braille.
+// They are a word of their own, so that a flag beside a name does not change the name.
+const DRAWN_LETTER =
+  '[[\\p{Alphabetic}\\p{N}\\u{1f18a}-\\u{1f1ac}\\u{1f1e6}-\\u{1f1ff}\\u2801-\\u28ff]--[\\p{L}\\p{M}\\p{Nd}]]';
+const WORD = new RegExp(`[\\p{L}\\p{Nd}][\\p{L}\\p{M}\\p{Nd}]*|${DRAWN_LETTER}+`, 'gv');
 
 // The single letters and the pieces such as "ll" are what an apostrophe leaves of "don't" or "I'll".
 const ENGLISH_FUNCTION_WORDS = `
@@ -106,11 +110,14 @@ export function cleanMemoryText(text: string, limits = TEXT_LIMITS): string | Re
     .replace(MARKS_PAST_FOUR, '$1')
     .replace(KEPT_OR_STRAY_JOINER, '$1')
     .replace(/ +/g, ' ')
+    // No form of a tag can stand in a memory without these. The wide and the small ones look alike.
+    .replace(/[<\uff1c\ufe64]/g, '‹')
+    .replace(/[>\uff1e\ufe65]/g, '›')
     .trim();
   const line = cutAt(limits.characters, seen);
 
   if (!SOMETHING_TO_SEE.test(line)) return refusal('it holds nothing to read.');
-  if (NOTES_TAG.test(line.normalize('NFKD').replace(/[\s\p{M}]/gu, ''))) {
+  if (NOTES_TAG.test(line.normalize('NFKD').replace(/[\s\p{M}\u200c\u200d]/gu, ''))) {
     return refusal('it holds the name of the tag around the notes, memory-notes.');
   }
   if (limits.tokens !== undefined && estimatedTokens(line) > limits.tokens) {

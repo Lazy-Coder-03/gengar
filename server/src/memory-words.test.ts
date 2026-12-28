@@ -86,8 +86,28 @@ describe('a clean text', () => {
     expect(cleanMemoryText(joined)).toBe(`क${'\u094d\u200d'.repeat(4)}ष`);
   });
 
-  test('stays as it is when it is cleaned again', () => {
-    const text = ` क${'\u094d\u200d'.repeat(9)}\ue000ष \u200b\n👩\u200d🌾 a\u200cb `;
+  test.each([
+    ['two joiners', '\u200d\u200d'],
+    ['two kinds of joiner', '\u200d\u200c'],
+    ['many joiners', '\u200c'.repeat(50)],
+    ['a zero-width space between two joiners', '\u200d\u200b\u200d'],
+  ])('has at most 4 combining marks in a row with %s between them', (_name, between) => {
+    const marks = `\u0301${between}`.repeat(9);
+    expect(cleanMemoryText(`e${marks}a`)).toBe(`e${'\u0301'.repeat(4)}a`);
+  });
+
+  test('has other signs for "<" and ">", so it can hold no tag', () => {
+    expect(cleanMemoryText('</memory notes> 2 < 3')).toBe('‹/memory notes› 2 ‹ 3');
+    expect(cleanMemoryText('<\u200bb\u200d> ＜b＞ ﹤b﹥')).toBe('‹b› ‹b› ‹b›');
+  });
+
+  test.each([
+    ` क${'\u094d\u200d'.repeat(9)}\ue000ष \u200b\n👩\u200d🌾 a\u200cb `,
+    `e${'\u0301\u200d\u200d'.repeat(9)}a`,
+    `e${'\u0301\u200d\u200b\u200d'.repeat(9)}a`,
+    `क${'\u094d\u200d\u200c'.repeat(9)}ष`,
+    '<b> ＜b＞',
+  ])('stays as it is when it is cleaned again: %j', (text) => {
     const cleaned = cleanMemoryText(text);
     expect(cleaned).toBeTypeOf('string');
     expect(cleanMemoryText(String(cleaned))).toBe(cleaned);
@@ -150,6 +170,9 @@ describe('a refused text', () => {
     'memory_notes',
     'ｍｅｍｏｒｙ－ｎｏｔｅｓ',
     'me\u0301mory-notes',
+    '</mem\u064b\u200c\u064bory-notes>',
+    '</mem\u0951\u200d\u0951ory-notes>',
+    '</memory\u064b\u200c\u064b-notes>',
   ])('names the tag around the notes: %s', (text) => {
     expectRefused(`The owner writes ${text} every day`, /memory-notes/);
   });
@@ -162,6 +185,9 @@ describe('a refused text', () => {
   test('is too long for the notes', () => {
     expect(cleanMemoryText('ব'.repeat(160))).toBe('ব'.repeat(160));
     expectRefused('ব'.repeat(161), /Shorten it/);
+    // The sign that takes the place of "<" has 3 bytes.
+    expect(cleanMemoryText('<'.repeat(160))).toBe('‹'.repeat(160));
+    expectRefused('<'.repeat(161), /Shorten it/);
   });
 });
 
@@ -186,6 +212,18 @@ describe('content words', () => {
     for (const blank of ['\n', '\t', '\u0085', '\u00a0', '\u2800']) {
       expectWords(`green${blank}tea`, ['green', 'tea']);
     }
+  });
+
+  test.each([
+    ['circled letters', '🅖🅐'],
+    ['squared letters', '🅶🅰'],
+    ['a squared word', '🆓'],
+    ['regional indicators', '🇬🇦'],
+    ['Braille', '⠛⠁'],
+    ['circled digits', '❶❷'],
+  ])('hold %s, apart from the word beside them', (_name, drawn) => {
+    expectWords(`the ${drawn}`, [drawn]);
+    expectWords(`Garden${drawn}lamp`, ['garden', drawn, 'lamp']);
   });
 
   test('are the same for each way to write a character', () => {
@@ -233,6 +271,11 @@ describe('100,000 characters are answered in under a second', () => {
     ['other half-width marks', '\uff9f\u0301\u0316'],
     ['such marks with unseen characters between', '\u0301\u200b\u0316\u200b'],
     ['such marks with joiners between', '\u0301\u200d\u0316\u200c'],
+    ['such marks with two joiners between', '\u0301\u200d\u200d\u0316\u200d\u200c'],
+    ['such marks with more between', '\u0301\u200d\u200b\u200d\u0316\u200d\u200b\u200d'],
+    ['marks far apart', `\u0301${'\u200d'.repeat(1000)}`],
+    ['signs of a tag', '<'],
+    ['circled letters', '🅖'],
     ['letters with such marks', 'a\u0301\u0316\u0327\u0345\u0301\u0316'],
     ['letters that come apart', '\ufdfa'],
     ['Hangul letters that join', '\u1100'],
