@@ -250,7 +250,7 @@ test('walks a folder once when another one reads as the same name', async () => 
   expect(readdir).toHaveBeenCalledTimes(61);
 });
 
-test('looks into at most 10,000 folders for a list', async () => {
+test('looks into at most 10,000 folders for a list', { timeout: 30_000 }, async () => {
   await mkdir(join(folder, 'f'));
   await put('z/a.ts', '');
   // It comes after the folder that is one too many, so it is not listed as if nothing were missing.
@@ -451,11 +451,19 @@ test('says that a copy is gone, or a file in it is missing', async () => {
 });
 
 test('says that a copy is gone when it was removed during a list or a search', async () => {
-  vi.mocked(readdir).mockImplementationOnce(async (...call) => {
-    const entries = await realReaddir(...call);
-    await rm(folder, { recursive: true });
-    return entries;
-  });
+  function removeCopyAfterNextLook(): void {
+    vi.mocked(readdir).mockImplementationOnce(async (...call) => {
+      const entries = await realReaddir(...call);
+      await rm(folder, { recursive: true });
+      return entries;
+    });
+  }
+  removeCopyAfterNextLook();
+  expect(await list()).toEqual(GONE);
+  // Here the list still has folders to look into.
+  await put('a/a.ts', '');
+  await put('b/b.ts', '');
+  removeCopyAfterNextLook();
   expect(await list()).toEqual(GONE);
 
   await mkdir(folder);

@@ -107,7 +107,13 @@ async function listCopy(input: Copy & { path?: string }): Promise<CodeFilesAnswe
       endsAt: performance.now() + TURN_MILLISECONDS,
       isFolderLeftOut: false,
     };
-    await addFilesUnder(place, walk);
+    try {
+      await addFilesUnder(place, walk);
+    } catch (error) {
+      // When the whole copy is gone, this throws the refusal that says so.
+      if (errorKind(error) === 'ENOENT') await checkedFolder(input);
+      throw error;
+    }
     // Files that went with the copy would be missing without a word.
     await checkedFolder(input);
     const { files, problem } = walk;
