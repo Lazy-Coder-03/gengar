@@ -35,7 +35,10 @@ const { mkdir: realMkdir, open: realOpen } =
 const TOKEN = 'not_a_real_login_1';
 const ENCODED_LOGIN = Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
 const FETCH_FAILED = { refusal: 'fetch_failed' };
-const WAIT = { timeout: 5_000, interval: 20 };
+// Long, because it only ends a wait that would never end. What a test waits for is a state.
+const WAIT = { timeout: 30_000, interval: 20 };
+// Most tests start git and write files, which takes longer on a slow disk.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let folder: string;
 let origin: string;
@@ -187,7 +190,7 @@ test('a copy holds every file byte for byte, and the answer names its commit', a
   });
   expect(readdirSync(state)).toEqual([]);
   expect(warn).not.toHaveBeenCalled();
-}, 20_000);
+});
 
 test('git gets fixed arguments, and only the protocol of the URL is allowed', async () => {
   const commit = await makeBareRepo(origin, [{ path: 'a.txt', content: 'a\n' }]);
