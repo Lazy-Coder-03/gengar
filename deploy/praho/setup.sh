@@ -8,6 +8,8 @@ directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repository=$(cd "$directory/../.." && pwd)
 # shellcheck source=deploy/praho/common.sh
 source "$directory/common.sh"
+# shellcheck source=deploy/praho/code-helper.sh
+source "$directory/code-helper.sh"
 
 # Everything runs from main, called on the last line, so bash has read the whole script
 # before any project code runs and could change it.
@@ -36,9 +38,11 @@ for name in public_url access_team_url access_audience allowed_email; do
   [[ -n ${!name} ]] || fail "--${name//_/-} is missing. $usage"
 done
 
-owner='' commit='' release='' previous_release='' new_unit=''
+owner='' commit='' release='' previous_release='' new_unit='' new_helper_unit=''
 temporary_paths=()
-restart_needed=no
+restart_needed=no helper_restart_needed=no
+# Why the code helper is left out. Empty: it is set up.
+helper_problem=''
 
 clean_up() {
   local path
@@ -52,6 +56,7 @@ trap clean_up EXIT
 note_restart() {
   restart_needed=yes
   [[ $dry_run == yes ]] || touch "$restart_marker"
+  [[ -n $helper_problem ]] || note_helper_restart
 }
 
 check_node() {
@@ -63,22 +68,6 @@ check_node() {
     version=$(/usr/bin/node --version) || fail "/usr/bin/node does not run"
   fi
   [[ $version == v26.* ]] || fail "/usr/bin/node is $version, Gengar needs v26"
-}
-
-set_up_user() {
-  if ! id "$service_user" >/dev/null 2>&1; then
-    change "create the Linux user $service_user, with no password and no login shell" \
-      useradd --system --user-group --home-dir "$state_directory" --shell /usr/sbin/nologin "$service_user"
-    [[ $dry_run == no ]] || return 0
-  fi
-  local home group
-  home=$(getent passwd "$service_user" | cut --delimiter : --fields 6)
-  [[ $home == "$state_directory" ]] || fail "there is another user named $service_user already"
-  for group in $(id --name --groups "$service_user"); do
-    case $group in
-      sudo | docker | lxd | adm) fail "$service_user is in the group $group, which it must not be" ;;
-    esac
-  done
 }
 
 # set_up_directory path owner mode. Only for paths whose parent folder belongs to root.
@@ -188,6 +177,7 @@ GENGAR_ALLOWED_EMAIL=$allowed_email
 GENGAR_DATABASE_URL=postgres://gengar@localhost/gengar?host=/var/run/postgresql
 GENGAR_CONFIG_DIRECTORY=$state_directory/claude
 SETTINGS
+  [[ -n $helper_problem ]] || helper_settings
 }
 
 write_settings() {
@@ -216,6 +206,7 @@ read_commit() {
   release=$install_directory/releases/$commit
   # Taken from the commit, and before the build.
   new_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar.service")
+  new_helper_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-code.service")
   if [[ -n $(as_owner git -C "$repository" status --porcelain) ]]; then
     echo "Note: uncommitted changes in $repository are not installed, only commit $commit."
   fi
@@ -260,8 +251,8 @@ set_up_release() {
   change "make $commit the release in use" use_release
 }
 
-# Only after a restart, since the service may run from an older release until then. Keeps the
-# release in use and the one before it.
+# Only after both restarts, since the service and the code helper may run from an older release until
+# then. Keeps the release in use and the one before it.
 delete_old_releases() {
   local old
   # When this run did not switch releases, it cannot tell which one came before.
@@ -273,24 +264,10 @@ delete_old_releases() {
   done
 }
 
-write_unit() {
-  printf '%s\n' "$new_unit" >"$unit_file"
-  chmod 644 "$unit_file"
-}
-
 set_up_unit() {
   if [[ -f $unit_file && $(<"$unit_file") == "$new_unit" ]]; then return; fi
   note_restart
-  change "write the service file $unit_file" write_unit
-}
-
-# Looks at the key file's owner and mode only, never inside it.
-key_problem() {
-  if [[ ! -f $key_file ]]; then
-    echo "$key_file does not exist"
-  elif [[ $(stat --format '%U:%a' "$key_file") != root:600 ]]; then
-    echo "$key_file must belong to root with mode 600"
-  fi
+  change "write the service file $unit_file" write_unit "$unit_file" "$new_unit"
 }
 
 restart_service() {
@@ -313,32 +290,41 @@ restart_service() {
 
 start_service() {
   local problem
-  problem=$(key_problem)
+  problem=$(secret_file_problem "$key_file")
   if [[ -n $problem ]]; then
     echo "The service is not started or restarted: $problem. Correct that, then run this again."
     return
   fi
   if [[ $restart_needed == yes || -e $restart_marker ]] || ! systemctl is-active --quiet gengar; then
     change "start the service with the current release and settings" restart_service
-    delete_old_releases
   fi
   if ! systemctl is-enabled --quiet gengar 2>/dev/null; then
     change "start the service at every boot" systemctl enable --quiet gengar
   fi
+  # Last, so that a code helper that fails leaves the service running.
+  [[ -n $helper_problem ]] || start_helper
+  delete_old_releases
 }
 
 main() {
   need_root
   # The other users this runs commands as may not be able to read the current folder.
   cd /
+  helper_problem=$(login_problem)
   read_commit
   check_node
-  set_up_user
+  set_up_user "$service_user" "$state_directory"
   set_up_directory "$state_directory" "$service_user" 700
   set_up_agent_directory "$state_directory/claude"
   set_up_agent_directory "$state_directory/work"
   set_up_directory "$settings_directory" root 755
   set_up_directory "$install_directory" root 755
+  if [[ -n $helper_problem ]]; then
+    echo "The code helper is left out: $helper_problem. Correct that, then run this again to use it."
+    stop_helper_and_delete_copies
+  else
+    set_up_helper
+  fi
   set_up_role
   set_up_database
   set_up_sandbox_packages
@@ -351,4 +337,5 @@ main() {
   report_changes
 }
 
-main; exit
+# test-here.sh reads this file for its functions and starts nothing.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main; exit; fi

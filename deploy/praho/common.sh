@@ -1,4 +1,4 @@
-# Shared by setup.sh and undo.sh.
+# Shared by setup.sh, undo.sh and code-helper.sh.
 # shellcheck shell=bash disable=SC2034
 
 service_user=gengar
@@ -10,6 +10,14 @@ install_directory=/opt/gengar
 restart_marker=$install_directory/restart-needed
 unit_file=/etc/systemd/system/gengar.service
 sandbox_profile=/etc/apparmor.d/bwrap
+
+helper_user=gengar-code
+helper_state_directory=/var/lib/gengar-code
+copies_directory=/var/lib/gengar-code-copies
+login_directory=/etc/gengar-code
+helper_socket=/run/gengar-code/helper.sock
+helper_restart_marker=$install_directory/helper-restart-needed
+helper_unit_file=/etc/systemd/system/gengar-code.service
 
 # Written on the database when setup.sh creates it, to tell it from one made by hand.
 database_mark='Gengar, made by setup.sh'
@@ -37,6 +45,38 @@ change() {
 
 need_root() {
   [[ $EUID -eq 0 ]] || fail "run this with sudo"
+}
+
+# set_up_user name home
+set_up_user() {
+  if ! id "$1" >/dev/null 2>&1; then
+    change "create the Linux user $1, with no password and no login shell" \
+      useradd --system --user-group --home-dir "$2" --shell /usr/sbin/nologin "$1"
+    [[ $dry_run == no ]] || return 0
+  fi
+  local home group
+  home=$(getent passwd "$1" | cut --delimiter : --fields 6)
+  [[ $home == "$2" ]] || fail "there is another user named $1 already"
+  for group in $(id --name --groups "$1"); do
+    case $group in
+      sudo | docker | lxd | adm) fail "$1 is in the group $group, which it must not be" ;;
+    esac
+  done
+}
+
+# write_unit path content
+write_unit() {
+  printf '%s\n' "$2" >"$1"
+  chmod 644 "$1"
+}
+
+# secret_file_problem path. Looks at the file's owner and mode only, never inside it.
+secret_file_problem() {
+  if [[ ! -f $1 ]]; then
+    echo "$1 does not exist"
+  elif [[ $(stat --format '%U:%a' "$1") != root:600 ]]; then
+    echo "$1 must belong to root with mode 600"
+  fi
 }
 
 report_changes() {
