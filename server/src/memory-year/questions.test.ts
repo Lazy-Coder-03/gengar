@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { contentWords } from '../memory-words.ts';
+import { secretIn } from '../memory-secrets.ts';
+import { cleanMemoryText, contentWords } from '../memory-words.ts';
+import { ADDED_FACTS, type AddedFact } from './added-facts.ts';
 import {
   HELD_OUT_NO_MEMORY_MESSAGES,
   HELD_OUT_QUESTIONS,
@@ -10,10 +12,39 @@ import {
   TUNING_NO_MEMORY_MESSAGES,
   TUNING_QUESTIONS,
 } from './questions.ts';
-import { ANSWERS, type Answer, CHANGED_ANSWERS, OLD_ANSWERS, SUBJECTS } from './year.ts';
+import {
+  ANSWERS,
+  type Answer,
+  CHANGED_ANSWERS,
+  OLD_ANSWERS,
+  SUBJECTS,
+  YEAR_END,
+  YEAR_START,
+} from './year.ts';
 
 const BENGALI = /\p{Script=Bengali}/u;
 const DEVANAGARI = /\p{Script=Devanagari}/u;
+// Words that only a Hindi or Bengali sentence in Latin letters holds.
+const ROMANISED =
+  /\b(hai|hain|mein|mujhe|mera|mere|ko|ka|ke|amar|amader|ami|er|ache|te|hole|jata|hota|ekhon)\b/i;
+
+const subjectNames = Object.values(SUBJECTS).flat();
+
+function isHindiOrBengali(text: string): boolean {
+  return BENGALI.test(text) || DEVANAGARI.test(text) || ROMANISED.test(text);
+}
+
+function namesASubject(text: string): boolean {
+  return subjectNames.some((name) => text.includes(name));
+}
+
+function isWholeMessage(fact: AddedFact): boolean {
+  return /^Owner: ".+"$/u.test(fact.text);
+}
+
+function factsOf(part: AddedFact['part']): AddedFact[] {
+  return ADDED_FACTS.filter((fact) => fact.part === part);
+}
 
 const oldEnd = CHANGED_ANSWERS + OLD_ANSWERS;
 const changedKeys = new Set(ANSWERS.slice(0, CHANGED_ANSWERS).map((answer) => answer.key));
@@ -166,5 +197,69 @@ describe('the messages that need no memory', () => {
       [...contentWords(text)].some((word) => productWords.has(word)),
     );
     expect(wrong).toEqual([]);
+  });
+});
+
+describe('added facts', () => {
+  test('are 80, 50 held out and 30 for tuning, half of each part about a name', () => {
+    expect(ADDED_FACTS).toHaveLength(80);
+    expect(new Set(ADDED_FACTS.map(({ key }) => key)).size).toBe(80);
+    expect(new Set(ADDED_FACTS.map(({ text }) => text)).size).toBe(80);
+    for (const [part, count] of [
+      ['held-out', 50],
+      ['tuning', 30],
+    ] as const) {
+      const facts = factsOf(part);
+      expect(facts).toHaveLength(count);
+      expect(facts.filter(({ about }) => about === 'name')).toHaveLength(count / 2);
+    }
+  });
+
+  test('about a name hold a subject of the year, and the everyday ones none', () => {
+    const wrong = ADDED_FACTS.filter((fact) =>
+      fact.about === 'name'
+        ? !namesASubject(fact.text) || !fact.subjects.some((name) => subjectNames.includes(name))
+        : namesASubject(`${fact.text} ${fact.subjects.join(' ')}`),
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  test('are in Hindi or Bengali at least 30 times, in script and in Latin letters', () => {
+    const texts = ADDED_FACTS.map(({ text }) => text).filter(isHindiOrBengali);
+    const inScript = texts.filter((text) => BENGALI.test(text) || DEVANAGARI.test(text));
+    expect(texts.length).toBeGreaterThanOrEqual(30);
+    expect(inScript.length).toBeGreaterThanOrEqual(8);
+    expect(texts.length - inScript.length).toBeGreaterThanOrEqual(8);
+  });
+
+  test('are a whole message with no search words in a third of each part or more', () => {
+    for (const part of ['held-out', 'tuning'] as const) {
+      const facts = factsOf(part);
+      expect(facts.filter(isWholeMessage).length).toBeGreaterThanOrEqual(facts.length / 3);
+    }
+    const wrong = ADDED_FACTS.filter((fact) => {
+      if (isWholeMessage(fact)) {
+        return fact.searchWords !== '' || fact.subjects.some((name) => !fact.text.includes(name));
+      }
+      const count = fact.searchWords.split(' ').length;
+      return count < 5 || count > 8 || !/^[A-Za-z ]+$/.test(fact.searchWords);
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  test('are one line that is kept as it is and holds no secret, saved within the year', () => {
+    const wrong = ADDED_FACTS.filter(
+      ({ text, savedAt }) =>
+        cleanMemoryText(text) !== text ||
+        secretIn(text) !== undefined ||
+        savedAt < YEAR_START ||
+        savedAt >= YEAR_END,
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  test('have no key that an answer of the year has', () => {
+    const answerKeys = new Set(ANSWERS.map(({ key }) => key));
+    expect(ADDED_FACTS.filter(({ key }) => answerKeys.has(key))).toEqual([]);
   });
 });
