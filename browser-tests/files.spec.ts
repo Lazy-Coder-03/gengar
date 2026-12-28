@@ -2,7 +2,13 @@ import { type AddressInfo, connect, createServer } from 'node:net';
 import { Transform } from 'node:stream';
 import { crc32 } from 'node:zlib';
 import { type APIRequestContext, expect, type Locator, type Page } from '@playwright/test';
-import { test as pageTest, placeOf, REPLY_TIMEOUT, WHOLE_REPLY } from './page-test.ts';
+import {
+  nextDrawnFrame,
+  test as pageTest,
+  placeOf,
+  REPLY_TIMEOUT,
+  WHOLE_REPLY,
+} from './page-test.ts';
 
 const LARGEST_FILE_BYTES = 7 * 1024 * 1024;
 const ONLY_THESE =
@@ -269,6 +275,15 @@ async function setTextSize(page: Page, size: string) {
 }
 
 /** Whether all of it is in sight inside the area that files and words share. */
+/** Until nothing in the message box moves, and the page has seen the sizes it ended with. */
+async function waitForRest(page: Page) {
+  await box(page).evaluate(async (element) => {
+    const movements = element.getAnimations({ subtree: true });
+    await Promise.allSettled(movements.map(({ finished }) => finished));
+  });
+  await nextDrawnFrame(page);
+}
+
 function isInSight(part: Locator) {
   return part.evaluate((element) => {
     const area = element.closest('.ledge-words')?.getBoundingClientRect();
@@ -395,9 +410,10 @@ test('Send over a keyboard shows the file that failed', async ({ page }) => {
   await field(page).pressSequentially('What is in them?');
   const failure = rows(page).getByRole('alert');
   expect(await isInSight(failure)).toBe(false);
+  await waitForRest(page);
   await pressWaitingSend(page);
   await expect(box(page)).toContainText('Not sent: 1 file did not get there. Its row says why.');
-  await page.waitForTimeout(300); // until the notice has grown
+  await waitForRest(page);
   expect(await isInSight(failure)).toBe(true);
   // In sight it stays where it is, here 2 px lower.
   const area = page.locator('.ledge-words');
@@ -556,6 +572,17 @@ test('by keyboard', async ({ page }) => {
   const message = page.locator('article[data-role="user"]');
   await expect(message.getByRole('link')).toHaveCount(4);
   await expect(message).toContainText('Compare them');
+});
+
+test('a row that gets the focus while the rows still grow stays in sight', async ({ page }) => {
+  await page.goto('/');
+  await choose(page, ['1.txt', '2.txt', '3.txt', '4.txt', '5.txt'].map(textFile));
+  const remove = page.getByRole('button', { name: 'Remove file 1, 1.txt' });
+  await remove.focus();
+  // Longer than the rows grow.
+  await page.waitForTimeout(500);
+  await expect(remove).toBeFocused();
+  expect(await isInSight(remove)).toBe(true);
 });
 
 test('a file without an answer goes up with Try again', async ({ page }) => {
