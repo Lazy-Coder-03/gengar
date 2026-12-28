@@ -8,6 +8,7 @@
   },
   "workspaces": [
     "code-helper",
+    "meaning",
     "server",
     "web"
   ],
@@ -30,5 +31,9 @@
     "jsdom": "^31.3.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "onnxruntime-node": false,
+    "protobufjs": false
   }
 }
