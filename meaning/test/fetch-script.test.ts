@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,4 +58,18 @@ test('refuses a folder that holds something and leaves it as it is', async () =>
     stderr: `Stopped: ${target} is not empty\n`,
   });
   expect(readdirSync(target)).toEqual(['config.json']);
+});
+
+// Root owns every folder, so no folder of another user is refused to it.
+test.skipIf(process.getuid?.() === 0)('refuses a folder of another user', async () => {
+  expect(await fetchInto('/usr', 'exit 0')).toEqual({
+    status: 1,
+    stderr: 'Stopped: /usr belongs to another user\n',
+  });
+});
+
+test('lets no download grow over 150 MB', async () => {
+  const given = join(folder, 'given');
+  await fetchInto(target, `printf '%s\\n' "$@" >"${given}"; exit 22`);
+  expect(readFileSync(given, 'utf8')).toContain('--max-filesize\n150000000\n');
 });

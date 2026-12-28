@@ -4,6 +4,8 @@ set -euo pipefail
 
 model=Xenova/multilingual-e5-small
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+# In bytes. The largest file has 118 million.
+largest_download=150000000
 list=$repo/deploy/praho/meaning-model-files.txt
 
 fail() {
@@ -21,6 +23,8 @@ case $folder/ in
   "$repo"/*) fail "$folder lies in the repo" ;;
 esac
 mkdir -p -- "$folder"
+# Its owner could exchange a file after its hash was checked.
+[[ -O $folder ]] || fail "$folder belongs to another user"
 # Whatever is in the folder at the end came from here, so a failure can take all of it away.
 [[ -z $(ls -A -- "$folder") ]] || fail "$folder is not empty"
 
@@ -47,7 +51,7 @@ for line in "${lines[@]}"; do
   echo "Downloading $path"
   mkdir -p -- "$(dirname -- "$unfinished")"
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --connect-timeout 20 --speed-limit 1000 --speed-time 60 --retry 2 \
+    --connect-timeout 20 --speed-limit 1000 --speed-time 60 --retry 2 --max-filesize "$largest_download" \
     --output "$unfinished" "https://huggingface.co/$model/resolve/$revision/$path" ||
     fail "$path could not be downloaded"
   [[ -f $unfinished ]] || fail "$path is missing after its download"
