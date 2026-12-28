@@ -14,6 +14,7 @@ import type {
   SDKUserMessageReplay,
   SyncHookJSONOutput,
 } from '@anthropic-ai/claude-agent-sdk';
+import type { Origin } from './memory.ts';
 import { sandboxSettings } from './sandbox.ts';
 
 // Each message reads the whole chat again, so this bounds what one costs. The agent compacts by
@@ -104,6 +105,8 @@ export type ModelCall = ModelChoice & {
   sideCallInstructions?: string;
   /** Decides on each command. Without it none runs. */
   commandGate?: CommandGate;
+  /** The reply that the tools of the memory work for. Without it the agent has none of them. */
+  memoryOrigin?: Origin;
   signal: AbortSignal;
 };
 
@@ -174,12 +177,22 @@ type AgentSettings = {
   code?: CodeSettings;
   /** Lets the agent look up its own version, abilities and news, also without `commands`. */
   about?: AboutSettings;
+  /** Lets the agent remember and look up, also without `commands`. */
+  memory?: MemorySettings;
 };
 
 type AboutSettings = {
   /** Makes the server of the tool for one call. */
   server(): McpSdkServerConfigWithInstance;
   toolNames: string[];
+};
+
+type MemorySettings = {
+  /** Makes the server of the tools for one call, whose reply is the origin of what they save. */
+  server(origin: Origin): McpSdkServerConfigWithInstance;
+  toolNames: string[];
+  /** Added to the agent's own. The same for every chat, because every chat's cache starts with it. */
+  instructions: string;
 };
 
 type CodeSettings = {
@@ -353,7 +366,10 @@ export function agentOptions(
   if (call.sessionId !== undefined) options.resume = call.sessionId;
   else if (call.newSessionId !== undefined) options.sessionId = call.newSessionId;
   if (call.sideCallInstructions !== undefined) return options;
-  if (input.commands === undefined && input.about === undefined) return options;
+  const memory = call.memoryOrigin && input.memory;
+  if (input.commands === undefined && input.about === undefined && memory === undefined) {
+    return options;
+  }
 
   const gate = call.commandGate;
   const code = input.commands && input.code;
@@ -361,10 +377,18 @@ export function agentOptions(
   // Made for each call, so its tools mark the chat of this reply and of no other.
   if (code !== undefined) servers.code = code.server(() => noteCodeRead(gate));
   if (input.about !== undefined) servers.gengar = input.about.server();
-  const toolNames = { code: code?.toolNames ?? [], free: input.about?.toolNames ?? [] };
+  if (call.memoryOrigin && memory) servers.memory = memory.server(call.memoryOrigin);
+  const toolNames = {
+    code: code?.toolNames ?? [],
+    free: [...(input.about?.toolNames ?? []), ...(memory?.toolNames ?? [])],
+  };
   const optionsWithTools: Options = {
     ...options,
-    systemPrompt: { type: 'custom', prompt: instructionsFor(input), snapshot: true },
+    systemPrompt: {
+      type: 'custom',
+      prompt: instructionsFor({ ...input, memory }),
+      snapshot: true,
+    },
     hooks: {
       PreToolUse: [
         {
@@ -376,7 +400,7 @@ export function agentOptions(
       ],
     },
     canUseTool: (toolName, toolInput, { toolUseID }) =>
-      refuseForNow(toolName, { callId: toolUseID, input: toolInput }, gate),
+      refuseForNow(toolName, { callId: toolUseID, input: toolInput }, gate, toolNames.free),
   };
   if (Object.keys(servers).length > 0) optionsWithTools.mcpServers = servers;
   if (input.commands === undefined) return optionsWithTools;
@@ -393,12 +417,13 @@ export function agentOptions(
   };
 }
 
-function instructionsFor({ commands, code, about }: AgentSettings): string {
+function instructionsFor({ commands, code, about, memory }: AgentSettings): string {
   let instructions = SYSTEM_PROMPT;
   if (commands !== undefined) {
     instructions = code === undefined ? SYSTEM_PROMPT_WITH_COMMANDS : SYSTEM_PROMPT_WITH_CODE;
   }
-  return about === undefined ? instructions : `${instructions} ${ABOUT_INSTRUCTION}`;
+  if (about !== undefined) instructions = `${instructions} ${ABOUT_INSTRUCTION}`;
+  return memory === undefined ? instructions : `${instructions} ${memory.instructions}`;
 }
 
 async function noteCodeRead(gate: CommandGate | undefined): Promise<void> {
@@ -467,14 +492,16 @@ function toolDecision(
 }
 
 /**
- * The agent's own permission prompt. It never allows: an approved command runs when a later call
- * makes it again, and the gate then lets it through.
+ * The agent's own permission prompt. It allows no command: an approved one runs when a later call
+ * makes it again, and the gate then lets it through. Only a free tool may go on.
  */
 async function refuseForNow(
   toolName: string,
-  request: CommandRequest,
+  request: { callId: string; input: Record<string, unknown> },
   gate: CommandGate | undefined,
+  freeToolNames: string[],
 ): Promise<PermissionResult> {
+  if (freeToolNames.includes(toolName)) return { behavior: 'allow', updatedInput: request.input };
   if (toolName !== 'Bash') {
     return { behavior: 'deny', message: 'Only the Bash tool can be used here' };
   }

@@ -778,6 +778,88 @@ test('without commands: the tool about Gengar runs, and a command does not', asy
   });
 });
 
+const memoryOrigin = { chatId: '3', replyId: '14', sessionId: 'session-7' };
+const memoryInstruction = 'Look up what you do not remember.';
+
+function toyMemory() {
+  const server = vi.fn((_origin: typeof memoryOrigin) => createSdkMcpServer({ name: 'memory' }));
+  const toolNames = ['mcp__memory__remember', 'mcp__memory__search'];
+  return { server, toolNames, instructions: memoryInstruction };
+}
+
+test.each([
+  { name: 'without commands', settings: {} },
+  { name: 'with commands', settings: { commands } },
+  { name: 'with the tool about Gengar alone', settings: { about: toyAbout() } },
+  {
+    name: 'with commands, code and the tool about Gengar',
+    settings: { commands, code: toyCode(), about: toyAbout() },
+  },
+])('the memory: $name it is added, and every other option stays', ({ settings }) => {
+  const memory = toyMemory();
+  const abortController = new AbortController();
+  const call = callWith({ commandGate: gateWith(), memoryOrigin });
+  const without = agentOptions({ ...agentSettings, ...settings }, call, abortController);
+  const withMemory = agentOptions({ ...agentSettings, ...settings, memory }, call, abortController);
+  // Strict, so an option that loosens the check cannot be there unnoticed.
+  expect(withMemory).toStrictEqual({
+    ...without,
+    systemPrompt: {
+      type: 'custom',
+      prompt: `${promptOf(without)} ${memoryInstruction}`,
+      snapshot: true,
+    },
+    hooks: { PreToolUse: [{ hooks: [expect.any(Function)], onFailure: 'block', timeout: 15 }] },
+    canUseTool: expect.any(Function),
+    mcpServers: {
+      ...('code' in settings && { code: expect.anything() }),
+      ...('about' in settings && { gengar: expect.anything() }),
+      memory: memory.server.mock.results[0]?.value,
+    },
+  });
+  expect(memory.server.mock.calls).toEqual([[memoryOrigin]]);
+});
+
+test.each([
+  { name: 'a side call', changes: { sideCallInstructions: 'Name the chat.', memoryOrigin } },
+  { name: 'a call without an origin', changes: {} },
+])('the memory: $name has none', ({ changes }) => {
+  const memory = toyMemory();
+  const call = callWith(changes);
+  const abortController = new AbortController();
+  expect(agentOptions({ ...agentSettings, memory }, call, abortController)).toStrictEqual(
+    agentOptions(agentSettings, call, abortController),
+  );
+  expect(memory.server).not.toHaveBeenCalled();
+});
+
+test('which tools run: those of the memory by their whole names, without a mark', async () => {
+  const gate = gateWith();
+  const memory = toyMemory();
+  const settings = { ...agentSettings, commands, code: toyCode(), about: toyAbout(), memory };
+  const call = callWith({ commandGate: gate, memoryOrigin });
+  const options = agentOptions(settings, call, new AbortController());
+  for (const name of memory.toolNames) {
+    expect(await hookAnswerFrom(options, name)).toEqual({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' },
+    });
+    expect(await promptAnswerFrom(options, name)).toStrictEqual({
+      behavior: 'allow',
+      updatedInput: commandInput,
+    });
+  }
+  for (const name of ['mcp__memory__remember2', 'mcp__memory__', 'mcp__other__search', 'search']) {
+    expect(await hookAnswerFrom(options, name)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'deny' },
+    });
+    expect(await promptAnswerFrom(options, name)).toMatchObject({ behavior: 'deny' });
+  }
+  expect(await promptAnswerFrom(options, 'mcp__code__read')).toMatchObject({ behavior: 'deny' });
+  expect(gate.noteCodeRead).not.toHaveBeenCalled();
+  expect(gate.before).not.toHaveBeenCalled();
+  expect(gate.wait).not.toHaveBeenCalled();
+});
+
 test('which tools run: a named code tool, once its mark is stored', async () => {
   const stored = Promise.withResolvers<void>();
   const gate = gateWith({ noteCodeRead: vi.fn(() => stored.promise) });
