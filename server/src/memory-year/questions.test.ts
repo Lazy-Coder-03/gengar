@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { contentWords } from '../memory-words.ts';
+import { secretIn } from '../memory-secrets.ts';
+import { cleanMemoryText, contentWords } from '../memory-words.ts';
+import { ADDED_FACTS, type AddedFact } from './added-facts.ts';
 import {
   HELD_OUT_NO_MEMORY_MESSAGES,
   HELD_OUT_QUESTIONS,
@@ -10,14 +12,127 @@ import {
   TUNING_NO_MEMORY_MESSAGES,
   TUNING_QUESTIONS,
 } from './questions.ts';
-import { ANSWERS, type Answer, CHANGED_ANSWERS, OLD_ANSWERS, SUBJECTS } from './year.ts';
+import {
+  ANSWERS,
+  type Answer,
+  CHANGED_ANSWERS,
+  OLD_ANSWERS,
+  SUBJECTS,
+  YEAR_END,
+  YEAR_START,
+} from './year.ts';
 
 const BENGALI = /\p{Script=Bengali}/u;
 const DEVANAGARI = /\p{Script=Devanagari}/u;
+// Words that only a Hindi or Bengali sentence in Latin letters holds.
+const ROMANISED =
+  /\b(hai|hain|mein|mujhe|mera|mere|ko|ka|ke|amar|amader|ami|er|ache|te|hole|jata|hota|ekhon)\b/i;
 
-const oldEnd = CHANGED_ANSWERS + OLD_ANSWERS;
-const changedKeys = new Set(ANSWERS.slice(0, CHANGED_ANSWERS).map((answer) => answer.key));
-const oldKeys = new Set(ANSWERS.slice(CHANGED_ANSWERS, oldEnd).map((answer) => answer.key));
+const subjectNames = Object.values(SUBJECTS).flat();
+
+function isHindiOrBengali(text: string): boolean {
+  return BENGALI.test(text) || DEVANAGARI.test(text) || ROMANISED.test(text);
+}
+
+function namesASubject(text: string): boolean {
+  return subjectNames.some((name) => text.includes(name));
+}
+
+function isWholeMessage(fact: AddedFact): boolean {
+  return /^Owner: ".+"$/u.test(fact.text);
+}
+
+function factsOf(part: AddedFact['part']): AddedFact[] {
+  return ADDED_FACTS.filter((fact) => fact.part === part);
+}
+
+const oldKeys = new Set(
+  ANSWERS.slice(CHANGED_ANSWERS, CHANGED_ANSWERS + OLD_ANSWERS).map(({ key }) => key),
+);
+
+// The words of each added fact that answer a question about it.
+const ADDED_DETAILS: Record<string, string> = {
+  'job/Tobren': 'physiotherapist',
+  'city/Ishvik': 'Nagpur',
+  'pet/Maelis': 'Biscuit',
+  'birthday/Zorvan': '১৭ আগস্ট',
+  'child/Pavlen': 'Tuli',
+  'vehicle/Devlo': 'yellow hatchback',
+  'shirt-size/Kestan': 'XL',
+  'left-handed/Miravi': 'left',
+  'sibling/Talvik': 'pilot',
+  'anniversary/Harluk': '3rd December',
+  'flat/Corvin': '402',
+  'hometown/Elsabe': 'Shillong',
+  'spouse/Junaro': 'অঙ্ক',
+  'commute/Mohvin': 'train',
+  'shift/Parvik': 'night',
+  'hearing/Sarvani': 'left aid',
+  'nickname/Ulvia': 'Mimi',
+  'funding/Tavzim': 'town library',
+  'members/Lozuki': 'baro',
+  'uniform/Kivvora': 'maroon',
+  'treasurer/Nivvok': 'Wynola',
+  'road/Kavzun Hill': 'closes',
+  'parking/Morvazi market': 'school ground',
+  'ferry/Dhelvok Ghat': 'ten rupees',
+  'given-by/Nivzo phone': 'cousin',
+  'everyday/blood-group': 'positive',
+  'everyday/penicillin': 'penicillin',
+  'everyday/thyroid': 'thyroid',
+  'everyday/family-doctor': 'Anwesha Lahiri',
+  'everyday/knee': 'left',
+  'everyday/rent': '14500',
+  'everyday/landlord': 'Haldar',
+  'everyday/gas': 'মায়ের maa mayer',
+  'everyday/router': 'sofa',
+  'everyday/meter': 'sirir',
+  'everyday/inverter': 'three',
+  'everyday/insurance': 'October',
+  'everyday/deposit': '6000',
+  'everyday/salary': 'shesh',
+  'everyday/tax-papers': 'suitcase',
+  'everyday/mother-home': 'শিলিগুড়িতে Siliguri',
+  'everyday/sister': 'Mitali',
+  'everyday/father': 'headmaster',
+  'everyday/niece': 'four',
+  'everyday/grandmother': 'nobboi ninety',
+  'everyday/waking': 'five',
+  'everyday/no-meat': 'veg',
+  'everyday/reading': 'pages',
+  'everyday/pen': 'fountain',
+  'everyday/fennel': 'fennel',
+  'job/Anvira': 'architect',
+  'city/Brisco': 'Kochi',
+  'pet/Ferran': 'billiyan',
+  'birthday/Hestia': '2nd February',
+  'child/Kalyra': 'Neel',
+  'vehicle/Meriva': 'white van',
+  'shoe-size/Orsha': 'seven',
+  'driving/Ravel': 'পারে',
+  'sibling/Tanvik': 'Canada',
+  'venue/Pazuvel': 'library',
+  'goal/Sazvik': 'sau',
+  'dogs/Sunzepik Bridge': 'allowed',
+  'entry/Palvoxi Gardens': 'बीस',
+  'receipt/Quavzo tablet': 'green',
+  'present/Plovzi camera': 'uncle',
+  'everyday/dentist': 'Ritam Rakshit',
+  'everyday/migraine': 'lunch',
+  'everyday/reading-glasses': 'five',
+  'everyday/help': 'atta',
+  'everyday/fuse': 'geyser microwave',
+  'everyday/tulsi': 'তুলসী tulsi',
+  'everyday/maintenance': '1800',
+  'everyday/card': '22nd',
+  'everyday/ladakh': 'Ladakh',
+  'everyday/brother': 'Pune',
+  'everyday/anniversary': 'मई',
+  'everyday/school-bus': 'seven',
+  'everyday/caffeine': 'four',
+  'everyday/nails': 'nokh',
+  'everyday/meditation': 'ध्यान',
+};
 
 function answerOf(question: Question): Answer {
   return ANSWERS.find(({ key }) => key === question.key) as Answer;
@@ -38,23 +153,38 @@ function languageAndForm({ language, text }: Message): string {
 }
 
 function countByLanguage(messages: Message[]): Record<string, number> {
+  return count(messages, languageAndForm);
+}
+
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().match(/[\p{L}\p{M}\p{Nd}]+/gu) ?? [];
+}
+
+function factOf(question: Question): AddedFact {
+  return ADDED_FACTS.find(({ key }) => key === question.key) as AddedFact;
+}
+
+/** Everything a lookup can read of a fact. */
+function heldBy(fact: AddedFact): string {
+  return `${fact.text} ${fact.subjects.join(' ')} ${fact.searchWords}`;
+}
+
+function count<Item>(items: Item[], nameOf: (item: Item) => string): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const message of messages) {
-    const name = languageAndForm(message);
+  for (const item of items) {
+    const name = nameOf(item);
     counts[name] = (counts[name] ?? 0) + 1;
   }
   return counts;
 }
 
-function countByKind(questions: Question[]) {
-  const changed = questions.filter(({ key }) => changedKeys.has(key)).length;
-  const old = questions.filter(({ key }) => oldKeys.has(key)).length;
-  return { changed, old, rest: questions.length - changed - old };
-}
+const addedQuestions = [...TUNING_QUESTIONS, ...HELD_OUT_QUESTIONS].filter(
+  (question) => !QUESTIONS.includes(question),
+);
 
 /** Each run of four words, so that a question that lifts a phrase from its row is caught. */
 function runsOfFour(text: string): string[] {
-  const words = text.toLowerCase().match(/[\p{L}\p{M}\p{Nd}]+/gu) ?? [];
+  const words = wordsOf(text);
   return words.slice(3).map((_, start) => words.slice(start, start + 4).join(' '));
 }
 
@@ -63,31 +193,13 @@ describe('the questions', () => {
     expect(QUESTIONS.map(({ key }) => key)).toEqual(ANSWERS.map(({ key }) => key));
   });
 
-  test('are drawn into 30 for tuning and 50 held out, every kind in proportion', () => {
-    expect(countByKind(TUNING_QUESTIONS)).toEqual({ changed: 9, old: 6, rest: 15 });
-    expect(countByKind(HELD_OUT_QUESTIONS)).toEqual({ changed: 15, old: 10, rest: 25 });
-    expect(new Set([...TUNING_QUESTIONS, ...HELD_OUT_QUESTIONS])).toEqual(new Set(QUESTIONS));
-  });
-
-  test('are in Hindi or Bengali 32 times, both forms, in proportion in both parts', () => {
-    expect(countByLanguage(TUNING_QUESTIONS)).toEqual({
-      english: 18,
-      'hindi script': 3,
-      'hindi romanised': 3,
-      'bengali script': 3,
-      'bengali romanised': 3,
-    });
-    expect(countByLanguage(HELD_OUT_QUESTIONS)).toEqual({
-      english: 30,
-      'hindi script': 5,
-      'hindi romanised': 5,
-      'bengali script': 5,
-      'bengali romanised': 5,
-    });
-  });
-
   test('are written in the script of the language they are marked with', () => {
-    const wrong = [...QUESTIONS, ...NO_MEMORY_MESSAGES].filter(
+    const wrong = [
+      ...TUNING_QUESTIONS,
+      ...HELD_OUT_QUESTIONS,
+      ...TUNING_NO_MEMORY_MESSAGES,
+      ...HELD_OUT_NO_MEMORY_MESSAGES,
+    ].filter(
       ({ language, text }) =>
         (BENGALI.test(text) && language !== 'bengali') ||
         (DEVANAGARI.test(text) && language !== 'hindi'),
@@ -130,41 +242,304 @@ describe('the questions', () => {
   });
 });
 
-describe('the messages that need no memory', () => {
-  test('are 10 for tuning and 20 held out, the languages in proportion', () => {
-    expect(NO_MEMORY_MESSAGES).toHaveLength(30);
-    expect(TUNING_NO_MEMORY_MESSAGES).toHaveLength(10);
-    expect(HELD_OUT_NO_MEMORY_MESSAGES).toHaveLength(20);
-    expect(new Set(NO_MEMORY_MESSAGES.map(({ text }) => text)).size).toBe(30);
-    expect(countByLanguage(TUNING_NO_MEMORY_MESSAGES)).toEqual({
-      english: 6,
+describe('the tuning part', () => {
+  test('is the 80 questions of the year as written and 30 on the tuning facts', () => {
+    expect(TUNING_QUESTIONS.slice(0, 80)).toEqual(QUESTIONS);
+    expect(count(QUESTIONS, ({ form }) => form)).toEqual({ 'as written': 80 });
+    const added = TUNING_QUESTIONS.slice(80);
+    expect(added.map(({ key }) => key).toSorted()).toEqual(
+      factsOf('tuning')
+        .map(({ key }) => key)
+        .toSorted(),
+    );
+  });
+
+  test('has its languages and forms in these shares', () => {
+    expect(countByLanguage(QUESTIONS)).toEqual({
+      english: 48,
+      'hindi script': 8,
+      'hindi romanised': 8,
+      'bengali script': 8,
+      'bengali romanised': 8,
+    });
+    const added = TUNING_QUESTIONS.slice(80);
+    expect(countByLanguage(added)).toEqual({
+      english: 15,
+      'hindi script': 4,
+      'hindi romanised': 4,
+      'bengali script': 2,
+      'bengali romanised': 5,
+    });
+    expect(count(added, ({ form }) => form)).toEqual({
+      'as written': 12,
+      respelled: 11,
+      'no shared word': 7,
+    });
+    expect(count(added, (question) => factOf(question).kind)).toEqual({
+      person: 24,
+      preference: 3,
+      project: 2,
+      plan: 1,
+    });
+  });
+
+  test('has the 30 messages of the year and 10 more', () => {
+    expect(TUNING_NO_MEMORY_MESSAGES.slice(0, 30)).toEqual(NO_MEMORY_MESSAGES);
+    expect(countByLanguage(NO_MEMORY_MESSAGES)).toEqual({
+      english: 20,
+      'hindi script': 2,
+      'hindi romanised': 3,
+      'bengali script': 3,
+      'bengali romanised': 2,
+    });
+    expect(countByLanguage(TUNING_NO_MEMORY_MESSAGES.slice(30))).toEqual({
+      english: 5,
       'hindi script': 1,
       'hindi romanised': 1,
       'bengali script': 1,
-      'bengali romanised': 1,
+      'bengali romanised': 2,
     });
-    expect(countByLanguage(HELD_OUT_NO_MEMORY_MESSAGES)).toEqual({
-      english: 14,
-      'hindi script': 1,
-      'hindi romanised': 2,
-      'bengali script': 2,
-      'bengali romanised': 1,
+  });
+});
+
+describe('the held-out part', () => {
+  test('asks once about each of the 50 held-out facts', () => {
+    expect(HELD_OUT_QUESTIONS.map(({ key }) => key).toSorted()).toEqual(
+      factsOf('held-out')
+        .map(({ key }) => key)
+        .toSorted(),
+    );
+  });
+
+  test('has its languages and forms in these shares', () => {
+    expect(countByLanguage(HELD_OUT_QUESTIONS)).toEqual({
+      english: 22,
+      'hindi script': 5,
+      'hindi romanised': 10,
+      'bengali script': 5,
+      'bengali romanised': 8,
+    });
+    expect(count(HELD_OUT_QUESTIONS, ({ form }) => form)).toEqual({
+      'as written': 21,
+      respelled: 19,
+      'no shared word': 10,
+    });
+    expect(count(HELD_OUT_QUESTIONS, (question) => factOf(question).kind)).toEqual({
+      person: 39,
+      preference: 5,
+      project: 4,
+      plan: 1,
+      decision: 1,
     });
   });
 
-  test('name nobody and nothing that the year speaks of', () => {
-    const wrong = NO_MEMORY_MESSAGES.filter(({ text }) =>
-      ANSWERS.some(({ subject }) => text.includes(subject)),
+  test('has 20 messages of its own, at least 8 with a word that a memory holds', () => {
+    expect(countByLanguage(HELD_OUT_NO_MEMORY_MESSAGES)).toEqual({
+      english: 12,
+      'hindi script': 2,
+      'hindi romanised': 2,
+      'bengali script': 2,
+      'bengali romanised': 2,
+    });
+    const memoryWords = contentWords(ADDED_FACTS.map(heldBy).join(' '));
+    const sharing = HELD_OUT_NO_MEMORY_MESSAGES.filter(({ text }) =>
+      [...contentWords(text)].some((word) => memoryWords.has(word)),
     );
+    expect(sharing.length).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe('the questions on the added facts', () => {
+  test('do not copy the text of their fact', () => {
+    const wrong = addedQuestions.filter((question) => {
+      const fact = factOf(question);
+      const phrases = new Set(runsOfFour(question.text));
+      return runsOfFour(fact.text).some((run) => phrases.has(run));
+    });
     expect(wrong).toEqual([]);
   });
 
-  // The owner has these, so a message that speaks of one is helped by what the year says of it.
-  test('speak of no product that the owner has', () => {
+  test('never hold the detail that answers them', () => {
+    expect(Object.keys(ADDED_DETAILS).toSorted()).toEqual(
+      ADDED_FACTS.map(({ key }) => key).toSorted(),
+    );
+    const missingFromFact = ADDED_FACTS.filter((fact) => {
+      const words = new Set(wordsOf(heldBy(fact)));
+      return !wordsOf(ADDED_DETAILS[fact.key] as string).some((word) => words.has(word));
+    });
+    expect(missingFromFact).toEqual([]);
+    const wrong = addedQuestions.filter((question) => {
+      const asked = new Set(wordsOf(question.text));
+      return wordsOf(ADDED_DETAILS[question.key] as string).some((word) => asked.has(word));
+    });
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('respelled', () => {
+  test('is at least 15 held out and 9 for tuning, in English, Hindi and Bengali', () => {
+    const inLatinLetters = (questions: Question[]) =>
+      countByLanguage(questions.filter(({ form }) => form === 'respelled'));
+    expect(inLatinLetters(HELD_OUT_QUESTIONS)).toEqual({
+      english: 7,
+      'hindi romanised': 7,
+      'bengali romanised': 5,
+    });
+    expect(inLatinLetters(TUNING_QUESTIONS)).toEqual({
+      english: 4,
+      'hindi romanised': 3,
+      'bengali romanised': 4,
+    });
+  });
+
+  test('has the typed word in the question and the other spelling only in the fact', () => {
+    const wrong = addedQuestions.filter((question) => {
+      if (question.form !== 'respelled') return question.respelling !== undefined;
+      const { asked, stored } = question.respelling ?? { asked: '', stored: '' };
+      const words = wordsOf(question.text);
+      const isTyped = words.includes(asked);
+      const isHeld = wordsOf(heldBy(factOf(question))).includes(stored);
+      return !asked || asked === stored || !isTyped || !isHeld || words.includes(stored);
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  // Another word of the fact would find it without the respelling.
+  test('hangs on the respelled word in at least 15 held-out questions', () => {
+    const inManyRows = contentWords('te kore');
+    const hanging = HELD_OUT_QUESTIONS.filter((question) => {
+      if (question.form !== 'respelled') return false;
+      const fact = factOf(question);
+      const held = contentWords(heldBy(fact));
+      const names = contentWords(fact.about === 'name' ? fact.subjects.join(' ') : '');
+      return [...contentWords(question.text)].every(
+        (word) => !held.has(word) || names.has(word) || inManyRows.has(word),
+      );
+    });
+    expect(hanging.length).toBeGreaterThanOrEqual(15);
+  });
+
+  test('has no pair of spellings that stands in both parts', () => {
+    const pairsOf = (questions: Question[]) =>
+      questions.flatMap(({ respelling }) =>
+        respelling ? [`${respelling.asked} ${respelling.stored}`] : [],
+      );
+    const tuned = new Set(pairsOf(TUNING_QUESTIONS));
+    expect(pairsOf(HELD_OUT_QUESTIONS).filter((pair) => tuned.has(pair))).toEqual([]);
+  });
+});
+
+describe('no shared word', () => {
+  test('has no content word of its fact', () => {
+    const wrong = addedQuestions.filter((question) => {
+      if (question.form !== 'no shared word') return false;
+      const held = contentWords(heldBy(factOf(question)));
+      return [...contentWords(question.text)].some((word) => held.has(word));
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  // A lookup may join two forms of a word, such as "write" and "writing".
+  test('has no word that begins as a word of its fact does', () => {
+    const wrong = addedQuestions.filter((question) => {
+      if (question.form !== 'no shared word') return false;
+      const beginnings = [...contentWords(heldBy(factOf(question)))]
+        .filter((word) => word.length >= 4)
+        .map((word) => word.slice(0, 4));
+      return [...contentWords(question.text)].some((word) =>
+        beginnings.some((beginning) => word.startsWith(beginning)),
+      );
+    });
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('the messages that need no memory', () => {
+  const all = [...TUNING_NO_MEMORY_MESSAGES, ...HELD_OUT_NO_MEMORY_MESSAGES];
+
+  test('are 40 for tuning and 20 held out, none twice', () => {
+    expect(TUNING_NO_MEMORY_MESSAGES).toHaveLength(40);
+    expect(HELD_OUT_NO_MEMORY_MESSAGES).toHaveLength(20);
+    expect(new Set(all.map(({ text }) => text)).size).toBe(60);
+  });
+
+  test('name nobody and nothing that the year speaks of', () => {
+    // A place or a product is also named by its first word alone.
+    const names = subjectNames.map((name) => name.split(' ')[0] as string);
+    const wrong = all.filter(({ text }) => names.some((name) => text.includes(name)));
+    expect(wrong).toEqual([]);
+  });
+
+  // The owner has these, so a message about the owner's own one is helped by the year.
+  test('of the year speak of no product that the owner has', () => {
     const productWords = contentWords(SUBJECTS.product.join(' '));
     const wrong = NO_MEMORY_MESSAGES.filter(({ text }) =>
       [...contentWords(text)].some((word) => productWords.has(word)),
     );
     expect(wrong).toEqual([]);
+  });
+});
+
+describe('added facts', () => {
+  test('are 80, 50 held out and 30 for tuning, half of each part about a name', () => {
+    expect(ADDED_FACTS).toHaveLength(80);
+    expect(new Set(ADDED_FACTS.map(({ key }) => key)).size).toBe(80);
+    expect(new Set(ADDED_FACTS.map(({ text }) => text)).size).toBe(80);
+    for (const [part, factCount] of [
+      ['held-out', 50],
+      ['tuning', 30],
+    ] as const) {
+      const facts = factsOf(part);
+      expect(facts).toHaveLength(factCount);
+      expect(facts.filter(({ about }) => about === 'name')).toHaveLength(factCount / 2);
+    }
+  });
+
+  test('about a name hold a subject of the year, and the everyday ones none', () => {
+    const wrong = ADDED_FACTS.filter((fact) =>
+      fact.about === 'name'
+        ? !namesASubject(fact.text) || !fact.subjects.some((name) => subjectNames.includes(name))
+        : namesASubject(`${fact.text} ${fact.subjects.join(' ')}`),
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  test('are in Hindi or Bengali at least 30 times, in script and in Latin letters', () => {
+    const texts = ADDED_FACTS.map(({ text }) => text).filter(isHindiOrBengali);
+    const inScript = texts.filter((text) => BENGALI.test(text) || DEVANAGARI.test(text));
+    expect(texts.length).toBeGreaterThanOrEqual(30);
+    expect(inScript.length).toBeGreaterThanOrEqual(8);
+    expect(texts.length - inScript.length).toBeGreaterThanOrEqual(8);
+  });
+
+  test('are a whole message with no search words in a third of each part or more', () => {
+    for (const part of ['held-out', 'tuning'] as const) {
+      const facts = factsOf(part);
+      expect(facts.filter(isWholeMessage).length).toBeGreaterThanOrEqual(facts.length / 3);
+    }
+    const wrong = ADDED_FACTS.filter((fact) => {
+      if (isWholeMessage(fact)) {
+        return fact.searchWords !== '' || fact.subjects.some((name) => !fact.text.includes(name));
+      }
+      const wordCount = fact.searchWords.split(' ').length;
+      return wordCount < 5 || wordCount > 8 || !/^[A-Za-z ]+$/.test(fact.searchWords);
+    });
+    expect(wrong).toEqual([]);
+  });
+
+  test('are one line that is kept as it is and holds no secret, saved within the year', () => {
+    const wrong = ADDED_FACTS.filter(
+      ({ text, savedAt }) =>
+        cleanMemoryText(text) !== text ||
+        secretIn(text) !== undefined ||
+        savedAt < YEAR_START ||
+        savedAt >= YEAR_END,
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  test('have no key that an answer of the year has', () => {
+    const answerKeys = new Set(ANSWERS.map(({ key }) => key));
+    expect(ADDED_FACTS.filter(({ key }) => answerKeys.has(key))).toEqual([]);
   });
 });

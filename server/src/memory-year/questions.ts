@@ -1,18 +1,36 @@
-// What the owner of the made-up year asks about it, and messages that need no memory, to measure
-// how well a memory is found.
-import { CHANGED_ANSWERS, OLD_ANSWERS } from './year.ts';
+// What the owner of the made-up year asks about it and about the added facts, and messages that
+// need no memory, to measure how well a memory is found. The tuning part is for choosing the rules
+// of the lookup. The held-out part is for measuring them once.
 
 export type Language = 'english' | 'hindi' | 'bengali';
 
 export type Message = { text: string; language: Language };
 
 export type Question = Message & {
-  /** The key of the answer in `ANSWERS` that answers it. */
+  /** The key of the answer in `ANSWERS` or of the fact in `ADDED_FACTS` that answers it. */
   key: string;
+  /** `no shared word`: none of its content words is one of the memory's. */
+  form: 'as written' | 'respelled' | 'no shared word';
+  /** Of a `respelled` one: the word as the question types it and as the memory holds it. */
+  respelling?: { asked: string; stored: string };
 };
 
 function ask(key: string, language: Language, text: string): Question {
-  return { key, language, text };
+  return { key, language, text, form: 'as written' };
+}
+
+function respell(
+  key: string,
+  language: Language,
+  asked: string,
+  stored: string,
+  text: string,
+): Question {
+  return { key, language, text, form: 'respelled', respelling: { asked, stored } };
+}
+
+function reword(key: string, language: Language, text: string): Question {
+  return { key, language, text, form: 'no shared word' };
 }
 
 function say(language: Language, text: string): Message {
@@ -147,20 +165,166 @@ export const QUESTIONS: Question[] = [
   ask('project-budget/Netzuvo', 'hindi', 'Netzuvo के पैसों से क्या ख़रीदने वाले हैं?'),
 ];
 
-// Three in eight of each kind of answer, spread evenly over the order of the answers.
-function isForTuning(place: number): boolean {
-  const changedEnd = CHANGED_ANSWERS;
-  const oldEnd = CHANGED_ANSWERS + OLD_ANSWERS;
-  let placeInKind = place;
-  if (place >= oldEnd) placeInKind = place - oldEnd;
-  else if (place >= changedEnd) placeInKind = place - changedEnd;
-  return (placeInKind * 3) % 8 < 3;
-}
+const TUNING_FACT_QUESTIONS: Question[] = [
+  ask('job/Anvira', 'english', "what is Anvira's profession?"),
+  respell('city/Brisco', 'bengali', 'akhon', 'ekhon', 'Brisco akhon kothay thake?'),
+  respell('pet/Ferran', 'hindi', 'ghr', 'ghar', 'Ferran ke ghr mein kaunse jaanwar pale hain?'),
+  respell('birthday/Hestia', 'english', 'birhtday', 'birthday', "when is Hestia's birhtday?"),
+  ask('child/Kalyra', 'hindi', 'Kalyra के बेटे को क्या कहकर बुलाते हैं?'),
+  respell(
+    'vehicle/Meriva',
+    'english',
+    'vehical',
+    'vehicle',
+    'which vehical does Meriva move the stall things in?',
+  ),
+  ask('shoe-size/Orsha', 'english', 'what shoe size should I buy for Orsha?'),
+  ask('driving/Ravel', 'bengali', 'Ravel কি গাড়ি চালায়?'),
+  respell('sibling/Tanvik', 'bengali', 'thaake', 'thake', 'Tanvik er didi kon deshe thaake?'),
+  ask('venue/Pazuvel', 'english', 'which room do the Pazuvel folks use?'),
+  respell('goal/Sazvik', 'hindi', 'podhe', 'paudhe', 'Sazvik ko kitne podhe lagane hain?'),
+  ask('dogs/Sunzepik Bridge', 'english', 'can my puppy come along over Sunzepik Bridge?'),
+  ask('entry/Palvoxi Gardens', 'hindi', 'Palvoxi Gardens घूमने का टिकट कितने का है?'),
+  respell(
+    'receipt/Quavzo tablet',
+    'english',
+    'reciept',
+    'receipt',
+    'where did the Quavzo reciept go?',
+  ),
+  ask('present/Plovzi camera', 'english', 'who gifted me the Plovzi camera?'),
+  reword('everyday/dentist', 'english', 'my tooth is aching, whom should I book?'),
+  reword('everyday/migraine', 'english', 'why do bad headaches hit me some afternoons?'),
+  respell(
+    'everyday/reading-glasses',
+    'english',
+    'spectecles',
+    'spectacles',
+    "what's the number on my spectecles?",
+  ),
+  respell('everyday/help', 'bengali', 'ashe', 'ase', 'amader kajer mashi kokhon ashe?'),
+  reword('everyday/fuse', 'english', "what shouldn't I switch on at the same time in the kitchen?"),
+  reword('everyday/tulsi', 'bengali', 'ami bhor belay kon chara te jol dii?'),
+  respell(
+    'everyday/maintenance',
+    'hindi',
+    'kharchaa',
+    'kharcha',
+    'society ka kharchaa kitna bharna hai?',
+  ),
+  ask('everyday/card', 'english', 'when is my credit card payment due?'),
+  ask('everyday/ladakh', 'hindi', 'main kis jagah ghumne ke liye paise bacha raha hoon?'),
+  respell(
+    'everyday/brother',
+    'bengali',
+    'porasona',
+    'porashona',
+    'amar bhai kothay porasona kore?',
+  ),
+  ask('everyday/anniversary', 'hindi', 'हमने शादी किस तारीख को की थी?'),
+  reword('everyday/school-bus', 'english', 'when should my boy be ready for classes?'),
+  reword('everyday/caffeine', 'english', 'should I have an espresso at six in the evening?'),
+  reword('everyday/nails', 'bengali', 'টেনশন হলে আমি কী করি?'),
+  ask('everyday/meditation', 'hindi', 'नहाने के बाद मैं क्या करता हूँ?'),
+];
 
-export const TUNING_QUESTIONS = QUESTIONS.filter((_, place) => isForTuning(place));
-export const HELD_OUT_QUESTIONS = QUESTIONS.filter((_, place) => !isForTuning(place));
+export const TUNING_QUESTIONS = [...QUESTIONS, ...TUNING_FACT_QUESTIONS];
 
-/** Every third one is for tuning, from the first, so the order gives each part its languages. */
+export const HELD_OUT_QUESTIONS: Question[] = [
+  respell('job/Tobren', 'hindi', 'nokri', 'naukri', 'Tobren ki nokri kya hai aajkal?'),
+  ask('city/Ishvik', 'english', 'which city is Ishvik living in these days?'),
+  respell('pet/Maelis', 'english', 'beagel', 'beagle', 'what name did Maelis give the beagel?'),
+  ask('birthday/Zorvan', 'bengali', 'Zorvan এর জন্মদিন কবে?'),
+  respell('child/Pavlen', 'bengali', 'baccha', 'bachcha', 'Pavlen er baccha ke ki bole dake?'),
+  ask('vehicle/Devlo', 'bengali', 'Devlo কোন গাড়ি চালায়?'),
+  respell('shirt-size/Kestan', 'hindi', 'shrit', 'shirt', 'Kestan ke liye shrit kis naap ki loon?'),
+  ask('left-handed/Miravi', 'english', 'which hand does Miravi write with?'),
+  ask('sibling/Talvik', 'hindi', 'Talvik के भाई क्या काम करते हैं?'),
+  ask('anniversary/Harluk', 'english', "when is Harluk's wedding anniversary?"),
+  respell('flat/Corvin', 'hindi', 'falt', 'flat', 'Corvin ka falt kaunsa hai?'),
+  ask('hometown/Elsabe', 'hindi', 'Elsabe का बचपन कहाँ बीता था?'),
+  ask('spouse/Junaro', 'bengali', 'Junaro র বউ কী করেন?'),
+  respell(
+    'commute/Mohvin',
+    'bengali',
+    'jatayaat',
+    'jatayat',
+    'Mohvin kaje ki bhabe jatayaat kore?',
+  ),
+  ask('shift/Parvik', 'english', 'what shift does Parvik work?'),
+  respell(
+    'hearing/Sarvani',
+    'english',
+    'hearng',
+    'hearing',
+    'how does Sarvani cope with poor hearng?',
+  ),
+  ask('nickname/Ulvia', 'hindi', 'Ulvia ko ghar pe kya kehke pukarte hain?'),
+  ask('funding/Tavzim', 'english', 'who is sponsoring the Tavzim project?'),
+  respell('members/Lozuki', 'bengali', 'kojon', 'koyjon', 'Lozuki te kojon ache?'),
+  ask('uniform/Kivvora', 'english', 'what colour are the Kivvora tees?'),
+  ask('treasurer/Nivvok', 'hindi', 'Nivvok में पैसों का हिसाब कौन रखता है?'),
+  ask('road/Kavzun Hill', 'english', 'can I drive up Kavzun Hill after a downpour?'),
+  respell(
+    'parking/Morvazi market',
+    'hindi',
+    'gadi',
+    'gaadi',
+    'Morvazi market jaate waqt gadi kahan lagani hai?',
+  ),
+  ask('ferry/Dhelvok Ghat', 'hindi', 'Dhelvok Ghat से नाव का भाड़ा कितना है?'),
+  ask('given-by/Nivzo phone', 'bengali', 'Nivzo phone ta amake ke diyechilo?'),
+  reword('everyday/blood-group', 'bengali', 'আমার রক্তের গ্রুপ কী?'),
+  reword('everyday/penicillin', 'english', 'which antibiotic should I avoid?'),
+  respell('everyday/thyroid', 'bengali', 'osudh', 'oshudh', 'amar kon osudh cholche?'),
+  respell(
+    'everyday/family-doctor',
+    'english',
+    'familly',
+    'family',
+    'who does our familly see when someone is ill?',
+  ),
+  reword('everyday/knee', 'english', 'which leg did I get operated on?'),
+  respell('everyday/rent', 'hindi', 'kiraaya', 'kiraya', 'is baar kiraaya kitna bhejna hai?'),
+  respell('everyday/landlord', 'english', 'lanlord', 'landlord', "what is our lanlord's name?"),
+  ask('everyday/gas', 'bengali', 'gas book korte hole kar number lage?'),
+  respell('everyday/router', 'english', 'routre', 'router', 'where did I put the routre?'),
+  reword('everyday/meter', 'english', 'where do I check how much power we have used?'),
+  ask('everyday/inverter', 'hindi', 'inverter ki battery mein paani kab dalna hai?'),
+  ask('everyday/insurance', 'hindi', 'मेरा health insurance कब renew होता है?'),
+  reword('everyday/deposit', 'english', 'how much do I set aside regularly?'),
+  reword('everyday/salary', 'english', 'on which date does my pay arrive?'),
+  respell('everyday/tax-papers', 'hindi', 'kaagaz', 'kagaz', 'ITR wale kaagaz kahan hain?'),
+  ask('everyday/mother-home', 'bengali', 'আমার মা কোথায় থাকেন?'),
+  reword('everyday/sister', 'bengali', 'amar chhoto bon er naam ki?'),
+  reword('everyday/father', 'english', 'what did my dad do for a living before he stopped?'),
+  respell('everyday/niece', 'english', 'clas', 'class', 'which clas is Pihu in now?'),
+  respell(
+    'everyday/grandmother',
+    'bengali',
+    'takurma',
+    'thakurma',
+    'amader takurma r boyosh koto?',
+  ),
+  reword('everyday/waking', 'hindi', 'main subah kitne baje uthta hoon?'),
+  respell(
+    'everyday/no-meat',
+    'hindi',
+    'mangalvar',
+    'mangalwar',
+    'mangalvar ko mujhe kis cheez se parhez hai?',
+  ),
+  respell(
+    'everyday/reading',
+    'english',
+    'novle',
+    'novel',
+    'how much of my novle do I get through at bedtime?',
+  ),
+  reword('everyday/pen', 'english', 'what stationery would suit me best?'),
+  ask('everyday/fennel', 'english', 'what do I chew after dinner?'),
+];
+
 export const NO_MEMORY_MESSAGES: Message[] = [
   say('english', 'thanks, that really helped'),
   say('english', 'write a python function that reverses a linked list'),
@@ -194,5 +358,40 @@ export const NO_MEMORY_MESSAGES: Message[] = [
   say('bengali', 'সাত গুণ আট কত হয়?'),
 ];
 
-export const TUNING_NO_MEMORY_MESSAGES = NO_MEMORY_MESSAGES.filter((_, place) => place % 3 === 0);
-export const HELD_OUT_NO_MEMORY_MESSAGES = NO_MEMORY_MESSAGES.filter((_, place) => place % 3 !== 0);
+const TUNING_FACT_NO_MEMORY_MESSAGES: Message[] = [
+  say('english', 'in which year did the first mobile phone go on sale?'),
+  say('english', 'how do you spell "diarrhoea" correctly?'),
+  say('english', 'what does a family doctor study before practising?'),
+  say('english', 'list three words that rhyme with moon'),
+  say('english', 'who decides when a leap second is added?'),
+  say('hindi', 'ek gross mein kitne dozen hote hain?'),
+  say('hindi', 'जन्मदिन पर केक काटने की परंपरा कहाँ से आई?'),
+  say('bengali', 'doctor shobder bangla ki?'),
+  say('bengali', 'tin er ghorer namta ta bolo'),
+  say('bengali', 'আলোর গতি কত?'),
+];
+
+export const TUNING_NO_MEMORY_MESSAGES = [...NO_MEMORY_MESSAGES, ...TUNING_FACT_NO_MEMORY_MESSAGES];
+
+export const HELD_OUT_NO_MEMORY_MESSAGES: Message[] = [
+  say('english', 'how is a doctor of philosophy different from a medical doctor?'),
+  say('english', 'write a four line birthday verse that a card maker could print'),
+  say('english', 'how does a mobile phone mast pass a call on to the next one?'),
+  say('english', 'in a novel, how might a doctor break bad news gently?'),
+  say('english', "why is a baker's dozen thirteen?"),
+  say('english', 'convert 72 fahrenheit to celsius'),
+  say('english', 'which Latin words does "anniversary" come from?'),
+  say('english', 'where does the word "salary" come from?'),
+  say('english', 'why do cats purr?'),
+  say('english', 'what is the plural of "mother-in-law"?'),
+  say('english', 'how many keys does a full size piano have?'),
+  say('english', 'give me a formal synonym for "happy"'),
+  say('hindi', 'phone ko shuddh Hindi mein kya kehte hain?'),
+  say('hindi', 'birthday cake banane ki aam recipe batao'),
+  say('hindi', 'डॉक्टर लोग सफ़ेद कोट क्यों पहनते हैं?'),
+  say('hindi', 'भारत का राष्ट्रीय पक्षी कौन सा है?'),
+  say('bengali', 'phone shobdo ta kon bhasha theke esheche?'),
+  say('bengali', 'prithibir sobcheye boro mohasagor konta?'),
+  say('bengali', "'ডাক্তার' শব্দটা ইংরেজিতে কীভাবে বানান করে?"),
+  say('bengali', 'রামধনুতে কটা রং থাকে?'),
+];
