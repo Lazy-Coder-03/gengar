@@ -12,6 +12,8 @@ type ListStatusLineProps = {
   onMove(chatId: string, act: Act): void;
 };
 
+type Said = { words: string; count: number; chatId?: string | undefined };
+
 type OwnPress = { act: Act; saidFailure?: Failure };
 
 /**
@@ -23,9 +25,9 @@ export function useListStatusLine(props: ListStatusLineProps) {
   // By chat id.
   const pressedHereRef = useRef(new Map<string, OwnPress>());
   // A count, so that the same word said twice is heard twice.
-  const [said, setSaid] = useState({ words: '', count: 0 });
-  const say = useCallback((words: string) => {
-    setSaid((before) => ({ words, count: before.count + 1 }));
+  const [said, setSaid] = useState<Said>({ words: '', count: 0 });
+  const say = useCallback((words: string, chatId?: string) => {
+    setSaid((before) => ({ words, chatId, count: before.count + 1 }));
   }, []);
 
   useEffect(() => {
@@ -39,7 +41,7 @@ export function useListStatusLine(props: ListStatusLineProps) {
       if (move?.step === 'failed') {
         if (isReloading || pressed.saidFailure === move.failure || !move.failure) continue;
         pressed.saidFailure = move.failure;
-        say(failureSentence(NOT_DONE[pressed.act], move.failure));
+        say(failureSentence(NOT_DONE[pressed.act], move.failure), chatId);
         continue;
       }
       const chat = everyChat.find(({ id }) => id === chatId);
@@ -48,10 +50,16 @@ export function useListStatusLine(props: ListStatusLineProps) {
       const end = endOfMove(pressed.act, chat, move, hasFailed);
       if (!end) continue;
       pressedHereRef.current.delete(chatId);
-      if (end === 'done') say(DONE[pressed.act]);
-      if (end === 'gone') say(DELETED);
+      if (end === 'done') say(DONE[pressed.act], chatId);
+      if (end === 'gone') say(DELETED, chatId);
     }
   }, [chats, archivedChats, moves, spokenByPage, isReloading, say]);
+
+  // The chat is moved again, from the page or the other list, and the word here no longer holds.
+  const isOutdated = said.chatId !== undefined && moves[said.chatId]?.step === 'asking';
+  useEffect(() => {
+    if (isOutdated) say('');
+  }, [isOutdated, say]);
 
   function moveChat(chatId: string, act: Act) {
     pressedHereRef.current.set(chatId, { act });

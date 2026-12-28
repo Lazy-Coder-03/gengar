@@ -354,3 +354,47 @@ test("a forgotten chat's press says nothing", () => {
   act(() => result.current.forget('6'));
   expect([...result.current.begunInList]).toEqual(['7']);
 });
+
+test('a failure of another chat waits for a free line and is said once', () => {
+  const kite: ChatSummary = {
+    id: '5',
+    title: 'Build a kite',
+    firstWords: '',
+    beganWithFilesAlone: false,
+    hasRunningReply: false,
+    createdAt: '2026-12-24T09:00:00Z',
+    archivedAt: null,
+  };
+  const list = {
+    status: 'loaded' as const,
+    chats: [kite],
+    archivedChats: [] as ChatSummary[],
+    moves: { 5: { act: 'archive', step: 'asking' } } as Record<string, Move>,
+    refreshFailed: false,
+    listsRead: 1,
+    reload: vi.fn(),
+    archive: vi.fn(),
+    putBack: vi.fn(),
+    markDeleted: vi.fn(),
+    settleMoves: vi.fn(),
+    settleMove: vi.fn(),
+    releaseFailedMove: vi.fn(),
+  };
+  const say = vi.fn();
+  const { result, rerender } = renderHook(
+    ({ list, words }) => useMovesUnderWay('4', list, { words, say }, false),
+    { initialProps: { list, words: '' } },
+  );
+  act(() => result.current.pressInList('5', 'archive'));
+  act(() => result.current.takeOverFromList());
+  say.mockClear();
+
+  const failed: Move = { act: 'archive', step: 'failed', failure: { kind: 'no-connection' } };
+  const after = { ...list, moves: { 5: failed } };
+  rerender({ list: after, words: 'Replying' });
+  expect(say).not.toHaveBeenCalled();
+  rerender({ list: after, words: '' });
+  rerender({ list: { ...after }, words: 'Reply finished' });
+  rerender({ list: { ...after }, words: '' });
+  expect(say.mock.calls).toEqual([['Build a kite: Not archived: no connection to the server.']]);
+});

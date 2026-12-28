@@ -1,4 +1,5 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { chatName } from './chat-name.ts';
 import type { Act, Move, useLoadedChats } from './loaded-chats.ts';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary, Failure, Notice } from './types.ts';
@@ -28,6 +29,8 @@ type Press = {
   pressedLabel?: string; // of the notice's button; a press in the chat's menu has none
   retriedFailure?: Failure; // the one that Try again was pressed under
   showedRing: boolean;
+  wasInList?: boolean; // in a drawer that closed before the answer
+  saidFailure?: Failure; // the one already told while another chat is open
 };
 
 /**
@@ -57,6 +60,11 @@ export function useMovesUnderWay(
       if (moves[id]?.step === 'failed') failedPresses.current.add(pressed);
       const hasFailed = failedPresses.current.has(pressed);
       const end = endOfMove(pressed.act, listed, moves[id], hasFailed);
+      // The open chat has its notice. Another one has only this line, which says its name.
+      if (id !== chatId && pressed.wasInList && listed && words === '') {
+        const outcome = outcomeInWords(pressed, end, moves[id]);
+        if (outcome) say(`${chatName(listed)}: ${outcome}`);
+      }
       // A chat that was put back goes to the main list. An archived one keeps its place for now.
       const settles = end === 'done' && pressed.act === 'put-back' && moves[id] !== undefined;
       if (!end) continue;
@@ -109,7 +117,9 @@ export function useMovesUnderWay(
     const takenOver = new Map<string, Press>();
     for (const chatId of begunInList) {
       const move = moves[chatId];
-      if (move?.step === 'asking') takenOver.set(chatId, { act: move.act, showedRing: false });
+      if (move?.step === 'asking') {
+        takenOver.set(chatId, { act: move.act, showedRing: false, wasInList: true });
+      }
     }
     setUnderWay((before) => new Map([...before, ...takenOver]));
     setBegunInList(new Set());
@@ -122,6 +132,15 @@ export function useMovesUnderWay(
   }, []);
 
   return { underWay, begunInList, press, pressInList, takeOverFromList, forget };
+}
+
+/** What the page says of a press that was made in the list. It says each failure once. */
+function outcomeInWords(pressed: Press, end: ReturnType<typeof endOfMove>, move?: Move) {
+  if (end === 'done') return DONE[pressed.act];
+  if (end === 'gone') return DELETED;
+  if (move?.step !== 'failed' || !move.failure || move.failure === pressed.saidFailure) return;
+  pressed.saidFailure = move.failure;
+  return failureSentence(NOT_DONE[pressed.act], move.failure);
 }
 
 /** Says and does what the end of a press in the open chat asks for. */
