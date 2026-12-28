@@ -1,8 +1,5 @@
-import type { ChatMessage, Choice, ContextUse, Effort, Model } from './types.ts';
-
-// The server's names may change before the page does, so a name outside these counts as not known.
-const KNOWN_MODELS: Model[] = ['sonnet', 'opus', 'haiku', 'fable'];
-const KNOWN_EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+import { knownChoice, MODELS } from './model-choice.ts';
+import type { ChatMessage, Choice, ContextUse, Model } from './types.ts';
 
 export type ChatFigures = {
   lastAsked: Choice | undefined; // of the newest reply, whatever became of it
@@ -24,7 +21,7 @@ export function chatFiguresFrom(messages: ChatMessage[]): ChatFigures {
   const newestReply = replies.at(-1);
   const newestWithUse = sinceClear.findLast(({ contextUse }) => contextUse);
   return {
-    lastAsked: newestReply && choiceOf(newestReply),
+    lastAsked: newestReply && knownChoice(newestReply.model, newestReply.effort),
     heldModel: heldModelOf(sinceClear),
     contextUse: newestWithUse?.contextUse ?? undefined,
     holdsNothing: sinceClear.length === 0,
@@ -35,18 +32,12 @@ export function chatFiguresFrom(messages: ChatMessage[]): ChatFigures {
   };
 }
 
-function choiceOf({ model, effort }: ChatMessage): Choice | undefined {
-  if (!model || !KNOWN_MODELS.includes(model)) return undefined;
-  if (!effort || !KNOWN_EFFORTS.includes(effort)) return undefined;
-  return { model, effort };
-}
-
 // A reply has a cost once its model has read the chat. One that runs is reading it now.
 function heldModelOf(sinceClear: ChatMessage[]): Model | undefined {
   const running = sinceClear.find(({ status }) => status === 'running');
   const holder = running ?? sinceClear.findLast(hasCost);
   const model = holder?.model;
-  if (!model || !KNOWN_MODELS.includes(model)) return undefined;
+  if (!model || !MODELS.includes(model)) return undefined;
   return model;
 }
 

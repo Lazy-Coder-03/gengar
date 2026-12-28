@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createDrafts, joinDrafts, withoutArrived } from './drafts.ts';
+import { createDrafts, joinDrafts, withoutArrived, withoutChoice } from './drafts.ts';
 
 beforeEach(() => {
   localStorage.clear();
@@ -87,6 +87,70 @@ test.each([
 ])('parts that do not make up the text are left out: %j', (stored) => {
   localStorage.setItem('gengar.draft.7', JSON.stringify({ text: 'Pie?\nRice?', parts: stored }));
   expect(createDrafts().read('7')).toEqual({ text: 'Pie?\nRice?' });
+});
+
+const opus = { model: 'opus', effort: 'high' } as const;
+
+test('keeps the choice of a tried text and of a first send', () => {
+  const drafts = createDrafts();
+  const part = {
+    text: 'Rice?',
+    sendId: 'send-2',
+    choice: { model: 'haiku', effort: 'low' },
+  } as const;
+  const tried = { text: 'Leeks?', sendId: 'send-1', choice: opus };
+  drafts.write('7', tried);
+  drafts.write('8', { text: 'Rice?\nPie?', parts: [part, { text: 'Pie?' }] });
+  drafts.keepMadeChat('9', tried);
+  expect(createDrafts().read('7')).toEqual(tried);
+  expect(createDrafts().read('8').parts).toEqual([part, { text: 'Pie?' }]);
+  expect(createDrafts().textsTriedIn('9')).toEqual([tried]);
+
+  drafts.forgetTriedText('send-1');
+  expect(localStorage.getItem('gengar.firstSends')).not.toContain('opus');
+});
+
+test.each([
+  'opus',
+  null,
+  {},
+  { model: 'opus' },
+  { effort: 'high' },
+  { model: 'gpt', effort: 'high' },
+  { model: 'opus', effort: 'most' },
+  { model: ['opus'], effort: 'high' },
+])('a choice outside the lists is dropped: %j', (choice) => {
+  const tried = { text: 'Leeks?', sendId: 'send-1' };
+  localStorage.setItem('gengar.draft.7', JSON.stringify({ ...tried, choice }));
+  localStorage.setItem('gengar.firstSends', JSON.stringify([{ ...tried, chatId: '9', choice }]));
+  expect(createDrafts().read('7')).toEqual(tried);
+  expect(createDrafts().textsTriedIn('9')).toEqual([tried]);
+});
+
+test('a choice without the id of a tried text is dropped', () => {
+  const stored = { text: 'Leeks?', sendId: 'a b', choice: opus };
+  localStorage.setItem('gengar.draft.7', JSON.stringify(stored));
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?' });
+});
+
+test('the choice goes with its text into a joined draft and out of it', () => {
+  const leeks = { text: 'Leeks?', sendId: 'send-1', choice: opus };
+  const both = joinDrafts({ text: 'Rice?' }, leeks);
+  expect(both.parts).toEqual([{ text: 'Rice?' }, leeks]);
+  expect(joinDrafts(joinDrafts(leeks, { text: 'Rice?' }), leeks).parts).toContainEqual(leeks);
+  const three = joinDrafts({ text: 'Pie?', sendId: 'send-3' }, both);
+  expect(withoutArrived(three, new Set(['send-3'])).parts).toEqual(both.parts);
+});
+
+test('only the refused message loses its choice, also as a part', () => {
+  const leeks = { text: 'Leeks?', sendId: 'send-1', choice: opus };
+  const rice = { text: 'Rice?', sendId: 'send-2', choice: opus };
+  const refused = { text: 'Leeks?', sendId: 'send-1' };
+  expect(withoutChoice(leeks, 'send-1')).toEqual(refused);
+  expect(withoutChoice(rice, 'send-1')).toEqual(rice);
+  const both = { ...joinDrafts(rice, leeks), sendId: 'send-3', choice: opus, chatId: '9' };
+  expect(withoutChoice(both, 'send-1')).toEqual({ ...both, parts: [rice, refused] });
+  expect(withoutChoice(both, 'send-3')).toEqual({ ...both, choice: undefined });
 });
 
 test('two drafts are joined, each as a part', () => {

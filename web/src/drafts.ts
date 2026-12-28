@@ -1,5 +1,6 @@
 import { isChatId } from './chat-address.ts';
-import type { Draft, DraftPart, Drafts, TriedText } from './types.ts';
+import { knownChoice } from './model-choice.ts';
+import type { Choice, Draft, DraftPart, Drafts, TriedText } from './types.ts';
 
 const FIRST_SENDS = 'gengar.firstSends';
 const MOST_FIRST_SENDS = 20;
@@ -8,7 +9,7 @@ const MOST_FIRST_SENDS = 20;
 const STORAGE_MARK = 'gengar.storage';
 
 // A message tried in a chat made for it. Its text is dropped once it is known to have arrived.
-type FirstSend = { sendId: string; chatId: string; text?: string };
+type FirstSend = { sendId: string; chatId: string; text?: string; choice?: Choice };
 
 /** Keeps the text not sent yet on the device, one for each chat and one for the new chat. */
 export function createDrafts(): Drafts {
@@ -74,9 +75,9 @@ export function createDrafts(): Drafts {
       return () => window.removeEventListener('storage', handleStorage);
     },
 
-    keepMadeChat(chatId, { text, sendId }) {
+    keepMadeChat(chatId, { text, sendId, choice }) {
       const others = readFirstSends().filter((send) => send.sendId !== sendId);
-      writeFirstSends([...others, { sendId, chatId, text }].slice(-MOST_FIRST_SENDS));
+      writeFirstSends([...others, { sendId, chatId, text, choice }].slice(-MOST_FIRST_SENDS));
     },
 
     madeChat(sendId) {
@@ -87,7 +88,7 @@ export function createDrafts(): Drafts {
       const texts: TriedText[] = [];
       for (const send of readFirstSends()) {
         if (send.chatId !== chatId || send.text === undefined) continue;
-        texts.push({ text: send.text, sendId: send.sendId });
+        texts.push({ text: send.text, sendId: send.sendId, choice: send.choice });
       }
       return texts;
     },
@@ -97,6 +98,7 @@ export function createDrafts(): Drafts {
       const settled = sends.find((send) => send.sendId === sendId);
       if (settled?.text === undefined) return;
       delete settled.text;
+      delete settled.choice;
       writeFirstSends(sends);
     },
 
@@ -134,10 +136,17 @@ export function withoutArrived(draft: Draft, arrivedSendIds: Set<string | null>)
   return { ...rest, chatId: draft.chatId };
 }
 
+/** For a message that was refused. The draft may be the message itself, or hold it as a part. */
+export function withoutChoice(draft: Draft, sendId: string): Draft {
+  if (draft.sendId === sendId) return { ...draft, choice: undefined };
+  if (!draft.parts) return draft;
+  return { ...draft, parts: draft.parts.map((part) => withoutChoice(part, sendId)) };
+}
+
 /** A joined text that was tried is a message of its own, so it stays one part. */
-function partsToJoin({ text, sendId, parts }: Draft): DraftPart[] {
+function partsToJoin({ text, sendId, choice, parts }: Draft): DraftPart[] {
   if (sendId === undefined && parts) return parts;
-  return [{ text, sendId, parts }];
+  return [{ text, sendId, choice, parts }];
 }
 
 function draftOfParts(parts: DraftPart[]): DraftPart {
@@ -181,16 +190,24 @@ function draftFrom(stored: string | null): Draft {
 }
 
 function draftPartFrom(value: unknown): DraftPart | undefined {
-  const { text, sendId, parts } = (value ?? {}) as Record<string, unknown>;
+  const { text, sendId, choice, parts } = (value ?? {}) as Record<string, unknown>;
   if (typeof text !== 'string') return undefined;
 
   const draft: DraftPart = { text };
   // The server refuses any other id each time, so the text could never be sent with it.
-  if (isSendId(sendId)) draft.sendId = sendId;
+  if (isSendId(sendId)) {
+    draft.sendId = sendId;
+    draft.choice = choiceFrom(choice);
+  }
   const usable = Array.isArray(parts) ? parts.map(draftPartFrom).filter((part) => !!part) : [];
   // One part is no joined text, and other parts say nothing about this text.
   if (usable.length > 1 && textOf(usable) === text) draft.parts = usable;
   return draft;
+}
+
+function choiceFrom(value: unknown): Choice | undefined {
+  const { model, effort } = (value ?? {}) as Record<string, unknown>;
+  return knownChoice(model, effort);
 }
 
 function firstSendsFrom(stored: string | null): FirstSend[] {
@@ -200,7 +217,8 @@ function firstSendsFrom(stored: string | null): FirstSend[] {
   for (const send of sends) {
     if (!isSendId(send?.sendId) || !isChatId(send.chatId)) continue;
     const { sendId, chatId, text } = send;
-    usable.push(typeof text === 'string' ? { sendId, chatId, text } : { sendId, chatId });
+    const choice = choiceFrom(send.choice);
+    usable.push(typeof text === 'string' ? { sendId, chatId, text, choice } : { sendId, chatId });
   }
   return usable;
 }

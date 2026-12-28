@@ -19,10 +19,12 @@ export function createApi(): Api {
     compactChat: (chatId) =>
       ask('POST', `/api/chats/${chatId}/compact`, (text) => promised(text, 'replyId')),
     readCredit: () => ask('GET', '/api/credit', creditFrom),
-    sendMessage: (chatId, text, sendId) =>
+    sendMessage: (chatId, text, sendId, { model, effort }) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
         text,
         sendId,
+        model,
+        effort,
       }),
     stopReply: (replyId) => ask('POST', `/api/replies/${replyId}/stop`, () => undefined),
     decideCommand: (commandId, decision) =>
