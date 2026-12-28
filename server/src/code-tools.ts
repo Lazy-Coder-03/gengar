@@ -111,10 +111,14 @@ export function createCodeTools({
       const found = await read({ folder, copiesDirectory });
       if ('refusal' in found) return errorResult(found.refusal);
 
+      // From `textOf`, so that the names in this line pass the same checks as in every other result.
       const [openLine = ''] = textOf('open', opened, CODE_RESULT_CHARACTERS, place).split('\n');
-      const lines = [openLine.replace('`open`', `\`${toolName}\``)];
-      if (found.leftOut !== '') lines.push(`Not everything is given: ${found.leftOut}`);
-      return textResult([...lines, found.text].join('\n'));
+      const firstLine = openLine.replace('`open`', `\`${toolName}\``);
+      // Always there, or the name of a file could stand in its place and pass for it.
+      const { leftOut } = found;
+      const secondLine =
+        leftOut === '' ? 'Everything is given.' : `Not everything is given: ${leftOut}`;
+      return textResult([firstLine, secondLine, found.text].join('\n'));
     });
   }
 
