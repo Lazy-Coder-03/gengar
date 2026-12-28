@@ -1,0 +1,68 @@
+.model-sheet-label {
+  margin: 0;
+  padding: var(--space-8) var(--space-12) var(--space-4);
+  color: var(--color-text-muted);
+}
+
+/* The options of a group share a row, and wrap when text is large. */
+.model-sheet-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: 0 var(--space-4);
+}
+
+.model-sheet-option {
+  flex: 1 1 auto;
+  min-width: 44px;
+  min-height: 48px;
+  /* The head stays over what scrolls, so a focused option stops below it, also where large text
+     puts the heading on two lines. */
+  scroll-margin-top: calc(3rem + var(--space-16));
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-text);
+  font: var(--font-body);
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* The line tells the chosen option apart: the fill alone would not. */
+.model-sheet-option[aria-checked="true"] {
+  border: 1px solid var(--color-edge);
+  background: var(--color-selected);
+  font-weight: 500;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .model-sheet-option:hover {
+    background: var(--color-selected);
+  }
+}
+
+.model-sheet-option:active {
+  background: var(--color-line);
+}
+
+@media (min-width: 900px) {
+  @supports (anchor-name: --model-control) {
+    .ledge-controls-model[aria-expanded="true"] {
+      anchor-name: --model-control;
+    }
+
+    /* A panel that loses its anchor jumps away while it fades, so the name goes at the end. */
+    .ledge-controls-model[aria-expanded="false"] {
+      transition:
+        background-color var(--motion-instant),
+        anchor-name var(--motion-exit) allow-discrete;
+      transition-timing-function: linear, step-end;
+    }
+
+    .model-sheet {
+      position-anchor: --model-control;
+    }
+  }
+}

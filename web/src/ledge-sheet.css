@@ -1,0 +1,203 @@
+/* What the sheets of the message box share. Each one's own stylesheet names the control it stands
+   above from 900 px. */
+
+/* A sheet at the bottom edge, within reach of a thumb. It leaves faster than it arrives. It has no
+   padding above, so that nothing scrolls past over its head. */
+.ledge-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: calc(100% - var(--space-48));
+  margin: 0;
+  padding: 0 calc(var(--space-8) + env(safe-area-inset-right))
+    calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)))
+    calc(var(--space-8) + env(safe-area-inset-left));
+  overflow-y: auto;
+  border-width: 1px 0 0;
+  border-radius: var(--radius-0);
+  font: var(--font-body);
+  transform: translateY(100%);
+  transition:
+    transform var(--motion-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.ledge-sheet[open] {
+  transform: translateY(0);
+  transition:
+    transform var(--motion-transition),
+    overlay var(--motion-transition) allow-discrete,
+    display var(--motion-transition) allow-discrete;
+}
+
+.ledge-sheet::backdrop {
+  opacity: 0;
+  transition:
+    opacity var(--motion-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.ledge-sheet[open]::backdrop {
+  opacity: 1;
+  transition:
+    opacity var(--motion-transition),
+    overlay var(--motion-transition) allow-discrete,
+    display var(--motion-transition) allow-discrete;
+}
+
+@starting-style {
+  .ledge-sheet[open] {
+    transform: translateY(100%);
+  }
+
+  .ledge-sheet[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.ledge-sheet-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8) 0 0 var(--space-12);
+  background: var(--color-surface);
+}
+
+.ledge-sheet-heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: var(--font-body);
+  font-weight: 700;
+}
+
+.ledge-sheet-close {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .ledge-sheet-close:hover {
+    background: var(--color-selected);
+  }
+}
+
+.ledge-sheet-close:active {
+  background: var(--color-line);
+}
+
+/* A panel above its control, or in the middle where the browser cannot place it there. */
+@media (min-width: 900px) {
+  .ledge-sheet {
+    inset: 0;
+    width: 24rem;
+    margin: auto;
+    padding: 0 var(--space-8) var(--space-12);
+    border-width: 1px;
+    border-radius: var(--radius-8);
+    opacity: 0;
+    transform: none;
+    transition:
+      opacity var(--motion-exit),
+      overlay var(--motion-exit) allow-discrete,
+      display var(--motion-exit) allow-discrete;
+  }
+
+  .ledge-sheet[open] {
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      opacity var(--motion-feedback),
+      transform var(--motion-feedback),
+      overlay var(--motion-feedback) allow-discrete,
+      display var(--motion-feedback) allow-discrete;
+  }
+
+  .ledge-sheet[open]::backdrop {
+    transition:
+      opacity var(--motion-feedback),
+      overlay var(--motion-feedback) allow-discrete,
+      display var(--motion-feedback) allow-discrete;
+  }
+
+  @starting-style {
+    .ledge-sheet[open] {
+      opacity: 0;
+      transform: translateY(var(--space-8));
+    }
+  }
+
+  @supports (anchor-name: --model-control) {
+    .ledge-sheet {
+      inset: auto auto anchor(top) anchor(left);
+      margin: var(--space-4) 0;
+      position-try-fallbacks:
+        flip-block,
+        flip-inline,
+        flip-block flip-inline,
+        --ledge-sheet-at-the-foot,
+        --ledge-sheet-in-the-middle;
+    }
+
+    /* Over its control, where a low window has room for it neither above nor below. */
+    @position-try --ledge-sheet-at-the-foot {
+      inset: auto auto 0 anchor(left);
+    }
+
+    /* Large text makes it wider than the room on either side of the control. */
+    @position-try --ledge-sheet-in-the-middle {
+      inset: 0;
+      margin: auto;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ledge-sheet {
+    opacity: 0;
+    transform: none;
+    transition:
+      opacity var(--motion-exit),
+      overlay var(--motion-exit) allow-discrete,
+      display var(--motion-exit) allow-discrete;
+  }
+
+  .ledge-sheet[open] {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity var(--motion-transition),
+      overlay var(--motion-transition) allow-discrete,
+      display var(--motion-transition) allow-discrete;
+  }
+
+  .ledge-sheet[open]::backdrop {
+    transition:
+      opacity var(--motion-transition),
+      overlay var(--motion-transition) allow-discrete,
+      display var(--motion-transition) allow-discrete;
+  }
+
+  @starting-style {
+    .ledge-sheet[open] {
+      transform: none;
+      opacity: 0;
+    }
+  }
+}
