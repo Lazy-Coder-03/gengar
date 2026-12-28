@@ -1564,17 +1564,38 @@ function createChatVisit(
     const stored = drafts.read(NEW_CHAT);
     if (stored.chatId === goneChatId) {
       if (holdsNothing(stored)) drafts.clear(NEW_CHAT);
-      else drafts.write(NEW_CHAT, { text: stored.text, files: stored.files });
+      else drafts.write(NEW_CHAT, untiedFromGoneChat(stored));
     }
     if (chatId !== goneChatId) return;
     // A read from before the chat went would lead the page to it.
     cancelLoad();
-    chatId = undefined;
     triedMessages.clear();
     mayMissChange = false;
-    draft = { text: draft.text, files: draft.files };
+    draft = untiedFromGoneChat(draft);
+    chatId = draft.chatId;
+    noteTried();
     change({ text: draft.text });
     if (isOnScreen) latestOptions.current.onMadeChatGone?.(goneChatId);
+  }
+
+  /** What another tab tried in a chat of its own is still known as that message. */
+  function untiedFromGoneChat(kept: Draft): Draft {
+    const [otherChatId] = madeChatsOf(kept);
+    return { ...withoutUnknownSends(kept), chatId: otherChatId };
+  }
+
+  function withoutUnknownSends(part: DraftPart): DraftPart {
+    if (part.sendId !== undefined && drafts.madeChat(part.sendId) !== undefined) return part;
+    const { text, files } = part;
+    if (madeChatsOf(part).length === 0) return { text, files };
+    return { text, files, parts: part.parts?.map(withoutUnknownSends) };
+  }
+
+  /** Two tabs at the new chat can each make one, and a joined text holds the messages of both. */
+  function madeChatsOf({ sendId, parts = [] }: DraftPart): string[] {
+    const madeChatId = sendId === undefined ? undefined : drafts.madeChat(sendId);
+    const chatIdsOfParts = parts.flatMap(madeChatsOf);
+    return madeChatId === undefined ? chatIdsOfParts : [madeChatId, ...chatIdsOfParts];
   }
 
   // The files in the box
@@ -1778,8 +1799,14 @@ function createChatVisit(
       draft = { ...draft, chatId };
       // Another tab may have written a newer message there, and a file may have got there.
       if (sameMessage(stored, draft)) saveDraft(draft);
-      else if (holdsMessage(stored, sendId)) drafts.write(draftKey, { ...stored, chatId });
+      // What it holds beside this message may be on its way to the chat it names. The chat of each
+      // part is known from `drafts.madeChat`.
+      else if (holdsMessage(stored, sendId)) {
+        drafts.write(draftKey, { ...stored, chatId: stored.chatId ?? chatId });
+      }
     }
+    // Read before the chat of this message is noted below.
+    const otherChatIds = new Set(madeChatsOf(sentDraft).filter((id) => id !== chatId));
     // Once a file is removed, only this tells later that the words may have arrived with it.
     if (draftKey === NEW_CHAT || files) {
       drafts.keepMadeChat(chatId, { text, sendId, choice, files });
@@ -1814,6 +1841,22 @@ function createChatVisit(
         await handleConflict(chatId, { text: PART_ARRIVED }, sendId, thisSend);
         return;
       }
+    }
+    for (const otherChatId of otherChatIds) {
+      const read = await api.readChat(otherChatId);
+      if (isSendOver(thisSend)) return;
+      if (!read.ok) {
+        if (isChatGone(read.failure)) continue;
+        if (isFirstTry) forgetChoice(sendId);
+        handleNotSent(read.failure, sendId, chatId);
+        return;
+      }
+      const sendIdsRead = sendIdsOf(read.value);
+      if (withoutArrived(sentDraft, sendIdsRead) === sentDraft) continue;
+      forgetArrived(takeArrived(sendIdsRead));
+      tellMessageArrived();
+      await handleConflict(chatId, { text: PART_ARRIVED }, sendId, thisSend);
+      return;
     }
     const answer = await api.sendMessage(chatId, text, sendId, choice, files ?? []);
     if (isSendOver(thisSend)) return;

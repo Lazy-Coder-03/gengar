@@ -1010,6 +1010,160 @@ test('the made chat known from another tab is used, and left when it is gone', a
   expect(first.chatId).not.toBe(made);
 });
 
+test('a first message without an answer stays with its chat while another tab makes one', async () => {
+  chats.set('7', []);
+  const first = createTab();
+  const second = createTab();
+  await type(first, 'Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  await answer(first, 'create');
+  const hanging = waiting(first, 'send');
+  await step(() => giveAnswer(hanging, noConnection));
+  await step(() => first.goTo('7'));
+  await answer(second, 'create');
+  await answer(second, 'send');
+  await endReplies();
+  // The box of the second chat does not take the words over, so a press there sends nothing.
+  await send(second);
+  await answerAll();
+  await step(() => first.goTo());
+  await answerAll();
+  expect(first.now.text).toBe('Leeks?');
+  await send(first);
+  await answerAll();
+  // The first try gets there after all.
+  reachServer(hanging);
+  expect(storedTexts()).toEqual(['Leeks?', 'Rice?']);
+});
+
+/** The first tab's message got no answer, and the second one's is on its way to a chat of its own. */
+async function openWithTwoMadeChats() {
+  const first = createTab();
+  const second = createTab();
+  await type(first, 'Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await send(second);
+  await answer(first, 'create');
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  await answer(second, 'create');
+  const [firstChatId = ''] = chats.keys();
+  return { first, second, firstChatId, sent: waiting(second, 'send') };
+}
+
+test('a first message whose answer is lost is stored once when two tabs made a chat', async () => {
+  const { second, sent } = await openWithTwoMadeChats();
+  reachServer(sent);
+  await step(() => giveAnswer(sent, noConnection));
+  await endReplies();
+  await send(second);
+  await endReplies();
+  expect(storedTexts()).toEqual(['Rice?']);
+  expect(second.now.text).toBe('Leeks?');
+  await send(second);
+  await answerAll();
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a first message is stored once after a reload when two tabs made a chat', async () => {
+  const { second, sent } = await openWithTwoMadeChats();
+  reachServer(sent);
+  const back = await reload(second);
+  await endReplies();
+  for (let presses = 0; presses < 2; presses += 1) {
+    await send(back);
+    await endReplies();
+  }
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a first message stays known when the chat of the other tab is deleted', async () => {
+  const { first, firstChatId, second, sent } = await openWithTwoMadeChats();
+  chats.delete(firstChatId);
+  await step(() => first.now.retryLoad());
+  for (const request of requests.filter(isWaiting)) {
+    if (request !== sent) await answer(request.tab, request.kind);
+  }
+  await answer(second, 'send');
+  await endReplies();
+  for (const tab of [first, second]) {
+    await send(tab);
+    await endReplies();
+  }
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('two first messages that both lost their answer are each stored once', async () => {
+  const { first, second } = await openWithTwoMadeChats();
+  const [hanging] = requests.filter(({ kind }) => kind === 'send');
+  if (hanging) reachServer(hanging);
+  const sent = waiting(second, 'send');
+  reachServer(sent);
+  await step(() => giveAnswer(sent, noConnection));
+  await endReplies();
+  for (const tab of [second, first, second]) {
+    await send(tab);
+    await endReplies();
+  }
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a tab whose chat is deleted still knows a message of the other tab', async () => {
+  const { first, firstChatId, sent } = await openWithTwoMadeChats();
+  chats.delete(firstChatId);
+  await answer(first, 'read');
+  reachServer(sent);
+  await send(first);
+  await endReplies();
+  await send(first);
+  await endReplies();
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a message inside a joined text that was tried is stored once', async () => {
+  const { first, second, sent } = await openWithTwoMadeChats();
+  reachServer(sent);
+  await step(() => giveAnswer(sent, noConnection));
+  await send(second);
+  await type(first, 'Beans?');
+  // The look at the chats gets no answer, so the joined text comes back and is joined again.
+  for (const read of requests.filter(isWaiting)) await step(() => giveAnswer(read, noConnection));
+  for (let presses = 0; presses < 4; presses += 1) {
+    for (const tab of [second, first]) {
+      await send(tab);
+      await endReplies();
+    }
+  }
+  const lines = storedTexts().flatMap((text) => text.split('\n'));
+  expect(lines.sort()).toEqual(['Beans?', 'Leeks?', 'Rice?']);
+});
+
+test('a message with a file that arrived in its own chat leaves the box', async () => {
+  const first = createTab();
+  const second = createTab();
+  await type(first, 'Leeks?');
+  await send(first);
+  await type(second, 'Rice?');
+  await add(second, 'a.txt');
+  await answer(second, 'upload');
+  await send(second);
+  for (const tab of [first, second]) {
+    await answer(tab, 'create');
+    const sent = waiting(tab, 'send');
+    reachServer(sent);
+    await step(() => giveAnswer(sent, noConnection));
+  }
+  await endReplies();
+  for (const tab of [second, first, second]) {
+    await send(tab);
+    await endReplies();
+  }
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+  for (const tab of [first, second]) expect([tab.now.text, ...rows(tab)]).toEqual(['']);
+});
+
 function waitingCommand(id: string, replyId: string): Command {
   return {
     id,
@@ -1336,7 +1490,7 @@ function holdsLines(text: string, lines: string) {
 }
 
 // Seed 81 fails: a first message typed again in a second new chat can be stored in both (#49).
-const SEEDS = Array.from({ length: 80 }, (_, at) => at + 1);
+const SEEDS = [...Array.from({ length: 80 }, (_, at) => at + 1), 5291];
 
 test.each(SEEDS)(
   'no message is lost, hidden or paid for twice in a random order of events (seed %d)',
