@@ -12,12 +12,13 @@ export type MatchLimits = {
   strengthWeight: number;
 };
 
-// At 0.6 "khaana" is like "khana" (0.63), while "baba" is not like "babar" (0.57). The others are
-// starting values: what the meaning model gives for unrelated texts lies near 0.8.
+// Written by `memory-year/measure.ts`: `docs/research/memory-lookup.md` says how well they do. The
+// likeness and the closeness of a memory that shares no word are fixed there, each with its reason,
+// since the made-up year cannot choose them.
 export const MATCH_LIMITS: MatchLimits = {
   wordLikeness: 0.6,
-  meaningWithWord: 0.8,
-  meaningAlone: 0.86,
-  meaningGap: 0.04,
-  strengthWeight: 0.05,
+  meaningWithWord: 0.85,
+  meaningAlone: 0.87,
+  meaningGap: 0.03,
+  strengthWeight: 0.02,
 };
