@@ -335,6 +335,11 @@ describe('code', () => {
     'door code',
     'gate code',
     'alarm code',
+    'phone unlock code',
+    'SIM PUK',
+    'code for the gate',
+    'code of my old phone',
+    'code to the safe',
     'secret code',
     'gupt code',
     'gopon code',
@@ -358,6 +363,14 @@ describe('code', () => {
     const kind = word.endsWith('passcode') ? 'password' : 'code';
     expect(secretIn(`${word} 4821`)).toBe(kind);
     expect(secretIn(`48219365 ${word}`)).toBe('code');
+  });
+
+  test('is found when its use comes after the word', () => {
+    expectKind('code', ['The code for the gate is 4821', 'The code to our front door is 482193']);
+    expectKind(undefined, [
+      'The code for the bug is 4821',
+      'The code of the phone app has 482 files',
+    ]);
   });
 
   test('has 4 to 8 digits', () => {
@@ -478,7 +491,8 @@ describe('bank', () => {
   });
 
   test('a number beside its word has 9 to 18 digits', () => {
-    expectKind(undefined, ['account 12345678']);
+    expectKind(undefined, ['account 12345678', 'SBI savings 30123456']);
+    expectKind('bank', ['SBI savings 30123456789']);
     expectKind('bank', ['account 1235-12-10-2019', 'account 12-10-2019-1235']);
     expectKind('long_number', ['account 1234567890123456789']);
   });
@@ -521,6 +535,28 @@ describe('id', () => {
     'twelve digits are found beside %s',
     (word) => expect(secretIn(`${word} ${NO_AADHAAR}`)).toBe('id'),
   );
+
+  test.each(['UAN', 'EPF', 'provident fund', 'यूएएन', 'ইউএএন'])(
+    'twelve digits are found beside %s',
+    (word) => {
+      expect(secretIn(`${word} ${NO_AADHAAR}`)).toBe('id');
+      expect(secretIn(`${word} ${NO_AADHAAR.slice(0, -1)}`)).toBeUndefined();
+    },
+  );
+
+  test.each(['Voter ID', 'Voter card number', 'EPIC', 'वोटर', 'मतदाता', 'ভোটার'])(
+    'three letters and seven digits are found beside %s',
+    (word) => {
+      expect(secretIn(`${word} ABC1234567`)).toBe('id');
+      expect(secretIn(`abc 123 4567 ${word}`)).toBe('id');
+      expect(secretIn(`${word} ABC123456`)).toBeUndefined();
+      expect(secretIn(`${word} ABC12345678`)).toBeUndefined();
+    },
+  );
+
+  test('three letters and seven digits need their word within 60 characters', () => {
+    expectKind(undefined, ['Order ABC1234567', `voter ${'a '.repeat(30)} ABC1234567`]);
+  });
 
   test('a PAN is found', () => {
     expectKind('id', [`PAN ${PAN}`, PAN.toLowerCase(), 'ABCPE 1234 F', 'ABCPE – 1234 – F']);
@@ -767,6 +803,8 @@ describe('a text of 100,000 characters is answered in under a second', () => {
     ['an IBAN beginning and a long gap', 'AB1', '-'],
     ['small-letter IBAN beginnings', 'ab12cdefgh '],
     ['PAN beginnings', 'ABCPE1234'],
+    ['voter numbers without their word', 'ABC1234567 '],
+    ['codes for something', 'code for the '],
     ['failing Aadhaar numbers', `${NO_AADHAAR}, `],
     ['short passport numbers', 'passport 00012, '],
     ['marks', '\u0336'],

@@ -45,8 +45,10 @@ const CODE_WORDS = anyWord([
   '[mt]?pin',
   'pin ?code',
   'passcode',
-  '(?:verification|2?fa|auth|authentication|login|access|secret|recovery|backup|reset) code',
+  '(?:verification|2?fa|auth|authentication|login|access|secret|recovery|backup|reset|unlock) code',
+  'puk',
   '(?:door|gate|alarm|gupt|gopon|satyapan|jachai) code',
+  'code (?:for|of|to) (?:(?:the|my|our|your|his|her|their) )?(?:\\S+ )?(?:door|gate|alarm|lock|locker|safe|phone|sim)',
   'ओटीपी',
   'पिन',
   'पिन ?कोड',
@@ -74,6 +76,7 @@ const CARD_CODE_WORDS = anyWord([
 const BANK_WORDS = anyWord([
   'accounts?',
   'acct?',
+  'savings',
   'a/c',
   'bank',
   'iban',
@@ -93,6 +96,19 @@ const BANK_WORDS = anyWord([
 ]);
 
 const AADHAAR_WORDS = anyWord(['aa?dhaa?r', 'uidai', 'आधार', 'আধার']);
+
+const PROVIDENT_FUND_WORDS = anyWord([
+  'uan',
+  'epfo?',
+  'provident fund',
+  'यूएएन',
+  'भविष्य निधि',
+  'ইউএএন',
+  'প্রভিডেন্ট ফান্ড',
+]);
+
+const VOTER_WORDS = anyWord(['voters?', 'epic', 'वोटर', 'मतदाता', 'ভোটার']);
+const VOTER_NUMBER = new RegExp(`(?<![A-Z0-9])[A-Z]{3}${GAP}{0,3}\\d{7}(?![A-Z0-9])`, 'giu');
 
 const SOCIAL_SECURITY_WORDS = anyWord([
   'ssn',
@@ -221,7 +237,7 @@ export function secretIn(text: string): SecretKind | undefined {
 
   if (holdsIban(plain)) return 'bank';
   if (holdsKey(plain) || holdsKey(joined)) return 'key';
-  if (PAN.test(joined)) return 'id';
+  if (PAN.test(joined) || holdsVoterNumber(joined)) return 'id';
   if (LOGIN_IN_ADDRESS.test(joined) || namesSecret(PASSWORD_WORD, undatedJoined)) return 'password';
   if (namesSecret(KEY_WORD, undatedJoined)) return 'key';
   if (namesToken(undatedJoined)) return 'key';
@@ -266,6 +282,16 @@ function digitsOf(run: string): string {
   return run.replace(/\D/gu, '');
 }
 
+function holdsVoterNumber(text: string): boolean {
+  for (const match of text.matchAll(VOTER_NUMBER)) {
+    const end = match.index + match[0].length;
+    const before = text.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
+    if (VOTER_WORDS.test(before)) return true;
+    if (VOTER_WORDS.test(text.slice(end, end + BESIDE_CHARACTERS))) return true;
+  }
+  return false;
+}
+
 function secretNumberIn(undated: string): SecretKind | undefined {
   for (const match of undated.matchAll(DIGIT_RUN)) {
     const run = match[0];
@@ -300,7 +326,7 @@ function kindOfNumber(run: string, before: string, after: string): SecretKind | 
     return 'long_number';
   }
   if (digits.length === 12 && !isListOfYears) {
-    if (isBeside(AADHAAR_WORDS)) return 'id';
+    if (isBeside(AADHAAR_WORDS) || isBeside(PROVIDENT_FUND_WORDS)) return 'id';
     // One phone number in ten with its country code passes the check digit too.
     if (!before.endsWith('+') && passesVerhoeff(digits)) return 'id';
   }
