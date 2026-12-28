@@ -16,9 +16,6 @@ export type ChatSummary = {
   createdAt: Date;
 };
 
-/** Something every new session is told. */
-export type Fact = { id: string; text: string; createdAt: Date };
-
 /** The start of the chat's first message and of its first finished reply. */
 export type TitleSource = { userText: string; fileNames: string[]; replyText: string };
 
@@ -174,7 +171,6 @@ export class NothingToCompactError extends Error {}
 export class ChatMovedOnError extends Error {}
 /** Its message is for the page. */
 export class PaidCallRefusedError extends Error {}
-export class TooManyFactsError extends Error {}
 /** A file that is unknown, listed twice or already sent with a message. */
 export class FileNotFreeError extends Error {}
 /** Its message is for the page. */
@@ -210,8 +206,6 @@ const TITLE_SOURCE_CHARACTERS = 2_000;
 const BLANKS =
   '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a' +
   '\u2028\u2029\u202f\u205f\u3000\ufeff';
-
-export const FACTS_LIMIT = 50;
 
 /** The waiting commands of one reply, because one message of the model can hold many calls. */
 export const WAITING_COMMANDS_LIMIT = 10;
@@ -317,14 +311,6 @@ export type Store = {
   markRunningRepliesInterrupted(): Promise<number>;
   listChats(): Promise<ChatSummary[]>;
   readChat(chatId: string): Promise<ChatMessage[] | undefined>;
-  /** Oldest first. */
-  listFacts(): Promise<Fact[]>;
-  /** Gives the id of the fact with this text, which may be there already. */
-  addFact(text: string): Promise<string>;
-  /** False when there is no such fact. */
-  changeFact(factId: string, text: string): Promise<boolean>;
-  /** False when there is no such fact. */
-  removeFact(factId: string): Promise<boolean>;
   /** Undefined when the chat has a title already, or no finished reply yet. */
   readTitleSource(chatId: string): Promise<TitleSource | undefined>;
   /** The cost counts in the credit also when the call gave no title. */
@@ -783,38 +769,6 @@ export function createStore(pool: Pool): Store {
         createdAt: row.created_at,
         archivedAt: row.archived_at,
       }));
-    },
-
-    listFacts: () => readFacts(pool),
-
-    addFact(sentText) {
-      // As it is stored, so that a repeat finds it.
-      const text = cleanText(sentText);
-      return inTransaction(pool, async (client) => {
-        // Two at once would both find the same free place. Reading the list does not wait.
-        await client.query('lock table facts in share row exclusive mode');
-        const facts = await readFacts(client);
-        const known = facts.find((fact) => fact.text === text);
-        if (known) return known.id;
-        if (facts.length >= FACTS_LIMIT) throw new TooManyFactsError();
-        const { rows } = await client.query('insert into facts (text) values ($1) returning id', [
-          text,
-        ]);
-        return rows[0].id;
-      });
-    },
-
-    async changeFact(factId, text) {
-      const { rowCount } = await pool.query('update facts set text = $2 where id = $1', [
-        factId,
-        cleanText(text),
-      ]);
-      return rowCount === 1;
-    },
-
-    async removeFact(factId) {
-      const { rowCount } = await pool.query('delete from facts where id = $1', [factId]);
-      return rowCount === 1;
     },
 
     async readTitleSource(chatId) {
@@ -1286,14 +1240,13 @@ async function readNewSessionContext(
   if (sessionId !== undefined) return { earlier: [], facts: [] };
   const earlier = await readEarlierMessages(client, chatId);
   const facts = await readFacts(client);
-  return { earlier, facts: facts.map((fact) => fact.text) };
+  return { earlier, facts };
 }
 
-async function readFacts(client: Pick<Pool, 'query'>): Promise<Fact[]> {
-  const { rows } = await client.query(
-    'select id, text, created_at as "createdAt" from facts order by id',
-  );
-  return rows;
+/** The lasting facts, oldest first. */
+async function readFacts(client: PoolClient): Promise<string[]> {
+  const { rows } = await client.query('select text from facts order by id');
+  return rows.map((row) => row.text);
 }
 
 // Postgres refuses a NUL in any text, and half a character in JSON.
