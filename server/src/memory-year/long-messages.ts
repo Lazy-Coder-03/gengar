@@ -1,0 +1,360 @@
+// Long messages, as one pastes or describes them: some need no memory, some have a real need of
+// one fact. Every text is invented. The tuning parts are for choosing the rules of the lookup, the
+// held-out parts for measuring them once. Imports are as from `server/src/memory-year/`.
+import type { Language, Message, Question } from './questions.ts';
+
+function say(language: Language, text: string): Message {
+  return { language, text };
+}
+
+function ask(key: string, language: Language, text: string): Question {
+  return { key, language, text, form: 'as written' };
+}
+
+function respell(
+  key: string,
+  language: Language,
+  asked: string,
+  stored: string,
+  text: string,
+): Question {
+  return { key, language, text, form: 'respelled', respelling: { asked, stored } };
+}
+
+function reword(key: string, language: Language, text: string): Question {
+  return { key, language, text, form: 'no shared word' };
+}
+
+export const TUNING_LONG_MESSAGES: Message[] = [
+  say(
+    'english',
+    'Reword this mail so it sounds polite: "Your invoice is overdue by three weeks. Send payment immediately or the courier service stops."',
+  ),
+  say(
+    'english',
+    'Find the bug in this function: it loops over the orders list, adds each price to total, but returns zero whenever the basket has one item.',
+  ),
+  say(
+    'english',
+    'Write a short story about a village doctor who crosses a flooded river at night to reach a child running a high fever.',
+  ),
+  say(
+    'english',
+    'Summarise this passage in two lines: "Swimming in cold water raises heart rate sharply, so beginners should enter slowly and never go alone."',
+  ),
+  say(
+    'english',
+    'Compare travelling by overnight train with flying for a journey of nine hundred kilometres: cost, comfort, luggage limits and carbon emissions.',
+  ),
+  say(
+    'english',
+    'Plan a generic three day trip to a hill town, with one museum, one long walk, cheap local food and time to rest.',
+  ),
+  say(
+    'english',
+    'Explain the word "amortisation" as used here: "The lender spreads the principal across sixty instalments, and amortisation front-loads the interest portion."',
+  ),
+  say(
+    'english',
+    'Make this notice clearer: "Residents are hereby informed that lift maintenance shall be undertaken on Friday, during which usage is prohibited."',
+  ),
+  say(
+    'english',
+    'Draft five interview questions for someone applying to work at a bakery, covering early shifts, hygiene, teamwork and handling angry customers.',
+  ),
+  say(
+    'english',
+    'Correct the grammar here: "Each of the students have submitted their assignment before the deadline, except the two monitors which was absent from the previous rehearsal."',
+  ),
+  say(
+    'english',
+    'Suggest a birthday party theme for a fictional eight year old who likes dinosaurs, with games, decorations, a cake idea and return gifts.',
+  ),
+  say(
+    'english',
+    'Turn this recipe for four into one for eleven people: two cups rice, three onions, one spoon salt, five cups water, half cup oil.',
+  ),
+  say(
+    'hindi',
+    'Is paragraph ka English mein anuvaad karo: "Baarish ke mausam mein purani imaaraton ki deewaron mein seelan aa jaati hai aur paint ukhadne lagta hai."',
+  ),
+  say(
+    'hindi',
+    'Ek kahani likho jisme ek boodha chaiwala station par roz aakhri train ka intezaar karta hai, aur ek raat train se chitthi utarti hai.',
+  ),
+  say(
+    'hindi',
+    'इस नोटिस को आसान भाषा में लिखो: "समस्त किरायेदारों को सूचित किया जाता है कि मासिक किराया निर्धारित तिथि के उपरांत विलंब शुल्क सहित स्वीकार होगा।"',
+  ),
+  say(
+    'hindi',
+    'ठंडे पानी और गुनगुने पानी से नहाने के फ़ायदे और नुकसान की तुलना करो, त्वचा, नींद, खून के बहाव और थकान के हिसाब से।',
+  ),
+  say(
+    'bengali',
+    'Ei lekha ta chhoto kore dao: "Shohorer rastay proti din gari barche, tai office jaowar somoy onek beshi lagche ebong dhoa te shwasher somosya barche."',
+  ),
+  say(
+    'bengali',
+    'Ekta golpo lekho jekhane ek daktar babu nouka kore chor er gram e jan, kintu pouche dekhen rogi ashole ekta chhagol.',
+  ),
+  say(
+    'bengali',
+    'এই অনুচ্ছেদটা ইংরেজিতে অনুবাদ করো: "বর্ষার শুরুতে চাষিরা ধানের চারা রোপণ করেন, আর ভালো বৃষ্টি হলে শরতে গোলা ভরে ওঠে।"',
+  ),
+  say(
+    'bengali',
+    'ট্রেন আর বাসে লম্বা যাত্রার তুলনা করো: খরচ, আরাম, সময়, নিরাপত্তা, খাবার আর বয়স্ক যাত্রীদের সুবিধার দিক থেকে।',
+  ),
+];
+
+export const HELD_OUT_LONG_MESSAGES: Message[] = [
+  say(
+    'english',
+    'This query takes forty seconds: it joins the invoices table to customers, filters on a date range and sorts by amount. Which indexes help?',
+  ),
+  say(
+    'english',
+    'Write a limerick about a dentist who is terrified of teeth, keeps fainting in the clinic and finally opens a flower shop instead.',
+  ),
+  say(
+    'english',
+    'Argue both sides of a school debate: should homework be abolished for children under ten? Give three strong points each and a rebuttal.',
+  ),
+  say(
+    'english',
+    'Here is a paragraph from a tenancy guide: "A security deposit is refundable, less deductions for damage beyond ordinary wear." What counts as ordinary wear?',
+  ),
+  say(
+    'english',
+    'Shorten this cover letter for an imaginary applicant: "Having spent several rewarding years coordinating volunteers, the candidate is enthusiastic about joining your esteemed organisation."',
+  ),
+  say(
+    'english',
+    'Outline a lesson for adults on reading an electricity bill, covering units, fixed charges, slabs, late fees and ways to dispute errors.',
+  ),
+  say(
+    'english',
+    'Why does the stylesheet break here: the sidebar floats left, the footer climbs up beside it, and the buttons overlap on narrow screens?',
+  ),
+  say(
+    'english',
+    'Describe the difference between a virus and a bacterium to a curious twelve year old, using a factory, a burglar and a garden.',
+  ),
+  say(
+    'english',
+    'Proofread this advert: "Freshly painted flat availabel for rent, two bedroom, near metro, no broker fees, family preffered, call after six."',
+  ),
+  say(
+    'english',
+    'Give a packing checklist for a generic five day winter camping trip, including clothing layers, cooking gear, first aid and waste bags.',
+  ),
+  say(
+    'english',
+    'Translate into Spanish: "The museum closes early on public holidays, photography is forbidden inside the gallery and large bags stay at reception."',
+  ),
+  say(
+    'english',
+    'Invent a polite complaint from a fictional passenger whose suitcase arrived with a broken wheel after a delayed flight and a missed connection.',
+  ),
+  say(
+    'hindi',
+    'Is code mein galti dhoondo: array ko sort karne ke baad sabse bada number pehle index se uthaya ja raha hai, isliye output ulta aata hai.',
+  ),
+  say(
+    'hindi',
+    'Dadi aur pote ki ek chhoti kahani sunao jisme barsaat ki raat bijli chali jaati hai aur dono mombatti ki roshni mein paheliyan poochte hain.',
+  ),
+  say(
+    'hindi',
+    'इस अंश का सार दो पंक्तियों में बताओ: "नियमित व्यायाम से हृदय मज़बूत होता है, परंतु चिकित्सक की सलाह के बिना अचानक कठिन कसरत शुरू करना जोखिम भरा हो सकता है।"',
+  ),
+  say(
+    'hindi',
+    'किसी काल्पनिक पुस्तकालय के लिए निमंत्रण पत्र लिखो: वार्षिक पुस्तक मेला, कवि सम्मेलन, बच्चों की चित्रकला प्रतियोगिता और शाम का जलपान।',
+  ),
+  say(
+    'bengali',
+    'Ei chithi ta aro bhodro bhabe likhe dao: "Apnader dokaner deoa mixer du diner modhyei kharap hoyeche, taka ferot din noyto obhijog janabo."',
+  ),
+  say(
+    'bengali',
+    'Python e ekta chhoto program dekhao ja ekta text file poRe proti ta shobdo koto bar eseche gune sobcheye beshi doshta chhape.',
+  ),
+  say(
+    'bengali',
+    'একটা রূপকথা লেখো যেখানে এক রাজকন্যা জন্মদিনে সোনার গয়না না চেয়ে একটা পুরোনো নৌকা চায় আর সমুদ্রে বেরিয়ে পড়ে।',
+  ),
+  say(
+    'bengali',
+    'এই কথাটার মানে বুঝিয়ে দাও: "মুদ্রাস্ফীতি বাড়লে সঞ্চয়ের ক্রয়ক্ষমতা কমে, যদি সুদের হার দামের বৃদ্ধির চেয়ে নিচে থাকে।"',
+  ),
+];
+
+export const TUNING_LONG_QUESTIONS: Question[] = [
+  ask(
+    'gift/Nalvik',
+    'english',
+    "Nalvik's birthday is next week and the shop wants the order today. What present did I settle on, and can you write a warm card note?",
+  ),
+  ask(
+    'cooks-dish/Vidana',
+    'english',
+    'Vidana is cooking for the neighbours on Saturday and wants a shopping list. Which dish does Vidana make best, and what ingredients and quantities go into it?',
+  ),
+  ask(
+    'project-budget/Netzuvo',
+    'hindi',
+    'Netzuvo ki meeting mein kharche ka hisab dena hai; common fund se kaunsa samaan lena tay hua tha, aur uska ek chhota sa quotation request likh do.',
+  ),
+  ask(
+    'place-food/Chavzuni Enclave',
+    'bengali',
+    'আজ বিকেলে অতিথিদের নিয়ে Chavzuni Enclave ঘুরতে যাব; ওখানে কোন খাবারটা ভালো পাওয়া যায়, আর কতটা অর্ডার করলে পাঁচজনের হবে?',
+  ),
+  ask(
+    'birthday/Hestia',
+    'english',
+    'The florist needs a delivery date for the bouquet. On what day was Hestia born, and could you compose two cheerful lines for the card?',
+  ),
+  ask(
+    'child/Kalyra',
+    'hindi',
+    'Kalyra के घर खिलौना भेजना है और पार्सल पर बच्चे का नाम लिखवाना है; बेटे का नाम क्या है, और साथ में एक प्यारा संदेश भी बना दो।',
+  ),
+  ask(
+    'vehicle/Meriva',
+    'english',
+    'The stall boxes, two folding tables and a banner must reach the fair on Sunday. Could the van Meriva owns take them, and what should the request say?',
+  ),
+  ask(
+    'venue/Pazuvel',
+    'english',
+    'A new volunteer asked for directions to the Pazuvel group. Tell them which room of the library it is and draft a friendly welcome message.',
+  ),
+  ask(
+    'everyday/dentist',
+    'english',
+    'A filling fell out while chewing toffee last night. Remind me who the dentist is and help word a short message asking for an early appointment.',
+  ),
+  ask(
+    'everyday/brother',
+    'bengali',
+    'Amar bhai er jonno parcel pathabo, courier form e shohorer naam lagbe; Sagnik ekhon kothay porashona kore, ar sathe ekta chhoto chirkut likhe dao.',
+  ),
+  respell(
+    'goal/Sazvik',
+    'hindi',
+    'podhe',
+    'paudhe',
+    'Sazvik walon ko nursery ka order bhejna hai, dukandar ginti poochh raha hai; kul kitne podhe lagane ka irada hai, aur ek vinamra sandesh bana do.',
+  ),
+  respell(
+    'everyday/maintenance',
+    'english',
+    'maintenence',
+    'maintenance',
+    'The treasurer is chasing unpaid dues this week. What amount is the maintenence bill, and can you draft a polite note promising payment tomorrow?',
+  ),
+  respell(
+    'everyday/school-bus',
+    'bengali',
+    'chele',
+    'chhele',
+    'Kal theke sokale onno keu chele ke raasta porjonto egiye debe; gari ta koytay ashe, ar tar jonno ekta porishkar nirdesh likhe dao.',
+  ),
+  reword(
+    'everyday/fuse',
+    'english',
+    'Guests arrive soon: hot bathing for the children and reheating the leftover curry must both happen. Is there any problem doing both of these jobs at once?',
+  ),
+  reword(
+    'everyday/nails',
+    'bengali',
+    'সামনের সপ্তাহে বড় পরীক্ষা, দুশ্চিন্তায় কোন বদঅভ্যাসটা ফিরে আসে বলো তো, আর সেটা থামানোর কয়েকটা সহজ উপায় লিখে দাও।',
+  ),
+];
+
+export const HELD_OUT_LONG_QUESTIONS: Question[] = [
+  ask(
+    'job/Tobren',
+    'english',
+    'A cousin has a stiff shoulder and wants advice from someone qualified. Does Tobren still work as a physiotherapist, and how should the request be worded?',
+  ),
+  ask(
+    'pet/Maelis',
+    'english',
+    'Ordering a treat hamper for Maelis, and the label needs the beagle printed on it. What is the dog called, and suggest a funny tag line.',
+  ),
+  ask(
+    'birthday/Zorvan',
+    'bengali',
+    'Zorvan এর জন্মদিনের কেক আগে থেকে বলে রাখতে হবে; তারিখটা কত বলো, আর কার্ডে লেখার মতো দুটো মজার লাইন বানিয়ে দাও।',
+  ),
+  ask(
+    'hometown/Elsabe',
+    'english',
+    'Making a quiz about where everyone grew up, with one round of clues for each friend. Which town belongs to Elsabe, and write three hints.',
+  ),
+  ask(
+    'commute/Mohvin',
+    'bengali',
+    'Mohvin er sathe sokale dekha korbo bhabchi; o roj kise jatayat kore, strike holey bikolpo ki hote pare, ar ekta message likhe dao.',
+  ),
+  ask(
+    'funding/Tavzim',
+    'english',
+    'The annual report needs an acknowledgement paragraph. Which body is it that has funded the Tavzim project, and can you phrase the official thanks formally?',
+  ),
+  ask(
+    'everyday/penicillin',
+    'hindi',
+    'Kal clinic mein naya form bharna hai jisme allergy ka khana hai; mujhe kis dawa se dikkat hoti hai, aur doctor ke liye chhota note likh do.',
+  ),
+  ask(
+    'everyday/landlord',
+    'english',
+    'The kitchen tap has been leaking since Monday and water is pooling under the sink. Draft a courteous note to the landlord, using the right name.',
+  ),
+  ask(
+    'everyday/mother-home',
+    'bengali',
+    'পুজোর আগে মায়ের কাছে শাড়ি পাঠাতে হবে, কুরিয়ার কোম্পানি শহরের নাম চাইছে; আমার মা কোথায় থাকেন, আর প্যাকেটে কী লিখব?',
+  ),
+  ask(
+    'everyday/niece',
+    'english',
+    'Buying a puzzle book for Pihu, and the shopkeeper asks which grade it should suit. Tell me the class and write a sweet inscription.',
+  ),
+  respell(
+    'shirt-size/Kestan',
+    'english',
+    'shrit',
+    'shirt',
+    'The tailor shop wants measurements before stitching a festive gift for Kestan. Which shrit fitting should be quoted, and draft the order message.',
+  ),
+  respell(
+    'parking/Morvazi market',
+    'hindi',
+    'gadi',
+    'gaadi',
+    'Is Sunday ko Morvazi market se tyohar ki poori khareedari hogi, saath mein bujurg bhi honge; gadi kahan lagayein, aur ek list bana do.',
+  ),
+  respell(
+    'everyday/insurance',
+    'english',
+    'insurence',
+    'insurance',
+    'Sorting the yearly budget spreadsheet and the premium row is blank. In which month does the medical insurence come up again, and add a reminder line.',
+  ),
+  reword(
+    'everyday/knee',
+    'english',
+    'The trekking organiser wants any past operations listed on the consent sheet. Which joint was once repaired for me, and how should it be phrased?',
+  ),
+  reword(
+    'everyday/salary',
+    'hindi',
+    'किस्तों की तारीख़ें तय करने से पहले बताओ कि तनख़्वाह महीने में किस दिन खाते में आती है, और एक आसान बचत योजना सुझाओ।',
+  ),
+];
