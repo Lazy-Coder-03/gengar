@@ -1,62 +1,73 @@
 // Runs one command through the Agent SDK, as the agent does, from inside a systemd unit.
 // The command comes from stand-in-api.ts, which also stores its result.
 import { mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { type HookCallback, type Options, query } from '@anthropic-ai/claude-agent-sdk';
+import { join } from 'node:path';
+import { type Options, query } from '@anthropic-ai/claude-agent-sdk';
 import { readApiKey } from '../../../server/src/api-key.ts';
-import { sandboxSettings } from '../../../server/src/sandbox.ts';
+import { commandsFrom } from '../../../server/src/command-settings.ts';
+import { agentOptions, type CommandGate, type CommandVerdict } from '../../../server/src/model.ts';
 
 // A sandbox that hangs must not hold the whole check.
 const RUN_LIMIT_MILLISECONDS = 60_000;
+const MODES = ['sandboxed', 'unsandboxed', 'wait', 'refuse', 'throw'];
 
-const [address, mode] = process.argv.slice(2);
+const [address, mode = ''] = process.argv.slice(2);
 const { STATE_DIRECTORY, CREDENTIALS_DIRECTORY, PATH } = process.env;
 const apiKey = readApiKey(process.env);
-if (address === undefined || (mode !== 'sandboxed' && mode !== 'unsandboxed')) {
-  throw new Error('Usage: node run-command.ts <address of the stand-in> sandboxed|unsandboxed');
+if (address === undefined || !MODES.includes(mode)) {
+  throw new Error(`Usage: node run-command.ts <address of the stand-in> ${MODES.join('|')}`);
 }
-if (!STATE_DIRECTORY || !CREDENTIALS_DIRECTORY || !apiKey) {
+if (!STATE_DIRECTORY || !CREDENTIALS_DIRECTORY || !apiKey || !PATH) {
   throw new Error('Run this from a systemd unit with StateDirectory and the credential api-key');
 }
 
 const folder = join(STATE_DIRECTORY, 'sandbox-check');
-const workDirectory = join(folder, 'work');
 const configDirectory = join(folder, 'config');
-mkdirSync(workDirectory, { recursive: true });
+mkdirSync(join(folder, 'work'), { recursive: true });
 mkdirSync(configDirectory, { recursive: true });
+// The server's own function, so the probes test the folders that the server hides.
+const commands = commandsFrom(configDirectory, CREDENTIALS_DIRECTORY);
+if (commands === undefined) throw new Error('The agent of the check has no commands');
 
-const allowEveryCommand: HookCallback = async () => ({
-  hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' },
-});
-
-const options: Options = {
-  tools: ['Bash'],
-  permissionMode: 'auto',
-  hooks: { PreToolUse: [{ hooks: [allowEveryCommand] }] },
-  settingSources: [],
-  strictMcpConfig: true,
-  systemPrompt: 'Run the command.',
-  title: 'Sandbox check',
-  persistSession: false,
-  model: 'sonnet',
-  cwd: workDirectory,
-  abortController: new AbortController(),
-  stderr: (text) => process.stderr.write(text),
-  env: {
-    PATH,
-    HOME: folder,
-    CLAUDE_CONFIG_DIR: configDirectory,
-    ANTHROPIC_API_KEY: apiKey,
-    ANTHROPIC_BASE_URL: address,
-  },
-};
-if (mode === 'sandboxed') {
-  // The credentials of every unit are in one folder, and the units share a Linux user.
-  const secretDirectories = [dirname(CREDENTIALS_DIRECTORY), '/etc/gengar'];
-  options.sandbox = sandboxSettings({ secretDirectories, configDirectory });
+async function verdictOfMode(): Promise<CommandVerdict> {
+  if (mode === 'wait') return { verdict: 'wait' };
+  if (mode === 'refuse') return { verdict: 'refuse', message: 'The check refuses this command' };
+  if (mode === 'throw') throw new Error('The gate of the check fails');
+  return { verdict: 'run' };
 }
 
-const timer = setTimeout(() => options.abortController?.abort(), RUN_LIMIT_MILLISECONDS);
+const commandGate: CommandGate = {
+  before: verdictOfMode,
+  wait: async () => 'The check makes this command wait',
+};
+
+const abortController = new AbortController();
+const releaseOptions = agentOptions(
+  {
+    apiKey,
+    configDirectory,
+    path: PATH,
+    home: folder,
+    commands,
+  },
+  {
+    text: 'Run it',
+    model: 'sonnet',
+    effort: 'medium',
+    commandGate,
+    signal: abortController.signal,
+  },
+  abortController,
+);
+const options: Options = {
+  ...releaseOptions,
+  stderr: (text) => process.stderr.write(text),
+  env: { ...releaseOptions.env, ANTHROPIC_BASE_URL: address },
+};
+// The control, which shows that a probe finds what the sandbox hides.
+if (mode === 'unsandboxed') options.sandbox = undefined;
+
+const timer = setTimeout(() => abortController.abort(), RUN_LIMIT_MILLISECONDS);
 try {
   for await (const message of query({ prompt: 'Run it', options })) {
     if (message.type === 'system' && message.subtype === 'init') {

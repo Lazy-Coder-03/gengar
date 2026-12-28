@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createCommandGate } from './command-gate.ts';
 import { applyMigrations } from './migrate.ts';
 import {
+  type CommandGate,
   createAgentModel,
   createScriptedModel,
   type Model,
@@ -1413,6 +1415,111 @@ ${allowedText}`);
       const input = JSON.parse(model.calls[0]?.text.split('may be added: ')[1] ?? '');
       const use = { chatId, replyId, callId: 'call-2', input, now: new Date() };
       expect(await store.useApproval(use)).toBe(true);
+    } finally {
+      await drop();
+    }
+  },
+);
+
+test('each reply gets its own gate', async () => {
+  const store = createMemoryStore();
+  store.addChat('2');
+  const gates = new Map<string, CommandGate>();
+  const commandGateFor = ({ chatId, replyId }: { chatId: string; replyId: string }) => {
+    const gate: CommandGate = { before: async () => ({ verdict: 'run' }), wait: async () => '' };
+    gates.set(`chat ${chatId}, reply ${replyId}`, gate);
+    return gate;
+  };
+  const model = createScriptedModel();
+  const replies = createReplies({ store, model, commandGateFor });
+  const message = { chatId: '1', text: 'Hello', sendId: 'send-1' };
+  await replies.start(message);
+  await vi.runAllTimersAsync();
+  await replies.start(message);
+  await replies.compact('1');
+  await vi.runAllTimersAsync();
+  await replies.approve(approval);
+  await replies.start({ ...message, chatId: '2' });
+  await vi.runAllTimersAsync();
+
+  expect([...gates.keys()]).toEqual([
+    'chat 1, reply 1',
+    'chat 1, reply 2',
+    'chat 1, reply 3',
+    'chat 2, reply 4',
+  ]);
+  expect(model.calls).toHaveLength(4);
+  for (const [index, gate] of [...gates.values()].entries()) {
+    expect(model.calls[index]?.commandGate).toBe(gate);
+  }
+});
+
+test('without a maker of gates no call has one', async () => {
+  const store = createMemoryStore();
+  const model = createScriptedModel();
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await vi.runAllTimersAsync();
+  await replies.compact('1');
+  await vi.runAllTimersAsync();
+  await replies.approve(approval);
+  await vi.runAllTimersAsync();
+  expect(model.calls.map(({ commandGate }) => commandGate)).toEqual(Array(3).fill(undefined));
+});
+
+/** Asks the gate of each reply about the same command, once for each of these call ids. */
+function modelAsking(...callIds: string[]) {
+  const verdicts: string[] = [];
+  const model: Model = {
+    // biome-ignore lint/correctness/useYield: this model has no text to give.
+    async *reply({ commandGate }) {
+      if (!commandGate) throw new Error('The call has no gate');
+      for (const callId of callIds) {
+        const { verdict } = await commandGate.before({ callId, input: commandInput });
+        verdicts.push(verdict);
+        if (verdict === 'wait') await commandGate.wait({ callId, input: commandInput });
+      }
+      return { status: 'done' };
+    },
+  };
+  return { model, verdicts };
+}
+
+databaseTest(
+  'a command waits, and once allowed it runs one time in the new reply',
+  { timeout: 30_000 },
+  async () => {
+    vi.useRealTimers();
+    const { pool, drop } = await createTestSchema(url ?? '');
+    try {
+      await applyMigrations(pool);
+      const store = createStore(pool);
+      const { model, verdicts } = modelAsking('call-1', 'call-2');
+      const replies = createReplies({
+        store,
+        model,
+        commandGateFor: (ids) => createCommandGate({ store, ...ids, now: () => new Date() }),
+      });
+      const untilDone = (replyId: string) =>
+        vi.waitFor(
+          async () => expect((await store.readReply(replyId))?.status).toBe('done'),
+          10_000,
+        );
+      const chatId = await store.createChat();
+      const otherChatId = await store.createChat();
+      const askingId = await replies.start({ chatId, text: 'Tidy up', sendId: randomUUID() });
+      await untilDone(askingId);
+      expect(verdicts.splice(0)).toEqual(['wait', 'wait']);
+      const commands = (await store.readChat(chatId))?.flatMap((message) => message.commands);
+      expect(commands).toMatchObject([{ replyId: askingId, command, status: 'waiting' }]);
+
+      const commandId = commands?.[0]?.id ?? '';
+      const allowedReplyId = await replies.approve({ commandId, chatId, alwaysAllow: false });
+      const other = { chatId: otherChatId, text: 'Tidy up', sendId: randomUUID() };
+      await untilDone(allowedReplyId);
+      expect(verdicts.splice(0)).toEqual(['run', 'wait']);
+      await untilDone(await replies.start(other));
+      expect(verdicts).toEqual(['wait', 'wait']);
     } finally {
       await drop();
     }
