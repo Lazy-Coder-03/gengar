@@ -27,6 +27,8 @@ MemoryHigh=1G
 MemoryMax=1536M
 MemorySwapMax=512M
 TasksMax=256
+# The agent's commands share this memory. One that the kernel ends for it must not stop the service.
+OOMPolicy=continue
 
 # The memory of the server holds the API key, so a crash must leave no copy of it in a file. Ubuntu
 # hands each crash to a program, and the kernel then ignores a limit of 0. At 1 it starts no program,
