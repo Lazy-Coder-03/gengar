@@ -147,8 +147,12 @@ export type MemoryNotes = {
   given(origin: Origin, memoryIds: string[]): Promise<void>;
 };
 
-/** One line, since the table takes no text with a line break. The day is the one in UTC. */
+// India has no summer time.
+const INDIA_AHEAD_OF_UTC_MILLISECONDS = 5.5 * 60 * 60 * 1000;
+
+/** One line, since the table takes no text with a line break. The day is the one in India. */
 export function memoryLine(memory: Pick<Memory, 'id' | 'kind' | 'text' | 'createdAt'>): string {
-  const day = memory.createdAt.toISOString().slice(0, 10);
+  const timeInIndia = new Date(memory.createdAt.getTime() + INDIA_AHEAD_OF_UTC_MILLISECONDS);
+  const day = timeInIndia.toISOString().slice(0, 10);
   return `[m${memory.id}] ${memory.kind}, ${day}: ${memory.text}`;
 }
