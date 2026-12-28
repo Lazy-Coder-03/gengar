@@ -85,6 +85,10 @@ export const createCopyStore: CreateCopyStore = ({ stateDirectory, copiesDirecto
 
     current,
 
+    reposWithCopies() {
+      return [...new Set(copies.map((copy) => copy.repo))];
+    },
+
     newFolder(repo) {
       if (readRepoName(repo) === undefined) throw new Error('A repo has a name of the wrong form');
       let folder = reposFolder;

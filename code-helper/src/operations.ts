@@ -1,11 +1,11 @@
 import { readBranch, readRepoName } from './inputs.ts';
 import { createLookups } from './lookups.ts';
-import { refusal } from './refusals.ts';
+import { errorKind, refusal } from './refusals.ts';
 import type { AnswerOf, Copies, GithubGet, Operation, Operations, Repos } from './types.ts';
 
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 
-/** The nine operations a caller can ask for. */
+/** The ten operations a caller can ask for. */
 export function createOperations({
   repos,
   githubGet,
@@ -48,7 +48,16 @@ export function createOperations({
   return { ...createLookups({ repos, githubGet }), repos: listRepos, open };
 }
 
-/** A fetch cleans up too, but there can be none for weeks. */
+/** A fetch removes old copies too, but there can be none for weeks. */
 export function cleanUpDaily(copies: Copies): NodeJS.Timeout {
-  return setInterval(() => copies.cleanUp(), DAY_MILLISECONDS).unref();
+  return setInterval(() => cleanUp(copies), DAY_MILLISECONDS).unref();
+}
+
+/** Nobody waits for it, so an error would end the code helper. The next day tries again. */
+async function cleanUp(copies: Copies): Promise<void> {
+  try {
+    await copies.cleanUp();
+  } catch (error) {
+    console.error(`The daily clean-up failed (${errorKind(error)})`);
+  }
 }

@@ -1,4 +1,4 @@
-import { chmodSync } from 'node:fs';
+import { chmodSync, statSync } from 'node:fs';
 import { createCopies } from './copies.ts';
 import { createCopyStore } from './copy-store.ts';
 import { writeCopy } from './copy-writer.ts';
@@ -25,12 +25,15 @@ const LIMITS = {
 };
 // The owner and the group may ask, and nobody else.
 const SOCKET_MODE = 0o660;
+// Writing to a socket is connecting to it. The group may not until the start is done, and others have
+// no right at any time.
+const RIGHTS_REFUSED_AT_FIRST = 0o027;
 // A request to GitHub can go on for 20 seconds, and after a stop nobody waits for its answer.
 const STOP_LIMIT_MILLISECONDS = 2_000;
 
 // Nobody but the owner can write to what is made here, so until its mode is set nobody else can
 // connect to the socket.
-process.umask(0o027);
+process.umask(RIGHTS_REFUSED_AT_FIRST);
 
 const environment = process.env;
 const listenPath = listenPathFrom(environment.GENGAR_CODE_LISTEN_PATH);
@@ -52,6 +55,7 @@ const repos = createRepos({
   liveBranches: readLiveBranches(credentialsDirectory),
   githubGet,
   now,
+  log: (line) => console.warn(line),
 });
 const store = createCopyStore({ stateDirectory, copiesDirectory, now });
 const copies = createCopies({ repos, githubGet, writeCopy, store, now, gitUrl, limits: LIMITS });
@@ -74,6 +78,9 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, stop);
 // Listening comes first: it fails when another helper runs, whose copies must stay. All of the
 // callback runs before the first request is read.
 server.listen(listenPath, () => {
+  if ((statSync(listenPath).mode & RIGHTS_REFUSED_AT_FIRST) !== 0) {
+    throw new Error('The socket was made with too many rights for its group or for others');
+  }
   chmodSync(listenPath, SOCKET_MODE);
   store.emptyAtStart();
   cleanUpDaily(copies);

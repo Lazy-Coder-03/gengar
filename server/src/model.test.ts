@@ -440,6 +440,7 @@ function gateWith(changes: Partial<CommandGate> = {}) {
   return {
     before: vi.fn<CommandGate['before']>(async () => ({ verdict: 'run' })),
     wait: vi.fn<CommandGate['wait']>(async () => 'Ask again after the approval'),
+    noteCodeRead: vi.fn<CommandGate['noteCodeRead']>(async () => {}),
     ...changes,
   };
 }

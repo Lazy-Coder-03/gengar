@@ -137,8 +137,9 @@ const ISSUE_ROW = {
 const DETAIL = {
   ...ISSUE_ROW,
   body: 'A text',
+  commentCount: 1,
+  commentsPage: 1,
   comments: [{ author: 'someone', date: DATE, body: 'A comment' }],
-  hasMore: false,
 } satisfies IssueDetail;
 const OPENED = {
   ok: true,
@@ -176,24 +177,38 @@ const ANSWERS = {
   issues: { ok: true, issues: [ISSUE_ROW], hasMore: false },
   issue: { ok: true, ...DETAIL },
   pull_requests: { ok: true, pullRequests: [ISSUE_ROW], hasMore: false },
-  pull_request: { ok: true, ...DETAIL, branch: 'topic', into: 'main', files: [FILE] },
+  pull_request: {
+    ok: true,
+    ...DETAIL,
+    branch: 'topic',
+    into: 'main',
+    files: [FILE],
+    hasMore: false,
+  },
+  pull_request_reviews: {
+    ok: true,
+    reviews: [{ author: 'someone', date: DATE, verdict: 'approved', body: 'A review' }],
+    lineComments: [{ author: 'someone', date: DATE, path: 'a.ts', line: 2, body: 'A comment' }],
+    hasMore: false,
+  },
 } satisfies { [Name in keyof OperationShapes]: AnswerOf<Name> };
 
 const FULL_INPUTS = {
   repos: {},
   open: { repo: 'owner/name', branch: 'main' },
-  branches: { repo: 'owner/name' },
+  branches: { repo: 'owner/name', page: 2 },
   history: { repo: 'owner/name', branch: 'main', path: 'src', page: 2 },
   commit: { repo: 'owner/name', commit: COMMIT },
   issues: { repo: 'owner/name', state: 'all', page: 2 },
-  issue: { repo: 'owner/name', number: 116 },
+  issue: { repo: 'owner/name', number: 116, page: 2 },
   pull_requests: { repo: 'owner/name', state: 'closed', page: 2 },
-  pull_request: { repo: 'owner/name', number: 116 },
+  pull_request: { repo: 'owner/name', number: 116, page: 2 },
+  pull_request_reviews: { repo: 'owner/name', number: 116, page: 2 },
 } satisfies { [Name in keyof OperationShapes]: Required<OperationShapes[Name]['input']> };
 
-test('each of the nine operations has a type for its input and its answer', () => {
+test('each of the ten operations has a type for its input and its answer', () => {
   const answers: Answer[] = Object.values(ANSWERS);
-  expect(answers).toHaveLength(9);
+  expect(answers).toHaveLength(10);
   expect(Object.keys(FULL_INPUTS)).toEqual(Object.keys(ANSWERS));
 });
 

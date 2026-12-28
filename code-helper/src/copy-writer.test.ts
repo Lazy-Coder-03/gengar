@@ -159,6 +159,7 @@ function expectNoFileRead(): void {
   expect(startedGit('cat-file')).toBeUndefined();
 }
 
+// To compare 6 MB byte by byte takes seconds, and more than the usual 5 on a busy machine.
 test('a copy holds every file byte for byte, and the answer names its commit', async () => {
   const big = Buffer.alloc(3_000_000, Buffer.from(Array.from({ length: 251 }, (_, byte) => byte)));
   const commit = await makeBareRepo(origin, [
@@ -186,7 +187,7 @@ test('a copy holds every file byte for byte, and the answer names its commit', a
   });
   expect(readdirSync(state)).toEqual([]);
   expect(warn).not.toHaveBeenCalled();
-});
+}, 20_000);
 
 test('git gets fixed arguments, and only the protocol of the URL is allowed', async () => {
   const commit = await makeBareRepo(origin, [{ path: 'a.txt', content: 'a\n' }]);

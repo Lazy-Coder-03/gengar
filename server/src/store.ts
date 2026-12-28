@@ -100,7 +100,8 @@ export const TOOL_CALL_SUMMARY_COLUMNS = `
   coalesce(length(left(result, ${SHOWN_CHARACTERS + 1})) > ${SHOWN_CHARACTERS}, false) as "isResultCut"`;
 
 /** Why a command waits for the user's decision. */
-export type WaitsBecause = 'sudo' | 'protected_service' | 'delete' | 'send' | 'asked_by_agent';
+export type WaitsBecause =
+  'sudo' | 'protected_service' | 'code_was_read' | 'delete' | 'send' | 'asked_by_agent';
 
 export type Command = {
   id: string;
@@ -121,7 +122,10 @@ export type Command = {
   /** A sentence for the page. */
   cannotRunMessage: string | null;
   canAlwaysAllow: boolean;
-  /** Its text runs without asking, as things stand at the read. A removal makes it false again. */
+  /**
+   * Its text runs without asking in this chat, as things stand at the read. A removal makes it false
+   * again, and so does code that the chat reads.
+   */
   isAlwaysAllowed: boolean;
   /** What the command does, in plain words. Null until someone asked for it. */
   explanation: string | null;
@@ -131,14 +135,19 @@ export type Command = {
   decidedAt: Date | null;
 };
 
-/** A command text that runs without asking, in every chat. */
+/** A command text that runs without asking, in every chat that has read no code. */
 export type AlwaysAllowedCommand = { id: string; command: string; createdAt: Date };
 
 /** A `Command` as the database gives it inside JSON. */
 type CommandRow = Omit<
   Command,
   'warning' | 'cannotRunMessage' | 'canAlwaysAllow' | 'isAlwaysAllowed' | 'createdAt' | 'decidedAt'
-> & { isTextListed: boolean; createdAt: string; decidedAt: string | null };
+> & {
+  isTextListed: boolean;
+  wasCodeRead: boolean;
+  createdAt: string;
+  decidedAt: string | null;
+};
 
 type EventKind =
   'text' | 'tool_call_started' | 'tool_call_finished' | 'command_waiting' | 'finished';
@@ -250,8 +259,23 @@ export type Store = {
     chatId: string,
     refusal?: string,
   ): Promise<ModelChoice & { replyId: string; sessionId: string }>;
-  /** Ends the chat's session and marks the place. Every message stays. */
+  /**
+   * Ends the chat's session and marks the place. Every message stays. The chat then counts as one
+   * that has read no code.
+   */
   clearChat(chatId: string): Promise<void>;
+  /**
+   * Marks that the chat reads code, before it does. False when this reply of the chat is not
+   * running, and then nothing is marked.
+   */
+  noteCodeRead(input: { chatId: string; replyId: string }): Promise<boolean>;
+  /** Whether the chat may have read code since its last clear. */
+  hasReadCode(chatId: string): Promise<boolean>;
+  /**
+   * The same for a reply that runs. Fails for one that ended, because a clear may have come since,
+   * and the chat then says nothing of what that reply knows.
+   */
+  hasReadCodeWhileRunning(input: { chatId: string; replyId: string }): Promise<boolean>;
   /** Takes the chat out of the main list. False when there is no such chat. */
   archiveChat(chatId: string, now: Date): Promise<boolean>;
   /** False when there is no such chat. */
@@ -322,16 +346,22 @@ export type Store = {
     isSudo: boolean;
     protectedService: string | null;
     waitsBecause: WaitsBecause;
+    /** The reply began to read code, also when the mark of its chat could not be stored. */
+    isCodeNoted: boolean;
   }): Promise<{ commandId: string } | { refused: 'too_many_waiting' }>;
   /**
    * Allows a waiting command and stores a running reply without a user message, in which the agent
-   * can run it. The reply has the model and effort of the one that asked.
+   * can run it. The reply has the model and effort of the one that asked. A command asked for in a
+   * chat that had read code marks its chat again, because the reply is told its text.
    */
   allowCommand(input: {
     commandId: string;
     /** The command's own chat. In another one it does not exist. */
     chatId: string;
-    /** Also lets the same command text run without asking from now on, in every chat. */
+    /**
+     * Also lets the same command text run without asking from now on, in every chat that has read no
+     * code. Refused in a chat that has.
+     */
     alwaysAllow: boolean;
     /** Why no paid call may start. */
     refusal?: string;
@@ -521,9 +551,45 @@ export function createStore(pool: Pool): Store {
           [chatId],
         );
         if (!cleared.rows[0]) return;
-        await client.query('update chats set session_id = null where id = $1', [chatId]);
+        await client.query(
+          'update chats set session_id = null, has_read_code = false where id = $1',
+          [chatId],
+        );
       });
     },
+
+    noteCodeRead({ chatId, replyId }) {
+      return inTransaction(pool, async (client) => {
+        // The lock keeps the reply running until the mark is stored, so no clear can come before it.
+        // The reply is locked before its chat, as when a reply ends, so the two cannot deadlock.
+        const reply = await client.query(
+          `select id from messages
+           where id = $1 and chat_id = $2 and status = 'running' for no key update`,
+          [replyId, chatId],
+        );
+        if (!reply.rows[0]) return false;
+        await client.query('update chats set has_read_code = true where id = $1', [chatId]);
+        return true;
+      });
+    },
+
+    async hasReadCode(chatId) {
+      const { rows } = await pool.query('select has_read_code from chats where id = $1', [chatId]);
+      if (!rows[0]) throw new ChatNotFoundError(`Chat ${chatId} does not exist`);
+      return rows[0].has_read_code;
+    },
+
+    async hasReadCodeWhileRunning({ chatId, replyId }) {
+      // One statement, so no clear comes between the two answers.
+      const { rows } = await pool.query(
+        `select has_read_code from chats join messages on messages.chat_id = chats.id
+         where chats.id = $1 and messages.id = $2 and messages.status = 'running'`,
+        [chatId, replyId],
+      );
+      if (!rows[0]) throw new ReplyEndedError(`Reply ${replyId} is not running`);
+      return rows[0].has_read_code;
+    },
+
     async archiveChat(chatId, now) {
       const archived = await pool.query(
         'update chats set archived_at = coalesce(archived_at, $2) where id = $1',
@@ -826,6 +892,7 @@ export function createStore(pool: Pool): Store {
                select from allowed_commands
                where allowed_commands.command = commands.command
              ),
+             'wasCodeRead', chat_had_read_code or (select has_read_code from chats where id = $1),
              'explanation', (
                select explanation from explanations
                where explanations.command = commands.command
@@ -909,6 +976,7 @@ export function createStore(pool: Pool): Store {
       isSudo,
       protectedService,
       waitsBecause,
+      isCodeNoted,
     }) {
       return inTransaction(pool, async (client) => {
         // The reply is locked before its chat, as when a reply ends, so the two cannot deadlock.
@@ -921,6 +989,16 @@ export function createStore(pool: Pool): Store {
         if (!reply.rows[0]) throw new Error(`Reply ${replyId} does not exist in chat ${chatId}`);
         // Two calls at once would both find no such command, or the same free place.
         await lockChat(client, chatId);
+        // A clear after the reply took the mark away, so whether that reply had read code is not known
+        // any more, and its command counts as asked for after code was read.
+        const chat = await client.query(
+          `select has_read_code or exists (
+             select from messages where chat_id = $1 and role = 'clear' and id > $2
+           ) as may_have_read_code
+           from chats where id = $1`,
+          [chatId, replyId],
+        );
+        const hadReadCode = isCodeNoted || chat.rows[0].may_have_read_code;
 
         const storedInput = cleanJson(withoutDescription(input));
         const same = await client.query(
@@ -928,7 +1006,14 @@ export function createStore(pool: Pool): Store {
            where chat_id = $1 and status = 'waiting' and input = $2::jsonb`,
           [chatId, storedInput],
         );
-        if (same.rows[0]) return { commandId: same.rows[0].id };
+        if (same.rows[0]) {
+          // Asked for again, now perhaps because of text in the code.
+          await client.query(
+            'update commands set chat_had_read_code = chat_had_read_code or $2 where id = $1',
+            [same.rows[0].id, hadReadCode],
+          );
+          return { commandId: same.rows[0].id };
+        }
 
         const waiting = await client.query(
           "select id from commands where reply_id = $1 and status = 'waiting'",
@@ -938,8 +1023,8 @@ export function createStore(pool: Pool): Store {
 
         const added = await client.query(
           `insert into commands (chat_id, reply_id, call_id, input, command, is_sudo,
-             protected_service, waits_because, status)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, 'waiting') returning id`,
+             protected_service, waits_because, status, chat_had_read_code)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, 'waiting', $9) returning id`,
           [
             chatId,
             replyId,
@@ -949,6 +1034,7 @@ export function createStore(pool: Pool): Store {
             isSudo,
             protectedService,
             waitsBecause,
+            hadReadCode,
           ],
         );
         const commandId: string = added.rows[0].id;
@@ -972,8 +1058,10 @@ export function createStore(pool: Pool): Store {
         }
         const sessionId = await lockChat(client, chatId);
         const { rows } = await client.query(
-          `select commands.status, command, input, is_sudo, protected_service, model, effort
+          `select commands.status, command, input, is_sudo, protected_service, model, effort,
+             chat_had_read_code, chat_had_read_code or has_read_code as was_code_read
            from commands join messages on messages.id = reply_id
+             join chats on chats.id = commands.chat_id
            where commands.id = $1 for update of commands`,
           [commandId],
         );
@@ -991,6 +1079,12 @@ export function createStore(pool: Pool): Store {
             'A command that touches a protected service cannot always be allowed',
           );
         }
+        // Text in the code can have asked for the command, and would then have it in every chat.
+        if (alwaysAllow && rows[0].was_code_read) {
+          throw new CommandCannotRunError(
+            'A command in a chat that read code cannot always be allowed',
+          );
+        }
         await refuseBusyChat(client, chatId);
         if (refusal !== undefined) throw new PaidCallRefusedError(refusal);
 
@@ -1003,6 +1097,10 @@ export function createStore(pool: Pool): Store {
             'insert into allowed_commands (command) values ($1) on conflict do nothing',
             [command],
           );
+        }
+        // The chat may have been cleared since, and the new session is told the command's text.
+        if (rows[0].chat_had_read_code) {
+          await client.query('update chats set has_read_code = true where id = $1', [chatId]);
         }
         const { earlier, facts } = await readNewSessionContext(client, chatId, sessionId);
         const replyId = await insertReply(client, chatId, { model, effort });
@@ -1129,9 +1227,15 @@ export function createStore(pool: Pool): Store {
   };
 }
 
-function shownCommand({ isTextListed, createdAt, decidedAt, ...row }: CommandRow): Command {
+function shownCommand({
+  isTextListed,
+  wasCodeRead,
+  createdAt,
+  decidedAt,
+  ...row
+}: CommandRow): Command {
   const { isSudo, protectedService } = row;
-  const canAlwaysAllow = !isSudo && protectedService === null;
+  const canAlwaysAllow = !isSudo && protectedService === null && !wasCodeRead;
   const warning =
     protectedService === null
       ? null

@@ -46,18 +46,19 @@ function accountsWith(
   ];
 }
 
-test('the nine operations stand together, each with the members it takes', () => {
+test('the ten operations stand together, each with the members it takes', () => {
   const members = Object.entries(operations).map(([name, operation]) => [name, operation.members]);
   expect(Object.fromEntries(members)).toStrictEqual({
     repos: [],
     open: ['repo', 'branch'],
-    branches: ['repo'],
+    branches: ['repo', 'page'],
     history: ['repo', 'branch', 'path', 'page'],
     commit: ['repo', 'commit'],
     issues: ['repo', 'state', 'page'],
-    issue: ['repo', 'number'],
+    issue: ['repo', 'number', 'page'],
     pull_requests: ['repo', 'state', 'page'],
-    pull_request: ['repo', 'number'],
+    pull_request: ['repo', 'number', 'page'],
+    pull_request_reviews: ['repo', 'number', 'page'],
   });
 });
 
@@ -117,4 +118,19 @@ test('old copies are cleaned up once a day, by a timer that keeps no process ali
   expect(cleanUp).toHaveBeenCalledTimes(1);
   vi.advanceTimersByTime(DAY);
   expect(cleanUp).toHaveBeenCalledTimes(2);
+});
+
+test('a daily clean-up that fails is logged by its kind, and the next day has its own', async () => {
+  vi.useFakeTimers();
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanUp.mockRejectedValueOnce(new TypeError('text that may hold a path'));
+  const timer = cleanUpDaily(copies);
+
+  await vi.advanceTimersByTimeAsync(DAY);
+  expect(error.mock.calls).toStrictEqual([['The daily clean-up failed (TypeError)']]);
+  await vi.advanceTimersByTimeAsync(DAY);
+  expect(cleanUp).toHaveBeenCalledTimes(2);
+  expect(error).toHaveBeenCalledOnce();
+  clearInterval(timer);
+  error.mockRestore();
 });

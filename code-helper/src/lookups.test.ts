@@ -26,8 +26,9 @@ const PATCH_LIMIT = 8_000;
 
 let found: FindResult;
 let findCalls: string[];
+type GithubAnswer = (query: Record<string, string>) => GithubResult;
 /** What GitHub answers for a path. Any other path fails the test. */
-let github: Map<string, GithubResult>;
+let github: Map<string, GithubAnswer>;
 let requests: string[];
 let lookups: Operations;
 
@@ -49,9 +50,9 @@ beforeEach(() => {
       const parameters = new URLSearchParams(query);
       parameters.sort();
       requests.push(parameters.size === 0 ? path : `${path}?${parameters}`);
-      const result = github.get(path);
-      if (result === undefined) throw new Error(`No answer is set for ${path}`);
-      return result;
+      const answer = github.get(path);
+      if (answer === undefined) throw new Error(`No answer is set for ${path}`);
+      return answer(query);
     },
   });
 });
@@ -63,7 +64,15 @@ async function ask(name: string, body: Json = {}): Promise<Answer> {
 }
 
 function answerWith(path: string, body: unknown) {
-  github.set(`${ROOT}${path}`, { status: 'ok', body });
+  github.set(`${ROOT}${path}`, () => ({ status: 'ok', body }));
+}
+
+/** Answers the part of the rows that the asked page has, as GitHub does. */
+function answerWithPages(path: string, rows: Json[]) {
+  github.set(`${ROOT}${path}`, ({ page, per_page }) => {
+    const end = Number(page) * Number(per_page);
+    return { status: 'ok', body: rows.slice(end - Number(per_page), end) };
+  });
 }
 
 function refusalOf(answer: Answer): RefusalKind | undefined {
@@ -110,6 +119,7 @@ function issueRow(number = 5): Json {
     updated_at: LATER,
     created_at: DATE,
     body: 'A text',
+    comments: 1,
     author_association: 'OWNER',
   };
 }
@@ -128,6 +138,49 @@ function commentRow(): Json {
   return { id: 9, user: { login: 'bob' }, created_at: DATE, updated_at: LATER, body: 'A comment' };
 }
 
+// The members are those of GitHub's public documentation, docs.github.com/rest/pulls/reviews and
+// docs.github.com/rest/pulls/comments.
+
+function reviewRow(): Json {
+  return {
+    id: 80,
+    node_id: 'x',
+    user: { login: 'bob', id: 2 },
+    body: 'A review',
+    state: 'APPROVED',
+    html_url: 'https://github.example',
+    submitted_at: DATE,
+    commit_id: COMMIT,
+    author_association: 'COLLABORATOR',
+  };
+}
+
+function lineCommentRow(): Json {
+  return {
+    id: 10,
+    pull_request_review_id: 80,
+    diff_hunk: '@@ -1',
+    path: 'src/a.ts',
+    commit_id: COMMIT,
+    user: { login: 'bob', id: 2 },
+    body: 'A line comment',
+    created_at: DATE,
+    updated_at: LATER,
+    start_line: 1,
+    line: 2,
+    original_line: 3,
+    side: 'RIGHT',
+  };
+}
+
+const REVIEW_ANSWER = { author: 'bob', date: DATE, verdict: 'approved', body: 'A review' };
+const LINE_COMMENT_ANSWER = {
+  author: 'bob',
+  date: DATE,
+  path: 'src/a.ts',
+  line: 2,
+  body: 'A line comment',
+};
 const COMMIT_ANSWER = { commit: COMMIT, author: 'Ada', date: DATE, message: 'Add a page' };
 const FILE_ANSWER = {
   path: 'src/a.ts',
@@ -158,10 +211,10 @@ type Lookup = {
 const LOOKUPS: Lookup[] = [
   {
     name: 'branches',
-    members: ['repo'],
+    members: ['repo', 'page'],
     body: {},
     github: [['/branches', [branchRow('main')]]],
-    asked: ['/branches?per_page=30'],
+    asked: ['/branches?page=1&per_page=30'],
     answer: { branches: [{ name: 'main', commit: COMMIT }], hasMore: false },
   },
   {
@@ -190,14 +243,20 @@ const LOOKUPS: Lookup[] = [
   },
   {
     name: 'issue',
-    members: ['repo', 'number'],
+    members: ['repo', 'number', 'page'],
     body: { number: 5 },
     github: [
       ['/issues/5', issueRow()],
       ['/issues/5/comments', [commentRow()]],
     ],
-    asked: ['/issues/5', '/issues/5/comments?per_page=30'],
-    answer: { ...ISSUE_ANSWER, body: 'A text', comments: [COMMENT_ANSWER], hasMore: false },
+    asked: ['/issues/5', '/issues/5/comments?page=1&per_page=30'],
+    answer: {
+      ...ISSUE_ANSWER,
+      body: 'A text',
+      commentCount: 1,
+      commentsPage: 1,
+      comments: [COMMENT_ANSWER],
+    },
   },
   {
     name: 'pull_requests',
@@ -209,17 +268,19 @@ const LOOKUPS: Lookup[] = [
   },
   {
     name: 'pull_request',
-    members: ['repo', 'number'],
+    members: ['repo', 'number', 'page'],
     body: { number: 5 },
     github: [
       ['/pulls/5', pullRow()],
       ['/issues/5/comments', [commentRow()]],
       ['/pulls/5/files', [fileRow()]],
     ],
-    asked: ['/pulls/5', '/issues/5/comments?per_page=30', '/pulls/5/files?per_page=100'],
+    asked: ['/pulls/5', '/issues/5/comments?page=1&per_page=30', '/pulls/5/files?per_page=100'],
     answer: {
       ...ISSUE_ANSWER,
       body: 'A text',
+      commentCount: 1,
+      commentsPage: 1,
       comments: [COMMENT_ANSWER],
       hasMore: false,
       branch: 'feature/a',
@@ -227,15 +288,29 @@ const LOOKUPS: Lookup[] = [
       files: [FILE_ANSWER],
     },
   },
+  {
+    name: 'pull_request_reviews',
+    members: ['repo', 'number', 'page'],
+    body: { number: 5 },
+    github: [
+      ['/pulls/5/reviews', [reviewRow()]],
+      ['/pulls/5/comments', [lineCommentRow()]],
+    ],
+    asked: [
+      '/pulls/5/reviews?page=1&per_page=100',
+      '/pulls/5/comments?direction=desc&page=1&per_page=30&sort=created',
+    ],
+    answer: { reviews: [REVIEW_ANSWER], lineComments: [LINE_COMMENT_ANSWER], hasMore: false },
+  },
 ];
 
 function answerAll(lookup: Lookup) {
   for (const [path, body] of lookup.github) answerWith(path, body);
 }
 
-// The seven
+// The eight
 
-test('the lookups are the seven of the interface, with their members', () => {
+test('the lookups are the eight of the interface, with their members', () => {
   const members = Object.entries(lookups).map(([name, operation]) => [name, operation.members]);
   expect(members).toStrictEqual(LOOKUPS.map((lookup) => [lookup.name, lookup.members]));
 });
@@ -262,7 +337,7 @@ test('the members stand in an order that keeps the most when the end is cut', as
     history: ['ok', 'hasMore', 'commits'],
     commit: ['ok', 'commit', 'author', 'date', 'message', 'hasMore', 'files'],
     issues: ['ok', 'hasMore', 'issues'],
-    issue: ['ok', ...issueRowMembers, 'body', 'hasMore', 'comments'],
+    issue: ['ok', ...issueRowMembers, 'body', 'commentCount', 'commentsPage', 'comments'],
     pull_requests: ['ok', 'hasMore', 'pullRequests'],
     pull_request: [
       'ok',
@@ -271,9 +346,12 @@ test('the members stand in an order that keeps the most when the end is cut', as
       'branch',
       'into',
       'hasMore',
+      'commentCount',
+      'commentsPage',
       'files',
       'comments',
     ],
+    pull_request_reviews: ['ok', 'hasMore', 'reviews', 'lineComments'],
   });
 });
 
@@ -452,7 +530,7 @@ test.each(REQUESTS)('refusals: $name when $path fails is refused whole', async (
   const { lookup, path, index } = request;
   for (const [status, kind] of REFUSAL_BY_STATUS) {
     answerAll(lookup);
-    github.set(`${ROOT}${path}`, { status });
+    github.set(`${ROOT}${path}`, () => ({ status }));
     requests = [];
     const answer = await ask(lookup.name, lookup.body);
     expect(answer, status).toStrictEqual({
@@ -505,19 +583,167 @@ test.each([
   }
 });
 
-test.each(['issue', 'pull_request'])('limits: %s has 30 comments', async (name) => {
-  answerWith('/issues/5', issueRow());
-  answerWith('/pulls/5', pullRow());
+// Pages
+
+test('branches: each page is answered, and one past the end is empty', async () => {
+  const names = Array.from({ length: 31 }, (_, index) => `b${index}`);
+  answerWithPages('/branches', names.map(branchRow));
+  const pages: unknown[] = [];
+  for (const page of [undefined, 1, 2, 100]) {
+    const answer = (await ask('branches', page === undefined ? {} : { page })) as Json;
+    const rows = answer.branches as { name: string }[];
+    pages.push([rows.map(({ name }) => name), answer.hasMore]);
+  }
+  const first = [names.slice(0, 30), true];
+  expect(pages).toStrictEqual([first, first, [['b30'], false], [[], false]]);
+});
+
+/** Comments whose texts are their places, counted from the oldest. */
+function giveComments(count: number) {
+  const comments = rowsOf(count, (index) => ({ ...commentRow(), body: String(index + 1) }));
+  answerWith('/issues/5', { ...issueRow(), comments: count });
+  answerWith('/pulls/5', { ...pullRow(), comments: count });
   answerWith('/pulls/5/files', []);
-  for (const [given, kept, hasMore] of [
-    [29, 29, false],
-    [30, 30, true],
-    [31, 30, true],
+  answerWithPages('/issues/5/comments', comments);
+}
+
+/** The number of comments, the page, and the first and the last place on it. */
+async function commentsOf(name: string, page?: number): Promise<unknown[]> {
+  const answer = (await ask(
+    name,
+    page === undefined ? { number: 5 } : { number: 5, page },
+  )) as Json;
+  const places = (answer.comments as { body: string }[]).map(({ body }) => Number(body));
+  return [answer.commentCount, answer.commentsPage, places.at(0), places.at(-1)];
+}
+
+test.each(['issue', 'pull_request'])(
+  'comments: %s without a page has the last one, so the newest',
+  async (name) => {
+    const answers: unknown[] = [];
+    for (const count of [0, 1, 30, 31, 95]) {
+      giveComments(count);
+      answers.push(await commentsOf(name));
+    }
+    expect(answers).toStrictEqual([
+      [0, 1, undefined, undefined],
+      [1, 1, 1, 1],
+      [30, 1, 1, 30],
+      [31, 2, 31, 31],
+      [95, 4, 91, 95],
+    ]);
+  },
+);
+
+test.each(['issue', 'pull_request'])('comments: %s has the page that is named', async (name) => {
+  giveComments(95);
+  expect(await commentsOf(name, 1)).toStrictEqual([95, 1, 1, 30]);
+  expect(await commentsOf(name, 3)).toStrictEqual([95, 3, 61, 90]);
+  expect(await commentsOf(name, 5)).toStrictEqual([95, 5, undefined, undefined]);
+});
+
+test.each(['issue', 'pull_request'])(
+  'comments: %s has none when they went after they were counted',
+  async (name) => {
+    giveComments(31);
+    answerWithPages('/issues/5/comments', rowsOf(30, commentRow));
+    expect(await commentsOf(name)).toStrictEqual([31, 2, undefined, undefined]);
+  },
+);
+
+test('comments: more of them do not change hasMore, which is about the files', async () => {
+  giveComments(95);
+  expect(await ask('pull_request', { number: 5, page: 1 })).toMatchObject({ hasMore: false });
+  expect(await ask('issue', { number: 5, page: 1 })).not.toHaveProperty('hasMore');
+});
+
+// Reviews
+
+test.each([
+  ['APPROVED', 'approved'],
+  ['CHANGES_REQUESTED', 'changes_requested'],
+  ['COMMENTED', 'commented'],
+  ['DISMISSED', 'dismissed'],
+  ['PENDING', 'pending'],
+  ['SOMETHING_NEW', ''],
+  ['approved', ''],
+  ['constructor', ''],
+  [undefined, ''],
+  [7, ''],
+])('reviews: the state %s is the verdict "%s"', async (state, verdict) => {
+  answerWith('/pulls/5/reviews', [{ ...reviewRow(), state }]);
+  answerWith('/pulls/5/comments', []);
+  expect(await ask('pull_request_reviews', { number: 5 })).toStrictEqual({
+    ok: true,
+    hasMore: false,
+    reviews: [{ ...REVIEW_ANSWER, verdict }],
+    lineComments: [],
+  });
+});
+
+test('reviews: a row that is no object is left out of either list', async () => {
+  answerWith('/pulls/5/reviews', [null, 'text', reviewRow()]);
+  answerWith('/pulls/5/comments', [null, 'text', lineCommentRow()]);
+  expect(await ask('pull_request_reviews', { number: 5 })).toStrictEqual({
+    ok: true,
+    hasMore: false,
+    reviews: [REVIEW_ANSWER],
+    lineComments: [LINE_COMMENT_ANSWER],
+  });
+});
+
+test('reviews: a line comment without a line has line 0', async () => {
+  answerWith('/pulls/5/reviews', []);
+  const { line, ...withoutLine } = lineCommentRow();
+  answerWith('/pulls/5/comments', [{ ...withoutLine, line: null }, withoutLine, { line }]);
+  expect(await ask('pull_request_reviews', { number: 5 })).toMatchObject({
+    lineComments: [
+      { ...LINE_COMMENT_ANSWER, line: 0 },
+      { ...LINE_COMMENT_ANSWER, line: 0 },
+      { author: '', date: '', path: '', line: 2, body: '' },
+    ],
+  });
+});
+
+test('reviews: one page is of both lists, and hasMore tells of either', async () => {
+  for (const [reviewCount, lineCommentCount, hasMore] of [
+    [99, 29, false],
+    [100, 29, true],
+    [99, 30, true],
   ] as const) {
-    answerWith('/issues/5/comments', rowsOf(given, commentRow));
-    const answer = await ask(name, { number: 5 });
-    expect(answer).toMatchObject({ ok: true, hasMore });
-    expect((answer as Json).comments).toHaveLength(kept);
+    answerWithPages('/pulls/5/reviews', rowsOf(reviewCount, reviewRow));
+    answerWithPages('/pulls/5/comments', rowsOf(lineCommentCount, lineCommentRow));
+    const answer = (await ask('pull_request_reviews', { number: 5 })) as Json;
+    expect(answer.hasMore).toBe(hasMore);
+    expect(answer.reviews).toHaveLength(reviewCount);
+    expect(answer.lineComments).toHaveLength(lineCommentCount);
+  }
+
+  requests = [];
+  expect(await ask('pull_request_reviews', { number: 5, page: 2 })).toStrictEqual({
+    ok: true,
+    hasMore: false,
+    reviews: [],
+    lineComments: [],
+  });
+  expect(requests).toEqual([
+    `${ROOT}/pulls/5/reviews?page=2&per_page=100`,
+    `${ROOT}/pulls/5/comments?direction=desc&page=2&per_page=30&sort=created`,
+  ]);
+});
+
+test('reviews: each text is cut one past the limit', async () => {
+  const text = 'a'.repeat(TEXT_LIMIT);
+  for (const [given, kept] of [
+    [text, text],
+    [`${text}b`, `${text}\n[cut]`],
+  ]) {
+    answerWith('/pulls/5/reviews', [{ ...reviewRow(), body: given }]);
+    answerWith('/pulls/5/comments', [{ ...lineCommentRow(), body: given }]);
+    expect(await ask('pull_request_reviews', { number: 5 })).toMatchObject({
+      reviews: [{ body: kept }],
+      lineComments: [{ body: kept }],
+    });
   }
 });
 
@@ -629,7 +855,8 @@ test('limits: a text is passed on as it is, and a value of another type is empty
       { ...COMMENT_ANSWER, body: text },
       { author: '', date: '', body: '' },
     ],
-    hasMore: false,
+    commentCount: 1,
+    commentsPage: 1,
   });
 });
 

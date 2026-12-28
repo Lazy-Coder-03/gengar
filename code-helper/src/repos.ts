@@ -15,8 +15,9 @@ const ACCOUNTS: Account[] = ['personal', 'work'];
 
 // What `list` says can be this old. `find` asks again sooner for a repo it does not have.
 const LIST_KEPT_MILLISECONDS = 10 * 60 * 1000;
-// A lookup of the newest branch can take 101 requests. The 5,000 an hour that GitHub allows a login
-// are for all its repos, so neither a good lookup nor a failed one is made again soon.
+// The first lookup of the newest branch can take 515 requests, and later ones 15 and one for each new
+// commit. The 5,000 an hour that GitHub allows a login are for all its repos, so neither a good
+// lookup nor a failed one is made again soon.
 const LIVE_BRANCH_KEPT_MILLISECONDS = 60 * 60 * 1000;
 const LIVE_BRANCH_ASK_AGAIN_MILLISECONDS = 10 * 60 * 1000;
 // For a repo that was not found, or a login that failed, the list is asked for again after this
@@ -30,8 +31,11 @@ const PAGES_LIMIT = 100;
 // How often one run lists every login at most. Two or three listings settle ordinary changes.
 // Somebody who keeps renaming repos could keep a run going until a login has no requests left.
 const LISTINGS_LIMIT = 5;
-// One page, the largest GitHub gives. Each branch in it costs a request.
-const LIVE_BRANCH_CANDIDATES = 100;
+// The commit of each branch costs a request, so of a repo with very many only the first are looked at.
+const BRANCH_PAGES_LIMIT = 5;
+// A branch that is removed between two pages moves another one to a page that is already read. Two
+// readings settle that. A repo that changes faster than it is read is looked up later.
+const BRANCH_READINGS_LIMIT = 3;
 // GitHub limits a login that sends many requests at the same time.
 const REQUESTS_AT_A_TIME = 10;
 
@@ -63,16 +67,30 @@ type AccountsOfRepos = Map<string, Account>;
 type NewestBranch = {
   kept: Kept<string | undefined>;
   lastFound: string | undefined;
+  /** Of the commits in the last whole reading of the branches. */
+  commitDates: CommitDates;
 };
 
 type Branch = { name: string; commit: string };
+
+/** The branches of all pages, read one page after the other. */
+type BranchReading = {
+  branches: Branch[];
+  /** How many branches are left out because `readBranch` does not take their names. */
+  otherNameCount: number;
+  pageCount: number;
+  isCut: boolean;
+};
+
+/** By the commit's id. A commit never changes, so its date is asked for once. */
+type CommitDates = Map<string, string>;
 
 type Kept<Result> = {
   /** The last result when it is new enough, else that of the run under way or of a new one. */
   noOlderThan(milliseconds: number, run: () => Promise<Result>): Promise<Result>;
 };
 
-export const createRepos: CreateRepos = ({ logins, liveBranches, githubGet, now }) => {
+export const createRepos: CreateRepos = ({ logins, liveBranches, githubGet, now, log }) => {
   let listings: LoginListing[] = logins.map((login) => ({
     login,
     state: 'github_unreachable',
@@ -134,17 +152,37 @@ export const createRepos: CreateRepos = ({ logins, liveBranches, githubGet, now 
 
   async function newestBranchOf(repo: ListedRepo, login: Login): Promise<string | undefined> {
     const key = repo.repo.toLowerCase();
-    const newest = newestBranches.get(key) ?? { kept: createKept(now), lastFound: undefined };
+    const newest = newestBranches.get(key) ?? {
+      kept: createKept(now),
+      lastFound: undefined,
+      commitDates: new Map(),
+    };
     newestBranches.set(key, newest);
 
-    const lookUp = async () => {
-      const branches = await listBranches(githubGet, login, repo);
-      if (branches === undefined) return undefined;
+    const findNewest = async () => {
+      const reading = await listBranches(githubGet, login, repo, log);
+      if (reading === undefined) return undefined;
+      const { branches, otherNameCount } = reading;
+      if (otherNameCount > 0) {
+        log(
+          `Branches of ${repo.repo} left out of the search for the newest, for their names: ${otherNameCount}`,
+        );
+      }
+      dropOtherDates(newest.commitDates, branches);
       const isLastFoundThere = branches.some(({ name }) => name === newest.lastFound);
       if (!isLastFoundThere) newest.lastFound = undefined;
 
-      const branch = await newestOf(githubGet, login, repo, branches);
+      const branch = await newestOf(githubGet, login, repo, branches, newest.commitDates);
       if (branch !== undefined) newest.lastFound = branch;
+      return branch;
+    };
+    const lookUp = async () => {
+      const branch = await findNewest();
+      if (branch === undefined) {
+        log(
+          `No newest branch of ${repo.repo} was found: the one found last is live, else the default branch`,
+        );
+      }
       return branch;
     };
     const branch = await newest.kept.noOlderThan(LIVE_BRANCH_KEPT_MILLISECONDS, lookUp);
@@ -320,45 +358,104 @@ function statesOf(listings: LoginListing[]): AccountState[] {
   });
 }
 
-/** Undefined when GitHub does not give them. */
+/** Undefined when GitHub does not give them all, or when each reading has other names. */
 async function listBranches(
   githubGet: GithubGet,
   login: Login,
   repo: ListedRepo,
-): Promise<Branch[] | undefined> {
-  const answer = await githubGet(login, `${repoPath(repo)}/branches`, {
-    per_page: String(LIVE_BRANCH_CANDIDATES),
-  });
-  if (answer.status !== 'ok' || !Array.isArray(answer.body)) return undefined;
+  log: (line: string) => void,
+): Promise<BranchReading | undefined> {
+  const first = await readBranchPages(githubGet, login, repo);
+  if (first === undefined) return undefined;
+  // One page is one answer of GitHub, so nothing can move while it is read.
+  if (first.pageCount === 1) return first;
 
-  const branches: Branch[] = [];
-  for (const row of answer.body) {
-    const name = readBranch(ownMember(row, 'name'));
-    const commit = readFullCommit(ownMember(ownMember(row, 'commit'), 'sha'));
-    if (name !== undefined && commit !== undefined) branches.push({ name, commit });
+  const most = BRANCH_PAGES_LIMIT * ROWS_PER_PAGE;
+  const cutLine = `The newest branch of ${repo.repo} is looked for among its first ${most} branches only`;
+  let isCutLogged = first.isCut;
+  if (first.isCut) log(cutLine);
+
+  let before = first.branches;
+  for (let count = 2; count <= BRANCH_READINGS_LIMIT; count += 1) {
+    const again = await readBranchPages(githubGet, login, repo);
+    if (again === undefined) return undefined;
+    if (again.isCut && !isCutLogged) {
+      log(cutLine);
+      isCutLogged = true;
+    }
+    if (haveSameNames(before, again.branches)) return again;
+    before = again.branches;
   }
-  return branches;
+  return undefined;
 }
 
-/** The date of each branch's commit. Undefined, with no more requests, when one cannot be read. */
-async function datesOfCommits(
+/** Undefined when a page fails: the newest branch could be on it. */
+async function readBranchPages(
+  githubGet: GithubGet,
+  login: Login,
+  repo: ListedRepo,
+): Promise<BranchReading | undefined> {
+  const branches: Branch[] = [];
+  let otherNameCount = 0;
+  for (let page = 1; page <= BRANCH_PAGES_LIMIT; page += 1) {
+    const answer = await githubGet(login, `${repoPath(repo)}/branches`, {
+      per_page: String(ROWS_PER_PAGE),
+      page: String(page),
+    });
+    if (answer.status !== 'ok' || !Array.isArray(answer.body)) return undefined;
+
+    for (const row of answer.body) {
+      const name = readBranch(ownMember(row, 'name'));
+      const commit = readFullCommit(ownMember(ownMember(row, 'commit'), 'sha'));
+      if (name === undefined) otherNameCount += 1;
+      if (name !== undefined && commit !== undefined) branches.push({ name, commit });
+    }
+    if (answer.body.length < ROWS_PER_PAGE) {
+      return { branches, otherNameCount, pageCount: page, isCut: false };
+    }
+  }
+  return { branches, otherNameCount, pageCount: BRANCH_PAGES_LIMIT, isCut: true };
+}
+
+function haveSameNames(some: Branch[], others: Branch[]): boolean {
+  if (some.length !== others.length) return false;
+  return some.every(({ name }, index) => name === others[index]?.name);
+}
+
+/** Every push gives a new commit, so without this the dates would grow until the next start. */
+function dropOtherDates(dates: CommitDates, branches: Branch[]): void {
+  const commits = new Set(branches.map(({ commit }) => commit));
+  for (const commit of dates.keys()) {
+    if (!commits.has(commit)) dates.delete(commit);
+  }
+}
+
+/**
+ * Adds the date of each branch's commit to `dates`, and asks only for those it lacks. False, with no
+ * more requests, when one cannot be read.
+ */
+async function addMissingDates(
   githubGet: GithubGet,
   login: Login,
   repo: ListedRepo,
   branches: Branch[],
-): Promise<string[] | undefined> {
-  const dates: string[] = [];
-  for (let start = 0; start < branches.length; start += REQUESTS_AT_A_TIME) {
-    const someBranches = branches.slice(start, start + REQUESTS_AT_A_TIME);
-    const someDates = await Promise.all(
-      someBranches.map(({ commit }) =>
-        dateOfCommit(githubGet, login, `${repoPath(repo)}/git/commits/${commit}`),
-      ),
+  dates: CommitDates,
+): Promise<boolean> {
+  const commits = new Set(branches.map(({ commit }) => commit));
+  const missing = [...commits].filter((commit) => !dates.has(commit));
+  for (let start = 0; start < missing.length; start += REQUESTS_AT_A_TIME) {
+    const someCommits = missing.slice(start, start + REQUESTS_AT_A_TIME);
+    const areRead = await Promise.all(
+      someCommits.map(async (commit) => {
+        const path = `${repoPath(repo)}/git/commits/${commit}`;
+        const date = await dateOfCommit(githubGet, login, path);
+        if (date !== '') dates.set(commit, date);
+        return date !== '';
+      }),
     );
-    if (someDates.includes('')) return undefined;
-    dates.push(...someDates);
+    if (areRead.includes(false)) return false;
   }
-  return dates;
+  return true;
 }
 
 /** Undefined when a commit cannot be read: the newest of the others could be the wrong one. */
@@ -367,13 +464,13 @@ async function newestOf(
   login: Login,
   repo: ListedRepo,
   branches: Branch[],
+  dates: CommitDates,
 ): Promise<string | undefined> {
-  const dates = await datesOfCommits(githubGet, login, repo, branches);
-  if (dates === undefined) return undefined;
+  if (!(await addMissingDates(githubGet, login, repo, branches, dates))) return undefined;
 
   let newest: { name: string; date: string } | undefined;
-  for (const [index, { name }] of branches.entries()) {
-    const date = dates[index] ?? '';
+  for (const { name, commit } of branches) {
+    const date = dates.get(commit) ?? '';
     // Dates in this form are in order as texts. A new branch starts on a commit of another one, and
     // until it has its own the default branch comes first.
     const isNewer = newest === undefined || date > newest.date;

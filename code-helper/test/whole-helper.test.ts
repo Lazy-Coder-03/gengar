@@ -88,9 +88,10 @@ afterEach(async () => {
   await rm(folder, { recursive: true });
 });
 
-function startProcess(settings: Record<string, string> = {}): Helper {
-  // The rights that the helper gives to the group have to come from the helper.
-  const umaskBefore = process.umask(0o077);
+// The rights that the helper gives to the group have to come from the helper, so by default it is
+// started with none for the group.
+function startProcess(settings: Record<string, string> = {}, umask = 0o077): Helper {
+  const umaskBefore = process.umask(umask);
   const child = spawn(process.execPath, [MAIN], {
     cwd: join(folder, 'home'),
     env: {
@@ -120,8 +121,8 @@ function startProcess(settings: Record<string, string> = {}): Helper {
 }
 
 /** Starts a helper and waits until it listens. */
-async function startHelper(settings: Record<string, string> = {}): Promise<Helper> {
-  const helper = startProcess(settings);
+async function startHelper(settings?: Record<string, string>, umask?: number): Promise<Helper> {
+  const helper = startProcess(settings, umask);
   await vi.waitFor(() => {
     if (helper.child.exitCode === null && !helper.printed().includes('code helper listening\n')) {
       throw new Error('The helper does not listen yet');
@@ -202,7 +203,8 @@ async function addHangingRepo(repo: string): Promise<void> {
 
 function issueBody(number: number, title: string): object {
   const user = { login: 'someone', id: 7 };
-  return { number, title, state: 'open', user, updated_at: DATE, body: 'A text', locked: false };
+  const others = { comments: 1, locked: false };
+  return { number, title, state: 'open', user, updated_at: DATE, body: 'A text', ...others };
 }
 
 function commitBody(commit: string, message = 'A message'): object {
@@ -225,6 +227,10 @@ function addRows(repo: string, commit: string, title = 'A title'): void {
   github.answer(`${root}/pulls`, { body: [pullRequest] });
   github.answer(`${root}/pulls/2`, { body: pullRequest });
   github.answer(`${root}/pulls/2/files`, { body: [file] });
+  github.answer(`${root}/pulls/2/reviews`, {
+    body: [{ ...comment, state: 'CHANGES_REQUESTED', submitted_at: DATE }],
+  });
+  github.answer(`${root}/pulls/2/comments`, { body: [{ ...comment, path: 'a.ts', line: 2 }] });
   for (const number of [1, 2]) {
     github.answer(`${root}/issues/${number}/comments`, { body: [comment] });
   }
@@ -236,7 +242,8 @@ async function expectLookups(repo: string, commit: string, title = 'A title'): P
   const issue = { number: 1, title, state: 'open', author: 'someone', updatedAt: DATE };
   const pullRequest = { ...issue, number: 2 };
   const files = [{ path: 'a.ts', status: 'modified', additions: 2, deletions: 1, patch: '@@' }];
-  const comments = [{ author: 'someone', date: DATE, body: title }];
+  const comment = { author: 'someone', date: DATE, body: title };
+  const comments = { commentCount: 1, commentsPage: 1, comments: [comment] };
   const ok = { ok: true, hasMore: false };
 
   const main = { name: 'main', commit };
@@ -245,10 +252,10 @@ async function expectLookups(repo: string, commit: string, title = 'A title'): P
   expect(await ask('commit', { repo, commit })).toStrictEqual({ ...ok, ...row, files });
   expect(await ask('issues', { repo })).toStrictEqual({ ...ok, issues: [issue] });
   expect(await ask('issue', { repo, number: 1 })).toStrictEqual({
-    ...ok,
+    ok: true,
     ...issue,
     body: 'A text',
-    comments,
+    ...comments,
   });
   expect(await ask('pull_requests', { repo })).toStrictEqual({
     ...ok,
@@ -258,10 +265,15 @@ async function expectLookups(repo: string, commit: string, title = 'A title'): P
     ...ok,
     ...pullRequest,
     body: 'A text',
-    comments,
+    ...comments,
     branch: 'topic',
     into: 'main',
     files,
+  });
+  expect(await ask('pull_request_reviews', { repo, number: 2 })).toStrictEqual({
+    ...ok,
+    reviews: [{ ...comment, verdict: 'changes_requested' }],
+    lineComments: [{ ...comment, path: 'a.ts', line: 2 }],
   });
 }
 
@@ -301,7 +313,7 @@ function requestsFor(path: string): StandInRequest[] {
   return github.requests.filter((sent) => sent.path === path);
 }
 
-test('the nine operations answer for a repo of each account', async () => {
+test('the ten operations answer for a repo of each account', async () => {
   const commits = {
     [NOTES]: await addRepo(NOTES, 'personal'),
     [WEBSITE]: await addRepo(WEBSITE, 'work'),
@@ -601,6 +613,32 @@ test('a repo in live-branches has the branch that stands there', async () => {
 function withCodeBefore(code: string): Record<string, string> {
   return { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(code)}` };
 }
+
+test('started under umask 000, the helper gives others no right', async () => {
+  await addRepo(NOTES, 'personal');
+  await startHelper({}, 0o000);
+  expect((await lstat(socketPath)).mode & 0o777).toBe(0o660);
+  const opened = await openCopy(NOTES);
+  expect((await lstat(opened.folder)).mode & 0o777).toBe(0o750);
+  expect((await lstat(join(opened.folder, 'README.md'))).mode & 0o777).toBe(0o640);
+});
+
+// The helper's own umask is taken away, so the socket is made with the rights that the umask of the
+// start leaves. Each of these leaves one right too many.
+test.each([
+  ['the group write', 0o007],
+  ['others read', 0o023],
+  ['others write', 0o025],
+  ['others connect', 0o026],
+])('a umask that lets %s stops the start and removes nothing', async (_right, umask) => {
+  const kept = join(copies, 'repos', 'kept');
+  await mkdir(kept, { recursive: true });
+  const helper = startProcess(withCodeBefore('process.umask = () => 0;'), umask);
+  expect(await helper.ended).toStrictEqual({ code: 1, signal: null });
+  expect(helper.printed()).toContain('The socket was made with too many rights');
+  expect(helper.printed()).not.toContain('listening\n');
+  expect(existsSync(kept)).toBe(true);
+});
 
 test('a helper that listens has set the timer of its daily clean-up', async () => {
   const helper = startProcess(
