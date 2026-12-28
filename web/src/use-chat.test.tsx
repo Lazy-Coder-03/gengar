@@ -3847,6 +3847,47 @@ test('a plain Allow answered at another chat stays without words on coming back'
   expect(chat.now.announcement).toBe('');
 });
 
+// In a chat that has read code the server calls no command always allowed, listed or not.
+test.each([
+  ['the answer came', ok('6')],
+  ['the answer was lost', noConnection],
+])(
+  'a decided command that cannot be always allowed tells nothing of the list: %s',
+  async (_name, answer) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.decide('5', 'always-allow');
+    await server.decideCommand.answer(answer);
+    const messages = chatWith({ ...explained('5', 'used'), canAlwaysAllow: false });
+    await server.readChat.answer(ok([...messages, reply('6', '', 'done')]));
+    expect(chat.now.decisions).toEqual({});
+    expect(chat.now.commandNotices).toEqual({});
+    expect(chat.now.announcement).not.toContain('Command');
+    // At the answer, and again after the read: the first may come before the server stored it.
+    expect(chat.onAlwaysAllowed).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('a lost Always allow found by a later read in a chat that read code', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.decide('5', 'always-allow');
+  await server.decideCommand.answer(noConnection);
+  await server.readChat.answer(ok(chatWith(explained('5'))));
+  await wait(3_000);
+  const messages = chatWith({ ...explained('5', 'used'), canAlwaysAllow: false });
+  await server.readChat.answer(ok([...messages, reply('6', '', 'done')]));
+  expect(chat.now.commandNotices).toEqual({});
+  expect(chat.now.announcement).toBe('');
+  expect(chat.onAlwaysAllowed).toHaveBeenCalledTimes(2);
+});
+
+test('the notice goes once the chat has read code', async () => {
+  const chat = await openWithNotAlwaysNotice();
+  await chat.readAgain();
+  const messages = chatWith({ ...explained('5', 'allowed'), canAlwaysAllow: false });
+  await server.readChat.answer(ok([...messages, reply('6', '', 'running')]));
+  expect(chat.now.commandNotices).toEqual({});
+});
+
 // The reply that uses the command
 
 test('a pending Always allow may be used by a reply', async () => {

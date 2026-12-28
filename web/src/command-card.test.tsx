@@ -461,7 +461,7 @@ test('the card is named by its heading and its place', () => {
 });
 
 const CONSEQUENCE =
-  'It runs now, and from then on without asking, in every chat. This covers exactly this text. If it starts a script, the script also runs after it was changed.';
+  'It runs now, and from then on without asking, in every chat that has read no code. This covers exactly this text. If it starts a script, the script also runs after it was changed.';
 const WAY_BACK =
   'To be asked again, remove it under “Always allowed commands”, below the chat list.';
 

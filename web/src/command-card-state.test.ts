@@ -174,6 +174,10 @@ test.each([
   ['delete', 'It waits because it may delete files or lose work. It may do more than that.'],
   ['send', 'It waits because it may send mail.'],
   ['sudo', 'It waits because it asks for administrator rights. It may do more than that.'],
+  [
+    'code_was_read',
+    'It waits because this chat has read code from a repository. Every command here asks first until the chat is cleared.',
+  ],
   ['asked_by_agent', 'It waits because Gengar’s own check left the decision to you.'],
   ['protected_service', 'It waits because of the warning below. It may do more than that.'],
   [null, undefined],

@@ -1207,6 +1207,10 @@ function createChatVisit(
         // The list was read when the answer was lost, maybe before the server stored the decision.
         if (isDone && pressedAlwaysAllow && !answer.ok) latestOptions.current.onAlwaysAllowed?.();
       }
+      // Only the list itself can tell whether the text got onto it.
+      if (pressedAlwaysAllow && command && hidesTheList(command)) {
+        latestOptions.current.onAlwaysAllowed?.();
+      }
     }
     answeredDecisions.clear();
 
@@ -1219,10 +1223,14 @@ function createChatVisit(
         stored.add(DECISION_WORDS[lost.decision].stored);
         if (lost.decision === 'always-allow') latestOptions.current.onAlwaysAllowed?.();
       }
+      if (lost?.decision === 'always-allow' && hidesTheList(command)) {
+        latestOptions.current.onAlwaysAllowed?.();
+      }
       stopLookingFor(command.id);
       const notice = screen.commandNotices[command.id];
       if (notice === ALREADY_DECIDED) continue;
-      const keepsOneRunNotice = notice === NOT_ALWAYS_ALLOWED && !command.isAlwaysAllowed;
+      const keepsOneRunNotice =
+        notice === NOT_ALWAYS_ALLOWED && command.canAlwaysAllow && !command.isAlwaysAllowed;
       // A later press that is still on its way gets words of its own.
       const lostPressRanOnce =
         lost && isAllowedOnce(command, lost.decision) && !sentDecisions.has(command.id);
@@ -2445,7 +2453,16 @@ function isAllowed({ status }: Command) {
 
 /** Less than was asked: another tab allowed it for one run, or took its text off the list. */
 function isAllowedOnce(command: Command, decision: Decision) {
-  return decision === 'always-allow' && isAllowed(command) && !command.isAlwaysAllowed;
+  if (decision !== 'always-allow' || hidesTheList(command)) return false;
+  return isAllowed(command) && !command.isAlwaysAllowed;
+}
+
+/**
+ * A command that can never be always allowed, as each one of a chat that read code, comes with
+ * `isAlwaysAllowed` false also when its text is on the list.
+ */
+function hidesTheList(command: Command) {
+  return isAllowed(command) && !command.canAlwaysAllow;
 }
 
 /** An ended login has a notice of its own, on the ledge. */

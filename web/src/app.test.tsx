@@ -4960,7 +4960,9 @@ test('the view shows no failure while the page loads anew for a login', async ()
   expect(reload).toHaveBeenCalledTimes(1);
   expect(loginNotice()).toBeNull();
   expect(column().queryByText('The list did not load.')).toBeNull();
-  expect(column().getByText('These run without asking, in every chat.')).toBeDefined();
+  expect(
+    column().getByText('These run without asking, in every chat that has read no code.'),
+  ).toBeDefined();
 });
 
 test.each([
