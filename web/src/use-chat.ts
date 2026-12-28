@@ -961,7 +961,9 @@ function createChatVisit(
     // Emptied, so that the same words are announced anew.
     change({ phase: 'sending', notice: undefined, announcement: '' });
     const answer: Answer<string | undefined> =
-      name === 'clear' ? await api.clearChat(chatId) : await api.compactChat(chatId);
+      name === 'clear'
+        ? await api.clearChat(chatId, newest.id)
+        : await api.compactChat(chatId, newest.id);
     if (takeInIfGone()) return;
     if (!answer.ok && isChatGone(answer.failure)) {
       handleChatGone(chatId);

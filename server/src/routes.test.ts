@@ -1262,6 +1262,50 @@ databaseTest('a compaction is answered as a reply and shows as a step', async ()
   expect((await post(app, '/api/chats/999/compact')).statusCode).toBe(404);
 });
 
+databaseTest('a clear or a compaction that lands late does nothing', async () => {
+  const model = createScriptedModel({ usage: SCRIPTED_USAGE });
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const path = `/api/chats/${chatId}`;
+  const messagesOf = async () => (await app.inject(path)).json().messages;
+  const late = { statusCode: 409, error: 'This chat has a newer message' };
+  const answerTo = async (act: string, lastMessageId: string) => {
+    const answer = await post(app, `${path}/${act}`, { lastMessageId });
+    return { statusCode: answer.statusCode, error: answer.json().error };
+  };
+
+  const firstReplyId = await send(app, chatId);
+  await untilFinished(firstReplyId);
+  const compaction = await post(app, `${path}/compact`, { lastMessageId: firstReplyId });
+  expect(compaction.statusCode).toBe(202);
+  await untilFinished(compaction.json().replyId);
+  // After this reply only its last message tells the late request from a new one.
+  const secondReplyId = await send(app, chatId);
+  await untilFinished(secondReplyId);
+  const callCount = model.calls.length;
+  let messages = await messagesOf();
+  for (const act of ['compact', 'clear']) expect(await answerTo(act, firstReplyId)).toEqual(late);
+  expect(await messagesOf()).toEqual(messages);
+  expect(model.calls).toHaveLength(callCount);
+
+  expect((await post(app, `${path}/clear`, { lastMessageId: secondReplyId })).statusCode).toBe(204);
+  expect(await answerTo('clear', secondReplyId)).toEqual(late);
+  await untilFinished(await send(app, chatId));
+  messages = await messagesOf();
+  expect(await answerTo('clear', secondReplyId)).toEqual(late);
+  expect(await messagesOf()).toEqual(messages);
+  // The session that began after the clear goes on.
+  await untilFinished(await send(app, chatId, 'And now?'));
+  expect(model.calls.at(-1)?.sessionId).toBeDefined();
+});
+
+test.each(['clear', 'compact'])('%s takes only a message id beside the chat', async (act) => {
+  const { app } = open(createScriptedModel());
+  for (const body of [{ lastMessageId: 'x' }, { lastMessageId: 7 }, { more: '7' }, []]) {
+    expect((await post(app, `/api/chats/1/${act}`, body)).statusCode).toBe(400);
+  }
+});
+
 test('a compaction is refused while the agent cannot send', async () => {
   const { app } = open(createScriptedModel(), () => 'There is no key yet');
   const answer = await post(app, '/api/chats/1/compact');

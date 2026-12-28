@@ -13,6 +13,7 @@ import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import type { SessionFiles } from './session-files.ts';
 import {
   ChatBusyError,
+  ChatMovedOnError,
   ChatNotFoundError,
   CommandCannotRunError,
   CommandDecidedError,
@@ -50,6 +51,14 @@ const idSchema = {
   type: 'object',
   properties: { id: { type: 'string', pattern: '^[0-9]{1,18}$' } },
 };
+
+// `null` is a request without a body.
+const actSchema = {
+  type: ['object', 'null'],
+  additionalProperties: false,
+  properties: { lastMessageId: { type: 'string', pattern: '^[0-9]{1,18}$' } },
+};
+type ActBody = { lastMessageId?: string } | null | undefined;
 
 const messageFileSchema = {
   type: 'object',
@@ -275,22 +284,27 @@ export function addChatRoutes(
       },
     );
 
-    routes.post<WithId>(
+    routes.post<WithId & { Body: ActBody }>(
       '/api/chats/:id/compact',
-      { schema: { params: idSchema } },
+      { schema: { params: idSchema, body: actSchema } },
       async (request, reply) => {
         const refusal = whyAgentCannotSend();
         if (refusal) return reply.code(503).send({ error: refusal });
-        const replyId = await replies.compact(plainId(request.params.id), await credit.whyUsedUp());
+        const replyId = await replies.compact(plainId(request.params.id), {
+          refusal: await credit.whyUsedUp(),
+          lastMessageId: request.body?.lastMessageId,
+        });
         return reply.code(202).send({ replyId });
       },
     );
 
-    routes.post<WithId>(
+    routes.post<WithId & { Body: ActBody }>(
       '/api/chats/:id/clear',
-      { schema: { params: idSchema } },
+      { schema: { params: idSchema, body: actSchema } },
       async (request, reply) => {
-        await replies.clear(plainId(request.params.id));
+        await replies.clear(plainId(request.params.id), {
+          lastMessageId: request.body?.lastMessageId,
+        });
         return reply.code(204).send();
       },
     );
@@ -546,6 +560,9 @@ function sendError(error: FastifyError, _request: FastifyRequest, reply: Fastify
   }
   if (error instanceof ChatBusyError) {
     return reply.code(409).send({ error: 'This chat already has a reply running' });
+  }
+  if (error instanceof ChatMovedOnError) {
+    return reply.code(409).send({ error: 'This chat has a newer message' });
   }
   if (error instanceof FileNotFreeError) {
     const message = 'A file of this message does not exist or already belongs to a message';

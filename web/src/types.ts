@@ -140,8 +140,9 @@ export type Api = {
   archiveChat(chatId: string): Promise<Answer<undefined>>;
   unarchiveChat(chatId: string): Promise<Answer<undefined>>;
   deleteChat(chatId: string): Promise<Answer<undefined>>;
-  clearChat(chatId: string): Promise<Answer<undefined>>;
-  compactChat(chatId: string): Promise<Answer<string>>; // the reply id
+  // Both are refused once the chat has a newer message, so a request that arrives late does nothing.
+  clearChat(chatId: string, lastMessageId: string): Promise<Answer<undefined>>;
+  compactChat(chatId: string, lastMessageId: string): Promise<Answer<string>>; // the reply id
   readCredit(): Promise<Answer<Credit>>;
   // Gives the reply id.
   sendMessage(

@@ -49,12 +49,18 @@ type Approval = {
 export type Replies = {
   /** A message sent again with its `sendId` gives the first reply again and calls no model. */
   start(message: NewMessage): Promise<string>;
-  /** Shortens what the model holds of the chat. It runs as a reply, whose id it gives. */
-  compact(chatId: string, refusal?: string): Promise<string>;
+  /**
+   * Shortens what the model holds of the chat. It runs as a reply, whose id it gives. Refused when
+   * the chat has a newer message than `lastMessageId`, so a late request does nothing.
+   */
+  compact(chatId: string, asked?: { refusal?: string; lastMessageId?: string }): Promise<string>;
   /** Allows a waiting command of the chat. The agent runs it in a new reply, whose id this gives. */
   approve(input: Approval): Promise<string>;
-  /** Empties what the model holds of the chat. The next message starts a new session. */
-  clear(chatId: string): Promise<void>;
+  /**
+   * Empties what the model holds of the chat. The next message starts a new session. Refused as
+   * `compact` is when the chat has moved on.
+   */
+  clear(chatId: string, asked?: { lastMessageId?: string }): Promise<void>;
   /** Stops the chat's reply and deletes the chat. Nothing can start in it meanwhile. */
   deleteChat(chatId: string): Promise<void>;
   /** False when the reply is not running here, or when its end could not be saved. */
@@ -157,8 +163,11 @@ export function createReplies({
     return replyId;
   }
 
-  async function compactNow(chatId: string, refusal?: string): Promise<string> {
-    const saved = await onFreeChat(chatId, () => store.startCompaction(chatId, refusal));
+  async function compactNow(
+    chatId: string,
+    asked?: { refusal?: string; lastMessageId?: string },
+  ): Promise<string> {
+    const saved = await onFreeChat(chatId, () => store.startCompaction(chatId, asked));
     const { replyId, ...call } = saved;
     runStored({ chatId, replyId }, { ...call, text: '', isCompaction: true });
     return replyId;
@@ -290,11 +299,12 @@ export function createReplies({
   return {
     start: (message) => inTurn(message.chatId, () => startNow(message)),
 
-    compact: (chatId, refusal) => inTurn(chatId, () => compactNow(chatId, refusal)),
+    compact: (chatId, asked) => inTurn(chatId, () => compactNow(chatId, asked)),
 
     approve: (input) => inTurn(input.chatId, () => approveNow(input)),
 
-    clear: (chatId) => inTurn(chatId, () => onFreeChat(chatId, () => store.clearChat(chatId))),
+    clear: (chatId, asked) =>
+      inTurn(chatId, () => onFreeChat(chatId, () => store.clearChat(chatId, asked))),
 
     deleteChat: (chatId) => inTurn(chatId, () => deleteNow(chatId)),
 

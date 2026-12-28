@@ -168,8 +168,8 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `POST /api/chats/:id/archive` | 204 once the chat is [archived](#archiving) |
 | `POST /api/chats/:id/unarchive` | 204 once it is out of the archive |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
-| `POST /api/chats/:id/compact` | 202 `{ replyId }`; see [Compacting](#compacting) |
-| `POST /api/chats/:id/clear` | 204 once the chat is [cleared](#clearing) |
+| `POST /api/chats/:id/compact` with `{ lastMessageId? }` | 202 `{ replyId }`; see [Compacting](#compacting). 409 when the chat has a newer message than that one |
+| `POST /api/chats/:id/clear` with `{ lastMessageId? }` | 204 once the chat is [cleared](#clearing). 409 when the chat has a newer message than that one |
 | `GET /api/replies/:id/events` | 200 and the reply's events as a stream |
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
 | `GET /api/tool-calls/:id` | 200 and one [step](#steps) with all that is stored of its input and result |
@@ -284,7 +284,9 @@ After a chat's first whole reply Haiku gives it a title of a few words, at most 
 
 ### Clearing
 
-Clearing empties what the model holds of a chat and deletes nothing. The chat gets a message with role `clear` at that place, and the next message starts a new session that is told nothing from before it. The chat then counts as one that has [read no code](#which-commands-wait). A chat that is empty or was just cleared gets no second marker, so a page may ask again when no answer came.
+Clearing empties what the model holds of a chat and deletes nothing. The chat gets a message with role `clear` at that place, and the next message starts a new session that is told nothing from before it. The chat then counts as one that has [read no code](#which-commands-wait). A chat that is empty or was just cleared gets no second marker.
+
+A page sends the id of the last message it shows with each request to clear or to [compact](#compacting). A request that lands late, after the chat went on or after the same was done, is refused with 409 and changes nothing. Without the id nothing is compared.
 
 ### Archiving
 
