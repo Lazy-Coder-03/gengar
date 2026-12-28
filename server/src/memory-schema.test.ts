@@ -235,6 +235,9 @@ test('migrations use only what pgvector 0.6.0 has, and name its schema', async (
   }
 });
 
+// Dropping a database writes out what the whole server still holds, which took 4 s on a busy disk.
+const OWN_DATABASE = { timeout: 30_000 };
+
 // Extensions belong to a database, so a test about making them needs one without any.
 async function withEmptyDatabase(run: (databaseUrl: URL) => Promise<void>): Promise<void> {
   const name = `test_${randomBytes(8).toString('hex')}`;
@@ -244,57 +247,65 @@ async function withEmptyDatabase(run: (databaseUrl: URL) => Promise<void>): Prom
   try {
     await run(databaseUrl);
   } finally {
-    await pool.query(`drop database ${name} with (force)`);
+    // Waits for connections that are still closing. `with (force)` would end them with an error.
+    await pool.query(`drop database ${name}`);
   }
 }
 
-databaseTest('ten schemas migrate side by side in a database without extensions', async () => {
-  await withEmptyDatabase(async (databaseUrl) => {
-    const schemas = await Promise.all(
-      Array.from({ length: 10 }, () => createTestSchema(databaseUrl.href)),
-    );
-    try {
-      const results = await Promise.allSettled(schemas.map(({ pool }) => applyMigrations(pool)));
-      expect(results.filter((result) => result.status === 'rejected')).toEqual([]);
-      for (const schema of schemas) {
-        const { rows } = await schema.pool.query("select '[1,2]'::public.vector::text as vector");
-        expect(rows).toEqual([{ vector: '[1,2]' }]);
-        await insertTestMemory(schema.pool);
-      }
-    } finally {
-      for (const schema of schemas) await schema.drop();
-    }
-  });
-});
-
-databaseTest('an owner who is no superuser migrates once vector is there', async () => {
-  const role = `test_${randomBytes(8).toString('hex')}`;
-  const password = randomBytes(16).toString('hex');
-  await pool.query(`create role ${role} login password '${password}'`);
-  try {
+databaseTest(
+  'ten schemas migrate side by side in a database without extensions',
+  OWN_DATABASE,
+  async () => {
     await withEmptyDatabase(async (databaseUrl) => {
-      const superuser = new Pool({ connectionString: databaseUrl.href });
-      const ownerUrl = new URL(databaseUrl);
-      ownerUrl.username = role;
-      ownerUrl.password = password;
-      const owner = new Pool({ connectionString: ownerUrl.href });
+      const schemas: Awaited<ReturnType<typeof createTestSchema>>[] = [];
       try {
-        await superuser.query(`alter database ${databaseUrl.pathname.slice(1)} owner to ${role}`);
-        await expect(applyMigrations(owner)).rejects.toThrow(
-          'permission denied to create extension "vector"',
-        );
-        await superuser.query('create extension vector');
-        expect(await applyMigrations(owner)).toEqual(['0014_memories.sql']);
-        await insertTestMemory(owner);
+        while (schemas.length < 10) schemas.push(await createTestSchema(databaseUrl.href));
+        const results = await Promise.allSettled(schemas.map(({ pool }) => applyMigrations(pool)));
+        expect(results.filter((result) => result.status === 'rejected')).toEqual([]);
+        for (const schema of schemas) {
+          const { rows } = await schema.pool.query("select '[1,2]'::public.vector::text as vector");
+          expect(rows).toEqual([{ vector: '[1,2]' }]);
+          await insertTestMemory(schema.pool);
+        }
       } finally {
-        await owner.end();
-        await superuser.end();
+        for (const schema of schemas) await schema.drop();
       }
     });
-  } finally {
-    await pool.query(`drop role ${role}`);
-  }
-});
+  },
+);
+
+databaseTest(
+  'an owner who is no superuser migrates once vector is there',
+  OWN_DATABASE,
+  async () => {
+    const role = `test_${randomBytes(8).toString('hex')}`;
+    const password = randomBytes(16).toString('hex');
+    await pool.query(`create role ${role} login password '${password}'`);
+    try {
+      await withEmptyDatabase(async (databaseUrl) => {
+        const superuser = new Pool({ connectionString: databaseUrl.href });
+        const ownerUrl = new URL(databaseUrl);
+        ownerUrl.username = role;
+        ownerUrl.password = password;
+        const owner = new Pool({ connectionString: ownerUrl.href });
+        try {
+          await superuser.query(`alter database ${databaseUrl.pathname.slice(1)} owner to ${role}`);
+          await expect(applyMigrations(owner)).rejects.toThrow(
+            'permission denied to create extension "vector"',
+          );
+          await superuser.query('create extension vector');
+          expect(await applyMigrations(owner)).toEqual(['0014_memories.sql']);
+          await insertTestMemory(owner);
+        } finally {
+          await owner.end();
+          await superuser.end();
+        }
+      });
+    } finally {
+      await pool.query(`drop role ${role}`);
+    }
+  },
+);
 
 databaseTest('a memory line is one line for any text the table takes', async () => {
   const texts = [
