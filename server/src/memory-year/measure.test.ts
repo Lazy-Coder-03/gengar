@@ -14,7 +14,8 @@ import {
   scoreOf,
   withLimits,
 } from './measure.ts';
-import { HELD_OUT_NO_MEMORY_MESSAGES, HELD_OUT_QUESTIONS, type Question } from './questions.ts';
+import type { Language, Message, Question } from './questions.ts';
+import { ANSWERS, CHANGED_ANSWERS, OLD_ANSWERS } from './year.ts';
 
 const LIMITS: MatchLimits = {
   wordLikeness: 0.6,
@@ -24,15 +25,42 @@ const LIMITS: MatchLimits = {
   strengthWeight: 0.05,
 };
 
+// A held-out part of the test's own, so that a change of the real questions leaves these cases.
+// 15 ask about a changed fact, the first of them first, 10 about an old one and 25 about the rest.
+const ASKED_ANSWERS = [
+  ...ANSWERS.slice(0, 15),
+  ...ANSWERS.slice(CHANGED_ANSWERS, CHANGED_ANSWERS + 10),
+  ...ANSWERS.slice(CHANGED_ANSWERS + OLD_ANSWERS).slice(0, 25),
+];
+
+// 10 in Bengali and the last one in Hindi.
+function languageAt(place: number): Language {
+  if (place < 10) return 'bengali';
+  if (place === 49) return 'hindi';
+  return 'english';
+}
+
+const QUESTIONS: Question[] = ASKED_ANSWERS.map(({ key }, place) => ({
+  key,
+  language: languageAt(place),
+  text: `question ${place}`,
+  form: 'as written',
+}));
+
+const OTHER_MESSAGES: Message[] = Array.from({ length: 20 }, (_, place) => ({
+  language: 'english',
+  text: `message ${place}`,
+}));
+
 /** The held-out part with an answer for the first `hits` questions and no note for the first `quiet`. */
 function heldOut(hits: number, quiet: number): Asked {
   return {
-    questions: HELD_OUT_QUESTIONS.map((question, place) => ({
+    questions: QUESTIONS.map((question, place) => ({
       question,
       answerId: `${place}`,
       givenIds: place < hits ? ['900', `${place}`] : ['900'],
     })),
-    others: HELD_OUT_NO_MEMORY_MESSAGES.map((message, place) => ({
+    others: OTHER_MESSAGES.map((message, place) => ({
       message,
       givenIds: place < quiet ? [] : ['900'],
     })),
@@ -40,7 +68,7 @@ function heldOut(hits: number, quiet: number): Asked {
 }
 
 const missOf = (members: Partial<Miss> = {}): Miss => ({
-  question: HELD_OUT_QUESTIONS.at(-1) as Question,
+  question: QUESTIONS.at(-1) as Question,
   meaning: 0.7,
   place: 40,
   tenthMeaning: 0.85,
@@ -139,7 +167,7 @@ test('not reached', () => {
   expect(report).toContain('1 × hindi, word rule: shares a word');
   expect(report).toContain('1 × hindi, token estimate');
   expect(report).toContain('Not reached: 20 of 20 other messages get no note. Measured: 19.');
-  expect(report).toContain(`- "${HELD_OUT_NO_MEMORY_MESSAGES.at(-1)?.text}" got 1`);
+  expect(report).toContain(`- "${OTHER_MESSAGES.at(-1)?.text}" got 1`);
   expect(report).toContain('Not reached: every lookup within 200 ms. Measured: 201 ms at worst');
   expect(report).toContain('Options: ');
   expect(report).toContain('| all | 44 of 50 |');
