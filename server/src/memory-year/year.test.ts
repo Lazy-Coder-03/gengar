@@ -147,13 +147,12 @@ describe.each([1, 2, 3])('madeUpYear(%i)', (seed) => {
   test('puts 24 answers on changed facts and 16 last touched 11 months before the end', () => {
     expect(answers.filter((save) => save.replaces !== undefined)).toHaveLength(CHANGED_ANSWERS);
     const elevenMonthsBefore = YEAR_END.getTime() - 334 * DAY_MILLISECONDS;
-    const old = year.flatMap((save, place) => {
-      if (!save.answerKey || save.replaces !== undefined) return [];
-      if (save.savedAt.getTime() > elevenMonthsBefore) return [];
-      const touched = year.some((other) => other.repeats === place || other.replaces === place);
-      return touched ? [] : [save];
-    });
-    expect(old.length).toBeGreaterThanOrEqual(OLD_ANSWERS);
+    const touched = new Set(year.flatMap(({ repeats, replaces }) => [repeats, replaces]));
+    const untouched = year.flatMap(({ answerKey, savedAt }, place) =>
+      savedAt.getTime() <= elevenMonthsBefore && !touched.has(place) ? (answerKey ?? []) : [],
+    );
+    const oldAnswers = ANSWERS.slice(CHANGED_ANSWERS, CHANGED_ANSWERS + OLD_ANSWERS);
+    expect(untouched).toEqual(expect.arrayContaining(oldAnswers.map(({ key }) => key)));
   });
 
   test('keeps each answer current and the only save on its topic and subject', () => {
