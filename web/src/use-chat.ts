@@ -60,6 +60,13 @@ const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
 const PART_ARRIVED =
   'Not sent: a part of this message had already arrived. Only the rest is still here. Press Send to send it.';
 const ALL_ARRIVED = 'Not sent again: this message had already arrived.';
+// The server's own sentences.
+const FILES_NOT_FREE = 'A file of this message does not exist or already belongs to a message';
+const NO_SUCH_FILE = 'This file does not exist';
+const FILES_UP_AGAIN =
+  'Not sent: the server no longer had these files as they were. They are on their way again.';
+const FILES_HELD_ELSEWHERE =
+  'Not sent: a file here was already sent in another chat. To send it here as well, remove the files and choose them again.';
 const DELETED = 'This chat was deleted.';
 const MISSING = 'This chat does not exist.';
 const TEXT_GONE = 'The text you had not sent is gone too.';
@@ -163,6 +170,7 @@ type KeptOutsideVisits = {
   explanationLine: ExplanationLine;
   stepExplanations: StepExplanations;
   filePlaces: FilePlaces;
+  goneChats: Set<string>; // the ids of chats this page knows to be gone
 };
 
 // By the key of a file, counted up from the first one shown. So a file keeps its row in every state,
@@ -229,8 +237,10 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     createStepExplanations((stepId) => latestOptions.current.api.explainToolCall(stepId)),
   );
   const [filePlaces] = useState<FilePlaces>(() => new Map());
+  const [goneChats] = useState(() => new Set<string>());
   const kept = {
     filePlaces,
+    goneChats,
     sentDecisions,
     lostDecisions,
     lostActs,
@@ -317,7 +327,7 @@ function createChatVisit(
   kept: KeptOutsideVisits,
 ) {
   const { sentDecisions, lostDecisions, lostActs } = kept;
-  const { explanationLine, stepExplanations, filePlaces } = kept;
+  const { explanationLine, stepExplanations, filePlaces, goneChats } = kept;
   const { api, drafts, uploads } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
   // The new chat's text moves to the made chat once that chat holds a message.
@@ -389,6 +399,8 @@ function createChatVisit(
   let notDoneNotice: Notice | undefined;
   // Tells why Send does nothing. It goes when the files change state or number.
   let filesWaitNotice: Notice | undefined;
+  // Tells that files go up again. It goes once none of them, known by their keys, is on its way.
+  let upAgain: { notice: Notice; keys: string[] } | undefined;
   let lookAgainTimer: ReturnType<typeof setTimeout> | undefined;
   let letExplanationsGo = () => {};
   let letStepExplanationsGo = () => {};
@@ -406,17 +418,23 @@ function createChatVisit(
     const isDraftInBox = inBox === draft && changed.text === draft.text;
     noteKeysAndPlaces(inBox.files);
     const files = rowsOf(inBox.files, screen.files);
-    const isNoticeOver =
+    const isWaitOver =
       changed.notice === filesWaitNotice && statesOf(files) !== statesOf(screen.files);
+    const isUpAgainOver =
+      changed.notice === upAgain?.notice && !files.some((row) => isOnItsWayAgain(row));
     if (isOnScreen) keysNotThere = uploadRows().map(({ key }) => key);
     screen = {
       ...changed,
       files,
-      notice: isNoticeOver ? undefined : changed.notice,
+      notice: isWaitOver || isUpAgainOver ? undefined : changed.notice,
       retryChoice: isDraftInBox ? draft.choice : undefined,
       replyChoice: changed.phase === 'idle' ? undefined : changed.replyChoice,
     };
     showChange();
+  }
+
+  function isOnItsWayAgain({ key, state }: ChosenFile) {
+    return state !== 'there' && state !== 'failed' && !!upAgain?.keys.includes(key);
   }
 
   function draftWithoutSent(messages: ShownMessage[]): Draft {
@@ -614,6 +632,7 @@ function createChatVisit(
    * text not sent to this very chat is removed for good. The new chat keeps its text.
    */
   function handleChatGone(goneChatId: string) {
+    goneChats.add(goneChatId);
     const isNewChat = draftKey === NEW_CHAT;
     // A first message on its way gets the same answer, and needs the chat's id until then.
     if (isNewChat && screen.phase === 'sending' && goneChatId === chatId) return;
@@ -660,6 +679,12 @@ function createChatVisit(
       decisions: {},
       commandNotices: {},
     });
+  }
+
+  /** A visit that was left is not told when its chat goes, so it looks before it writes. */
+  function isGoneByNow() {
+    if (goneChats.has(draftKey)) handleChatGone(draftKey);
+    return isGone(screen);
   }
 
   function forgetStepsAndCommandsOf(goneChatId: string) {
@@ -927,7 +952,7 @@ function createChatVisit(
     change({ phase: 'sending', notice: undefined, announcement: '' });
     const answer: Answer<string | undefined> =
       name === 'clear' ? await api.clearChat(chatId) : await api.compactChat(chatId);
-    if (isGone(screen)) return;
+    if (isGoneByNow()) return;
     if (!answer.ok && isChatGone(answer.failure)) {
       handleChatGone(chatId);
       return;
@@ -1341,7 +1366,7 @@ function createChatVisit(
 
   function setText(text: string) {
     // The box is empty while its text stands in the chat, and the draft still holds that text.
-    if (screen.phase === 'sending' || isGone(screen)) return;
+    if (screen.phase === 'sending' || isGoneByNow()) return;
     saveDraft(asTried({ text, files: draft.files, chatId: draft.chatId }));
     change({ text, notice: undefined });
   }
@@ -1542,7 +1567,7 @@ function createChatVisit(
   // The files in the box
 
   function addFiles(files: File[]): { added: number; notAdded: number } {
-    if (!uploads || isGone(screen)) return { added: 0, notAdded: files.length };
+    if (!uploads || isGoneByNow()) return { added: 0, notAdded: files.length };
     const result = uploads.add(draftKey, files, MOST_FILES - screen.files.length);
     if (result.added > 0) change({ notice: undefined });
     return result;
@@ -1568,6 +1593,40 @@ function createChatVisit(
 
   function tryFileAgain(key: string) {
     uploads?.tryAgain(draftKey, key);
+  }
+
+  /**
+   * The refusal is the same for a file that is gone and for one that another message holds, which
+   * the server still gives. Nothing when an answer does not tell.
+   */
+  async function filesGoneFromServer(refused: SentFile[]): Promise<SentFile[] | undefined> {
+    const gone: SentFile[] = [];
+    for (const file of refused) {
+      const answer = await api.readFile(file.id);
+      if (answer.ok) continue;
+      if (answer.failure.kind === 'login-ended' && isOnScreen) latestOptions.current.onLoginEnded();
+      if (!isFileGone(answer.failure)) return undefined;
+      gone.push(file);
+    }
+    return gone;
+  }
+
+  /**
+   * Uploads anew what is gone of the refused files, and gives the notice that tells it, or that all
+   * are held elsewhere. Nothing when the message no longer stands in the box with these files: a
+   * message of this chat holds one, or another tab has uploaded them.
+   */
+  function uploadAgain(sendId: string, refused: SentFile[], gone: SentFile[]): Notice | undefined {
+    const parts = [draft, ...(draft.parts ?? [])];
+    const inBox = parts.find((part) => part.sendId === sendId)?.files ?? [];
+    const isInBox = ({ id }: SentFile) => inBox.some((file) => file.id === id);
+    if (!uploads || !refused.some(isInBox)) return undefined;
+    if (gone.length === 0) return { text: FILES_HELD_ELSEWHERE };
+    const again = gone.filter(isInBox);
+    if (again.length === 0) return undefined;
+    uploads.addAgain(draftKey, again, true);
+    upAgain = { notice: { text: FILES_UP_AGAIN }, keys: again.map(({ id }) => fileKeyOf(id)) };
+    return upAgain.notice;
   }
 
   function tellWhyNotSent() {
@@ -1609,7 +1668,7 @@ function createChatVisit(
 
   /** `given` is what is chosen now. A message that may have arrived keeps what it was tried with. */
   async function send(given: Choice) {
-    if (!canSend(screen)) return;
+    if (isGoneByNow() || !canSend(screen)) return;
     const stored = drafts.read(draftKey);
     if (isChangedElsewhere(stored)) {
       takeDraftOver(stored);
@@ -1703,13 +1762,13 @@ function createChatVisit(
     const { failure } = answer;
     if (isSurelyNotSent(failure, isFirstTry)) forgetChoice(sendId);
     if (mayHaveArrived(failure)) latestOptions.current.onChoiceSpent?.(draftKey, choice);
-    if (failure.kind === 'refused' && failure.status === 409 && isOnScreen) {
-      const hasArrived = await handleConflict(
-        chatId,
-        refusalNotice(failure.sentence),
-        sendId,
-        thisSend,
-      );
+    const hasConflict = failure.kind === 'refused' && failure.status === 409;
+    const areFilesRefused = hasConflict && failure.sentence === FILES_NOT_FREE;
+    // Files go up again also when the owner has left the chat meanwhile.
+    if (hasConflict && (isOnScreen || areFilesRefused)) {
+      const notice = refusalNotice(failure.sentence);
+      const refused = areFilesRefused ? files : undefined;
+      const hasArrived = await handleConflict(chatId, notice, sendId, thisSend, refused);
       if (hasArrived) latestOptions.current.onChoiceSpent?.(chatId, choice);
       return;
     }
@@ -1718,7 +1777,7 @@ function createChatVisit(
 
   /** During any request of a send its chat can turn out gone, or be deleted here. */
   function isSendOver(thisSend: number) {
-    return isGone(screen) || droppedSends.has(thisSend);
+    return isGoneByNow() || droppedSends.has(thisSend);
   }
 
   /** The message stands in the chat from the press. The draft keeps it until the server has it. */
@@ -1778,7 +1837,11 @@ function createChatVisit(
       keepTriesAgain();
       return;
     }
-    const joined = joinDrafts(stored, draft);
+    // The files of the message may have gone up again in another tab. It then stands there already,
+    // under the same sendId and with other file ids.
+    const isThereAlready = holdsMessage(stored, sendId);
+    const notThere = isThereAlready ? withoutArrived(draft, new Set([sendId])) : draft;
+    const joined = joinDrafts(stored, notThere);
     // Another tab may have put the same message back already.
     if (sameMessage(joined, stored)) {
       const { choice } = draft;
@@ -1861,10 +1924,16 @@ function createChatVisit(
   }
 
   /**
-   * Only the loaded chat tells whether a running reply is the cause. Answers whether the message had
-   * arrived after all.
+   * Only the loaded chat tells whether a running reply is the cause, and whether files the server
+   * refused may go up again. Answers whether the message had arrived after all.
    */
-  async function handleConflict(sentTo: string, notice: Notice, sendId: string, thisSend: number) {
+  async function handleConflict(
+    sentTo: string,
+    notice: Notice,
+    sendId: string,
+    thisSend: number,
+    refusedFiles?: SentFile[],
+  ) {
     const thisLoad = loadNumber;
     const answer = await api.readChat(sentTo);
     if (isSendOver(thisSend)) return false;
@@ -1873,6 +1942,9 @@ function createChatVisit(
       return false;
     }
     const hasArrived = answer.ok && hasMessage(answer.value, sendId);
+    const refused = answer.ok && !hasArrived ? refusedFiles : undefined;
+    const gone = refused && (await filesGoneFromServer(refused));
+    if (isSendOver(thisSend)) return false;
     if (hasArrived) {
       forgetSentText(sendId);
       change({ phase: 'idle', text: '' });
@@ -1882,10 +1954,17 @@ function createChatVisit(
     }
     if (!isOnScreen) {
       if (hasArrived && draftKey === NEW_CHAT) latestOptions.current.onNewChatMade?.(sentTo);
+      if (answer.ok && refused && gone) {
+        // No load follows here that would take out the files another message holds.
+        const filesInChat = answer.value.flatMap(({ files }) => files);
+        forgetArrived(takeArrived(sendIdsOf(answer.value), filesInChat));
+        uploadAgain(sendId, refused, gone);
+      }
       return hasArrived;
     }
-    // The owner left or the page was hidden meanwhile, so the answer may be old.
-    const isOutdated = thisLoad !== loadNumber;
+    // The owner left or the page was hidden meanwhile, or files were asked for after it, which can
+    // take long. So the answer may be old.
+    const isOutdated = thisLoad !== loadNumber || refused !== undefined;
     if (hasArrived) takeMissedChangeOver();
     if (answer.ok) {
       showLoaded(sentTo, answer.value);
@@ -1895,6 +1974,11 @@ function createChatVisit(
       handleNotLoaded(answer.failure);
     }
     if (hasArrived || holdsNothing(draft)) return hasArrived;
+    const filesNotice = refused && gone && uploadAgain(sendId, refused, gone);
+    if (filesNotice) {
+      change({ notice: filesNotice });
+      return false;
+    }
     const isReplyRunning = runningReplyId !== undefined;
     change({ notice: isReplyRunning ? { text: REPLY_RUNNING } : notice });
     return false;
@@ -2186,6 +2270,11 @@ function mayHaveArrived(failure: Failure) {
   if (isChatGone(failure)) return false;
   if (failure.kind !== 'refused') return failure.kind === 'no-connection';
   return failure.status < 400 || failure.status === 404 || failure.status >= 500;
+}
+
+/** A 404 with any other sentence comes from something in front of the server and proves nothing. */
+function isFileGone(failure: Failure) {
+  return isNotFound(failure) && failure.kind === 'refused' && failure.sentence === NO_SUCH_FILE;
 }
 
 function isNotFound(failure: Failure) {

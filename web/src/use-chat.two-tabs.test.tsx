@@ -9,18 +9,22 @@ import type {
   Decision,
   Drafts,
   ReplyStreamListener,
+  SentFile,
 } from './types.ts';
+import { createUploads, type Uploads } from './uploads.ts';
 import { useChat } from './use-chat.ts';
 
 const SONNET: Choice = { model: 'sonnet', effort: 'medium' };
 const OPUS: Choice = { model: 'opus', effort: 'high' };
+
+const FILES_NOT_FREE = 'A file of this message does not exist or already belongs to a message';
 
 const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
 
 /** A request waits for the test to let it reach the server, and then to give its answer back. */
 type Request = {
   tab: Tab;
-  kind: 'read' | 'create' | 'send' | 'stop' | 'decide' | 'explain';
+  kind: 'read' | 'create' | 'send' | 'stop' | 'decide' | 'explain' | 'upload';
   sendId: string | undefined;
   reach(): Answer<unknown>;
   settle(answer: Answer<unknown>): void;
@@ -44,6 +48,7 @@ type Tab = {
   chatId: string | undefined;
   readonly now: ReturnType<typeof useChat>;
   readonly drafts: Drafts;
+  readonly uploads: Uploads;
   goTo(chatId?: string): void;
   close(): void;
 };
@@ -51,6 +56,9 @@ type Tab = {
 let chats: Map<string, ChatMessage[]>;
 // The texts that run without asking.
 let alwaysAllowedTexts = new Set<string>();
+// By id, the files the server has, and those of them that belong to no message.
+let filesOfServer = new Set<string>();
+let freeFiles = new Set<string>();
 let isShuttingDown = false;
 // The browser may tell a tab late.
 let areStorageEventsLate = false;
@@ -71,6 +79,8 @@ beforeEach(() => {
   localStorage.clear();
   chats = new Map();
   alwaysAllowedTexts = new Set();
+  filesOfServer = new Set();
+  freeFiles = new Set();
   isShuttingDown = false;
   areStorageEventsLate = false;
   requests = [];
@@ -150,6 +160,16 @@ function nextId() {
   return `${lastId}`;
 }
 
+type NamedFile = Pick<SentFile, 'id' | 'name'>;
+
+function file(id: string, name = `list-${id}.txt`): SentFile {
+  return { id, name, mediaType: 'text/plain', sizeBytes: 5 };
+}
+
+function idsOf(files: NamedFile[] = []) {
+  return files.map(({ id }) => id);
+}
+
 function message(role: ChatMessage['role'], text: string, sendId: string | null): ChatMessage {
   return {
     id: nextId(),
@@ -191,18 +211,35 @@ function readChat(chatId: string) {
   );
 }
 
-function storeMessage(chatId: string, text: string, sendId: string) {
+function storeFile() {
+  const id = nextId();
+  filesOfServer.add(id);
+  freeFiles.add(id);
+  return ok({ id, mediaType: 'text/plain', sizeBytes: 5 });
+}
+
+function readFile(id: string) {
+  if (!filesOfServer.has(id)) return refused(404, 'This file does not exist');
+  return ok(new Blob(['the same bytes']));
+}
+
+function storeMessage(chatId: string, text: string, sendId: string, sentFiles: NamedFile[]) {
+  const files = sentFiles.map(({ id, name }) => file(id, name));
   if (isShuttingDown) return refused(503, 'The server is shutting down');
   const messages = chats.get(chatId);
   if (!messages) return refused(404, 'This chat does not exist');
   const repeated = messages.findIndex((stored) => stored.sendId === sendId);
   if (repeated !== -1) {
-    if (messages[repeated]?.text !== text) return refused(409, 'This sendId was already used');
+    const { text: storedText, files: storedFiles } = messages[repeated] ?? {};
+    const isSame = storedText === text && idsOf(storedFiles).join() === idsOf(files).join();
+    if (!isSame) return refused(409, 'This sendId was already used');
     return ok(messages[repeated + 1]?.id);
   }
   if (messages.some(({ status }) => status === 'running')) return refused(409, 'Already running');
+  if (files.some(({ id }) => !freeFiles.has(id))) return refused(409, FILES_NOT_FREE);
+  for (const { id } of files) freeFiles.delete(id);
   const answer = message('assistant', '', null);
-  messages.push(message('user', text, sendId), answer);
+  messages.push({ ...message('user', text, sendId), files }, answer);
   return ok(answer.id);
 }
 
@@ -307,14 +344,12 @@ function createTab(chatId?: string): Tab {
       readCredit: () => Promise.reject(new Error('Only the context sheet reads the credit')),
       readChat: (id) => ask('read', () => readChat(id)),
       createChat: () => ask('create', createChat),
-      sendMessage: (id, text, sendId, choice) => {
+      sendMessage: (id, text, sendId, choice, files) => {
         noteChoice(sendId, choice);
-        return ask('send', () => storeMessage(id, text, sendId), sendId);
+        return ask('send', () => storeMessage(id, text, sendId, files), sendId);
       },
-      uploadFile: () => {
-        throw new Error('No test here has a file');
-      },
-      readFile: () => Promise.reject(new Error('No test here has a file')),
+      uploadFile: () => ({ answer: ask('upload', storeFile), end: () => {} }),
+      readFile: (id) => Promise.resolve(readFile(id)),
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
       explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),
@@ -340,10 +375,18 @@ function createTab(chatId?: string): Tab {
     onChatCreated: (made) => tab.goTo(made),
     onLoginEnded: () => {},
   };
+  const uploads = createUploads({
+    api: options.api,
+    drafts,
+    prepare: async (chosen) => ({ ok: true, bytes: chosen, name: chosen.name }),
+    onLoginEnded: () => {},
+  });
+  options.uploads = uploads;
 
   const tab: Tab = {
     chatId,
     drafts,
+    uploads,
     get now() {
       return view.result.current;
     },
@@ -1542,3 +1585,366 @@ test.each(SEEDS)(
     }
   },
 );
+
+// Files
+
+const add = (tab: Tab, ...names: string[]) =>
+  step(() => {
+    tab.now.addFiles(names.map((name) => new File([`the words of ${name}`], name)));
+  });
+
+const remove = (tab: Tab, name: string) =>
+  step(() => tab.now.removeFile(tab.now.files.find((row) => row.name === name)?.key ?? ''));
+
+function rows(tab: Tab) {
+  return tab.now.files.map(({ name, state }) => `${name} ${state}`);
+}
+
+/** What the server stored of the owner, with the names of the files. */
+function storedMessagesOfOwner() {
+  return storedMessages()
+    .filter(({ role }) => role === 'user')
+    .map(({ text, files }) => [text, ...files.map(({ name }) => name)]);
+}
+
+/** Both tabs at chat 7, whose draft holds these words and this file. */
+async function openTwoTabsWithFile(text = 'Leeks?') {
+  const tabsOpen = await openTwoTabs(text);
+  await add(tabsOpen.first, 'a.txt');
+  await answer(tabsOpen.first, 'upload');
+  for (const tab of [tabsOpen.first, tabsOpen.second]) expect(rows(tab)).toEqual(['a.txt there']);
+  return tabsOpen;
+}
+
+async function endReplies() {
+  for (const { id, status } of storedMessages()) {
+    if (status === 'running') await step(() => endReply(id, 'done'));
+  }
+  await answerAll();
+}
+
+test('another tab adds a file', async () => {
+  const { first, second } = await openTwoTabsWithFile();
+  await add(second, 'b.txt');
+  // The first tab hears of it once it is there.
+  expect(rows(first)).toEqual(['a.txt there']);
+  await answer(second, 'upload');
+  for (const tab of [first, second]) {
+    expect(tab.now.text).toBe('Leeks?');
+    expect(rows(tab)).toEqual(['a.txt there', 'b.txt there']);
+  }
+  await remove(second, 'a.txt');
+  expect(rows(first)).toEqual(['b.txt there']);
+  await send(first);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'b.txt']]);
+  for (const tab of [first, second]) expect(tab.now).toMatchObject({ text: '', files: [] });
+});
+
+test('a press on Send before the browser tells of a file takes the file in first', async () => {
+  const { first, second } = await openTwoTabsWithFile();
+  areStorageEventsLate = true;
+  await add(second, 'b.txt');
+  await answer(second, 'upload');
+  expect(rows(first)).toEqual(['a.txt there']);
+  await send(first);
+  expect(first.now.phase).toBe('idle');
+  expect(rows(first)).toEqual(['a.txt there', 'b.txt there']);
+  await answerAll();
+  await send(first);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt', 'b.txt']]);
+});
+
+/** The first tab's message with a.txt was not sent, and lies below words and b.txt of the second. */
+async function openWithJoinedFiles(end: 'refused' | 'arrived') {
+  const { first, second } = await openTwoTabsWithFile();
+  await send(first);
+  await type(second, '');
+  await remove(second, 'a.txt');
+  await add(second, 'b.txt');
+  await answer(second, 'upload');
+  await type(second, 'Rice?');
+  isShuttingDown = end === 'refused';
+  const sent = waiting(first, 'send');
+  if (end === 'refused') await answer(first, 'send');
+  else {
+    reachServer(sent);
+    await step(() => giveAnswer(sent, noConnection));
+  }
+  isShuttingDown = false;
+  for (const tab of [first, second]) expect(tab.now.text).toBe('Rice?\nLeeks?');
+  return { first, second };
+}
+
+test("two tabs' drafts are joined with their files", async () => {
+  const { first, second } = await openWithJoinedFiles('refused');
+  for (const tab of [first, second]) {
+    expect(rows(tab).sort()).toEqual(['a.txt there', 'b.txt there']);
+  }
+  expect(createDrafts().read('7').parts).toMatchObject([
+    { text: 'Rice?', files: [{ name: 'b.txt' }] },
+    { text: 'Leeks?', files: [{ name: 'a.txt' }], sendId: 'send-1' },
+  ]);
+  await answerAll();
+  await send(second);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([['Rice?\nLeeks?', 'b.txt', 'a.txt']]);
+  for (const tab of [first, second]) expect(tab.now).toMatchObject({ text: '', files: [] });
+});
+
+test('a file that both joined drafts hold stands there once', async () => {
+  const { first, second } = await openTwoTabsWithFile();
+  await send(first);
+  await type(second, 'Rice?');
+  isShuttingDown = true;
+  await answer(first, 'send');
+  for (const tab of [first, second]) {
+    expect(tab.now.text).toBe('Rice?\nLeeks?');
+    expect(rows(tab)).toEqual(['a.txt there']);
+  }
+  expect(createDrafts().read('7').files).toHaveLength(1);
+});
+
+test('an arrived part takes its files out of the box', async () => {
+  const { first, second } = await openWithJoinedFiles('arrived');
+  await step(() => endReply(storedMessages()[1]?.id ?? '', 'done'));
+  // The look after the lost answer has not come back yet.
+  await send(second);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt']]);
+  expect(second.now.notice?.text).toMatch(/a part of this message had already arrived/);
+  for (const tab of [first, second]) {
+    expect(tab.now.text).toBe('Rice?');
+    expect(rows(tab)).toEqual(['b.txt there']);
+  }
+  await endReplies();
+  await send(second);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([
+    ['Leeks?', 'a.txt'],
+    ['Rice?', 'b.txt'],
+  ]);
+});
+
+test.each([
+  ['a reload', reload],
+  ['leaving', leaveAndComeBack],
+])('an arrived part takes its files out of the box after %s', async (_, happen) => {
+  const { first, second } = await openWithJoinedFiles('arrived');
+  const back = await happen(first);
+  await answerAll();
+  for (const tab of [back, second]) {
+    expect(tab.now.text).toBe('Rice?');
+    expect(rows(tab)).toEqual(['b.txt there']);
+  }
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt']]);
+});
+
+test.each(['answered', 'lost', 'answered after leaving'])(
+  'a file lands from the other tab during a send: %s',
+  async (end) => {
+    const { first, second } = await openTwoTabsWithFile();
+    await add(second, 'b.txt');
+    await send(first);
+    await answer(second, 'upload');
+    expect(first.now.phase).toBe('sending');
+    if (end === 'answered after leaving') await step(() => first.goTo());
+    if (end === 'lost') await loseAnswer(first);
+    else await answer(first, 'send');
+    if (end === 'answered after leaving') await step(() => first.goTo('7'));
+    await answerAll();
+    expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt']]);
+    for (const tab of [first, second]) {
+      expect(tab.now.text).toBe('');
+      expect(rows(tab)).toEqual(['b.txt there']);
+    }
+    await endReplies();
+    await send(first);
+    await answerAll();
+    expect(storedMessagesOfOwner()).toEqual([
+      ['Leeks?', 'a.txt'],
+      ['', 'b.txt'],
+    ]);
+  },
+);
+
+test('seven files after a join', async () => {
+  const { first, second } = await openTwoTabsWithFile();
+  await add(first, 'c.txt', 'd.txt', 'e.txt');
+  await answerAll();
+  await send(first);
+  await type(second, 'Rice?');
+  for (const name of ['a.txt', 'c.txt', 'd.txt', 'e.txt']) await remove(second, name);
+  await add(second, 'f.txt', 'g.txt', 'h.txt');
+  for (const _ of ['f.txt', 'g.txt', 'h.txt']) await answer(second, 'upload');
+  isShuttingDown = true;
+  await answer(first, 'send');
+  isShuttingDown = false;
+  await answerAll();
+  for (const tab of [first, second]) {
+    expect(tab.now.files).toHaveLength(7);
+    expect(tab.now).toMatchObject({ canSend: false, blocksSend: true });
+    await send(tab);
+    expect(requests.filter(isWaiting)).toHaveLength(0);
+    await step(() => tab.now.tellWhyNotSent());
+    expect(tab.now.notice?.text).toBe(
+      'Not sent: a message takes 5 files, and here are 7. Remove 2.',
+    );
+  }
+  await remove(second, 'a.txt');
+  await remove(first, 'f.txt');
+  await send(first);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([
+    ['Rice?\nLeeks?', 'g.txt', 'h.txt', 'c.txt', 'd.txt', 'e.txt'],
+  ]);
+});
+
+/** The first tab's message was refused, because the server has its file no longer. */
+async function openWithFileGone() {
+  const { first, second } = await openTwoTabsWithFile();
+  filesOfServer.clear();
+  freeFiles.clear();
+  await send(first);
+  return { first, second };
+}
+
+test('files that go up again in one tab are there in the other', async () => {
+  const { first, second } = await openWithFileGone();
+  await answer(first, 'send');
+  await answer(first, 'read');
+  expect(rows(first)).toEqual(['a.txt on-its-way']);
+  expect(rows(second)).toEqual(['a.txt there']);
+  await answerAll();
+  for (const tab of [first, second]) expect(rows(tab)).toEqual(['a.txt there']);
+  await send(second);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt']]);
+  expect(requests.filter(({ kind }) => kind === 'send').map(({ sendId }) => sendId)).toEqual([
+    'send-1',
+    'send-1',
+  ]);
+  for (const tab of [first, second]) expect(tab.now).toMatchObject({ text: '', files: [] });
+});
+
+/** Uploads the tabs asked for so far. */
+function uploadsAsked() {
+  return requests.filter(({ kind }) => kind === 'upload').length;
+}
+
+test('two tabs whose message was refused for the same file send one message', async () => {
+  const { first, second } = await openWithFileGone();
+  await send(second);
+  await answer(first, 'send');
+  await answer(second, 'send');
+  await answer(first, 'read');
+  await answer(second, 'read');
+  expect(rows(first)).toEqual(['a.txt on-its-way']);
+  // Only the tab where it was chosen has its bytes.
+  expect(rows(second)).toEqual(['a.txt failed']);
+  await answerAll();
+  expect(rows(first)).toEqual(['a.txt there']);
+  const failed = second.now.files.find(({ state }) => state === 'failed');
+  await step(() => second.now.removeFile(failed?.key ?? ''));
+  for (const tab of [first, second]) {
+    expect(tab.now).toMatchObject({ text: 'Leeks?', canSend: true });
+    expect(rows(tab)).toEqual(['a.txt there']);
+  }
+  await send(second);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt']]);
+});
+
+test.each(['refused', 'lost'])(
+  'a message comes back once when its files went up again in the other tab: %s',
+  async (end) => {
+    const { first, second } = await openWithFileGone();
+    await send(second);
+    await answer(first, 'send');
+    await answer(first, 'read');
+    await answer(first, 'upload');
+    expect(second.now.phase).toBe('sending');
+    if (end === 'refused') await answer(second, 'send');
+    else await step(() => giveAnswer(waiting(second, 'send'), noConnection));
+    await answerAll();
+    for (const tab of [first, second]) {
+      expect(tab.now).toMatchObject({ text: 'Leeks?', canSend: true });
+      expect(rows(tab)).toEqual(['a.txt there']);
+    }
+    await send(second);
+    await answerAll();
+    expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt']]);
+  },
+);
+
+test('files that the other tab got there during the refusal do not go up once more', async () => {
+  const { first, second } = await openWithFileGone();
+  await send(second);
+  await answer(first, 'send');
+  await answer(first, 'read');
+  await answer(first, 'upload');
+  const before = uploadsAsked();
+  await answer(second, 'send');
+  await answerAll();
+  expect(uploadsAsked()).toBe(before);
+  for (const tab of [first, second]) {
+    expect(tab.now).toMatchObject({ text: 'Leeks?', canSend: true });
+    expect(rows(tab)).toEqual(['a.txt there']);
+  }
+  await send(second);
+  await answerAll();
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt']]);
+});
+
+// A message of another chat holds the files
+
+/** Both tabs are at the new chat, whose draft is Leeks with a.txt and b.txt. */
+async function openTwoTabsAtNewChat() {
+  chats.set('7', []);
+  const first = createTab();
+  const second = createTab();
+  await type(first, 'Leeks?');
+  await add(first, 'a.txt', 'b.txt');
+  await answerAll();
+  for (const tab of [first, second]) expect(rows(tab)).toEqual(['a.txt there', 'b.txt there']);
+  return { first, second };
+}
+
+async function expectStaysUnsent(tab: Tab) {
+  for (let presses = 0; presses < 3; presses += 1) {
+    await send(tab);
+    await answerAll();
+    await endReplies();
+    expect(tab.now.notice?.text).toMatch(/^Not sent: a file here was already sent in another chat/);
+  }
+  expect(tab.now.text).toBe('Leeks?');
+  expect(rows(tab)).toEqual(['a.txt there']);
+  expect(storedMessagesOfOwner()).toEqual([['Leeks?', 'a.txt', 'b.txt']]);
+}
+
+test('words sent from both tabs, once with a file less, are stored once', async () => {
+  const { first, second } = await openTwoTabsAtNewChat();
+  await send(first);
+  await remove(second, 'b.txt');
+  await send(second);
+  await answer(first, 'create');
+  await answer(first, 'send');
+  await endReplies();
+  await expectStaysUnsent(second);
+});
+
+test('words of a tab closed before its answer are stored once', async () => {
+  const { first, second } = await openTwoTabsAtNewChat();
+  await send(first);
+  await remove(second, 'b.txt');
+  await answer(first, 'create');
+  const sent = waiting(first, 'send');
+  reachServer(sent);
+  sent.isSettled = true;
+  await step(() => first.close());
+  await step(() => endReply(storedMessages()[1]?.id ?? '', 'done'));
+  await answerAll();
+  // Only now does the second tab press Send, long after the message was stored.
+  await expectStaysUnsent(second);
+});
