@@ -20,8 +20,10 @@ When systemd holds the socket, the next connection starts the process again. Tha
 the model is loaded.
 
 Measured with the real model on x64: from start to first answer 1.9 to 2.1 seconds on Node 24 and 2.5
-to 2.8 seconds on Node 26, with 452 to 473 MiB of memory at that point. After 96 texts, 64 of them
-2,000 characters long, it had taken at most 571 MiB.
+to 2.8 seconds on Node 26. The memory it takes varies by machine and run: 452 to 557 MiB at the first
+answer, up to 676 MiB after texts of 2,000 characters, and up to 716 MiB with long batches, a line over
+the limit and 40 clients that left. It levels off there. A limit on its memory has to leave room above
+that.
 Such a long text takes about 1 second.
 
 ## Protocol
