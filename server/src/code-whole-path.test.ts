@@ -60,7 +60,7 @@ let folder: string;
 let copiesDirectory: string;
 let commit: string;
 let github: StandInGithub;
-let helper: ChildProcess;
+let helper: ChildProcess | undefined;
 let helperEnded: Promise<unknown>;
 let helperPrinted: string;
 /** Every line that the server's modules logged. */
@@ -80,6 +80,7 @@ beforeEach(async () => {
   }
   await writeFile(join(folder, 'work', 'notes.txt'), NOTES);
   logged = [];
+  helper = undefined;
   dropSchema = undefined;
   for (const method of ['log', 'warn', 'error'] as const) {
     vi.spyOn(console, method).mockImplementation((...parts) => {
@@ -97,8 +98,11 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  helper.kill('SIGKILL');
-  await helperEnded;
+  // A setup that failed early has started none.
+  if (helper !== undefined) {
+    helper.kill('SIGKILL');
+    await helperEnded;
+  }
   await github.close();
   await dropSchema?.();
   await rm(folder, { recursive: true });
@@ -492,6 +496,8 @@ databaseTest('only reads, and shows no login', async () => {
   github.answer(`/repos/${REPO}/issues/3`, ({ headers }) => ({
     body: issueBody(3, 'Your login', 0, headers.authorization),
   }));
+  // Without this answer the issue would be refused for that alone.
+  github.answer(`/repos/${REPO}/issues/3/comments`, { body: [] });
   const chatId = await store.createChat();
   const echoed = codeCall('issue', { repo: REPO, number: 3 });
   const { results } = await reply(chatId, [...callsOfEveryTool(), echoed]);
@@ -501,6 +507,7 @@ databaseTest('only reads, and shows no login', async () => {
   expect(stored.map(({ result }) => result)).toStrictEqual(results);
   const statuses = stored.map(({ status }) => status);
   expect(statuses).toStrictEqual([...CODE_TOOL_NAMES.map(() => 'done'), 'failed']);
+  expect(results.at(-1)).toContain('GitHub could not be reached.');
 
   expect(new Set(github.requests.map(({ method }) => method))).toStrictEqual(new Set(['GET']));
   const sentLogins = new Set(github.requests.map(({ headers }) => headers.authorization));
