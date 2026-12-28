@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Removes what setup.sh installed. The chats, the user and the API key stay unless
-# --delete-data is given, and the API key file stays even then.
+# Removes what setup.sh installed. The chats, the user and the agent's config and work folders stay
+# unless --delete-data is given. The API key file, the packages bubblewrap and socat, and the
+# AppArmor profile for bwrap stay even then.
 set -euo pipefail
 
 directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -62,16 +63,17 @@ if [[ $delete_data == yes ]]; then
     change "delete the Postgres role gengar" runuser -u postgres -- dropuser gengar
   fi
   if [[ -d $state_directory ]]; then
-    change "delete $state_directory" rm --recursive "$state_directory"
+    change "delete $state_directory, with the agent's config folder and the agent's work folder" \
+      rm --recursive "$state_directory"
   fi
   if id "$service_user" >/dev/null 2>&1; then
     change "delete the Linux user $service_user" userdel "$service_user"
   fi
 else
-  echo "Kept: the database gengar, $state_directory and the user $service_user. --delete-data deletes them."
+  echo "Kept: the database gengar, $state_directory with the agent's config folder and the agent's work folder, and the user $service_user. --delete-data deletes them."
 fi
 
-for leftover in "$settings_directory"/.settings.*; do
+for leftover in "$settings_directory"/.settings.* "$(dirname "$sandbox_profile")"/.bwrap.*; do
   [[ ! -e $leftover ]] || change "delete $leftover, left by a run that stopped" rm "$leftover"
 done
 
@@ -79,5 +81,8 @@ if [[ -e $key_file ]]; then
   echo "Kept: the API key in $key_file. Delete it by hand when it is no longer needed."
 elif [[ -d $settings_directory ]]; then
   change "delete the empty folder $settings_directory" rmdir "$settings_directory"
+fi
+if [[ -e $sandbox_profile ]]; then
+  echo "Kept: the AppArmor profile $sandbox_profile, and the packages bubblewrap and socat. Another program may use them. $directory/README.md says how to delete the profile."
 fi
 report_changes
