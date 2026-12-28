@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   act,
   cleanup,
@@ -9,6 +11,7 @@ import {
 } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { EFFORTS, MODELS, modelName } from './model-choice.ts';
 import { ModelSheet } from './model-sheet.tsx';
 import type { Choice } from './types.ts';
 
@@ -125,6 +128,15 @@ test('two named groups of radios', () => {
   expect(namesIn('Effort')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   expect(chosenNames()).toEqual(['Sonnet', 'medium']);
   expect(option('Opus').getAttribute('aria-checked')).toBe('false');
+});
+
+test('the radios of each group are exactly MODELS and EFFORTS', () => {
+  openSheet();
+  expect(namesIn('Model')).toEqual(MODELS.map(modelName));
+  expect(namesIn('Effort')).toEqual(EFFORTS);
+  // A list of its own would go its own way with the next model.
+  const component = readFileSync(join(import.meta.dirname, 'model-sheet.tsx'), 'utf8');
+  for (const name of [...MODELS, ...EFFORTS]) expect(component).not.toContain(`'${name}'`);
 });
 
 test('a press chooses and closes', () => {

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ChatFigures } from './chat-figures.ts';
 import type { Choice, Effort, Model } from './types.ts';
 
@@ -15,6 +15,8 @@ type OwnChoice = {
   // The chat's last read at the choice, or a later one made while a tried text stood in the box.
   // Only a read after it can end the choice.
   figures: ChatFigures | undefined;
+  // Counts up with each choice of the owner. Zero for one that was only kept.
+  order: number;
 };
 
 // By chat id, or 'new'.
@@ -48,6 +50,7 @@ export function useModelChoice(
 ) {
   const [ownChoices, setOwnChoices] = useState<OwnChoices>({});
   const own = ownChoices[chatKey];
+  const choicesMade = useRef(0);
 
   // A new read that shows a reply asked of the choice ends it, but not while words wait that go again
   // with another one. In an effect, because a page that goes to another chat may first draw with the
@@ -62,16 +65,26 @@ export function useModelChoice(
   }, [chatKey, figures, retryChoice]);
 
   function choose(choice: Choice, isAsked = false) {
-    const chosen = { choice, isAsked, figures };
+    choicesMade.current += 1;
+    const chosen = { choice, isAsked, figures, order: choicesMade.current };
     setOwnChoices((choices) => ({ ...choices, [chatKey]: chosen }));
   }
 
-  /** For the chat that the new chat's first message makes. */
+  /** For words that go again: the control goes on to name what it showed while they stood in the box. */
+  function keepShown() {
+    const kept = { choice: shown, isAsked: false, figures, order: 0 };
+    setOwnChoices((choices) => (choices[chatKey] ? choices : { ...choices, [chatKey]: kept }));
+  }
+
+  /** For the chat that the new chat's first message makes. A later choice made there stays. */
   function moveNewTo(chatId: string) {
     setOwnChoices((choices) => {
       const ofNewChat = choices[NEW_CHAT];
       if (!ofNewChat) return choices;
-      return { ...without(choices, NEW_CHAT), [chatId]: ofNewChat };
+      const others = without(choices, NEW_CHAT);
+      const ofMadeChat = choices[chatId];
+      if (ofMadeChat && ofMadeChat.order > ofNewChat.order) return others;
+      return { ...others, [chatId]: ofNewChat };
     });
   }
 
@@ -80,7 +93,7 @@ export function useModelChoice(
   }
 
   const shown = own?.choice ?? retryChoice ?? figures?.lastAsked ?? FIRST_CHOICE;
-  return { shown, isAsked: own?.isAsked ?? false, choose, moveNewTo, forget };
+  return { shown, isAsked: own?.isAsked ?? false, choose, keepShown, moveNewTo, forget };
 }
 
 export function isSameChoice(one: Choice | undefined, other: Choice | undefined): boolean {

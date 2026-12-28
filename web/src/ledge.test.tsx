@@ -480,6 +480,28 @@ test('the button keeps the focus when it gets busy and when its try fails', () =
   expect(button.getAttribute('aria-disabled')).toBe('false');
 });
 
+test('the controls stand between the field and the main button, in the order of Tab', () => {
+  const { change } = renderLedge({ controls: <button type="button">Sonnet, medium</button> });
+  const order = [...document.querySelectorAll('textarea, button')];
+  expect(order).toEqual([
+    field(),
+    screen.getByRole('button', { name: 'Sonnet, medium' }),
+    mainButton(),
+  ]);
+  change({ controls: undefined });
+  expect(document.querySelector('.ledge-controls')).toBeNull();
+});
+
+test('a press on a control may take the focus, and one beside it keeps it in the field', () => {
+  renderLedge({ controls: <button type="button">Sonnet, medium</button> });
+  field().focus();
+  // Without the browser's own answer to `mousedown` the field would keep the focus.
+  expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Sonnet, medium' }))).toBe(true);
+  expect(fireEvent.mouseDown(mainButton())).toBe(false);
+  expect(fireEvent.mouseDown(document.querySelector('.ledge-row') as HTMLElement)).toBe(false);
+  expect(document.activeElement).toBe(field());
+});
+
 function closingNotice() {
   return document.querySelector<HTMLElement>('.ledge-notice[data-closing]');
 }

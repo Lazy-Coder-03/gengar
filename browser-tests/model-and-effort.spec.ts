@@ -1,0 +1,364 @@
+import { expect, type Page } from '@playwright/test';
+import { placeOf, REPLY_TIMEOUT, test, WHOLE_REPLY } from './page-test.ts';
+
+function field(page: Page) {
+  return page.getByRole('textbox', { name: 'Message' });
+}
+
+function sendButton(page: Page) {
+  return page.getByRole('button', { name: 'Send', exact: true });
+}
+
+function control(page: Page) {
+  return page.getByRole('button', { name: /^Model and effort for the next message: / });
+}
+
+function sheet(page: Page) {
+  return page.getByRole('dialog', { name: 'Model and effort' });
+}
+
+function notice(page: Page) {
+  return page.locator('.ledge-notice:not([data-closing])');
+}
+
+/** Runs in the page. */
+async function waitForMotion(element: Element) {
+  await Promise.all(element.getAnimations().map((animation) => animation.finished));
+}
+
+function skipUnlessOn(project: 'phone' | 'desktop') {
+  test.skip(test.info().project.name !== project, `Only a ${project} shows this`);
+}
+
+async function sizeOf(page: Page, selector: string) {
+  const box = await page.locator(selector).boundingBox();
+  if (!box) throw new Error(`Nothing is drawn for ${selector}`);
+  return box;
+}
+
+/** Sizes the window and waits until the page has followed, so that a test's own height stands. */
+async function resizeTo(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.style.getPropertyValue('--app-height')),
+    )
+    .toBe(`${height}px`);
+}
+
+/** As a keyboard would, which no test browser has. It stands until the window changes. */
+async function setVisibleHeight(page: Page, height: string) {
+  await page.evaluate(
+    (value) => document.documentElement.style.setProperty('--app-height', value),
+    height,
+  );
+}
+
+/** What stands out of the message box, or is too wide for the element that holds it. */
+function cutOffInBox(page: Page) {
+  return page.evaluate(() => {
+    const box = document.querySelector('.ledge-column');
+    if (!box) throw new Error('There is no message box');
+    const edges = box.getBoundingClientRect();
+    const found: string[] = [];
+    for (const element of box.querySelectorAll<HTMLElement>('*')) {
+      if (!element.checkVisibility() || element.matches('.visually-hidden')) continue;
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      const isOutside =
+        left < edges.left || right > edges.right || top < edges.top || bottom > edges.bottom;
+      const isOverfull =
+        element.scrollWidth > element.clientWidth + 1 ||
+        element.scrollHeight > element.clientHeight + 1;
+      if (isOutside || isOverfull) found.push(element.outerHTML);
+    }
+    return found;
+  });
+}
+
+for (const { width, height } of [
+  { width: 390, height: 94 },
+  { width: 320, height: 98 },
+  { width: 1440, height: 94 },
+]) {
+  test(`the box at rest is ${height} high at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/');
+    await expect(control(page)).toHaveText('Sonnet, medium');
+    const box = await sizeOf(page, '.ledge-column');
+    const text = await sizeOf(page, '.ledge-field');
+    const button = await sizeOf(page, '.ledge-button');
+    expect(box.height).toBeCloseTo(height, 0);
+    expect(text.width).toBeCloseTo(box.width - 12, 0);
+    expect(text.height).toBeCloseTo(38, 0);
+    expect(button.width).toBeCloseTo(96, 0);
+    expect(button.height).toBeCloseTo(44, 0);
+    expect(box.x + box.width - button.x - button.width).toBeCloseTo(6, 0);
+    expect(box.y + box.height - button.y - button.height).toBeCloseTo(6, 0);
+    // The control is under the field, with its words on the line where the field's start.
+    const place = await sizeOf(page, '.ledge-controls-model');
+    expect(place.y).toBeCloseTo(text.y + text.height, 0);
+    expect(place.x).toBeCloseTo(text.x, 0);
+    expect(place.height).toBeGreaterThanOrEqual(44);
+  });
+}
+
+test('the box keeps its height while a chat loads', async ({ page }) => {
+  let answer = () => {};
+  const isAnswered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route('**/api/chats/1', async (route) => {
+    await isAnswered;
+    await route.fulfill({ json: { messages: [] } });
+  });
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('/chats/1');
+  await expect(field(page)).toBeVisible();
+  await expect(control(page)).toHaveCount(0);
+  const loading = await sizeOf(page, '.ledge-controls-model');
+  const boxLoading = await sizeOf(page, '.ledge-column');
+  answer();
+  await expect(control(page)).toHaveText('Sonnet, medium');
+  expect(await sizeOf(page, '.ledge-controls-model')).toEqual(loading);
+  expect(await sizeOf(page, '.ledge-column')).toEqual(boxLoading);
+});
+
+test('a long text scrolls in the box, and two lines always show', async ({ page }) => {
+  await page.goto('/');
+  await resizeTo(page, 390, 844);
+  await setVisibleHeight(page, '600px');
+  await field(page).fill('One line of a long text\n'.repeat(40));
+  // 40 % of the visible height and 12 px, the most the box may have with its row.
+  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(252, 0);
+  await setVisibleHeight(page, '240px');
+  expect((await sizeOf(page, '.ledge-field')).height).toBeCloseTo(62, 0);
+});
+
+test('low and wide', async ({ page }) => {
+  await page.goto('/');
+  await resizeTo(page, 800, 700);
+  await expect(control(page)).toBeVisible();
+  await setVisibleHeight(page, '384px');
+  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(94, 0);
+
+  await setVisibleHeight(page, '380px');
+  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(56, 0);
+  const text = await sizeOf(page, '.ledge-field');
+  const model = await sizeOf(page, '.ledge-controls-model');
+  const button = await sizeOf(page, '.ledge-button');
+  // The words of the control on one line, and the field takes what is left.
+  expect(model.height).toBeCloseTo(44, 0);
+  expect(text.x + text.width + 8).toBeCloseTo(model.x, 0);
+  expect(model.x + model.width + 8).toBeCloseTo(button.x, 0);
+  expect(text.y).toBeCloseTo(button.y, 0);
+  expect(await cutOffInBox(page)).toEqual([]);
+
+  // A box under 34rem keeps the two lines, however low the page is.
+  await resizeTo(page, 570, 700);
+  await setVisibleHeight(page, '380px');
+  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(94, 0);
+});
+
+test('320 px with large text', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('/');
+  await expect(control(page)).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  expect(await cutOffInBox(page)).toEqual([]);
+  // The button has a line of its own, at the right.
+  const box = await placeOf(page.locator('.ledge-column'));
+  const model = await placeOf(control(page));
+  const button = await placeOf(sendButton(page));
+  const buttonTop = (await sizeOf(page, '.ledge-button')).y;
+  expect(buttonTop).toBeGreaterThanOrEqual(model.bottom);
+  expect(box.right - button.right).toBeCloseTo(6, 0);
+  expect(box.bottom - button.bottom).toBeCloseTo(6, 0);
+});
+
+for (const { width, height } of [
+  { width: 320, height: 700 },
+  { width: 360, height: 740 },
+]) {
+  test(`Send stays on the page under each notice: ${width} by ${height}, large text`, async ({
+    page,
+  }) => {
+    await page.route('**/api/chats/*/messages', (route) => route.abort());
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    await expect(control(page)).toBeVisible();
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    async function expectSendWhole(words: string) {
+      await expect(notice(page)).toContainText(words);
+      await notice(page).evaluate(waitForMotion);
+      expect((await placeOf(sendButton(page))).bottom).toBeLessThanOrEqual(height);
+      // At least one line of the words shows.
+      expect((await sizeOf(page, '.ledge-notice')).height).toBeGreaterThanOrEqual(60);
+      // Its last line can be reached.
+      const end = await notice(page)
+        .locator('.ledge-notice-clip')
+        .evaluate((clip) => {
+          clip.scrollTo(0, clip.scrollHeight);
+          const content = clip.firstElementChild as Element;
+          return content.getBoundingClientRect().bottom - clip.getBoundingClientRect().bottom;
+        });
+      expect(end).toBeLessThan(1);
+    }
+
+    await field(page).fill('Name two autumn soups\n\nand\n\na\n\nbread');
+    await sendButton(page).click();
+    await expectSendWhole('Not sent: no connection');
+    await choose(page, 'Opus');
+    await expectSendWhole('This message goes again');
+    await field(page).fill('a'.repeat(100_001));
+    await expectSendWhole('Too long by 1 characters');
+  });
+}
+
+test("a notice's button is whole with its ring when large text makes the notice scroll", async ({
+  page,
+}) => {
+  await page.route('**/api/chats', (route) => route.fulfill({ status: 401, json: {} }));
+  await page.addInitScript(() => {
+    sessionStorage.setItem('gengar.loginReload', 'yes');
+    // A new letter would take the notice away, so the text is there from before.
+    const draft = { text: 'One line of a long text\n'.repeat(9) };
+    localStorage.setItem('gengar.draft.new', JSON.stringify(draft));
+  });
+  await page.setViewportSize({ width: 320, height: 580 });
+  await page.goto('/');
+  const action = page.getByRole('button', { name: 'Log in again' });
+  await expect(action).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  await notice(page).evaluate(waitForMotion);
+  // Partly in sight, the button is scrolled in only as far as it has to be. One that is out of sight
+  // would come to the middle, where the ring has room anyway.
+  await notice(page)
+    .locator('.ledge-notice-clip')
+    .evaluate((element) => {
+      const button = element.querySelector('button') as Element;
+      const below = button.getBoundingClientRect().bottom - element.getBoundingClientRect().bottom;
+      element.scrollTop += below - 10;
+    });
+  await action.focus();
+  const clip = await sizeOf(page, '.ledge-notice-clip');
+  const content = await sizeOf(page, '.ledge-notice-content');
+  expect(content.height).toBeGreaterThan(clip.height);
+  const button = await action.boundingBox();
+  if (!button) throw new Error('The button is not drawn');
+  // The ring is 2 px wide and 2 px outside the button.
+  expect(button.y - 4).toBeGreaterThanOrEqual(clip.y - 0.5);
+  expect(button.y + button.height + 4).toBeLessThanOrEqual(clip.y + clip.height + 0.5);
+  expect((await placeOf(sendButton(page))).bottom).toBeLessThanOrEqual(580);
+});
+
+test('on a page too low for all of it, the frame of the box still holds the button', async ({
+  page,
+}) => {
+  await page.route('**/api/chats/*/messages', (route) => route.abort());
+  await page.setViewportSize({ width: 390, height: 480 });
+  await page.goto('/');
+  await field(page).fill('One line of a long text\n'.repeat(9));
+  await sendButton(page).click();
+  await expect(notice(page)).toContainText('Not sent');
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  await notice(page).evaluate(waitForMotion);
+  const box = await placeOf(page.locator('.ledge-column'));
+  expect(box.bottom - (await placeOf(sendButton(page))).bottom).toBeCloseTo(6, 0);
+});
+
+/** For 400 ms after the sheet opened or closed no press counts. */
+async function waitForPresses(page: Page) {
+  await page.waitForTimeout(450);
+}
+
+async function choose(page: Page, name: string) {
+  await control(page).click();
+  await expect(sheet(page)).toBeVisible();
+  await waitForPresses(page);
+  await sheet(page).getByRole('radio', { name, exact: true }).click();
+  await expect(sheet(page)).toBeHidden();
+  await expect(control(page)).toBeFocused();
+  await waitForPresses(page);
+}
+
+test('choose Opus and high, send, reload', async ({ page }) => {
+  await page.goto('/');
+  await choose(page, 'Opus');
+  await expect(control(page)).toHaveText('Opus, medium');
+  await choose(page, 'high');
+  await expect(control(page)).toHaveText('Opus, high');
+
+  const leaves = page.waitForRequest(/\/api\/chats\/\d+\/messages$/);
+  await field(page).fill('Which leeks are sweet?');
+  await sendButton(page).click();
+  expect((await leaves).postDataJSON()).toMatchObject({ model: 'opus', effort: 'high' });
+  await expect(page).toHaveURL(/\/chats\/\d+$/);
+  await expect(control(page)).toHaveText('Opus, high');
+  await expect(page.locator('.reply-markdown')).toHaveText(WHOLE_REPLY, REPLY_TIMEOUT);
+
+  await page.reload();
+  await expect(control(page)).toHaveText('Opus, high');
+});
+
+test('a message goes again with its first choice, and the box says so', async ({ page }) => {
+  let isCutOff = true;
+  const sentWith: string[] = [];
+  await page.route('**/api/chats/*/messages', async (route) => {
+    const { model, effort } = route.request().postDataJSON();
+    sentWith.push(`${model} ${effort}`);
+    if (isCutOff) await route.abort();
+    else await route.continue();
+  });
+  await page.goto('/');
+  await field(page).fill('Name two autumn soups');
+  await sendButton(page).click();
+  await expect(page.getByRole('alert')).toContainText('Not sent');
+  await choose(page, 'Opus');
+  await expect(notice(page)).toHaveText(
+    'This message goes again with Sonnet, medium. Opus, medium counts from the next one.',
+  );
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  isCutOff = false;
+  await sendButton(page).click();
+  await expect(page.locator('.reply-markdown')).toHaveText(WHOLE_REPLY, REPLY_TIMEOUT);
+  await expect(control(page)).toHaveText('Opus, medium');
+  expect(sentWith).toEqual(['sonnet medium', 'sonnet medium']);
+});
+
+test('on a desktop the sheet is a panel over its control', async ({ page }) => {
+  skipUnlessOn('desktop');
+  await page.goto('/');
+  await control(page).click();
+  await expect(sheet(page)).toBeVisible();
+  // It rises into its place.
+  await sheet(page).evaluate(waitForMotion);
+  const panel = await placeOf(sheet(page));
+  const model = await sizeOf(page, '.ledge-controls-model');
+  expect(panel.right - panel.left).toBeCloseTo(384, 0);
+  expect(panel.left).toBeCloseTo(model.x, 0);
+  expect(model.y - panel.bottom).toBeCloseTo(4, 0);
+});
+
+test('on a phone a press on the control leaves the field, so that the keyboard closes', async ({
+  page,
+}) => {
+  skipUnlessOn('phone');
+  await page.goto('/');
+  await field(page).click();
+  await expect(field(page)).toBeFocused();
+  await control(page).tap();
+  await expect(sheet(page)).toBeVisible();
+  await waitForPresses(page);
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toBeHidden();
+  await expect(control(page)).toBeFocused();
+});

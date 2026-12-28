@@ -39,6 +39,7 @@ function openPage(given: Given) {
     choose: (choice: Choice, isAsked?: boolean) =>
       act(() => view.result.current.choose(choice, isAsked)),
     moveNewTo: (chatId: string) => act(() => view.result.current.moveNewTo(chatId)),
+    keepShown: () => act(() => view.result.current.keepShown()),
     forget: (chatId: string) => act(() => view.result.current.forget(chatId)),
   };
 }
@@ -194,6 +195,38 @@ test("the new chat's choice goes with the chat it makes", () => {
   // A new chat without a choice of its own takes none from the chat it makes.
   page.moveNewTo('9');
   expect(page.now.shown).toEqual(opus);
+});
+
+test.each([
+  { first: 'new', later: '9' },
+  { first: '9', later: 'new' },
+])('of two own choices the later one stays, made in $later', ({ first, later }) => {
+  const nothing = figuresOf(undefined);
+  const page = openPage({ chatKey: first, figures: nothing });
+  page.choose(opus);
+  page.show({ chatKey: later, figures: nothing });
+  page.choose(haiku);
+  page.moveNewTo('9');
+  page.show({ chatKey: '9', figures: nothing });
+  expect(page.now.shown).toEqual(haiku);
+  page.show({ chatKey: 'new', figures: nothing });
+  expect(page.now.shown).toEqual(FIRST_CHOICE);
+});
+
+test('the choice of words that go again is kept, and is no later choice', () => {
+  const nothing = figuresOf(undefined);
+  const page = openPage({ chatKey: '9', figures: nothing });
+  page.choose(haiku);
+  page.show({ chatKey: 'new', figures: nothing, retryChoice: opus });
+  page.keepShown();
+  page.show({ chatKey: 'new', figures: nothing });
+  expect(page.now.shown).toEqual(opus);
+  page.moveNewTo('9');
+  page.show({ chatKey: '9', figures: nothing });
+  expect(page.now.shown).toEqual(haiku);
+  // One that the owner made stays as it was.
+  page.keepShown();
+  expect(page.now.shown).toEqual(haiku);
 });
 
 test('a chat that is forgotten has no choice of its own', () => {

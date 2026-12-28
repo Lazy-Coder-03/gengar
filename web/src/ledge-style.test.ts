@@ -65,7 +65,7 @@ test('the edge and the glow change over the feedback motion, and no size does', 
     'transition: opacity var(--motion-feedback);',
   );
   const transitions = stylesheet.match(/transition:[^;]*;/g) ?? [];
-  expect(transitions).toHaveLength(5);
+  expect(transitions).toHaveLength(6);
   expect(transitions.join()).not.toMatch(/width|height|all/);
 });
 
@@ -140,8 +140,8 @@ test('a notice grows and closes over its whole height', () => {
   // Room inside the clipped box would stay when the row is at nothing, and go in one jump.
   const clip = declared('.ledge-notice-clip');
   expect(clip).toContain('min-height: 0;');
-  expect(clip).toContain('overflow: hidden;');
-  expect(clip).not.toContain('padding');
+  expect(clip).toContain('overflow: hidden auto;');
+  expect(clip).not.toContain('; padding');
   expect(declared('.ledge-notice')).toContain(
     'animation: ledge-notice-grow var(--motion-feedback);',
   );
@@ -151,6 +151,20 @@ test('a notice grows and closes over its whole height', () => {
   expect(stylesheet).toContain(
     '@keyframes ledge-notice-close { from { grid-template-rows: 1fr; } }',
   );
+});
+
+test('the notice alone gives way on a low page, and scrolls', () => {
+  expect(declared('.ledge-column')).toContain(
+    'max-height: max( var(--app-height, 100dvh) - 3.25rem - ',
+  );
+  expect(declared('.ledge-contents')).toContain('flex: none;');
+  const place = declared('.ledge-notice-place');
+  expect(place).toContain('flex: 0 1 auto;');
+  expect(place).toContain('min-height: 0;');
+  expect(declared('.ledge-notice')).toContain('min-height: 0;');
+  // The ring of its button, 2 px wide and 2 px away, stays clear of the edge.
+  expect(declared('.ledge-notice-clip')).toContain('scroll-padding: var(--space-4);');
+  expect(declared('.ledge-notice-clip')).toContain('scrollbar-width: none;');
 });
 
 test('a notice in the room of a closing one does not grow from nothing', () => {
@@ -192,19 +206,72 @@ test.each(['hover', 'active'])('a colour of %s comes at once', (state) => {
   );
 });
 
-test('the button and one line of the field grow with the size of the text', () => {
+test('one line of the field is 38 high, and the button 44, and both grow with the text', () => {
   expect(declared('.ledge-button')).toContain('width: 6rem;');
   expect(declared('.ledge-button')).toContain('height: 2.75rem;');
   const field = declared('.ledge-field, .ledge-grow::after');
-  expect(field).toContain('min-height: 2.75rem;');
-  expect(field).toContain('padding: calc((2.75rem - 1.5rem) / 2) var(--space-8);');
+  expect(field).toContain('min-height: 2.375rem;');
+  expect(field).toContain('padding: calc((2.75rem - 1.5rem) / 2) var(--space-8) 0.25rem;');
 });
 
-test('the button drops under the field, to the right, when the placeholder has no room beside it', () => {
+test('the field scrolls where the box is as high as it may be, and shows two lines', () => {
+  expect(declared('.ledge-field, .ledge-grow::after')).toContain(
+    'max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);',
+  );
+});
+
+test('field and row have a line each, and one together where the page is low and the box wide', () => {
+  const contents = declared('.ledge-contents');
+  expect(contents).toContain('flex-wrap: wrap;');
+  expect(contents).toContain('gap: 0 var(--space-8);');
+  // Nothing where the page is lower than 24rem and the box 34rem wide, else the whole width.
+  expect(contents).toContain(
+    '--ledge-line: clamp( 0px, max(var(--app-height, 100dvh) - 24rem + 1px, 34rem - 12px - 100%) * 999, 100% );',
+  );
+  expect(declared('.ledge-grow')).toContain('min-width: var(--ledge-line);');
+  expect(declared('.ledge-row')).toContain('min-width: var(--ledge-line);');
+});
+
+test('the button drops under the controls, to the right, when they have no room beside it', () => {
   expect(declared('.ledge-row')).toContain('flex-wrap: wrap;');
-  // The longest word of the placeholder and the padding on both of its sides.
-  expect(declared('.ledge-grow')).toContain('flex: 1 1 calc(4.25rem + 2 * var(--space-8));');
+  expect(declared('.ledge-row')).toContain('gap: var(--space-8);');
+  expect(declared('.ledge-controls')).toContain('flex: 1 1 10rem;');
+  expect(declared('.ledge-controls')).toContain('max-width: max-content;');
   expect(declared('.ledge-button')).toContain('margin-left: auto;');
+});
+
+test('a control is words without a fill, as high as a finger needs', () => {
+  const control = declared('.ledge-controls-model');
+  expect(control).toContain('min-height: 2.75rem;');
+  expect(control).toContain('padding: 0 var(--space-8);');
+  expect(control).toContain('border-radius: var(--radius-8);');
+  expect(control).toContain('background: transparent;');
+  expect(control).toContain('color: var(--color-text-muted);');
+  expect(control).toContain('font-weight: 500;');
+  // Its longest word is never cut.
+  expect(control).toContain('min-width: min-content;');
+});
+
+test('a control answers the pointer, a press, and the sheet it has opened', () => {
+  const lit = ' background: var(--color-selected); color: var(--color-text); ';
+  expect(declared('.ledge-controls-model[aria-expanded="true"]')).toBe(lit);
+  expect(declared('button.ledge-controls-model:hover')).toBe(lit);
+  expect(stylesheet).toContain('@media (hover: hover) { button.ledge-controls-model:hover {');
+  expect(declared('button.ledge-controls-model:active')).toBe(
+    ' background: var(--color-line); color: var(--color-text); ',
+  );
+});
+
+test('a control without words keeps their room, out of sight', () => {
+  const room = declared('.ledge-controls-model[data-room]::before');
+  expect(room).toContain('content: attr(data-room);');
+  expect(room).toContain('visibility: hidden;');
+});
+
+test('on the narrowest phones the model control always breaks after its comma', () => {
+  expect(stylesheet).toContain(
+    '@media (max-width: 339px) { .ledge-controls-model { width: min-content; } }',
+  );
 });
 
 test('typed text wraps anywhere, and the placeholder only between words', () => {

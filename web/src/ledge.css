@@ -15,7 +15,26 @@
 
 /* The box itself, as wide as the column of the messages above it. */
 .ledge-column {
+  display: flex;
+  flex-direction: column;
   max-width: 600px;
+  /* What the title bar and the padding around the box leave of the page. On a page too low for it
+     the box keeps the room of one line of the notice, the highest field, the controls on two lines
+     over the button, and its own padding, or its frame would cut through the button. */
+  max-height: max(
+    var(--app-height, 100dvh) -
+    3.25rem -
+    env(safe-area-inset-top) -
+    var(--space-8) -
+    var(--space-12) -
+    var(--safe-area-bottom, env(safe-area-inset-bottom)),
+    1.5rem +
+    var(--space-12) +
+    max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px) +
+    5.75rem +
+    var(--space-8) +
+    12px
+  );
   margin: 0 auto;
   /* 6 px with the border. */
   padding: 5px;
@@ -54,8 +73,28 @@
   outline-style: dashed;
 }
 
+/* Only the notice gives way where large text makes the box higher than the page has room for, so
+   that the button stays in reach. */
+.ledge-notice-place {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* One line of its words shows on any page. Its room grows with the notice. */
+.ledge-notice-place:has(.ledge-notice) {
+  min-height: calc(1.5rem + var(--space-12));
+  animation: ledge-notice-place-grow var(--motion-feedback);
+}
+
+.ledge-notice-place:has(.ledge-notice[data-delayed]) {
+  animation: ledge-notice-place-grow var(--motion-feedback) 200ms backwards;
+}
+
 .ledge-notice {
   display: grid;
+  min-height: 0;
   grid-template-rows: 1fr;
   color: var(--color-danger);
   animation: ledge-notice-grow var(--motion-feedback);
@@ -79,10 +118,14 @@
   animation: ledge-notice-close var(--motion-feedback);
 }
 
-/* Has no padding of its own, which would keep its height when the row is at nothing. */
+/* Has no padding of its own, which would keep its height when the row is at nothing. It scrolls
+   when the box has no room for all of it. A scrollbar would come and go while it grows, and break
+   its lines anew. */
 .ledge-notice-clip {
   min-height: 0;
-  overflow: hidden;
+  overflow: hidden auto;
+  scroll-padding: var(--space-4);
+  scrollbar-width: none;
 }
 
 /* The padding at the sides is the field's, so the mark starts where the text below does. All of it
@@ -169,6 +212,12 @@
   }
 }
 
+@keyframes ledge-notice-place-grow {
+  from {
+    min-height: 0;
+  }
+}
+
 @keyframes ledge-notice-grow {
   from {
     grid-template-rows: 0fr;
@@ -181,29 +230,109 @@
   }
 }
 
-/* Both rest on the bottom, so the button stays put while the field grows. It drops under the field
-   when large text leaves no room beside it for a word of the placeholder. */
+/* The field at the full width, and under it the row with the controls and the button. Where the
+   page is lower than 24rem and the box at least 34rem wide, both share one line. The page's height
+   is the measured one, because no media query sees an iPhone's keyboard. The 12 px are the box's
+   border and padding, and the factor makes any pixel over a limit the whole width. */
+.ledge-contents {
+  flex: none;
+  --ledge-line: clamp(
+    0px,
+    max(var(--app-height, 100dvh) - 24rem + 1px, 34rem - 12px - 100%) *
+    999,
+    100%
+  );
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0 var(--space-8);
+}
+
+/* Beside the row it is as high as the row, so its words stand level with those of the button. */
+.ledge-grow {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: stretch;
+  min-width: var(--ledge-line);
+}
+
+/* Both rest on the bottom, so the button stays put when the controls take two lines. */
 .ledge-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-8);
+  min-width: var(--ledge-line);
 }
 
-.ledge-grow {
-  display: grid;
-  /* "message", the longest word of the placeholder, and the padding beside it. */
-  flex: 1 1 calc(4.25rem + 2 * var(--space-8));
-  grid-template-columns: minmax(0, 1fr);
+/* The words break before the button drops to a line of its own, which it does when large text
+   leaves no room for the longest of them. */
+.ledge-controls {
+  display: flex;
+  flex: 1 1 10rem;
+  min-width: 0;
+  /* Short words ask for no more room than they need. */
+  max-width: max-content;
+}
+
+.ledge-controls-model {
+  display: flex;
+  align-items: center;
+  min-width: min-content;
+  min-height: 2.75rem;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: var(--font-body);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* While the chat loads, the words of a first choice hold the room. */
+.ledge-controls-model[data-room]::before {
+  content: attr(data-room);
+  visibility: hidden;
+}
+
+.ledge-controls-model[aria-expanded="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  button.ledge-controls-model:hover {
+    background: var(--color-selected);
+    color: var(--color-text);
+  }
+}
+
+button.ledge-controls-model:active {
+  background: var(--color-line);
+  color: var(--color-text);
+}
+
+/* Its words are on two lines whatever the choice, so a choice does not change the box's height. */
+@media (max-width: 339px) {
+  .ledge-controls-model {
+    width: min-content;
+  }
 }
 
 /* The field and the copy of its text share one cell, so the copy's height is the field's. */
 .ledge-field,
 .ledge-grow::after {
   grid-area: 1 / 1;
-  min-height: 2.75rem;
-  max-height: calc(var(--app-height, 100dvh) * 0.4);
-  padding: calc((2.75rem - 1.5rem) / 2) var(--space-8);
+  min-height: 2.375rem;
+  /* The row takes 44 px of what the box may have. Two lines always show. */
+  max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);
+  /* The words of one line stand level with the button's when both share a line. */
+  padding: calc((2.75rem - 1.5rem) / 2) var(--space-8) 0.25rem;
   font: var(--font-body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -247,7 +376,7 @@
   /* 96 by 44 at the default text size, and larger with the word in it. */
   width: 6rem;
   height: 2.75rem;
-  /* Keeps it at the right when it is under the field. */
+  /* Keeps it at the right when it is under the controls. */
   margin-left: auto;
   border: 0;
   border-radius: var(--radius-8);

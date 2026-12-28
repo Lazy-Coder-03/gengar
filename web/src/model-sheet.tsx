@@ -1,25 +1,14 @@
 import { type KeyboardEvent, memo, useEffect, useId, useRef, useState } from 'react';
 import { ChatDialog } from './chat-dialog.tsx';
+import { EFFORTS, MODELS, modelName } from './model-choice.ts';
 import type { Choice, Effort, Model } from './types.ts';
 import './ledge-sheet.css';
 import './model-sheet.css';
 
 type Option<Value> = { value: Value; name: string };
 
-const MODEL_OPTIONS: Option<Model>[] = [
-  { value: 'sonnet', name: 'Sonnet' },
-  { value: 'opus', name: 'Opus' },
-  { value: 'haiku', name: 'Haiku' },
-  { value: 'fable', name: 'Fable' },
-];
-
-const EFFORT_OPTIONS: Option<Effort>[] = [
-  { value: 'low', name: 'low' },
-  { value: 'medium', name: 'medium' },
-  { value: 'high', name: 'high' },
-  { value: 'xhigh', name: 'xhigh' },
-  { value: 'max', name: 'max' },
-];
+const MODEL_OPTIONS = MODELS.map((model) => ({ value: model, name: modelName(model) }));
+const EFFORT_OPTIONS = EFFORTS.map((effort) => ({ value: effort, name: effort }));
 
 type ModelSheetProps = {
   open: boolean;

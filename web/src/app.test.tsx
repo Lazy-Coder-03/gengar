@@ -9,6 +9,7 @@ import type {
   Api,
   ChatMessage,
   ChatSummary,
+  Choice,
   Command,
   ReplyStreamListener,
   ShownMessage,
@@ -25,6 +26,18 @@ vi.mock('react-markdown', async (importOriginal) => {
     return original.default(props);
   }
   return { ...original, default: CountedMarkdown };
+});
+
+const modelControl = vi.hoisted(() => ({ timesDrawn: 0 }));
+
+// Counts how often the control puts its words together, which it does at each drawing.
+vi.mock('./model-choice.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./model-choice.ts')>();
+  function choiceWords(choice: Choice) {
+    modelControl.timesDrawn += 1;
+    return original.choiceWords(choice);
+  }
+  return { ...original, choiceWords };
 });
 
 const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
@@ -5183,12 +5196,451 @@ test.each(['chats', 'always allowed commands'])(
     if (view !== 'chats') await openAlwaysAllowed(column());
     await settle();
     expect(reads.count).toBeGreaterThan(0);
+    expect(modelControl.timesDrawn).toBeGreaterThan(0);
 
     reads.count = 0;
+    modelControl.timesDrawn = 0;
     await act(async () => stream('30').onText(' and cheese'));
     await act(async () => stream('30').onText(' and leeks'));
     fireEvent.change(field(), { target: { value: 'And the pot?' } });
     await settle();
     expect(reads.count).toBe(0);
+    expect(modelControl.timesDrawn).toBe(0);
   },
 );
+
+const OPUS_HIGH: Choice = { model: 'opus', effort: 'high' };
+const HAIKU_LOW: Choice = { model: 'haiku', effort: 'low' };
+const GOES_AGAIN =
+  'This message goes again with Sonnet, medium. Opus, high counts from the next one.';
+
+function control() {
+  return screen.getByRole('button', { name: /^Model and effort for the next message: / });
+}
+
+function modelSheet() {
+  return document.querySelector<HTMLDialogElement>('.model-sheet[open]');
+}
+
+/** Opens the sheet with the control, once the time in which no press counts is over. */
+async function openModelSheet() {
+  await passTime();
+  await press(control());
+  await passTime();
+  return within(modelSheet() as HTMLElement);
+}
+
+/** Two presses on the control and two on an option, as the sheet closes with each choice. */
+async function choose(modelName: string, effort: string) {
+  await press((await openModelSheet()).getByRole('radio', { name: modelName }));
+  await press((await openModelSheet()).getByRole('radio', { name: effort }));
+  await passTime();
+}
+
+/** From now on each chat has one reply that was asked of this choice. */
+function repliesAskedOf(choice: Choice) {
+  api.readChat.mockImplementation(async (chatId) =>
+    ok([message('user', `Question ${chatId}`), message('assistant', 'Bread', choice)]),
+  );
+}
+
+/** The text and the choice of each message that was sent. */
+function sentWith() {
+  return api.sendMessage.mock.calls.map(([, text, , choice]) => [text, choice]);
+}
+
+async function pressSend() {
+  await passTime();
+  await press(screen.getByRole('button', { name: 'Send' }));
+}
+
+/** The reply to the message just sent ends, and the button is Send again. */
+async function endReply(replyId = '30') {
+  act(() => stream(replyId).onFinished({ status: 'done', saved: true }));
+  await settle();
+  await passTime();
+}
+
+/** A message in chat 1 whose answer was lost, with its words back in the box. */
+async function loseAnswer() {
+  api.sendMessage.mockResolvedValueOnce(noConnection);
+  await sendText('Leeks?');
+  expect(field().value).toBe('Leeks?');
+}
+
+test("the control names the next message's choice", async () => {
+  repliesAskedOf(OPUS_HIGH);
+  const answered = api.readChat.getMockImplementation() as Api['readChat'];
+  let letAnswer = () => {};
+  const isLetGo = new Promise<void>((resolve) => {
+    letAnswer = resolve;
+  });
+  api.readChat.mockImplementation(async (chatId) => {
+    await isLetGo;
+    return answered(chatId);
+  });
+  await openPage('/chats/1');
+  const room = document.querySelector('.ledge-controls-model');
+  expect(room?.textContent).toBe('');
+  expect(screen.queryByRole('button', { name: /^Model and effort/ })).toBeNull();
+
+  letAnswer();
+  await settle();
+  expect(control().textContent).toBe('Opus, high');
+  expect(control().getAttribute('aria-label')).toBe(
+    'Model and effort for the next message: Opus, high',
+  );
+  expect(control().getAttribute('aria-expanded')).toBe('false');
+  await press(screen.getByText('New chat', { selector: '.frame-new-chat' }));
+  expect(control().textContent).toBe('Sonnet, medium');
+});
+
+test('a chat that did not load has no words on its control', async () => {
+  api.readChat.mockResolvedValue(noConnection);
+  await openPage('/chats/1');
+  expect(document.querySelector('.ledge-controls-model')?.textContent).toBe('');
+  expect(screen.queryByRole('button', { name: /^Model and effort/ })).toBeNull();
+});
+
+test('a choice while a reply runs', async () => {
+  holdClock();
+  const answer = holdSend();
+  await openPage('/chats/1');
+  await sendText('Leeks?');
+  const sheet = await openModelSheet();
+  expect(control().getAttribute('aria-expanded')).toBe('true');
+  expect(document.activeElement).toBe(sheet.getByRole('radio', { name: 'Sonnet' }));
+  // Within the press itself: the sheet is gone, the words are new and the control has the focus.
+  fireEvent.click(sheet.getByRole('radio', { name: 'Opus' }));
+  expect(modelSheet()).toBeNull();
+  expect(control().textContent).toBe('Opus, medium');
+  expect(document.activeElement).toBe(control());
+
+  await answer(ok('30'));
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeDefined();
+  await press((await openModelSheet()).getByRole('radio', { name: 'high' }));
+  expect(control().textContent).toBe('Opus, high');
+  expect(sentWith()).toEqual([['Leeks?', FIRST_CHOICE]]);
+});
+
+test('no control in a gone chat', async () => {
+  await openPage('/chats/1');
+  expect(control()).toBeDefined();
+  deleteElsewhere([kite]);
+  await lookAtPage();
+  expect(goneSentence()).not.toBeNull();
+  expect(document.querySelector('.ledge-controls-model')).toBeNull();
+});
+
+test('a gone chat gives the focus of its control to the messages', async () => {
+  await openPage('/chats/1');
+  control().focus();
+  deleteElsewhere([kite]);
+  await lookAtPage();
+  expect(goneSentence()).not.toBeNull();
+  expect(document.activeElement).toBe(messageList());
+});
+
+test('sends the shown choice', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await choose('Opus', 'high');
+  await sendText('Leeks?');
+  expect(sentWith()).toEqual([['Leeks?', OPUS_HIGH]]);
+  expect(control().textContent).toBe('Opus, high');
+});
+
+test('an open chat starts from its last reply', async () => {
+  repliesAskedOf(HAIKU_LOW);
+  await openPage('/chats/1');
+  await sendText('Leeks?');
+  expect(sentWith()).toEqual([['Leeks?', HAIKU_LOW]]);
+});
+
+test("the made chat keeps the new chat's choice", async () => {
+  holdClock();
+  await openPage();
+  await choose('Opus', 'high');
+  await sendText('Plan a picnic');
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(control().textContent).toBe('Opus, high');
+  await press(screen.getByText('New chat', { selector: '.frame-new-chat' }));
+  expect(control().textContent).toBe('Sonnet, medium');
+});
+
+test("left before the answer, the made chat still gets the new chat's choice", async () => {
+  holdClock();
+  const answer = holdSend();
+  await openPage();
+  await choose('Opus', 'high');
+  await sendText('Plan a picnic');
+  await goTo('/chats/2');
+  expect(control().textContent).toBe('Sonnet, medium');
+  await answer(ok('30'));
+  expect(control().textContent).toBe('Sonnet, medium');
+  await goTo('/chats/3');
+  await settle();
+  expect(control().textContent).toBe('Opus, high');
+  await goTo('/');
+  expect(control().textContent).toBe('Sonnet, medium');
+});
+
+test('a choice made at the made chat outlasts the arrival of its first message', async () => {
+  holdClock();
+  await openPage();
+  await choose('Opus', 'high');
+  await openMadeChatAfterLostAnswer();
+  // The chat that the message was tried in still goes with the new chat's choice.
+  expect(control().textContent).toBe('Opus, high');
+  await choose('Haiku', 'low');
+  expect(ledgeNotice()).toBe(
+    'This message goes again with Opus, high. Haiku, low counts from the next one.',
+  );
+  api.sendMessage.mockResolvedValue(ok('30'));
+  await pressSend();
+  expect(control().textContent).toBe('Haiku, low');
+  await endReply();
+  await sendText('For six people');
+  expect(sentWith().slice(1)).toEqual([
+    ['Plan a picnic', OPUS_HIGH],
+    ['For six people', HAIKU_LOW],
+  ]);
+});
+
+test('a later choice in the made chat stays after New chat finds the message arrived', async () => {
+  holdClock();
+  await openPage();
+  await choose('Opus', 'high');
+  api.sendMessage.mockResolvedValueOnce(noConnection);
+  api.readChat.mockResolvedValue(noConnection);
+  await sendText('Plan a picnic');
+  await goTo('/chats/2');
+  // The message arrived, and only its answer was lost.
+  const sendId = api.sendMessage.mock.calls[0]?.[2] ?? null;
+  api.readChat.mockResolvedValue(
+    ok([message('user', 'Plan a picnic', { sendId }), message('assistant', 'Bread', OPUS_HIGH)]),
+  );
+  await goTo('/chats/3');
+  await settle();
+  expect(control().textContent).toBe('Opus, high');
+  await choose('Haiku', 'low');
+  await goTo('/');
+  await settle();
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(control().textContent).toBe('Haiku, low');
+});
+
+/** Sends the new chat's first message without an answer, and opens the chat made for it. */
+async function openMadeChatAfterLostAnswer() {
+  api.sendMessage.mockResolvedValueOnce(noConnection);
+  api.readChat.mockResolvedValue(noConnection);
+  await sendText('Plan a picnic');
+  await goTo('/chats/3');
+  await settle();
+  expect(field().value).toBe('Plan a picnic');
+}
+
+test("a deleted chat's choice is forgotten", async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await choose('Opus', 'high');
+  await askToDelete(passTime);
+  const answer = holdDelete();
+  await pressDeleteInQuestion(passTime);
+  await answer(ok(undefined));
+  expect(control().textContent).toBe('Sonnet, medium');
+  // As if the server still had it: nothing of the choice was kept.
+  repliesAskedOf(HAIKU_LOW);
+  await goTo('/chats/1');
+  await settle();
+  expect(control().textContent).toBe('Haiku, low');
+});
+
+test('the sheet closes with its chat', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await openModelSheet();
+  await goTo('/chats/2');
+  await settle();
+  expect(modelSheet()).toBeNull();
+  expect(document.activeElement).toBe(messageList());
+  await goTo('/chats/1');
+  await settle();
+  expect(modelSheet()).toBeNull();
+
+  await openModelSheet();
+  deleteElsewhere([kite]);
+  await lookAtPage();
+  expect(goneSentence()).not.toBeNull();
+  expect(modelSheet()).toBeNull();
+  expect(document.activeElement).toBe(messageList());
+  expect(statusLine()).toContain('This chat was deleted.');
+});
+
+test('the sheet stays when the new chat becomes the made one', async () => {
+  holdClock();
+  const answer = holdSend();
+  await openPage();
+  await sendText('Plan a picnic');
+  const sheet = await openModelSheet();
+  await answer(ok('30'));
+  expect(document.location.pathname).toBe('/chats/3');
+  await press(sheet.getByRole('radio', { name: 'Opus' }));
+  expect(control().textContent).toBe('Opus, medium');
+});
+
+test('a choice after a lost answer', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await loseAnswer();
+  expect(ledgeNotice()).toMatch(/^Not sent: no connection/);
+  await choose('Opus', 'high');
+  expect(ledgeNotice()).toBe(GOES_AGAIN);
+  // It is no failure, and is said without the mark.
+  expect(document.querySelector<HTMLElement>('.ledge-notice')?.dataset.tone).toBe('plain');
+  expect(screen.queryByRole('alert')).toBeNull();
+
+  await pressSend();
+  expect(ledgeNotice()).toBeNull();
+  expect(control().textContent).toBe('Opus, high');
+  await endReply();
+  await sendText('And beans?');
+  expect(sentWith()).toEqual([
+    ['Leeks?', FIRST_CHOICE],
+    ['Leeks?', FIRST_CHOICE],
+    ['And beans?', OPUS_HIGH],
+  ]);
+});
+
+test('the first choice chosen back takes the notice away', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await loseAnswer();
+  await choose('Opus', 'high');
+  await choose('Sonnet', 'medium');
+  expect(ledgeNotice()).toMatch(/^Not sent: no connection/);
+});
+
+test('changed words make a new message', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await loseAnswer();
+  await choose('Opus', 'high');
+  fireEvent.change(field(), { target: { value: 'Leeks or beans?' } });
+  expect(ledgeNotice()).toBeNull();
+  fireEvent.change(field(), { target: { value: 'Leeks?' } });
+  expect(ledgeNotice()).toBe(GOES_AGAIN);
+  await sendText('Leeks or beans?');
+  expect(sentWith().at(-1)).toEqual(['Leeks or beans?', OPUS_HIGH]);
+});
+
+test('a choice while sending, then no answer', async () => {
+  holdClock();
+  const answer = holdSend();
+  await openPage('/chats/1');
+  await sendText('Leeks?');
+  await choose('Opus', 'high');
+  expect(ledgeNotice()).toBeNull();
+  await answer(noConnection);
+  expect(field().value).toBe('Leeks?');
+  expect(ledgeNotice()).toBe(GOES_AGAIN);
+});
+
+test('left before the answer and back', async () => {
+  holdClock();
+  const answer = holdSend();
+  await openPage('/chats/1');
+  await sendText('Leeks?');
+  await choose('Opus', 'high');
+  await goTo('/chats/2');
+  await answer(noConnection);
+  expect(ledgeNotice()).toBeNull();
+  await goTo('/chats/1');
+  await settle();
+  expect(field().value).toBe('Leeks?');
+  expect(control().textContent).toBe('Opus, high');
+  expect(ledgeNotice()).toBe(GOES_AGAIN);
+  api.sendMessage.mockResolvedValue(ok('30'));
+  await pressSend();
+  expect(sentWith().at(-1)).toEqual(['Leeks?', FIRST_CHOICE]);
+});
+
+test("another tab's tried draft under a choice made here", async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await choose('Opus', 'high');
+  const tried = JSON.stringify({ text: 'Leeks?', sendId: 'send-0', choice: FIRST_CHOICE });
+  localStorage.setItem('gengar.draft.1', tried);
+  const event = { key: 'gengar.draft.1', oldValue: null, newValue: tried };
+  await act(async () => void window.dispatchEvent(new StorageEvent('storage', event)));
+  expect(field().value).toBe('Leeks?');
+  expect(ledgeNotice()).toBe(GOES_AGAIN);
+  // The page reads the chat after the send, as the other tab's try may have arrived.
+  api.readChat.mockResolvedValue(
+    ok([message('assistant', '', { id: '30', status: 'running', lastEventNumber: 0 })]),
+  );
+  await pressSend();
+  expect(api.sendMessage).toHaveBeenLastCalledWith('1', 'Leeks?', 'send-0', FIRST_CHOICE);
+  repliesAskedOf(FIRST_CHOICE);
+  await endReply();
+  await sendText('And beans?');
+  expect(sentWith().at(-1)).toEqual(['And beans?', OPUS_HIGH]);
+});
+
+test('a made chat with a choice of its own takes over a tried text', async () => {
+  holdClock();
+  const tried = { text: 'Plan a picnic', sendId: 'send-0', chatId: '3', choice: FIRST_CHOICE };
+  await openPage('/chats/3');
+  await choose('Opus', 'high');
+  // The new chat's text was tried in this chat, which another message has reached since.
+  localStorage.setItem('gengar.draft.new', JSON.stringify(tried));
+  await goTo('/');
+  await settle();
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(field().value).toBe('Plan a picnic');
+  expect(control().textContent).toBe('Opus, high');
+  expect(ledgeNotice()).toBe(GOES_AGAIN);
+  await pressSend();
+  await endReply();
+  await sendText('For six people');
+  expect(sentWith()).toEqual([
+    ['Plan a picnic', FIRST_CHOICE],
+    ['For six people', OPUS_HIGH],
+  ]);
+});
+
+test('an ended login stands before a message that goes again', async () => {
+  holdClock();
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  await openPage('/chats/1');
+  await loseAnswer();
+  await choose('Opus', 'high');
+  api.listChats.mockResolvedValueOnce(loginEnded);
+  const drawer = await openDrawer();
+  expect(loginNotice()).not.toBeNull();
+  expect(ledgeNotice()).not.toContain('goes again');
+  // Whatever asks the server again takes the notice of the login away.
+  await press(drawer.getByRole('link', { name: /Repot the fern/ }));
+  expect(ledgeNotice()).toBe(GOES_AGAIN);
+});
+
+test('words that came back keep their choice on the control when they go again', async () => {
+  holdClock();
+  const tried = { text: 'Leeks?', sendId: 'send-0', choice: OPUS_HIGH };
+  localStorage.setItem('gengar.draft.1', JSON.stringify(tried));
+  const answer = holdSend();
+  await openPage('/chats/1');
+  expect(control().textContent).toBe('Opus, high');
+  expect(ledgeNotice()).toBeNull();
+  await press(screen.getByRole('button', { name: 'Send' }));
+  expect(control().textContent).toBe('Opus, high');
+  await answer(ok('30'));
+  expect(control().textContent).toBe('Opus, high');
+  // A later read shows what the chat was asked of last, and the control follows it again.
+  repliesAskedOf(OPUS_HIGH);
+  await endReply();
+  repliesAskedOf(HAIKU_LOW);
+  fireEvent(document, new Event('visibilitychange'));
+  await settle();
+  expect(control().textContent).toBe('Haiku, low');
+});

@@ -259,6 +259,10 @@ test('Allow counts only after a moment, and once', async ({ page }) => {
 });
 
 test('a long command is read before it is allowed', async ({ page }) => {
+  if (test.info().project.name === 'phone') {
+    // High enough for the first line and the end of the card at once.
+    await page.setViewportSize({ width: 390, height: 900 });
+  }
   const command = Array.from({ length: 200 }, (_, index) => `rm old-${index + 1}.txt`).join('\n');
   const server = await openChatWithCommand(page, { command, explanation: EXPLANATION });
   await page.goto(CHAT);
@@ -429,7 +433,7 @@ for (const { width, isTextDoubled = false, height } of [
 ]) {
   const name = `${width ?? 'the usual'} px${isTextDoubled ? ' with doubled text' : ''}`;
   test(`the strip has one height for a width: ${name}`, async ({ page }) => {
-    // With doubled text and wide letters a view of 740 is a low one, which has no strip.
+    // Large text makes the message box high, and the strip needs a list of 12rem over it.
     if (width) await page.setViewportSize({ width, height: 1000 });
     await openLongChatWithWaitingCommand(page);
     if (isTextDoubled) await doubleText(page);
@@ -629,7 +633,7 @@ for (const [where, pixels] of [
 
 test('a tap meant for the strip that goes decides nothing', async ({ page }) => {
   // The area of the list is just high enough for the strip, until the message box gets a line more.
-  await page.setViewportSize({ width: 390, height: 340 });
+  await page.setViewportSize({ width: 390, height: 378 });
   await page.clock.install();
   const server = await openChatWithCommand(page, { explanation: EXPLANATION });
   server.textAfter = LONG_TEXT;
@@ -742,10 +746,15 @@ async function countStripChanges(page: Page) {
   return () => page.evaluate(() => Reflect.get(window, 'stripChanges'));
 }
 
-for (const { low, isTextDoubled, hasNotice } of [
-  { low: { width: 320, height: 740 }, isTextDoubled: true, hasNotice: true },
+// The least list is what the message box leaves of the smallest pages.
+for (const { low, isTextDoubled, hasNotice, leastList = 100 } of [
+  { low: { width: 320, height: 832 }, isTextDoubled: true, hasNotice: true },
+  { low: { width: 320, height: 785 }, isTextDoubled: true, hasNotice: true, leastList: 73 },
+  // With wide letters the placeholder takes a second line.
+  { low: { width: 320, height: 740 }, isTextDoubled: true, hasNotice: true, leastList: 28 },
   { low: { width: 390, height: 500 }, isTextDoubled: true, hasNotice: false },
-  { low: { width: 320, height: 256 }, isTextDoubled: false, hasNotice: false },
+  { low: { width: 320, height: 298 }, isTextDoubled: false, hasNotice: false },
+  { low: { width: 320, height: 256 }, isTextDoubled: false, hasNotice: false, leastList: 86 },
 ]) {
   const name = `${low.width} by ${low.height}${isTextDoubled ? ' with doubled text' : ''}`;
   test(`a low view keeps its list and has no strip: ${name}`, async ({ page }) => {
@@ -767,7 +776,7 @@ for (const { low, isTextDoubled, hasNotice } of [
     await page.setViewportSize(low);
     await expect(strip(page)).toHaveCount(0);
     expect(await placeOf(read)).toEqual(place);
-    expect((await messageList(page).boundingBox())?.height).toBeGreaterThanOrEqual(100);
+    expect((await messageList(page).boundingBox())?.height).toBeGreaterThanOrEqual(leastList);
     await expect(latest(page)).toBeVisible();
     // The two are read one after the other, and the view may still be changing its height.
     await expect(async () => {
