@@ -33,6 +33,9 @@ const TOOL_RESULT_CHARACTERS_LIMIT = 130_000;
 
 const SYSTEM_PROMPT =
   'You are Gengar, a personal assistant. Answer directly, in plain words, and say so when you do not know something.';
+// Every chat's cache starts with this text, so it is the same for all of them. The Agent SDK tells
+// the model of sandbox settings that a user could change, and Gengar has none.
+const SYSTEM_PROMPT_WITH_COMMANDS = `${SYSTEM_PROMPT} Your commands have no network, and there are no sandbox settings the user could change. A command that needs a decision does not run at once: it shows as a card in the page, where the user allows or denies it.`;
 
 type UserContent = SDKUserMessage['message']['content'];
 type UserContentBlock = Exclude<UserContent, string>[number];
@@ -327,6 +330,7 @@ export function agentOptions(
   const gate = call.commandGate;
   return {
     ...options,
+    systemPrompt: { type: 'custom', prompt: SYSTEM_PROMPT_WITH_COMMANDS, snapshot: true },
     tools: ['Bash'],
     permissionMode: 'auto',
     sandbox: sandboxSettings({ secretDirectories, configDirectory: input.configDirectory }),
