@@ -23,8 +23,41 @@
   aspect-ratio: 4 / 3;
 }
 
-.sent-files-room:has(> [data-waiting], > .sent-files-failed) {
+.sent-files-room:has([data-waiting], .sent-files-failed) {
   border-radius: var(--radius-4);
+  background: var(--color-selected);
+}
+
+/* The whole room is pressed, also beside a picture that does not fill it. */
+.sent-files-open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* The hover and press colour lies 4 px beyond the room, or a picture that fills it would hide it. */
+.sent-files-open::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--space-4));
+  border-radius: var(--radius-8);
+  transition: background-color var(--motion-instant);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .sent-files-open:hover::before {
+    background: var(--color-selected);
+  }
+}
+
+.sent-files-open:active::before {
   background: var(--color-selected);
 }
 
