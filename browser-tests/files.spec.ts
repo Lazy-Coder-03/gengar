@@ -2,7 +2,13 @@ import { type AddressInfo, connect, createServer } from 'node:net';
 import { Transform } from 'node:stream';
 import { crc32 } from 'node:zlib';
 import { type APIRequestContext, expect, type Locator, type Page } from '@playwright/test';
-import { test as pageTest, placeOf, REPLY_TIMEOUT, WHOLE_REPLY } from './page-test.ts';
+import {
+  nextDrawnFrame,
+  test as pageTest,
+  placeOf,
+  REPLY_TIMEOUT,
+  WHOLE_REPLY,
+} from './page-test.ts';
 
 const LARGEST_FILE_BYTES = 7 * 1024 * 1024;
 const ONLY_THESE =
@@ -269,6 +275,15 @@ async function setTextSize(page: Page, size: string) {
 }
 
 /** Whether all of it is in sight inside the area that files and words share. */
+/** Until nothing in the message box moves, and the page has seen the sizes it ended with. */
+async function waitForRest(page: Page) {
+  await box(page).evaluate(async (element) => {
+    const movements = element.getAnimations({ subtree: true });
+    await Promise.allSettled(movements.map(({ finished }) => finished));
+  });
+  await nextDrawnFrame(page);
+}
+
 function isInSight(part: Locator) {
   return part.evaluate((element) => {
     const area = element.closest('.ledge-words')?.getBoundingClientRect();
@@ -397,7 +412,7 @@ test('Send over a keyboard shows the file that failed', async ({ page }) => {
   expect(await isInSight(failure)).toBe(false);
   await pressWaitingSend(page);
   await expect(box(page)).toContainText('Not sent: 1 file did not get there. Its row says why.');
-  await page.waitForTimeout(300); // until the notice has grown
+  await waitForRest(page);
   expect(await isInSight(failure)).toBe(true);
   // In sight it stays where it is, here 2 px lower.
   const area = page.locator('.ledge-words');
