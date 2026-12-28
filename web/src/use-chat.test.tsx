@@ -117,6 +117,9 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
           archiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
           unarchiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
           deleteChat: () => Promise.reject(new Error('Only the delete question deletes chats')),
+          clearChat: () => Promise.reject(new Error('Only the command list clears a chat')),
+          compactChat: () => Promise.reject(new Error('Only the command list compacts a chat')),
+          readCredit: () => Promise.reject(new Error('Only the context sheet reads the credit')),
           readChat: server.readChat.ask,
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
@@ -196,6 +199,11 @@ function sent(id: string, text: string, sendId: string | null = null): ChatMessa
     createdAt: '2026-01-05T09:30:00.000Z',
     toolCalls: [],
     commands: [],
+    model: null,
+    effort: null,
+    costUsd: null,
+    usage: null,
+    contextUse: null,
   };
 }
 
@@ -1936,6 +1944,9 @@ test('what the page does at an ended login is taken from its last drawing', asyn
           archiveChat: vi.fn(),
           unarchiveChat: vi.fn(),
           deleteChat: vi.fn(),
+          clearChat: vi.fn(),
+          compactChat: vi.fn(),
+          readCredit: vi.fn(),
           readChat: server.readChat.ask,
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,

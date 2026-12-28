@@ -40,8 +40,8 @@ working session or idleflow run.
 - Checked: `npm run check` passes with 4,339 tests. All nine browser spec files pass in Chrome; one spec that stopped the clock before the list was painted was fixed, and 80 of 80 runs pass.
 - Not tried: a real phone, a real screen reader, Safari, Firefox, an Always allow from the page against the real server. One UI check was never seen rendered (a real finger on a real phone), so the UI is not reviewed by eye for it.
 - Not live: pull requests #184 to #196 stand on `main`, none merged; GitHub starts no job (#143). Ticked: nothing.
-- Left open: findings on #194 to #196 (waiting for review); #192.
-- Next: #194 to #196; #192; the leftovers of this run; #97 after #96 merges; then #116.
+- Left open: #197; #192 is done on this branch (5d131e9, 2c9fc2c; pull request #199, not merged).
+- Next: #197; #97 after #96 merges; then #116.
 
 ## 2026-12-25 — Step lines and markers in a reply (run 20261225-102548-step-lines, Lazy-Coder-03)
 
