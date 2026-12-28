@@ -31,6 +31,26 @@ export function configDirectoryFrom(value: string | undefined): string {
   return value;
 }
 
+export type CodeHelperSettings = { socketPath: string; copiesDirectory: string };
+
+/** Where the agent reads code. Without `GENGAR_CODE_SOCKET` it reads none. */
+export function codeFrom(
+  environment: Record<string, string | undefined>,
+): CodeHelperSettings | undefined {
+  const socketPath = environment.GENGAR_CODE_SOCKET;
+  if (socketPath === undefined) return undefined;
+  if (!isAbsolute(socketPath)) {
+    throw new Error('GENGAR_CODE_SOCKET must be an absolute path or not set');
+  }
+  const copiesDirectory = environment.GENGAR_CODE_COPIES_DIRECTORY;
+  if (!copiesDirectory || !isAbsolute(copiesDirectory)) {
+    throw new Error(
+      'GENGAR_CODE_COPIES_DIRECTORY must be set to an absolute folder path beside GENGAR_CODE_SOCKET',
+    );
+  }
+  return { socketPath, copiesDirectory };
+}
+
 export function creditSettingsFrom(
   environment: Record<string, string | undefined>,
 ): CreditSettings {

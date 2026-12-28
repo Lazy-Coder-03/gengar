@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { type Options, query } from '@anthropic-ai/claude-agent-sdk';
 import { readApiKey } from '../../../server/src/api-key.ts';
 import { commandsFrom } from '../../../server/src/command-settings.ts';
+import { codeFrom } from '../../../server/src/config.ts';
 import { agentOptions, type CommandGate, type CommandVerdict } from '../../../server/src/model.ts';
 
 // A sandbox that hangs must not hold the whole check.
@@ -25,8 +26,13 @@ const folder = join(STATE_DIRECTORY, 'sandbox-check');
 const configDirectory = join(folder, 'config');
 mkdirSync(join(folder, 'work'), { recursive: true });
 mkdirSync(configDirectory, { recursive: true });
-// The server's own function, so the probes test the folders that the server hides.
-const commands = commandsFrom(configDirectory, CREDENTIALS_DIRECTORY);
+// The server's own functions, so the probes test the folders that the server hides.
+const commands = commandsFrom({
+  configDirectory,
+  home: folder,
+  credentialsDirectory: CREDENTIALS_DIRECTORY,
+  code: codeFrom(process.env),
+});
 if (commands === undefined) throw new Error('The agent of the check has no commands');
 
 async function verdictOfMode(): Promise<CommandVerdict> {

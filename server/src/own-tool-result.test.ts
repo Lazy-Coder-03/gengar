@@ -217,8 +217,8 @@ test('an agent that hangs is ended at the time limit', TEST_LIMIT, async () => {
   };
   options.hooks = { UserPromptSubmit: [{ hooks: [hang] }] };
   try {
-    await expect(runTestAgent('Go', options, { limitMilliseconds: 2_000 })).rejects.toThrow(
-      'The agent did not end within 2000 milliseconds',
+    await expect(runTestAgent('Go', options, { limitMilliseconds: 10_000 })).rejects.toThrow(
+      'The agent did not end within 10000 milliseconds',
     );
   } finally {
     await api.close();
