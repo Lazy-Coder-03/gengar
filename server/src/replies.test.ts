@@ -14,7 +14,7 @@ import {
   type ToolCallFinished,
   type ToolCallStarted,
 } from './model.ts';
-import { createReplies, ShuttingDownError } from './replies.ts';
+import { createReplies, type Replies, ShuttingDownError } from './replies.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
@@ -2034,11 +2034,11 @@ test('a reply whose end was lost has it saved before its chat is deleted', async
 const NOTES = '<memory-notes>\n[m1] person, 2027-01-15: Has a cat called Pepper\n</memory-notes>';
 const memoryNow = new Date('2027-02-01T08:00:00.000Z');
 
-function createFakeNotes(changes: Partial<Pick<MemoryNotes, 'forReply' | 'replyEnded'>> = {}) {
+function createFakeNotes(changes: Partial<Omit<MemoryNotes, 'given'>> = {}) {
   return {
     forReply: vi.fn(changes.forReply ?? (async () => NOTES)),
     replyEnded: vi.fn(changes.replyEnded ?? (async () => {})),
-    sessionCompacted: vi.fn<MemoryNotes['sessionCompacted']>(async () => {}),
+    sessionCompacted: vi.fn(changes.sessionCompacted ?? (async () => {})),
     given: vi.fn<MemoryNotes['given']>(async () => {}),
   };
 }
@@ -2117,7 +2117,7 @@ test('with nothing to tell, the model gets the words as they are', async () => {
   expect(model.calls[0]?.text).toBe('Feed the cat');
 });
 
-test('an allowed command and a compaction get no notes', async () => {
+test('in a chat with a session, an allowed command and a compaction get no notes', async () => {
   const store = createMemoryStore();
   store.addChat('1', 'session-7');
   const model = createScriptedModel();
@@ -2188,7 +2188,7 @@ test('a reply that is stopped or cannot be saved is not told as ended', async ()
   expect(memoryNotes.replyEnded).not.toHaveBeenCalled();
 });
 
-test('a reply stopped while its notes are looked up calls no model for them', async () => {
+test('a reply stopped while its notes are looked up gives the model an aborted signal', async () => {
   const store = createMemoryStore();
   const lookup = Promise.withResolvers<string>();
   const memoryNotes = createFakeNotes({ forReply: () => lookup.promise });
@@ -2209,13 +2209,13 @@ test('a shutdown waits until the memory is told of the end', async () => {
   const store = createMemoryStore();
   const replies = openWithNotes(store, createScriptedModel(), memoryNotes);
   await replies.start({ chatId: '1', text: 'Feed the cat', sendId: 'send-1' });
-  await vi.runAllTimersAsync();
+  await vi.advanceTimersByTimeAsync(1_000);
   expect(reply(store, '1').status).toBe('done');
   let hasStopped = false;
   const stopping = replies.stopAll().then(() => {
     hasStopped = true;
   });
-  await vi.runAllTimersAsync();
+  await vi.advanceTimersByTimeAsync(1_000);
   expect(hasStopped).toBe(false);
   told.resolve();
   await stopping;
@@ -2247,4 +2247,106 @@ test('a memory that fails everywhere stops no reply, and its texts stay out of t
     ['The memory was not told of a compaction (Error)'],
   ]);
   expectLifecycleRules(store);
+});
+
+test('an allowed command that starts a session gets the notes of a new session', async () => {
+  const store = createMemoryStore();
+  const model = createScriptedModel();
+  const memoryNotes = createFakeNotes();
+  await openWithNotes(store, model, memoryNotes).approve(approval);
+  await vi.runAllTimersAsync();
+  expect(memoryNotes.forReply.mock.calls).toEqual([
+    [{ sessionId: NEW_SESSION_ID, replyId: '1', isNewSession: true, now: memoryNow }],
+  ]);
+  expect(model.calls[0]?.text).toBe(`${NOTES}\n\n${allowedText}`);
+});
+
+const hangingCalls = [
+  { name: 'forReply', sentence: 'A reply goes on without notes (Timeout)' },
+  { name: 'sessionCompacted', sentence: 'The memory was not told of a compaction (Timeout)' },
+  { name: 'replyEnded', sentence: 'The memory was not told of the end of a reply (Timeout)' },
+] as const;
+
+/** Starts a reply and lets it come to the call of the memory that does not answer. */
+async function startHanging(name: (typeof hangingCalls)[number]['name']) {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const answer = Promise.withResolvers<never>();
+  const memoryNotes = createFakeNotes({ [name]: () => answer.promise });
+  const store = createMemoryStore();
+  store.addChat('1', 'session-7');
+  const pieces = ['One ', compactStep, finished('compact-1'), 'two'];
+  const model = createScriptedModel({ pieces });
+  const replies = openWithNotes(store, model, memoryNotes);
+  await replies.start({ chatId: '1', text: 'Feed the cat', sendId: 'send-1' });
+  const listener = vi.fn();
+  replies.subscribe('1', listener);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(memoryNotes[name]).toHaveBeenCalledTimes(1);
+  return { answer, listener, log, model, replies, store };
+}
+
+test.each(hangingCalls)(
+  'a $name that never answers holds its reply for 5 seconds',
+  async (call) => {
+    const { answer, listener, log, model, replies, store } = await startHanging(call.name);
+    // Of the 5 seconds, 500 ms have passed at most.
+    await vi.advanceTimersByTimeAsync(4_400);
+    expect(log).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log.mock.calls).toEqual([[call.sentence]]);
+    expect(reply(store, '1')).toMatchObject({ status: 'done', text: 'One two' });
+    expect(listener).toHaveBeenLastCalledWith(undefined);
+    expect(await replies.stop('1')).toBe(false);
+    expect(model.calls[0]?.text).toBe(
+      call.name === 'forReply' ? 'Feed the cat' : `${NOTES}\n\nFeed the cat`,
+    );
+
+    // Vitest fails the run on a rejection that nobody handles.
+    answer.reject(new Error('Too late'));
+    await vi.runAllTimersAsync();
+    expect(log).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(
+  hangingCalls.flatMap(({ name }) => [
+    { name, action: 'stop', act: (replies: Replies) => replies.stop('1') },
+    { name, action: 'deleteChat', act: (replies: Replies) => replies.deleteChat('1') },
+    { name, action: 'stopAll', act: (replies: Replies) => replies.stopAll() },
+  ]),
+)('$action ends while $name never answers', async ({ name, act }) => {
+  const { log, replies } = await startHanging(name);
+  let hasEnded = false;
+  const ending = act(replies).then(() => {
+    hasEnded = true;
+  });
+  // A lookup ends with the stop. What the memory has to be told waits for the limit.
+  await vi.advanceTimersByTimeAsync(name === 'forReply' ? 0 : 5_000);
+  expect(hasEnded).toBe(true);
+  await ending;
+  expect(log).toHaveBeenCalledTimes(name === 'forReply' ? 0 : 1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a compaction ends though the memory never answers', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const memoryNotes = createFakeNotes({ sessionCompacted: () => new Promise(() => {}) });
+  const store = createMemoryStore();
+  store.addChat('1', 'session-7');
+  await openWithNotes(store, createScriptedModel(), memoryNotes).compact('1');
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').status).toBe('done');
+  expect(log.mock.calls).toEqual([['The memory was not told of a compaction (Timeout)']]);
+});
+
+test('no timer is left once the memory has answered', async () => {
+  const model = createManualModel();
+  const replies = openWithNotes(createMemoryStore(), model, createFakeNotes());
+  await replies.start({ chatId: '1', text: 'Feed the cat', sendId: 'send-1' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(model.calls).toHaveLength(1);
+  expect(vi.getTimerCount()).toBe(0);
+  model.end({ status: 'done' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
 });

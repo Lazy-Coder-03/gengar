@@ -20,6 +20,8 @@ import {
 
 const DEFAULT_CHOICE: ModelChoice = { model: 'sonnet', effort: 'medium' };
 const SAVE_WAIT_MILLISECONDS = 100;
+// Above the 3 seconds that a lookup may wait for the meaning model.
+const MEMORY_LIMIT_MILLISECONDS = 5_000;
 const NOT_SAVED = 'The reply could not be saved';
 const NOT_STARTED = 'The reply could not be started';
 
@@ -207,7 +209,7 @@ export function createReplies({
   function runStored(
     { chatId, replyId }: { chatId: string; replyId: string },
     call: Omit<ModelCall, 'signal' | 'commandGate' | 'memoryOrigin'>,
-    /** What the owner typed. Left out when the reply answers no message, and then it gets no notes. */
+    /** What the owner typed. Left out when the reply answers no message. */
     ownerText?: string,
   ) {
     // The chat was free, so an end kept from before was saved after all.
@@ -263,7 +265,7 @@ export function createReplies({
       },
       onFailure: () => stopRequest.abort(),
     });
-    const callWithNotes = ownerText === undefined ? call : await withNotes(call, ownerText);
+    const callWithNotes = await withNotes(call, ownerText);
     const modelEnd = await readModel(model, callWithNotes, async (piece) => {
       await contentSaver.add(piece);
       // At once, because what the agent looks up after the step is in the session again.
@@ -290,14 +292,19 @@ export function createReplies({
     return isEndSaved;
   }
 
-  /** Only the model gets the notes. The stored message stays as it was typed. */
-  async function withNotes(call: ModelCall, ownerText: string): Promise<ModelCall> {
+  /**
+   * Only the model gets the notes. The stored message stays as it was typed. A reply that answers
+   * no message gets them only in a new session, which knows nothing of the owner yet.
+   */
+  async function withNotes(call: ModelCall, ownerText: string | undefined): Promise<ModelCall> {
     const isNewSession = call.sessionId === undefined;
+    if (ownerText === undefined && !isNewSession) return call;
     const text = await askMemory(
       call,
       'A reply goes on without notes',
       (notes, { sessionId, replyId }) =>
         notes.forReply({ sessionId, replyId, isNewSession, text: ownerText, now: now() }),
+      call.signal,
     );
     return text ? { ...call, text: `${text}\n\n${call.text}` } : call;
   }
@@ -308,18 +315,32 @@ export function createReplies({
     );
   }
 
-  /** The chat goes on when the memory fails, and the log says what was left out. */
+  /**
+   * The chat goes on when the memory fails or is late, and the log says what was left out. An
+   * answer after the limit or after `stopSignal` is dropped.
+   */
   async function askMemory<T>(
     { memoryOrigin }: ModelCall,
     failure: string,
     ask: (notes: MemoryNotes, origin: Origin) => Promise<T>,
+    stopSignal?: AbortSignal,
   ): Promise<T | undefined> {
     if (memoryNotes === undefined || memoryOrigin === undefined) return undefined;
+    const waitEnded = Promise.withResolvers<undefined>();
+    const endWait = () => waitEnded.resolve(undefined);
+    const timer = setTimeout(() => {
+      console.error(`${failure} (Timeout)`);
+      endWait();
+    }, MEMORY_LIMIT_MILLISECONDS);
+    stopSignal?.addEventListener('abort', endWait);
     try {
-      return await ask(memoryNotes, memoryOrigin);
+      // The race also handles a rejection that comes too late, so it cannot end the process.
+      return await Promise.race([ask(memoryNotes, memoryOrigin), waitEnded.promise]);
     } catch (error) {
       console.error(`${failure} (${errorKind(error)})`);
       return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
