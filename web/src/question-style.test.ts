@@ -36,6 +36,14 @@ test('the heading and the sentences', () => {
   expect(declared('.question .question-aside')).toContain('color: var(--color-text-muted);');
 });
 
+test('the heading stays at the top where large text makes the question scroll', () => {
+  const heading = declared('.question-heading');
+  expect(heading).toContain('position: sticky;');
+  // As far up as the padding goes, so that no sentence shows above it.
+  expect(heading).toContain('top: calc(-1 * var(--space-16));');
+  expect(heading).toContain('background: var(--color-surface);');
+});
+
 test('the buttons stand at both ends, and the act drops below at the right', () => {
   const row = declared('.question-buttons');
   expect(row).toContain('display: flex;');

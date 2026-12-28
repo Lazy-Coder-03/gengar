@@ -22,6 +22,7 @@ import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.
 import { chatName, firstWordsOf, nameKey, ownName } from './chat-name.ts';
 import { waitingCommands } from './command-card-state.ts';
 import { DeleteQuestion } from './delete-question.tsx';
+import { tokensAbout } from './figure-words.ts';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
 import { ModelControl } from './ledge-controls.tsx';
@@ -30,8 +31,15 @@ import { reloadOnceForLogin } from './login-ended.ts';
 import { Marker } from './marker.tsx';
 import { MessageList } from './message-list.tsx';
 import { ChatState, Message } from './messages.tsx';
-import { choiceWords, isSameChoice, useModelChoice } from './model-choice.ts';
+import {
+  choiceWords,
+  isSameChoice,
+  modelName,
+  tokensReadAgain,
+  useModelChoice,
+} from './model-choice.ts';
 import { ModelSheet } from './model-sheet.tsx';
+import { Question } from './question.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { CLEARED_SENTENCE } from './step-words.ts';
 import type {
@@ -39,6 +47,7 @@ import type {
   ChatSummary,
   Choice,
   Drafts,
+  Model,
   Notice,
   OpenReplyStream,
   ShownMessage,
@@ -82,6 +91,15 @@ type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'tellDeleted'> & {
 // A chat that was deleted here, and whether Delete showed the focus ring when it was pressed.
 type DeletedChat = { chatId: string; showedRing: boolean };
 
+// The question before another model reads a long chat again. It stands as it was asked.
+type AskedChange = {
+  chatKey: string; // the stay at a chat in which it was asked
+  choice: Choice;
+  keptModel: Model;
+  tokens: number;
+  isAtSend: boolean; // the text in the box waits for the answer
+};
+
 // The opener of the bar's menu button. A row's names its list and its chat.
 const BAR = 'bar';
 
@@ -99,7 +117,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const closeMenuOf = useCallback((id: string) => {
     setMenu((before) => (before?.chat.id === id ? { ...before, isOpen: false } : before));
   }, []);
-  const login = useEndedLogin();
+  const [askedChange, setAskedChange] = useState<AskedChange>();
+  const login = useEndedLogin(() => setAskedChange(undefined));
   const { hideNotice } = login;
   const address = useChatAddress(leaveByHistory);
   const { chatId, openChat, openNewChat, replaceWithChat, replaceWithNewChat } = address;
@@ -132,6 +151,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const [modelSheetChatKey, setModelSheetChatKey] = useState<string>();
   const isModelSheetOpen = modelSheetChatKey === chat.chatKey && !chat.isGone;
   if (modelSheetChatKey !== undefined && !isModelSheetOpen) setModelSheetChatKey(undefined);
+  const lastReplyChoice = useLastReplyChoice(chat);
+  // A refused message was read by no model, and its answer still holds when it is sent again.
+  const readingModel = chat.phase === 'sending' ? undefined : chat.replyChoice?.model;
+  const endAnswer = useEffectEvent(modelChoice.endAnswer);
+  useLayoutEffect(() => {
+    if (readingModel) endAnswer(readingModel);
+  }, [readingModel]);
+  const isChangeAsked = askedChange?.chatKey === chat.chatKey && !chat.isGone;
+  if (askedChange && !isChangeAsked) setAskedChange(undefined);
   // One for the page, because the column and the drawer show the same list.
   const alwaysAllowed = useAlwaysAllowedCommands({
     api,
@@ -158,7 +186,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const [deletedChat, setDeletedChat] = useState<DeletedChat>();
   const { settleMove, reload: reloadChats } = list;
   const { isGone } = chat;
-  const isDialogOpen = menu?.isOpen === true || askedChatId !== undefined || isModelSheetOpen;
+  const isQuestionOpen = askedChatId !== undefined || isChangeAsked;
+  const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isModelSheetOpen;
   const isCovered = isDrawerOpen || isDialogOpen;
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
   const statusLine = useStatusLine(chat.chatKey, announcement);
@@ -394,9 +423,51 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   }
 
   function send() {
+    const { shown, isAsked } = modelChoice;
+    const heldModel = lastReplyChoice?.model ?? chat.figures?.heldModel;
+    const tokens = tokensReadAgain(chat.figures, lastReplyChoice, shown.model);
+    // The model of a message that goes again is settled.
+    const isDue = !chat.retryChoice && !isAsked && tokens !== undefined;
+    if (isDue && heldModel) {
+      const { chatKey } = chat;
+      setAskedChange({ chatKey, choice: shown, keptModel: heldModel, tokens, isAtSend: true });
+      return;
+    }
+    sendWith(shown);
+  }
+
+  function sendWith(choice: Choice) {
     hideNotice();
     if (chat.retryChoice) modelChoice.keepShown();
-    chat.send(modelChoice.shown);
+    chat.send(choice);
+  }
+
+  function chooseInSheet(choice: Choice) {
+    const { shown, isAsked } = modelChoice;
+    const tokens = tokensReadAgain(chat.figures, lastReplyChoice, choice.model);
+    if (tokens === undefined) {
+      modelChoice.choose(choice);
+      return;
+    }
+    // Another effort never asks, and an answer given for the model still holds.
+    if (choice.model === shown.model) {
+      modelChoice.choose(choice, isAsked);
+      return;
+    }
+    const { chatKey } = chat;
+    setAskedChange({ chatKey, choice, keptModel: shown.model, tokens, isAtSend: false });
+  }
+
+  function keepModel({ choice, keptModel, isAtSend }: AskedChange) {
+    setAskedChange(undefined);
+    // At the choice nothing has changed yet.
+    if (isAtSend) modelChoice.choose({ ...choice, model: keptModel });
+  }
+
+  function changeModel({ choice, isAtSend }: AskedChange) {
+    setAskedChange(undefined);
+    modelChoice.choose(choice, true);
+    if (isAtSend) sendWith(choice);
   }
 
   function stop() {
@@ -453,7 +524,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   const modelSheetHandlers = useSteady({
     open: () => setModelSheetChatKey(chat.chatKey),
-    choose: (choice: Choice) => modelChoice.choose(choice),
+    choose: chooseInSheet,
     close: () => setModelSheetChatKey(undefined),
   });
 
@@ -633,7 +704,36 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         onClose={modelSheetHandlers.close}
         focusAfterClose={focusTargetWithoutButton}
       />
+      {askedChange && (
+        <ModelQuestion
+          asked={askedChange}
+          onKeep={() => keepModel(askedChange)}
+          onUse={() => changeModel(askedChange)}
+        />
+      )}
     </>
+  );
+}
+
+type ModelQuestionProps = { asked: AskedChange; onKeep(): void; onUse(): void };
+
+function ModelQuestion({ asked, onKeep, onUse }: ModelQuestionProps) {
+  const name = modelName(asked.choice.model);
+  const tokens = tokensAbout(asked.tokens);
+  return (
+    <Question
+      open
+      heading={`Change to ${name}?`}
+      sentences={[
+        `${name} has to read the whole chat again at full price, about ${tokens} tokens.`,
+        'This happens once, with your next message.',
+      ]}
+      keepLabel={`Keep ${modelName(asked.keptModel)}`}
+      actLabel={`Use ${name}`}
+      onKeep={onKeep}
+      onAct={onUse}
+      focusAfterClose={focusTargetWithoutButton}
+    />
   );
 }
 
@@ -778,13 +878,14 @@ function useDeletedElsewhere(
 }
 
 /** The first refused request reloads the page. Only a login refused after that is told. */
-function useEndedLogin() {
+function useEndedLogin(onEnded: () => void) {
   const [state, setState] = useState<'unknown' | 'reloading' | 'ended'>('unknown');
   // Several requests can be refused at once, before the page goes and before it renders.
   const isReloading = useRef(false);
 
   function handleEnded() {
     if (isReloading.current) return;
+    onEnded();
     isReloading.current = reloadOnceForLogin();
     setState(isReloading.current ? 'reloading' : 'ended');
   }
@@ -799,6 +900,20 @@ function useEndedLogin() {
     handleEnded,
     hideNotice,
   };
+}
+
+/**
+ * The choice of the last reply sent from here, also after its end, until the chat is read again:
+ * only that read tells which model has the chat now.
+ */
+function useLastReplyChoice({ phase, replyChoice, figures }: ReturnType<typeof useChat>) {
+  const [last, setLast] = useState({ choice: replyChoice, figures });
+  // A message that is still being sent can be refused, and then no model has read it.
+  const isAccepted = phase !== 'sending';
+  const hasNews = last.choice !== replyChoice || last.figures !== figures;
+  if (isAccepted && replyChoice && hasNews) setLast({ choice: replyChoice, figures });
+  if (replyChoice) return replyChoice;
+  return last.figures === figures ? last.choice : undefined;
 }
 
 /** For words that go again, as they may have arrived, with another choice than the shown one. */

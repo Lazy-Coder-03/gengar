@@ -1,5 +1,6 @@
-import { expect, type Page } from '@playwright/test';
-import { placeOf, REPLY_TIMEOUT, test, WHOLE_REPLY } from './page-test.ts';
+import { type APIRequestContext, expect, type Page } from '@playwright/test';
+import { chooseFigures } from './chosen-figures.ts';
+import { makeChat, placeOf, REPLY_TIMEOUT, test, WHOLE_REPLY } from './page-test.ts';
 
 function field(page: Page) {
   return page.getByRole('textbox', { name: 'Message' });
@@ -361,4 +362,100 @@ test('on a phone a press on the control leaves the field, so that the keyboard c
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toBeHidden();
   await expect(control(page)).toBeFocused();
+});
+
+/** What the model holds of a chat of this many tokens. */
+function contextUseOf(tokens: number) {
+  return { tokens, limitTokens: 200_000, parts: [] };
+}
+
+/** A chat with one reply of Sonnet, whose figures the test chooses. */
+async function openChatOf(page: Page, request: APIRequestContext, tokens: number) {
+  const figures = { reply: { costUsd: 0.12, contextUse: contextUseOf(tokens) } };
+  await chooseFigures(page, figures);
+  const chatId = await makeChat(request, 'Which leeks are sweet?');
+  await page.goto(`/chats/${chatId}`);
+  await expect(page.locator('.reply-markdown')).toHaveText(WHOLE_REPLY, REPLY_TIMEOUT);
+  // The page reads the chat after the reply's end, and only that read has its figures.
+  await page.reload();
+  await expect(control(page)).toHaveText('Sonnet, medium');
+  return figures;
+}
+
+function question(page: Page) {
+  return page.getByRole('alertdialog');
+}
+
+async function pressModel(page: Page, name: string) {
+  await control(page).click();
+  await waitForPresses(page);
+  await sheet(page).getByRole('radio', { name, exact: true }).click();
+  await expect(sheet(page)).toBeHidden();
+  await waitForPresses(page);
+}
+
+async function answer(page: Page, name: string) {
+  await question(page).getByRole('button', { name, exact: true }).click();
+  await expect(question(page)).toHaveCount(0);
+  await waitForPresses(page);
+}
+
+test('asks before a change in a long chat', async ({ page, request }) => {
+  const figures = await openChatOf(page, request, 84_000);
+  await pressModel(page, 'Opus');
+  await expect(question(page)).toHaveAccessibleName('Change to Opus?');
+  await expect(question(page)).toHaveAccessibleDescription(
+    'Opus has to read the whole chat again at full price, about 84,000 tokens. This happens once, with your next message.',
+  );
+  await expect(question(page).getByRole('button', { name: 'Keep Sonnet' })).toBeFocused();
+  await answer(page, 'Keep Sonnet');
+  await expect(control(page)).toHaveText('Sonnet, medium');
+  await expect(control(page)).toBeFocused();
+
+  await pressModel(page, 'Opus');
+  await answer(page, 'Use Opus');
+  await expect(control(page)).toHaveText('Opus, medium');
+  await expect(control(page)).toBeFocused();
+
+  // A shorter chat is not asked about at the choice. Once it has grown, Send asks.
+  figures.reply.contextUse = contextUseOf(49_999);
+  await page.reload();
+  await pressModel(page, 'Opus');
+  await expect(question(page)).toHaveCount(0);
+  await expect(control(page)).toHaveText('Opus, medium');
+  figures.reply.contextUse = contextUseOf(84_000);
+  const read = page.waitForResponse(/\/api\/chats\/\d+$/);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await (await read).finished();
+  await field(page).fill('And which beans?');
+  await sendButton(page).click();
+  await expect(question(page)).toHaveAccessibleName('Change to Opus?');
+  await waitForPresses(page);
+  await page.keyboard.press('Escape');
+  await expect(question(page)).toHaveCount(0);
+  await expect(control(page)).toHaveText('Sonnet, medium');
+  await expect(field(page)).toHaveValue('And which beans?');
+  await expect(field(page)).toBeFocused();
+});
+
+test('the heading stays in view with large text', async ({ page, request }) => {
+  await openChatOf(page, request, 84_000);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  await pressModel(page, 'Opus');
+  await question(page).evaluate(waitForMotion);
+  const isScrolled = await question(page).evaluate((dialog) => dialog.scrollTop > 0);
+  // The focus on the safe button scrolls the question down.
+  expect(isScrolled).toBe(true);
+  async function expectHeadingInView() {
+    const box = await sizeOf(page, '.question');
+    const heading = await sizeOf(page, '.question-heading');
+    expect(heading.y).toBeGreaterThanOrEqual(box.y);
+    expect(heading.y + heading.height).toBeLessThanOrEqual(box.y + box.height);
+  }
+  await expectHeadingInView();
+  await question(page).evaluate((dialog) => dialog.scrollTo(0, dialog.scrollHeight));
+  await expectHeadingInView();
 });
