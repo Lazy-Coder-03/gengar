@@ -1678,79 +1678,26 @@ function change(app: FastifyInstance, method: 'PUT' | 'DELETE', path: string, pa
   return app.inject({ method, url: path, headers: { origin }, payload });
 }
 
-databaseTest('facts are added, changed and removed, and reach a new chat only', async () => {
+databaseTest('a stored fact reaches a new chat, and no request reads or changes it', async () => {
+  await pool.query("insert into facts (text) values ('Tea, not coffee')");
+  const readFacts = async () => (await pool.query('select * from facts')).rows;
+  const before = await readFacts();
   const model = createScriptedModel();
   const { app } = open(model);
+  const answers = [
+    await app.inject('/api/facts'),
+    await post(app, '/api/facts', { text: 'Coffee, not tea' }),
+    await change(app, 'PUT', '/api/facts/1', { text: 'Coffee, not tea' }),
+    await change(app, 'DELETE', '/api/facts/1'),
+  ];
+  expect(answers.map((answer) => answer.statusCode)).toEqual([404, 404, 404, 404]);
+  expect(await readFacts()).toEqual(before);
+
   const chatId = await createChat(app);
-  const added = await post(app, '/api/facts', { text: 'Tea, not coffee' });
-  expect([added.statusCode, added.json()]).toEqual([201, { id: '1' }]);
-  const again = await post(app, '/api/facts', { text: 'Tea, not coffee' });
-  expect([again.statusCode, again.json()]).toEqual([201, { id: '1' }]);
-
-  const changed = await change(app, 'PUT', '/api/facts/1', { text: 'Coffee, not tea' });
-  expect([changed.statusCode, changed.body]).toEqual([204, '']);
-  const listed = await app.inject('/api/facts');
-  expect(listed.json()).toEqual({
-    facts: [{ id: '1', text: 'Coffee, not tea', createdAt: expect.any(String) }],
-  });
-
   await send(app, chatId, 'What do I drink?');
-  expect(model.calls[0]?.text).toContain('- Coffee, not tea\n');
+  expect(model.calls[0]?.text).toContain('- Tea, not coffee\n');
   const chat = await app.inject(`/api/chats/${chatId}`);
   expect(chat.json().messages[0].text).toBe('What do I drink?');
-
-  expect((await change(app, 'DELETE', '/api/facts/1')).statusCode).toBe(204);
-  expect((await app.inject('/api/facts')).json()).toEqual({ facts: [] });
-  for (const gone of [
-    await change(app, 'DELETE', '/api/facts/1'),
-    await change(app, 'PUT', '/api/facts/1', { text: 'Tea' }),
-  ]) {
-    expect([gone.statusCode, gone.json()]).toEqual([404, { error: 'This fact does not exist' }]);
-  }
-});
-
-databaseTest('what is not a fact is refused and nothing is stored', async () => {
-  const { app } = open();
-  const error =
-    'A fact must be { text }: 1 to 300 characters on one line, with no control character';
-  const bodies = [
-    {},
-    { text: '' },
-    { text: ' \u00a0 ' },
-    { text: 'Two\nlines' },
-    { text: 'Two\u0085lines' },
-    { text: 'Two\u2028lines' },
-    { text: 'Two\u2029lines' },
-    { text: 'a'.repeat(301) },
-    { text: 'Tea', id: '5' },
-  ];
-  for (const body of bodies) {
-    const response = await post(app, '/api/facts', body);
-    expect([body, response.statusCode, response.json()]).toEqual([body, 400, { error }]);
-  }
-  expect((await post(app, '/api/facts', { text: 'a'.repeat(300) })).statusCode).toBe(201);
-  const badChange = await change(app, 'PUT', '/api/facts/1', { text: '' });
-  expect([badChange.statusCode, badChange.json()]).toEqual([400, { error }]);
-  const badId = await change(app, 'DELETE', '/api/facts/one');
-  expect([badId.statusCode, badId.json().error]).toEqual([
-    400,
-    'An id must be a number of 1 to 18 digits',
-  ]);
-  expect((await app.inject('/api/facts')).json().facts).toHaveLength(1);
-});
-
-databaseTest('a full list of facts takes no other, and no other site changes it', async () => {
-  const { app } = open();
-  for (let number = 1; number <= 50; number += 1) await store.addFact(`Fact ${number}`);
-  const full = await post(app, '/api/facts', { text: 'One more' });
-  expect([full.statusCode, full.json()]).toEqual([
-    409,
-    { error: 'There can be at most 50 facts. Remove one first' },
-  ]);
-  const headers = { origin: 'https://example.com' };
-  const elsewhere = await app.inject({ method: 'DELETE', url: '/api/facts/1', headers });
-  expect(elsewhere.statusCode).toBe(403);
-  expect(await store.listFacts()).toHaveLength(50);
 });
 
 function scriptedAnswer(answer: string) {

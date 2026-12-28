@@ -1381,7 +1381,7 @@ databaseTest(
     try {
       await applyMigrations(pool);
       const store = createStore(pool);
-      await store.addFact('My cat is called Pepper');
+      await pool.query("insert into facts (text) values ('My cat is called Pepper')");
       const chatId = await store.createChat();
       const message = { chatId, text: 'Tidy up', sendId: randomUUID() };
       const asking = await store.startReply({ ...message, model: 'opus', effort: 'low' });

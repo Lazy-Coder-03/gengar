@@ -247,10 +247,6 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `POST /api/tool-calls/:id/explanation` | the same for the command of a `Bash` [step](#steps) |
 | `GET /api/always-allowed-commands` | 200 `{ alwaysAllowedCommands }`, oldest first, each `{ id, command, createdAt }`; see [Always allow](#always-allow) |
 | `DELETE /api/always-allowed-commands/:id` | 204 once the command is no longer always allowed |
-| `GET /api/facts` | 200 `{ facts }`, oldest first, each `{ id, text, createdAt }`; see [Lasting facts](#lasting-facts) |
-| `POST /api/facts` | takes `{ text }`; 201 `{ id }` |
-| `PUT /api/facts/:id` | takes `{ text }`; 204 once the fact is changed |
-| `DELETE /api/facts/:id` | 204 once the fact is removed |
 | `POST /api/files` | takes a file's bytes; 201 `{ id, mediaType, sizeBytes }`; see [Files](#files) |
 | `GET /api/files/:id` | 200 and the file's bytes |
 
@@ -337,15 +333,9 @@ Once sent, a file belongs to its message and cannot be sent with another. After 
 
 ### Lasting facts
 
-The lasting facts are a short list of things every new session is told, such as `Prefers tea to coffee` or a decision that holds for all chats. A fact is 1 to 300 characters on one line with no control character, and there are at most 50. Adding a text the list already has gives the id of the one there is, so a page that gets no answer sends the same fact again.
+The lasting facts are a short list of things every new session is told, such as `Prefers tea to coffee` or a decision that holds for all chats. Stored facts still reach a new session, and no request changes them.
 
-The model gets the list before the first message of a session: in a new chat and after [clearing](#clearing). A chat that goes on keeps the list it was told, so a change reaches it only once it is cleared. The list is not part of the saved message, so the chat shows only what was typed.
-
-| Code | `error` |
-|---|---|
-| 400 | `A fact must be { text }: 1 to 300 characters on one line, with no control character` |
-| 404 | `This fact does not exist` |
-| 409 | `There can be at most 50 facts. Remove one first` |
+The model gets the list before the first message of a session: in a new chat and after [clearing](#clearing). The list is not part of the saved message, so the chat shows only what was typed.
 
 ### Titles
 
@@ -637,8 +627,8 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
-| 404 | the chat, reply, step, command, always allowed command, file or fact does not exist |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, adding a [fact](#lasting-facts) to a full list, or stopping a reply that is not running |
+| 404 | the chat, reply, step, command, always allowed command or file does not exist |
+| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 500 | a failure on the server |
