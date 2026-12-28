@@ -193,7 +193,7 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
       <div className="always-allowed-commands-box">
         {((isLoading && !list.isKnownEmpty) || entries.length > 0) && (
           <p className="always-allowed-commands-introduction">
-            These run without asking, in every chat.
+            These run without asking, in every chat that has read no code.
           </p>
         )}
         {isLoading && <SkeletonRows />}

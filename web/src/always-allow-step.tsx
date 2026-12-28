@@ -26,8 +26,9 @@ export function AlwaysAllowStep(props: AlwaysAllowStepProps) {
       <div className="always-allow-step-texts">
         <p id={consequenceId}>
           <span data-start />
-          It runs now, and from then on without asking, in every chat. This covers exactly this
-          text. If it starts a script, the script also runs after it was changed.
+          It runs now, and from then on without asking, in every chat that has read no code. This
+          covers exactly this text. If it starts a script, the script also runs after it was
+          changed.
         </p>
         <p id={undoId} className="always-allow-step-undo">
           To be asked again, remove it under “Always allowed commands”, below the chat list.

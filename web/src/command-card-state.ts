@@ -74,6 +74,8 @@ export function whyItWaits(waitsBecause: string | null, hasWarning = true): stri
       return 'It waits because it may send mail.';
     case 'sudo':
       return 'It waits because it asks for administrator rights. It may do more than that.';
+    case 'code_was_read':
+      return 'It waits because this chat has read code from a repository. Every command here asks first until the chat is cleared.';
     case 'asked_by_agent':
       return 'It waits because Gengar’s own check left the decision to you.';
     case 'protected_service':
