@@ -178,16 +178,34 @@ test('answers the lines of one connection in turn, however they are cut', async 
   expect(embed).toHaveBeenLastCalledWith('query: নীল');
 });
 
-test('answers a client that has ended its own side, and then ends the connection', async () => {
+test.each([
+  ['closes its connection', (client: LineClient) => client.socket.destroy()],
+  ['ends its own side', (client: LineClient) => client.socket.end()],
+])('stops before the next text when the client %s', async (_, leave) => {
   const texts = holdTexts();
   const client = await newClient();
-  client.send(requestFor(1, 'tea'));
-  client.socket.end();
+  client.send({ id: 1, as: 'query', texts: ['tea', 'coffee'] });
   await texts.given('tea');
-  await nextTurn();
+  const gone = vi.waitFor(async () => expect(await connectionCount()).toBe(0));
+  leave(client);
+  await gone;
   texts.release('tea');
-  expect(await client.nextAnswer()).toEqual({ id: 1, vectors: [[10]] });
-  expect(await client.nextLine()).toBeUndefined();
+  // More turns than the process takes between two texts.
+  for (let turn = 0; turn < 10; turn += 1) await nextTurn();
+  expect(embed).toHaveBeenCalledExactlyOnceWith('query: tea');
+
+  vi.advanceTimersByTime(IDLE_MILLISECONDS);
+  expect(onIdle).toHaveBeenCalledOnce();
+});
+
+test('a short question gets in between the texts of a long request', async () => {
+  const [long, short] = [await newClient(), await newClient()];
+  long.send({ id: 1, as: 'passage', texts: Array(32).fill('tea') });
+  short.send(requestFor(2, 'coffee'));
+  await long.nextAnswer();
+  await short.nextAnswer();
+  const textsBefore = embed.mock.calls.findIndex(([text]) => text === 'query: coffee');
+  expect(textsBefore).toBeLessThan(5);
 });
 
 test('refuses a line that is no JSON and stays up', async () => {

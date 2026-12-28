@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { Embed } from './model.ts';
 import { errorKind } from './settings.ts';
 
@@ -12,8 +13,15 @@ type Request = { as: keyof typeof PREFIXES; texts: string[] };
 /** `id` is null when the request has none that can be sent back. */
 export type Answer = { id: Id; vectors: number[][] } | { id: Id | null; error: string };
 
-/** The answer to one line. It never throws, so no request can end the process. */
-export async function answerTo(line: string, embed: Embed): Promise<Answer> {
+/**
+ * The answer to one line, or undefined when the client leaves before it is ready. It never throws, so
+ * no request can end the process.
+ */
+export async function answerTo(
+  line: string,
+  embed: Embed,
+  hasLeft: () => boolean,
+): Promise<Answer | undefined> {
   const value = parseObject(line);
   if (value === undefined) return { id: null, error: 'The line must be one JSON object' };
   const { id } = value;
@@ -28,7 +36,14 @@ export async function answerTo(line: string, embed: Embed): Promise<Answer> {
 
   const vectors: number[][] = [];
   try {
-    for (const text of request.texts) vectors.push(await embed(PREFIXES[request.as] + text));
+    for (const text of request.texts) {
+      // The model blocks the process while it runs. Before each text, one turn lets in the clients
+      // that wait and the next one reads what they sent, or that this client has left.
+      await nextTurn();
+      await nextTurn();
+      if (hasLeft()) return undefined;
+      vectors.push(await embed(PREFIXES[request.as] + text));
+    }
   } catch (error) {
     console.error(`The model failed (${errorKind(error)})`);
     return { id, error: 'The model failed' };

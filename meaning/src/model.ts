@@ -1,11 +1,14 @@
-import { env, pipeline } from '@huggingface/transformers';
-
 /** The meaning of one text as 384 numbers. */
 export type Embed = (text: string) => Promise<number[]>;
 
 const THREADS = 2;
 
 export async function loadModel(directory: string): Promise<Embed> {
+  // The native library sends usage data unless this is set, and it reads it when it is loaded.
+  process.env.ORT_DISABLE_TELEMETRY = '1';
+  const { env, LogLevel, pipeline } = await import('@huggingface/transformers');
+  // When a run fails, the library would log the token numbers of the text, which lead back to it.
+  env.logLevel = LogLevel.NONE;
   // Every file comes from the folder, whose hashes were checked, and nothing is written.
   env.allowRemoteModels = false;
   env.useFSCache = false;

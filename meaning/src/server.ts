@@ -39,8 +39,8 @@ export function createMeaningServer(options: {
     const answer =
       line === undefined
         ? { id: null, error: `A line must have at most ${LINE_BYTES_LIMIT} bytes` }
-        : await answerTo(line, embed);
-    await send(connection, answer);
+        : await answerTo(line, embed, () => !connection.writable);
+    if (answer !== undefined) await send(connection, answer);
     runningRequests -= 1;
     if (runningRequests === 0 && server.listening) startIdleCount();
   }
@@ -53,7 +53,6 @@ export function createMeaningServer(options: {
         await answerLine(connection, line);
         lineTimer = endLater(connection, LINE_TIME_LIMIT_MILLISECONDS);
       }
-      connection.end();
     } catch (error) {
       // An error of the connection arrives here, also one of sending. Nobody waits for an answer then.
       if (!connection.destroyed) throw error;
@@ -62,8 +61,9 @@ export function createMeaningServer(options: {
     }
   }
 
-  // A client may end its side after its request and still read the answer.
-  const server = createServer({ allowHalfOpen: true }, (connection) => {
+  // When a client ends its side, Node ends this one too. It is then no longer writable, which stops the
+  // work for a client that has left.
+  const server = createServer((connection) => {
     connections.add(connection);
     connection.once('close', () => connections.delete(connection));
     serve(connection);

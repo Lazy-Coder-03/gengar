@@ -11,7 +11,9 @@ import { connectTo } from './line-client.ts';
 
 const MAIN = join(import.meta.dirname, '../src/main.ts');
 const STAND_IN = join(import.meta.dirname, 'stand-in-process.ts');
+const FAILING_MODEL = join(import.meta.dirname, 'failing-model-process.ts');
 const FILE_LIST = join(import.meta.dirname, '../../deploy/praho/meaning-model-files.txt');
+const { PATH } = process.env;
 const realModelDirectory = process.env.GENGAR_MEANING_MODEL_DIRECTORY;
 // Long, because it only ends a wait that would never end. What a test waits for is a state.
 const WAIT = { timeout: 30_000, interval: 10 };
@@ -26,7 +28,9 @@ if (!realModelDirectory) {
 
 type Started = {
   child: ChildProcess;
-  /** Ends when the process has, with all that it printed. */
+  /** All that it printed so far, apart from its errors. */
+  printed(): string;
+  /** Ends when the process has, with its errors. */
   ended: Promise<{ code: number | null; signal: NodeJS.Signals | null; errors: string }>;
 };
 
@@ -60,16 +64,21 @@ function start(
   const [program = '', ...values] = command;
   const child = spawn(program, values, {
     // Nothing else of this environment, so no setting of the machine changes a test.
-    env: { PATH: process.env.PATH, ...settings },
-    stdio: ['ignore', 'ignore', 'pipe', handedSocket ?? 'ignore'],
+    env: { PATH, ...settings },
+    stdio: ['ignore', 'pipe', 'pipe', handedSocket ?? 'ignore'],
+  });
+  let printed = '';
+  child.stdout?.on('data', (piece) => {
+    printed += piece;
   });
   let errors = '';
   child.stderr?.on('data', (piece) => {
     errors += piece;
   });
   const ended = once(child, 'close').then(([code, signal]) => ({ code, signal, errors }));
-  started.push({ child, ended });
-  return { child, ended };
+  const process = { child, printed: () => printed, ended };
+  started.push(process);
+  return process;
 }
 
 const listening = () => vi.waitFor(() => connectTo(socketPath), WAIT);
@@ -159,6 +168,44 @@ test('fails its start with one sentence when the files are no model', async () =
     signal: null,
     errors: 'The meaning model could not be loaded (SyntaxError)\n',
   });
+});
+
+test('prints nothing of a text whose run fails, neither its words nor its token numbers', async () => {
+  const tokenizer = {
+    version: '1.0',
+    added_tokens: [],
+    normalizer: null,
+    pre_tokenizer: { type: 'WhitespaceSplit' },
+    post_processor: null,
+    decoder: null,
+    model: {
+      type: 'WordLevel',
+      vocab: { 'query:': 71_000, bicycle: 71_001 },
+      unk_token: 'unknown',
+    },
+  };
+  await writeFile(join(models, 'tokenizer.json'), JSON.stringify(tokenizer));
+  await writeFile(
+    join(models, 'tokenizer_config.json'),
+    '{"tokenizer_class":"PreTrainedTokenizer"}',
+  );
+  await writeFile(join(models, 'config.json'), '{"model_type":"bert"}');
+  const { child, printed, ended } = start([process.execPath, FAILING_MODEL], {
+    GENGAR_MEANING_MODEL_DIRECTORY: models,
+    GENGAR_MEANING_SOCKET: socketPath,
+  });
+  const client = await listening();
+  client.send({ id: 1, as: 'query', texts: ['bicycle'] });
+  expect(await client.nextAnswer()).toEqual({ id: 1, error: 'The model failed' });
+  child.kill('SIGTERM');
+
+  // Compared whole, so that no other form of the text can hide in it.
+  expect(await ended).toEqual({
+    code: 0,
+    signal: null,
+    errors: 'The model failed (Error)\n',
+  });
+  expect(printed()).toBe('meaning model listening\nmeaning model ended: SIGTERM\n');
 });
 
 test('fails its start with one sentence when something is at the path of its socket', async () => {

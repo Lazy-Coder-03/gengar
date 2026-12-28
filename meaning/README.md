@@ -26,7 +26,9 @@ Such a long text takes about 1 second.
 
 ## Protocol
 
-One JSON object a line, in both directions, as UTF-8.
+One JSON object a line, in both directions, as UTF-8. A client keeps its side of the connection open until
+its answer has come. When it closes or ends it earlier, the process stops before the next text and sends
+no answer.
 
 ```
 {"id": 1, "as": "query", "texts": ["Where is my bicycle?"]}
@@ -42,7 +44,8 @@ One JSON object a line, in both directions, as UTF-8.
 A request that cannot be answered gets `{"id": 1, "error": "..."}`, with `null` as its `id` when the line
 has none that can be repeated. The connection and the process go on.
 
-The requests of one connection are answered in turn, those of different connections side by side.
+The requests of one connection are answered in turn. Those of different connections take turns text by
+text, so a short question waits for a text or two of a long request and not for all of them.
 
 | Limit | What happens beyond it |
 |---|---|
@@ -74,7 +77,7 @@ scripts/fetch-meaning-model.sh ~/meaning-model
 ```
 
 It prints the line that sets `GENGAR_MEANING_MODEL_DIRECTORY`. When a download fails or a hash is wrong,
-it names the file and leaves the folder empty.
+it names the file and leaves the folder empty. It refuses a folder that belongs to another user.
 
 ## Tests
 

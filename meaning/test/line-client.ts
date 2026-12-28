@@ -13,8 +13,7 @@ export type LineClient = {
 };
 
 export async function connectTo(path: string): Promise<LineClient> {
-  // The end of its own side leaves the client able to read.
-  const socket = connect({ path, allowHalfOpen: true });
+  const socket = connect(path);
   await once(socket, 'connect');
   // The server may end the connection at any time, which a test sees as the missing line.
   socket.on('error', () => {});

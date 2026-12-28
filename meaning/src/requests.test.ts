@@ -2,7 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { answerTo } from './requests.ts';
 
 const embed = async (text: string) => [text.length, text.charCodeAt(0)];
-const answerToRequest = (request: unknown) => answerTo(JSON.stringify(request), embed);
+const stays = () => false;
+const answerToRequest = (request: unknown) => answerTo(JSON.stringify(request), embed, stays);
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -12,9 +13,9 @@ test('puts the word for its use in front of each text and keeps their order', as
   const texts = ['green bicycle', 'নীল পাহাড়'];
 
   const query = JSON.stringify({ id: 7, as: 'query', texts });
-  expect(await answerTo(query, remember)).toEqual({ id: 7, vectors: [[1], [2]] });
+  expect(await answerTo(query, remember, stays)).toEqual({ id: 7, vectors: [[1], [2]] });
   const passage = JSON.stringify({ id: 'a', as: 'passage', texts: ['tea'] });
-  expect(await answerTo(passage, remember)).toEqual({ id: 'a', vectors: [[3]] });
+  expect(await answerTo(passage, remember, stays)).toEqual({ id: 'a', vectors: [[3]] });
   expect(embedded).toEqual(['query: green bicycle', 'query: নীল পাহাড়', 'passage: tea']);
 });
 
@@ -38,7 +39,7 @@ test.each(['a', '🚲'])('takes 2,000 times %s and refuses one more', async (cha
 });
 
 test.each(['', 'hello', '{"id":1', '[]', 'null', '3'])('refuses the line %j', async (line) => {
-  expect(await answerTo(line, embed)).toEqual({
+  expect(await answerTo(line, embed, stays)).toEqual({
     id: null,
     error: 'The line must be one JSON object',
   });
@@ -71,6 +72,6 @@ test('a failing model gives an error, and the log does not hold the text', async
     throw new RangeError(`no room for ${text}`);
   };
   const line = JSON.stringify({ id: 1, as: 'query', texts: ['green bicycle'] });
-  expect(await answerTo(line, failing)).toEqual({ id: 1, error: 'The model failed' });
+  expect(await answerTo(line, failing, stays)).toEqual({ id: 1, error: 'The model failed' });
   expect(logged.mock.calls).toEqual([['The model failed (RangeError)']]);
 });
