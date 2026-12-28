@@ -19,8 +19,8 @@ export const readLiveBranches: ReadLiveBranches = (credentialsDirectory) => {
     const repo = readRepoName(repoText)?.toLowerCase();
     const branch =
       branchText === NEWEST_SIGN ? { isNewest: true as const } : readBranch(branchText);
-    // Only where it is: the names of private repos stay out of the log. A skipped line would give
-    // answers about the wrong branch, and nothing would show it.
+    // Only where it is: no line of this file goes to the log, since it can name a private repo. A
+    // skipped line would give answers about the wrong branch, and nothing would show it.
     if (repo === undefined || branch === undefined || rest.length > 0) {
       throw new Error(`Line ${index + 1} of ${FILE_NAME} is not a repo and its branch`);
     }
