@@ -70,6 +70,8 @@ function holdTexts(): { given(text: string): Promise<void>; release(text: string
 /** The bytes that buffers still in use take. */
 function bytesInBuffers(): number {
   setFlagsFromString('--expose-gc');
+  // Without this, a thread of V8 frees the buffers after the collection has returned.
+  setFlagsFromString('--no-concurrent-array-buffer-sweeping');
   const collectGarbage: () => void = runInNewContext('gc');
   collectGarbage();
   return process.memoryUsage().arrayBuffers;
