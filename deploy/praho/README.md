@@ -18,6 +18,8 @@ Then the same command without `--dry-run`.
 |---|---|
 | Linux user `gengar`, with no login shell and no sudo, docker, lxd or adm group | with `--delete-data` |
 | `/var/lib/gengar`, the agent's own folder | with `--delete-data` |
+| `/var/lib/gengar/claude`, the agent's config folder, with its sessions | with `--delete-data` |
+| `/var/lib/gengar/work`, the work folder, where the agent's commands run and write | with `--delete-data` |
 | Postgres role `gengar`, and database `gengar` with the vector extension | with `--delete-data` |
 | `/etc/gengar/settings.env` | yes |
 | `/opt/gengar`, the installed releases | yes |
@@ -31,7 +33,7 @@ It changes no other service, database or user.
 
 The agent's commands run in a sandbox that `bwrap` makes, and `bwrap` needs a user namespace for it. Ubuntu's kernel setting `kernel.apparmor_restrict_unprivileged_userns` prevents that, and the profile lifts it for `bwrap` alone. The cost: any local user can then make a user namespace through `bwrap`. A profile that is there already is left as it is.
 
-`undo.sh` leaves the profile in place, because another program may rely on it by then. Only when nothing else on the machine uses `bwrap`, unload and delete it by hand:
+`undo.sh` leaves the profile and the two packages in place and says so, because another program may rely on them by then. Only when nothing else on the machine uses `bwrap`, unload and delete it by hand:
 
 ```
 sudo apparmor_parser --remove /etc/apparmor.d/bwrap
