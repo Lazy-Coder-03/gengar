@@ -233,6 +233,22 @@ test('the step that ran an allowed command says so', () => {
   expect(wordsOfLines()).toEqual(['A command failed', 'Ran 2\u00A0commands']);
 });
 
+test('it says so also in the row of a whole run', () => {
+  const names = ['Bash', 'Read', 'Bash', 'Read', 'Bash'];
+  const toolCalls = names.map((name, at) => otherStep(String(at + 10), name));
+  const first = replyWith({ status: 'used', usedByToolCallId: '12' });
+  render(page([first, reply('', { id: '9', key: '9', toolCalls })]));
+  fireEvent.click(button('5\u00A0steps'));
+  expect(wordsOfLines()).toEqual([
+    '5\u00A0steps',
+    'Ran a command',
+    'Read a file',
+    'Ran the command you allowed',
+    'Read a file',
+    'Ran a command',
+  ]);
+});
+
 test('the line of a subagent counts the steps of that subagent', () => {
   const subagent = { ...step('4', 0, 'running'), name: 'Agent' };
   const under = ['5', '6'].map((id) => ({ ...step(id, 0, 'done'), parentToolCallId: '4' }));

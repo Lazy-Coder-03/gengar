@@ -148,7 +148,7 @@ function kindWords(kind: StepKind): KindWords {
 export function lineWords(
   steps: ToolCall[],
   as: 'kind' | 'run' | 'allowed',
-  stepsUnder: number,
+  stepsUnder: ToolCall[], // of the first step, when it is a subagent
 ): LineWords {
   const [first] = steps;
   if (!first) throw new Error('A step line has no step');
@@ -172,13 +172,20 @@ export function lineWords(
   const words = kindWords(kind);
   const form = count === 1 ? 0 : 1;
   if (status === 'running') {
-    if (kind === 'subagent' && count === 1 && stepsUnder > 0) {
-      const unit = stepsUnder === 1 ? 'step' : 'steps';
-      return filled(`${words.running[0]}, {n} ${unit} so far`, stepsUnder, name);
+    if (kind === 'subagent' && count === 1 && stepsUnder.length > 0) {
+      const unit = stepsUnder.length === 1 ? 'step' : 'steps';
+      return filled(`${words.running[0]}, {n} ${unit} so far`, stepsUnder.length, name);
     }
     return filled(words.running[form], count, name);
   }
-  if (status === 'done') return filled(words.done[form], count, name);
+  if (status === 'done') {
+    const failed = stepsUnder.filter((step) => step.status === 'failed').length;
+    if (kind === 'subagent' && count === 1 && failed > 0) {
+      const unit = failed === 1 ? 'step' : 'steps';
+      return filled(`${words.done[0]}, {n} ${unit} failed`, failed, name);
+    }
+    return filled(words.done[form], count, name);
+  }
   if (count === 1) {
     const ended = ENDED_WORDS.get(first.status);
     return filled(ended ? `${words.one} ${ended}` : words.capitalisedNoun, count, name);

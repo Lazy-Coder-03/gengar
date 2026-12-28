@@ -8,8 +8,9 @@ import './step-line.css';
 
 type StepLineProps = {
   line: Line;
-  // How many of the steps directly under each subagent have a line, by the id of its step.
-  stepsUnder: ReadonlyMap<string, number>;
+  // The steps directly under each subagent that have a line, by the id of its step.
+  stepsUnder: ReadonlyMap<string, ToolCall[]>;
+  allowedStepIds: ReadonlySet<string>; // of the commands the owner allowed
   alwaysAllowedStepIds: ReadonlySet<string>;
   isOpen: boolean;
   // The steps whose details are open, in a line of several.
@@ -26,7 +27,7 @@ type StepLineProps = {
 export function StepLine(props: StepLineProps) {
   const { line, stepsUnder, isOpen, openRowIds, onPress, onPressRow } = props;
   const [first] = line.steps;
-  const words = lineWords(line.steps, line.as, stepsUnder.get(first?.id ?? '') ?? 0);
+  const words = lineWords(line.steps, line.as, stepsUnder.get(first?.id ?? '') ?? []);
 
   function details(step: ToolCall) {
     const isAlwaysAllowed = props.alwaysAllowedStepIds.has(step.id);
@@ -55,7 +56,11 @@ export function StepLine(props: StepLineProps) {
             <div key={step.id} ref={passFocusToLine}>
               <LineButton isOpen={openRowIds.has(step.id)} onPress={() => onPressRow(step)}>
                 {line.as === 'run' ? (
-                  <RunRowWords step={step} stepsUnder={stepsUnder.get(step.id) ?? 0} />
+                  <RunRowWords
+                    step={step}
+                    isAllowed={props.allowedStepIds.has(step.id)}
+                    stepsUnder={stepsUnder.get(step.id) ?? []}
+                  />
                 ) : (
                   <RowWords step={step} />
                 )}
@@ -129,8 +134,9 @@ function Subject({ text }: { text: string }) {
 }
 
 /** The line above tells of steps of many kinds, so each row says its own. */
-function RunRowWords({ step, stepsUnder }: { step: ToolCall; stepsUnder: number }) {
-  const words = lineWords([step], 'kind', stepsUnder);
+function RunRowWords(props: { step: ToolCall; isAllowed: boolean; stepsUnder: ToolCall[] }) {
+  const { step, isAllowed, stepsUnder } = props;
+  const words = lineWords([step], isAllowed ? 'allowed' : 'kind', stepsUnder);
   const { text, isFromAgent } = stepSubject(step);
   // A noun of the page, or the name of a tool, is in the words already.
   const hasSubject = isFromAgent && words.tool === undefined;

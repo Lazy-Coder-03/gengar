@@ -213,6 +213,7 @@ function OpenedStep({ explanation }: { explanation: StepExplanation | undefined 
       line={{ key: 'line-4', as: 'kind', steps: [step] }}
       explanations={{ stepExplanations, askStepExplanation: () => {} }}
       stepsUnder={new Map()}
+      allowedStepIds={new Set()}
       alwaysAllowedStepIds={new Set()}
       isOpen={isOpen}
       openRowIds={new Set()}
