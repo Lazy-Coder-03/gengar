@@ -127,6 +127,7 @@ check "the service received the key" sudo grep --quiet "$dummy_key" /run/credent
 check "another user cannot read the received key" refuses cat /run/credentials/gengar.service/api-key
 check "gengar cannot read the saved key file" refuses sudo -u gengar cat /etc/gengar/api-key
 check "the service has the core limit at which the kernel starts no crash program" grep --quiet --extended-regexp "^Max core file size +1 +1 " "/proc/$pid/limits"
+check "the service has the limit on the size of a file" grep --quiet --extended-regexp "^Max file size +1073741824 +1073741824 " "/proc/$pid/limits"
 check "gengar has no sudo rights" refuses sudo -u gengar sudo --non-interactive true
 check "gengar cannot change its own code" refuses sudo -u gengar touch /opt/gengar/current/server/src/main.ts
 check "a command that runs out of memory does not stop the service" [ "$(systemctl show gengar --property OOMPolicy --value)" = continue ]
@@ -336,6 +337,10 @@ check_probe "$outside_probe"
 for file in "${outside_files[@]}"; do
   check "a command cannot write $file" refuses exists "$file"
 done
+check_probe 'truncate --size 1G large-file && echo it-fits; rm large-file'
+check "a command can write a file of 1 GiB" came_back it-fits
+check_probe 'truncate --size 1G large-file; tee --append large-file <<<more && echo it-succeeded; rm large-file'
+check "a command cannot write a file over 1 GiB" refuses came_back it-succeeded
 echo "$sandbox_finding"
 sudo rm "/etc/systemd/system/$check_unit.service"
 sudo systemctl daemon-reload
