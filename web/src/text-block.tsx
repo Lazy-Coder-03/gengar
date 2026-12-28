@@ -5,6 +5,9 @@ import { codeOf, TURNS_TEXT } from './shown-characters.ts';
 import { bringIntoView } from './use-counted-press.ts';
 import './text-block.css';
 
+// Besides what turns the text: a blank without width, and a carriage return that ends no line. Both
+// leave no trace, so the words on either side would look like one.
+const SHOWN_AS_CODE = new RegExp(`${TURNS_TEXT.source}|\\u200B|\\r(?!\\n)`, 'g');
 const LINES_SHOWN = 12;
 const CHARACTERS_SHOWN = 600;
 // A browser lays out one long piece of some scripts for many seconds.
@@ -21,7 +24,7 @@ const PART_OF_CODE_AT_END = /\[(?:U(?:\+[0-9A-F]{0,4})?)?$/;
 /** The place in the stored text of a place in the drawn one, where codes stand for characters. */
 function storedPlace(text: string, drawnPlace: number): number {
   let place = drawnPlace;
-  for (const { 0: character, index } of text.matchAll(TURNS_TEXT)) {
+  for (const { 0: character, index } of text.matchAll(SHOWN_AS_CODE)) {
     if (index >= place) break;
     place = Math.max(index + 1, place - codeOf(character).length + 1);
   }
@@ -95,7 +98,7 @@ export function TextBlock(props: TextBlockProps) {
   const topRef = useRef<HTMLDivElement>(null);
   // A reply that runs draws its blocks again for each word, and a long text takes time.
   const { pieces, isLong } = useMemo(() => {
-    const drawn = text.replace(TURNS_TEXT, codeOf);
+    const drawn = text.replace(SHOWN_AS_CODE, codeOf);
     const beginning = beginningOf(drawn);
     const isLong = beginning.length < drawn.length;
     return { pieces: piecesOf(isWhole ? drawn : beginning), isLong };
