@@ -51,6 +51,8 @@ describe('a clean text', () => {
     ['object replacement', '\ufffc'],
     ['null notehead', '\u{1d159}'],
     ['Egyptian blank', '\u{13441}'],
+    ['Egyptian half blank', '\u{13442}'],
+    ['annotation', '\ufff9'],
     ['Khitan filler', '\u{16fe4}'],
   ])('has no %s character', (_name, unseen) => {
     expect(cleanMemoryText(`${unseen}gre${unseen}${unseen}en tea${unseen}`)).toBe('green tea');
@@ -144,6 +146,7 @@ describe('a refused text', () => {
     'mem\u200cory-\u200bnotes',
     'memory\u2011notes',
     'memory\u2212notes',
+    'memory\u2043notes',
     'memory_notes',
     'ｍｅｍｏｒｙ－ｎｏｔｅｓ',
     'me\u0301mory-notes',
@@ -177,6 +180,12 @@ describe('content words', () => {
     ]);
     expectWords('মীরার বাগান, मीरा का बगीचा', ['মীরার', 'বাগান', 'मीरा', 'का', 'बगीचा']);
     expectWords('৭টা чай', ['৭টা', 'чай']);
+  });
+
+  test('are parted by each blank', () => {
+    for (const blank of ['\n', '\t', '\u0085', '\u00a0', '\u2800']) {
+      expectWords(`green${blank}tea`, ['green', 'tea']);
+    }
   });
 
   test('are the same for each way to write a character', () => {

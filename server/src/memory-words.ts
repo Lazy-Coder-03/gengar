@@ -110,7 +110,7 @@ export function cleanMemoryText(text: string, limits = TEXT_LIMITS): string | Re
   const line = cutAt(limits.characters, seen);
 
   if (!SOMETHING_TO_SEE.test(line)) return refusal('it holds nothing to read.');
-  if (NOTES_TAG.test(line.normalize('NFKD').replace(/[\s\p{M}\u200c\u200d]/gu, ''))) {
+  if (NOTES_TAG.test(line.normalize('NFKD').replace(/[\s\p{M}]/gu, ''))) {
     return refusal('it holds the name of the tag around the notes, memory-notes.');
   }
   if (limits.tokens !== undefined && estimatedTokens(line) > limits.tokens) {
