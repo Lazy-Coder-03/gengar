@@ -89,6 +89,25 @@ const COURTESY_WORDS = `
   namaste namaskar dhanyavaad dhanyavad dhanyawad shukriya kripya maaf haan han ji theek thik thikhai
   accha acha achha achchha
   nomoskar nomoshkar dhonnobad dhanyabad doya hyan hya hae shubho bhalo`;
+// The same words in the scripts of the two languages. "मत" is missing, because it is also an opinion.
+const DEVANAGARI_WORDS = `
+  मैं मै में मे मुझे मुझको मेरा मेरी मेरे हम हमें हमे हमारा हमारी हमारे
+  तू तुम तुम्हें तुम्हे तुम्हारा तुम्हारी तुम्हारे आप आपका आपकी आपके अपना अपनी अपने
+  ये यह वो वह इस उस इसको उसको इसका इसकी इसके उसका उसकी उसके इनका उनका उनकी उनके
+  का की के को से पर पे तक और या लेकिन मगर अगर तो भी ही जो जब
+  है हैं हूँ हूं हो था थी होगा होगी होंगे
+  क्या क्यों क्यूँ क्यूं कब कहाँ कहां कौन कैसे कैसा कैसी कितना कितनी कितने
+  नहीं नही ना न कोई कुछ यहाँ यहां वहाँ वहां
+  हैलो हेलो हाय थैंक्स थैंक यू प्लीज प्लीज़ सॉरी ओके यस बाय
+  नमस्ते नमस्कार धन्यवाद शुक्रिया कृपया कृपा माफ माफ़ हाँ हां जी ठीक अच्छा`;
+const BENGALI_SCRIPT_WORDS = `
+  আমি আমার আমাকে আমরা আমাদের তুমি তোমার তোমাকে তোমরা তোমাদের আপনি আপনার আপনাকে আপনারা আপনাদের
+  তুই তোর তোকে সে তার তাকে তারা তাদের সেই এই ওই ঐ এটা ওটা এত এতো এটি এর
+  আর এবং বা কিন্তু যদি তাহলে তবে কারণ জন্য জন্যে থেকে দিয়ে নিয়ে সাথে সঙ্গে
+  ও কি কী কেন কোথায় কখন কে কাকে কার কোন কেমন কত কতো
+  না নেই নয় নই হয় হয়ে হলো হল হবে ছিল ছিলো আছে আছি আছো আছ আছেন কিছু একটা একটি
+  হ্যালো হাই থ্যাংকস থ্যাংক ইউ প্লিজ সরি ওকে ইয়েস বাই
+  নমস্কার ধন্যবাদ দয়া হ্যাঁ হ্যা হাঁ জি জী শুভ ভালো ভাল ঠিক আচ্ছা মাফ`;
 // The two this app always speaks of, so they tell no memory from another.
 const NAMES_OF_THE_TWO = 'owner gengar';
 
@@ -98,8 +117,11 @@ const WORDS_WITHOUT_CONTENT = new Set(
     HINDI_FUNCTION_WORDS,
     BENGALI_FUNCTION_WORDS,
     COURTESY_WORDS,
+    DEVANAGARI_WORDS,
+    BENGALI_SCRIPT_WORDS,
     NAMES_OF_THE_TWO,
-  ].flatMap((words) => words.trim().split(/\s+/)),
+    // As the words of a text are, since a letter such as "য়" has two spellings.
+  ].flatMap((words) => words.normalize('NFKC').trim().split(/\s+/)),
 );
 
 /** One line without anything that nobody sees, cut at the limit. A subject has limits of its own. */
