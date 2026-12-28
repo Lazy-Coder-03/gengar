@@ -27,7 +27,12 @@ const configDirectory = join(folder, 'config');
 mkdirSync(join(folder, 'work'), { recursive: true });
 mkdirSync(configDirectory, { recursive: true });
 // The server's own functions, so the probes test the folders that the server hides.
-const commands = commandsFrom(configDirectory, CREDENTIALS_DIRECTORY, codeFrom(process.env));
+const commands = commandsFrom({
+  configDirectory,
+  home: folder,
+  credentialsDirectory: CREDENTIALS_DIRECTORY,
+  code: codeFrom(process.env),
+});
 if (commands === undefined) throw new Error('The agent of the check has no commands');
 
 async function verdictOfMode(): Promise<CommandVerdict> {

@@ -6,11 +6,14 @@ import type { CodeHelperSettings } from './config.ts';
  * What the agent needs to run commands. Without it the agent has no tool. `code` has no default, so
  * that no caller turns the code tools on and leaves their folders open to commands.
  */
-export function commandsFrom(
-  configDirectory: string,
-  credentialsDirectory: string | undefined,
-  code: CodeHelperSettings | undefined,
-): { workDirectory: string; secretDirectories: string[] } | undefined {
+export function commandsFrom(input: {
+  configDirectory: string;
+  /** The `HOME` that the agent gets. */
+  home: string;
+  credentialsDirectory: string | undefined;
+  code: CodeHelperSettings | undefined;
+}): { workDirectory: string; secretDirectories: string[] } | undefined {
+  const { configDirectory, home, credentialsDirectory, code } = input;
   if (!credentialsDirectory) return undefined;
   const workDirectory = join(dirname(configDirectory), 'work');
   if (!statSync(workDirectory, { throwIfNoEntry: false })?.isDirectory()) {
@@ -26,6 +29,8 @@ export function commandsFrom(
       '/etc/gengar-code',
       // The sessions of every chat, with the code that the agent read in them.
       join(configDirectory, 'projects'),
+      // The agent's program logs each code call here, and of a failed one the whole text.
+      join(home, '.cache', 'claude-cli-nodejs'),
     );
   }
   return { workDirectory, secretDirectories };

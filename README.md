@@ -134,12 +134,12 @@ The agent then has thirteen tools beside `Bash`. In the [steps](#steps) their na
 What reading code means for commands:
 
 - **Every command then waits for you.** From the first use of one of these tools until you clear the chat, no command there runs by itself, also not one that is always allowed. [Which commands wait](#which-commands-wait) has the details. The text of a repo or an issue is written by others and could ask the agent for a command.
-- **No command reads a copy.** In every chat, also one that has read no code, four folders are closed to commands: the copies, the folder of the socket, `/etc/gengar-code`, and `projects` in the config folder, which holds the sessions of all chats with the code that was read in them. A command cannot connect to the code helper either.
+- **No command reads a copy.** In every chat, also one that has read no code, five folders are closed to commands: the copies, the folder of the socket, `/etc/gengar-code`, `projects` in the config folder, which holds the sessions of all chats with the code that was read in them, and `.cache/claude-cli-nodejs` in the home folder of the server's user, where the agent's program logs each use of these tools. A command cannot connect to the code helper either.
 
 The limits:
 
 - One result has at most 40,000 characters and says what it leaves out.
-- `files` lists at most 1,000 files. `search` gives at most 200 matches, and cuts a line after 500 characters. `read` looks at the first 20,000,000 bytes of a file and shows no binary file.
+- `files` lists at most 1,000 files. `search` gives at most 200 matches, and cuts a line after 500 characters. `read` looks at the first 20,000,000 bytes of a file. Of a binary file it shows nothing: the step is `done`, and its result says so.
 - One search or list runs at a time, for at most 10 seconds, and at most five wait behind it.
 - The server waits 50 seconds for an answer of the code helper. A fetch goes on after that, so the first copy of a large repo may need a second question some minutes later. One use of a tool can take more than 100 seconds, because it may ask twice or wait for other searches.
 - The [code helper's own limits](code-helper/README.md#limits) hold too, such as the size of a copy.
@@ -153,9 +153,11 @@ When something cannot be read, the step is `failed`, and its result tells the ag
 | too many searches and lists wait | to ask again in a minute |
 | the copy was removed while it was read | to ask the same again |
 | a path leads out of the copy, or is not there | that it cannot be read, or that there is no such file or folder |
-| the server could not store that the chat reads code | that nothing was read, and not to try another way |
+| the server could not store that the chat reads code | that nothing was read |
 
 A chat that began before the two settings were set has the tools at its next message. The agent's instructions about them reach it only after the chat was [compacted](#compacting) or cleared.
+
+Before you take the two settings out, [delete](#deleting) the chats that read code: their session files hold it and are open to commands from then on, and a clear keeps those files.
 
 ## Page
 

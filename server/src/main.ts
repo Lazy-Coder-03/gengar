@@ -49,7 +49,12 @@ async function agentFrom(environment: Record<string, string | undefined>): Promi
   if (!path || !home) throw new Error('PATH and HOME must be set for the agent');
   const apiKey = readApiKey(environment);
   const codeSettings = codeFrom(environment);
-  const commands = commandsFrom(configDirectory, environment.CREDENTIALS_DIRECTORY, codeSettings);
+  const commands = commandsFrom({
+    configDirectory,
+    home,
+    credentialsDirectory: environment.CREDENTIALS_DIRECTORY,
+    code: codeSettings,
+  });
   if (codeSettings !== undefined && commands === undefined) {
     console.warn('GENGAR_CODE_SOCKET is set, but the agent has no commands, so it reads no code.');
   }

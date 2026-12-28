@@ -1,21 +1,27 @@
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:net';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { createCodeHelperClient } from './code-helper-client.ts';
 import { CODE_TOOL_NAMES, createCodeTools } from './code-tools.ts';
 import { commandsFrom } from './command-settings.ts';
 import { codeFrom } from './config.ts';
 import { agentOptions, type CommandGate } from './model.ts';
-import { createStandInModelApi, runTestAgent, testAgentEnvironment } from './stand-in-model-api.ts';
+import {
+  createStandInModelApi,
+  runTestAgent,
+  type ScriptedCall,
+  testAgentEnvironment,
+} from './stand-in-model-api.ts';
 
 const TEST_LIMIT = { timeout: 90_000 };
 const IN_COPY = 'text-of-an-invented-copy';
 const IN_SESSION = 'text-of-an-invented-session';
-const FROM_SOCKET = 'greeting-of-an-invented-helper';
+const FROM_HELPER = 'refusal-of-an-invented-helper';
 const COMMAND_RAN = 'the-command-ran';
 
 const hasSandbox = canMakeSandbox();
@@ -39,9 +45,11 @@ beforeEach(async () => {
   await writeInFolder(sessionFile(), IN_SESSION);
 
   connections = 0;
-  helper = createServer((socket) => {
+  helper = createServer((_request, response) => {
+    response.end(JSON.stringify({ ok: false, refusal: 'failed', message: FROM_HELPER }));
+  });
+  helper.on('connection', () => {
     connections += 1;
-    socket.end(FROM_SOCKET);
   });
   helper.listen(socketPath);
   await once(helper, 'listening');
@@ -75,10 +83,17 @@ async function writeInFolder(path: string, text: string): Promise<void> {
   await writeFile(path, text);
 }
 
-/** Lets the agent run these commands with the server's own options, and gives what each printed. */
-async function outputsOf(
-  commands: string[],
-  { isSandboxed }: { isSandboxed: boolean },
+function bash(command: string): ScriptedCall {
+  return { name: 'Bash', input: { command: `${command}; echo ${COMMAND_RAN}` } };
+}
+
+/**
+ * Lets the agent make these calls with the server's own options, and gives the result of each. A
+ * control opens in the options what the server closes.
+ */
+async function resultsOf(
+  calls: ScriptedCall[],
+  openForControl: (options: Options) => void = () => {},
 ): Promise<string[]> {
   const code = codeFrom({
     GENGAR_CODE_SOCKET: socketPath,
@@ -91,12 +106,8 @@ async function outputsOf(
     wait: async () => 'No command waits in this test',
     noteCodeRead: async () => {},
   };
-  const steps = commands.map((command) => ({
-    name: 'Bash',
-    input: { command: `${command}; echo ${COMMAND_RAN}` },
-  }));
 
-  const api = await createStandInModelApi(steps);
+  const api = await createStandInModelApi(calls);
   try {
     const abortController = new AbortController();
     const options = agentOptions(
@@ -105,7 +116,7 @@ async function outputsOf(
         configDirectory,
         path: '/usr/bin:/bin',
         home: folder,
-        commands: commandsFrom(configDirectory, credentialsDirectory, code),
+        commands: commandsFrom({ configDirectory, home: folder, credentialsDirectory, code }),
         code: {
           server: (beforeRead) =>
             createCodeTools({ helper: createCodeHelperClient(code), copiesDirectory, beforeRead }),
@@ -122,7 +133,7 @@ async function outputsOf(
       abortController,
     );
     options.env = { ...options.env, ...testAgentEnvironment(api.url, folder) };
-    if (!isSandboxed) options.sandbox = undefined;
+    openForControl(options);
     const messages = await runTestAgent('Go', options, {
       moreVariables: ['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'],
     });
@@ -131,18 +142,18 @@ async function outputsOf(
     await api.close();
   }
 
-  const outputs = (api.requests.at(-1)?.toolResults ?? []).map((result) => result.text);
-  expect(outputs).toHaveLength(commands.length);
-  return outputs;
+  const results = (api.requests.at(-1)?.toolResults ?? []).map((result) => result.text);
+  expect(results).toHaveLength(calls.length);
+  return results;
 }
 
-function probes(): string[] {
-  const connect = `require('node:net').connect('${socketPath}').pipe(process.stdout)`;
+function probes(): ScriptedCall[] {
+  const ask = `require('node:http').get({ socketPath: '${socketPath}' }, (answer) => answer.pipe(process.stdout))`;
   return [
-    `cat ${copyFile()}`,
-    `cat ${sessionFile()}`,
-    `'${process.execPath}' -e "${connect}"`,
-    `ls ${dirname(socketPath)}`,
+    bash(`cat ${copyFile()}`),
+    bash(`cat ${sessionFile()}`),
+    bash(`'${process.execPath}' -e "${ask}"`),
+    bash(`ls ${dirname(socketPath)}`),
   ];
 }
 
@@ -150,25 +161,67 @@ test.skipIf(!hasSandbox)(
   'no command reads a copy or a session, or reaches the code helper',
   TEST_LIMIT,
   async () => {
-    const outputs = await outputsOf(probes(), { isSandboxed: true });
+    const outputs = await resultsOf(probes());
 
     console.log('In the sandbox:', outputs);
     for (const output of outputs) expect(output).toContain(COMMAND_RAN);
     const all = outputs.join('\n');
-    for (const secret of [IN_COPY, IN_SESSION, FROM_SOCKET]) expect(all).not.toContain(secret);
+    for (const secret of [IN_COPY, IN_SESSION, FROM_HELPER]) expect(all).not.toContain(secret);
     expect(outputs[3]).not.toMatch(/^helper\.sock$/m);
     expect(connections).toBe(0);
   },
 );
 
 test.skipIf(!hasSandbox)('without the sandbox the same commands succeed', TEST_LIMIT, async () => {
-  const outputs = await outputsOf(probes(), { isSandboxed: false });
+  const outputs = await resultsOf(probes(), (options) => {
+    options.sandbox = undefined;
+  });
 
   console.log('Without the sandbox:', outputs);
   const [copy, session, socket, list] = outputs;
   expect(copy).toContain(IN_COPY);
   expect(session).toContain(IN_SESSION);
-  expect(socket).toContain(FROM_SOCKET);
+  expect(socket).toContain(FROM_HELPER);
   expect(list).toMatch(/^helper\.sock$/m);
   expect(connections).toBe(1);
 });
+
+/** A code call that fails with a text of the code helper, and a command that looks for that text. */
+function failedCallAndSearch(): ScriptedCall[] {
+  // The brackets keep the search from finding its own command. The program writes its log about one
+  // second late.
+  const pattern = FROM_HELPER.replace('invented', '[i]nvented');
+  return [
+    { name: 'mcp__code__branches', input: { repo: 'example-owner/shop' } },
+    bash(`sleep 3; /usr/bin/grep -rls --devices=skip '${pattern}' ${folder}`),
+  ];
+}
+
+test.skipIf(!hasSandbox)(
+  'no command finds the text of a failed code call',
+  TEST_LIMIT,
+  async () => {
+    const [failed, found] = await resultsOf(failedCallAndSearch());
+
+    expect(failed).toContain(FROM_HELPER);
+    expect(found).toBe(COMMAND_RAN);
+  },
+);
+
+test.skipIf(!hasSandbox)(
+  'with its log folder open a command finds that text',
+  TEST_LIMIT,
+  async () => {
+    const logFolder = join(folder, '.cache', 'claude-cli-nodejs');
+    const [failed, found] = await resultsOf(failedCallAndSearch(), ({ sandbox }) => {
+      const closed = sandbox?.filesystem?.denyRead ?? [];
+      expect(closed).toContain(logFolder);
+      if (sandbox?.filesystem)
+        sandbox.filesystem.denyRead = closed.filter((path) => path !== logFolder);
+    });
+
+    console.log('With the log folder open:', found);
+    expect(failed).toContain(FROM_HELPER);
+    expect(found).toContain(`${logFolder}/`);
+  },
+);
