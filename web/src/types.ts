@@ -4,6 +4,7 @@ export type ChatSummary = {
   // Empty when the chat has no message; empty or blanks when it began with files alone.
   firstWords: string;
   beganWithFilesAlone: boolean; // its first message has a file and no words
+  hasRunningReply: boolean; // when the list was read
   createdAt: string;
   archivedAt: string | null;
 };

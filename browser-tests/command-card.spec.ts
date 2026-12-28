@@ -107,6 +107,7 @@ async function openChatWithCommand(page: Page, changes: Partial<typeof COMMAND> 
       title: null,
       firstWords: 'Tidy up',
       beganWithFilesAlone: false,
+      hasRunningReply: false,
       createdAt,
       archivedAt,
     };

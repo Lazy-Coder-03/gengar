@@ -497,8 +497,8 @@ databaseTest('chats are listed newest first with their first words', async () =>
   const createdAt = expect.any(Date);
   const rest = { title: null, beganWithFilesAlone: false, archivedAt: null };
   expect(await store.listChats()).toEqual([
-    { id: longId, firstWords: '\u{1F600}'.repeat(80), createdAt, ...rest },
-    { id: emptyId, firstWords: '', createdAt, ...rest },
+    { id: longId, firstWords: '\u{1F600}'.repeat(80), hasRunningReply: true, createdAt, ...rest },
+    { id: emptyId, firstWords: '', hasRunningReply: false, createdAt, ...rest },
   ]);
 });
 

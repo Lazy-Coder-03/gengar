@@ -11,6 +11,7 @@ export type ChatSummary = {
   firstWords: string;
   /** Its first message has at least one file and no text but blanks. */
   beganWithFilesAlone: boolean;
+  hasRunningReply: boolean;
   createdAt: Date;
 };
 
@@ -692,7 +693,10 @@ export function createStore(pool: Pool): Store {
            coalesce(left(opening.text, 80), '') as first_words,
            coalesce(btrim(opening.text, $1) = ''
              and exists (select 1 from files where message_id = opening.id), false
-           ) as began_with_files_alone
+           ) as began_with_files_alone,
+           exists (
+             select 1 from messages where chat_id = chats.id and status = 'running'
+           ) as has_running_reply
          from chats left join lateral
            (select id, text from messages where chat_id = chats.id order by id limit 1) as opening
            on true
@@ -704,6 +708,7 @@ export function createStore(pool: Pool): Store {
         title: row.title,
         firstWords: row.first_words,
         beganWithFilesAlone: row.began_with_files_alone,
+        hasRunningReply: row.has_running_reply,
         createdAt: row.created_at,
         archivedAt: row.archived_at,
       }));

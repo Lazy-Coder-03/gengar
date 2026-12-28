@@ -495,7 +495,8 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     // The page's line may have told of the delete before, and the same words are not heard again.
     say('');
     setDeletedChat(undefined);
-    whatElseGoes.startAnew(unsentIn(menuChat.id));
+    const listed = [...list.chats, ...list.archivedChats].find(({ id }) => id === menuChat.id);
+    whatElseGoes.startAnew(listed?.hasRunningReply === true, unsentIn(menuChat.id));
     deletion.ask(menuChat.id);
   }
 
@@ -1360,8 +1361,8 @@ function useWhatElseGoes(chat: ReturnType<typeof useChat>, isTold: boolean) {
   if (last.isReplyRunning) sentences.push('The reply that is running is stopped first.');
   if (last.unsent === 'text') sentences.push('The text you have not sent goes too.');
   if (last.unsent === 'files') sentences.push('What you have not sent goes too.');
-  const startAnew = (unsentThere: Unsent) =>
-    setLast({ isReplyRunning: false, unsent: unsentThere });
+  const startAnew = (hasRunningReply: boolean, unsentThere: Unsent) =>
+    setLast({ isReplyRunning: hasRunningReply, unsent: unsentThere });
   return { sentences, startAnew };
 }
 

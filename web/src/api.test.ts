@@ -102,6 +102,7 @@ const chat: ChatSummary = {
   title: 'Leek supper',
   firstWords: 'What can I cook',
   beganWithFilesAlone: false,
+  hasRunningReply: false,
   createdAt: '2026-01-05T09:30:00.000Z',
   archivedAt: null,
 };

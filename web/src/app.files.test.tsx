@@ -164,7 +164,15 @@ function fakeApi() {
 
 function listed(id: string): ChatSummary {
   const firstWords = `Question ${id}`;
-  return { id, title: null, firstWords, beganWithFilesAlone: false, createdAt, archivedAt: null };
+  return {
+    id,
+    title: null,
+    firstWords,
+    beganWithFilesAlone: false,
+    hasRunningReply: false,
+    createdAt,
+    archivedAt: null,
+  };
 }
 
 function message(text: string, changes: Partial<ChatMessage> = {}): ChatMessage {
