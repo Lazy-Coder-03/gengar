@@ -2119,6 +2119,33 @@ test('the page tells of a failure whose drawer was closed before the answer', as
   expect(listLines()).toBe('');
 });
 
+test.each<[string, Awaited<ReturnType<typeof api.archiveChat>>, string]>([
+  ['done', ok(undefined), 'Build a kite: Archived'],
+  ['failed', noConnection, 'Build a kite: Not archived: no connection to the server.'],
+])(
+  'the page names another chat whose archive was %s after its drawer closed',
+  async (_, result, words) => {
+    await openPage('/chats/1');
+    const answer = holdArchive();
+    await archiveFromRow(await openDrawer(), 'Build a kite');
+    await press(screen.getByRole('dialog', { name: 'Chat list' }));
+    expect(statusLine()).toBe('');
+    await answer(result);
+    expect(statusLine()).toBe(words);
+    expect(listLines()).toBe('');
+  },
+);
+
+test("a list's word of an archive goes with an Undo above the message box", async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await archiveFromRow(column(), 'Repot the fern');
+  expect(listLines()).toBe('Archived');
+  await press(within(ledgeRegion()).getByRole('button', { name: 'Undo' }));
+  expect(statusLine()).toBe('Put back');
+  expect(listLines()).toBe('');
+});
+
 test("the page's line points to no Undo after Undo in the row", async () => {
   await openPage('/chats/1');
   await archiveFromBar();

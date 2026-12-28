@@ -6,6 +6,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 - Ask Gengar what it can do or what is new. It looks this up for the version that runs, and says what is not turned on (#299).
 - In a chat that has read code, a card says that the chat is why a command cannot be always allowed. It said the command itself always asks (#331).
+- A screen reader hears how archiving a chat ended, also when the chat list was closed before the answer (#336).
 
 ## 0.1.0 (2026-12-28)
 
