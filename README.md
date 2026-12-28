@@ -76,9 +76,21 @@ In development mode every reply to a message is a fixed sentence, and neither th
 
 Outside development mode the server does not start while either is set.
 
+### Knowing itself
+
+With the tool `about` the agent looks up what it can do and what is new. In the [steps](#steps) its name is `mcp__gengar__about`. It gives:
+
+- the running version, which is the number in `package.json`;
+- whether [commands](#running-commands) and [reading code](#reading-code) are on in this installation;
+- the newest releases from [CHANGELOG.md](CHANGELOG.md), or one release when the agent names its version.
+
+A result has at most 12,000 characters and says what it leaves out. The server reads both files once, when it starts, from the folder it runs in. So the agent tells of the release that runs and not of a newer one on GitHub, and it is told nothing of what stands under `Unreleased`. When one of the files cannot be read, the server starts all the same, the log says so, and the tool answers with a sentence that says it.
+
+The tool is there without commands too, but not in development mode. It takes no path and reads nothing of others, so a chat that uses it does not count as one that has [read code](#which-commands-wait). A chat that began before this tool was there has it at its next message. The sentence about it in the agent's instructions reaches that chat only after it was [compacted](#compacting) or cleared.
+
 ### Running commands
 
-The tool `Bash` runs a command. Without the tools for [reading code](#reading-code) it is the agent's only tool. A command runs in the work folder: the folder `work` beside the config folder, so `/var/lib/gengar/work` on praho. When the server starts without `CREDENTIALS_DIRECTORY` or without that folder, the agent has no tool. In development mode no command runs.
+The tool `Bash` runs a command. A command runs in the work folder: the folder `work` beside the config folder, so `/var/lib/gengar/work` on praho. When the server starts without `CREDENTIALS_DIRECTORY` or without that folder, the agent runs no command. In development mode no command runs.
 
 Before each command the server decides whether it runs, is refused or [waits for the user](#which-commands-wait). It leaves the others to the auto mode of the Agent SDK, which lets some run at once, such as `ls`, and checks the rest with a model call. That check is paid, and its cost is part of the reply's cost. When it says no, the command does not run and does not wait for the user either.
 
@@ -113,7 +125,7 @@ The agent can read the GitHub repos of your personal and your work account. It a
 
 A path that is missing or not absolute stops the start with the setting's name. The server's user has to be in the code helper's group, or it can neither ask nor read a copy. When the agent has no [commands](#running-commands), it reads no code either, and the start says so in the log. In development mode both settings do nothing.
 
-The agent then has thirteen tools beside `Bash`. In the [steps](#steps) their names begin with `mcp__code__`:
+The agent then has thirteen more tools. In the [steps](#steps) their names begin with `mcp__code__`:
 
 | Tool | What it gives |
 |---|---|

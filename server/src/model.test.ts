@@ -703,6 +703,81 @@ test.each([
   expect(code.server).not.toHaveBeenCalled();
 });
 
+/** A toy tool that tells of Gengar itself. */
+function toyAbout() {
+  const server = vi.fn(() => createSdkMcpServer({ name: 'gengar' }));
+  return { server, toolNames: ['mcp__gengar__about'] };
+}
+
+test.each([
+  { name: 'without commands', settings: {} },
+  { name: 'with commands', settings: { commands } },
+  { name: 'with commands and code', settings: { commands, code: toyCode() } },
+])('the tool about Gengar: $name it is added, and every other option stays', ({ settings }) => {
+  const about = toyAbout();
+  const abortController = new AbortController();
+  const call = callWith({ commandGate: gateWith() });
+  const without = agentOptions({ ...agentSettings, ...settings }, call, abortController);
+  const withAbout = agentOptions({ ...agentSettings, ...settings, about }, call, abortController);
+  // Strict, so an option that loosens the check cannot be there unnoticed.
+  expect(withAbout).toStrictEqual({
+    ...without,
+    systemPrompt: { type: 'custom', prompt: expect.any(String), snapshot: true },
+    hooks: { PreToolUse: [{ hooks: [expect.any(Function)], onFailure: 'block', timeout: 15 }] },
+    canUseTool: expect.any(Function),
+    mcpServers: {
+      ...('code' in settings && { code: expect.anything() }),
+      gengar: about.server.mock.results[0]?.value,
+    },
+  });
+  expect(promptOf(withAbout).startsWith(`${promptOf(without)} `)).toBe(true);
+  expect(promptOf(withAbout)).toContain('mcp__gengar__about');
+  expect(promptOf(withAbout)).not.toMatch(/\d+\.\d+\.\d+/);
+});
+
+test('the tool about Gengar: a side call has none', () => {
+  const about = toyAbout();
+  const call = callWith({ sideCallInstructions: 'Name the chat.' });
+  const abortController = new AbortController();
+  expect(agentOptions({ ...agentSettings, commands, about }, call, abortController)).toStrictEqual(
+    agentOptions(agentSettings, call, abortController),
+  );
+  expect(about.server).not.toHaveBeenCalled();
+});
+
+test('which tools run: the one about Gengar at once, without a mark that code was read', async () => {
+  const gate = gateWith();
+  const settings = { ...agentSettings, commands, code: toyCode(), about: toyAbout() };
+  const options = agentOptions(settings, callWith({ commandGate: gate }), new AbortController());
+  const allowed = {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'allow',
+    },
+  };
+  expect(await hookAnswerFrom(options, 'mcp__gengar__about')).toEqual(allowed);
+  expect(gate.noteCodeRead).not.toHaveBeenCalled();
+  expect(gate.before).not.toHaveBeenCalled();
+
+  for (const name of ['mcp__gengar__about2', 'mcp__gengar__', 'mcp__other__about', 'about']) {
+    expect(await hookAnswerFrom(options, name)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'deny' },
+    });
+  }
+});
+
+test('without commands: the tool about Gengar runs, and a command does not', async () => {
+  const settings = { ...agentSettings, about: toyAbout() };
+  const options = agentOptions(settings, callWith(), new AbortController());
+  expect(options.tools).toEqual([]);
+  expect(await hookAnswerFrom(options, 'mcp__gengar__about')).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'allow' },
+  });
+  expect(await hookAnswerFrom(options, 'Bash')).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny' },
+  });
+});
+
 test('which tools run: a named code tool, once its mark is stored', async () => {
   const stored = Promise.withResolvers<void>();
   const gate = gateWith({ noteCodeRead: vi.fn(() => stored.promise) });
