@@ -15,6 +15,7 @@ helper_user=gengar-code
 helper_state_directory=/var/lib/gengar-code
 copies_directory=/var/lib/gengar-code-copies
 login_directory=/etc/gengar-code
+live_branches_file=$login_directory/live-branches
 helper_socket=/run/gengar-code/helper.sock
 helper_restart_marker=$install_directory/helper-restart-needed
 helper_unit_file=/etc/systemd/system/gengar-code.service

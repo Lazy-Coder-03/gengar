@@ -18,10 +18,13 @@ TimeoutStopSec=30
 
 Environment=GENGAR_CODE_LISTEN_PATH=/run/gengar-code/helper.sock
 Environment=GENGAR_CODE_STATE_DIRECTORY=/var/lib/gengar-code
+# No part of this path may be a link, or the server refuses to read a copy.
 Environment=GENGAR_CODE_COPIES_DIRECTORY=/var/lib/gengar-code-copies
-# systemd sets CREDENTIALS_DIRECTORY to the folder that holds these two.
+# systemd sets CREDENTIALS_DIRECTORY to the folder that holds these three, and refuses the start when
+# one is missing.
 LoadCredential=login-personal:/etc/gengar-code/login-personal
 LoadCredential=login-work:/etc/gengar-code/login-work
+LoadCredential=live-branches:/etc/gengar-code/live-branches
 # Each of these can send the logins elsewhere, trust another server or write them to the log.
 UnsetEnvironment=NODE_OPTIONS NODE_USE_ENV_PROXY NODE_TLS_REJECT_UNAUTHORIZED NODE_EXTRA_CA_CERTS NODE_DEBUG
 
