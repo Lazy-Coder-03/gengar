@@ -100,6 +100,40 @@ describe('password', () => {
     ]);
   });
 
+  test('is found when it is set, or will be', () => {
+    expectKind('password', [
+      'Set the wifi password to rosegarden',
+      'Changed the password to rosegarden',
+      'Changed the password for the guests to rosegarden',
+      'Reset the password to rosegarden',
+      'Updates the password to rosegarden each May',
+      'The password is now set as rosegarden',
+      'The password will be rosegarden',
+      'The password must be rosegarden',
+      'The password should be rosegarden',
+      'The password has been rosegarden since May',
+    ]);
+  });
+
+  test('is found after what is said of its length, and in the next clause', () => {
+    expectKind('password', [
+      'The password: at least rosegarden',
+      'The password is 12 characters and is rosegarden',
+      'The password is long, and it is rosegarden',
+      'The password is long but it’s rosegarden',
+      'The password is long and ends in 482193',
+    ]);
+  });
+
+  test('is found as a plain word in front of "is my password"', () => {
+    expectKind('password', [
+      'rosegarden is my password',
+      '"rosegarden" is the wifi password',
+      'Uses rosegarden as the password',
+      'The pw is rosegarden',
+    ]);
+  });
+
   test('is found when a policy word comes later', () => {
     expectKind('password', [
       'The password for the manager is rosegarden',
@@ -133,6 +167,26 @@ describe('password', () => {
 });
 
 describe('key', () => {
+  test('is found beside its word, before a colon, an equals sign or "is"', () => {
+    expectKind('key', [
+      'api key: gardenlamp12',
+      'The API key is rosegarden',
+      'secret key = rosegarden',
+      'private key: rosegarden',
+      'access token: rosegarden',
+      'token = lamp12garden',
+      'secret: rosegarden',
+      'The seed phrase is rose garden lamp',
+      'recovery phrase: rose garden lamp',
+    ]);
+    expectKind(undefined, [
+      'The secret of good tea is patience',
+      'Pays with a token at the metro',
+      'Rotates the api key every month',
+      'Her secretary is Mira',
+    ]);
+  });
+
   test.each([
     'ghp_',
     'gho_',
@@ -207,6 +261,12 @@ describe('code', () => {
     'security code',
     'verification code',
     'login code',
+    '2FA code',
+    'auth code',
+    'authentication code',
+    'recovery code',
+    'backup codes',
+    'reset code',
     'access code',
     'door code',
     'gate code',
@@ -252,14 +312,12 @@ describe('code', () => {
     'সিভিভি',
     'সিভিসি',
     'নিরাপত্তা কোড',
-  ])('of a card has 3 to 4 digits beside %s', (word) => {
+  ])('of a card has 3 to 8 digits beside %s', (word) => {
     expect(secretIn(`${word} 482`)).toBe('code');
     expect(secretIn(`4 8 2 1 is the ${word}`)).toBe('code');
+    expect(secretIn(`${word} 48219365`)).toBe('code');
     expect(secretIn(`${word} 48`)).toBeUndefined();
-  });
-
-  test('of a card has at most 4 digits', () => {
-    expectKind(undefined, ['CVV 48219']);
+    expect(secretIn(`${word} 482193651`)).toBeUndefined();
   });
 
   test('is found next to another number, and when it looks like a year', () => {
@@ -297,6 +355,17 @@ describe('card', () => {
       'Went to Puri in 2011/2012/2013/2028',
       'Pays 1000,1500,1800',
     ]);
+  });
+
+  test('a price range or a list that together could be a card number stays refused', () => {
+    expectKind('long_number', [
+      'Budget is 1500000 - 2000000 rupees',
+      'Prices were 1200 1300 1400 1500',
+    ]);
+  });
+
+  test('is found beside a date', () => {
+    expectKind('card', [`${CARD} 2026-12-28`, `28/12/2026 ${CARD}`]);
   });
 
   test('any 13 or more digits in a row are refused without a check digit', () => {
@@ -480,6 +549,10 @@ describe('let through', () => {
       'The PIN changed on 2026-12-28',
       'Born on 28-12-1987, and has had the PIN since',
       'The passport ends on 12.04.2031',
+      'Meeting 28.12.2026 10.30 - 12.30',
+      'The trip is 28.12.2026-05.01.2027',
+      'The PIN was changed on 12/03/2026',
+      'The PIN was changed on 12/28/2026',
       'Moved to Kolkata in 2019',
       'Went to Puri in 2019 2020 2021 2022',
       'Went to Puri in 2019 2021 2022',
@@ -523,8 +596,51 @@ describe('let through', () => {
     ]);
   });
 
+  test('common sentences on the rules for passwords, in three languages', () => {
+    expectKind(undefined, [
+      'Passwords rotate every 90 days',
+      'Office passwords are rotated every quarter',
+      'Password expiry is 90 days',
+      'Our password requirements are strict',
+      'Password reuse is forbidden at work',
+      'Password sharing is forbidden',
+      'Password rotation is due in May',
+      'Password: at least 12 characters',
+      'The password is 12 characters long',
+      'The password must be at least 12 characters',
+      'The password should not be shared',
+      'Forgot the wifi password yesterday',
+      'पासवर्ड कम से कम 12 अक्षर का होना चाहिए',
+      'पासवर्ड में 12 अक्षर होने चाहिए',
+      'पासवर्ड किसी को नहीं देता',
+      'পাসওয়ার্ড কমপক্ষে ১২ অক্ষরের হতে হবে',
+      'পাসওয়ার্ড কাউকে দেয় না',
+      'password kam se kam 12 akshar ka hona chahiye',
+      'password har 90 din mein badalna padta hai',
+      'password kompokkhe 12 okkhorer hote hobe',
+    ]);
+  });
+
+  test('sentences with a word in front of "password" that is none', () => {
+    expectKind(undefined, [
+      'This is my password manager',
+      'Bitwarden is my password manager',
+      'This is the wifi password for guests',
+      'What is the password',
+      'Mira is asking for the password',
+      'Never write the password down',
+      'Uses the same password everywhere',
+      'Changes the password to stay safe',
+      'Has to change the password to something longer',
+      'Change the password as soon as possible',
+    ]);
+  });
+
   test('names, paths and addresses that are long', () => {
     expectKind(undefined, [
+      'Runs claude-opus-4-5-20251101 at home',
+      'Writes garden-notes-2026-12-28-1030',
+      'Writes notes/2026-12-28-10-30-garden',
       'Uses multilingual-e5-small-model for meaning',
       'Uses garden3-lamp-next-80b-notes for meaning',
       'Works in server/src/gardenNotes/2026-12-28-notes',
@@ -586,6 +702,14 @@ describe('a text of 100,000 characters is answered in under a second', () => {
     ['failing Aadhaar numbers', `${NO_AADHAAR}, `],
     ['short passport numbers', 'passport 00012, '],
     ['marks', '\u0336'],
+    ['marks that change places', '\u0301\u0316\u0327\u0345'],
+    ['such marks with unseen characters between', '\u0301\u200b\u0316\u200b\u0327\u200b'],
+    ['letters with such marks', 'a\u0301\u0316\u0327\u0345\u0301\u0316'],
+    ['letters that come apart', '\ufdfa'],
+    ['words set as a password', 'set the password to a '],
+    ['key words', 'token is a '],
+    ['dates with slashes', '1/1/2026 '],
+    ['counts of characters', 'password at least 12 '],
     ['zero-width characters', '\u200b'],
     ['Bengali digits', '৭'],
     ['spaces', ' '],

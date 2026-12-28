@@ -25,39 +25,38 @@ const DIGIT_RUN = new RegExp(String.raw`\d(?:${GAP}*\d)*`, 'gu');
 const GROUPS_OF_FOUR = /(?<!\d)\d{4}([^\p{L}\d\s])\d{4}\1\d{4}(?:\1\d{1,7})?(?!\d)/gu;
 
 const YEAR = String.raw`(?:19|20)\d\d`;
-const MONTH = '(?:0?[1-9]|1[0-2])';
-const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
-const DATE_GAP = String.raw`[\p{Pd}.]`;
-const DATE = `(?:${YEAR}${DATE_GAP}${MONTH}${DATE_GAP}${DAY}|${DAY}${DATE_GAP}${MONTH}${DATE_GAP}${YEAR})`;
-const ONLY_DATES = new RegExp(`^${DATE}(?:${GAP}+${DATE})*$`, 'u');
-const ONLY_DATES_AND_YEARS = new RegExp(
-  `^(?:${DATE}|${YEAR})(?:${GAP}+(?:${DATE}|${YEAR}))*$`,
-  'u',
+const DAY_OR_MONTH = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
+const DATE_GAP = String.raw`[\p{Pd}./]`;
+const DATE = `(?:${YEAR}${DATE_GAP}${DAY_OR_MONTH}${DATE_GAP}${DAY_OR_MONTH}|${DAY_OR_MONTH}${DATE_GAP}${DAY_OR_MONTH}${DATE_GAP}${YEAR})`;
+// A date or two with a dash between. One that touches more digits may be a piece of a longer number.
+const DATES = new RegExp(
+  String.raw`(?<![\d\p{Pd}./])${DATE}(?:\p{Pd}${DATE})?(?![\p{Pd}./]?\d)`,
+  'gu',
 );
-// A longer run is no list of dates a person writes, and matching one could take long.
-const LONGEST_DATES = 60;
 
 // How far a word may stand from the number it explains: about ten words.
 const BESIDE_CHARACTERS = 60;
 
+// The 2 of "2FA" can belong to a number in front of it, as in "482193 2FA code".
 const CODE_WORDS = anyWord([
   'otp',
   'one[ -]time (?:pass)?code',
   '[mt]?pin',
   'pin ?code',
   'passcode',
-  '(?:security|verification|login|access|secret|door|gate|alarm|gupt|gopon|satyapan|jachai) code',
+  '(?:verification|2?fa|auth|authentication|login|access|secret|recovery|backup|reset) code',
+  '(?:door|gate|alarm|gupt|gopon|satyapan|jachai) code',
   'ओटीपी',
   'पिन',
   'पिन ?कोड',
-  '(?:सत्यापन|गुप्त|सुरक्षा) कोड',
+  '(?:सत्यापन|गुप्त) कोड',
   'ওটিপি',
   'পিন',
   'পিন ?কোড',
-  '(?:যাচাই|যাচাইকরণ|গোপন|নিরাপত্তা) কোড',
+  '(?:যাচাই|যাচাইকরণ|গোপন) কোড',
 ]);
 
-// "security code" is in both lists, because a one-time code is called that too.
+// These have 3 digits as well. A one-time code of up to 8 is also called a security code.
 const CARD_CODE_WORDS = anyWord([
   'cvv',
   'cvc',
@@ -107,14 +106,18 @@ const PASSPORT_WORDS = anyWord(['pa[as]?sports?', 'पासपोर्ट', '�
 // letters after a word are its endings, as in "passwords" and "পাসওয়ার্ডটা".
 const PASSWORD_WORD = new RegExp(
   plainText(
-    String.raw`(?:pass ?wor?d(?!less)|paa?swor?d|pasward|passcode|pass ?phrase|passwd|pwd|gupt ?shabd|gopon ?sh?onket|पासवर्ड|पासकोड|कूट ?शब्द|गुप्त ?शब्द|পাসওয়ার্ড|পাসকোড|গোপন ?শব্দ|গোপন ?সংকেত)[\p{L}\p{M}]*|(?<![\p{L}\p{M}])pass(?= ?[:=])`,
+    String.raw`(?:pass ?wor?d(?!less)|paa?swor?d|pasward|passcode|pass ?phrase|passwd|pwd|gupt ?shabd|gopon ?sh?onket|पासवर्ड|पासकोड|कूट ?शब्द|गुप्त ?शब्द|পাসওয়ার্ড|পাসকোড|গোপন ?শব্দ|গোপন ?সংকেত)[\p{L}\p{M}]*|(?<![\p{L}\p{M}])(?:pw(?![\p{L}\p{M}])|pass(?= ?[:=]))`,
   ),
   'giu',
 );
 
+// In other places these are everyday words, as in "the secret of good tea".
+const KEY_WORD =
+  /(?<![\p{L}\p{M}])(?:(?:api|private) ?key|secret(?: ?key)?|token|(?:seed|recovery) phrase)(?= ?[:=]| is )/giu;
+
 // Words that lead from the password word to the password itself.
 const JOINING_WORDS = wordSet(
-  `is was are changed_to set_to reset_to updated_to
+  `is was are be been as changed_to set_to reset_to updated_to
    hai hain tha ka ki ke ta ti holo hol hochhe hocche chhilo
    है हैं था का की के হল হলো হচ্ছে ছিল টা টি`,
 );
@@ -129,7 +132,8 @@ const FILLER_WORDS = wordSet(
 // Right after the password word, one of these makes the sentence one about passwords in general.
 const POLICY_WORDS = wordSet(
   `policy policies manager managers rule rules length strength hygiene hash hashes hashing
-   protection protected authentication niti niyam नीति नियम मैनेजर নীতি নিয়ম ম্যানেজার`,
+   protection protected authentication
+   requirement requirements expiry rotation reuse sharing niti niyam नीति नियम मैनेजर নীতি নিয়ম ম্যানেজার`,
 );
 
 // A new part of the sentence begins, so a later "is" speaks of something else.
@@ -137,25 +141,39 @@ const CLAUSE_WORDS = wordSet(`and or but because so aur lekin ebong ar kintu औ
 
 // Words that can follow "password" or "password is" in a sentence that gives none.
 const ORDINARY_WORDS = wordSet(
-  `this that these those his her their your one ones he she they we you i
+  `this that these what which where who those his her their your one ones he she they we you i
    for of on in at to from with without by as than when if after before every each until since
-   not never no too very more less must should can will would may might
+   yesterday today tomorrow soon possible well get down everywhere
+   not never no too very more less must should can will would may might contain
    isn't wasn't aren't doesn't don't didn't can't cannot won't shouldn't mustn't
-   be been being has have had need needs do does did
+   being has have had need needs do does did
    long short strong weak safe unsafe important required needed same different unique new old
    wrong hard easy missing empty due
    reset resets change changes login logins field form page prompt
    kept stored saved written shared changed set updated forgotten lost expired managed
+   rotate rotates rotated reused remembered forbidden stay something longer shorter
    generated asked expire expires
    bhool bhul bhule yaad mone badal badalna badalta bodlate bodlay dite zaroori joruri rakhna rakhte
    lamba hona hote nahi na kabhi kokhono
-   भूल याद बदल बदलना बदलता ज़रूरी जरूरी रखना लंबा मज़बूत होना नहीं कभी हर
-   ভুলে মনে বদলাতে বদলায় জরুরি রাখতে লম্বা শক্ত হতে না কখনও প্রতি`,
+   mein har proti kisi kauke
+   भूल याद बदल बदलना बदलता ज़रूरी जरूरी रखना लंबा मज़बूत होना नहीं कभी हर में किसी
+   ভুলে মনে বদলাতে বদলায় জরুরি রাখতে লম্বা শক্ত হতে না কখনও প্রতি কাউকে`,
 );
 
 // A colon between two digits is part of a time, and one before two slashes is part of an address.
 const SEPARATOR = /(?:(?<!\d)[:=\u2236\ua789]|[:=\u2236\ua789](?!\d))(?!\/\/)\s*\S/u;
-const JOINING_SIGN = /\s\p{Pd}+\s|\p{Pd}>|→|["“‘(]/gu;
+// A sign or some words that point at the password as "is" does.
+const JOINING_SIGN =
+  /\s\p{Pd}+\s|\p{Pd}>|→|["“‘(]|,? (?:and|but) (?:it['’]s|(?:it )?(?:is|was))(?!\p{L})/giu;
+// "Set the wifi password to ...", where another "to" only begins a purpose.
+const CHANGE_WORD = /(?<!\p{L})(?:sets?|setting|reset\p{L}*|chang\p{L}*|updat\p{L}*)(?!\p{L})/iu;
+// A count says how long a password is, not what it is.
+const LENGTH_OR_AGE = new RegExp(
+  plainText(
+    String.raw`(?:(?:at least|minimum|kam se kam|kompokkhe|कम से कम|কমপক্ষে) )?(?<!\d)\d{1,3} (?:characters?|letters|days|months|akshar|okkhor|din|अक्षर|दिन|অক্ষর|দিন)[\p{L}\p{M}]*`,
+  ),
+  'giu',
+);
 // The bounds keep a text of many addresses from being read once for each. Digits up to a slash are a
 // port.
 const LOGIN_IN_ADDRESS = /:\/\/[^\s/:@]{0,100}:(?!\d+\/)[^\s@]{1,200}@[^\s@]/u;
@@ -163,7 +181,7 @@ const LOGIN_IN_ADDRESS = /:\/\/[^\s/:@]{0,100}:(?!\d+\/)[^\s@]{1,200}@[^\s@]/u;
 const SENTENCE_END = /[.!?।;](?:\s|$)/u;
 const WORD_OF_SENTENCE =
   /(?:changed|set|reset|updated) to(?!\p{L})|[^\s:=,;"'“”‘’()[\]<>.\p{Pd}]+(?:['’]\p{L}+)?/giu;
-const WORD_NAMED_AS_PASSWORD = /(\S+) (?:is|was|as) (?:\S+ ){0,3}$/iu;
+const WORD_NAMED_AS_PASSWORD = /(\S+) (?:is|was|as) (?:my|the|our|your|his|her|their) (?:\S+ )?$/iu;
 
 const KEY_PREFIXES =
   /(?<![A-Za-z0-9])(?:(?:gh[pousr]|github_pat|hf|npm|whsec|[spr]k_(?:live|test))_[A-Za-z0-9]{16}|(?:sk-|glpat-|xox[a-z]-|xapp-|ya29\.|SG\.)[A-Za-z0-9_-]{16}|A[KS]IA[A-Z0-9]{16})/;
@@ -174,7 +192,7 @@ const JSON_WEB_TOKEN = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5}
 const LONG_TOKEN = /[A-Za-z0-9_+/-]{20,}/g;
 const TOKEN_JOINT = /[-_+/]+|(?<=[a-z])(?=[A-Z])/;
 // A part of a file path, a web address, a branch or a model's name such as "garden3-notes-v2-2026".
-const PART_OF_A_NAME = /^(?:[A-Z]?[a-z]*|[a-z]{2,12}\d{1,2}|\d{1,8}|[a-z0-9]{1,3})$/;
+const PART_OF_A_NAME = /^(?:[A-Z]?[a-z]*|[a-z]{2,12}\d{1,2}|\d+|[a-z0-9]{1,3})$/;
 
 // Spaced out, a PAN counts in capitals only: "since 2024 a" has the same shape.
 const PAN = new RegExp(
@@ -190,22 +208,27 @@ const IBAN_UNDIVIDED = /(?<![A-Z0-9])[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?![A-Z0-9])/gi
 const SHORTEST_IBAN = 15;
 
 export function secretIn(text: string): SecretKind | undefined {
-  const plain = plainText(text);
-  const joined = joinedNumbers(plain);
+  const plain = plainText(text).replace(DATES, ' date ');
+  const joined = plain.replace(DIGIT_RUN, digitsOf);
 
   if (holdsIban(plain)) return 'bank';
   if (holdsKey(plain) || holdsKey(joined)) return 'key';
   if (PAN.test(joined)) return 'id';
-  if (holdsPassword(joined)) return 'password';
+  if (LOGIN_IN_ADDRESS.test(joined) || namesSecret(PASSWORD_WORD, joined)) return 'password';
+  if (namesSecret(KEY_WORD, joined)) return 'key';
   return secretNumberIn(plain);
 }
 
 function plainText(text: string): string {
-  return text
-    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
-    .normalize('NFKC')
-    .replace(/[\s\p{Cc}\u2800]+/gu, ' ')
-    .replace(/(?!\d)\p{Nd}/gu, plainDigit);
+  return (
+    text
+      .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
+      // Putting a long run of marks in order takes time that grows with the square of its length.
+      .replace(/(\p{M}{4})\p{M}+/gu, '$1')
+      .normalize('NFKC')
+      .replace(/[\s\p{Cc}\u2800]+/gu, ' ')
+      .replace(/(?!\d)\p{Nd}/gu, plainDigit)
+  );
 }
 
 // Unicode keeps the ten digits of every script side by side, from zero to nine.
@@ -229,14 +252,6 @@ function wordSet(words: string): Set<string> {
   return new Set(separate.map((word) => word.replace('_', ' ')));
 }
 
-function isOnly(pattern: RegExp, run: string): boolean {
-  return run.length <= LONGEST_DATES && pattern.test(run);
-}
-
-function joinedNumbers(plain: string): string {
-  return plain.replace(DIGIT_RUN, (run) => (isOnly(ONLY_DATES, run) ? run : digitsOf(run)));
-}
-
 function digitsOf(run: string): string {
   return run.replace(/\D/gu, '');
 }
@@ -244,7 +259,6 @@ function digitsOf(run: string): string {
 function secretNumberIn(plain: string): SecretKind | undefined {
   for (const match of plain.matchAll(DIGIT_RUN)) {
     const run = match[0];
-    if (isOnly(ONLY_DATES, run)) continue;
     const end = match.index + run.length;
     const before = plain.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
     const after = plain.slice(end, end + BESIDE_CHARACTERS);
@@ -268,11 +282,12 @@ function kindByCheckDigit(groups: string): SecretKind | undefined {
 function kindOfNumber(run: string, before: string, after: string): SecretKind | undefined {
   const digits = digitsOf(run);
   const isBeside = (words: RegExp) => words.test(before) || words.test(after);
-  const isListOfYears = isOnly(ONLY_DATES_AND_YEARS, run);
+  const isListOfYears = run.split(/\D+/u).every(isYear);
 
   if (digits.length >= 13 && !isListOfYears) {
     if (digits.length <= 19 && passesLuhn(digits)) return 'card';
-    return isBeside(BANK_WORDS) && digits.length <= 18 ? 'bank' : 'long_number';
+    if (isBeside(BANK_WORDS) && digits.length <= 18) return 'bank';
+    return 'long_number';
   }
   if (digits.length === 12 && !isListOfYears) {
     if (isBeside(AADHAAR_WORDS)) return 'id';
@@ -282,7 +297,7 @@ function kindOfNumber(run: string, before: string, after: string): SecretKind | 
   if (hasNumberOf(run, 9, 9) && isBeside(SOCIAL_SECURITY_WORDS)) return 'id';
   if (hasNumberOf(run, 6, 9) && isBeside(PASSPORT_WORDS)) return 'id';
   if (hasNumberOf(run, 9, 18) && isBeside(BANK_WORDS)) return 'bank';
-  if (hasNumberOf(run, 3, 4) && isBeside(CARD_CODE_WORDS)) return 'code';
+  if (hasNumberOf(run, 3, 8) && isBeside(CARD_CODE_WORDS)) return 'code';
   if (hasNumberOf(run, 4, 8) && isBeside(CODE_WORDS)) return 'code';
   return undefined;
 }
@@ -373,49 +388,53 @@ function isMixedToken(token: string): boolean {
   return !token.split(TOKEN_JOINT).every((part) => PART_OF_A_NAME.test(part));
 }
 
-function holdsPassword(joined: string): boolean {
-  if (LOGIN_IN_ADDRESS.test(joined)) return true;
-  for (const match of joined.matchAll(PASSWORD_WORD)) {
+function namesSecret(secretWord: RegExp, joined: string): boolean {
+  for (const match of joined.matchAll(secretWord)) {
     const end = match.index + match[0].length;
     const before = joined.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
     const after = joined.slice(end, end + BESIDE_CHARACTERS);
-    const named = WORD_NAMED_AS_PASSWORD.exec(before)?.[1];
-    if (named && (looksMadeUp(named) || isPlainNumber(named))) return true;
-    if (givesPassword(after)) return true;
+    if (givesSecret(before, after)) return true;
   }
   return false;
 }
 
-function givesPassword(after: string): boolean {
+function givesSecret(before: string, after: string): boolean {
+  const named = wordsOf(WORD_NAMED_AS_PASSWORD.exec(before)?.[1] ?? '').at(-1);
   if (wordsOf(after).some(looksMadeUp)) return true;
+  if (named && (looksMadeUp(named) || isPlainNumber(named))) return true;
 
-  const sentence = after.split(SENTENCE_END, 1)[0] ?? '';
-  const words = wordsOf(sentence.replace(JOINING_SIGN, ' is '));
+  const sentence = (after.split(SENTENCE_END, 1)[0] ?? '')
+    .replace(LENGTH_OR_AGE, '')
+    .replace(JOINING_SIGN, ' is ')
+    .replace(/ to (?=\S)/gu, CHANGE_WORD.test(before) ? ' is ' : ' to ');
+  const words = wordsOf(sentence);
   const firstOther = words.find((word) => !JOINING_WORDS.has(word) && !FILLER_WORDS.has(word));
   if (firstOther && POLICY_WORDS.has(firstOther)) return false;
-  return SEPARATOR.test(sentence) || namesPassword(words);
+  if (named && canBeSecret(named)) return true;
+  return SEPARATOR.test(sentence) || givesSecretNext(words);
 }
 
-function namesPassword(words: string[]): boolean {
-  let passwordIsNext = true;
-  let canJoin = true;
+function givesSecretNext(words: string[]): boolean {
+  if (words.some(isPlainNumber)) return true;
+
+  let secretIsNext = true;
   for (const [place, word] of words.entries()) {
+    // "The password and the user name are ..." still gives the password.
+    if (CLAUSE_WORDS.has(word) && place > 0) return false;
     if (FILLER_WORDS.has(word)) continue;
     if (JOINING_WORDS.has(word)) {
-      passwordIsNext ||= canJoin;
+      secretIsNext = true;
       continue;
     }
-    if (isPlainNumber(word)) return true;
-    if (CLAUSE_WORDS.has(word)) {
-      // "The password and the user name are ..." still gives the password.
-      canJoin = place === 0;
-      passwordIsNext = false;
-      continue;
-    }
-    if (passwordIsNext && !ORDINARY_WORDS.has(word)) return true;
-    passwordIsNext = false;
+    if (secretIsNext && canBeSecret(word)) return true;
+    secretIsNext = false;
   }
   return false;
+}
+
+function canBeSecret(word: string): boolean {
+  const everydayWords = [JOINING_WORDS, FILLER_WORDS, POLICY_WORDS, CLAUSE_WORDS, ORDINARY_WORDS];
+  return !everydayWords.some((words) => words.has(word));
 }
 
 function wordsOf(text: string): string[] {
