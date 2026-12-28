@@ -31,7 +31,7 @@ everything outside the markers.
 - `playwright.config.ts` — how the browser tests start the server and which screen sizes they use
 - `prd.md` — what the project is and is not
 - `progress.md` — milestones and the log of sessions and runs
-- `scripts/` — the script that starts and stops the development database
+- `scripts/` — the script that starts and stops the development database, and the one that compares the token estimate of the memory with the API's own count
 - `server/` — the Fastify server: chat store, replies, routes, login and the Agent SDK model
 - `tsconfig.base.json` — TypeScript options shared by the workspaces
 - `vitest.config.ts` — the Vitest projects that run the tests
