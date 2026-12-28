@@ -1,5 +1,6 @@
 import {
   type ClipboardEvent,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -179,7 +180,12 @@ export function Ledge(props: LedgeProps) {
             Message
           </label>
           <div ref={scroll.area} className="ledge-words" onScroll={scroll.noteView}>
-            {files && <div ref={scroll.rows}>{files.rows}</div>}
+            {files && (
+              // biome-ignore lint/a11y/noStaticElementInteractions: it only follows the focus
+              <div ref={scroll.rows} onFocus={scroll.showFocused}>
+                {files.rows}
+              </div>
+            )}
             {/* Directly before the field, where a swipe back from the field finds it. */}
             {commandList?.element}
             {/* The copy of the text behind the field is what makes the field grow with it, and with
@@ -246,6 +252,7 @@ type SharedScrollParts = {
  *
  * - After files were added the area stands at its end, or at the newest row where a long text leaves
  *   that no room. The next letter brings the browser back to the caret.
+ * - An owner who goes to a row by keyboard while others still grow stays at it.
  * - An owner in the middle of a long text stays there when rows grow or go.
  * - The row of a file that failed comes into view, but not while the owner writes, unless the file
  *   was refused at once.
@@ -285,6 +292,14 @@ function useSharedScroll({ chatKey, chosen, text, takesFiles, field }: SharedScr
       }, ROWS_MOVE_MILLISECONDS);
     },
     [noteView],
+  );
+
+  const showFocused = useCallback(
+    ({ target }: FocusEvent) => {
+      const [scrolled, row] = [area.current, target.closest('li')];
+      if (show.current && scrolled && row) showWhileRowsGrow(() => scrollToRow(scrolled, row));
+    },
+    [showWhileRowsGrow],
   );
 
   useLayoutEffect(() => {
@@ -335,7 +350,7 @@ function useSharedScroll({ chatKey, chosen, text, takesFiles, field }: SharedScr
     }
   }, [chatKey, chosen, text, field, noteView, showWhileRowsGrow]);
 
-  return { isShared, area, rows, noteView };
+  return { isShared, area, rows, noteView, showFocused };
 }
 
 type View = { wordsAbove: number; isAtEnd: boolean };
