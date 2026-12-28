@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './database.ts';
+import { isUsableVector } from './meaning-client.ts';
 import type { Embedder, Memory, MemoryKind, MemorySearch } from './memory.ts';
 import { memoryLine } from './memory.ts';
 import type { MatchLimits } from './memory-match-limits.ts';
@@ -32,12 +33,11 @@ const LONGEST_WORD = 20;
 // A stored word over twice as long shares less than half with any of them.
 const LONGEST_LIKE_WORD = 2 * LONGEST_WORD;
 
-// The caller waits 5 seconds in all, and the meaning model may take 3 of them.
+// The caller waits 5 seconds in all, and the meaning model may take 3.5 of them.
 const QUERY_LIMIT_MILLISECONDS = 1_500;
 // How many of the closest rows the index looks at, the most that it can. A row that the session holds,
 // and one that was replaced since the last vacuum, is passed over only afterwards.
 const INDEX_ROWS = 1_000;
-const VECTOR_NUMBERS = 384;
 
 const SUBJECT_CHARACTERS = 60;
 // The subjects used most, each of which is compared with the words.
@@ -86,7 +86,8 @@ export function createMemorySearch(
   ): Promise<Candidate[]> {
     const allWords = wordsOf(text);
     const vectors = text.trim() === '' ? undefined : await embedder.embed([text], as);
-    const vector = usableVector(vectors?.[0]);
+    const answered = vectors?.[0];
+    const vector = isUsableVector(answered) ? answered : undefined;
     if (allWords.length === 0 && vector === undefined) return [];
     return inTransaction(pool, async (client) => {
       await setLimits(client);
@@ -188,17 +189,6 @@ function fromBothEnds(words: string[]): string[] {
     if (next !== undefined) ordered.push(next);
   }
   return ordered;
-}
-
-/** Undefined for what Postgres would refuse, and for zeros, which are close to nothing. */
-function usableVector(vector: number[] | undefined): number[] | undefined {
-  if (!Array.isArray(vector) || vector.length !== VECTOR_NUMBERS) return undefined;
-  // Postgres keeps half the digits of a number, and one such as 1e300 is too large for that.
-  const isUsable = vector.every(
-    (number) => typeof number === 'number' && Number.isFinite(Math.fround(number)),
-  );
-  if (!isUsable || vector.every((number) => Math.fround(number) === 0)) return undefined;
-  return vector;
 }
 
 /** Closeness in meaning, or by words for a candidate that cannot be compared by meaning. */
