@@ -118,14 +118,23 @@ test('marks without end are cut all the same, and never inside one', () => {
   }
 });
 
+test('characters that part words without a trace are shown as codes', () => {
+  const text = 'one\rrm x\r\ntwo\u200Bthree\r\r\nfour\r';
+  render(block({ text }));
+  const drawn = 'one[U+000D]rm x\r\ntwo[U+200B]three[U+000D]\r\nfour[U+000D]';
+  expect(textElement().textContent).toBe(drawn);
+  expect(copied(0, drawn.length)).toEqual(['text/plain', text]);
+  expect(copied(3, 15)).toEqual(['text/plain', '\rrm x']);
+});
+
 test('characters that turn the text are shown as codes, and joiners stay', () => {
   render(
     block({
-      text: 'safe \u202Egpj.exe\u202C \u200E\u200F\u061C \u2066\u2069 👩‍👧 a\u200Bb\u200Cc',
+      text: 'safe \u202Egpj.exe\u202C \u200E\u200F\u061C \u2066\u2069 👩‍👧 a\u200Cc',
     }),
   );
   expect(textElement().textContent).toBe(
-    'safe [U+202E]gpj.exe[U+202C] [U+200E][U+200F][U+061C] [U+2066][U+2069] 👩‍👧 a\u200Bb\u200Cc',
+    'safe [U+202E]gpj.exe[U+202C] [U+200E][U+200F][U+061C] [U+2066][U+2069] 👩‍👧 a\u200Cc',
   );
 });
 
