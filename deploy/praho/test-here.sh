@@ -156,7 +156,7 @@ check "there is no socket unit" [ ! -e "$directory/gengar-code.socket" ]
 missing_protections() {
   settings_of "$directory/gengar.service" |
     grep --invert-match --extended-regexp \
-      '^(Description|After|User|Group|WorkingDirectory|Environment|EnvironmentFile|LoadCredential|StateDirectory|MemoryHigh|TasksMax|UMask)=' |
+      '^(Description|After|User|Group|WorkingDirectory|Environment|EnvironmentFile|LoadCredential|StateDirectory|MemoryHigh|TasksMax|LimitFSIZE|UMask)=' |
     grep --invert-match --line-regexp --fixed-strings --file "$unit"
 }
 check "it has every protection of the server's unit" [ -z "$(missing_protections)" ]
