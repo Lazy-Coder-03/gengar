@@ -16,7 +16,7 @@ Everything built so far. The server at home has it once it is updated; an entry 
 - Clear a chat to start afresh, or compact it to go on from a summary. The messages stay on the page (#65, #66, #216).
 - Lines in a reply say in plain words what Gengar did. A press opens a step and shows what went in and what came out (#175, #176, #177).
 - Take a message back into the box after a failed reply, change it and send it again (#233).
-- Text that was not sent is kept for each chat, and a repeated try never sends a message twice (#36, #51).
+- Text that was not sent is kept for each chat. After a lost connection, pressing Send again does not store the message twice (#36, #51). With two new chats at once it still can, in rare cases (#49, #126).
 - A reply too long to format shows as plain text and does not freeze the page (#169).
 
 ### Look
@@ -34,7 +34,7 @@ Everything built so far. The server at home has it once it is updated; an entry 
 
 ### Commands
 
-- Gengar runs commands in a closed room of its own on the server: no network, no key, no sudo, and writing only in its work folder. Needs the update in #256 (#77).
+- Gengar runs commands in a closed room of its own on the server: no network, no key, no sudo, and writing only in its work folder. Needs the update in #256 (#77, #96).
 - A command that deletes, sends mail or touches a protected service waits for you. Its card shows the exact command, says in plain words what it does, and has Deny and Allow (#118, #157, #158, #164).
 - A press on Allow counts only after the button has stood still for a moment, so a tap meant for something else allows nothing (#118, #190).
 - Always allow a command you trust, and take it off the list again (#186, #193, #195).
