@@ -46,8 +46,10 @@ export function useDroppedFiles(add: ((files: File[]) => void) | undefined): boo
       // Between two elements it names the one that is entered.
       if (event.relatedTarget === null) setIsHeldOver(false);
     }
-    // The pointer does not move for the page during a drag, so one that ended unseen is over.
+    // The pointer does not move for the page during a drag, so one that ended unseen is over. The
+    // end is not told either when the dragged element has left the page meanwhile.
     function handleMove() {
+      isFromThisPage = false;
       setIsHeldOver(false);
     }
     function handleDrop(event: DragEvent) {

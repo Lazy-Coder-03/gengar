@@ -579,6 +579,18 @@ test('dragged text and a picture of the page itself stay with the browser', asyn
   expect(drag('dragover', []).isTaken).toBe(true);
 });
 
+test('files can be dropped after a drag whose element left the page', async () => {
+  await openPage('/chats/1');
+  const dragged = document.body.appendChild(document.createElement('a'));
+  act(() => void dragged.dispatchEvent(new Event('dragstart', { bubbles: true })));
+  dragged.remove();
+  act(() => void dragged.dispatchEvent(new Event('dragend', { bubbles: true })));
+  act(() => void document.body.dispatchEvent(new Event('pointermove', { bubbles: true })));
+  drag('drop', ['1.txt']);
+  await settleAll();
+  expect(rows()).toHaveLength(1);
+});
+
 test('what the status line says of files', async () => {
   await openPage('/chats/1');
   await choose('leeks.txt', 'IMG_4212.jpg');
