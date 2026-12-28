@@ -13,6 +13,7 @@ import {
   useState,
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
+import { useDroppedFiles } from './dropped-files.ts';
 import { FilesControl } from './ledge-controls.tsx';
 import type { ChosenFile, LedgePhase, Notice } from './types.ts';
 import './ledge.css';
@@ -134,6 +135,8 @@ export function Ledge(props: LedgeProps) {
     if (!hasCoarsePointer()) field.current?.focus({ preventScroll: true });
   }
 
+  const isDropTarget = useDroppedFiles(files?.isLoaded ? addChosen : undefined);
+
   function pressLedge(event: MouseEvent) {
     const pressed = event.target as Element;
     // A control takes the focus, so a phone's keyboard closes and what it opens has the screen.
@@ -230,6 +233,9 @@ export function Ledge(props: LedgeProps) {
             </button>
           </div>
         </div>
+        {isDropTarget && (
+          <div className="ledge-drop">Drop the files to add them to this message.</div>
+        )}
       </div>
     </form>
   );

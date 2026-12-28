@@ -1,3 +1,4 @@
+import { mkdir, writeFile } from 'node:fs/promises';
 import { type AddressInfo, connect, createServer } from 'node:net';
 import { Transform } from 'node:stream';
 import { crc32 } from 'node:zlib';
@@ -687,6 +688,49 @@ for (const { width, height, textSize, atRest, overFull } of [
     await expect(files(page)).toBeInViewport({ ratio: 1 });
   });
 }
+
+test('a file dropped beside the box is added and the page stays', async ({ page }, testInfo) => {
+  const path = testInfo.outputPath('shopping.txt');
+  await writeFile(path, NOTES);
+  const browser = await page.context().newCDPSession(page);
+  async function drag(type: 'dragEnter' | 'dragOver' | 'dragCancel' | 'drop', dropped = path) {
+    const data = { items: [], files: [dropped], dragOperationsMask: 1 };
+    await browser.send('Input.dispatchDragEvent', { type, x: 200, y: 200, data });
+  }
+  const sentence = page.getByText('Drop the files to add them to this message.');
+
+  await page.goto('/');
+  await expect(files(page)).toBeEnabled();
+  const height = await boxHeight(page);
+  await drag('dragEnter');
+  await drag('dragOver');
+  await expect(sentence).toBeVisible();
+  expect(await boxHeight(page)).toBe(height);
+  // The browser tells the page nothing about this end, and the next move of the mouse does.
+  await drag('dragCancel');
+  await page.mouse.move(210, 210);
+  await expect(sentence).toBeHidden();
+
+  await drag('dragEnter');
+  await drag('dragOver');
+  await drag('drop');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText('shopping');
+  await expect(sentence).toBeHidden();
+  // With a touch screen the keyboard would open over the files.
+  const isTouch = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+  if (isTouch) await expect(field(page)).not.toBeFocused();
+  else await expect(field(page)).toBeFocused();
+
+  const folder = testInfo.outputPath('recipes');
+  await mkdir(folder);
+  await drag('dragEnter', folder);
+  await drag('dragOver', folder);
+  await drag('drop', folder);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(rows(page).last()).toContainText('A folder cannot be sent.');
+  expect(new URL(page.url()).pathname).toBe('/');
+});
 
 test('no request leaves the server’s address', async ({ page, baseURL }) => {
   const addresses: string[] = [];

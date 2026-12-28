@@ -29,6 +29,8 @@ vi.mock('node:fs/promises', { spy: true });
 const SECRET = 'text-outside-the-copy';
 const OUTSIDE = { refusal: 'Only a path inside the copy can be read, without a link.' };
 const GONE = { refusal: 'This copy of the repo is gone; ask the same again.' };
+const PATH_WITH_CODES =
+  'In a path, characters that nobody sees are written as codes such as \\u200b, so it cannot be read by what is given here.';
 const NOT_FOUND = { refusal: 'There is no such file or folder in this copy.' };
 const NOT_READ = { refusal: 'This file or folder could not be read.' };
 const NOT_STARTED = { refusal: 'The search could not be started.' };
@@ -211,7 +213,7 @@ test('lists the files of a folder in the order of their paths', async () => {
   await mkdir(join(folder, 'nothing'));
   expect(await list()).toEqual({
     text: '.hidden\na-b.ts\na/b/c.ts\na/z.ts\nb.ts\nline\\u000abreak\\u0009\\u0085\\u2028.ts',
-    leftOut: '',
+    leftOut: PATH_WITH_CODES,
   });
   expect(await list('a/')).toEqual({ text: 'a/b/c.ts\na/z.ts', leftOut: '' });
   expect(await list('nothing')).toEqual({ text: 'No file was found.', leftOut: '' });
@@ -663,6 +665,26 @@ test('the text of a line forges no other line', async () => {
     text: `a.txt\t1\tneedle${'\\u000d'.repeat(82)}\\u`,
     leftOut: 'A line is cut after 500 characters.',
   });
+});
+
+test('characters that nobody sees are written as codes', async () => {
+  const hidden = 'needle\u{e0068}\u{e0069}\u202e\u200b end';
+  const shown = 'needle\\u{e0068}\\u{e0069}\\u202e\\u200b end';
+  await put(`${hidden}.txt`, `${hidden}\n`);
+  expect(await list()).toEqual({ text: `${shown}.txt`, leftOut: PATH_WITH_CODES });
+  expect(await search('needle')).toEqual({
+    text: `${shown}.txt\t1\t${shown}`,
+    leftOut: PATH_WITH_CODES,
+  });
+  expect(await read(`${hidden}.txt`)).toEqual({ text: `1\t${shown}`, leftOut: '' });
+});
+
+test('emoji of several parts and words that need a joiner stay as they are', async () => {
+  // A family, a warning sign in colour, and a Persian word with a non-joiner.
+  const words = 'needle \u{1f469}\u200d\u{1f467} \u26a0\ufe0f \u0645\u06cc\u200c\u0631\u0648\u0645';
+  await put(`${words}.txt`, `${words}\n`);
+  expect(await list()).toEqual({ text: `${words}.txt`, leftOut: '' });
+  expect(await read(`${words}.txt`)).toEqual({ text: `1\t${words}`, leftOut: '' });
 });
 
 test('the line end of a CRLF file is no part of the text', async () => {

@@ -557,7 +557,12 @@ function quoted(value: unknown): string {
 
 /** A character that a person cannot see on GitHub is shown to the model as a mark. */
 function withUnseenMarked(text: string): string {
-  return text.replace(KEPT_OR_UNSEEN, (_found, kept?: string) => kept ?? UNSEEN_MARK);
+  return replaceUnseen(text, () => UNSEEN_MARK);
+}
+
+/** `replacementFor` gets one or more characters in a row that nobody sees. */
+export function replaceUnseen(text: string, replacementFor: (unseen: string) => string): string {
+  return text.replace(KEPT_OR_UNSEEN, (found, kept?: string) => kept ?? replacementFor(found));
 }
 
 /** Always one line, so that no value looks like a row or a note of its own. */

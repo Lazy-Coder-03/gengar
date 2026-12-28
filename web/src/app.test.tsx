@@ -3925,13 +3925,15 @@ test.each<[string, boolean, string, string]>([
   await actFromRow(list, name, 'Delete');
   expect(questionDialog()?.getAttribute('aria-label')).toBe(`Delete “${name}”?`);
   expect(document.activeElement).toBe(question().getByRole('button', { name: 'Keep' }));
+  // Whether a reply runs there can have changed since the list was read.
+  expect(api.listChats).toHaveBeenCalledTimes(listsRead + 1);
 
   await press(question().getByRole('button', { name: 'Keep' }));
   expect(questionDialog()).toBeNull();
   expect(document.activeElement).toBe(rowMenu(list, name));
   expect(drawerIsOpen()).toBe(!isWide);
   expect(api.deleteChat).not.toHaveBeenCalled();
-  expect(api.listChats).toHaveBeenCalledTimes(listsRead);
+  expect(api.listChats).toHaveBeenCalledTimes(listsRead + 1);
 });
 
 test.each([true, false])(
@@ -3942,6 +3944,19 @@ test.each([true, false])(
     const drawer = await openDrawer();
     await actFromRow(drawer, 'Build a kite', 'Delete');
     expect(isToldInQuestion(REPLY_STOPS)).toBe(hasRunningReply);
+  },
+);
+
+test.each([true, false])(
+  "a row's question follows the list that is read when it opens: a reply runs: %s",
+  async (runsNow) => {
+    const [open] = chats as [ChatSummary];
+    api.listChats.mockResolvedValue(ok([open, { ...kite, hasRunningReply: !runsNow }]));
+    await openPage('/chats/1');
+    const drawer = await openDrawer();
+    api.listChats.mockResolvedValue(ok([open, { ...kite, hasRunningReply: runsNow }]));
+    await actFromRow(drawer, 'Build a kite', 'Delete');
+    expect(isToldInQuestion(REPLY_STOPS)).toBe(runsNow);
   },
 );
 

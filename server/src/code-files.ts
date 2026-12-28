@@ -5,6 +5,7 @@ import { constants } from 'node:fs';
 import { type FileHandle, lstat, open, readdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { CODE_RESULT_CHARACTERS } from './code-result-limit.ts';
+import { replaceUnseen } from './code-texts.ts';
 import { errorKind } from './replies.ts';
 
 // The rest of a tool result is for `leftOut` and the words that the tool adds.
@@ -30,6 +31,8 @@ const NOT_READ = 'This file or folder could not be read.';
 const BUSY = 'Too many searches and lists are waiting; ask again in a minute.';
 const PATH_NOT_UTF8 =
   'A path is not UTF-8, and what is given for it can be the path of another file.';
+const PATH_WITH_CODES =
+  'In a path, characters that nobody sees are written as codes such as \\u200b, so it cannot be read by what is given here.';
 const NOT_STARTED = 'The search could not be started.';
 const NOT_COMPLETE =
   'The search is not complete: a line is too long, the pattern is not valid or too large, or a file could not be read.';
@@ -126,12 +129,16 @@ async function listCopy(input: Copy & { path?: string }): Promise<CodeFilesAnswe
     }
     if (files.length === 0) return { text: 'No file was found.', leftOut: leftOut.join(' ') };
 
-    const paths = files.slice(0, LISTED_FILES).map((file) => escaped(relative(folder, file.place)));
+    const names = files.slice(0, LISTED_FILES).map((file) => relative(folder, file.place));
+    const paths = names.map(escaped);
     const { text, count } = linesThatFit(paths);
     if (count < files.length) {
       leftOut.push(`Only the first ${count} files are listed; list a folder below for others.`);
     }
     if (files.slice(0, count).some((file) => !file.isNameUtf8)) leftOut.push(PATH_NOT_UTF8);
+    if (names.slice(0, count).some((name, index) => name !== paths[index])) {
+      leftOut.push(PATH_WITH_CODES);
+    }
     return { text, leftOut: leftOut.join(' ') };
   } catch (error) {
     return refusalFrom(error);
@@ -161,6 +168,7 @@ async function searchCopy(
       leftOut.push(`A line is cut after ${MATCH_CHARACTERS} characters.`);
     }
     if (matches.slice(0, count).some((match) => !match.isPathUtf8)) leftOut.push(PATH_NOT_UTF8);
+    if (matches.slice(0, count).some((match) => match.hasPathCodes)) leftOut.push(PATH_WITH_CODES);
     return { text, leftOut: leftOut.join(' ') };
   } catch (error) {
     return refusalFrom(error);
@@ -355,7 +363,7 @@ async function startGrep(folder: string, pattern: string, isRegularExpression: b
   }
 }
 
-type Match = { line: string; isCut: boolean; isPathUtf8: boolean };
+type Match = { line: string; isCut: boolean; isPathUtf8: boolean; hasPathCodes: boolean };
 
 /**
  * Reads `<path> NUL <number>:<text> line break`, one match after the other, and stops at the first
@@ -372,7 +380,8 @@ function matchesFrom(output: Buffer): Match[] {
     const lineBreak = output.indexOf('\n', numberEnd);
     const textEnd = lineBreak === -1 ? output.length : lineBreak;
 
-    const path = escaped(output.toString('utf8', start, pathEnd));
+    const name = output.toString('utf8', start, pathEnd);
+    const path = escaped(name);
     const number = output.toString('utf8', pathEnd + 1, numberEnd);
     const line = output.toString('utf8', numberEnd + 1, textEnd);
     // The carriage return of a CRLF line end is no part of the text.
@@ -384,6 +393,7 @@ function matchesFrom(output: Buffer): Match[] {
       // Without its line break the match was cut when the search was stopped.
       isCut: text.length > MATCH_CHARACTERS || lineBreak === -1,
       isPathUtf8: isUtf8(output.subarray(start, pathEnd)),
+      hasPathCodes: path !== name,
     });
     start = textEnd + 1;
   }
@@ -408,12 +418,16 @@ function cutAt(text: string, characters: number): string {
   return text.slice(0, characters).toWellFormed();
 }
 
-/** Writes what could start a new line or a new column as `\u` and four digits. */
+/** Writes what nobody sees, and what could start a new line or a new column, as its code. */
 function escaped(text: string): string {
-  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (character) => {
-    const code = character.charCodeAt(0).toString(16).padStart(4, '0');
-    return `\\u${code}`;
-  });
+  return replaceUnseen(text, asCodes).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, asCodes);
+}
+
+function asCodes(characters: string): string {
+  return Array.from(characters, (character) => {
+    const code = (character.codePointAt(0) ?? 0).toString(16).padStart(4, '0');
+    return code.length > 4 ? `\\u{${code}}` : `\\u${code}`;
+  }).join('');
 }
 
 /** The same for the text of a line, where a tab is common and starts no column. */

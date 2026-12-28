@@ -1,3 +1,4 @@
+import { isDroppedFolder } from './dropped-files.ts';
 import { cleanName, withEnding } from './file-words.ts';
 
 const LARGEST_FILE_BYTES = 7 * 1024 * 1024;
@@ -72,6 +73,7 @@ export async function preparedFile(
   file: File,
   tools: PictureTools = BROWSER_TOOLS,
 ): Promise<Prepared> {
+  if (isDroppedFolder(file)) return refusal('A folder cannot be sent.');
   if (file.size === 0) return refusal('An empty file cannot be sent.');
 
   let pictureType: StillPictureType | undefined;
