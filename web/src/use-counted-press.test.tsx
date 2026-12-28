@@ -114,6 +114,7 @@ function OpenedStep() {
     <StepLine
       line={{ key: 'line-4', as: 'kind', steps: [toolCall] }}
       stepsUnder={new Map()}
+      allowedStepIds={new Set()}
       alwaysAllowedStepIds={new Set()}
       isOpen={isOpen}
       openRowIds={new Set()}

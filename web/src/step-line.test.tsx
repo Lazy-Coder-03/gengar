@@ -27,6 +27,7 @@ function OpenedByItsButtons(props: Partial<ComponentProps<typeof StepLine>> & { 
     <StepLine
       stepsUnder={new Map()}
       alwaysAllowedStepIds={new Set()}
+      allowedStepIds={new Set()}
       readStep={async () => ({ ok: false, failure: { kind: 'no-connection' } })}
       {...props}
       isOpen={isOpen}
@@ -64,8 +65,8 @@ test('a line says what was done', () => {
 test('a working subagent counts its steps', () => {
   const subagent = [step('4', 'Agent', 'running')];
   const stepsUnder = new Map([
-    ['4', 3],
-    ['5', 9],
+    ['4', [step('5', 'Read'), step('6', 'Read'), step('7', 'Read')]],
+    ['8', [step('9', 'Read')]],
   ]);
   expect(wordsOf(subagent, 'kind', stepsUnder)).toBe('A subagent is working, 3\u00A0steps so far');
   expect(wordsOf(subagent)).toBe('A subagent is working');
@@ -153,7 +154,7 @@ test('a row of a whole run says its kind too', () => {
     step('10', 'Bash', 'interrupted'),
     step('11', 'mcp__mail__send'),
   ];
-  renderLine(steps, 'run', new Map([['9', 2]]));
+  renderLine(steps, 'run', new Map([['9', [step('10', 'Read'), step('11', 'Read')]]]));
   fireEvent.click(screen.getByRole('button'));
   const rows = [...document.querySelectorAll('.step-line-rows .step-line-words')];
   const parts = rows.map((row) => [...row.children].map((part) => part.textContent));

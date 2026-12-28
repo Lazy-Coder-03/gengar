@@ -34,8 +34,9 @@ function joined({ before, tool, after }: LineWords): string {
   return words.replaceAll('\u00A0', ' ');
 }
 
-function line(name: string, statuses: string[], stepsUnder = 0): string {
+function line(name: string, statuses: string[], under: string[] = []): string {
   const steps = statuses.map((status) => step(name, status));
+  const stepsUnder = under.map((status) => step('Read', status));
   return joined(lineWords(steps, 'kind', stepsUnder));
 }
 
@@ -162,7 +163,7 @@ test('a whole run', () => {
       lineWords(
         statuses.map((status) => step('Bash', status)),
         'run',
-        0,
+        [],
       ),
     );
   expect(run(Array(14).fill('done'))).toBe('14 steps');
@@ -179,7 +180,7 @@ test('a status the page does not know', () => {
   expect(line('Skill', ['paused'])).toBe('[Skill]');
   expect(line('Bash', ['paused', 'done'])).toBe('2 commands: 1 done');
   expect(line('Bash', ['paused', 'paused'])).toBe('2 commands');
-  expect(joined(lineWords([step('Bash', 'paused')], 'allowed', 0))).toBe('Command');
+  expect(joined(lineWords([step('Bash', 'paused')], 'allowed', []))).toBe('Command');
 });
 
 test.each([
@@ -189,17 +190,17 @@ test.each([
   ['interrupted', 'The command you allowed was cut off'],
   ['taken_back', 'The command you allowed was taken back'],
 ])('the command you allowed: %s', (status, words) => {
-  expect(joined(lineWords([step('Bash', status)], 'allowed', 0))).toBe(words);
+  expect(joined(lineWords([step('Bash', status)], 'allowed', []))).toBe(words);
 });
 
 test('no line breaks between a number and what it counts', () => {
   const kinds = ['Bash', 'Read', 'Edit', 'Grep', 'WebSearch', 'WebFetch', 'Agent', 'Skill 2 x'];
   const mixed = ['done', 'running', 'failed', 'interrupted', 'taken_back'];
-  const lines = [lineWords([step('Agent', 'running')], 'kind', 12)];
+  const lines = [lineWords([step('Agent', 'running')], 'kind', Array(12).fill(step('Read')))];
   for (const statuses of [['running', 'running'], ['done', 'done'], ['paused', 'paused'], mixed]) {
     for (const name of kinds) {
       const steps = statuses.map((status) => step(name, status));
-      lines.push(lineWords(steps, 'kind', 0), lineWords(steps, 'run', 0));
+      lines.push(lineWords(steps, 'kind', []), lineWords(steps, 'run', []));
     }
   }
   for (const { before, after } of lines) {
@@ -207,25 +208,39 @@ test('no line breaks between a number and what it counts', () => {
     expect(before + after).not.toMatch(/\d /);
   }
   // The name is the agent's, and stays as it is.
-  expect(lineWords([step('Skill 2 x')], 'kind', 0).tool).toBe('Skill 2 x');
+  expect(lineWords([step('Skill 2 x')], 'kind', []).tool).toBe('Skill 2 x');
 });
 
 test('steps so far', () => {
-  expect(line('Agent', ['running'], 1)).toBe('A subagent is working, 1 step so far');
-  expect(line('Agent', ['running'], 2)).toBe('A subagent is working, 2 steps so far');
-  expect(line('Task', ['running'], 12)).toBe('A subagent is working, 12 steps so far');
-  expect(line('Agent', ['done'], 3)).toBe('A subagent did a task');
-  expect(line('Agent', ['running', 'running'], 3)).toBe('2 subagents are working');
-  expect(line('Bash', ['running'], 3)).toBe('Working on a command');
+  const three = ['done', 'interrupted', 'running'];
+  expect(line('Agent', ['running'], ['running'])).toBe('A subagent is working, 1 step so far');
+  expect(line('Agent', ['running'], ['failed', 'done'])).toBe(
+    'A subagent is working, 2 steps so far',
+  );
+  expect(line('Task', ['running'], Array(12).fill('done'))).toBe(
+    'A subagent is working, 12 steps so far',
+  );
+  expect(line('Agent', ['done'], three)).toBe('A subagent did a task');
+  expect(line('Agent', ['running', 'running'], three)).toBe('2 subagents are working');
+  expect(line('Bash', ['running'], three)).toBe('Working on a command');
+});
+
+test('a done subagent tells of the steps under it that failed', () => {
+  const did = 'A subagent did a task';
+  expect(line('Agent', ['done'], ['failed', 'done'])).toBe(`${did}, 1 step failed`);
+  expect(line('Agent', ['done'], ['failed', 'done', 'failed'])).toBe(`${did}, 2 steps failed`);
+  // It says of itself how it ended, and steps under several are not told apart.
+  expect(line('Agent', ['failed'], ['failed'])).toBe('A subagent task failed');
+  expect(line('Agent', ['done', 'done'], ['failed'])).toBe('Subagents did 2 tasks');
 });
 
 test('a tool’s name is shown apart', () => {
-  expect(lineWords([step('Skill', 'failed')], 'kind', 0)).toEqual({
+  expect(lineWords([step('Skill', 'failed')], 'kind', [])).toEqual({
     before: '',
     tool: 'Skill',
     after: ' failed',
   });
-  expect(lineWords([step('Skill'), step('Skill')], 'kind', 0)).toEqual({
+  expect(lineWords([step('Skill'), step('Skill')], 'kind', [])).toEqual({
     before: 'Used ',
     tool: 'Skill',
     after: ' 2\u00A0times',

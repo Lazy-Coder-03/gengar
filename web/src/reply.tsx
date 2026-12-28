@@ -70,7 +70,7 @@ export function Reply({ message, chat, explanations, onNewChat, onEditAgain }: R
   const lastText = textParts.at(-1);
   const readLength = useWholeLength(message, lastText?.start ?? 0);
   const plainKeys = usePlainParts(textParts);
-  const stepsUnder = countSteps(linesUnder);
+  const stepsUnder = stepsByParent(linesUnder);
   const endsWithStepLine = parts.at(-1)?.kind === 'steps';
   const { hasWords, tellShown } = useHasWords(parts, lastText?.key);
   const isRunning = status === 'running';
@@ -86,6 +86,7 @@ export function Reply({ message, chat, explanations, onNewChat, onEditAgain }: R
         key={line.key}
         line={line}
         stepsUnder={stepsUnder}
+        allowedStepIds={allowedStepIds}
         alwaysAllowedStepIds={alwaysAllowedStepIds}
         isOpen={opened.isLineOpen(line)}
         openRowIds={opened.stepIds}
@@ -236,12 +237,15 @@ function stepsOfCommands(messages: ShownMessage[], commandStatus: string): Set<s
   return ids;
 }
 
-function countSteps(linesUnder: ReadonlyMap<string, StepLineOfRun[][]>): Map<string, number> {
-  const counts = new Map<string, number>();
+function stepsByParent(linesUnder: ReadonlyMap<string, StepLineOfRun[][]>) {
+  const stepsUnder = new Map<string, ToolCall[]>();
   for (const [stepId, runs] of linesUnder) {
-    counts.set(stepId, runs.flat().flatMap(({ steps }) => steps).length);
+    stepsUnder.set(
+      stepId,
+      runs.flat().flatMap(({ steps }) => steps),
+    );
   }
-  return counts;
+  return stepsUnder;
 }
 
 type KnownPart = { text: string; work: FormattingWork; isPlain: boolean };
