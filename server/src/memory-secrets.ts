@@ -1,0 +1,380 @@
+export type SecretKind = 'password' | 'key' | 'code' | 'card' | 'bank' | 'id' | 'long_number';
+
+const SECRET_NAMES: Record<SecretKind, string> = {
+  password: 'a password',
+  key: 'a key or a token',
+  code: 'a one-time code, a PIN or a card security code',
+  card: 'a card number',
+  bank: 'a bank account number',
+  id: 'the number of an identity document',
+  long_number: 'a number of 13 or more digits',
+};
+
+// It never repeats the text, because the sentence is shown and logged where the text must not be.
+export function secretSentence(kind: SecretKind): string {
+  return `Not saved: the text holds ${SECRET_NAMES[kind]}, and secrets are never kept as a memory.`;
+}
+
+// What may stand between two digits of one number. Marks are here for digits that are struck
+// through or drawn in a box. A comma and a slash are not, because they part prices and dates.
+const GAP = String.raw`[\s\p{Pd}\p{M}\u2212._·•‧。]`;
+
+const DIGIT_RUN = new RegExp(String.raw`\d(?:${GAP}*\d)*`, 'gu');
+
+const YEAR = String.raw`(?:19|20)\d\d`;
+const MONTH = '(?:0?[1-9]|1[0-2])';
+const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
+const DATE_GAP = String.raw`[\p{Pd}.]`;
+const DATE = `(?:${YEAR}${DATE_GAP}${MONTH}${DATE_GAP}${DAY}|${DAY}${DATE_GAP}${MONTH}${DATE_GAP}${YEAR})`;
+const ONLY_DATES = new RegExp(`^${DATE}(?:${GAP}+${DATE})*$`, 'u');
+const ONLY_DATES_AND_YEARS = new RegExp(
+  `^(?:${DATE}|${YEAR})(?:${GAP}+(?:${DATE}|${YEAR}))*$`,
+  'u',
+);
+// A longer run is no list of dates a person writes, and matching one could take long.
+const LONGEST_DATES = 60;
+
+// How far a word may stand from the number it explains: about ten words.
+const BESIDE_CHARACTERS = 60;
+
+const CODE_WORDS = anyWord([
+  'otp',
+  'one[ -]time (?:pass)?code',
+  '[mt]?pin',
+  'pin ?code',
+  'passcode',
+  'cvv2?',
+  'cvc2?',
+  '(?:security|verification|login|access|secret|gupt|gopon|satyapan|jachai) code',
+  'ओटीपी',
+  'पिन',
+  'पिन ?कोड',
+  'सीवीवी',
+  '(?:सत्यापन|गुप्त|सुरक्षा) कोड',
+  'ওটিপি',
+  'পিন',
+  'পিন ?কোড',
+  'সিভিভি',
+  '(?:যাচাই|যাচাইকরণ|গোপন|নিরাপত্তা) কোড',
+]);
+
+const BANK_WORDS = anyWord([
+  'accounts?',
+  'acct?',
+  'a/c',
+  'bank',
+  'iban',
+  'ifsc',
+  'khat[ae]',
+  'hisab',
+  'खात[ाे]',
+  'अकाउंट',
+  'बैंक',
+  'आईएफएससी',
+  'অ্যাকাউন্ট',
+  'একাউন্ট',
+  'হিসাব',
+  'ব্যাংক',
+  'ব্যাঙ্ক',
+  'আইএফএসসি',
+]);
+
+const AADHAAR_WORDS = anyWord(['aa?dhaa?r', 'uidai', 'आधार', 'আধার']);
+
+const SOCIAL_SECURITY_WORDS = anyWord([
+  'ssn',
+  'social security',
+  'samajik (?:suraksha|nirapotta)',
+  'सामाजिक सुरक्षा',
+  'সামাজিক নিরাপত্তা',
+]);
+
+const PASSPORT_WORDS = anyWord(['pa[as]?sports?', 'पासपोर्ट', 'পাসপোর্ট']);
+
+// "pass" alone is an everyday word, so it counts only in front of a colon or an equals sign. The
+// letters after a word are its endings, as in "passwords" and "পাসওয়ার্ডটা".
+const PASSWORD_WORD = new RegExp(
+  plainText(
+    String.raw`(?:pass ?wor?d(?!less)|paa?swor?d|pasward|passcode|pass ?phrase|passwd|pwd|gupt ?shabd|gopon ?sh?onket|पासवर्ड|पासकोड|कूट ?शब्द|गुप्त ?शब्द|পাসওয়ার্ড|পাসকোড|গোপন ?শব্দ|গোপন ?সংকেত)[\p{L}\p{M}]*|(?<![\p{L}\p{M}])pass(?= ?[:=])`,
+  ),
+  'giu',
+);
+
+// Words that lead from the password word to the password itself.
+const JOINING_WORDS = wordSet(
+  `is was are it its my our now still changed_to set_to reset_to updated_to
+   hai hain tha ka ki ke ta ti holo hol hochhe hocche chhilo
+   है हैं था का की के হল হলো হচ্ছে ছিল টা টি`,
+);
+
+// After one of these the sentence is about passwords in general, or about something else.
+const TOPIC_WORDS = wordSet(
+  `policy policies manager managers rule rules reset resets length strength field form page prompt
+   change changes login logins hygiene hash hashes hashing protection protected authentication
+   and or but because so
+   niti niyam aur lekin ebong ar kintu
+   नीति नियम मैनेजर और लेकिन নীতি নিয়ম ম্যানেজার এবং আর কিন্তু`,
+);
+
+// Words that can follow "password" or "password is" in a sentence that gives none.
+const ORDINARY_WORDS = wordSet(
+  `a an the this that these those his her their your one ones he she they we you i
+   for of on in at to from with without by as than when if after before every each until since
+   not never no always only also too very more less must should can will would may might
+   isn't wasn't aren't doesn't don't didn't can't cannot won't shouldn't mustn't
+   be been being has have had need needs do does did
+   long short strong weak safe unsafe important required needed same different unique new old
+   wrong hard easy missing empty again
+   kept stored saved written shared changed set reset updated forgotten lost expired managed
+   generated asked expire expires
+   bhool bhul bhule yaad mone badal badalna badalta bodlate bodlay dite zaroori joruri rakhna rakhte
+   lamba hona hote nahi na kabhi kokhono
+   भूल याद बदल बदलना बदलता ज़रूरी जरूरी रखना लंबा मज़बूत होना नहीं कभी हर
+   ভুলে মনে বদলাতে বদলায় জরুরি রাখতে লম্বা শক্ত হতে না কখনও প্রতি`,
+);
+
+const SENTENCE_END = /[.!?।;](?:\s|$)/u;
+const WORD_OF_SENTENCE =
+  /(?:changed|set|reset|updated) to(?!\p{L})|[^\s:=,;"'“”‘’()[\]<>.\p{Pd}]+(?:['’]\p{L}+)?/giu;
+const WORD_NAMED_AS_PASSWORD = /(\S+) (?:is|was|as) (?:\S+ ){0,3}$/iu;
+
+const KEY_PREFIXES =
+  /(?<![A-Za-z0-9])(?:(?:gh[pousr]|github_pat|hf|npm|whsec|[spr]k_(?:live|test))_[A-Za-z0-9]{16}|(?:sk-|glpat-|xox[a-z]-|xapp-|GOCSPX-|AIza|ya29\.|SG\.)[A-Za-z0-9_-]{16}|A[KS]IA[A-Z0-9]{16})/;
+const PRIVATE_KEY_BLOCK = /\p{Pd}{2} ?BEGIN [A-Z0-9 ]{0,30}PRIVATE KEY/iu;
+// The two letters after "ey" are the start of a JSON object in base64. The look behind keeps a text
+// of many such starts from being read once for each.
+const JSON_WEB_TOKEN = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5}/;
+const LONG_TOKEN = /[A-Za-z0-9_+/-]{20,}/g;
+const TOKEN_JOINT = /[-_+/]+|(?<=[a-z])(?=[A-Z])/;
+// A part of a file path, a web address, a branch or a model's name such as "garden3-notes-v2-2026".
+const PART_OF_A_NAME = /^(?:[A-Z]?[a-z]*|[a-z]{2,12}\d{1,2}|\d{1,8}|[a-z0-9]{1,3})$/;
+
+// Spaced out, a PAN counts in capitals only: "since 2024 a" has the same shape.
+const PAN =
+  /(?<![A-Za-z0-9])(?:[A-Z]{3}[ABCFGHJLPT][A-Z][ .-]?\d{4}[ .-]?[A-Z]|[a-z]{3}[abcfghjlpt][a-z]\d{4}[a-z])(?![A-Za-z0-9])/;
+
+const IBAN_IN_CAPITALS = new RegExp(
+  `(?<![A-Za-z0-9])[A-Z]{2}(?:${GAP}*\\d){2}(?:${GAP}*[A-Z0-9]){11,30}(?![A-Za-z0-9])`,
+  'gu',
+);
+const IBAN_UNDIVIDED = /(?<![A-Z0-9])[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?![A-Z0-9])/giu;
+const SHORTEST_IBAN = 15;
+
+export function secretIn(text: string): SecretKind | undefined {
+  const plain = plainText(text);
+  const joined = joinedNumbers(plain);
+
+  if (holdsIban(plain)) return 'bank';
+  if (holdsKey(plain) || holdsKey(joined)) return 'key';
+  if (PAN.test(joined)) return 'id';
+  if (holdsPassword(joined)) return 'password';
+  return secretNumberIn(plain);
+}
+
+function plainText(text: string): string {
+  return text
+    .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
+    .normalize('NFKC')
+    .replace(/[\s\p{Cc}\u2800]+/gu, ' ')
+    .replace(/(?!\d)\p{Nd}/gu, plainDigit);
+}
+
+// Unicode keeps the ten digits of every script side by side, from zero to nine.
+function plainDigit(digit: string): string {
+  const code = digit.codePointAt(0) ?? 0;
+  let first = code;
+  while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) first -= 1;
+  return String((code - first) % 10);
+}
+
+function anyWord(words: string[]): RegExp {
+  const endings = 's|ta|ti|er|টা|টি|টির|টার|ের|এর';
+  return new RegExp(
+    `(?<![\\p{L}\\p{M}])(?:${plainText(words.join('|'))})(?:${plainText(endings)})?(?![\\p{L}\\p{M}])`,
+    'iu',
+  );
+}
+
+function wordSet(words: string): Set<string> {
+  const separate = plainText(words).split(' ');
+  return new Set(separate.map((word) => word.replace('_', ' ')));
+}
+
+function isOnly(pattern: RegExp, run: string): boolean {
+  return run.length <= LONGEST_DATES && pattern.test(run);
+}
+
+function joinedNumbers(plain: string): string {
+  return plain.replace(DIGIT_RUN, (run) => (isOnly(ONLY_DATES, run) ? run : digitsOf(run)));
+}
+
+function digitsOf(run: string): string {
+  return run.replace(/\D/gu, '');
+}
+
+function secretNumberIn(plain: string): SecretKind | undefined {
+  for (const match of plain.matchAll(DIGIT_RUN)) {
+    const run = match[0];
+    if (isOnly(ONLY_DATES, run)) continue;
+    const end = match.index + run.length;
+    const before = plain.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
+    const after = plain.slice(end, end + BESIDE_CHARACTERS);
+    const kind = kindOfNumber(run, before, after);
+    if (kind) return kind;
+  }
+  return undefined;
+}
+
+function kindOfNumber(run: string, before: string, after: string): SecretKind | undefined {
+  const digits = digitsOf(run);
+  const isBeside = (words: RegExp) => words.test(before) || words.test(after);
+  const isListOfYears = isOnly(ONLY_DATES_AND_YEARS, run);
+
+  if (digits.length >= 13 && !isListOfYears) {
+    if (digits.length <= 19 && passesLuhn(digits)) return 'card';
+    return isBeside(BANK_WORDS) && digits.length <= 18 ? 'bank' : 'long_number';
+  }
+  if (digits.length === 12 && !isListOfYears) {
+    if (isBeside(AADHAAR_WORDS)) return 'id';
+    // One phone number in ten with its country code passes the check digit too.
+    if (!before.endsWith('+') && passesVerhoeff(digits)) return 'id';
+  }
+  if (hasNumberOf(run, 9, 9) && isBeside(SOCIAL_SECURITY_WORDS)) return 'id';
+  if (hasNumberOf(run, 6, 9) && isBeside(PASSPORT_WORDS)) return 'id';
+  if (hasNumberOf(run, 9, 18) && isBeside(BANK_WORDS)) return 'bank';
+  if (hasNumberOf(run, 4, 8) && isBeside(CODE_WORDS)) return 'code';
+  return undefined;
+}
+
+// Two numbers side by side read as one run, so each undivided part is measured as well.
+function hasNumberOf(run: string, fewest: number, most: number): boolean {
+  const numbers = [digitsOf(run), ...run.split(/\D+/u)];
+  return numbers.some((number) => number.length >= fewest && number.length <= most);
+}
+
+function passesLuhn(digits: string): boolean {
+  let sum = 0;
+  for (let place = 0; place < digits.length; place += 1) {
+    const digit = Number(digits[digits.length - 1 - place]);
+    const weighted = place % 2 === 1 ? digit * 2 : digit;
+    sum += weighted > 9 ? weighted - 9 : weighted;
+  }
+  return sum % 10 === 0;
+}
+
+// The tables of the Verhoeff check digit, which Aadhaar numbers end with.
+const VERHOEFF_PRODUCTS = [
+  '0123456789',
+  '1234067895',
+  '2340178956',
+  '3401289567',
+  '4012395678',
+  '5987604321',
+  '6598710432',
+  '7659821043',
+  '8765932104',
+  '9876543210',
+];
+const VERHOEFF_ORDERS = [
+  '0123456789',
+  '1576283094',
+  '5803796142',
+  '8916043527',
+  '9453126870',
+  '4286573901',
+  '2793806415',
+  '7046913258',
+];
+
+function passesVerhoeff(digits: string): boolean {
+  let check = 0;
+  for (let place = 0; place < digits.length; place += 1) {
+    const digit = Number(digits[digits.length - 1 - place]);
+    const moved = Number(VERHOEFF_ORDERS[place % 8]?.[digit]);
+    check = Number(VERHOEFF_PRODUCTS[check]?.[moved]);
+  }
+  return check === 0;
+}
+
+function holdsIban(plain: string): boolean {
+  const candidates = [...plain.matchAll(IBAN_IN_CAPITALS), ...plain.matchAll(IBAN_UNDIVIDED)];
+  return candidates.some(([candidate]) => startsWithIban(candidate));
+}
+
+// Capitals that follow the number are part of the candidate, so each shorter length is tried.
+function startsWithIban(candidate: string): boolean {
+  const characters = candidate.replace(/[^A-Za-z0-9]/gu, '');
+  for (let length = characters.length; length >= SHORTEST_IBAN; length -= 1) {
+    if (passesIbanCheck(characters.slice(0, length))) return true;
+  }
+  return false;
+}
+
+function passesIbanCheck(iban: string): boolean {
+  let remainder = 0;
+  for (const character of iban.slice(4) + iban.slice(0, 4)) {
+    const value = Number.parseInt(character, 36);
+    remainder = (remainder * (value > 9 ? 100 : 10) + value) % 97;
+  }
+  return remainder === 1;
+}
+
+function holdsKey(plain: string): boolean {
+  if (KEY_PREFIXES.test(plain)) return true;
+  if (PRIVATE_KEY_BLOCK.test(plain)) return true;
+  if (JSON_WEB_TOKEN.test(plain)) return true;
+  return (plain.match(LONG_TOKEN) ?? []).some(isMixedToken);
+}
+
+function isMixedToken(token: string): boolean {
+  const kinds = [/[a-z]/, /[A-Z]/, /\d/].filter((kind) => kind.test(token));
+  if (kinds.length < 2) return false;
+  return !token.split(TOKEN_JOINT).every((part) => PART_OF_A_NAME.test(part));
+}
+
+function holdsPassword(joined: string): boolean {
+  for (const match of joined.matchAll(PASSWORD_WORD)) {
+    const end = match.index + match[0].length;
+    const before = joined.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
+    const after = joined.slice(end, end + BESIDE_CHARACTERS);
+    const named = WORD_NAMED_AS_PASSWORD.exec(before)?.[1];
+    if (named && (looksMadeUp(named) || isPlainNumber(named))) return true;
+    if (givesPassword(after)) return true;
+  }
+  return false;
+}
+
+function givesPassword(after: string): boolean {
+  if (wordsOf(after).some(looksMadeUp)) return true;
+
+  const sentence = after.split(SENTENCE_END, 1)[0] ?? '';
+  let passwordIsNext = true;
+  for (const word of wordsOf(sentence)) {
+    if (JOINING_WORDS.has(word)) {
+      passwordIsNext = true;
+      continue;
+    }
+    if (TOPIC_WORDS.has(word)) return false;
+    if (isPlainNumber(word)) return true;
+    if (passwordIsNext && !ORDINARY_WORDS.has(word)) return true;
+    passwordIsNext = false;
+  }
+  return false;
+}
+
+function wordsOf(text: string): string[] {
+  return (text.match(WORD_OF_SENTENCE) ?? []).map((word) => word.toLowerCase().replace('’', "'"));
+}
+
+// Letters with digits or signs among them, but not a count such as "12characters", nor an address
+// of a mailbox.
+function looksMadeUp(word: string): boolean {
+  if (word.length < 6 || /^\d{1,3}\p{L}+$/u.test(word)) return false;
+  if (/^[^@]+@[^@]+$/u.test(word)) return /[\d!#$%^&*]/u.test(word);
+  if (/[\p{L}\d][!#$%^&*@]+[\p{L}\d]/u.test(word)) return true;
+  return /\p{L}/u.test(word) && /\d/u.test(word);
+}
+
+function isPlainNumber(word: string): boolean {
+  return /^\d{4,}$/u.test(word) && !new RegExp(`^${YEAR}$`, 'u').test(word);
+}
