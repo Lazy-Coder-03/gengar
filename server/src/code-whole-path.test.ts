@@ -372,9 +372,14 @@ test('each tool gives the model what the repo holds', async () => {
       'Files: 2. Bytes: 69.',
       'Left out of the copy: links 1, submodules 0.',
     ],
-    [`Answer of \`files\`, ${inCopy}`, 'CLAUDE.md', 'src/cart.ts'],
-    [`Answer of \`search\`, ${inCopy}`, 'src/cart.ts\t2\tcart.push(1);'],
-    [`Answer of \`read\`, ${inCopy}`, '1\tconst cart = [];', '2\tcart.push(1);'],
+    [`Answer of \`files\`, ${inCopy}`, 'Everything is given.', 'CLAUDE.md', 'src/cart.ts'],
+    [`Answer of \`search\`, ${inCopy}`, 'Everything is given.', 'src/cart.ts\t2\tcart.push(1);'],
+    [
+      `Answer of \`read\`, ${inCopy}`,
+      'Everything is given.',
+      '1\tconst cart = [];',
+      '2\tcart.push(1);',
+    ],
     [
       `Answer of \`branches\`, repo ${REPO}. ${DATA_NOTE}`,
       'Page 1, the last one.',
