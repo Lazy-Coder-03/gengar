@@ -1,11 +1,13 @@
 # The steps of the code helper, for setup.sh and undo.sh. The names come from common.sh and setup.sh.
 # shellcheck shell=bash disable=SC2154
 
-# One line on what is wrong with a login file, or nothing. setup.sh sets the code helper up only when
-# both are right.
+# One line on what is wrong with a file in the login folder, or nothing. setup.sh sets the code helper
+# up only when all are right. The file of the live branches may be missing, since set_up_helper makes it.
 login_problem() {
   local file problem
-  for file in "$login_directory/login-personal" "$login_directory/login-work"; do
+  local files=("$login_directory/login-personal" "$login_directory/login-work")
+  if [[ -e $live_branches_file ]]; then files+=("$live_branches_file"); fi
+  for file in "${files[@]}"; do
     problem=$(secret_file_problem "$file")
     if [[ -n $problem ]]; then
       echo "$problem"
@@ -49,6 +51,12 @@ set_up_helper() {
     note_helper_restart
     change "make the folder $copies_directory, owned by $helper_user, mode 750" \
       install --directory --owner "$helper_user" --group "$helper_user" --mode 750 "$copies_directory"
+  fi
+  # systemd refuses to start the code helper without this file.
+  if [[ ! -e $live_branches_file ]]; then
+    note_helper_restart
+    change "make the empty file $live_branches_file, so the default branch of every repo is its live one" \
+      install --owner root --group root --mode 600 /dev/null "$live_branches_file"
   fi
   if [[ ! -f $helper_unit_file || $(<"$helper_unit_file") != "$new_helper_unit" ]]; then
     note_helper_restart
@@ -181,7 +189,7 @@ remove_helper() {
   if [[ -e $helper_restart_marker ]]; then
     change "delete $helper_restart_marker" rm "$helper_restart_marker"
   fi
-  if [[ -e $login_directory/login-personal || -e $login_directory/login-work ]]; then
-    echo "Kept: the login files in $login_directory. While both exist, setup.sh sets the code helper up again."
+  if [[ -e $login_directory/login-personal || -e $login_directory/login-work || -e $live_branches_file ]]; then
+    echo "Kept: the login files and the file live-branches in $login_directory. While both login files exist, setup.sh sets the code helper up again."
   fi
 }

@@ -2,7 +2,7 @@
 # Removes what setup.sh installed. The chats, the user and the agent's config and work folders stay
 # unless --delete-data is given. The API key file, the packages bubblewrap and socat, and the
 # AppArmor profile for bwrap stay even then. --code-helper removes the code helper alone. Its login
-# files always stay.
+# files and its file live-branches always stay.
 set -euo pipefail
 
 directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

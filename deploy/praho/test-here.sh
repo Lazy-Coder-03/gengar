@@ -129,9 +129,10 @@ check "and is closed to others" has RuntimeDirectoryMode=0750
 check "its state folder has its name" has StateDirectory=gengar-code
 check "and is closed to all others" has StateDirectoryMode=0700
 check "it can write to the copies folder alone" has ReadWritePaths=/var/lib/gengar-code-copies
-check "it is given both login files" has \
+check "it is given both login files and the live branches" has \
   LoadCredential=login-personal:/etc/gengar-code/login-personal \
-  LoadCredential=login-work:/etc/gengar-code/login-work
+  LoadCredential=login-work:/etc/gengar-code/login-work \
+  LoadCredential=live-branches:/etc/gengar-code/live-branches
 # CREDENTIALS_DIRECTORY, the fourth setting it needs, comes from systemd.
 check "it has the helper's settings" has \
   Environment=GENGAR_CODE_LISTEN_PATH=/run/gengar-code/helper.sock \
@@ -271,6 +272,12 @@ case $name in
     sed "$@"
     ;;
   install)
+    if [[ "$1 $2 $3 $4 $5 $6 $7" == '--owner root --group root --mode 600 /dev/null' && $# == 8 ]]; then
+      need_path_below_root "$last"
+      note "$@"
+      install --mode 600 /dev/null "$last"
+      exit
+    fi
     [[ "$1 $2 $4 $6" == '--directory --owner --group --mode' && $# == 8 ]] || refuse "$*"
     need_path_below_root "$last"
     note "$@"
@@ -469,7 +476,8 @@ machine() {
 echo "== the stand-ins refuse"
 new_machine
 for call in 'rm /outside/file' 'touch file' "mv $root/opt /outside" "rm $root/../state" \
-  'install --directory --owner a --group a --mode 700 /outside' 'sed --in-place s/a/b/ /outside' \
+  'install --directory --owner a --group a --mode 700 /outside' \
+  'install --owner root --group root --mode 600 /dev/null /outside' 'sed --in-place s/a/b/ /outside' \
   'find /outside -delete' 'stat --format %U /outside' 'systemctl reboot' 'runuser -u gengar -- psql' 'mktemp --directory'; do
   read -ra words <<<"$call"
   check "$call" refuses with_stand_ins "$stand_ins/${words[0]}" "${words[@]:1}"
@@ -499,6 +507,7 @@ new_machine
 setup
 check "the setup ends well" ended_well
 check "it says which file is missing" says "/etc/gengar-code/login-personal does not exist"
+check "it makes no file for the live branches" [ ! -e "$root/etc/gengar-code" ]
 check "in one line" [ "$(grep --count gengar-code "$output")" = 1 ]
 check "the service runs" service_is gengar active
 check "the settings have no code line" refuses settings_name_code
@@ -533,6 +542,11 @@ check "mode 000: there is no error" refuses says "ermission denied"
 add_logins
 set_owner gengar:gengar "$root/etc/gengar-code/login-personal"
 wrong_login "another owner" "login-personal must belong to root with mode 600"
+add_logins
+set_owner root:root "$root/etc/gengar-code/login-personal"
+echo example-owner/shop release >"$root/etc/gengar-code/live-branches"
+chmod 644 "$root/etc/gengar-code/live-branches"
+wrong_login "live branches of mode 644" "live-branches must belong to root with mode 600"
 
 echo "== the dry run with both login files"
 new_machine
@@ -552,6 +566,7 @@ expected=(
   "would: create the Linux user gengar-code, with no password and no login shell"
   "would: add gengar to the group gengar-code, which may ask the code helper and read its copies"
   "would: make the folder /var/lib/gengar-code-copies, owned by gengar-code, mode 750"
+  "would: make the empty file /etc/gengar-code/live-branches, so the default branch of every repo is its live one"
   "would: write the service file /etc/systemd/system/gengar-code.service"
   "would: write the settings file /etc/gengar/settings.env:"
   "would: write the service file /etc/systemd/system/gengar.service"
@@ -573,6 +588,10 @@ check "the user has its home and no shell" ran \
 check "gengar is in its group" [ "$(<"$state/groups/gengar-code")" = gengar ]
 check "the copies folder has its owner, group and mode" ran \
   "install --directory --owner gengar-code --group gengar-code --mode 750 /var/lib/gengar-code-copies"
+live_branches=$root/etc/gengar-code/live-branches
+check "the file of the live branches is made, empty and for root alone" \
+  ran "install --owner root --group root --mode 600 /dev/null /etc/gengar-code/live-branches"
+check "and is there" [ -f "$live_branches" -a ! -s "$live_branches" ]
 check "the unit is the one of the commit" cmp "$state/gengar-code.service" \
   "$root/etc/systemd/system/gengar-code.service"
 check "the settings have the two lines" [ "$(grep GENGAR_CODE "$root/etc/gengar/settings.env")" = \
@@ -603,6 +622,16 @@ check "gengar goes on" refuses ran "systemctl restart gengar"
 rm --recursive "$root/var/lib/gengar-code-copies"
 setup
 check "the code helper starts again when the folder was gone" only_helper_restarted
+
+echo "== the file of the live branches"
+echo example-owner/shop release >"$live_branches"
+setup
+check "one with lines is no change" says "Nothing to change."
+check "and keeps them" [ "$(<"$live_branches")" = "example-owner/shop release" ]
+rm "$live_branches"
+setup
+check "one that is gone is made again, and the code helper reads it" only_helper_restarted
+check "empty" [ -f "$live_branches" -a ! -s "$live_branches" ]
 
 echo "== the server stays when the helper fails"
 new_machine_with_logins() {
@@ -778,9 +807,12 @@ STEPS
 check "nothing of the code helper is left" nothing_of_helper
 check "the settings have no code line" refuses settings_name_code
 check "and all others" [ "$(wc --lines <"$root/etc/gengar/settings.env")" = 6 ]
-check "it says the login files are kept" says "Kept: the login files in"
-check "and what follows from that" says "While both exist, setup.sh sets the code helper up again."
-check "they are there" [ -e "$root/etc/gengar-code/login-personal" -a -e "$root/etc/gengar-code/login-work" ]
+kept_files="Kept: the login files and the file live-branches in"
+check "it says the login files and the live branches are kept" says "$kept_files"
+check "and what follows from that" says "While both login files exist, setup.sh sets the code helper up again."
+for name in login-personal login-work live-branches; do
+  check "$name is there" [ -e "$root/etc/gengar-code/$name" ]
+done
 check "gengar runs" service_is gengar active
 undo --code-helper
 check "a second undo changes nothing" says "Nothing to change."
@@ -802,7 +834,7 @@ check "the code helper stops before its release goes" [ "$(line_of 'systemctl st
   "$(line_of 'rm --recursive /opt/gengar')" ]
 check "gengar is gone" [ ! -e "$root/opt/gengar" -a ! -e "$root/etc/systemd/system/gengar.service" ]
 check "its data stays" [ -d "$root/var/lib/gengar/claude" ]
-check "it says the login files are kept" says "Kept: the login files in"
+check "it says the login files and the live branches are kept" says "$kept_files"
 
 # The stand-ins check after every single change that no copy lies beside a server without the tools.
 echo "== a run that stops after any change"
