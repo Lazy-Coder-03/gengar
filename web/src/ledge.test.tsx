@@ -1063,6 +1063,36 @@ test('a letter typed while a row still grows gives the view back to the words', 
   expect(area.scrollTop).toBe(50);
 });
 
+test('a row that gets the focus while others still grow stays in view', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo, scrollTo } = drawArea();
+  change({ files: filesParts({ chosen: [chosenFile('a'), chosenFile('b'), chosenFile('c')] }) });
+  scrollTo(field(), 0);
+  growRowsTo(120);
+  expect(area.scrollTop).toBe(80);
+  screen.getByRole('button', { name: 'Remove file 1, a.txt' }).focus();
+  expect(area.scrollTop).toBe(0);
+  growRowsTo(150);
+  expect(area.scrollTop).toBe(0);
+
+  // Files that are added after that show again.
+  change({ files: filesParts({ chosen: ['a', 'b', 'c', 'd'].map((key) => chosenFile(key)) }) });
+  growRowsTo(200);
+  expect(area.scrollTop).toBe(150);
+});
+
+test('a row that gets the focus while all of them fit stays in view', () => {
+  const { change } = renderLedge({ files: filesParts() });
+  const { area, growRowsTo, scrollTo, setWordsHeight } = drawArea();
+  setWordsHeight(38);
+  scrollTo(field(), 0);
+  change({ files: filesParts({ chosen: [chosenFile('a'), chosenFile('b')] }) });
+  growRowsTo(40);
+  screen.getByRole('button', { name: 'Remove file 1, a.txt' }).focus();
+  growRowsTo(100);
+  expect(area.scrollTop).toBe(0);
+});
+
 test('a row that goes leaves the owner at the place in a long text', () => {
   const { change } = renderLedge({ files: filesParts() });
   const { area, growRowsTo, scrollTo } = drawArea();

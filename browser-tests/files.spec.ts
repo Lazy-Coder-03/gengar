@@ -558,6 +558,17 @@ test('by keyboard', async ({ page }) => {
   await expect(message).toContainText('Compare them');
 });
 
+test('a row that gets the focus while the rows still grow stays in sight', async ({ page }) => {
+  await page.goto('/');
+  await choose(page, ['1.txt', '2.txt', '3.txt', '4.txt', '5.txt'].map(textFile));
+  const remove = page.getByRole('button', { name: 'Remove file 1, 1.txt' });
+  await remove.focus();
+  // Longer than the rows grow.
+  await page.waitForTimeout(500);
+  await expect(remove).toBeFocused();
+  expect(await isInSight(remove)).toBe(true);
+});
+
 test('a file without an answer goes up with Try again', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 });
   await page.goto('/');
