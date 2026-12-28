@@ -1067,6 +1067,40 @@ test('a first message whose answer is lost is stored once when two tabs made a c
   expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
 });
 
+/** The joined text is on its way, and the page has just asked for the other chat of its parts. */
+async function openAtReadOfOtherChat() {
+  const { first, second, firstChatId, sent } = await openWithTwoMadeChats();
+  reachServer(sent);
+  await step(() => giveAnswer(sent, noConnection));
+  await endReplies();
+  await send(second);
+  await answer(second, 'read');
+  const otherChatId = [...chats.keys()].find((id) => id !== firstChatId) ?? '';
+  return { first, second, otherChatId };
+}
+
+test('a joined text is not sent when the other chat of its parts cannot be read', async () => {
+  const { second } = await openAtReadOfOtherChat();
+  await step(() => giveAnswer(waiting(second, 'read'), noConnection));
+  await answerAll();
+  expect(storedTexts()).toEqual(['Rice?']);
+  expect(second.now.text.split('\n').sort()).toEqual(['Leeks?', 'Rice?']);
+  for (let presses = 0; presses < 2; presses += 1) {
+    await send(second);
+    await endReplies();
+  }
+  expect(storedTexts().sort()).toEqual(['Leeks?', 'Rice?']);
+});
+
+test('a joined text is sent by one press when the other chat of its parts is gone', async () => {
+  const { second, otherChatId } = await openAtReadOfOtherChat();
+  chats.delete(otherChatId);
+  await endReplies();
+  const lines = storedTexts().flatMap((text) => text.split('\n'));
+  expect(lines.sort()).toEqual(['Leeks?', 'Rice?']);
+  expect(second.now.text).toBe('');
+});
+
 test('a first message is stored once after a reload when two tabs made a chat', async () => {
   const { second, sent } = await openWithTwoMadeChats();
   reachServer(sent);
