@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type StrengthInput, strengthOf } from './memory-strength.ts';
 
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
@@ -120,6 +120,47 @@ describe('at the edges', () => {
     expect(strengthOf(memory({ useCount: 10_000 }), CREATED_AT)).toBe(1);
   });
 
+  test('the date of a memory that is no plan or project changes nothing', () => {
+    const later = daysAfter(CREATED_AT, 100);
+    const dated = memory({ kind: 'decision', endsOn: '2030-06-15' });
+    expect(strengthOf(dated, later)).toBe(strengthOf(memory({ kind: 'decision' }), later));
+  });
+});
+
+test.each([
+  ['an empty string', ''],
+  ['infinity', 'infinity'],
+  ['a day its month does not have', '2027-02-30'],
+  ['a month the year does not have', '2027-13-01'],
+  ['a day with a time', '2027-03-31T00:00:00'],
+  ['a day without leading zeros', '2027-3-31'],
+  ['a `Date`, as `pg` reads a date column', new Date('2027-03-31') as unknown as string],
+])('an end date that is %s is refused by name', (_name, endsOn) => {
+  for (const members of [{ kind: 'plan' }, { kind: 'decision' }, { isPinned: true }] as const) {
+    expect(() => strengthOf(memory({ ...members, endsOn }), CREATED_AT)).toThrow(
+      `endsOn is not a day of the form YYYY-MM-DD: "${endsOn}"`,
+    );
+  }
+});
+
+// The end of a date is a moment in India, whatever time zone the process runs in.
+describe.each([
+  ['Asia/Kolkata', -330],
+  ['America/Los_Angeles', 480],
+])('the end of a date, with the process in %s', (timeZone, minutesBehindUtc) => {
+  const timeZoneBefore = process.env.TZ;
+
+  beforeAll(() => {
+    process.env.TZ = timeZone;
+    // Without this the cases below could pass because the zone never changed.
+    expect(new Date('2030-01-01T00:00:00Z').getTimezoneOffset()).toBe(minutesBehindUtc);
+  });
+
+  afterAll(() => {
+    if (timeZoneBefore === undefined) delete process.env.TZ;
+    else process.env.TZ = timeZoneBefore;
+  });
+
   test.each([
     ['the day before the date', '2030-06-14T23:59:59+05:30', 0],
     ['the start of the date', '2030-06-15T00:00:00+05:30', 0],
@@ -142,11 +183,5 @@ describe('at the edges', () => {
     const usedAt = new Date('2030-07-01T12:00:00+05:30');
     const plan = memory({ kind: 'plan', endsOn: '2030-06-15', useCount: 1, lastUsedAt: usedAt });
     expect(strengthOf(plan, daysAfter(usedAt, 14))).toBeCloseTo(0.375, 10);
-  });
-
-  test('the date of a memory that is no plan or project changes nothing', () => {
-    const later = daysAfter(CREATED_AT, 100);
-    const dated = memory({ kind: 'decision', endsOn: '2030-06-15' });
-    expect(strengthOf(dated, later)).toBe(strengthOf(memory({ kind: 'decision' }), later));
   });
 });

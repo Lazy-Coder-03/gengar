@@ -27,13 +27,14 @@ const FINISHED_PROJECT_HALF_LIFE_DAYS = 120;
  * run for a memory to fade. A pinned one is always 1.
  */
 export function strengthOf(memory: StrengthInput, now: Date): number {
+  // Read first, so that a bad day is refused for every memory and not only where it counts.
+  const end = memory.endsOn === null ? null : endOfDay(memory.endsOn);
   if (memory.isPinned) return 1;
 
   let halfLifeDays = HALF_LIFE_DAYS[memory.kind];
   let fadesFrom = Math.max(memory.createdAt.getTime(), memory.lastUsedAt?.getTime() ?? 0);
   const canEnd = memory.kind === 'plan' || memory.kind === 'project';
-  if (canEnd && memory.endsOn !== null) {
-    const end = endOfDay(memory.endsOn);
+  if (canEnd && end !== null) {
     fadesFrom = Math.max(fadesFrom, end);
     // A project with an end date fades only once it is finished, so this is the one rate it needs.
     if (memory.kind === 'project') halfLifeDays = FINISHED_PROJECT_HALF_LIFE_DAYS;
@@ -49,5 +50,13 @@ export function strengthOf(memory: StrengthInput, now: Date): number {
 // A day ends at midnight in India, the owner's time and the server's, which has no summer time.
 // The whole of the `endsOn` day still belongs to the plan.
 function endOfDay(day: string): number {
+  if (!isRealDay(day)) throw new Error(`endsOn is not a day of the form YYYY-MM-DD: "${day}"`);
   return new Date(`${day}T00:00:00+05:30`).getTime() + DAY_MILLISECONDS;
+}
+
+// `Date` rolls 30 February over into March, so a real day is one that comes back unchanged.
+function isRealDay(day: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const start = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(start.getTime()) && start.toISOString().startsWith(day);
 }
