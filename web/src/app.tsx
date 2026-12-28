@@ -66,7 +66,7 @@ import type {
 } from './types.ts';
 import type { Uploads } from './uploads.ts';
 import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
-import { type ActName, useChat } from './use-chat.ts';
+import { type ActName, BOX_NOT_EMPTY, IN_BOX_AGAIN, MOST_FILES, useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
 import { useCommandList } from './use-command-list.ts';
 import { UNCOVERED } from './use-counted-press.ts';
@@ -75,9 +75,6 @@ import { useSteady } from './use-steady.ts';
 
 // From this width the page has its desktop layout.
 const WIDE = '(min-width: 900px)';
-
-// What one message takes. `use-chat.ts` holds to it when files are added and sent.
-const MOST_FILES = 5;
 
 // Long enough for the browser to draw the empty line. The same words are not heard again without it.
 const EMPTY_LINE_MILLISECONDS = 100;
@@ -307,10 +304,11 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     modelChoice.shown,
   );
   // The message box shows one notice, and these come before the archived one.
-  // A message goes nowhere before its files are there, so why comes before how it goes again.
-  const chatNotice = chat.blocksSend
-    ? (chat.notice ?? goesAgainNotice)
-    : (goesAgainNotice ?? chat.notice);
+  // Why a press did nothing, or why files hold a message back, comes before how it goes again.
+  const chatNotice =
+    chat.blocksSend || chat.notice === BOX_NOT_EMPTY
+      ? (chat.notice ?? goesAgainNotice)
+      : (goesAgainNotice ?? chat.notice);
   const otherNotice = login.notice ?? boxNotice.shown ?? chatNotice;
   const isOtherNoticeShown = otherNotice !== undefined;
   const pageMoves = useMovesUnderWay(chatId, list, statusLine, isOtherNoticeShown);
@@ -622,6 +620,16 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     showFirstFailedFile();
   }
 
+  function editAgain() {
+    hideNotice();
+    boxNotice.hide();
+    if (!chat.editAgain()) return;
+    // The chat's own announcement of the same words is no news the second time.
+    statusLine.sayIn(chat.chatKey, IN_BOX_AGAIN);
+    // Within the press, or a phone opens no keyboard.
+    focusMessageField();
+  }
+
   function openSheetOf(kind: OpenSheet['kind'], isByCommand: boolean) {
     setOpenSheet({ kind, chatKey: chat.chatKey, isByCommand });
     if (kind === 'context') readCreditAgain();
@@ -765,6 +773,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   };
 
   function drawMessage(message: ShownMessage, isLeaving: boolean) {
+    const isLast = message === chat.messages.at(-1);
     if (message.role === 'clear') return <Marker key={message.key} sentence={CLEARED_SENTENCE} />;
     return (
       <Message
@@ -787,6 +796,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
             chat={replyChat}
             explanations={stepExplaining}
             onNewChat={startNewChat}
+            onEditAgain={isLast && chat.canEditAgain ? editAgain : undefined}
           />
         )}
       </Message>

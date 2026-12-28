@@ -150,10 +150,10 @@ export function withFile(draft: Draft, file: SentFile): Draft {
 /** What held the file is another message without it. A part that never held it stays as it was. */
 export function withoutFile(draft: Draft, fileId: string): Draft {
   if (!holdsFile(draft, fileId)) return draft;
-  const { text, parts, chatId } = draft;
+  const { text, parts, chatId, putBackFrom } = draft;
   if (!parts) {
     const files = filesOf(draft).filter(({ id }) => id !== fileId);
-    return { text, files: filesOnce(files), chatId };
+    return { text, files: filesOnce(files), chatId, putBackFrom };
   }
   const left = parts.map((part) => withoutFile(part, fileId));
   return { ...draftOfParts(partsLeft(left)), chatId };
@@ -206,9 +206,9 @@ export function withoutChoice(draft: Draft, sendId: string): Draft {
 }
 
 /** A joined draft that was tried is a message of its own, so it stays one part. */
-function partsToJoin({ text, sendId, choice, files, parts }: Draft): DraftPart[] {
+function partsToJoin({ text, sendId, choice, files, parts, putBackFrom }: Draft): DraftPart[] {
   if (sendId === undefined && parts) return parts;
-  return [{ text, sendId, choice, files, parts }];
+  return [{ text, sendId, choice, files, parts, putBackFrom }];
 }
 
 function partsLeft(parts: DraftPart[]) {
@@ -280,7 +280,8 @@ function draftFrom(stored: string | null): Draft {
 }
 
 function draftPartFrom(value: unknown): DraftPart | undefined {
-  const { text, sendId, choice, files, parts } = (value ?? {}) as Record<string, unknown>;
+  const stored = (value ?? {}) as Record<string, unknown>;
+  const { text, sendId, choice, files, parts, putBackFrom } = stored;
   if (typeof text !== 'string') return undefined;
 
   const draft: DraftPart = { text, files: filesFrom(files) };
@@ -289,6 +290,7 @@ function draftPartFrom(value: unknown): DraftPart | undefined {
     draft.sendId = sendId;
     draft.choice = choiceFrom(choice);
   }
+  if (isSendId(putBackFrom)) draft.putBackFrom = putBackFrom;
   const usable = Array.isArray(parts) ? parts.map(draftPartFrom).filter((part) => !!part) : [];
   // One part is no joined draft, and other parts say nothing about this one.
   if (usable.length > 1 && sameMessage(draftOfParts(usable), draft)) draft.parts = usable;

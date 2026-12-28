@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createDrafts } from './drafts.ts';
-import type { Answer, ChatMessage, Choice, Draft, SentFile } from './types.ts';
+import type { Answer, ChatMessage, Choice, Draft, ReplyStatus, SentFile } from './types.ts';
 import { createUploads } from './uploads.ts';
 import { useChat } from './use-chat.ts';
 
@@ -801,7 +801,7 @@ test.each(['open', 'not open'])('a gone chat ends its uploads: %s', async (where
 });
 
 test.each([
-  ['words', { text: 'Leeks?' }, 'The text you had not sent is gone too.'],
+  ['words', { text: 'Leeks?' }, 'What you had not sent is gone too.'],
   ['files', { text: '', files: [five] }, 'What you had not sent is gone too.'],
   ['words and files', { text: 'Leeks?', files: [five] }, 'What you had not sent is gone too.'],
 ])('what is gone with a gone chat: %s', async (_what, draft: Draft, sentence) => {
@@ -1742,4 +1742,659 @@ test('files still go to a chat that was left and is there', async () => {
   await press(() => addFiles([textFile('a.txt')]));
   await getsThere('8');
   expect(storedIds()).toEqual(['8']);
+});
+
+// A message is edited and sent again after a reply that failed
+
+const IN_BOX_AGAIN = 'The message is in the box again.';
+const BOX_NOT_EMPTY = {
+  text: 'The message box is not empty. Send what is in it first, or empty it.',
+  tone: 'plain',
+};
+
+function reply(id: string, status: ReplyStatus): ChatMessage {
+  return { ...sent(id, '', ''), role: 'assistant', sendId: null, status };
+}
+
+/** Chat 7, whose reply to the last message failed. */
+function afterFailure(files: SentFile[] = [five, six], text = 'Leeks?') {
+  return openWithDraft({ text: '' }, [sent('1', text, 'first', files), reply('2', 'failed')]);
+}
+
+function editAgain(chat: Chat) {
+  return press(() => chat.now.editAgain());
+}
+
+test.each([
+  ['failed', true],
+  ['interrupted', true],
+  ['done', false],
+  ['running', false],
+] as const)('where a message can be edited again: %s %s', async (status, canEdit) => {
+  const messages = [sent('1', 'Leeks?', 'first'), reply('2', status)];
+  const { chat } = await openWithDraft({ text: '' }, messages);
+  expect(chat.now.canEditAgain).toBe(canEdit);
+  await editAgain(chat);
+  expect(chat.now.text).toBe(canEdit ? 'Leeks?' : '');
+});
+
+test('no message can be edited again while one is on its way', async () => {
+  const { chat } = await afterFailure([]);
+  chat.type('Rice?');
+  await chat.send();
+  expect(chat.now.canEditAgain).toBe(false);
+  await server.sendMessage.answer(refused(429, 'Too many requests'));
+  expect(chat.now.canEditAgain).toBe(true);
+});
+
+test('no message can be edited again while it is not known whether the chat was cleared', async () => {
+  const { chat } = await afterFailure();
+  await press(() => chat.now.clear());
+  expect(chat.now).toMatchObject({ phase: 'sending', canEditAgain: false });
+  await server.clearChat.answer(noConnection);
+  expect(chat.now).toMatchObject({ isActUnknown: true, canEditAgain: false });
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'first'), reply('2', 'failed')]));
+  expect(chat.now).toMatchObject({ isActUnknown: false, canEditAgain: true });
+});
+
+test('not after Stop', async () => {
+  const messages = [sent('1', 'Leeks?', 'first'), reply('2', 'stopped')];
+  const { chat } = await openWithDraft({ text: '' }, messages);
+  expect(chat.now.canEditAgain).toBe(false);
+});
+
+test.each([
+  ['a later message', [sent('3', 'Rice?', 'second'), reply('4', 'done')]],
+  ['a message without a reply', [sent('3', 'Rice?', 'second')]],
+  ['a clear', [{ ...sent('3', '', ''), role: 'clear' as const, sendId: null }]],
+  ['a reply to a decision', [reply('3', 'failed')]],
+])('not under an older reply: %s', async (_, later) => {
+  const messages = [sent('1', 'Leeks?', 'first'), reply('2', 'failed'), ...later];
+  const { chat } = await openWithDraft({ text: '' }, messages);
+  expect(chat.now.canEditAgain).toBe(false);
+});
+
+test('a message is put back with its files', async () => {
+  const { chat, uploads } = await afterFailure();
+  const addAgain = vi.spyOn(uploads, 'addAgain');
+  await editAgain(chat);
+  expect(addAgain.mock.calls).toEqual([['7', [five, six], false]]);
+  expect(chat.now).toMatchObject({ text: 'Leeks?', announcement: IN_BOX_AGAIN });
+  expect(names(chat)).toEqual(['list-5.txt on-its-way', 'list-6.txt getting-ready']);
+  expect(chat.now.messages.map(({ id, status }) => [id, status])).toEqual([
+    ['1', null],
+    ['2', 'failed'],
+  ]);
+  expect(createDrafts().read('7').text).toBe('Leeks?');
+  // Nothing goes by itself.
+  await getsThere('8');
+  await getsThere('9');
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+});
+
+test.each(['Leeks?', ''])('it goes as a new message: %j', async (text) => {
+  const { chat } = await afterFailure([five, six], text);
+  await editAgain(chat);
+  await chat.send();
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+  await getsThere('8');
+  await getsThere('9');
+  await chat.send();
+  await chat.send();
+  expect(messagesAsked()).toEqual([[text, 'send-1', ['8', '9']]]);
+  await server.sendMessage.answer(ok('4'));
+  expect(chat.now).toMatchObject({ text: '', files: [], canEditAgain: false });
+  expect(chat.now.messages.map(({ key }) => key)).toEqual([
+    'first',
+    'reply-first',
+    'send-1',
+    'reply-send-1',
+  ]);
+});
+
+test.each([
+  ['words', { text: 'Rice?' }],
+  ['a file', { text: '', files: [file('4')] }],
+  ['more words than one message takes', { text: 'a'.repeat(100_001) }],
+] satisfies [string, Draft][])('a box that is not empty: %s', async (_, draft) => {
+  const messages = [sent('1', 'Leeks?', 'first', [five]), reply('2', 'failed')];
+  const { chat } = await openWithDraft(draft, messages);
+  const before = chat.now;
+  await editAgain(chat);
+  expect(chat.now.notice).toEqual(BOX_NOT_EMPTY);
+  expect(chat.now).toMatchObject({ text: draft.text, announcement: before.announcement });
+  expect(chat.now.files).toBe(before.files);
+  expect(server.readFile).not.toHaveBeenCalled();
+  chat.type('Beans?');
+  expect(chat.now.notice).toBeUndefined();
+});
+
+test('a file that failed keeps the box from being empty', async () => {
+  const { chat } = await afterFailure();
+  await chat.add('a.txt');
+  await server.uploadFile.answer(noConnection);
+  await editAgain(chat);
+  expect(chat.now).toMatchObject({ text: '', notice: BOX_NOT_EMPTY });
+  expect(names(chat)).toEqual(['a.txt failed']);
+});
+
+test('blanks alone are an empty box', async () => {
+  const { chat } = await afterFailure([]);
+  chat.type(' \n');
+  await editAgain(chat);
+  expect(chat.now.text).toBe('Leeks?');
+});
+
+test('a second press adds nothing', async () => {
+  const { chat } = await afterFailure();
+  await press(() => {
+    chat.now.editAgain();
+    chat.now.editAgain();
+  });
+  expect(chat.now).toMatchObject({ text: 'Leeks?', notice: BOX_NOT_EMPTY });
+  expect(chat.now.files).toHaveLength(2);
+});
+
+test('words that another tab wrote without a word stay', async () => {
+  const { chat } = await afterFailure();
+  createDrafts().write('7', { text: 'Rice?' });
+  await editAgain(chat);
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: [], notice: BOX_NOT_EMPTY });
+  expect(createDrafts().read('7').text).toBe('Rice?');
+});
+
+test('a press leaves the words of this tab when another tab wrote others', async () => {
+  const { chat } = await afterFailure();
+  chat.type('Beans?');
+  createDrafts().write('7', { text: 'Rice?' });
+  await editAgain(chat);
+  expect(chat.now).toMatchObject({ text: 'Beans?', notice: BOX_NOT_EMPTY });
+});
+
+test('two tabs do not both put the files of one message in the box', async () => {
+  const messages = [sent('1', '', 'first', [five]), reply('2', 'failed')];
+  const { chat } = await openWithDraft({ text: '' }, messages);
+  const other = openPage().openChat('7');
+  await server.readChat.answer(ok(messages));
+  await editAgain(chat);
+  await editAgain(other);
+  expect(other.now.notice).toEqual(BOX_NOT_EMPTY);
+  expect(server.readFile).toHaveBeenCalledOnce();
+  await getsThere('8');
+  expect(storedIds()).toEqual(['8']);
+});
+
+test('five files go again', async () => {
+  const { chat } = await afterFailure(['1', '2', '3', '4', '5'].map(file));
+  await editAgain(chat);
+  for (const id of ['11', '12', '13', '14', '15']) await getsThere(id);
+  await chat.send();
+  expect(messagesAsked()).toEqual([['Leeks?', 'send-1', ['11', '12', '13', '14', '15']]]);
+  await server.sendMessage.answer(ok('4'));
+});
+
+test('the chat is left between the press and the answers to the uploads', async () => {
+  const { chat } = await afterFailure();
+  await editAgain(chat);
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  expect(chat.now).toMatchObject({ text: '', files: [], canEditAgain: false });
+  await getsThere('8');
+  await server.uploadFile.answer(noConnection);
+  chat.goTo('7');
+  await server.readChat.answer(
+    ok([sent('1', 'Leeks?', 'first', [five, six]), reply('2', 'failed')]),
+  );
+  expect(chat.now.text).toBe('Leeks?');
+  expect(names(chat)).toEqual(['list-5.txt there', 'list-6.txt failed']);
+  expect(chat.now.blocksSend).toBe(true);
+});
+
+test('a reload before the files are there keeps the words and names the files', async () => {
+  const { chat } = await afterFailure();
+  await editAgain(chat);
+  await getsThere('8');
+  chat.unmount();
+  const anew = openPage().openChat('7');
+  await server.readChat.answer(
+    ok([sent('1', 'Leeks?', 'first', [five, six]), reply('2', 'failed')]),
+  );
+  expect(anew.now.text).toBe('Leeks?');
+  expect(anew.now.files).toMatchObject([
+    { state: 'there', file: { id: '8' } },
+    { name: 'list-6.txt', state: 'failed', sentence: DID_NOT_ARRIVE },
+  ]);
+  await anew.send();
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['is gone', fileGone, 'No longer on the server. Choose it again.', false],
+  ['does not load', noConnection, 'No answer from the server.', true],
+])('a file of the message %s', async (_, answer, sentence, canTryAgain) => {
+  const { chat } = await afterFailure();
+  server.readFile.mockResolvedValueOnce(answer);
+  await editAgain(chat);
+  await getsThere('9');
+  expect(chat.now.files).toMatchObject([
+    { state: 'failed', sentence, canTryAgain },
+    { state: 'there' },
+  ]);
+  await chat.send();
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+  await chat.remove('list-5.txt');
+  await chat.send();
+  expect(messagesAsked()).toEqual([['Leeks?', 'send-1', ['9']]]);
+  await server.sendMessage.answer(ok('4'));
+});
+
+test('a press while the chat is read again, in which another tab has sent', async () => {
+  const { chat } = await afterFailure();
+  await press(() => chat.now.readAgain());
+  await editAgain(chat);
+  await server.readChat.answer(
+    ok([
+      sent('1', 'Leeks?', 'first', [five, six]),
+      reply('2', 'failed'),
+      sent('3', 'Rice?', 'second'),
+      reply('4', 'done'),
+    ]),
+  );
+  expect(chat.now).toMatchObject({ text: 'Leeks?', canEditAgain: false });
+  await getsThere('8');
+  await getsThere('9');
+  expect(names(chat)).toEqual(['list-5.txt there', 'list-6.txt there']);
+});
+
+test('a message put back twice goes once when the answer to the first was lost', async () => {
+  const { chat } = await afterFailure([]);
+  await editAgain(chat);
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  chat.type('');
+  await editAgain(chat);
+  await chat.send();
+  // The server knows it by its id and gives the first reply again.
+  expect(messagesAsked()).toEqual([
+    ['Leeks?', 'send-1', []],
+    ['Leeks?', 'send-1', []],
+  ]);
+  await server.sendMessage.answer(ok('4'));
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(noConnection);
+});
+
+test('a first message that the new chat still holds is put back and outlasts a reload', async () => {
+  createDrafts().write('new', { text: 'Leeks?', files: [five] });
+  const chat = openPage().openChat();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  const found = [sent('1', 'Leeks?', 'send-1', [five]), reply('2', 'failed')];
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.goTo('9');
+  await server.readChat.answer(ok(found));
+  await editAgain(chat);
+  chat.unmount();
+  const anew = openPage().openChat('9');
+  await server.readChat.answer(ok(found));
+  expect(anew.now.text).toBe('Leeks?');
+  expect(createDrafts().read('new')).toEqual({ text: '' });
+});
+
+test('a message put back leaves the same words of the new chat alone', async () => {
+  createDrafts().write('new', { text: 'Leeks?' });
+  const { chat } = await afterFailure();
+  await editAgain(chat);
+  expect(createDrafts().read('new').text).toBe('Leeks?');
+});
+
+test('a message put back takes an older notice away', async () => {
+  const chat = await removedAfterTry('never');
+  await chat.send();
+  await server.readChat.answer(ok(arrived));
+  await server.readChat.answer(ok([...arrived, reply('2', 'failed')]));
+  expect(chat.now.notice).toEqual({ text: HAD_ARRIVED });
+  await editAgain(chat);
+  expect(chat.now).toMatchObject({ text: 'Leeks?', notice: undefined });
+});
+
+test('nothing is put in the box of a chat that is gone', async () => {
+  const { chat } = await afterFailure();
+  const { editAgain: editLate } = chat.now;
+  await goneAfterLeaving(chat, 'deleted in this page');
+  await press(() => editLate());
+  expect(server.readFile).not.toHaveBeenCalled();
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+});
+
+/** Chat 9 holds the first message, whose reply failed. */
+function failedFirst(files: SentFile[] = [five]) {
+  return [sent('1', 'Leeks?', 'send-1', files), reply('2', 'failed')];
+}
+
+async function answerEveryRead(messages: ChatMessage[]) {
+  while (server.readChat.waiting.length > 0) await server.readChat.answer(ok(messages));
+}
+
+/** Another tab has written the draft of this chat, and the browser tells of it. */
+function tellOfStored(chatKey: string, before: Draft) {
+  changeElsewhere(chatKey, createDrafts().read(chatKey), before);
+}
+
+/**
+ * The first message arrived in chat 9 without an answer. A tab still waits at the new chat, and the
+ * other one has put the message back.
+ */
+async function putBackBesideWaitingTab(files: SentFile[] = [five]) {
+  createDrafts().write('new', { text: 'Leeks?', files });
+  const waitingTab = openPage().openChat();
+  await waitingTab.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  const other = openPage().openChat('9');
+  await server.readChat.answer(ok(failedFirst(files)));
+  await editAgain(other);
+  if (files.length > 0) await getsThere('8');
+  return { waitingTab, other };
+}
+
+/** What one tab does here with the draft is told to the others. */
+async function tellingAll(chatKey: string, change: () => Promise<void>) {
+  const before = createDrafts().read(chatKey);
+  await change();
+  tellOfStored(chatKey, before);
+}
+
+/** A tab reads the chat again 3 s after a request that failed. */
+async function readAfterThreeSeconds(messages: ChatMessage[]) {
+  await act(async () => vi.advanceTimersByTime(3_000));
+  await answerEveryRead(messages);
+}
+
+function findFirstMessage(chatKey: string) {
+  return tellingAll(chatKey, () => readAfterThreeSeconds(failedFirst()));
+}
+
+test('words put back stay when a tab at the new chat finds the first message', async () => {
+  const { waitingTab, other } = await putBackBesideWaitingTab();
+  await findFirstMessage('9');
+  for (const chat of [other, waitingTab]) {
+    expect(chat.now).toMatchObject({ text: 'Leeks?', canSend: true, notice: undefined });
+    expect(chat.now.files.map(({ file }) => file?.id)).toEqual(['8']);
+  }
+});
+
+test.each([
+  'a file is taken out',
+  'the words are changed and written again',
+  'the page is made anew',
+])('words put back stay when %s', async (what) => {
+  let { other } = await putBackBesideWaitingTab();
+  if (what === 'a file is taken out') await other.remove('list-5.txt');
+  if (what === 'the words are changed and written again') {
+    other.type('Leeks? And');
+    other.type('Leeks?');
+  }
+  if (what === 'the page is made anew') {
+    other.unmount();
+    other = openPage().openChat('9');
+    await server.readChat.answer(ok(failedFirst()));
+  }
+  await findFirstMessage('9');
+  expect(other.now.text).toBe('Leeks?');
+  expect(createDrafts().read('9').text).toBe('Leeks?');
+});
+
+test('words put back stay when they were sent and refused before', async () => {
+  const { other } = await putBackBesideWaitingTab();
+  await other.send();
+  await server.sendMessage.answer(refused(429, 'Too many requests'));
+  await other.remove('list-5.txt');
+  await findFirstMessage('9');
+  expect(other.now.text).toBe('Leeks?');
+});
+
+test('words put back stay when the tab that finds the first message brings another file', async () => {
+  const { waitingTab, other } = await putBackBesideWaitingTab();
+  await waitingTab.add('list-6.txt');
+  await getsThere('6');
+  await findFirstMessage('9');
+  expect(waitingTab.now.text).toBe('Leeks?');
+  expect(other.now.text).toBe('Leeks?');
+  expect(storedIds('9')?.toSorted()).toEqual(['6', '8']);
+});
+
+test.each(['as they are', 'changed and written again'])(
+  'words put back stay with a file added after a try, %s',
+  async (words) => {
+    const { other } = await putBackBesideWaitingTab();
+    await other.send();
+    await server.sendMessage.answer(refused(429, 'Too many requests'));
+    await other.add('list-6.txt');
+    await getsThere('6');
+    expect(createDrafts().read('9').parts).toHaveLength(2);
+    if (words === 'changed and written again') {
+      other.type('Leeks? And');
+      other.type('Leeks?');
+    }
+    await findFirstMessage('9');
+    expect(other.now.text).toBe('Leeks?');
+    expect(storedIds('9')).toEqual(['8', '6']);
+  },
+);
+
+test('the same words written after the box was emptied are no words put back', async () => {
+  const { other } = await putBackBesideWaitingTab();
+  await other.remove('list-5.txt');
+  other.type('');
+  other.type('Leeks?');
+  await findFirstMessage('9');
+  expect(other.now.text).toBe('');
+});
+
+test('words put back go when they arrive themselves', async () => {
+  const { chat } = await afterFailure([five]);
+  await editAgain(chat);
+  await getsThere('8');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  await chat.remove('list-5.txt');
+  expect(chat.now.text).toBe('Leeks?');
+  await press(() => chat.now.readAgain());
+  const arrivedAgain = sent('3', 'Leeks?', 'send-1', [file('8')]);
+  await answerEveryRead([sent('1', 'Leeks?', 'first', [five]), reply('2', 'failed'), arrivedAgain]);
+  expect(chat.now.text).toBe('');
+});
+
+test.each([[[]], [[five]]])(
+  'a message heard of again from another tab goes as a new one: files %j',
+  async (files: SentFile[]) => {
+    const { chat } = await openWithDraft({ text: '' }, failedFirst(files));
+    // Another tab got no answer to it and puts it in the box, which is then emptied.
+    changeElsewhere('7', { text: 'Leeks?', files, sendId: 'send-1', choice: SONNET });
+    chat.type('');
+    for (const { name } of chat.now.files) await chat.remove(name);
+    await editAgain(chat);
+    for (const _ of files) await getsThere('8');
+    // Written once more, it is no longer known as put back, and still no old message.
+    for (const { name } of chat.now.files) await chat.remove(name);
+    chat.type('');
+    chat.type('Leeks?');
+    await press(() => chat.now.readAgain());
+    await answerEveryRead(failedFirst(files));
+    expect(chat.now.text).toBe('Leeks?');
+    sendIdsMade = 1;
+    await chat.send();
+    expect(messagesAsked()).toEqual([['Leeks?', 'send-2', []]]);
+    await server.sendMessage.answer(ok('4'));
+  },
+);
+
+test('a tab that gets no answer leaves the message that another tab has put back', async () => {
+  createDrafts().write('7', { text: 'Leeks?' });
+  const waitingTab = openPage().openChat('7');
+  await server.readChat.answer(ok([]));
+  await waitingTab.send();
+  const other = openPage().openChat('7');
+  await server.readChat.answer(ok(failedFirst([])));
+  await editAgain(other);
+  await server.sendMessage.answer(noConnection);
+  await answerEveryRead(failedFirst([]));
+  expect(createDrafts().read('7')).toMatchObject({ text: 'Leeks?', putBackFrom: 'send-1' });
+  expect(waitingTab.now.text).toBe('Leeks?');
+  await waitingTab.send();
+  expect(messagesAsked()[1]).toEqual(['Leeks?', 'send-2', []]);
+  await server.sendMessage.answer(ok('4'));
+  await answerEveryRead(failedFirst([]));
+});
+
+/** The message stands in chat 7 and its reply failed, while the tab that sent it still waits. */
+async function putBackBesideSendingTab(files: SentFile[]) {
+  createDrafts().write('7', { text: 'Leeks?', files });
+  const sendingTab = openPage().openChat('7');
+  await server.readChat.answer(ok([]));
+  await sendingTab.send();
+  const other = openPage().openChat('7');
+  await server.readChat.answer(ok(failedFirst(files)));
+  await editAgain(other);
+  return { sendingTab, other };
+}
+
+test.each(['on its way', 'there', 'taken out'])(
+  'words put back stay when the tab that sent them first gets no answer, file %s',
+  async (file) => {
+    const { sendingTab, other } = await putBackBesideSendingTab([five]);
+    if (file === 'there') await getsThere('8');
+    if (file === 'taken out') await other.remove('list-5.txt');
+    await tellingAll('7', () => server.sendMessage.answer(noConnection));
+    await tellingAll('7', () => readAfterThreeSeconds(failedFirst()));
+    if (file === 'on its way') await getsThere('8');
+    expect(createDrafts().read('7').text).toBe('Leeks?');
+    expect(other.now.text).toBe('Leeks?');
+    expect(names(other)).toEqual(file === 'taken out' ? [] : ['list-5.txt there']);
+    expect(sendingTab.now.text).toBe('Leeks?');
+  },
+);
+
+/** The message was put back, sent, and put back once more after its second reply failed too. */
+async function putBackTwice(other: Chat, chatKey: string, files: SentFile[]) {
+  await other.send();
+  await server.sendMessage.answer(ok('4'));
+  const again = files.length > 0 ? [file('8')] : [];
+  const bothFailed = [
+    ...failedFirst(files),
+    sent('3', 'Leeks?', 'send-2', again),
+    reply('4', 'failed'),
+  ];
+  await press(() => other.now.readAgain());
+  await answerEveryRead(bothFailed);
+  await editAgain(other);
+  if (files.length > 0) await getsThere('12');
+  expect(createDrafts().read(chatKey)).toMatchObject({ text: 'Leeks?', putBackFrom: 'send-2' });
+  return bothFailed;
+}
+
+test.each([[[]], [[five]]])(
+  'words put back twice stay when a tab at the new chat finds the first message: files %j',
+  async (files: SentFile[]) => {
+    const { waitingTab, other } = await putBackBesideWaitingTab(files);
+    const bothFailed = await putBackTwice(other, '9', files);
+    await tellingAll('9', () => readAfterThreeSeconds(bothFailed));
+    expect(other.now.text).toBe('Leeks?');
+    expect(waitingTab.now.text).toBe('Leeks?');
+  },
+);
+
+test('words put back twice stay when the tab that sent them first gets no answer', async () => {
+  const { sendingTab, other } = await putBackBesideSendingTab([five]);
+  await getsThere('8');
+  const [first] = server.sendMessage.waiting.splice(0, 1);
+  const bothFailed = await putBackTwice(other, '7', [five]);
+  if (first) server.sendMessage.waiting.push(first);
+  await tellingAll('7', () => server.sendMessage.answer(noConnection));
+  await tellingAll('7', () => readAfterThreeSeconds(bothFailed));
+  for (const chat of [other, sendingTab]) expect(chat.now.text).toBe('Leeks?');
+});
+
+test('a message sent after the one put back leaves the box when it is found', async () => {
+  const { other } = await putBackBesideWaitingTab();
+  await other.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  await other.remove('list-5.txt');
+  expect(other.now.text).toBe('Leeks?');
+  const second = sent('3', 'Leeks?', 'send-2', [file('8')]);
+  await press(() => other.now.readAgain());
+  await answerEveryRead([...failedFirst(), second]);
+  expect(other.now.text).toBe('');
+});
+
+test.each([1, 2])(
+  'words put back %d times stay beside a file when a try is found late',
+  async (times) => {
+    const { sendingTab, other } = await putBackBesideSendingTab([five]);
+    await getsThere('8');
+    const [first] = server.sendMessage.waiting.splice(0, 1);
+    const messages = times === 1 ? failedFirst() : await putBackTwice(other, '7', [five]);
+    await other.send();
+    await server.sendMessage.answer(refused(429, 'Too many requests'));
+    await other.add('list-6.txt');
+    await getsThere('6');
+    expect(createDrafts().read('7').parts).toHaveLength(2);
+    if (first) server.sendMessage.waiting.push(first);
+    await tellingAll('7', () => server.sendMessage.answer(noConnection));
+    await tellingAll('7', () => readAfterThreeSeconds(messages));
+    for (const chat of [other, sendingTab]) expect(chat.now.text).toBe('Leeks?');
+    expect(storedIds('7')).toEqual([times === 1 ? '8' : '12', '6']);
+  },
+);
+
+test('words put back without their file stay beside another when the first try is found late', async () => {
+  const { sendingTab, other } = await putBackBesideSendingTab([five]);
+  await getsThere('8');
+  await other.remove('list-5.txt');
+  const [first] = server.sendMessage.waiting.splice(0, 1);
+  await other.send();
+  await server.sendMessage.answer(refused(429, 'Too many requests'));
+  await other.add('list-6.txt');
+  await getsThere('6');
+  if (first) server.sendMessage.waiting.push(first);
+  await tellingAll('7', () => server.sendMessage.answer(noConnection));
+  await tellingAll('7', () => readAfterThreeSeconds(failedFirst()));
+  for (const chat of [other, sendingTab]) expect(chat.now.text).toBe('Leeks?');
+  expect(storedIds('7')).toEqual(['6']);
+});
+
+test('a tab that hears of words put back twice before it finds the first message has no news', async () => {
+  const { sendingTab, other } = await putBackBesideSendingTab([five]);
+  await getsThere('8');
+  await tellingAll('7', () => server.sendMessage.answer(noConnection));
+  const [read] = server.readChat.waiting.splice(0);
+  const before = createDrafts().read('7');
+  const bothFailed = await putBackTwice(other, '7', [five]);
+  tellOfStored('7', before);
+  sendingTab.onChatListChanged.mockClear();
+  if (read) server.readChat.waiting.push(read);
+  await readAfterThreeSeconds(bothFailed);
+  expect(sendingTab.now.text).toBe('Leeks?');
+  expect(sendingTab.onChatListChanged).not.toHaveBeenCalled();
+});
+
+test('another message without an answer joins the words put back', async () => {
+  const { chat: sendingTab } = await openWithDraft({ text: '' }, failedFirst([]));
+  const other = openPage().openChat('7');
+  await server.readChat.answer(ok(failedFirst([])));
+  sendIdsMade = 1;
+  sendingTab.type('Rice?');
+  await sendingTab.send();
+  tellOfStored('7', { text: '' });
+  other.type('');
+  await editAgain(other);
+  await tellingAll('7', () => server.sendMessage.answer(noConnection));
+  for (const chat of [other, sendingTab]) expect(chat.now.text).toBe('Leeks?\nRice?');
 });

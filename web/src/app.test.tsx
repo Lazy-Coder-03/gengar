@@ -2330,8 +2330,8 @@ test('a deleted chat has no menu and takes no message', async () => {
 
   const list = within(screen.getByRole('group', { name: 'Messages' }));
   expect(list.getByText('This chat was deleted.')).toBeDefined();
-  expect(list.getByText('The text you had not sent is gone too.')).toBeDefined();
-  expect(statusLine()).toBe('This chat was deleted. The text you had not sent is gone too.');
+  expect(list.getByText('What you had not sent is gone too.')).toBeDefined();
+  expect(statusLine()).toBe('This chat was deleted. What you had not sent is gone too.');
   expect(title()).toBe('Chat');
   expect(document.title).toBe('Chat – Gengar');
   expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
@@ -2378,7 +2378,7 @@ test.each(waysToLeave)(
     api.readChat.mockResolvedValue(missing);
     await goTo('/chats/1');
     expect(screen.getByText('This chat does not exist.')).toBeDefined();
-    expect(screen.queryByText(/The text you had not sent/)).toBeNull();
+    expect(screen.queryByText(/What you had not sent/)).toBeNull();
     expect(field().value).toBe('');
   },
 );
@@ -2438,7 +2438,7 @@ test('a list without the open chat reads the chat once', async () => {
   await answerRead(missing);
   await settle();
   expect(goneSentence()).not.toBeNull();
-  expect(statusLine()).toBe(`${DELETED} The text you had not sent is gone too.`);
+  expect(statusLine()).toBe(`${DELETED} What you had not sent is gone too.`);
   expect(field()).toMatchObject({ value: '', readOnly: true });
   expect(api.readChat).toHaveBeenCalledTimes(1);
 });
@@ -2607,7 +2607,7 @@ test('a deleted chat whose notice another one hides is said by the page', async 
   const menu = await openMenu();
   await press(menu.getByRole('button', { name: 'Put back' }));
   await settle();
-  expect(statusLine()).toBe(`${DELETED} The text you had not sent is gone too.`);
+  expect(statusLine()).toBe(`${DELETED} What you had not sent is gone too.`);
 });
 
 test('an Undo answered after the page has said that the chat is gone adds nothing', async () => {
@@ -2659,7 +2659,7 @@ test('a chat whose move ended while the owner was away is read once and tells it
   await goTo('/chats/1');
   await settle();
   expect(api.readChat).toHaveBeenCalledTimes(1);
-  expect(statusLine()).toBe('This chat does not exist. The text you had not sent is gone too.');
+  expect(statusLine()).toBe('This chat does not exist. What you had not sent is gone too.');
 });
 
 test('an Undo answered 404 is told by its list when the page has said nothing', async () => {
@@ -2828,7 +2828,7 @@ test('a gone chat is announced once the menu has closed', async () => {
   await openMenu();
   const heard = followStatusLine();
   await findChatGone();
-  expect(heard).toEqual([[`${DELETED} The text you had not sent is gone too.`, false]]);
+  expect(heard).toEqual([[`${DELETED} What you had not sent is gone too.`, false]]);
 });
 
 test("a gone chat is announced once another chat's menu has closed", async () => {
@@ -2982,7 +2982,7 @@ test('a chat found gone on a later visit is held back while the drawer covers it
   await settle();
   expect(heard).toEqual([]);
   await press(drawerDialog());
-  const sentences = 'This chat does not exist. The text you had not sent is gone too.';
+  const sentences = 'This chat does not exist. What you had not sent is gone too.';
   expect(heard).toEqual([[sentences, false]]);
 });
 

@@ -198,6 +198,9 @@ export type DraftPart = {
   choice?: Choice; // the model and effort it was tried with
   files?: SentFile[]; // in the order chosen, missing for none
   parts?: DraftPart[]; // the texts of two tabs it was joined from, top to bottom
+  // The sendId of the message in the chat it was put back from, on purpose. Neither that
+  // message nor one above it in the chat takes these words out of the box, whichever tab finds it.
+  putBackFrom?: string;
 };
 
 export type Draft = DraftPart & {

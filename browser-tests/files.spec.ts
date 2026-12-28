@@ -2,7 +2,7 @@ import { type AddressInfo, connect, createServer } from 'node:net';
 import { Transform } from 'node:stream';
 import { crc32 } from 'node:zlib';
 import { type APIRequestContext, expect, type Locator, type Page } from '@playwright/test';
-import { test as pageTest, placeOf } from './page-test.ts';
+import { test as pageTest, placeOf, REPLY_TIMEOUT, WHOLE_REPLY } from './page-test.ts';
 
 const LARGEST_FILE_BYTES = 7 * 1024 * 1024;
 const ONLY_THESE =
@@ -174,7 +174,7 @@ function files(page: Page) {
 }
 
 function send(page: Page) {
-  return page.getByRole('button', { name: 'Send' });
+  return page.getByRole('button', { name: 'Send', exact: true });
 }
 
 /** It is marked as disabled, and still says why it takes no press. */
@@ -445,6 +445,67 @@ test('sent files after a reload', async ({ page }) => {
   await expect(message.getByRole('link')).toHaveAccessibleName('Save leeks.txt, Text, 21 bytes');
   await expect(message).toContainText('What do I need for this?');
   await expect(rows(page)).toHaveCount(0);
+});
+
+/** The development server's replies never fail, so the page reads the first one of a chat as failed. */
+async function failFirstReply(page: Page) {
+  await page.route(/\/api\/chats\/\d+$/, async (route) => {
+    const response = await route.fetch();
+    const chat = await response.json();
+    Object.assign(chat.messages[1], { status: 'failed', error: 'The model is busy' });
+    await route.fulfill({ response, json: chat });
+  });
+}
+
+test('a message with a photo goes again after a failed reply', async ({ page, request }) => {
+  await page.goto('/');
+  const buffer = withCameraDataInJpeg(await drawPicture(page, 'image/jpeg', 400, 300), 1);
+  await choose(page, [{ name: 'garden.jpg', mimeType: 'image/jpeg', buffer }]);
+  await field(page).fill('What grows here?');
+  await expect(rows(page)).toContainText('Picture');
+  await send(page).click();
+  await expect(page.getByText(WHOLE_REPLY)).toBeVisible(REPLY_TIMEOUT);
+  await expect(page.getByRole('button', { name: 'Edit and send again' })).toHaveCount(0);
+
+  await failFirstReply(page);
+  await page.reload();
+  const sentence = page.getByText('The reply broke off. The model is busy.');
+  const editAgain = page.getByRole('button', { name: 'Edit and send again' });
+  await expect(editAgain).toBeVisible();
+  const top = (await editAgain.boundingBox())?.y ?? 0;
+  expect(top - (await placeOf(sentence)).bottom).toBeCloseTo(8, 0);
+  // The second tap of a double tap would find the box full.
+  await editAgain.dblclick();
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue('What grows here?');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText('Picture');
+  await expect(box(page)).not.toContainText('The message box is not empty.');
+
+  const messages = page.locator('article[data-role="user"]');
+  await expect(messages).toHaveCount(1);
+  // The caret stands at the end of the words.
+  await page.keyboard.type(' Name three.');
+  await send(page).click();
+  await expect(messages).toHaveCount(2);
+  await expect(messages.last()).toContainText('What grows here? Name three.');
+  await expect(messages.last().getByRole('img', { name: 'Picture garden.jpg' })).toBeVisible();
+  await expect(sentence).toBeVisible();
+  await expect(editAgain).toHaveCount(0);
+  await expect(page.getByText(WHOLE_REPLY)).toHaveCount(2, REPLY_TIMEOUT);
+
+  await page.reload();
+  const pictures = messages.locator('img');
+  await expect(pictures).toHaveCount(2);
+  const addresses = await pictures.evaluateAll((images: HTMLImageElement[]) =>
+    images.map(({ src }) => src),
+  );
+  expect(new Set(addresses).size).toBe(2);
+  const [first, second] = await Promise.all(
+    addresses.map(async (address) => (await request.get(address)).body()),
+  );
+  // It is not drawn again.
+  expect(second?.equals(first ?? Buffer.of())).toBe(true);
 });
 
 test('files that are there outlast a reload, and one on its way does not', async ({ page }) => {
