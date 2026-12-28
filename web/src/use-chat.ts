@@ -1138,7 +1138,12 @@ function createChatVisit(
       // A chat that has not loaded again shows no command yet. The read ends a notice that is wrong.
       const status = shownCommand(commandId)?.status ?? 'waiting';
       const isOver = isGone(screen) || status !== 'waiting';
-      endDecision(commandId, isOver ? undefined : stillWaitsNotice(decision, answer, false));
+      endDecision(
+        commandId,
+        isOver
+          ? undefined
+          : stillWaitsNotice(decision, { answer, button: decision, isReplyRunning: false }),
+      );
       if (isOnScreen) showToLine();
       if (isOnScreen && answer.failure.kind === 'login-ended') latestOptions.current.onLoginEnded();
       // The command may have gone with its chat, and only a read of the chat tells.
@@ -1187,7 +1192,8 @@ function createChatVisit(
       const isDone = command !== undefined && isStored(command, decision);
       const pressedAlwaysAllow = decision === 'always-allow';
       if (command?.status === 'waiting') {
-        endDecision(commandId, stillWaitsNotice(decision, answer, isReplyRunning));
+        const button = buttonOf(decision, command);
+        endDecision(commandId, stillWaitsNotice(decision, { answer, button, isReplyRunning }));
         if (mayStillBeStored(answer)) {
           noteLost(commandId, decision);
           setLaterReads();
@@ -1203,7 +1209,8 @@ function createChatVisit(
         endDecision(commandId, ALREADY_DECIDED);
       } else {
         endDecision(commandId);
-        if (isDone) stored.add(DECISION_WORDS[decision].stored);
+        const words = command && storedWords(command, decision);
+        if (words) stored.add(words);
         // The list was read when the answer was lost, maybe before the server stored the decision.
         if (isDone && pressedAlwaysAllow && !answer.ok) latestOptions.current.onAlwaysAllowed?.();
       }
@@ -1217,11 +1224,15 @@ function createChatVisit(
     // What was said of a command while it waited is no longer true. A decision still on its way ends
     // here too, because the read shows the command.
     for (const command of commands) {
-      if (command.status === 'waiting') continue;
+      if (command.status === 'waiting') {
+        nameButtonThatIsThere(command);
+        continue;
+      }
       const lost = lostDecisions.get(command.id);
-      if (lost && isStored(command, lost.decision)) {
-        stored.add(DECISION_WORDS[lost.decision].stored);
-        if (lost.decision === 'always-allow') latestOptions.current.onAlwaysAllowed?.();
+      const words = lost && storedWords(command, lost.decision);
+      if (words) stored.add(words);
+      if (lost?.decision === 'always-allow' && isStored(command, lost.decision)) {
+        latestOptions.current.onAlwaysAllowed?.();
       }
       if (lost?.decision === 'always-allow' && hidesTheList(command)) {
         latestOptions.current.onAlwaysAllowed?.();
@@ -1240,6 +1251,15 @@ function createChatVisit(
       );
     }
     return stored;
+  }
+
+  /** The chat can have read code since the notice was written, and Always allow is then gone. */
+  function nameButtonThatIsThere(command: Command) {
+    const { commandNotices } = screen;
+    const isWrong = commandNotices[command.id] === notArrivedNotice('always-allow', 'always-allow');
+    if (!isWrong || command.canAlwaysAllow) return;
+    const notice = notArrivedNotice('always-allow', 'allow');
+    change({ commandNotices: { ...commandNotices, [command.id]: notice } });
   }
 
   function noteLost(commandId: string, decision: Decision) {
@@ -2447,6 +2467,14 @@ function isStored(command: Command, decision: Decision) {
   return isAllowed(command);
 }
 
+/** The words for a decision that the command shows. Undefined when it shows another one. */
+function storedWords(command: Command, decision: Decision): string | undefined {
+  if (isStored(command, decision)) return DECISION_WORDS[decision].stored;
+  // That it was allowed is known, and only the list tells whether its text got onto it.
+  if (decision === 'always-allow' && hidesTheList(command)) return DECISION_WORDS.allow.stored;
+  return undefined;
+}
+
 function isAllowed({ status }: Command) {
   return status === 'allowed' || status === 'used';
 }
@@ -2465,11 +2493,25 @@ function hidesTheList(command: Command) {
   return isAllowed(command) && !command.canAlwaysAllow;
 }
 
+/** The decision whose button the waiting command has. */
+function buttonOf(decision: Decision, command: Command): Decision {
+  return decision === 'always-allow' && !command.canAlwaysAllow ? 'allow' : decision;
+}
+
+function notArrivedNotice(decision: Decision, button: Decision) {
+  const { refused } = DECISION_WORDS[decision];
+  return `${refused}: your decision did not arrive. Press ${DECISION_WORDS[button].button} to try again.`;
+}
+
 /** An ended login has a notice of its own, on the ledge. */
-function stillWaitsNotice(decision: Decision, answer: DecisionAnswer, isReplyRunning: boolean) {
-  const { button, refused } = DECISION_WORDS[decision];
+function stillWaitsNotice(
+  decision: Decision,
+  read: { answer: DecisionAnswer; button: Decision; isReplyRunning: boolean },
+) {
+  const { answer, button, isReplyRunning } = read;
+  const { refused } = DECISION_WORDS[decision];
   if (answer.ok || answer.failure.kind === 'no-connection') {
-    return `${refused}: your decision did not arrive. Press ${button} to try again.`;
+    return notArrivedNotice(decision, button);
   }
   if (answer.failure.kind === 'login-ended') return undefined;
   const sentence = isConflict(answer) && isReplyRunning ? CHAT_BUSY : answer.failure.sentence;
