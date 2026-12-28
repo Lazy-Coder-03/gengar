@@ -35,9 +35,8 @@ export function strengthOf(memory: StrengthInput, now: Date): number {
   if (canEnd && memory.endsOn !== null) {
     const end = endOfDay(memory.endsOn);
     fadesFrom = Math.max(fadesFrom, end);
-    if (memory.kind === 'project' && now.getTime() > end) {
-      halfLifeDays = FINISHED_PROJECT_HALF_LIFE_DAYS;
-    }
+    // A project with an end date fades only once it is finished, so this is the one rate it needs.
+    if (memory.kind === 'project') halfLifeDays = FINISHED_PROJECT_HALF_LIFE_DAYS;
   }
 
   // Nothing has faded before the time it fades from, such as ahead of the day a plan is for.

@@ -132,7 +132,7 @@ describe('at the edges', () => {
     expect(strengthOf(plan, new Date(now))).toBeCloseTo(0.5 * 0.5 ** (fadedDays / 14), 10);
   });
 
-  test('a project is finished only after its date', () => {
+  test('a finished project fades from the end of its date, not from an earlier use', () => {
     const project = memory({ kind: 'project', endsOn: '2030-06-15', lastUsedAt: CREATED_AT });
     const dayAfter = new Date('2030-06-17T00:00:00+05:30');
     expect(strengthOf(project, dayAfter)).toBeCloseTo(0.5 * 0.5 ** (1 / 120), 10);
