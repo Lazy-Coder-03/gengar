@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { createCodeHelperClient } from './code-helper-client.ts';
@@ -186,22 +187,55 @@ test.skipIf(!hasSandbox)('without the sandbox the same commands succeed', TEST_L
   expect(connections).toBe(1);
 });
 
-/** A code call that fails with a text of the code helper, and a command that looks for that text. */
-function failedCallAndSearch(): ScriptedCall[] {
-  // The brackets keep the search from finding its own command. The program writes its log about one
-  // second late.
+/**
+ * Lets the agent make a code call that fails with a text of the code helper, and then a command that
+ * looks for that text. The program writes its log late, so the command waits until the text is there.
+ */
+async function resultsOfFailedCallAndSearch(
+  openForControl?: (options: Options) => void,
+): Promise<string[]> {
+  const logWritten = join(folder, 'log-written');
+  // The brackets keep the search from finding its own command.
   const pattern = FROM_HELPER.replace('invented', '[i]nvented');
-  return [
-    { name: 'mcp__code__branches', input: { repo: 'example-owner/shop' } },
-    bash(`sleep 3; /usr/bin/grep -rls --devices=skip '${pattern}' ${folder}`),
-  ];
+  async function letSearchBegin(): Promise<boolean> {
+    const isThere = await isTextInLog();
+    await writeFile(logWritten, '');
+    return isThere;
+  }
+  const results = resultsOf(
+    [
+      { name: 'mcp__code__branches', input: { repo: 'example-owner/shop' } },
+      bash(
+        `until [ -e ${logWritten} ]; do sleep 0.1; done; /usr/bin/grep -rls --devices=skip '${pattern}' ${folder}`,
+      ),
+    ],
+    openForControl,
+  );
+  // Together, so that an agent that fails ends the test at once.
+  const [outputs, isLogged] = await Promise.all([results, letSearchBegin()]);
+  expect(isLogged, 'The program wrote the text in its log').toBe(true);
+  return outputs;
+}
+
+/** False when the text is not there after 30 seconds. */
+async function isTextInLog(): Promise<boolean> {
+  const endsAt = performance.now() + 30_000;
+  while (performance.now() < endsAt) {
+    if (spawnSync('grep', ['-rqs', FROM_HELPER, logFolder()]).status === 0) return true;
+    await setTimeout(100);
+  }
+  return false;
+}
+
+function logFolder(): string {
+  return join(folder, '.cache', 'claude-cli-nodejs');
 }
 
 test.skipIf(!hasSandbox)(
   'no command finds the text of a failed code call',
   TEST_LIMIT,
   async () => {
-    const [failed, found] = await resultsOf(failedCallAndSearch());
+    const [failed, found] = await resultsOfFailedCallAndSearch();
 
     expect(failed).toContain(FROM_HELPER);
     expect(found).toBe(COMMAND_RAN);
@@ -212,16 +246,15 @@ test.skipIf(!hasSandbox)(
   'with its log folder open a command finds that text',
   TEST_LIMIT,
   async () => {
-    const logFolder = join(folder, '.cache', 'claude-cli-nodejs');
-    const [failed, found] = await resultsOf(failedCallAndSearch(), ({ sandbox }) => {
+    const [failed, found] = await resultsOfFailedCallAndSearch(({ sandbox }) => {
       const closed = sandbox?.filesystem?.denyRead ?? [];
-      expect(closed).toContain(logFolder);
+      expect(closed).toContain(logFolder());
       if (sandbox?.filesystem)
-        sandbox.filesystem.denyRead = closed.filter((path) => path !== logFolder);
+        sandbox.filesystem.denyRead = closed.filter((path) => path !== logFolder());
     });
 
     console.log('With the log folder open:', found);
     expect(failed).toContain(FROM_HELPER);
-    expect(found).toContain(`${logFolder}/`);
+    expect(found).toContain(`${logFolder()}/`);
   },
 );
