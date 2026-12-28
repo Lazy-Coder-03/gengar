@@ -321,7 +321,10 @@ databaseTest(
             'permission denied to create extension "vector"',
           );
           await superuser.query('create extension vector');
-          expect(await applyMigrations(owner)).toEqual(['0014_memories.sql']);
+          expect(await applyMigrations(owner)).toEqual([
+            '0014_memories.sql',
+            '0015_other_text.sql',
+          ]);
           await insertTestMemory(owner);
         } finally {
           await owner.end();
