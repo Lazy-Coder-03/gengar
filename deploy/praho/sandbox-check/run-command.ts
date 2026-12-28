@@ -39,6 +39,9 @@ async function verdictOfMode(): Promise<CommandVerdict> {
 const commandGate: CommandGate = {
   before: verdictOfMode,
   wait: async () => 'The check makes this command wait',
+  noteCodeRead: async () => {
+    throw new Error('The check reads no code');
+  },
 };
 
 const abortController = new AbortController();

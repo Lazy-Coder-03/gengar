@@ -76,6 +76,11 @@ export type CommandGate = {
   before(request: CommandRequest): Promise<CommandVerdict>;
   /** Gives the sentence the model is told. The command itself does not run in this call. */
   wait(request: CommandRequest): Promise<string>;
+  /**
+   * Called before the agent reads any code. From then on the commands of the chat wait, until it is
+   * cleared. Rejects when that could not be stored, and then nothing may be read.
+   */
+  noteCodeRead(): Promise<void>;
 };
 
 /** Aborting `signal` is the request to stop. */
