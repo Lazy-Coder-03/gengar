@@ -27,6 +27,18 @@ Then the same command without `--dry-run`.
 | Packages `bubblewrap` and `socat`, when `bwrap` or `socat` is missing | no |
 | `/etc/apparmor.d/bwrap`, loaded at once, when the kernel restricts user namespaces and there is no such file | no |
 
+With both [login files](#the-code-helper) it also sets up the code helper. `undo.sh --code-helper` undoes these alone, and `undo.sh` undoes them with everything else:
+
+| Change | Undone by either undo |
+|---|---|
+| Linux user and group `gengar-code`, with no login shell and no sudo, docker, lxd or adm group | yes |
+| `gengar` in the group `gengar-code`, so it may ask the code helper and read its copies | yes |
+| `/var/lib/gengar-code-copies`, the copies of the repos | yes, with every copy |
+| `/var/lib/gengar-code`, the code helper's state folder, which systemd makes | yes |
+| `/etc/systemd/system/gengar-code.service`, on at boot, with its socket in `/run/gengar-code` | yes |
+| two lines `GENGAR_CODE_` in `/etc/gengar/settings.env`, which turn the agent's code tools on | yes, and `gengar` restarts |
+| `/etc/gengar-code/live-branches`, empty, when it is missing | no |
+
 It changes no other service, database or user.
 
 ## The AppArmor profile for bwrap
@@ -44,6 +56,41 @@ sudo rm /etc/apparmor.d/bwrap
 
 Save it by hand in `/etc/gengar/api-key`, owned by root with mode 600. systemd hands it to the service. The script checks only the file's owner and mode, and starts the service once both are right. Neither script reads, changes or deletes it.
 
+## The code helper
+
+The [code helper](../../code-helper/README.md) reads GitHub repos for the agent and holds the logins. Two files turn it on, one for each account. Make them empty first, so that nobody else can read a login at any time, then write the logins into them:
+
+```
+sudo install --directory --mode 700 /etc/gengar-code
+sudo install --mode 600 /dev/null /etc/gengar-code/login-personal
+sudo install --mode 600 /dev/null /etc/gengar-code/login-work
+sudo nano /etc/gengar-code/login-personal
+sudo nano /etc/gengar-code/login-work
+```
+
+Each file has one fine-grained token a line, one for each owner whose repos the account opens. A token may read contents, issues, pull requests and metadata, and no more. A fine-grained token reaches the repos of one owner only, and never a repo of another owner that the account is only a collaborator on. Such a repo cannot be read: a classic token could open it, but it can also write, so none is used. [Login files](../../code-helper/README.md#login-files) has the details.
+
+The file `live-branches` beside them names the repos whose default branch is not the live one, with the branch, or with `*` when the newest branch is live:
+
+```
+example-owner/shop release
+example-owner/app *
+```
+
+`setup.sh` makes it empty when it is missing and never writes over it. All three files belong to root with mode 600. The scripts check only owner and mode, and never open, change or delete one. Delete them by hand, and the tokens on GitHub, when they are no longer needed.
+
+The code helper reads the files when it starts. After a change in one of them:
+
+```
+sudo systemctl restart gengar-code
+```
+
+When a login file is missing, or one of the three has another owner or mode, `setup.sh` leaves the code helper out and says why. If it ran before, `setup.sh` stops it, deletes every copy and restarts `gengar` without the code tools. A code helper that does not start ends `setup.sh` with an error, and `gengar` goes on running.
+
+`undo.sh --code-helper` removes the code helper alone. No copy is left after it, and `gengar` restarts without the code tools. The login files and `live-branches` stay, so the next `setup.sh` sets the code helper up again. An older `setup.sh` knows nothing of the code helper and would leave it and its copies in place: before you install a commit without the code helper, run `undo.sh --code-helper` from the newer one.
+
+The path of the copies, `GENGAR_CODE_COPIES_DIRECTORY` in the unit and in the settings, must have no link in any part, or the server refuses every read. So `/var/lib` must not be a link.
+
 ## Before the first run
 
 The dry run must list the user, the role and the database as new. The script stops when it finds another user or database with the name `gengar`.
@@ -51,3 +98,17 @@ The dry run must list the user, the role and the database as new. The script sto
 ## Updating
 
 Pull, then run the same command again. A second run on the same commit changes nothing. The release before the current one is kept, older ones are deleted.
+
+## Checks
+
+`bash deploy/praho/test-here.sh` runs on any machine without root, and in the CI job `check`. It checks the unit of the code helper and plays the steps of both scripts for it with stand-ins for the system's commands, in a temp folder: which changes they make and in what order, a run that stops after any change, and a code helper that fails. It has no real user, service or login file.
+
+`test-on-ci.sh` runs both scripts for real and refuses to run anywhere but on GitHub's machines, in the CI job `praho-setup`. Only there is it checked that:
+
+- the service, its database, the sandbox of the agent's commands and both undos work;
+- the code helper starts, answers and fetches a repo inside its unit, with invented logins and a stand-in for GitHub;
+- `gengar` can read a copy and not change it, and can read no login;
+- another user is refused at the socket, and a command of the agent reads no copy and reaches no socket;
+- no copy is left when a login file is gone, nor after the undo of the code helper alone.
+
+No check uses a real login or asks the real GitHub.
