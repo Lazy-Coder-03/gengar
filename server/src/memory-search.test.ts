@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { type Embedder, type Memory, memoryLine } from './memory.ts';
-import type { MatchLimits } from './memory-match-limits.ts';
+import { MATCH_LIMITS, type MatchLimits } from './memory-match-limits.ts';
 import { createMemorySearch } from './memory-search.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { estimatedTokens } from './memory-tokens.ts';
@@ -17,7 +17,8 @@ const NOW = new Date('2027-02-01T10:00:00Z');
 const SESSION = 'session-1';
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
 const LIMITS: MatchLimits = {
-  wordLikeness: 0.6,
+  // The one in use, since the spellings below are real. The others fit the made-up vectors.
+  wordLikeness: MATCH_LIMITS.wordLikeness,
   meaningWithWord: 0.3,
   meaningAlone: 0.5,
   meaningGap: 0.2,
