@@ -65,6 +65,61 @@ describe('password', () => {
     ]);
   });
 
+  test('is found after a separator, also with words between', () => {
+    expectKind('password', [
+      'The password for guests: rosegarden',
+      'The password for the guests at home = rosegarden',
+      'The password for guests - rosegarden',
+      'The password for guests → rosegarden',
+      'The password for guests (rosegarden)',
+      'The password for guests "rosegarden"',
+      'The password and the user name: rosegarden and mira',
+      'The password is long and new: rosegarden',
+      'The password reset: rosegarden',
+      'The password: strong',
+      'पासवर्ड हर बार: गुलाबबाग',
+      'পাসওয়ার্ড প্রতি বার: গোলাপবাগান',
+      'পাসওয়ার্ডঃ গোলাপবাগান',
+    ]);
+  });
+
+  test('is found after a filler word', () => {
+    expectKind('password', [
+      'The password is always rosegarden',
+      'The password is only rosegarden',
+      'The password is also just rosegarden',
+      'The password is now the rosegarden',
+      'mera password hamesha rosegarden hai',
+      'mera password sirf rosegarden hai',
+      'amar password shobshomoy rosegarden',
+      'amar password shudhu rosegarden',
+      'मेरा पासवर्ड हमेशा गुलाबबाग है',
+      'मेरा पासवर्ड सिर्फ़ गुलाबबाग है',
+      'আমার পাসওয়ার্ড সবসময় গোলাপবাগান',
+      'আমার পাসওয়ার্ড শুধু গোলাপবাগান',
+    ]);
+  });
+
+  test('is found when a policy word comes later', () => {
+    expectKind('password', [
+      'The password for the manager is rosegarden',
+      'The password and the user name are rosegarden and mira',
+    ]);
+  });
+
+  test.each(['postgres', 'https', 'redis'])('is found in the login of a %s address', (scheme) => {
+    const login = (name: string) => `${scheme}://${name}:${'rosegarden'}@db.example.org`;
+    expectKind('password', [
+      `Connects to ${login('mira')}/notes`,
+      `Connects to ${login('')}`,
+      `Connects to ${login('mira').replace('rose', 'rose/')}`,
+    ]);
+    expectKind(undefined, [
+      `Connects to ${scheme}://db.example.org:5432/notes@home`,
+      `Connects to ${scheme}://mira@db.example.org:5432`,
+    ]);
+  });
+
   test('is found further on when it looks made up, and in front of the word', () => {
     expectKind('password', [
       'The password policy made me pick rose4garden',
@@ -145,12 +200,15 @@ describe('code', () => {
     'mPIN',
     'tpin',
     'pin code',
-    'CVV',
-    'CVC',
+    'pincode',
+    'passcode',
     'security code',
     'verification code',
     'login code',
     'access code',
+    'door code',
+    'gate code',
+    'alarm code',
     'secret code',
     'gupt code',
     'gopon code',
@@ -159,7 +217,6 @@ describe('code', () => {
     'ओटीपी',
     'पिन',
     'पिनकोड',
-    'सीवीवी',
     'सत्यापन कोड',
     'गुप्त कोड',
     'सुरक्षा कोड',
@@ -167,19 +224,40 @@ describe('code', () => {
     'পিন',
     'পিনটা',
     'পিনকোড',
-    'সিভিভি',
     'যাচাই কোড',
     'যাচাইকরণ কোড',
     'গোপন কোড',
     'নিরাপত্তা কোড',
   ])('is found beside %s', (word) => {
-    const kind = word === 'one time passcode' ? 'password' : 'code';
+    const kind = word.endsWith('passcode') ? 'password' : 'code';
     expect(secretIn(`${word} 4821`)).toBe(kind);
     expect(secretIn(`48219365 ${word}`)).toBe('code');
   });
 
   test('has 4 to 8 digits', () => {
     expectKind(undefined, ['PIN 482', 'PIN 482193651']);
+  });
+
+  test.each([
+    'CVV',
+    'CVC',
+    'security code',
+    'suraksha code',
+    'nirapotta code',
+    'सीवीवी',
+    'सीवीसी',
+    'सुरक्षा कोड',
+    'সিভিভি',
+    'সিভিসি',
+    'নিরাপত্তা কোড',
+  ])('of a card has 3 to 4 digits beside %s', (word) => {
+    expect(secretIn(`${word} 482`)).toBe('code');
+    expect(secretIn(`4 8 2 1 is the ${word}`)).toBe('code');
+    expect(secretIn(`${word} 48`)).toBeUndefined();
+  });
+
+  test('of a card has at most 4 digits', () => {
+    expectKind(undefined, ['CVV 48219']);
   });
 
   test('is found next to another number, and when it looks like a year', () => {
@@ -204,6 +282,18 @@ describe('card', () => {
       '9999123456786',
       '9999123456789012341',
       `Bank card ${CARD}`,
+    ]);
+  });
+
+  test('is found with another sign between its groups', () => {
+    expectKind(
+      'card',
+      ['/', ',', ':', '|', '+'].map((sign) => CARD.replaceAll(' ', sign)),
+    );
+    expectKind(undefined, [
+      NO_CARD.replaceAll(' ', '/'),
+      'Went to Puri in 2011/2012/2013/2028',
+      'Pays 1000,1500,1800',
     ]);
   });
 
@@ -260,7 +350,7 @@ describe('bank', () => {
 
 describe('id', () => {
   test('an Aadhaar number is found by its check digit', () => {
-    expectKind('id', [AADHAAR, AADHAAR.replaceAll(' ', '')]);
+    expectKind('id', [AADHAAR, AADHAAR.replaceAll(' ', ''), AADHAAR.replaceAll(' ', '/')]);
     expectKind(undefined, [NO_AADHAAR]);
   });
 
@@ -270,7 +360,7 @@ describe('id', () => {
   );
 
   test('a PAN is found', () => {
-    expectKind('id', [`PAN ${PAN}`, PAN.toLowerCase(), 'ABCPE 1234 F']);
+    expectKind('id', [`PAN ${PAN}`, PAN.toLowerCase(), 'ABCPE 1234 F', 'ABCPE – 1234 – F']);
     expectKind(undefined, ['Lives there since 2024 a happy man', 'ABCDE1234F']);
   });
 
@@ -375,6 +465,9 @@ describe('let through', () => {
       'The password policy changed on 2026-12-28',
       'Uses a password manager for all accounts',
       'Passwords are kept in a manager',
+      'The password was changed at 10:30',
+      'The password is kept at https://example.org',
+      'The password is long and her dog is Bruno',
       'The wifi password isn’t shared with guests',
       'The password is too long to remember',
       'Prefers passwordless logins',
@@ -420,6 +513,12 @@ describe('a text of 100,000 characters is answered in under a second', () => {
     ['password beginnings', 'pass '],
     ['words in front of a password', 'is as my password policy '],
     ['one long password word', 'password', 'a'],
+    ['separators', 'password for a :'],
+    ['address beginnings', '://a:'],
+    ['one long address', '://', 'a'],
+    ['an address with a long password', '://a:', 'b'],
+    ['groups of digits', '9999/1234/'],
+    ['PAN gaps', 'ABCPE1234', '-'],
     ['key prefixes', 'sk-'],
     ['key beginnings', 'ghp_garden '],
     ['dashes', '-'],

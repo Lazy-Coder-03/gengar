@@ -21,6 +21,9 @@ const GAP = String.raw`[\s\p{Pd}\p{M}\u2212._·•‧。]`;
 
 const DIGIT_RUN = new RegExp(String.raw`\d(?:${GAP}*\d)*`, 'gu');
 
+// Numbers parted by a comma or a slash are often a list, so these need a check digit to count.
+const GROUPS_OF_FOUR = /(?<!\d)\d{4}([^\p{L}\d\s])\d{4}\1\d{4}(?:\1\d{1,7})?(?!\d)/gu;
+
 const YEAR = String.raw`(?:19|20)\d\d`;
 const MONTH = '(?:0?[1-9]|1[0-2])';
 const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
@@ -43,19 +46,28 @@ const CODE_WORDS = anyWord([
   '[mt]?pin',
   'pin ?code',
   'passcode',
-  'cvv2?',
-  'cvc2?',
-  '(?:security|verification|login|access|secret|gupt|gopon|satyapan|jachai) code',
+  '(?:security|verification|login|access|secret|door|gate|alarm|gupt|gopon|satyapan|jachai) code',
   'ओटीपी',
   'पिन',
   'पिन ?कोड',
-  'सीवीवी',
   '(?:सत्यापन|गुप्त|सुरक्षा) कोड',
   'ওটিপি',
   'পিন',
   'পিন ?কোড',
-  'সিভিভি',
   '(?:যাচাই|যাচাইকরণ|গোপন|নিরাপত্তা) কোড',
+]);
+
+// "security code" is in both lists, because a one-time code is called that too.
+const CARD_CODE_WORDS = anyWord([
+  'cvv',
+  'cvc',
+  '(?:security|suraksha|nirapotta) code',
+  'सीवीवी',
+  'सीवीसी',
+  'सुरक्षा कोड',
+  'সিভিভি',
+  'সিভিসি',
+  'নিরাপত্তা কোড',
 ]);
 
 const BANK_WORDS = anyWord([
@@ -102,36 +114,51 @@ const PASSWORD_WORD = new RegExp(
 
 // Words that lead from the password word to the password itself.
 const JOINING_WORDS = wordSet(
-  `is was are it its my our now still changed_to set_to reset_to updated_to
+  `is was are changed_to set_to reset_to updated_to
    hai hain tha ka ki ke ta ti holo hol hochhe hocche chhilo
    है हैं था का की के হল হলো হচ্ছে ছিল টা টি`,
 );
 
-// After one of these the sentence is about passwords in general, or about something else.
-const TOPIC_WORDS = wordSet(
-  `policy policies manager managers rule rules reset resets length strength field form page prompt
-   change changes login logins hygiene hash hashes hashing protection protected authentication
-   and or but because so
-   niti niyam aur lekin ebong ar kintu
-   नीति नियम मैनेजर और लेकिन নীতি নিয়ম ম্যানেজার এবং আর কিন্তু`,
+// Words that can stand in front of the password without changing what follows.
+const FILLER_WORDS = wordSet(
+  `a an the it its my our now still always only also just simply really currently usually again
+   hamesha sirf keval bhi abhi shobshomoy shudhu ekhon
+   हमेशा सिर्फ़ सिर्फ केवल भी अभी সবসময় সর্বদা শুধু শুধুমাত্র এখন`,
 );
+
+// Right after the password word, one of these makes the sentence one about passwords in general.
+const POLICY_WORDS = wordSet(
+  `policy policies manager managers rule rules length strength hygiene hash hashes hashing
+   protection protected authentication niti niyam नीति नियम मैनेजर নীতি নিয়ম ম্যানেজার`,
+);
+
+// A new part of the sentence begins, so a later "is" speaks of something else.
+const CLAUSE_WORDS = wordSet(`and or but because so aur lekin ebong ar kintu और लेकिन এবং আর কিন্তু`);
 
 // Words that can follow "password" or "password is" in a sentence that gives none.
 const ORDINARY_WORDS = wordSet(
-  `a an the this that these those his her their your one ones he she they we you i
+  `this that these those his her their your one ones he she they we you i
    for of on in at to from with without by as than when if after before every each until since
-   not never no always only also too very more less must should can will would may might
+   not never no too very more less must should can will would may might
    isn't wasn't aren't doesn't don't didn't can't cannot won't shouldn't mustn't
    be been being has have had need needs do does did
    long short strong weak safe unsafe important required needed same different unique new old
-   wrong hard easy missing empty again
-   kept stored saved written shared changed set reset updated forgotten lost expired managed
+   wrong hard easy missing empty due
+   reset resets change changes login logins field form page prompt
+   kept stored saved written shared changed set updated forgotten lost expired managed
    generated asked expire expires
    bhool bhul bhule yaad mone badal badalna badalta bodlate bodlay dite zaroori joruri rakhna rakhte
    lamba hona hote nahi na kabhi kokhono
    भूल याद बदल बदलना बदलता ज़रूरी जरूरी रखना लंबा मज़बूत होना नहीं कभी हर
    ভুলে মনে বদলাতে বদলায় জরুরি রাখতে লম্বা শক্ত হতে না কখনও প্রতি`,
 );
+
+// A colon between two digits is part of a time, and one before two slashes is part of an address.
+const SEPARATOR = /(?:(?<!\d)[:=\u2236\ua789]|[:=\u2236\ua789](?!\d))(?!\/\/)\s*\S/u;
+const JOINING_SIGN = /\s\p{Pd}+\s|\p{Pd}>|→|["“‘(]/gu;
+// The bounds keep a text of many addresses from being read once for each. Digits up to a slash are a
+// port.
+const LOGIN_IN_ADDRESS = /:\/\/[^\s/:@]{0,100}:(?!\d+\/)[^\s@]{1,200}@[^\s@]/u;
 
 const SENTENCE_END = /[.!?।;](?:\s|$)/u;
 const WORD_OF_SENTENCE =
@@ -150,8 +177,10 @@ const TOKEN_JOINT = /[-_+/]+|(?<=[a-z])(?=[A-Z])/;
 const PART_OF_A_NAME = /^(?:[A-Z]?[a-z]*|[a-z]{2,12}\d{1,2}|\d{1,8}|[a-z0-9]{1,3})$/;
 
 // Spaced out, a PAN counts in capitals only: "since 2024 a" has the same shape.
-const PAN =
-  /(?<![A-Za-z0-9])(?:[A-Z]{3}[ABCFGHJLPT][A-Z][ .-]?\d{4}[ .-]?[A-Z]|[a-z]{3}[abcfghjlpt][a-z]\d{4}[a-z])(?![A-Za-z0-9])/;
+const PAN = new RegExp(
+  `(?<![A-Za-z0-9])(?:[A-Z]{3}[ABCFGHJLPT][A-Z]${GAP}{0,3}\\d{4}${GAP}{0,3}[A-Z]|[a-z]{3}[abcfghjlpt][a-z]\\d{4}[a-z])(?![A-Za-z0-9])`,
+  'u',
+);
 
 const IBAN_IN_CAPITALS = new RegExp(
   `(?<![A-Za-z0-9])[A-Z]{2}(?:${GAP}*\\d){2}(?:${GAP}*[A-Z0-9]){11,30}(?![A-Za-z0-9])`,
@@ -222,7 +251,18 @@ function secretNumberIn(plain: string): SecretKind | undefined {
     const kind = kindOfNumber(run, before, after);
     if (kind) return kind;
   }
+  for (const [groups] of plain.matchAll(GROUPS_OF_FOUR)) {
+    const kind = kindByCheckDigit(groups);
+    if (kind) return kind;
+  }
   return undefined;
+}
+
+function kindByCheckDigit(groups: string): SecretKind | undefined {
+  if (groups.split(/\D/u).every(isYear)) return undefined;
+  const digits = digitsOf(groups);
+  if (digits.length === 12) return passesVerhoeff(digits) ? 'id' : undefined;
+  return passesLuhn(digits) ? 'card' : undefined;
 }
 
 function kindOfNumber(run: string, before: string, after: string): SecretKind | undefined {
@@ -242,6 +282,7 @@ function kindOfNumber(run: string, before: string, after: string): SecretKind | 
   if (hasNumberOf(run, 9, 9) && isBeside(SOCIAL_SECURITY_WORDS)) return 'id';
   if (hasNumberOf(run, 6, 9) && isBeside(PASSPORT_WORDS)) return 'id';
   if (hasNumberOf(run, 9, 18) && isBeside(BANK_WORDS)) return 'bank';
+  if (hasNumberOf(run, 3, 4) && isBeside(CARD_CODE_WORDS)) return 'code';
   if (hasNumberOf(run, 4, 8) && isBeside(CODE_WORDS)) return 'code';
   return undefined;
 }
@@ -333,6 +374,7 @@ function isMixedToken(token: string): boolean {
 }
 
 function holdsPassword(joined: string): boolean {
+  if (LOGIN_IN_ADDRESS.test(joined)) return true;
   for (const match of joined.matchAll(PASSWORD_WORD)) {
     const end = match.index + match[0].length;
     const before = joined.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
@@ -348,14 +390,28 @@ function givesPassword(after: string): boolean {
   if (wordsOf(after).some(looksMadeUp)) return true;
 
   const sentence = after.split(SENTENCE_END, 1)[0] ?? '';
+  const words = wordsOf(sentence.replace(JOINING_SIGN, ' is '));
+  const firstOther = words.find((word) => !JOINING_WORDS.has(word) && !FILLER_WORDS.has(word));
+  if (firstOther && POLICY_WORDS.has(firstOther)) return false;
+  return SEPARATOR.test(sentence) || namesPassword(words);
+}
+
+function namesPassword(words: string[]): boolean {
   let passwordIsNext = true;
-  for (const word of wordsOf(sentence)) {
+  let canJoin = true;
+  for (const [place, word] of words.entries()) {
+    if (FILLER_WORDS.has(word)) continue;
     if (JOINING_WORDS.has(word)) {
-      passwordIsNext = true;
+      passwordIsNext ||= canJoin;
       continue;
     }
-    if (TOPIC_WORDS.has(word)) return false;
     if (isPlainNumber(word)) return true;
+    if (CLAUSE_WORDS.has(word)) {
+      // "The password and the user name are ..." still gives the password.
+      canJoin = place === 0;
+      passwordIsNext = false;
+      continue;
+    }
     if (passwordIsNext && !ORDINARY_WORDS.has(word)) return true;
     passwordIsNext = false;
   }
@@ -376,5 +432,9 @@ function looksMadeUp(word: string): boolean {
 }
 
 function isPlainNumber(word: string): boolean {
-  return /^\d{4,}$/u.test(word) && !new RegExp(`^${YEAR}$`, 'u').test(word);
+  return /^\d{4,}$/u.test(word) && !isYear(word);
+}
+
+function isYear(number: string): boolean {
+  return /^(?:19|20)\d\d$/u.test(number);
 }
