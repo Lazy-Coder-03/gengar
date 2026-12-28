@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { isChatGone } from './api.ts';
+import { chatFiguresFrom } from './chat-figures.ts';
 import { createDrafts } from './drafts.ts';
 import type {
   Answer,
@@ -882,6 +883,7 @@ test('a lost message shows above the next accepted one', async () => {
 test('the look for a lost message outlasts the end of the next reply', async () => {
   const chat = await openWithLostMessage();
   emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await wait(3_000);
   await server.readChat.answer(noConnection);
   await server.readChat.answer(
     ok([...lostMessage, sent('3', 'Rice?', 'send-2'), reply('4', 'Fry', 'stopped')]),
@@ -1332,6 +1334,7 @@ test('a part that another tab sent does not make the message sent before rise ag
   await chat.send();
   await server.sendMessage.answer(ok('2'));
   emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(ok([sent('1', 'Soup?', 'send-1'), reply('2', 'Hot.', 'done')]));
   chat.type('Rice?');
   const parts = [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'other' }];
   createDrafts().write('7', { text: 'Rice?\nLeeks?', parts });
@@ -1673,8 +1676,9 @@ test.each([refused(409, 'This reply is not running'), refused(404, 'This reply d
     expect(chat.now).toMatchObject({ phase: 'stopping', notice: undefined });
     emit((listener) => listener.onFinished({ status: 'done', saved: true }));
     expect(chat.now).toMatchObject({ phase: 'idle', announcement: 'Reply finished' });
+    await server.readChat.answer(ok([reply('2', 'Make ', 'done')]));
     await wait(60_000);
-    expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -1729,15 +1733,15 @@ test('a chat whose reply was only stopped elsewhere stays, and is read once', as
   expect(server.readChat.ask).toHaveBeenCalledTimes(2);
 });
 
-test('a read as the reply stops does not replace the later one', async () => {
+test('a look still due as a reply is stopped elsewhere is made with the later read', async () => {
   const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
   await chat.readAgain();
   await server.readChat.answer(noConnection);
   emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await wait(2_999);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await wait(1);
   expect(server.readChat.ask).toHaveBeenCalledTimes(3);
-  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
-  await wait(3_000);
-  expect(server.readChat.ask).toHaveBeenCalledTimes(4);
   await server.readChat.answer(refused(404, 'This chat does not exist'));
   expect(chat.now.state).toBe('deleted');
 });
@@ -1745,13 +1749,14 @@ test('a read as the reply stops does not replace the later one', async () => {
 test.each<[string, Answer<undefined>]>([
   ['answered', ok(undefined)],
   ['with a lost answer', noConnection],
-])('a reply stopped here reads nothing more: %s', async (_, answer) => {
+])('a reply stopped here is read once, at its end: %s', async (_, answer) => {
   const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
   await chat.stop();
   await server.stopReply.answer(answer);
   emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
   await wait(60_000);
-  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
 });
 
 test.each([
@@ -1773,25 +1778,27 @@ test('a Stop refused after the reply was stopped elsewhere reads the chat', asyn
   const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
   await chat.stop();
   emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
   await server.stopReply.answer(refused(409, 'This reply is not running'));
   await wait(2_999);
-  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
-  await wait(1);
   expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await wait(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
 });
 
 test.each(['sending', 'left'])(
-  'a Stop refused after the owner went on asks for no read: %s',
+  'a Stop refused after the owner went on asks for no read of its own: %s',
   async (what) => {
     const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
     await chat.stop();
     emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+    await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
     chat.type('And rice?');
     if (what === 'sending') await chat.send();
     else chat.goTo();
     await server.stopReply.answer(refused(409, 'This reply is not running'));
     await wait(60_000);
-    expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -1799,50 +1806,49 @@ test.each<['stopped' | 'done', Answer<undefined>]>([
   ['stopped', ok(undefined)],
   ['stopped', noConnection],
   ['done', refused(409, 'This reply is not running')],
-])('an answer to Stop after the reply ended as %s asks for no read: %j', async (status, answer) => {
-  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
-  await chat.stop();
-  emit((listener) => listener.onFinished({ status, saved: true }));
-  await server.stopReply.answer(answer);
-  await wait(60_000);
-  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
-});
+])(
+  'an answer to Stop after the reply ended as %s asks for no read of its own: %j',
+  async (status, answer) => {
+    const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+    await chat.stop();
+    emit((listener) => listener.onFinished({ status, saved: true }));
+    await server.readChat.answer(ok([reply('2', 'Make ', status)]));
+    await server.stopReply.answer(answer);
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  },
+);
 
 test('a late refusal of one Stop leaves the Stop of the next reply as it is', async () => {
   const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
   await chat.stop();
   emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
   chat.type('And rice?');
   await chat.send();
   await server.sendMessage.answer(ok('4'));
   await chat.stop();
   await server.stopReply.answer(refused(409, 'This reply is not running'));
   emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await server.readChat.answer(ok([reply('4', 'Fry', 'stopped')]));
   await wait(60_000);
-  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
 });
 
 test('a Stop pressed for one reply says nothing of the next', async () => {
   const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
   await chat.stop();
   emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
   chat.type('And rice?');
   await chat.send();
   await server.sendMessage.answer(ok('4'));
   emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
-  await wait(3_000);
+  await wait(2_999);
   expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await wait(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
 });
-
-test.each(['done', 'failed', 'interrupted'] as const)(
-  'a reply that ends by itself reads nothing more: %s',
-  async (status) => {
-    await openLoaded('7', [reply('2', 'Make ', 'running')]);
-    emit((listener) => listener.onFinished({ status, saved: true }));
-    await wait(60_000);
-    expect(server.readChat.ask).toHaveBeenCalledTimes(1);
-  },
-);
 
 test('a chat left after its reply was stopped elsewhere is not read', async () => {
   const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
@@ -2562,6 +2568,191 @@ test('coming back during a send to a chat with a decided command reads it after 
   );
   const shown = chat.now.messages.flatMap(({ commands }) => commands);
   expect(shown.map(({ isAlwaysAllowed }) => isAlwaysAllowed)).toEqual([false]);
+});
+
+// The figures of a chat
+
+/** An ended reply that was asked of Opus. */
+function opusReply(id: string, text: string, costUsd: number): ChatMessage {
+  return { ...reply(id, text, 'done'), model: 'opus', effort: 'high', costUsd };
+}
+
+test('figures come with each read', async () => {
+  const chat = openChat('7');
+  expect(chat.now.figures).toBeUndefined();
+  const first = [sent('1', 'Leeks?'), opusReply('2', 'Yes.', 0.25)];
+  await server.readChat.answer(ok(first));
+  expect(chat.now.figures).toEqual(chatFiguresFrom(first));
+  expect(chat.now.figures).toMatchObject({ heldModel: 'opus', costUsd: 0.25 });
+
+  await chat.readAgain();
+  const later = [...first, sent('3', 'Rice?'), opusReply('4', 'No.', 0.5)];
+  await server.readChat.answer(ok(later));
+  expect(chat.now.figures).toEqual(chatFiguresFrom(later));
+
+  chat.goTo('8');
+  expect(chat.now.figures).toBeUndefined();
+  chat.goTo();
+  expect(chat.now.figures).toEqual(chatFiguresFrom([]));
+});
+
+test('a chat that did not load has no figures', async () => {
+  const chat = openChat('7');
+  await server.readChat.answer(noConnection);
+  expect(chat.now.figures).toBeUndefined();
+});
+
+test('text that arrives keeps the same figures', async () => {
+  const chat = await openLoaded('7', [sent('1', 'Leeks?'), opusReply('2', 'Yes.', 0.25)]);
+  const { figures } = chat.now;
+  expect(figures).toBeDefined();
+  chat.type('Rice?');
+  expect(chat.now.figures).toBe(figures);
+  await chat.send();
+  expect(chat.now.figures).toBe(figures);
+  await server.sendMessage.answer(ok('4'));
+  emit((listener) => listener.onText('No.'));
+  expect(shown(chat)).toEqual(['Leeks?', 'Yes.', 'Rice?', 'No.']);
+  expect(chat.now.figures).toBe(figures);
+});
+
+test('the figures of a running reply change once, with the read after its end', async () => {
+  const running = [sent('1', 'Leeks?'), reply('2', '', 'running')];
+  const chat = await openLoaded('7', running);
+  const { figures } = chat.now;
+  emit((listener) => listener.onText('Yes.'));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now.figures).toBe(figures);
+  await server.readChat.answer(ok([sent('1', 'Leeks?'), opusReply('2', 'Yes.', 0.25)]));
+  expect(chat.now.figures).toMatchObject({ costUsd: 0.25, hasEndedReply: true });
+  expect(chat.now).toMatchObject({ phase: 'idle', announcement: 'Reply finished' });
+});
+
+test.each([
+  ['done', true],
+  ['failed', true],
+  ['interrupted', true],
+  ['stopped', true],
+  ['failed', false],
+] as const)("a reply's end reads the chat once: %s, saved %s", async (status, saved) => {
+  await openLoaded('7', [reply('2', '', 'running')]);
+  emit((listener) => listener.onFinished({ status, saved }));
+  // One that was stopped elsewhere may have been stopped by a delete, which is not done at once.
+  if (status === 'stopped') await wait(3_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await server.readChat.answer(ok([reply('2', '', status)]));
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('each reply that is sent here is read at its end', async () => {
+  const chat = await openLoaded('7');
+  const messages: ChatMessage[] = [];
+  for (const turn of [1, 2]) {
+    chat.type(`Leeks ${turn}?`);
+    await chat.send();
+    await server.sendMessage.answer(ok(`${turn}1`));
+    expect(server.readChat.ask).toHaveBeenCalledTimes(turn);
+    emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+    messages.push(sent(`${turn}0`, `Leeks ${turn}?`, `send-${turn}`), opusReply(`${turn}1`, '', 1));
+    await server.readChat.answer(ok(messages));
+    expect(chat.now.figures?.costUsd).toBe(turn);
+  }
+});
+
+test('a message sent during the read after an end reads the chat after its answer', async () => {
+  const chat = await openLoaded('7', [reply('2', '', 'running')]);
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  chat.type('Rice?');
+  await chat.send();
+  const ended = opusReply('2', '', 0.25);
+  await server.readChat.answer(ok([ended]));
+  expect(chat.now).toMatchObject({ phase: 'sending', figures: { costUsd: 0 } });
+
+  await server.sendMessage.answer(ok('4'));
+  await server.readChat.answer(
+    ok([ended, sent('3', 'Rice?', 'send-1'), reply('4', '', 'running')]),
+  );
+  expect(chat.now).toMatchObject({ phase: 'running', figures: { costUsd: 0.25 } });
+});
+
+test('a failed read after the end keeps the figures', async () => {
+  const chat = await openLoaded('7', [opusReply('1', '', 0.25), reply('2', '', 'running')]);
+  const { figures } = chat.now;
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(noConnection);
+  expect(chat.now.figures).toBe(figures);
+  expect(chat.now).toMatchObject({ state: 'loaded', notice: undefined });
+
+  await wait(2_999);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await wait(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  await server.readChat.answer(ok([opusReply('1', '', 0.25), opusReply('2', '', 0.5)]));
+  expect(chat.now.figures?.costUsd).toBe(0.75);
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
+test('a look at the tab reads the chat', async () => {
+  const chat = await openLoaded('7', [opusReply('1', '', 0.25)]);
+  await setVisibility('hidden');
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  await setVisibility('visible');
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await server.readChat.answer(ok([opusReply('1', '', 0.25), opusReply('2', '', 0.5)]));
+  expect(chat.now.figures?.costUsd).toBe(0.75);
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('a look soon after a reply was stopped elsewhere leaves the later read', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await wait(1_000);
+  await hideAndShowPage();
+  await wait(1_999);
+  // The delete that stopped it may not be done, and the later read tells all that a look would.
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  await wait(1);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
+
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now.state).toBe('deleted');
+});
+
+test('a look after a refused Stop of a reply stopped elsewhere leaves the later read', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Make ', 'running')]);
+  await chat.stop();
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  await server.readChat.answer(ok([reply('2', 'Make ', 'stopped')]));
+  await server.stopReply.answer(refused(409, 'This reply is not running'));
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  await wait(3_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+});
+
+test('no read while a message is on its way', async () => {
+  const chat = await openLoaded('7', [opusReply('1', '', 0.25)]);
+  chat.type('Rice?');
+  await chat.send();
+  await hideAndShowPage();
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  expect(chat.now.phase).toBe('sending');
+  // What the look would have shown is read once the answer is there.
+  await server.sendMessage.answer(ok('4'));
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('a look at the new chat asks the server nothing', async () => {
+  openChat();
+  await hideAndShowPage();
+  expect(server.readChat.ask).not.toHaveBeenCalled();
 });
 
 // Decisions about commands
@@ -3479,12 +3670,6 @@ test('looking again ends the notice once the text was listed elsewhere', async (
   expect(chat.now.commandNotices).toEqual({});
 });
 
-test('looking again does not read a chat without commands', async () => {
-  await openLoaded('7', chatWith());
-  await hideAndShowPage();
-  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
-});
-
 const stillWaits = 'Not allowed. It cannot run. The command still waits.';
 
 // What the answer is while the owner is away, and what the read on coming back shows.
@@ -3591,11 +3776,10 @@ test('the command that was allowed shows as used without a reload', async () => 
   expect(server.readChat.ask).toHaveBeenCalledTimes(5);
 });
 
-test('a step or an end is followed by no read when no command was allowed', async () => {
+test('a step is followed by no read when no command was allowed', async () => {
   const running = reply('6', '', 'running');
   await openLoaded('7', [...chatWith(explained('5'), command('8', 'used')), running]);
   emit((listener) => listener.onToolCall(step('9', 'running')));
-  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
   expect(server.readChat.ask).toHaveBeenCalledTimes(1);
 });
 

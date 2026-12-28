@@ -623,9 +623,19 @@ test('Stop shows the words that came at once, before the reply has ended', async
   expect(shownMessages()[1]).toBe('GengarBread, cheese and a rug.');
 });
 
+/** What the server has of the chat once the reply to the message sent there has ended. */
+function chatAfterReply(question: string, answer: string) {
+  const sendId = api.sendMessage.mock.calls[0]?.[2] ?? null;
+  return ok([
+    message('user', question, { id: '29', sendId }),
+    message('assistant', answer, { id: '30' }),
+  ]);
+}
+
 test('the words of a reply that ends by itself still flow', async () => {
   await openPage();
   await sendText('Plan a picnic');
+  api.readChat.mockResolvedValue(chatAfterReply('Plan a picnic', 'Yes.'));
   act(() => stream('30').onText('Yes.'));
   act(() => stream('30').onFinished({ status: 'done', saved: true }));
   // The line stays until the word is there, though the reply has ended.
@@ -637,6 +647,7 @@ test('the words of a reply that ends by itself still flow', async () => {
 test('a reply that ended without a word to show leaves no working line', async () => {
   await openPage();
   await sendText('Draw a rule');
+  api.readChat.mockResolvedValue(chatAfterReply('Draw a rule', '---'));
   act(() => stream('30').onText('---'));
   act(() => stream('30').onFinished({ status: 'done', saved: true }));
   expect(workingLine()).not.toBeNull();
@@ -4434,6 +4445,8 @@ test('one opening of a command asks once, and nothing else asks', async () => {
   const [row] = screen.getAllByRole('button', { name: 'rm old.txt' });
   for (let presses = 0; presses < 3; presses += 1) await press(row as HTMLElement);
   await goesOn();
+  const ended = replyWithSteps([commandStep('6'), commandStep('7'), subagent, readFile]);
+  api.readChat.mockResolvedValue(ok([ended]));
   await act(async () => stream('30').onFinished({ status: 'done', saved: true }));
   await press(lineOf('Ran 2\u00A0commands'));
   await press(lineOf('Ran 2\u00A0commands'));
