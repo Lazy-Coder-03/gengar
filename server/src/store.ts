@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './database.ts';
+import {
+  type ChatMemories,
+  type ConfirmedMemories,
+  deleteMemoriesOfChat,
+  readChatMemories,
+} from './memory-delete.ts';
 import { COMPACTION_NAME, type ContextUse, type ModelChoice, type ModelTotals } from './model.ts';
 
 export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
@@ -277,11 +283,14 @@ export type Store = {
   archiveChat(chatId: string, now: Date): Promise<boolean>;
   /** False when there is no such chat. */
   unarchiveChat(chatId: string): Promise<boolean>;
+  /** The memories that a delete of the chat would take, and those that would stay. */
+  readChatMemories(chatId: string): Promise<ChatMemories>;
   /**
    * Deletes the chat with all that belongs to it. What it cost stays, without the chat, and so do its
-   * sessions, until `forgetSession`. A chat with a running reply is refused.
+   * sessions, until `forgetSession`. A chat with a running reply is refused, and so is one whose
+   * memories to delete are not exactly those that `confirmed` decides on.
    */
-  deleteChat(chatId: string): Promise<void>;
+  deleteChat(chatId: string, confirmed?: ConfirmedMemories): Promise<void>;
   /** The sessions of deleted chats, whose files may still be there. */
   listLeftSessions(): Promise<string[]>;
   forgetSession(sessionId: string): Promise<void>;
@@ -596,7 +605,11 @@ export function createStore(pool: Pool): Store {
       return unarchived.rowCount === 1;
     },
 
-    deleteChat(chatId) {
+    readChatMemories(chatId) {
+      return readChatMemories(pool, chatId);
+    },
+
+    deleteChat(chatId, confirmed) {
       return inTransaction(pool, async (client) => {
         // Before the chat, as when a command asks to wait, so the two cannot deadlock.
         await client.query('select id from messages where chat_id = $1 order by id for update', [
@@ -605,6 +618,8 @@ export function createStore(pool: Pool): Store {
         await lockChat(client, chatId);
         // The end of a running reply brings its cost, which must be stored first.
         await refuseBusyChat(client, chatId);
+        // Before the messages, because the sources of the memories refer to them.
+        await deleteMemoriesOfChat(client, chatId, confirmed);
         const { rows } = await client.query(
           `select command from commands where chat_id = $1
            union select input->>'command' from tool_calls
