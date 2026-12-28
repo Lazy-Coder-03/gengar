@@ -46,18 +46,19 @@ function accountsWith(
   ];
 }
 
-test('the nine operations stand together, each with the members it takes', () => {
+test('the ten operations stand together, each with the members it takes', () => {
   const members = Object.entries(operations).map(([name, operation]) => [name, operation.members]);
   expect(Object.fromEntries(members)).toStrictEqual({
     repos: [],
     open: ['repo', 'branch'],
-    branches: ['repo'],
+    branches: ['repo', 'page'],
     history: ['repo', 'branch', 'path', 'page'],
     commit: ['repo', 'commit'],
     issues: ['repo', 'state', 'page'],
-    issue: ['repo', 'number'],
+    issue: ['repo', 'number', 'page'],
     pull_requests: ['repo', 'state', 'page'],
-    pull_request: ['repo', 'number'],
+    pull_request: ['repo', 'number', 'page'],
+    pull_request_reviews: ['repo', 'number', 'page'],
   });
 });
 
