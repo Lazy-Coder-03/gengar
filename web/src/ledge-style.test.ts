@@ -25,6 +25,12 @@ test('the box has a radius of 14, and 6 px between its outside and what is in it
   expect(declared('.ledge')).toContain('padding: var(--space-8) ');
 });
 
+// The command list lies over the box and is placed against it.
+test('the box is what a part over it is placed against', () => {
+  expect(declared('.ledge-column')).toContain('position: relative;');
+  expect(declared('.ledge-contents')).not.toContain('position:');
+});
+
 test('at rest, with a message ready or not, the edge is a thin line', () => {
   expect(declared('.ledge-column')).toContain('border: 1px solid var(--color-edge);');
   expect(stylesheet).not.toMatch(/data-state="(out|ready)"\] \.ledge-column/);

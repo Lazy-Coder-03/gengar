@@ -502,6 +502,63 @@ test('a press on a control may take the focus, and one beside it keeps it in the
   expect(document.activeElement).toBe(field());
 });
 
+function commandList(pressKey = vi.fn(() => false)) {
+  return {
+    element: <div id="commands" role="listbox" aria-label="Commands" />,
+    listId: 'commands',
+    markedId: 'commands-clear',
+    pressKey,
+  };
+}
+
+const LIST_ATTRIBUTES = [
+  'aria-autocomplete',
+  'aria-haspopup',
+  'aria-controls',
+  'aria-activedescendant',
+];
+
+test('the field names its list', () => {
+  const { change } = renderLedge({ text: '/', commandList: commandList() });
+  const list = screen.getByRole('listbox', { name: 'Commands' });
+  expect(field().parentElement?.previousElementSibling).toBe(list);
+  expect(LIST_ATTRIBUTES.map((name) => field().getAttribute(name))).toEqual([
+    'list',
+    'listbox',
+    'commands',
+    'commands-clear',
+  ]);
+
+  change({ commandList: undefined });
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(LIST_ATTRIBUTES.filter((name) => field().hasAttribute(name))).toEqual([]);
+});
+
+test('a key the list used does not send', () => {
+  const pressKey = vi.fn(() => true);
+  const { props } = renderLedge({ text: '/clear', commandList: commandList(pressKey) });
+  fireEvent.keyDown(field(), { key: 'Enter' });
+  expect(pressKey).toHaveBeenCalledOnce();
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+test('a key the list did not use does what it did', () => {
+  const pressKey = vi.fn(() => false);
+  const { props } = renderLedge({ text: '/nothing', commandList: commandList(pressKey) });
+  fireEvent.keyDown(field(), { key: 'Enter' });
+  fireEvent.keyDown(field(), { key: 'Escape' });
+  expect(pressKey).toHaveBeenCalledTimes(2);
+  expect(props.onSend).toHaveBeenCalledOnce();
+});
+
+test('Enter with a coarse pointer goes to the list', () => {
+  touchDevice = true;
+  const pressKey = vi.fn(() => true);
+  renderLedge({ text: '/', commandList: commandList(pressKey) });
+  fireEvent.keyDown(field(), { key: 'Enter' });
+  expect(pressKey).toHaveBeenCalledOnce();
+});
+
 function closingNotice() {
   return document.querySelector<HTMLElement>('.ledge-notice[data-closing]');
 }
