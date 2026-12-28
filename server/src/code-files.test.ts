@@ -232,6 +232,25 @@ test('passes over a folder whose name is not UTF-8, and says so', async () => {
   expect(await list('really-\ufffd')).toEqual({ text: 'really-\ufffd/a.ts', leftOut: '' });
 });
 
+test('says that a file has a name that is not UTF-8', async () => {
+  const leftOut = 'A path is not UTF-8, and what is given for it can be the path of another file.';
+  const strange = Buffer.concat([Buffer.from(join(folder, 'e')), Buffer.from([0xff])]);
+  await writeFile(strange, 'needle\n');
+  expect(await list()).toEqual({ text: 'e\ufffd', leftOut });
+  expect(await search('needle')).toEqual({ text: 'e\ufffd\t1\tneedle', leftOut });
+  await put('e\ufffd', 'other\n');
+  expect(await list()).toEqual({ text: 'e\ufffd\ne\ufffd', leftOut });
+  // The name of this one is UTF-8, though it holds the same character.
+  expect(await search('other')).toEqual({ text: 'e\ufffd\t1\tother', leftOut: '' });
+
+  // Nothing is said of the name in a match that is one too many.
+  const script = "for i in $(seq 200); do printf 'a\\0001:x\\n'; done; printf 'e\\377\\0001:x\\n'";
+  vi.mocked(spawn).mockImplementationOnce((_command, _args, options) =>
+    realSpawn('/bin/sh', ['-c', script], options),
+  );
+  expect(await search('x')).toMatchObject({ leftOut: 'Only the first 200 matches are given.' });
+});
+
 test('walks a folder once when another one reads as the same name', async () => {
   // Walked by the name alone, each level would double the walk, and no file ends it.
   const level = Buffer.from('/d\ufffd');
@@ -314,6 +333,8 @@ test('lists at most 1,000 files and says so', async () => {
 
 test('lists no more paths than fit in a result', async () => {
   for (let index = 100; index < 400; index += 1) await put(`${index}${'n'.repeat(196)}`, '');
+  // It comes last and is not listed, so nothing is said of its name.
+  await writeFile(Buffer.concat([Buffer.from(join(folder, 'z')), Buffer.from([0xff])]), '');
   const answer = await list();
   // 200 characters each with the line break, and the last one has none.
   expect(answer).toMatchObject({
@@ -381,7 +402,7 @@ test('nothing outside the copy is read: what is no plain file', async () => {
   await put('src/a.ts', '');
   execFileSync('/usr/bin/mkfifo', [join(folder, 'pipe')]);
   // Under this folder the path would be too long for a socket.
-  const socketFolder = await mkdtemp('/tmp/code-files-');
+  const socketFolder = await mkdtemp(join(process.env.IDLEFLOW_TMP ?? '/tmp', 'code-files-'));
   const socket = createServer().listen(join(socketFolder, 'socket'));
   try {
     await once(socket, 'listening');

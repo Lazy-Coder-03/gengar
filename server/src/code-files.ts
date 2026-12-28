@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants } from 'node:fs';
@@ -27,6 +28,8 @@ const GONE = 'This copy of the repo is gone; ask the same again.';
 const NOT_FOUND = 'There is no such file or folder in this copy.';
 const NOT_READ = 'This file or folder could not be read.';
 const BUSY = 'Too many searches and lists are waiting; ask again in a minute.';
+const PATH_NOT_UTF8 =
+  'A path is not UTF-8, and what is given for it can be the path of another file.';
 const NOT_STARTED = 'The search could not be started.';
 const NOT_COMPLETE =
   'The search is not complete: a line is too long, the pattern is not valid or too large, or a file could not be read.';
@@ -123,11 +126,12 @@ async function listCopy(input: Copy & { path?: string }): Promise<CodeFilesAnswe
     }
     if (files.length === 0) return { text: 'No file was found.', leftOut: leftOut.join(' ') };
 
-    const paths = files.slice(0, LISTED_FILES).map((file) => escaped(relative(folder, file)));
+    const paths = files.slice(0, LISTED_FILES).map((file) => escaped(relative(folder, file.place)));
     const { text, count } = linesThatFit(paths);
     if (count < files.length) {
       leftOut.push(`Only the first ${count} files are listed; list a folder below for others.`);
     }
+    if (files.slice(0, count).some((file) => !file.isNameUtf8)) leftOut.push(PATH_NOT_UTF8);
     return { text, leftOut: leftOut.join(' ') };
   } catch (error) {
     return refusalFrom(error);
@@ -156,6 +160,7 @@ async function searchCopy(
     if (matches.slice(0, count).some((match) => match.isCut)) {
       leftOut.push(`A line is cut after ${MATCH_CHARACTERS} characters.`);
     }
+    if (matches.slice(0, count).some((match) => !match.isPathUtf8)) leftOut.push(PATH_NOT_UTF8);
     return { text, leftOut: leftOut.join(' ') };
   } catch (error) {
     return refusalFrom(error);
@@ -256,7 +261,7 @@ async function numberedLines(file: FileHandle, from: number, to: number): Promis
 }
 
 type Walk = {
-  files: string[];
+  files: { place: string; isNameUtf8: boolean }[];
   folderCount: number;
   /** On the clock of `performance.now()`. */
   endsAt: number;
@@ -289,10 +294,10 @@ async function addFilesUnder(folder: string, walk: Walk): Promise<void> {
     if (walk.problem !== undefined || walk.files.length > LISTED_FILES) return;
     const place = join(folder, name);
     // A link counts as neither.
-    if (entry.isFile()) walk.files.push(place);
+    if (entry.isFile()) walk.files.push({ place, isNameUtf8: isUtf8(entry.name) });
     if (!entry.isDirectory()) continue;
     // A name that is not UTF-8 reads as another one, and that can be the name of a folder too.
-    if (Buffer.from(name).equals(entry.name)) await addFilesUnder(place, walk);
+    if (isUtf8(entry.name)) await addFilesUnder(place, walk);
     else walk.isFolderLeftOut = true;
   }
 }
@@ -350,12 +355,14 @@ async function startGrep(folder: string, pattern: string, isRegularExpression: b
   }
 }
 
+type Match = { line: string; isCut: boolean; isPathUtf8: boolean };
+
 /**
  * Reads `<path> NUL <number>:<text> line break`, one match after the other, and stops at the first
  * one over the limit. A path can hold a line break but no NUL, and a text no line break.
  */
-function matchesFrom(output: Buffer): { line: string; isCut: boolean }[] {
-  const matches: { line: string; isCut: boolean }[] = [];
+function matchesFrom(output: Buffer): Match[] {
+  const matches: Match[] = [];
   let start = 0;
   while (start < output.length && matches.length <= GIVEN_MATCHES) {
     const pathEnd = output.indexOf(0, start);
@@ -376,6 +383,7 @@ function matchesFrom(output: Buffer): { line: string; isCut: boolean }[] {
       line: `${path}\t${number}\t${cutAt(text, MATCH_CHARACTERS)}`,
       // Without its line break the match was cut when the search was stopped.
       isCut: text.length > MATCH_CHARACTERS || lineBreak === -1,
+      isPathUtf8: isUtf8(output.subarray(start, pathEnd)),
     });
     start = textEnd + 1;
   }
@@ -401,8 +409,8 @@ function cutAt(text: string, characters: number): string {
 }
 
 /** Writes what could start a new line or a new column as `\u` and four digits. */
-function escaped(path: string): string {
-  return path.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (character) => {
+function escaped(text: string): string {
+  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (character) => {
     const code = character.charCodeAt(0).toString(16).padStart(4, '0');
     return `\\u${code}`;
   });
