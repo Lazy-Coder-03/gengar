@@ -1,0 +1,283 @@
+import { randomUUID } from 'node:crypto';
+import { type APIRequestContext, expect, type Locator, type Page } from '@playwright/test';
+import { placeOf, test, WHOLE_REPLY } from './page-test.ts';
+
+const HEADERS = { origin: 'http://localhost' };
+const NOTES = 'Two leeks, one onion.';
+
+type NamedFile = { name: string; bytes: Buffer };
+
+/** A picture made up in the browser: a blue field with a yellow corner at the lower right. */
+async function drawPng(page: Page, width: number, height: number): Promise<Buffer> {
+  const bytes = await page.evaluate(
+    async ([width, height]) => {
+      const canvas = new OffscreenCanvas(width, height);
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('This browser does not draw');
+      context.fillStyle = 'rgb(70 110 160)';
+      context.fillRect(0, 0, width, height);
+      context.fillStyle = 'rgb(230 190 60)';
+      context.fillRect(width / 2, height / 2, width / 2, height / 2);
+      const blob = await canvas.convertToBlob({ type: 'image/png' });
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    },
+    [width, height] as const,
+  );
+  return Buffer.from(bytes);
+}
+
+/** Sends one message through the server's own routes, and waits for the end of its reply. */
+async function sendFiles(request: APIRequestContext, text: string, named: NamedFile[]) {
+  const files: { id: string; name: string }[] = [];
+  for (const { name, bytes } of named) {
+    const headers = { ...HEADERS, 'content-type': 'application/octet-stream' };
+    const uploaded = await request.post('/api/files', { headers, data: bytes });
+    expect(uploaded.status()).toBe(201);
+    files.push({ id: (await uploaded.json()).id, name });
+  }
+  const created = await request.post('/api/chats', { headers: HEADERS });
+  const { id: chatId } = await created.json();
+  const data = { text, sendId: randomUUID(), files };
+  const sent = await request.post(`/api/chats/${chatId}/messages`, { headers: HEADERS, data });
+  expect(sent.status()).toBe(202);
+  await expect
+    .poll(
+      async () => {
+        const read = await request.get(`/api/chats/${chatId}`);
+        return (await read.json()).messages.at(-1).status;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe('done');
+  return { chatId, files };
+}
+
+function sentMessage(page: Page) {
+  return page.locator('article[data-role="user"]');
+}
+
+async function expectDrawn(picture: Locator) {
+  await expect
+    .poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(picture).toHaveCSS('opacity', '1');
+}
+
+/** Where every part of the chat stands. */
+function placesInChat(page: Page) {
+  return page.locator('article, article *').evaluateAll((parts) =>
+    parts
+      // The picture itself has a size only once it is there.
+      .filter((part) => part.tagName !== 'IMG')
+      .map((part) => {
+        const { left, top, width, height } = part.getBoundingClientRect();
+        return [part.className, left, top, width, height];
+      }),
+  );
+}
+
+/** What of a message is drawn beyond its edges. */
+function partsOutside(message: Locator) {
+  return message.evaluate((element) => {
+    const edge = element.getBoundingClientRect();
+    return Array.from(element.querySelectorAll(':not(.visually-hidden)'))
+      .filter((part) => {
+        const { left, right } = part.getBoundingClientRect();
+        return left < edge.left || right > edge.right;
+      })
+      .map((part) => part.className);
+  });
+}
+
+test('a sent message shows its files after a load and after a reload', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/');
+  const { chatId } = await sendFiles(request, 'What do I need for this?', [
+    { name: 'garden.png', bytes: await drawPng(page, 800, 600) },
+    { name: 'leeks.txt', bytes: Buffer.from(NOTES) },
+  ]);
+  await page.goto(`/chats/${chatId}`);
+  for (const visit of ['load', 'reload']) {
+    if (visit === 'reload') await page.reload();
+    const message = sentMessage(page);
+    await expectDrawn(message.getByRole('img', { name: 'Picture garden.png' }));
+    await expect(message.getByRole('link')).toHaveAccessibleName('Save leeks.txt, Text, 21 bytes');
+    await expect(message.getByText('What do I need for this?')).toBeVisible();
+    // 240 by 180, and the picture has the same shape.
+    const room = await message.locator('.sent-files-room').boundingBox();
+    expect(room?.width).toBeCloseTo(240, 0);
+    expect(room?.height).toBeCloseTo(180, 0);
+    expect(await message.getByRole('img').boundingBox()).toEqual(room);
+  }
+});
+
+test('nothing in the chat moves when a picture arrives', async ({ page, request }) => {
+  await page.goto('/');
+  const { chatId } = await sendFiles(request, 'Is this one ripe?', [
+    { name: 'tall.png', bytes: await drawPng(page, 300, 900) },
+  ]);
+  let letThrough = () => {};
+  const isLetThrough = new Promise<void>((resolve) => {
+    letThrough = resolve;
+  });
+  await page.route('**/api/files/*', async (route) => {
+    await isLetThrough;
+    await route.continue();
+  });
+  await page.goto(`/chats/${chatId}`);
+  await expect(page.getByText(WHOLE_REPLY)).toBeVisible();
+  const room = page.locator('.sent-files-room');
+  await expect(room).toHaveCSS('background-color', 'rgb(42, 31, 61)');
+  const before = await placesInChat(page);
+
+  letThrough();
+  const picture = page.getByRole('img', { name: 'Picture tall.png' });
+  await expectDrawn(picture);
+  await expect(room).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect(await placesInChat(page)).toEqual(before);
+
+  // Whole, at the upper left of its room.
+  const roomPlace = await room.boundingBox();
+  const picturePlace = await picture.boundingBox();
+  expect(picturePlace).toMatchObject({ x: roomPlace?.x, y: roomPlace?.y });
+  expect(picturePlace?.height).toBeCloseTo(180, 0);
+  expect(picturePlace?.width).toBeCloseTo(60, 0);
+});
+
+test('a picture that did not load keeps its room', async ({ page, request }) => {
+  await page.goto('/');
+  const { chatId } = await sendFiles(request, '', [
+    { name: 'garden.png', bytes: await drawPng(page, 40, 30) },
+  ]);
+  await page.route('**/api/files/*', (route) => route.abort());
+  await page.goto(`/chats/${chatId}`);
+  await expect(page.getByText('Did not load')).toBeVisible();
+  const room = await page.locator('.sent-files-room').boundingBox();
+  expect(room?.width).toBeCloseTo(240, 0);
+  expect(room?.height).toBeCloseTo(180, 0);
+});
+
+test('at 320 px with 200% text all of Did not load shows in a small room', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/');
+  const { chatId } = await sendFiles(request, '', [
+    { name: 'one.png', bytes: await drawPng(page, 40, 30) },
+    { name: 'two.png', bytes: await drawPng(page, 30, 40) },
+  ]);
+  await page.route('**/api/files/*', (route) => route.abort());
+  await page.goto(`/chats/${chatId}`);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  const label = page.getByText('Did not load').first();
+  await expect(label).toBeVisible();
+  await expect(label).toHaveCSS('overflow', 'visible');
+  // The lines, since `scrollHeight` also counts the empty room a font has under its letters.
+  const { linesHeight, roomHeight } = await label.evaluate((element) => {
+    const words = document.createRange();
+    words.selectNodeContents(element);
+    const lineTops = new Set(Array.from(words.getClientRects(), ({ top }) => top));
+    const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
+    return {
+      linesHeight: lineTops.size * lineHeight,
+      roomHeight: element.getBoundingClientRect().height,
+    };
+  });
+  expect(linesHeight).toBeGreaterThan(0);
+  expect(linesHeight).toBeLessThanOrEqual(roomHeight);
+});
+
+for (const textSize of ['100%', '200%']) {
+  test(`at 320 px with ${textSize} text no file is wider than its message`, async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto('/');
+    const { chatId } = await sendFiles(request, 'Compare them', [
+      { name: 'one.png', bytes: await drawPng(page, 800, 600) },
+      { name: 'two.png', bytes: await drawPng(page, 600, 800) },
+      { name: 'three.png', bytes: await drawPng(page, 50, 50) },
+      { name: `${'long name '.repeat(20)}prices.txt`, bytes: Buffer.from(NOTES) },
+    ]);
+    await page.goto(`/chats/${chatId}`);
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+    const message = sentMessage(page);
+    for (const picture of await message.getByRole('img').all()) {
+      await picture.scrollIntoViewIfNeeded();
+      await expectDrawn(picture);
+    }
+    expect(await partsOutside(message)).toEqual([]);
+
+    const rooms = await message.locator('.sent-files-room').all();
+    const [first, second, third] = await Promise.all(rooms.map((room) => placeOf(room)));
+    if (!first || !second || !third) throw new Error('A picture has no room');
+    // Two columns, 8 apart.
+    expect(second.left - first.right).toBeCloseTo(8, 0);
+    expect(second.bottom).toBeCloseTo(first.bottom, 0);
+    expect(third.left).toBeCloseTo(first.left, 0);
+    // The end of a long name shows.
+    const end = await placeOf(message.locator('.sent-files-name-end'));
+    const words = await placeOf(message.locator('.sent-files-words'));
+    expect(end.right).toBeLessThanOrEqual(words.right + 0.5);
+  });
+}
+
+test('the ending of a name of very wide letters stays in sight', async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/');
+  const { chatId } = await sendFiles(request, '', [
+    { name: `${'W'.repeat(9)}.txt`, bytes: Buffer.from(NOTES) },
+    { name: 'a.txt', bytes: Buffer.from(NOTES) },
+  ]);
+  await page.goto(`/chats/${chatId}`);
+  const names = page.locator('.sent-files-name');
+  const ends = page.locator('.sent-files-name-end');
+  // Wide whatever font the system has.
+  await ends.first().evaluate((element) => {
+    (element as HTMLElement).style.letterSpacing = '3rem';
+  });
+  const wide = await placeOf(ends.first());
+  const wideRow = await placeOf(names.first());
+  // Else the letters are no wider than the row, and this shows nothing.
+  expect(wide.left).toBeLessThan(wideRow.left);
+  expect(wide.right).toBeCloseTo(wideRow.right, 0);
+  // A short name still begins at the left.
+  expect((await placeOf(ends.last())).left).toBeCloseTo((await placeOf(names.last())).left, 0);
+});
+
+test('a press on a file saves it under its name, and its ring is whole', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/');
+  const { chatId, files } = await sendFiles(request, 'Read this', [
+    { name: 'leeks and onions.txt', bytes: Buffer.from(NOTES) },
+  ]);
+  await page.goto(`/chats/${chatId}`);
+  const link = page.getByRole('link', { name: 'Save leeks and onions.txt, Text, 21 bytes' });
+  const arriving = page.waitForEvent('download');
+  await link.click();
+  const download = await arriving;
+  expect(download.suggestedFilename()).toBe('leeks and onions.txt');
+  expect(new URL(download.url()).pathname).toBe(`/api/files/${files[0]?.id}`);
+  await expect(page).toHaveURL(`/chats/${chatId}`);
+
+  // The keyboard brings the ring, 2 px wide and 2 px inside the edge that cuts it.
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(link).toBeFocused();
+  await expect(link).toHaveCSS('outline-style', 'solid');
+  await expect(link).toHaveCSS('outline-offset', '0px');
+  const linkPlace = await placeOf(link);
+  const edge = await placeOf(sentMessage(page));
+  expect(edge.right - linkPlace.right).toBeGreaterThanOrEqual(4);
+  expect(linkPlace.left - edge.left).toBeGreaterThanOrEqual(4);
+});

@@ -1,0 +1,189 @@
+/* The files of the message box, above its words. */
+.chosen-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row grows as it comes and closes as it goes. What it holds stands still and is uncovered or cut
+   off. */
+.chosen-files-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.chosen-files-item[data-added] {
+  animation: chosen-files-grows var(--motion-feedback);
+}
+
+.chosen-files-item[data-leaving] {
+  grid-template-rows: minmax(0, 0fr);
+  animation: chosen-files-closes var(--motion-feedback);
+}
+
+/* Marks stacked on a letter end here too. Positioned, so that the texts which are only read stay in
+   their row and scroll with it. */
+.chosen-files-clip {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The picture and the buttons drop under the words where large text leaves the name too little. */
+.chosen-files-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-8);
+  min-height: 3rem;
+  padding-left: var(--space-8);
+  transition: margin-top var(--motion-feedback);
+}
+
+/* Inside the clip, so that a closing row takes its gap along. */
+.chosen-files-item:not([data-first]) .chosen-files-row {
+  margin-top: var(--space-4);
+}
+
+.chosen-files-words {
+  flex: 1 1 7.5rem;
+  min-width: 0;
+}
+
+/* Cut in the middle: the start gives way, the ending stays. An ending of very wide letters that is
+   wider than the line is cut at its left, and never covers what stands beside it. */
+.chosen-files-name {
+  display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.chosen-files-name-start {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.chosen-files-name-end {
+  flex: none;
+  margin-right: auto;
+  white-space: pre;
+}
+
+.chosen-files-state {
+  display: block;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chosen-files-size {
+  white-space: nowrap;
+}
+
+.chosen-files-failure {
+  display: flex;
+  gap: var(--space-8);
+  color: var(--color-danger);
+  animation: chosen-files-appear var(--motion-feedback);
+}
+
+.chosen-files-failure svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.chosen-files-picture {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: var(--radius-4);
+  background: var(--color-selected);
+}
+
+.chosen-files-picture :is(canvas, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chosen-files-picture canvas {
+  animation: chosen-files-appear var(--motion-feedback);
+}
+
+.chosen-files-picture img {
+  opacity: 0;
+  transition: opacity var(--motion-feedback);
+}
+
+.chosen-files-picture img[data-loaded] {
+  opacity: 1;
+}
+
+.chosen-files-buttons {
+  display: flex;
+  /* Try again and Remove take a line each where large text leaves no room for both. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  margin-left: auto;
+}
+
+/* On a phone. */
+@container (width < 26rem) {
+  .chosen-files-buttons:has(.quiet-button) {
+    flex-basis: 100%;
+  }
+}
+
+.chosen-files-remove {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .chosen-files-remove:hover {
+    background: var(--color-selected);
+    color: var(--color-text);
+  }
+}
+
+.chosen-files-remove:active {
+  background: var(--color-line);
+  color: var(--color-text);
+}
+
+/* Inside the button, or the clip of the row would cut the ring. */
+.chosen-files-buttons button:focus-visible {
+  outline-offset: -2px;
+}
+
+@keyframes chosen-files-grows {
+  from {
+    grid-template-rows: minmax(0, 0fr);
+  }
+}
+
+@keyframes chosen-files-closes {
+  from {
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+
+@keyframes chosen-files-appear {
+  from {
+    opacity: 0;
+  }
+}

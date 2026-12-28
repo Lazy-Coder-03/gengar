@@ -172,6 +172,11 @@
   text-overflow: ellipsis;
 }
 
+/* A made name begins like every other one, so it keeps enough to show its day. */
+.chat-list-moved bdi.chat-list-made-name {
+  flex-basis: 8rem;
+}
+
 /* As wide as "Putting back" at the usual text size, so the press moves nothing. With large text it
    takes no more of the row than it needs. */
 .chat-list-end-undo {

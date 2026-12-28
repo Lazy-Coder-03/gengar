@@ -19,6 +19,7 @@ const everyFigureKnown: ChatFigures = {
   },
   holdsNothing: false,
   hasEndedReply: true,
+  hasEndedReplySinceClear: true,
   costUsd: 1.27,
   hasUnknownCost: false,
   cacheShare: 0.88,
@@ -30,6 +31,7 @@ const newChat: ChatFigures = {
   contextUse: undefined,
   holdsNothing: true,
   hasEndedReply: false,
+  hasEndedReplySinceClear: false,
   costUsd: 0,
   hasUnknownCost: false,
   cacheShare: undefined,
@@ -103,17 +105,14 @@ test('no sentence about compacting where the server names no limit', () => {
   expect(part('Context', rows({ contextUse })).sentences).toEqual([]);
 });
 
-test.each([
-  ['new', newChat],
-  ['just cleared', { holdsNothing: true, contextUse: undefined }],
-])('a chat that is %s holds nothing yet', (_, figures) => {
-  const context = part('Context', rows(figures));
-  expect(context.rows).toEqual([{ name: 'Held by the model', value: 'Nothing yet' }]);
-  expect(context.sentences).toEqual([]);
-});
+const noReplySinceClear = { hasEndedReplySinceClear: false, contextUse: undefined };
 
-test('the first reply of a chat leaves it holding nothing yet while it runs', () => {
-  const figures = { holdsNothing: false, hasEndedReply: false, contextUse: undefined };
+test.each([
+  ['a new chat', newChat],
+  ['a chat that was just cleared', { ...noReplySinceClear, holdsNothing: true }],
+  ['a chat whose first reply runs', { ...newChat, holdsNothing: false }],
+  ['a chat whose first reply after a clear runs', noReplySinceClear],
+])('%s holds nothing yet', (_, figures) => {
   const context = part('Context', rows(figures));
   expect(context.rows).toEqual([{ name: 'Held by the model', value: 'Nothing yet' }]);
   expect(context.sentences).toEqual([]);

@@ -13,6 +13,10 @@ function declared(selectors: string): string {
   return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(stylesheet)?.[1] ?? '';
 }
 
+// The box is too narrow for the words, Files and the button on one line.
+const WITHOUT_ROOM =
+  '@container (width < calc(15.25rem + 44px)) or ( (width >= 344px) and (width < calc(15.25rem + 84px)) )';
+
 const focused = '.ledge-column:has(.ledge-field:focus-visible)';
 
 test('the box has a radius of 14, and 6 px between its outside and what is in it', () => {
@@ -20,7 +24,8 @@ test('the box has a radius of 14, and 6 px between its outside and what is in it
   expect(box).toContain('background: var(--color-surface);');
   expect(box).toContain('border-radius: var(--radius-14);');
   expect(box).toContain('padding: 5px;');
-  expect(box).toContain('max-width: 600px;');
+  expect(declared('.ledge')).toContain('--ledge-box-width: 600px;');
+  expect(box).toContain('max-width: var(--ledge-box-width);');
   expect(declared('.ledge')).toContain('background: var(--color-page);');
   expect(declared('.ledge')).toContain('padding: var(--space-8) ');
 });
@@ -154,9 +159,7 @@ test('a notice grows and closes over its whole height', () => {
   const closing = declared('.ledge-notice[data-closing]');
   expect(closing).toContain('grid-template-rows: 0fr;');
   expect(closing).toContain('animation: ledge-notice-close var(--motion-feedback);');
-  expect(stylesheet).toContain(
-    '@keyframes ledge-notice-close { from { grid-template-rows: 1fr; } }',
-  );
+  expect(stylesheet).toContain('@keyframes ledge-notice-close { from { grid-template-rows: 1fr; ');
 });
 
 test('the notice alone gives way on a low page, and scrolls', () => {
@@ -171,6 +174,42 @@ test('the notice alone gives way on a low page, and scrolls', () => {
   // The ring of its button, 2 px wide and 2 px away, stays clear of the edge.
   expect(declared('.ledge-notice-clip')).toContain('scroll-padding: var(--space-4);');
   expect(declared('.ledge-notice-clip')).toContain('scrollbar-width: none;');
+});
+
+test('a line at the lower edge of a notice tells that more follows', () => {
+  // The line stays at the edge. The cover over it moves with the words, to stand there at their end.
+  expect(declared('.ledge-notice-clip')).toContain(
+    'background: linear-gradient(var(--color-surface) 0 0) bottom / 100% var(--space-12) no-repeat local, linear-gradient(var(--ledge-notice-more, var(--color-line)) 0 0) bottom / 100% 1px no-repeat scroll;',
+  );
+});
+
+test('a notice that grows or closes shows no line of more to come', () => {
+  for (const [motion, height] of [
+    ['grow', '0fr'],
+    ['close', '1fr'],
+  ]) {
+    expect(stylesheet).toContain(
+      `@keyframes ledge-notice-${motion} { from { grid-template-rows: ${height}; --ledge-notice-more: transparent; } to { --ledge-notice-more: transparent; } }`,
+    );
+  }
+});
+
+test('the box on a low page counts a line of the button only where it has one', () => {
+  const box = declared('.ledge-column');
+  expect(box).toContain('1.5rem + var(--space-4) + max(3.875rem, ');
+  expect(declared('.ledge-notice-place:has(.ledge-notice)')).toContain(
+    'min-height: calc(1.5rem + var(--space-4));',
+  );
+  expect(box).toContain('3rem + var(--ledge-button-line) + 12px );');
+  expect(box).toContain('--ledge-button-line: 0px;');
+  // The width that is asked for is the box's, on a wide page too.
+  expect(declared('.ledge')).toContain('container-type: inline-size;');
+  expect(declared('.ledge')).toContain(
+    '--ledge-beside-box: calc((100% - var(--ledge-box-width)) / 2);',
+  );
+  expect(stylesheet).toContain(
+    `${WITHOUT_ROOM} { .ledge-column { --ledge-button-line: calc(2.75rem + var(--space-8)); }`,
+  );
 });
 
 test('a notice in the room of a closing one does not grow from nothing', () => {
@@ -220,10 +259,40 @@ test('one line of the field is 38 high, and the button 44, and both grow with th
   expect(field).toContain('padding: calc((2.75rem - 1.5rem) / 2) var(--space-8) 0.25rem;');
 });
 
-test('the field scrolls where the box is as high as it may be, and shows two lines', () => {
-  expect(declared('.ledge-field, .ledge-grow::after')).toContain(
-    'max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);',
+const MOST_OF_THE_PAGE = 'max-height: max(3.875rem, var(--app-height, 100dvh) * 0.4 - 44px);';
+
+test('without files the field scrolls where the box is as high as it may be, and shows two lines', () => {
+  expect(declared('.ledge-field, .ledge-grow::after')).toContain(MOST_OF_THE_PAGE);
+  expect(declared('.ledge-field')).toContain('overflow-y: auto;');
+  const area = declared('.ledge-words');
+  expect(area).not.toContain('max-height');
+  expect(area).not.toContain('overflow');
+  // The command list is placed against the box, and would be cut off.
+  expect(area).not.toContain('position:');
+  expect(declared('.ledge-words > *')).toBe(' flex: none; ');
+});
+
+test('files and words scroll as one, in the room the words have alone', () => {
+  const area = declared('.ledge-contents[data-with-files] .ledge-words');
+  expect(area).toContain(MOST_OF_THE_PAGE);
+  expect(area).toContain('overflow: hidden auto;');
+  expect(area).toContain('scrollbar-width: none;');
+  expect(
+    declared(
+      '.ledge-contents[data-with-files] .ledge-field, .ledge-contents[data-with-files] .ledge-grow::after',
+    ),
+  ).toBe(' max-height: none; overflow: hidden; ');
+});
+
+test('a line at either edge tells that more lies there, only with files', () => {
+  expect(declared('.ledge-contents[data-with-files] .ledge-words')).toContain(
+    'background: linear-gradient(var(--color-surface) 0 0) top / 100% var(--space-4) no-repeat local, linear-gradient(var(--color-surface) 0 0) bottom / 100% var(--space-12) no-repeat local, linear-gradient(var(--color-line) 0 0) top / 100% 1px no-repeat scroll, linear-gradient(var(--color-line) 0 0) bottom / 100% 1px no-repeat scroll;',
   );
+  expect(declared('.ledge-words')).not.toContain('background');
+});
+
+test('with files, field and controls never share a line', () => {
+  expect(declared('.ledge-contents[data-with-files]')).toBe(' --ledge-line: 100%; ');
 });
 
 test('field and row have a line each, and one together where the page is low and the box wide', () => {
@@ -234,20 +303,27 @@ test('field and row have a line each, and one together where the page is low and
   expect(contents).toContain(
     '--ledge-line: clamp( 0px, max(var(--app-height, 100dvh) - 24rem + 1px, 34rem - 12px - 100%) * 999, 100% );',
   );
-  expect(declared('.ledge-grow')).toContain('min-width: var(--ledge-line);');
+  expect(declared('.ledge-words')).toContain('min-width: var(--ledge-line);');
+  expect(declared('.ledge-grow')).toContain('margin: auto 0;');
   expect(declared('.ledge-row')).toContain('min-width: var(--ledge-line);');
 });
 
 test('the button drops under the controls, to the right, when they have no room beside it', () => {
   expect(declared('.ledge-row')).toContain('flex-wrap: wrap;');
   expect(declared('.ledge-row')).toContain('gap: var(--space-8);');
-  expect(declared('.ledge-controls')).toContain('flex: 1 1 10rem;');
+  // They ask for the room of their longest words, so a wider font cuts nothing.
+  expect(declared('.ledge-controls')).toContain('flex: 1 1 auto;');
+  expect(declared('.ledge-controls')).toContain('width: min-content;');
   expect(declared('.ledge-controls')).toContain('max-width: max-content;');
   expect(declared('.ledge-button')).toContain('margin-left: auto;');
+  // Files goes with it.
+  expect(stylesheet).toContain(
+    '.ledge-controls { flex-basis: 100%; flex-wrap: wrap; max-width: none; } }',
+  );
 });
 
 test('a control is words without a fill, as high as a finger needs', () => {
-  const control = declared('.ledge-controls-model');
+  const control = declared('.ledge-controls > *, .ledge-files');
   expect(control).toContain('min-height: 2.75rem;');
   expect(control).toContain('padding: 0 var(--space-8);');
   expect(control).toContain('border-radius: var(--radius-8);');
@@ -260,23 +336,48 @@ test('a control is words without a fill, as high as a finger needs', () => {
 
 test('a control answers the pointer, a press, and the sheet it has opened', () => {
   const lit = ' background: var(--color-selected); color: var(--color-text); ';
-  expect(declared('.ledge-controls-model[aria-expanded="true"]')).toBe(lit);
-  expect(declared('button.ledge-controls-model:hover')).toBe(lit);
-  expect(stylesheet).toContain('@media (hover: hover) { button.ledge-controls-model:hover {');
-  expect(declared('button.ledge-controls-model:active')).toBe(
+  const hovered = '.ledge-controls > button:hover, button.ledge-files:hover';
+  expect(declared('.ledge-controls > [aria-expanded="true"]')).toBe(lit);
+  expect(declared(hovered)).toBe(lit);
+  expect(stylesheet).toContain(`@media (hover: hover) { ${hovered} {`);
+  expect(declared('.ledge-controls > button:active, button.ledge-files:active')).toBe(
     ' background: var(--color-line); color: var(--color-text); ',
   );
 });
 
 test('a control without words keeps their room, out of sight', () => {
-  const room = declared('.ledge-controls-model[data-room]::before');
+  const room = declared(
+    '.ledge-controls-model[data-room]::before, .ledge-files[data-room]::before',
+  );
   expect(room).toContain('content: attr(data-room);');
   expect(room).toContain('visibility: hidden;');
 });
 
-test('on the narrowest phones the model control always breaks after its comma', () => {
+test('the context control has the width of its largest number in every state', () => {
+  const control = declared('.ledge-controls-context');
+  expect(control).toContain('font-variant-numeric: tabular-nums;');
+  expect(control).toContain('flex-direction: column;');
+  expect(declared('.ledge-controls-context::after')).toBe(
+    ' content: "100% full"; height: 0; overflow: hidden; visibility: hidden; ',
+  );
+});
+
+test('Files is as wide as a finger needs and as high as the controls', () => {
+  const files = declared('.ledge-files');
+  expect(files).toContain('min-width: 44px;');
+  expect(files).toContain('align-self: stretch;');
+  expect(files).toContain('flex: none;');
+});
+
+test('on a phone the model is on two lines whatever the choice', () => {
   expect(stylesheet).toContain(
-    '@media (max-width: 339px) { .ledge-controls-model { width: min-content; } }',
+    '@container (width < 26rem) { .ledge-controls-model { width: min-content; } }',
+  );
+});
+
+test('on the narrowest phones both controls take two lines, and 4 px beside the words', () => {
+  expect(stylesheet).toContain(
+    '@container (width < 344px) { .ledge-controls { gap: 0; } .ledge-controls > *, .ledge-files { padding: 0 var(--space-4); } .ledge-controls > * { width: min-content; } .ledge-row { column-gap: var(--space-4); } }',
   );
 });
 
@@ -298,7 +399,7 @@ test('the sides of the screen stay clear, but for the side the chat list covers'
   expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-right))');
   expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-left))');
   expect(stylesheet).toContain(
-    '@media (min-width: 900px) { .ledge { padding-left: var(--space-16); } }',
+    '@media (min-width: 900px) { .ledge { padding-left: max(var(--space-16), var(--ledge-beside-box)); } }',
   );
 });
 

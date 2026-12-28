@@ -21,6 +21,7 @@ function reply(changes: Partial<ShownMessage> = {}): ShownMessage {
     readLength: 0,
     status: 'done',
     error: null,
+    files: [],
     toolCalls: [],
     commands: [],
     ...changes,

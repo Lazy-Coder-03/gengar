@@ -133,6 +133,10 @@ test("the act's focus ring stands clear of the name, and the mark of a cut name 
   expect(declared('.chat-menu-act')).toContain('margin-top: var(--space-4);');
 });
 
+test('the name in the menu has four lines, so that a made one stands whole with large text', () => {
+  expect(declared('.chat-menu-name bdi')).toContain('-webkit-line-clamp: 4;');
+});
+
 test('Delete is 25 px from the act above it', () => {
   // The line's margins and the 4 px above an act fold into the larger one: 12, the line and 12.
   const line = declared('.chat-menu-line');

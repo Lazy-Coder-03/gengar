@@ -77,7 +77,7 @@ function cutOffInBox(page: Page) {
 }
 
 for (const { width, height } of [
-  { width: 390, height: 94 },
+  { width: 390, height: 98 },
   { width: 320, height: 98 },
   { width: 1440, height: 94 },
 ]) {
@@ -129,10 +129,24 @@ test('a long text scrolls in the box, and two lines always show', async ({ page 
   await resizeTo(page, 390, 844);
   await setVisibleHeight(page, '600px');
   await field(page).fill('One line of a long text\n'.repeat(40));
-  // 40 % of the visible height and 12 px, the most the box may have with its row.
-  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(252, 0);
+  // 40 % of the visible height and 12 px, and 4 px more for a control on two lines.
+  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(256, 0);
   await setVisibleHeight(page, '240px');
   expect((await sizeOf(page, '.ledge-field')).height).toBeCloseTo(62, 0);
+});
+
+test('the caret goes along when a page of a long text is turned', async ({ page }) => {
+  await page.goto('/');
+  await resizeTo(page, 390, 844);
+  await field(page).fill('One line of a long text\n'.repeat(60));
+  const caret = () =>
+    field(page).evaluate((element) => (element as HTMLTextAreaElement).selectionStart);
+  const end = await caret();
+  await field(page).press('PageUp');
+  await expect.poll(caret).toBeLessThan(end);
+  await field(page).press('Control+Home');
+  await field(page).press('PageDown');
+  await expect.poll(caret).toBeGreaterThan(0);
 });
 
 test('low and wide', async ({ page }) => {
@@ -143,15 +157,19 @@ test('low and wide', async ({ page }) => {
   expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(94, 0);
 
   await setVisibleHeight(page, '380px');
-  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(56, 0);
+  expect((await sizeOf(page, '.ledge-column')).height).toBeCloseTo(60, 0);
   const text = await sizeOf(page, '.ledge-field');
   const model = await sizeOf(page, '.ledge-controls-model');
+  const context = await sizeOf(page, '.ledge-controls-context');
   const button = await sizeOf(page, '.ledge-button');
-  // The words of the control on one line, and the field takes what is left.
-  expect(model.height).toBeCloseTo(44, 0);
+  // The controls break, and the field takes what is left.
+  expect(model.height).toBeCloseTo(48, 0);
+  expect(context.height).toBeCloseTo(48, 0);
   expect(text.x + text.width + 8).toBeCloseTo(model.x, 0);
-  expect(model.x + model.width + 8).toBeCloseTo(button.x, 0);
-  expect(text.y).toBeCloseTo(button.y, 0);
+  expect(model.x + model.width + 8).toBeCloseTo(context.x, 0);
+  expect(context.x + context.width + 8).toBeCloseTo(button.x, 0);
+  // Its words stand level with those of the button, to a pixel.
+  expect(Math.abs(text.y - button.y)).toBeLessThanOrEqual(1);
   expect(await cutOffInBox(page)).toEqual([]);
 
   // A box under 34rem keeps the two lines, however low the page is.
@@ -178,9 +196,30 @@ test('320 px with large text', async ({ page }) => {
   expect(box.bottom - button.bottom).toBeCloseTo(6, 0);
 });
 
+// The tokens --color-surface and --color-line, as red, green and blue.
+const SURFACE = '27 20 40';
+const LINE = '58 45 82';
+
+/** What is drawn in the lowest row of pixels of the notice, at its left end, where no words stand. */
+async function colourAtLowerEdge(page: Page) {
+  const { x, y, width, height } = await sizeOf(page, '.ledge-notice-clip');
+  const bottom = Math.round(y + height);
+  const picture = await page.screenshot({ clip: { x, y: bottom - 1, width, height: 1 } });
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+    if (!context) throw new Error('The picture cannot be read');
+    context.drawImage(image, 0, 0);
+    return Array.from(context.getImageData(1, 0, 1, 1).data.slice(0, 3)).join(' ');
+  }, picture.toString('base64'));
+}
+
 for (const { width, height } of [
   { width: 320, height: 700 },
   { width: 360, height: 740 },
+  // A phone held sideways.
+  { width: 844, height: 390 },
 ]) {
   test(`Send stays on the page under each notice: ${width} by ${height}, large text`, async ({
     page,
@@ -196,8 +235,8 @@ for (const { width, height } of [
       await expect(notice(page)).toContainText(words);
       await notice(page).evaluate(waitForMotion);
       expect((await placeOf(sendButton(page))).bottom).toBeLessThanOrEqual(height);
-      // At least one line of the words shows.
-      expect((await sizeOf(page, '.ledge-notice')).height).toBeGreaterThanOrEqual(60);
+      // At least one line of the words shows, 48 high, under the 4 px above it.
+      expect((await sizeOf(page, '.ledge-notice')).height).toBeGreaterThanOrEqual(52);
       // Its last line can be reached.
       const end = await notice(page)
         .locator('.ledge-notice-clip')
@@ -218,6 +257,30 @@ for (const { width, height } of [
     await expectSendWhole('Too long by 1 characters');
   });
 }
+
+test('a notice that scrolls shows that more follows', async ({ page }) => {
+  await page.route('**/api/chats/*/messages', (route) => route.abort());
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('/');
+  // Long enough that the field takes all it may.
+  await field(page).fill('Name two autumn soups\n\nand\n\na\n\nbread');
+  await sendButton(page).click();
+  await expect(notice(page)).toContainText('Not sent: no connection');
+  await notice(page).evaluate(waitForMotion);
+  const clip = notice(page).locator('.ledge-notice-clip');
+  // It fits, so nothing follows.
+  expect(await colourAtLowerEdge(page)).toBe(SURFACE);
+
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  await expect.poll(() => clip.evaluate((e) => e.scrollHeight > e.clientHeight + 16)).toBe(true);
+  expect(await colourAtLowerEdge(page)).toBe(LINE);
+  await clip.evaluate((element) => element.scrollBy(0, 4));
+  expect(await colourAtLowerEdge(page)).toBe(LINE);
+  await clip.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  expect(await colourAtLowerEdge(page)).toBe(SURFACE);
+});
 
 test("a notice's button is whole with its ring when large text makes the notice scroll", async ({
   page,
@@ -436,6 +499,22 @@ test('asks before a change in a long chat', async ({ page, request }) => {
   await expect(control(page)).toHaveText('Sonnet, medium');
   await expect(field(page)).toHaveValue('And which beans?');
   await expect(field(page)).toBeFocused();
+});
+
+test('typing goes on in the field after Keep at Send', async ({ page, request }) => {
+  const figures = await openChatOf(page, request, 49_999);
+  await pressModel(page, 'Opus');
+  figures.reply.contextUse = contextUseOf(84_000);
+  const read = page.waitForResponse(/\/api\/chats\/\d+$/);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await (await read).finished();
+  await field(page).click();
+  await page.keyboard.type('And beans');
+  await sendButton(page).click();
+  await waitForPresses(page);
+  await answer(page, 'Keep Sonnet');
+  await page.keyboard.type(' or peas');
+  await expect(field(page)).toHaveValue('And beans or peas');
 });
 
 test('the heading stays in view with large text', async ({ page, request }) => {

@@ -6,6 +6,8 @@ const MAX_PICTURE_SIDE_PIXELS = 3000;
 
 const PNG_SIGNATURE = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1');
 const JPEG_SIGNATURE = Buffer.of(0xff, 0xd8, 0xff);
+const GIF_EXTENSION = 0x21;
+const GIF_FRAME = 0x2c;
 
 type FileCheck = { mediaType: string } | { status: 400 | 413 | 415; refusal: string };
 type PictureSize = { width: number; height: number };
@@ -68,9 +70,48 @@ function pngSize(bytes: Buffer): PictureSize | undefined {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
+/** Goes over every frame, because a browser makes room for one that is larger than the screen. */
 function gifSize(bytes: Buffer): PictureSize | undefined {
   if (bytes.length < 10) return undefined;
-  return { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) };
+  let width = bytes.readUInt16LE(6);
+  let height = bytes.readUInt16LE(8);
+  // A screen without a size is refused, also when a frame has one.
+  if (width === 0 || height === 0) return { width, height };
+
+  let position = 13 + gifColorTableLength(bytes[10]);
+  while (position < bytes.length) {
+    const blockStart = bytes[position];
+    if (blockStart === GIF_EXTENSION) {
+      position = endOfGifData(bytes, position + 2);
+      continue;
+    }
+    // The end of the picture, or a byte at which a browser stops too.
+    if (blockStart !== GIF_FRAME) break;
+
+    if (position + 9 > bytes.length) return undefined;
+    width = Math.max(width, bytes.readUInt16LE(position + 1) + bytes.readUInt16LE(position + 5));
+    height = Math.max(height, bytes.readUInt16LE(position + 3) + bytes.readUInt16LE(position + 7));
+    const tableLength = gifColorTableLength(bytes[position + 9]);
+    // One byte before the data tells how it is packed.
+    position = endOfGifData(bytes, position + 10 + tableLength + 1);
+  }
+  return { width, height };
+}
+
+/** The highest bit says that there is a table, and the lowest three how many colours it has. */
+function gifColorTableLength(flags = 0): number {
+  return flags & 0x80 ? 3 * 2 ** ((flags & 0x07) + 1) : 0;
+}
+
+/** Each part begins with its length, and one of length 0 is the last. */
+function endOfGifData(bytes: Buffer, start: number): number {
+  let position = start;
+  while (position < bytes.length) {
+    const length = bytes.readUInt8(position);
+    position += 1 + length;
+    if (length === 0) break;
+  }
+  return position;
 }
 
 /** Walks the segments, because a preview picture in the camera data has a frame of its own. */

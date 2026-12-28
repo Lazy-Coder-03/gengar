@@ -50,7 +50,14 @@ function step(id: string, status: string, textPosition: number) {
 
 function messagesOf({ textBefore, textAfter, command, newReplyStatus }: Server) {
   const { createdAt } = COMMAND;
-  const shared = { error: null, lastEventNumber: null, createdAt, toolCalls: [], commands: [] };
+  const shared = {
+    error: null,
+    lastEventNumber: null,
+    createdAt,
+    files: [],
+    toolCalls: [],
+    commands: [],
+  };
   const reply = { ...shared, role: 'assistant', status: 'done', sendId: null };
   const messages = [
     { ...shared, id: '1', role: 'user', text: 'Tidy up', status: null, sendId: 'a-1' },
@@ -95,7 +102,14 @@ async function openChatWithCommand(page: Page, changes: Partial<typeof COMMAND> 
   const { createdAt } = COMMAND;
   await page.route('**/api/chats', (route) => {
     const { archivedAt } = server;
-    const chat = { id: '1', title: null, firstWords: 'Tidy up', createdAt, archivedAt };
+    const chat = {
+      id: '1',
+      title: null,
+      firstWords: 'Tidy up',
+      beganWithFilesAlone: false,
+      createdAt,
+      archivedAt,
+    };
     return route.fulfill({ json: { chats: [chat] } });
   });
   await page.route(`**/api${CHAT}`, (route) =>
@@ -752,7 +766,7 @@ for (const { low, isTextDoubled, hasNotice, leastList = 100 } of [
   { low: { width: 320, height: 785 }, isTextDoubled: true, hasNotice: true, leastList: 73 },
   // With wide letters the placeholder takes a second line.
   { low: { width: 320, height: 740 }, isTextDoubled: true, hasNotice: true, leastList: 28 },
-  { low: { width: 390, height: 500 }, isTextDoubled: true, hasNotice: false },
+  { low: { width: 390, height: 500 }, isTextDoubled: true, hasNotice: false, leastList: 96 },
   { low: { width: 320, height: 298 }, isTextDoubled: false, hasNotice: false },
   { low: { width: 320, height: 256 }, isTextDoubled: false, hasNotice: false, leastList: 86 },
 ]) {

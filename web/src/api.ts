@@ -1,14 +1,21 @@
 import { allowReloadForLogin } from './login-ended.ts';
-import type { Answer, Api, Credit, Failure, WholeToolCall } from './types.ts';
+import type { Answer, Api, Credit, Failure, SentFile, WholeToolCall } from './types.ts';
 
 const LONGEST_WAIT_MILLISECONDS = 20_000;
 // A small model writes the explanation, and the server makes one at a time.
 const LONGEST_EXPLANATION_WAIT_MILLISECONDS = 60_000;
+// A file on a slow line may take many minutes, so only the time in which nothing moves counts.
+const LONGEST_STILLNESS_MILLISECONDS = 60_000;
 const NO_SUCH_CHAT = 'This chat does not exist'; // the server's own sentence
+
+const LOGIN_ENDED: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
+const NO_CONNECTION: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
+
+type UploadedFile = Omit<SentFile, 'name'>;
 
 export function createApi(): Api {
   return {
-    checkLogin: () => ask('GET', '/healthz', expectOk),
+    checkLogin,
     listChats: () => ask('GET', '/api/chats', (text) => promised(text, 'chats')),
     readChat: (chatId) => ask('GET', `/api/chats/${chatId}`, (text) => promised(text, 'messages')),
     createChat: () => ask('POST', '/api/chats', (text) => promised(text, 'id')),
@@ -19,13 +26,17 @@ export function createApi(): Api {
     compactChat: (chatId) =>
       ask('POST', `/api/chats/${chatId}/compact`, (text) => promised(text, 'replyId')),
     readCredit: () => ask('GET', '/api/credit', creditFrom),
-    sendMessage: (chatId, text, sendId, { model, effort }) =>
+    sendMessage: (chatId, text, sendId, { model, effort }, files) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
         text,
         sendId,
         model,
         effort,
+        // JSON leaves out a property that is undefined. The server refuses any but these two.
+        files: files.length > 0 ? files.map(({ id, name }) => ({ id, name })) : undefined,
       }),
+    uploadFile,
+    readFile,
     stopReply: (replyId) => ask('POST', `/api/replies/${replyId}/stop`, () => undefined),
     decideCommand: (commandId, decision) =>
       ask(
@@ -48,6 +59,10 @@ export function createApi(): Api {
 export function isChatGone(failure: Failure): boolean {
   if (failure.kind !== 'refused') return false;
   return failure.status === 404 && failure.sentence === NO_SUCH_CHAT;
+}
+
+function checkLogin(): Promise<Answer<undefined>> {
+  return ask('GET', '/healthz', expectOk);
 }
 
 /** Another page than the server's own, such as a proxy's, does not prove the login. */
@@ -84,6 +99,16 @@ function creditFrom(text: string): Credit {
 
 function isDate(value: unknown): boolean {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value));
+}
+
+function uploadedFile(text: string): UploadedFile {
+  const { id, mediaType, sizeBytes } = JSON.parse(text);
+  if (typeof id !== 'string' || !/^\d+$/.test(id)) throw new Error('The answer has no id');
+  if (typeof mediaType !== 'string' || mediaType === '') {
+    throw new Error('The answer has no type');
+  }
+  if (!Number.isFinite(sizeBytes)) throw new Error('The answer has no size');
+  return { id, mediaType, sizeBytes };
 }
 
 function askExplanation(address: string): Promise<Answer<string>> {
@@ -123,22 +148,137 @@ async function ask<Value>(
     text = await response.text();
   } catch {
     // Both calls reject only when the answer did not arrive, or not in time.
-    return { ok: false, failure: { kind: 'no-connection' } };
+    return NO_CONNECTION;
   } finally {
     clearTimeout(timer);
   }
 
-  if (response.status === 401 || response.type === 'opaqueredirect') {
-    return { ok: false, failure: { kind: 'login-ended' } };
+  if (response.type === 'opaqueredirect') return LOGIN_ENDED;
+  return answerFrom(response.status, text, valueFrom);
+}
+
+/** `fetch` tells no progress of what it sends, so this is an `XMLHttpRequest`. */
+function uploadFile(
+  bytes: Blob,
+  onProgress: (percent: number) => void,
+): ReturnType<Api['uploadFile']> {
+  const request = new XMLHttpRequest();
+  const stillness = watchStillness(() => {
+    request.abort();
+    settleUnanswered();
+  });
+  let settle: (answer: Answer<UploadedFile>) => void;
+  const answer = new Promise<Answer<UploadedFile>>((resolve) => {
+    settle = resolve; // only its first call counts
+  });
+
+  /** The request follows a redirect to the login, which the page's policy then blocks. */
+  async function settleUnanswered() {
+    const login = await checkLogin();
+    const hasLoginEnded = !login.ok && login.failure.kind === 'login-ended';
+    settle(hasLoginEnded ? LOGIN_ENDED : NO_CONNECTION);
   }
-  if (!response.ok) return refused(response.status, sentenceFrom(text));
+
+  let percentTold = 0;
+  request.upload.onprogress = ({ loaded, total }) => {
+    stillness.restart();
+    const percent = Math.floor((loaded / total) * 100);
+    // A browser that sends the request again starts to count again.
+    if (percent <= percentTold) return;
+    percentTold = percent;
+    onProgress(percent);
+  };
+  request.onload = () => {
+    stillness.end();
+    settle(answerFrom(request.status, request.responseText, uploadedFile));
+  };
+  request.onerror = () => {
+    stillness.end();
+    settleUnanswered();
+  };
+
+  request.open('POST', '/api/files');
+  request.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+  request.setRequestHeader('Content-Type', 'application/octet-stream');
+  request.send(bytes);
+  stillness.restart();
+
+  function end() {
+    stillness.end();
+    settle(NO_CONNECTION);
+    request.abort();
+  }
+  return { answer, end };
+}
+
+async function readFile(fileId: string): Promise<Answer<Blob>> {
+  const waiting = new AbortController();
+  const stillness = watchStillness(() => waiting.abort());
+  let response: Response;
+  let bytes: Blob;
+  stillness.restart();
+  try {
+    response = await fetch(`/api/files/${fileId}`, {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      credentials: 'same-origin',
+      redirect: 'manual', // as in `ask`
+      signal: waiting.signal,
+    });
+    bytes = await bytesOf(response, stillness.restart);
+  } catch {
+    // Both calls reject only when the answer did not arrive, or stood still.
+    return NO_CONNECTION;
+  } finally {
+    stillness.end();
+  }
+
+  if (response.type === 'opaqueredirect') return LOGIN_ENDED;
+  const refusalText = response.ok ? '' : await bytes.text();
+  return answerFrom(response.status, refusalText, () => bytes);
+}
+
+/** Reads the body piece by piece, since only then each piece can be told. */
+async function bytesOf(response: Response, onPiece: () => void): Promise<Blob> {
+  const type = response.headers.get('Content-Type') ?? '';
+  if (!response.body) return new Blob([], { type });
+  const reader = response.body.getReader();
+  const pieces: Uint8Array<ArrayBuffer>[] = [];
+  while (true) {
+    onPiece();
+    const { done, value } = await reader.read();
+    if (done) return new Blob(pieces, { type });
+    pieces.push(value);
+  }
+}
+
+/** Calls `onStill` when a minute goes by after the last `restart`. */
+function watchStillness(onStill: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    restart() {
+      clearTimeout(timer);
+      timer = setTimeout(onStill, LONGEST_STILLNESS_MILLISECONDS);
+    },
+    end() {
+      clearTimeout(timer);
+    },
+  };
+}
+
+function answerFrom<Value>(
+  status: number,
+  text: string,
+  valueFrom: (text: string) => Value,
+): Answer<Value> {
+  if (status === 401) return LOGIN_ENDED;
+  if (status < 200 || status > 299) return refused(status, sentenceFrom(text));
 
   let value: Value;
   try {
     value = valueFrom(text);
   } catch {
     // The body is not the JSON this route answers with.
-    return refused(response.status);
+    return refused(status);
   }
   allowReloadForLogin();
   return { ok: true, value };

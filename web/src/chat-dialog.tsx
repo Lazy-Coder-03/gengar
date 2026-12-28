@@ -11,6 +11,13 @@ import {
 import './chat-dialog.css';
 
 const IGNORE_PRESSES_MILLISECONDS = 400;
+// Taps at one place that follow each other faster than this are a series. One that began before a
+// question came does not answer it: the act may cost money or cannot be undone.
+const SERIES_ENDS_AFTER_MILLISECONDS = 800;
+// As far as a finger strays between two taps, the size of a target.
+const SAME_PLACE_PIXELS = 44;
+
+type PointerPress = { timeStamp: number; clientX: number; clientY: number; isOfSeries: boolean };
 
 // When a dialog last opened or closed.
 let changedAt = Number.NEGATIVE_INFINITY;
@@ -18,10 +25,13 @@ let changedAt = Number.NEGATIVE_INFINITY;
 let isKeyPressedSince = true;
 // Whether the last press of a finger or mouse began early and its click is still to come.
 let hasEarlyPointerPress = false;
+let lastPointerPress: PointerPress | undefined;
 
 function ignoreEarlyPresses() {
   changedAt = performance.now();
   isKeyPressedSince = false;
+  // What was tapped last may go on in what comes now.
+  if (lastPointerPress) lastPointerPress.isOfSeries = true;
 }
 
 function drop(event: Event) {
@@ -38,8 +48,21 @@ function isEarly(event: Event) {
   return sinceChange >= 0 && sinceChange < IGNORE_PRESSES_MILLISECONDS;
 }
 
-function notePointerPress(event: Event) {
-  hasEarlyPointerPress = isEarly(event);
+/** Whether a tap in a question goes on with taps at its place that began before the question came. */
+function isOfSeries({ target, timeStamp, clientX, clientY }: PointerEvent) {
+  const before = lastPointerPress;
+  if (!before?.isOfSeries) return false;
+  const isInQuestion = (target as Element).closest('[role="alertdialog"]') !== null;
+  const isSoon = timeStamp - before.timeStamp < SERIES_ENDS_AFTER_MILLISECONDS;
+  const distance = Math.hypot(clientX - before.clientX, clientY - before.clientY);
+  return isInQuestion && isSoon && distance < SAME_PLACE_PIXELS;
+}
+
+function notePointerPress(event: PointerEvent) {
+  const { timeStamp, clientX, clientY } = event;
+  const isTapOfSeries = isOfSeries(event);
+  lastPointerPress = { timeStamp, clientX, clientY, isOfSeries: isTapOfSeries };
+  hasEarlyPointerPress = isTapOfSeries || isEarly(event);
 }
 
 // A press that counts nowhere leaves the focus where it is, too: in a field it would open a phone's
@@ -84,6 +107,16 @@ document.addEventListener('pointerdown', notePointerPress, { capture: true });
 document.addEventListener('mousedown', dropEarlyMouseDown, { capture: true });
 document.addEventListener('keydown', dropEarlyOrHeldKey, { capture: true });
 
+/** The place belongs to the text that stood there. In another one, as another tab's, it is the end. */
+function putCaretBack(
+  field: HTMLTextAreaElement,
+  before: { text: string; start: number; end: number },
+) {
+  const { length } = field.value;
+  if (field.value === before.text) field.setSelectionRange(before.start, before.end);
+  else field.setSelectionRange(length, length);
+}
+
 type ChatDialogProps = {
   open: boolean;
   label: string;
@@ -103,13 +136,22 @@ export function ChatDialog(props: ChatDialogProps) {
   const { open, canClose = true, onClose } = props;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const focusedBefore = useRef<Element>(null);
+  // The text of a field that had the focus, and where the caret stood. Chrome forgets the place
+  // behind a dialog.
+  const fieldBefore = useRef<{ text: string; start: number; end: number }>(undefined);
 
   // Before the browser paints, so no press on what it brings or uncovers gets in first.
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!open || !dialog) return;
 
-    focusedBefore.current = document.activeElement;
+    const focused = document.activeElement;
+    focusedBefore.current = focused;
+    fieldBefore.current = undefined;
+    if (focused instanceof HTMLTextAreaElement) {
+      const { value, selectionStart, selectionEnd } = focused;
+      fieldBefore.current = { text: value, start: selectionStart, end: selectionEnd };
+    }
     dialog.showModal();
     ignoreEarlyPresses();
     return () => {
@@ -123,6 +165,9 @@ export function ChatDialog(props: ChatDialogProps) {
     // Safari gives a pressed button no focus, and then the body had it.
     if (before instanceof HTMLElement && before !== document.body) {
       before.focus();
+      // After a press in the dialog Chrome leaves the caret there, and typing would go nowhere.
+      if (before instanceof HTMLTextAreaElement && fieldBefore.current)
+        putCaretBack(before, fieldBefore.current);
       if (document.activeElement === before) return;
     }
     props.focusAfterClose?.()?.focus();

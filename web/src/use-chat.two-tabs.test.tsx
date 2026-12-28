@@ -160,6 +160,7 @@ function message(role: ChatMessage['role'], text: string, sendId: string | null)
     lastEventNumber: role === 'assistant' ? 0 : null,
     sendId,
     createdAt: '2026-01-05T09:30:00.000Z',
+    files: [],
     toolCalls: [],
     commands: [],
     model: null,
@@ -310,6 +311,10 @@ function createTab(chatId?: string): Tab {
         noteChoice(sendId, choice);
         return ask('send', () => storeMessage(id, text, sendId), sendId);
       },
+      uploadFile: () => {
+        throw new Error('No test here has a file');
+      },
+      readFile: () => Promise.reject(new Error('No test here has a file')),
       stopReply: (replyId) => ask('stop', () => endReply(replyId, 'stopped')),
       decideCommand: (id, decision) => ask('decide', () => decideCommand(id, decision)),
       explainCommand: () => ask('explain', () => refused(502, 'This command was not explained')),
@@ -753,6 +758,52 @@ test('a joined text shortened in the other tab is still the message that was tri
   const { second } = await openWithJoinedText();
   await type(second, 'Leeks?');
   expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1', choice: SONNET });
+});
+
+test('a part refused in another tab keeps the choice of the try without an answer here', async () => {
+  const { first } = await openTwoTabs('Leeks?');
+  await send(first, OPUS);
+  // The other tab had the same message refused, and holds it below a text of its own.
+  createDrafts().write('7', {
+    text: 'Rice?\nLeeks?',
+    parts: [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'send-1' }],
+  });
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  expect(first.now.text).toBe('Rice?\nLeeks?');
+  expect(createDrafts().read('7').parts).toEqual([
+    { text: 'Rice?' },
+    { text: 'Leeks?', sendId: 'send-1', choice: OPUS },
+  ]);
+  const reopened = await reload(first);
+  await answerAll();
+  await type(reopened, 'Leeks?');
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1', choice: OPUS });
+});
+
+test('a part tried in another tab with another choice keeps that one', async () => {
+  const { first } = await openTwoTabs('Leeks?');
+  await send(first, OPUS);
+  const parts = [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'send-1', choice: SONNET }];
+  createDrafts().write('7', { text: 'Rice?\nLeeks?', parts });
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  expect(createDrafts().read('7').parts).toEqual(parts);
+});
+
+test('a part of a first message refused in another tab keeps the choice of the try here', async () => {
+  const first = createTab();
+  await type(first, 'Leeks?');
+  await send(first, OPUS);
+  await answer(first, 'create');
+  const chatId = createDrafts().madeChat('send-1') ?? '';
+  createDrafts().keepMadeChat(chatId, { text: 'Leeks?', sendId: 'send-1' });
+  createDrafts().write('new', {
+    text: 'Rice?\nLeeks?',
+    parts: [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'send-1' }],
+    chatId,
+  });
+  await step(() => giveAnswer(waiting(first, 'send'), noConnection));
+  await type(first, 'Leeks?');
+  expect(first.now.retryChoice).toEqual(OPUS);
 });
 
 test.each([

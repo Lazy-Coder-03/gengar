@@ -2,18 +2,30 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { isChatGone } from './api.ts';
 import { type ChatFigures, chatFiguresFrom } from './chat-figures.ts';
 import { cardKind, hasWords, waitingCommands } from './command-card-state.ts';
-import { joinDrafts, withoutArrived, withoutChoice } from './drafts.ts';
+import {
+  joinDrafts,
+  messageKey,
+  sameMessage,
+  withFile,
+  withFileAgain,
+  withoutArrived,
+  withoutChoice,
+  withoutFile,
+} from './drafts.ts';
 import { createExplanationLine, type ExplanationLine } from './explanation-line.ts';
 import { isSameChoice } from './model-choice.ts';
+import { isCompaction } from './reply-parts.ts';
 import { createStepExplanations, type StepExplanations } from './step-explanations.ts';
 import type {
   Answer,
   Api,
   ChatMessage,
   Choice,
+  ChosenFile,
   Command,
   Decision,
   Draft,
+  DraftPart,
   Drafts,
   Failure,
   LedgePhase,
@@ -21,13 +33,17 @@ import type {
   OpenReplyStream,
   ReplyEnd,
   ReplyStatus,
+  SentFile,
   ShownMessage,
   ToolCall,
+  TriedText,
   WholeToolCall,
 } from './types.ts';
+import type { Uploads } from './uploads.ts';
 
 const NEW_CHAT = 'new';
 const LONGEST_TEXT = 100_000;
+const MOST_FILES = 5;
 const LOAD_AGAIN_MILLISECONDS = 3_000;
 // After a read that still shows a command as waiting although the answer to its decision was lost.
 const LOOK_AGAIN_MILLISECONDS = [3_000, 10_000, 30_000];
@@ -43,10 +59,31 @@ const REPLY_RUNNING = 'Not sent: this chat has a reply running. Your message is 
 const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
 const PART_ARRIVED =
   'Not sent: a part of this message had already arrived. Only the rest is still here. Press Send to send it.';
+const ALL_ARRIVED = 'Not sent again: this message had already arrived.';
 const DELETED = 'This chat was deleted.';
 const MISSING = 'This chat does not exist.';
 const TEXT_GONE = 'The text you had not sent is gone too.';
+const FILES_GONE = 'What you had not sent is gone too.';
 const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try again.';
+
+const CLEARED = 'Chat cleared';
+const COMPACTED = 'Chat compacted';
+const ACT_WORDS = {
+  clear: {
+    notDone: 'Not cleared',
+    nothingThere: 'This chat has nothing to clear',
+    unknown: {
+      text: 'It is not known whether the chat was cleared: no connection to the server. This page keeps checking.',
+    },
+  },
+  compact: {
+    notDone: 'Not compacted',
+    nothingThere: 'This chat has nothing to compact',
+    unknown: {
+      text: 'It is not known whether compacting started: no connection to the server. This page keeps checking.',
+    },
+  },
+};
 
 const DECISION_UNKNOWN =
   'No connection to the server. It is not known whether your decision arrived. This page keeps checking.';
@@ -67,6 +104,8 @@ type ChatOptions = {
   api: Api;
   openReplyStream: OpenReplyStream;
   drafts: Drafts;
+  // Without it nothing can be added to a message.
+  uploads?: Uploads;
   newSendId(): string;
   onChatCreated(chatId: string): void;
   // The new chat's first message arrived in this chat. Also told once the owner is at another one.
@@ -77,9 +116,29 @@ type ChatOptions = {
   // The chat made for the new chat's first message is gone. The text stays the new chat's.
   onMadeChatGone?(chatId: string): void;
   onLoginEnded(): void;
+  // A read shows that a clear or compaction was done, whose answer was lost.
+  onLostActDone?(name: ActName): void;
   // The server may have put a command on the list of always allowed ones.
   onAlwaysAllowed?(): void;
+  // A model may have read the chat for a message of this page: it was accepted, or its answer was
+  // lost. The key is the chat's id, or 'new'. Also told once the owner is at another chat.
+  onChoiceSpent?(chatKey: string, choice: Choice): void;
 };
+
+export type ActName = 'clear' | 'compact';
+
+type LostAct = {
+  name: ActName;
+  lastMessageId: string; // the newest one known at the press
+  waitingCommandIds: string[]; // at the press
+  failure: Failure;
+  // The time of one more look, once a read did not show the act. Unknown until then.
+  lookAgainAt?: number;
+};
+
+// By chat id. The answer was lost, while the server may have cleared or compacted the chat, or may
+// still do so. Kept outside the visits, because the owner may leave before a read tells.
+type LostActs = Map<string | undefined, LostAct>;
 
 type DecisionAnswer = Answer<string | undefined>;
 
@@ -100,14 +159,23 @@ type LostDecisions = Map<
 type KeptOutsideVisits = {
   sentDecisions: SentDecisions;
   lostDecisions: LostDecisions;
+  lostActs: LostActs;
   explanationLine: ExplanationLine;
   stepExplanations: StepExplanations;
+  filePlaces: FilePlaces;
 };
+
+// By the key of a file, counted up from the first one shown. So a file keeps its row in every state,
+// also when one chosen later gets there before it.
+type FilePlaces = Map<string, number>;
+
+// Messages now known to be in the chat, and what the box may still hold of them.
+type Arrived = { sendIds: Set<string | null>; files: SentFile[]; tried: TriedText[] };
 
 type Screen = {
   // A chat that is gone was deleted when it had loaded in this stay, and is missing otherwise.
   state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing' | 'deleted';
-  // A text not sent went with the chat that is gone.
+  // A text or files not sent went with the chat that is gone.
   isTextGone: boolean;
   messages: ShownMessage[];
   // A message that was not sent and its reply, for as long as they fade out.
@@ -116,8 +184,13 @@ type Screen = {
   arrivingKeys: string[];
   connectionLost: boolean;
   text: string;
+  // The rows of the box, the same array until one changes. The files of a message on its way stand in
+  // the chat instead.
+  files: ChosenFile[];
   phase: LedgePhase;
   notice: Notice | undefined;
+  // An act whose answer was lost, until a read answers. Nothing can be sent meanwhile.
+  unknownAct: ActName | undefined;
   announcement: string;
   // The look for a command the running reply told of, which no load has shown yet.
   commandRead: 'none' | 'reading' | 'failed';
@@ -126,14 +199,11 @@ type Screen = {
   commandNotices: Record<string, string>;
   // Of the last read, and the same object until the next one. An opened chat has none before it.
   figures: ChatFigures | undefined;
-  // What the text in the box was tried with, and goes again with whatever is chosen now.
+  // What the message in the box was tried with, and goes again with whatever is chosen now.
   retryChoice: Choice | undefined;
   // Of the message on its way or the reply that runs, when it was sent from this page.
   replyChoice: Choice | undefined;
 };
-
-// A text that was tried. The choice is missing once it is sure that the message did not arrive.
-type Tried = { sendId: string; choice?: Choice };
 
 type ChatVisit = ReturnType<typeof createChatVisit>;
 
@@ -151,19 +221,29 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
 
   const [sentDecisions] = useState<SentDecisions>(() => new Map());
   const [lostDecisions] = useState<LostDecisions>(() => new Map());
+  const [lostActs] = useState<LostActs>(() => new Map());
   const [explanationLine] = useState(() =>
     createExplanationLine((commandId) => latestOptions.current.api.explainCommand(commandId)),
   );
   const [stepExplanations] = useState(() =>
     createStepExplanations((stepId) => latestOptions.current.api.explainToolCall(stepId)),
   );
-  const kept = { sentDecisions, lostDecisions, explanationLine, stepExplanations };
+  const [filePlaces] = useState<FilePlaces>(() => new Map());
+  const kept = {
+    filePlaces,
+    sentDecisions,
+    lostDecisions,
+    lostActs,
+    explanationLine,
+    stepExplanations,
+  };
   const createVisit = () => createChatVisit(chatId, latestOptions, countSent, kept);
 
   const [open, setOpen] = useState(() => ({
     chatId,
     visit: createVisit(),
-    // Visits whose message was still on its way when the owner left. Coming back goes on with them.
+    // Visits whose message or act was still on its way when the owner left. Coming back goes on with
+    // them.
     sending: [] as ChatVisit[],
   }));
   // Changed while rendering, so that no chat is ever drawn with the messages of the one before.
@@ -195,12 +275,22 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     ...screen,
     chatKey: visit.chatKey,
     canSend: canSend(screen),
+    blocksSend: whyFilesWait(screen.files) !== undefined,
     isGone: isGone(screen),
-    notice: tooLongNotice(screen.text) ?? screen.notice,
+    isActUnknown: screen.unknownAct !== undefined,
+    notice: tooLongNotice(screen.text) ?? unknownActNotice(screen) ?? screen.notice,
     sentCount,
     setText: visit.setText,
+    addFiles: visit.addFiles,
+    removeFile: visit.removeFile,
+    tryFileAgain: visit.tryFileAgain,
+    tellWhyNotSent: visit.tellWhyNotSent,
     send: visit.send,
     stop: visit.stop,
+    refuseAct: visit.refuseAct,
+    clear: visit.clear,
+    compact: visit.compact,
+    followReply: visit.followReply,
     retryLoad: visit.retryLoad,
     readAgain: visit.readAgain,
     dropDeletedChat,
@@ -224,14 +314,20 @@ function createChatVisit(
   openedChatId: string | undefined,
   latestOptions: { readonly current: ChatOptions },
   countSent: () => void,
-  { sentDecisions, lostDecisions, explanationLine, stepExplanations }: KeptOutsideVisits,
+  kept: KeptOutsideVisits,
 ) {
-  const { api, drafts } = latestOptions.current;
+  const { sentDecisions, lostDecisions, lostActs } = kept;
+  const { explanationLine, stepExplanations, filePlaces } = kept;
+  const { api, drafts, uploads } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
   // The new chat's text moves to the made chat once that chat holds a message.
   let draftKey = openedChatId ?? NEW_CHAT;
   let draft: Draft = drafts.read(draftKey);
   let chatId = openedChatId ?? draft.chatId;
+  // The key each file of the draft had last, by its id.
+  const fileKeys = new Map<string, string>();
+  // The files that were not there at the last look at the uploads.
+  let keysNotThere = uploadRows().map(({ key }) => key);
   let screen: Screen = {
     state: openedChatId === undefined ? 'new' : 'loading',
     isTextGone: false,
@@ -240,8 +336,10 @@ function createChatVisit(
     arrivingKeys: [],
     connectionLost: false,
     text: draft.text,
+    files: rowsOf(draft.files, []),
     phase: 'idle',
     notice: undefined,
+    unknownAct: unknownActIn(openedChatId),
     announcement: '',
     commandRead: 'none',
     decisions: {},
@@ -265,26 +363,33 @@ function createChatVisit(
   let loadNumber = 0;
   // Something else on the page has said already that the chat is gone.
   let isGoneTold = false;
-  // Another tab emptied the box: the text was sent or cleared there, or its chat was found gone.
-  let isTextClearedElsewhere = false;
+  // What stood in the box when another tab emptied it: it was sent or cleared there, or its chat was
+  // found gone.
+  let draftClearedElsewhere: Draft | undefined;
   let lastSendIdTried: string | undefined;
   let lastChoiceTried: Choice | undefined;
   // Counts the sends, because a message that is sent again keeps its sendId.
   let sendNumber = 0;
   // Sends that went with their chat, which was deleted here before their answer came.
   const droppedSends = new Set<number>();
-  // Each text tried and not known to have arrived. Typed again, it is still the same message.
-  const triedTexts = new Map<string, Tried>();
+  // Each message tried and not known to have arrived. Written again with the same files, it is still
+  // the same message. The choice is missing once it is sure that it did not arrive.
+  const triedMessages = new Map<string, TriedText>();
   // A message may have arrived, or a command changed, that no load has shown yet.
   let mayMissChange = false;
   let letDraftGo = () => {};
   let hasMissedDraftChange = false;
-  // Another tab keeps another text under the same key, and the browser told so.
+  // Another tab keeps another message under the same key, and the browser told so.
   let hasOwnText = false;
   // Decisions with an answer that no read has confirmed yet.
   const answeredDecisions = new Map<string, { decision: Decision; answer: DecisionAnswer }>();
   // The later reads for lost decisions, while the owner is at this chat.
   let laterReadTimers: ReturnType<typeof setTimeout>[] = [];
+  // What was said of the last act that was not done. It goes when a later read shows the act.
+  let notDoneNotice: Notice | undefined;
+  // Tells why Send does nothing. It goes when the files change state or number.
+  let filesWaitNotice: Notice | undefined;
+  let lookAgainTimer: ReturnType<typeof setTimeout> | undefined;
   let letExplanationsGo = () => {};
   let letStepExplanationsGo = () => {};
   let explanationAnnouncedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -296,14 +401,66 @@ function createChatVisit(
 
   function change(changes: Partial<Screen>) {
     const changed = { ...screen, ...changes };
-    // While a message is on its way the box is empty, and the draft still holds the text.
-    const isDraftInBox = changed.text === draft.text;
+    // While a message is on its way the box is empty of it, and the draft still holds it.
+    const inBox = changed.phase === 'sending' ? draftWithoutSent(changed.messages) : draft;
+    const isDraftInBox = inBox === draft && changed.text === draft.text;
+    noteKeysAndPlaces(inBox.files);
+    const files = rowsOf(inBox.files, screen.files);
+    const isNoticeOver =
+      changed.notice === filesWaitNotice && statesOf(files) !== statesOf(screen.files);
+    if (isOnScreen) keysNotThere = uploadRows().map(({ key }) => key);
     screen = {
       ...changed,
+      files,
+      notice: isNoticeOver ? undefined : changed.notice,
       retryChoice: isDraftInBox ? draft.choice : undefined,
       replyChoice: changed.phase === 'idle' ? undefined : changed.replyChoice,
     };
     showChange();
+  }
+
+  function draftWithoutSent(messages: ShownMessage[]): Draft {
+    const sent = messages.find(({ key }) => key === lastSendIdTried);
+    // By its files, because what is left of it once a part was found in the chat has no sendId.
+    return withoutFiles(draft, sent?.files);
+  }
+
+  function uploadRows() {
+    return uploads?.rows(draftKey) ?? [];
+  }
+
+  /** The keys tell `settleFile` which file was replaced, and the places give `rowsOf` its order. */
+  function noteKeysAndPlaces(filesThere: SentFile[] = []) {
+    for (const { id } of filesThere) fileKeys.set(id, fileKeyOf(id));
+    const keys = [
+      ...filesThere.map(({ id }) => fileKeyOf(id)),
+      ...uploadRows().map(({ key }) => key),
+    ];
+    for (const key of keys) {
+      if (!filePlaces.has(key)) filePlaces.set(key, filePlaces.size);
+    }
+  }
+
+  function fileKeyOf(fileId: string) {
+    return uploads?.keyOf(fileId) ?? fileId;
+  }
+
+  /** The rows of the files that are there and of the others. Gives `before` when none has changed. */
+  function rowsOf(filesThere: SentFile[] = [], before: ChosenFile[]): ChosenFile[] {
+    const notThere = uploadRows();
+    const there: ChosenFile[] = [];
+    for (const file of filesThere) {
+      const key = fileKeyOf(file.id);
+      // It is uploaded again, and that row stands for it.
+      if (notThere.some((row) => row.key === key)) continue;
+      const drawing = uploads?.drawingOf(file.id);
+      const known = before.find((row) => row.file?.id === file.id && row.drawing === drawing);
+      there.push(known ?? rowOfFileThere(key, file, drawing));
+    }
+    const placeOf = ({ key }: ChosenFile) => filePlaces.get(key) ?? filePlaces.size;
+    const rows = [...there, ...notThere].sort((a, b) => placeOf(a) - placeOf(b));
+    const isSame = rows.length === before.length && rows.every((row, at) => row === before[at]);
+    return isSame ? before : rows;
   }
 
   function subscribe(listener: () => void) {
@@ -316,8 +473,12 @@ function createChatVisit(
   function start() {
     isOnScreen = true;
     followDraft();
+    uploads?.look(draftKey);
+    // A file may have got there while the owner was at another chat.
+    handleUploads();
     document.addEventListener('visibilitychange', handleVisibility);
     setLaterReads();
+    setLookAgain();
     letExplanationsGo = explanationLine.follow(handleExplanation);
     letStepExplanationsGo = stepExplanations.follow(handleStepExplanation);
     // The answer to a message on its way tells more than a load would.
@@ -339,6 +500,7 @@ function createChatVisit(
     cancelLoad();
     stopFollowing();
     clearLaterReads();
+    clearTimeout(lookAgainTimer);
     letExplanationsGo();
     explanationLine.show(chatId, []);
     letStepExplanationsGo();
@@ -370,7 +532,7 @@ function createChatVisit(
     if (thisLoad !== loadNumber) return;
     if (answer.ok) {
       showLoaded(loadedChatId, answer.value);
-      handleCommandsRead(answer.value);
+      handleActsRead(answer.value);
     } else {
       handleNotLoaded(answer.failure);
     }
@@ -439,12 +601,12 @@ function createChatVisit(
     giveUpCommandRead();
     showDecisionsUnknown();
     if (failure.kind === 'login-ended') {
-      keepCheckingDecisions();
+      keepCheckingUnknowns();
       latestOptions.current.onLoginEnded();
       return;
     }
     if (screen.state !== 'failed') loadLater();
-    else keepCheckingDecisions();
+    else keepCheckingUnknowns();
   }
 
   /**
@@ -456,9 +618,13 @@ function createChatVisit(
     // A first message on its way gets the same answer, and needs the chat's id until then.
     if (isNewChat && screen.phase === 'sending' && goneChatId === chatId) return;
     forgetStepsAndCommandsOf(goneChatId);
-    const texts = [draft.text, drafts.read(goneChatId).text];
+    lostActs.delete(goneChatId);
+    const notSent = [draft, drafts.read(goneChatId), draftClearedElsewhere ?? { text: '' }];
     drafts.clear(goneChatId);
     drafts.forgetMadeChat(goneChatId);
+    // Another tab that does not know yet may still write a text.
+    if (goneChatId === draftKey) letDraftGo();
+    uploads?.endFor(goneChatId);
     if (isNewChat) {
       untieNewChatFrom(goneChatId);
       return;
@@ -469,12 +635,13 @@ function createChatVisit(
     cancelLoad();
     stopFollowing();
     clearTimeout(takenBackTimer);
-    // Another tab that does not know yet may still write a text.
-    letDraftGo();
+    clearTimeout(lookAgainTimer);
     const wasLoaded = screen.state === 'loaded';
-    const isTextGone = isTextClearedElsewhere || texts.some((text) => text.trim() !== '');
+    const hadFiles = screen.files.length > 0 || notSent.some(({ files = [] }) => files.length > 0);
+    const isTextGone = hadFiles || notSent.some(hasSomethingToSend);
+    draft = { text: '' };
     const sentences = [wasLoaded ? DELETED : MISSING];
-    if (isTextGone) sentences.push(TEXT_GONE);
+    if (isTextGone) sentences.push(hadFiles ? FILES_GONE : TEXT_GONE);
     // An address without a chat is no news of its own, but a lost text is.
     const isNews = wasLoaded || isTextGone;
     change({
@@ -486,6 +653,7 @@ function createChatVisit(
       text: '',
       phase: 'idle',
       notice: undefined,
+      unknownAct: undefined,
       connectionLost: false,
       announcement: isNews && !isGoneTold ? sentences.join(' ') : '',
       commandRead: 'none',
@@ -526,19 +694,23 @@ function createChatVisit(
     change({ figures: chatFiguresFrom(readMessages) });
     const messages = explanationLine.withTexts(readMessages);
     mayMissChange = false;
-    isTextClearedElsewhere = false;
+    draftClearedElsewhere = undefined;
     // The chat is there, so what was told is not true.
     isGoneTold = false;
-    for (const { sendId } of messages) forgetTried(sendId);
-    const arrivedSendIds = sendIdsOf(messages);
+    const filesInChat = messages.flatMap(({ files }) => files);
+    const arrived = takeArrived(sendIdsOf(messages), filesInChat);
     const draftBefore = draft;
-    forgetArrived(arrivedSendIds);
-    const hasArrived = draft !== draftBefore;
+    const hasArrived =
+      withoutArrived(draft, arrived.sendIds) !== draft ||
+      arrived.tried.some((tried) => withoutWordsOf(draft, tried) !== draft);
+    forgetArrived(arrived);
+    const hasDraftShrunk = draft !== draftBefore;
     if (hasArrived) tellMessageArrived();
     const lastTried = messages.find(({ sendId }) => sendId === lastSendIdTried)?.sendId;
     const hasLastArrived = !!lastTried && holdsMessage(draftBefore, lastTried);
     const wasFollowing = runningReplyId !== undefined;
     const followed = messages.find(({ id }) => id === runningReplyId);
+    const noticeLeft = wasFollowing ? withoutReplyNotice() : withoutStopNotice();
     if (followed?.status === 'running') {
       showMessagesBefore(followed, messages);
       // The stream gives the rest without a gap once it is back. Until then only a load can tell
@@ -555,7 +727,7 @@ function createChatVisit(
     if (isNewChat) {
       latestOptions.current.onNewChatMade?.(loadedChatId);
       // The text that waits in the made chat may have arrived too.
-      forgetStored(loadedChatId, arrivedSendIds);
+      forgetStored(loadedChatId, arrived);
       moveDraftToMadeChat(loadedChatId);
     }
     change({
@@ -564,8 +736,10 @@ function createChatVisit(
       connectionLost: false,
       text: draft.text,
       phase: 'idle',
-      notice: hasLastArrived || (hasArrived && draft.text === '') ? undefined : withoutStopNotice(),
-      announcement: wasFollowing ? endAnnouncement(followed?.status) : screen.announcement,
+      notice: hasLastArrived || (hasDraftShrunk && holdsNothing(draft)) ? undefined : noticeLeft,
+      announcement: wasFollowing
+        ? endAnnouncement(followed?.status, followed)
+        : screen.announcement,
       commandRead: 'none',
     });
     const running = messages.find(({ status }) => status === 'running');
@@ -614,7 +788,7 @@ function createChatVisit(
       onLoginEnded() {
         cancelLoad();
         giveUpCommandRead();
-        keepCheckingDecisions();
+        keepCheckingUnknowns();
         latestOptions.current.onLoginEnded();
       },
     });
@@ -637,6 +811,7 @@ function createChatVisit(
   function finishReply(replyId: string, { status, error, saved }: ReplyEnd) {
     cancelLoad();
     stopFollowing();
+    const ended = screen.messages.find(({ id }) => id === replyId);
     changeReply(replyId, (reply) => ({
       ...reply,
       status: saved ? status : 'end-not-saved',
@@ -646,8 +821,8 @@ function createChatVisit(
     change({
       phase: 'idle',
       connectionLost: false,
-      notice: withoutStopNotice(),
-      announcement: endAnnouncement(status),
+      notice: withoutReplyNotice(),
+      announcement: endAnnouncement(status, ended),
     });
     // No event tells what the reply cost, or whether it used an allowed command. Once for each reply:
     // one whose end was not saved is followed again by the read, and ends again.
@@ -701,9 +876,184 @@ function createChatVisit(
     if (reply?.status === 'stopped') loadAfterStopElsewhere();
   }
 
-  // It says to press Stop, which is wrong once the reply has ended.
   function withoutStopNotice() {
     return screen.notice?.text === NOT_STOPPED ? undefined : screen.notice;
+  }
+
+  // One says to press Stop, the others that a reply runs, which is wrong once the reply has ended.
+  function withoutReplyNotice() {
+    const notice = withoutStopNotice();
+    const isActRefused =
+      notice?.text === refusedActNotice('clear', CHAT_BUSY).text ||
+      notice?.text === refusedActNotice('compact', CHAT_BUSY).text;
+    return isActRefused ? undefined : notice;
+  }
+
+  /** Follows a reply that was started without a message, and does nothing in a chat that is busy. */
+  function followReply(replyId: string) {
+    const canFollow = isOnScreen && screen.state === 'loaded' && screen.phase === 'idle';
+    if (!canFollow || screen.messages.some(({ id }) => id === replyId)) return;
+    change({ messages: [...screen.messages, startedReply(replyId, replyId)] });
+    follow(replyId, 0);
+  }
+
+  // Clearing and compacting
+
+  /** Refuses an act that cannot be asked for now, says why if nothing says so yet, and tells it. */
+  function refuseAct(name: ActName): boolean {
+    const isOpen = screen.state === 'new' || screen.state === 'loaded';
+    if (!isOnScreen || !isOpen || screen.phase === 'sending' || screen.unknownAct) return true;
+    if (screen.phase !== 'idle') {
+      change({ notice: refusedActNotice(name, CHAT_BUSY) });
+      return true;
+    }
+    const newest = screen.messages.at(-1);
+    if (chatId === undefined || !newest || newest.role === 'clear') {
+      change({ notice: refusedActNotice(name, ACT_WORDS[name].nothingThere) });
+      return true;
+    }
+    return false;
+  }
+
+  /** Asks once. Only another press asks again: a clear cannot be undone, and compacting costs. */
+  async function askFor(name: ActName) {
+    const newest = screen.messages.at(-1);
+    if (refuseAct(name) || chatId === undefined || !newest) return;
+
+    cancelLoad();
+    if (lostActs.get(chatId)?.name !== name) endLostAct();
+    const waitingCommandIds = waitingCommands(screen.messages).map(({ id }) => id);
+    // Emptied, so that the same words are announced anew.
+    change({ phase: 'sending', notice: undefined, announcement: '' });
+    const answer: Answer<string | undefined> =
+      name === 'clear' ? await api.clearChat(chatId) : await api.compactChat(chatId);
+    if (isGone(screen)) return;
+    if (!answer.ok && isChatGone(answer.failure)) {
+      handleChatGone(chatId);
+      return;
+    }
+    change({ phase: 'idle' });
+    if (isOnScreen) takeMissedChangeOver();
+    if (!answer.ok) {
+      const { failure } = answer;
+      handleActFailed({ name, lastMessageId: newest.id, waitingCommandIds, failure });
+    } else if (answer.value === undefined) handleCleared();
+    else handleCompactionStarted(answer.value);
+  }
+
+  function handleCleared() {
+    endLostAct();
+    // Coming back reads the chat.
+    if (!isOnScreen) return;
+    countSent();
+    change({ announcement: CLEARED });
+    mayMissChange = true;
+    load();
+  }
+
+  function handleCompactionStarted(replyId: string) {
+    endLostAct();
+    latestOptions.current.onChatListChanged?.();
+    if (!isOnScreen) return;
+    countSent();
+    followReply(replyId);
+    if (mayMissChange) load();
+  }
+
+  function handleActFailed(act: LostAct) {
+    const { name, failure } = act;
+    if (mayActBeDone(failure)) {
+      lostActs.set(chatId, act);
+      if (!isOnScreen) return;
+      change({ unknownAct: name });
+      mayMissChange = true;
+      load();
+      return;
+    }
+    putNameInBox(name);
+    if (!isOnScreen) return;
+    if (failure.kind !== 'refused') {
+      giveUpCommandRead();
+      keepCheckingUnknowns();
+      latestOptions.current.onLoginEnded();
+      return;
+    }
+    tellNotDone(refusedActNotice(name, failure.sentence));
+    // Another device has begun a reply or cleared the chat, which only a read shows.
+    if (failure.status === 409) mayMissChange = true;
+    if (mayMissChange) load();
+  }
+
+  function tellNotDone(notice: Notice) {
+    notDoneNotice = notice;
+    change({ notice });
+  }
+
+  /** Ends what a read decides of an act whose answer was lost, and gives the words for one done. */
+  function settleLostAct(messages: ChatMessage[]): string[] {
+    const act = lostActs.get(chatId);
+    if (!act) return [];
+    const done = messageOfAct(act, messages);
+    if (done) {
+      endLostAct();
+      const notice = screen.notice === notDoneNotice ? undefined : screen.notice;
+      change({ unknownAct: undefined, notice });
+      takeNameOutOfBox(act.name);
+      countSent();
+      latestOptions.current.onLostActDone?.(act.name);
+      if (act.name === 'clear') return [CLEARED];
+      // A compaction takes the chat out of the archive.
+      latestOptions.current.onChatListChanged?.();
+      return done.status === 'running' ? [] : [endAnnouncement(done.status, done)];
+    }
+    if (act.lookAgainAt === undefined) {
+      // The request may still reach the server, so the next read may show the act.
+      lostActs.set(chatId, { ...act, lookAgainAt: Date.now() + LOAD_AGAIN_MILLISECONDS });
+      setLookAgain();
+      change({ unknownAct: undefined });
+      putNameInBox(act.name);
+      tellNotDone(lostActNotice(act, draft.text === commandText(act.name)));
+      return [];
+    }
+    // The reply that runs may be the compaction, whose step comes only at its end. A read follows.
+    const isReplyRunning = messages.some(({ status }) => status === 'running');
+    if (Date.now() >= act.lookAgainAt && !isReplyRunning) endLostAct();
+    return [];
+  }
+
+  function endLostAct() {
+    lostActs.delete(chatId);
+    clearTimeout(lookAgainTimer);
+  }
+
+  /** Once the time has passed, the read on coming back is the one more look. */
+  function setLookAgain() {
+    clearTimeout(lookAgainTimer);
+    const wait = (lostActs.get(chatId)?.lookAgainAt ?? 0) - Date.now();
+    if (wait > 0) lookAgainTimer = setTimeout(readAgain, wait);
+  }
+
+  function unknownActIn(id: string | undefined) {
+    const act = lostActs.get(id);
+    return act?.lookAgainAt === undefined ? act?.name : undefined;
+  }
+
+  /** So that Send tries again. Words and files that stand in the box stay. */
+  function putNameInBox(name: ActName) {
+    if (draft.text !== '' || !sameMessage(drafts.read(draftKey), draft)) return;
+    saveDraft({ text: commandText(name), files: draft.files });
+    change({ text: draft.text });
+  }
+
+  /** Left there, Send would offer to do it a second time. */
+  function takeNameOutOfBox(name: ActName) {
+    if (draft.text !== commandText(name)) return;
+    const stored = drafts.read(draftKey);
+    // Another tab may have changed words or files, and the browser did not tell yet.
+    if (!sameMessage(stored, draft)) takeDraftOver(stored);
+    if (draft.text !== commandText(name)) return;
+    saveDraft(asTried({ text: '', files: draft.files }));
+    change({ text: '' });
   }
 
   // Decisions about commands
@@ -765,17 +1115,12 @@ function createChatVisit(
     if (!isHeardOrGone && mayStillBeStored(answer)) noteLost(commandId, decision);
     // Coming back reads the chat, because the command still waits in what was shown last.
     if (!isOnScreen) return;
-    if (answer.ok && answer.value !== undefined) showAllowedReply(answer.value);
+    if (answer.ok && answer.value !== undefined) {
+      countSent();
+      // Where it does nothing, the read that comes next shows the reply and follows it.
+      followReply(answer.value);
+    }
     readAgain();
-  }
-
-  function showAllowedReply(replyId: string) {
-    countSent();
-    // Otherwise the read that comes next shows the reply and follows it.
-    const canFollow = screen.state === 'loaded' && screen.phase === 'idle';
-    if (!canFollow || screen.messages.some(({ id }) => id === replyId)) return;
-    change({ messages: [...screen.messages, startedReply(replyId, replyId)] });
-    follow(replyId, 0);
   }
 
   function endDecision(commandId: string, notice?: string) {
@@ -784,9 +1129,13 @@ function createChatVisit(
     change({ decisions: without(screen.decisions, commandId), commandNotices });
   }
 
-  /** Only for a read that was asked for after the answers to the decisions. */
-  function handleCommandsRead(messages: ChatMessage[]) {
-    const news = [...settleDecisions(messages), ...newWaitingCommands()];
+  /** Only for a read that was asked for after the answers to the decisions, and to an act. */
+  function handleActsRead(messages: ChatMessage[]) {
+    const news = [
+      ...settleLostAct(messages),
+      ...settleDecisions(messages),
+      ...newWaitingCommands(),
+    ];
     showToLine();
     // One line holds all that a read shows, because a second one would replace the first unheard.
     if (news.length > 0) change({ announcement: news.join('. ') });
@@ -889,9 +1238,9 @@ function createChatVisit(
     }
   }
 
-  /** An ended login stops every other look at the chat, but would leave a decision unknown. */
-  function keepCheckingDecisions() {
-    if (answeredDecisions.size > 0) loadLater();
+  /** An ended login stops every other look at the chat, but would leave a decision or act unknown. */
+  function keepCheckingUnknowns() {
+    if (answeredDecisions.size > 0 || screen.unknownAct) loadLater();
   }
 
   /** No event tells that a reply used an allowed command. */
@@ -981,39 +1330,61 @@ function createChatVisit(
   function saveDraft(changed: Draft) {
     draft = changed;
     hasOwnText = false;
-    isTextClearedElsewhere = false;
-    if (isEmptyDraft(draft)) drafts.clear(draftKey);
-    else drafts.write(draftKey, draft);
+    draftClearedElsewhere = undefined;
+    store(draftKey, draft);
+  }
+
+  function store(key: string, kept: Draft) {
+    if (isEmptyDraft(kept)) drafts.clear(key);
+    else drafts.write(key, kept);
   }
 
   function setText(text: string) {
     // The box is empty while its text stands in the chat, and the draft still holds that text.
     if (screen.phase === 'sending' || isGone(screen)) return;
-    // A text tried before, unchanged or typed again, is still the same message.
-    saveDraft({ text, ...triedTexts.get(text), chatId: draft.chatId });
+    saveDraft(asTried({ text, files: draft.files, chatId: draft.chatId }));
     change({ text, notice: undefined });
   }
 
+  /** A message tried before, unchanged or written again, is still the same one. */
+  function asTried(written: Draft): Draft {
+    const tried = triedMessages.get(messageKeyAsSent(written));
+    if (!tried) return written;
+    return { ...written, sendId: tried.sendId, choice: tried.choice };
+  }
+
+  function noteTriedMessage(tried: TriedText) {
+    triedMessages.set(messageKeyAsSent(tried), tried);
+  }
+
   function noteTried() {
-    for (const { text, sendId, choice } of [draft, ...(draft.parts ?? [])]) {
+    for (const { text, sendId, choice, files } of [draft, ...(draft.parts ?? [])]) {
       if (sendId === undefined) continue;
-      triedTexts.set(text, { sendId, choice });
+      noteTriedMessage({ text, sendId, choice, files });
       // Another visit or tab may have tried it.
       mayMissChange = true;
     }
     // Another visit or tab made the new chat's chat for a text.
     if (draft.chatId !== undefined) mayMissChange = true;
-    if (draftKey !== NEW_CHAT || draft.chatId === undefined) return;
-    for (const { text, sendId, choice } of drafts.textsTriedIn(draft.chatId))
-      triedTexts.set(text, { sendId, choice });
+    const triedInChatId = draftKey === NEW_CHAT ? draft.chatId : draftKey;
+    if (triedInChatId === undefined) return;
+    for (const tried of drafts.textsTriedIn(triedInChatId)) {
+      const mayHaveArrivedWithFiles = tried.files !== undefined && tried.choice !== undefined;
+      if (draftKey === NEW_CHAT || mayHaveArrivedWithFiles) noteTriedMessage(tried);
+    }
   }
 
-  function forgetTried(sendId: string | null) {
-    for (const [text, tried] of triedTexts) {
-      if (tried.sendId !== sendId) continue;
-      triedTexts.delete(text);
-      drafts.forgetTriedText(sendId);
+  /** From now on a message that arrived is no longer one that was only tried. */
+  function takeArrived(sendIds: Set<string | null>, filesInChat?: SentFile[]): Arrived {
+    const tried = [...triedMessages.values()].filter(({ sendId }) => sendIds.has(sendId));
+    // The new chat's draft may hold words tried in this chat, and finds out only when it is opened.
+    const isNewChatTiedHere = draftKey !== NEW_CHAT && drafts.read(NEW_CHAT).chatId === draftKey;
+    for (const [key, { sendId }] of triedMessages) {
+      if (!sendIds.has(sendId)) continue;
+      triedMessages.delete(key);
+      if (!isNewChatTiedHere) drafts.forgetTriedText(sendId);
     }
+    return { sendIds, files: filesInChat ?? tried.flatMap(({ files = [] }) => files), tried };
   }
 
   /** For a message that was surely not stored: it goes with what is chosen at the next press. */
@@ -1022,49 +1393,57 @@ function createChatVisit(
     const stored = drafts.read(draftKey);
     if (holdsMessage(stored, sendId)) drafts.write(draftKey, withoutChoice(stored, sendId));
     const madeChatId = drafts.madeChat(sendId);
-    for (const [text, tried] of triedTexts) {
+    for (const [key, tried] of triedMessages) {
       if (tried.sendId !== sendId) continue;
-      triedTexts.set(text, { sendId });
-      if (madeChatId !== undefined) drafts.keepMadeChat(madeChatId, { text, sendId });
+      const refused = { ...tried, choice: undefined };
+      triedMessages.set(key, refused);
+      if (madeChatId !== undefined) drafts.keepMadeChat(madeChatId, refused);
     }
   }
 
   /** For a message that another tab had refused, while the try from here may have arrived. */
-  function keepChoice(sendId: string, choice: Choice) {
-    saveDraft(draft);
+  function keepChoiceInMadeChat(sendId: string, choice: Choice) {
     const madeChatId = drafts.madeChat(sendId);
     if (madeChatId === undefined) return;
-    drafts.keepMadeChat(madeChatId, { text: draft.text, sendId, choice });
+    const { text, files } = draft;
+    drafts.keepMadeChat(madeChatId, { text, sendId, choice, files });
   }
 
   function followDraft() {
     letDraftGo();
-    letDraftGo = drafts.follow(draftKey, {
+    const letUploadsGo = uploads?.follow(draftKey, handleUploads);
+    const letStoredDraftGo = drafts.follow(draftKey, {
       onChanged(before, now) {
         // What it says of a message on its way is read once the answer is there.
         if (screen.phase === 'sending') hasMissedDraftChange = true;
-        else if (before.text === draft.text) takeDraftOver(now);
-        else hasOwnText = drafts.read(draftKey).text !== draft.text;
+        else if (sameMessage(before, draft)) takeDraftOver(now);
+        else hasOwnText = !sameMessage(drafts.read(draftKey), draft);
+        uploads?.look(draftKey);
       },
       onAllCleared: () => saveDraft(draft),
     });
+    letDraftGo = () => {
+      letStoredDraftGo();
+      letUploadsGo?.();
+    };
   }
 
   function takeDraftOver(changed: Draft) {
-    const { text } = draft;
+    const draftBefore = draft;
     const isSent = isEmptyDraft(changed);
     if (draftKey === NEW_CHAT && !isSent && changed.chatId !== chatId) {
       cancelLoad();
       chatId = changed.chatId;
     }
-    draft = changed.sendId ? changed : { ...changed, ...triedTexts.get(changed.text) };
+    draft = changed.sendId ? changed : asTried(changed);
     hasOwnText = false;
-    isTextClearedElsewhere = isSent && text.trim() !== '';
+    draftClearedElsewhere = isSent ? draftBefore : undefined;
     noteTried();
     // What was joined above the message that was not sent may have gone out of the box.
     const isSameMessage = draft.sendId !== undefined && draft.sendId === lastSendIdTried;
-    const isNoticeTrue = draft.text === text || isSameMessage;
+    const isNoticeTrue = sameMessage(draft, draftBefore) || isSameMessage;
     change({ text: draft.text, notice: isNoticeTrue ? screen.notice : undefined });
+    forgetBytesOf(draftBefore);
     if (!isSent) return;
     // Another tab clears a draft when its message has arrived.
     mayMissChange = true;
@@ -1075,14 +1454,14 @@ function createChatVisit(
     if (!hasMissedDraftChange) return;
     hasMissedDraftChange = false;
     const stored = drafts.read(draftKey);
-    const isSame = stored.text === draft.text && stored.chatId === draft.chatId;
+    const isSame = sameMessage(stored, draft) && stored.chatId === draft.chatId;
     if (!isSame) takeDraftOver(stored);
   }
 
   /** The browser may tell late, or not at all, that another tab changed or sent the text. */
   function isChangedElsewhere(stored: Draft) {
     if (hasOwnText) return false;
-    if (stored.text === draft.text) {
+    if (sameMessage(stored, draft)) {
       if (stored.sendId !== undefined && stored.sendId !== draft.sendId) return true;
       // Refused here, and tried once more there.
       return stored.choice !== undefined && !isSameChoice(stored.choice, draft.choice);
@@ -1091,56 +1470,139 @@ function createChatVisit(
   }
 
   function forgetSentText(sendId: string) {
-    forgetTried(sendId);
-    forgetArrived(new Set([sendId]));
+    forgetArrived(takeArrived(new Set([sendId])));
   }
 
-  function forgetArrived(arrivedSendIds: Set<string | null>) {
-    draft = withoutArrived(draft, arrivedSendIds);
-    forgetStored(draftKey, arrivedSendIds);
+  function forgetArrived(arrived: Arrived) {
+    const draftBefore = draft;
+    draft = leftOf(draft, arrived);
+    forgetBytesOf(draftBefore);
+    forgetStored(draftKey, arrived);
+  }
+
+  /** Of the files that went out of the box. */
+  function forgetBytesOf(draftBefore: Draft) {
+    const kept = new Set(draft.files?.map(({ id }) => id));
+    for (const { id } of draftBefore.files ?? []) {
+      if (!kept.has(id)) uploads?.forget(id);
+    }
+  }
+
+  /** The words that a file leaves behind may have been tried alone before, and arrive late. */
+  function leftOf(kept: Draft, arrived: Arrived) {
+    const left = withoutSent(kept, arrived);
+    if (left === kept || left.sendId !== undefined) return left;
+    return asTried(left);
   }
 
   /** Another tab may have kept a newer text there, or joined its own with one that arrived. */
-  function forgetStored(chatKey: string, arrivedSendIds: Set<string | null>) {
-    const stored = drafts.read(chatKey);
-    const left = withoutArrived(stored, arrivedSendIds);
-    if (left === stored) return;
-    if (isEmptyDraft(left)) drafts.clear(chatKey);
-    else drafts.write(chatKey, left);
+  function forgetStored(key: string, arrived: Arrived) {
+    const stored = drafts.read(key);
+    const left = leftOf(stored, arrived);
+    if (left !== stored) store(key, left);
   }
 
   function moveDraftToMadeChat(madeChatId: string) {
-    const { text } = draft;
-    const stored = drafts.read(NEW_CHAT).text;
-    // Another tab may have written a newer text there.
-    if (stored === text || stored === '') drafts.clear(NEW_CHAT);
+    const stored = drafts.read(NEW_CHAT);
+    const isAllMoved = sameMessage(stored, draft) || holdsNothing(stored);
     draftKey = madeChatId;
     followDraft();
     // The owner may have opened the made chat before, and left another text there.
     const kept = drafts.read(draftKey);
-    if (text === '') draft = kept;
-    else if (kept.text === '') saveDraft({ ...draft, chatId: undefined });
+    if (holdsNothing(draft)) draft = kept;
+    else if (holdsNothing(kept)) saveDraft({ ...draft, chatId: undefined });
     else saveDraft(joinDrafts(kept, draft));
+    // Another tab may have written a newer message there. No file stands in two boxes.
+    const left = isAllMoved ? { text: '' } : withoutFiles(stored, draft.files);
+    if (holdsNothing(left)) drafts.clear(NEW_CHAT);
+    else drafts.write(NEW_CHAT, left);
     noteTried();
+    uploads?.moveNewTo(madeChatId);
   }
 
-  /** A sendId, of a part too, leads to the chat made for it, so only the words are left. */
+  /** A sendId, of a part too, leads to the chat made for it, so only words and files stay. */
   function untieNewChatFrom(goneChatId: string) {
     // A later stay or another tab may have kept another text there.
     const stored = drafts.read(NEW_CHAT);
     if (stored.chatId === goneChatId) {
-      if (stored.text === '') drafts.clear(NEW_CHAT);
-      else drafts.write(NEW_CHAT, { text: stored.text });
+      if (holdsNothing(stored)) drafts.clear(NEW_CHAT);
+      else drafts.write(NEW_CHAT, { text: stored.text, files: stored.files });
     }
     if (chatId !== goneChatId) return;
     // A read from before the chat went would lead the page to it.
     cancelLoad();
     chatId = undefined;
-    triedTexts.clear();
+    triedMessages.clear();
     mayMissChange = false;
-    draft = { text: draft.text };
+    draft = { text: draft.text, files: draft.files };
     change({ text: draft.text });
     if (isOnScreen) latestOptions.current.onMadeChatGone?.(goneChatId);
+  }
+
+  // The files in the box
+
+  function addFiles(files: File[]): { added: number; notAdded: number } {
+    if (!uploads || isGone(screen)) return { added: 0, notAdded: files.length };
+    const result = uploads.add(draftKey, files, MOST_FILES - screen.files.length);
+    if (result.added > 0) change({ notice: undefined });
+    return result;
+  }
+
+  function removeFile(key: string) {
+    const row = screen.files.find((each) => each.key === key);
+    if (!row) return;
+    if (row.file) takeOutOfDrafts(row.file.id);
+    else uploads?.remove(draftKey, key);
+    change({ notice: undefined });
+  }
+
+  /** Out of the stored draft too, which may hold other words than the box. */
+  function takeOutOfDrafts(fileId: string) {
+    const stored = drafts.read(draftKey);
+    const left = withoutFile(stored, fileId);
+    if (left !== stored) store(draftKey, asTried(left));
+    draft = asTried(withoutFile(draft, fileId));
+    uploads?.forget(fileId);
+    handleUploads();
+  }
+
+  function tryFileAgain(key: string) {
+    uploads?.tryAgain(draftKey, key);
+  }
+
+  function tellWhyNotSent() {
+    const text = whyFilesWait(screen.files);
+    if (text === undefined) return;
+    filesWaitNotice = { text, tone: 'plain' };
+    change({ notice: filesWaitNotice });
+  }
+
+  /**
+   * The uploads write into the stored draft only. The one here may hold other words, or a message on
+   * its way, so each file that got there or was removed changes it by itself.
+   */
+  function handleUploads() {
+    if (!uploads) return;
+    const stored = drafts.read(draftKey);
+    const keysLeft = uploadRows().map(({ key }) => key);
+    for (const key of keysNotThere) {
+      if (!keysLeft.includes(key)) settleFile(key, stored);
+    }
+    if (screen.phase !== 'sending' && isChangedElsewhere(stored)) takeDraftOver(stored);
+    else change({});
+  }
+
+  function settleFile(key: string, stored: Draft) {
+    const landed = stored.files?.find(({ id }) => uploads?.keyOf(id) === key);
+    const replaced = draft.files?.find(({ id }) => fileKeys.get(id) === key);
+    if (landed && replaced) {
+      draft = withFileAgain(draft, replaced.id, landed);
+      noteTried();
+    } else if (landed) {
+      draft = withFile(draft, landed);
+    } else if (replaced) {
+      draft = asTried(withoutFile(draft, replaced.id));
+    }
   }
 
   // Sending
@@ -1161,7 +1623,8 @@ function createChatVisit(
       return;
     }
     cancelLoad();
-    const { text } = draft;
+    const { files } = draft;
+    const text = wordsToSend(draft);
     const sendId = draft.sendId ?? latestOptions.current.newSendId();
     const choice = draft.choice ?? given;
     // A choice that was kept tells of an earlier try, which may have arrived.
@@ -1177,8 +1640,10 @@ function createChatVisit(
     }
     // Kept before the request leaves, so that a try after a reload is known as the same message.
     saveDraft({ ...draft, sendId, choice });
-    triedTexts.set(text, { sendId, choice });
-    showSent(text, sendId, choice);
+    // A file that gets there meanwhile changes the draft, and is of the next message.
+    const sentDraft = draft;
+    noteTriedMessage({ text, sendId, choice, files });
+    showSent({ text, sendId, choice, files }, choice);
     if (chatId === undefined) {
       const made = await api.createChat();
       if (!made.ok) {
@@ -1188,35 +1653,64 @@ function createChatVisit(
       }
       // The same message may have been tried in another tab meanwhile, which made its chat first.
       chatId = drafts.madeChat(sendId) ?? made.value;
-      const isStoredTextUnchanged = drafts.read(draftKey).text === draft.text;
+      const stored = drafts.read(draftKey);
       draft = { ...draft, chatId };
-      // Another tab may have written a newer text there.
-      if (isStoredTextUnchanged) saveDraft(draft);
+      // Another tab may have written a newer message there, and a file may have got there.
+      if (sameMessage(stored, draft)) saveDraft(draft);
+      else if (holdsMessage(stored, sendId)) drafts.write(draftKey, { ...stored, chatId });
     }
-    if (draftKey === NEW_CHAT) drafts.keepMadeChat(chatId, { text, sendId, choice });
+    // Once a file is removed, only this tells later that the words may have arrived with it.
+    if (draftKey === NEW_CHAT || files) {
+      drafts.keepMadeChat(chatId, { text, sendId, choice, files });
+    }
     // The server knows a joined text by its own sendId only, and would store that part twice.
-    if (draft.parts) {
+    // Words tried with other files may have arrived with those, and would be stored twice too. One
+    // without a choice was refused.
+    const triedWithOtherFiles = [...triedMessages.values()].filter(
+      (tried) => tried.choice && withoutWordsOf(sentDraft, tried) !== sentDraft,
+    );
+    if (sentDraft.parts || triedWithOtherFiles.length > 0) {
       const read = await api.readChat(chatId);
       if (isSendOver(thisSend)) return;
       if (!read.ok) {
+        if (isFirstTry) forgetChoice(sendId);
         handleNotSent(read.failure, sendId, chatId);
         return;
       }
-      if (withoutArrived(draft, sendIdsOf(read.value)) !== draft) {
+      const sendIdsRead = sendIdsOf(read.value);
+      if (triedWithOtherFiles.some((tried) => sendIdsRead.has(tried.sendId))) {
+        // At once, because the owner may be at another chat, where no load follows.
+        forgetArrived(takeArrived(sendIdsRead));
+        tellMessageArrived();
+        await handleConflict(chatId, { text: PART_ARRIVED }, sendId, thisSend);
+        // Also when the reply to it runs.
+        const isBoxEmpty = screen.text === '' && screen.files.length === 0;
+        const notice = { text: isBoxEmpty ? ALL_ARRIVED : PART_ARRIVED };
+        if (isOnScreen && !isSendOver(thisSend)) change({ notice });
+        return;
+      }
+      if (withoutArrived(sentDraft, sendIdsRead) !== sentDraft) {
         await handleConflict(chatId, { text: PART_ARRIVED }, sendId, thisSend);
         return;
       }
     }
-    const answer = await api.sendMessage(chatId, text, sendId, choice);
+    const answer = await api.sendMessage(chatId, text, sendId, choice, files ?? []);
     if (isSendOver(thisSend)) return;
     if (answer.ok) {
-      handleAccepted(chatId, sendId, answer.value);
+      handleAccepted(chatId, sendId, answer.value, choice);
       return;
     }
     const { failure } = answer;
     if (isSurelyNotSent(failure, isFirstTry)) forgetChoice(sendId);
+    if (mayHaveArrived(failure)) latestOptions.current.onChoiceSpent?.(draftKey, choice);
     if (failure.kind === 'refused' && failure.status === 409 && isOnScreen) {
-      await handleConflict(chatId, refusalNotice(failure.sentence), sendId, thisSend);
+      const hasArrived = await handleConflict(
+        chatId,
+        refusalNotice(failure.sentence),
+        sendId,
+        thisSend,
+      );
+      if (hasArrived) latestOptions.current.onChoiceSpent?.(chatId, choice);
       return;
     }
     handleNotSent(failure, sendId, chatId);
@@ -1228,13 +1722,14 @@ function createChatVisit(
   }
 
   /** The message stands in the chat from the press. The draft keeps it until the server has it. */
-  function showSent(text: string, sendId: string, choice: Choice) {
+  function showSent({ text, sendId, files = [] }: TriedText, choice: Choice) {
     clearTimeout(takenBackTimer);
     const sent: ShownMessage = {
       ...startedReply(sendId, sendId),
       role: 'user',
       text,
       status: null,
+      files: inOrderOfIds(files),
     };
     const reply = startedReply(replyKey(sendId), replyKey(sendId));
     change({
@@ -1249,7 +1744,7 @@ function createChatVisit(
     countSent();
   }
 
-  /** The message was not sent: it leaves the chat, and its words are in the box again. */
+  /** The message was not sent: it leaves the chat, and its words and files are in the box again. */
   function takeBack(sendId: string) {
     const isOfSend = ({ key }: ShownMessage) => key === sendId || key === replyKey(sendId);
     const takenBack = isOnScreen ? screen.messages.filter(isOfSend) : [];
@@ -1267,23 +1762,28 @@ function createChatVisit(
 
   /** Another tab may have changed the draft meanwhile, also when the browser did not tell. */
   function putBackInBox(sendId: string) {
-    const { text } = draft;
     const stored = drafts.read(draftKey);
-    if (stored.text === text) {
+    if (sameMessage(stored, draft)) {
       if (stored.chatId !== draft.chatId) takeDraftOver(stored);
-      else if (draft.choice && !stored.choice) keepChoice(sendId, draft.choice);
+      else if (draft.choice && !stored.choice) {
+        saveDraft(draft);
+        keepChoiceInMadeChat(sendId, draft.choice);
+      }
       return;
     }
-    if (stored.text === '') {
+    if (holdsNothing(stored)) {
       // Another tab clears a draft when its message has arrived, and this may be the same one.
       mayMissChange = true;
       saveDraft(draft);
+      keepTriesAgain();
       return;
     }
     const joined = joinDrafts(stored, draft);
     // Another tab may have put the same message back already.
-    if (joined.text === stored.text) {
-      takeDraftOver({ ...joined, chatId: stored.chatId });
+    if (sameMessage(joined, stored)) {
+      const { choice } = draft;
+      if (choice) keepChoiceInMadeChat(sendId, choice);
+      takeDraftOver({ ...withChoice(joined, sendId, choice), chatId: stored.chatId });
       saveDraft(draft);
       return;
     }
@@ -1292,17 +1792,28 @@ function createChatVisit(
     noteTried();
   }
 
+  /** Another tab that found a message in the chat has forgotten its try for this tab too. */
+  function keepTriesAgain() {
+    if (chatId === undefined) return;
+    for (const tried of triedMessages.values()) {
+      if (!tried.files || !tried.choice) continue;
+      // The chat of this visit may have become that of another tab's message since.
+      drafts.keepMadeChat(drafts.madeChat(tried.sendId) ?? chatId, tried);
+    }
+  }
+
   /** A new chat on screen tells it by its address instead. */
   function tellMessageArrived() {
     if (draftKey === NEW_CHAT && isOnScreen) return;
     latestOptions.current.onChatListChanged?.();
   }
 
-  function handleAccepted(sentTo: string, sendId: string, replyId: string) {
+  function handleAccepted(sentTo: string, sendId: string, replyId: string, choice: Choice) {
     forgetSentText(sendId);
     tellMessageArrived();
     const isNewChat = draftKey === NEW_CHAT;
     if (isNewChat) latestOptions.current.onNewChatMade?.(sentTo);
+    latestOptions.current.onChoiceSpent?.(sentTo, choice);
     if (!isOnScreen) {
       change({ phase: 'idle' });
       return;
@@ -1317,8 +1828,8 @@ function createChatVisit(
       text: draft.text,
     });
     follow(replyId, 0);
-    // Another text that was tried may have arrived after a look that found nothing.
-    if (triedTexts.size > 0) mayMissChange = true;
+    // Another message that was tried may have arrived after a look that found nothing.
+    if (triedMessages.size > 0) mayMissChange = true;
     if (mayMissChange) load();
     // Last, because the page answers it by changing the chat's address.
     if (isNewChat) latestOptions.current.onChatCreated(sentTo);
@@ -1332,7 +1843,7 @@ function createChatVisit(
     if (!isOnScreen || isGone(screen)) return;
     if (failure.kind === 'login-ended') {
       giveUpCommandRead();
-      keepCheckingDecisions();
+      keepCheckingUnknowns();
       latestOptions.current.onLoginEnded();
       return;
     }
@@ -1344,21 +1855,22 @@ function createChatVisit(
       return;
     }
     change({ notice: refusalNotice(failure.sentence) });
-    // A gateway may have lost the server's answer to a message that arrived.
-    const mayHaveArrived = failure.status >= 500 || failure.status === 404;
-    if (mayHaveArrived && chatId !== undefined) mayMissChange = true;
+    if (mayHaveArrived(failure) && chatId !== undefined) mayMissChange = true;
     // Sending also ended the look for a message tried before.
     if (mayMissChange) load();
   }
 
-  /** Only the loaded chat tells whether a running reply is the cause. */
+  /**
+   * Only the loaded chat tells whether a running reply is the cause. Answers whether the message had
+   * arrived after all.
+   */
   async function handleConflict(sentTo: string, notice: Notice, sendId: string, thisSend: number) {
     const thisLoad = loadNumber;
     const answer = await api.readChat(sentTo);
-    if (isSendOver(thisSend)) return;
+    if (isSendOver(thisSend)) return false;
     if (!answer.ok && isChatGone(answer.failure)) {
       handleNotSent(answer.failure, sendId, sentTo);
-      return;
+      return false;
     }
     const hasArrived = answer.ok && hasMessage(answer.value, sendId);
     if (hasArrived) {
@@ -1370,7 +1882,7 @@ function createChatVisit(
     }
     if (!isOnScreen) {
       if (hasArrived && draftKey === NEW_CHAT) latestOptions.current.onNewChatMade?.(sentTo);
-      return;
+      return hasArrived;
     }
     // The owner left or the page was hidden meanwhile, so the answer may be old.
     const isOutdated = thisLoad !== loadNumber;
@@ -1378,13 +1890,14 @@ function createChatVisit(
     if (answer.ok) {
       showLoaded(sentTo, answer.value);
       if (isOutdated) readAgain();
-      else handleCommandsRead(answer.value);
+      else handleActsRead(answer.value);
     } else {
       handleNotLoaded(answer.failure);
     }
-    if (hasArrived || draft.text === '') return;
+    if (hasArrived || holdsNothing(draft)) return hasArrived;
     const isReplyRunning = runningReplyId !== undefined;
     change({ notice: isReplyRunning ? { text: REPLY_RUNNING } : notice });
+    return false;
   }
 
   return {
@@ -1396,8 +1909,16 @@ function createChatVisit(
     isFor,
     isSending: () => screen.phase === 'sending',
     setText,
+    addFiles,
+    removeFile,
+    tryFileAgain,
+    tellWhyNotSent,
     send,
     stop,
+    refuseAct,
+    clear: () => askFor('clear'),
+    compact: () => askFor('compact'),
+    followReply,
     retryLoad,
     readAgain,
     dropDeletedChat,
@@ -1416,17 +1937,65 @@ function nextNewChatKey() {
   return `new-${newChatStays}`;
 }
 
-function isEmptyDraft({ text, chatId }: Draft) {
-  return text === '' && chatId === undefined;
+function isEmptyDraft(draft: Draft) {
+  return holdsNothing(draft) && draft.chatId === undefined;
+}
+
+function holdsNothing({ text, files = [] }: DraftPart) {
+  return text === '' && files.length === 0;
+}
+
+function hasSomethingToSend({ text, files }: DraftPart) {
+  return !holdsNothing({ text: text.trim(), files });
+}
+
+function rowOfFileThere(key: string, file: SentFile, drawing?: HTMLCanvasElement): ChosenFile {
+  return { key, name: file.name, state: 'there', canTryAgain: false, isNews: false, file, drawing };
+}
+
+function statesOf(files: ChosenFile[]) {
+  return files.map(({ key, state }) => `${key} ${state}`).join('\n');
+}
+
+/** Why a message cannot go with these files, or nothing when it can. A failed one goes first. */
+function whyFilesWait(files: ChosenFile[]): string | undefined {
+  const failed = files.filter(({ state }) => state === 'failed').length;
+  if (failed === 1) return 'Not sent: 1 file did not get there. Its row says why.';
+  if (failed > 1) return `Not sent: ${failed} files did not get there. Their rows say why.`;
+  const onTheirWay = files.filter(({ state }) => state !== 'there').length;
+  if (onTheirWay === 1) return 'Not sent: 1 file is still on its way.';
+  if (onTheirWay > 1) return `Not sent: ${onTheirWay} files are still on their way.`;
+  const tooMany = files.length - MOST_FILES;
+  if (tooMany <= 0) return undefined;
+  return `Not sent: a message takes ${MOST_FILES} files, and here are ${files.length}. Remove ${tooMany}.`;
+}
+
+/** Blanks beside files are no words, and would show as an empty line under them. */
+function wordsToSend({ text, files = [] }: DraftPart) {
+  return files.length > 0 && text.trim() === '' ? '' : text;
+}
+
+/** Files with blanks and files alone go as the same message. */
+function messageKeyAsSent(part: DraftPart) {
+  return messageKey({ text: wordsToSend(part), files: part.files });
+}
+
+/** As the server gives them back. An id can be longer than a number holds exactly. */
+function inOrderOfIds(files: SentFile[]) {
+  return files.toSorted((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
 }
 
 function isGone({ state }: Screen) {
   return state === 'missing' || state === 'deleted';
 }
 
-function canSend({ state, phase, text }: Screen) {
+function canSend(screen: Screen) {
+  const { state, phase, text, files, unknownAct } = screen;
   if (state !== 'new' && state !== 'loaded') return false;
-  return phase === 'idle' && text.trim() !== '' && charactersTooMany(text) === 0;
+  // A message sent now would be told what the chat held, or not, by chance.
+  if (unknownAct) return false;
+  if (whyFilesWait(files) !== undefined || charactersTooMany(text) > 0) return false;
+  return phase === 'idle' && (text.trim() !== '' || files.length > 0);
 }
 
 // The server counts characters, of which an emoji is one with a length of two.
@@ -1447,9 +2016,119 @@ function refusalNotice(sentence: string): Notice {
   return { text: `Not sent. ${sentence}. Your message is still here.` };
 }
 
+function commandText(name: ActName) {
+  return `/${name}`;
+}
+
+function refusedActNotice(name: ActName, sentence: string): Notice {
+  return { text: `${ACT_WORDS[name].notDone}. ${sentence}.` };
+}
+
+function unknownActNotice({ unknownAct }: Screen): Notice | undefined {
+  return unknownAct && ACT_WORDS[unknownAct].unknown;
+}
+
+/** For an act that a read did not show. With other words in the box Send would send those. */
+function lostActNotice({ name, failure }: LostAct, isNameInBox: boolean): Notice {
+  const hasSentence = failure.kind === 'refused' && failure.status >= 500;
+  const { text } = hasSentence
+    ? refusedActNotice(name, failure.sentence)
+    : { text: `${ACT_WORDS[name].notDone}: no connection to the server.` };
+  return { text: isNameInBox ? `${text} Press Send to try again.` : text };
+}
+
+/** Only a status from 400 to 499 refuses. A gateway's failure may hide an act that was done. */
+function mayActBeDone(failure: Failure) {
+  if (failure.kind !== 'refused') return failure.kind === 'no-connection';
+  return failure.status < 400 || failure.status >= 500;
+}
+
+/** The marker of the clear or the reply of the compaction, among the messages since the press. */
+function messageOfAct(act: LostAct, messages: ChatMessage[]) {
+  const lastKnown = messages.findIndex(({ id }) => id === act.lastMessageId);
+  // The reply to a command allowed since, here or on another device, answers no message either. A
+  // command of a later message did not wait yet at the press.
+  const hasAllowed = messages.some(({ commands }, at) => {
+    const wasAllowed = (command: Command) =>
+      isAllowed(command) && (at > lastKnown || act.waitingCommandIds.includes(command.id));
+    return commands.some(wasAllowed);
+  });
+  return messages.find((message, at) => {
+    if (at <= lastKnown) return false;
+    if (act.name === 'clear') return message.role === 'clear';
+    if (hasAllowed && !hasCompacted(message)) return false;
+    return isCompactionReply(message, messages[at - 1]);
+  });
+}
+
+/** It answers no message, and once it has ended it holds nothing but its step. */
+function isCompactionReply(message: ChatMessage, previous: ChatMessage | undefined) {
+  if (message.role !== 'assistant' || previous?.role === 'user') return false;
+  if (message.status === 'running' || hasCompacted(message)) return true;
+  // One that was stopped or failed has nothing to show.
+  return message.status !== 'done' && message.text === '' && message.toolCalls.length === 0;
+}
+
+/** The server ends a compaction as done only with its step, and one never has a text. */
+function hasCompacted({ text, toolCalls }: Pick<ShownMessage, 'text' | 'toolCalls'>) {
+  return text === '' && toolCalls.length > 0 && toolCalls.every(isCompaction);
+}
+
 /** The message is the draft itself, or one of its parts. */
 function holdsMessage(draft: Draft, sendId: string) {
   return withoutArrived(draft, new Set([sendId])) !== draft;
+}
+
+/**
+ * A file belongs to one message for good. Words that were changed after the try would be refused
+ * with it each time, so it goes from them too.
+ */
+function withoutSent(draft: Draft, { sendIds, files, tried }: Arrived) {
+  let left = withoutFiles(withoutArrived(draft, sendIds), files);
+  for (const message of tried) left = withoutWordsOf(left, message);
+  return left;
+}
+
+function withoutFiles(draft: Draft, files: SentFile[] = []) {
+  let left = draft;
+  for (const { id } of files) left = withoutFile(left, id);
+  return left;
+}
+
+/**
+ * Takes out the words of a message that was tried with other files: one of them was removed since,
+ * or another added. The draft itself comes back when it holds no such words.
+ */
+function withoutWordsOf(draft: Draft, tried: TriedText): Draft {
+  if (draft.sendId === tried.sendId) return draft;
+  if (isTriedWithOtherFiles(draft, tried)) return withoutWords(draft);
+  const parts = draft.parts ?? [];
+  const left = parts.map((part) => withoutWordsOf(part, tried));
+  if (left.every((part, index) => part === parts[index])) return draft;
+
+  let joined: Draft = { text: '' };
+  for (const part of left) joined = joinDrafts(joined, part);
+  return holdsNothing(joined) ? joined : { ...joined, chatId: draft.chatId };
+}
+
+function withoutWords({ files = [], chatId }: Draft): Draft {
+  return files.length > 0 ? { text: '', files, chatId } : { text: '' };
+}
+
+/** Files alone have no words in common, so one of the files has to be the same. */
+function isTriedWithOtherFiles(part: DraftPart, tried: TriedText) {
+  if (wordsToSend(part) !== tried.text) return false;
+  if (messageKeyAsSent(part) === messageKeyAsSent(tried)) return false;
+  if (tried.text !== '') return true;
+  const triedIds = tried.files?.map(({ id }) => id) ?? [];
+  return part.files?.some(({ id }) => triedIds.includes(id)) ?? false;
+}
+
+/** A part that another tab had refused gets the choice of the try from here. */
+function withChoice(part: DraftPart, sendId: string, choice: Choice | undefined): DraftPart {
+  if (part.sendId === sendId) return { ...part, choice: part.choice ?? choice };
+  if (!part.parts) return part;
+  return { ...part, parts: part.parts.map((inner) => withChoice(inner, sendId, choice)) };
 }
 
 function sendIdsOf(messages: ChatMessage[]) {
@@ -1497,6 +2176,16 @@ function isSurelyNotSent(failure: Failure, isFirstTry: boolean) {
   if (failure.kind === 'no-connection' || failure.status === 404) return false;
   if (failure.status === 402 || failure.status === 409) return true;
   return isFirstTry && failure.status >= 400 && failure.status < 500;
+}
+
+/**
+ * A gateway may have lost the server's answer to a message that arrived: behind a 404, a status from
+ * 500, or a success that cannot be read.
+ */
+function mayHaveArrived(failure: Failure) {
+  if (isChatGone(failure)) return false;
+  if (failure.kind !== 'refused') return failure.kind === 'no-connection';
+  return failure.status < 400 || failure.status === 404 || failure.status >= 500;
 }
 
 function isNotFound(failure: Failure) {
@@ -1559,9 +2248,13 @@ function hasReplyEnded(failure: Failure) {
 }
 
 /** A reply that is gone from its chat has no status, and nothing to tell. */
-function endAnnouncement(status: ReplyStatus | null | undefined) {
+function endAnnouncement(
+  status: ReplyStatus | null | undefined,
+  reply: Pick<ShownMessage, 'text' | 'toolCalls'> | undefined,
+) {
   if (!status) return '';
-  return status === 'done' ? 'Reply finished' : 'Reply stopped';
+  if (status !== 'done') return 'Reply stopped';
+  return reply && hasCompacted(reply) ? COMPACTED : 'Reply finished';
 }
 
 /** A reply is known by the message it answers, which has its sendId before the server answers. */
@@ -1578,6 +2271,7 @@ function startedReply(id: string, key: string): ShownMessage {
     readLength: 0,
     status: 'running',
     error: null,
+    files: [],
     toolCalls: [],
     commands: [],
   };
@@ -1589,11 +2283,11 @@ function startedReply(id: string, key: string): ShownMessage {
  */
 function shownMessages(messages: ChatMessage[], before: ShownMessage[]): ShownMessage[] {
   return messages.map((message, at) => {
-    const { id, role, text, status, error, toolCalls, commands } = message;
+    const { id, role, text, status, error, files, toolCalls, commands } = message;
     const key = keyOf(message, messages[at - 1]);
     const known = before.find((shown) => shown.key === key);
     const readLength = known?.text === text ? known.readLength : text.length;
-    return { id, key, role, text, readLength, status, error, toolCalls, commands };
+    return { id, key, role, text, readLength, status, error, files, toolCalls, commands };
   });
 }
 

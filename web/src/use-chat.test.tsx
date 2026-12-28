@@ -13,6 +13,7 @@ import type {
   Decision,
   Draft,
   ReplyStreamListener,
+  SentFile,
   ToolCall,
   WholeToolCall,
 } from './types.ts';
@@ -76,6 +77,8 @@ function fakeServer() {
   return {
     readChat: fakeRoute<ChatMessage[]>(),
     createChat: fakeRoute<string>(),
+    clearChat: fakeRoute<undefined>(),
+    compactChat: fakeRoute<string>(),
     sendMessage: fakeRoute<string>(),
     stopReply: fakeRoute<undefined>(),
     decideCommand: fakeRoute<string | undefined>(),
@@ -113,6 +116,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
   const onMadeChatGone = vi.fn();
   const onLoginEnded = vi.fn();
   const onAlwaysAllowed = vi.fn();
+  const onChoiceSpent = vi.fn();
   const drafts = createDrafts();
   const view = renderHook(
     (props: { chatId: string | undefined }) =>
@@ -123,12 +127,16 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
           archiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
           unarchiveChat: () => Promise.reject(new Error('Only the chat list moves chats')),
           deleteChat: () => Promise.reject(new Error('Only the delete question deletes chats')),
-          clearChat: () => Promise.reject(new Error('Only the command list clears a chat')),
-          compactChat: () => Promise.reject(new Error('Only the command list compacts a chat')),
+          clearChat: server.clearChat.ask,
+          compactChat: server.compactChat.ask,
           readCredit: () => Promise.reject(new Error('Only the context sheet reads the credit')),
           readChat: server.readChat.ask,
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
+          uploadFile: () => {
+            throw new Error('No test here has a file');
+          },
+          readFile: () => Promise.reject(new Error('No test here has a file')),
           stopReply: server.stopReply.ask,
           decideCommand: server.decideCommand.ask,
           explainCommand: server.explainCommand.ask,
@@ -157,6 +165,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
         onMadeChatGone,
         onLoginEnded,
         onAlwaysAllowed,
+        onChoiceSpent,
       }),
     { initialProps: { chatId }, reactStrictMode },
   );
@@ -171,11 +180,15 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
     onMadeChatGone,
     onLoginEnded,
     onAlwaysAllowed,
+    onChoiceSpent,
     unmount: view.unmount,
     goTo: (next?: string) => view.rerender({ chatId: next }),
     type: (text: string) => act(() => view.result.current.setText(text)),
     send: (choice = SONNET) => press(() => view.result.current.send(choice)),
     stop: () => press(() => view.result.current.stop()),
+    clear: () => press(() => view.result.current.clear()),
+    compact: () => press(() => view.result.current.compact()),
+    followReply: (id: string) => press(() => view.result.current.followReply(id)),
     retryLoad: () => press(() => view.result.current.retryLoad()),
     readAgain: (goneIsTold?: boolean) => press(() => view.result.current.readAgain(goneIsTold)),
     retryCommandRead: () => press(() => view.result.current.retryCommandRead()),
@@ -205,6 +218,7 @@ function sent(id: string, text: string, sendId: string | null = null): ChatMessa
     lastEventNumber: null,
     sendId,
     createdAt: '2026-01-05T09:30:00.000Z',
+    files: [],
     toolCalls: [],
     commands: [],
     model: null,
@@ -260,12 +274,22 @@ test('a chat loads its messages', async () => {
   expect(chat.now).toMatchObject({ state: 'loading', chatKey: '7', messages: [], phase: 'idle' });
   expect(server.readChat.ask).toHaveBeenCalledExactlyOnceWith('7');
   const failed = { ...reply('2', '', 'failed'), error: 'The model is busy' };
-  const none = { error: null, toolCalls: [], commands: [] };
+  const none = { error: null, files: [], toolCalls: [], commands: [] };
   const busy = { ...none, error: 'The model is busy' };
-  await server.readChat.answer(ok([sent('1', 'Leeks?'), failed]));
+  const files = [{ id: '5', name: 'leeks.png', mediaType: 'image/png', sizeBytes: 2_100 }];
+  await server.readChat.answer(ok([{ ...sent('1', 'Leeks?'), files }, failed]));
   expect(chat.now).toMatchObject({ state: 'loaded', phase: 'idle', announcement: '' });
   expect(chat.now.messages).toEqual([
-    { id: '1', key: '1', role: 'user', text: 'Leeks?', readLength: 6, status: null, ...none },
+    {
+      id: '1',
+      key: '1',
+      role: 'user',
+      text: 'Leeks?',
+      readLength: 6,
+      status: null,
+      ...none,
+      files,
+    },
     { id: '2', key: '2', role: 'assistant', text: '', readLength: 0, status: 'failed', ...busy },
   ]);
   expect(openStreams()).toHaveLength(0);
@@ -369,7 +393,13 @@ test('a message stands in the chat from the press, and once after the answer', a
   const chat = await openLoaded('7', [sent('1', 'Hello'), reply('2', 'Hi.', 'done')]);
   chat.type('Leeks?');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   expect(chat.now).toMatchObject({ phase: 'sending', canSend: false, sentCount: 1, text: '' });
   expect(placeOf(chat, 'Leeks?')).toBe('list');
   expect(shown(chat)).toEqual(['Hello', 'Hi.', 'Leeks?', '']);
@@ -418,10 +448,10 @@ test('same sendId for the same text', async () => {
   expect(createDrafts().read('7')).toEqual({ text: 'Leeks and rice?' });
   await reopened.send();
   expect(server.sendMessage.ask.mock.calls).toEqual([
-    ['7', 'Leeks?', 'send-1', SONNET],
-    ['7', 'Leeks?', 'send-1', SONNET],
-    ['7', 'Leeks?', 'send-1', SONNET],
-    ['7', 'Leeks and rice?', 'send-2', SONNET],
+    ['7', 'Leeks?', 'send-1', SONNET, []],
+    ['7', 'Leeks?', 'send-1', SONNET, []],
+    ['7', 'Leeks?', 'send-1', SONNET, []],
+    ['7', 'Leeks and rice?', 'send-2', SONNET, []],
   ]);
   await server.sendMessage.answer(ok('2'));
 });
@@ -479,7 +509,7 @@ test('a new chat is made once', async () => {
   chat.type('Rice?');
   expect(createDrafts().read('new')).toEqual({ text: 'Rice?', chatId: '9' });
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Rice?', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Rice?', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('2'));
   expect(server.createChat.ask).toHaveBeenCalledTimes(1);
   expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
@@ -509,7 +539,13 @@ test('a new chat that could not be made is tried again', async () => {
   await chat.send();
   await server.createChat.answer(ok('9'));
   await server.sendMessage.answer(ok('2'));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '9',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   expect(server.readChat.ask).not.toHaveBeenCalled();
 });
 
@@ -528,7 +564,7 @@ test('a lost first answer makes no second chat', async () => {
   await server.readChat.answer(ok([]));
   expect(reopened.now).toMatchObject({ state: 'new', text: 'Leeks?' });
   await reopened.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET, []);
   await server.sendMessage.answer(ok('2'));
   expect(server.createChat.ask).toHaveBeenCalledTimes(1);
   expect(reopened.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
@@ -588,8 +624,8 @@ test('a first send tried again while its chat is made makes one message', async 
   await server.createChat.answer(ok('10'));
   await server.sendMessage.answer(ok('2'));
   expect(server.sendMessage.ask.mock.calls).toEqual([
-    ['9', 'Leeks?', 'send-1', SONNET],
-    ['9', 'Leeks?', 'send-1', SONNET],
+    ['9', 'Leeks?', 'send-1', SONNET, []],
+    ['9', 'Leeks?', 'send-1', SONNET, []],
   ]);
   expect(chat.onChatCreated).toHaveBeenCalledExactlyOnceWith('9');
   expect(localStorage.getItem('gengar.draft.new')).toBeNull();
@@ -605,7 +641,7 @@ test('a made chat that is gone is not used again for the same words', async () =
   chat.type('Leeks?');
   await chat.send();
   await server.createChat.answer(ok('10'));
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('10', 'Leeks?', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('10', 'Leeks?', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -678,7 +714,7 @@ test('a text already tried in the made chat keeps its sendId when it moves there
   const chat = openChat();
   await server.readChat.answer(ok([sent('1', 'Leeks?'), reply('2', 'Soup.', 'done')]));
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Pie?', 'send-0', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Pie?', 'send-0', SONNET, []);
   await server.sendMessage.answer(ok('4'));
 });
 
@@ -959,7 +995,7 @@ test('the same words written again after they were accepted are a new message', 
   emit((listener) => listener.onFinished({ status: 'done', saved: true }));
   chat.type('Go on');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Go on', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Go on', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('4'));
 });
 
@@ -972,7 +1008,7 @@ test('the same words written again after a load showed them are a new message', 
   await server.readChat.answer(ok([sent('1', 'Go on', 'send-1'), reply('2', 'Yes.', 'done')]));
   chat.type('Go on');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Go on', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Go on', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('4'));
 });
 
@@ -1051,7 +1087,7 @@ test('a tried text restored in the new chat after a reload keeps its sendId', as
   });
   chat.type('Leeks?');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET, []);
   await server.sendMessage.answer(ok('2'));
   expect(createDrafts().textsTriedIn('9')).toEqual([
     { text: 'Rice?', sendId: 'send-2', choice: SONNET },
@@ -1119,6 +1155,7 @@ test.each([
     draft.text,
     draft.sendId ?? 'send-1',
     SONNET,
+    [],
   );
   await server.sendMessage.answer(ok('2'));
 });
@@ -1134,7 +1171,7 @@ test('a tried text typed again after another tab wrote a newer one keeps its cha
   chat.type('Leeks?');
   await chat.send();
   expect(server.createChat.ask).toHaveBeenCalledTimes(1);
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-1', SONNET, []);
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1145,7 +1182,7 @@ test('a tried text goes to its own chat when another tab made one for a newer te
   changeElsewhere('new', { text: 'Rice?', sendId: 'other', chatId: '10' });
   chat.type('Leeks?');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-0', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('9', 'Leeks?', 'send-0', SONNET, []);
   expect(createDrafts().read('new')).toEqual({
     text: 'Leeks?',
     sendId: 'send-0',
@@ -1180,7 +1217,7 @@ test('a tried text written again in another tab is sent as the same message', as
   changeElsewhere('7', { text: 'Rice?' });
   changeElsewhere('7', { text: 'Leeks?' });
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Leeks?', 'send-1', SONNET, []);
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1238,7 +1275,13 @@ test('a text is still sent from a storage that was emptied without a word', asyn
   chat.type('Leeks?');
   localStorage.clear();
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1248,7 +1291,13 @@ test('a text is still sent when another tab wrote again after the storage was em
   localStorage.clear();
   createDrafts().write('8', { text: 'Rice?' });
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1297,7 +1346,13 @@ test('a text is still sent when the browser refuses its storage', async () => {
     throw new DOMException('refused', 'SecurityError');
   });
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
   expect(placeOf(chat, 'Leeks?')).toBe('list');
   storage.mockRestore();
@@ -1310,7 +1365,13 @@ test('a text of its own is sent although another tab keeps a newer one', async (
   tellLate('Pie?', 'Rice?');
   expect(chat.now.text).toBe('Leeks?');
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -1487,7 +1548,7 @@ test('the same message can be sent again after its chat was deleted', async () =
   changeElsewhere('new', { text: 'Leeks?', sendId });
   await chat.send();
   await server.createChat.answer(ok('10'));
-  expect(server.sendMessage.ask.mock.calls[1]).toEqual(['10', 'Leeks?', sendId, SONNET]);
+  expect(server.sendMessage.ask.mock.calls[1]).toEqual(['10', 'Leeks?', sendId, SONNET, []]);
 
   // The dropped one is answered first, and still counts no more.
   await server.sendMessage.answer(ok('2'));
@@ -1986,6 +2047,10 @@ test('what the page does at an ended login is taken from its last drawing', asyn
           readChat: server.readChat.ask,
           createChat: server.createChat.ask,
           sendMessage: server.sendMessage.ask,
+          uploadFile: () => {
+            throw new Error('No test here has a file');
+          },
+          readFile: () => Promise.reject(new Error('No test here has a file')),
           stopReply: server.stopReply.ask,
           decideCommand: server.decideCommand.ask,
           explainCommand: server.explainCommand.ask,
@@ -4814,7 +4879,13 @@ test('a late accepted first send clears the draft of the new chat', async () => 
   await chat.send();
   chat.goTo('8');
   await server.createChat.answer(ok('9'));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '9',
+    'Leeks?',
+    'send-1',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
   expect(localStorage.getItem('gengar.draft.new')).toBeNull();
   // Naming the made chat now would take the owner away from the chat on screen.
@@ -5442,7 +5513,13 @@ test.each(['read', 'read after leaving', 'sent', 'sent and left'])(
     // Sent again, it is a new message in a new chat, and no part of it is looked for.
     await chat.send();
     await server.createChat.answer(ok('10'));
-    expect(server.sendMessage.ask).toHaveBeenLastCalledWith('10', joined.text, 'send-1', SONNET);
+    expect(server.sendMessage.ask).toHaveBeenLastCalledWith(
+      '10',
+      joined.text,
+      'send-1',
+      SONNET,
+      [],
+    );
     await server.sendMessage.answer(ok('2'));
   },
 );
@@ -5462,7 +5539,13 @@ test('a chat made for one text is gone while another text has its own', async ()
   const rice = { text: 'Rice?', sendId: 'other', chatId: '10' };
   expect(createDrafts().read('new')).toEqual(rice);
   await chat.send();
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('10', 'Rice?', 'other', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '10',
+    'Rice?',
+    'other',
+    SONNET,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -5490,6 +5573,7 @@ test('a read answered during a first send leaves the send its chat', async () =>
     joined.text,
     'send-1',
     SONNET,
+    [],
   );
   await server.sendMessage.answer(gone);
   expect(createDrafts().read('new')).toEqual({ text: joined.text });
@@ -5686,7 +5770,8 @@ test.each(notGone)('a message whose parts were not looked for stays: %j', async 
   await chat.send();
   await server.readChat.answer(failure);
   expect(chat.now).toMatchObject({ state: 'loaded', text: joined.text });
-  expect(createDrafts().read('7')).toEqual({ ...joined, sendId: 'send-1', choice: SONNET });
+  // It never left, so it goes with what is chosen at the next press.
+  expect(createDrafts().read('7')).toEqual({ ...joined, sendId: 'send-1' });
 });
 
 test.each(notGone)('a refused message whose chat was not read stays: %j', async (failure) => {
@@ -5846,13 +5931,13 @@ test('sends the given choice', async () => {
   const chat = await openLoaded('7');
   chat.type('Leeks?');
   await chat.send(OPUS);
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Leeks?', 'send-1', OPUS);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Leeks?', 'send-1', OPUS, []);
   await server.sendMessage.answer(ok('2'));
   emit((listener) => listener.onFinished({ status: 'done', saved: true }));
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
   chat.type('Rice?');
   await chat.send(SONNET);
-  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Rice?', 'send-2', SONNET);
+  expect(server.sendMessage.ask).toHaveBeenLastCalledWith('7', 'Rice?', 'send-2', SONNET, []);
   await server.sendMessage.answer(ok('4'));
 });
 
@@ -5998,7 +6083,13 @@ test.each([
   const reopened = openChat();
   await reopened.send(SONNET);
   await server.createChat.answer(ok('9'));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1', choice);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '9',
+    'Leeks?',
+    'send-1',
+    choice,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -6063,7 +6154,13 @@ test.each<[number, Choice]>([
   await server.createChat.answer(refused(status, 'Refused'));
   await chat.send(SONNET);
   await server.createChat.answer(ok('9'));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('9', 'Leeks?', 'send-1', choice);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '9',
+    'Leeks?',
+    'send-1',
+    choice,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
 
@@ -6085,9 +6182,38 @@ test('a joined text keeps its choice when only the look for its parts was refuse
   await server.readChat.answer(refused(429, 'Too many requests'));
   await chat.send(SONNET);
   await server.readChat.answer(ok([]));
-  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', joined.text, 'send-9', OPUS);
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+    '7',
+    joined.text,
+    'send-9',
+    OPUS,
+    [],
+  );
   await server.sendMessage.answer(ok('2'));
 });
+
+test.each([loginEnded, refused(403, 'The page is not allowed')])(
+  'a joined text refused at the look for its parts goes with the new choice: %j',
+  async (failure) => {
+    createDrafts().write('7', joined);
+    const chat = await openLoaded('7');
+    await chat.send(OPUS);
+    await server.readChat.answer(failure);
+    expect(chat.now).toMatchObject({ text: joined.text, retryChoice: undefined });
+    chat.unmount();
+    const reopened = await openLoaded('7');
+    await reopened.send(SONNET);
+    await server.readChat.answer(ok([]));
+    expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith(
+      '7',
+      joined.text,
+      'send-1',
+      SONNET,
+      [],
+    );
+    await server.sendMessage.answer(ok('2'));
+  },
+);
 
 test('a try of another tab that nobody told of is not sent with another choice', async () => {
   const chat = await openWithFailedSend(refused(402, 'The credit is used up'));
@@ -6245,8 +6371,8 @@ test('one message, one choice, over a reload and a stay elsewhere', async () => 
   await server.sendMessage.answer(ok('2'));
   expect(localStorage.getItem('gengar.draft.new')).toBeNull();
   expect(server.sendMessage.ask.mock.calls).toEqual([
-    ['9', 'Leeks?', 'send-1', OPUS],
-    ['9', 'Leeks?', 'send-1', OPUS],
+    ['9', 'Leeks?', 'send-1', OPUS, []],
+    ['9', 'Leeks?', 'send-1', OPUS, []],
   ]);
 });
 
@@ -6353,4 +6479,1624 @@ test('a message in a chat of the list tells of no made chat', async () => {
   await chat.send();
   await server.sendMessage.answer(ok('2'));
   expect(chat.onNewChatMade).not.toHaveBeenCalled();
+});
+
+// The choice of a message that a model may have read
+
+test('accepted after the chat was left, the choice is told as spent', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  expect(chat.onChoiceSpent).not.toHaveBeenCalled();
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('7', OPUS);
+});
+
+test('an accepted message tells its choice as spent once', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.sendMessage.answer(ok('2'));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
+  expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('7', OPUS);
+});
+
+test.each(['here', 'at another chat'])(
+  'the choice of an accepted first message is spent in the made chat, with the owner %s',
+  async (place) => {
+    const chat = openChat();
+    chat.type('Leeks?');
+    await chat.send(OPUS);
+    await server.createChat.answer(ok('9'));
+    if (place !== 'here') {
+      chat.goTo('8');
+      await server.readChat.answer(ok([]));
+    }
+    await server.sendMessage.answer(ok('2'));
+    expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('9', OPUS);
+    // The page moves the new chat's choice to the made chat first.
+    const [madeAt = 0] = chat.onNewChatMade.mock.invocationCallOrder;
+    expect(chat.onChoiceSpent.mock.invocationCallOrder[0]).toBeGreaterThan(madeAt);
+  },
+);
+
+test.each([noConnection, refused(502, 'Bad gateway'), refused(404, 'Not found'), refused(202, '')])(
+  'an answer that is lost tells the choice as spent: %j',
+  async (failure) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send(OPUS);
+    await server.sendMessage.answer(failure);
+    expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('7', OPUS);
+    // A read that finds the message tells it no second time.
+    await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
+    expect(chat.onChoiceSpent).toHaveBeenCalledTimes(1);
+    expect(chat.now).toMatchObject({ text: '', notice: undefined });
+    expect(server.sendMessage.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a message that goes again tells its choice at most once more', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([]));
+  await chat.send(SONNET);
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.onChoiceSpent.mock.calls).toEqual([
+    ['new', OPUS],
+    ['9', OPUS],
+  ]);
+});
+
+test.each([loginEnded, refused(400, 'Refused'), refused(402, 'The credit is used up')])(
+  'a refused message spends nothing: %j',
+  async (failure) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send(OPUS);
+    await server.sendMessage.answer(failure);
+    expect(chat.onChoiceSpent).not.toHaveBeenCalled();
+  },
+);
+
+test.each(['here', 'at another chat'])(
+  'a 409 spends nothing, unless the message had arrived, with the owner %s',
+  async (place) => {
+    const chat = await openLoaded('7');
+    chat.type('Leeks?');
+    await chat.send(OPUS);
+    await server.sendMessage.answer(CONFLICT);
+    await server.readChat.answer(ok([]));
+    expect(chat.onChoiceSpent).not.toHaveBeenCalled();
+    await chat.send(OPUS);
+    await server.sendMessage.answer(CONFLICT);
+    if (place !== 'here') chat.goTo('8');
+    await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
+    expect(chat.onChoiceSpent).toHaveBeenCalledExactlyOnceWith('7', OPUS);
+  },
+);
+
+test('a message to a chat that is gone, or whose chat was not made, spends nothing', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.createChat.answer(noConnection);
+  await chat.send(OPUS);
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(refused(404, 'This chat does not exist'));
+  expect(chat.onChoiceSpent).not.toHaveBeenCalled();
+});
+
+// Clearing and compacting
+
+const CLEAR_UNKNOWN =
+  'It is not known whether the chat was cleared: no connection to the server. This page keeps checking.';
+const COMPACT_UNKNOWN =
+  'It is not known whether compacting started: no connection to the server. This page keeps checking.';
+const CLEAR_LOST = 'Not cleared: no connection to the server. Press Send to try again.';
+const COMPACT_LOST = 'Not compacted: no connection to the server. Press Send to try again.';
+const CREDIT_USED_UP =
+  "This cycle's credit of $200 is used up. The next cycle starts on 2027-01-01";
+
+const talk = [sent('1', 'Leeks?'), reply('2', 'Soup.', 'done')];
+const marker: ChatMessage = { ...sent('3', ''), role: 'clear' };
+
+function compaction(status: ChatMessage['status'], id = '3'): ChatMessage {
+  const steps = status === 'done' ? [step('4', 'done', { name: 'compact' })] : [];
+  return { ...reply(id, '', status), toolCalls: steps };
+}
+
+const ACTS = [
+  { name: 'clear', unknown: CLEAR_UNKNOWN, refused: 'Not cleared', lost: CLEAR_LOST },
+  { name: 'compact', unknown: COMPACT_UNKNOWN, refused: 'Not compacted', lost: COMPACT_LOST },
+] as const;
+
+function routeOf(name: 'clear' | 'compact') {
+  return name === 'clear' ? server.clearChat : server.compactChat;
+}
+
+function failAct(name: 'clear' | 'compact', failure: Answer<never>) {
+  return name === 'clear' ? server.clearChat.answer(failure) : server.compactChat.answer(failure);
+}
+
+/** A loaded chat whose act got no answer. The read that looks for it is on its way. */
+async function openWithLostAct(name: 'clear' | 'compact', failure: Answer<never> = noConnection) {
+  const chat = await openLoaded('7', talk);
+  await chat[name]();
+  await failAct(name, failure);
+  return chat;
+}
+
+test('clears once', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  expect(server.clearChat.ask).toHaveBeenCalledExactlyOnceWith('7');
+  expect(chat.now).toMatchObject({ phase: 'sending', canSend: false, notice: undefined });
+  expect(chat.now.isActUnknown).toBe(false);
+  await server.clearChat.answer(ok(undefined));
+  await server.readChat.answer(ok([...talk, marker]));
+  await wait(60_000);
+  expect(server.clearChat.ask).toHaveBeenCalledTimes(1);
+  expect(server.compactChat.ask).not.toHaveBeenCalled();
+});
+
+test('compacts once', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.compact();
+  expect(server.compactChat.ask).toHaveBeenCalledExactlyOnceWith('7');
+  expect(chat.now).toMatchObject({ phase: 'sending', canSend: false, notice: undefined });
+  await server.compactChat.answer(ok('3'));
+  await wait(60_000);
+  expect(server.compactChat.ask).toHaveBeenCalledTimes(1);
+  expect(server.clearChat.ask).not.toHaveBeenCalled();
+});
+
+test.each(ACTS)('two presses, one request: $name', async ({ name }) => {
+  const chat = await openLoaded('7', talk);
+  await act(async () => {
+    chat.now[name]();
+    chat.now[name]();
+  });
+  await chat[name]();
+  expect(routeOf(name).ask).toHaveBeenCalledTimes(1);
+  expect(chat.now).toMatchObject({ phase: 'sending', notice: undefined });
+});
+
+test.each(ACTS)('no request while a reply runs: $name', async ({ name, refused: notDone }) => {
+  const chat = await openLoaded('7', [...talk, sent('3', 'Rice?'), reply('4', '', 'running')]);
+  await chat[name]();
+  const text = `${notDone}. This chat already has a reply running.`;
+  expect(chat.now).toMatchObject({ phase: 'running', notice: { text } });
+  await chat.stop();
+  await chat[name]();
+  expect(chat.now).toMatchObject({ phase: 'stopping', notice: { text } });
+  expect(routeOf(name).ask).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['clear', 'a new chat', 'Not cleared. This chat has nothing to clear.'],
+  ['clear', 'an empty chat', 'Not cleared. This chat has nothing to clear.'],
+  ['clear', 'a chat just cleared', 'Not cleared. This chat has nothing to clear.'],
+  ['compact', 'a new chat', 'Not compacted. This chat has nothing to compact.'],
+  ['compact', 'a chat just cleared', 'Not compacted. This chat has nothing to compact.'],
+] as const)('nothing to clear: %s, %s', async (name, place, text) => {
+  const messages = place === 'an empty chat' ? [] : [...talk, marker];
+  const chat = place === 'a new chat' ? openChat() : await openLoaded('7', messages);
+  await chat[name]();
+  expect(chat.now).toMatchObject({ phase: 'idle', notice: { text }, isActUnknown: false });
+  expect(routeOf(name).ask).not.toHaveBeenCalled();
+});
+
+test('a chat whose first reply has ended can be cleared before it is read again', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(ok('2'));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await chat.clear();
+  expect(server.clearChat.ask).toHaveBeenCalledExactlyOnceWith('9');
+});
+
+test.each(ACTS)('a chat that has not loaded is asked for nothing: $name', async ({ name }) => {
+  const chat = openChat('7');
+  await chat[name]();
+  await server.readChat.answer(noConnection);
+  await chat[name]();
+  expect(routeOf(name).ask).not.toHaveBeenCalled();
+  expect(chat.now.notice).toBeUndefined();
+});
+
+test('an act waits for the answer to a message', async () => {
+  const chat = await openLoaded('7', talk);
+  chat.type('Rice?');
+  await chat.send();
+  await chat.clear();
+  await chat.compact();
+  expect(server.clearChat.ask).not.toHaveBeenCalled();
+  expect(server.compactChat.ask).not.toHaveBeenCalled();
+});
+
+test('a cleared chat', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  await server.clearChat.answer(ok(undefined));
+  expect(chat.now).toMatchObject({ phase: 'idle', announcement: 'Chat cleared', sentCount: 1 });
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now.messages.map(({ role }) => role)).toEqual(['user', 'assistant', 'clear']);
+  expect(chat.now).toMatchObject({ announcement: 'Chat cleared', notice: undefined, text: '' });
+  expect(chat.now.figures?.holdsNothing).toBe(true);
+});
+
+test('a look at the tab during a clear leaves the answer to it', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  await hideAndShowPage();
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  expect(chat.now.phase).toBe('sending');
+  await server.clearChat.answer(ok(undefined));
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now.messages).toHaveLength(3);
+});
+
+test('a read on its way at the press does not end the act', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.readAgain();
+  await chat.compact();
+  await server.readChat.answer(ok(talk));
+  expect(chat.now.phase).toBe('sending');
+  await server.compactChat.answer(ok('3'));
+  // What that read would have shown is read once the compaction runs.
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  await server.readChat.answer(ok([...talk, compaction('running')]));
+  expect(chat.now.phase).toBe('running');
+});
+
+test('a clear done after the chat was left tells nothing at another chat', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  await server.clearChat.answer(ok(undefined));
+  expect(chat.now).toMatchObject({ chatKey: '8', announcement: '', sentCount: 0 });
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+});
+
+test('the same act twice is announced twice', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  await server.clearChat.answer(ok(undefined));
+  const later = [sent('4', 'Rice?'), reply('5', 'Fry it.', 'done')];
+  await server.readChat.answer(ok([...talk, marker, ...later]));
+  await chat.clear();
+  expect(chat.now.announcement).toBe('');
+  await server.clearChat.answer(ok(undefined));
+  expect(chat.now.announcement).toBe('Chat cleared');
+});
+
+test('a compaction is followed to its end', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.compact();
+  expect(chat.onChatListChanged).not.toHaveBeenCalled();
+  await server.compactChat.answer(ok('3'));
+  expect(chat.now).toMatchObject({ phase: 'running', announcement: 'Replying', sentCount: 1 });
+  expect(chat.now.messages.at(-1)).toMatchObject({ id: '3', status: 'running' });
+  expect(stream()).toMatchObject({ replyId: '3', after: 0 });
+  expect(chat.onChatListChanged).toHaveBeenCalledTimes(1);
+  emit((listener) => listener.onToolCall(step('4', 'done', { name: 'compact' })));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now).toMatchObject({ phase: 'idle', announcement: 'Chat compacted' });
+  await server.readChat.answer(ok([...talk, compaction('done')]));
+  expect(chat.now.announcement).toBe('Chat compacted');
+});
+
+test('a compaction whose end is found by a read says so', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.compact();
+  await server.compactChat.answer(ok('3'));
+  emit((listener) => listener.onConnection(false));
+  await server.readChat.answer(ok([...talk, compaction('done')]));
+  expect(chat.now).toMatchObject({ phase: 'idle', announcement: 'Chat compacted' });
+});
+
+test.each(['stopped', 'failed'] as const)('a compaction that ends as %s', async (status) => {
+  const chat = await openLoaded('7', talk);
+  await chat.compact();
+  await server.compactChat.answer(ok('3'));
+  emit((listener) => listener.onFinished({ status, saved: true }));
+  expect(chat.now.announcement).toBe('Reply stopped');
+});
+
+test('a reply that compacts by itself is no compaction', async () => {
+  const chat = await openLoaded('7', [...talk, sent('5', 'Rice?'), reply('6', '', 'running')]);
+  emit((listener) => listener.onToolCall(step('7', 'done', { name: 'compact' })));
+  emit((listener) => listener.onText('Fry it.'));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now.announcement).toBe('Reply finished');
+});
+
+test('a reply of steps alone is no compaction', async () => {
+  const chat = await openLoaded('7', [sent('5', 'Tidy up'), reply('6', '', 'running')]);
+  emit((listener) => listener.onToolCall(step('7', 'done')));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now.announcement).toBe('Reply finished');
+});
+
+test('a 202 after the chat was left', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.compact();
+  chat.goTo('8');
+  await server.readChat.answer(ok([sent('8', 'Hello'), reply('9', 'Hi.', 'done')]));
+  const { messages } = chat.now;
+  await server.compactChat.answer(ok('3'));
+  expect(chat.now).toMatchObject({ chatKey: '8', phase: 'idle', announcement: '', sentCount: 0 });
+  expect(chat.now.messages).toBe(messages);
+  expect(openStreams()).toHaveLength(0);
+  expect(chat.onChatListChanged).toHaveBeenCalledTimes(1);
+
+  chat.goTo('7');
+  await server.readChat.answer(ok([...talk, compaction('running')]));
+  expect(stream().replyId).toBe('3');
+  emit((listener) => listener.onToolCall(step('4', 'done', { name: 'compact' })));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  expect(chat.now.announcement).toBe('Chat compacted');
+});
+
+test('coming back finds the act still on its way', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.compact();
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.goTo('7');
+  expect(chat.now.phase).toBe('sending');
+  await chat.compact();
+  await server.compactChat.answer(ok('3'));
+  expect(stream().replyId).toBe('3');
+  expect(server.compactChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test('does not follow while another runs', async () => {
+  const chat = await openLoaded('7', [sent('1', 'Leeks?'), reply('2', '', 'running')]);
+  await chat.followReply('9');
+  expect(chat.now.messages).toHaveLength(2);
+  expect(stream().replyId).toBe('2');
+
+  chat.goTo('8');
+  await chat.followReply('9');
+  expect(chat.now).toMatchObject({ state: 'loading', messages: [], phase: 'idle' });
+  await server.readChat.answer(ok([]));
+  chat.type('Rice?');
+  await chat.send();
+  await chat.followReply('9');
+  expect(chat.now.phase).toBe('sending');
+  expect(openStreams()).toHaveLength(0);
+});
+
+test('a chat that was left follows no reply', async () => {
+  const chat = await openLoaded('7', talk);
+  const { followReply } = chat.now;
+  chat.goTo('8');
+  await press(() => followReply('9'));
+  expect(openStreams()).toHaveLength(0);
+});
+
+test('a reply is followed in a chat at rest', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.followReply('9');
+  expect(chat.now.phase).toBe('running');
+  expect(stream().replyId).toBe('9');
+});
+
+test('a refused clear puts the name back', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  await server.clearChat.answer(refused(429, 'Too many requests'));
+  expect(chat.now).toMatchObject({
+    phase: 'idle',
+    text: '/clear',
+    canSend: true,
+    isActUnknown: false,
+    notice: { text: 'Not cleared. Too many requests.' },
+  });
+  expect(createDrafts().read('7')).toEqual({ text: '/clear' });
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  expect(server.clearChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test('refused for the credit', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.compact();
+  await server.compactChat.answer(refused(402, CREDIT_USED_UP));
+  expect(chat.now).toMatchObject({
+    phase: 'idle',
+    text: '/compact',
+    notice: { text: `Not compacted. ${CREDIT_USED_UP}.` },
+  });
+  expect(chat.onChatListChanged).not.toHaveBeenCalled();
+});
+
+test('refused because a reply of another device runs, which is then shown', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.compact();
+  await server.compactChat.answer(refused(409, 'This chat already has a reply running'));
+  await server.readChat.answer(ok([...talk, sent('3', 'Rice?'), reply('4', 'Fry', 'running')]));
+  expect(stream().replyId).toBe('4');
+  expect(chat.now.notice).toEqual({
+    text: 'Not compacted. This chat already has a reply running.',
+  });
+});
+
+test('typed words stay after a refusal', async () => {
+  const chat = await openLoaded('7', talk);
+  chat.type('Rice?');
+  await chat.clear();
+  await server.clearChat.answer(refused(429, 'Too many requests'));
+  expect(chat.now).toMatchObject({
+    text: 'Rice?',
+    notice: { text: 'Not cleared. Too many requests.' },
+  });
+});
+
+test('words another tab wrote during the act stay', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  changeElsewhere('7', { text: 'Rice?' });
+  await server.clearChat.answer(refused(429, 'Too many requests'));
+  expect(chat.now).toMatchObject({
+    text: 'Rice?',
+    notice: { text: 'Not cleared. Too many requests.' },
+  });
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?' });
+});
+
+test('words written while the owner was at another chat stay', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  chat.goTo('8');
+  createDrafts().write('7', { text: 'Rice?' });
+  await server.clearChat.answer(refused(429, 'Too many requests'));
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?' });
+});
+
+test('the login ends at a clear', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  await server.clearChat.answer(loginEnded);
+  expect(chat.onLoginEnded).toHaveBeenCalledTimes(1);
+  expect(chat.now).toMatchObject({
+    phase: 'idle',
+    text: '/clear',
+    notice: undefined,
+    isActUnknown: false,
+  });
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test.each(['a refusal', 'an ended login'])(
+  '%s that comes at another chat only puts the name back',
+  async (what) => {
+    const chat = await openLoaded('7', talk);
+    await chat.compact();
+    chat.goTo('8');
+    await server.readChat.answer(ok([]));
+    const failure = what === 'a refusal' ? refused(402, CREDIT_USED_UP) : loginEnded;
+    await server.compactChat.answer(failure);
+    expect(chat.onLoginEnded).not.toHaveBeenCalled();
+    expect(chat.now).toMatchObject({ chatKey: '8', text: '', notice: undefined });
+    chat.goTo('7');
+    await server.readChat.answer(ok(talk));
+    expect(chat.now).toMatchObject({ text: '/compact', notice: undefined });
+  },
+);
+
+test.each(ACTS)('a chat found gone at its act was deleted: $name', async ({ name }) => {
+  const chat = await openLoaded('7', talk);
+  await chat[name]();
+  await failAct(name, refused(404, 'This chat does not exist'));
+  expect(chat.now).toMatchObject({
+    state: 'deleted',
+    text: '',
+    notice: undefined,
+    announcement: 'This chat was deleted.',
+  });
+  expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+});
+
+test.each([ok(undefined), noConnection, refused(429, 'Too many requests')])(
+  'an act answered after its chat was deleted here changes nothing: %j',
+  async (answer) => {
+    const chat = await openLoaded('7', talk);
+    await chat.clear();
+    await chat.dropDeletedChat('7');
+    await server.clearChat.answer(answer);
+    await wait(60_000);
+    expect(chat.now).toMatchObject({ state: 'deleted', text: '', notice: undefined });
+    expect(chat.now.isActUnknown).toBe(false);
+    expect(localStorage.getItem('gengar.draft.7')).toBeNull();
+    expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(
+  ACTS.flatMap((each) =>
+    [refused(502, 'Bad gateway'), refused(200, 'The server answered 200')].map((failure) => ({
+      ...each,
+      failure,
+    })),
+  ),
+)(
+  'a 502 is looked up, not told as refused: $name, $failure',
+  async ({ name, unknown, failure }) => {
+    const chat = await openWithLostAct(name, failure);
+    expect(chat.now).toMatchObject({
+      phase: 'idle',
+      text: '',
+      isActUnknown: true,
+      notice: { text: unknown },
+    });
+    expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+    chat.type('Rice?');
+    expect(chat.now).toMatchObject({ text: 'Rice?', canSend: false, notice: { text: unknown } });
+    await chat.send();
+    await chat.clear();
+    await chat.compact();
+    expect(server.sendMessage.ask).not.toHaveBeenCalled();
+    expect(server.clearChat.ask.mock.calls.length + server.compactChat.ask.mock.calls.length).toBe(
+      1,
+    );
+
+    // Neither a read without an answer nor an ended login decides anything.
+    await server.readChat.answer(noConnection);
+    await wait(3_000);
+    await server.readChat.answer(loginEnded);
+    expect(chat.onLoginEnded).toHaveBeenCalledTimes(1);
+    await wait(3_000);
+    expect(chat.now).toMatchObject({ canSend: false, notice: { text: unknown } });
+    await server.readChat.answer(ok(talk));
+    expect(chat.now).toMatchObject({ canSend: true, isActUnknown: false });
+  },
+);
+
+test('a lost clear, the tab hidden and shown', async () => {
+  const chat = await openWithLostAct('clear');
+  await server.readChat.answer(noConnection);
+  await hideAndShowPage();
+  expect(chat.now.notice).toEqual({ text: CLEAR_UNKNOWN });
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now).toMatchObject({
+    announcement: 'Chat cleared',
+    notice: undefined,
+    isActUnknown: false,
+    text: '',
+    sentCount: 1,
+  });
+  expect(chat.onChatListChanged).not.toHaveBeenCalled();
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  expect(server.clearChat.ask).toHaveBeenCalledTimes(1);
+});
+
+test.each(['before the answer was lost', 'after it'])(
+  'a lost clear, another chat and back: left %s',
+  async (left) => {
+    const chat = await openLoaded('7', talk);
+    await chat.clear();
+    if (left === 'after it') {
+      await server.clearChat.answer(noConnection);
+      await server.readChat.answer(noConnection);
+    }
+    chat.goTo('8');
+    await server.readChat.answer(ok(talk));
+    if (left !== 'after it') await server.clearChat.answer(noConnection);
+    expect(chat.now).toMatchObject({ isActUnknown: false, notice: undefined });
+    await wait(60_000);
+    chat.goTo('7');
+    expect(chat.now).toMatchObject({ isActUnknown: true, notice: { text: CLEAR_UNKNOWN } });
+    // A chat that does not load is otherwise read only when asked.
+    await server.readChat.answer(noConnection);
+    expect(chat.now).toMatchObject({ state: 'failed', notice: { text: CLEAR_UNKNOWN } });
+    await wait(3_000);
+    await server.readChat.answer(ok([...talk, marker]));
+    expect(chat.now).toMatchObject({
+      state: 'loaded',
+      announcement: 'Chat cleared',
+      notice: undefined,
+      isActUnknown: false,
+    });
+    expect(server.clearChat.ask).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a chat found gone while its act is unknown leaves nothing to look for', async () => {
+  const chat = await openWithLostAct('clear');
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now).toMatchObject({ state: 'deleted', notice: undefined, isActUnknown: false });
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(2);
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  chat.goTo('7');
+  expect(chat.now).toMatchObject({ notice: undefined, isActUnknown: false });
+});
+
+test('a chat deleted before the later look is not looked at', async () => {
+  const chat = await openWithLostAct('clear');
+  await server.readChat.answer(ok(talk));
+  await chat.dropDeletedChat('7');
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('found cleared under a later message from another device', async () => {
+  const chat = await openWithLostAct('clear');
+  const later = [sent('4', 'Rice?'), reply('5', 'Fry', 'running')];
+  await server.readChat.answer(ok([...talk, marker, ...later]));
+  expect(chat.now).toMatchObject({
+    phase: 'running',
+    announcement: 'Chat cleared',
+    notice: undefined,
+    text: '',
+  });
+});
+
+test('a clear from before the press is not the one looked for', async () => {
+  const chat = await openLoaded('7', [marker, ...talk]);
+  await chat.clear();
+  await server.clearChat.answer(noConnection);
+  await server.readChat.answer(ok([marker, ...talk]));
+  expect(chat.now.notice).toEqual({ text: CLEAR_LOST });
+});
+
+test("another device's reply is not the compaction", async () => {
+  const chat = await openWithLostAct('compact');
+  await server.readChat.answer(ok([...talk, sent('3', 'Rice?'), reply('4', '', 'running')]));
+  expect(stream().replyId).toBe('4');
+  expect(chat.now).toMatchObject({ phase: 'running', notice: { text: COMPACT_LOST } });
+});
+
+test.each(['here, and answered', 'here, without an answer yet', 'on another device'])(
+  'a reply to a command allowed %s is not the compaction',
+  async (where) => {
+    const chat = await openLoaded('7', chatWith(explained('5')));
+    await chat.compact();
+    await server.compactChat.answer(noConnection);
+    if (where !== 'on another device') await chat.decide('5', 'allow');
+    if (where === 'here, and answered') {
+      await server.decideCommand.answer(ok('6'));
+      // The look for the act gave way to the read after the decision.
+      await server.readChat.answer(noConnection);
+    }
+    const allowed = chatWith(explained('5', 'allowed'));
+    await server.readChat.answer(ok([...allowed, reply('6', '', 'running')]));
+    expect(chat.now).toMatchObject({
+      phase: 'running',
+      text: '/compact',
+      notice: { text: COMPACT_LOST },
+    });
+  },
+);
+
+test('a command of a later reply, allowed, is not taken for the compaction', async () => {
+  const chat = await openWithLostAct('compact');
+  const later = (status: ChatMessage['status'], command: Command) => [
+    ...talk,
+    sent('3', 'Rice?'),
+    { ...reply('4', 'I remove it.', status), commands: [command] },
+  ];
+  await server.readChat.answer(ok(later('running', explained('5'))));
+  const notDone = { text: '/compact', notice: { text: COMPACT_LOST } };
+  expect(chat.now).toMatchObject({ phase: 'running', ...notDone });
+
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  // Before the read of that end has answered.
+  await chat.decide('5', 'allow');
+  await server.decideCommand.answer(ok('6'));
+  const allowed = later('done', explained('5', 'allowed'));
+  // The read of the end counts no more, as the one after the decision took its place.
+  await server.readChat.answer(noConnection);
+  await server.readChat.answer(ok([...allowed, reply('6', '', 'running')]));
+  expect(chat.now).toMatchObject({ phase: 'running', ...notDone });
+});
+
+test('a compaction is found by its step also when a command was allowed since', async () => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.compact();
+  await server.compactChat.answer(noConnection);
+  const allowed = chatWith(explained('5', 'used'));
+  await server.readChat.answer(ok([...allowed, compaction('done'), reply('6', '', 'running')]));
+  expect(chat.now).toMatchObject({ notice: undefined, announcement: 'Chat compacted' });
+});
+
+test.each([
+  ['/compact', ''],
+  ['Rice?', 'Rice?'],
+])('told as not compacted, a compaction that ends as done corrects it: %j', async (typed, left) => {
+  const chat = await openLoaded('7', chatWith(explained('5')));
+  await chat.compact();
+  await server.compactChat.answer(noConnection);
+  const allowed = [...chatWith(explained('5', 'used')), reply('6', 'Removed.', 'done')];
+  await server.readChat.answer(ok([...allowed, compaction('running', '7')]));
+  expect(chat.now).toMatchObject({ text: '/compact', notice: { text: COMPACT_LOST } });
+  if (typed !== '/compact') chat.type(typed);
+  await wait(3_000);
+  await server.readChat.answer(ok([...allowed, compaction('running', '7')]));
+  emit((listener) => listener.onFinished({ status: 'done', saved: true }));
+  await server.readChat.answer(ok([...allowed, compaction('done', '7')]));
+  expect(chat.now).toMatchObject({ text: left, notice: undefined, announcement: 'Chat compacted' });
+});
+
+test('a lost compaction found running is followed', async () => {
+  // No command was allowed since the press, so the reply that runs is the compaction.
+  const waiting = chatWith(explained('5', 'used'), explained('6'));
+  const chat = await openLoaded('7', waiting);
+  await chat.compact();
+  await server.compactChat.answer(noConnection);
+  await server.readChat.answer(ok([...waiting, compaction('running')]));
+  expect(chat.now).toMatchObject({
+    phase: 'running',
+    announcement: 'Replying',
+    notice: undefined,
+    isActUnknown: false,
+    text: '',
+    sentCount: 1,
+  });
+  expect(stream().replyId).toBe('3');
+  expect(chat.onChatListChanged).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['done', 'Chat compacted'],
+  ['failed', 'Reply stopped'],
+  ['stopped', 'Reply stopped'],
+] as const)('a lost compaction found ended as %s', async (status, announcement) => {
+  const chat = await openWithLostAct('compact');
+  const later = [sent('5', 'Rice?'), reply('6', 'Fry it.', 'done')];
+  await server.readChat.answer(ok([...talk, compaction(status), ...later]));
+  expect(chat.now).toMatchObject({ announcement, notice: undefined, text: '', phase: 'idle' });
+  expect(chat.onChatListChanged).toHaveBeenCalledTimes(1);
+});
+
+test('an ended reply to a command allowed elsewhere is not the compaction', async () => {
+  const chat = await openWithLostAct('compact');
+  await server.readChat.answer(ok([...talk, reply('3', 'Removed.', 'done')]));
+  expect(chat.now.notice).toEqual({ text: COMPACT_LOST });
+});
+
+test.each(
+  ACTS.flatMap((each) => [
+    { ...each, failure: noConnection, text: each.lost },
+    { ...each, failure: refused(200, 'The server answered 200'), text: each.lost },
+    {
+      ...each,
+      failure: refused(503, 'The server is shutting down'),
+      text: `${each.refused}. The server is shutting down. Press Send to try again.`,
+    },
+  ]),
+)('found not done: $name, $failure', async ({ name, failure, text }) => {
+  const chat = await openWithLostAct(name, failure);
+  await server.readChat.answer(ok(talk));
+  expect(chat.now).toMatchObject({
+    phase: 'idle',
+    text: `/${name}`,
+    canSend: true,
+    isActUnknown: false,
+    notice: { text },
+  });
+  await wait(3_000);
+  await server.readChat.answer(ok(talk));
+  expect(chat.now).toMatchObject({ text: `/${name}`, notice: { text } });
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  expect(routeOf(name).ask).toHaveBeenCalledTimes(1);
+});
+
+test('found not done with other words in the box, which Send would send', async () => {
+  const chat = await openWithLostAct('clear', refused(503, 'The server is shutting down'));
+  chat.type('Rice?');
+  await server.readChat.answer(ok(talk));
+  expect(chat.now).toMatchObject({
+    text: 'Rice?',
+    notice: { text: 'Not cleared. The server is shutting down.' },
+  });
+});
+
+test('a clear that lands after the first read', async () => {
+  const chat = await openWithLostAct('clear');
+  await server.readChat.answer(ok(talk));
+  expect(chat.now).toMatchObject({ text: '/clear', notice: { text: CLEAR_LOST } });
+  // A look meanwhile does not take the place of the later read.
+  await wait(1_000);
+  await hideAndShowPage();
+  await server.readChat.answer(ok(talk));
+  await wait(1_999);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+  await wait(1);
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now).toMatchObject({ text: '', notice: undefined, announcement: 'Chat cleared' });
+  await wait(60_000);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(4);
+});
+
+test('a clear made elsewhere after the last look is not the one looked for', async () => {
+  const chat = await openWithLostAct('clear');
+  await server.readChat.answer(ok(talk));
+  await wait(3_000);
+  await server.readChat.answer(ok(talk));
+  await hideAndShowPage();
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now).toMatchObject({ announcement: '', text: '/clear' });
+});
+
+test('a compaction that lands after the first read', async () => {
+  const chat = await openWithLostAct('compact');
+  await server.readChat.answer(ok(talk));
+  await wait(3_000);
+  await server.readChat.answer(ok([...talk, compaction('running')]));
+  expect(chat.now).toMatchObject({ text: '', notice: undefined, phase: 'running' });
+});
+
+test.each([
+  ['/clear', ''],
+  ['/clear the table', '/clear the table'],
+  ['Rice?', 'Rice?'],
+])(
+  "found done later, the command's name goes from the box and other words stay: %j",
+  async (typed, left) => {
+    const chat = await openWithLostAct('clear');
+    await server.readChat.answer(ok(talk));
+    if (typed !== '/clear') chat.type(typed);
+    await wait(3_000);
+    await server.readChat.answer(ok([...talk, marker]));
+    expect(chat.now).toMatchObject({ text: left, notice: undefined });
+    expect(createDrafts().read('7')).toEqual({ text: left });
+  },
+);
+
+test('found done later, what another tab wrote meanwhile stays', async () => {
+  const chat = await openWithLostAct('clear');
+  await server.readChat.answer(ok(talk));
+  createDrafts().write('7', { text: 'Rice?' });
+  await wait(3_000);
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now).toMatchObject({ text: 'Rice?', notice: undefined });
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?' });
+});
+
+test('found done later, the notice of something else stays', async () => {
+  const chat = await openWithLostAct('clear');
+  await server.readChat.answer(ok(talk));
+  chat.type('Rice?');
+  await chat.send();
+  await server.sendMessage.answer(refused(402, 'The credit is used up'));
+  await wait(3_000);
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now).toMatchObject({
+    text: 'Rice?',
+    notice: { text: 'Not sent. The credit is used up. Your message is still here.' },
+  });
+});
+
+test.each([1_000, 60_000])(
+  'found not done, left and back after %d ms, a clear that landed takes the name along',
+  async (away) => {
+    const chat = await openWithLostAct('clear');
+    await server.readChat.answer(ok(talk));
+    chat.goTo('8');
+    await server.readChat.answer(ok([]));
+    await wait(away);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(3);
+    chat.goTo('7');
+    expect(chat.now.text).toBe('/clear');
+    await server.readChat.answer(ok([...talk, marker]));
+    expect(chat.now).toMatchObject({ text: '', notice: undefined });
+    await wait(60_000);
+    expect(server.readChat.ask).toHaveBeenCalledTimes(4);
+  },
+);
+
+test('left before the later read, coming back makes it', async () => {
+  const chat = await openWithLostAct('clear');
+  await server.readChat.answer(ok(talk));
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  await wait(1_000);
+  chat.goTo('7');
+  await server.readChat.answer(ok(talk));
+  await wait(2_000);
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now).toMatchObject({ text: '', announcement: 'Chat cleared' });
+});
+
+test('pressed again while the first compaction runs, that one is found', async () => {
+  const chat = await openWithLostAct('compact');
+  await server.readChat.answer(ok(talk));
+  chat.type('');
+  await chat.compact();
+  expect(server.compactChat.ask).toHaveBeenCalledTimes(2);
+  await server.compactChat.answer(refused(409, 'This chat already has a reply running'));
+  await server.readChat.answer(ok([...talk, compaction('running')]));
+  expect(chat.now).toMatchObject({ phase: 'running', notice: undefined, text: '' });
+});
+
+test('a refused compaction is not ended by a clear lost before it', async () => {
+  const chat = await openWithLostAct('clear');
+  await server.readChat.answer(ok(talk));
+  chat.type('');
+  await chat.compact();
+  await server.compactChat.answer(refused(409, 'This chat has nothing to compact'));
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now).toMatchObject({
+    text: '/compact',
+    notice: { text: 'Not compacted. This chat has nothing to compact.' },
+  });
+});
+
+// Over a longer time
+
+/** Goes through the steps, and after each one counts what was asked for. */
+async function atMostOneRequestForEachPress(
+  chat: Chat,
+  name: 'clear' | 'compact',
+  steps: [string, () => unknown][],
+) {
+  let presses = 0;
+  for (const [what, happen] of steps) {
+    if (what === 'press') presses += 1;
+    await happen();
+    const { length } = routeOf(name).ask.mock.calls;
+    expect(length, `at most one request for each press, and none by itself: ${what}`).toBe(presses);
+  }
+  expect(chat.now.isActUnknown).toBe(false);
+}
+
+test('a clear over lost reads and a stay elsewhere', async () => {
+  const chat = await openLoaded('7', talk);
+  const unknown = () =>
+    expect(chat.now).toMatchObject({ isActUnknown: true, notice: { text: CLEAR_UNKNOWN } });
+  await atMostOneRequestForEachPress(chat, 'clear', [
+    ['press', () => chat.clear()],
+    ['answer lost', () => server.clearChat.answer(noConnection)],
+    ['first read lost', () => server.readChat.answer(noConnection)],
+    ['wait', () => wait(3_000)],
+    ['second read lost', () => server.readChat.answer(refused(502, 'Bad gateway'))],
+    ['wait', () => wait(3_000)],
+    ['third read lost', () => server.readChat.answer(noConnection)],
+    ['still unknown', unknown],
+    ['leave', () => chat.goTo('8')],
+    ['the other chat', () => server.readChat.answer(ok([]))],
+    ['a long stay', () => wait(600_000)],
+    ['back', () => chat.goTo('7')],
+    ['still unknown', unknown],
+    ['read', () => server.readChat.answer(ok(talk))],
+    [
+      'told',
+      () => expect(chat.now).toMatchObject({ text: '/clear', notice: { text: CLEAR_LOST } }),
+    ],
+    ['wait', () => wait(3_000)],
+    ['later read', () => server.readChat.answer(ok(talk))],
+    ['a long wait', () => wait(600_000)],
+    ['press', () => chat.clear()],
+    ['answer', () => server.clearChat.answer(ok(undefined))],
+    ['read', () => server.readChat.answer(ok([...talk, marker]))],
+  ]);
+  expect(chat.now).toMatchObject({ announcement: 'Chat cleared', notice: undefined });
+});
+
+test.each(['running', 'done'] as const)(
+  'a compaction over a lost answer: %s when it is found',
+  async (status) => {
+    const chat = await openLoaded('7', talk);
+    await atMostOneRequestForEachPress(chat, 'compact', [
+      ['press', () => chat.compact()],
+      ['answer lost', () => server.compactChat.answer(noConnection)],
+      ['first read lost', () => server.readChat.answer(noConnection)],
+      ['wait', () => wait(3_000)],
+      ['second read lost', () => server.readChat.answer(noConnection)],
+      ['wait', () => wait(3_000)],
+      ['third read lost', () => server.readChat.answer(noConnection)],
+      ['leave', () => chat.goTo('8')],
+      ['the other chat', () => server.readChat.answer(ok([]))],
+      ['a long stay', () => wait(600_000)],
+      ['back', () => chat.goTo('7')],
+      ['read', () => server.readChat.answer(ok([...talk, compaction(status)]))],
+      ['a long wait', () => wait(600_000)],
+    ]);
+    expect(chat.now).toMatchObject({ notice: undefined, text: '' });
+    expect(chat.now.phase).toBe(status === 'running' ? 'running' : 'idle');
+  },
+);
+
+// Messages with files
+
+function file(id: string, name = `leeks-${id}.png`): SentFile {
+  return { id, name, mediaType: 'image/png', sizeBytes: 2_100 };
+}
+
+const five = file('5');
+const six = file('6');
+
+/** The rows of the box for these files, which are there. */
+function rows(...files: SentFile[]) {
+  return files.map((each) => ({ key: each.id, name: each.name, state: 'there', file: each }));
+}
+
+/** Chat 7 with this message in its box, whose files are there. */
+async function openWithDraft(draft: Draft, messages: ChatMessage[] = []) {
+  createDrafts().write('7', draft);
+  return openLoaded('7', messages);
+}
+
+/** The text, the sendId and the files' ids of each request, in the order they were sent. */
+function messagesAsked() {
+  return server.sendMessage.ask.mock.calls.map(([, text, sendId, , files]) => {
+    const ids = (files as SentFile[]).map(({ id }) => id);
+    return [text, sendId, ids];
+  });
+}
+
+test('a message goes with its files', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [six, five] });
+  expect(chat.now).toMatchObject({ canSend: true, files: rows(six, five) });
+  await chat.send();
+  expect(server.sendMessage.ask).toHaveBeenCalledExactlyOnceWith('7', 'Leeks?', 'send-1', SONNET, [
+    expect.objectContaining({ id: '6', name: 'leeks-6.png' }),
+    expect.objectContaining({ id: '5', name: 'leeks-5.png' }),
+  ]);
+  // The box is empty, and what may not have arrived is still kept.
+  expect(chat.now).toMatchObject({ phase: 'sending', text: '', files: [] });
+  const kept = { text: 'Leeks?', files: [six, five], sendId: 'send-1', choice: SONNET };
+  expect(createDrafts().read('7')).toEqual(kept);
+
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.now).toMatchObject({ phase: 'running', text: '', files: [] });
+  expect(storedDraft('7')).toBeNull();
+});
+
+test.each(['', ' \n '])('files alone go with an empty text: "%s"', async (text) => {
+  const chat = await openWithDraft({ text, files: [five] });
+  expect(chat.now.canSend).toBe(true);
+  await chat.send(OPUS);
+  expect(messagesAsked()).toEqual([['', 'send-1', ['5']]]);
+  expect(shown(chat)).toEqual(['', '']);
+  expect(chat.now).toMatchObject({ files: [], retryChoice: undefined });
+  await server.sendMessage.answer(noConnection);
+  expect(chat.now).toMatchObject({ text, files: rows(five), retryChoice: OPUS });
+
+  // The blanks change nothing of what goes.
+  chat.type('  ');
+  await chat.send();
+  expect(messagesAsked()[1]).toEqual(['', 'send-1', ['5']]);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test('blanks without a file are not sent', async () => {
+  const chat = await openWithDraft({ text: '  ' });
+  expect(chat.now.canSend).toBe(false);
+  await chat.send();
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+});
+
+test('six files are not sent', async () => {
+  const files = ['1', '2', '3', '4', '5', '6'].map((id) => file(id));
+  const chat = await openWithDraft({ text: 'Leeks?', files });
+  expect(chat.now.canSend).toBe(false);
+  await chat.send();
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+
+  changeElsewhere('7', { text: 'Leeks?', files: files.slice(1) });
+  expect(chat.now.canSend).toBe(true);
+});
+
+test('a sent message shows its files by id', async () => {
+  // The last two are the same as numbers of JavaScript.
+  const inOrder = ['9', '10', '900000000000000001', '900000000000000002'].map((id) => file(id));
+  const chat = await openWithDraft({ text: 'Leeks?', files: inOrder.toReversed() });
+  await chat.send();
+  expect(chat.now.messages[0]).toMatchObject({ role: 'user', files: inOrder });
+  expect(chat.now.messages[1]?.files).toEqual([]);
+
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.now.messages[0]?.files).toEqual(inOrder);
+  await chat.readAgain();
+  const stored = { ...sent('1', 'Leeks?', 'send-1'), files: inOrder };
+  await server.readChat.answer(ok([stored, reply('2', 'Soup.', 'done')]));
+  expect(chat.now.messages[0]).toMatchObject({ id: '1', files: inOrder });
+});
+
+test('a message that was not sent brings its files back', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [six, five] });
+  await chat.send();
+  await server.sendMessage.answer(refused(400, 'Refused'));
+  expect(chat.now).toMatchObject({ messages: [], text: 'Leeks?', files: rows(six, five) });
+  expect(chat.now).toMatchObject({ canSend: true, phase: 'idle' });
+  expect(chat.now.takenBack[0]?.files).toEqual([five, six]);
+  const kept = { text: 'Leeks?', files: [six, five], sendId: 'send-1' };
+  expect(createDrafts().read('7')).toEqual(kept);
+});
+
+test('a second try carries the same ids', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [six, five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([]));
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([]));
+  chat.unmount();
+  const reopened = await openLoaded('7');
+  await reopened.send();
+  const message = ['Leeks?', 'send-1', ['6', '5']];
+  expect(messagesAsked()).toEqual([message, message, message]);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test('typing keeps the files', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  chat.type('Rice?');
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: rows(five) });
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  chat.type('');
+  expect(createDrafts().read('7')).toEqual({ text: '', files: [five] });
+
+  chat.type('Leeks?');
+  await chat.send();
+  expect(messagesAsked()).toEqual([
+    ['Leeks?', 'send-1', ['5']],
+    ['Rice?', 'send-2', ['5']],
+    ['Leeks?', 'send-1', ['5']],
+  ]);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test('the same words with another file are a new message', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  changeElsewhere('7', { text: 'Leeks?', files: [six] });
+  expect(chat.now).toMatchObject({ files: rows(six), notice: undefined });
+  // The same words were tried with other files, so each send reads the chat first.
+  async function sendAfterRead() {
+    await server.readChat.answer(ok([]));
+    await chat.send();
+    await server.readChat.answer(ok([]));
+  }
+  await sendAfterRead();
+  await server.sendMessage.answer(noConnection);
+  changeElsewhere('7', { text: 'Leeks?' });
+  await sendAfterRead();
+  await server.sendMessage.answer(noConnection);
+  changeElsewhere('7', { text: 'Leeks?', files: [five] });
+  await sendAfterRead();
+  expect(messagesAsked()).toEqual([
+    ['Leeks?', 'send-1', ['5']],
+    ['Leeks?', 'send-2', ['6']],
+    ['Leeks?', 'send-3', []],
+    ['Leeks?', 'send-1', ['5']],
+  ]);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test('a file changed in another tab without a word is not sent before it is shown', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five] });
+  createDrafts().write('7', { text: 'Leeks?', files: [six] });
+  await chat.send();
+  expect(server.sendMessage.ask).not.toHaveBeenCalled();
+  expect(chat.now.files).toMatchObject(rows(six));
+});
+
+test('files of its own are sent although another tab keeps others for the same words', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five] });
+  const [oldValue, newValue] = [[], [six]].map((files) =>
+    JSON.stringify({ text: 'Leeks?', files }),
+  );
+  createDrafts().write('7', { text: 'Leeks?', files: [six] });
+  act(() => {
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'gengar.draft.7', oldValue, newValue }),
+    );
+  });
+  expect(chat.now.files).toMatchObject(rows(five));
+  await chat.send();
+  expect(messagesAsked()).toEqual([['Leeks?', 'send-1', ['5']]]);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test('files alone that another tab changed during a send are kept with the message', async () => {
+  const chat = await openWithDraft({ text: '', files: [five] });
+  await chat.send();
+  createDrafts().write('7', { text: '', files: [six] });
+  await server.sendMessage.answer(refused(503, 'The server is shutting down'));
+  // File 5 stood in this box first.
+  expect(chat.now.files).toMatchObject(rows(five, six));
+  expect(createDrafts().read('7').parts).toEqual([
+    { text: '', files: [six] },
+    { text: '', files: [five], sendId: 'send-1', choice: SONNET },
+  ]);
+});
+
+test('files alone of another tab are taken over after an accepted message', async () => {
+  const chat = await openWithDraft({ text: '', files: [five] });
+  await chat.send();
+  changeElsewhere('7', { text: '', files: [six] });
+  await server.sendMessage.answer(ok('2'));
+  expect(chat.now).toMatchObject({ phase: 'running', files: rows(six) });
+});
+
+test('the first message goes with its files and takes them out of the new chat', async () => {
+  createDrafts().write('new', { text: '', files: [five] });
+  const chat = openChat();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  expect(createDrafts().read('new')).toMatchObject({ files: [five], chatId: '9' });
+  const tried = { text: '', sendId: 'send-1', choice: SONNET, files: [five] };
+  expect(createDrafts().textsTriedIn('9')).toEqual([tried]);
+  await server.sendMessage.answer(ok('2'));
+  expect(storedDraft('new')).toBeNull();
+  expect(storedDraft('9')).toBeNull();
+  expect(chat.now).toMatchObject({ state: 'loaded', files: [] });
+});
+
+test('a first message refused keeps its files as the same message on a page made anew', async () => {
+  createDrafts().write('new', { text: 'Leeks?', files: [five] });
+  const chat = openChat();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(refused(402, 'The credit is used up'));
+  chat.type('Rice?');
+  chat.unmount();
+  const reopened = openChat();
+  reopened.type('Leeks?');
+  await reopened.send(OPUS);
+  expect(messagesAsked()[1]).toEqual(['Leeks?', 'send-1', ['5']]);
+  expect(server.sendMessage.ask.mock.lastCall?.[3]).toEqual(OPUS);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test.each(['none', 'files alone', 'words and files'])(
+  'files alone wait in the chat that a lost first message made, beside what it keeps: %s',
+  async (keeps) => {
+    createDrafts().write('new', { text: '', files: [five], chatId: '9' });
+    if (keeps === 'files alone') createDrafts().write('9', { text: '', files: [six] });
+    if (keeps === 'words and files') createDrafts().write('9', { text: 'Pie?', files: [six] });
+    const chat = openChat();
+    await server.readChat.answer(ok(lostMessage));
+    const files = keeps === 'none' ? [five] : [six, five];
+    const text = keeps === 'words and files' ? 'Pie?' : '';
+    expect(chat.now).toMatchObject({ state: 'loaded', text });
+    // File 5 stood in this box first.
+    expect(chat.now.files).toMatchObject(keeps === 'none' ? rows(five) : rows(five, six));
+    expect(createDrafts().read('9')).toMatchObject({ text, files });
+    expect(storedDraft('new')).toBeNull();
+  },
+);
+
+test.each(['Leeks?', ''])('a made chat that is gone leaves words and files: "%s"', async (text) => {
+  createDrafts().write('new', { text, files: [five] });
+  const chat = openChat();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  await server.sendMessage.answer(gone);
+  expect(chat.now).toMatchObject({ state: 'new', text, files: rows(five), canSend: true });
+  expect(createDrafts().read('new')).toEqual({ text, files: [five] });
+
+  // In a new chat it is a new message.
+  await chat.send();
+  await server.createChat.answer(ok('10'));
+  expect(messagesAsked()[1]).toEqual([text, 'send-2', ['5']]);
+  await server.sendMessage.answer(ok('2'));
+});
+
+test.each(ACTS)('a command leaves the files in the draft: $name', async ({ name }) => {
+  const chat = await openWithDraft({ text: '', files: [five] }, talk);
+  await chat[name]();
+  await failAct(name, noConnection);
+  await server.readChat.answer(ok(talk));
+  expect(chat.now).toMatchObject({ text: `/${name}`, files: rows(five) });
+  expect(createDrafts().read('7')).toEqual({ text: `/${name}`, files: [five] });
+
+  await chat.readAgain();
+  const done = name === 'clear' ? marker : compaction('done');
+  await server.readChat.answer(ok([...talk, done]));
+  expect(chat.now).toMatchObject({ text: '', files: rows(five) });
+  expect(createDrafts().read('7')).toEqual({ text: '', files: [five] });
+});
+
+test('a command put over files that were tried leaves them the same message', async () => {
+  const chat = await openWithDraft({ text: '', files: [five], sendId: 'send-0' }, talk);
+  await chat.clear();
+  await failAct('clear', noConnection);
+  await server.readChat.answer(ok(talk));
+  expect(createDrafts().read('7')).toEqual({ text: '/clear', files: [five] });
+  await chat.readAgain();
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(createDrafts().read('7')).toEqual({ text: '', files: [five], sendId: 'send-0' });
+});
+
+test('a file that another tab adds beside a command stays when the command goes', async () => {
+  const chat = await openWithDraft({ text: '', files: [five] }, talk);
+  await chat.clear();
+  await failAct('clear', noConnection);
+  await server.readChat.answer(ok(talk));
+  createDrafts().write('7', { text: '/clear', files: [five, six] });
+  await chat.readAgain();
+  await server.readChat.answer(ok([...talk, marker]));
+  expect(chat.now).toMatchObject({ text: '', files: rows(five, six) });
+});
+
+test('a command stays out of the box when another tab has put a file there', async () => {
+  const chat = await openLoaded('7', talk);
+  await chat.clear();
+  createDrafts().write('7', { text: '', files: [five] });
+  await failAct('clear', refused(409, 'This chat already has a reply running'));
+  expect(createDrafts().read('7')).toEqual({ text: '', files: [five] });
+});
+
+test('files alone refused with a 409 say why', async () => {
+  const chat = await openWithDraft({ text: '', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(refused(409, 'The PDF files are too large'));
+  await server.readChat.answer(ok([]));
+  expect(chat.now).toMatchObject({ phase: 'idle', files: rows(five), messages: [] });
+  expect(chat.now.notice?.text).toBe(
+    'Not sent. The PDF files are too large. Your message is still here.',
+  );
+});
+
+test('a notice stays with the files that are left when a part had arrived', async () => {
+  const parts = [
+    { text: 'Rice?', sendId: 'send-0' },
+    { text: '', files: [five] },
+  ];
+  const chat = await openWithDraft({ text: 'Rice?', files: [five], parts });
+  await chat.send();
+  await server.readChat.answer(noConnection);
+  expect(chat.now.notice?.text).toBe(NO_CONNECTION_NOTICE);
+  await server.readChat.answer(ok([sent('1', 'Rice?', 'send-0'), reply('2', 'Hot.', 'done')]));
+  expect(chat.now).toMatchObject({ text: '', files: rows(five) });
+  expect(chat.now.notice?.text).toBe(NO_CONNECTION_NOTICE);
+});
+
+test('a chat that is gone takes files alone with it and says so', async () => {
+  const chat = await openWithDraft({ text: '', files: [five] });
+  await chat.readAgain();
+  await server.readChat.answer(gone);
+  expect(chat.now).toMatchObject({ state: 'deleted', isTextGone: true, files: [] });
+  expect(storedDraft('7')).toBeNull();
+});
+
+test('files alone emptied in another tab are missed when the chat is gone', async () => {
+  const chat = await openWithDraft({ text: '', files: [five] });
+  changeElsewhere('7', { text: '' });
+  expect(chat.now.files).toEqual([]);
+  await server.readChat.answer(gone);
+  expect(chat.now).toMatchObject({ state: 'deleted', isTextGone: true });
+});
+
+test('files stand in the box while an act is on its way', async () => {
+  const chat = await openWithDraft({ text: 'Rice?', files: [five] }, talk);
+  await chat.clear();
+  expect(chat.now).toMatchObject({ phase: 'sending', text: 'Rice?', files: rows(five) });
+  await server.clearChat.answer(ok(undefined));
+  expect(chat.now).toMatchObject({ phase: 'idle', files: rows(five) });
+});
+
+test.each(['before its chat is made', 'after its chat was made'])(
+  'an accepted first message leaves files alone that another tab chose: %s',
+  async (when) => {
+    createDrafts().write('new', { text: '', files: [five] });
+    const chat = openChat();
+    await chat.send();
+    const other = { text: '', files: [six] };
+    if (when === 'before its chat is made') createDrafts().write('new', other);
+    await server.createChat.answer(ok('9'));
+    if (when === 'after its chat was made') createDrafts().write('new', other);
+    await server.sendMessage.answer(ok('2'));
+    expect(chat.now).toMatchObject({ state: 'loaded', files: [] });
+    expect(createDrafts().read('new')).toEqual(other);
+  },
+);
+
+test('a first message refused in another tab keeps its files with the choice of the try here', async () => {
+  createDrafts().write('new', { text: 'Leeks?', files: [five] });
+  const chat = openChat();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  const refusedThere = { text: 'Leeks?', sendId: 'send-1', files: [five] };
+  createDrafts().write('new', { ...refusedThere, chatId: '9' });
+  createDrafts().keepMadeChat('9', refusedThere);
+  await server.sendMessage.answer(noConnection);
+  expect(createDrafts().textsTriedIn('9')).toEqual([{ ...refusedThere, choice: SONNET }]);
+});
+
+test('a first message put back below the same words without its file keeps file and chat', async () => {
+  createDrafts().write('new', { text: 'Leeks?', files: [five] });
+  const chat = openChat();
+  await chat.send();
+  await server.createChat.answer(ok('9'));
+  const parts = [{ text: 'Rice?' }, { text: 'Leeks?' }];
+  createDrafts().write('new', { text: 'Rice?\nLeeks?', parts });
+  await server.sendMessage.answer(noConnection);
+  expect(chat.now).toMatchObject({ text: 'Rice?\nLeeks?', files: rows(five) });
+  expect(createDrafts().read('new')).toMatchObject({ files: [five], chatId: '9' });
+});
+
+/** What a look finds once the message of the first try has arrived with file 5. */
+const arrivedWithFive = [
+  { ...sent('3', 'Leeks?', 'send-1'), files: [five] },
+  reply('4', 'Soup.', 'done'),
+];
+
+test('a command put over a file whose message arrived stands alone', async () => {
+  const chat = await openWithDraft({ text: '', files: [five] }, talk);
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await chat.clear();
+  await server.clearChat.answer(refused(409, 'This chat already has a reply running'));
+  expect(chat.now).toMatchObject({ text: '/clear', files: rows(five) });
+  await server.readChat.answer(ok(talk));
+  await server.readChat.answer(ok([...talk, ...arrivedWithFive]));
+  expect(chat.now).toMatchObject({ text: '/clear', files: [] });
+  expect(createDrafts().read('7')).toEqual({ text: '/clear' });
+});
+
+test('words changed after a try stay without the file once the message arrived', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five, six, file('7')] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  chat.type('Rice?');
+  // Another device sent file 7.
+  const other = [{ ...sent('5', 'Pie?', 'other'), files: [file('7')] }, reply('6', 'No.', 'done')];
+  await server.readChat.answer(ok([...arrivedWithFive, ...other]));
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: rows(six), canSend: true });
+  expect(createDrafts().read('7')).toEqual({ text: 'Rice?', files: [six] });
+  await chat.send();
+  expect(messagesAsked()[1]).toEqual(['Rice?', 'send-2', ['6']]);
+  await server.sendMessage.answer(ok('8'));
+});
+
+test('no notice is left when the file that arrived was all there was in the box', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  chat.type('');
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  expect(chat.now).toMatchObject({ files: rows(five), notice: { text: NO_CONNECTION_NOTICE } });
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ text: '', files: [], notice: undefined });
+  expect(storedDraft('7')).toBeNull();
+});
+
+test.each(['tried', undefined])(
+  'a part loses the file that arrived in another message, and other parts stay: %s',
+  async (sendId) => {
+    const rice = { text: 'Rice?', files: [six], sendId: 'send-0', choice: OPUS };
+    const parts = [rice, { text: 'Pie?', files: [five], sendId }];
+    const chat = await openWithDraft(
+      { text: 'Rice?\nPie?', files: [six, five], parts },
+      arrivedWithFive,
+    );
+    expect(chat.now).toMatchObject({ text: 'Rice?\nPie?', files: rows(six) });
+    expect(createDrafts().read('7')).toEqual({
+      text: 'Rice?\nPie?',
+      files: [six],
+      parts: [rice, { text: 'Pie?' }],
+    });
+    // None of the box's messages arrived.
+    expect(chat.onChatListChanged).not.toHaveBeenCalled();
+  },
+);
+
+test('the chat a first message made takes the file that arrived out of both drafts', async () => {
+  createDrafts().write('new', { text: 'Rice?', files: [five], chatId: '9' });
+  createDrafts().write('9', { text: 'Pie?', files: [five, six] });
+  const chat = openChat();
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ state: 'loaded', text: 'Pie?\nRice?', files: rows(six) });
+  expect(createDrafts().read('9')).toMatchObject({ text: 'Pie?\nRice?', files: [six] });
+  expect(storedDraft('new')).toBeNull();
+});
+
+test('a look that finds no file of the box writes nothing', async () => {
+  createDrafts().write('7', { text: 'Rice?', files: [six], sendId: 'send-0' });
+  const chat = openChat('7');
+  const written = vi.spyOn(Storage.prototype, 'setItem');
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: rows(six) });
+  expect(written).not.toHaveBeenCalled();
+  expect(createDrafts().read('7').sendId).toBe('send-0');
+});
+
+test('a look answered during a send leaves the message on its way its file', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  chat.type('Rice?');
+  await chat.send();
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ phase: 'sending', messages: [{ files: [five] }, {}] });
+  const onItsWay = { text: 'Rice?', files: [five], sendId: 'send-2', choice: SONNET };
+  expect(createDrafts().read('7')).toEqual(onItsWay);
+
+  // Refused for the file, which the chat now shows, the words come back alone.
+  await server.sendMessage.answer(refused(409, 'A file of this message is gone'));
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(chat.now).toMatchObject({ text: 'Rice?', files: [], canSend: true });
+  expect(chat.now.notice?.text).toMatch(/^Not sent. A file of this message is gone/);
+});
+
+test('a notice stays with a text that waited in the chat of the file that arrived', async () => {
+  createDrafts().write('new', { text: '', files: [five], chatId: '9' });
+  createDrafts().write('9', { text: 'Pie?' });
+  const chat = openChat();
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(noConnection);
+  const other = [{ ...sent('3', 'Leeks?', 'other'), files: [five] }, reply('4', 'Soup.', 'done')];
+  await wait(3_000);
+  await server.readChat.answer(ok(other));
+  expect(chat.now).toMatchObject({ text: 'Pie?', notice: { text: NO_CONNECTION_NOTICE } });
+});
+
+test('what was said of an act stays when an empty new chat opens as its made chat', async () => {
+  createDrafts().write('new', { text: '', chatId: '9' });
+  const chat = openChat();
+  await chat.clear();
+  const notice = { text: 'Not cleared. This chat has nothing to clear.' };
+  expect(chat.now.notice).toEqual(notice);
+  await server.readChat.answer(ok(lostMessage));
+  expect(chat.now).toMatchObject({ state: 'loaded', text: '', notice });
+});
+
+test('words that a file leaves behind go as the message they were tried as', async () => {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send(OPUS);
+  await server.sendMessage.answer(noConnection);
+  await server.readChat.answer(ok([]));
+  changeElsewhere('7', { text: 'Rice?', files: [five] });
+  await chat.send();
+  await server.sendMessage.answer(noConnection);
+  chat.type('Leeks?');
+  const rice = { ...sent('1', 'Rice?', 'send-2'), files: [five] };
+  await server.readChat.answer(ok([rice, reply('2', 'Hot.', 'done')]));
+  expect(chat.now).toMatchObject({ text: 'Leeks?', files: [], retryChoice: OPUS });
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1', choice: OPUS });
+  await chat.send();
+  expect(messagesAsked()).toEqual([
+    ['Leeks?', 'send-1', []],
+    ['Rice?', 'send-2', ['5']],
+    ['Leeks?', 'send-1', []],
+  ]);
+  await server.sendMessage.answer(ok('4'));
+});
+
+test('a look keeps the sendId another tab gave the words that a file leaves behind', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', sendId: 'send-0' });
+  await chat.readAgain();
+  const leeks = { text: 'Leeks?', sendId: 'other', choice: OPUS };
+  const parts = [leeks, { text: '', files: [five] }];
+  createDrafts().write('7', { text: 'Leeks?', files: [five], parts });
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(createDrafts().read('7')).toEqual(leeks);
+});
+
+test('a look leaves the draft of another tab alone that holds no file that arrived', async () => {
+  const chat = await openWithDraft({ text: 'Leeks?', sendId: 'send-0' });
+  await chat.readAgain();
+  createDrafts().write('7', { text: 'Leeks?' });
+  await server.readChat.answer(ok(arrivedWithFive));
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?' });
 });

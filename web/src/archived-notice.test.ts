@@ -153,6 +153,7 @@ test('a Put back pressed while another one ends is not forgotten', () => {
       id,
       title: `Chat ${id}`,
       firstWords: '',
+      beganWithFilesAlone: false,
       createdAt: '2026-12-24T09:00:00Z',
       archivedAt,
     };
@@ -218,6 +219,7 @@ test('a finished Put back settles its own chat only', () => {
       id,
       title: `Chat ${id}`,
       firstWords: '',
+      beganWithFilesAlone: false,
       createdAt: '2026-12-24T09:00:00Z',
       archivedAt,
     };
@@ -265,6 +267,7 @@ test("a gone move's notice leaves with the chat", () => {
     id: '4',
     title: 'Paint the shelf',
     firstWords: '',
+    beganWithFilesAlone: false,
     createdAt: '2026-12-24T09:00:00Z',
     archivedAt: '2026-12-24T10:00:00Z',
   };
@@ -302,6 +305,7 @@ test("a forgotten chat's press says nothing", () => {
     id: '4',
     title: 'Paint the shelf',
     firstWords: '',
+    beganWithFilesAlone: false,
     createdAt: '2026-12-24T09:00:00Z',
     archivedAt: '2026-12-24T10:00:00Z',
   };

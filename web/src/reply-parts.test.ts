@@ -48,6 +48,7 @@ function reply(text: string, toolCalls: ToolCall[] = [], commands: Command[] = [
     text,
     status: 'done',
     error: null,
+    files: [],
     toolCalls,
     commands,
   };

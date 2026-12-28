@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isChatGone } from './api.ts';
-import { ownName } from './chat-name.ts';
+import { isListed } from './chat-name.ts';
 import type { Answer, Api, ChatSummary, Failure } from './types.ts';
 
 export type Act = 'archive' | 'put-back';
@@ -174,8 +174,7 @@ function shownChats(everyChat: ChatSummary[], heldMoves: Map<string, HeldMove>) 
   const chats: ChatSummary[] = []; // without the archived ones
   const archivedChats: ChatSummary[] = [];
   for (const chat of everyChat) {
-    // A chat without a title or first words has nothing to be listed by.
-    if (ownName(chat) === undefined) continue;
+    if (!isListed(chat)) continue;
     const isInArchive = heldMoves.get(chat.id)?.staysInArchive ?? isArchived(chat);
     if (isInArchive) archivedChats.push(chat);
     else chats.push(chat);

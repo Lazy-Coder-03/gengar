@@ -41,6 +41,7 @@ type PageProps = {
   canClose?: boolean;
   hasOpener?: boolean;
   staysOpen?: boolean;
+  isQuestion?: boolean;
 };
 
 // The dialog is taken away as it closes when `isTakenAway` is set, and else stays in the page.
@@ -48,6 +49,7 @@ function Page({
   canClose,
   hasOpener = true,
   staysOpen = false,
+  isQuestion = true,
   isTakenAway = false,
 }: PageProps & { isTakenAway?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -71,7 +73,7 @@ function Page({
         <ChatDialog
           open={open}
           label="Kite plans"
-          role="alertdialog"
+          role={isQuestion ? 'alertdialog' : undefined}
           describedBy="what-goes"
           canClose={canClose}
           focusAfterClose={() => screen.queryByRole('textbox', { name: 'Field' })}
@@ -142,6 +144,39 @@ test('the focus comes back to the button that opened it', () => {
   fireEvent.click(button('Done'));
   expect(dialog().open).toBe(false);
   expect(document.activeElement).toBe(button('Open'));
+});
+
+test('the caret is back in a field that gets the focus back', () => {
+  render(<Page />, { wrapper: StrictMode });
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Field' });
+  fireEvent.change(field, { target: { value: 'Leeks and beans' } });
+  field.focus();
+  field.setSelectionRange(2, 5);
+  fireEvent.click(button('Open'));
+  pass(400);
+  // Chrome forgets where the caret stood in a field behind a dialog.
+  field.setSelectionRange(0, 0);
+  // Without this call it leaves the caret in the dialog, and the field takes no letters.
+  const setSelectionRange = vi.spyOn(field, 'setSelectionRange');
+  fireEvent.click(button('Done'));
+  expect(document.activeElement).toBe(field);
+  expect(setSelectionRange).toHaveBeenLastCalledWith(2, 5);
+});
+
+test('a text replaced behind the dialog gets the caret at its end', () => {
+  render(<Page />, { wrapper: StrictMode });
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Field' });
+  fireEvent.change(field, { target: { value: 'Peas' } });
+  field.focus();
+  field.setSelectionRange(1, 1);
+  fireEvent.click(button('Open'));
+  pass(400);
+  // As by another tab's draft.
+  field.value = 'Leeks and beans';
+  field.setSelectionRange(0, 0);
+  fireEvent.click(button('Done'));
+  expect(document.activeElement).toBe(field);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([15, 15]);
 });
 
 test('the focus goes where it is told when the button is gone', () => {
@@ -390,6 +425,42 @@ test('a press begun within 400 ms and let go elsewhere spoils no later one', () 
   pass(400);
   fireEvent.pointerDown(button('Inside'));
   fireEvent.click(button('Inside'), { detail: 1 });
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+/** A tap at this place, as a finger makes it. */
+function tapAt(target: HTMLElement, clientX: number) {
+  const place = { clientX, clientY: 500 };
+  fireEvent.pointerDown(target, place);
+  fireEvent.click(target, { ...place, detail: 1 });
+}
+
+test.each([200, 400, 600])('taps %d ms apart that began before it answer nothing', (gap) => {
+  render(<Page />, { wrapper: StrictMode });
+  tapAt(button('Open'), 300);
+  for (let taps = 0; taps < 9; taps += 1) {
+    pass(gap);
+    tapAt(button('Inside'), 300 + (taps % 3) * 10);
+  }
+  expect(onPress).not.toHaveBeenCalled();
+  pass(800);
+  tapAt(button('Inside'), 300);
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('a tap at another place than the one that opened it counts after 400 ms', () => {
+  render(<Page />, { wrapper: StrictMode });
+  tapAt(button('Open'), 100);
+  pass(400);
+  tapAt(button('Inside'), 300);
+  expect(onPress).toHaveBeenCalledTimes(1);
+});
+
+test('in a sheet a tap at the place of the one that opened it counts after 400 ms', () => {
+  render(<Page isQuestion={false} />, { wrapper: StrictMode });
+  tapAt(button('Open'), 300);
+  pass(400);
+  tapAt(button('Inside'), 300);
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 

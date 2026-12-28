@@ -6,7 +6,7 @@ import type { Answer, Api, ChatSummary } from './types.ts';
 
 function chat(id: string, firstWords: string): ChatSummary {
   const createdAt = '2026-12-24T09:00:00.000Z';
-  return { id, title: null, firstWords, createdAt, archivedAt: null };
+  return { id, title: null, firstWords, beganWithFilesAlone: false, createdAt, archivedAt: null };
 }
 
 function archived(chat: ChatSummary): ChatSummary {
@@ -112,6 +112,20 @@ test('a chat with neither is left out', async () => {
   const { answer, result } = setUp();
   await answer(0, loaded(garden, chat('3', ''), archived(chat('4', ''))));
   expect(result.current).toMatchObject({ chats: [garden], archivedChats: [] });
+});
+
+test('a chat of files alone is listed', async () => {
+  const { answer, result } = setUp();
+  const files = { ...chat('3', ''), beganWithFilesAlone: true };
+  await answer(0, loaded(files, archived({ ...files, id: '4' })));
+  expect(result.current.chats).toEqual([files]);
+  expect(ids(result.current.archivedChats)).toEqual(['4']);
+});
+
+test('an empty chat is left out', async () => {
+  const { answer, result } = setUp();
+  await answer(0, loaded(garden, chat('3', '')));
+  expect(result.current.chats).toEqual([garden]);
 });
 
 test('a first load that fails is failed, and another try shows loading again', async () => {

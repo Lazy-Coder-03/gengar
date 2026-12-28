@@ -62,6 +62,7 @@ function reply(...commands: Command[]): ShownMessage {
     readLength: 0,
     status: 'done',
     error: null,
+    files: [],
     toolCalls: [],
     commands,
   };

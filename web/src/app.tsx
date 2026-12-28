@@ -1,13 +1,16 @@
 import {
   type ComponentProps,
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { flushSync } from 'react-dom';
 import {
@@ -17,15 +20,20 @@ import {
   useMovesUnderWay,
 } from './archived-notice.ts';
 import { useChatAddress } from './chat-address.ts';
+import type { ChatFigures } from './chat-figures.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
 import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.tsx';
-import { chatName, firstWordsOf, nameKey, ownName } from './chat-name.ts';
+import { chatName, firstWordsOf, madeName, nameKey, ownName } from './chat-name.ts';
 import { waitingCommands } from './command-card-state.ts';
+import { CommandList, commandRowId } from './command-list.tsx';
+import { COMMANDS, type CommandName, whatSendDoes } from './commands.ts';
+import { contextRows } from './context-rows.ts';
+import { ContextSheet } from './context-sheet.tsx';
 import { DeleteQuestion } from './delete-question.tsx';
 import { tokensAbout } from './figure-words.ts';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
-import { ModelControl } from './ledge-controls.tsx';
+import { ContextControl, ModelControl } from './ledge-controls.tsx';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { Marker } from './marker.tsx';
@@ -41,6 +49,7 @@ import {
 import { ModelSheet } from './model-sheet.tsx';
 import { Question } from './question.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
+import { SentFiles } from './sent-files.tsx';
 import { CLEARED_SENTENCE } from './step-words.ts';
 import type {
   Api,
@@ -53,8 +62,11 @@ import type {
   ShownMessage,
 } from './types.ts';
 import { useAlwaysAllowedCommands } from './use-always-allowed-commands.ts';
-import { useChat } from './use-chat.ts';
+import { type ActName, useChat } from './use-chat.ts';
 import { useChatDeletion } from './use-chat-deletion.ts';
+import { useCommandList } from './use-command-list.ts';
+import { UNCOVERED } from './use-counted-press.ts';
+import { useCredit } from './use-credit.ts';
 import { useSteady } from './use-steady.ts';
 
 // From this width the page has its desktop layout.
@@ -65,11 +77,21 @@ const LOGIN_ENDED: Notice = {
   action: { label: 'Log in again', onPress: () => location.reload() },
 };
 
+const CLEAR_SENTENCES = [
+  'Gengar will no longer know what was said here.',
+  'This cannot be undone.',
+];
+
+// What `/` offers, the same array at every drawing, or the rows would be drawn anew.
+const OFFERED = COMMANDS.map(({ name }) => name);
+
 type ChatMenuState = {
   // As the chat was when the menu opened, so that a press does what the owner read.
   chat: ComponentProps<typeof ChatMenu>['chat'];
   // Missing where the menu can only say Chat.
   ownName: string | undefined;
+  // Missing unless the chat began with files alone.
+  madeName: string | undefined;
   // Missing until a list has the chat.
   createdAt: string | undefined;
   isOpen: boolean;
@@ -82,7 +104,7 @@ type ChatMenuState = {
 };
 
 // What the question keeps of the menu it was asked in, also after it has closed.
-type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'tellDeleted'> & {
+type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'madeName' | 'tellDeleted'> & {
   // When the chat was started, where its name does not tell which chat it is.
   startSentence: string | undefined;
   wasDrawerOpen: boolean;
@@ -98,7 +120,27 @@ type AskedChange = {
   keptModel: Model;
   tokens: number;
   isAtSend: boolean; // the text in the box waits for the answer
+  isByCommand: boolean; // as of the sheet it was chosen in
 };
+
+// The question before a clear or a compaction. It stands as it was asked.
+type AskedAct = {
+  chatKey: string; // the stay at a chat in which it was asked
+  name: ActName;
+  tokens: number | undefined; // what the model holds of the chat, where that is known
+};
+
+// The sheet of the message box, and the stay at a chat in which it was opened. `effort` is the sheet
+// of the model, started at the effort.
+type OpenSheet = {
+  kind: 'model' | 'effort' | 'context';
+  chatKey: string;
+  // Opened from the field, which gets the focus back and does not name the choice as a control does.
+  isByCommand: boolean;
+};
+
+// The notice after Send with words behind a command, for as long as they stand in the box.
+type WordsAfterCommand = { chatKey: string; text: string; notice: Notice };
 
 // The opener of the bar's menu button. A row's names its list and its chat.
 const BAR = 'bar';
@@ -118,7 +160,14 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setMenu((before) => (before?.chat.id === id ? { ...before, isOpen: false } : before));
   }, []);
   const [askedChange, setAskedChange] = useState<AskedChange>();
-  const login = useEndedLogin(() => setAskedChange(undefined));
+  const [askedAct, setAskedAct] = useState<AskedAct>();
+  const [openSheet, setOpenSheet] = useState<OpenSheet>();
+  const login = useEndedLogin(() => {
+    setAskedChange(undefined);
+    setAskedAct(undefined);
+    // The notice in the message box says what the sheet cannot, and the sheet would cover it.
+    setOpenSheet((before) => (before?.kind === 'context' ? undefined : before));
+  });
   const { hideNotice } = login;
   const address = useChatAddress(leaveByHistory);
   const { chatId, openChat, openNewChat, replaceWithChat, replaceWithNewChat } = address;
@@ -142,24 +191,43 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       list.reload();
     },
     onLoginEnded: login.handleEnded,
+    // The question would ask for it a second time.
+    onLostActDone: (name) => setAskedAct((before) => (before?.name === name ? undefined : before)),
     onAlwaysAllowed: () => readAlwaysAllowedInView(),
+    // A model has read the chat now, or may have, so the owner's yes to that is used up.
+    onChoiceSpent: (spentIn, { model }) => modelChoice.endAnswer(spentIn, model),
   });
   // The chat that a first message was tried in is still the new one, until the message is there.
   const isNewChat = chatId === undefined || chat.state === 'new';
   const modelChoice = useModelChoice(isNewChat ? 'new' : chatId, chat.figures, chat.retryChoice);
-  // The stay at a chat in which the sheet was opened.
-  const [modelSheetChatKey, setModelSheetChatKey] = useState<string>();
-  const isModelSheetOpen = modelSheetChatKey === chat.chatKey && !chat.isGone;
-  if (modelSheetChatKey !== undefined && !isModelSheetOpen) setModelSheetChatKey(undefined);
+  const isSheetOpen = openSheet?.chatKey === chat.chatKey && !chat.isGone;
+  if (openSheet && !isSheetOpen) setOpenSheet(undefined);
+  const isModelSheetOpen = isSheetOpen && openSheet.kind !== 'context';
+  const isContextSheetOpen = isSheetOpen && openSheet.kind === 'context';
+  const credit = useCredit({ api, onLoginEnded: login.handleEnded });
+  useCreditReads(credit.read, chat);
+  const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);
-  // A refused message was read by no model, and its answer still holds when it is sent again.
-  const readingModel = chat.phase === 'sending' ? undefined : chat.replyChoice?.model;
-  const endAnswer = useEffectEvent(modelChoice.endAnswer);
-  useLayoutEffect(() => {
-    if (readingModel) endAnswer(readingModel);
-  }, [readingModel]);
   const isChangeAsked = askedChange?.chatKey === chat.chatKey && !chat.isGone;
   if (askedChange && !isChangeAsked) setAskedChange(undefined);
+  const isActAsked = askedAct?.chatKey === chat.chatKey && !chat.isGone;
+  if (askedAct && !isActAsked) setAskedAct(undefined);
+  const isFieldFocused = useSyncExternalStore(followFocus, isFocusInField);
+  const { onUse } = useSteady({ onUse: runCommand });
+  const commandListId = useId();
+  const commandList = useCommandList({
+    chatKey: chat.chatKey,
+    text: chat.text,
+    // Before the chat was read a sheet has nothing to show. The notice of an ended login comes first.
+    hasFocus: isFieldFocused && chat.figures !== undefined && !chat.isGone && !login.notice,
+    offered: OFFERED,
+    onUse,
+  });
+  useWaitUnderCommandList(commandList.isOpen);
+  const sendDoes = whatSendDoes(chat.text, commandList.isClosedByEscape, OFFERED);
+  const [wordsAfter, setWordsAfter] = useState<WordsAfterCommand>();
+  const isWordsAfterShown = wordsAfter?.chatKey === chat.chatKey && wordsAfter.text === chat.text;
+  if (wordsAfter && !isWordsAfterShown) setWordsAfter(undefined);
   // One for the page, because the column and the drawer show the same list.
   const alwaysAllowed = useAlwaysAllowedCommands({
     api,
@@ -186,18 +254,20 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const [deletedChat, setDeletedChat] = useState<DeletedChat>();
   const { settleMove, reload: reloadChats } = list;
   const { isGone } = chat;
-  const isQuestionOpen = askedChatId !== undefined || isChangeAsked;
-  const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isModelSheetOpen;
+  const isQuestionOpen = askedChatId !== undefined || isChangeAsked || isActAsked;
+  const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isSheetOpen;
   const isCovered = isDrawerOpen || isDialogOpen;
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
   const statusLine = useStatusLine(chat.chatKey, announcement);
+  useSaidByCommandList(commandList.said, statusLine);
   const goesAgainNotice = useGoesAgainNotice(
     // Until the chat was read the control names no choice either.
     chat.figures && chat.retryChoice,
     modelChoice.shown,
   );
   // The message box shows one notice, and these come before the archived one.
-  const otherNotice = login.notice ?? goesAgainNotice ?? chat.notice;
+  const wordsAfterNotice = isWordsAfterShown ? wordsAfter.notice : undefined;
+  const otherNotice = login.notice ?? wordsAfterNotice ?? goesAgainNotice ?? chat.notice;
   const isOtherNoticeShown = otherNotice !== undefined;
   const pageMoves = useMovesUnderWay(chatId, list, statusLine, isOtherNoticeShown);
   const archivedNotice = useArchivedNotice(
@@ -325,6 +395,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setMenu({
       chat: { id, name: chatName(namedBy), isArchived },
       ownName: ownName(namedBy),
+      madeName: madeName(namedBy, 'long'),
       createdAt: listedChat?.createdAt,
       isOpen: true,
       opener: BAR,
@@ -341,6 +412,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     setMenu({
       chat: { id: row.id, name: chatName(row), isArchived: Boolean(row.archivedAt) },
       ownName: ownName(row),
+      madeName: madeName(row, 'long'),
       createdAt: row.createdAt,
       isOpen: true,
       opener,
@@ -352,6 +424,8 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   /** Once, as the question opens, and not with each new list, so that the question stands still. */
   function startToTell(openedMenu: ChatMenuState) {
     const { chat: menuChat } = openedMenu;
+    // A chat without a name of its own shares it with no other, and a made name says the start.
+    if (openedMenu.ownName === undefined) return undefined;
     const everyChat = [...list.chats, ...list.archivedChats];
     const listed = everyChat.find(({ id }) => id === menuChat.id);
     // A list that came after the menu was opened can name the chat in another way.
@@ -370,6 +444,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     const { chat: menuChat, tellDeleted } = openedMenu;
     setAsked({
       ownName: openedMenu.ownName,
+      madeName: openedMenu.madeName,
       startSentence: startToTell(openedMenu),
       tellDeleted,
       wasDrawerOpen: isDrawerOpen,
@@ -422,6 +497,47 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     chat.setText(text);
   }
 
+  function canPressSend() {
+    if (sendDoes.kind === 'nothing') return false;
+    if (sendDoes.kind === 'text') return chat.canSend;
+    return chat.figures !== undefined;
+  }
+
+  function pressSend() {
+    if (sendDoes.kind === 'command') runCommand(sendDoes.name);
+    if (sendDoes.kind === 'words-after') tellWordsAfter(sendDoes.name);
+    if (sendDoes.kind === 'text') send();
+  }
+
+  function runCommand(name: CommandName) {
+    changeText('');
+    if (name === 'clear' || name === 'compact') askForAct(name);
+    else openSheetOf(name, true);
+  }
+
+  /** Nothing is asked where the act cannot be done now, and the message box says why. */
+  function askForAct(name: ActName) {
+    if (chat.refuseAct(name)) return;
+    setAskedAct({ chatKey: chat.chatKey, name, tokens: chat.figures?.contextUse?.tokens });
+  }
+
+  function doAct({ name }: AskedAct) {
+    setAskedAct(undefined);
+    if (name === 'clear') chat.clear();
+    else chat.compact();
+  }
+
+  function tellWordsAfter(name: CommandName) {
+    hideNotice();
+    const text = `Not sent. /${name} takes no words after it. To send this as text, start it with a space.`;
+    setWordsAfter({ chatKey: chat.chatKey, text: chat.text, notice: { text } });
+  }
+
+  function openSheetOf(kind: OpenSheet['kind'], isByCommand: boolean) {
+    setOpenSheet({ kind, chatKey: chat.chatKey, isByCommand });
+    if (kind === 'context') readCreditAgain();
+  }
+
   function send() {
     const { shown, isAsked } = modelChoice;
     const heldModel = lastReplyChoice?.model ?? chat.figures?.heldModel;
@@ -430,7 +546,14 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     const isDue = !chat.retryChoice && !isAsked && tokens !== undefined;
     if (isDue && heldModel) {
       const { chatKey } = chat;
-      setAskedChange({ chatKey, choice: shown, keptModel: heldModel, tokens, isAtSend: true });
+      setAskedChange({
+        chatKey,
+        choice: shown,
+        keptModel: heldModel,
+        tokens,
+        isAtSend: true,
+        isByCommand: false,
+      });
       return;
     }
     sendWith(shown);
@@ -444,18 +567,26 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
 
   function chooseInSheet(choice: Choice) {
     const { shown, isAsked } = modelChoice;
-    const tokens = tokensReadAgain(chat.figures, lastReplyChoice, choice.model);
-    if (tokens === undefined) {
-      modelChoice.choose(choice);
+    const isByCommand = openSheet?.isByCommand === true;
+    // Another effort never asks, and an answer given for the model still holds, also while its
+    // message is being sent, which can be refused.
+    if (choice.model === shown.model) {
+      choose(choice, isAsked, isByCommand);
       return;
     }
-    // Another effort never asks, and an answer given for the model still holds.
-    if (choice.model === shown.model) {
-      modelChoice.choose(choice, isAsked);
+    const tokens = tokensReadAgain(chat.figures, lastReplyChoice, choice.model);
+    if (tokens === undefined) {
+      choose(choice, false, isByCommand);
       return;
     }
     const { chatKey } = chat;
-    setAskedChange({ chatKey, choice, keptModel: shown.model, tokens, isAtSend: false });
+    const keptModel = shown.model;
+    setAskedChange({ chatKey, choice, keptModel, tokens, isAtSend: false, isByCommand });
+  }
+
+  function choose(choice: Choice, isAsked: boolean, isByCommand: boolean) {
+    modelChoice.choose(choice, isAsked);
+    if (isByCommand) say(`Next message: ${choiceWords(choice)}`);
   }
 
   function keepModel({ choice, keptModel, isAtSend }: AskedChange) {
@@ -464,10 +595,15 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     if (isAtSend) modelChoice.choose({ ...choice, model: keptModel });
   }
 
-  function changeModel({ choice, isAtSend }: AskedChange) {
+  function changeModel({ choice, isAtSend, isByCommand }: AskedChange) {
     setAskedChange(undefined);
-    modelChoice.choose(choice, true);
+    choose(choice, true, isByCommand);
     if (isAtSend) sendWith(choice);
+  }
+
+  function readCreditAgain() {
+    hideNotice();
+    void credit.read();
   }
 
   function stop() {
@@ -522,10 +658,12 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     onRetry: reloadList,
   });
 
-  const modelSheetHandlers = useSteady({
-    open: () => setModelSheetChatKey(chat.chatKey),
+  const sheetHandlers = useSteady({
+    openModel: () => openSheetOf('model', false),
+    openContext: () => openSheetOf('context', false),
     choose: chooseInSheet,
-    close: () => setModelSheetChatKey(undefined),
+    readCreditAgain,
+    close: () => setOpenSheet(undefined),
   });
 
   const stepExplaining: StepExplaining = {
@@ -546,7 +684,11 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
         isLeaving={isLeaving}
       >
         {message.role === 'user' ? (
-          message.text
+          <>
+            {message.files.length > 0 && <SentFiles files={message.files} />}
+            {/* Blanks beside files would show as an empty line. */}
+            {message.text.trim() !== '' && <p className="messages-words">{message.text}</p>}
+          </>
         ) : (
           <Reply
             message={message}
@@ -592,7 +734,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
   const listedChat = useLastListed(chatId, listedNow);
   // Until the list has the chat, its first message names it.
   const firstMessage = chat.messages.find(({ role }) => role === 'user');
-  const namedBy = listedChat ?? { title: null, firstWords: firstWordsOf(firstMessage?.text ?? '') };
+  const namedBy = listedChat ?? namedByFirstMessage(firstMessage?.text ?? '');
   // While the page reloads for a new login, no failure is shown.
   let listStatus = list.status;
   if (login.isReloading && listStatus === 'failed') listStatus = 'loading';
@@ -613,11 +755,26 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
     />
   );
 
+  const { markedName } = commandList;
+  const commandListParts = {
+    element: (
+      <CommandList
+        id={commandListId}
+        rows={commandList.rows}
+        markedName={markedName}
+        onPressRow={commandList.pressRow}
+      />
+    ),
+    listId: commandListId,
+    markedId: markedName && commandRowId(commandListId, markedName),
+    pressKey: commandList.pressKey,
+  };
+
   return (
     <>
       <Frame
         // The list may still have a chat that is gone.
-        title={chat.isGone ? undefined : ownName(namedBy)}
+        title={chat.isGone ? undefined : (ownName(namedBy) ?? madeName(namedBy, 'short'))}
         isNewChat={chatId === undefined}
         announcement={statusLine.words}
         menuButton={
@@ -641,20 +798,27 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
             onTextChange={changeText}
             phase={chat.phase}
             connectionLost={chat.connectionLost}
-            canSend={chat.canSend}
+            canSend={canPressSend()}
             notice={otherNotice ?? archivedNotice}
             takesNothing={chat.isGone}
             controls={
               !chat.isGone && (
-                <LedgeModelControl
-                  focusRef={controlFocusRef}
-                  choice={chat.figures && modelChoice.shown}
-                  isOpen={isModelSheetOpen}
-                  onOpen={modelSheetHandlers.open}
-                />
+                <LedgeControls focusRef={controlFocusRef}>
+                  <ModelControl
+                    choice={chat.figures && modelChoice.shown}
+                    isOpen={isModelSheetOpen}
+                    onOpen={sheetHandlers.openModel}
+                  />
+                  <ContextControl
+                    figures={chat.figures}
+                    isOpen={isContextSheetOpen}
+                    onOpen={sheetHandlers.openContext}
+                  />
+                </LedgeControls>
               )
             }
-            onSend={send}
+            commandList={commandList.isOpen ? commandListParts : undefined}
+            onSend={pressSend}
             onStop={stop}
           />
         }
@@ -685,6 +849,7 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       <DeleteQuestion
         open={askedChatId !== undefined}
         name={asked?.ownName}
+        madeName={asked?.madeName}
         startSentence={asked?.startSentence}
         extraSentences={whatElseGoes.sentences}
         // The page is about to load anew, so it does not say that the delete failed.
@@ -699,11 +864,22 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
       <ModelSheet
         open={isModelSheetOpen}
         choice={modelChoice.shown}
-        startAt="model"
-        onChoose={modelSheetHandlers.choose}
-        onClose={modelSheetHandlers.close}
+        startAt={openSheet?.kind === 'effort' ? 'effort' : 'model'}
+        onChoose={sheetHandlers.choose}
+        onClose={sheetHandlers.close}
         focusAfterClose={focusTargetWithoutButton}
       />
+      {contextSheetRows && (
+        <ContextSheet
+          open={isContextSheetOpen}
+          parts={contextSheetRows.parts}
+          canTryAgain={contextSheetRows.canTryAgain}
+          isAsking={credit.state === 'loading'}
+          onTryAgain={sheetHandlers.readCreditAgain}
+          onClose={sheetHandlers.close}
+          focusAfterClose={focusTargetWithoutButton}
+        />
+      )}
       {askedChange && (
         <ModelQuestion
           asked={askedChange}
@@ -711,8 +887,22 @@ export function App({ api, openReplyStream, drafts }: AppProps) {
           onUse={() => changeModel(askedChange)}
         />
       )}
+      {askedAct && (
+        <ActQuestion
+          asked={askedAct}
+          onCancel={() => setAskedAct(undefined)}
+          onAct={() => doAct(askedAct)}
+        />
+      )}
     </>
   );
+}
+
+/** What names a chat that no list has yet. Only the list tells that it began with files alone. */
+function namedByFirstMessage(text: string) {
+  // Blanks that went with files would head the chat with nothing to see.
+  const firstWords = text.trim() === '' ? '' : firstWordsOf(text);
+  return { title: null, firstWords, beganWithFilesAlone: false, createdAt: '' };
 }
 
 type ModelQuestionProps = { asked: AskedChange; onKeep(): void; onUse(): void };
@@ -737,6 +927,33 @@ function ModelQuestion({ asked, onKeep, onUse }: ModelQuestionProps) {
   );
 }
 
+type ActQuestionProps = { asked: AskedAct; onCancel(): void; onAct(): void };
+
+function ActQuestion({ asked, onCancel, onAct }: ActQuestionProps) {
+  const isClear = asked.name === 'clear';
+  return (
+    <Question
+      open
+      heading={isClear ? 'Clear this chat?' : 'Compact this chat?'}
+      sentences={isClear ? CLEAR_SENTENCES : compactSentences(asked.tokens)}
+      aside="The messages stay on this page."
+      keepLabel="Cancel"
+      actLabel={isClear ? 'Clear' : 'Compact'}
+      onKeep={onCancel}
+      onAct={onAct}
+      focusAfterClose={focusTargetWithoutButton}
+    />
+  );
+}
+
+function compactSentences(tokens: number | undefined) {
+  const size = tokens === undefined ? '' : `, about ${tokensAbout(tokens)} tokens,`;
+  return [
+    `Gengar reads the chat${size} and goes on from a summary.`,
+    'This costs credit, as a message does.',
+  ];
+}
+
 type LostFocus = { showedRing: boolean } | undefined;
 
 type BarMenuButtonProps = ComponentProps<typeof ChatMenuButton> & {
@@ -748,13 +965,11 @@ function BarMenuButton({ focusRef, ...button }: BarMenuButtonProps) {
   return <ChatMenuButton {...button} />;
 }
 
-type LedgeModelControlProps = ComponentProps<typeof ModelControl> & {
-  focusRef: RefObject<LostFocus>;
-};
+type LedgeControlsProps = { focusRef: RefObject<LostFocus>; children: ReactNode };
 
-function LedgeModelControl({ focusRef, ...control }: LedgeModelControlProps) {
-  useLostFocus(focusRef, '.ledge-controls-model');
-  return <ModelControl {...control} />;
+function LedgeControls({ focusRef, children }: LedgeControlsProps) {
+  useLostFocus(focusRef, '.ledge-controls button');
+  return children;
 }
 
 /** A gone chat takes a button away. What it had of the focus is kept, to give to the messages. */
@@ -916,6 +1131,35 @@ function useLastReplyChoice({ phase, replyChoice, figures }: ReturnType<typeof u
   return last.figures === figures ? last.choice : undefined;
 }
 
+/** Reads the credit as the page opens and after the end of each reply, which has cost something. */
+function useCreditReads(read: () => Promise<void>, { phase, chatKey }: ReturnType<typeof useChat>) {
+  useEffect(() => void read(), [read]);
+
+  const isReplyRunning = phase === 'running' || phase === 'stopping';
+  const seen = useRef({ chatKey, isReplyRunning });
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { chatKey, isReplyRunning };
+    // A reply that was left behind in another chat runs on.
+    const hasEnded = before.isReplyRunning && !isReplyRunning && before.chatKey === chatKey;
+    if (hasEnded) void read();
+  }, [chatKey, isReplyRunning, read]);
+}
+
+/**
+ * What the sheet of context and cost says, undefined until it is first opened. It leaves with the
+ * figures it had, as the page may be at another chat by then.
+ */
+function useContextSheetRows(
+  figures: ChatFigures | undefined,
+  credit: ReturnType<typeof useCredit>,
+  isOpen: boolean,
+) {
+  const [shown, setShown] = useState<ChatFigures>();
+  if (isOpen && shown !== figures) setShown(figures);
+  return useMemo(() => shown && contextRows({ figures: shown, credit }), [shown, credit]);
+}
+
 /** For words that go again, as they may have arrived, with another choice than the shown one. */
 function useGoesAgainNotice(retryChoice: Choice | undefined, shown: Choice): Notice | undefined {
   const goesWithAnother = retryChoice !== undefined && !isSameChoice(retryChoice, shown);
@@ -987,7 +1231,70 @@ function useStatusLine(chatKey: string, announcement: string) {
     setLine({ chatKey, announcement, words: announcement });
   }
   const say = useCallback((words: string) => setLine((before) => ({ ...before, words })), []);
-  return { words: line.words, say };
+  const takeBack = useCallback((words: string) => {
+    setLine((before) => (before.words === words ? { ...before, words: '' } : before));
+  }, []);
+  return { words: line.words, say, takeBack };
+}
+
+/** The number of commands or the line without a match, for as long as nothing else was said since. */
+function useSaidByCommandList(said: string, { say, takeBack }: ReturnType<typeof useStatusLine>) {
+  useEffect(() => {
+    if (said === '') return;
+    say(said);
+    return () => takeBack(said);
+  }, [said, say, takeBack]);
+}
+
+/**
+ * A decision button that the command list lay over waits anew once the list closes or gets lower,
+ * as after a dialog: a tap meant for the list can still come.
+ */
+function useWaitUnderCommandList(isOpen: boolean) {
+  useLayoutEffect(() => {
+    const list = isOpen && document.querySelector('.command-list');
+    if (!list) return;
+    let place = list.getBoundingClientRect();
+    const sizes = new ResizeObserver(() => {
+      const before = place;
+      place = list.getBoundingClientRect();
+      if (place.top > before.top && liesOverDecision(before)) tellUncovered();
+    });
+    sizes.observe(list);
+    // The list stands on the box, and the messages end where the box begins, wherever it moves.
+    const messageList = document.querySelector('.message-list');
+    if (messageList) sizes.observe(messageList);
+    return () => {
+      sizes.disconnect();
+      // Before the browser paints, but once React is done, as the buttons draw at once.
+      if (liesOverDecision(place)) queueMicrotask(tellUncovered);
+    };
+  }, [isOpen]);
+}
+
+function liesOverDecision(cover: DOMRect) {
+  const buttons = document.querySelectorAll('.decision-buttons-button');
+  return Array.from(buttons, (button) => button.getBoundingClientRect()).some(
+    ({ top, bottom, left, right }) =>
+      top < cover.bottom && bottom > cover.top && left < cover.right && right > cover.left,
+  );
+}
+
+function tellUncovered() {
+  document.dispatchEvent(new Event(UNCOVERED));
+}
+
+function followFocus(onChange: () => void) {
+  document.addEventListener('focusin', onChange);
+  document.addEventListener('focusout', onChange);
+  return () => {
+    document.removeEventListener('focusin', onChange);
+    document.removeEventListener('focusout', onChange);
+  };
+}
+
+function isFocusInField() {
+  return document.activeElement?.matches('.ledge-field') === true;
 }
 
 /** On a phone the message field would open the keyboard. */

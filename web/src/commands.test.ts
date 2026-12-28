@@ -44,36 +44,36 @@ test('the words of each row', () => {
 
 test('Send with a whole name', () => {
   for (const name of every) {
-    for (const isListOpen of [true, false]) {
-      expect(whatSendDoes(`/${name}`, isListOpen, every)).toEqual({ kind: 'command', name });
+    for (const isClosedByEscape of [true, false]) {
+      expect(whatSendDoes(`/${name}`, isClosedByEscape, every)).toEqual({ kind: 'command', name });
     }
   }
-  expect(whatSendDoes('/Clear', true, every)).toEqual({ kind: 'command', name: 'clear' });
+  expect(whatSendDoes('/Clear', false, every)).toEqual({ kind: 'command', name: 'clear' });
   // A phone puts a blank after a word it completes.
-  expect(whatSendDoes('/clear \n', false, every)).toEqual({ kind: 'command', name: 'clear' });
+  expect(whatSendDoes('/clear \n', true, every)).toEqual({ kind: 'command', name: 'clear' });
 });
 
 test('Send with a part of a name', () => {
   for (const text of ['/', '/cl', '/CO', '/effor']) {
-    expect(whatSendDoes(text, true, every), text).toEqual({ kind: 'nothing' });
-    expect(whatSendDoes(text, false, every), text).toEqual({ kind: 'text' });
+    expect(whatSendDoes(text, false, every), text).toEqual({ kind: 'nothing' });
+    expect(whatSendDoes(text, true, every), text).toEqual({ kind: 'text' });
   }
 });
 
 test('words after a command', () => {
   const afterModel = { kind: 'words-after', name: 'model' };
-  expect(whatSendDoes('/model opus', false, every)).toEqual(afterModel);
-  expect(whatSendDoes('/Model\nopus and more', false, every)).toEqual(afterModel);
-  expect(whatSendDoes('/mod opus', false, every)).toEqual({ kind: 'text' });
-  expect(whatSendDoes('/model opus', false, ['clear'])).toEqual({ kind: 'text' });
+  expect(whatSendDoes('/model opus', true, every)).toEqual(afterModel);
+  expect(whatSendDoes('/Model\nopus and more', true, every)).toEqual(afterModel);
+  expect(whatSendDoes('/mod opus', true, every)).toEqual({ kind: 'text' });
+  expect(whatSendDoes('/model opus', true, ['clear'])).toEqual({ kind: 'text' });
 });
 
 test('a slash that names no command is text', () => {
   for (const text of ['/etc/hosts', '/zz', '/clearer', '/model.ts', ' /clear', 'say /clear']) {
-    for (const isListOpen of [true, false]) {
-      expect(whatSendDoes(text, isListOpen, every), text).toEqual({ kind: 'text' });
+    for (const isClosedByEscape of [true, false]) {
+      expect(whatSendDoes(text, isClosedByEscape, every), text).toEqual({ kind: 'text' });
     }
   }
-  expect(whatSendDoes('/compact', true, ['clear'])).toEqual({ kind: 'text' });
-  expect(whatSendDoes('', false, every)).toEqual({ kind: 'text' });
+  expect(whatSendDoes('/compact', false, ['clear'])).toEqual({ kind: 'text' });
+  expect(whatSendDoes('', true, every)).toEqual({ kind: 'text' });
 });

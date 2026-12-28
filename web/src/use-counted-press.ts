@@ -74,6 +74,8 @@ function isOutOfSight(button: HTMLElement) {
 
 const BRINGS_INTO_VIEW = 'gengar-brings-into-view';
 export const BROUGHT_INTO_VIEW = 'gengar-brought-into-view';
+// Sent on the document by what lay over a decision button and has gone, as the command list.
+export const UNCOVERED = 'gengar-uncovered';
 
 // Shows an element that has just come. Decision buttons that this moves wait again: without the
 // first event they would take it for a scroll of the owner. The second one tells the list the same.
@@ -291,6 +293,7 @@ export function useCountedPress(canPress: boolean, onPress: () => void) {
     const handleUncovered = () => restartBeforePaint();
     document.addEventListener('visibilitychange', handleUncovered, { signal });
     window.addEventListener('focus', handleUncovered, { signal });
+    document.addEventListener(UNCOVERED, handleUncovered, { signal });
     // The `close` of a dialog does not bubble.
     document.addEventListener('close', handleUncovered, { capture: true, signal });
     followGoToLatest(button, signal, {

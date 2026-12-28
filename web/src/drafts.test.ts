@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createDrafts, joinDrafts, withoutArrived, withoutChoice } from './drafts.ts';
+import {
+  createDrafts,
+  joinDrafts,
+  messageKey,
+  sameMessage,
+  withFile,
+  withFileAgain,
+  withoutArrived,
+  withoutChoice,
+  withoutFile,
+} from './drafts.ts';
 
 beforeEach(() => {
   localStorage.clear();
@@ -382,4 +392,332 @@ test('a storage emptied here stays lost when another tab writes a draft again', 
   createDrafts().write('8', { text: 'Rice?' });
   drafts.read('7');
   expect(drafts.isStorageLost()).toBe(true);
+});
+
+const list = { id: '1', name: 'list.pdf', mediaType: 'application/pdf', sizeBytes: 700 };
+const photo = { id: '2', name: 'photo.jpg', mediaType: 'image/jpeg', sizeBytes: 900 };
+const notes = { id: '3', name: 'notes.txt', mediaType: 'text/plain', sizeBytes: 40 };
+
+test('a draft with files is read back', () => {
+  const draft = {
+    text: 'Leeks?\nRice?',
+    sendId: 'send-3',
+    files: [photo, list, notes],
+    parts: [
+      { text: 'Leeks?', sendId: 'send-1', files: [photo, list] },
+      { text: 'Rice?', files: [notes] },
+    ],
+  };
+  createDrafts().write('7', draft);
+  expect(createDrafts().read('7')).toEqual(draft);
+});
+
+test('files alone are a draft', () => {
+  createDrafts().write('7', { text: '', files: [photo] });
+  expect(createDrafts().read('7')).toEqual({ text: '', files: [photo] });
+});
+
+test.each([
+  ['an id that is a number', { id: 1 }],
+  ['an empty id', { id: '' }],
+  ['an id with a letter', { id: '1a' }],
+  ['an id of 19 digits', { id: '1234567890123456789' }],
+  ['an empty name', { name: '' }],
+  ['a name of 256 characters', { name: 'a'.repeat(256) }],
+  ['a line break in the name', { name: 'list\n.pdf' }],
+  ['a delete character in the name', { name: 'list\u007f.pdf' }],
+  ['a missing name', { name: undefined }],
+  ['a missing type', { mediaType: undefined }],
+  ['a size that is text', { sizeBytes: '700' }],
+  ['a size that is missing', { sizeBytes: undefined }],
+])('a file that cannot be sent is dropped: %s', (_, wrong) => {
+  const files = [{ ...list, ...wrong }, photo];
+  const parts = [{ text: 'Leeks?', sendId: 'send-1', files }, { text: 'Rice?' }];
+  const joined = { text: 'Leeks?\nRice?', files, parts };
+  localStorage.setItem('gengar.draft.7', JSON.stringify(joined));
+  expect(createDrafts().read('7')).toEqual({
+    text: 'Leeks?\nRice?',
+    files: [photo],
+    parts: [{ text: 'Leeks?', sendId: 'send-1', files: [photo] }, { text: 'Rice?' }],
+  });
+});
+
+test('a file that cannot be sent is dropped: a size without an end', () => {
+  const stored = JSON.stringify({ text: 'Leeks?', files: [list] }).replace('700', '1e999');
+  localStorage.setItem('gengar.draft.7', stored);
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?' });
+});
+
+test('the longest name and id the server takes are read back', () => {
+  const file = { ...list, id: '123456789012345678', name: '🥬'.repeat(255) };
+  createDrafts().write('7', { text: '', files: [file] });
+  expect(createDrafts().read('7').files).toEqual([file]);
+});
+
+test.each([[7], [null], [{}], [[null, 7]]])('stored files that read %j are none', (files) => {
+  localStorage.setItem('gengar.draft.7', JSON.stringify({ text: 'Leeks?', files }));
+  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?' });
+});
+
+test('a file stored twice is read once', () => {
+  const stored = { text: 'Leeks?', files: [photo, list, photo] };
+  localStorage.setItem('gengar.draft.7', JSON.stringify(stored));
+  expect(createDrafts().read('7').files).toEqual([photo, list]);
+});
+
+test('parts that do not make up the files are left out', () => {
+  const stored = {
+    text: 'Pie?\nRice?',
+    files: [photo],
+    parts: [{ text: 'Pie?' }, { text: 'Rice?', files: [list] }],
+  };
+  localStorage.setItem('gengar.draft.7', JSON.stringify(stored));
+  expect(createDrafts().read('7')).toEqual({ text: 'Pie?\nRice?', files: [photo] });
+});
+
+test('the same message', () => {
+  const message = { text: 'Leeks?', files: [list, photo] };
+  const same = { text: 'Leeks?', sendId: 'send-1', choice: opus, files: [photo, list] };
+  expect(sameMessage(message, same)).toBe(true);
+  expect(messageKey(message)).toBe(messageKey(same));
+  expect(sameMessage({ text: 'Leeks?' }, { text: 'Leeks?', files: [] })).toBe(true);
+
+  const others = [
+    { text: 'Rice?', files: [list, photo] },
+    { text: 'Leeks?', files: [list, photo, notes] },
+    { text: 'Leeks?', files: [list] },
+    { text: 'Leeks?', files: [list, notes] },
+    { text: 'Leeks?' },
+  ];
+  for (const other of others) {
+    expect(sameMessage(message, other)).toBe(false);
+    expect(messageKey(message)).not.toBe(messageKey(other));
+  }
+});
+
+test('two messages of files alone', () => {
+  expect(sameMessage({ text: '', files: [list] }, { text: '', files: [photo] })).toBe(false);
+  expect(sameMessage({ text: '', files: [list] }, { text: '', files: [list] })).toBe(true);
+  // One id of two digits is not two ids of one.
+  const twelve = { ...list, id: '12' };
+  expect(sameMessage({ text: '', files: [list, photo] }, { text: '', files: [twelve] })).toBe(
+    false,
+  );
+});
+
+test("joined drafts keep both drafts' files", () => {
+  const leeks = { text: 'Leeks?', sendId: 'send-1', files: [photo, list] };
+  const rice = { text: 'Rice?', files: [notes] };
+  expect(joinDrafts(leeks, rice)).toEqual({
+    text: 'Leeks?\nRice?',
+    files: [photo, list, notes],
+    parts: [leeks, rice],
+  });
+  // The same words with other files are another message.
+  const leeksWithNotes = { text: 'Leeks?', files: [notes] };
+  expect(joinDrafts(leeks, leeksWithNotes).parts).toEqual([leeks, leeksWithNotes]);
+
+  const both = { ...joinDrafts(leeks, rice), sendId: 'send-2' };
+  expect(joinDrafts({ text: 'Pie?' }, both).parts).toEqual([{ text: 'Pie?' }, both]);
+});
+
+test('a file both hold stands once', () => {
+  const joined = joinDrafts(
+    { text: 'Leeks?', files: [list, photo] },
+    { text: 'Rice?', files: [photo, notes] },
+  );
+  expect(joined.files).toEqual([list, photo, notes]);
+
+  const leeks = { text: 'Leeks?', sendId: 'send-1', files: [list, photo] };
+  const again = { text: 'Leeks?', files: [photo, list] };
+  expect(joinDrafts(leeks, again)).toEqual(leeks);
+  expect(joinDrafts(again, leeks)).toEqual(leeks);
+  expect(joinDrafts(leeks, { text: '', files: [photo] })).toEqual(leeks);
+  expect(joinDrafts({ text: '', files: [photo] }, leeks)).toEqual(leeks);
+});
+
+test('files alone that were tried stay known beside words with the same file', () => {
+  const tried = { text: '', sendId: 'send-1', files: [photo] };
+  const leeks = { text: 'Leeks?', files: [photo] };
+  const joined = joinDrafts(tried, leeks);
+  expect(joined).toEqual({ text: 'Leeks?', files: [photo], parts: [tried, leeks] });
+  expect(withoutArrived(joined, new Set(['send-1']))).toEqual({ text: 'Leeks?' });
+});
+
+test('words inside the other draft keep their files', () => {
+  const both = { text: 'Rice?\nLeeks?', files: [list] };
+  const leeks = { text: 'Leeks?', files: [photo] };
+  const joined = joinDrafts(both, leeks);
+  expect(joined.files).toEqual([list, photo]);
+  expect(joined.parts).toEqual([both, leeks]);
+  expect(joinDrafts(leeks, both).parts).toEqual([leeks, both]);
+  expect(joinDrafts(both, { text: 'Leeks?', files: [list] })).toEqual(both);
+});
+
+test('files alone add no line', () => {
+  const words = { text: 'Leeks?' };
+  const files = { text: '', files: [photo] };
+  const joined = { text: 'Leeks?', files: [photo] };
+  expect(joinDrafts(words, files)).toEqual({ ...joined, parts: [words, files] });
+  expect(joinDrafts(files, words)).toEqual({ ...joined, parts: [files, words] });
+  expect(joinDrafts({ text: '' }, files)).toEqual(files);
+  expect(joinDrafts(files, { text: '' })).toEqual(files);
+});
+
+test('an arrived part takes its files along', () => {
+  const leeks = { text: 'Leeks?', sendId: 'send-1', files: [photo] };
+  const rice = { text: 'Rice?', sendId: 'send-2', files: [list] };
+  const draft = { ...joinDrafts(leeks, rice), chatId: '9' };
+  expect(withoutArrived(draft, new Set(['send-1']))).toEqual({ ...rice, chatId: '9' });
+  expect(withoutArrived(draft, new Set(['send-1', 'send-2']))).toEqual({ text: '' });
+  expect(withoutArrived({ ...draft, sendId: 'send-3' }, new Set(['send-3']))).toEqual({
+    text: '',
+  });
+});
+
+test('a file that arrived with one part goes out of the others', () => {
+  const leeks = { text: 'Leeks?', sendId: 'send-1', files: [photo] };
+  const rice = { text: 'Rice?', sendId: 'send-2', choice: opus, files: [photo, list] };
+  const pie = { text: 'Pie?', sendId: 'send-3', files: [notes] };
+  const left = withoutArrived(joinDrafts(joinDrafts(leeks, rice), pie), new Set(['send-1']));
+  // With the file gone, the second is no longer the message that was tried.
+  const riceLeft = { text: 'Rice?', files: [list] };
+  expect(left).toEqual({ text: 'Rice?\nPie?', files: [list, notes], parts: [riceLeft, pie] });
+});
+
+test('a part of files alone stays when the other arrived', () => {
+  const leeks = { text: 'Leeks?', sendId: 'send-1' };
+  const files = { text: '', files: [photo] };
+  const draft = { ...joinDrafts(leeks, files), chatId: '9' };
+  expect(withoutArrived(draft, new Set(['send-1']))).toEqual({ ...files, chatId: '9' });
+});
+
+test('a file added makes a new message', () => {
+  expect(withFile({ text: '' }, photo)).toEqual({ text: '', files: [photo] });
+  const leeks = { text: 'Leeks?', files: [photo], chatId: '9' };
+  const added = { text: 'Leeks?', files: [photo, list], chatId: '9' };
+  expect(withFile(leeks, list)).toEqual(added);
+  expect(withFile(added, list)).toEqual(added);
+
+  const changed = withFile({ text: 'Leeks?', sendId: 'send-1', choice: opus }, photo);
+  expect(changed.sendId).toBeUndefined();
+  expect(changed.choice).toBeUndefined();
+});
+
+test('a file added to a tried message is a part of its own', () => {
+  const tried = { text: 'Leeks?', sendId: 'send-1', choice: opus, files: [photo] };
+  const once = withFile({ ...tried, chatId: '9' }, list);
+  expect(once).toEqual({
+    text: 'Leeks?',
+    files: [photo, list],
+    parts: [tried, { text: '', files: [list] }],
+    chatId: '9',
+  });
+  expect(withFile(once, notes)).toEqual({
+    text: 'Leeks?',
+    files: [photo, list, notes],
+    parts: [tried, { text: '', files: [list] }, { text: '', files: [notes] }],
+    chatId: '9',
+  });
+  expect(withFile(tried, photo)).toEqual(tried);
+});
+
+test('the tried message arrives and the added file stays', () => {
+  const tried = { text: 'Leeks?', sendId: 'send-1', choice: opus, files: [photo] };
+  const drafts = createDrafts();
+  drafts.write('7', withFile(tried, list));
+  const left = withoutArrived(createDrafts().read('7'), new Set(['send-1']));
+  expect(left).toEqual({ text: '', files: [list] });
+});
+
+test('a file removed makes a new message', () => {
+  const tried = {
+    text: 'Leeks?',
+    sendId: 'send-1',
+    choice: opus,
+    files: [photo, list],
+    chatId: '9',
+  };
+  const left = { text: 'Leeks?', files: [list], chatId: '9' };
+  expect(withoutFile(tried, '2')).toEqual(left);
+  expect(withoutFile(left, '1')).toEqual({ text: 'Leeks?', chatId: '9' });
+  expect(withoutFile({ text: '', files: [list] }, '1')).toEqual({ text: '' });
+  expect(withoutFile(tried, '3')).toBe(tried);
+});
+
+test('a file removed from a part', () => {
+  const leeks = { text: 'Leeks?', sendId: 'send-1', choice: opus, files: [photo] };
+  const rice = { text: 'Rice?', sendId: 'send-2', choice: opus, files: [list, notes] };
+  const joined = joinDrafts(leeks, rice);
+  const draft = { ...joined, sendId: 'send-3', choice: opus, chatId: '9' };
+  expect(withoutFile(draft, '1')).toEqual({
+    text: 'Leeks?\nRice?',
+    files: [photo, notes],
+    parts: [leeks, { text: 'Rice?', files: [notes] }],
+    chatId: '9',
+  });
+
+  // The parts of a joined text that was tried become parts of the draft again.
+  const pie = { text: 'Pie?' };
+  const inner = joinDrafts(pie, { ...joined, sendId: 'send-3', choice: opus });
+  expect(withoutFile(inner, '1').parts).toEqual([pie, leeks, { text: 'Rice?', files: [notes] }]);
+});
+
+test('a file added to a tried message and removed leaves the tried message', () => {
+  const tried = { text: 'Leeks?', sendId: 'send-1', choice: opus, files: [photo], chatId: '9' };
+  expect(withoutFile(withFile(tried, list), '1')).toEqual(tried);
+});
+
+test('a file uploaded again keeps the message', () => {
+  const again = { ...photo, id: '8' };
+  const leeks = { text: 'Leeks?', sendId: 'send-1', choice: opus, files: [list, photo, notes] };
+  const leeksAgain = { ...leeks, files: [list, again, notes] };
+  expect(withFileAgain({ ...leeks, chatId: '9' }, '2', again)).toEqual({
+    ...leeksAgain,
+    chatId: '9',
+  });
+
+  const rice = { text: 'Rice?' };
+  const joined = { ...joinDrafts(leeks, rice), sendId: 'send-2', choice: opus };
+  expect(withFileAgain(joined, '2', again)).toEqual({
+    ...joined,
+    files: [list, again, notes],
+    parts: [leeksAgain, rice],
+  });
+  expect(withFileAgain(rice, '2', again)).toEqual(rice);
+});
+
+test('what was tried in a made chat keeps its files', () => {
+  const drafts = createDrafts();
+  const leeks = { text: 'Leeks?', sendId: 'send-1', files: [photo] };
+  const files = { text: '', sendId: 'send-2', files: [list] };
+  drafts.keepMadeChat('9', leeks);
+  drafts.keepMadeChat('9', files);
+  expect(createDrafts().textsTriedIn('9')).toEqual([leeks, files]);
+
+  drafts.forgetTriedText('send-1');
+  expect(createDrafts().textsTriedIn('9')).toEqual([files]);
+  expect(localStorage.getItem('gengar.firstSends')).not.toContain('photo.jpg');
+  drafts.forgetTriedText('send-2');
+  expect(createDrafts().textsTriedIn('9')).toEqual([]);
+  expect(localStorage.getItem('gengar.firstSends')).not.toContain('list.pdf');
+});
+
+test('another tab adds a file', () => {
+  const drafts = createDrafts();
+  const listener = { onChanged: vi.fn(), onAllCleared: vi.fn() };
+  const letGo = drafts.follow('7', listener);
+  const setItem = refuseWrites();
+  const refused = { text: 'Leeks?', sendId: 'send-1', files: [photo] };
+  drafts.write('7', refused);
+  const before = { text: 'Leeks?' };
+  const now = { text: 'Leeks?', files: [list] };
+  tellChange('gengar.draft.7', JSON.stringify(before), JSON.stringify(now));
+  expect(listener.onChanged).toHaveBeenLastCalledWith(before, now);
+  // The refused draft has another file, so it is not the one the other tab changed.
+  expect(drafts.read('7')).toEqual(refused);
+  tellChange('gengar.draft.7', JSON.stringify({ text: 'Leeks?', files: [photo] }), null);
+  expect(drafts.read('7')).toEqual({ text: '' });
+  setItem.mockRestore();
+  letGo();
 });

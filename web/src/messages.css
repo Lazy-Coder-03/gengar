@@ -19,6 +19,14 @@
   clip-path: inset(0 round var(--radius-14));
 }
 
+.messages-words {
+  margin: 0;
+}
+
+.sent-files + .messages-words {
+  margin-top: var(--space-8);
+}
+
 /* A message just sent comes from the message box. A transform leaves its place as measured. */
 .messages-message[data-arrived] {
   animation: messages-arrive var(--motion-arrive);

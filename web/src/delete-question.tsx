@@ -47,6 +47,8 @@ function useSentencesSinceOpening(open: boolean, sentences: string[]) {
 type DeleteQuestionProps = {
   open: boolean;
   name?: string;
+  // Stands in for a name the chat does not have. The page made it, so it takes no quotation marks.
+  madeName?: string;
   // Tells this chat from another one of its name, so it stands with the name.
   startSentence?: string;
   // What else goes with this chat as it stands now. One that is no longer so keeps its room.
@@ -64,7 +66,8 @@ type DeleteQuestionProps = {
 
 // Asks once before a chat is deleted for good. While the delete runs, nothing closes it.
 export function DeleteQuestion(props: DeleteQuestionProps) {
-  const { open, name, startSentence, phase, onKeep } = props;
+  const { open, name, madeName, startSentence, phase, onKeep } = props;
+  const unquotedQuestion = madeName === undefined ? 'Delete this chat?' : `Delete ${madeName}?`;
   const startId = useId();
   const descriptionId = useId();
   const keepRef = useRef<HTMLButtonElement>(null);
@@ -138,7 +141,7 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
   return (
     <ChatDialog
       open={isDialogOpen}
-      label={name === undefined ? 'Delete this chat?' : `Delete “${name}”?`}
+      label={name === undefined ? unquotedQuestion : `Delete “${name}”?`}
       role="alertdialog"
       describedBy={startSentence ? `${startId} ${descriptionId}` : descriptionId}
       canClose={!isDeleting}
@@ -150,7 +153,7 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
         <div className="delete-question-head">
           <h2 className="delete-question-heading">
             {name === undefined ? (
-              'Delete this chat?'
+              unquotedQuestion
             ) : (
               <>
                 Delete “<bdi>{name}</bdi>”?

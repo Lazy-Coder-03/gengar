@@ -319,6 +319,7 @@ const emptyReply: ShownMessage = {
   readLength: 0,
   status: 'done',
   error: null,
+  files: [],
   toolCalls: [],
   commands: [],
 };

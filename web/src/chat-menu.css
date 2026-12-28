@@ -88,7 +88,7 @@
   font-weight: 700;
 }
 
-/* The element that takes its direction from the name cuts it, after two lines. It is as wide as
+/* The element that takes its direction from the name cuts it, after four lines. It is as wide as
    the name, so a short one from right to left stands at the left like any other. */
 .chat-menu-name bdi {
   display: -webkit-box;
@@ -96,7 +96,7 @@
   max-width: 100%;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 4;
   overflow-wrap: anywhere;
 }
 

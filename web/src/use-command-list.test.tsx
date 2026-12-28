@@ -163,6 +163,40 @@ test('Escape closes until the slash is typed again', () => {
   expect(list.now.isOpen).toBe(true);
 });
 
+test('a slash typed over the whole text opens the list again', () => {
+  const list = openList('/c');
+  list.press('Escape');
+
+  list.show({ text: '/' });
+
+  expect(list.now.isOpen).toBe(true);
+});
+
+test('typing on after Escape keeps it closed', () => {
+  const list = openList('/c');
+  list.press('Escape');
+
+  list.show({ text: '/co' });
+  list.show({ text: '/context' });
+  expect(list.now.isOpen).toBe(false);
+
+  // The same for a slash that stands alone already.
+  list.show({ text: '/' });
+  list.press('Escape');
+  list.show({ text: '/m' });
+  expect(list.now.isOpen).toBe(false);
+});
+
+test('a text that was sent after Escape comes back with its list closed', () => {
+  const list = openList('/mo');
+  list.press('Escape');
+
+  list.show({ text: '' });
+  list.show({ text: '/mo' });
+
+  expect(list.now.isOpen).toBe(false);
+});
+
 test('Escape in one chat does not close the list of the next', () => {
   const list = openList('/c');
   list.press('Escape');

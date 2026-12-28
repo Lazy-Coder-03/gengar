@@ -9,6 +9,8 @@ export type ChatSummary = {
   /** Null until the chat has one. */
   title: string | null;
   firstWords: string;
+  /** Its first message has at least one file and no text but blanks. */
+  beganWithFilesAlone: boolean;
   createdAt: Date;
 };
 
@@ -190,6 +192,11 @@ export const CHAT_PDF_BYTES_LIMIT = 14 * 1024 * 1024;
 const UNSENT_FILE_HOURS = 24;
 
 const TITLE_SOURCE_CHARACTERS = 2_000;
+
+// What JavaScript's `trim` takes away, so that the list and the page agree on a text without words.
+const BLANKS =
+  '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a' +
+  '\u2028\u2029\u202f\u205f\u3000\ufeff';
 
 export const FACTS_LIMIT = 50;
 
@@ -681,15 +688,22 @@ export function createStore(pool: Pool): Store {
 
     async listChats() {
       const { rows } = await pool.query(
-        `select id, title, created_at, archived_at, coalesce(
-           (select left(text, 80) from messages where chat_id = chats.id order by id limit 1), ''
-         ) as first_words
-         from chats order by id desc`,
+        `select chats.id, title, chats.created_at, archived_at,
+           coalesce(left(opening.text, 80), '') as first_words,
+           coalesce(btrim(opening.text, $1) = ''
+             and exists (select 1 from files where message_id = opening.id), false
+           ) as began_with_files_alone
+         from chats left join lateral
+           (select id, text from messages where chat_id = chats.id order by id limit 1) as opening
+           on true
+         order by chats.id desc`,
+        [BLANKS],
       );
       return rows.map((row) => ({
         id: row.id,
         title: row.title,
         firstWords: row.first_words,
+        beganWithFilesAlone: row.began_with_files_alone,
         createdAt: row.created_at,
         archivedAt: row.archived_at,
       }));
