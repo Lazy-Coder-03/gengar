@@ -11,7 +11,15 @@ const NOW = new Date(2026, 11, 24, 18, 0);
 
 function chat(id: string, firstWords: string, created: Date): ChatSummary {
   const createdAt = created.toISOString();
-  return { id, title: null, firstWords, beganWithFilesAlone: false, createdAt, archivedAt: null };
+  return {
+    id,
+    title: null,
+    firstWords,
+    beganWithFilesAlone: false,
+    hasRunningReply: false,
+    createdAt,
+    archivedAt: null,
+  };
 }
 
 const garden = chat('1', 'Plan the garden', new Date(2026, 11, 24, 9, 5));
@@ -1374,6 +1382,7 @@ test('an Undo row has no menu and so no Delete', async () => {
 const photos: ChatSummary = {
   ...chat('4', '', new Date(2026, 11, 24, 10, 5)),
   beganWithFilesAlone: true,
+  hasRunningReply: false,
 };
 
 test('a row named by its start has no date beside the name', () => {

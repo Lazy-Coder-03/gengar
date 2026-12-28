@@ -84,6 +84,7 @@ const chats: ChatSummary[] = [
     title: null,
     firstWords: 'Repot the fern',
     beganWithFilesAlone: false,
+    hasRunningReply: false,
     createdAt,
     archivedAt: null,
   },
@@ -92,6 +93,7 @@ const chats: ChatSummary[] = [
     title: null,
     firstWords: 'Build a kite',
     beganWithFilesAlone: false,
+    hasRunningReply: false,
     createdAt,
     archivedAt: null,
   },
@@ -202,7 +204,17 @@ function madeChats(): ChatSummary[] {
   const first = api.sendMessage.mock.calls.find(([chatId]) => chatId === '3');
   if (!first) return [];
   const [id, firstWords] = first;
-  return [{ id, title: null, firstWords, beganWithFilesAlone: false, createdAt, archivedAt: null }];
+  return [
+    {
+      id,
+      title: null,
+      firstWords,
+      beganWithFilesAlone: false,
+      hasRunningReply: false,
+      createdAt,
+      archivedAt: null,
+    },
+  ];
 }
 
 function message(
@@ -338,6 +350,7 @@ const shelf: ChatSummary = {
   title: 'Paint the shelf',
   firstWords: 'Paint the shelf',
   beganWithFilesAlone: false,
+  hasRunningReply: false,
   createdAt,
   archivedAt: createdAt,
 };
@@ -547,6 +560,7 @@ test('the bar names the chat by its first message until the list has it', async 
     title: 'From the list',
     firstWords: text,
     beganWithFilesAlone: false,
+    hasRunningReply: false,
     createdAt,
     archivedAt: null,
   };
@@ -562,6 +576,7 @@ test('an archived chat opened by its address is named by its title and is in no 
     title: 'Fern care',
     firstWords: 'Repot',
     beganWithFilesAlone: false,
+    hasRunningReply: false,
     createdAt,
     archivedAt,
   };
@@ -3918,6 +3933,17 @@ test.each<[string, boolean, string, string]>([
   expect(api.deleteChat).not.toHaveBeenCalled();
   expect(api.listChats).toHaveBeenCalledTimes(listsRead);
 });
+
+test.each([true, false])(
+  "a row's question says that the reply is stopped only while one runs: %s",
+  async (hasRunningReply) => {
+    api.listChats.mockResolvedValue(ok([chats[0] as ChatSummary, { ...kite, hasRunningReply }]));
+    await openPage('/chats/1');
+    const drawer = await openDrawer();
+    await actFromRow(drawer, 'Build a kite', 'Delete');
+    expect(isToldInQuestion(REPLY_STOPS)).toBe(hasRunningReply);
+  },
+);
 
 test("Delete in a row's menu takes the row's failure away", async () => {
   api.archiveChat.mockResolvedValue(noConnection);
@@ -7526,6 +7552,7 @@ const filesAlone: ChatSummary = {
   title: null,
   firstWords: '',
   beganWithFilesAlone: true,
+  hasRunningReply: false,
   createdAt: new Date(thisYear, 0, 3, 9, 5).toISOString(),
   archivedAt: null,
 };

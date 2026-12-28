@@ -215,6 +215,7 @@ async function openChatWithCommand(page: Page) {
             title: null,
             firstWords: 'Tidy up',
             beganWithFilesAlone: false,
+            hasRunningReply: false,
             createdAt,
             archivedAt: null,
           },

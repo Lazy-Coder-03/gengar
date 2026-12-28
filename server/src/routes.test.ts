@@ -212,6 +212,7 @@ databaseTest('a chat is made, listed, written in and read', async () => {
         title: null,
         firstWords: 'Hello there',
         beganWithFilesAlone: false,
+        hasRunningReply: false,
         createdAt: expect.any(String),
         archivedAt: null,
       },
