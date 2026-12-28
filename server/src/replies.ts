@@ -1,12 +1,14 @@
-import type {
-  CommandGate,
-  Model,
-  ModelCall,
-  ModelChoice,
-  ModelEnd,
-  ModelPiece,
-  ToolCallFinished,
-  ToolCallStarted,
+import type { MemoryNotes, Origin } from './memory.ts';
+import {
+  COMPACTION_NAME,
+  type CommandGate,
+  type Model,
+  type ModelCall,
+  type ModelChoice,
+  type ModelEnd,
+  type ModelPiece,
+  type ToolCallFinished,
+  type ToolCallStarted,
 } from './model.ts';
 import {
   ChatBusyError,
@@ -100,6 +102,7 @@ export function createReplies({
   store,
   model,
   commandGateFor,
+  memoryNotes,
   onReplyDone,
   now = () => new Date(),
 }: {
@@ -107,6 +110,8 @@ export function createReplies({
   model: Model;
   /** Makes the gate of one reply. Without it no reply can run a command. */
   commandGateFor?: (reply: { chatId: string; replyId: string }) => CommandGate;
+  /** Gives what goes in front of the owner's messages. A reply goes on without it when it fails. */
+  memoryNotes?: MemoryNotes;
   /** Told of each whole reply once it is saved, but not of a compaction. */
   onReplyDone?: (chatId: string) => void;
   now?: () => Date;
@@ -159,7 +164,7 @@ export function createReplies({
     }
     const callText = newSessionText({ facts, earlier, text });
     const call = { ...choice, text: callText, files: sentFiles, sessionId, newSessionId };
-    runStored({ chatId, replyId }, call);
+    runStored({ chatId, replyId }, call, text);
     return replyId;
   }
 
@@ -201,15 +206,19 @@ export function createReplies({
 
   function runStored(
     { chatId, replyId }: { chatId: string; replyId: string },
-    call: Omit<ModelCall, 'signal' | 'commandGate'>,
+    call: Omit<ModelCall, 'signal' | 'commandGate' | 'memoryOrigin'>,
+    /** What the owner typed. Left out when the reply answers no message, and then it gets no notes. */
+    ownerText?: string,
   ) {
     // The chat was free, so an end kept from before was saved after all.
     lostEnds.delete(chatId);
     const stopRequest = new AbortController();
     const listeners = new Set<ReplyListener>();
     const commandGate = commandGateFor?.({ chatId, replyId });
-    const wholeCall = { ...call, commandGate, signal: stopRequest.signal };
-    const ended = run({ chatId, replyId }, wholeCall, stopRequest, listeners);
+    const sessionId = call.sessionId ?? call.newSessionId;
+    const memoryOrigin = sessionId === undefined ? undefined : { chatId, replyId, sessionId };
+    const wholeCall = { ...call, commandGate, memoryOrigin, signal: stopRequest.signal };
+    const ended = run({ chatId, replyId }, wholeCall, stopRequest, listeners, ownerText);
     running.set(replyId, { chatId, stopRequest, listeners, ended });
   }
 
@@ -244,6 +253,7 @@ export function createReplies({
     call: ModelCall,
     stopRequest: AbortController,
     listeners: Set<ReplyListener>,
+    ownerText: string | undefined,
   ): Promise<boolean> {
     const contentSaver = createContentSaver({
       store,
@@ -253,18 +263,64 @@ export function createReplies({
       },
       onFailure: () => stopRequest.abort(),
     });
-    const modelEnd = await readModel(model, call, contentSaver.add);
+    const callWithNotes = ownerText === undefined ? call : await withNotes(call, ownerText);
+    const modelEnd = await readModel(model, callWithNotes, async (piece) => {
+      await contentSaver.add(piece);
+      // At once, because what the agent looks up after the step is in the session again.
+      if (!call.isCompaction && isCompactionStep(piece)) await tellCompacted(call);
+    });
     const isContentSaved = await contentSaver.finish();
+    if (call.isCompaction && modelEnd.status === 'done') await tellCompacted(call);
 
     let isEndSaved = isContentSaved && (await saveEnd(replyId, modelEnd));
     if (!isEndSaved) isEndSaved = await saveEnd(replyId, notSaved(modelEnd));
     if (!isEndSaved) lostEnds.set(chatId, { replyId, end: modelEnd, isContentSaved });
 
+    const isWhole = isEndSaved && isContentSaved && modelEnd.status === 'done';
+    // While the reply still counts as running, so that a shutdown and a delete wait for it.
+    if (isWhole && !call.isCompaction) {
+      await askMemory(call, 'The memory was not told of the end of a reply', (notes, origin) =>
+        notes.replyEnded(origin, now()),
+      );
+    }
+
     running.delete(replyId);
     for (const listener of listeners) listener(isEndSaved ? undefined : { error: NOT_SAVED });
-    const isWhole = isEndSaved && isContentSaved && modelEnd.status === 'done';
     if (isWhole && !call.isCompaction) onReplyDone?.(chatId);
     return isEndSaved;
+  }
+
+  /** Only the model gets the notes. The stored message stays as it was typed. */
+  async function withNotes(call: ModelCall, ownerText: string): Promise<ModelCall> {
+    const isNewSession = call.sessionId === undefined;
+    const text = await askMemory(
+      call,
+      'A reply goes on without notes',
+      (notes, { sessionId, replyId }) =>
+        notes.forReply({ sessionId, replyId, isNewSession, text: ownerText, now: now() }),
+    );
+    return text ? { ...call, text: `${text}\n\n${call.text}` } : call;
+  }
+
+  async function tellCompacted(call: ModelCall): Promise<void> {
+    await askMemory(call, 'The memory was not told of a compaction', (notes, { sessionId }) =>
+      notes.sessionCompacted(sessionId),
+    );
+  }
+
+  /** The chat goes on when the memory fails, and the log says what was left out. */
+  async function askMemory<T>(
+    { memoryOrigin }: ModelCall,
+    failure: string,
+    ask: (notes: MemoryNotes, origin: Origin) => Promise<T>,
+  ): Promise<T | undefined> {
+    if (memoryNotes === undefined || memoryOrigin === undefined) return undefined;
+    try {
+      return await ask(memoryNotes, memoryOrigin);
+    } catch (error) {
+      console.error(`${failure} (${errorKind(error)})`);
+      return undefined;
+    }
   }
 
   async function saveEnd(replyId: string, end: ModelEnd): Promise<boolean> {
@@ -381,6 +437,11 @@ function earlierMessageText({ role, text, fileNames }: EarlierMessage): string {
 export function errorKind(error: unknown): string {
   if (!(error instanceof Error)) return 'unknown error';
   return 'code' in error ? String(error.code) : error.name;
+}
+
+function isCompactionStep(piece: ModelPiece): boolean {
+  if (typeof piece === 'string') return false;
+  return piece.kind === 'tool_call_started' && piece.name === COMPACTION_NAME;
 }
 
 async function readModel(
