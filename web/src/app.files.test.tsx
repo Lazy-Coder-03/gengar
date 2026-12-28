@@ -3,7 +3,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
-import type { Prepared } from './picture.ts';
+import { type Prepared, preparedFile } from './picture.ts';
 import type {
   Answer,
   Api,
@@ -497,6 +497,86 @@ test('files pasted into the field are added', async () => {
   await settleAll();
   expect(rows()).toEqual([['shot.png', 'On its way']]);
   expect(statusLine()).toBe('1 file added');
+});
+
+function drag(
+  type: 'dragover' | 'dragleave' | 'drop',
+  names: string[],
+  { folders = [] as string[], types = ['Files'], relatedTarget = null as Element | null } = {},
+) {
+  const items = names.map((name) => ({
+    kind: 'file',
+    getAsFile: () => new File([name], name),
+    webkitGetAsEntry: () => ({ isDirectory: folders.includes(name) }),
+  }));
+  const dataTransfer = { types, items, dropEffect: 'uninitialized' };
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.assign(event, { dataTransfer, relatedTarget });
+  act(() => void document.body.dispatchEvent(event));
+  return { isTaken: event.defaultPrevented, effect: dataTransfer.dropEffect };
+}
+
+function saysDrop() {
+  return screen.queryByText('Drop the files to add them to this message.') !== null;
+}
+
+test('files dropped beside the box are added', async () => {
+  await openPage('/chats/1');
+  expect(drag('dragover', [])).toEqual({ isTaken: true, effect: 'copy' });
+  expect(saysDrop()).toBe(true);
+  drag('dragleave', [], { relatedTarget: field() });
+  expect(saysDrop()).toBe(true);
+  drag('dragleave', []);
+  expect(saysDrop()).toBe(false);
+  drag('dragover', []);
+  act(() => void document.body.dispatchEvent(new Event('pointermove', { bubbles: true })));
+  expect(saysDrop()).toBe(false);
+
+  drag('dragover', []);
+  expect(drag('drop', ['1.txt', '2.txt']).isTaken).toBe(true);
+  await settleAll();
+  expect(saysDrop()).toBe(false);
+  expect(rows()).toHaveLength(2);
+  expect(document.activeElement).toBe(field());
+});
+
+test('a dropped folder says that it cannot be sent', async () => {
+  await openPage('/chats/1', preparedFile);
+  drag('drop', ['Recipes'], { folders: ['Recipes'] });
+  await settleAll();
+  expect(screen.getByText('A folder cannot be sent.')).toBeDefined();
+  expect(uploads).toHaveLength(0);
+});
+
+test('a drop on a page that takes none does nothing and keeps the page', async () => {
+  api.readChat.mockResolvedValue(noConnection);
+  await openPage('/chats/1');
+  expect(drag('dragover', [])).toEqual({ isTaken: true, effect: 'none' });
+  expect(saysDrop()).toBe(false);
+  expect(drag('drop', ['1.txt']).isTaken).toBe(true);
+  await settleAll();
+  expect(rows()).toHaveLength(0);
+});
+
+test('a drop under an open dialog does nothing and keeps the page', async () => {
+  await openPage('/chats/1');
+  await openBarMenu();
+  expect(document.querySelector('dialog[open]')).not.toBeNull();
+  expect(drag('dragover', [])).toEqual({ isTaken: true, effect: 'none' });
+  expect(saysDrop()).toBe(false);
+  expect(drag('drop', ['1.txt']).isTaken).toBe(true);
+  await settleAll();
+  expect(rows()).toHaveLength(0);
+});
+
+test('dragged text and a picture of the page itself stay with the browser', async () => {
+  await openPage('/chats/1');
+  expect(drag('dragover', [], { types: ['text/plain'] }).isTaken).toBe(false);
+  expect(saysDrop()).toBe(false);
+  act(() => void field().dispatchEvent(new Event('dragstart', { bubbles: true })));
+  expect(drag('dragover', []).isTaken).toBe(false);
+  act(() => void field().dispatchEvent(new Event('dragend', { bubbles: true })));
+  expect(drag('dragover', []).isTaken).toBe(true);
 });
 
 test('what the status line says of files', async () => {
