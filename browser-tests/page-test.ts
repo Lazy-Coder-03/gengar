@@ -11,10 +11,11 @@ export const WHOLE_REPLY = 'This is a scripted reply.';
 // Five pieces, 600 ms apart, and time for a slow machine.
 export const REPLY_TIMEOUT = { timeout: 15_000 };
 
-/** Every test fails when the page does something its policy forbids. */
-export const test = base.extend<{ violations: string[] }>({
+/** Every test fails when the page does something its policy forbids, unless it names that. */
+export const test = base.extend<{ violations: string[]; expectedViolations: string[] }>({
+  expectedViolations: [[], { option: true }],
   violations: [
-    async ({ context }, use) => {
+    async ({ context, expectedViolations }, use) => {
       const violations: string[] = [];
       // On the context, so that a page opened later in a test is watched too.
       await context.exposeFunction('reportViolation', (blocked: string) => {
@@ -26,7 +27,7 @@ export const test = base.extend<{ violations: string[] }>({
         });
       });
       await use(violations);
-      expect(violations).toEqual([]);
+      expect(violations).toEqual(expectedViolations);
     },
     { auto: true },
   ],

@@ -3,17 +3,20 @@ import './tokens.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createApi } from './api.ts';
-import { App } from './app.tsx';
+import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
 import { createReplyStreams } from './reply-stream.ts';
+import { createUploads } from './uploads.ts';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root element');
 
 const api = createApi();
+const drafts = createDrafts();
+const uploads = createUploads({ api, drafts, onLoginEnded: tellUploadLoginEnded });
 
 createRoot(root).render(
   <StrictMode>
-    <App api={api} openReplyStream={createReplyStreams(api)} drafts={createDrafts()} />
+    <App api={api} openReplyStream={createReplyStreams(api)} drafts={drafts} uploads={uploads} />
   </StrictMode>,
 );

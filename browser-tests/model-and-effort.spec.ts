@@ -161,13 +161,16 @@ test('low and wide', async ({ page }) => {
   const text = await sizeOf(page, '.ledge-field');
   const model = await sizeOf(page, '.ledge-controls-model');
   const context = await sizeOf(page, '.ledge-controls-context');
+  const files = await sizeOf(page, '.ledge-files');
   const button = await sizeOf(page, '.ledge-button');
   // The controls break, and the field takes what is left.
   expect(model.height).toBeCloseTo(48, 0);
   expect(context.height).toBeCloseTo(48, 0);
+  expect(files.height).toBeCloseTo(48, 0);
   expect(text.x + text.width + 8).toBeCloseTo(model.x, 0);
   expect(model.x + model.width + 8).toBeCloseTo(context.x, 0);
-  expect(context.x + context.width + 8).toBeCloseTo(button.x, 0);
+  expect(context.x + context.width + 8).toBeCloseTo(files.x, 0);
+  expect(files.x + files.width + 8).toBeCloseTo(button.x, 0);
   // Its words stand level with those of the button, to a pixel.
   expect(Math.abs(text.y - button.y)).toBeLessThanOrEqual(1);
   expect(await cutOffInBox(page)).toEqual([]);
