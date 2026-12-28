@@ -1,0 +1,92 @@
+/* In the middle of the screen at every width, as the delete question is. It scrolls only where large
+   text leaves it higher than the screen. */
+.question {
+  width: min(100% - var(--space-32), 400px);
+  max-width: none;
+  max-height: calc(100% - var(--space-32));
+  margin: auto;
+  padding: var(--space-16);
+  overflow-y: auto;
+  border-radius: var(--radius-8);
+  font: var(--font-body);
+}
+
+/* It closes at once, so only the way in moves. */
+.question[open],
+.question[open]::backdrop {
+  transition: opacity var(--motion-feedback);
+}
+
+@starting-style {
+  .question[open],
+  .question[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.question-heading {
+  margin: 0;
+  font: var(--font-heading);
+}
+
+.question p {
+  margin: var(--space-8) 0 0;
+}
+
+/* One class more than the rule of the other sentences has, so it wins wherever it stands. */
+.question .question-aside {
+  color: var(--color-text-muted);
+}
+
+/* As far apart as the row allows. When large text leaves no room for both, the act drops below. */
+.question-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-24);
+  margin-top: var(--space-24);
+}
+
+/* The border shows only with forced colours, which take the fill away. */
+.question-button {
+  min-width: 6.5rem;
+  min-height: 3rem;
+  padding: 0 var(--space-12);
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  font: var(--font-body);
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.question-button[data-act="keep"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.question-button[data-act="act"] {
+  margin-left: auto;
+  background: var(--color-link);
+  color: var(--color-page);
+  font-weight: 700;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .question-button[data-act="keep"]:hover {
+    background: var(--color-line);
+  }
+
+  .question-button[data-act="act"]:hover {
+    background: color-mix(in srgb, var(--color-link) 85%, var(--color-text));
+  }
+}
+
+.question-button[data-act="keep"]:active {
+  background: var(--color-line);
+}
+
+.question-button[data-act="act"]:active {
+  background: color-mix(in srgb, var(--color-link) 75%, var(--color-text));
+}
