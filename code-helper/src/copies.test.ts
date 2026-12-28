@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { type Played, playCopiesAndCleanUp } from '../test/seeded-player.ts';
 import { createCopies } from './copies.ts';
 import { createCopyStore } from './copy-store.ts';
 import type {
@@ -46,6 +47,9 @@ let time: number;
 let store: CopyStore;
 let copies: Copies;
 let found: Map<string, FindResult>;
+/** The repos that were looked for in the list, and what happens before each answer. */
+let askedFor: string[];
+let beforeFind: () => Promise<void>;
 /** What GitHub answers for a path, and the paths it was asked for. */
 let github: Map<string, GithubResult>;
 let requests: string[];
@@ -68,6 +72,8 @@ beforeEach(async () => {
   store.emptyAtStart();
 
   found = new Map();
+  askedFor = [];
+  beforeFind = async () => {};
   github = new Map();
   requests = [];
   requestGates = new Map();
@@ -83,7 +89,11 @@ beforeEach(async () => {
   copies = createCopies({
     repos: {
       list: () => Promise.reject(new Error('Not used here')),
-      find: async (repo) => found.get(repo) ?? { refusal: 'not_in_list' },
+      find: async (repo) => {
+        askedFor.push(repo);
+        await beforeFind();
+        return found.get(repo) ?? { refusal: 'not_in_list' };
+      },
     },
     githubGet: async (login, path, query) => {
       expect(login).toBe(LOGIN);
@@ -1114,3 +1124,79 @@ test('clean-up: old copies go before each fetch, and the store does the work', a
   expect(cleanUp).toHaveBeenCalledOnce();
   await expectOnly([copy]);
 });
+
+test('clean-up: a repo that left the lists loses its copies, the replaced one too', async () => {
+  const kept = await openCopy(OTHER_REPO);
+  await openCopy();
+  time += HOUR;
+  setBranch(SECOND);
+  await openCopy();
+  found.delete(REPO);
+  askedFor = [];
+
+  await copies.cleanUp();
+  await expectOnly([kept]);
+  expect(askedFor).toStrictEqual([OTHER_REPO, REPO]);
+});
+
+test.each<RefusalKind>(['login_missing', 'login_refused', 'rate_limited', 'github_unreachable'])(
+  'clean-up: with %s nobody knows whether a repo left the lists, so its copy stays',
+  async (kind) => {
+    const copy = await openCopy();
+    found.set(REPO, { refusal: kind });
+    await copies.cleanUp();
+    await expectOnly([copy]);
+  },
+);
+
+test('clean-up: a repo that left the lists while it is fetched goes at the next clean-up', async () => {
+  const old = await openCopy();
+  time += HOUR;
+  setBranch(SECOND);
+  const otherWrite = holdWrite();
+  const write = holdWrite();
+  const other = copies.open(OTHER_REPO);
+  await otherWrite.reached;
+  // The fetch begins to wait for its turn only while the clean-up asks for the list.
+  let opened: Promise<Answer> | undefined;
+  beforeFind = async () => {
+    beforeFind = async () => {};
+    opened = copies.open(REPO);
+    await settlePromises();
+    found.delete(REPO);
+  };
+  await copies.cleanUp();
+  expect(existsSync(old.folder)).toBe(true);
+
+  otherWrite.release();
+  await other;
+  await write.reached;
+  await copies.cleanUp();
+  expect(existsSync(old.folder)).toBe(true);
+  write.release();
+  if (opened === undefined) throw new Error('The clean-up asked for no repo');
+  const copy = expectWhole(await opened);
+  expect(copy.folder).not.toBe(old.folder);
+
+  await copies.cleanUp();
+  await expectOnly([expectWhole(await other)]);
+});
+
+test('a seeded player and the clean-up: 200 seeds leave only copies that may be there', async () => {
+  const total: Played = {
+    removedAsLost: 0,
+    keptWithoutWholeList: 0,
+    keptDuringFetch: 0,
+    stoppedBetweenRepos: 0,
+  };
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const ownDirectory = join(directory, `seed-${seed}`);
+    await mkdir(ownDirectory);
+    const played = await playCopiesAndCleanUp(seed, ownDirectory).catch((cause: unknown) => {
+      throw new Error(`The play of seed ${seed} failed: ${cause}`, { cause });
+    });
+    for (const name of Object.keys(total) as (keyof Played)[]) total[name] += played[name];
+  }
+  // A play that never came to one of these would prove nothing about it.
+  for (const count of Object.values(total)) expect(count).toBeGreaterThan(50);
+}, 60_000);

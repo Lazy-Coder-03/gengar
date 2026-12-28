@@ -21,7 +21,13 @@ The first four are required. The three folders are absolute paths and are there 
 
 ## Login files
 
-The credentials folder holds `login-personal` and `login-work`. Each has one GitHub token a line, one line for each owner whose repos the account opens. A fine-grained token that may read contents, issues, pull requests and metadata is enough.
+The credentials folder holds `login-personal` and `login-work`. Each has one GitHub token a line, one line for each owner whose repos the account opens. It is a fine-grained token that may read contents, issues, pull requests and metadata, and no more.
+
+A fine-grained token reaches the repos of one owner only:
+
+- A repo of an organisation needs a token of that organisation, where the organisation allows them.
+- A repo of another owner that the account is only a collaborator on is reached by no fine-grained token, and it answers `not_in_list`. GitHub says: "Outside collaborators can only use personal access tokens (classic) to access organization repositories that they are a collaborator on."
+- A classic token would read such a repo, but it can also write, so none is used.
 
 The files are read once, at the start, so a new token needs a new start. The start goes on when an account has no login file, and the log names the account. A line with anything but letters, digits and `_` is skipped, and the log names its file and line number but not the line. A file that cannot be read stops the start.
 
@@ -40,6 +46,8 @@ example-owner/app *
 Empty lines and lines that start with `#` are left out. The file is read once, at the start, and without it there are no exceptions. A line in another form, or a repo that stands there twice, stops the start, and the log names the line's number but not the line. The names of private repos belong in this file and not in the code.
 
 A line whose repo is in neither account has no effect, and nothing says so. After a start, look in the answer of `repos` at the `liveBranch` of each repo in the file, also when a repo was renamed or moved.
+
+Whoever can push to a repo with `*` chooses its newest branch by the dates of the commits, so where that matters, give the repo a named branch.
 
 ## Listening
 
@@ -68,6 +76,7 @@ A copy holds plain files and folders only. None of its files can be run, whateve
 | all copies, the replaced ones too | 5,000,000,000 bytes, where each file and folder counts 4,096 bytes besides its content |
 | a copy is answered without asking GitHub for its branch | 1 hour after the last check |
 | a copy nobody asks for is removed | after 14 days |
+| the copies of a repo that left the lists are removed | by the next `open` of it, or by the clean-up once a day |
 | a replaced copy is removed | by the first clean-up 1 hour after it was replaced; one runs before each fetch and once a day |
 | fetches | one at a time, 10 minutes each |
 | the wait for other fetches | 10 minutes |
@@ -75,6 +84,7 @@ A copy holds plain files and folders only. None of its files can be run, whateve
 | a request, from the connection to its last byte | 10 seconds and 4,096 bytes of body |
 | reading an answer | 10 seconds, then it is cut off |
 | one request to GitHub | 20 seconds and 30,000,000 bytes |
+| the branches among which the newest one is looked for | the first 500 by name |
 | the newest branch of a repo with `*` in `live-branches` is kept | 1 hour, and 10 minutes when its lookup failed |
 | the list of repos is kept | 10 minutes, and 1 minute when a login failed or a repo was not in it |
 
@@ -143,7 +153,7 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 | Refusal | Given by | What it means and what the caller does |
 |---|---|---|
 | `bad_request` | all | An operation that does not exist, a query after its name, another method, a member the operation does not take, a value in the wrong form, a body over 4,096 bytes, or one that is no JSON object. Correct the request |
-| `not_in_list` | all but `repos` | The name is misspelt, no login opens the repo, or its default branch has a name that cannot be asked for. Ask `repos` for the names |
+| `not_in_list` | all but `repos` | The name is misspelt, no login opens the repo, or its default branch has a name that cannot be asked for. A repo that the account is only a collaborator on is opened by no login, see "Login files". Ask `repos` for the names |
 | `login_missing`, `login_refused` | all | The repo is in no list there is, and its name may be misspelt, or its own login failed. `repos` gives the state of each account. Tell whoever runs the code helper |
 | `rate_limited` | all | GitHub takes no more requests from a login for now. The repo may also be in no list, as above. Do not repeat it by yourself |
 | `github_unreachable` | all | GitHub gave no whole or settled answer, or one over 30,000,000 bytes, which gives this refusal every time. The repo may also be in no list, as above. Ask again once after a minute, then stop |
@@ -159,7 +169,7 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 
 1. **A restart empties the copies folder.** Keep no folder from one request of yours to the next: ask `open` before you read, and read the folder of that answer. When the folder is missing, ask `open` again. Within the hour `open` fetches nothing and does not ask for the branch, though it can wait for a new list of the repos. A folder's name is random and never used twice, so a path never comes to hold other content.
 2. **`busy` means that this call made no copy and removed none to make room.** All places are taken, fetches before it took too long, room could only be made by removing a copy used within the last hour, or the code helper is stopping. It can come at once or after a little over 20 minutes, so name no waiting time to the end user. A caller that stops waiting earlier can ask again: it then finds the copy or joins the wait.
-3. **A replaced copy lives an hour.** When a branch has moved, `open` answers a new folder, and the old one stays whole for at least one hour. No copy is removed for room or age within an hour of its last `open`. A read that takes longer asks `open` again. Only lost access removes at once, also under a reader.
+3. **A replaced copy lives an hour.** When a branch has moved, `open` answers a new folder, and the old one stays whole for at least one hour. No copy is removed for room or age within an hour of its last `open`. A read that takes longer asks `open` again. Only lost access removes at once, also under a reader: at an `open` of the repo or at the daily clean-up. The clean-up asks for each repo that has a copy and removes its copies only when every account is listed and none has it. It leaves a repo that is being fetched to the next day.
 4. **A copy is never answered unchecked after an hour.** When GitHub cannot be asked, `open` answers the refusal, and the copy stays for the next try. An old `fetchedAt` is no old copy: less than an hour ago the branch was still at `commit`.
 5. **`fetch_failed` can be lasting.** Git refuses the data of some repos. A fetch that broke off or took over 10 minutes gives it too. Do not repeat it by yourself.
 6. **The numbers of `too_big` are what was counted when a limit was passed.** The repo has at least as much. `fileCount` counts folders, links and submodules there too, and files alone in the copy that `open` answers.
@@ -167,10 +177,10 @@ Every answer has status 200 and is JSON. This is one with the members of its ope
 ## Reading the answers
 
 - **The list of repos** is whole only when both accounts are `listed`. The repos of another account are those of its last whole list since the start, or none. A repo that both accounts can open is a work repo. Until the work login has listed once since the start, it counts as personal.
-- **The live branch** is the one taken when a caller names none. It is the one that `live-branches` gives the repo, else the default branch. The newest one can be old when later lookups failed. It is the default branch when none was found since the start or the one found is no longer among the first 100.
+- **The live branch** is the one taken when a caller names none. It is the one that `live-branches` gives the repo, else the default branch. The newest one can be old when later lookups failed. It is the default branch when none was found since the start or the one found is no longer among the first 500. Of a repo with 500 branches or more each lookup writes the log line `The newest branch of <owner/name> is looked for among its first 500 branches only`. A branch whose name has other characters than letters without accents, digits and `.`, `_`, `/`, `-`, such as `fix#12`, is passed over, also when it is the newest: the lookup then writes `Branches of <owner/name> left out of the search for the newest, for their names: <count>`. A lookup that fails writes `No newest branch of <owner/name> was found: the one found last is live, else the default branch`. A lookup writes each of these lines at most once, and none of them names a branch.
 - **`hasMore`** means that there may be more. Go on while it is true before you say that there is nothing: `issues` leaves out the pull requests that GitHub counts among them, so a page can be empty and still have more. Page 100 is the last one that can be asked for. `branches` has 30 a page, by name. One commit or pull request has its first 100 files, and `hasMore` there is about the files alone. `issue` has no `hasMore`.
-- **The comments** of an issue or a pull request come 30 a page, counted from the oldest. Without `page` the answer has the last page, so the newest comments, which can be fewer than 30. `commentsPage` says which page it is and `commentCount` how many comments there are: for older ones, ask for the page before.
-- **The reviews of a pull request** are in `pull_request_reviews`, with the comments on lines of code; `pull_request` has the comments of the conversation alone. One page has 100 reviews, the oldest first, and 30 line comments, the newest first, and `hasMore` tells of either list. The `verdict` is `approved`, `changes_requested`, `commented`, `dismissed`, `pending`, or empty for a state the code helper does not know. A line comment on a whole file or on code that has changed since has `line` 0.
+- **The comments** of an issue or a pull request come 30 a page, counted from the oldest. Without `page` the answer has the last page, so the newest comments, which can be fewer than 30. `commentsPage` says which page it is and `commentCount` how many comments there are: for older ones, ask for the page before. Pages over 100 cannot be asked for, so of more than 3,030 comments those between page 100 and the last page are out of reach.
+- **The reviews of a pull request** are in `pull_request_reviews`, with the comments on lines of code; `pull_request` has the comments of the conversation alone. One page has 100 reviews, the oldest first, and 30 line comments, the newest first, and `hasMore` tells of either list. The `verdict` is `approved`, `changes_requested`, `commented`, `dismissed`, `pending`, or empty for a state the code helper does not know. On a public repo anyone can approve, so `approved` does not show that its author may. A line comment on a whole file or on code that has changed since has `line` 0.
 - **Its state** is `open`, `closed` or `merged`. Asking for `closed` lists the merged ones too.
 - **Whose commit.** `commit` also finds commits of forks, and the author is what the committer wrote. A commit is the repo's own only when the `history` of a branch has it. The `branch` of a pull request can be a fork's, and `open` and `history` read that name as the repo's own branch.
 - **Long answers.** A text over 20,000 characters or a patch over 8,000 is cut and ends with a line `[cut]`. An answer as a whole has no limit: `pull_request_reviews` can have about 2,720,000 characters, `pull_request` 1,830,000, `commit` 1,230,000, `issue` 620,000 and `history` 600,000. A caller that shortens one says what it left out.
