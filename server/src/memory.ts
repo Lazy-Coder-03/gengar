@@ -1,0 +1,138 @@
+import type { PoolClient } from 'pg';
+
+// The names under which the agent sees the tools of the memory.
+export const MEMORY_TOOL_NAMES = ['mcp__memory__remember', 'mcp__memory__search'];
+
+export type MemoryKind = 'person' | 'project' | 'preference' | 'plan' | 'decision';
+
+export type Memory = {
+  id: string;
+  /** One line of 1 to 300 characters. It never changes: a change is a new memory. */
+  text: string;
+  kind: MemoryKind;
+  subjects: string[];
+  searchWords: string;
+  /** A day such as `2027-03-31`. */
+  endsOn: string | null;
+  isPinned: boolean;
+  /** Null unless Gengar suggested a pin. */
+  pinSuggestedAt: Date | null;
+  useCount: number;
+  lastUsedAt: Date | null;
+  createdAt: Date;
+  /** Null while the memory is current. */
+  replacedAt: Date | null;
+  /** Null while the memory is current, and when the one that replaced it was deleted. */
+  replacedBy: string | null;
+};
+
+/** A memory as the page shows it in a chat. */
+export type ChatMemory = {
+  id: string;
+  text: string;
+  kind: MemoryKind;
+  isPinned: boolean;
+  isReplaced: boolean;
+  createdAt: Date;
+};
+
+/** What the agent asks to remember. */
+export type NewMemory = {
+  text: string;
+  kind: MemoryKind;
+  subjects: string[];
+  searchWords: string;
+  /** A day such as `2027-03-31`. */
+  endsOn?: string;
+  /** Words of the owner in this chat that say it. The message they stand in is the source. */
+  quote: string;
+  /** The ids of the memories that this one replaces. */
+  replaces?: string[];
+  /** The ids of related memories. */
+  links?: string[];
+  suggestPin?: boolean;
+};
+
+/** The reply in which something was remembered or looked up. */
+export type Origin = { chatId: string; replyId: string; sessionId: string };
+
+export type Refusal = {
+  refused:
+    | 'secret'
+    | 'not_owner_words'
+    | 'no_source'
+    | 'text'
+    | 'unknown_memory'
+    /** Only the latest step can be undone, and never a repeat. */
+    | 'not_latest';
+  /** Says why, in plain words. */
+  sentence: string;
+};
+
+/** Decides whether a memory may be saved, and returns what is to be stored. */
+export type NewMemoryCheck = (
+  client: PoolClient,
+  input: NewMemory,
+  origin: Origin,
+) => Promise<
+  { text: string; subjects: string[]; searchWords: string; sourceMessageId: string } | Refusal
+>;
+
+/** Marks the `replaces` as replaced by the new memory, inside the transaction of its save. */
+export type ReplaceInside = (
+  client: PoolClient,
+  newMemoryId: string,
+  replaces: string[],
+  now: Date,
+) => Promise<Refusal | undefined>;
+
+export type Memories = {
+  /** A repeat of a current memory returns that one and adds none. */
+  save(
+    input: NewMemory,
+    origin: Origin,
+    now: Date,
+  ): Promise<{ memory: Memory; isRepeat: boolean } | Refusal>;
+  /** Takes back the save of a memory. What it replaced is current again. */
+  undo(memoryId: string, now: Date): Promise<Refusal | undefined>;
+  setPinned(memoryId: string, isPinned: boolean, now: Date): Promise<Refusal | undefined>;
+  /** The current memories with a suggested pin that the owner has not decided on. */
+  pinSuggestions(): Promise<Memory[]>;
+};
+
+export type Embedder = {
+  /**
+   * One vector of 384 numbers for each text. Undefined when no meaning model is set, or it is down
+   * or late: the caller then goes on without vectors.
+   */
+  embed(texts: string[], as: 'query' | 'passage'): Promise<number[][] | undefined>;
+};
+
+export type MemorySearch = {
+  /** The memories that match a message of the owner, best first. Empty when none matches well. */
+  forMessage(message: string, now: Date): Promise<Memory[]>;
+  /** What the agent's own search finds, best first. */
+  search(query: string, now: Date): Promise<Memory[]>;
+  /** The current memories closest to a text, nearest first. */
+  closestTo(text: string, now: Date): Promise<Memory[]>;
+};
+
+export type MemoryNotes = {
+  /** The text that goes in front of the owner's message. Empty when there is nothing to tell. */
+  forReply(
+    origin: Origin,
+    message: { text: string; startsNewSession: boolean },
+    now: Date,
+  ): Promise<string>;
+  replyEnded(origin: Origin, now: Date): Promise<void>;
+  /** The session no longer holds what it was given. */
+  sessionCompacted(sessionId: string): Promise<void>;
+  /** Records that the session holds these memories, so none is given to it again. */
+  given(origin: Origin, memoryIds: string[]): Promise<void>;
+};
+
+/** One line, since the table takes no text with a line break. The day is the one in UTC. */
+export function memoryLine(memory: Pick<Memory, 'id' | 'kind' | 'text' | 'createdAt'>): string {
+  const day = memory.createdAt.toISOString().slice(0, 10);
+  return `[m${memory.id}] ${memory.kind}, ${day}: ${memory.text}`;
+}
