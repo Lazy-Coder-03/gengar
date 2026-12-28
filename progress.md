@@ -34,6 +34,23 @@ working session or idleflow run.
 
 <!-- progress start -->
 
+## 2026-12-28 — Read the code of both GitHub accounts, second half (run 20261227-234633-code-reading, Lazy-Coder-03)
+
+- Landed on `step-3/code-reading`, fourteen tasks merged there: the agent's thirteen code tools and the copies they read (`server/src/code-tools.ts`, `server/src/code-files.ts`, `server/src/code-texts.ts`); a command that waits in a chat that has read code (`server/src/command-gate.ts`, `web/src/use-chat.ts`); the code helper's unit and setup on praho (`deploy/praho/code-helper.sh`, `deploy/praho/gengar-code.service`); and the setup's checks on CI (`.github/workflows/ci.yml`). Merged on GitHub through pull requests #269 to #292.
+- It unblocks the second half of #116: the agent lists and reads the repos of both accounts through its own tools. Not tried: the real GitHub API with a login, which waits for issue #293.
+- Checked: `npm run check` with the database exits 0 (472 s); the helper's 849 tests pass on the praho Node; `deploy/praho/test-here.sh` and shellcheck pass; the CI job `praho-setup` passed on `main` at 5100add.
+- Ticked: nothing. No milestone box describes the code tools. Issue #248 is closed; #116 stays open until the first real use.
+- Next: #111 (memory), then the memory milestone (M5).
+
+## 2026-12-27 — The code helper, first half of reading the code of both accounts (run 20261227-153100-code-helper, Lazy-Coder-03)
+
+- Landed on the local branch `step-3/code-helper`, ten tasks merged there (T1 to T10): the code helper in `code-helper/`, read only: logins (`code-helper/src/logins.ts`), GitHub asked with GET only (`code-helper/src/github.ts`), git with four subcommands (`code-helper/src/git-runner.ts`), copies on disk (`code-helper/src/copies.ts`, `code-helper/src/copy-store.ts`, `code-helper/src/copy-writer.ts`), the repos of both accounts and the live branch (`code-helper/src/repos.ts`), branches, history, issues and pull requests (`code-helper/src/lookups.ts`), and the helper on its Unix socket with its start and stop (`code-helper/src/requests.ts`, `code-helper/src/main.ts`).
+- It unblocks the second half of #116: the agent's tools and the caller in `server/`, which the next run writes against the Interfaces of its plan. Nothing uses the helper yet, and it is not on praho.
+- Checked: `npm run check` passes with 6,315 tests; the helper's 778 tests pass on Node 26.15.1. Not tried: a real GitHub login, and the unit's limits on praho.
+- Found in this run: #235 (a crash of the server can write the API key to a file); `deploy/praho/gengar.service` sets `LimitCORE=1` against it (e859738, pull request #247, not merged to `main`). No milestone box is ticked: M3 waits for the agent's tools.
+- Done since: the `not_found` row of `code-helper/README.md` says that a repo can have its issues turned off (95c5ab5).
+- Next: the second half of #116 (`later-notes.md` of the run holds its notes).
+
 ## 2026-12-27 — The page's half of file and photo upload (run 20261226-212147-files-page, Lazy-Coder-03)
 
 - Landed on `step-2/files-page`, 14 tasks merged there (T2 to T15), so the page half of #13 is whole: the types and requests (`web/src/types.ts`, `web/src/api.ts`); drafts that hold files (`web/src/drafts.ts`); still pictures drawn again before the upload (`web/src/picture.ts`, `web/src/file-words.ts`); uploads one after another (`web/src/uploads.ts`); the rows above the words, `Files` and pasting (`web/src/chosen-files.tsx`, `web/src/ledge.tsx`, `web/src/ledge-controls.tsx`); sent messages with their files and a picture view over the page (`web/src/sent-files.tsx`, `web/src/picture-view.tsx`); two tabs, `Edit and send again` (`web/src/use-chat.ts`, `web/src/messages.tsx`); the name of a chat that began with files alone (`web/src/chat-name.ts`).
@@ -48,7 +65,7 @@ working session or idleflow run.
 - Checked: `npm run check` passes with 4,880 tests; all 12 browser specs pass on the phone and desktop projects after the last merge (9926a96). The screens were looked at in Chrome only.
 - Not live: eight of the fourteen pull requests for #10, #11 and #12 are open (#205 to #212) and none is merged, and CI has not run since billing stopped (#143). Ticked: "Commands, model and effort" under M2.
 - Left open: #203 (a late clear or compact request can act a second time), #204; the phone keyboard after the dialogs and the Safari tap guard need a real phone and Safari.
-- Next: open the other six pull requests, from the local branches `step-2/model-question`, `step-2/command-list`, `step-2/context-control`, `step-2/clear-compact-acts`, `step-2/list-opens` and `step-2/clear-compact-list`; then the files page's half (#13).
+- Done since: the other six pull requests are open (#213 to #218), and the files page's half (#13) is built (b6737e9).
 
 ## 2026-12-26 — The strip for waiting commands, Always allow, and the list of always allowed commands (run 20261225-210015-always-allow, Lazy-Coder-03)
 

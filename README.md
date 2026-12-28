@@ -109,7 +109,7 @@ The agent can read the GitHub repos of your personal and your work account. It a
 | Setting | What it is |
 |---|---|
 | `GENGAR_CODE_SOCKET` | the absolute path of the code helper's socket, `/run/gengar-code/helper.sock` on praho. Without it the agent reads no code |
-| `GENGAR_CODE_COPIES_DIRECTORY` | the absolute path of the folder with the copies, `/var/lib/gengar-code-copies` on praho. It is required with the first |
+| `GENGAR_CODE_COPIES_DIRECTORY` | the absolute path of the folder with the copies, `/var/lib/gengar-code-copies` on praho. It is required with the first. No part of it may be a link, or the server refuses every read |
 
 A path that is missing or not absolute stops the start with the setting's name. The server's user has to be in the code helper's group, or it can neither ask nor read a copy. When the agent has no [commands](#running-commands), it reads no code either, and the start says so in the log. In development mode both settings do nothing.
 

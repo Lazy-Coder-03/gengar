@@ -21,6 +21,7 @@ everything outside the markers.
 - `README.md` — what the project is, in one paragraph
 - `biome.json` — lint and format settings
 - `browser-tests/` — the Playwright tests of the page; they run on GitHub Actions
+- `code-helper/` — the service that reads the GitHub repos of both accounts, read only
 - `deploy/` — the setup script for praho and the files it installs
 - `docs/` — design, decisions, research and session notes
 - `index.md` — this map
@@ -74,6 +75,8 @@ everything outside the markers.
 
 ## Recent runs
 <!-- idleflow:generated runs -->
+- 2026-12-28 Lazy-Coder-03: run `20261227-234633-code-reading`, 14 task(s) merged
+- 2026-12-27 Lazy-Coder-03: run `20261227-153100-code-helper`, 10 task(s) merged
 - 2026-12-27 Lazy-Coder-03: run `20261226-212147-files-page`, 14 task(s) merged
 - 2026-12-26 Lazy-Coder-03: run `20261226-082422-chat-controls`, 14 task(s) merged
 - 2026-12-26 Lazy-Coder-03: run `20261225-210015-always-allow`, 5 task(s) merged
@@ -83,5 +86,4 @@ everything outside the markers.
 - 2026-12-25 Lazy-Coder-03: run `20261224-211121-delete-page`, 7 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-150958-archive-page`, 8 task(s) merged
 - 2026-12-24 Lazy-Coder-03: run `20261224-123005-new-look`, 4 task(s) merged
-- 2026-12-24 Lazy-Coder-03: run `20261224-065332-command-approval-server`, 6 task(s) merged
 <!-- idleflow:end -->
