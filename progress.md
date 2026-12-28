@@ -48,13 +48,13 @@ working session or idleflow run.
 - It unblocks the second half of #116: the agent's tools and the caller in `server/`, which the next run writes against the Interfaces of its plan. The agent's code tools use the helper (ac4510a), and it is not on praho (issue #293).
 - Checked: `npm run check` passes with 6,315 tests; the helper's 778 tests pass on Node 26.15.1. Not tried: a real GitHub login, and the unit's limits on praho.
 - Found in this run: #235 (a crash of the server can write the API key to a file); `deploy/praho/gengar.service` sets `LimitCORE=1` against it (e859738, pull request #247, merged to `main`). No milestone box is ticked: M3 waits for the agent's tools.
-- Done since: the `not_found` row of `code-helper/README.md` says that a repo can have its issues turned off (95c5ab5).
+- Done since: the `not_found` row of `code-helper/README.md` says that a repo can have its issues turned off (438416f).
 - Done since: the second half of #116 is on `main` (ac4510a).
 
 ## 2026-12-27 — The page's half of file and photo upload (run 20261226-212147-files-page, Lazy-Coder-03)
 
 - Landed on `step-2/files-page`, 14 tasks merged there (T2 to T15), so the page half of #13 is whole: the types and requests (`web/src/types.ts`, `web/src/api.ts`); drafts that hold files (`web/src/drafts.ts`); still pictures drawn again before the upload (`web/src/picture.ts`, `web/src/file-words.ts`); uploads one after another (`web/src/uploads.ts`); the rows above the words, `Files` and pasting (`web/src/chosen-files.tsx`, `web/src/ledge.tsx`, `web/src/ledge-controls.tsx`); sent messages with their files and a picture view over the page (`web/src/sent-files.tsx`, `web/src/picture-view.tsx`); two tabs, `Edit and send again` (`web/src/use-chat.ts`, `web/src/messages.tsx`); the name of a chat that began with files alone (`web/src/chat-name.ts`).
-- Checked: `npm run check` passes with 5,528 tests on `b6737e9`; all 15 browser specs pass one at a time in Chrome on phone and desktop (387 checks), none over the 2 GB limit. Not tried: the real API, a real phone, Safari, Firefox, HEIC, a screen reader.
+- Checked: `npm run check` passes with 5,528 tests; all 15 browser specs pass one at a time in Chrome on phone and desktop (387 checks), none over the 2 GB limit. Not tried: the real API, a real phone, Safari, Firefox, HEIC, a screen reader.
 - Not live. GitHub jobs do not start (#143). No milestone box is about uploads.
 - Left open: #49 (two tabs can take words put back out of the box), #204 (small points). The fill of a file's row under a finger was not seen in headless Chrome.
 - One pull request for each piece, on #218. The last one raises the time limit of the browser job from 10 to 30 minutes, since the specs take 20 minutes here. Done since: files dropped on the page (#219, 306270b) and the refusal of a late clear or compaction (#203, 77727fe).
@@ -65,7 +65,7 @@ working session or idleflow run.
 - Checked: `npm run check` passes with 4,880 tests; all 12 browser specs pass on the phone and desktop projects after the last merge (9926a96). The screens were looked at in Chrome only.
 - Not live: eight of the fourteen pull requests for #10, #11 and #12 are open (#205 to #212) and none is merged, and CI has not run since billing stopped (#143). Ticked: "Commands, model and effort" under M2.
 - Left open: #203 (a late clear or compact request can act a second time), #204; the phone keyboard after the dialogs and the Safari tap guard need a real phone and Safari.
-- Done since: the other six pull requests (#213 to #218) are merged to `main`, and the files page's half (#13) is built (b6737e9).
+- Done since: the other six pull requests (#213 to #218) are merged to `main`, and the files page's half (#13) is on `main` (3c184f7, pull request #232).
 
 ## 2026-12-26 — The strip for waiting commands, Always allow, and the list of always allowed commands (run 20261225-210015-always-allow, Lazy-Coder-03)
 
