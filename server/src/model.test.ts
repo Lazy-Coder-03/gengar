@@ -383,6 +383,7 @@ test('the options for commands: a reply and a compaction can run them in the san
     expect(withCommands).toStrictEqual({
       ...without,
       abortController: expect.any(AbortController),
+      systemPrompt: { type: 'custom', prompt: expect.any(String), snapshot: true },
       tools: ['Bash'],
       permissionMode: 'auto',
       sandbox: sandboxSettings({
@@ -398,6 +399,21 @@ test('the options for commands: a reply and a compaction can run them in the san
     });
   }
 });
+
+test('the options for commands: the instructions say what holds for a command', () => {
+  const prompt = promptOf(commandOptions(gateWith()));
+  const without = promptOf(agentOptions(agentSettings, callWith(), new AbortController()));
+  expect(prompt.startsWith(`${without} `)).toBe(true);
+  for (const fact of ['no network', 'no sandbox settings', 'a card in the page']) {
+    expect(prompt).toContain(fact);
+    expect(without).not.toContain(fact);
+  }
+});
+
+function promptOf({ systemPrompt }: Options): string {
+  if (typeof systemPrompt !== 'object' || !('prompt' in systemPrompt)) throw new Error('No prompt');
+  return String(systemPrompt.prompt);
+}
 
 test('the options for commands: a side call gets none of them', () => {
   const call = callWith({ sideCallInstructions: 'Name the chat.', commandGate: gateWith() });
