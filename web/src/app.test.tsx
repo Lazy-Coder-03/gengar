@@ -105,11 +105,21 @@ const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'clos
 let isDesktop = false;
 let api: ReturnType<typeof fakeApi>;
 let streams: Record<string, ReplyStreamListener>;
-let hasOpenedMenu = false;
 // The latest time that the clock of a test has shown.
 let latestTime = 0;
+const realNow = performance.now.bind(performance);
+
+/**
+ * The page counts no press for a moment after a dialog, and remembers that moment across tests. A test
+ * that holds the clock ends ahead of the real time, which would reach that moment in a later test.
+ */
+function startAfterEarlierTests() {
+  const ahead = Math.max(0, latestTime + 1000 - realNow());
+  vi.spyOn(performance, 'now').mockImplementation(() => realNow() + ahead);
+}
 
 beforeEach(() => {
+  startAfterEarlierTests();
   isDesktop = false;
   api = fakeApi();
   streams = {};
@@ -144,7 +154,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(async () => {
+afterEach(() => {
   // The page closes its dialog as it goes, so it goes before what jsdom lacks.
   cleanup();
   latestTime = Math.max(latestTime, performance.now());
@@ -155,9 +165,6 @@ afterEach(async () => {
   restore('showModal', showModal);
   restore('close', close);
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
-  // The next test's first press would fall in the moment after the menu closed.
-  if (hasOpenedMenu) await waitForButton();
-  hasOpenedMenu = false;
 });
 
 function restore(name: 'showModal' | 'close', original: PropertyDescriptor | undefined) {
@@ -1523,7 +1530,6 @@ function menuButton() {
 
 /** Opens the menu of the chat on screen and lets the moment pass in which no press counts. */
 async function openMenu(waitForPresses = waitForButton) {
-  hasOpenedMenu = true;
   await press(menuButton());
   await waitForPresses();
   return within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
@@ -1940,7 +1946,6 @@ async function archiveFromRow(
   name: string,
   waitForPresses = waitForButton,
 ) {
-  hasOpenedMenu = true;
   await press(rowMenu(list, name));
   await waitForPresses();
   const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
@@ -2023,7 +2028,6 @@ test('Undo in the notice gives the row back too', async () => {
 
 test("the bar's button and a row's are not both expanded", async () => {
   await openPage('/chats/1');
-  hasOpenedMenu = true;
   await press(column().getByRole('button', { name: 'Menu for Repot the fern' }));
   expect(screen.getAllByRole('button', { expanded: true, hidden: true })).toHaveLength(1);
   await waitForButton();
@@ -2065,7 +2069,6 @@ test("a row's Try again is the list's press also after one from the bar", async 
 test("a row's menu closes with the drawer it was opened in", async () => {
   await openPage('/chats/1');
   const drawer = await openDrawer();
-  hasOpenedMenu = true;
   await press(rowMenu(drawer, 'Build a kite'));
   const dialog = screen.getByRole<HTMLDialogElement>('dialog', { name: 'Chat list' });
   // As the browser reports a drawer that it closed.
@@ -2079,7 +2082,6 @@ test("a press on a row's menu takes its failure away", async () => {
   await openPage('/chats/1');
   await archiveFromRow(column(), 'Build a kite');
   expect(column().queryByRole('button', { name: 'Try again' })).not.toBeNull();
-  hasOpenedMenu = true;
   await press(rowMenu(column(), 'Build a kite'));
   expect(column().queryByRole('button', { name: 'Try again', hidden: true })).toBeNull();
 });
@@ -2158,7 +2160,6 @@ async function putBackFromArchive(list: ReturnType<typeof within>) {
 }
 
 async function actFromRow(list: ReturnType<typeof within>, name: string, label: string) {
-  hasOpenedMenu = true;
   await press(rowMenu(list, name));
   await waitForButton();
   const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
@@ -2849,7 +2850,6 @@ test('a gone chat is announced once the menu has closed', async () => {
 test("a gone chat is announced once another chat's menu has closed", async () => {
   isDesktop = true;
   await openPage('/chats/1');
-  hasOpenedMenu = true;
   await press(rowMenu(column(), 'Build a kite'));
   await waitForButton();
   const heard = followStatusLine();
@@ -2877,7 +2877,6 @@ test('a gone chat is announced once the drawer has closed, and once', async () =
 test("a gone chat whose row's menu closes over the drawer waits for the drawer", async () => {
   await openPage('/chats/1');
   const drawer = await openDrawer();
-  hasOpenedMenu = true;
   await press(rowMenu(drawer, 'Repot the fern'));
   await waitForButton();
   const heard = followStatusLine();
@@ -2896,7 +2895,6 @@ test('a gone chat is announced once when its cover closes in one moment with a m
   );
   await openPage('/chats/1');
   const drawer = await openDrawer();
-  hasOpenedMenu = true;
   await press(rowMenu(drawer, 'Build a kite'));
   await waitForButton();
   const heard = followStatusLine();
@@ -3048,7 +3046,6 @@ test('the menu of an archived chat keeps its act until the read has answered', a
 test("a gone chat closes no other chat's menu", async () => {
   isDesktop = true;
   await openPage('/chats/1');
-  hasOpenedMenu = true;
   await press(rowMenu(column(), 'Build a kite'));
   deleteElsewhere([kite]);
   await lookAtPage();
@@ -3064,7 +3061,6 @@ test.each(['the bar', 'its row'])(
   async (opener) => {
     isDesktop = true;
     await openPage('/chats/1');
-    hasOpenedMenu = true;
     if (opener === 'the bar') await press(menuButton());
     else await press(rowMenu(column(), 'Repot the fern'));
     deleteElsewhere([kite]);
@@ -4346,7 +4342,6 @@ test.each<[string, string, Date, string | null, Intl.DateTimeFormatOptions]>([
     await openPage(from === 'the bar' ? '/chats/2' : '/');
     if (from === 'the bar') await askToDelete();
     else {
-      hasOpenedMenu = true;
       await press(menuInColumnOf('/chats/2'));
       await waitForButton();
       const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
@@ -4414,7 +4409,6 @@ test('a chat that left the list under its open menu still has its date', async (
   const twin = { ...kite, id: '6', title: 'Build a kite', createdAt: '2020-03-04T09:30:00.000Z' };
   api.listChats.mockResolvedValue(ok([...chats, twin]));
   await openPage('/chats/1');
-  hasOpenedMenu = true;
   await press(menuInColumnOf('/chats/6'));
   await waitForButton();
   api.listChats.mockResolvedValue(ok(chats));
@@ -7637,7 +7631,6 @@ test.each(['its row', 'the bar'])(
     await openPage('/chats/6');
     if (from === 'the bar') await askToDelete();
     else {
-      hasOpenedMenu = true;
       await press(menuInColumnOf('/chats/6'));
       await waitForButton();
       const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
