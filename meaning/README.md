@@ -28,7 +28,8 @@ Such a long text takes about 1 second.
 
 One JSON object a line, in both directions, as UTF-8. A client keeps its side of the connection open until
 its answer has come. When it closes or ends it earlier, the process stops before the next text and sends
-no answer.
+no answer. It sends the next request only after the answer to the last one: with a second one already sent,
+the process does not notice that the client has left, and finishes the first.
 
 ```
 {"id": 1, "as": "query", "texts": ["Where is my bicycle?"]}
