@@ -8,6 +8,7 @@
   },
   "workspaces": [
     "code-helper",
+    "meaning",
     "server",
     "web"
   ],

@@ -1,0 +1,12 @@
+{
+  "name": "@gengar/meaning",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "exec node src/main.ts",
+    "types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2"
+  }
+}

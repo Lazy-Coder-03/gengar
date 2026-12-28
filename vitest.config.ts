@@ -10,6 +10,13 @@ export default defineConfig({
           include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
         },
       },
+      {
+        test: {
+          name: 'meaning',
+          root: 'meaning',
+          include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
+        },
+      },
       { test: { name: 'server', root: 'server', include: ['src/**/*.test.ts'] } },
       {
         test: {

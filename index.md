@@ -17,6 +17,7 @@ everything outside the markers.
 - `.github/` — the CI workflow that runs the repo gate on pull requests and on pushes to main
 - `.gitignore` — paths git leaves out: dependencies, build output, logs and local env files
 - `.idleflow/` — conventions, lessons and the time log for idleflow runs
+- `.npmrc` — tells npm to run no install script of a package
 - `CHANGELOG.md` — what the owner can do and what no longer goes wrong, by release
 - `CLAUDE.md` — working rules and commands for agent sessions
 - `README.md` — what the project is, in one paragraph
@@ -26,12 +27,13 @@ everything outside the markers.
 - `deploy/` — the setup script for praho and the files it installs
 - `docs/` — design, decisions, research and session notes
 - `index.md` — this map
+- `meaning/` — the process that turns texts into numbers, so that memories are found by meaning
 - `package-lock.json` — exact versions of every installed package
 - `package.json` — workspace root: scripts and the shared dev tools
 - `playwright.config.ts` — how the browser tests start the server and which screen sizes they use
 - `prd.md` — what the project is and is not
 - `progress.md` — milestones and the log of sessions and runs
-- `scripts/` — the script that starts and stops the development database, and the one that compares the token estimate of the memory with the API's own count
+- `scripts/` — the scripts that start and stop the development database, download the meaning model, and compare the token estimate of the memory with the API's own count
 - `server/` — the Fastify server: chat store, replies, routes, login and the Agent SDK model
 - `tsconfig.base.json` — TypeScript options shared by the workspaces
 - `vitest.config.ts` — the Vitest projects that run the tests
