@@ -28,9 +28,10 @@ const YEAR = String.raw`(?:19|20)\d\d`;
 const DAY_OR_MONTH = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
 const DATE_GAP = String.raw`[\p{Pd}./]`;
 const DATE = `(?:${YEAR}${DATE_GAP}${DAY_OR_MONTH}${DATE_GAP}${DAY_OR_MONTH}|${DAY_OR_MONTH}${DATE_GAP}${DAY_OR_MONTH}${DATE_GAP}${YEAR})`;
-// A date or two with a dash between. One that touches more digits may be a piece of a longer number.
+// A date or two with a dash between. One that touches a letter, a digit or a sign may be a piece of
+// a password, a key or a longer number.
 const DATES = new RegExp(
-  String.raw`(?<![\d\p{Pd}./])${DATE}(?:\p{Pd}${DATE})?(?![\p{Pd}./]?\d)`,
+  String.raw`(?<![\p{L}\p{M}\d\p{Pd}./_@+=~!#$%^&*])${DATE}(?:\p{Pd}${DATE})?(?![\p{L}\p{M}\d/_@+=~#$%^&*]|[\p{Pd}.!][^\s])`,
   'gu',
 );
 
@@ -113,7 +114,7 @@ const PASSWORD_WORD = new RegExp(
 
 // In other places these are everyday words, as in "the secret of good tea".
 const KEY_WORD =
-  /(?<![\p{L}\p{M}])(?:(?:api|private) ?key|secret(?: ?key)?|token|(?:seed|recovery) phrase)(?= ?[:=]| is )/giu;
+  /(?<![\p{L}\p{M}])(?:(?:api|private|access|secret)[ _-]?key|token|secret|(?:seed|recovery)[ _-]phrase)s?(?="? ?[:=]| (?:is|are) )/giu;
 
 // Words that lead from the password word to the password itself.
 const JOINING_WORDS = wordSet(
@@ -181,7 +182,9 @@ const LOGIN_IN_ADDRESS = /:\/\/[^\s/:@]{0,100}:(?!\d+\/)[^\s@]{1,200}@[^\s@]/u;
 const SENTENCE_END = /[.!?।;](?:\s|$)/u;
 const WORD_OF_SENTENCE =
   /(?:changed|set|reset|updated) to(?!\p{L})|[^\s:=,;"'“”‘’()[\]<>.\p{Pd}]+(?:['’]\p{L}+)?/giu;
-const WORD_NAMED_AS_PASSWORD = /(\S+) (?:is|was|as) (?:my|the|our|your|his|her|their) (?:\S+ )?$/iu;
+const MADE_UP_WORD_IN_FRONT = /(\S+) (?:is|was|as) (?:\S+ ){0,4}$/iu;
+// A plain word counts only close by, since "Mira is asking for the password" gives none.
+const PLAIN_WORD_IN_FRONT = /(\S+) (?:is|was|as) (?:my|the|our|your|his|her|their) (?:\S+ )?$/iu;
 
 const KEY_PREFIXES =
   /(?<![A-Za-z0-9])(?:(?:gh[pousr]|github_pat|hf|npm|whsec|[spr]k_(?:live|test))_[A-Za-z0-9]{16}|(?:sk-|glpat-|xox[a-z]-|xapp-|ya29\.|SG\.)[A-Za-z0-9_-]{16}|A[KS]IA[A-Z0-9]{16})/;
@@ -208,15 +211,17 @@ const IBAN_UNDIVIDED = /(?<![A-Z0-9])[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?![A-Z0-9])/gi
 const SHORTEST_IBAN = 15;
 
 export function secretIn(text: string): SecretKind | undefined {
-  const plain = plainText(text).replace(DATES, ' date ');
+  const plain = plainText(text);
   const joined = plain.replace(DIGIT_RUN, digitsOf);
+  const undated = plain.replace(DATES, ' date ');
+  const undatedJoined = undated.replace(DIGIT_RUN, digitsOf);
 
   if (holdsIban(plain)) return 'bank';
   if (holdsKey(plain) || holdsKey(joined)) return 'key';
   if (PAN.test(joined)) return 'id';
-  if (LOGIN_IN_ADDRESS.test(joined) || namesSecret(PASSWORD_WORD, joined)) return 'password';
-  if (namesSecret(KEY_WORD, joined)) return 'key';
-  return secretNumberIn(plain);
+  if (LOGIN_IN_ADDRESS.test(joined) || namesSecret(PASSWORD_WORD, undatedJoined)) return 'password';
+  if (namesSecret(KEY_WORD, undatedJoined)) return 'key';
+  return secretNumberIn(undated);
 }
 
 function plainText(text: string): string {
@@ -256,16 +261,16 @@ function digitsOf(run: string): string {
   return run.replace(/\D/gu, '');
 }
 
-function secretNumberIn(plain: string): SecretKind | undefined {
-  for (const match of plain.matchAll(DIGIT_RUN)) {
+function secretNumberIn(undated: string): SecretKind | undefined {
+  for (const match of undated.matchAll(DIGIT_RUN)) {
     const run = match[0];
     const end = match.index + run.length;
-    const before = plain.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
-    const after = plain.slice(end, end + BESIDE_CHARACTERS);
+    const before = undated.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
+    const after = undated.slice(end, end + BESIDE_CHARACTERS);
     const kind = kindOfNumber(run, before, after);
     if (kind) return kind;
   }
-  for (const [groups] of plain.matchAll(GROUPS_OF_FOUR)) {
+  for (const [groups] of undated.matchAll(GROUPS_OF_FOUR)) {
     const kind = kindByCheckDigit(groups);
     if (kind) return kind;
   }
@@ -388,20 +393,20 @@ function isMixedToken(token: string): boolean {
   return !token.split(TOKEN_JOINT).every((part) => PART_OF_A_NAME.test(part));
 }
 
-function namesSecret(secretWord: RegExp, joined: string): boolean {
-  for (const match of joined.matchAll(secretWord)) {
+function namesSecret(secretWord: RegExp, text: string): boolean {
+  for (const match of text.matchAll(secretWord)) {
     const end = match.index + match[0].length;
-    const before = joined.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
-    const after = joined.slice(end, end + BESIDE_CHARACTERS);
+    const before = text.slice(Math.max(0, match.index - BESIDE_CHARACTERS), match.index);
+    const after = text.slice(end, end + BESIDE_CHARACTERS);
     if (givesSecret(before, after)) return true;
   }
   return false;
 }
 
 function givesSecret(before: string, after: string): boolean {
-  const named = wordsOf(WORD_NAMED_AS_PASSWORD.exec(before)?.[1] ?? '').at(-1);
   if (wordsOf(after).some(looksMadeUp)) return true;
-  if (named && (looksMadeUp(named) || isPlainNumber(named))) return true;
+  const madeUpWord = lastWordOf(MADE_UP_WORD_IN_FRONT.exec(before)?.[1]);
+  if (looksMadeUp(madeUpWord) || isPlainNumber(madeUpWord)) return true;
 
   const sentence = (after.split(SENTENCE_END, 1)[0] ?? '')
     .replace(LENGTH_OR_AGE, '')
@@ -410,7 +415,8 @@ function givesSecret(before: string, after: string): boolean {
   const words = wordsOf(sentence);
   const firstOther = words.find((word) => !JOINING_WORDS.has(word) && !FILLER_WORDS.has(word));
   if (firstOther && POLICY_WORDS.has(firstOther)) return false;
-  if (named && canBeSecret(named)) return true;
+  const plainWord = lastWordOf(PLAIN_WORD_IN_FRONT.exec(before)?.[1]);
+  if (plainWord && canBeSecret(plainWord)) return true;
   return SEPARATOR.test(sentence) || givesSecretNext(words);
 }
 
@@ -433,8 +439,12 @@ function givesSecretNext(words: string[]): boolean {
 }
 
 function canBeSecret(word: string): boolean {
-  const everydayWords = [JOINING_WORDS, FILLER_WORDS, POLICY_WORDS, CLAUSE_WORDS, ORDINARY_WORDS];
+  const everydayWords = [FILLER_WORDS, CLAUSE_WORDS, ORDINARY_WORDS];
   return !everydayWords.some((words) => words.has(word));
+}
+
+function lastWordOf(text = ''): string {
+  return wordsOf(text).at(-1) ?? '';
 }
 
 function wordsOf(text: string): string[] {

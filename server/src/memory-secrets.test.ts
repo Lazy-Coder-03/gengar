@@ -134,6 +134,30 @@ describe('password', () => {
     ]);
   });
 
+  test('is found up to four words in front when it is made up or a number', () => {
+    expectKind('password', [
+      'rose4garden is my old wifi password',
+      'rose4garden is my old guest wifi password',
+      '482193 is my old wifi password',
+      '482193 is my old guest wifi password',
+      'rose4garden is wifi password',
+    ]);
+  });
+
+  test('is found when it holds a date', () => {
+    expectKind('password', [
+      'The password policy made me pick rose!2026-12-28!garden',
+      'The password policy made me pick lamp2026-12-28',
+      'The password policy made me pick rose!2026-12-28',
+      'The password policy made me pick 2026-12-28rose',
+      'The password policy made me pick 2026-12-28#rose',
+      `Connects to ${`https://mira:${'rose'}-2026-12-28`}@db.example.org`,
+      `Connects to ${`https://mira:${'rose'}!2026-12-28!garden`}@db.example.org`,
+      `Connects to ${`https://mira:${'2026-12-28'}`}@db.example.org`,
+      `Connects to ${`https://mira:${'2026-12-28'};garden`}@db.example.org`,
+    ]);
+  });
+
   test('is found when a policy word comes later', () => {
     expectKind('password', [
       'The password for the manager is rosegarden',
@@ -178,6 +202,19 @@ describe('key', () => {
       'secret: rosegarden',
       'The seed phrase is rose garden lamp',
       'recovery phrase: rose garden lamp',
+      'api_key=rosegarden',
+      'GARDEN_API_KEY=rosegarden',
+      'x-api-key: rosegarden',
+      '"api_key": "rosegarden"',
+      'api keys: rosegarden and lampshade',
+      'secret_key = rosegarden',
+      'access_key: rosegarden',
+      'access-token: rosegarden',
+      'tokens: rosegarden and lampshade',
+      'The tokens are rosegarden and lampshade',
+      'secrets: rosegarden',
+      'recovery-phrase: rose garden lamp',
+      'seed_phrase: rose garden lamp',
     ]);
     expectKind(undefined, [
       'The secret of good tea is patience',
@@ -238,6 +275,8 @@ describe('key', () => {
       MIXED.slice(0, 20),
       'garden7lamp'.repeat(2),
       'Garden-1-2-3-4-5-6LAmp',
+      'Ga7rd2026-12-28Lamp9x',
+      'Ga7rd+2026-12-28/Lamp9x',
       'GARDEN7LAMP'.repeat(2),
       'GArdEN/LaMP+gaRDen/LAmp',
       `It is ${'9f3a'.repeat(8)}`,
@@ -415,6 +454,7 @@ describe('bank', () => {
 
   test('a number beside its word has 9 to 18 digits', () => {
     expectKind(undefined, ['account 12345678']);
+    expectKind('bank', ['account 1235-12-10-2019', 'account 12-10-2019-1235']);
     expectKind('long_number', ['account 1234567890123456789']);
   });
 });
@@ -628,6 +668,9 @@ describe('let through', () => {
       'This is the wifi password for guests',
       'What is the password',
       'Mira is asking for the password',
+      'Mira is resetting the password',
+      'Mira is the one with the password',
+      'It is the wifi password for guests',
       'Never write the password down',
       'Uses the same password everywhere',
       'Changes the password to stay safe',
