@@ -4,7 +4,7 @@
 #   - Every path of the scripts is moved below the temp folder, and a play stops when one is not.
 #   - A play finds only the stand-in commands below. Those that change something refuse any path
 #     outside the temp folder, and any other command is reported as missing.
-# It cannot show a real user, credential or service. test-on-ci.sh does that.
+# It cannot show a real user, credential or service.
 # shellcheck disable=SC2317,SC2329 # it cannot see the functions called through check
 set -euo pipefail
 
@@ -187,6 +187,18 @@ refuse() {
 need_path_below_root() {
   if [[ $1 != "$TEST_ROOT"/* || $1 == *..* ]]; then refuse "$1"; fi
 }
+# is_above_this pid: whether that process started this one, itself or through others.
+is_above_this() {
+  local pid=$$ field value
+  while ((pid > 1)); do
+    while read -r field value; do
+      if [[ $field == PPid: ]]; then pid=$value; fi
+    done <"/proc/$pid/status"
+    # With the 0: in a trap, a bare return gives the status from before the trap.
+    if [[ $pid == "$1" ]]; then return 0; fi
+  done
+  return 1
+}
 note() {
   echo "$name $*" | sed "s|$TEST_ROOT||g" >>"$TEST_STATE/log"
   trap after_change EXIT
@@ -202,7 +214,10 @@ after_change() {
       >>"$TEST_STATE/refused"
   fi
   if [[ -e $TEST_STATE/stop-after && $(wc --lines <"$TEST_STATE/log") == "$(<"$TEST_STATE/stop-after")" ]]; then
-    kill -KILL "$(<"$TEST_STATE/play-pid")"
+    local play
+    play=$(<"$TEST_STATE/play-pid")
+    is_above_this "$play" || refuse "to end $play, which did not start this command"
+    kill -KILL "$play"
   fi
 }
 groups_of() {
