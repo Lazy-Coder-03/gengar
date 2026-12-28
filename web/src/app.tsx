@@ -286,7 +286,12 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   // This and the sentences stay after the question has closed, as the menu does.
   const [asked, setAsked] = useState<AskedInMenu>();
   const isAskedChatOpen = askedChatId !== undefined && askedChatId === chatId;
-  const whatElseGoes = useWhatElseGoes(chat, isAskedChatOpen && deletion.phase !== 'deleting');
+  const askedInList = [...list.chats, ...list.archivedChats].find(({ id }) => id === askedChatId);
+  const whatElseGoes = useWhatElseGoes(
+    chat,
+    askedChatId !== undefined && deletion.phase !== 'deleting',
+    isAskedChatOpen ? 'open' : askedInList?.hasRunningReply,
+  );
   const deleteShowedRingRef = useRef(false);
   const [deletedChat, setDeletedChat] = useState<DeletedChat>();
   const { settleMove, reload: reloadChats } = list;
@@ -498,6 +503,8 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     const listed = [...list.chats, ...list.archivedChats].find(({ id }) => id === menuChat.id);
     whatElseGoes.startAnew(listed?.hasRunningReply === true, unsentIn(menuChat.id));
     deletion.ask(menuChat.id);
+    // A reply in a chat that is not open can have begun or ended since the list was read.
+    if (menuChat.id !== chatId) list.reload();
   }
 
   function unsentIn(id: string): Unsent {
@@ -1346,14 +1353,21 @@ function useLastListed(chatId: string | undefined, listedNow: ChatSummary | unde
 
 /**
  * What else is deleted with the chat that is asked about. `startAnew` begins a question with what is
- * known of a chat that is not open. While `isTold` is false, with no question about the open chat or
- * while it deletes, it stays as it was last.
+ * known of a chat that is not open. While `isTold` is false, with no question or while it deletes, it
+ * stays as it was last. `asked` is 'open' for the open chat. For another one it says whether a reply
+ * runs there, as the list was last read, and is undefined when the list no longer has the chat.
  */
-function useWhatElseGoes(chat: ReturnType<typeof useChat>, isTold: boolean) {
-  const isReplyRunning = chat.phase !== 'idle';
+function useWhatElseGoes(
+  chat: ReturnType<typeof useChat>,
+  isTold: boolean,
+  asked: 'open' | boolean | undefined,
+) {
+  const isOpenChatBusy = chat.phase !== 'idle';
   // What the new chat holds can stand in the chat made for it, and stays when that one is deleted.
-  const unsent = chat.state === 'new' ? 'nothing' : unsentOf(chat.text, chat.files.length);
-  const [last, setLast] = useState({ isReplyRunning, unsent });
+  const openChatUnsent = chat.state === 'new' ? 'nothing' : unsentOf(chat.text, chat.files.length);
+  const [last, setLast] = useState({ isReplyRunning: isOpenChatBusy, unsent: openChatUnsent });
+  const isReplyRunning = asked === 'open' ? isOpenChatBusy : (asked ?? last.isReplyRunning);
+  const unsent = asked === 'open' ? openChatUnsent : last.unsent;
   const hasNews = last.isReplyRunning !== isReplyRunning || last.unsent !== unsent;
   if (isTold && hasNews) setLast({ isReplyRunning, unsent });
 
