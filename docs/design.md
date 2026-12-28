@@ -1,6 +1,6 @@
 # Gengar: personal agent design
 
-Status: approved 23 Dec 2026. Build starts Sun 27 Dec. Nothing is built yet. Private use only; rename it before anything goes public.
+Status: approved 23 Dec 2026. Build starts Sun 27 Dec. `progress.md` says what is built. Private use only; rename it before anything goes public.
 
 ## What it is
 

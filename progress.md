@@ -45,11 +45,11 @@ working session or idleflow run.
 ## 2026-12-27 — The code helper, first half of reading the code of both accounts (run 20261227-153100-code-helper, Lazy-Coder-03)
 
 - Landed on the local branch `step-3/code-helper`, ten tasks merged there (T1 to T10): the code helper in `code-helper/`, read only: logins (`code-helper/src/logins.ts`), GitHub asked with GET only (`code-helper/src/github.ts`), git with four subcommands (`code-helper/src/git-runner.ts`), copies on disk (`code-helper/src/copies.ts`, `code-helper/src/copy-store.ts`, `code-helper/src/copy-writer.ts`), the repos of both accounts and the live branch (`code-helper/src/repos.ts`), branches, history, issues and pull requests (`code-helper/src/lookups.ts`), and the helper on its Unix socket with its start and stop (`code-helper/src/requests.ts`, `code-helper/src/main.ts`).
-- It unblocks the second half of #116: the agent's tools and the caller in `server/`, which the next run writes against the Interfaces of its plan. Nothing uses the helper yet, and it is not on praho.
+- It unblocks the second half of #116: the agent's tools and the caller in `server/`, which the next run writes against the Interfaces of its plan. The agent's code tools use the helper (ac4510a), and it is not on praho (issue #293).
 - Checked: `npm run check` passes with 6,315 tests; the helper's 778 tests pass on Node 26.15.1. Not tried: a real GitHub login, and the unit's limits on praho.
-- Found in this run: #235 (a crash of the server can write the API key to a file); `deploy/praho/gengar.service` sets `LimitCORE=1` against it (e859738, pull request #247, not merged to `main`). No milestone box is ticked: M3 waits for the agent's tools.
+- Found in this run: #235 (a crash of the server can write the API key to a file); `deploy/praho/gengar.service` sets `LimitCORE=1` against it (e859738, pull request #247, merged to `main`). No milestone box is ticked: M3 waits for the agent's tools.
 - Done since: the `not_found` row of `code-helper/README.md` says that a repo can have its issues turned off (95c5ab5).
-- Next: the second half of #116 (`later-notes.md` of the run holds its notes).
+- Done since: the second half of #116 is on `main` (ac4510a).
 
 ## 2026-12-27 — The page's half of file and photo upload (run 20261226-212147-files-page, Lazy-Coder-03)
 
@@ -57,7 +57,7 @@ working session or idleflow run.
 - Checked: `npm run check` passes with 5,528 tests on `b6737e9`; all 15 browser specs pass one at a time in Chrome on phone and desktop (387 checks), none over the 2 GB limit. Not tried: the real API, a real phone, Safari, Firefox, HEIC, a screen reader.
 - Not live. GitHub jobs do not start (#143). No milestone box is about uploads.
 - Left open: #49 (two tabs can take words put back out of the box), #204 (small points). The fill of a file's row under a finger was not seen in headless Chrome.
-- One pull request for each piece, on #218. The last one raises the time limit of the browser job from 10 to 30 minutes, since the specs take 20 minutes here. Next: #219 (drop files on the page) and #203.
+- One pull request for each piece, on #218. The last one raises the time limit of the browser job from 10 to 30 minutes, since the specs take 20 minutes here. Done since: files dropped on the page (#219, 306270b) and the refusal of a late clear or compaction (#203, 77727fe).
 
 ## 2026-12-26 — The controls of a chat: model and effort, the `/` list, and what the chat costs (run 20261226-082422-chat-controls, Lazy-Coder-03)
 
@@ -65,7 +65,7 @@ working session or idleflow run.
 - Checked: `npm run check` passes with 4,880 tests; all 12 browser specs pass on the phone and desktop projects after the last merge (9926a96). The screens were looked at in Chrome only.
 - Not live: eight of the fourteen pull requests for #10, #11 and #12 are open (#205 to #212) and none is merged, and CI has not run since billing stopped (#143). Ticked: "Commands, model and effort" under M2.
 - Left open: #203 (a late clear or compact request can act a second time), #204; the phone keyboard after the dialogs and the Safari tap guard need a real phone and Safari.
-- Done since: the other six pull requests are open (#213 to #218), and the files page's half (#13) is built (b6737e9).
+- Done since: the other six pull requests (#213 to #218) are merged to `main`, and the files page's half (#13) is built (b6737e9).
 
 ## 2026-12-26 — The strip for waiting commands, Always allow, and the list of always allowed commands (run 20261225-210015-always-allow, Lazy-Coder-03)
 
@@ -133,7 +133,7 @@ working session or idleflow run.
 ## 2026-12-24 — Command approval, the server half (#27) (run 20261224-065332-command-approval-server, Lazy-Coder-03)
 
 - Merged to `main`, eight of nine tasks: the command rules (`server/src/command-rules.ts`), the gate before each command (`server/src/command-gate.ts`), waiting commands and approvals used once in the store with migration `0009` (`server/src/store.ts`), Allow as a new reply (`server/src/replies.ts`), the decision and "always allow" routes (`server/src/routes.ts`, `README.md`), the agent's command options and bounded tool calls (`server/src/model.ts`), and the sandbox settings with the CI proof that the key cannot be read in the service unit (`server/src/sandbox.ts`, `deploy/praho/`, `.github/workflows/ci.yml`).
-- Not merged: pull request #96 switches the tools on. Until it merges, no command can run. It waits for Sayantan's approval and for the page's approval card.
+- Not merged: pull request #96 switches the tools on. Until it merges, no command can run. Done since: it is merged (e25e46b).
 - Ticked: nothing. "Command approval" also needs the page's cards and each command explained (#28), and both are open.
 - Not tested: nothing has run on praho or with the real API (issue #8 holds those checks).
 - Next: the page half of #27 (steps as accordions, approval cards in `web/`), then #28, #29, #76 and #97.

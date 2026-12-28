@@ -412,7 +412,7 @@ To reopen a reply whose `status` is `running`, a page shows its `text`, `toolCal
 
 #### Commands
 
-An entry of `commands` is one [command of the agent](#running-commands) that waited for the user, or that did not have to wait because the user always allows it. Any other command is only a [step](#steps). The page does not show the entries yet, so a decision is sent to [its route](#deciding) by hand.
+An entry of `commands` is one [command of the agent](#running-commands) that waited for the user, or that did not have to wait because the user always allows it. Any other command is only a [step](#steps). The [page](#page) shows them as cards in the reply and sends each decision to [its route](#deciding).
 
 ```
 {
