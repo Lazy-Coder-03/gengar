@@ -757,6 +757,20 @@ function stacked(text: string, count = 90) {
   return text.replaceAll(/[a-z]/g, `$&${above}${below}`);
 }
 
+/** How many times higher than one letter the text stands with its marks, in the font of this device. */
+function heightOfStack(page: Page) {
+  return page.evaluate((text) => {
+    const pen = document.createElement('canvas').getContext('2d');
+    if (!pen) throw new Error('This browser draws nothing');
+    pen.font = '16px monospace';
+    const heightOf = (words: string) => {
+      const { actualBoundingBoxAscent, actualBoundingBoxDescent } = pen.measureText(words);
+      return actualBoundingBoxAscent + actualBoundingBoxDescent;
+    };
+    return heightOf(text) / heightOf('q');
+  }, stacked('q'));
+}
+
 type Marks = (text: string, count?: number) => string;
 
 // One of the agent's words beside a waiting card: the steps before or after it, and what is pressed
@@ -803,6 +817,8 @@ const BESIDE_A_CARD: {
 test('text of a step never covers a card', async ({ page }) => {
   test.skip(test.info().project.name !== 'phone', 'The widths are those of a phone');
   test.setTimeout(120_000);
+  // Without a font that stacks the marks they cover nothing, and the pictures prove nothing.
+  expect(await heightOfStack(page), 'a font that stacks Tibetan signs').toBeGreaterThan(20);
   const asking = toolCall('4', 'Bash', 7, { status: 'failed' });
   for (const { width, textSize } of [
     { width: 390, textSize: '100%' },
