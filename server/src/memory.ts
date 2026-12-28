@@ -109,21 +109,37 @@ export type Embedder = {
 };
 
 export type MemorySearch = {
-  /** The memories that match a message of the owner, best first. Empty when none matches well. */
-  forMessage(message: string, now: Date): Promise<Memory[]>;
+  /**
+   * The memories that match a message of the owner and that the session does not hold yet, best
+   * first. Empty when none matches well.
+   */
+  forMessage(message: { text: string; sessionId: string; now: Date }): Promise<Memory[]>;
   /** What the agent's own search finds, best first. */
-  search(query: string, now: Date): Promise<Memory[]>;
+  search(request: {
+    query: string;
+    kind?: MemoryKind;
+    subject?: string;
+    /** Only memories created at this time or later. */
+    since?: Date;
+    /** Only memories created at this time or earlier. */
+    until?: Date;
+    /** The most memories to return. */
+    limit: number;
+  }): Promise<Memory[]>;
   /** The current memories closest to a text, nearest first. */
-  closestTo(text: string, now: Date): Promise<Memory[]>;
+  closestTo(text: string): Promise<Memory[]>;
 };
 
 export type MemoryNotes = {
   /** The text that goes in front of the owner's message. Empty when there is nothing to tell. */
-  forReply(
-    origin: Origin,
-    message: { text: string; startsNewSession: boolean },
-    now: Date,
-  ): Promise<string>;
+  forReply(reply: {
+    sessionId: string;
+    replyId: string;
+    isNewSession: boolean;
+    /** The owner's message. Left out when the reply answers none, and then nothing is looked up. */
+    text?: string;
+    now: Date;
+  }): Promise<string>;
   replyEnded(origin: Origin, now: Date): Promise<void>;
   /** The session no longer holds what it was given. */
   sessionCompacted(sessionId: string): Promise<void>;

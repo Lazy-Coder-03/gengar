@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Pool } from 'pg';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MEMORY_TOOL_NAMES, memoryLine } from './memory.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
@@ -183,6 +183,7 @@ databaseTest('the memory has its indexes, and the vector ones hold current rows 
   );
   expect(rows.map((row) => row.index).sort()).toEqual([
     'USING btree (id)',
+    'USING btree (replaced_by)',
     'USING gin (searchable_words)',
     'USING gin (subjects)',
     'USING gin (text public.gin_trgm_ops, search_words public.gin_trgm_ops)',
@@ -238,18 +239,43 @@ test('migrations use only what pgvector 0.6.0 has, and name its schema', async (
 // Dropping a database writes out what the whole server still holds, which took 4 s on a busy disk.
 const OWN_DATABASE = { timeout: 30_000 };
 
+// An error thrown in a `finally` would take the place of the error of the test.
+async function runThenCleanUp(
+  run: () => Promise<void>,
+  cleanUp: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await run();
+  } catch (testError) {
+    await cleanUp().catch((error) => console.error('The clean-up failed too:', error));
+    throw testError;
+  }
+  await cleanUp();
+}
+
+test('a clean-up that fails does not hide the error of the test', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const fail = (sentence: string) => () => Promise.reject(new Error(sentence));
+  try {
+    await expect(runThenCleanUp(fail('test'), fail('drop'))).rejects.toThrow('test');
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.any(String), new Error('drop'));
+    await expect(runThenCleanUp(async () => {}, fail('drop'))).rejects.toThrow('drop');
+  } finally {
+    logged.mockRestore();
+  }
+});
+
 // Extensions belong to a database, so a test about making them needs one without any.
 async function withEmptyDatabase(run: (databaseUrl: URL) => Promise<void>): Promise<void> {
   const name = `test_${randomBytes(8).toString('hex')}`;
   const databaseUrl = new URL(url as string);
   databaseUrl.pathname = `/${name}`;
   await pool.query(`create database ${name}`);
-  try {
-    await run(databaseUrl);
-  } finally {
+  await runThenCleanUp(
+    () => run(databaseUrl),
     // Waits for connections that are still closing. `with (force)` would end them with an error.
-    await pool.query(`drop database ${name}`);
-  }
+    () => pool.query(`drop database ${name}`),
+  );
 }
 
 databaseTest(
@@ -258,7 +284,7 @@ databaseTest(
   async () => {
     await withEmptyDatabase(async (databaseUrl) => {
       const schemas: Awaited<ReturnType<typeof createTestSchema>>[] = [];
-      try {
+      const migrateAll = async () => {
         while (schemas.length < 10) schemas.push(await createTestSchema(databaseUrl.href));
         const results = await Promise.allSettled(schemas.map(({ pool }) => applyMigrations(pool)));
         expect(results.filter((result) => result.status === 'rejected')).toEqual([]);
@@ -267,9 +293,10 @@ databaseTest(
           expect(rows).toEqual([{ vector: '[1,2]' }]);
           await insertTestMemory(schema.pool);
         }
-      } finally {
+      };
+      await runThenCleanUp(migrateAll, async () => {
         for (const schema of schemas) await schema.drop();
-      }
+      });
     });
   },
 );
@@ -281,8 +308,8 @@ databaseTest(
     const role = `test_${randomBytes(8).toString('hex')}`;
     const password = randomBytes(16).toString('hex');
     await pool.query(`create role ${role} login password '${password}'`);
-    try {
-      await withEmptyDatabase(async (databaseUrl) => {
+    const migrateAsOwner = () =>
+      withEmptyDatabase(async (databaseUrl) => {
         const superuser = new Pool({ connectionString: databaseUrl.href });
         const ownerUrl = new URL(databaseUrl);
         ownerUrl.username = role;
@@ -301,9 +328,8 @@ databaseTest(
           await superuser.end();
         }
       });
-    } finally {
-      await pool.query(`drop role ${role}`);
-    }
+    // The role owns the database, so its drop fails too when the database could not be dropped.
+    await runThenCleanUp(migrateAsOwner, () => pool.query(`drop role ${role}`));
   },
 );
 

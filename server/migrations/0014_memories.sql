@@ -45,6 +45,8 @@ create index on memories using hnsw (words_vector public.vector_cosine_ops)
 create index on memories using gin (searchable_words);
 create index on memories using gin (subjects);
 create index on memories using gin (text public.gin_trgm_ops, search_words public.gin_trgm_ops);
+-- The delete of a memory looks for the ones it replaced.
+create index on memories (replaced_by);
 
 -- The messages of the owner that a memory comes from. The chat and the message have no cascade: the
 -- delete of a chat decides which memories go with it, so it removes these rows itself.
