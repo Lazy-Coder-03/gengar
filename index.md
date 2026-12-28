@@ -17,6 +17,7 @@ everything outside the markers.
 - `.github/` — the CI workflow that runs the repo gate on pull requests and on pushes to main
 - `.gitignore` — paths git leaves out: dependencies, build output, logs and local env files
 - `.idleflow/` — conventions, lessons and the time log for idleflow runs
+- `CHANGELOG.md` — what the owner can do and what no longer goes wrong, by release
 - `CLAUDE.md` — working rules and commands for agent sessions
 - `README.md` — what the project is, in one paragraph
 - `biome.json` — lint and format settings

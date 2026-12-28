@@ -1,0 +1,62 @@
+# Changelog
+
+What the owner can do with Gengar, and what no longer goes wrong. Newest first. The number in brackets is the pull request.
+
+## Unreleased
+
+## 0.1.0 (2026-12-28)
+
+Everything built so far. The server at home has it once it is updated; an entry marked with an issue needs a step of its own there first.
+
+### Chat
+
+- Chat with Gengar in the browser on the phone and the computer, behind your own login (#31, #42, #50).
+- A reply appears while it is written, runs on while the page is closed, and can be stopped (#38, #46).
+- Every message is saved, and a chat goes on where it stopped, also after a restart of the server (#32, #36, #54).
+- Many chats, each named by a short title (#74, #131).
+- `/` opens a list of commands: clear and compact a chat, show its context and cost, choose model and effort (#214, #216, #217, #218).
+- Clear a chat to start afresh, or compact it to go on from a summary. The messages stay on the page (#65, #66, #216).
+- Lines in a reply say in plain words what Gengar did. A press opens a step and shows what went in and what came out (#175, #176, #177).
+- Take a message back into the box after a failed reply, change it and send it again (#233).
+- Text that was not sent is kept for each chat. After a lost connection, pressing Send again does not store the message twice (#36, #51). With two new chats at once it still can, in rare cases (#49, #126).
+- A reply too long to format shows as plain text and does not freeze the page (#169).
+
+### Look
+
+- The dark violet look on every screen (#122).
+- Words flow at an even pace, the list glides along, and a sent message shows at once (#125, #127, #128).
+- The text stays in place when the keyboard opens or the page changes its height (#189).
+
+### Files
+
+- Send up to 5 pictures, PDFs and text files with a message: chosen, pasted, or dropped on the page (#231, #280).
+- Photos lose the place they were taken before they leave the device (#222).
+- A sent picture opens over the whole page (#232).
+- Files not sent yet stay in the message box when the page is loaded again (#221).
+
+### Commands
+
+- Gengar runs commands in a closed room of its own on the server: no network, no key, no sudo, and writing only in its work folder. Needs the update in #256 (#77, #96).
+- A command that deletes, sends mail or touches a protected service waits for you. Its card shows the exact command, says in plain words what it does, and has Deny and Allow (#118, #157, #158, #164).
+- A press on Allow counts only after the button has stood still for a moment, so a tap meant for something else allows nothing (#118, #190).
+- Always allow a command you trust, and take it off the list again (#186, #193, #195).
+- A strip leads to a command that waits further up in the chat (#188, #199).
+- A command whose text holds hidden characters is refused (#163).
+
+### Model and cost
+
+- Choose Sonnet, Opus, Haiku or Fable and the effort for each message (#64, #211).
+- See how full the context is, what the chat has cost, and how much of the month's credit is used (#210, #215).
+- Gengar stops before a new reply once the month's credit is used up (#68).
+- It asks before a change of model in a long chat, because the new model reads all of it again at full price (#213).
+
+### Archive and delete
+
+- Archive a chat with Undo, and put it back from the Archived view (#135, #137, #138, #140).
+- Delete a chat for good, after a question that names it. What it cost still counts in the credit (#120, #151, #152).
+- Another tab notices when a chat was deleted (#149).
+
+### Reading code
+
+- Gengar reads the GitHub repos of both accounts, and can change nothing there: files, search, branches, history, issues, pull requests and their reviews. Needs the setup in #293, with a login for each account (#272, #281, #283).
+- In a chat that has read code every command waits for you, also one that is always allowed, until the chat is cleared. The card says why (#271, #292).
