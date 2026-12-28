@@ -545,6 +545,8 @@ describe('an answer of another shape', () => {
 
   test.each([
     ['a zero-width space', '\u200b'],
+    ['a joiner between Latin letters', '\u200d'],
+    ['a non-joiner between Latin letters', '\u200c'],
     ['a run of joiners between letters', '\u200d\u200d'],
     ['a run of a joiner and a non-joiner', '\u200d\u200c'],
     ['a joiner beside a variation selector', '\u200d\ufe0f'],
@@ -579,6 +581,17 @@ describe('an answer of another shape', () => {
     const text = textOf('pull_request', answer, LIMIT);
     expect(text).toContain(`: ${word}\n  ${word}\n`);
     expect(text).toContain(`- \`${word}\` (modified, +1 -2, path not exact)\n  ${word}`);
+  });
+
+  test.each([
+    ['two Cyrillic letters', '\u0436', '\u200d', '\u0436'],
+    ['two Greek letters', '\u03b1', '\u200c', '\u03b1'],
+    ['a Latin and a Bengali letter', 'a', '\u200d', '\u09af'],
+    ['a Persian and a Latin letter', '\u06cc', '\u200c', 'a'],
+    ['two Bengali letters, as a run', '\u09b0', '\u200d\u200d', '\u09af'],
+  ])('joiners between %s are shown as a mark', (_what, before, joiners, after) => {
+    const text = textOf('issue', { ...issue, title: before + joiners + after }, LIMIT);
+    expect(text).toContain(`: ${before}[unseen]${after}\n`);
   });
 
   test.each(['\u200c', '\u200d'])('a joiner at the edge of a word is shown as a mark', (joiner) => {

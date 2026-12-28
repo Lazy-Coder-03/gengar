@@ -20,9 +20,26 @@ const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
 // box, and emoji with a skin tone, a form or others joined to them.
 const EMOJI =
   /\p{RGI_Emoji_Tag_Sequence}|\p{Emoji_Keycap_Sequence}|\p{ExtPict}[\ufe0e\ufe0f\p{EMod}]?(?:\u200d\p{ExtPict}[\ufe0e\ufe0f\p{EMod}]?)*/v;
-// Bengali, Hindi and Persian words need one such character between two letters. A letter or mark
-// that is itself not seen does not count, such as U+3164.
-const JOINER_IN_WORD = /(?<=[[\p{L}\p{M}]--\p{DI}])[\u200c\u200d](?=[[\p{L}\p{M}]--\p{DI}])/v;
+// Their words need a joiner or a non-joiner between two letters. In other scripts nobody would see
+// that one splits a word, such as a name in code.
+const SCRIPTS_WITH_JOINERS = [
+  'Arabic',
+  'Bengali',
+  'Devanagari',
+  'Gujarati',
+  'Gurmukhi',
+  'Kannada',
+  'Malayalam',
+  'Oriya',
+  'Sinhala',
+  'Tamil',
+  'Telugu',
+];
+const OF_THESE_SCRIPTS = SCRIPTS_WITH_JOINERS.map((name) => `\\p{Script_Extensions=${name}}`).join(
+  '',
+);
+const JOINED_LETTER = `[[[\\p{L}\\p{M}]&&[${OF_THESE_SCRIPTS}]]--\\p{DI}]`;
+const JOINER_IN_WORD = new RegExp(`(?<=${JOINED_LETTER})[\\u200c\\u200d](?=${JOINED_LETTER})`, 'v');
 // U+2800 and U+1D159 are drawn as nothing, though they count as symbols.
 const UNSEEN = /[[\p{Cc}\p{Cf}\p{DI}\u2800\u{1d159}]--[\t\n\v\f\r\u0085]]+/v;
 const KEPT_OR_UNSEEN = new RegExp(
