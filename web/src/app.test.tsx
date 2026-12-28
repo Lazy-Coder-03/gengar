@@ -7086,7 +7086,7 @@ test.each(['Enter', 'a press on the row', 'Send'])('/clear asks first: %s', asyn
   await passTime();
   await answerQuestion('Clear');
   expect(openQuestion()).toBeNull();
-  expect(api.clearChat).toHaveBeenCalledExactlyOnceWith('1');
+  expect(api.clearChat).toHaveBeenCalledExactlyOnceWith('1', leeksTalk.at(-1)?.id);
   expect(api.compactChat).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(field());
 });
@@ -7108,7 +7108,7 @@ test('/compact asks first', async () => {
   await passTime();
   await answerQuestion('Compact');
   expect(openQuestion()).toBeNull();
-  expect(api.compactChat).toHaveBeenCalledExactlyOnceWith('1');
+  expect(api.compactChat).toHaveBeenCalledExactlyOnceWith('1', leeksTalk.at(-1)?.id);
   expect(api.clearChat).not.toHaveBeenCalled();
 });
 
@@ -7502,7 +7502,7 @@ test('an archived chat is put back by a compaction', async () => {
   expect(ledgeNotice()).toBe(`${ARCHIVED}Put back`);
   api.listChats.mockResolvedValue(ok([...chats, { ...shelf, archivedAt: null }]));
   await askAndAct('compact');
-  expect(api.compactChat).toHaveBeenCalledExactlyOnceWith('4');
+  expect(api.compactChat).toHaveBeenCalledExactlyOnceWith('4', leeksTalk.at(-1)?.id);
   expect(ledgeNotice()).toBeNull();
   expect(listed(/Paint the shelf/)).toBe(true);
   expect(box()).toEqual(['', 'Stop', true]);

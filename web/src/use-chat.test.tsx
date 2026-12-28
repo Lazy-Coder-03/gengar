@@ -6632,7 +6632,7 @@ async function openWithLostAct(name: 'clear' | 'compact', failure: Answer<never>
 test('clears once', async () => {
   const chat = await openLoaded('7', talk);
   await chat.clear();
-  expect(server.clearChat.ask).toHaveBeenCalledExactlyOnceWith('7');
+  expect(server.clearChat.ask).toHaveBeenCalledExactlyOnceWith('7', talk.at(-1)?.id);
   expect(chat.now).toMatchObject({ phase: 'sending', canSend: false, notice: undefined });
   expect(chat.now.isActUnknown).toBe(false);
   await server.clearChat.answer(ok(undefined));
@@ -6645,7 +6645,7 @@ test('clears once', async () => {
 test('compacts once', async () => {
   const chat = await openLoaded('7', talk);
   await chat.compact();
-  expect(server.compactChat.ask).toHaveBeenCalledExactlyOnceWith('7');
+  expect(server.compactChat.ask).toHaveBeenCalledExactlyOnceWith('7', talk.at(-1)?.id);
   expect(chat.now).toMatchObject({ phase: 'sending', canSend: false, notice: undefined });
   await server.compactChat.answer(ok('3'));
   await wait(60_000);
@@ -6697,7 +6697,7 @@ test('a chat whose first reply has ended can be cleared before it is read again'
   await server.sendMessage.answer(ok('2'));
   emit((listener) => listener.onFinished({ status: 'done', saved: true }));
   await chat.clear();
-  expect(server.clearChat.ask).toHaveBeenCalledExactlyOnceWith('9');
+  expect(server.clearChat.ask).toHaveBeenCalledExactlyOnceWith('9', '2');
 });
 
 test.each(ACTS)('a chat that has not loaded is asked for nothing: $name', async ({ name }) => {

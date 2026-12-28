@@ -22,9 +22,12 @@ export function createApi(): Api {
     archiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/archive`, expectNoBody),
     unarchiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/unarchive`, expectNoBody),
     deleteChat: (chatId) => ask('DELETE', `/api/chats/${chatId}`, expectNoBody),
-    clearChat: (chatId) => ask('POST', `/api/chats/${chatId}/clear`, expectNoBody),
-    compactChat: (chatId) =>
-      ask('POST', `/api/chats/${chatId}/compact`, (text) => promised(text, 'replyId')),
+    clearChat: (chatId, lastMessageId) =>
+      ask('POST', `/api/chats/${chatId}/clear`, expectNoBody, { lastMessageId }),
+    compactChat: (chatId, lastMessageId) =>
+      ask('POST', `/api/chats/${chatId}/compact`, (text) => promised(text, 'replyId'), {
+        lastMessageId,
+      }),
     readCredit: () => ask('GET', '/api/credit', creditFrom),
     sendMessage: (chatId, text, sendId, { model, effort }, files) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {

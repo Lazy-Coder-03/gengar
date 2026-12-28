@@ -578,17 +578,17 @@ const credit: Credit = {
 
 test('clears a chat', async () => {
   answerWith(204);
-  expect(await createApi().clearChat('7')).toEqual({ ok: true, value: undefined });
+  expect(await createApi().clearChat('7', '30')).toEqual({ ok: true, value: undefined });
 
   const { address, options } = sentRequest();
   expect(address).toBe('/api/chats/7/clear');
   expect(options?.method).toBe('POST');
-  expect(options?.body).toBeUndefined();
+  expect(options?.body).toBe('{"lastMessageId":"30"}');
 });
 
 test('a clear that is answered with a body is a refusal', async () => {
   answerWith(200, { ok: true });
-  expect(await createApi().clearChat('7')).toEqual({
+  expect(await createApi().clearChat('7', '30')).toEqual({
     ok: false,
     failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
   });
@@ -596,17 +596,17 @@ test('a clear that is answered with a body is a refusal', async () => {
 
 test('starts a compaction', async () => {
   answerWith(202, { replyId: '31' });
-  expect(await createApi().compactChat('7')).toEqual({ ok: true, value: '31' });
+  expect(await createApi().compactChat('7', '30')).toEqual({ ok: true, value: '31' });
 
   const { address, options } = sentRequest();
   expect(address).toBe('/api/chats/7/compact');
   expect(options?.method).toBe('POST');
-  expect(options?.body).toBeUndefined();
+  expect(options?.body).toBe('{"lastMessageId":"30"}');
 });
 
 test('a compaction without a reply id is a refusal', async () => {
   answerWith(202, {});
-  expect(await createApi().compactChat('7')).toMatchObject({ ok: false });
+  expect(await createApi().compactChat('7', '30')).toMatchObject({ ok: false });
 });
 
 test('reads the credit', async () => {
@@ -641,8 +641,8 @@ test('a credit that is no number is refused: an amount past the largest number',
 
 describe('a refused clear, compaction and credit', () => {
   const requests = {
-    clearChat: () => createApi().clearChat('7'),
-    compactChat: () => createApi().compactChat('7'),
+    clearChat: () => createApi().clearChat('7', '30'),
+    compactChat: () => createApi().compactChat('7', '30'),
     readCredit: () => createApi().readCredit(),
   };
   const names = ['clearChat', 'compactChat', 'readCredit'] as const;

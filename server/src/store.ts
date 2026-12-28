@@ -169,6 +169,8 @@ export class ChatBusyError extends Error {
 export class ReplyEndedError extends Error {}
 export class SendIdReusedError extends Error {}
 export class NothingToCompactError extends Error {}
+/** The chat has a newer message than the one that the page knew as the last. */
+export class ChatMovedOnError extends Error {}
 /** Its message is for the page. */
 export class PaidCallRefusedError extends Error {}
 export class TooManyFactsError extends Error {}
@@ -257,13 +259,13 @@ export type Store = {
    */
   startCompaction(
     chatId: string,
-    refusal?: string,
+    asked?: { refusal?: string; lastMessageId?: string },
   ): Promise<ModelChoice & { replyId: string; sessionId: string }>;
   /**
    * Ends the chat's session and marks the place. Every message stays. The chat then counts as one
    * that has read no code.
    */
-  clearChat(chatId: string): Promise<void>;
+  clearChat(chatId: string, asked?: { lastMessageId?: string }): Promise<void>;
   /**
    * Marks that the chat reads code, before it does. False when this reply of the chat is not
    * running, and then nothing is marked.
@@ -515,10 +517,11 @@ export function createStore(pool: Pool): Store {
       });
     },
 
-    startCompaction(chatId, refusal) {
+    startCompaction(chatId, { refusal, lastMessageId } = {}) {
       return inTransaction(pool, async (client) => {
         const sessionId = await lockChat(client, chatId);
         await refuseBusyChat(client, chatId);
+        await refuseChatThatMovedOn(client, chatId, lastMessageId);
         if (refusal !== undefined) throw new PaidCallRefusedError(refusal);
         // The last reply that reached the session: its cost is saved when the session is.
         const last = await client.query(
@@ -538,10 +541,11 @@ export function createStore(pool: Pool): Store {
       });
     },
 
-    clearChat(chatId) {
+    clearChat(chatId, { lastMessageId } = {}) {
       return inTransaction(pool, async (client) => {
         await lockChat(client, chatId);
         await refuseBusyChat(client, chatId);
+        await refuseChatThatMovedOn(client, chatId, lastMessageId);
         // An empty chat has nothing to clear, and neither has one just cleared.
         const cleared = await client.query(
           `insert into messages (chat_id, role)
@@ -1382,6 +1386,22 @@ async function refuseBusyChat(client: PoolClient, chatId: string) {
   const replyId = await readRunningReplyId(client, chatId);
   if (replyId !== undefined) {
     throw new ChatBusyError(`Chat ${chatId} already has a reply running`, replyId);
+  }
+}
+
+/** Without an id nothing is refused, as for a page that was opened before it sent one. */
+async function refuseChatThatMovedOn(
+  client: PoolClient,
+  chatId: string,
+  lastMessageId: string | undefined,
+) {
+  if (lastMessageId === undefined) return;
+  const { rows } = await client.query(
+    'select id from messages where chat_id = $1 order by id desc limit 1',
+    [chatId],
+  );
+  if (rows[0]?.id !== lastMessageId) {
+    throw new ChatMovedOnError(`Chat ${chatId} has a newer message than ${lastMessageId}`);
   }
 }
 
