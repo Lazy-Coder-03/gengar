@@ -410,6 +410,7 @@ test('Send over a keyboard shows the file that failed', async ({ page }) => {
   await field(page).pressSequentially('What is in them?');
   const failure = rows(page).getByRole('alert');
   expect(await isInSight(failure)).toBe(false);
+  await waitForRest(page);
   await pressWaitingSend(page);
   await expect(box(page)).toContainText('Not sent: 1 file did not get there. Its row says why.');
   await waitForRest(page);
