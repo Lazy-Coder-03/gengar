@@ -77,6 +77,20 @@
   outline-width: 2px;
 }
 
+/* Covers the whole box while files are held over the page, so that nothing in it moves. */
+.ledge-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--space-8) var(--space-16);
+  border-radius: calc(var(--radius-14) - 1px);
+  background: var(--color-selected);
+  color: var(--color-text);
+  text-align: center;
+}
+
 /* The dashes of the edge would show in the gaps of the ring. */
 .ledge[data-state="lost"] .ledge-column:has(.ledge-field:focus-visible) {
   border-color: transparent;
