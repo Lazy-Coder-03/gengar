@@ -1,9 +1,11 @@
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
-import type { Server } from 'node:net';
+import type { Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { connectTo, type LineClient } from '../test/line-client.ts';
 import type { Embed } from './model.ts';
@@ -63,6 +65,14 @@ function holdTexts(): { given(text: string): Promise<void>; release(text: string
     },
     release: (text) => waiting.get(text)?.(),
   };
+}
+
+/** The bytes that buffers still in use take. */
+function bytesInBuffers(): number {
+  setFlagsFromString('--expose-gc');
+  const collectGarbage: () => void = runInNewContext('gc');
+  collectGarbage();
+  return process.memoryUsage().arrayBuffers;
 }
 
 async function connectionCount(): Promise<number> {
@@ -231,6 +241,19 @@ test('refuses a line over the limit and reads the next one', async () => {
   });
   client.send(requestFor(2, 'tea'));
   expect(await client.nextAnswer()).toEqual({ id: 2, vectors: [[10]] });
+});
+
+test('keeps nothing of a line over the limit while more of it comes', async () => {
+  const [client, connected] = await Promise.all([newClient(), once(server, 'connection')]);
+  const connection: Socket = connected[0];
+  const piece = Buffer.alloc(LINE_BYTES_LIMIT, 'a');
+  const before = bytesInBuffers();
+  for (let count = 0; count < 40; count += 1) client.socket.write(piece);
+  while (connection.bytesRead < 40 * LINE_BYTES_LIMIT) await nextTurn();
+
+  expect(bytesInBuffers() - before).toBeLessThan(5 * LINE_BYTES_LIMIT);
+  client.send('\n');
+  expect(await client.nextAnswer()).toMatchObject({ id: null });
 });
 
 test('ends a connection whose line does not end in 30 seconds', async () => {
