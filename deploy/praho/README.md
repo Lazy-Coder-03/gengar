@@ -91,6 +91,8 @@ When a login file is missing, or one of the three has another owner or mode, `se
 
 The path of the copies, `GENGAR_CODE_COPIES_DIRECTORY` in the unit and in the settings, must have no link in any part, or the server refuses every read. So `/var/lib` must not be a link.
 
+A chat that began before the code helper was set up can use the code tools at once, but its session keeps the instructions it began with. Clear it to give the agent the ones on reading code. Commands wait there after code was read in either case.
+
 ## Before the first run
 
 The dry run must list the user, the role and the database as new. The script stops when it finds another user or database with the name `gengar`.
