@@ -78,7 +78,7 @@ Outside development mode the server does not start while either is set.
 
 ### Running commands
 
-The agent has one tool, `Bash`, which runs a command. It runs in the work folder: the folder `work` beside the config folder, so `/var/lib/gengar/work` on praho. When the server starts without `CREDENTIALS_DIRECTORY` or without that folder, the agent has no tool. In development mode no command runs.
+The tool `Bash` runs a command. Without the tools for [reading code](#reading-code) it is the agent's only tool. A command runs in the work folder: the folder `work` beside the config folder, so `/var/lib/gengar/work` on praho. When the server starts without `CREDENTIALS_DIRECTORY` or without that folder, the agent has no tool. In development mode no command runs.
 
 Before each command the server decides whether it runs, is refused or [waits for the user](#which-commands-wait). It leaves the others to the auto mode of the Agent SDK, which lets some run at once, such as `ls`, and checks the rest with a model call. That check is paid, and its cost is part of the reply's cost. When it says no, the command does not run and does not wait for the user either.
 
@@ -89,7 +89,7 @@ Every command runs in the Agent SDK's sandbox, also one that was allowed. Withou
 - A command writes only in the work folder and in its temp folder, `$TMPDIR`.
 - The network is closed, this machine's own addresses included. So `npm install` cannot work yet.
 - A command cannot reach systemd, Docker, Tailscale or Postgres through their sockets.
-- The API key cannot be read: not from the environment, not from another process, and not from the folders `/run/credentials` and `/etc/gengar`. Other files that the service's user can read, a command can read too, such as the sessions in the config folder.
+- The API key cannot be read: not from the environment, not from another process, and not from the folders `/run/credentials` and `/etc/gengar`. Other files that the service's user can read, a command can read too, such as the sessions in the config folder. With the tools for reading code on, [more folders are closed](#reading-code), the sessions among them.
 
 This has consequences:
 
@@ -98,9 +98,64 @@ This has consequences:
 - Commands share the service's limits with the server: its memory and its 256 tasks (processes and threads). No file that a command writes can grow over 1 GiB. The number of files is not limited, so many of them together can still fill the disk.
 - Background commands are off. A command ends with its time limit at the latest.
 - The sandbox leaves empty files of its own in the work folder, such as `package.json` and `.npmrc`.
-- A very long output reaches the model as its first 2 KB and the path of a file under the config folder that holds all of it.
+- An output of more than 30,000 characters reaches the model as its first 2 KB and the path of a file under the config folder that holds all of it. With the tools for reading code on, no command can open that file. The agent is then told to write a long output to a file in the work folder and to read it in parts.
 
 The server recognizes a command that has to wait by its text, and that can be evaded: with a variable, a substitution, a glob, encoded text, or code given to an interpreter, as in `python -c`. The sandbox and auto mode's check are what hold then. What stays open is a delete inside the work folder that nobody was asked about. Overwriting a file with `>`, `cp` or `mv` does not wait either; it is left to auto mode.
+
+### Reading code
+
+The agent can read the GitHub repos of your personal and your work account. It asks the [code helper](code-helper/README.md), a service of its own that holds the logins and can only read. Two settings turn this on:
+
+| Setting | What it is |
+|---|---|
+| `GENGAR_CODE_SOCKET` | the absolute path of the code helper's socket, `/run/gengar-code/helper.sock` on praho. Without it the agent reads no code |
+| `GENGAR_CODE_COPIES_DIRECTORY` | the absolute path of the folder with the copies, `/var/lib/gengar-code-copies` on praho. It is required with the first |
+
+A path that is missing or not absolute stops the start with the setting's name. The server's user has to be in the code helper's group, or it can neither ask nor read a copy. When the agent has no [commands](#running-commands), it reads no code either, and the start says so in the log. In development mode both settings do nothing.
+
+The agent then has thirteen tools beside `Bash`. In the [steps](#steps) their names begin with `mcp__code__`:
+
+| Tool | What it gives |
+|---|---|
+| `repos` | the repos that can be read, with the live branch of each |
+| `open` | the branch and commit that is read, and how many files the copy has |
+| `files` | the files of a repo or of one of its folders |
+| `search` | the lines that have a text or fit a pattern |
+| `read` | a text file, or some of its lines |
+| `branches` | the branches |
+| `history` | the commits of a branch, or only those that changed one file or folder |
+| `commit` | one commit and what it changed |
+| `issues`, `issue` | the issues, and one of them with its comments |
+| `pull_requests`, `pull_request` | the pull requests, and one of them with its comments and changes |
+| `pull_request_reviews` | the reviews of a pull request and the comments on its lines of code |
+
+`files`, `search` and `read` work on a copy of one branch on this machine. When the agent names no branch, it is the repo's live branch. The other tools get their answer from the code helper, which asks GitHub.
+
+What reading code means for commands:
+
+- **Every command then waits for you.** From the first use of one of these tools until you clear the chat, no command there runs by itself, also not one that is always allowed. [Which commands wait](#which-commands-wait) has the details. The text of a repo or an issue is written by others and could ask the agent for a command.
+- **No command reads a copy.** In every chat, also one that has read no code, four folders are closed to commands: the copies, the folder of the socket, `/etc/gengar-code`, and `projects` in the config folder, which holds the sessions of all chats with the code that was read in them. A command cannot connect to the code helper either.
+
+The limits:
+
+- One result has at most 40,000 characters and says what it leaves out.
+- `files` lists at most 1,000 files. `search` gives at most 200 matches, and cuts a line after 500 characters. `read` looks at the first 20,000,000 bytes of a file and shows no binary file.
+- One search or list runs at a time, for at most 10 seconds, and at most five wait behind it.
+- The server waits 50 seconds for an answer of the code helper. A fetch goes on after that, so the first copy of a large repo may need a second question some minutes later. One use of a tool can take more than 100 seconds, because it may ask twice or wait for other searches.
+- The [code helper's own limits](code-helper/README.md#limits) hold too, such as the size of a copy.
+
+When something cannot be read, the step is `failed`, and its result tells the agent why and often what to do next. The code helper's refusals are [listed with their reasons](code-helper/README.md#refusals), such as a repo that is in neither account, a login that GitHub refuses, or a repo that is too big for a copy. The server adds these:
+
+| What happened | What the agent is told |
+|---|---|
+| the code helper gave no usable answer | to ask once more at most, and then to say that it is away |
+| it did not answer within 50 seconds | that the work goes on, and to ask the same again later |
+| too many searches and lists wait | to ask again in a minute |
+| the copy was removed while it was read | to ask the same again |
+| a path leads out of the copy, or is not there | that it cannot be read, or that there is no such file or folder |
+| the server could not store that the chat reads code | that nothing was read, and not to try another way |
+
+A chat that began before the two settings were set has the tools at its next message. The agent's instructions about them reach it only after the chat was [compacted](#compacting) or cleared.
 
 ## Page
 

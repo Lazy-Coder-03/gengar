@@ -25,26 +25,48 @@ test.each([credentialsDirectory, `${credentialsDirectory}/`])(
   'commands run beside the config folder, and the secret folders of %s are hidden',
   async (directory) => {
     await makeWorkFolder();
-    expect(commandsFrom(configDirectory, directory)).toStrictEqual({
+    expect(commandsFrom(configDirectory, directory, undefined)).toStrictEqual({
       workDirectory,
       secretDirectories: ['/run/credentials', '/etc/gengar'],
     });
   },
 );
 
+test.each([
+  ['/run/gengar-code/helper.sock', '/var/lib/gengar-code-copies'],
+  ['/run/other/../gengar-code/helper.sock', '/var/lib/gengar-code-copies/'],
+])(
+  'with the socket %s the folders of the code tools are hidden too',
+  async (socketPath, copiesDirectory) => {
+    await makeWorkFolder();
+    const code = { socketPath, copiesDirectory };
+    expect(commandsFrom(configDirectory, credentialsDirectory, code)).toStrictEqual({
+      workDirectory,
+      secretDirectories: [
+        '/run/credentials',
+        '/etc/gengar',
+        '/var/lib/gengar-code-copies',
+        '/run/gengar-code',
+        '/etc/gengar-code',
+        join(configDirectory, 'projects'),
+      ],
+    });
+  },
+);
+
 test.each([undefined, ''])('no commands with the credentials folder %j', async (directory) => {
   await makeWorkFolder();
-  expect(commandsFrom(configDirectory, directory)).toBeUndefined();
+  expect(commandsFrom(configDirectory, directory, undefined)).toBeUndefined();
 });
 
 test('no commands without the work folder, or with a file in its place', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   onTestFinished(() => warn.mockRestore());
-  expect(commandsFrom(configDirectory, credentialsDirectory)).toBeUndefined();
+  expect(commandsFrom(configDirectory, credentialsDirectory, undefined)).toBeUndefined();
 
   await writeFile(workDirectory, '');
   onTestFinished(() => rm(workDirectory));
-  expect(commandsFrom(configDirectory, credentialsDirectory)).toBeUndefined();
+  expect(commandsFrom(configDirectory, credentialsDirectory, undefined)).toBeUndefined();
 
   const line = `The folder ${workDirectory} does not exist, so the agent has no commands.`;
   expect(warn.mock.calls).toEqual([[line], [line]]);

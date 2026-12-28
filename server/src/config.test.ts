@@ -1,7 +1,10 @@
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test } from 'vitest';
 import {
+  codeFrom,
   configDirectoryFrom,
   creditSettingsFrom,
   databaseUrlFrom,
@@ -47,6 +50,31 @@ test('an absolute config folder is used', () => {
 test.each([undefined, '', 'agent', './agent'])('config folder "%s" is refused', (value) => {
   expect(() => configDirectoryFrom(value)).toThrow(
     'GENGAR_CONFIG_DIRECTORY must be set to an absolute folder path',
+  );
+});
+
+const CODE_SOCKET = '/run/gengar-code/helper.sock';
+const COPIES = '/var/lib/gengar-code-copies';
+
+test('without GENGAR_CODE_SOCKET the agent reads no code', () => {
+  expect(codeFrom({})).toBeUndefined();
+  expect(codeFrom({ GENGAR_CODE_COPIES_DIRECTORY: COPIES })).toBeUndefined();
+});
+
+test('the socket and the copies folder of the code helper are used', () => {
+  const environment = { GENGAR_CODE_SOCKET: CODE_SOCKET, GENGAR_CODE_COPIES_DIRECTORY: COPIES };
+  expect(codeFrom(environment)).toStrictEqual({ socketPath: CODE_SOCKET, copiesDirectory: COPIES });
+});
+
+test.each(['', 'helper.sock', './helper.sock'])('code socket "%s" is refused', (value) => {
+  const environment = { GENGAR_CODE_SOCKET: value, GENGAR_CODE_COPIES_DIRECTORY: COPIES };
+  expect(() => codeFrom(environment)).toThrow('GENGAR_CODE_SOCKET must be an absolute path');
+});
+
+test.each([undefined, '', 'copies', './copies'])('copies folder "%s" is refused', (value) => {
+  const environment = { GENGAR_CODE_SOCKET: CODE_SOCKET, GENGAR_CODE_COPIES_DIRECTORY: value };
+  expect(() => codeFrom(environment)).toThrow(
+    'GENGAR_CODE_COPIES_DIRECTORY must be set to an absolute folder path',
   );
 });
 
@@ -113,22 +141,47 @@ test.each([
   expect(() => replyStepsFrom(value, mode)).toThrow('GENGAR_DEV_REPLY_STEPS');
 });
 
+/** Starts the server outside development mode. Without a database URL each start ends by itself. */
+function startServer(settings: Record<string, string>) {
+  return spawnSync(process.execPath, [join(import.meta.dirname, 'main.ts')], {
+    env: {
+      PATH: process.env.PATH,
+      GENGAR_PUBLIC_URL: 'https://gengar.example.com',
+      GENGAR_ACCESS_TEAM_URL: 'https://example.cloudflareaccess.com',
+      GENGAR_ACCESS_AUDIENCE: 'audience-1',
+      GENGAR_ALLOWED_EMAIL: 'owner@example.com',
+      ...settings,
+    },
+    encoding: 'utf8',
+  });
+}
+
 test.each([
   ['GENGAR_DEV_REPLY_PAUSE_MILLISECONDS', '600'],
   ['GENGAR_DEV_REPLY_STEPS', '1'],
 ])('the server does not start with a pause outside development mode (%s set)', (name, value) => {
-  const environment = {
-    PATH: process.env.PATH,
-    GENGAR_PUBLIC_URL: 'https://gengar.example.com',
-    GENGAR_ACCESS_TEAM_URL: 'https://example.cloudflareaccess.com',
-    GENGAR_ACCESS_AUDIENCE: 'audience-1',
-    GENGAR_ALLOWED_EMAIL: 'owner@example.com',
-    [name]: value,
-  };
-  const started = spawnSync(process.execPath, [join(import.meta.dirname, 'main.ts')], {
-    env: environment,
-    encoding: 'utf8',
-  });
+  const started = startServer({ [name]: value });
   expect(started.status).toBe(1);
   expect(started.stderr).toContain(name);
 });
+
+const NO_COMMANDS = 'the agent has no commands, so it reads no code';
+
+test('with the code settings and no commands the start warns', () => {
+  const home = mkdtempSync(join(tmpdir(), 'config-'));
+  onTestFinished(() => rmSync(home, { recursive: true }));
+  const settings = { HOME: home, GENGAR_CONFIG_DIRECTORY: join(home, 'claude') };
+  const codeSettings = { GENGAR_CODE_SOCKET: CODE_SOCKET, GENGAR_CODE_COPIES_DIRECTORY: COPIES };
+
+  const started = startServer({ ...settings, ...codeSettings });
+  expect(started.stderr).toContain(NO_COMMANDS);
+  // The start goes on to the next setting, which is missing here.
+  expect(started.stderr).toContain('GENGAR_DATABASE_URL must be set');
+
+  expect(startServer(settings).stderr).not.toContain(NO_COMMANDS);
+
+  const refused = startServer({ ...settings, GENGAR_CODE_SOCKET: CODE_SOCKET });
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toContain('GENGAR_CODE_COPIES_DIRECTORY');
+  expect(refused.stderr).not.toContain('GENGAR_DATABASE_URL');
+}, 30_000);

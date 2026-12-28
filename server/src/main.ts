@@ -1,9 +1,12 @@
 import { join } from 'node:path';
 import { readApiKey, whyAgentCannotSend, whyAgentCannotStart } from './api-key.ts';
 import { buildApp } from './app.ts';
+import { createCodeHelperClient } from './code-helper-client.ts';
 import { createCommandGate } from './command-gate.ts';
 import { commandsFrom } from './command-settings.ts';
 import {
+  type CodeHelperSettings,
+  codeFrom,
   configDirectoryFrom,
   creditSettingsFrom,
   databaseUrlFrom,
@@ -45,7 +48,12 @@ async function agentFrom(environment: Record<string, string | undefined>): Promi
   const { PATH: path, HOME: home } = environment;
   if (!path || !home) throw new Error('PATH and HOME must be set for the agent');
   const apiKey = readApiKey(environment);
-  // Imported here, so development mode never loads the Agent SDK.
+  const codeSettings = codeFrom(environment);
+  const commands = commandsFrom(configDirectory, environment.CREDENTIALS_DIRECTORY, codeSettings);
+  if (codeSettings !== undefined && commands === undefined) {
+    console.warn('GENGAR_CODE_SOCKET is set, but the agent has no commands, so it reads no code.');
+  }
+  // Imported here and in `codeToolsFrom`, so development mode never loads the Agent SDK.
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   return {
     // Without a key every message is refused before the model is called.
@@ -55,10 +63,22 @@ async function agentFrom(environment: Record<string, string | undefined>): Promi
       configDirectory,
       path,
       home,
-      commands: commandsFrom(configDirectory, environment.CREDENTIALS_DIRECTORY),
+      commands,
+      code: codeSettings && (await codeToolsFrom(codeSettings)),
     }),
     configDirectory,
     whyAgentCannotSend: () => whyAgentCannotSend({ apiKey, configDirectory }),
+  };
+}
+
+async function codeToolsFrom(settings: CodeHelperSettings) {
+  const { CODE_TOOL_NAMES, createCodeTools } = await import('./code-tools.ts');
+  const helper = createCodeHelperClient(settings);
+  const { copiesDirectory } = settings;
+  return {
+    server: (beforeRead: () => Promise<void>) =>
+      createCodeTools({ helper, copiesDirectory, beforeRead }),
+    toolNames: CODE_TOOL_NAMES,
   };
 }
 
