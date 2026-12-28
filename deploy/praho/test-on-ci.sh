@@ -33,6 +33,7 @@ check() {
     echo "   checked: $*"
     show_state
   } 2>&1 | without_secrets >&2
+  state_shown=yes
   exit 1
 }
 # Anyone can read the log of this job. The setup must print no login, and a failed check shows none.
@@ -48,10 +49,41 @@ show_state() {
   sudo journalctl --sync
   sudo journalctl --lines 40 --unit gengar --unit gengar-code --output cat | sed 's/^/   log: /'
 }
+# `refuses` hides what is printed inside it. What must be seen all the same goes here.
+exec {job_log}>&2
+state_shown=no
+stand_ins=()
+on_exit() {
+  local exit_status=$?
+  # A step that fails in here must not replace the status.
+  set +e
+  if [[ $exit_status != 0 && $state_shown == no ]]; then
+    {
+      echo "FAILED: a step outside the checks, with status $exit_status"
+      show_state
+    } 2>&1 | without_secrets >&"$job_log"
+  fi
+  if ((${#stand_ins[@]} > 0)); then kill "${stand_ins[@]}"; fi
+  exit "$exit_status"
+}
+trap on_exit EXIT
 refuses() { ! "$@" >/dev/null 2>&1; }
+shows_login() { grep --quiet --extended-regexp "$personal_login|$work_login" "$output"; }
 says() { grep --quiet --fixed-strings -- "$1" "$output"; }
-setup() { sudo "$directory/setup.sh" "${options[@]}" "$@" 2>&1 | tee "$output" | without_secrets; }
-undo() { sudo "$directory/undo.sh" "$@" 2>&1 | tee "$output" | without_secrets; }
+# run_script name [options]: leaves what it printed in $output.
+run_script() {
+  local script=$1 exit_status=0
+  shift
+  sudo "$directory/$script" "$@" 2>&1 | tee "$output" | without_secrets || exit_status=$?
+  if shows_login; then
+    echo "FAILED: $script printed a login" >&"$job_log"
+    # Not a status alone, which `refuses` would take for the refusal it expects.
+    exit 1
+  fi
+  return "$exit_status"
+}
+setup() { run_script setup.sh "${options[@]}" "$@"; }
+undo() { run_script undo.sh "$@"; }
 query() { sudo -u gengar psql -At -d gengar -c "$1"; }
 status() { curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:4310/healthz; }
 owner_and_mode() { sudo stat --format %U:%a "$1"; }
@@ -80,7 +112,6 @@ copies=/var/lib/gengar-code-copies
 logins=/etc/gengar-code
 helper_socket=/run/gengar-code/helper.sock
 settings_name_code() { sudo grep --quiet --no-messages GENGAR_CODE_ /etc/gengar/settings.env; }
-shows_login() { grep --quiet --extended-regexp "$personal_login|$work_login" "$output"; }
 
 # Says what it finds. The files in the login folder stay after every undo.
 no_helper() {
@@ -245,8 +276,7 @@ check_unit=gengar-sandbox-check
 check_program=/opt/gengar/current/deploy/praho/sandbox-check/run-command.ts
 check_folder=$(mktemp --directory)
 node "$directory/sandbox-check/stand-in-api.ts" "$check_folder" >"$check_folder/port" &
-stand_in=$!
-trap 'kill "$stand_in"' EXIT
+stand_ins+=("$!")
 wait_for_output() {
   for _ in {1..50}; do
     [[ ! -s $1 ]] || break
@@ -426,8 +456,7 @@ echo "== the code helper: first run"
 origins=/srv/stand-in-github
 sudo install --directory --owner "$(id --user --name)" "$origins"
 node "$directory/sandbox-check/stand-in-github.ts" "$origins" >"$check_folder/github" &
-stand_in_github=$!
-trap 'kill "$stand_in" "$stand_in_github"' EXIT
+stand_ins+=("$!")
 wait_for_output "$check_folder/github"
 check "the stand-in for GitHub listens" [ -s "$check_folder/github" ]
 sudo mkdir /etc/systemd/system/gengar-code.service.d
@@ -451,6 +480,10 @@ open_copy() {
   check "git fetches it inside the unit" answer_has '.ok and .branch == "release" and .fileCount == 1'
   copy=$(jq --raw-output .folder "$output")
 }
+read_helper_log() {
+  sudo journalctl --sync
+  sudo journalctl --unit gengar-code --output cat | cat >"$output"
+}
 has_a_copy() { [[ -n $(sudo find "$copies" -name notes.txt) ]]; }
 login_folder_is_whole() {
   exists "$logins/login-personal" && exists "$logins/login-work" && exists "$logins/live-branches"
@@ -458,7 +491,7 @@ login_folder_is_whole() {
 code_lines_of_server() {
   sudo cat "/proc/$(pid_of gengar)/environ" | tr '\0' '\n' | grep '^GENGAR_CODE_' | sort
 }
-helper_group() { getent group gengar-code | cut --delimiter : --fields 3; }
+helper_group_id() { getent group gengar-code | cut --delimiter : --fields 3; }
 # Of its process, which keeps the groups it started with.
 groups_of_server() { sudo sed --quiet 's/^Groups:\s*//p' "/proc/$(pid_of gengar)/status"; }
 # has_word word words
@@ -466,15 +499,17 @@ has_word() { [[ " $2 " == *" $1 "* ]]; }
 check_server_is_connected() {
   check "the service has the settings of the code helper" [ "$(code_lines_of_server)" = \
     "GENGAR_CODE_COPIES_DIRECTORY=$copies"$'\n'"GENGAR_CODE_SOCKET=$helper_socket" ]
-  check "and its group" has_word "$(helper_group)" "$(groups_of_server)"
+  check "and its group" has_word "$(helper_group_id)" "$(groups_of_server)"
 }
 check_server_has_no_code_line() {
   check "its settings have no code line" refuses settings_name_code
-  check "nor has its process" [ "$(code_lines_of_server)" = "" ]
+  # Without this an environment that cannot be read would count as one without a code line.
+  check "the environment of its process can be read" \
+    sudo grep --quiet --text GENGAR_PUBLIC_URL= "/proc/$(pid_of gengar)/environ"
+  check "it has no code line either" [ "$(code_lines_of_server)" = "" ]
 }
 
 setup
-check "no output shows a login" refuses shows_login
 check "the code helper runs" systemctl is-active --quiet gengar-code
 check "and starts at every boot" systemctl is-enabled --quiet gengar-code
 check "a request with no login is refused" [ "$(status)" = 401 ]
@@ -515,8 +550,7 @@ check "it says that the service runs without the code helper" \
   says "the code helper did not start within 30 seconds. The service runs without it."
 check "the service still answers" [ "$(status)" = 401 ]
 check "as the same process" [ "$(pid_of gengar)" = "$pid" ]
-sudo journalctl --sync
-sudo journalctl --unit gengar-code --output cat | cat >"$output"
+read_helper_log
 check "the log says which line is wrong" says "Line 1 of live-branches is not a repo and its branch"
 check "and not what is in it" refuses says hidden-name
 check "the log shows no login" refuses shows_login
@@ -535,6 +569,9 @@ check "the live branch is the one in the file" \
 echo "== the code helper: what gengar can reach"
 helper_pid=$(pid_of gengar-code)
 open_copy
+read_helper_log
+check "the log has the start of the code helper" says "code helper listening"
+check "the log shows no login after a fetch" refuses shows_login
 copy_text='text of release'
 check "the copy is in the folder that the server knows" [ "${copy%/*}" = "$copies/repos/example-owner/notes" ]
 check "gengar can read it" [ "$(sudo -u gengar cat "$copy/notes.txt")" = "$copy_text" ]
@@ -545,6 +582,7 @@ for file in "$logins"/{login-personal,login-work,live-branches} \
   check "root can read $file" root_reads "$file"
   check "gengar cannot" refuses sudo -u gengar cat "$file"
 done
+check "the state folder is for gengar-code alone" [ "$(owner_and_mode /var/lib/gengar-code)" = gengar-code:700 ]
 check "gengar cannot look into the state folder" refuses sudo -u gengar ls /var/lib/gengar-code
 for user in gengar root; do
   # In a file first, or the list would show the command that looks for the logins.
@@ -582,6 +620,7 @@ setup
 check "it says why" says "The code helper is left out: $logins/login-work does not exist"
 check "the code helper is stopped" refuses systemctl is-active gengar-code
 check "and no longer starts at boot" refuses systemctl is-enabled gengar-code
+check "the folder of the copies is there" exists "$copies"
 check "no copy is left" [ "$(sudo find "$copies" -mindepth 1)" = "" ]
 check "the service answers" [ "$(status)" = 401 ]
 check_server_has_no_code_line
@@ -595,8 +634,8 @@ open_copy
 
 echo "== the undo of the code helper alone"
 check "there is a copy" has_a_copy
-group_before=$(helper_group)
-check "the service has the group" has_word "$group_before" "$(groups_of_server)"
+group_id_before=$(helper_group_id)
+check "the service has the group" has_word "$group_id_before" "$(groups_of_server)"
 undo --code-helper --dry-run
 check "a dry run leaves the code helper running" systemctl is-active --quiet gengar-code
 check "and the copy" has_a_copy
@@ -604,7 +643,7 @@ undo --code-helper
 wait_for_service
 check "the service answers within 30 seconds" [ "$(status)" = 401 ]
 check_server_has_no_code_line
-check "and the service no longer has the group" refuses has_word "$group_before" "$(groups_of_server)"
+check "and the service no longer has the group" refuses has_word "$group_id_before" "$(groups_of_server)"
 check "no copy and nothing else of the code helper is left" no_helper
 check "it says the login files are kept" says "Kept: the login files and the file live-branches in $logins"
 check "they are still there" login_folder_is_whole

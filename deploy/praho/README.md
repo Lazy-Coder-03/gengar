@@ -111,4 +111,4 @@ Pull, then run the same command again. A second run on the same commit changes n
 - another user is refused at the socket, and a command of the agent reads no copy and reaches no socket;
 - no copy is left when a login file is gone, nor after the undo of the code helper alone.
 
-No check uses a real login or asks the real GitHub.
+No check uses a real login or asks the real GitHub. The job fetches from a folder, and git gets no login for that. So it does not cover how git gets the login for a fetch over https, nor that this login shows in no list of processes and no log.
