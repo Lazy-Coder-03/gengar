@@ -162,9 +162,9 @@ test.each(['Enter', ' '])('the key "%s" on an option chooses and closes', (key) 
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-test('the chosen option only closes', () => {
+test.each(['Sonnet', 'medium'])('the chosen option %s only closes', (name) => {
   openSheet();
-  fireEvent.click(option('medium'));
+  fireEvent.click(option(name));
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(onChoose).not.toHaveBeenCalled();
   expect(dialog().open).toBe(false);

@@ -918,10 +918,10 @@ function createChatVisit(
   // One says to press Stop, the others that a reply runs, which is wrong once the reply has ended.
   function withoutReplyNotice() {
     const notice = withoutStopNotice();
-    const isActRefused =
+    const saysReplyRuns =
       notice?.text === refusedActNotice('clear', CHAT_BUSY).text ||
       notice?.text === refusedActNotice('compact', CHAT_BUSY).text;
-    return isActRefused ? undefined : notice;
+    return saysReplyRuns ? undefined : notice;
   }
 
   /** Follows a reply that was started without a message, and does nothing in a chat that is busy. */
