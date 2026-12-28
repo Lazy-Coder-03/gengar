@@ -204,7 +204,7 @@ describe('content words', () => {
       'tomatoes',
       'garden',
     ]);
-    expectWords('মীরার বাগান, मीरा का बगीचा', ['মীরার', 'বাগান', 'मीरा', 'का', 'बगीचा']);
+    expectWords('মীরার বাগান, मीरा का बगीचा', ['মীরার', 'বাগান', 'मीरा', 'बगीचा']);
     expectWords('৭টা чай', ['৭টা', 'чай']);
   });
 
@@ -235,6 +235,32 @@ describe('content words', () => {
     expectWords('Namaste, mujhe chai pasand hai, shukriya', ['chai', 'pasand']);
     expectWords('Nomoskar, ami cha bhalobashi, dhonnobad', ['cha', 'bhalobashi']);
     expectWords('ok thanks', []);
+  });
+
+  test.each([
+    'ঠিক আছে',
+    'হ্যাঁ, ঠিক আছে',
+    'আচ্ছা, ধন্যবাদ!',
+    'নমস্কার',
+    'হ্যালো, তুমি কেমন আছো?',
+    'हाँ ठीक है',
+    'हां, ठीक है।',
+    'जी हाँ',
+    'नमस्ते, आप कैसे हैं?',
+    'अच्छा, धन्यवाद',
+  ])('are none in courtesy of Devanagari or Bengali script: %s', (text) => {
+    expectWords(text, []);
+  });
+
+  test('leave out function words of Devanagari and Bengali script', () => {
+    expectWords('मुझे चाय पसंद है, कॉफ़ी नहीं', ['चाय', 'पसंद', 'कॉफ़ी'.normalize('NFKC')]);
+    expectWords('আমার বাগানে কি টমেটো আছে?', ['বাগানে', 'টমেটো']);
+  });
+
+  test('leave out a word in both spellings of its letters', () => {
+    for (const letter of ['\u09df', '\u09af\u09bc']) {
+      expectWords(`চা দি${letter}ে হ${letter} ন${letter}`, ['চা']);
+    }
   });
 
   test('leave out the two who talk', () => {

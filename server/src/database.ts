@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { errorKind } from './replies.ts';
 
 const CONNECT_LIMIT_MILLISECONDS = 5_000;
@@ -26,4 +26,26 @@ export function createDatabasePool(
   // Without a listener a lost idle connection ends the process. The pool opens a new one when needed.
   pool.on('error', (error) => console.error(`Lost a database connection (${errorKind(error)})`));
   return pool;
+}
+
+export async function inTransaction<Result>(
+  pool: Pool,
+  work: (client: PoolClient) => Promise<Result>,
+): Promise<Result> {
+  const client = await pool.connect();
+  // Without a listener a lost connection ends the process. The next query on it fails and is thrown.
+  const onConnectionLost = () => {};
+  client.on('error', onConnectionLost);
+  try {
+    await client.query('begin');
+    const result = await work(client);
+    await client.query('commit');
+    client.removeListener('error', onConnectionLost);
+    client.release();
+    return result;
+  } catch (error) {
+    // Closing the connection rolls back, even when the connection itself is what failed.
+    client.release(true);
+    throw error;
+  }
 }

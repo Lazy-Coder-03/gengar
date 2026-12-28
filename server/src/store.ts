@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { inTransaction } from './database.ts';
 import { COMPACTION_NAME, type ContextUse, type ModelChoice, type ModelTotals } from './model.ts';
 
 export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
@@ -1485,28 +1486,6 @@ async function readEarlierMessages(client: PoolClient, chatId: string): Promise<
     [chatId, EARLIER_CHARACTERS],
   );
   return rows;
-}
-
-async function inTransaction<Result>(
-  pool: Pool,
-  work: (client: PoolClient) => Promise<Result>,
-): Promise<Result> {
-  const client = await pool.connect();
-  // Without a listener a lost connection ends the process. The next query on it fails and is thrown.
-  const onConnectionLost = () => {};
-  client.on('error', onConnectionLost);
-  try {
-    await client.query('begin');
-    const result = await work(client);
-    await client.query('commit');
-    client.removeListener('error', onConnectionLost);
-    client.release();
-    return result;
-  } catch (error) {
-    // Closing the connection rolls back, even when the connection itself is what failed.
-    client.release(true);
-    throw error;
-  }
 }
 
 // Also locks the reply, so its events are written one at a time and it cannot end in between.
