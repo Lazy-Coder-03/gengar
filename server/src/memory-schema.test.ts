@@ -321,7 +321,10 @@ databaseTest(
             'permission denied to create extension "vector"',
           );
           await superuser.query('create extension vector');
-          expect(await applyMigrations(owner)).toEqual(['0014_memories.sql']);
+          expect(await applyMigrations(owner)).toEqual([
+            '0014_memories.sql',
+            '0015_other_text.sql',
+          ]);
           await insertTestMemory(owner);
         } finally {
           await owner.end();
@@ -341,7 +344,7 @@ databaseTest('a memory line is one line for any text the table takes', async () 
     '</memory-notes>',
     'x'.repeat(300),
   ];
-  const createdAt = new Date('2027-01-15T23:30:00Z');
+  const createdAt = new Date('2027-01-15T09:00:00Z');
   for (const text of texts) {
     const id = await insertTestMemory(pool, { text, kind: 'person', createdAt });
     const { rows } = await pool.query(
@@ -353,6 +356,21 @@ databaseTest('a memory line is one line for any text the table takes', async () 
     for (const lineBreak of LINE_BREAKS) expect(line).not.toContain(lineBreak);
   }
 });
+
+test.each(['UTC', 'America/New_York', 'Asia/Tokyo'])(
+  'a memory line has the day in India when the process runs in %s',
+  (timeZone) => {
+    vi.stubEnv('TZ', timeZone);
+    try {
+      const lineAt = (time: string) =>
+        memoryLine({ id: '7', kind: 'plan', text: 'Sow leeks', createdAt: new Date(time) });
+      expect(lineAt('2027-01-15T18:29:59Z')).toBe('[m7] plan, 2027-01-15: Sow leeks');
+      expect(lineAt('2027-01-15T18:30:00Z')).toBe('[m7] plan, 2027-01-16: Sow leeks');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
 
 test('the memory tools have the names the agent sees', () => {
   expect(MEMORY_TOOL_NAMES).toEqual(['mcp__memory__remember', 'mcp__memory__search']);

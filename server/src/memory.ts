@@ -69,13 +69,24 @@ export type Refusal = {
   sentence: string;
 };
 
-/** Decides whether a memory may be saved, and returns what is to be stored. */
+/**
+ * Decides whether a memory may be saved, and returns what is to be stored. `leftOut` names the
+ * members of the input of which something is not stored, also those that are not returned here. A
+ * subject or search words that were cut at their limit are not named.
+ */
 export type NewMemoryCheck = (
   client: PoolClient,
   input: NewMemory,
   origin: Origin,
 ) => Promise<
-  { text: string; subjects: string[]; searchWords: string; sourceMessageId: string } | Refusal
+  | {
+      text: string;
+      subjects: string[];
+      searchWords: string;
+      sourceMessageId: string;
+      leftOut: string[];
+    }
+  | Refusal
 >;
 
 /** Marks the `replaces` as replaced by the new memory, inside the transaction of its save. */
@@ -92,7 +103,7 @@ export type Memories = {
     input: NewMemory,
     origin: Origin,
     now: Date,
-  ): Promise<{ memory: Memory; isRepeat: boolean } | Refusal>;
+  ): Promise<{ memory: Memory; isRepeat: boolean; leftOut: string[] } | Refusal>;
   /** Takes back the save of a memory. What it replaced is current again. */
   undo(memoryId: string, now: Date): Promise<Refusal | undefined>;
   setPinned(memoryId: string, isPinned: boolean, now: Date): Promise<Refusal | undefined>;
@@ -147,8 +158,12 @@ export type MemoryNotes = {
   given(origin: Origin, memoryIds: string[]): Promise<void>;
 };
 
-/** One line, since the table takes no text with a line break. The day is the one in UTC. */
+// India has no summer time.
+const INDIA_AHEAD_OF_UTC_MILLISECONDS = 5.5 * 60 * 60 * 1000;
+
+/** One line, since the table takes no text with a line break. The day is the one in India. */
 export function memoryLine(memory: Pick<Memory, 'id' | 'kind' | 'text' | 'createdAt'>): string {
-  const day = memory.createdAt.toISOString().slice(0, 10);
+  const timeInIndia = new Date(memory.createdAt.getTime() + INDIA_AHEAD_OF_UTC_MILLISECONDS);
+  const day = timeInIndia.toISOString().slice(0, 10);
   return `[m${memory.id}] ${memory.kind}, ${day}: ${memory.text}`;
 }

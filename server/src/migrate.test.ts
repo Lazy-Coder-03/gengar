@@ -55,6 +55,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     '0012_archive_and_delete.sql',
     '0013_code_was_read.sql',
     '0014_memories.sql',
+    '0015_other_text.sql',
   ]);
   const tables = await tableNames();
   expect(tables).toEqual([
@@ -77,7 +78,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     'tool_calls',
   ]);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(14);
+  expect(recorded).toHaveLength(15);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
@@ -105,6 +106,7 @@ databaseTest('the session columns are added to chats that already exist', async 
     '0012_archive_and_delete.sql',
     '0013_code_was_read.sql',
     '0014_memories.sql',
+    '0015_other_text.sql',
   ]);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
@@ -114,6 +116,7 @@ databaseTest('the session columns are added to chats that already exist', async 
       session_id: null,
       archived_at: null,
       has_read_code: false,
+      has_other_text: true,
       title: null,
       input_tokens: '0',
       output_tokens: '0',
@@ -157,6 +160,7 @@ databaseTest('new columns are added to tool calls that already exist', async () 
     '0012_archive_and_delete.sql',
     '0013_code_was_read.sql',
     '0014_memories.sql',
+    '0015_other_text.sql',
   ]);
   const after = await pool.query('select * from tool_calls order by id');
   const added = { text_position: 0, call_id: null };
@@ -185,7 +189,11 @@ databaseTest('a command that already waits is kept, and a new one can wait for c
   const before = await pool.query('select * from commands');
   await expect(addCommand('code_was_read')).rejects.toThrow('commands_waits_because_check');
 
-  expect(await applyMigrations(pool)).toEqual(['0013_code_was_read.sql', '0014_memories.sql']);
+  expect(await applyMigrations(pool)).toEqual([
+    '0013_code_was_read.sql',
+    '0014_memories.sql',
+    '0015_other_text.sql',
+  ]);
   const after = await pool.query('select * from commands');
   expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, chat_had_read_code: false })));
   expect((await pool.query('select has_read_code from chats')).rows).toEqual([
@@ -211,9 +219,26 @@ databaseTest('the tables of the memory start empty and change no row that exists
   const before = await storedRows();
   expect(before.facts).toHaveLength(1);
 
-  expect(await applyMigrations(pool)).toEqual(['0014_memories.sql']);
+  await copyFile(join(migrations, '0014_memories.sql'), join(directory, '0014_memories.sql'));
+  expect(await applyMigrations(pool, directory)).toEqual(['0014_memories.sql']);
   expect(await storedRows()).toEqual(before);
   expect((await pool.query('select * from memories')).rows).toEqual([]);
+});
+
+databaseTest('a chat that exists may hold other text, and a new one holds none', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0015');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  await pool.query('insert into chats default values');
+  await pool.query('insert into chats default values');
+
+  expect(await applyMigrations(pool)).toEqual(['0015_other_text.sql']);
+  await pool.query('insert into chats default values');
+  const chats = await pool.query('select has_other_text from chats order by id');
+  expect(chats.rows.map((row) => row.has_other_text)).toEqual([true, true, false]);
+  const unknown = pool.query('update chats set has_other_text = null');
+  await expect(unknown).rejects.toThrow('has_other_text');
 });
 
 databaseTest('a failing migration leaves nothing behind', async () => {
