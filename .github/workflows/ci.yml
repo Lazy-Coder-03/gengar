@@ -77,13 +77,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Add a font that stacks Tibetan signs
+        run: |
+          cd "$RUNNER_TEMP"
+          apt-get download fonts-noto-core
+          dpkg-deb --extract fonts-noto-core_*.deb noto
+          install -D --mode 644 --target-directory "$HOME/.local/share/fonts" \
+            noto/usr/share/fonts/truetype/noto/NotoSerifTibetan-*.ttf
       - run: npm run build
       - run: npm run test:browser
 
   # Runs the praho setup for real, on this throwaway machine.
   praho-setup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
