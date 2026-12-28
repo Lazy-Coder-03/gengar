@@ -24,6 +24,7 @@ const SAMPLES = {
   ascii: 'if (count > 1) {\n\treturn "a\\b";\n}\n',
   cjk: '漢字仮名交文検索結果한국어',
   digits: '0,1;2.3:4-5/6(7)8[9]!',
+  emoji: '🥕🧺🚲',
 };
 type Kind = keyof typeof SAMPLES;
 type EchoInput = { kind: Kind; characters: number };
@@ -261,11 +262,7 @@ test.each([
   ['a password in the address', { ANTHROPIC_BASE_URL: 'http://:x@127.0.0.1:9' }, 'on 127.0.0.1'],
   ['no address', { ANTHROPIC_BASE_URL: undefined }, 'on 127.0.0.1'],
   ['another key', { ANTHROPIC_API_KEY: 'y' }, 'invented key'],
-  [
-    'a login beside the key',
-    { ANTHROPIC_AUTH_TOKEN: 'x' },
-    'variables ANTHROPIC_AUTH_TOKEN',
-  ],
+  ['a login beside the key', { ANTHROPIC_AUTH_TOKEN: 'x' }, 'variables ANTHROPIC_AUTH_TOKEN'],
   ['another provider', { CLAUDE_CODE_USE_BEDROCK: '1' }, 'variables CLAUDE_CODE_USE_BEDROCK'],
   ['another home', { HOME: '/nonexistent' }, 'temporary folder'],
   ['a home above the folder', { HOME: `${tmpdir()}/../nonexistent` }, 'temporary folder'],
