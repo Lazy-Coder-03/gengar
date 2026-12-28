@@ -123,6 +123,7 @@ describe('password', () => {
   test('is found further on when it looks made up, and in front of the word', () => {
     expectKind('password', [
       'The password policy made me pick rose4garden',
+      'The password policy made me pick p@ss4word',
       'The password for the gate at home, rose$garden',
       'The password for the gate 482193',
       'rose4garden is my wifi password',
@@ -182,6 +183,7 @@ describe('key', () => {
     expectKind('key', [
       MIXED.slice(0, 20),
       'garden7lamp'.repeat(2),
+      'Garden-1-2-3-4-5-6LAmp',
       'GARDEN7LAMP'.repeat(2),
       'GArdEN/LaMP+gaRDen/LAmp',
       `It is ${'9f3a'.repeat(8)}`,
@@ -354,6 +356,33 @@ describe('id', () => {
     expectKind(undefined, [NO_AADHAAR]);
   });
 
+  // Between them these numbers use nearly every cell of the tables.
+  test.each([
+    '999912345678',
+    '999988888886',
+    '999965432091',
+    '999941975306',
+    '999918518517',
+    '999995061723',
+    '999971604937',
+    '999948148144',
+    '999924691357',
+    '999901234563',
+    '999977777775',
+    '999954320989',
+    '999930864198',
+    '999983950613',
+    '999960493826',
+    '999937037030',
+    '999966666665',
+    '999919753088',
+    '999933333332',
+    '999904938272',
+    '999981481486',
+    '999991358036',
+    '999925926055',
+  ])('%s passes the check digit', (digits) => expect(secretIn(digits)).toBe('id'));
+
   test.each(['Aadhaar', 'aadhar', 'adhaar', 'UIDAI', 'आधार', 'আধার'])(
     'twelve digits are found beside %s',
     (word) => expect(secretIn(`${word} ${NO_AADHAAR}`)).toBe('id'),
@@ -374,6 +403,7 @@ describe('id', () => {
   ])('a number of nine digits is found beside %s', (word) => {
     expect(secretIn(`${word} 000-12-3456`)).toBe('id');
     expect(secretIn(`${word} 000-12-345`)).toBeUndefined();
+    expect(secretIn(`${word} 000-12-34567`)).toBeUndefined();
   });
 
   test.each(['passport', 'paasport', 'पासपोर्ट', 'পাসপোর্ট'])(
@@ -410,6 +440,7 @@ describe('disguised', () => {
     ['full-width', '０'],
     ['Arabic', '٠'],
     ['mathematical', '𝟎'],
+    ['the second of two adjoining sets of', '\u{116da}'],
   ])('with %s digits', (_name, zero) => {
     for (const [kind, text] of secrets) expectKind(kind, [withDigitsFrom(zero, text)]);
   });
@@ -427,13 +458,15 @@ describe('disguised', () => {
     ['soft hyphens', '\u00ad'],
     ['tag characters', '\u{e0041}\u{e0031}'],
     ['strokes through them', '\u0336'],
+    ['empty braille cells', '\u2800'],
+    ['control characters', '\u0001'],
   ])('with %s between the digits', (_name, between) => {
     for (const [kind, text] of secrets) expectKind(kind, [withBetweenDigits(between, text)]);
   });
 
   test('with characters that show nothing inside a word', () => {
     expectKind('password', ['pass\u200bword rosegarden']);
-    expectKind('code', ['P\u{e0041}IN 4821', 'ＰＩＮ 4821']);
+    expectKind('code', ['P\u{e0041}IN 4821', 'ＰＩＮ 4821', 'security  code 482']);
   });
 });
 
@@ -445,10 +478,12 @@ describe('let through', () => {
       'The trip is 2026-12-28 - 2027-01-05',
       'The trip is 28.12.2026 - 05.01.2027',
       'The PIN changed on 2026-12-28',
+      'Born on 28-12-1987, and has had the PIN since',
       'The passport ends on 12.04.2031',
       'Moved to Kolkata in 2019',
       'Went to Puri in 2019 2020 2021 2022',
       'Went to Puri in 2019 2021 2022',
+      'Went to Puri in 2012 2021 2026',
       'The bike cost ₹1,25,000',
       'The flat costs 12,50,000 - 15,00,000 rupees',
       'Lunch is 249.50 rupees',
@@ -470,7 +505,16 @@ describe('let through', () => {
       'The password is long and her dog is Bruno',
       'The wifi password isn’t shared with guests',
       'The password is too long to remember',
-      'Prefers passwordless logins',
+      'Prefers passwordless entry',
+      'Forgot the password. Home is Kolkata',
+      'The password IS TOO LONG',
+      'The password needs a B12 key',
+      'The password policy asks for 12characters',
+      'The password manager costs 150000 rupees',
+      'The password of flat 302 is long',
+      'The password has been the same since 2019',
+      'The password is always changed on time',
+      'The password was changed on 2026-12-28',
       'Wants to change the password',
       'Password reset mails go to anna@example.com',
       'পাসওয়ার্ড নীতি খুব কড়া',

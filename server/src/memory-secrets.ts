@@ -166,7 +166,7 @@ const WORD_OF_SENTENCE =
 const WORD_NAMED_AS_PASSWORD = /(\S+) (?:is|was|as) (?:\S+ ){0,3}$/iu;
 
 const KEY_PREFIXES =
-  /(?<![A-Za-z0-9])(?:(?:gh[pousr]|github_pat|hf|npm|whsec|[spr]k_(?:live|test))_[A-Za-z0-9]{16}|(?:sk-|glpat-|xox[a-z]-|xapp-|GOCSPX-|AIza|ya29\.|SG\.)[A-Za-z0-9_-]{16}|A[KS]IA[A-Z0-9]{16})/;
+  /(?<![A-Za-z0-9])(?:(?:gh[pousr]|github_pat|hf|npm|whsec|[spr]k_(?:live|test))_[A-Za-z0-9]{16}|(?:sk-|glpat-|xox[a-z]-|xapp-|ya29\.|SG\.)[A-Za-z0-9_-]{16}|A[KS]IA[A-Z0-9]{16})/;
 const PRIVATE_KEY_BLOCK = /\p{Pd}{2} ?BEGIN [A-Z0-9 ]{0,30}PRIVATE KEY/iu;
 // The two letters after "ey" are the start of a JSON object in base64. The look behind keeps a text
 // of many such starts from being read once for each.
