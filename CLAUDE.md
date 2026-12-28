@@ -27,10 +27,19 @@ asks for.
 
 ## Releases
 
-releases: none
+releases: github-tagged
 
 `github-tagged`: when a `progress.md` milestone completes, `/idleflow:release` proposes the tag and
 its notes. `none`: nothing is tagged.
+
+- A pull request that changes what the owner notices adds its line under `Unreleased` in
+  `CHANGELOG.md`, in the same commit: plain words, no file names, the pull request in brackets. One
+  that changes only tests, CI or notes adds none.
+- A release is a pull request that moves `Unreleased` under a version and a date and sets the same
+  version in `package.json`. After the merge, with CI green on that commit of main, the reviewer
+  tags it `vX.Y.Z` and publishes the entry as the GitHub release.
+- Before 1.0 a new ability raises the middle number, and fixes alone the last one. A release changes
+  nothing on the server; going live is a step of its own and names the release.
 
 ## Commands
 

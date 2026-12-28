@@ -4,6 +4,8 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+## 0.1.0 (2026-12-28)
+
 Everything built so far. The server at home has it once it is updated; an entry marked with an issue needs a step of its own there first.
 
 ### Chat
