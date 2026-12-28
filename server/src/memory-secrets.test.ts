@@ -125,6 +125,15 @@ describe('password', () => {
     ]);
   });
 
+  test('is found when it begins like a count of days or letters', () => {
+    expectKind('password', [
+      'The password is 7 dinosaurs',
+      'The password is 24 lettersfromhome',
+      'The password is 12 okkhormala',
+      'The password is 7 dinstrong',
+    ]);
+  });
+
   test('is found as a plain word in front of "is my password"', () => {
     expectKind('password', [
       'rosegarden is my password',
@@ -141,6 +150,8 @@ describe('password', () => {
       '482193 is my old wifi password',
       '482193 is my old guest wifi password',
       'rose4garden is wifi password',
+      'It is rose4garden as my password manager login',
+      'It was 482193 as my password manager login',
     ]);
   });
 
@@ -211,13 +222,17 @@ describe('key', () => {
       'access_key: rosegarden',
       'access-token: rosegarden',
       'tokens: rosegarden and lampshade',
-      'The tokens are rosegarden and lampshade',
       'secrets: rosegarden',
       'recovery-phrase: rose garden lamp',
       'seed_phrase: rose garden lamp',
     ]);
     expectKind(undefined, [
       'The secret of good tea is patience',
+      'Her secret is patience',
+      'The metro token is 20 rupees',
+      'The token is worth 10 rupees',
+      'The access token is valid for an hour',
+      'Tokens are cheap this month',
       'Pays with a token at the metro',
       'Rotates the api key every month',
       'Her secretary is Mira',
@@ -249,6 +264,16 @@ describe('key', () => {
     // Lower-case letters alone are no mixed token, so only the prefix can give this one away.
     expect(secretIn(`Uses ${prefix}${'garden'.repeat(3)}`)).toBe('key');
     expect(secretIn(`Uses ${prefix} for the garden`)).toBeUndefined();
+  });
+
+  test('is found after "token is" and "secret is" when it is made up or has a digit', () => {
+    expectKind('key', [
+      'The token is lamp7',
+      'The token is now the lamp7',
+      'The token is for guests, lamp77garden',
+      'The secret is 482193',
+      'The tokens are lamp-7 and lamp-8',
+    ]);
   });
 
   test('is found by the prefix of a cloud key', () => {
@@ -746,6 +771,8 @@ describe('a text of 100,000 characters is answered in under a second', () => {
     ['short passport numbers', 'passport 00012, '],
     ['marks', '\u0336'],
     ['marks that change places', '\u0301\u0316\u0327\u0345'],
+    ['half-width marks that become such marks', '\uff9e\u0301'],
+    ['other half-width marks', '\uff9f\u0301\u0316'],
     ['such marks with unseen characters between', '\u0301\u200b\u0316\u200b\u0327\u200b'],
     ['letters with such marks', 'a\u0301\u0316\u0327\u0345\u0301\u0316'],
     ['letters that come apart', '\ufdfa'],

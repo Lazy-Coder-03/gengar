@@ -57,7 +57,8 @@ const CODE_WORDS = anyWord([
   '(?:যাচাই|যাচাইকরণ|গোপন) কোড',
 ]);
 
-// These have 3 digits as well. A one-time code of up to 8 is also called a security code.
+// A number of 3 digits counts beside these too. A one-time code of up to 8 is also called a security
+// code.
 const CARD_CODE_WORDS = anyWord([
   'cvv',
   'cvc',
@@ -114,7 +115,9 @@ const PASSWORD_WORD = new RegExp(
 
 // In other places these are everyday words, as in "the secret of good tea".
 const KEY_WORD =
-  /(?<![\p{L}\p{M}])(?:(?:api|private|access|secret)[ _-]?key|token|secret|(?:seed|recovery)[ _-]phrase)s?(?="? ?[:=]| (?:is|are) )/giu;
+  /(?<![\p{L}\p{M}])(?:(?:token|secret)s?(?="? ?[:=])|(?:(?:api|private|access|secret)[ _-]?key|(?:seed|recovery)[ _-]phrase)s?(?="? ?[:=]| (?:is|are) ))/giu;
+// "Her secret is patience" and "the token is 20 rupees" are everyday sentences.
+const TOKEN_IS = /(?<![\p{L}\p{M}])(?:token|secret)s? (?:is|are) /giu;
 
 // Words that lead from the password word to the password itself.
 const JOINING_WORDS = wordSet(
@@ -171,7 +174,7 @@ const CHANGE_WORD = /(?<!\p{L})(?:sets?|setting|reset\p{L}*|chang\p{L}*|updat\p{
 // A count says how long a password is, not what it is.
 const LENGTH_OR_AGE = new RegExp(
   plainText(
-    String.raw`(?:(?:at least|minimum|kam se kam|kompokkhe|कम से कम|কমপক্ষে) )?(?<!\d)\d{1,3} (?:characters?|letters|days|months|akshar|okkhor|din|अक्षर|दिन|অক্ষর|দিন)[\p{L}\p{M}]*`,
+    String.raw`(?:(?:at least|minimum|kam se kam|kompokkhe|कम से कम|কমপক্ষে) )?(?<!\d)\d{1,3} (?:(?:characters?|letters|days|months|akshar|okkhor(?:er)?|din)(?!\p{L})|(?:अक्षर|दिन|অক্ষর|দিন)[\p{L}\p{M}]*)`,
   ),
   'giu',
 );
@@ -182,7 +185,7 @@ const LOGIN_IN_ADDRESS = /:\/\/[^\s/:@]{0,100}:(?!\d+\/)[^\s@]{1,200}@[^\s@]/u;
 const SENTENCE_END = /[.!?।;](?:\s|$)/u;
 const WORD_OF_SENTENCE =
   /(?:changed|set|reset|updated) to(?!\p{L})|[^\s:=,;"'“”‘’()[\]<>.\p{Pd}]+(?:['’]\p{L}+)?/giu;
-const MADE_UP_WORD_IN_FRONT = /(\S+) (?:is|was|as) (?:\S+ ){0,4}$/iu;
+const WORDS_IN_FRONT = /\S+(?= (?:is|was|as) (?:\S+ ){0,4}$)/giu;
 // A plain word counts only close by, since "Mira is asking for the password" gives none.
 const PLAIN_WORD_IN_FRONT = /(\S+) (?:is|was|as) (?:my|the|our|your|his|her|their) (?:\S+ )?$/iu;
 
@@ -221,6 +224,7 @@ export function secretIn(text: string): SecretKind | undefined {
   if (PAN.test(joined)) return 'id';
   if (LOGIN_IN_ADDRESS.test(joined) || namesSecret(PASSWORD_WORD, undatedJoined)) return 'password';
   if (namesSecret(KEY_WORD, undatedJoined)) return 'key';
+  if (namesToken(undatedJoined)) return 'key';
   return secretNumberIn(undated);
 }
 
@@ -229,7 +233,8 @@ function plainText(text: string): string {
     text
       .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
       // Putting a long run of marks in order takes time that grows with the square of its length.
-      .replace(/(\p{M}{4})\p{M}+/gu, '$1')
+      // U+FF9E and U+FF9F are letters that become marks.
+      .replace(/([\p{M}\uff9e\uff9f]{4})[\p{M}\uff9e\uff9f]+/gu, '$1')
       .normalize('NFKC')
       .replace(/[\s\p{Cc}\u2800]+/gu, ' ')
       .replace(/(?!\d)\p{Nd}/gu, plainDigit)
@@ -403,15 +408,28 @@ function namesSecret(secretWord: RegExp, text: string): boolean {
   return false;
 }
 
+function namesToken(text: string): boolean {
+  for (const match of text.matchAll(TOKEN_IS)) {
+    const start = match.index + match[0].length;
+    const after = text.slice(start, start + BESIDE_CHARACTERS);
+    if (wordsOf(after).some(looksMadeUp)) return true;
+    const next = after.split(' ').find((word) => !FILLER_WORDS.has(word.toLowerCase())) ?? '';
+    if (/\p{L}/u.test(next) && /\d/u.test(next)) return true;
+    if (wordsOf(next).some(isPlainNumber)) return true;
+  }
+  return false;
+}
+
 function givesSecret(before: string, after: string): boolean {
   if (wordsOf(after).some(looksMadeUp)) return true;
-  const madeUpWord = lastWordOf(MADE_UP_WORD_IN_FRONT.exec(before)?.[1]);
-  if (looksMadeUp(madeUpWord) || isPlainNumber(madeUpWord)) return true;
+  for (const [inFront] of before.matchAll(WORDS_IN_FRONT)) {
+    const word = lastWordOf(inFront);
+    if (looksMadeUp(word) || isPlainNumber(word)) return true;
+  }
 
-  const sentence = (after.split(SENTENCE_END, 1)[0] ?? '')
-    .replace(LENGTH_OR_AGE, '')
-    .replace(JOINING_SIGN, ' is ')
-    .replace(/ to (?=\S)/gu, CHANGE_WORD.test(before) ? ' is ' : ' to ');
+  const firstSentence = after.split(SENTENCE_END, 1)[0] ?? '';
+  let sentence = firstSentence.replace(LENGTH_OR_AGE, '').replace(JOINING_SIGN, ' is ');
+  if (CHANGE_WORD.test(before)) sentence = sentence.replace(/ to (?=\S)/gu, ' is ');
   const words = wordsOf(sentence);
   const firstOther = words.find((word) => !JOINING_WORDS.has(word) && !FILLER_WORDS.has(word));
   if (firstOther && POLICY_WORDS.has(firstOther)) return false;
