@@ -840,5 +840,6 @@ describe('words that flow', () => {
       whole.unmount();
     }
     expect(fadingSteps).toBeGreaterThan(150);
-  });
+    // About 2 s, and several times that on a busy machine.
+  }, 30_000);
 });

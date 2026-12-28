@@ -106,7 +106,8 @@ test('made-up texts look the same drawn in pieces and drawn whole', () => {
     expect(shownHtml(text, false), JSON.stringify(text)).toBe(shownHtml(text, true));
   }
   expect(cutTexts).toBeGreaterThan(150);
-});
+  // About 2 s, and several times that on a busy machine.
+}, 30_000);
 
 describe('the code a text begins with', () => {
   test.each([
@@ -155,7 +156,8 @@ test('the code length never passes what the parser reads as code', () => {
     if (length > 0) textsWithCode += 1;
   }
   expect(textsWithCode).toBeGreaterThan(500);
-});
+  // Under 2 s, and several times that on a busy machine.
+}, 30_000);
 
 test.each([
   ['blank lines', `\`\`\`\n${'\n'.repeat(100_000)}\`\`\``, 100_007],
