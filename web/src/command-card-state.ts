@@ -38,7 +38,7 @@ export function allowBlockedSentence(input: AllowInput): string | undefined {
   return undefined;
 }
 
-type AlwaysAllowRowInput = Pick<Command, 'canAlwaysAllow' | 'isAlwaysAllowed'> & {
+type AlwaysAllowRowInput = Pick<Command, 'canAlwaysAllow' | 'isAlwaysAllowed' | 'waitsBecause'> & {
   // The decision about this command is on its way.
   isDecisionPending: boolean;
   blockedSentence: string | undefined;
@@ -54,7 +54,7 @@ export function alwaysAllowRow(input: AlwaysAllowRowInput): {
     return { sentence: input.blockedSentence, isOffered: false };
   }
   if (!input.canAlwaysAllow) {
-    return { sentence: 'A command like this always asks.', isOffered: false };
+    return { sentence: whyNotOffered(input.waitsBecause), isOffered: false };
   }
   if (input.isAlwaysAllowed) {
     return {
@@ -63,6 +63,20 @@ export function alwaysAllowRow(input: AlwaysAllowRowInput): {
     };
   }
   return { isOffered: true };
+}
+
+// Sudo and protected services can never be always allowed. With any other reason only the chat can be
+// what stands in the way, also when the command began to wait before the chat read code.
+function whyNotOffered(waitsBecause: string | null): string {
+  switch (waitsBecause) {
+    case 'code_was_read':
+    case 'delete':
+    case 'send':
+    case 'asked_by_agent':
+      return 'It cannot be always allowed in a chat that has read code.';
+    default:
+      return 'A command like this always asks.';
+  }
 }
 
 /** Why a command waits. The warning of a protected service is on the card, unless it is missing. */

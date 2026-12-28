@@ -164,11 +164,35 @@ test.each([
       blockedSentence: blocked,
       canAlwaysAllow: can as boolean,
       isAlwaysAllowed: always as boolean,
+      waitsBecause: 'sudo',
     });
     expect(isOffered).toBe(row === 'the button');
     expect(sentence).toBe(isOffered || typeof row === 'object' ? undefined : row);
   },
 );
+
+const NOT_IN_THIS_CHAT = 'It cannot be always allowed in a chat that has read code.';
+
+test.each([
+  ['code_was_read', NOT_IN_THIS_CHAT],
+  // It began to wait before the chat read code.
+  ['delete', NOT_IN_THIS_CHAT],
+  ['send', NOT_IN_THIS_CHAT],
+  ['asked_by_agent', NOT_IN_THIS_CHAT],
+  ['sudo', ALWAYS_ASKS],
+  ['protected_service', ALWAYS_ASKS],
+  [null, ALWAYS_ASKS],
+  ['spends_money', ALWAYS_ASKS],
+])('why Always allow is not offered: %j', (waitsBecause, sentence) => {
+  const row = alwaysAllowRow({
+    isDecisionPending: false,
+    blockedSentence: undefined,
+    canAlwaysAllow: false,
+    isAlwaysAllowed: false,
+    waitsBecause,
+  });
+  expect(row).toEqual({ sentence, isOffered: false });
+});
 
 test.each([
   ['delete', 'It waits because it may delete files or lose work. It may do more than that.'],

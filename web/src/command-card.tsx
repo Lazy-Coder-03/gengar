@@ -147,6 +147,7 @@ export function CommandCard(props: CommandCardProps) {
     blockedSentence,
     canAlwaysAllow: command.canAlwaysAllow,
     isAlwaysAllowed: command.isAlwaysAllowed,
+    waitsBecause: command.waitsBecause,
   });
 
   function openStep() {

@@ -474,9 +474,12 @@ function namesOfButtons() {
 }
 
 test('a card without the offer of Always allow says why', () => {
-  const { rerender } = render(card({ canAlwaysAllow: false }));
+  const { rerender } = render(card({ ...PRINTER, canAlwaysAllow: false }));
   wait(800);
   expect(rowSentence()).toBe('A command like this always asks.');
+  expect(namesOfButtons()).toEqual(['Deny', 'Allow']);
+  rerender(card({ waitsBecause: 'code_was_read', canAlwaysAllow: false }));
+  expect(rowSentence()).toBe('It cannot be always allowed in a chat that has read code.');
   expect(namesOfButtons()).toEqual(['Deny', 'Allow']);
   rerender(card({ isAlwaysAllowed: true }));
   const sentence = 'You always allow this command now, but this one asked before that.';
