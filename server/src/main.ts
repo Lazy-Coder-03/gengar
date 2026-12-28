@@ -60,6 +60,12 @@ async function agentFrom(environment: Record<string, string | undefined>): Promi
   }
   // Imported here and in `codeToolsFrom`, so development mode never loads the Agent SDK.
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
+  const { ABOUT_TOOL_NAMES, createAboutTools, readRelease } = await import('./about-tools.ts');
+  const release = readRelease(join(import.meta.dirname, '../..'));
+  const abilities = {
+    commands: commands !== undefined,
+    code: commands !== undefined && codeSettings !== undefined,
+  };
   return {
     // Without a key every message is refused before the model is called.
     model: createAgentModel({
@@ -70,6 +76,10 @@ async function agentFrom(environment: Record<string, string | undefined>): Promi
       home,
       commands,
       code: codeSettings && (await codeToolsFrom(codeSettings)),
+      about: {
+        server: () => createAboutTools({ release, abilities }),
+        toolNames: ABOUT_TOOL_NAMES,
+      },
     }),
     configDirectory,
     whyAgentCannotSend: () => whyAgentCannotSend({ apiKey, configDirectory }),

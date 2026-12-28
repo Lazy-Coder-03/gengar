@@ -4,6 +4,8 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- Ask Gengar what it can do or what is new. It looks this up for the version that runs, and says what is not turned on (#299).
+
 ## 0.1.0 (2026-12-28)
 
 Everything built so far. The server at home has it once it is updated; an entry marked with an issue needs a step of its own there first.
