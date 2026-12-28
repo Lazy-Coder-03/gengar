@@ -132,6 +132,7 @@ test.each([
   ['infinity', 'infinity'],
   ['a day its month does not have', '2027-02-30'],
   ['a month the year does not have', '2027-13-01'],
+  ['a month without a day', '2027-03'],
   ['a day with a time', '2027-03-31T00:00:00'],
   ['a day without leading zeros', '2027-3-31'],
   ['a `Date`, as `pg` reads a date column', new Date('2027-03-31') as unknown as string],
