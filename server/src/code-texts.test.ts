@@ -265,7 +265,6 @@ describe('what was left out', () => {
     { what: 'a path that imitates the words', path: 'a, path not exact', isExact: true },
     { what: 'a path with a backtick', path: 'a`, line 3', isExact: false },
     { what: 'a path with a zero-width space', path: 'src/a\u200bb.ts', isExact: false },
-    { what: 'a path with a joined emoji', path: 'src/👩\u200d👩\u200d👧.ts', isExact: true },
   ])('$what is named as exact: $isExact', ({ path, isExact }) => {
     const ending = isExact ? '' : ', path not exact';
     const files = [fileWith(path, '+new')];
@@ -558,6 +557,9 @@ describe('an answer of another shape', () => {
     ['a variation selector of the other plane', '\u{e0100}'],
     ['a Hangul filler', '\u3164'],
     ['an escape character', '\u001b'],
+    ['a blank hieroglyph', '\u{13441}'],
+    ['half a blank hieroglyph', '\u{13442}'],
+    ['a Khitan filler', '\u{16fe4}'],
   ])('%s is shown as a mark', (_what, unseen) => {
     const hidden = `a${unseen}b`;
     const answer = {
@@ -592,6 +594,27 @@ describe('an answer of another shape', () => {
   ])('joiners between %s are shown as a mark', (_what, before, joiners, after) => {
     const text = textOf('issue', { ...issue, title: before + joiners + after }, LIMIT);
     expect(text).toContain(`: ${before}[unseen]${after}\n`);
+  });
+
+  test.each([
+    ['a joined emoji', '👩\u200d👩\u200d👧'],
+    ['two signs with a joiner', '©\u200d©'],
+    ['a sign as text', '©\ufe0e'],
+    ['a sign as an emoji', '©\ufe0f'],
+  ])('a path with %s is shown whole and is not exact', (_what, path) => {
+    const text = textOf('commit', { ...commit, files: [fileWith(path, '+new')] }, LIMIT);
+    expect(text).toContain(`- \`${path}\` (modified, +1 -2, path not exact)\n`);
+    const lineComments = [{ ...commentWith('Why?'), path, line: 12 }];
+    const comments = textOf('pull_request_reviews', { ...reviews, lineComments }, LIMIT);
+    expect(comments).toContain(`, \`${path}\`, line 12, path not exact\n`);
+  });
+
+  test('a long value that shrinks shows what stands in its middle', () => {
+    for (const blank of [' ', '\u200b']) {
+      const title = `a${blank.repeat(9_000)}middle${blank.repeat(9_000)}b`;
+      const line = blank === ' ' ? 'a middle b' : 'a[unseen]middle[unseen]b';
+      expect(textOf('issue', { ...issue, title }, LIMIT)).toContain(`: ${line}\n`);
+    }
   });
 
   test.each(['\u200c', '\u200d'])('a joiner at the edge of a word is shown as a mark', (joiner) => {

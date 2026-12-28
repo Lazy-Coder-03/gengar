@@ -3,6 +3,8 @@
 // line, and longer texts are indented under it.
 
 const ROW_VALUE_CHARACTERS_LIMIT = 300;
+// Of a longer value only so much of each end is read, because marking 20,000 characters is slow.
+const VALUE_END_CHARACTERS = 2_000;
 // The longest joined character that a cut leaves whole. Accents without end can be put on one letter.
 const JOINED_CHARACTER_LIMIT = 40;
 // The code helper gives far fewer. A faulty one could give so many that they fill the memory.
@@ -38,15 +40,24 @@ const SCRIPTS_WITH_JOINERS = [
 const OF_THESE_SCRIPTS = SCRIPTS_WITH_JOINERS.map((name) => `\\p{Script_Extensions=${name}}`).join(
   '',
 );
-const JOINED_LETTER = `[[[\\p{L}\\p{M}]&&[${OF_THESE_SCRIPTS}]]--\\p{DI}]`;
-const JOINER_IN_WORD = new RegExp(`(?<=${JOINED_LETTER})[\\u200c\\u200d](?=${JOINED_LETTER})`, 'v');
-// U+2800 and U+1D159 are drawn as nothing, though they count as symbols.
-const UNSEEN = /[[\p{Cc}\p{Cf}\p{DI}\u2800\u{1d159}]--[\t\n\v\f\r\u0085]]+/v;
+const LETTER_BESIDE_JOINER = `[[[\\p{L}\\p{M}]&&[${OF_THESE_SCRIPTS}]]--\\p{DI}]`;
+const JOINER_IN_WORD = new RegExp(
+  `(?<=${LETTER_BESIDE_JOINER})[\\u200c\\u200d](?=${LETTER_BESIDE_JOINER})`,
+  'v',
+);
+// The five named ones are drawn as nothing, though they count as symbols, letters or marks.
+const UNSEEN =
+  /[[\p{Cc}\p{Cf}\p{DI}\u2800\u{1d159}\u{13441}\u{13442}\u{16fe4}]--[\t\n\v\f\r\u0085]]+/v;
 const KEPT_OR_UNSEEN = new RegExp(
   `(${EMOJI.source}|${JOINER_IN_WORD.source})|${UNSEEN.source}`,
   'gv',
 );
 const UNSEEN_MARK = '[unseen]';
+// The text before one of these and the text after it are marked and cut the same without each other.
+const LETTER_OR_BLANK = /[[\p{L}\s]--[\p{ExtPict}\p{Cf}\p{DI}\u{13441}\u{13442}]]/v;
+const UP_TO_LAST_LETTER_OR_BLANK = new RegExp(`^.*${LETTER_OR_BLANK.source}`, 'sv');
+// Kept in emoji and words, but not seen there.
+const KEPT_AND_UNSEEN = /[\u200c\u200d]|[\ufe0e\ufe0f]/;
 
 const REPO_NAME = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 const BRANCH_NAME = /^[\w./-]{1,255}$/;
@@ -442,21 +453,22 @@ function reviewRow({ author, date, verdict, body }: Members): Row {
 function lineRow({ author, date, path, line, body }: Members): Row {
   // 0 is a comment on a whole file or on code that has changed since.
   const place = line === 0 ? 'no line now' : `line ${shown(line)}`;
-  const about = `${quoted(path)}, ${place}${pathWarning(path)}`;
+  const shownPath = quoted(path);
+  const about = `${shownPath}, ${place}${pathWarning(path, shownPath)}`;
   return rowWithText(`- ${shown(author)}, ${shown(date)}, ${about}`, body);
 }
 
 function fileRow({ path, status, additions, deletions, patch }: Members): Row {
   const change = `${shown(status)}, +${shown(additions)} -${shown(deletions)}`;
-  return rowWithText(`- ${quoted(path)} (${change}${pathWarning(path)})`, patch, 'patch');
+  const shownPath = quoted(path);
+  const about = `${change}${pathWarning(path, shownPath)}`;
+  return rowWithText(`- ${shownPath} (${about})`, patch, 'patch');
 }
 
 /** Stands after the path, because a path can hold the same words but cannot take these away. */
-function pathWarning(path: unknown): string {
-  const isShownWhole = quoted(path) === `\`${path}\``;
-  // The joiner is in the row, but nobody sees that the path has it.
-  const hasJoiner = typeof path === 'string' && JOINER_IN_WORD.test(path);
-  return isShownWhole && !hasJoiner ? '' : ', path not exact';
+function pathWarning(path: unknown, shownPath: string): string {
+  const isShownWhole = shownPath === `\`${path}\``;
+  return isShownWhole && !KEPT_AND_UNSEEN.test(shownPath) ? '' : ', path not exact';
 }
 
 function rowWithText(line: string, text: unknown, kind = 'text'): Row {
@@ -543,7 +555,7 @@ function quoted(value: unknown): string {
   return `\`${shown(value).replaceAll('`', "'")}\``;
 }
 
-/** What a person cannot see on GitHub, the model is told about and does not read. */
+/** A character that a person cannot see on GitHub is shown to the model as a mark. */
 function withUnseenMarked(text: string): string {
   return text.replace(KEPT_OR_UNSEEN, (_found, kept?: string) => kept ?? UNSEEN_MARK);
 }
@@ -552,16 +564,45 @@ function withUnseenMarked(text: string): string {
 function shown(value: unknown): string {
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (typeof value !== 'string') return NOT_GIVEN;
-  const line = withUnseenMarked(value)
+  const ends = endsOfLongLine(value);
+  if (ends !== undefined) return cutInMiddle(ends.first, ends.last);
+
+  const line = asOneLine(value);
+  if (line === '') return NOT_GIVEN;
+  return line.length <= ROW_VALUE_CHARACTERS_LIMIT ? line : cutInMiddle(line, line);
+}
+
+function asOneLine(text: string): string {
+  return withUnseenMarked(text)
     .replace(/[\s\p{Cc}]+/gu, ' ')
     .trim()
     .toWellFormed();
-  if (line === '') return NOT_GIVEN;
-  if (line.length <= ROW_VALUE_CHARACTERS_LIMIT) return line;
-  // From the middle, because the end of a path is the name of the file.
+}
+
+/**
+ * Undefined when the whole value must be read: it is not long, or so much of an end is blank or not
+ * seen that what stands in the middle can be shown too.
+ */
+function endsOfLongLine(value: string): { first: string; last: string } | undefined {
+  if (value.length <= 2 * VALUE_END_CHARACTERS) return undefined;
+  const start = value.slice(0, VALUE_END_CHARACTERS);
+  const end = value.slice(-VALUE_END_CHARACTERS);
+  const safeStart = UP_TO_LAST_LETTER_OR_BLANK.exec(start)?.[0];
+  const safeEndIndex = end.search(LETTER_OR_BLANK);
+  if (safeStart === undefined || safeEndIndex === -1) return undefined;
+
+  const first = asOneLine(safeStart);
+  const last = asOneLine(end.slice(safeEndIndex));
+  // Enough to tell that a joined character at the cut is over its limit.
+  const needed = ROW_VALUE_CHARACTERS_LIMIT / 2 + JOINED_CHARACTER_LIMIT + 1;
+  return first.length < needed || last.length < needed ? undefined : { first, last };
+}
+
+/** From the middle, because the end of a path is the name of the file. */
+function cutInMiddle(first: string, last: string): string {
   const half = ROW_VALUE_CHARACTERS_LIMIT / 2;
-  const start = line.slice(0, borderNear(line, half, 'before'));
-  const end = line.slice(borderNear(line, line.length - half, 'after'));
+  const start = first.slice(0, borderNear(first, half, 'before'));
+  const end = last.slice(borderNear(last, last.length - half, 'after'));
   return `${start} [cut] ${end}`.toWellFormed();
 }
 
