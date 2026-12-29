@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
@@ -8209,7 +8209,7 @@ test('no step line before the read of what a step saved', async () => {
   await answerWith(answers.shift(), ok([save('31')]));
   expect(linesOf('remembered-line-words')).toEqual([`Remembered: ${WELSH}`]);
   expect(linesOf('step-line-words')).toEqual([]);
-  expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: `Undo ${WELSH}` })).not.toBeNull();
 });
 
 test("a stopped save shows after the reply's end", async () => {
@@ -8294,4 +8294,447 @@ test('a word that streams in, and a read that finds the same, draw no line again
   expect(api.readMemorySaves.mock.calls.length).toBe(readsBefore + 1);
   expect(document.querySelector('article')?.textContent).toContain('And what else?');
   expect(drawnTexts.filter((text) => text === WELSH)).toEqual([]);
+});
+
+// Undo on the line of a save
+
+const LAKE = 'Stays by the lake';
+const HILLS = 'Stays in the hills';
+const lake = save('31', { toolCallId: '70', text: LAKE });
+const oldLake = { id: lake.memoryId, text: LAKE, wasPinned: false, isCurrent: false };
+const hills = save('32', { toolCallId: '80', text: HILLS, replaced: [oldLake] });
+const replacedLake = { state: 'replaced', replacedByText: HILLS, canUndo: false } as const;
+const undoneHills = { state: 'undone', canUndo: false } as const;
+/** What the server has before an undo of the newer save, and after it. */
+const savesBefore = [save('31', { ...lake, ...replacedLake }), hills];
+const savesAfter = [
+  lake,
+  save('32', { ...hills, ...undoneHills, replaced: [{ ...oldLake, isCurrent: true }] }),
+];
+const WORDS_BEFORE = [
+  `Remembered: ${LAKE}Replaced since by: ${HILLS}`,
+  `Remembered: ${HILLS}In place of: ${LAKE}`,
+];
+const WORDS_AFTER = [`Remembered: ${LAKE}`, `Undone: ${HILLS}Remembered again: ${LAKE}`];
+const SAID_UNDONE = `Undone: ${HILLS}. Remembered again: ${LAKE}`;
+const NOT_UNDONE = 'Not undone. Press Undo to try again.';
+const NOT_KNOWN =
+  'The server\u2019s answer did not come. The memory may already be undone. Press Undo to try again.';
+
+function refused(status: number, sentence: string, body?: unknown): Answer<never> {
+  return { ok: false, failure: { kind: 'refused', status, sentence, body } };
+}
+
+const NOT_LATEST = 'Not undone: this memory was saved again or replaced since.';
+const notLatest = refused(409, NOT_LATEST, { error: NOT_LATEST, refused: 'not_latest' });
+const alreadyUndone = refused(409, 'Already undone.', { refused: 'already_undone' });
+const unknownSave = refused(404, 'Not undone: this memory or this save of it does not exist.');
+
+function undoOf(text: string) {
+  return screen.queryByRole('button', { name: new RegExp(`^Undo(ing)? ${text}`) });
+}
+
+function undoNotices() {
+  const notices = document.querySelectorAll('.remembered-line-notice');
+  return Array.from(notices, ({ textContent }) => textContent);
+}
+
+function serverHasSaves(saves: MemorySave[]) {
+  api.readMemorySaves.mockImplementation(async () => ok(saves));
+}
+
+/** A chat with two saves, of which the second took the place of the first. */
+async function openTwoSaves() {
+  const steps = [rememberStep('70', 'done'), rememberStep('80', 'done')];
+  api.readChat.mockImplementation(async (chatId) =>
+    ok(chatId === '1' ? [rememberingReply(...steps)] : [message('assistant', 'Hello.')]),
+  );
+  serverHasSaves(savesBefore);
+  const view = await openPage('/chats/1');
+  expect(linesOf('remembered-line-words')).toEqual(WORDS_BEFORE);
+  await waitForButton();
+  return view;
+}
+
+/** Presses Undo of the second save. The test gives the answer. */
+async function pressUndo() {
+  const give = holdNext(api.undoMemorySave);
+  const undo = undoOf(HILLS) as HTMLElement;
+  undo.focus();
+  await press(undo);
+  return give;
+}
+
+test('Undo that is pressed waits for its answer and takes no second press', async () => {
+  await openTwoSaves();
+  await pressUndo();
+  const undo = undoOf(HILLS) as HTMLElement;
+  expect(undo.textContent).toBe('Undo');
+  await wait(450);
+  expect(undo.textContent).toBe('Undoing');
+  await press(undo);
+  // The ids alone, and no text.
+  expect(api.undoMemorySave.mock.calls).toEqual([[hills.memoryId, '32']]);
+  expect(linesOf('remembered-line-words')).toEqual(WORDS_BEFORE);
+});
+
+test('the other lines follow an undo', async () => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  const reads = holdSaves();
+  await answer(ok(undefined));
+  expect(reads).toHaveLength(1);
+  expect(linesOf('remembered-line-words')).toEqual([WORDS_BEFORE[0], WORDS_AFTER[1]]);
+  expect(undoOf(LAKE)).toBeNull();
+  await answerWith(reads[0], ok(savesAfter));
+  expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+  expect(undoOf(HILLS)).toBeNull();
+  expect(undoNotices()).toEqual([]);
+
+  // The Undo that came back takes no press at first.
+  await press(undoOf(LAKE) as HTMLElement);
+  await waitForButton();
+  expect(api.undoMemorySave).toHaveBeenCalledTimes(1);
+  await press(undoOf(LAKE) as HTMLElement);
+  expect(api.undoMemorySave).toHaveBeenLastCalledWith(lake.memoryId, '31');
+});
+
+test('a line of another reply that changes its height holds back a press on Undo', async () => {
+  const other = { ...rememberingReply(), id: '20' };
+  api.readChat.mockResolvedValue(ok([other, rememberingReply()]));
+  const above = save('31', { replyId: '20', toolCallId: null, text: LAKE, canUndo: false });
+  const below = save('32', { ...hills, toolCallId: null });
+  serverHasSaves([above, below]);
+  await openPage('/chats/1');
+  await waitForButton();
+  serverHasSaves([{ ...above, state: 'gone' }, below]);
+  const [lineAbove] = document.querySelectorAll('.remembered-line');
+  if (lineAbove) lineAbove.getBoundingClientRect = () => new DOMRect(0, 0, 358, 68);
+  await lookAtPage();
+  expect(linesOf('remembered-line-words')[0]).toBe(`Deleted since: ${LAKE}`);
+  await press(undoOf(HILLS) as HTMLElement);
+  expect(api.undoMemorySave).not.toHaveBeenCalled();
+  await waitForButton();
+  await press(undoOf(HILLS) as HTMLElement);
+  expect(api.undoMemorySave).toHaveBeenCalledTimes(1);
+});
+
+test('a list that has moved to its end holds back a press on Undo', async () => {
+  await openTwoSaves();
+  const list = document.querySelector('.message-list') as HTMLElement;
+  Object.defineProperty(list, 'scrollHeight', { value: 1_000 });
+  api.sendMessage.mockResolvedValue(ok('31'));
+  await sendText('And the beds?');
+  await press(undoOf(HILLS) as HTMLElement);
+  expect(api.undoMemorySave).not.toHaveBeenCalled();
+  await waitForButton();
+  await press(undoOf(HILLS) as HTMLElement);
+  expect(api.undoMemorySave).toHaveBeenCalledTimes(1);
+});
+
+test('a read from before the undo answers last', async () => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  const reads = holdSaves();
+  await lookAtPage();
+  await answer(ok(undefined));
+  const [before, after] = reads;
+  await answerWith(after, ok(savesAfter));
+  await answerWith(before, ok(savesBefore));
+  expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+});
+
+test('an undo is told once', async () => {
+  await openTwoSaves();
+  const heard = followStatusLine();
+  const answer = await pressUndo();
+  serverHasSaves(savesAfter);
+  await answer(ok(undefined));
+  await lookAtPage();
+  await wait(150);
+  expect(heard.map(([words]) => words)).toEqual([SAID_UNDONE]);
+});
+
+test('focus after Undo', async () => {
+  await openTwoSaves();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  const answer = await pressUndo();
+  focus.mockClear();
+  serverHasSaves(savesAfter);
+  await answer(ok(undefined));
+  await settle();
+  expect(document.activeElement?.className).toBe('remembered-line-words');
+  expect(document.activeElement?.textContent).toBe(WORDS_AFTER[1]);
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+});
+
+test.each<[string, Answer<MemorySave[]>, string[]]>([
+  ['answers', ok(savesAfter), WORDS_AFTER],
+  ['fails', noConnection, [WORDS_BEFORE[0] as string, `Undone: ${HILLS}`]],
+])('an undo that another tab made before says so once its read %s', async (_, read, words) => {
+  await openTwoSaves();
+  const heard = followStatusLine();
+  const answer = await pressUndo();
+  const reads = holdSaves();
+  await answer(alreadyUndone);
+  await wait(250);
+  expect(undoOf(HILLS)?.textContent).toBe('Undoing');
+  expect(linesOf('remembered-line-words')).toEqual(WORDS_BEFORE);
+  await answerWith(reads[0], read);
+  await wait(150);
+  expect(heard.map(([said]) => said)).toEqual(['Already undone.']);
+  expect(linesOf('remembered-line-words')).toEqual(words);
+  expect(undoOf(HILLS)).toBeNull();
+  expect(undoNotices()).toEqual([]);
+});
+
+test('a refused undo says why until the read after its own, and has no Undo', async () => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  const reads = holdSaves();
+  await answer(notLatest);
+  expect(undoOf(HILLS)?.getAttribute('aria-disabled')).toBe('true');
+  expect(undoNotices()).toEqual([]);
+  expect(statusLine()).toBe('');
+
+  // A failed read leaves the words as they are, and is none of the two.
+  await answerWith(reads.shift(), noConnection);
+  expect(undoOf(HILLS)).toBeNull();
+  expect(undoNotices()).toEqual([NOT_LATEST]);
+  expect(statusLine()).toBe(NOT_LATEST);
+  expect(screen.queryByRole('alert')).toBeNull();
+  await lookAtPage();
+  const now = [savesBefore[0], save('32', { ...hills, state: 'gone', canUndo: false })];
+  await answerWith(reads.shift(), ok(now as MemorySave[]));
+  expect(linesOf('remembered-line-words')[1]).toBe(`Deleted since: ${HILLS}`);
+  expect(undoNotices()).toEqual([NOT_LATEST]);
+  await lookAtPage();
+  await answerWith(reads.shift(), ok(now as MemorySave[]));
+  expect(undoNotices()).toEqual([]);
+  expect(linesOf('remembered-line-words')[1]).toBe(`Deleted since: ${HILLS}`);
+});
+
+test('a refused undo changes the line once, with its read', async () => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  const reads = holdSaves();
+  await answer(notLatest);
+  const now = [savesBefore[0], save('32', { ...hills, state: 'gone', canUndo: false })];
+  await answerWith(reads[0], ok(now as MemorySave[]));
+  expect(linesOf('remembered-line-words')[1]).toBe(`Deleted since: ${HILLS}`);
+  expect(undoNotices()).toEqual([NOT_LATEST]);
+  expect(statusLine()).toBe(NOT_LATEST);
+});
+
+test('an undo of a memory that is gone', async () => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  const reads = holdSaves();
+  const chatReads = api.readChat.mock.calls.length;
+  await answer(unknownSave);
+  expect(linesOf('remembered-line-words')[1]).toBe(`Deleted since: ${HILLS}`);
+  expect(statusLine()).toBe(`Deleted since: ${HILLS}`);
+  expect(undoOf(HILLS)).toBeNull();
+  await answerWith(reads[0], ok([lake, save('32', { ...hills, state: 'gone', canUndo: false })]));
+  expect(undoNotices()).toEqual([]);
+  expect(api.readChat).toHaveBeenCalledTimes(chatReads);
+});
+
+const lostAnswers: [string, Answer<never>][] = [
+  ['no answer', noConnection],
+  ['a 502', refused(502, 'The server answered 502')],
+  ["a gateway's 404", refused(404, 'The server answered 404')],
+];
+
+test.each(lostAnswers)('%s to an undo that was done', async (_, lost) => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  const reads = holdSaves();
+  await answer(lost);
+  await wait(250);
+  expect(undoOf(HILLS)?.textContent).toBe('Undoing');
+  expect(undoNotices()).toEqual([]);
+  expect(reads).toHaveLength(1);
+  await answerWith(reads[0], ok(savesAfter));
+  expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+  expect(statusLine()).toBe(SAID_UNDONE);
+  expect(undoNotices()).toEqual([]);
+});
+
+test.each(lostAnswers)('%s to an undo that was not done', async (_, lost) => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  await answer(lost);
+  await settle();
+  expect(undoNotices()).toEqual([NOT_UNDONE]);
+  expect(statusLine()).toBe(NOT_UNDONE);
+  expect(undoOf(HILLS)?.textContent).toBe('Undo');
+  expect(screen.queryByRole('alert')).toBeNull();
+  // Only another press sends it again, and takes the notice away.
+  await waitForButton();
+  expect(api.undoMemorySave).toHaveBeenCalledTimes(1);
+  await pressUndo();
+  expect(api.undoMemorySave).toHaveBeenCalledTimes(2);
+  expect(undoNotices()).toEqual([]);
+});
+
+test('an undo and the read after it both without an answer', async () => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  const reads = holdSaves();
+  await answer(noConnection);
+  await answerWith(reads.shift(), noConnection);
+  expect(undoNotices()).toEqual([NOT_KNOWN]);
+  expect(statusLine()).toBe(NOT_KNOWN);
+  expect(undoOf(HILLS)?.getAttribute('aria-disabled')).toBe('false');
+
+  // The next look finds out.
+  await lookAtPage();
+  await answerWith(reads.shift(), ok(savesBefore));
+  expect(undoNotices()).toEqual([NOT_UNDONE]);
+  await lookAtPage();
+  await answerWith(reads.shift(), ok(savesBefore));
+  expect(undoNotices()).toEqual([]);
+  await lookAtPage();
+  await answerWith(reads.shift(), ok(savesAfter));
+  expect(undoNotices()).toEqual([]);
+  expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+  expect(api.undoMemorySave).toHaveBeenCalledTimes(1);
+});
+
+test('an undo after the login has ended gives Undo back and logs in again', async () => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  await answer(loginEnded);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(undoOf(HILLS)?.getAttribute('aria-disabled')).toBe('false');
+  expect(undoNotices()).toEqual([]);
+  // Another tap of the same finger sends nothing.
+  await press(undoOf(HILLS) as HTMLElement);
+  expect(api.undoMemorySave).toHaveBeenCalledTimes(1);
+});
+
+test('an undo beside a running reply leaves its step waiting for its save', async () => {
+  const answers = await openChatThatSaves();
+  await lookAtPage();
+  await answerWith(answers.shift(), ok([save('29', { toolCallId: null, text: HILLS })]));
+  await waitForButton();
+  const answer = await pressUndo();
+  act(() => stream('30').onToolCall(rememberStep('70', 'done')));
+  await settle();
+  const [readOfStep] = answers.splice(0);
+  await answer(ok(undefined));
+  await answerWith(readOfStep, ok([save('31')]));
+  expect(linesOf('remembered-line-words')).toEqual(['Saving a memory', `Undone: ${HILLS}`]);
+  const undone = save('29', { toolCallId: null, text: HILLS, ...undoneHills });
+  await answerWith(answers.shift(), ok([undone, save('31')]));
+  expect(linesOf('remembered-line-words')).toEqual([`Remembered: ${WELSH}`, `Undone: ${HILLS}`]);
+});
+
+describe("an undo's answer after leaving", () => {
+  test('for another chat is neither shown nor said there', async () => {
+    await openTwoSaves();
+    const answer = await pressUndo();
+    await goTo('/chats/2');
+    await settle();
+    const readsBefore = api.readMemorySaves.mock.calls.length;
+    await answer(notLatest);
+    await settle();
+    expect(statusLine()).toBe('');
+    expect(undoNotices()).toEqual([]);
+    expect(api.readMemorySaves).toHaveBeenCalledTimes(readsBefore);
+    // Back there the page shows what is true, without the notice of a press long ago.
+    serverHasSaves(savesAfter);
+    await goTo('/chats/1');
+    await settle();
+    expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+    expect(undoNotices()).toEqual([]);
+  });
+
+  test('and coming back is shown and said, and Undo waits for it', async () => {
+    await openTwoSaves();
+    const answer = await pressUndo();
+    await goTo('/chats/2');
+    await settle();
+    await goTo('/chats/1');
+    await settle();
+    expect(undoOf(HILLS)?.getAttribute('aria-disabled')).toBe('true');
+    await waitForButton();
+    await press(undoOf(HILLS) as HTMLElement);
+    expect(api.undoMemorySave).toHaveBeenCalledTimes(1);
+    serverHasSaves(savesAfter);
+    await answer(ok(undefined));
+    await settle();
+    expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+    expect(statusLine()).toBe(SAID_UNDONE);
+  });
+
+  test('during the opening keeps the lines whole until its own read answers', async () => {
+    await openTwoSaves();
+    const answer = await pressUndo();
+    await goTo('/chats/2');
+    await settle();
+    const reads = holdSaves();
+    await goTo('/chats/1');
+    await settle();
+    await answer(ok(undefined));
+    const [ofOpening, afterUndo] = reads;
+    await answerWith(ofOpening, ok(savesBefore));
+    expect(linesOf('step-line-words')).toEqual([]);
+    await answerWith(afterUndo, ok(savesAfter));
+    expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+  });
+
+  test('by a reload shows what the server has', async () => {
+    const view = await openTwoSaves();
+    const answer = await pressUndo();
+    view.unmount();
+    serverHasSaves(savesAfter);
+    await openPage('/chats/1');
+    await answer(ok(undefined));
+    expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+    expect(statusLine()).toBe('');
+  });
+
+  test('while the tab is hidden shows, and the look after it finds out what was lost', async () => {
+    await openTwoSaves();
+    const answer = await pressUndo();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    api.readMemorySaves.mockImplementation(async () => noConnection);
+    await answer(noConnection);
+    await settle();
+    expect(undoNotices()).toEqual([NOT_KNOWN]);
+    visibility.mockRestore();
+    serverHasSaves(savesAfter);
+    fireEvent(document, new Event('visibilitychange'));
+    await settle();
+    expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+    expect(undoNotices()).toEqual([]);
+  });
+
+  test('from a chat that was deleted elsewhere shows that it is gone', async () => {
+    await openTwoSaves();
+    const answer = await pressUndo();
+    api.readChat.mockResolvedValue(missing);
+    api.readMemorySaves.mockResolvedValue(missing);
+    await answer(unknownSave);
+    await settle();
+    expect(goneSentence()).not.toBeNull();
+    expect(statusLine()).toBe(DELETED);
+    expect(linesOf('remembered-line-words')).toEqual([]);
+  });
+
+  test('from a chat known to be deleted says nothing more', async () => {
+    await openTwoSaves();
+    const answer = await pressUndo();
+    api.readChat.mockResolvedValue(missing);
+    fireEvent(document, new Event('visibilitychange'));
+    await settle();
+    expect(goneSentence()).not.toBeNull();
+    const readsBefore = api.readMemorySaves.mock.calls.length;
+    await answer(unknownSave);
+    await settle();
+    expect(statusLine()).toBe(DELETED);
+    expect(api.readMemorySaves).toHaveBeenCalledTimes(readsBefore);
+  });
 });

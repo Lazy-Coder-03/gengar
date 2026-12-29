@@ -28,7 +28,19 @@ export type ReadMemories = {
   unreadStepIds: ReadonlySet<string>;
   // The replies that had ended when the chat was opened. Without them none had.
   endedAtOpening?: ReadonlySet<string>;
+  // What the presses on Undo have come to, by the ids of their saves. Without it none was pressed.
+  undoPresses?: ReadonlyMap<string, UndoPress>;
 };
+
+export type UndoPress =
+  // The answer is still to come. Once it is lost, the next read tells whether the save was undone.
+  | { step: 'sent' | 'lost' }
+  // The read that the refusal started is still to come, so that the line changes once.
+  | { step: 'refused'; sentence: string; isUndone: boolean }
+  // That read failed. The notice stays through the next one that is answered.
+  | { step: 'refused-unread' | 'lost-unread'; notice: string }
+  // The notice goes with the next read.
+  | { step: 'told'; notice: string };
 
 type PartsInput = {
   // The steps that ran a command the owner allowed.

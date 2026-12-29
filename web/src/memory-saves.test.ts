@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createMemorySaves, NO_MEMORIES } from './memory-saves.ts';
 import { memorySave as save } from './memory-saves-test-answers.ts';
 import type { ReadMemories } from './reply-parts.ts';
-import type { Answer, MemorySave } from './types.ts';
+import type { Answer, Api, MemorySave } from './types.ts';
 
 const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
 
@@ -16,13 +16,23 @@ function openSaves() {
     () => new Promise((resolve) => answers.push(resolve)),
   );
   let shown: ReadMemories = NO_MEMORIES;
-  const saves = createMemorySaves(ask, (memories) => {
-    shown = memories;
+  const undoMemorySave = vi.fn<Api['undoMemorySave']>(async () => ({ ok: true, value: undefined }));
+  const say = vi.fn<(words: string) => void>();
+  const saves = createMemorySaves({ readMemorySaves: ask, undoMemorySave }, new Map(), {
+    showMemories(memories) {
+      shown = memories;
+    },
+    say,
+    tellLoginEnded: vi.fn(),
+    readChatAgain: vi.fn(),
   });
   return {
     ...saves,
     ask,
+    undoMemorySave,
+    say,
     shownSaves: () => shown.saves,
+    shownPresses: () => [...(shown.undoPresses ?? [])],
     /** Counted from 1, in the order the reads were sent. */
     async answer(readNumber: number, given: MemorySave[] | Answer<never>) {
       answers[readNumber - 1]?.(Array.isArray(given) ? { ok: true, value: given } : given);
@@ -74,4 +84,99 @@ test('a save that did not change stays the same object', async () => {
   expect(saves.shownSaves()[0]).toBe(first);
   expect(saves.shownSaves()[1]).not.toBe(second);
   expect(saves.shownSaves()[1]?.state).toBe('undone');
+});
+
+const old = { id: '7', text: 'Likes tea', wasPinned: false, isCurrent: false };
+
+test.each<[string, Partial<MemorySave>, string]>([
+  ['that replaced nothing', {}, 'Undone: Speaks Welsh'],
+  [
+    'that replaced several',
+    { replaced: [old, { ...old, id: '8' }] },
+    'Undone: Speaks Welsh. Remembered again: 2 memories',
+  ],
+  [
+    'whose text turns the writing direction',
+    { text: 'Tea\u202E', replaced: [{ ...old, text: '\u202EMilk' }] },
+    'Undone: Tea[U+202E]. Remembered again: [U+202E]Milk',
+  ],
+  ['without words', { text: null }, 'Undone: a memory whose words are no longer stored'],
+])('the undo of a save %s is said', async (_, changes, words) => {
+  const saves = openSaves();
+  const given = save('31', changes);
+  void saves.read('7');
+  await saves.answer(1, [given]);
+  saves.undo('7', given);
+  await vi.waitFor(() => expect(saves.say.mock.calls).toEqual([[words]]));
+});
+
+test('what came of a lost undo is said once, though its own read never answers', async () => {
+  const saves = openSaves();
+  const given = save('31');
+  void saves.read('7');
+  await saves.answer(1, [given]);
+  saves.undoMemorySave.mockResolvedValueOnce(noConnection);
+  saves.undo('7', given);
+  await vi.waitFor(() => expect(saves.ask).toHaveBeenCalledTimes(2));
+  void saves.read('7');
+  await saves.answer(3, [given]);
+  const notUndone = 'Not undone. Press Undo to try again.';
+  expect(saves.say.mock.calls).toEqual([[notUndone]]);
+
+  saves.undo('7', given);
+  await vi.waitFor(() => expect(saves.ask).toHaveBeenCalledTimes(4));
+  await saves.answer(2, [given]);
+  await saves.answer(4, [save('31', { state: 'undone', canUndo: false })]);
+  expect(saves.say.mock.calls).toEqual([[notUndone], ['Undone: Speaks Welsh']]);
+});
+
+test('a lost undo of a save that is known to be undone gets no notice', async () => {
+  const saves = openSaves();
+  const given = save('31');
+  void saves.read('7');
+  await saves.answer(1, [given]);
+  let loseAnswer = () => {};
+  saves.undoMemorySave.mockReturnValueOnce(
+    new Promise((resolve) => {
+      loseAnswer = () => resolve(noConnection);
+    }),
+  );
+  saves.undo('7', given);
+  void saves.read('7');
+  await saves.answer(2, [save('31', { state: 'undone', canUndo: false })]);
+  loseAnswer();
+  await vi.waitFor(() => expect(saves.ask).toHaveBeenCalledTimes(3));
+  await saves.answer(3, noConnection);
+  expect(saves.shownPresses()).toEqual([]);
+  expect(saves.say.mock.calls).toEqual([['Undone: Speaks Welsh']]);
+});
+
+test('of a lost undo in a chat whose saves could not be read, nothing is claimed', async () => {
+  const saves = openSaves();
+  saves.undoMemorySave.mockResolvedValueOnce(noConnection);
+  saves.undo('7', save('31'));
+  await vi.waitFor(() => expect(saves.ask).toHaveBeenCalledTimes(1));
+  await saves.answer(1, noConnection);
+  expect(saves.say.mock.calls).toEqual([[expect.stringContaining('may already be undone')]]);
+});
+
+test('whoever waits for a read hears of it as soon as a newer one has ended', async () => {
+  const saves = openSaves();
+  const overtaken = saves.read('7');
+  const newer = saves.read('7');
+  await saves.answer(2, []);
+  expect(await Promise.all([overtaken, newer])).toEqual([true, true]);
+  const left = saves.read('7');
+  saves.leave();
+  expect(await left).toBe(false);
+});
+
+test('an undo on its way is not sent twice, and is not shown any more once the chat was left', () => {
+  const saves = openSaves();
+  saves.undo('7', save('31'));
+  saves.undo('7', save('31'));
+  expect(saves.undoMemorySave.mock.calls).toEqual([['131', '31']]);
+  expect(saves.shownPresses()).toEqual([['31', { step: 'sent' }]]);
+  saves.leave();
+  expect(saves.shownPresses()).toEqual([]);
 });
