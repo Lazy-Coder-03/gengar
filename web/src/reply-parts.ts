@@ -2,7 +2,8 @@ import { cardKind } from './command-card-state.ts';
 import { type StepLine, stepLines } from './step-lines.ts';
 import type { Command, MemorySave, ShownMessage, ToolCall } from './types.ts';
 
-const REMEMBER = 'mcp__memory__remember';
+/** The name of a step that saves a memory. */
+export const REMEMBER = 'mcp__memory__remember';
 
 export type ReplyPart =
   // `start` is where the piece begins in the whole text.
@@ -10,8 +11,13 @@ export type ReplyPart =
   | { kind: 'command'; key: string; command: Command }
   | { kind: 'steps'; key: string; lines: StepLine[] }
   | { kind: 'marker'; key: string; step: ToolCall }
-  // Without a save while that is not known yet.
-  | { kind: 'memory'; key: string; save: MemorySave | undefined };
+  // Without a step when the reply has none for the save, and without a save while that is not known.
+  | {
+      kind: 'memory';
+      key: string;
+      stepId: string | undefined;
+      save: MemorySave | undefined;
+    };
 
 type MemoryPart = Extract<ReplyPart, { kind: 'memory' }>;
 
@@ -20,6 +26,8 @@ export type ReadMemories = {
   saves: MemorySave[];
   // The finished steps whose saves are still to be read.
   unreadStepIds: ReadonlySet<string>;
+  // The replies that had ended when the chat was opened. Without them none had.
+  endedAtOpening?: ReadonlySet<string>;
 };
 
 type PartsInput = {
@@ -206,7 +214,10 @@ function placedMemories({ id: replyId, toolCalls }: ShownMessage, { memories }: 
     if (save.replyId !== replyId) continue;
     const step = toolCalls.find((toolCall) => toolCall.id === save.toolCallId);
     if (step && !saveOfStep.has(step.id)) saveOfStep.set(step.id, save);
-    else memoriesAtEnd.push({ kind: 'memory', key: `memory-save-${save.id}`, save });
+    else {
+      const key = `memory-save-${save.id}`;
+      memoriesAtEnd.push({ kind: 'memory', key, stepId: undefined, save });
+    }
   }
 
   for (const step of toolCalls) {
@@ -217,7 +228,8 @@ function placedMemories({ id: replyId, toolCalls }: ShownMessage, { memories }: 
     const place = outermostStep(toolCalls, step.id) ?? step;
     const memoriesHere = memoriesAfterStep.get(place.id) ?? new Map<string, MemoryPart>();
     memoriesAfterStep.set(place.id, memoriesHere);
-    memoriesHere.set(step.id, { kind: 'memory', key: `memory-${step.id}`, save });
+    const key = `memory-${step.id}`;
+    memoriesHere.set(step.id, { kind: 'memory', key, stepId: step.id, save });
   }
   return { memoriesAfterStep, memoriesAtEnd, memoryStepIds };
 }

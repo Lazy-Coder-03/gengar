@@ -1041,6 +1041,17 @@ test('the line stands from the start of the step, and the working line under it'
   expect(document.querySelector('.remembered-line')).toBe(line);
 });
 
+test('the live row leaves out a save, which its own line tells', () => {
+  const saving = rememberStep('4', 6, 'running');
+  const read = { ...step('5', 6, 'done'), name: 'Read' };
+  const { rerender } = render(replyWithMemories(running('First.', [saving, read]), {}));
+  expect(shownParts()).toEqual(['First.', 'Saving a memory', 'Read a file', 'Working']);
+  // An older step that runs as well has no such line, so the row names it.
+  const older = commandStep('3', 'ls notes');
+  rerender(replyWithMemories(running('First.', [older, saving, read]), {}));
+  expect(shownParts().at(-1)).toBe('ls notes');
+});
+
 test('the working line stands also under a save without a step', () => {
   const saves = [save('31', null, 'Speaks Welsh')];
   const { rerender } = render(replyWithMemories(running('First.', []), { saves }));

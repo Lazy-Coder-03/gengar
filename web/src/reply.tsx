@@ -121,6 +121,10 @@ export function Reply(props: ReplyProps) {
     });
   }
 
+  function hasRememberedLine(stepId: string) {
+    return parts.some((part) => part.kind === 'memory' && part.stepId === stepId);
+  }
+
   return (
     <>
       {parts.map((part, index) => {
@@ -149,6 +153,7 @@ export function Reply(props: ReplyProps) {
               key={part.key}
               ref={passFocusToList}
               save={part.save}
+              isFromBefore={memories?.endedAtOpening?.has(message.id)}
               onUndo={memories?.onUndo}
             />
           );
@@ -176,6 +181,7 @@ export function Reply(props: ReplyProps) {
         awaitsFirstWord={awaitsFirstWord || (isRunning && endsWithMemory)}
         endsWithStepLine={endsWithStepLine}
         isStepOpen={(stepId) => isStepOpen(lines, stepId)}
+        hasRememberedLine={hasRememberedLine}
         connectionLost={connectionLost}
         onNewChat={onNewChat}
         onEditAgain={onEditAgain}

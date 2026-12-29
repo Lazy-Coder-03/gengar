@@ -150,7 +150,7 @@ test('a repeat that replaced others', () => {
   expect(sentences(repeat)).toEqual([
     `Already remembered: <${TEA}>`,
     'In place of: Likes tea',
-    'The end date Gengar gave is not in it.',
+    'The memory stays as it was: the new end date was not saved.',
   ]);
 });
 
@@ -159,7 +159,7 @@ test('a repeat that replaced nothing', () => {
   expect(sentences(repeat)).toEqual([`Already remembered: ${TEA}`]);
   expect(sentences({ ...repeat, leftOut: ['endsOn'] })).toEqual([
     `Already remembered: ${TEA}`,
-    'The end date Gengar gave is not in it.',
+    'The memory stays as it was: the new end date was not saved.',
   ]);
 });
 

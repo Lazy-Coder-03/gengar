@@ -816,6 +816,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
             message={message}
             chat={replyChat}
             explanations={stepExplaining}
+            memories={chat.memories}
             onNewChat={startNewChat}
             onEditAgain={isLast && chat.canEditAgain ? editAgain : undefined}
           />
@@ -970,6 +971,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
           chatKey={chat.chatKey}
           sentCount={chat.sentCount}
           waitingCommandIds={waitingCommandIds}
+          memories={chat.memories}
         >
           {messagesOrState()}
         </MessageList>

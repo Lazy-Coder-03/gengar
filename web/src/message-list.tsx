@@ -9,7 +9,8 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { ALWAYS_ALLOW_STEP_CLOSED, ALWAYS_ALLOW_STEP_OPENED } from './always-allow-step-state.ts';
-import { EXPLANATION_GREW } from './explanation.tsx';
+import { HEIGHT_CHANGED, type HeightChange, LineGrowth } from './message-growth.ts';
+import type { ReadMemories } from './reply-parts.ts';
 import { BROUGHT_INTO_VIEW } from './use-counted-press.ts';
 import { WaitingStrip } from './waiting-strip.tsx';
 import './message-list.css';
@@ -381,16 +382,20 @@ function keepRoomAtEnd(list: HTMLElement, contents: HTMLElement, position: Posit
   }
 }
 
+// Where the owner was last. A list moved up and now at its end was moved by the browser, as its
+// contents or its room got lower. Any other move is the owner's, whose event has not arrived.
+function placeOfOwner(list: HTMLElement, position: Position) {
+  const wasMovedByBrowser = pixelsBelow(list) <= 1 && placeOf(list) < position.lastScrollTop;
+  return wasMovedByBrowser ? position.lastScrollTop : placeOf(list);
+}
+
 // A list that does not follow keeps its place when its view changes its height.
 // A view that grows by the strip that goes leaves the text that is read where it is. Where less than
 // that lies below, the browser has moved the list up to its new end by now, so it goes back, and the
 // contents keep the room for that. A list that follows its end goes along instead.
 function keepPlace(list: HTMLElement, contents: HTMLElement, position: Position) {
   if (position.isFollowing && position.heldBy.size === 0) return;
-  // A list moved up and now at its end was moved by the browser. Any other move is the owner's,
-  // whose event has not arrived.
-  const wasMovedToEndByBrowser = pixelsBelow(list) <= 1 && placeOf(list) < position.lastScrollTop;
-  const top = wasMovedToEndByBrowser ? position.lastScrollTop : placeOf(list);
+  const top = placeOfOwner(list, position);
   const keptBefore = Number.parseFloat(contents.style.minHeight || '0');
   contents.style.minHeight = '';
   const { height } = contents.getBoundingClientRect();
@@ -442,25 +447,30 @@ function giveRoomBack(list: HTMLElement, contents: HTMLElement, position: Positi
   rememberPlace(list, position);
 }
 
-// An explanation that arrives above the view would push what is read down. The browser does not make
-// up for it, since the stylesheet turns its anchoring off. A finger on the list is not fought. A
-// list that follows would else glide back to its end, and a glide goes on from the new place.
+// An explanation that arrives above the view, or a memory that is undone there, would move what is
+// read. The browser does not make up for it, since the stylesheet turns its anchoring off. A finger
+// on the list is not fought. A list that follows would else glide back to its end, and a glide goes
+// on from the new place.
 function keepPlaceUnder(
-  explanation: HTMLElement,
-  grewBy: number,
+  changes: HeightChange[],
   list: HTMLElement,
   contents: HTMLElement,
   position: Position,
 ) {
+  const top = placeOfOwner(list, position);
   noteScroll(list, position);
   if (position.heldBy.size > 0) return;
-  const bottomBefore = explanation.getBoundingClientRect().bottom - grewBy;
-  if (bottomBefore > list.getBoundingClientRect().top) return;
+  const viewTop = list.getBoundingClientRect().top;
+  let grewBy = 0;
+  for (const change of changes) {
+    if (change.bottomBefore <= viewTop) grewBy += change.grewBy;
+  }
+  if (grewBy === 0) return;
   // Room at the end stays as high as it was, or the list could not go down as far.
   if (contents.style.minHeight !== '') {
     contents.style.minHeight = `${Number.parseFloat(contents.style.minHeight) + grewBy}px`;
   }
-  scrollList(list, position, placeOf(list) + grewBy);
+  scrollList(list, position, top + grewBy);
   position.movedItselfTo = position.lastScrollTop;
 }
 
@@ -505,12 +515,14 @@ type MessageListProps = {
   sentCount: number;
   // The commands that wait for a decision, in the order of the chat.
   waitingCommandIds: string[];
+  // The lines of the replies change their height with them.
+  memories?: ReadMemories;
   children: ReactNode;
 };
 
 // The one scrolling box of the chat.
 export function MessageList(props: MessageListProps) {
-  const { chatKey, sentCount, waitingCommandIds, children } = props;
+  const { chatKey, sentCount, waitingCommandIds, memories, children } = props;
   const [isLow, setIsLow] = useState(false);
   const hasWaiting = waitingCommandIds.length > 0;
   const hasStrip = hasWaiting && !isLow;
@@ -622,14 +634,12 @@ export function MessageList(props: MessageListProps) {
     document.addEventListener('visibilitychange', () => update(settle), { signal });
     document.addEventListener(BROUGHT_INTO_VIEW, () => update(notePageScroll), { signal });
     list.addEventListener(
-      EXPLANATION_GREW,
+      HEIGHT_CHANGED,
       (event) => {
-        const { target, detail: grewBy } = event as CustomEvent<number>;
+        const { detail: changes } = event as CustomEvent<HeightChange[]>;
         const contents = contentsRef.current;
         if (!contents) return;
-        update((_, position) =>
-          keepPlaceUnder(target as HTMLElement, grewBy, list, contents, position),
-        );
+        update((_, position) => keepPlaceUnder(changes, list, contents, position));
       },
       { signal },
     );
@@ -734,6 +744,7 @@ export function MessageList(props: MessageListProps) {
         <div key={chatKey} ref={contentsRef} className="message-list-contents">
           {children}
         </div>
+        <LineGrowth contentsRef={contentsRef} memories={memories} />
       </div>
       <WaitingStrip
         place={hasStrip ? 'strip' : placeWithoutStrip}

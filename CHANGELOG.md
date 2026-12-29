@@ -4,6 +4,8 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- When Gengar saves a memory, the chat shows it in full in a line of its own, with what it took the place of. The line also says when the memory was undone, replaced or deleted since (#383).
+
 ## 0.2.0 (2026-12-29)
 
 - Ask Gengar what it can do or what is new. It looks this up for the version that runs, and says what is not turned on (#301).

@@ -13,8 +13,9 @@ import {
   withoutFile,
 } from './drafts.ts';
 import { createExplanationLine, type ExplanationLine } from './explanation-line.ts';
+import { createMemorySaves, endedRememberSteps, NO_MEMORIES } from './memory-saves.ts';
 import { isSameChoice } from './model-choice.ts';
-import { isCompaction } from './reply-parts.ts';
+import { isCompaction, type ReadMemories } from './reply-parts.ts';
 import { createStepExplanations, type StepExplanations } from './step-explanations.ts';
 import type {
   Answer,
@@ -45,6 +46,10 @@ const NEW_CHAT = 'new';
 const LONGEST_TEXT = 100_000;
 export const MOST_FILES = 5; // in one message
 const LOAD_AGAIN_MILLISECONDS = 3_000;
+// So long an opened chat waits for its saves once its messages are there.
+const SAVES_WAIT_MILLISECONDS = 1_000;
+// A tab that is shown again also gets the focus, in this time.
+const SAME_LOOK_MILLISECONDS = 1_000;
 // After a read that still shows a command as waiting although the answer to its decision was lost.
 const LOOK_AGAIN_MILLISECONDS = [3_000, 10_000, 30_000];
 // 100 ms more than the motion token `exit`, because a slow phone draws the first frame late.
@@ -187,6 +192,9 @@ type FilePlaces = Map<string, number>;
 // The ids of a whole chat stand in its order.
 type Arrived = { sendIds: Set<string | null>; files: SentFile[]; tried: TriedText[] };
 
+// What the read of the saves came to, once an opened chat waits for it no longer.
+type OpeningSaves = 'read' | 'failed' | 'late';
+
 type Screen = {
   // A chat that is gone was deleted when it had loaded in this stay, and is missing otherwise.
   state: 'new' | 'loading' | 'loaded' | 'failed' | 'missing' | 'deleted';
@@ -212,6 +220,8 @@ type Screen = {
   // By command id, from the press until a read shows what came of it.
   decisions: Record<string, Decision>;
   commandNotices: Record<string, string>;
+  // What the chat saved, read apart from its messages.
+  memories: ReadMemories;
   // Of the last read, and the same object until the next one. An opened chat has none before it.
   figures: ChatFigures | undefined;
   // What the message in the box was tried with, and goes again with whatever is chosen now.
@@ -363,6 +373,7 @@ function createChatVisit(
     commandRead: 'none',
     decisions: {},
     commandNotices: {},
+    memories: NO_MEMORIES,
     figures: openedChatId === undefined ? chatFiguresFrom([]) : undefined,
     retryChoice: draft.choice,
     replyChoice: undefined,
@@ -376,6 +387,10 @@ function createChatVisit(
   let closeStream = () => {};
   let loadTimer: ReturnType<typeof setTimeout> | undefined;
   let takenBackTimer: ReturnType<typeof setTimeout> | undefined;
+  // Only while an opened chat has its messages and waits for its saves.
+  let savesWaitTimer: ReturnType<typeof setTimeout> | undefined;
+  let hasLookedInWait = false;
+  let shownAt = Number.NEGATIVE_INFINITY;
   // The load that `loadTimer` waits for is the one after a stop elsewhere.
   let isLoadAfterStopDue = false;
   // An answer counts only for the last load asked for.
@@ -415,8 +430,11 @@ function createChatVisit(
   let letStepExplanationsGo = () => {};
   let explanationAnnouncedTimer: ReturnType<typeof setTimeout> | undefined;
   const announcedCommandIds = new Set<string>();
+  // The steps whose saves were read once more because a read of the chat showed their end.
+  const stepIdsReadAgain = new Set<string>();
   // The last reply whose end was followed by a read of the chat.
   let replyIdReadAtEnd: string | undefined;
+  const memorySaves = createMemorySaves(api.readMemorySaves, (memories) => change({ memories }));
   noteTried();
   waitForSentDecisions();
 
@@ -504,6 +522,7 @@ function createChatVisit(
     // A file may have got there while the owner was at another chat.
     handleUploads();
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
     setLaterReads();
     setLookAgain();
     letExplanationsGo = explanationLine.follow(handleExplanation);
@@ -518,13 +537,16 @@ function createChatVisit(
     change({ messages: explanationLine.withTexts(screen.messages) });
     showToLine();
     if (hasCommand(screen.messages)) mayMissChange = true;
+    readMemorySaves();
   }
 
   function leave() {
     isOnScreen = false;
     document.removeEventListener('visibilitychange', handleVisibility);
+    window.removeEventListener('focus', handleFocus);
     letDraftGo();
     cancelLoad();
+    memorySaves.leave();
     stopFollowing();
     clearLaterReads();
     clearTimeout(lookAgainTimer);
@@ -550,6 +572,7 @@ function createChatVisit(
     if (chatId === undefined || isGone(screen)) return;
     const thisLoad = loadNumber;
     const loadedChatId = chatId;
+    const savesRead = readMemorySaves();
     const answer = await api.readChat(loadedChatId);
     // Also when it comes late or after the owner left: a chat that was deleted never comes back.
     if (!answer.ok && isChatGone(answer.failure)) {
@@ -557,16 +580,42 @@ function createChatVisit(
       return;
     }
     if (thisLoad !== loadNumber) return;
+    // A chat that shows for the first time shows whole, so that no line changes under the owner.
+    const isOpening = answer.ok && screen.state !== 'loaded';
+    const openingSaves = isOpening ? await savesInTime(savesRead) : undefined;
+    if (thisLoad !== loadNumber) return;
+    endSavesWait();
     if (answer.ok) {
-      showLoaded(loadedChatId, answer.value);
+      const isOutdated = hasLookedInWait;
+      showLoaded(loadedChatId, answer.value, openingSaves);
       handleActsRead(answer.value);
+      if (isOutdated) readAgain();
     } else {
       handleNotLoaded(answer.failure);
     }
   }
 
+  async function readMemorySaves(): Promise<boolean> {
+    if (chatId === undefined || isGone(screen)) return false;
+    return memorySaves.read(chatId);
+  }
+
+  function savesInTime(savesRead: Promise<boolean>) {
+    return new Promise<OpeningSaves>((resolve) => {
+      savesWaitTimer = setTimeout(resolve, SAVES_WAIT_MILLISECONDS, 'late');
+      savesRead.then((isRead) => resolve(isRead ? 'read' : 'failed'));
+    });
+  }
+
+  function endSavesWait() {
+    clearTimeout(savesWaitTimer);
+    savesWaitTimer = undefined;
+  }
+
   function cancelLoad() {
     clearTimeout(loadTimer);
+    endSavesWait();
+    hasLookedInWait = false;
     isLoadAfterStopDue = false;
     loadNumber += 1;
   }
@@ -599,15 +648,36 @@ function createChatVisit(
     if (goneIsTold) isGoneTold = true;
     mayMissChange = true;
     // A load would end the sending on the page. The answer to the message asks for one instead.
-    if (screen.phase === 'sending') cancelLoad();
-    else load();
+    if (screen.phase === 'sending') {
+      cancelLoad();
+      readMemorySaves();
+    } else load();
   }
 
   // Another tab or device may have decided a command, or put its text on the list of always allowed
-  // ones or taken it off, or sent a message with another model, and no event tells of that.
+  // ones or taken it off, or sent a message with another model, or undone a save, and no event tells
+  // of that.
   function handleVisibility() {
-    // A read now would take the place of the later one, which may be the first to find the chat gone.
-    if (document.visibilityState === 'visible' && !isLoadAfterStopDue) readAgain();
+    if (document.visibilityState !== 'visible') return;
+    shownAt = performance.now();
+    // A new load would drop the messages that are there already, so it waits until they show. They can
+    // be old by now, as a locked phone stops the wait.
+    if (savesWaitTimer !== undefined) {
+      hasLookedInWait = true;
+      return;
+    }
+    // A read of the chat now would take the place of the later one, which may be the first to find
+    // the chat gone.
+    if (isLoadAfterStopDue) readMemorySaves();
+    else readAgain();
+  }
+
+  // Of two windows side by side none is ever hidden, so only the focus tells of a look.
+  function handleFocus() {
+    const isSameLook = performance.now() - shownAt < SAME_LOOK_MILLISECONDS;
+    if (document.visibilityState !== 'visible' || isSameLook) return;
+    // The opening has a read of its own.
+    if (screen.state === 'loaded') readMemorySaves();
   }
 
   function readNewCommand() {
@@ -661,6 +731,7 @@ function createChatVisit(
     if (goneChatId !== chatId || isGone(screen)) return;
 
     cancelLoad();
+    memorySaves.leave();
     stopFollowing();
     clearTimeout(takenBackTimer);
     clearTimeout(lookAgainTimer);
@@ -686,6 +757,7 @@ function createChatVisit(
       commandRead: 'none',
       decisions: {},
       commandNotices: {},
+      memories: NO_MEMORIES,
     });
   }
 
@@ -726,7 +798,20 @@ function createChatVisit(
     if (isOnItsWay && isOnScreen) takeMissedChangeOver();
   }
 
-  function showLoaded(loadedChatId: string, readMessages: ChatMessage[]) {
+  function showLoaded(
+    loadedChatId: string,
+    readMessages: ChatMessage[],
+    openingSaves?: OpeningSaves,
+  ) {
+    // The new chat was open while its first reply ran.
+    if (screen.state !== 'loaded' && screen.state !== 'new') {
+      const ended = readMessages.filter(({ status }) => status !== 'running');
+      memorySaves.noteEndedAtOpening(ended.map(({ id }) => id));
+    }
+    // The answer to the read on its way tells of them.
+    if (openingSaves === 'late') memorySaves.awaitSteps(endedStepsOf(readMessages));
+    // A read that failed goes out again by itself.
+    else if (openingSaves !== 'failed') readSavesOfNewSteps(readMessages);
     change({ figures: chatFiguresFrom(readMessages) });
     const messages = explanationLine.withTexts(readMessages);
     mayMissChange = false;
@@ -794,6 +879,27 @@ function createChatVisit(
     if (isNewChat) latestOptions.current.onChatCreated(loadedChatId);
   }
 
+  /**
+   * The read of the saves that went out with this read of the chat may be from before the end of a
+   * step that the page did not see end. At the opening only the last reply can have such a step.
+   */
+  function readSavesOfNewSteps(messages: ChatMessage[]) {
+    const lastReply = messages.findLast(({ role }) => role === 'assistant');
+    const isOpening = screen.state !== 'loaded';
+    const mayBeNew = isOpening ? messages.filter((message) => message === lastReply) : messages;
+    const known = new Set([
+      ...endedStepsOf(screen.messages),
+      ...screen.memories.saves.map(({ toolCallId }) => toolCallId),
+      // While its stream is lost, a running reply on screen does not learn that they ended.
+      ...stepIdsReadAgain,
+    ]);
+    const newStepIds = endedStepsOf(mayBeNew).filter((id) => !known.has(id));
+    if (newStepIds.length === 0) return;
+    for (const id of newStepIds) stepIdsReadAgain.add(id);
+    memorySaves.awaitSteps(newStepIds);
+    readMemorySaves();
+  }
+
   function showMessagesBefore(followed: ChatMessage, messages: ChatMessage[]) {
     const before = shownMessages(messages.slice(0, messages.indexOf(followed)), screen.messages);
     // The stream may have given more of the text and steps than the load, but it gives no commands.
@@ -811,12 +917,16 @@ function createChatVisit(
     closeStream = latestOptions.current.openReplyStream(replyId, afterEventNumber, {
       onText: (text) => changeReply(replyId, (reply) => ({ ...reply, text: reply.text + text })),
       onToolCall(toolCall) {
+        const endedStepIds = endedRememberSteps([toolCall]);
+        // First, so that the step has no step line in between.
+        memorySaves.awaitSteps(endedStepIds);
         changeReply(replyId, (reply) => ({
           ...reply,
           toolCalls: withToolCall(reply.toolCalls, toolCall),
         }));
         const isCommandStart = toolCall.name === 'Bash' && toolCall.status === 'running';
         if (isCommandStart && mayUseCommand()) readAgain();
+        if (endedStepIds.length > 0) readMemorySaves();
       },
       onCommandWaiting: readNewCommand,
       onFinished: (end) => finishReply(replyId, end),
@@ -848,6 +958,8 @@ function createChatVisit(
     cancelLoad();
     stopFollowing();
     const ended = screen.messages.find(({ id }) => id === replyId);
+    const running = ended?.toolCalls.filter(({ status }) => status === 'running') ?? [];
+    memorySaves.awaitSteps(endedRememberSteps(running.map(cutOffIfRunning)));
     changeReply(replyId, (reply) => ({
       ...reply,
       status: saved ? status : 'end-not-saved',
@@ -867,7 +979,11 @@ function createChatVisit(
       mayMissChange = true;
     }
     if (status === 'stopped' && replyIdStoppedHere !== replyId) loadAfterStopElsewhere();
-    else if (mayMissChange) load();
+    else if (mayMissChange) {
+      load();
+      return;
+    }
+    readMemorySaves();
   }
 
   function handleConnection(isConnected: boolean) {
@@ -2545,6 +2661,11 @@ function withToolCall(toolCalls: ToolCall[], changed: ToolCall): ToolCall[] {
 /** No event tells of a step that its reply's end cut off. */
 function cutOffIfRunning(toolCall: ToolCall): ToolCall {
   return toolCall.status === 'running' ? { ...toolCall, status: 'interrupted' } : toolCall;
+}
+
+/** The steps that saved a memory, or tried to, and have ended. */
+function endedStepsOf(messages: Pick<ShownMessage, 'toolCalls'>[]) {
+  return endedRememberSteps(messages.flatMap(({ toolCalls }) => toolCalls));
 }
 
 function hasReplyEnded(failure: Failure) {

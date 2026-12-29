@@ -115,7 +115,7 @@ function openPage() {
     readToolCall: notAsked,
     explainToolCall: notAsked,
     readChatMemories: notAsked,
-    readMemorySaves: notAsked,
+    readMemorySaves: async () => ok([]),
     undoMemorySave: notAsked,
     setMemoryPinned: notAsked,
   };
