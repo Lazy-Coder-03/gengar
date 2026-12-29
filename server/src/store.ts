@@ -1192,15 +1192,19 @@ export function createStore(pool: Pool): Store {
     async useAllowedCommand({ chatId, replyId, callId, input, command }) {
       const storedInput = withoutDescription(input);
       if (!isStoredUnchanged(storedInput) || !isStoredUnchanged(command)) return false;
-      const { rowCount } = await pool.query(
-        `insert into commands (chat_id, reply_id, call_id, input, command, is_sudo, status,
-           used_at, used_by_reply_id, used_by_call_id)
-         select $1::bigint, $2::bigint, $3, $4::jsonb, command, false, 'always_allowed',
-           now(), $2::bigint, $3
-         from allowed_commands where command = $5`,
-        [chatId, replyId, cleanText(callId), cleanJson(storedInput), command],
-      );
-      return rowCount === 1;
+      return inTransaction(pool, async (client) => {
+        // The insert alone would lock the chat first, and could deadlock with a delete of the chat.
+        await client.query('select id from messages where id = $1 for key share', [replyId]);
+        const { rowCount } = await client.query(
+          `insert into commands (chat_id, reply_id, call_id, input, command, is_sudo, status,
+             used_at, used_by_reply_id, used_by_call_id)
+           select $1::bigint, $2::bigint, $3, $4::jsonb, command, false, 'always_allowed',
+             now(), $2::bigint, $3
+           from allowed_commands where command = $5`,
+          [chatId, replyId, cleanText(callId), cleanJson(storedInput), command],
+        );
+        return rowCount === 1;
+      });
     },
   };
 }
