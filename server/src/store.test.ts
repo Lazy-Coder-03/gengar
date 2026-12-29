@@ -1196,6 +1196,14 @@ const operations: Operation[] = [
     },
   },
   {
+    name: 'startReply with a file',
+    prepare: async () => {
+      const files = [await saveTestFile('list.txt', 'text/plain', 'Tea')];
+      const input = { ...messageIn(await store.createChat()), files };
+      return { run: (failing) => failing.startReply(input) };
+    },
+  },
+  {
     name: 'startReply again with the same sendId',
     onlyReads: true,
     prepare: async () => {
@@ -1352,6 +1360,14 @@ const operations: Operation[] = [
       const chatId = await store.createChat();
       const replyId = await startReplyIn(chatId);
       return { run: (failing) => failing.noteCodeRead({ chatId, replyId }), expected: true };
+    },
+  },
+  {
+    name: 'noteOtherText',
+    prepare: async () => {
+      const chatId = await store.createChat();
+      const replyId = await startReplyIn(chatId);
+      return { run: (failing) => failing.noteOtherText({ chatId, replyId }), expected: true };
     },
   },
   {
@@ -2856,43 +2872,50 @@ databaseTest('a chat has read code from the note until its clear', async () => {
   await expect(store.hasReadCode('999')).rejects.toBeInstanceOf(ChatNotFoundError);
 });
 
-databaseTest('code is noted only for a running reply of the chat', async () => {
+const marks = [
+  { mark: 'code', note: 'noteCodeRead', column: 'has_read_code' },
+  { mark: 'other text', note: 'noteOtherText', column: 'has_other_text' },
+] as const;
+
+databaseTest.each(marks)('$mark is noted only for a running reply of the chat', async (row) => {
+  const { note, column } = row;
   const chatId = await store.createChat();
   const otherChatId = await store.createChat();
   const otherReplyId = await startReplyIn(otherChatId);
   const { userMessageId, replyId } = await store.startReply(messageIn(chatId));
   for (const id of [otherReplyId, userMessageId, '999']) {
-    expect(await store.noteCodeRead({ chatId, replyId: id })).toBe(false);
+    expect(await store[note]({ chatId, replyId: id })).toBe(false);
   }
   for (const status of ['done', 'stopped', 'failed'] as const) {
     const endedId = status === 'done' ? replyId : await startReplyIn(chatId);
     await store.finishReply({ replyId: endedId, status });
-    expect(await store.noteCodeRead({ chatId, replyId: endedId })).toBe(false);
+    expect(await store[note]({ chatId, replyId: endedId })).toBe(false);
   }
   const interruptedId = await startReplyIn(chatId);
   await store.markRunningRepliesInterrupted();
-  expect(await store.noteCodeRead({ chatId, replyId: interruptedId })).toBe(false);
+  expect(await store[note]({ chatId, replyId: interruptedId })).toBe(false);
   // Another reply of the chat that runs does not count for the one that ended.
   await startReplyIn(chatId);
-  expect(await store.noteCodeRead({ chatId, replyId })).toBe(false);
-  expect(await store.hasReadCode(chatId)).toBe(false);
-  expect(await store.hasReadCode(otherChatId)).toBe(false);
+  expect(await store[note]({ chatId, replyId })).toBe(false);
+  expect((await readChatRow(chatId))[column]).toBe(false);
+  expect((await readChatRow(otherChatId))[column]).toBe(false);
 });
 
-databaseTest('a note of code waits for the end of its reply and then marks nothing', async () => {
+databaseTest.each(marks)('a note of $mark waits for the end of its reply', async (row) => {
+  const { note, column } = row;
   const chatId = await store.createChat();
   const replyId = await startReplyIn(chatId);
   const other = await pool.connect();
   try {
     await other.query('begin');
     await other.query("update messages set status = 'stopped' where id = $1", [replyId]);
-    const noting = store.noteCodeRead({ chatId, replyId });
+    const noting = store[note]({ chatId, replyId });
     await connectionBlockedBy(other);
     // Fails at once if the store already holds the chat, which could deadlock with a reply ending.
     await other.query('select id from chats where id = $1 for update nowait', [chatId]);
     await other.query('commit');
     expect(await noting).toBe(false);
-    expect(await store.hasReadCode(chatId)).toBe(false);
+    expect((await readChatRow(chatId))[column]).toBe(false);
   } finally {
     other.release(true);
   }
@@ -2994,6 +3017,15 @@ databaseTest('a command asked for again in a chat that read code keeps that', as
   expect(await addWaiting(commandIn(chatId, nextReplyId))).toBe(commandId);
   await store.finishReply({ replyId: nextReplyId, status: 'done' });
   expect(await readShownCommands(chatId)).toMatchObject([{ canAlwaysAllow: false }]);
+  await store.allowCommand({ chatId, commandId, alwaysAllow: false, now: decisionTime });
+  expect(await store.hasReadCode(chatId)).toBe(true);
+});
+
+databaseTest('a command from before the code was read leaves the chat marked', async () => {
+  const { chatId, commandId } = await waitingCommand();
+  const replyId = await startReplyIn(chatId);
+  await store.noteCodeRead({ chatId, replyId });
+  await store.finishReply({ replyId, status: 'done' });
   await store.allowCommand({ chatId, commandId, alwaysAllow: false, now: decisionTime });
   expect(await store.hasReadCode(chatId)).toBe(true);
 });
@@ -3246,6 +3278,105 @@ databaseTest('the life of the mark', { timeout: 20_000 }, async () => {
   // What is left of a reply from before the clear marks nothing.
   await expect(notingGate.noteCodeRead()).rejects.toBeInstanceOf(ReplyEndedError);
   await expectUnmarked();
+});
+
+async function holdsOtherText(chatId: string): Promise<boolean> {
+  return (await readChatRow(chatId)).has_other_text;
+}
+
+databaseTest('a chat holds other text from the note until its clear', async () => {
+  const chatId = await store.createChat();
+  const otherChatId = await store.createChat();
+  await startReplyIn(otherChatId);
+  const replyId = await startReplyIn(chatId);
+  expect(await holdsOtherText(chatId)).toBe(false);
+
+  expect(await store.noteOtherText({ chatId, replyId })).toBe(true);
+  expect(await store.noteOtherText({ chatId, replyId })).toBe(true);
+  expect(await holdsOtherText(chatId)).toBe(true);
+  expect(await store.hasReadCode(chatId)).toBe(false);
+  expect(await holdsOtherText(otherChatId)).toBe(false);
+
+  await expect(store.clearChat(chatId)).rejects.toBeInstanceOf(ChatBusyError);
+  expect(await holdsOtherText(chatId)).toBe(true);
+  await store.finishReply({ replyId, status: 'done' });
+  await store.clearChat(chatId);
+  expect(await holdsOtherText(chatId)).toBe(false);
+});
+
+databaseTest('a message with files marks its chat as one with other text', async () => {
+  const chatId = await store.createChat();
+  const files = [await saveTestFile('list.txt', 'text/plain', 'Tea')];
+  const refused = store.startReply({ ...messageIn(chatId), files, refusal: 'No credit' });
+  await expect(refused).rejects.toBeInstanceOf(PaidCallRefusedError);
+  await store.finishReply({ replyId: await startReplyIn(chatId), status: 'done' });
+  expect(await holdsOtherText(chatId)).toBe(false);
+
+  const { replyId } = await store.startReply({ ...messageIn(chatId), files });
+  expect(await holdsOtherText(chatId)).toBe(true);
+  expect(await store.hasReadCode(chatId)).toBe(false);
+  await store.finishReply({ replyId, status: 'done' });
+  // A later message without files says nothing of the file that the agent still knows.
+  await startReplyIn(chatId);
+  expect(await holdsOtherText(chatId)).toBe(true);
+});
+
+databaseTest.each([false, true])(
+  'the end of a reply, a compaction and an archive keep the mark of other text: %s',
+  async (isMarked) => {
+    const chatId = await store.createChat();
+    for (const status of ['done', 'stopped', 'failed'] as const) {
+      const replyId = await startReplyIn(chatId);
+      if (isMarked) await store.noteOtherText({ chatId, replyId });
+      await store.finishReply({ replyId, status, session });
+      expect(await holdsOtherText(chatId)).toBe(isMarked);
+    }
+    const { replyId } = await store.startCompaction(chatId);
+    expect(await holdsOtherText(chatId)).toBe(isMarked);
+    await store.finishReply({ replyId, status: 'done', session });
+    await startReplyIn(chatId);
+    await store.markRunningRepliesInterrupted();
+    await store.archiveChat(chatId, decisionTime);
+    expect(await holdsOtherText(chatId)).toBe(isMarked);
+    await store.unarchiveChat(chatId);
+    expect(await holdsOtherText(chatId)).toBe(isMarked);
+  },
+);
+
+databaseTest('a command that got run leaves its chat marked without a row', async () => {
+  await alwaysAllow('rm list.txt');
+  const cases = [
+    { command: 'rm list.txt', verdict: 'run', isMarked: true },
+    { command: 'ls', verdict: 'check', isMarked: true },
+    // It prints nothing in this reply.
+    { command: 'rm old.txt', verdict: 'wait', isMarked: false },
+  ];
+  for (const { command, verdict, isMarked } of cases) {
+    const chatId = await store.createChat();
+    const replyId = await startReplyIn(chatId);
+    const gate = createCommandGate({ store, chatId, replyId, now: () => decisionTime });
+    expect(await gate.before({ callId: 'call-1', input: { command } })).toEqual({ verdict });
+    expect(await holdsOtherText(chatId)).toBe(isMarked);
+    expect((await readAllTables()).toolCalls).toEqual([]);
+  }
+});
+
+databaseTest('a command allowed after a clear marks its chat as one with other text', async () => {
+  const chatId = await store.createChat();
+  const files = [await saveTestFile('list.txt', 'text/plain', 'Tea')];
+  const { replyId } = await store.startReply({ ...messageIn(chatId), files });
+  const commandId = await addWaiting(commandIn(chatId, replyId));
+  await store.finishReply({ replyId, status: 'done' });
+  await store.clearChat(chatId);
+  expect(await holdsOtherText(chatId)).toBe(false);
+
+  const decision = { chatId, commandId, alwaysAllow: false, now: decisionTime };
+  const refused = store.allowCommand({ ...decision, refusal: 'No credit' });
+  await expect(refused).rejects.toBeInstanceOf(PaidCallRefusedError);
+  expect(await holdsOtherText(chatId)).toBe(false);
+  await store.allowCommand(decision);
+  expect(await holdsOtherText(chatId)).toBe(true);
+  expect(await store.hasReadCode(chatId)).toBe(false);
 });
 
 databaseTest('the table itself refuses an allowed sudo command', async () => {

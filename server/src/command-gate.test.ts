@@ -37,6 +37,7 @@ function open({ isApproved = false, isAlwaysAllowed = false, hasReadCode = false
       }),
     ),
     noteCodeRead: vi.fn(async (_reply: object) => true),
+    noteOtherText: vi.fn(async (_reply: object) => true),
     hasReadCode: vi.fn(async (_chatId: string) => hasReadCode),
     hasReadCodeWhileRunning: vi.fn(async (_reply: object) => hasReadCode),
   };
@@ -49,6 +50,7 @@ function expectNoStoreCall(store: ReturnType<typeof open>['store']) {
   expect(store.addWaitingCommand).not.toHaveBeenCalled();
   expect(store.hasReadCode).not.toHaveBeenCalled();
   expect(store.hasReadCodeWhileRunning).not.toHaveBeenCalled();
+  expect(store.noteOtherText).not.toHaveBeenCalled();
 }
 
 const refusedInputs: [name: string, input: unknown][] = [
@@ -230,6 +232,71 @@ describe('before a command', () => {
     expect(await gate.before({ callId, input: { command } })).toStrictEqual({ verdict });
     expect(store.addWaitingCommand).not.toHaveBeenCalled();
   });
+});
+
+describe('the mark of other text', () => {
+  const answers = [
+    { verdict: 'run', settings: { isApproved: true } },
+    { verdict: 'run', settings: { isAlwaysAllowed: true } },
+    { verdict: 'check', settings: {} },
+  ];
+
+  test.each(answers)('is stored before the answer $verdict: $settings', async (row) => {
+    const { gate, store } = open(row.settings);
+    const storing = Promise.withResolvers<boolean>();
+    store.noteOtherText.mockReturnValue(storing.promise);
+    const answered = vi.fn();
+    const answering = gate.before({ callId, input: { command: 'ls' } }).then(answered);
+    await vi.waitFor(() => expect(store.noteOtherText).toHaveBeenCalledExactlyOnceWith(reply));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(answered).not.toHaveBeenCalled();
+    storing.resolve(true);
+    await answering;
+    expect(answered).toHaveBeenCalledExactlyOnceWith({ verdict: row.verdict });
+  });
+
+  test.each(answers)('refuses in place of $verdict when not stored: $settings', async (row) => {
+    const refusal = {
+      verdict: 'refuse',
+      message:
+        'The command was not run, because the server could not check it. Do not try it in another form.',
+    };
+    const input = { command: 'ls' };
+    const ended = open(row.settings);
+    ended.store.noteOtherText.mockResolvedValue(false);
+    expect(await ended.gate.before({ callId, input })).toStrictEqual(refusal);
+    const failed = open(row.settings);
+    failed.store.noteOtherText.mockRejectedValue(new TypeError('secret-text'));
+    expect(await failed.gate.before({ callId, input })).toStrictEqual(refusal);
+    expect(loggedErrors.mock.calls).toEqual([
+      ['A command could not be checked (Error)'],
+      ['A command could not be checked (TypeError)'],
+    ]);
+  });
+
+  test.each(['rm notes.md', 'sudo ls', 'docker ps'])(
+    'is not stored for a command that waits: %s',
+    async (command) => {
+      const { gate, store } = open();
+      expect(await gate.before({ callId, input: { command } })).toStrictEqual({ verdict: 'wait' });
+      await gate.wait({ callId, input: { command } });
+      expect(store.noteOtherText).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([false, true])(
+    'a command waits when a code call begins while it is stored, always allowed: %s',
+    async (isAlwaysAllowed) => {
+      const { gate, store } = open({ isAlwaysAllowed });
+      store.noteOtherText.mockImplementation(async () => {
+        await gate.noteCodeRead();
+        return true;
+      });
+      expect(await gate.before({ callId, input: { command: 'ls' } })).toStrictEqual({
+        verdict: 'wait',
+      });
+    },
+  );
 });
 
 describe('in a chat that read code', () => {
