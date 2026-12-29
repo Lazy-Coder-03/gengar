@@ -596,3 +596,32 @@ test('the start of one of two chats of one name stays in sight on a low screen',
   await question.getByRole('button', { name: 'Keep' }).tap();
   await expect(question).toBeHidden();
 });
+
+test('an archived chat can be read at 320 px with text of double size', async ({
+  page,
+  request,
+}) => {
+  const id = await makeChat(request, 'When do I sow the leeks?');
+  const headers = { origin: 'http://localhost' };
+  const archived = await request.post(`/api/chats/${id}/archive`, { headers });
+  expect(archived.status()).toBe(204);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`/chats/${id}`);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '32px';
+  });
+  const notice = page.locator('.ledge-notice');
+  await expect(notice).toContainText('This chat is archived.');
+  const list = page.locator('.message-list');
+  await expect(list).toContainText(WHOLE_REPLY, REPLY_TIMEOUT);
+  // The larger text can have moved the end out of sight.
+  await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  // Both lines of it, but for the space over the first.
+  await expect(list.getByText(WHOLE_REPLY)).toBeInViewport({ ratio: 0.9 });
+  // One line of the notice shows above the field, and the rest of it scrolls.
+  const place = await page.locator('.ledge-notice-place').boundingBox();
+  expect(place?.height).toBeGreaterThanOrEqual(48);
+  const putBack = page.getByRole('button', { name: 'Put back' });
+  await putBack.focus();
+  await expect(putBack).toBeInViewport({ ratio: 0.5 });
+});
