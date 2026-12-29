@@ -42,7 +42,7 @@ Path: phone -> Cloudflare Access login -> tunnel -> web app -> agent -> helper -
 - Each memory is one short statement with a kind, links to related memories, its dates, and the message it came from. When something changes, the new one replaces the old one, which stays in the history.
 - Never saved: passwords, keys, codes, card, bank or ID numbers. Text from web pages, files and tools is never saved as a fact about me unless I said it.
 - **The context never grows with the memory.** After years of use a chat loads no more than on the first day:
-  - A core summary, at most 1,000 tokens, loads into every new session: who I am, how to talk to me, what is going on now.
+  - A core summary, at most 1,000 tokens, loads into every new session, and again after a compaction: who I am, how to talk to me, what is going on now.
   - For each message, the few memories that match it are looked up, at most 8 and 600 tokens, and none when nothing matches well. They go at the end of the conversation, so the prompt cache holds, and one already in the session is not added again.
   - The agent can search for more itself.
 - **Indexed in Postgres** by meaning (pgvector) and by words, plus topic, person, project and date. The meaning index is made on praho by a small model that handles English mixed with Hindi and Bengali, so it costs nothing per message.
