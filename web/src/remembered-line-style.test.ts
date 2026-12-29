@@ -36,7 +36,7 @@ test('it is at least 44 px high, and Undo drops under the words where both do no
 
 test('Undo is at least 44 by 44, at the right, level with the first line of the words', () => {
   expect(declared('.remembered-line-words')).toContain(`padding: ${ROOM} 0;`);
-  const undo = declared('.remembered-line-undo');
+  const undo = declared('.remembered-line-text-button');
   expect(undo).toContain(`padding: ${ROOM} var(--space-8);`);
   expect(undo).toContain('min-width: 44px;');
   expect(undo).toContain('min-height: 44px;');
@@ -45,22 +45,42 @@ test('Undo is at least 44 by 44, at the right, level with the first line of the 
   expect(undo).toContain('color: var(--color-link);');
   expect(undo).toContain('font-weight: 500;');
   expect(undo).toContain('background: transparent;');
-  expect(declared('.remembered-line-undo:hover')).toBe(' background: var(--color-selected); ');
-  expect(declared('.remembered-line-undo:active')).toBe(' background: var(--color-line); ');
+  expect(declared('.remembered-line-text-button:hover')).toBe(
+    ' background: var(--color-selected); ',
+  );
+  expect(declared('.remembered-line-text-button:active')).toBe(' background: var(--color-line); ');
 });
 
 test('Undo is as wide as Undoing from the start, which is quiet and answers no press', () => {
-  const longerWord = declared('.remembered-line-undo::after');
-  expect(longerWord).toContain('content: "Undoing";');
+  const longerWord = declared(
+    '.remembered-line :is(.remembered-line-text-button, .quiet-button)::after',
+  );
+  expect(longerWord).toContain('content: attr(data-words);');
+  expect(longerWord).toContain('white-space: pre;');
   expect(longerWord).toContain('height: 0;');
   expect(longerWord).toContain('visibility: hidden;');
-  expect(declared('.remembered-line-undo')).toContain('text-align: end;');
+  expect(declared('.remembered-line-text-button')).toContain('text-align: end;');
   const muted = ' color: var(--color-text-muted); ';
-  expect(declared('.remembered-line-undo[data-undoing]')).toBe(muted);
-  const disabled = '.remembered-line-undo[aria-disabled="true"]';
+  expect(declared('.remembered-line button[data-busy]')).toBe(muted);
+  const disabled = '.remembered-line-text-button[aria-disabled="true"]';
   expect(declared(disabled)).toBe(' background: transparent; cursor: default; ');
   // As specific as the rules for hover and press, so it has to come after them.
   expect(stylesheet.indexOf(disabled)).toBeGreaterThan(stylesheet.indexOf(':active'));
+});
+
+test('a suggested pin has a row of its own, with Pin at the right end', () => {
+  const offer = declared('.remembered-line-offer');
+  expect(offer).toContain('flex: 1 0 100%;');
+  // 12 px stay free under the buttons, with the room under the line.
+  expect(offer).toContain(`margin: ${ROOM} 0 calc(var(--space-12) - ${ROOM});`);
+  // An answer too stands nearer to its own memory than to the next.
+  expect(declared('.remembered-line-answer')).toContain(`margin: ${ROOM} 0 var(--space-12);`);
+  const buttons = declared('.remembered-line-offer-buttons');
+  expect(buttons).toContain('flex-wrap: wrap;');
+  expect(buttons).toContain('margin-top: var(--space-8);');
+  expect(declared('.remembered-line-offer-buttons > :last-child')).toBe(' margin-left: auto; ');
+  const disabled = '.remembered-line .quiet-button[aria-disabled="true"]';
+  expect(declared(disabled)).toBe(' background: var(--color-selected); cursor: default; ');
 });
 
 test('a notice has a row of its own under the words and Undo, in `danger`', () => {
@@ -116,7 +136,7 @@ test('its distances: lines touch, 4 px to a text, 12 px to a heading, 24 px to a
 test('movement: it fades over `feedback`, which reduced motion makes none, and never slides', () => {
   const fade = 'animation: remembered-line-fade var(--motion-feedback);';
   expect(declared('.remembered-line-said')).toContain(fade);
-  expect(declared('.remembered-line-undo')).toContain(fade);
+  expect(declared('.remembered-line-text-button')).toContain(fade);
   expect(stylesheet).toContain('@keyframes remembered-line-fade { from { opacity: 0; } }');
   expect(stylesheet).not.toMatch(/transform|translate|line-through/);
   const [, reduced = ''] = readStylesheet('tokens.css').split('(prefers-reduced-motion: reduce)');

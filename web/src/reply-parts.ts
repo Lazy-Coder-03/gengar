@@ -30,6 +30,10 @@ export type ReadMemories = {
   endedAtOpening?: ReadonlySet<string>;
   // What the presses on Undo have come to, by the ids of their saves. Without it none was pressed.
   undoPresses?: ReadonlyMap<string, UndoPress>;
+  // What the answers on a suggested pin have come to, by the ids of their memories.
+  pinPresses?: ReadonlyMap<string, PinPress>;
+  // What the lines say of the pins of their memories, by the ids of the saves.
+  pins?: ReadonlyMap<string, PinOfLine>;
 };
 
 export type UndoPress =
@@ -41,6 +45,24 @@ export type UndoPress =
   | { step: 'refused-unread' | 'lost-unread'; notice: string }
   // The notice goes with the next read.
   | { step: 'told'; notice: string };
+
+export type PinPress =
+  // As with Undo. `isPinned` is the answer that was sent.
+  | { step: 'sent' | 'lost'; isPinned: boolean }
+  | { step: 'refused'; isPinned: boolean; sentence: string }
+  | { step: 'lost-unread'; isPinned: boolean; notice: string }
+  | { step: 'refused-unread'; notice: string }
+  // The answer can be changed until the owner leaves the chat. A notice goes with the next read.
+  | { step: 'answered'; notice?: string };
+
+export type PinOfLine = {
+  // The two buttons, or what is so now with the button for the other answer, or what is so alone.
+  // Nothing while the read that a refusal started has failed.
+  shows: 'offer' | 'answer' | 'pinned' | 'nothing';
+  // The answer on its way.
+  saving?: 'pinned' | 'not pinned';
+  notice?: string;
+};
 
 type PartsInput = {
   // The steps that ran a command the owner allowed.

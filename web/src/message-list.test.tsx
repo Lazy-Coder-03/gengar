@@ -1651,16 +1651,20 @@ describe('lines that change their height by themselves while the owner reads', (
     line.append(part);
   }
 
-  test.each<[string, { keepsUndo?: boolean; notice?: number }, number]>([
+  test.each<[string, { keepsUndo?: boolean; answer?: number; notice?: number }, number]>([
     ['once Undo has gone, the start of the words comes into sight', {}, 600],
     ['while Undo is there, the line stays where it is', { keepsUndo: true }, 700],
+    ['an answer on a pin comes into sight', { keepsUndo: true, answer: 640 }, 640],
+    ['but one in sight moves nothing', { keepsUndo: true, answer: 720 }, 700],
+    ['and a notice comes before it', { keepsUndo: true, answer: 640, notice: 1030 }, 674],
     ['but not so far that the notice goes out of sight', { notice: 1030 }, 674],
-  ])('of a line higher than the view: %s', (_, { keepsUndo, notice }, place) => {
+  ])('of a line higher than the view: %s', (_, { keepsUndo, answer, notice }, place) => {
     const pressed = pressUndoOfLine();
     pressed.inContents = 600;
     const line = list().querySelector('.remembered-line') as HTMLElement;
     if (!keepsUndo) line.firstElementChild?.remove();
     addToLine(line, 'remembered-line-words', 600, 400);
+    if (answer) addToLine(line, 'remembered-line-answer', answer, 44);
     if (notice) addToLine(line, 'remembered-line-notice', notice, 44);
     linesChange([1100, 10]);
     expect(list().scrollTop).toBe(place);
