@@ -19,7 +19,6 @@ const databaseTest = test.skipIf(url === undefined);
 
 const NOW = new Date('2027-02-01T09:00:00Z');
 const LATER = new Date('2027-02-03T09:00:00Z');
-// The lock on a text holds for the whole database, so no other test file saves the texts of this one.
 const TEXT = 'Raises marigolds beside the gate';
 const MANY_ROUNDS = { timeout: 60_000 };
 
