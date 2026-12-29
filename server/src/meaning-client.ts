@@ -1,5 +1,6 @@
 import { createConnection, type Socket } from 'node:net';
 import type { Embedder } from './memory.ts';
+import { isUsableVector } from './memory.ts';
 import { errorKind } from './replies.ts';
 
 /** The first answer after a start of the meaning process has taken up to 2.8 seconds. */
@@ -8,7 +9,6 @@ export const MEANING_WAIT_MILLISECONDS = 3_500;
 // The longest answer, 32 vectors of 384 numbers, takes about 300,000 bytes.
 const ANSWER_BYTES_LIMIT = 1_000_000;
 const LOG_PAUSE_MILLISECONDS = 60_000;
-const VECTOR_NUMBERS = 384;
 
 /** Its message is for the log, so it holds nothing of the texts or the answer. */
 class UnusableAnswerError extends Error {}
@@ -102,15 +102,4 @@ function vectorsFrom(line: string, id: number, textCount: number): number[][] {
     throw new UnusableAnswerError('unusable vectors');
   }
   return answer.vectors;
-}
-
-/** Whether it can be stored in a vector column and compared with others. */
-export function isUsableVector(vector: unknown): vector is number[] {
-  if (!Array.isArray(vector) || vector.length !== VECTOR_NUMBERS) return false;
-  // Postgres keeps half the digits of a number, and one such as 1e300 is too large for that.
-  const areStorable = vector.every(
-    (number) => typeof number === 'number' && Number.isFinite(Math.fround(number)),
-  );
-  // A vector of zeros is at no distance from anything.
-  return areStorable && vector.some((number) => Math.fround(number) !== 0);
 }

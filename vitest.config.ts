@@ -1,7 +1,7 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 
-// These check how long something takes, which the files running beside them would lengthen.
-const TIMED_SERVER_TESTS = ['src/memory-search.test.ts'];
+// These check how long something takes, which files running beside them would lengthen.
+const TIMED_SERVER_TESTS = ['src/memory-search.test.ts', 'src/memory-year/loaded-year.test.ts'];
 
 export default defineConfig({
   test: {
@@ -33,6 +33,8 @@ export default defineConfig({
           name: 'server-timed',
           root: 'server',
           include: TIMED_SERVER_TESTS,
+          // One at a time, since they would lengthen each other as well.
+          fileParallelism: false,
           // Runs once all other projects have ended.
           sequence: { groupOrder: 1 },
         },

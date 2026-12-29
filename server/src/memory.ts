@@ -119,6 +119,19 @@ export type Embedder = {
   embed(texts: string[], as: 'query' | 'passage'): Promise<number[][] | undefined>;
 };
 
+const VECTOR_NUMBERS = 384;
+
+/** Whether it can be stored in a vector column and compared with others. */
+export function isUsableVector(vector: unknown): vector is number[] {
+  if (!Array.isArray(vector) || vector.length !== VECTOR_NUMBERS) return false;
+  // Postgres keeps half the digits of a number, and one such as 1e300 is too large for that.
+  const areStorable = vector.every(
+    (number) => typeof number === 'number' && Number.isFinite(Math.fround(number)),
+  );
+  // A vector of zeros is at no distance from anything.
+  return areStorable && vector.some((number) => Math.fround(number) !== 0);
+}
+
 export type MemorySearch = {
   /**
    * The memories that match a message of the owner and that the session does not hold yet, best
@@ -152,7 +165,10 @@ export type MemoryNotes = {
     now: Date;
   }): Promise<string>;
   replyEnded(origin: Origin, now: Date): Promise<void>;
-  /** The session no longer holds what it was given, and gets a core summary again. */
+  /**
+   * The session no longer holds what it was given, and gets a core summary again. It is still told of
+   * the memories among them that are gone by then.
+   */
   sessionCompacted(sessionId: string): Promise<void>;
   /** Records that the session holds these memories, so none is given to it again. */
   given(origin: Origin, memoryIds: string[]): Promise<void>;
