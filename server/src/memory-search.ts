@@ -1,8 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './database.ts';
-import { isUsableVector } from './meaning-client.ts';
 import type { Embedder, Memory, MemoryKind, MemorySearch } from './memory.ts';
-import { memoryLine } from './memory.ts';
+import { isUsableVector, memoryLine } from './memory.ts';
 import type { MatchLimits } from './memory-match-limits.ts';
 import { strengthOf } from './memory-strength.ts';
 import { withinTokens } from './memory-tokens.ts';

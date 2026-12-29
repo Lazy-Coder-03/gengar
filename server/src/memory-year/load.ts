@@ -2,7 +2,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from '../database.ts';
 import type { Embedder, Memories } from '../memory.ts';
-import { embedMissing } from '../memory-vectors.ts';
 import { errorKind } from '../replies.ts';
 import type { AddedFact } from './added-facts.ts';
 import { searchWordsFor } from './search-words.ts';
@@ -299,7 +298,10 @@ async function insertRows(client: PoolClient, rows: BulkRow[]): Promise<string[]
   return ids;
 }
 
-/** Each replaced row gets the time and the id of the row that changed its fact. */
+/**
+ * Each replaced row gets the time and the id of the row that changed its fact. As after a save, the
+ * event that says how the new row was created names the replaced one.
+ */
 async function markReplaced(pool: Pool, year: YearSave[], ids: Map<number, string>): Promise<void> {
   const changes: { old_id: string; new_id: string; at: Date }[] = [];
   for (const [place, save] of year.entries()) {
@@ -315,24 +317,38 @@ async function markReplaced(pool: Pool, year: YearSave[], ids: Map<number, strin
       [JSON.stringify(changes)],
     );
     await client.query(
-      `insert into memory_events (memory_id, action, other_memory_ids, at)
-       select new_id, 'replaced', array[old_id], at from ${asRows}`,
+      `update memory_events set other_memory_ids = array[change.old_id]
+       from ${asRows}
+       where memory_id = change.new_id and action = 'created'`,
       [JSON.stringify(changes)],
     );
   });
 }
 
+/** `embedMissing` looks for the next few rows anew each time, which would take most of the load. */
 async function fillVectors(pool: Pool, embedder: Embedder): Promise<void> {
-  await embedMissing(pool, embedder);
-  const { rows } = await pool.query<{ count: number }>(
-    `select count(*)::int as count from memories
+  const { rows: missing } = await pool.query<{ id: string; texts: string[] }>(
+    `select id, array_remove(array[text, search_words], '') as texts from memories
      where replaced_at is null
-       and (text_vector is null or (words_vector is null and search_words <> ''))`,
+       and (text_vector is null or (words_vector is null and search_words <> ''))
+     order by id`,
   );
-  const count = rows[0]?.count;
-  if (count !== 0) {
-    throw new Error(
-      `The meaning model gave no answer: ${count} memories still lack a vector, so the year is not loaded.`,
+  for (let start = 0; start < missing.length; start += ROWS_AT_A_TIME) {
+    const filled = [];
+    for (const { id, texts } of missing.slice(start, start + ROWS_AT_A_TIME)) {
+      const vectors = await embedder.embed(texts, 'passage');
+      if (vectors?.length !== texts.length) {
+        throw new Error('The meaning model gave no answer, so the year is not loaded.');
+      }
+      const [textVector, wordsVector] = vectors.map((vector) => JSON.stringify(vector));
+      filled.push({ id, text_vector: textVector, words_vector: wordsVector });
+    }
+    await pool.query(
+      `update memories set text_vector = filled.text_vector::public.vector,
+         words_vector = filled.words_vector::public.vector
+       from json_to_recordset($1) as filled(id bigint, text_vector text, words_vector text)
+       where memories.id = filled.id`,
+      [JSON.stringify(filled)],
     );
   }
 }

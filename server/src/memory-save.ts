@@ -1,6 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './database.ts';
-import { isUsableVector } from './meaning-client.ts';
 import type {
   Embedder,
   Memories,
@@ -11,6 +10,7 @@ import type {
   Refusal,
   ReplaceInside,
 } from './memory.ts';
+import { isUsableVector } from './memory.ts';
 import { errorKind } from './replies.ts';
 
 const MOST_SUBJECTS = 5;

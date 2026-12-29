@@ -119,18 +119,20 @@ describe('loadYear', () => {
     return rows.map(({ indexdef }) => indexdef);
   }
 
+  function fakeVector(text: string): number[] {
+    const vector = new Array<number>(384).fill(0);
+    vector[0] = 1;
+    vector[1 + (text.length % 300)] = 1;
+    return vector;
+  }
+
   /** Notes how many vector indexes there are while it works. */
   function fakeEmbedder() {
     const indexesAtWork = new Set<number>();
     const embedder: Embedder = {
       async embed(texts) {
         indexesAtWork.add((await vectorIndexes()).length);
-        return texts.map((text) => {
-          const vector = new Array<number>(384).fill(0);
-          vector[0] = 1;
-          vector[1 + (text.length % 300)] = 1;
-          return vector;
-        });
+        return texts.map(fakeVector);
       },
     };
     return { embedder, indexesAtWork };
@@ -141,7 +143,7 @@ describe('loadYear', () => {
       `select id, text, kind, subjects, search_words as "searchWords", ends_on::text as "endsOn",
          use_count as "useCount", last_used_at as "lastUsedAt", created_at as "createdAt",
          replaced_at as "replacedAt", replaced_by as "replacedBy",
-         text_vector is not null and words_vector is not null as "hasVectors"
+         text_vector::text as "textVector", words_vector::text as "wordsVector"
        from memories order by id`,
     );
     return rows;
@@ -179,7 +181,11 @@ describe('loadYear', () => {
           replacedAt: change?.savedAt ?? null,
           replacedBy: change ? byText.get(change.text)?.id : null,
         });
-        if (!change) expect(byText.get(row.text)?.hasVectors).toBe(true);
+        if (change) continue;
+        expect(byText.get(row.text)).toMatchObject({
+          textVector: JSON.stringify(fakeVector(row.text)),
+          wordsVector: JSON.stringify(fakeVector(searchWordsFor(row))),
+        });
       }
       expect(
         await count(`memory_sources as source
@@ -205,9 +211,11 @@ describe('loadYear', () => {
       expect(await count("memory_events where action = 'repeated'")).toBe(repeats.length);
       expect(
         await count(`memory_events as event
-          join memories as old on old.id = event.other_memory_ids[1]
-          where event.action = 'replaced' and old.replaced_by = event.memory_id`),
+          join memories as old on event.other_memory_ids = array[old.id]
+          where event.action = 'created' and old.replaced_by = event.memory_id`),
       ).toBe(changes.length);
+      expect(await count("memory_events where other_memory_ids <> '{}'")).toBe(changes.length);
+      expect(await count("memory_events where action = 'replaced'")).toBe(0);
       expect([...indexesAtWork]).toEqual([0]);
       expect(await vectorIndexes()).toEqual(indexesBefore);
       expect(indexesBefore).toHaveLength(2);
@@ -344,13 +352,40 @@ describe('loadYear', () => {
     },
   );
 
-  databaseTest('fails when the meaning model gives no answer, and keeps the indexes', async () => {
+  databaseTest(
+    'by bulk: a changed fact that is said again names what it replaced once',
+    async () => {
+      const change = changes[0] as YearSave;
+      const first = rows[Number(change.replaces)] as YearSave;
+      const again = { ...change, replaces: undefined, repeats: 1, savedAt: YEAR_END };
+
+      await loadYear(
+        { pool, embedder: fakeEmbedder().embedder },
+        [first, { ...change, replaces: 0 }, again],
+        { now: YEAR_START },
+      );
+
+      const { rows: events } = await pool.query(
+        `select action, cardinality(other_memory_ids) as "others" from memory_events order by id`,
+      );
+      expect(events).toEqual([
+        { action: 'created', others: 0 },
+        { action: 'created', others: 1 },
+        { action: 'repeated', others: 0 },
+      ]);
+    },
+  );
+
+  databaseTest.each([
+    ['no answer', undefined],
+    ['too few vectors', [fakeVector('a text')]],
+  ])('fails when the meaning model gives %s, and keeps the indexes', async (_name, answer) => {
     const indexesBefore = await vectorIndexes();
-    const embedder: Embedder = { embed: async () => undefined };
+    const embedder: Embedder = { embed: async () => answer };
 
     await expect(
       loadYear({ pool, embedder }, rows.slice(0, 5), { now: YEAR_START }),
-    ).rejects.toThrow('5 memories still lack a vector');
+    ).rejects.toThrow('the year is not loaded');
     expect(await vectorIndexes()).toEqual(indexesBefore);
   });
 
@@ -407,7 +442,7 @@ describe('loadYear', () => {
 
     await expect(
       loadYear({ pool: failing, embedder }, rows.slice(0, 5), { now: YEAR_START }),
-    ).rejects.toThrow('5 memories still lack a vector');
+    ).rejects.toThrow('the year is not loaded');
     expect(await vectorIndexes()).toHaveLength(1);
     expect(log).toHaveBeenCalledWith('Could not make a vector index again (Error)');
     log.mockRestore();
