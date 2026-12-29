@@ -384,6 +384,15 @@ for (const width of [320, 360, 375]) {
   });
 }
 
+/** Leaves no room between a button of the list and Go to latest. */
+async function moveAboveLatest(page: Page, button: Locator) {
+  const latest = page.getByRole('button', { name: 'Go to latest' });
+  await expect(latest).toBeVisible();
+  const { y, height } = await boxOf(button);
+  const room = (await boxOf(latest)).y - (y + height);
+  await page.locator('.message-list').evaluate((list, by) => list.scrollBy(0, -by), room);
+}
+
 /** Presses Undo of the longest save, with other lines and a long reply under it. */
 async function undoLongSave(page: Page, size: { width: number; height: number }, text: string) {
   test.skip(test.info().project.name !== 'phone', 'The test sets the width itself');
@@ -402,7 +411,9 @@ async function undoLongSave(page: Page, size: { width: number; height: number },
   await openChatWithSaves(page, readSaves, [ASKED, NOTED, later]);
   await setTextSize(page, text);
   const line = page.locator('.remembered-line').first();
-  await line.evaluate((element) => element.scrollIntoView({ block: 'end' }));
+  // The title bar and Go to latest would take the tap, and a wide font moves Undo.
+  await line.getByRole('button').evaluate((undo) => undo.scrollIntoView({ block: 'center' }));
+  if (text !== '200%') await moveAboveLatest(page, line.getByRole('button'));
   await page.waitForTimeout(PAUSE);
   const undo = await boxOf(line.getByRole('button'));
   const tap = () => page.touchscreen.tap(undo.x + undo.width / 2, undo.y + undo.height / 2);
@@ -413,7 +424,7 @@ async function undoLongSave(page: Page, size: { width: number; height: number },
 test('with large text the words Undone come into sight, and a second tap undoes nothing else', async ({
   page,
 }) => {
-  const { line, sent, tap } = await undoLongSave(page, { width: 320, height: 568 }, '200%');
+  const { line, sent, tap } = await undoLongSave(page, { width: 320, height: 760 }, '200%');
   await expect(line).toContainText('Undone: Water');
   await tap();
   const list = await boxOf(page.locator('.message-list'));
