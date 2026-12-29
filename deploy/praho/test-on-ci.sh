@@ -246,6 +246,11 @@ check "other roles cannot connect to the database" [ "$(sudo -u postgres psql -A
 check "gengar owns its database" [ "$(query "select pg_get_userbyid(datdba) from pg_database where datname = 'gengar'")" = gengar ]
 check "the vector extension is there" [ "$(query "select count(*) from pg_extension where extname = 'vector'")" = 1 ]
 check "there is no temporary file or folder left" [ -z "$(sudo find /opt/gengar/releases /etc/gengar /etc/apparmor.d -maxdepth 1 -name '.[bsu]*')" ]
+modules=/opt/gengar/current/node_modules
+native_systems=$(cd "$modules/onnxruntime-node/bin/napi-v6" && find . -type f -printf '%h\n' | sort --unique)
+check "the release has native code of this system alone" [ "$native_systems" = "./linux/$(node --print process.arch)" ]
+check "it has no part for browsers of the model's library" [ ! -e "$modules/onnxruntime-web" ]
+echo "   the release takes $(du --summarize --dereference-args --block-size 1M /opt/gengar/current | cut --fields 1) MB"
 read_service_log
 check "the server found the work folder" refuses says "$commands_off"
 
