@@ -128,7 +128,8 @@ type ChatOptions = {
   // The chat made for the new chat's first message is gone. The text stays the new chat's.
   onMadeChatGone?(chatId: string): void;
   onLoginEnded(): void;
-  // A read shows that a clear or compaction was done, whose answer was lost.
+  // A read shows that a clear or compaction was done, whose answer was lost. Not told once the owner
+  // knew it as not done and the chat went on: a question that is open then is about the new messages.
   onLostActDone?(name: ActName): void;
   // The server may have put a command on the list of always allowed ones.
   onAlwaysAllowed?(): void;
@@ -1035,6 +1036,11 @@ function createChatVisit(
       endLostAct();
       const notice = screen.notice === notDoneNotice ? undefined : screen.notice;
       change({ unknownAct: undefined, notice });
+      const wasToldNotDone = act.lookAgainAt !== undefined;
+      if (wasToldNotDone && messages.at(-1) !== done) {
+        if (act.name === 'compact') latestOptions.current.onChatListChanged?.();
+        return [];
+      }
       takeNameOutOfBox(act.name);
       countSent();
       latestOptions.current.onLostActDone?.(act.name);

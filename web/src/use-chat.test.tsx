@@ -112,6 +112,7 @@ function stream(): FakeStream {
 function openChat(chatId?: string, { reactStrictMode = false } = {}) {
   const onChatCreated = vi.fn();
   const onChatListChanged = vi.fn();
+  const onLostActDone = vi.fn();
   const onNewChatMade = vi.fn();
   const onMadeChatGone = vi.fn();
   const onLoginEnded = vi.fn();
@@ -161,6 +162,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
         },
         onChatCreated,
         onChatListChanged,
+        onLostActDone,
         onNewChatMade,
         onMadeChatGone,
         onLoginEnded,
@@ -176,6 +178,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
     },
     onChatCreated,
     onChatListChanged,
+    onLostActDone,
     onNewChatMade,
     onMadeChatGone,
     onLoginEnded,
@@ -7203,6 +7206,28 @@ test('found cleared under a later message from another device', async () => {
     text: '',
   });
 });
+
+test.each(ACTS)(
+  'found after it was told as not done and the chat went on: $name',
+  async ({ name, lost }) => {
+    const done = name === 'clear' ? marker : compaction('done');
+    const chat = await openWithLostAct(name);
+    await server.readChat.answer(ok(talk));
+    expect(chat.now.notice).toEqual({ text: lost });
+    chat.type('Rice?');
+    await chat.send();
+    // The owner writes the command anew, for the messages that came since.
+    await server.sendMessage.answer(ok('5'));
+    chat.type(`/${name}`);
+    chat.onLostActDone.mockClear();
+    const later = [sent('4', 'Rice?'), reply('5', 'Fry it.', 'done')];
+    await wait(3_000);
+    await server.readChat.answer(ok([...talk, done, ...later]));
+    expect(chat.now).toMatchObject({ text: `/${name}`, isActUnknown: false });
+    expect(chat.now.announcement).not.toBe('Chat cleared');
+    expect(chat.onLostActDone).not.toHaveBeenCalled();
+  },
+);
 
 test('a clear from before the press is not the one looked for', async () => {
   const chat = await openLoaded('7', [marker, ...talk]);
