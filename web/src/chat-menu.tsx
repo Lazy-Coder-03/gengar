@@ -1,6 +1,7 @@
-import { type MouseEvent, useEffect, useRef } from 'react';
+import { type MouseEvent, useEffect, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { ChatDialog } from './chat-dialog.tsx';
+import { isPressTooSoonAfter } from './press-pause.ts';
 import './chat-menu.css';
 
 type ChatMenuButtonProps = {
@@ -65,13 +66,24 @@ export function ChatMenu(props: ChatMenuProps) {
     if (open) actRef.current?.focus();
   }, [open]);
 
+  // A name that comes while the menu is open can move the acts under it.
+  const shownBefore = useRef({ open: false, name: '' });
+  const nameCameAt = useRef(Number.NEGATIVE_INFINITY);
+  useLayoutEffect(() => {
+    const before = shownBefore.current;
+    if (before.open && open && before.name !== chat.name) nameCameAt.current = performance.now();
+    shownBefore.current = { open, name: chat.name };
+  }, [open, chat.name]);
+
   function pressAct() {
+    if (isPressTooSoonAfter(nameCameAt.current)) return;
     onClose();
     if (chat.isArchived) onPutBack();
     else onArchive();
   }
 
   function pressDelete() {
+    if (isPressTooSoonAfter(nameCameAt.current)) return;
     // The focus is back on the menu's button before a question opens, which gives it back there.
     flushSync(onClose);
     onDelete();

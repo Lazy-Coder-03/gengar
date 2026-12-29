@@ -70,10 +70,11 @@ test('a chat of a file alone is listed by its start, and its question fits', asy
     document.documentElement.style.fontSize = '32px';
   });
   await page.getByRole('button', { name: 'Menu for this chat' }).click();
-  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
   const menu = page.locator('dialog.chat-menu');
   const menuName = menu.locator('.chat-menu-name bdi');
+  // The name may come only with the list, and no press counts for a moment after it.
   await expect(menuName).toHaveText(name);
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
   expect(await menuName.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
   await menu.getByRole('button', { name: 'Delete' }).click();
   const asked = `Delete the chat ${madeNameEnd(createdAt, 'long')}?`;

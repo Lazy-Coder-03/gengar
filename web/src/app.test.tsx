@@ -7997,6 +7997,56 @@ test('a chat of files alone is named by its start everywhere', async () => {
   expect(row?.textContent).toBe(`Archived:${name}`);
 });
 
+/** Opens a chat whose name only the list knows. The list comes when the test says so. */
+async function openBeforeTheList() {
+  const reads = Promise.withResolvers<Answer<ChatSummary[]>>();
+  api.listChats.mockReturnValue(reads.promise);
+  api.readChat.mockResolvedValue(ok([filesAloneMessage()]));
+  await openPage('/chats/6');
+  return async (listed: ChatSummary[]) => {
+    reads.resolve(ok(listed));
+    await settle();
+  };
+}
+
+function askedToDelete() {
+  return question().getByRole('heading', { level: 2 }).textContent;
+}
+
+test('a menu opened before the list came gets the name with it', async () => {
+  const bringList = await openBeforeTheList();
+  const menu = await openMenu();
+  const menuName = () => document.querySelector('.chat-menu[open] .chat-menu-name')?.textContent;
+  expect(menuName()).toBe('Chat');
+  await bringList([...chats, filesAlone]);
+  expect(menuName()).toBe(`Chat ${madeNameEnd('short')}`);
+
+  // The name can have moved the acts under the finger.
+  await press(menu.getByRole('button', { name: 'Archive' }));
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  expect(menuName()).toBe(`Chat ${madeNameEnd('short')}`);
+  expect(api.archiveChat).not.toHaveBeenCalled();
+  await wait(400);
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  expect(askedToDelete()).toBe(`Delete the chat ${madeNameEnd('long')}?`);
+});
+
+test('a delete question asked before the list came gets the name with it', async () => {
+  const bringList = await openBeforeTheList();
+  const menu = await openMenu();
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  expect(askedToDelete()).toBe('Delete this chat?');
+  const named = { ...filesAlone, title: 'Seed list' };
+  await bringList([...chats, named, { ...named, id: '8' }]);
+  expect(askedToDelete()).toBe('Delete “Seed list”?');
+  expect(startInQuestion()).toContain('This chat was started on');
+
+  // It keeps the name it has from then on.
+  api.listChats.mockResolvedValue(ok([...chats, { ...named, title: 'Leeks' }]));
+  await lookAtPage();
+  expect(askedToDelete()).toBe('Delete “Seed list”?');
+});
+
 test("a title takes the made name's place", async () => {
   isDesktop = true;
   api.listChats.mockResolvedValue(ok([...chats, filesAlone]));

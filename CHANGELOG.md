@@ -6,6 +6,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 - Ask Gengar what you told it in a certain time, such as last March: it can look in its memory by day (#382).
 - When Gengar saves a memory, the chat shows it in full in a line of its own, with what it took the place of. The line also says when the memory was undone, replaced or deleted since (#383).
+- A menu or a delete question that opens before the chat list has loaded shows the chat's name as soon as it is there (#386).
 
 ## 0.2.0 (2026-12-29)
 
