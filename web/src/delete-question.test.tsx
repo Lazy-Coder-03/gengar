@@ -171,7 +171,7 @@ test('the sentences are the description', () => {
     'Its messages, files, steps and commands are deleted for good.',
     'The reply that is running is stopped first.',
     'The text goes too.',
-    'Lasting facts and always allowed commands stay. What the chat cost still counts in your credit.',
+    'Always allowed commands stay. What the chat cost still counts in your credit.',
     'This cannot be undone.',
   ]);
   expect(sentences.at(-1)?.querySelector('svg')).not.toBeNull();

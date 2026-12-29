@@ -51,6 +51,15 @@ export function codeFrom(
   return { socketPath, copiesDirectory };
 }
 
+/** Where the meaning model answers. Without it memories are found by their words alone. */
+export function meaningSocketFrom(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (!isAbsolute(value)) {
+    throw new Error('GENGAR_MEANING_SOCKET must be an absolute path or not set');
+  }
+  return value;
+}
+
 export function creditSettingsFrom(
   environment: Record<string, string | undefined>,
 ): CreditSettings {

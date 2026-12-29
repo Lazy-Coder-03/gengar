@@ -10,6 +10,7 @@ import {
   configDirectoryFrom,
   creditSettingsFrom,
   databaseUrlFrom,
+  meaningSocketFrom,
   portFrom,
   replyPauseMillisecondsFrom,
   replyStepsFrom,
@@ -18,6 +19,7 @@ import { createCredit } from './credit.ts';
 import { createDatabasePool } from './database.ts';
 import { createExplanations } from './explanations.ts';
 import { loginSettingsFrom } from './login-settings.ts';
+import { createMemoryParts, type MemoryParts } from './memory-parts.ts';
 import { applyMigrations } from './migrate.ts';
 import {
   createAgentModel,
@@ -40,7 +42,8 @@ type Agent = {
   whyAgentCannotSend: () => string | undefined;
 };
 
-async function agentFrom(environment: Record<string, string | undefined>): Promise<Agent> {
+/** Throws when the agent cannot start with these settings. */
+function agentSettingsFrom(environment: Record<string, string | undefined>) {
   const refusal = whyAgentCannotStart(environment);
   if (refusal) throw new Error(refusal);
 
@@ -48,23 +51,32 @@ async function agentFrom(environment: Record<string, string | undefined>): Promi
   const { PATH: path, HOME: home } = environment;
   if (!path || !home) throw new Error('PATH and HOME must be set for the agent');
   const apiKey = readApiKey(environment);
-  const codeSettings = codeFrom(environment);
+  const code = codeFrom(environment);
   const commands = commandsFrom({
     configDirectory,
     home,
     credentialsDirectory: environment.CREDENTIALS_DIRECTORY,
-    code: codeSettings,
+    code,
   });
-  if (codeSettings !== undefined && commands === undefined) {
+  if (code !== undefined && commands === undefined) {
     console.warn('GENGAR_CODE_SOCKET is set, but the agent has no commands, so it reads no code.');
   }
-  // Imported here and in `codeToolsFrom`, so development mode never loads the Agent SDK.
+  return { configDirectory, path, home, apiKey, code, commands };
+}
+
+async function createAgent(
+  settings: ReturnType<typeof agentSettingsFrom>,
+  memory: MemoryParts,
+): Promise<Agent> {
+  const { configDirectory, path, home, apiKey, code, commands } = settings;
+  // Imported here, in `codeToolsFrom` and in `loadAgentTools`, so development mode never loads the
+  // Agent SDK.
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   const { ABOUT_TOOL_NAMES, createAboutTools, readRelease } = await import('./about-tools.ts');
   const release = readRelease(join(import.meta.dirname, '../..'));
   const abilities = {
     commands: commands !== undefined,
-    code: commands !== undefined && codeSettings !== undefined,
+    code: commands !== undefined && code !== undefined,
   };
   return {
     // Without a key every message is refused before the model is called.
@@ -75,11 +87,12 @@ async function agentFrom(environment: Record<string, string | undefined>): Promi
       path,
       home,
       commands,
-      code: codeSettings && (await codeToolsFrom(codeSettings)),
+      code: code && (await codeToolsFrom(code)),
       about: {
         server: () => createAboutTools({ release, abilities }),
         toolNames: ABOUT_TOOL_NAMES,
       },
+      memory: await memory.loadAgentTools(),
     }),
     configDirectory,
     whyAgentCannotSend: () => whyAgentCannotSend({ apiKey, configDirectory }),
@@ -107,12 +120,19 @@ const pauseMilliseconds = replyPauseMillisecondsFrom(
   process.env.GENGAR_DEV_REPLY_PAUSE_MILLISECONDS,
   login.mode,
 );
+const meaningSocket = meaningSocketFrom(process.env.GENGAR_MEANING_SOCKET);
 
 // Without pieces of its own the scripted model sends its plain reply.
 const pieces = hasReplySteps ? SCRIPTED_PIECES_WITH_STEPS : undefined;
 
+const agentSettings = login.mode === 'development' ? undefined : agentSettingsFrom(process.env);
+
+const databaseUrl = databaseUrlFrom(process.env.GENGAR_DATABASE_URL);
+const pool = createDatabasePool(databaseUrl);
+const memory = createMemoryParts(pool, meaningSocket);
+
 const agent: Agent =
-  login.mode === 'development'
+  agentSettings === undefined
     ? {
         model: createScriptedModel({
           pieces,
@@ -121,10 +141,7 @@ const agent: Agent =
         }),
         whyAgentCannotSend: () => undefined,
       }
-    : await agentFrom(process.env);
-
-const databaseUrl = databaseUrlFrom(process.env.GENGAR_DATABASE_URL);
-const pool = createDatabasePool(databaseUrl);
+    : await createAgent(agentSettings, memory);
 
 const store = createStore(pool);
 const app = buildApp(login);
@@ -135,6 +152,7 @@ const replies = createReplies({
   model: agent.model,
   commandGateFor: ({ chatId, replyId }) =>
     createCommandGate({ store, chatId, replyId, now: () => new Date() }),
+  memoryNotes: memory.notes,
   onReplyDone: titles.add,
 });
 const explanations = createExplanations({ store, ...agent, credit });
@@ -146,6 +164,8 @@ addChatRoutes(app, {
   explanations,
   sessionFiles,
   whyAgentCannotSend: agent.whyAgentCannotSend,
+  memories: memory.memories,
+  wakeMeaningModel: memory.wakeMeaningModel,
 });
 addPage(app, join(import.meta.dirname, '../../web/dist'));
 
@@ -172,3 +192,6 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 // The tunnel runs on this machine, so nothing else needs to reach the server.
 const address = await app.listen({ host: '127.0.0.1', port: portFrom(process.env.GENGAR_PORT) });
 console.log(`Listening on ${address}`);
+
+// After the start, because many memories take the model minutes. No page waits for them.
+memory.fillMissingVectors();

@@ -8,6 +8,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - In a chat that has read code, a card says that the chat is why a command cannot be always allowed. It said the command itself always asks (#331).
 - A screen reader hears how archiving a chat ended, also when the chat list was closed before the answer (#336).
 - The line of a subagent says when steps under it failed. In a line for many steps, the command you allowed is named as such (#337).
+- Gengar remembers what is worth keeping of what you tell it, from all chats together, and uses it in every chat. The lasting facts became memories. A deleted chat takes its memories along, but the page cannot list them for you yet. Until it can, it does not delete a chat with memories of its own, and says so (#364).
 
 ## 0.1.0 (2026-12-28)
 

@@ -324,6 +324,7 @@ databaseTest(
           expect(await applyMigrations(owner)).toEqual([
             '0014_memories.sql',
             '0015_other_text.sql',
+            '0016_facts_become_memories.sql',
           ]);
           await insertTestMemory(owner);
         } finally {

@@ -1690,28 +1690,6 @@ function change(app: FastifyInstance, method: 'PUT' | 'DELETE', path: string, pa
   return app.inject({ method, url: path, headers: { origin }, payload });
 }
 
-databaseTest('a stored fact reaches a new chat, and no request reads or changes it', async () => {
-  await pool.query("insert into facts (text) values ('Tea, not coffee')");
-  const readFacts = async () => (await pool.query('select * from facts')).rows;
-  const before = await readFacts();
-  const model = createScriptedModel();
-  const { app } = open(model);
-  const answers = [
-    await app.inject('/api/facts'),
-    await post(app, '/api/facts', { text: 'Coffee, not tea' }),
-    await change(app, 'PUT', '/api/facts/1', { text: 'Coffee, not tea' }),
-    await change(app, 'DELETE', '/api/facts/1'),
-  ];
-  expect(answers.map((answer) => answer.statusCode)).toEqual([404, 404, 404, 404]);
-  expect(await readFacts()).toEqual(before);
-
-  const chatId = await createChat(app);
-  await send(app, chatId, 'What do I drink?');
-  expect(model.calls[0]?.text).toContain('- Tea, not coffee\n');
-  const chat = await app.inject(`/api/chats/${chatId}`);
-  expect(chat.json().messages[0].text).toBe('What do I drink?');
-});
-
 function scriptedAnswer(answer: string) {
   const calls: ModelCall[] = [];
   const model: Model = {

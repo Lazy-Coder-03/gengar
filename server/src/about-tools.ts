@@ -68,6 +68,8 @@ export function describeGengar(input: {
     release ? `Running version: ${release.version}` : 'The running version could not be read.',
     `Running commands: ${onOrOff(abilities.commands)}`,
     `Reading code: ${onOrOff(abilities.code)}`,
+    // Every agent has it, so there is no setting to read.
+    'Remembering across chats: on',
     'What is off here cannot be used, whatever a release below says.',
   ].join('\n');
   if (release === undefined) return `${beginning}\n\nThe changelog could not be read.`;

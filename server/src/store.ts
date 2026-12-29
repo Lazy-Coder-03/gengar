@@ -248,8 +248,6 @@ export type Store = {
     newSessionId: string | undefined;
     /** What a new session has to be told: empty for a repeat and in a chat with a session. */
     earlier: EarlierMessage[];
-    /** The lasting facts, oldest first. Empty for a repeat and in a chat with a session. */
-    facts: string[];
     /** In the order they were saved. Empty for a repeat. */
     files: SentFile[];
     isRepeat: boolean;
@@ -379,8 +377,6 @@ export type Store = {
       newSessionId: string | undefined;
       /** What a new session has to be told: empty in a chat with a session. */
       earlier: EarlierMessage[];
-      /** The lasting facts, oldest first. Empty in a chat with a session. */
-      facts: string[];
       command: string;
       /** Without its `description`. */
       input: unknown;
@@ -484,7 +480,6 @@ export function createStore(pool: Pool): Store {
             sessionId,
             newSessionId: undefined,
             earlier: [],
-            facts: [],
             files: [],
             isRepeat: true,
           };
@@ -492,7 +487,7 @@ export function createStore(pool: Pool): Store {
 
         await refuseBusyChat(client, chatId);
         if (refusal !== undefined) throw new PaidCallRefusedError(refusal);
-        const { earlier, facts } = await readNewSessionContext(client, chatId, sessionId);
+        const earlier = await readNewSessionContext(client, chatId, sessionId);
         const userMessage = await client.query(
           `insert into messages (chat_id, role, text, send_id)
            values ($1, 'user', $2, $3) returning id`,
@@ -513,7 +508,6 @@ export function createStore(pool: Pool): Store {
           sessionId,
           newSessionId: await insertNewSession(client, chatId, sessionId),
           earlier,
-          facts,
           files: sentFiles,
           isRepeat: false,
         };
@@ -1080,10 +1074,10 @@ export function createStore(pool: Pool): Store {
            where id = $1`,
           [chatId, rows[0].chat_had_read_code],
         );
-        const { earlier, facts } = await readNewSessionContext(client, chatId, sessionId);
+        const earlier = await readNewSessionContext(client, chatId, sessionId);
         const replyId = await insertReply(client, chatId, { model, effort });
         const newSessionId = await insertNewSession(client, chatId, sessionId);
-        const session = { sessionId, newSessionId, earlier, facts };
+        const session = { sessionId, newSessionId, earlier };
         return { replyId, chatId, model, effort, command, input, ...session };
       });
     },
@@ -1279,17 +1273,9 @@ async function readNewSessionContext(
   client: PoolClient,
   chatId: string,
   sessionId: string | undefined,
-): Promise<{ earlier: EarlierMessage[]; facts: string[] }> {
-  if (sessionId !== undefined) return { earlier: [], facts: [] };
-  const earlier = await readEarlierMessages(client, chatId);
-  const facts = await readFacts(client);
-  return { earlier, facts };
-}
-
-/** The lasting facts, oldest first. */
-async function readFacts(client: PoolClient): Promise<string[]> {
-  const { rows } = await client.query('select text from facts order by id');
-  return rows.map((row) => row.text);
+): Promise<EarlierMessage[]> {
+  if (sessionId !== undefined) return [];
+  return readEarlierMessages(client, chatId);
 }
 
 // Postgres refuses a NUL in any text, and half a character in JSON.
