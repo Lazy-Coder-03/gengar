@@ -355,7 +355,8 @@ test("a forgotten chat's press says nothing", () => {
   expect([...result.current.begunInList]).toEqual(['7']);
 });
 
-test('the ends of moves of other chats are each told once, whatever the line holds', () => {
+/** The moves of two chats whose drawer has closed, while the chat 4 is open. */
+function renderMovesOfClosedDrawer() {
   const chatOf = (id: string, title: string): ChatSummary => ({
     id,
     title,
@@ -392,7 +393,11 @@ test('the ends of moves of other chats are each told once, whatever the line hol
   act(() => result.current.pressInList('6', 'archive'));
   act(() => result.current.takeOverFromList());
   say.mockClear();
+  return { list, say, result, rerender };
+}
 
+test('the ends of moves of other chats are each told once, whatever the line holds', () => {
+  const { list, say, rerender } = renderMovesOfClosedDrawer();
   const failed: Move = { act: 'archive', step: 'failed', failure: { kind: 'no-connection' } };
   rerender({ list: { ...list, moves: { 5: failed, 6: failed } }, words: 'Replying' });
   const sentence = 'Not archived: no connection to the server.';
@@ -404,4 +409,37 @@ test('the ends of moves of other chats are each told once, whatever the line hol
     words: 'Reply finished',
   });
   expect(say.mock.calls.slice(1)).toEqual([['Build a kite: Archived.']]);
+});
+
+test.each<{ act: Move['act']; said: string }>([
+  { act: 'archive', said: 'Archived. Undo is above the message box.' },
+  { act: 'put-back', said: 'Put back.' },
+])('the $act of the open chat is told before the moves that end with it', ({ act: name, said }) => {
+  const { list, say, result, rerender } = renderMovesOfClosedDrawer();
+  act(() => {
+    result.current.press('4', { act: name });
+    const moves = { ...list.moves, 4: { act: name, step: 'asking' as const } };
+    rerender({ list: { ...list, moves }, words: '' });
+  });
+  say.mockClear();
+  const moves: Record<string, Move> = {
+    4: { act: name, step: 'done' },
+    5: { act: 'archive', step: 'done' },
+    6: { act: 'archive', step: 'gone' },
+  };
+  rerender({ list: { ...list, moves }, words: '' });
+  expect(say.mock.calls).toEqual([
+    [`${said} Build a kite: Archived. Paint the shelf: This chat was already deleted.`],
+  ]);
+});
+
+test('the notice stays quiet when the line tells of its archive and of others', () => {
+  const { list, result } = renderMovesOfClosedDrawer();
+  const moves: Record<string, Move> = { 4: { act: 'archive', step: 'done' } };
+  const noticeBeside = (words: string) =>
+    renderHook(() => useArchivedNotice('4', { ...list, moves }, result.current, words, false))
+      .result.current;
+  const archived = 'Archived. Undo is above the message box.';
+  expect(noticeBeside(`${archived} Build a kite: Archived.`)?.isSaidByStatusLine).toBe(true);
+  expect(noticeBeside('Build a kite: Archived.')?.isSaidByStatusLine).toBe(false);
 });

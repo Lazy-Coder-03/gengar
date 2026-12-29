@@ -56,6 +56,7 @@ export function useMovesUnderWay(
     const everyChat = [...chats, ...archivedChats];
     const goingOn = new Map(underWay);
     const outcomes: string[] = [];
+    let wordsOfOpenChat = '';
     for (const [id, pressed] of underWay) {
       const listed = everyChat.find((one) => one.id === id);
       if (moves[id]?.step === 'failed') failedPresses.current.add(pressed);
@@ -72,12 +73,18 @@ export function useMovesUnderWay(
       goingOn.delete(id);
       if (settles) settleMove(id);
       if (id !== chatId || end === 'given-up') continue;
-      const statusLine = { words, say: (said: string) => outcomes.push(said) };
+      const statusLine = {
+        words,
+        say(said: string) {
+          wordsOfOpenChat = said;
+        },
+      };
       const archivedWords = isOtherNoticeShown ? DONE.archive : ARCHIVED_SAID;
       answerOwner(pressed, end, hasFailed, statusLine, archivedWords, archiveEndedAt);
     }
     // In one go, because a second word would replace the first before it is heard.
-    if (outcomes.length > 0) say(outcomes.join(' '));
+    const said = wordsOfAllEnds(wordsOfOpenChat, outcomes);
+    if (said) say(said);
     if (goingOn.size === underWay.size) return;
     // One that was pressed since this drawing stays.
     setUnderWay((now) => {
@@ -135,6 +142,13 @@ export function useMovesUnderWay(
   }, []);
 
   return { underWay, begunInList, press, pressInList, takeOverFromList, forget };
+}
+
+/** The open chat comes first and has no name, so it cannot sound like one of the others. */
+function wordsOfAllEnds(ofOpenChat: string, ofOthers: string[]) {
+  if (ofOthers.length === 0 || ofOpenChat === '') return ofOpenChat || ofOthers.join(' ');
+  const sentence = ofOpenChat.endsWith('.') ? ofOpenChat : `${ofOpenChat}.`;
+  return [sentence, ...ofOthers].join(' ');
 }
 
 /** What the page says of a press that was made in the list. It says each failure once. */
@@ -204,7 +218,7 @@ export function useArchivedNotice(
   const isArchivedByMove = isArchiveDone || hasPutBackFailed;
   const isArchived = chat ? chat.archivedAt !== null : isArchivedByMove;
   // Other words came since the press, and then nothing on the line tells of the archive.
-  const isStatusLineFree = statusWords === '' || statusWords === ARCHIVED_SAID;
+  const isStatusLineFree = statusWords === '' || statusWords.startsWith(ARCHIVED_SAID);
   const pressed = chatId ? underWay.get(chatId) : undefined;
   const pressedLabel = pressed?.pressedLabel;
   const retriedFailure = pressed?.retriedFailure;
