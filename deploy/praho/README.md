@@ -130,6 +130,8 @@ The dry run must list the user, the role and the database as new. The script sto
 
 Pull, then run the same command again. A second run on the same commit changes nothing. The release before the current one is kept, older ones are deleted.
 
+A release takes about 520 MB, most of it the Agent SDK's program. Only what this machine runs is installed: of the meaning model's library, the native code for its system, and not the part for browsers. While a release is built, it needs about 1.2 GB of free disk in `/tmp`.
+
 ## Checks
 
 `bash deploy/praho/test-here.sh` runs on any machine without root, and in the CI job `check`. It checks the units of the code helper and of the meaning model and plays the steps of both scripts for them with stand-ins for the system's commands, in a temp folder: which changes they make and in what order, a run that stops after any change, a code helper or a socket that fails, a database without the right `vector`, and files of the model that are missing, wrong or not to be had. It has no real user, service, login file, database or download.

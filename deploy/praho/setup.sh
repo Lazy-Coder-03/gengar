@@ -220,6 +220,16 @@ read_commit() {
   fi
 }
 
+# In the folder of the build. The library of the meaning model brings a part for browsers, which
+# nothing here loads, and native code for every system.
+leave_out_unused_code() {
+  local native=node_modules/onnxruntime-node/bin/napi-v6 used
+  used=$native/linux/$(as_owner node --print process.arch)
+  [[ -d $used ]] || fail "onnxruntime-node has no code for this machine in $used"
+  as_owner find "$native" -type f -not -path "$used/*" -delete
+  as_owner find node_modules/onnxruntime-web -delete
+}
+
 install_release() {
   local build unfinished
   build=$(mktemp --directory)
@@ -233,6 +243,7 @@ install_release() {
     as_owner npm ci --ignore-scripts --no-audit --no-fund --loglevel error
     as_owner npm run build --silent
     as_owner npm prune --omit=dev --ignore-scripts --no-audit --no-fund --loglevel error
+    leave_out_unused_code
   )
   install --directory --mode 755 "$install_directory/releases"
   # Unpacked under another name first, so a copy that stops halfway is never taken for a release.
