@@ -15,6 +15,8 @@ type ReplacedMemory = MemorySave['replaced'][number];
 type RememberedLineProps = {
   // Nothing until the page has read what the step saved.
   save?: MemorySave;
+  // Until then: whether it was saved before the chat was opened, and not just now.
+  isFromBefore?: boolean;
   // Without it there is no Undo.
   onUndo?(save: MemorySave): void;
   ref?: Ref<HTMLDivElement>;
@@ -25,14 +27,15 @@ type RememberedLineProps = {
  * change to one save does not draw the lines of the others.
  */
 export const RememberedLine = memo(function RememberedLine(props: RememberedLineProps) {
-  const { save, onUndo, ref } = props;
+  const { save, isFromBefore = false, onUndo, ref } = props;
+  const wordsUntilRead = isFromBefore ? 'Loading a memory' : 'Saving a memory';
   return (
     <div ref={ref} className="remembered-line">
       {/* It takes the focus when Undo goes. */}
       <div className="remembered-line-words" tabIndex={-1}>
         {/* Another state is another element, so that its words fade in. */}
         <div key={save?.state ?? 'saving'} className="remembered-line-said">
-          {save ? <Said save={save} /> : <Sentence>Saving a memory</Sentence>}
+          {save ? <Said save={save} /> : <Sentence>{wordsUntilRead}</Sentence>}
         </div>
       </div>
       {save?.canUndo && onUndo && <UndoButton save={save} onUndo={onUndo} />}
@@ -145,7 +148,7 @@ function NotStored({ save }: { save: MemorySave }) {
     );
   }
   if (save.isRepeat && save.leftOut.includes('endsOn')) {
-    return <Sentence>The end date Gengar gave is not in it.</Sentence>;
+    return <Sentence>The memory stays as it was: the new end date was not saved.</Sentence>;
   }
   return null;
 }

@@ -122,6 +122,8 @@ type ReplyStatusProps = {
   endsWithStepLine: boolean;
   // Whether the details of a step are on screen.
   isStepOpen?(stepId: string): boolean;
+  // Whether a remembered line tells of a step.
+  hasRememberedLine?(stepId: string): boolean;
   connectionLost: boolean;
   onNewChat(): void;
   // Puts the message above a failed reply in the box again. Without it there is no button.
@@ -129,9 +131,11 @@ type ReplyStatusProps = {
 };
 
 /** Says what the last step line is about right now. It is as high as the working line. */
-function LiveRow({ message, isStepOpen }: Pick<ReplyStatusProps, 'message' | 'isStepOpen'>) {
-  const { toolCalls } = message;
-  const step = toolCalls.findLast((one) => one.status === 'running' && !isCompaction(one));
+function LiveRow(props: Pick<ReplyStatusProps, 'message' | 'isStepOpen' | 'hasRememberedLine'>) {
+  const { message, isStepOpen, hasRememberedLine } = props;
+  const step = message.toolCalls.findLast(
+    (one) => one.status === 'running' && !isCompaction(one) && !hasRememberedLine?.(one.id),
+  );
   // Under its own open details its subject would look like the first of its result.
   if (!step || isStepOpen?.(step.id)) return <WorkingLine isStill={false} />;
   const { text, isFromAgent } = stepSubject(step);
@@ -152,7 +156,10 @@ export function ReplyStatus(props: ReplyStatusProps) {
   const { status } = message;
 
   if (status === 'running' && endsWithStepLine && !connectionLost) {
-    return <LiveRow message={message} isStepOpen={props.isStepOpen} />;
+    const { isStepOpen, hasRememberedLine } = props;
+    return (
+      <LiveRow message={message} isStepOpen={isStepOpen} hasRememberedLine={hasRememberedLine} />
+    );
   }
   if (status === 'running' || awaitsFirstWord) {
     if (!connectionLost && !awaitsFirstWord && !endsWithStep(message)) return null;

@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
+import { tellHeightChanges } from './message-growth.ts';
 import { MessageList } from './message-list.tsx';
 import { Reply, type ReplyChat } from './reply.tsx';
 import type { StepExplanation } from './step-explanations.ts';
@@ -1515,6 +1516,88 @@ describe('an explanation that arrives while the owner reads', () => {
     resize();
     tapAllow();
     expect(onDecide.mock.calls).toEqual([['allow']]);
+  });
+});
+
+describe('lines that change their height by themselves while the owner reads', () => {
+  function openAndReadAt(top: number, shown: Shown = {}) {
+    contentsHeight = 2000;
+    lastMessageBottom = 1976;
+    openAtEnd(shown);
+    resize();
+    ownerScrollsTo(top);
+  }
+
+  /** Each line by its bottom in the contents and its growth. All are drawn before the list hears. */
+  function linesChange(...lines: [bottom: number, grewBy: number][]) {
+    const top = list().scrollTop;
+    const changes = lines.map(([bottom, grewBy]) => ({ bottomBefore: bottom - top, grewBy }));
+    for (const { grewBy } of changes) {
+      contentsHeight += grewBy;
+      lastMessageBottom += grewBy;
+    }
+    act(() => tellHeightChanges(list().firstElementChild as HTMLElement, changes));
+  }
+
+  function hearOfScrollAndSize() {
+    fireEvent.scroll(list());
+    resize();
+  }
+
+  test.each<[string, [number, number][], number]>([
+    ['one that gets lower', [[600, -100]], 600],
+    ['one that ends at the top of the view', [[700, -100]], 600],
+    ['one that reaches into the view', [[701, -100]], 700],
+    [
+      'several, of which one is in the view',
+      [
+        [200, 50],
+        [600, -120],
+        [800, 90],
+      ],
+      630,
+    ],
+  ])('%s', (_, lines, place) => {
+    openAndReadAt(700);
+    linesChange(...lines);
+    // At once, before anything is painted.
+    expect(list().scrollTop).toBe(place);
+    hearOfScrollAndSize();
+    textArrives();
+    expect(list().scrollTop).toBe(place);
+  });
+
+  test('near the end, where the browser has moved the list up to the new end', () => {
+    openAndReadAt(1500);
+    const top = list().scrollTop;
+    linesChange([300, -200], [500, -250]);
+    expect(list().scrollTop).toBe(top - 450);
+    expect(end() - list().scrollTop).toBe(100);
+    hearOfScrollAndSize();
+    textArrives();
+    expect(list().scrollTop).toBe(top - 450);
+  });
+
+  test('a list at its end stays there and follows on', () => {
+    openAndReadAt(1600);
+    linesChange([300, -100]);
+    expect(list().scrollTop).toBe(end());
+    hearOfScrollAndSize();
+    expect(list().scrollTop).toBe(end());
+    textArrives();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('the kept room stays as high as it was', () => {
+    const kept = () => (list().firstElementChild as HTMLElement).style.minHeight;
+    openAndReadAt(1600, { runs: true });
+    expect(kept()).toBe('2000px');
+    contentsHeight -= 150;
+    lastMessageBottom -= 150;
+    ownerScrollsTo(1580);
+    linesChange([300, -100]);
+    expect(kept()).toBe('1900px');
+    expect(list().scrollTop).toBe(1480);
   });
 });
 

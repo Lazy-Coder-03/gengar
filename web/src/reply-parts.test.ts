@@ -399,7 +399,7 @@ test('a save ends the run of step lines and is never folded', () => {
 test('a step keeps its part from its start to the read of its save', () => {
   const partOf = (status: string, input: Partial<PartsInput>) =>
     replyParts(reply('ab', [remember('5', 1, { status })]), { ...NONE, ...input })[1];
-  const saving = { kind: 'memory', key: 'memory-5', save: undefined };
+  const saving = { kind: 'memory', key: 'memory-5', stepId: '5', save: undefined };
   expect(partOf('running', memories([]))).toEqual(saving);
   expect(partOf('done', memories([], ['5']))).toEqual(saving);
   const stored = save('31', '5');

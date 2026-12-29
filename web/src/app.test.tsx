@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { memorySave } from './memory-saves-test-answers.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
 import type {
   Answer,
@@ -13,6 +14,7 @@ import type {
   ChatSummary,
   Choice,
   Command,
+  MemorySave,
   ReplyStreamListener,
   ShownMessage,
   ToolCall,
@@ -70,6 +72,18 @@ vi.mock('./commands.ts', async (importOriginal) => {
     });
   }
   return original;
+});
+
+const drawnTexts = vi.hoisted(() => [] as string[]);
+
+// Tells which texts of the agent and the owner are drawn, and draws them all the same.
+vi.mock('./shown-characters.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./shown-characters.ts')>();
+  function withCodes(text: string) {
+    drawnTexts.push(text);
+    return original.withCodes(text);
+  }
+  return { ...original, withCodes };
 });
 
 const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
@@ -8023,3 +8037,169 @@ test.each(['its row', 'the bar'])(
     expect(startInQuestion()).toBeUndefined();
   },
 );
+
+// Saves of memories
+
+const WELSH = 'Speaks Welsh';
+
+function save(id: string, changes: Partial<MemorySave> = {}) {
+  return memorySave(id, { replyId: '30', toolCallId: '70', text: WELSH, ...changes });
+}
+
+function rememberStep(id: string, status: string): ToolCall {
+  const name = 'mcp__memory__remember';
+  const input = { inputText: '{}', isInputCut: false, result: null, isResultCut: false };
+  return { id, parentToolCallId: null, name, status, textPosition: 6, ...input };
+}
+
+function rememberingReply(...toolCalls: ToolCall[]) {
+  return message('assistant', 'Noted.', { id: '30', toolCalls });
+}
+
+/** The words of the lines of one kind, in the order they stand. */
+function linesOf(className: 'step-line-words' | 'remembered-line-words') {
+  return Array.from(document.querySelectorAll(`.${className}`), ({ textContent }) => textContent);
+}
+
+/** Each later read of the saves waits until the test answers it. The oldest one is first. */
+function holdSaves() {
+  const answers: ((answer: Answer<MemorySave[]>) => void)[] = [];
+  api.readMemorySaves.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+  return answers;
+}
+
+async function answerWith(
+  answer: ((answer: Answer<MemorySave[]>) => void) | undefined,
+  given: Answer<MemorySave[]>,
+) {
+  if (!answer) throw new Error('No read of the saves waits');
+  answer(given);
+  await settle();
+}
+
+/** A chat whose reply runs, with one step that saves a memory. */
+async function openChatThatSaves() {
+  const running = {
+    ...rememberingReply(rememberStep('70', 'running')),
+    status: 'running' as const,
+  };
+  api.readChat.mockResolvedValue(ok([running]));
+  await openPage('/chats/1');
+  expect(linesOf('remembered-line-words')).toEqual(['Saving a memory']);
+  return holdSaves();
+}
+
+test('a save of an ended reply is loading, and one of a running reply is being saved', async () => {
+  const ended = rememberingReply(rememberStep('70', 'done'));
+  const running = { ...ended, id: '40', toolCalls: [rememberStep('80', 'done')] };
+  api.readChat.mockResolvedValue(ok([ended, { ...running, status: 'running' as const }]));
+  const answers = holdSaves();
+  await openPage('/chats/1');
+  await wait(1_000);
+  expect(linesOf('remembered-line-words')).toEqual(['Loading a memory', 'Saving a memory']);
+
+  // It ended while the chat was open, and the read after its end says so too.
+  api.readChat.mockResolvedValue(ok([ended, running]));
+  act(() => stream('40').onFinished({ status: 'done', saved: true }));
+  await settle();
+  expect(linesOf('remembered-line-words')).toEqual(['Loading a memory', 'Saving a memory']);
+  await answerWith(answers.at(-1), ok([save('31')]));
+  expect(linesOf('remembered-line-words')).toEqual([`Remembered: ${WELSH}`]);
+});
+
+test('no step line before the read of what a step saved', async () => {
+  const answers = await openChatThatSaves();
+  act(() => stream('30').onToolCall(rememberStep('70', 'done')));
+  await settle();
+  expect(linesOf('remembered-line-words')).toEqual(['Saving a memory']);
+  expect(linesOf('step-line-words')).toEqual([]);
+
+  await answerWith(answers.shift(), ok([save('31')]));
+  expect(linesOf('remembered-line-words')).toEqual([`Remembered: ${WELSH}`]);
+  expect(linesOf('step-line-words')).toEqual([]);
+  expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull();
+});
+
+test("a stopped save shows after the reply's end", async () => {
+  const answers = await openChatThatSaves();
+  api.readChat.mockResolvedValue(ok([rememberingReply(rememberStep('70', 'failed'))]));
+  act(() => stream('30').onFinished({ status: 'stopped', saved: true }));
+  await settle();
+  expect(linesOf('remembered-line-words')).toEqual(['Saving a memory']);
+  await answerWith(answers.shift(), ok([save('31')]));
+  expect(linesOf('remembered-line-words')).toEqual([`Remembered: ${WELSH}`]);
+  expect(linesOf('step-line-words')).toEqual([]);
+});
+
+test.each<[string, Answer<MemorySave[]>]>([
+  ['the read has no save of it', ok([])],
+  ['the read fails', noConnection],
+])('a refused save keeps its step line: %s', async (_case, answer) => {
+  const answers = await openChatThatSaves();
+  act(() => stream('30').onToolCall(rememberStep('70', 'failed')));
+  await answerWith(answers.shift(), answer);
+  expect(linesOf('remembered-line-words')).toEqual([]);
+  expect(linesOf('step-line-words')).toHaveLength(1);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('an archived chat shows its saves, and a chat that is gone shows none', async () => {
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  api.readChat.mockResolvedValue(ok([rememberingReply(rememberStep('70', 'done'))]));
+  api.readMemorySaves.mockResolvedValue(ok([save('31', { state: 'gone', canUndo: false })]));
+  await openPage('/chats/4');
+  expect(linesOf('remembered-line-words')).toEqual([`Deleted since: ${WELSH}`]);
+
+  api.readChat.mockResolvedValue(missing);
+  fireEvent(document, new Event('visibilitychange'));
+  await settle();
+  expect(document.querySelector('.messages-missing')?.textContent).toBe('This chat was deleted.');
+  expect(linesOf('remembered-line-words')).toEqual([]);
+});
+
+test('saves that are read after the chat was left show in no other chat', async () => {
+  const answers = await openChatThatSaves();
+  act(() => stream('30').onToolCall(rememberStep('70', 'done')));
+  const [readBeforeLeaving] = answers.splice(0);
+  api.readChat.mockResolvedValue(ok([message('assistant', 'Hello.', { id: '40' })]));
+  await goTo('/chats/2');
+  const [readOfOther] = answers.splice(0);
+  await answerWith(readOfOther, ok([]));
+  // With the reply of the other chat, or it would have no place there in any case.
+  await answerWith(readBeforeLeaving, ok([save('31', { replyId: '40', toolCallId: null })]));
+  expect(shownMessages()).toEqual(['GengarHello.']);
+  expect(linesOf('remembered-line-words')).toEqual([]);
+});
+
+test('a chat opened again shows what the read of this opening found', async () => {
+  const answers = await openChatThatSaves();
+  act(() => stream('30').onToolCall(rememberStep('70', 'done')));
+  const [readBeforeLeaving] = answers.splice(0);
+  await goTo('/chats/2');
+  await answerWith(answers.shift(), ok([]));
+  api.readChat.mockResolvedValue(ok([rememberingReply(rememberStep('70', 'done'))]));
+  await goTo('/chats/1');
+  const undone = save('31', { state: 'undone', canUndo: false });
+  await answerWith(answers.shift(), ok([undone]));
+  // It tells of the time before the undo.
+  await answerWith(readBeforeLeaving, ok([save('31')]));
+  expect(linesOf('remembered-line-words')).toEqual([`Undone: ${WELSH}`]);
+});
+
+test('a word that streams in, and a read that finds the same, draw no line again', async () => {
+  const running = { ...rememberingReply(rememberStep('70', 'done')), status: 'running' as const };
+  api.readChat.mockResolvedValue(ok([running]));
+  api.readMemorySaves.mockImplementation(async () => ok([save('31')]));
+  await openPage('/chats/1');
+  expect(linesOf('remembered-line-words')).toEqual([`Remembered: ${WELSH}`]);
+  drawnTexts.length = 0;
+
+  for (const word of [' And', ' what', ' else?']) act(() => stream('30').onText(word));
+  await settle();
+  const readsBefore = api.readMemorySaves.mock.calls.length;
+  fireEvent(document, new Event('visibilitychange'));
+  await settle();
+  expect(api.readMemorySaves.mock.calls.length).toBe(readsBefore + 1);
+  expect(document.querySelector('article')?.textContent).toContain('And what else?');
+  expect(drawnTexts.filter((text) => text === WELSH)).toEqual([]);
+});

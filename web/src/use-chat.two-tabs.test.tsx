@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createDrafts } from './drafts.ts';
+import { memorySave } from './memory-saves-test-answers.ts';
 import type {
   Answer,
   ChatMessage,
@@ -8,6 +9,7 @@ import type {
   Command,
   Decision,
   Drafts,
+  MemorySave,
   ReplyStreamListener,
   SentFile,
 } from './types.ts';
@@ -54,6 +56,7 @@ type Tab = {
 };
 
 let chats: Map<string, ChatMessage[]>;
+let savesOfServer: MemorySave[] = [];
 // The texts that run without asking.
 let alwaysAllowedTexts = new Set<string>();
 // By id, the files the server has, and those of them that belong to no message.
@@ -78,6 +81,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
   chats = new Map();
+  savesOfServer = [];
   alwaysAllowedTexts = new Set();
   filesOfServer = new Set();
   freeFiles = new Set();
@@ -361,7 +365,7 @@ function createTab(chatId?: string): Tab {
       explainToolCall: () => Promise.reject(new Error('Only an opened step is explained')),
       readChatMemories: () =>
         Promise.reject(new Error('Only the delete question reads the memories')),
-      readMemorySaves: () => Promise.reject(new Error('No test here has a save')),
+      readMemorySaves: async () => ok(savesOfServer),
       undoMemorySave: () => Promise.reject(new Error('No test here has a save')),
       setMemoryPinned: () => Promise.reject(new Error('No test here has a save')),
     },
@@ -2140,4 +2144,28 @@ test('words of a tab closed before its answer are stored once', async () => {
   await answerAll();
   // Only now does the second tab press Send, long after the message was stored.
   await expectStaysUnsent(second);
+});
+
+test('a save undone in one tab shows so in the other once that is looked at', async () => {
+  const remembered = message('assistant', 'Noted.', null);
+  chats.set('7', [{ ...remembered, status: 'done' }]);
+  const save = memorySave('31', { replyId: remembered.id, toolCallId: null });
+  savesOfServer = [save];
+  const tab = createTab('7');
+  await answerAll();
+  expect(tab.now.memories.saves).toEqual([save]);
+
+  // The other tab took it back, which this one was not told of.
+  const undone = memorySave('31', { ...save, state: 'undone', canUndo: false });
+  savesOfServer = [undone];
+  await lookAgain();
+  await answerAll();
+  expect(tab.now.memories.saves).toEqual([undone]);
+
+  // In a window beside it, which this one hears of by its focus alone.
+  savesOfServer = [];
+  act(() => vi.advanceTimersByTime(1_000));
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  await answerAll();
+  expect(tab.now.memories.saves).toEqual([]);
 });

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { ExplanationState } from './explanation-state.ts';
+import { tellHeightChanges } from './message-growth.ts';
 import './explanation.css';
 
 function wordsWithoutText(state: ExplanationState | undefined) {
@@ -16,9 +17,6 @@ function canAskAgain(state: ExplanationState | undefined) {
   return state.kind !== 'refused' || state.canAskAgain;
 }
 
-/** Told by an explanation that got higher, with the pixels as its `detail`. */
-export const EXPLANATION_GREW = 'gengar-explanation-grew';
-
 /** The text comes long after its place was drawn, and the list keeps the place of what is read. */
 function useTellGrowth() {
   const explanationRef = useRef<HTMLDivElement>(null);
@@ -29,11 +27,11 @@ function useTellGrowth() {
     const explanation = explanationRef.current;
     if (!explanation) return;
     const before = size.current;
-    const { width, height } = explanation.getBoundingClientRect();
+    const { width, height, bottom } = explanation.getBoundingClientRect();
     size.current = { width, height };
     const grewBy = height - before.height;
     if (width !== before.width || grewBy <= 0) return;
-    explanation.dispatchEvent(new CustomEvent(EXPLANATION_GREW, { bubbles: true, detail: grewBy }));
+    tellHeightChanges(explanation, [{ bottomBefore: bottom - grewBy, grewBy }]);
   });
   return explanationRef;
 }

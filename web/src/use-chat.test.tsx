@@ -5,13 +5,16 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { isChatGone } from './api.ts';
 import { chatFiguresFrom } from './chat-figures.ts';
 import { createDrafts } from './drafts.ts';
+import { memorySave as save } from './memory-saves-test-answers.ts';
 import type {
   Answer,
+  Api,
   ChatMessage,
   Choice,
   Command,
   Decision,
   Draft,
+  MemorySave,
   ReplyStreamListener,
   SentFile,
   ToolCall,
@@ -85,6 +88,8 @@ function fakeServer() {
     explainCommand: fakeRoute<string>(),
     readToolCall: fakeRoute<WholeToolCall>(),
     explainToolCall: fakeRoute<string>(),
+    // Answers at once, unless a test holds the answers back.
+    readMemorySaves: vi.fn<Api['readMemorySaves']>(async () => ok([])),
   };
 }
 
@@ -149,7 +154,7 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
           explainToolCall: server.explainToolCall.ask,
           readChatMemories: () =>
             Promise.reject(new Error('Only the delete question reads the memories')),
-          readMemorySaves: () => Promise.reject(new Error('No test here has a save')),
+          readMemorySaves: server.readMemorySaves,
           undoMemorySave: () => Promise.reject(new Error('No test here has a save')),
           setMemoryPinned: () => Promise.reject(new Error('No test here has a save')),
         },
@@ -2065,7 +2070,7 @@ test('what the page does at an ended login is taken from its last drawing', asyn
           readToolCall: server.readToolCall.ask,
           explainToolCall: server.explainToolCall.ask,
           readChatMemories: vi.fn(),
-          readMemorySaves: vi.fn(),
+          readMemorySaves: server.readMemorySaves,
           undoMemorySave: vi.fn(),
           setMemoryPinned: vi.fn(),
         },
@@ -6503,6 +6508,8 @@ test('a first message found arrived by a read tells of the made chat once', asyn
   expect(chat.onNewChatMade).not.toHaveBeenCalled();
   await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', '', 'done')]));
   expect(chat.onNewChatMade).toHaveBeenCalledExactlyOnceWith('9');
+  // Its reply ended while the chat was open.
+  expect(chat.now.memories.endedAtOpening).toBeUndefined();
 });
 
 test('a first message found arrived after the owner left tells of the made chat', async () => {
@@ -8191,4 +8198,294 @@ test('a look leaves the draft of another tab alone that holds no file that arriv
   createDrafts().write('7', { text: 'Leeks?' });
   await server.readChat.answer(ok(arrivedWithFive));
   expect(createDrafts().read('7')).toEqual({ text: 'Leeks?' });
+});
+
+// Saves of memories
+
+function rememberStep(id: string, status: string): ToolCall {
+  return { ...step(id, status), name: 'mcp__memory__remember' };
+}
+
+/** From now on each read of the saves waits until the test answers it. */
+function holdSaves() {
+  const route = fakeRoute<MemorySave[]>();
+  server.readMemorySaves.mockReset();
+  server.readMemorySaves.mockImplementation(route.ask);
+  return route;
+}
+
+function shownSaves(chat: ReturnType<typeof openChat>) {
+  return chat.now.memories.saves.map(({ id, state }) => `${id} ${state}`);
+}
+
+function awaitedSteps(chat: ReturnType<typeof openChat>) {
+  return [...chat.now.memories.unreadStepIds];
+}
+
+/** A loaded chat whose reply runs with these steps, and whose reads of the saves then wait. */
+async function openRemembering(...toolCalls: ToolCall[]) {
+  const chat = await openLoaded('7', [{ ...reply('2', 'Yes.', 'running'), toolCalls }]);
+  return { chat, saves: holdSaves() };
+}
+
+test('a chat shows once both its messages and its saves are there', async () => {
+  const saves = holdSaves();
+  const chat = openChat('7');
+  expect(saves.ask).toHaveBeenCalledExactlyOnceWith('7');
+  await server.readChat.answer(ok([reply('2', 'Yes.', 'done')]));
+  expect(chat.now).toMatchObject({ state: 'loading', messages: [] });
+  await saves.answer(ok([save('31')]));
+  expect(chat.now.state).toBe('loaded');
+  expect(shown(chat)).toEqual(['Yes.']);
+  expect(shownSaves(chat)).toEqual(['31 current']);
+});
+
+test('a chat whose saves did not load shows without them, and the next look reads them', async () => {
+  server.readMemorySaves.mockResolvedValueOnce(noConnection);
+  const toolCalls = [rememberStep('4', 'done')];
+  const chat = await openLoaded('7', [{ ...reply('2', 'Yes.', 'done'), toolCalls }]);
+  expect(chat.now).toMatchObject({ state: 'loaded', notice: undefined });
+  expect(shownSaves(chat)).toEqual([]);
+  expect(awaitedSteps(chat)).toEqual([]);
+
+  server.readMemorySaves.mockResolvedValueOnce(ok([save('31')]));
+  await hideAndShowPage();
+  expect(shownSaves(chat)).toEqual(['31 current']);
+  expect(server.readMemorySaves).toHaveBeenCalledTimes(2);
+  await server.readChat.answer(ok([{ ...reply('2', 'Yes.', 'done'), toolCalls }]));
+});
+
+test('saves that take long keep a chat back for 1 second, and a second try brings them', async () => {
+  const saves = holdSaves();
+  const chat = openChat('7');
+  // The opening has a read of its own.
+  await press(() => window.dispatchEvent(new Event('focus')));
+  const old = { ...reply('1', 'No.', 'done'), toolCalls: [rememberStep('3', 'done')] };
+  const last = { ...reply('2', 'Yes.', 'done'), toolCalls: [rememberStep('4', 'done')] };
+  await wait(5_000);
+  await server.readChat.answer(ok([old, last]));
+  await wait(999);
+  expect(chat.now.state).toBe('loading');
+  await wait(1);
+  expect(shown(chat)).toEqual(['No.', 'Yes.']);
+  expect(awaitedSteps(chat)).toEqual(['3', '4']);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+
+  // They have their step lines until the second try.
+  await saves.answer(noConnection);
+  expect(awaitedSteps(chat)).toEqual([]);
+  expect(saves.ask).toHaveBeenCalledTimes(1);
+  await wait(3_000);
+  await saves.answer(ok([save('31')]));
+  expect(shownSaves(chat)).toEqual(['31 current']);
+});
+
+test('a look during the wait for the saves reads the chat anew once it shows', async () => {
+  holdSaves();
+  const chat = openChat('7');
+  await server.readChat.answer(ok([reply('2', 'Yes.', 'done')]));
+  await wait(600);
+  // It neither drops the messages nor starts the wait anew.
+  await hideAndShowPage();
+  await wait(399);
+  expect(chat.now.state).toBe('loading');
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+  await wait(1);
+  expect(shown(chat)).toEqual(['Yes.']);
+  await server.readChat.answer(ok([reply('2', 'Yes.', 'done'), reply('4', 'No.', 'done')]));
+  expect(shown(chat)).toEqual(['Yes.', 'No.']);
+  expect(server.readChat.waiting).toHaveLength(0);
+});
+
+test('an opening that fails says so without its saves', async () => {
+  holdSaves();
+  const chat = openChat('7');
+  await server.readChat.answer(noConnection);
+  expect(chat.now.state).toBe('failed');
+});
+
+test('a loaded chat shows new messages without waiting for its saves', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Yes.', 'done')]);
+  holdSaves();
+  await chat.readAgain();
+  await server.readChat.answer(ok([reply('2', 'Yes.', 'done'), reply('4', 'No.', 'done')]));
+  expect(shown(chat)).toEqual(['Yes.', 'No.']);
+});
+
+test('the focus of the window reads the saves alone, and once with a tab shown again', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Yes.', 'done')]);
+  const focusWindow = () => press(() => window.dispatchEvent(new Event('focus')));
+  server.readMemorySaves.mockResolvedValue(ok([save('31', { state: 'undone' })]));
+  await focusWindow();
+  expect(shownSaves(chat)).toEqual(['31 undone']);
+  expect(server.readMemorySaves).toHaveBeenCalledTimes(2);
+  expect(server.readChat.ask).toHaveBeenCalledTimes(1);
+
+  await hideAndShowPage();
+  await focusWindow();
+  expect(server.readMemorySaves).toHaveBeenCalledTimes(3);
+  await wait(1_000);
+  await focusWindow();
+  expect(server.readMemorySaves).toHaveBeenCalledTimes(4);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  await focusWindow();
+  visibility.mockRestore();
+  chat.unmount();
+  await focusWindow();
+  expect(server.readMemorySaves).toHaveBeenCalledTimes(4);
+});
+
+test('each remember step that ends asks for the saves, answers in reverse order', async () => {
+  const { chat, saves } = await openRemembering(rememberStep('4', 'running'));
+  emit((listener) => listener.onToolCall(step('9', 'done')));
+  emit((listener) => listener.onToolCall(rememberStep('5', 'running')));
+  expect(saves.ask).not.toHaveBeenCalled();
+  emit((listener) => listener.onToolCall(rememberStep('4', 'done')));
+  emit((listener) => listener.onToolCall(rememberStep('5', 'failed')));
+  expect(saves.ask.mock.calls).toEqual([['7'], ['7']]);
+  expect(awaitedSteps(chat)).toEqual(['4', '5']);
+
+  const [answerFirst, answerSecond] = saves.waiting.splice(0);
+  await act(async () => answerSecond?.(ok([save('31'), save('32', { toolCallId: '5' })])));
+  expect(shownSaves(chat)).toEqual(['31 current', '32 current']);
+  expect(awaitedSteps(chat)).toEqual([]);
+  await act(async () => answerFirst?.(ok([save('31')])));
+  expect(shownSaves(chat)).toEqual(['31 current', '32 current']);
+});
+
+test('the saves are read with the read after the end, and a step cut off waits for them', async () => {
+  const { chat, saves } = await openRemembering(rememberStep('4', 'running'));
+  emit((listener) => listener.onFinished({ status: 'failed', saved: true }));
+  expect(chat.now.messages[0]?.toolCalls[0]?.status).toBe('interrupted');
+  expect(awaitedSteps(chat)).toEqual(['4']);
+  expect(saves.ask).toHaveBeenCalledTimes(1);
+  expect(server.readChat.waiting).toHaveLength(1);
+  await saves.answer(ok([save('31')]));
+  expect(shownSaves(chat)).toEqual(['31 current']);
+  expect(awaitedSteps(chat)).toEqual([]);
+  await server.readChat.answer(noConnection);
+  expect(shownSaves(chat)).toEqual(['31 current']);
+});
+
+test('after a stop elsewhere the saves are read at once, before the chat is', async () => {
+  const { chat, saves } = await openRemembering(rememberStep('4', 'running'));
+  emit((listener) => listener.onFinished({ status: 'stopped', saved: true }));
+  expect(server.readChat.waiting).toHaveLength(0);
+  await saves.answer(ok([save('31')]));
+  expect(shownSaves(chat)).toEqual(['31 current']);
+  // A look before the read of the chat asks for the saves alone.
+  await hideAndShowPage();
+  expect(saves.ask).toHaveBeenCalledTimes(2);
+  expect(server.readChat.waiting).toHaveLength(0);
+});
+
+test('a reply that ends a second time leaves no step waiting', async () => {
+  const { chat, saves } = await openRemembering();
+  emit((listener) => listener.onFinished({ status: 'failed', saved: false }));
+  await saves.answer(ok([]));
+  const toolCalls = [rememberStep('4', 'running')];
+  await server.readChat.answer(ok([{ ...reply('2', 'Yes.', 'running'), toolCalls }]));
+  emit((listener) => listener.onFinished({ status: 'failed', saved: true }));
+  expect(awaitedSteps(chat)).toEqual(['4']);
+  await saves.answer(ok([save('31')]));
+  expect(shownSaves(chat)).toEqual(['31 current']);
+  expect(awaitedSteps(chat)).toEqual([]);
+});
+
+test('a step that a read of the chat shows as ended waits for a read of its own', async () => {
+  const { chat, saves } = await openRemembering(rememberStep('4', 'running'));
+  await chat.readAgain();
+  // Sent with the read of the chat, so it may tell of the time before the save.
+  await saves.answer(ok([]));
+  const toolCalls = [rememberStep('4', 'done')];
+  await server.readChat.answer(ok([{ ...reply('2', 'Yes.', 'done'), toolCalls }]));
+  expect(awaitedSteps(chat)).toEqual(['4']);
+  await saves.answer(ok([save('31')]));
+  expect(shownSaves(chat)).toEqual(['31 current']);
+  expect(saves.ask).toHaveBeenCalledTimes(2);
+});
+
+test.each(['running', 'done'] as const)(
+  'at the opening only the last reply, here %s, has steps to read once more',
+  async (status) => {
+    const saves = holdSaves();
+    const chat = openChat('7');
+    const last = { ...reply('2', '', status), toolCalls: [rememberStep('4', 'failed')] };
+    const before = { ...reply('1', 'No.', 'done'), toolCalls: [rememberStep('3', 'failed')] };
+    await saves.answer(ok([]));
+    await server.readChat.answer(ok([before, last]));
+    expect(chat.now.state).toBe('loaded');
+    expect(awaitedSteps(chat)).toEqual(['4']);
+    await saves.answer(ok([]));
+    expect(awaitedSteps(chat)).toEqual([]);
+    expect(saves.ask).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('a refused save is read once more only once while the stream is lost', async () => {
+  const chat = await openLoaded('7', [
+    { ...reply('2', 'Yes.', 'running'), toolCalls: [rememberStep('4', 'running')] },
+  ]);
+  emit((listener) => listener.onConnection(false));
+  const now = [{ ...reply('2', 'Yes.', 'running'), toolCalls: [rememberStep('4', 'failed')] }];
+  const readsBefore = server.readMemorySaves.mock.calls.length;
+  await server.readChat.answer(ok(now));
+  expect(server.readMemorySaves).toHaveBeenCalledTimes(readsBefore + 1);
+  await wait(3_000);
+  await server.readChat.answer(ok(now));
+  await wait(3_000);
+  await server.readChat.answer(ok(now));
+  expect(server.readMemorySaves).toHaveBeenCalledTimes(readsBefore + 3);
+  expect(awaitedSteps(chat)).toEqual([]);
+});
+
+test('a step whose save came with the opening is not read once more', async () => {
+  server.readMemorySaves.mockResolvedValue(ok([save('31')]));
+  const toolCalls = [rememberStep('4', 'done')];
+  const chat = await openLoaded('7', [{ ...reply('2', 'Yes.', 'running'), toolCalls }]);
+  expect(shownSaves(chat)).toEqual(['31 current']);
+  expect(server.readMemorySaves).toHaveBeenCalledTimes(1);
+});
+
+test('a look reads the saves also while a message is on its way', async () => {
+  const chat = await openLoaded('7', [reply('2', 'Yes.', 'done')]);
+  chat.type('Leeks?');
+  await chat.send();
+  server.readMemorySaves.mockResolvedValue(ok([save('31', { state: 'undone' })]));
+  await hideAndShowPage();
+  expect(shownSaves(chat)).toEqual(['31 undone']);
+  expect(server.readChat.waiting).toHaveLength(0);
+  await server.sendMessage.answer(ok('9'));
+  await server.readChat.answer(noConnection);
+});
+
+test('coming back to a chat whose message is on its way shows its saves and reads them', async () => {
+  server.readMemorySaves.mockResolvedValue(ok([save('31')]));
+  const chat = await openLoaded('7', [reply('2', 'Yes.', 'done')]);
+  chat.type('Leeks?');
+  await chat.send();
+  const saves = holdSaves();
+  await hideAndShowPage();
+  chat.goTo('8');
+  // For the chat that was left.
+  await saves.answer(ok([save('32')]));
+  await server.readChat.answer(ok([]));
+  await saves.answer(ok([]));
+  chat.goTo('7');
+  expect(shownSaves(chat)).toEqual(['31 current']);
+  await saves.answer(ok([save('31', { state: 'undone' })]));
+  expect(shownSaves(chat)).toEqual(['31 undone']);
+  await server.sendMessage.answer(ok('9'));
+});
+
+test('a chat that is gone takes no late answer', async () => {
+  server.readMemorySaves.mockResolvedValue(ok([save('30')]));
+  const { chat, saves } = await openRemembering();
+  expect(shownSaves(chat)).toEqual(['30 current']);
+  await chat.readAgain();
+  await server.readChat.answer(refused(404, 'This chat does not exist'));
+  expect(chat.now.state).toBe('deleted');
+  expect(shownSaves(chat)).toEqual([]);
+  await saves.answer(ok([save('31')]));
+  expect(shownSaves(chat)).toEqual([]);
 });
