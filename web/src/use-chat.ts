@@ -16,8 +16,9 @@ import { createExplanationLine, type ExplanationLine } from './explanation-line.
 import {
   createMemorySaves,
   endedRememberSteps,
+  joinSentences,
   NO_MEMORIES,
-  type SentUndos,
+  type SentMemoryPresses,
 } from './memory-saves.ts';
 import { isSameChoice } from './model-choice.ts';
 import { isCompaction, type ReadMemories } from './reply-parts.ts';
@@ -147,7 +148,8 @@ type ChatOptions = {
   // A model may have read the chat for a message of this page: it was accepted, or its answer was
   // lost. The key is the chat's id, or 'new'. Also told once the owner is at another chat.
   onChoiceSpent?(chatKey: string, choice: Choice): void;
-  // What a press on Undo has brought, for the status line while this chat is open.
+  // What a press on the line of a save has brought, or what was saved, for the status line while
+  // this chat is open.
   sayIn?(chatKey: string, words: string): void;
 };
 
@@ -186,7 +188,7 @@ type KeptOutsideVisits = {
   sentDecisions: SentDecisions;
   lostDecisions: LostDecisions;
   lostActs: LostActs;
-  sentUndos: SentUndos;
+  sentMemoryPresses: SentMemoryPresses;
   explanationLine: ExplanationLine;
   stepExplanations: StepExplanations;
   filePlaces: FilePlaces;
@@ -256,7 +258,10 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   const [sentDecisions] = useState<SentDecisions>(() => new Map());
   const [lostDecisions] = useState<LostDecisions>(() => new Map());
   const [lostActs] = useState<LostActs>(() => new Map());
-  const [sentUndos] = useState<SentUndos>(() => new Map());
+  const [sentMemoryPresses] = useState<SentMemoryPresses>(() => ({
+    undos: new Set(),
+    pins: new Set(),
+  }));
   const [explanationLine] = useState(() =>
     createExplanationLine((commandId) => latestOptions.current.api.explainCommand(commandId)),
   );
@@ -271,7 +276,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     sentDecisions,
     lostDecisions,
     lostActs,
-    sentUndos,
+    sentMemoryPresses,
     explanationLine,
     stepExplanations,
   };
@@ -343,6 +348,8 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     askStepExplanation: visit.askStepExplanation,
     readStep: visit.readStep,
     undoSave: visit.undoSave,
+    setPinned: visit.setPinned,
+    setCovered: visit.setCovered,
   };
 }
 
@@ -357,7 +364,7 @@ function createChatVisit(
   countSent: () => void,
   kept: KeptOutsideVisits,
 ) {
-  const { sentDecisions, lostDecisions, lostActs, sentUndos } = kept;
+  const { sentDecisions, lostDecisions, lostActs, sentMemoryPresses } = kept;
   const { explanationLine, stepExplanations, filePlaces, goneChats } = kept;
   const { api, drafts, uploads } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
@@ -446,12 +453,27 @@ function createChatVisit(
   const stepIdsReadAgain = new Set<string>();
   // The last reply whose end was followed by a read of the chat.
   let replyIdReadAtEnd: string | undefined;
-  const memorySaves = createMemorySaves(api, sentUndos, {
-    showMemories: (memories) => change({ memories }),
-    say: (words) => latestOptions.current.sayIn?.(chatKey, words),
-    tellLoginEnded: () => latestOptions.current.onLoginEnded(),
-    readChatAgain: () => readAgain(),
-  });
+  // Behind a drawer or a dialog nothing that the page says is heard.
+  let isCovered = false;
+  // Its answer is told in one line with what was saved.
+  let isReadingChat = false;
+  // What is said again after the saves while this announcement stands: an end that was not heard,
+  // or that a command waits.
+  let afterNews: { announcement: string; words: string } | undefined;
+  // The end of a reply with its saves, as a read has just told it, before its other news.
+  let endWithSaves: string[] = [];
+  const memorySaves = createMemorySaves(
+    api,
+    sentMemoryPresses,
+    {
+      showMemories: (memories) => change({ memories }),
+      say: (words) => latestOptions.current.sayIn?.(chatKey, words),
+      tellLoginEnded: () => latestOptions.current.onLoginEnded(),
+      readChatAgain: () => readAgain(),
+      tellNews,
+    },
+    openedChatId === undefined,
+  );
   noteTried();
   waitForSentDecisions();
 
@@ -544,7 +566,7 @@ function createChatVisit(
     setLookAgain();
     letExplanationsGo = explanationLine.follow(handleExplanation);
     letStepExplanationsGo = stepExplanations.follow(handleStepExplanation);
-    if (chatId !== undefined && !isGone(screen)) memorySaves.waitForSentUndos(chatId);
+    if (chatId !== undefined && !isGone(screen)) memorySaves.waitForSentPresses(chatId);
     // The answer to a message on its way tells more than a load would.
     if (screen.phase !== 'sending') {
       load();
@@ -590,6 +612,7 @@ function createChatVisit(
     if (chatId === undefined || isGone(screen)) return;
     const thisLoad = loadNumber;
     const loadedChatId = chatId;
+    isReadingChat = true;
     const savesRead = readMemorySaves();
     const answer = await api.readChat(loadedChatId);
     // Also when it comes late or after the owner left: a chat that was deleted never comes back.
@@ -603,6 +626,7 @@ function createChatVisit(
     const openingSaves = isOpening ? await savesInTime(savesRead) : undefined;
     if (thisLoad !== loadNumber) return;
     endSavesWait();
+    isReadingChat = false;
     if (answer.ok) {
       const isOutdated = hasLookedInWait;
       showLoaded(loadedChatId, answer.value, openingSaves);
@@ -622,6 +646,36 @@ function createChatVisit(
     if (isOnScreen && chatId !== undefined && !isGone(screen)) memorySaves.undo(chatId, save);
   }
 
+  function setPinned(save: MemorySave, isPinned: boolean) {
+    if (!isOnScreen || chatId === undefined || isGone(screen)) return;
+    memorySaves.setPinned(chatId, save, isPinned);
+  }
+
+  /** The words for the end of a reply, after those for what it saved. */
+  function tellEnd(replyId: string, end: string): string {
+    memorySaves.noteReplyEnded(replyId);
+    afterNews = isCovered ? { announcement: end, words: end } : undefined;
+    return isCovered ? end : joinSentences([memorySaves.takeNews(), end]);
+  }
+
+  function tellNews(wordsBefore: string[] = []): boolean {
+    if (isCovered || isReadingChat) return false;
+    const news = memorySaves.takeNews();
+    if (news === '') return false;
+    change({ announcement: joinSentences([...wordsBefore, news, wordsThatStand()]) });
+    return true;
+  }
+
+  function wordsThatStand(): string {
+    return afterNews?.announcement === screen.announcement ? afterNews.words : '';
+  }
+
+  /** What was saved behind a drawer or a dialog is told once that has closed. */
+  function setCovered(isCoveredNow: boolean) {
+    isCovered = isCoveredNow;
+    tellNews();
+  }
+
   function savesInTime(savesRead: Promise<boolean>) {
     return new Promise<OpeningSaves>((resolve) => {
       savesWaitTimer = setTimeout(resolve, SAVES_WAIT_MILLISECONDS, 'late');
@@ -639,6 +693,7 @@ function createChatVisit(
     endSavesWait();
     hasLookedInWait = false;
     isLoadAfterStopDue = false;
+    isReadingChat = false;
     loadNumber += 1;
   }
 
@@ -716,6 +771,7 @@ function createChatVisit(
   }
 
   function handleNotLoaded(failure: Failure) {
+    tellNews();
     if (screen.state === 'loading') change({ state: 'failed' });
     giveUpCommandRead();
     showDecisionsUnknown();
@@ -874,6 +930,10 @@ function createChatVisit(
       forgetStored(loadedChatId, arrived);
       moveDraftToMadeChat(loadedChatId);
     }
+    // A reply that is gone from its chat has nothing to tell.
+    const plainEnd = endAnnouncement(followed?.status, followed);
+    const end = followed ? tellEnd(followed.id, plainEnd) : plainEnd;
+    if (end !== plainEnd) endWithSaves = [end];
     change({
       state: 'loaded',
       messages: shownMessages(messages, screen.messages),
@@ -881,9 +941,7 @@ function createChatVisit(
       text: draft.text,
       phase: 'idle',
       notice: hasLastArrived || (hasDraftShrunk && holdsNothing(draft)) ? undefined : noticeLeft,
-      announcement: wasFollowing
-        ? endAnnouncement(followed?.status, followed)
-        : screen.announcement,
+      announcement: wasFollowing ? end : screen.announcement,
       commandRead: 'none',
     });
     const running = messages.find(({ status }) => status === 'running');
@@ -942,7 +1000,7 @@ function createChatVisit(
       onToolCall(toolCall) {
         const endedStepIds = endedRememberSteps([toolCall]);
         // First, so that the step has no step line in between.
-        memorySaves.awaitSteps(endedStepIds);
+        memorySaves.noteStepsEnded(endedStepIds);
         changeReply(replyId, (reply) => ({
           ...reply,
           toolCalls: withToolCall(reply.toolCalls, toolCall),
@@ -982,7 +1040,7 @@ function createChatVisit(
     stopFollowing();
     const ended = screen.messages.find(({ id }) => id === replyId);
     const running = ended?.toolCalls.filter(({ status }) => status === 'running') ?? [];
-    memorySaves.awaitSteps(endedRememberSteps(running.map(cutOffIfRunning)));
+    memorySaves.noteStepsEnded(endedRememberSteps(running.map(cutOffIfRunning)));
     changeReply(replyId, (reply) => ({
       ...reply,
       status: saved ? status : 'end-not-saved',
@@ -993,7 +1051,7 @@ function createChatVisit(
       phase: 'idle',
       connectionLost: false,
       notice: withoutReplyNotice(),
-      announcement: endAnnouncement(status, ended),
+      announcement: tellEnd(replyId, endAnnouncement(status, ended)),
     });
     // No event tells what the reply cost, or whether it used an allowed command. Once for each reply:
     // one whose end was not saved is followed again by the read, and ends again.
@@ -1318,14 +1376,17 @@ function createChatVisit(
 
   /** Only for a read that was asked for after the answers to the decisions, and to an act. */
   function handleActsRead(messages: ChatMessage[]) {
-    const news = [
-      ...settleLostAct(messages),
-      ...settleDecisions(messages),
-      ...newWaitingCommands(),
-    ];
+    const actsNews = [...settleLostAct(messages), ...settleDecisions(messages)];
+    const waiting = newWaitingCommands();
+    const saved = isCovered ? '' : memorySaves.takeNews();
+    const last = saved !== '' && waiting.length === 0 ? [wordsThatStand()] : waiting;
+    const news = [...endWithSaves, saved, ...actsNews, ...last].filter((words) => words !== '');
+    endWithSaves = [];
     showToLine();
     // One line holds all that a read shows, because a second one would replace the first unheard.
-    if (news.length > 0) change({ announcement: news.join('. ') });
+    if (news.length === 0) return;
+    change({ announcement: joinSentences(news) });
+    afterNews = { announcement: screen.announcement, words: waiting.join('') };
   }
 
   /** Ends what the read decides, and gives the words for the owner's own decisions it shows. */
@@ -2301,6 +2362,8 @@ function createChatVisit(
     askStepExplanation,
     readStep,
     undoSave,
+    setPinned,
+    setCovered,
   };
 }
 

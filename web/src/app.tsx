@@ -313,6 +313,9 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   const isCovered = isDrawerOpen || isDialogOpen;
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
   const statusLine = useStatusLine(chat.chatKey, announcement);
+  const { setCovered } = chat;
+  // In an effect, because a drawer or dialog closes in one of its own, which runs before this.
+  useEffect(() => setCovered(isCovered), [isCovered, setCovered]);
   useSaidByCommandList(commandList.said, statusLine);
   useSaidOnceFilesAreThere(chat, statusLine);
   const goesAgainNotice = useGoesAgainNotice(
@@ -796,13 +799,17 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   });
 
   const linesChangedAt = useRef(Number.NEGATIVE_INFINITY);
-  const { onUndo } = useSteady({
+  const { onUndo, onAnswerPin } = useSteady({
     onUndo(save: MemorySave) {
       hideNotice();
       chat.undoSave(save);
     },
+    onAnswerPin(save: MemorySave, isPinned: boolean) {
+      hideNotice();
+      chat.setPinned(save, isPinned);
+    },
   });
-  const memories = { ...chat.memories, onUndo, linesChangedAt };
+  const memories = { ...chat.memories, onUndo, onAnswerPin, linesChangedAt };
 
   const stepExplaining: StepExplaining = {
     ...chat,
