@@ -43,7 +43,7 @@ export const checkNewMemory: NewMemoryCheck = async (client, input, origin) => {
     if (input.searchWords !== '' && searchWords === '') leftOut.push('searchWords');
     return { text, subjects, searchWords, sourceMessageId: source.id, leftOut };
   }
-  return ownersMessageOnly(input, subjects, source);
+  return ownersMessageOnly(client, input, origin, subjects, source);
 };
 
 type Source = { id: string; text: string };
@@ -52,7 +52,13 @@ type Source = { id: string; text: string };
  * The memory without a word, an order or a negation of the agent. It holds the whole message, since
  * a part of one can say the opposite.
  */
-function ownersMessageOnly(input: NewMemory, cleanedSubjects: string[], source: Source) {
+async function ownersMessageOnly(
+  client: PoolClient,
+  input: NewMemory,
+  origin: Origin,
+  cleanedSubjects: string[],
+  source: Source,
+): ReturnType<NewMemoryCheck> {
   const text = messageAsMemory(source.text);
   if (typeof text !== 'string') return text;
   const message = comparable(source.text);
@@ -66,10 +72,24 @@ function ownersMessageOnly(input: NewMemory, cleanedSubjects: string[], source: 
       'this chat holds text that is not from the owner, so a memory can replace only one other here.',
     );
   }
+  if (replaced.length === 1 && !(await isAnswered(client, source.id, origin))) {
+    return refusal(
+      'not_owner_words',
+      'this chat holds text that is not from the owner, so only the message you are answering can replace a memory here. Save it without replacing one.',
+    );
+  }
   if (replaced.length === 1 && contentWords(source.text).size < FEWEST_WORDS_TO_REPLACE) {
     return refusal(
       'not_owner_words',
-      'this message of the owner says too little to replace a memory. Quote one that says what changed.',
+      'this message of the owner says too little to replace a memory. Ask the owner to say what changed.',
+    );
+  }
+
+  const [replacedId] = replaced;
+  if (replacedId !== undefined && (await wouldReplaceAgain(client, source.id, text, replacedId))) {
+    return refusal(
+      'not_owner_words',
+      'this chat holds text that is not from the owner, so one message of the owner can replace only one memory here, and this one already did. Save it without replacing one.',
     );
   }
 
@@ -80,6 +100,50 @@ function ownersMessageOnly(input: NewMemory, cleanedSubjects: string[], source: 
   if ((input.links ?? []).length > 0) leftOut.push('links');
   if (input.suggestPin === true) leftOut.push('suggestPin');
   return { text, subjects, searchWords: '', sourceMessageId: source.id, leftOut };
+}
+
+/**
+ * Whether the running reply answers this message. Older messages may not replace a memory: text from
+ * a file or a repo could else make the agent replace one behind each message of a long chat.
+ */
+async function isAnswered(
+  client: PoolClient,
+  messageId: string,
+  { chatId, replyId }: Origin,
+): Promise<boolean> {
+  const { rows } = await client.query<{ id: string }>(
+    `select id from messages where chat_id = $1 and role = 'user' and id < $2
+     order by id desc limit 1`,
+    [chatId, replyId],
+  );
+  return rows[0]?.id === messageId;
+}
+
+/**
+ * Without this limit, text from a file or a repo could make the agent replace one memory after
+ * another behind the same harmless message. The memory that holds the message itself may be named,
+ * since a save leaves it as it is. The lock on the chat lets a second save of the message look only
+ * after the first has ended.
+ */
+async function wouldReplaceAgain(
+  client: PoolClient,
+  messageId: string,
+  text: string,
+  replacedId: string,
+): Promise<boolean> {
+  const { rows } = await client.query<{ hasReplaced: boolean }>(
+    `select exists (
+       select from memory_sources join memories on memories.replaced_by = memory_sources.memory_id
+       where memory_sources.message_id = $1
+     ) as "hasReplaced"`,
+    [messageId],
+  );
+  if (!rows[0]?.hasReplaced) return false;
+  const known = await client.query<{ id: string }>(
+    'select id from memories where text = $1 and replaced_at is null',
+    [text],
+  );
+  return known.rows[0]?.id !== replacedId;
 }
 
 /** Never cut off, because the end of a text can turn what it says. */

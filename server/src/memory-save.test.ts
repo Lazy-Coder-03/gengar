@@ -10,7 +10,7 @@ import type {
   ReplaceInside,
 } from './memory.ts';
 import { checkNewMemory } from './memory-origin.ts';
-import { createMemorySaving } from './memory-save.ts';
+import { createMemorySaving, lockText } from './memory-save.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
@@ -92,6 +92,22 @@ function savingWith(
     replaceInside: async () => undefined,
     ...parts,
   });
+}
+
+/** Replaces as the real one does, without a pin or links to hand on. */
+const markReplaced: ReplaceInside = async (client, replacementId, replaces, now) => {
+  await client.query(
+    'update memories set replaced_at = $3, replaced_by = $1 where id = any($2::bigint[])',
+    [replacementId, replaces, now],
+  );
+  return undefined;
+};
+
+async function currentTexts(): Promise<string[]> {
+  const { rows } = await pool.query(
+    'select text from memories where replaced_at is null order by id',
+  );
+  return rows.map(({ text }) => text);
 }
 
 type Outcome = Awaited<ReturnType<ReturnType<typeof savingWith>['save']>>;
@@ -300,6 +316,7 @@ databaseTest('an unknown memory', async () => {
     { links: ['99999999999999999999'] },
     { replaces: ['m1'] },
     { replaces: ['99999999999999999999'] },
+    { replaces: [current, '999'] },
   ]) {
     const outcome = await saving.save(newMemory(members), origin, NOW);
     expect(outcome, JSON.stringify(members)).toEqual({
@@ -332,6 +349,7 @@ databaseTest('a save that replaces', async () => {
   expect(memory.isPinned).toBe(true);
   const { rows } = await pool.query('select replaced_by from memories where id = $1', [old]);
   expect(rows).toEqual([{ replaced_by: memory.id }]);
+  expect(await eventsOf(memory.id)).toEqual([{ action: 'created', others: [old], at: NOW }]);
 });
 
 databaseTest('a refusal of the replacing stores nothing', async () => {
@@ -474,8 +492,7 @@ databaseTest('the same fact twice, with members that the first does not have', a
   const { origin } = await say();
   const later = await say();
   const other = await insertTestMemory(pool, { text: 'Grows okra' });
-  const replaceInside = vi.fn<ReplaceInside>(async () => undefined);
-  const saving = savingWith({ replaceInside });
+  const saving = savingWith();
   const input = newMemory({ subjects: ['leeks'], searchWords: 'garden', endsOn: '2027-03-31' });
   const { memory } = savedOf(await saving.save(input, origin, NOW));
   expect(savedOf(await saving.save(input, origin, LATER)).leftOut).toEqual([]);
@@ -504,10 +521,126 @@ databaseTest('the same fact twice, with members that the first does not have', a
   expect(changed).toEqual({
     memory: { ...memory, useCount: 1, lastUsedAt: LATER },
     isRepeat: true,
-    leftOut: ['kind', 'subjects', 'searchWords', 'endsOn', 'replaces', 'links', 'suggestPin'],
+    leftOut: ['kind', 'subjects', 'searchWords', 'endsOn', 'links', 'suggestPin'],
   });
-  expect(replaceInside).not.toHaveBeenCalled();
   expect((await counts()).links).toBe(0);
+});
+
+databaseTest('a repeat that replaces', async () => {
+  const chats = [await say(), await say(), await say(), await say()] as const;
+  const saving = savingWith({ replaceInside: markReplaced });
+  const save = async (text: string, { origin }: Said, now: Date, replaces?: string[]) =>
+    savedOf(await saving.save(newMemory({ text, replaces }), origin, now));
+  const delhi = (await save('Lives in Delhi', chats[0], NOW)).memory;
+  const pune = (await save('Lives in Pune', chats[1], NOW)).memory;
+  expect(await currentTexts()).toEqual(['Lives in Delhi', 'Lives in Pune']);
+
+  // The known memory is named too, and stays out of what it replaces.
+  const replaced = await save('Lives in Pune', chats[2], LATER, [pune.id, delhi.id]);
+  expect(replaced).toEqual({
+    memory: { ...pune, useCount: 1, lastUsedAt: LATER },
+    isRepeat: true,
+    leftOut: [],
+  });
+  expect(await currentTexts()).toEqual(['Lives in Pune']);
+  const events = [
+    { action: 'created', others: [], at: NOW },
+    { action: 'repeated', others: [], at: LATER },
+    { action: 'replaced', others: [delhi.id], at: LATER },
+  ];
+  expect(await eventsOf(pune.id)).toEqual(events);
+  expect(await counts()).toEqual({ memories: 2, sources: 3, events: 4, links: 0 });
+
+  const alone = await save('Lives in Pune', chats[3], LATER, [pune.id]);
+  expect(alone).toMatchObject({ memory: { useCount: 2 }, isRepeat: true, leftOut: [] });
+  expect(await eventsOf(pune.id)).toEqual([
+    ...events,
+    { action: 'repeated', others: [], at: LATER },
+  ]);
+});
+
+databaseTest('the same message replaces', async () => {
+  const { origin } = await say();
+  const saving = savingWith({ replaceInside: markReplaced });
+  const save = async (text: string, now: Date, replaces?: string[]) =>
+    savedOf(await saving.save(newMemory({ text, replaces }), origin, now));
+  const delhi = (await save('Lives in Delhi', NOW)).memory;
+  const pune = (await save('Lives in Pune', NOW)).memory;
+  const before = await counts();
+  const onlyItself = await save('Lives in Pune', LATER, [pune.id]);
+  expect(onlyItself).toEqual({ memory: pune, isRepeat: true, leftOut: [] });
+  expect(await counts()).toEqual(before);
+  expect(await currentTexts()).toEqual(['Lives in Delhi', 'Lives in Pune']);
+
+  const replaced = await save('Lives in Pune', LATER, [delhi.id]);
+  expect(replaced).toEqual({ memory: pune, isRepeat: true, leftOut: [] });
+  expect(await currentTexts()).toEqual(['Lives in Pune']);
+  expect(await counts()).toEqual({ ...before, events: before.events + 1 });
+  expect(await eventsOf(pune.id)).toEqual([
+    { action: 'created', others: [], at: NOW },
+    { action: 'replaced', others: [delhi.id], at: LATER },
+  ]);
+});
+
+databaseTest('a repeat whose replacing is refused changes nothing', async () => {
+  const first = await say();
+  const second = await say();
+  const old = await insertTestMemory(pool, { text: 'Grows okra' });
+  const refusal: Refusal = { refused: 'unknown_memory', sentence: 'Not saved: replaced.' };
+  const saving = savingWith({ replaceInside: async () => refusal });
+  const { memory } = savedOf(await saving.save(newMemory(), first.origin, NOW));
+  const before = await counts();
+  for (const { origin } of [first, second]) {
+    expect(await saving.save(newMemory({ replaces: [old] }), origin, LATER)).toEqual(refusal);
+    expect(await saving.save(newMemory({ replaces: ['999'] }), origin, LATER)).toMatchObject({
+      refused: 'unknown_memory',
+    });
+  }
+  expect(await counts()).toEqual(before);
+  const { rows } = await pool.query('select use_count, last_used_at from memories where id = $1', [
+    memory.id,
+  ]);
+  expect(rows).toEqual([{ use_count: 0, last_used_at: null }]);
+});
+
+databaseTest('the text lock is of its schema', async () => {
+  if (url === undefined) return;
+  const { origin } = await say();
+  const other = await createTestSchema(url);
+  /** Saves while a transaction of this pool holds the lock of the text. */
+  async function saveBesideLock(
+    lockingPool: Pool,
+    text: string,
+    whileHeld: (isSaved: () => boolean) => unknown,
+  ) {
+    const locking = await lockingPool.connect();
+    let isSaved = false;
+    let saving: Promise<void> | undefined;
+    try {
+      await locking.query('begin');
+      await lockText(locking, text);
+      saving = savingWith()
+        .save(newMemory(), origin, NOW)
+        .then((outcome) => {
+          savedOf(outcome);
+          isSaved = true;
+        });
+      await whileHeld(() => isSaved);
+    } finally {
+      locking.release(true);
+      await saving;
+    }
+  }
+  try {
+    await saveBesideLock(other.pool, TEXT, (isSaved) => expect.poll(isSaved).toBe(true));
+    await saveBesideLock(pool, `${TEXT}.`, (isSaved) => expect.poll(isSaved).toBe(true));
+    await saveBesideLock(pool, TEXT, async (isSaved) => {
+      await expect.poll(waitingFor).toEqual(['advisory']);
+      expect(isSaved()).toBe(false);
+    });
+  } finally {
+    await other.drop();
+  }
 });
 
 databaseTest('the same fact twice, at once', async () => {
@@ -702,6 +835,47 @@ databaseTest('memories are locked by ascending id', async () => {
     expect(free.rows).toEqual([{ id: second }, { id: third }]);
     await holding.query('commit');
     savedOf(await saving);
+  } finally {
+    holding.release(true);
+  }
+});
+
+databaseTest('memories linked to a replaced one are locked by ascending id too', async () => {
+  const { origin } = await say();
+  const ids: string[] = [];
+  for (const text of ['First', 'Second', 'Third', 'Fourth']) {
+    ids.push(await insertTestMemory(pool, { text }));
+  }
+  const [first, second, third, fourth] = ids as [string, string, string, string];
+  await pool.query('insert into memory_links values ($1, $2), ($2, $3)', [first, second, third]);
+  const freeIds = async () => {
+    const { rows } = await pool.query('select id from memories order by id for update skip locked');
+    return rows.map(({ id }) => id);
+  };
+  const holding = await pool.connect();
+  const isInside = gate();
+  const { open, opened } = gate();
+  const replaceInside: ReplaceInside = async () => {
+    isInside.open();
+    await opened;
+    return undefined;
+  };
+  try {
+    await holding.query('begin');
+    await holding.query('select from memories where id = $1 for update', [first]);
+    const saving = savingWith({ replaceInside }).save(
+      newMemory({ replaces: [second] }),
+      origin,
+      NOW,
+    );
+    await expect.poll(waitingFor).toEqual(['transactionid']);
+    expect(await freeIds()).toEqual([second, third, fourth]);
+    await holding.query('commit');
+    await isInside.opened;
+    const freeWhileReplacing = await freeIds();
+    open();
+    savedOf(await saving);
+    expect(freeWhileReplacing).toEqual([fourth]);
   } finally {
     holding.release(true);
   }
