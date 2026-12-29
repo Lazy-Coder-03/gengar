@@ -9,7 +9,8 @@
 set -euo pipefail
 
 folder=/var/lib/gengar-backups
-# The time of the last good backup, for the server.
+# The time of the last good backup of the night. One of the setup writes it only while there is none, so
+# that a new release does not hide that the nights fail.
 state_file=$folder/last-good
 # What must stay free on the disk, which is shared with other services.
 free_bytes_kept=1000000000
@@ -60,7 +61,7 @@ holds_the_chats() {
 }
 
 main() {
-  local kind=${1:-} kept unfinished name older
+  local kind=${1:-} kept unfinished name older last_of_kind
   case $kind in
     nightly) kept=14 ;;
     setup) kept=3 ;;
@@ -77,7 +78,9 @@ main() {
   ulimit -f "$((($(free_bytes) - free_bytes_kept) / 1024))"
   name=$kind-$(date --utc +%Y%m%dT%H%M%SZ).dump
   # The oldest names are deleted, so one from a clock that is behind would be deleted itself.
-  [[ $name > $(newest "$kind-*.dump") ]] || fail "the clock is behind the newest backup"
+  last_of_kind=$(newest "$kind-*.dump")
+  [[ $name > $last_of_kind ]] ||
+    fail "$last_of_kind is from later than now. When the clock is right, move that file out of $folder"
   older=$(newest '*-*.dump')
 
   unfinished=$(mktemp "$folder/.unfinished.XXXXXX")
@@ -94,10 +97,12 @@ main() {
 
   # Only now, so that a backup that fails never costs an older one.
   delete_old "$kind" "$kept"
-  date --utc +%Y-%m-%dT%H:%M:%SZ >"$state_file.new"
-  # The folder hands its group, gengar, down to the file.
-  chmod 640 "$state_file.new"
-  mv "$state_file.new" "$state_file"
+  if [[ $kind == nightly || ! -e $state_file ]]; then
+    date --utc +%Y-%m-%dT%H:%M:%SZ >"$state_file.new"
+    # The folder hands its group, gengar, down to the file.
+    chmod 640 "$state_file.new"
+    mv "$state_file.new" "$state_file"
+  fi
   echo "Saved $folder/$name, $(($(stat --format %s "$folder/$name") / 1000)) kB."
 }
 

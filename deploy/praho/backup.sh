@@ -81,12 +81,18 @@ databases_of_restore() {
     fail "Postgres does not answer"
 }
 
+# is_of_two_days file: it is that old, or from later than now, which a clock that was ahead leaves.
+is_of_two_days() { [[ -n $(find "$1" \( -mmin +2880 -o -newermt now \)) ]]; }
+
 # Nobody looks into the journal every day.
 warn_about_old_backup() {
-  local last=$backups_directory/last-good
-  if [[ -n $(find "$last" -mmin +2880 2>/dev/null) ]]; then
-    echo "Warning: the last good backup of the database is from $(date --reference "$last"). See: journalctl -u 'gengar-backup@*'"
+  local last=$backups_directory/last-good what
+  if [[ -e $last ]]; then
+    ! is_of_two_days "$last" || what="the last good one is from $(date --reference "$last")"
+  elif [[ -e $backup_timer_file ]] && is_of_two_days "$backup_timer_file"; then
+    what="there is no good one yet"
   fi
+  [[ -z ${what:-} ]] || echo "Warning: the nightly backup fails, $what. See: journalctl -u gengar-backup@nightly"
 }
 
 # back_up_now why

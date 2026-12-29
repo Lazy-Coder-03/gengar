@@ -314,7 +314,7 @@ check "nor a size that is no number" failed_backup "does not tell its size" stan
 check "nor one without the chats, which the one before has" failed_backup "the chats or their messages are missing" broken=chats
 echo old >"$backups/nightly-20990101T024000Z.dump"
 files_before=$(backup_files)
-check "nor one made while the clock is behind" failed_backup "the clock is behind" broken=none
+check "nor one made while the clock is behind" failed_backup "nightly-20990101T024000Z.dump is from later than now" broken=none
 rm "$backups/nightly-20990101T024000Z.dump"
 echo half >"$backups/.unfinished.killed"
 back_up nightly
@@ -326,6 +326,16 @@ check "and takes away what a killed run left" [ -z "$(hidden_files)" ]
 back_up setup
 check "one of the setup keeps the newest 3 of its kind" [ "$(backup_files | grep setup | head --lines 1)" = setup-20260111T120000Z.dump ]
 check "and leaves the nightly ones" [ "$(backup_files | grep --count nightly)" = 14 ]
+echo earlier >"$backups/last-good"
+# Two of one second would have the same name.
+rm "$backups"/*.dump
+back_up setup
+check "it does not pass for one of the night" grep --quiet earlier "$backups/last-good"
+back_up nightly
+check "which that one does" refuses grep --quiet earlier "$backups/last-good"
+rm "$backups/last-good" "$backups"/*.dump
+back_up setup
+check "the first one of all tells its time" [ -s "$backups/last-good" ]
 back_up often
 check "it makes none without a known reason" [ "$status" = 1 ]
 
@@ -1795,7 +1805,16 @@ setup
 check "it is silent about a new backup" refuses says "Warning:"
 touch --date '3 days ago' "$root/var/lib/gengar-backups/last-good"
 setup
-check "and warns about an old one" says "Warning: the last good backup of the database is from"
+check "and warns about an old one" says "Warning: the nightly backup fails, the last good one is from"
+touch --date 'next year' "$root/var/lib/gengar-backups/last-good"
+setup
+check "and about one from later than now" says "Warning: the nightly backup fails, the last good one is from"
+rm "$root/var/lib/gengar-backups/last-good"
+setup
+check "it is silent when the first night is still to come" refuses says "Warning:"
+touch --date '3 days ago' "$root/etc/systemd/system/gengar-backup.timer"
+setup
+check "and warns when no night was ever good" says "Warning: the nightly backup fails, there is no good one yet"
 echo running >"$state/running-backup"
 mkdir --parents "$root/var/lib/systemd/timers"
 : >"$root/var/lib/systemd/timers/stamp-gengar-backup.timer"

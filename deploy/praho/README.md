@@ -130,7 +130,7 @@ sudo systemctl start gengar-meaning.socket
 Every night at 02:40, or at the next boot when the machine was off, the database `gengar` is saved in a file in `/var/lib/gengar-backups`: the chats with their files, the memories and the settings made on the page. The newest 14 are kept. `setup.sh` makes one more before it switches the release, and the newest 3 of those are kept. When that backup fails, `setup.sh` stops and switches nothing.
 
 - Each file is read back in full before it counts, and one without the chats does not count when the one before has them. A backup that fails deletes no older one.
-- **A failed backup is only in the journal**, and `setup.sh` warns when the last good one is older than 48 hours.
+- **A failed backup is only in the journal**, and `setup.sh` warns when the last good one of the night is older than 48 hours.
 - It needs as much free disk as the database takes, and 1 GB more. With less it makes none and says so.
 - The files belong to root. Neither the server nor a command of the agent can list, read or delete one.
 - **They are on the same disk as the database**, so they do not help when the disk or the machine is lost.
@@ -143,7 +143,9 @@ journalctl -u 'gengar-backup@*'
 sudo systemctl start gengar-backup@nightly.service
 ```
 
-The first says when the next one is due, the second how the last ones ended, and the third makes one now. `/var/lib/gengar-backups/last-good` holds the time of the last good one, and `gengar` can read it.
+The first says when the next one is due, the second how the last ones ended, and the third makes one now. `/var/lib/gengar-backups/last-good` holds the time of the last good one of the night, and `gengar` can read it. Until there is one it holds the time of the first one that the setup made.
+
+A backup made while the clock was ahead stops the later ones, and the journal names its file. When the clock is right again, move that file out of the folder.
 
 ### Putting one back
 
@@ -158,12 +160,15 @@ It fills a second database first. Only when that worked does it stop `gengar`, s
 
 ```
 sudo systemctl stop gengar
-sudo -u postgres psql --command 'alter database gengar rename to gengar_not_used' \
+sudo -u postgres psql --command 'alter database gengar rename to gengar_before_20260111090000' \
   --command 'alter database gengar_before_20260110090000 rename to gengar' \
   --command 'alter database gengar owner to gengar' \
   --command 'alter database gengar allow_connections true'
 sudo systemctl start gengar
+sudo -u postgres dropdb gengar_before_20260111090000
 ```
+
+The last line deletes the restored one, once you no longer need it. Give it a name of this form, so that `undo.sh --delete-data` finds it.
 
 - The server brings the tables of an older backup up to date when it starts.
 - To go back to an older release, restore the backup that the setup made before it switched, with `--leave-stopped`, then run the `setup.sh` of the older commit, which starts the service. Without that option the newer release would start at once and change the restored tables, and the older one cannot run on those. A restart of the machine in between starts the newer one too: then restore again.
