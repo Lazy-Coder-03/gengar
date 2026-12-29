@@ -1,5 +1,6 @@
 import { type MouseEvent, memo, type ReactNode, useEffect, useId, useRef } from 'react';
 import { flushSync } from 'react-dom';
+import { AlertMark } from './alert-mark.tsx';
 import { AlwaysAllowedCommands } from './always-allowed-commands.tsx';
 import {
   focusAfterDeletedRow,
@@ -33,6 +34,8 @@ export type ChatListProps = {
   onViewChange(view: ChatListView): void;
   alwaysAllowedCommands: AlwaysAllowedList;
   refreshFailed: boolean;
+  // Why the owner should look after the backups.
+  lateBackup?: string;
   openChatId?: string;
   moves: Record<string, Move>;
   // The chats whose move the page tells the end of, so this list stays silent for them.
@@ -183,6 +186,12 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
         onRetry={retry}
       />
       {statusLine}
+      {props.lateBackup && (
+        <p className="chat-list-failure-line chat-list-late-backup">
+          <AlertMark />
+          <span>{props.lateBackup}</span>
+        </p>
+      )}
       <div className="chat-list-foot">
         <button
           ref={archivedRef}

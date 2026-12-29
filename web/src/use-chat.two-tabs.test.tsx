@@ -346,6 +346,7 @@ function createTab(chatId?: string): Tab {
       clearChat: () => Promise.reject(new Error('Only the command list clears a chat')),
       compactChat: () => Promise.reject(new Error('Only the command list compacts a chat')),
       readCredit: () => Promise.reject(new Error('Only the context sheet reads the credit')),
+      readLastBackup: () => Promise.reject(new Error('Only the page reads the last backup')),
       readChat: (id) => ask('read', () => readChat(id)),
       createChat: () => ask('create', createChat),
       sendMessage: (id, text, sendId, choice, files) => {

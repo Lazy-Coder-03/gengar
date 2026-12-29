@@ -164,6 +164,11 @@ export type MemorySave = {
   isPinSuggested: boolean;
 };
 
+export type LastBackup = {
+  isLate: boolean;
+  lastGoodAt: string | null; // null when none is known
+};
+
 export type Failure =
   | { kind: 'login-ended' }
   | { kind: 'no-connection' }
@@ -188,6 +193,7 @@ export type Api = {
   clearChat(chatId: string, lastMessageId: string): Promise<Answer<undefined>>;
   compactChat(chatId: string, lastMessageId: string): Promise<Answer<string>>; // the reply id
   readCredit(): Promise<Answer<Credit>>;
+  readLastBackup(): Promise<Answer<LastBackup>>;
   // Gives the reply id.
   sendMessage(
     chatId: string,

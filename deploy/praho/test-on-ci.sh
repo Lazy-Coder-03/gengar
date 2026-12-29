@@ -290,6 +290,8 @@ check "no other folder is beside theirs" \
 check "they belong to root" [ "$(sudo find "$models_directory" -printf '%u\n' | sort --unique)" = root ]
 check "the running service has the setting" \
   sudo grep --quiet --null-data --line-regexp "GENGAR_MEANING_SOCKET=$meaning_socket" "/proc/$pid/environ"
+check "and that of the last backup" \
+  sudo grep --quiet --null-data --line-regexp "GENGAR_LAST_BACKUP_FILE=/var/lib/gengar-backups/last-good" "/proc/$pid/environ"
 memory_tables=$(query "select string_agg(tablename, ' ' order by tablename) from pg_tables
   where schemaname = 'public' and tablename like '%memor%'")
 check "the server made the tables of the memory" [ "$memory_tables" = \

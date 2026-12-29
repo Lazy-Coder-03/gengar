@@ -643,6 +643,25 @@ test('a credit that is no number is refused: an amount past the largest number',
   expect(await createApi().readCredit()).toMatchObject({ ok: false });
 });
 
+test.each([
+  { isLate: true, lastGoodAt: '2026-12-26T02:41:00.000Z' },
+  { isLate: true, lastGoodAt: null },
+])('reads of the last backup %j', async (lastBackup) => {
+  answerWith(200, lastBackup);
+  expect(await createApi().readLastBackup()).toEqual({ ok: true, value: lastBackup });
+  expect(sentRequest().address).toBe('/api/last-backup');
+});
+
+test.each([
+  {},
+  { isLate: 'no', lastGoodAt: null },
+  { isLate: true },
+  { isLate: true, lastGoodAt: 'soon' },
+])('an answer that tells of no backup is refused: %j', async (body) => {
+  answerWith(200, body);
+  expect(await createApi().readLastBackup()).toMatchObject({ ok: false });
+});
+
 describe('a refused clear, compaction and credit', () => {
   const requests = {
     clearChat: () => createApi().clearChat('7', '30'),

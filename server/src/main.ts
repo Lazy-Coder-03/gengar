@@ -10,6 +10,7 @@ import {
   configDirectoryFrom,
   creditSettingsFrom,
   databaseUrlFrom,
+  lastBackupPathFrom,
   meaningSocketFrom,
   portFrom,
   replyPauseMillisecondsFrom,
@@ -121,6 +122,7 @@ const pauseMilliseconds = replyPauseMillisecondsFrom(
   login.mode,
 );
 const meaningSocket = meaningSocketFrom(process.env.GENGAR_MEANING_SOCKET);
+const lastBackupPath = lastBackupPathFrom(process.env.GENGAR_LAST_BACKUP_FILE);
 
 // Without pieces of its own the scripted model sends its plain reply.
 const pieces = hasReplySteps ? SCRIPTED_PIECES_WITH_STEPS : undefined;
@@ -166,6 +168,7 @@ addChatRoutes(app, {
   whyAgentCannotSend: agent.whyAgentCannotSend,
   memories: memory.memories,
   wakeMeaningModel: memory.wakeMeaningModel,
+  lastBackupPath,
 });
 addPage(app, join(import.meta.dirname, '../../web/dist'));
 

@@ -148,3 +148,4 @@ Choices `docs/design.md` leaves open, with the reason for each. Newest last.
 | 2026-12-30 | A deleted chat or memory stays in the older backups until those are deleted, at most 14 nights | Taking it out would mean to change every backup, and a fault there costs all of them. `deploy/praho/README.md` says so |
 | 2026-12-30 | `pg_dump` runs as `gengar`, and root owns the file | A superuser must not open the database, because its owner can plant code there. Files of `gengar` could be read or deleted by a command of the agent |
 | 2026-12-30 | A restore fills a second database and swaps the names | A backup that cannot be restored costs nothing then, and the database of before can be taken back |
+| 2026-12-30 | A backup that is late is told in the chat list, after 48 hours, and not in the message box | One missed night can mean that the machine was off. The list is looked at every day, and nothing in the chat depends on the backup |

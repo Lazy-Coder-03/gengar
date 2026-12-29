@@ -13,6 +13,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - A chat title or a command explanation that is cut off counts against the month's credit too, with the most it can have cost (#393).
 - A message finds more of the memories that belong to it, also in Hindi and Bengali written in Latin letters and with misspelled names. Everyday facts are still found rarely (#395).
 - The chats and memories are saved every night, and once more before each new version. The newest 14 nights are kept, and one can be put back (#396).
+- When the nightly backup has failed for two days, the chat list says so, with the day of the last good one (#398).
 
 ## 0.2.0 (2026-12-29)
 
