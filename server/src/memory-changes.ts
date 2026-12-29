@@ -2,15 +2,17 @@ import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './database.ts';
 import type { Embedder, Memories, Memory, NewMemoryCheck, ReplaceInside } from './memory.ts';
 import { createMemorySaving, isMemoryId, MEMORY_COLUMNS, UNKNOWN_MEMORY } from './memory-save.ts';
+import { createMemoryUndo } from './memory-undo.ts';
 
 export function createMemories(dependencies: {
   pool: Pool;
   check: NewMemoryCheck;
   embedder: Embedder;
-}): Pick<Memories, 'save' | 'setPinned' | 'pinSuggestions'> {
+}): Memories {
   const { pool } = dependencies;
   return {
     ...createMemorySaving({ ...dependencies, replaceInside }),
+    ...createMemoryUndo({ pool }),
 
     async setPinned(memoryId, isPinned, now) {
       const isFound =

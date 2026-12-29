@@ -104,7 +104,7 @@ export type Memories = {
     origin: Origin,
     now: Date,
   ): Promise<{ memory: Memory; isRepeat: boolean; leftOut: string[] } | Refusal>;
-  /** Takes back the save of a memory. What it replaced is current again. */
+  /** Takes back the latest step of a memory, unless that is a repeat. What it replaced is current again. */
   undo(memoryId: string, now: Date): Promise<Refusal | undefined>;
   setPinned(memoryId: string, isPinned: boolean, now: Date): Promise<Refusal | undefined>;
   /** The current memories with a suggested pin that the owner has not decided on. */
