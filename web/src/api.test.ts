@@ -3,10 +3,12 @@ import { createApi, isChatGone } from './api.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import type {
   AlwaysAllowedCommand,
+  ChatMemoryLists,
   ChatMessage,
   ChatSummary,
   Choice,
   Credit,
+  MemorySave,
   SentFile,
   WholeToolCall,
 } from './types.ts';
@@ -285,7 +287,8 @@ test.each([
   const sentence = 'error' in body ? body.error : 'The server answered 200';
   expect(await createApi().removeAlwaysAllowedCommand('3')).toEqual({
     ok: false,
-    failure: { kind: 'refused', status, sentence },
+    // A 200 is no refusal of the server's own, so its body is not kept.
+    failure: { kind: 'refused', status, sentence, body: status === 200 ? undefined : body },
   });
 });
 
@@ -388,7 +391,7 @@ test.each(['allow', 'deny'] as const)('a decision that is refused: %s', async (d
   answerWith(409, { error: sentence });
   expect(await createApi().decideCommand('5', decision)).toEqual({
     ok: false,
-    failure: { kind: 'refused', status: 409, sentence },
+    failure: { kind: 'refused', status: 409, sentence, body: { error: sentence } },
   });
 });
 
@@ -434,7 +437,7 @@ test('a command that was not explained is a refusal', async () => {
   answerWith(502, { error: sentence });
   expect(await createApi().explainCommand('5')).toEqual({
     ok: false,
-    failure: { kind: 'refused', status: 502, sentence },
+    failure: { kind: 'refused', status: 502, sentence, body: { error: sentence } },
   });
 });
 
@@ -501,25 +504,26 @@ test('an answered request leaves no timer behind', async () => {
 });
 
 test('a refusal carries the status and the sentence of the server', async () => {
-  answerWith(409, { error: 'This chat already has a reply running' });
+  const body = { error: 'This chat already has a reply running' };
+  answerWith(409, body);
   expect(await createApi().sendMessage('7', 'Leeks?', 'send-1', SONNET, [])).toEqual({
     ok: false,
-    failure: { kind: 'refused', status: 409, sentence: 'This chat already has a reply running' },
+    failure: { kind: 'refused', status: 409, sentence: body.error, body },
   });
 });
 
 test.each([
-  ['is empty', ''],
-  ['is not JSON', '<h1>Bad gateway</h1>'],
-  ['is null', 'null'],
-  ['has no error', '{}'],
-  ['has an empty error', '{"error":""}'],
-  ['has an error that is no sentence', '{"error":{"code":1}}'],
-])('a refusal whose body %s names the status', async (_case, text) => {
+  ['is empty', '', undefined],
+  ['is not JSON', '<h1>Bad gateway</h1>', undefined],
+  ['is null', 'null', null],
+  ['has no error', '{}', {}],
+  ['has an empty error', '{"error":""}', { error: '' }],
+  ['has an error that is no sentence', '{"error":{"code":1}}', { error: { code: 1 } }],
+])('a refusal whose body %s names the status', async (_case, text, body) => {
   fetchFake.mockResolvedValueOnce(new Response(text, { status: 502 }));
   expect(await createApi().listChats()).toEqual({
     ok: false,
-    failure: { kind: 'refused', status: 502, sentence: 'The server answered 502' },
+    failure: { kind: 'refused', status: 502, sentence: 'The server answered 502', body },
   });
 });
 
@@ -654,10 +658,11 @@ describe('a refused clear, compaction and credit', () => {
 
   test.each(names)('%s: 402 and 409', async (name) => {
     for (const status of [402, 409]) {
-      answerWith(status, { error: 'This chat has nothing to compact' });
+      const body = { error: 'This chat has nothing to compact' };
+      answerWith(status, body);
       expect(await requests[name]()).toEqual({
         ok: false,
-        failure: { kind: 'refused', status, sentence: 'This chat has nothing to compact' },
+        failure: { kind: 'refused', status, sentence: body.error, body },
       });
     }
   });
@@ -756,7 +761,7 @@ test('a refused upload keeps the sentence', async () => {
   request.answer(415, JSON.stringify({ error: sentence }));
   expect(await answer).toEqual({
     ok: false,
-    failure: { kind: 'refused', status: 415, sentence },
+    failure: { kind: 'refused', status: 415, sentence, body: { error: sentence } },
   });
 });
 
@@ -881,7 +886,7 @@ test('a file the server no longer has', async () => {
   answerWith(404, { error: sentence });
   expect(await createApi().readFile('5')).toEqual({
     ok: false,
-    failure: { kind: 'refused', status: 404, sentence },
+    failure: { kind: 'refused', status: 404, sentence, body: { error: sentence } },
   });
 });
 
@@ -913,4 +918,189 @@ test('a file that stops partway', async () => {
   expect(settled).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+const memory = {
+  id: '12',
+  text: 'Leeks are bought on Fridays.',
+  kind: 'plan',
+  isPinned: false,
+  isReplaced: false,
+  createdAt: '2026-01-05T09:30:00.000Z',
+} as const;
+const lists: ChatMemoryLists = {
+  deleted: [memory],
+  staying: [{ ...memory, id: '13', reason: 'Another chat holds it too.' }],
+  olderVersionsNote: 'Older versions go with them.',
+};
+const save: MemorySave = {
+  id: '4',
+  replyId: '3',
+  toolCallId: null,
+  memoryId: '12',
+  text: 'Leeks are bought on Fridays.',
+  isRepeat: false,
+  leftOut: ['endsOn'],
+  replaced: [{ id: '9', text: null, wasPinned: true, isCurrent: false }],
+  tookOverPin: true,
+  state: 'current',
+  replacedByText: null,
+  canUndo: true,
+  isPinned: false,
+  isPinSuggested: true,
+};
+
+test.each([
+  {
+    name: 'readChatMemories',
+    call: () => createApi().readChatMemories('7'),
+    address: '/api/chats/7/memories',
+    body: lists,
+    value: lists,
+  },
+  {
+    name: 'readMemorySaves',
+    call: () => createApi().readMemorySaves('7'),
+    address: '/api/chats/7/memory-saves',
+    body: { memorySaves: [save] },
+    value: [save],
+  },
+])('$name reads its route', async ({ call, address, body, value }) => {
+  answerWith(200, body);
+  expect(await call()).toEqual({ ok: true, value });
+
+  const sent = sentRequest();
+  expect(sent.address).toBe(address);
+  expect(sent.options?.method).toBe('GET');
+  expect(sent.options?.body).toBeUndefined();
+});
+
+test.each([
+  {
+    name: 'undoMemorySave',
+    call: () => createApi().undoMemorySave('12', '4'),
+    method: 'POST',
+    address: '/api/memories/12/undo',
+    sentBody: { saveId: '4' },
+  },
+  {
+    name: 'setMemoryPinned on',
+    call: () => createApi().setMemoryPinned('12', true),
+    method: 'PUT',
+    address: '/api/memories/12/pin',
+    sentBody: { isPinned: true },
+  },
+  {
+    name: 'setMemoryPinned off',
+    call: () => createApi().setMemoryPinned('12', false),
+    method: 'PUT',
+    address: '/api/memories/12/pin',
+    sentBody: { isPinned: false },
+  },
+  {
+    name: 'deleteChat with a decision',
+    call: () => createApi().deleteChat('7', { deletedMemoryIds: ['12'], keptMemoryIds: ['13'] }),
+    method: 'DELETE',
+    address: '/api/chats/7',
+    sentBody: { deletedMemoryIds: ['12'], keptMemoryIds: ['13'] },
+  },
+])('$name sends ids and no text', async ({ call, method, address, sentBody }) => {
+  answerWith(204);
+  expect(await call()).toEqual({ ok: true, value: undefined });
+
+  const sent = sentRequest();
+  expect(sent.address).toBe(address);
+  expect(sent.options?.method).toBe(method);
+  expect(JSON.parse(String(sent.options?.body))).toEqual(sentBody);
+  expect(sent.headers.get('content-type')).toBe('application/json');
+});
+
+test('a refusal keeps its body', async () => {
+  const changed = { error: 'The memories of this chat have changed', ...lists };
+  answerWith(409, changed);
+  expect(await createApi().deleteChat('7')).toEqual({
+    ok: false,
+    failure: { kind: 'refused', status: 409, sentence: changed.error, body: changed },
+  });
+
+  const undone = { error: 'Already undone.', refused: 'already_undone' };
+  answerWith(409, undone);
+  expect(await createApi().undoMemorySave('12', '4')).toMatchObject({
+    failure: { body: undone },
+  });
+
+  fetchFake.mockResolvedValueOnce(new Response('<h1>Bad gateway</h1>', { status: 502 }));
+  const answer = await createApi().readChatMemories('7');
+  expect(answer).toHaveProperty('failure.body', undefined);
+});
+
+test.each(['person', 'project', 'preference', 'plan', 'decision'] as const)(
+  'a memory of the kind %s is read',
+  async (kind) => {
+    const body = { ...lists, deleted: [{ ...memory, kind }] };
+    answerWith(200, body);
+    expect(await createApi().readChatMemories('7')).toEqual({ ok: true, value: body });
+  },
+);
+
+test.each(['current', 'undone', 'replaced', 'gone'] as const)(
+  'a save in the state %s is read',
+  async (state) => {
+    answerWith(200, { memorySaves: [{ ...save, state }] });
+    expect(await createApi().readMemorySaves('7')).toEqual({
+      ok: true,
+      value: [{ ...save, state }],
+    });
+  },
+);
+
+const lostLists: [string, unknown][] = [
+  ['nothing', {}],
+  ['null', null],
+  ['no deleted list', { ...lists, deleted: undefined }],
+  ['a staying list that is no list', { ...lists, staying: {} }],
+  ['no note', { ...lists, olderVersionsNote: undefined }],
+  ['an empty entry', { ...lists, deleted: [memory, null] }],
+  ['a staying entry without a reason', { ...lists, staying: [memory] }],
+  ...Object.keys(memory).map((field): [string, unknown] => [
+    `an entry without ${field}`,
+    { ...lists, deleted: [memory, { ...memory, [field]: undefined }] },
+  ]),
+  ['a kind that is none', { ...lists, deleted: [{ ...memory, kind: 'recipe' }] }],
+  ['a date that is none', { ...lists, deleted: [{ ...memory, createdAt: 'soon' }] }],
+];
+const [replaced] = save.replaced;
+const lostSaves: [string, unknown][] = [
+  ['nothing', {}],
+  ['null', null],
+  ['an empty save', { memorySaves: [save, null] }],
+  ...Object.keys(save).map((field): [string, unknown] => [
+    `a save without ${field}`,
+    { memorySaves: [save, { ...save, [field]: undefined }] },
+  ]),
+  ...Object.keys(replaced ?? {}).map((field): [string, unknown] => [
+    `a replaced memory without ${field}`,
+    { memorySaves: [{ ...save, replaced: [{ ...replaced, [field]: undefined }] }] },
+  ]),
+  ['an empty replaced memory', { memorySaves: [{ ...save, replaced: [null] }] }],
+  ['a state that is none', { memorySaves: [{ ...save, state: 'kept' }] }],
+  ['a left out member that is no word', { memorySaves: [{ ...save, leftOut: [1] }] }],
+  ['a number for a step', { memorySaves: [{ ...save, toolCallId: 5 }] }],
+];
+
+describe('a list of another shape is no answer', () => {
+  const lost = {
+    ok: false,
+    failure: { kind: 'refused', status: 200, sentence: 'The server answered 200' },
+  };
+
+  test.each(lostLists)('the lists of a chat with %s', async (_case, body) => {
+    answerWith(200, body);
+    expect(await createApi().readChatMemories('7')).toEqual(lost);
+  });
+
+  test.each(lostSaves)('the saves of a chat with %s', async (_case, body) => {
+    answerWith(200, body);
+    expect(await createApi().readMemorySaves('7')).toEqual(lost);
+  });
 });

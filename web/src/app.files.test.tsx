@@ -159,6 +159,10 @@ function fakeApi() {
     removeAlwaysAllowedCommand: vi.fn<Api['removeAlwaysAllowedCommand']>(notAsked),
     readToolCall: vi.fn<Api['readToolCall']>(notAsked),
     explainToolCall: vi.fn<Api['explainToolCall']>(notAsked),
+    readChatMemories: vi.fn<Api['readChatMemories']>(notAsked),
+    readMemorySaves: vi.fn<Api['readMemorySaves']>(notAsked),
+    undoMemorySave: vi.fn<Api['undoMemorySave']>(notAsked),
+    setMemoryPinned: vi.fn<Api['setMemoryPinned']>(notAsked),
   };
 }
 

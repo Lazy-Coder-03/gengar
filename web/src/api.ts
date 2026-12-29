@@ -1,5 +1,16 @@
 import { allowReloadForLogin } from './login-ended.ts';
-import type { Answer, Api, Credit, Failure, SentFile, WholeToolCall } from './types.ts';
+import type {
+  Answer,
+  Api,
+  ChatMemory,
+  ChatMemoryLists,
+  Credit,
+  Failure,
+  MemoryKind,
+  MemorySave,
+  SentFile,
+  WholeToolCall,
+} from './types.ts';
 
 const LONGEST_WAIT_MILLISECONDS = 20_000;
 // A small model writes the explanation, and the server makes one at a time.
@@ -7,11 +18,26 @@ const LONGEST_EXPLANATION_WAIT_MILLISECONDS = 60_000;
 // A file on a slow line may take many minutes, so only the time in which nothing moves counts.
 const LONGEST_STILLNESS_MILLISECONDS = 60_000;
 const NO_SUCH_CHAT = 'This chat does not exist'; // the server's own sentence
+const MEMORY_KINDS: unknown[] = [
+  'person',
+  'project',
+  'preference',
+  'plan',
+  'decision',
+] satisfies MemoryKind[];
+const SAVE_STATES: unknown[] = [
+  'current',
+  'undone',
+  'replaced',
+  'gone',
+] satisfies MemorySave['state'][];
 
 const LOGIN_ENDED: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
 const NO_CONNECTION: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
 
 type UploadedFile = Omit<SentFile, 'name'>;
+// Parsed JSON meant to be a `Value`. It may be null, so its first member is asked with `?.`.
+type Unchecked<Value> = { [Field in keyof Value]?: unknown };
 
 export function createApi(): Api {
   return {
@@ -21,7 +47,7 @@ export function createApi(): Api {
     createChat: () => ask('POST', '/api/chats', (text) => promised(text, 'id')),
     archiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/archive`, expectNoBody),
     unarchiveChat: (chatId) => ask('POST', `/api/chats/${chatId}/unarchive`, expectNoBody),
-    deleteChat: (chatId) => ask('DELETE', `/api/chats/${chatId}`, expectNoBody),
+    deleteChat: (chatId, decision) => ask('DELETE', `/api/chats/${chatId}`, expectNoBody, decision),
     clearChat: (chatId, lastMessageId) =>
       ask('POST', `/api/chats/${chatId}/clear`, expectNoBody, { lastMessageId }),
     compactChat: (chatId, lastMessageId) =>
@@ -55,6 +81,12 @@ export function createApi(): Api {
       ask('DELETE', `/api/always-allowed-commands/${id}`, expectNoBody),
     readToolCall: (id) => ask('GET', `/api/tool-calls/${id}`, wholeToolCall),
     explainToolCall: (id) => askExplanation(`/api/tool-calls/${id}/explanation`),
+    readChatMemories: (chatId) => ask('GET', `/api/chats/${chatId}/memories`, chatMemoryLists),
+    readMemorySaves: (chatId) => ask('GET', `/api/chats/${chatId}/memory-saves`, memorySaves),
+    undoMemorySave: (memoryId, saveId) =>
+      ask('POST', `/api/memories/${memoryId}/undo`, expectNoBody, { saveId }),
+    setMemoryPinned: (memoryId, isPinned) =>
+      ask('PUT', `/api/memories/${memoryId}/pin`, expectNoBody, { isPinned }),
   };
 }
 
@@ -104,6 +136,81 @@ function isDate(value: unknown): boolean {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value));
 }
 
+/** One entry that is not as it should be fails the whole answer: a part of a list would mislead. */
+function chatMemoryLists(text: string): ChatMemoryLists {
+  const lists = JSON.parse(text);
+  const { deleted, staying, olderVersionsNote } = lists;
+  if (!isListOf(deleted, isChatMemory)) throw new Error('The answer has no memories to delete');
+  if (!isListOf(staying, isStayingMemory)) throw new Error('The answer has no memories that stay');
+  if (typeof olderVersionsNote !== 'string') throw new Error('The answer has no note');
+  return lists;
+}
+
+function memorySaves(text: string): MemorySave[] {
+  const saves = JSON.parse(text).memorySaves;
+  if (!isListOf(saves, isMemorySave)) throw new Error('The answer has no saves');
+  return saves as MemorySave[];
+}
+
+function isListOf<Entry>(value: unknown, isEntry: (entry: Entry) => boolean): boolean {
+  return Array.isArray(value) && value.every(isEntry);
+}
+
+function isChatMemory(memory: Unchecked<ChatMemory>): boolean {
+  return (
+    isString(memory?.id) &&
+    isString(memory.text) &&
+    MEMORY_KINDS.includes(memory.kind) &&
+    isBoolean(memory.isPinned) &&
+    isBoolean(memory.isReplaced) &&
+    isDate(memory.createdAt)
+  );
+}
+
+function isStayingMemory(memory: Unchecked<ChatMemoryLists['staying'][number]>): boolean {
+  return isChatMemory(memory) && isString(memory.reason);
+}
+
+function isMemorySave(save: Unchecked<MemorySave>): boolean {
+  return (
+    isString(save?.id) &&
+    isString(save.replyId) &&
+    isStringOrNull(save.toolCallId) &&
+    isString(save.memoryId) &&
+    isStringOrNull(save.text) &&
+    isBoolean(save.isRepeat) &&
+    isListOf(save.leftOut, isString) &&
+    isListOf(save.replaced, isReplacedMemory) &&
+    isBoolean(save.tookOverPin) &&
+    SAVE_STATES.includes(save.state) &&
+    isStringOrNull(save.replacedByText) &&
+    isBoolean(save.canUndo) &&
+    isBoolean(save.isPinned) &&
+    isBoolean(save.isPinSuggested)
+  );
+}
+
+function isReplacedMemory(memory: Unchecked<MemorySave['replaced'][number]>): boolean {
+  return (
+    isString(memory?.id) &&
+    isStringOrNull(memory.text) &&
+    isBoolean(memory.wasPinned) &&
+    isBoolean(memory.isCurrent)
+  );
+}
+
+function isString(value: unknown): boolean {
+  return typeof value === 'string';
+}
+
+function isStringOrNull(value: unknown): boolean {
+  return value === null || isString(value);
+}
+
+function isBoolean(value: unknown): boolean {
+  return typeof value === 'boolean';
+}
+
 function uploadedFile(text: string): UploadedFile {
   const { id, mediaType, sizeBytes } = JSON.parse(text);
   if (typeof id !== 'string' || !/^\d+$/.test(id)) throw new Error('The answer has no id');
@@ -125,7 +232,7 @@ function askExplanation(address: string): Promise<Answer<string>> {
 }
 
 async function ask<Value>(
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   address: string,
   valueFrom: (text: string) => Value,
   body?: object,
@@ -274,7 +381,10 @@ function answerFrom<Value>(
   valueFrom: (text: string) => Value,
 ): Answer<Value> {
   if (status === 401) return LOGIN_ENDED;
-  if (status < 200 || status > 299) return refused(status, sentenceFrom(text));
+  if (status < 200 || status > 299) {
+    const body = jsonFrom(text);
+    return refused(status, sentenceFrom(body), body);
+  }
 
   let value: Value;
   try {
@@ -287,17 +397,25 @@ function answerFrom<Value>(
   return { ok: true, value };
 }
 
-function refused(status: number, sentence = `The server answered ${status}`): Answer<never> {
-  return { ok: false, failure: { kind: 'refused', status, sentence } };
+function refused(
+  status: number,
+  sentence = `The server answered ${status}`,
+  body?: unknown,
+): Answer<never> {
+  return { ok: false, failure: { kind: 'refused', status, sentence, body } };
+}
+
+function jsonFrom(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // A proxy in front of the server may answer with anything.
+    return undefined;
+  }
 }
 
 /** The server's own `error` sentence. A proxy in front of it may answer with anything else. */
-function sentenceFrom(text: string): string | undefined {
-  try {
-    const sentence = JSON.parse(text).error;
-    return typeof sentence === 'string' && sentence !== '' ? sentence : undefined;
-  } catch {
-    // Not a JSON object, so not a refusal of the server's own.
-    return undefined;
-  }
+function sentenceFrom(body: unknown): string | undefined {
+  const sentence = (body as Unchecked<{ error: string }>)?.error;
+  return typeof sentence === 'string' && sentence !== '' ? sentence : undefined;
 }

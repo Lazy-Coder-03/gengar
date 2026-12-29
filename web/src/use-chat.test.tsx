@@ -147,6 +147,11 @@ function openChat(chatId?: string, { reactStrictMode = false } = {}) {
             Promise.reject(new Error('Only the chat list removes an always allowed command')),
           readToolCall: server.readToolCall.ask,
           explainToolCall: server.explainToolCall.ask,
+          readChatMemories: () =>
+            Promise.reject(new Error('Only the delete question reads the memories')),
+          readMemorySaves: () => Promise.reject(new Error('No test here has a save')),
+          undoMemorySave: () => Promise.reject(new Error('No test here has a save')),
+          setMemoryPinned: () => Promise.reject(new Error('No test here has a save')),
         },
         openReplyStream(replyId, after, listener) {
           const opened: FakeStream = { replyId, after, listener, isClosed: false };
@@ -2059,6 +2064,10 @@ test('what the page does at an ended login is taken from its last drawing', asyn
           removeAlwaysAllowedCommand: vi.fn(),
           readToolCall: server.readToolCall.ask,
           explainToolCall: server.explainToolCall.ask,
+          readChatMemories: vi.fn(),
+          readMemorySaves: vi.fn(),
+          undoMemorySave: vi.fn(),
+          setMemoryPinned: vi.fn(),
         },
         openReplyStream: vi.fn(),
         drafts,
