@@ -226,11 +226,6 @@ const TUNING_FACT_QUESTIONS: Question[] = [
   reword('everyday/caffeine', 'english', 'should I have an espresso at six in the evening?'),
   reword('everyday/nails', 'bengali', 'টেনশন হলে আমি কী করি?'),
   ask('everyday/meditation', 'hindi', 'नहाने के बाद मैं क्या करता हूँ?'),
-];
-
-export const TUNING_QUESTIONS = [...QUESTIONS, ...TUNING_FACT_QUESTIONS];
-
-export const HELD_OUT_QUESTIONS: Question[] = [
   respell('job/Tobren', 'hindi', 'nokri', 'naukri', 'Tobren ki nokri kya hai aajkal?'),
   ask('city/Ishvik', 'english', 'which city is Ishvik living in these days?'),
   respell('pet/Maelis', 'english', 'beagel', 'beagle', 'what name did Maelis give the beagel?'),
@@ -325,6 +320,121 @@ export const HELD_OUT_QUESTIONS: Question[] = [
   ask('everyday/fennel', 'english', 'what do I chew after dinner?'),
 ];
 
+export const TUNING_QUESTIONS = [...QUESTIONS, ...TUNING_FACT_QUESTIONS];
+
+export const HELD_OUT_QUESTIONS: Question[] = [
+  ask('surname/Veska', 'english', 'whats veskas surname, need it for the courier'),
+  ask('shop/Sohrab', 'english', 'where exactly is sohrabs shop'),
+  ask('visa/Kiyan', 'english', 'till when is kiyans visa good for?'),
+  ask('exams/Ritvi', 'english', 'When are Ritvis exams'),
+  ask('mother/Ovelle', 'english', 'ovelles moms name?? i always forget'),
+  respell('colour/Cyrah', 'english', 'color', 'colour', 'what color does Cyrah like best'),
+  respell('tuition/Urvik', 'english', 'tution', 'tuition', 'Which days does Urvik have tution?'),
+  respell(
+    'restaurant/Ishmel',
+    'english',
+    'restaraunt',
+    'restaurant',
+    'how do I get to the restaraunt Ishmel owns',
+  ),
+  respell('age/Hridan', 'hindi', 'umar', 'umr', 'Hridan ki umar kitni hogi?'),
+  respell('singing/Eshani', 'hindi', 'gana', 'gaana', 'Eshani gana kahan sunati hai'),
+  respell('day-off/Fiza', 'hindi', 'chutti', 'chhutti', 'Fiza ki chutti kis din rehti hai?'),
+  respell(
+    'water/Nimvoxa Colony',
+    'hindi',
+    'pani',
+    'paani',
+    'Nimvoxa Colony mein pani kab chhodte hain',
+  ),
+  respell('friend/Ojasvi', 'bengali', 'bondu', 'bondhu', 'Ojasvi kothakar bondu chilo jeno?'),
+  respell('height/Udyan', 'bengali', 'lamba', 'lomba', 'Udyan koto ta lamba?'),
+  respell('fee/Brivvox', 'bengali', 'chada', 'chanda', 'Brivvox e chada koto kore dite hoy'),
+  ask('vegetarian/Kavesh', 'hindi', 'Kavesh मछली खाते हैं या नहीं?'),
+  ask('registration/Fivzora', 'hindi', 'Fivzora में नाम लिखवाने की आख़िरी तारीख़ क्या है?'),
+  ask('cash/Rasvoqi Crossing', 'hindi', 'Rasvoqi Crossing पर पैसे कहाँ से निकालूँ?'),
+  ask('charger/Mavzuk drill', 'hindi', 'Mavzuk drill चलानी है, चार्जर कहाँ रखा था मैंने'),
+  ask('lift/Jyotra', 'hindi', 'Jyotra saath mein hai, upar lift se chalein?'),
+  ask('contact/Hozzuvi', 'hindi', 'Hozzuvi ke group mein naya number kisse add karwaun?'),
+  ask('car-sick/Tirzah', 'bengali', 'Tirzah কে নিয়ে গাড়িতে বেরোব, কিছু মাথায় রাখতে হবে?'),
+  ask('instrument/Mitul', 'bengali', 'Mitul কী বাজায় যেন?'),
+  ask('closed/Pemzuvo Arcade', 'bengali', 'Pemzuvo Arcade কোন দিন বন্ধ?'),
+  ask('start/Cavzumi', 'bengali', 'Cavzumi কত সালে শুরু হয়েছিল'),
+  ask('everyday/winter-clothes', 'english', 'where did I put away my winter stuff?'),
+  ask('everyday/scissors', 'english', 'Where are the scissors?'),
+  ask('everyday/water-filter', 'english', 'how old is the filter by now'),
+  ask('everyday/tailor', 'english', 'Which tailor do I usually go to?'),
+  ask('everyday/rubbish', 'english', 'what day does the rubbish go out'),
+  respell(
+    'everyday/neighbour',
+    'english',
+    'nieghbour',
+    'neighbour',
+    "what's our nieghbour called?",
+  ),
+  respell(
+    'everyday/library',
+    'english',
+    'libary',
+    'library',
+    'how long can I still borrow from the libary',
+  ),
+  respell(
+    'everyday/washing-machine',
+    'english',
+    'gaurantee',
+    'guarantee',
+    'Is there still a gaurantee on the washer?',
+  ),
+  respell(
+    'everyday/passport',
+    'english',
+    'pasport',
+    'passport',
+    'by when did i want to get the pasport done',
+  ),
+  respell(
+    'everyday/cupboard-key',
+    'hindi',
+    'chabi',
+    'chaabi',
+    'wo chabi maine kidhar chhupayi thi?',
+  ),
+  respell('everyday/milk', 'hindi', 'dudh', 'doodh', 'dudh kitne baje tak aa jata hai'),
+  respell(
+    'everyday/vegetables',
+    'hindi',
+    'sabzi',
+    'sabji',
+    'is hafte sabzi kis din khareedni hai?',
+  ),
+  respell(
+    'everyday/plumber',
+    'bengali',
+    'mistiri',
+    'mistri',
+    'bathroom e jol porche, kon mistiri ke dakbo?',
+  ),
+  respell(
+    'everyday/pillows',
+    'bengali',
+    'balis',
+    'balish',
+    'hotel e kota balis chaibo amar jonno?',
+  ),
+  ask('everyday/socks', 'bengali', 'amar moja gulo kothay?'),
+  reword('everyday/swimming', 'english', 'is the deep end of the pool ok for me?'),
+  reword('everyday/tea', 'english', 'how do I like my chai?'),
+  reword('everyday/manager', 'english', 'Who do I report to at the office?'),
+  reword('everyday/batteries', 'english', 'remote died, where are the new cells'),
+  reword('everyday/water-valve', 'english', 'a pipe just burst!! where do i shut off the supply'),
+  reword('everyday/degree', 'bengali', 'আমি কোন বিষয় নিয়ে পড়াশোনা করেছি?'),
+  reword('everyday/walk', 'hindi', 'शाम को मैं टहलने कहाँ जाता हूँ?'),
+  reword('everyday/chilli', 'hindi', 'khana order kar raha hoon, kitna teekha bolun?'),
+  reword('everyday/haircut', 'bengali', 'chul katate kar kache jai ami?'),
+  reword('everyday/polling-booth', 'bengali', 'vote dite kothay jete hobe amake?'),
+];
+
 export const NO_MEMORY_MESSAGES: Message[] = [
   say('english', 'thanks, that really helped'),
   say('english', 'write a python function that reverses a linked list'),
@@ -369,11 +479,6 @@ const TUNING_FACT_NO_MEMORY_MESSAGES: Message[] = [
   say('bengali', 'doctor shobder bangla ki?'),
   say('bengali', 'tin er ghorer namta ta bolo'),
   say('bengali', 'আলোর গতি কত?'),
-];
-
-export const TUNING_NO_MEMORY_MESSAGES = [...NO_MEMORY_MESSAGES, ...TUNING_FACT_NO_MEMORY_MESSAGES];
-
-export const HELD_OUT_NO_MEMORY_MESSAGES: Message[] = [
   say('english', 'how is a doctor of philosophy different from a medical doctor?'),
   say('english', 'write a four line birthday verse that a card maker could print'),
   say('english', 'how does a mobile phone mast pass a call on to the next one?'),
@@ -394,4 +499,29 @@ export const HELD_OUT_NO_MEMORY_MESSAGES: Message[] = [
   say('bengali', 'prithibir sobcheye boro mohasagor konta?'),
   say('bengali', "'ডাক্তার' শব্দটা ইংরেজিতে কীভাবে বানান করে?"),
   say('bengali', 'রামধনুতে কটা রং থাকে?'),
+];
+
+export const TUNING_NO_MEMORY_MESSAGES = [...NO_MEMORY_MESSAGES, ...TUNING_FACT_NO_MEMORY_MESSAGES];
+
+export const HELD_OUT_NO_MEMORY_MESSAGES: Message[] = [
+  say('english', 'whats the difference between a visa and a passport'),
+  say('english', 'how are scissors sharpened in a factory?'),
+  say('english', 'Why does tea go cloudy when it cools down?'),
+  say('english', 'who invented the washing machine'),
+  say('english', 'how does a lift decide which floor to stop at first'),
+  say('english', 'good one liner to open a wedding toast?'),
+  say('english', 'how many litres in a gallon'),
+  say('english', 'fix this: me and him was late for the train'),
+  say('english', 'Is a tomato technically a fruit? settle a bet'),
+  say('english', 'perfect, exactly what i needed!!'),
+  say('english', 'explain photosynthesis like im five'),
+  say('english', 'What is the capital of Mongolia?'),
+  say('hindi', 'दूध गर्म करने पर फट क्यों जाता है?'),
+  say('hindi', 'इंद्रधनुष को संस्कृत में क्या कहते हैं?'),
+  say('hindi', 'excel mein do column jodne ka formula kya hai'),
+  say('hindi', 'teachers day par school ke notice board ke liye do line likh do'),
+  say('bengali', 'বাংলা বর্ণমালায় মোট কটা স্বরবর্ণ আছে?'),
+  say('bengali', 'তবলা আর ঢোলের মধ্যে তফাত কী?'),
+  say('bengali', '25 ke 4 diye gun korle koto hoy'),
+  say('bengali', 'chhata ke prothom baniyechilo bolte paro?'),
 ];

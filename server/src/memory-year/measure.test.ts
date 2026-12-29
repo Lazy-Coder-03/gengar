@@ -402,7 +402,7 @@ test('the report of the tuning part', () => {
   expect(report).toContain('| all | 50 of 50 | 30 of 50 |');
   expect(report).toContain('| 5 | short | 50 of 50 | 30 of 50 | 20 of 20 | 20 of 20 |');
   expect(report).toContain('| 5 | long | 4 of 4 | 3 of 4 | 5 of 5 | 5 of 5 |');
-  expect(report).toContain('| the year | 51 | 39 | 0 | 18 | 18 | 18 |');
+  expect(report).toContain('| the year | 92 | 39 | 0 | 18 | 18 | 18 |');
   expect(report).toContain('The score, with the model: 1.0000.');
   expect(report).not.toContain('Not reached');
 });

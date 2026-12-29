@@ -81,7 +81,7 @@ const SESSION = 'measure';
 const MOST_NOTES = 8;
 const LOOKUP_TARGET_MILLISECONDS = 200;
 const ANSWERS_TARGET = 45;
-// Short tuning questions that the rules before rare words answered without the model.
+// Short tuning questions that the rules before rare words answered without the model, of the first 110.
 const BASE_LINE_ANSWERS_BY_WORDS = 50;
 const STARTS = 3;
 const START_WAIT_MILLISECONDS = 60_000;
@@ -96,7 +96,8 @@ const ASKED_SUBJECTS = [
   ...TUNING_NAME_MESSAGES.map(({ subject }) => subject),
   ...new Set(TOPICS.map(({ area }) => area)),
 ];
-/** How many of the messages for tuning got no note and got their name, by the rule of commit 3fd253b. */
+/** How many of the messages for tuning got no note and got their name, by the rule of commit 3fd253b.
+ * The quiet ones were counted among the first 51 messages with a subject word. */
 export const FIRST_RULE: SubjectCounts[] = [
   { among: '50', quiet: 47, found: 15 },
   { among: '200', quiet: 46, found: 15 },

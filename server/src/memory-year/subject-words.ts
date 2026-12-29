@@ -125,6 +125,93 @@ export const TUNING_SUBJECT_WORD_MESSAGES: Message[] = [
   say('bengali', 'mental health niye ekta slogan likhe dao'),
   say('bengali', 'জাপানে এখন কটা বাজে, time zone টা কী?'),
   say('bengali', 'পৃথিবীর প্রথম কাগজের money কোন দেশে ছাপা হয়?'),
+
+  say('english', 'Why does food go bad faster in humid weather?'),
+  say(
+    'english',
+    'Rewrite this notice in a polite tone and keep it under fifty words: Residents must not leave food in the corridor, because stray animals tear open the bags, the smell spreads across every floor and the cleaning staff have to scrub the tiles twice.',
+  ),
+  say('hindi', 'food poisoning और stomach flu में क्या फर्क होता है?'),
+  say('bengali', 'fridge chhara ranna kora food koto ghonta bhalo thake?'),
+
+  say('english', 'Translate into Italian: Public health depends on clean water.'),
+  say(
+    'english',
+    'Summarise the following paragraph in three bullet points for a school poster: Good public health begins with clean water, working drains and regular vaccination, while crowded housing and poor ventilation help infections spread from one family to another.',
+  ),
+  say('hindi', 'health insurance mein deductible aur copay ka matlab simple words mein samjhao'),
+  say('bengali', 'World health day নিয়ে স্কুলের দেয়াল পত্রিকার জন্য পাঁচ লাইনের একটা লেখা দাও'),
+
+  say('english', 'train covers 340 km at 85 km/h, how much time does it take'),
+  say('english', 'What time is it in UTC when a clock in Tokyo shows 9 pm?'),
+  say(
+    'hindi',
+    'ek python function likho jo log file padhe, har line se time nikale, sabse dheemi request dhoondhe aur result ko table format mein print kare, saath mein chhote comments bhi likhna',
+  ),
+  say('bengali', 'সূর্য থেকে পৃথিবীতে আলো আসতে কত time নেয়?'),
+
+  say('english', 'Is "free time" ever written with a hyphen, for example before a noun?'),
+  say(
+    'english',
+    'Write a short debate speech for class eight arguing that children today have less free time than children had fifty years ago, with one opening question, three reasons, a counterargument and a strong closing line.',
+  ),
+  say('hindi', '"free time" का संस्कृत में क्या अनुवाद होगा?'),
+  say('bengali', 'free time niye ekta chhoto english paragraph likhe dao, class five er level e'),
+
+  say('english', 'Explain the internet of things to a ten year old'),
+  say('english', 'What three things should every rental agreement mention?'),
+  say(
+    'english',
+    'Turn these rough notes into a formal email to a building manager: printer jams every morning, two chairs broken, lift light flickers, water cooler leaks, these things must be repaired before the inspection, ask for a written reply.',
+  ),
+  say(
+    'hindi',
+    'english mein "all things considered" ka matlab kya hota hai? do sentence bana ke dikhao',
+  ),
+
+  say('english', 'what is a double blind study'),
+  say(
+    'english',
+    'Correct the grammar: The study were conducted on two hundred mice and it show no effect.',
+  ),
+  say('hindi', 'case study और survey में क्या अंतर है, एक उदाहरण के साथ बताओ'),
+  say(
+    'bengali',
+    'নিচের অংশটা সহজ বাংলায় বুঝিয়ে দাও: The study followed four hundred farmers over six seasons and found that mixed planting reduced insect damage, although the total harvest stayed nearly the same.',
+  ),
+
+  say('english', 'How do parrots talk without lips?'),
+  say('english', 'give me 5 catchy titles for a talk on saving rainwater'),
+  say(
+    'hindi',
+    'पाँच मिनट की talk के लिए भाषण लिखो जिसमें प्लास्टिक कचरे की समस्या, नदियों पर असर, सरल घरेलू उपाय, बच्चों की भूमिका, सरकार की जिम्मेदारी और अंत में एक छोटी कविता शामिल हो',
+  ),
+  say('bengali', '"small talk" er bangla protishobdo ki hobe?'),
+
+  say('english', 'How do noise cancelling headphones work?'),
+  say('english', 'In physics, is any work done when a heavy bag is held still?'),
+  say(
+    'english',
+    'Proofread this and fix only the spelling: We beleive remote work improves concentraton, lowers traffic and helps smaller towns, but managers must definately set clear goals, share writen updates and respect evening hours.',
+  ),
+  say('hindi', 'vaccine body mein kaise work karti hai, 3 line mein batao'),
+  say('bengali', 'heat pump কীভাবে work করে?'),
+
+  say('english', 'Who decides how much money a central bank prints?'),
+  say('english', 'Make up a limerick about a goat that eats paper money'),
+  say(
+    'english',
+    'Solve this step by step: A school fair collected money from two hundred and forty tickets. Children paid fifteen rupees each, adults paid forty rupees each, and the total collection was six thousand one hundred rupees. How many adults came?',
+  ),
+  say('bengali', 'money laundering mane ki, ekta sohoj udahoron diye bojhao'),
+
+  say('english', 'Round 3.14159 to four decimal places'),
+  say(
+    'english',
+    'List the ten coldest inhabited places on earth in a table with the average january temperature',
+  ),
+  say('hindi', 'इस वाक्य की गलती ठीक करो: There is many beautiful places in the mountains.'),
+  say('bengali', 'দশমিকের পর তিন places পর্যন্ত 22/7 কত হয়?'),
 ];
 
 export const TUNING_NAME_MESSAGES: (Message & { subject: string })[] = [
