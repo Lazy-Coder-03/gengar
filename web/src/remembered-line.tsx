@@ -3,6 +3,7 @@ import {
   memo,
   type ReactNode,
   type Ref,
+  type RefCallback,
   type RefObject,
   useCallback,
   useEffect,
@@ -13,13 +14,14 @@ import {
 import { AlertMark } from './alert-mark.tsx';
 import { WORDS_NOT_STORED } from './memory-saves.ts';
 import { isPressTooSoonAfter } from './press-pause.ts';
+import type { PinOfLine } from './reply-parts.ts';
 import { withCodes } from './shown-characters.ts';
 import { cutAfter } from './step-words.ts';
 import type { MemorySave } from './types.ts';
 import './remembered-line.css';
 
 const NAMED_CHARACTERS = 80;
-const UNDOING_WORD_MILLISECONDS = 200;
+const BUSY_WORD_MILLISECONDS = 200;
 
 const DELETED_SINCE = 'a memory that was deleted since';
 
@@ -33,10 +35,14 @@ type RememberedLineProps = {
   // Without it there is no Undo.
   onUndo?(save: MemorySave): void;
   isUndoing?: boolean;
-  // Why the last press on Undo did not undo it. The status line says it, so it is no alert.
+  // Missing at a line that says nothing of the pin.
+  pin?: PinOfLine['shows'];
+  savingPin?: PinOfLine['saving'];
+  onAnswerPin?(save: MemorySave, isPinned: boolean): void;
+  // Why the last press did not do what it says. The status line says it, so it is no alert.
   notice?: string;
   // When a line of the chat last came, went or changed its height, or the lines were last moved.
-  // All lines share it, since each of these can bring the Undo of another line under a finger.
+  // All lines share it, since each of these can bring a button of another line under a finger.
   linesChangedAt: RefObject<number>;
   ref?: Ref<HTMLDivElement>;
 };
@@ -47,9 +53,14 @@ type RememberedLineProps = {
  */
 export const RememberedLine = memo(function RememberedLine(props: RememberedLineProps) {
   const { save, isFromBefore = false, onUndo, isUndoing = false, notice } = props;
-  const { linesChangedAt, ref } = props;
+  const { pin, savingPin, onAnswerPin, linesChangedAt, ref } = props;
   const wordsRef = useRef<HTMLDivElement>(null);
-  const ownUndoChangedAt = useChangesNoted(wordsRef, notice, linesChangedAt);
+  // While one button of the line waits for its answer, no other takes a press.
+  const isHeld = isUndoing || savingPin !== undefined;
+  const besideWords = `${notice} ${pin} ${pin === 'answer' && save?.isPinned} ${isHeld}`;
+  const ownButtonsChangedAt = useChangesNoted(wordsRef, besideWords, linesChangedAt);
+  const notePinButton = usePinFocus(wordsRef);
+  const shared = { isHeld, linesChangedAt, ownButtonsChangedAt };
   const wordsUntilRead = isFromBefore ? 'Loading a memory' : 'Saving a memory';
   return (
     <div ref={ref} className="remembered-line">
@@ -57,16 +68,22 @@ export const RememberedLine = memo(function RememberedLine(props: RememberedLine
       <div ref={wordsRef} className="remembered-line-words" tabIndex={-1}>
         {/* Another state is another element, so that its words fade in. */}
         <div key={save?.state ?? 'saving'} className="remembered-line-said">
-          {save ? <Said save={save} /> : <Sentence>{wordsUntilRead}</Sentence>}
+          {save ? <Said save={save} pin={pin} /> : <Sentence>{wordsUntilRead}</Sentence>}
         </div>
       </div>
       {save?.canUndo && onUndo && (
-        <UndoButton
+        <UndoButton save={save} onUndo={onUndo} isUndoing={isUndoing} shared={shared} />
+      )}
+      {save && onAnswerPin && (pin === 'offer' || pin === 'answer') && (
+        <Pin
+          // Another element, so that it fades in.
+          key={pin}
           save={save}
-          onUndo={onUndo}
-          isUndoing={isUndoing}
-          linesChangedAt={linesChangedAt}
-          ownUndoChangedAt={ownUndoChangedAt}
+          isOffer={pin === 'offer'}
+          saving={savingPin}
+          onAnswer={onAnswerPin}
+          noteButton={notePinButton}
+          shared={shared}
         />
       )}
       {notice !== undefined && (
@@ -81,19 +98,19 @@ export const RememberedLine = memo(function RememberedLine(props: RememberedLine
 
 /**
  * Notes in `linesChangedAt` when this line comes, goes or changes its height. What it returns tells
- * when this line's own Undo last came, could be pressed again, or got other words above it.
+ * when this line's own buttons last came, could be pressed again, or got other words beside them.
  */
 function useChangesNoted(
   wordsRef: RefObject<HTMLElement | null>,
-  notice: string | undefined,
+  besideWords: string,
   linesChangedAt: RefObject<number>,
 ) {
-  const ownUndoChangedAt = useRef(Number.NEGATIVE_INFINITY);
+  const ownButtonsChangedAt = useRef(Number.NEGATIVE_INFINITY);
   const before = useRef<{ said: string; height?: number }>(undefined);
   useLayoutEffect(() => {
-    const said = `${wordsRef.current?.textContent} ${notice}`;
+    const said = `${wordsRef.current?.textContent} ${besideWords}`;
     const height = wordsRef.current?.parentElement?.getBoundingClientRect().height;
-    if (said !== before.current?.said) ownUndoChangedAt.current = performance.now();
+    if (said !== before.current?.said) ownButtonsChangedAt.current = performance.now();
     if (height !== before.current?.height) linesChangedAt.current = performance.now();
     before.current = { said, height };
   });
@@ -102,11 +119,37 @@ function useChangesNoted(
       linesChangedAt.current = performance.now();
     };
   }, [linesChangedAt]);
-  return ownUndoChangedAt;
+  return ownButtonsChangedAt;
+}
+
+/**
+ * When a focused button of the pin goes, the focus goes to the one for the other answer, or else to
+ * the words. What it returns is the ref of these buttons: one that goes notes that it had the
+ * focus, since the one that comes is not there yet.
+ */
+function usePinFocus(wordsRef: RefObject<HTMLElement | null>): RefCallback<HTMLButtonElement> {
+  const lostRef = useRef<{ showedRing: boolean }>(undefined);
+  useLayoutEffect(() => {
+    if (!lostRef.current) return;
+    const { showedRing } = lostRef.current;
+    lostRef.current = undefined;
+    const words = wordsRef.current;
+    const answer = words?.parentElement?.querySelector<HTMLElement>(
+      '.remembered-line-answer button',
+    );
+    (answer ?? words)?.focus({ preventScroll: true, focusVisible: showedRing });
+  });
+  return useCallback((button) => {
+    // React runs what this returns while the button that goes is still in the page.
+    return () => {
+      if (!button || document.activeElement !== button) return;
+      lostRef.current = { showedRing: button.matches(':focus-visible') };
+    };
+  }, []);
 }
 
 /** Built from the first state that is true. */
-function Said({ save }: { save: MemorySave }) {
+function Said({ save, pin }: { save: MemorySave; pin: PinOfLine['shows'] | undefined }) {
   const { state, isRepeat, replaced } = save;
   if (state === 'undone') return <UndoneWords save={save} />;
   if (state === 'gone') return <SavedMemory label="Deleted since:" text={save.text} />;
@@ -133,8 +176,11 @@ function Said({ save }: { save: MemorySave }) {
       />
       <InPlaceOf memories={replaced} />
       {/* The owner can have removed the pin since. */}
-      {save.tookOverPin && save.isPinned && <Sentence>The new one has the pin now.</Sentence>}
+      {save.tookOverPin && save.isPinned && pin !== 'answer' && (
+        <Sentence>The new one has the pin now.</Sentence>
+      )}
       <NotStored save={save} />
+      {pin === 'pinned' && <Sentence>Pinned.</Sentence>}
     </>
   );
 }
@@ -283,16 +329,22 @@ function Memory(props: { text: string | null; missingWords?: string }) {
   return <bdi translate="no">{withCodes(text)}</bdi>;
 }
 
-type UndoButtonProps = Required<
-  Pick<RememberedLineProps, 'save' | 'onUndo' | 'isUndoing' | 'linesChangedAt'>
-> & { ownUndoChangedAt: RefObject<number> };
+type SharedByButtons = {
+  isHeld: boolean;
+  linesChangedAt: RefObject<number>;
+  ownButtonsChangedAt: RefObject<number>;
+};
 
-function UndoButton(props: UndoButtonProps) {
-  const { save, onUndo, isUndoing, linesChangedAt, ownUndoChangedAt } = props;
+type UndoButtonProps = Required<Pick<RememberedLineProps, 'save' | 'onUndo' | 'isUndoing'>> & {
+  shared: SharedByButtons;
+};
+
+function UndoButton({ save, onUndo, isUndoing, shared }: UndoButtonProps) {
+  const { ownButtonsChangedAt } = shared;
   // The same function at every drawing, or React would run it, and what it returns, at each.
   const noteComing = useCallback(
     (button: HTMLButtonElement) => {
-      ownUndoChangedAt.current = performance.now();
+      ownButtonsChangedAt.current = performance.now();
       // React runs what this returns while the button that goes is still in the page.
       return () => {
         if (document.activeElement !== button) return;
@@ -300,54 +352,133 @@ function UndoButton(props: UndoButtonProps) {
         words?.focus({ preventScroll: true });
       };
     },
-    [ownUndoChangedAt],
+    [ownButtonsChangedAt],
   );
+  return (
+    <LineButton
+      ref={noteComing}
+      className="remembered-line-text-button"
+      word="Undo"
+      busyWord="Undoing"
+      isBusy={isUndoing}
+      save={save}
+      onPress={() => onUndo(save)}
+      shared={shared}
+    />
+  );
+}
 
-  const [undoingTakesLong, setUndoingTakesLong] = useState(false);
+type PinProps = {
+  save: MemorySave;
+  isOffer: boolean;
+  saving: PinOfLine['saving'];
+  onAnswer(save: MemorySave, isPinned: boolean): void;
+  noteButton: RefCallback<HTMLButtonElement>;
+  shared: SharedByButtons;
+};
+
+/** The pin that the agent suggests, or what the owner has answered, which can still be changed. */
+function Pin({ save, isOffer, saving, onAnswer, noteButton, shared }: PinProps) {
+  const sharedByBoth = {
+    ref: noteButton,
+    className: isOffer ? 'quiet-button' : 'remembered-line-text-button',
+    busyWord: 'Saving',
+    save,
+    shared,
+  };
+  const pin = {
+    ...sharedByBoth,
+    isBusy: saving === 'pinned',
+    onPress: () => onAnswer(save, true),
+  };
+  const doNotPin = {
+    ...sharedByBoth,
+    isBusy: saving === 'not pinned',
+    onPress: () => onAnswer(save, false),
+  };
+  if (isOffer) {
+    return (
+      <div className="remembered-line-offer">
+        <Sentence isInTextColor>Gengar suggests a pin, so that this never fades.</Sentence>
+        <div className="remembered-line-offer-buttons">
+          <LineButton {...doNotPin} word="Do not pin" />
+          <LineButton {...pin} word="Pin" />
+        </div>
+      </div>
+    );
+  }
+  const { isPinned } = save;
+  const otherAnswer = isPinned
+    ? { ...doNotPin, word: 'Remove pin', wordInName: 'Remove pin from' }
+    : { ...pin, word: 'Pin' };
+  return (
+    <div className="remembered-line-answer">
+      {/* Another element, so that it fades in. The button stays the same and keeps its focus. */}
+      <div key={String(isPinned)} className="remembered-line-answer-words">
+        <Sentence>{isPinned ? 'Pinned.' : 'Not pinned.'}</Sentence>
+      </div>
+      <LineButton {...otherAnswer} />
+    </div>
+  );
+}
+
+type LineButtonProps = {
+  ref: Ref<HTMLButtonElement>;
+  className: string;
+  word: string;
+  // Where the memory cannot stand right after the word.
+  wordInName?: string;
+  busyWord: string;
+  isBusy: boolean;
+  save: MemorySave;
+  onPress(): void;
+  shared: SharedByButtons;
+};
+
+/** Is named with its memory, and takes no press that was meant for what stood there before. */
+function LineButton(props: LineButtonProps) {
+  const { ref, className, word, wordInName = word, busyWord, isBusy, save, onPress } = props;
+  const { isHeld, linesChangedAt, ownButtonsChangedAt } = props.shared;
+  const [takesLong, setTakesLong] = useState(false);
   useEffect(() => {
-    if (!isUndoing) return;
-    const timer = setTimeout(() => setUndoingTakesLong(true), UNDOING_WORD_MILLISECONDS);
+    if (!isBusy) return;
+    const timer = setTimeout(() => setTakesLong(true), BUSY_WORD_MILLISECONDS);
     return () => {
       clearTimeout(timer);
-      setUndoingTakesLong(false);
+      setTakesLong(false);
     };
-  }, [isUndoing]);
-
-  // Undo that can be pressed again has taken the place of the one that could not.
-  useLayoutEffect(() => {
-    if (!isUndoing) return;
-    return () => {
-      ownUndoChangedAt.current = performance.now();
-    };
-  }, [isUndoing, ownUndoChangedAt]);
+  }, [isBusy]);
 
   function ignoreHeldEnter(event: KeyboardEvent) {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
   }
 
   function press() {
-    if (isUndoing) return;
-    if (isPressTooSoonAfter(Math.max(linesChangedAt.current, ownUndoChangedAt.current))) {
+    if (isHeld) return;
+    if (isPressTooSoonAfter(Math.max(linesChangedAt.current, ownButtonsChangedAt.current))) {
       // Steady taps at one place are all meant for what stood there before.
       linesChangedAt.current = performance.now();
       return;
     }
-    onUndo(save);
+    onPress();
   }
 
-  const word = isUndoing && undoingTakesLong ? 'Undoing' : 'Undo';
+  const showsBusyWord = isBusy && takesLong;
+  const text = cutAfter(withCodes(save.text ?? WORDS_NOT_STORED), NAMED_CHARACTERS);
   return (
     <button
-      ref={noteComing}
+      ref={ref}
       type="button"
-      className="remembered-line-undo"
-      aria-disabled={isUndoing}
-      aria-label={`${word} ${cutAfter(withCodes(save.text ?? WORDS_NOT_STORED), NAMED_CHARACTERS)}`}
-      data-undoing={word === 'Undoing' || undefined}
+      className={className}
+      aria-disabled={isHeld}
+      aria-label={`${showsBusyWord ? busyWord : wordInName} ${text}`}
+      data-busy={showsBusyWord || undefined}
+      // The stylesheet makes it as wide as the longer one.
+      data-words={`${word}\n${busyWord}`}
       onKeyDown={ignoreHeldEnter}
       onClick={press}
     >
-      {word}
+      {showsBusyWord ? busyWord : word}
     </button>
   );
 }

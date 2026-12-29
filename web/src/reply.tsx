@@ -57,9 +57,10 @@ type ReplyProps = {
   // Without them no step has an explanation.
   explanations?: StepExplaining;
   // Without them a memory that was saved is a step line. An unchanged save that stays the same
-  // object is not drawn again, as long as `onUndo` stays the same too.
+  // object is not drawn again, as long as `onUndo` and `onAnswerPin` stay the same too.
   memories?: ReadMemories & {
     onUndo?(save: MemorySave): void;
+    onAnswerPin?(save: MemorySave, isPinned: boolean): void;
     // One for all replies of the page.
     linesChangedAt: RefObject<number>;
   };
@@ -156,6 +157,7 @@ export function Reply(props: ReplyProps) {
           // Without the saves no part is a memory.
           if (!memories) return null;
           const press = part.save && memories.undoPresses?.get(part.save.id);
+          const pin = part.save && memories.pins?.get(part.save.id);
           return (
             <RememberedLine
               key={part.key}
@@ -164,7 +166,10 @@ export function Reply(props: ReplyProps) {
               isFromBefore={memories.endedAtOpening?.has(message.id)}
               onUndo={memories.onUndo}
               isUndoing={isUnderWay(press)}
-              notice={press && 'notice' in press ? press.notice : undefined}
+              pin={pin?.shows}
+              savingPin={pin?.saving}
+              onAnswerPin={memories.onAnswerPin}
+              notice={press && 'notice' in press ? press.notice : pin?.notice}
               linesChangedAt={memories.linesChangedAt}
             />
           );

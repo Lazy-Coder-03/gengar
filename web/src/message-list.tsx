@@ -29,7 +29,7 @@ const CLOSES_A_PART = '.text-block-button[data-whole="true"], [aria-expanded="tr
 const CARD_BELOW_TOP_PIXELS = 16;
 // In a lower area the strip would leave the list too little to read, or nothing.
 const STRIP_NEEDS_REM = 12;
-// Half the height of a button. Moved by this much, a line can have its Undo where another was.
+// Half the height of a button. Moved by this much, a line can have its button where another was.
 const MOVES_LINES_PIXELS = 22;
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
@@ -64,9 +64,9 @@ type Position = {
   wasPutInPlace: boolean;
   // Where it went to keep the place of what is read. The scroll event of that is still to come.
   movedItselfTo?: number;
-  // The line whose Undo was pressed last, until the owner presses something else or scrolls. It stays
-  // where the finger is when lines of the chat change their height.
-  undoneLine?: Element;
+  // The line on which a button was pressed last, until the owner presses something else or scrolls.
+  // It stays where the finger is when lines of the chat change their height.
+  pressedLine?: Element;
   // How far it moved the lines while it followed, but for what `linesChangedAt` counts already.
   moves: { at: number; by: number }[];
   linesChangedAt?: RefObject<number>;
@@ -478,9 +478,9 @@ function giveRoomBack(list: HTMLElement, contents: HTMLElement, position: Positi
 
 // An explanation that arrives above the view, or a memory that is undone there, would move what is
 // read. The browser does not make up for it, since the stylesheet turns its anchoring off. A finger
-// on the list is not fought. The line whose Undo was pressed keeps its place too, whatever changes
-// between it and the top of the view. A list that follows would else glide back to its end, and a
-// glide goes on from the new place. What the list does not make up for moves the lines under it.
+// on the list is not fought. The line whose button was pressed keeps its place too, whatever
+// changes between it and the top of the view. A list that follows would else glide back to its end,
+// and a glide goes on from the new place. What the list does not make up for moves all under it.
 function keepPlaceUnder(
   changes: HeightChange[],
   list: HTMLElement,
@@ -492,7 +492,7 @@ function keepPlaceUnder(
   const isHeld = position.heldBy.size > 0;
   const view = list.getBoundingClientRect();
   // Where the line stands now, as if the browser had not moved a list that got shorter.
-  const line = position.undoneLine?.isConnected ? position.undoneLine : undefined;
+  const line = position.pressedLine?.isConnected ? position.pressedLine : undefined;
   const lineTop = line
     ? line.getBoundingClientRect().top + placeOf(list) - top
     : Number.NEGATIVE_INFINITY;
@@ -537,10 +537,12 @@ function keepLineAt(
     position.keptAtWidth = list.clientWidth;
   }
   scrollList(list, position, top);
-  // Under large text Undo is far below the first words, and once it has gone they are to be read.
-  const words = line.querySelector('.remembered-line-words');
-  if (words && !line.querySelector('.remembered-line-undo')) {
-    const belowTop = words.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  // Under large text the pressed button is far below the first words, and the line gets lower. Once
+  // Undo has gone, those are to be read, and after an answer on a pin the row with its button.
+  const words = line.querySelector('button') ? null : line.querySelector('.remembered-line-words');
+  const toRead = line.querySelector('.remembered-line-answer') ?? words;
+  if (toRead) {
+    const belowTop = toRead.getBoundingClientRect().top - list.getBoundingClientRect().top;
     if (belowTop < 0) scrollList(list, position, placeOf(list) + belowTop);
   }
   const notice = line.querySelector('.remembered-line-notice');
@@ -757,13 +759,13 @@ export function MessageList(props: MessageListProps) {
       (event) => {
         const target = event.target as Element;
         isClosing = target.closest(CLOSES_A_PART) !== null;
-        const undo = target.closest('.remembered-line-undo');
-        // At Undoing a press does nothing, here too.
-        if (undo?.getAttribute('aria-disabled') === 'true') return;
-        positionRef.current.undoneLine = undo?.closest('.remembered-line') ?? undefined;
+        const button = target.closest('.remembered-line button');
+        // While it waits for an answer a press does nothing, here too.
+        if (button?.getAttribute('aria-disabled') === 'true') return;
+        positionRef.current.pressedLine = button?.closest('.remembered-line') ?? undefined;
         // Also for a press that comes too soon after the lines have moved: a list that followed a fast
         // reply would go on moving them, and no later press would count either.
-        if (undo) update(stayAtOpened);
+        if (button) update(stayAtOpened);
       },
       { capture: true, signal },
     );
@@ -791,7 +793,7 @@ export function MessageList(props: MessageListProps) {
     if (contentsRef.current) keepPlaceInGrownView(list, contentsRef.current, position);
     const isOwn = placeOf(list) === position.movedItselfTo;
     position.movedItselfTo = undefined;
-    if (!isOwn) position.undoneLine = undefined;
+    if (!isOwn) position.pressedLine = undefined;
     noteScroll(list, position);
     // A list that follows scrolls itself.
     if (contentsRef.current && !position.isFollowing && !isOwn) {
