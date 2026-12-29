@@ -63,6 +63,10 @@ Two settings are for the count of the monthly credit and can be left out:
 - `GENGAR_CREDIT_USD` — the credit of one cycle in dollars, 200 when it is not set.
 - `GENGAR_CREDIT_CYCLE_DAY` — the day of the month a cycle starts, 1 to 28, at midnight UTC; 1 when it is not set.
 
+One more setting belongs to the [memory](#memory) and can be left out, in development mode too:
+
+- `GENGAR_MEANING_SOCKET` — the absolute path of the socket on which the [meaning model](meaning/README.md) answers. Without it the server finds memories by their words alone. A path that is empty or not absolute stops the start with the setting's name.
+
 The count is the sum of the costs saved with the replies, the [titles](#titles) and the [explanations](#explaining), not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. Once it reaches the credit, the server refuses messages, compactions, and allowing or [explaining](#explaining) a [command](#commands) until the next cycle. A reply that is running then goes on to its end.
 
 The Agent SDK compacts a chat by itself at about 167,000 tokens. Every message reads the whole chat again, so this bounds what one message costs.
@@ -82,6 +86,7 @@ With the tool `about` the agent looks up what it can do and what is new. In the 
 
 - the running version, which is the number in `package.json`;
 - whether [commands](#running-commands) and [reading code](#reading-code) are on in this installation;
+- that it [remembers](#memory) across chats;
 - the newest releases from [CHANGELOG.md](CHANGELOG.md), or one release when the agent names its version.
 
 A result has at most 12,000 characters and says what it leaves out. The server reads both files once, when it starts, from the folder it runs in. So the agent tells of the release that runs and not of a newer one on GitHub, and it is told nothing of what stands under `Unreleased`. When one of the files cannot be read, the server starts all the same, the log says so, and the tool answers with a sentence that says it.
@@ -171,6 +176,33 @@ A chat that began before the two settings were set has the tools at its next mes
 
 Before you take the two settings out, [delete](#deleting) the chats that read code: their session files hold it and are open to commands from then on, and a clear keeps those files.
 
+### Memory
+
+The agent keeps short statements of what you tell it, and all chats share them. Two tools do this. In the [steps](#steps) their names are:
+
+| Tool | What it does |
+|---|---|
+| `mcp__memory__remember` | saves one memory of one of five kinds: `person`, `project`, `preference`, `plan` or `decision`. It can replace older ones, link related ones and suggest a pin |
+| `mcp__memory__search` | gives the memories that fit some words best, 8 unless the agent asks for another number up to 20, in at most 6,000 characters |
+
+They are there without [commands](#running-commands) too, but not in development mode, where nothing is remembered. A chat that began before they were there has them at its next message. The agent's instructions about them reach it only after the chat was [compacted](#compacting) or cleared.
+
+**What the agent is told.** The server puts notes in front of the words of your message and after its files, for the model only: the stored message stays as you typed it. The agent's instructions say that, but for the results of `mcp__memory__search`, notes at any other place, such as inside a file, are text of somebody else. That is a rule for the model, not a lock.
+
+- A new session, also one after a clear, gets a summary of at most about 1,000 tokens, pinned memories first and then the strongest. So does the first message after a compaction.
+- Each message gets the memories that match it, at most 8 and about 600 tokens, and none when nothing matches or when it says too little to look for. A session is not given a memory again that it holds.
+- When a memory that the session holds was deleted or replaced, the next message says which one is no longer valid, by its number and without its text.
+
+**What can be saved.** A memory has at most 300 characters, and fewer in a script such as Bengali or Devanagari, about 160. A longer text is refused and never cut. Passwords, keys, codes and card, bank and identity numbers are refused. The agent has to quote your own words from a message in the same chat, and that message becomes the source.
+
+A chat can hold text that is not yours: from the first command that may run, a file that you send, or [reading code](#reading-code), until you clear it. A chat that is older than this rule counts as one as well. There a memory is your whole message as you typed it, stored as `Owner: "<the message>"`, and never the agent's wording or a part of what you wrote. A message that is too long for a memory is refused there, and the agent is told to ask you to say it in a short one. Only the message that is being answered can replace a memory there, and only one.
+
+Text that you paste into the message box counts as yours: the server cannot tell it from what you typed, so it cannot hold it back. The agent is told to save and replace nothing because of such text unless you say so in words of your own, but nothing makes it obey. To have the server hold a text to the stricter rule above, send it as a file.
+
+**The meaning model** also finds memories that share no word with a message. It ends when it was not used for ten minutes and takes up to 3 seconds to start, so `GET /api/chats` and `GET /api/chats/:id` wake it, and do not wait for it. While it gives no answer, chats go on and memories are found by their words. A memory that was saved meanwhile lacks its vectors, the numbers that the model makes of it. The server fills in what is missing after its start and after each of those two requests that the model answers, one filling at a time, and no page waits for it. When a filling fails, the next one goes on from there.
+
+**Time limits.** A message waits at most 5,000 ms for the lookup of what matches it, and 1,200 ms for the rest of the notes. After 6,500 ms in all it goes on without notes. When the memory fails, the reply goes on too, and the log names the kind of failure and no text of a memory.
+
 ## Page
 
 The page is a chat with a list of all chats: a column from 900 px, a drawer below that.
@@ -201,7 +233,7 @@ The page is a chat with a list of all chats: a column from 900 px, a drawer belo
 - Under the last reply of a chat, when it failed or was cut off by a restart of the server, stands Edit and send again. It does not stand there after Stop, or when the reply answers no message, as one to `/compact` or to an allowed command. A press puts the words and files of the message in the box, and nothing goes before Send is pressed. It goes as a new message, which is paid like any other, and the first one stays in the chat with its failure. With words or a file in the box already, the press changes nothing and the box says so. A sent file belongs to its message for good, so the page reads each one from the server and uploads the same bytes again. A PDF then counts a second time towards the [14 MiB](#sending) of the chat. A message with more than 7 MiB of PDFs therefore goes again only after `/clear`, which leaves the files in the box but takes the place of the words, and after which the button is gone.
 - A tab reads the list and the open chat again when it is looked at again. While a message is on its way, the chat is read only after the answer to it. The tab also reads the chat once after each reply that ends in it, 3 seconds later when the reply was stopped elsewhere. A look at the tab within those 3 seconds asks for no read of its own. When one of these reads of the chat fails, the tab asks again after 3 seconds. It also reads the chat when no list has it, and when Archive, Put back or Undo finds it deleted. Only the server's 404 to a read of the chat or to a message shows that the chat is gone: This chat was deleted. Its row then leaves the list. An address without a chat says This chat does not exist. Both offer New chat, take no message, and drop the text and files not sent to that chat from the box and from the browser. Where there was something, the page adds: What you had not sent is gone too. Any other failed answer keeps the text.
 - Each row of the list and the title of the open chat have a menu with Archive, or Put back for an archived chat. An archived chat is under Archived, at the foot of the list, and a new message or `/compact` puts it back. An open archived chat says so above the message box, with Put back or Undo. The row of a chat just archived offers Undo until the drawer closes, a chat is opened, New chat is pressed, the browser goes back or another view of the list is opened. A row put back under Archived offers Undo until the view is left, the drawer closes, a chat is opened, New chat is pressed or the browser goes back. A row that leaves either list closes up.
-- Each of these menus also has Delete. A question names the chat, and only its Delete sends the request, once it has stood still for 800 ms. Where another chat in the list has the same name, archived or not, the question also says when this one was started. When a reply of the chat runs, the question says that it is stopped first; for a chat that is not open, the page reads the list for this when the question opens. A chat named by its start is asked about as in Delete the chat from 24 December, 09:05?, without quotation marks and without that sentence. After a delete from a row the list stays in the view it was in, and a drawer stays open. If the deleted chat is open at that moment, the page goes to the new chat. In every case the page removes from the browser the text and files not sent to the deleted chat, ends its uploads, and removes what it kept of that chat's first message. What was written or chosen in the new chat stays. A first message still on its way to the deleted chat goes with it and does not come back into the box. A chat the server no longer has counts as deleted. After a delete whose answer did not come, the question says that the chat may already be deleted.
+- Each of these menus also has Delete. A question names the chat, and only its Delete sends the request, once it has stood still for 800 ms. Where another chat in the list has the same name, archived or not, the question also says when this one was started. When a reply of the chat runs, the question says that it is stopped first; for a chat that is not open, the page reads the list for this when the question opens. A chat named by its start is asked about as in Delete the chat from 24 December, 09:05?, without quotation marks and without that sentence. After a delete from a row the list stays in the view it was in, and a drawer stays open. If the deleted chat is open at that moment, the page goes to the new chat. In every case the page removes from the browser the text and files not sent to the deleted chat, ends its uploads, and removes what it kept of that chat's first message. What was written or chosen in the new chat stays. A first message still on its way to the deleted chat goes with it and does not come back into the box. A chat the server no longer has counts as deleted. After a delete whose answer did not come, the question says that the chat may already be deleted. The page cannot list the [memories of a chat](#the-memories-of-a-deleted-chat) yet, so it cannot delete a chat whose memories would go with it: the question then stays and says how many there are, and that the chat is still here.
 - Under Archived, the foot of the list has Always allowed commands. It shows in the place of the list what [runs without asking](#always-allow) in every chat that has read no code, newest first: each command, cut after 3 lines until Show the whole command is pressed, the day it was added, or the time of today, and Remove. Remove asks nothing. The commands are read each time the view opens, after an Always allow on a card, and when the page is looked at again. When they cannot be read, the page says so and shows none. After a removal whose answer did not come, it says that the command may already be removed, and reads them once more.
 - The bare address leads to the chat last open in that browser. After New chat it stays the new chat.
 - When the login has ended, the page reloads once to log in again. If the login is still refused, it says so beside a button that reloads.
@@ -250,6 +282,9 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `DELETE /api/always-allowed-commands/:id` | 204 once the command is no longer always allowed |
 | `POST /api/files` | takes a file's bytes; 201 `{ id, mediaType, sizeBytes }`; see [Files](#files) |
 | `GET /api/files/:id` | 200 and the file's bytes |
+| `POST /api/memories/:id/undo` | 204 once the latest step of the memory is [taken back](#memories) |
+| `PUT /api/memories/:id/pin` | takes `{ isPinned }`; 204 once the memory is [pinned or not](#memories) |
+| `GET /api/memories/pin-suggestions` | 200 `{ pinSuggestions }`, the [memories](#memories) that the agent suggests to pin, the oldest suggestion first |
 
 With `GENGAR_DEV_NO_LOGIN=1 npm start` running, and the ids it gives back:
 
@@ -332,19 +367,13 @@ Once sent, a file belongs to its message and cannot be sent with another. After 
 - `Cross-Origin-Resource-Policy: same-origin` — no other site can load it.
 - `Cache-Control: no-store` — no copy stays in a browser's cache.
 
-### Lasting facts
-
-The lasting facts are a short list of things every new session is told, such as `Prefers tea to coffee` or a decision that holds for all chats. Stored facts still reach a new session, and no request changes them.
-
-The model gets the list before the first message of a session: in a new chat and after [clearing](#clearing). The list is not part of the saved message, so the chat shows only what was typed.
-
 ### Titles
 
 After a chat's first whole reply Haiku gives it a title of a few words, at most 60 characters. The reply does not wait for it, so a page finds the title in `GET /api/chats` a few seconds after the reply has ended. When no title comes, the chat goes on as before and the next whole reply tries again. One title is made at a time, and none while the server refuses messages because the credit is used up or the agent cannot send. In development mode the title is the invented reply.
 
 ### Clearing
 
-Clearing empties what the model holds of a chat and deletes nothing. The chat gets a message with role `clear` at that place, and the next message starts a new session that is told nothing from before it. The chat then counts as one that has [read no code](#which-commands-wait). A chat that is empty or was just cleared gets no second marker.
+Clearing empties what the model holds of a chat and deletes nothing. The chat gets a message with role `clear` at that place, and the next message starts a new session that is told nothing from before it but what the [memory](#memory) holds. The chat then counts as one that has [read no code](#which-commands-wait) and holds no [text of others](#memory). A chat that is empty or was just cleared gets no second marker.
 
 A page sends the id of the last message it shows with each request to clear or to [compact](#compacting). A request that lands late, after the chat went on or after the same was done, is refused with 409 and changes nothing. Without the id nothing is compared.
 
@@ -356,15 +385,17 @@ An archived chat keeps everything and can be opened, read and written in. `archi
 
 Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files and commands, with the [memories](#the-memories-of-a-deleted-chat) that were confirmed, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
 
-Four things stay: the lasting facts, the always allowed commands, the memories that are kept or came up in another chat too, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
+Three things stay: the always allowed commands, the memories that are kept, came up in another chat too or came from a lasting fact, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
 
 The agent's own files of the chat are removed as well, from the folder in `GENGAR_CONFIG_DIRECTORY`. For this the server chooses the id of every session and stores it before the session starts, so sessions from before a [clear](#clearing) or from a reply that failed are found too. The server looks for them again at each later delete and once more at its next start, because an agent that was still exiting may write a last time. When the files cannot be removed, the chat is gone all the same, and the server logs it. A session from before the server stored these ids is known only if it was its chat's current one, so the file of one that was cleared or cut off by then stays.
 
 #### The memories of a deleted chat
 
-A memory that came up in this chat alone goes with it, unless it is kept. A kept memory stays without its source chat. Three kinds of memories stay whatever is decided: one that also came up in another chat, with that chat as its source, one that was kept when an earlier chat was deleted, and one that came from a [lasting fact](#lasting-facts). An older version of the last two kinds is in `deleted` all the same when what replaced it is there or no longer exists.
+A memory that came up in this chat alone goes with it, unless it is kept. A kept memory stays without its source chat. Three kinds of memories stay whatever is decided: one that also came up in another chat, with that chat as its source, one that was kept when an earlier chat was deleted, and one that came from a lasting fact. An older version of the last two kinds is in `deleted` all the same when what replaced it is there or no longer exists.
 
-`GET /api/chats/<id>/memories` lists them, pinned ones first, then the newest:
+The lasting facts were a list that every new session was told. The migration `0016_facts_become_memories.sql` made each of them a memory of the kind `preference`, with the same text and date and without a source, and removed the list. Facts with exactly the same text became one memory, with the date of the oldest.
+
+`GET /api/chats/<id>/memories` lists the memories of a chat, pinned ones first, then the newest:
 
 | Field | Value |
 |---|---|
@@ -395,6 +426,75 @@ A client that can show the list always sends the body, with two empty lists when
 After a 428 a client reads the list, shows it and sends the delete again with the body. After a 409 with `deleted` it shows the lists of that answer and asks again. A 409 without `deleted` means that the running reply could not be saved, and the same delete can be sent again.
 
 A running reply is stopped only when the memories were confirmed, so such a refusal normally leaves it running. When a memory is saved or changed while the reply is being stopped, the delete is refused with the same 428 or 409 after the stop: the chat then stays with its reply stopped.
+
+### Memories
+
+A memory is saved by a [step](#steps) with the name `mcp__memory__remember`. The page shows it like any other step: it does not use the three routes here yet.
+
+When something was saved, the step is `done`, and the first line of its `result` is JSON:
+
+```
+{"memory":{"id":"12","text":"Drinks tea without milk","kind":"preference"},"isRepeat":false,"replaced":["7"],"closeTo":[],"leftOut":[]}
+```
+
+| Field | Holds |
+|---|---|
+| `memory` | the memory as it is stored, `{ id, text, kind }` |
+| `isRepeat` | true when a current memory already had this text. Then `memory` is that one, and none was added |
+| `replaced` | the ids of the memories that this one replaced |
+| `closeTo` | up to 3 other memories that are close to it, each `{ id, text, kind }` |
+| `leftOut` | the names of what the agent gave and what was not stored as given. In a chat that holds [text of others](#memory) it always has `text` for a new memory. When it is not empty, a sentence for the agent follows on a second line |
+
+A result can be longer than the 2,000 characters that a step event brings, and then a client reads the whole [step](#steps) first. When nothing was saved, the step is `failed` and its result is a sentence that says why, without the text that was refused. One exception: when the reply was stopped while the memory was being saved, the step can be `failed` though the memory was saved, and its result does not say so. `GET /api/chats/<id>/memories` of that chat then lists the memory.
+
+`POST /api/memories/<id>/undo` takes back the latest step of a memory. A client offers it by the result of that step:
+
+- `isRepeat` is false: undo deletes the new memory, and those it replaced are current again.
+- `isRepeat` is true and `replaced` names an id: undo makes the replaced ones current again and keeps the memory.
+- `isRepeat` is true and `replaced` is empty: there is nothing to undo, so a client offers none. The step may have stored nothing, and an undo would then take back the one before it.
+
+The request does not name the step, so it is not safe to repeat: sent twice, it can take back two steps. After an answer that did not come, a client does not send it again by itself. A memory that is current again has the pin it had. An undo is refused when the memory was replaced since, or when a memory that would be current again was deleted or was saved anew.
+
+`PUT /api/memories/<id>/pin` with `{ "isPinned": true }` pins a current memory, and with `false` it takes the pin off. Both also settle a suggested pin. The same request can be sent again.
+
+`GET /api/memories/pin-suggestions` gives whole memories:
+
+```
+{
+  "id": "12",
+  "text": "Drinks tea without milk",
+  "kind": "preference",
+  "subjects": ["tea"],
+  "searchWords": "chai drink",
+  "endsOn": null,
+  "isPinned": false,
+  "pinSuggestedAt": "2026-01-05T09:30:00.000Z",
+  "useCount": 0,
+  "lastUsedAt": null,
+  "createdAt": "2026-01-05T09:30:00.000Z",
+  "replacedAt": null,
+  "replacedBy": null
+}
+```
+
+`endsOn` is the last day of a plan or a project, such as `2027-03-31`. `replacedAt` and `replacedBy` are always null here, because a memory that was replaced is not suggested.
+
+```
+curl http://127.0.0.1:4310/api/memories/pin-suggestions
+curl -X PUT -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"isPinned":true}' http://127.0.0.1:4310/api/memories/12/pin
+curl -X POST -H 'Origin: http://localhost' http://127.0.0.1:4310/api/memories/12/undo
+```
+
+They refuse with these sentences:
+
+| Code | `error` |
+|---|---|
+| 400 | `An id must be a number of 1 to 18 digits` |
+| 400 | `A pin must be { isPinned }: true or false` |
+| 404 | `Not undone: this memory does not exist.` |
+| 404 | `Not changed: this memory does not exist or was replaced.` |
+| 409 | `Not undone: the last step of this memory cannot be taken back, or something changed since.` |
 
 ### Compacting
 
@@ -664,8 +764,8 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
-| 404 | the chat, reply, step, command, always allowed command or file does not exist |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, or stopping a reply that is not running |
+| 404 | the chat, reply, step, command, always allowed command, file or [memory](#memories) does not exist, or the memory to pin was replaced |
+| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, or undoing a step of a [memory](#memories) that cannot be taken back |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |

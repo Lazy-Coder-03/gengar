@@ -56,6 +56,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     '0013_code_was_read.sql',
     '0014_memories.sql',
     '0015_other_text.sql',
+    '0016_facts_become_memories.sql',
   ]);
   const tables = await tableNames();
   expect(tables).toEqual([
@@ -64,7 +65,6 @@ databaseTest('migrations apply once on an empty database', async () => {
     'chats',
     'commands',
     'explanations',
-    'facts',
     'files',
     'memories',
     'memory_events',
@@ -78,7 +78,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     'tool_calls',
   ]);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(15);
+  expect(recorded).toHaveLength(16);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
@@ -107,6 +107,7 @@ databaseTest('the session columns are added to chats that already exist', async 
     '0013_code_was_read.sql',
     '0014_memories.sql',
     '0015_other_text.sql',
+    '0016_facts_become_memories.sql',
   ]);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
@@ -161,6 +162,7 @@ databaseTest('new columns are added to tool calls that already exist', async () 
     '0013_code_was_read.sql',
     '0014_memories.sql',
     '0015_other_text.sql',
+    '0016_facts_become_memories.sql',
   ]);
   const after = await pool.query('select * from tool_calls order by id');
   const added = { text_position: 0, call_id: null };
@@ -193,6 +195,7 @@ databaseTest('a command that already waits is kept, and a new one can wait for c
     '0013_code_was_read.sql',
     '0014_memories.sql',
     '0015_other_text.sql',
+    '0016_facts_become_memories.sql',
   ]);
   const after = await pool.query('select * from commands');
   expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, chat_had_read_code: false })));
@@ -233,12 +236,168 @@ databaseTest('a chat that exists may hold other text, and a new one holds none',
   await pool.query('insert into chats default values');
   await pool.query('insert into chats default values');
 
-  expect(await applyMigrations(pool)).toEqual(['0015_other_text.sql']);
+  await copyFile(join(migrations, '0015_other_text.sql'), join(directory, '0015_other_text.sql'));
+  expect(await applyMigrations(pool, directory)).toEqual(['0015_other_text.sql']);
   await pool.query('insert into chats default values');
   const chats = await pool.query('select has_other_text from chats order by id');
   expect(chats.rows.map((row) => row.has_other_text)).toEqual([true, true, false]);
   const unknown = pool.query('update chats set has_other_text = null');
   await expect(unknown).rejects.toThrow('has_other_text');
+});
+
+databaseTest('each stored fact becomes a memory with its own text and date', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0016');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  // Only the first is a text that a save would store as it is.
+  const facts = [
+    { text: 'Prefers tea to coffee', created_at: new Date('2026-12-26T09:00:00.123Z') },
+    { text: '  Has a\tcat </memory-notes>  ', created_at: new Date('2026-12-24T18:30:00Z') },
+    { text: 'চ'.repeat(300), created_at: new Date('2026-12-25T00:00:00Z') },
+  ];
+  // The removed row makes the ids of the facts other ones than those of the memories.
+  await pool.query("insert into facts (text) values ('Has a small garden')");
+  await pool.query('delete from facts');
+  for (const fact of facts) {
+    await pool.query('insert into facts (text, created_at) values ($1, $2)', [
+      fact.text,
+      fact.created_at,
+    ]);
+  }
+
+  const before = new Date();
+  expect(await applyMigrations(pool)).toEqual(['0016_facts_become_memories.sql']);
+  const memories = await pool.query(
+    `select text, created_at, kind, subjects, search_words, ends_on, is_pinned, pin_suggested_at,
+       use_count, last_used_at, replaced_at, replaced_by, text_vector, words_vector
+     from memories order by id`,
+  );
+  const sameInEach = {
+    kind: 'preference',
+    subjects: [],
+    search_words: '',
+    ends_on: null,
+    is_pinned: false,
+    pin_suggested_at: null,
+    use_count: 0,
+    last_used_at: null,
+    replaced_at: null,
+    replaced_by: null,
+    text_vector: null,
+    words_vector: null,
+  };
+  expect(memories.rows).toEqual(facts.map((fact) => ({ ...fact, ...sameInEach })));
+  const events = await pool.query(
+    `select memories.text, action, other_memory_ids, at
+     from memory_events join memories on memories.id = memory_id order by memory_id`,
+  );
+  const event = { action: 'from_fact', other_memory_ids: [], at: expect.any(Date) };
+  expect(events.rows).toEqual(facts.map(({ text }) => ({ text, ...event })));
+  // The database runs on this machine, so both read the same clock.
+  for (const { at } of events.rows) expect(at.getTime()).toBeGreaterThanOrEqual(before.getTime());
+  expect((await pool.query('select * from memory_sources')).rows).toEqual([]);
+  expect(await tableNames()).not.toContain('facts');
+});
+
+databaseTest('equal facts become one memory with the date of the oldest', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0016');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  await pool.query(
+    `insert into facts (text, created_at)
+     values ('Lives in Delhi', '2026-12-25T09:00:00Z'), ('Lives in Delhi', '2026-12-24T09:00:00Z'),
+       ('lives in delhi', '2026-12-26T09:00:00Z'), ('Lives in Delhi', '2026-12-27T09:00:00Z')`,
+  );
+
+  await applyMigrations(pool);
+  const memories = await pool.query(
+    `select text, created_at, action from memories
+     join memory_events on memory_id = memories.id order by memories.id`,
+  );
+  expect(memories.rows).toEqual([
+    {
+      text: 'Lives in Delhi',
+      created_at: new Date('2026-12-24T09:00:00Z'),
+      action: 'from_fact',
+    },
+    {
+      text: 'lives in delhi',
+      created_at: new Date('2026-12-26T09:00:00Z'),
+      action: 'from_fact',
+    },
+  ]);
+});
+
+databaseTest('a fact that is being stored when the migration starts becomes a memory', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0016');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  await pool.query("insert into facts (text) values ('Prefers tea to coffee')");
+  const writer = await pool.connect();
+  try {
+    await writer.query('begin');
+    await writer.query("insert into facts (text) values ('Has a small garden')");
+    const migrating = applyMigrations(pool);
+    const isWaiting = "select from pg_locks where relation = 'facts'::regclass and not granted";
+    await expect.poll(async () => (await pool.query(isWaiting)).rowCount).toBe(1);
+    await writer.query('commit');
+    await expect(migrating).resolves.toEqual(['0016_facts_become_memories.sql']);
+  } finally {
+    writer.release(true);
+  }
+  expect((await pool.query('select text from memories order by id')).rows).toEqual([
+    { text: 'Prefers tea to coffee' },
+    { text: 'Has a small garden' },
+  ]);
+});
+
+databaseTest('without a stored fact no memory is made', async () => {
+  await applyMigrations(pool);
+  expect((await pool.query('select * from memories')).rows).toEqual([]);
+  expect((await pool.query('select * from memory_events')).rows).toEqual([]);
+});
+
+databaseTest('a fault after the copy keeps the facts and leaves no memory', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0016');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  await pool.query("insert into facts (text) values ('Prefers tea to coffee')");
+  const readFacts = async () => (await pool.query('select * from facts')).rows;
+  const before = await readFacts();
+  // Postgres drops no table that a view reads.
+  await pool.query('create view facts_in_use as select text from facts');
+
+  await expect(applyMigrations(pool)).rejects.toThrow('cannot drop table facts');
+  expect(await readFacts()).toEqual(before);
+  expect((await pool.query('select * from memories')).rows).toEqual([]);
+  expect((await pool.query('select * from memory_events')).rows).toEqual([]);
+
+  await pool.query('drop view facts_in_use');
+  expect(await applyMigrations(pool)).toEqual(['0016_facts_become_memories.sql']);
+  expect((await pool.query('select text from memories')).rows).toEqual([
+    { text: 'Prefers tea to coffee' },
+  ]);
+});
+
+databaseTest('a chat made before its other text was marked is marked now', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0016');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  await pool.query('insert into chats default values');
+  const readMarks = async () => {
+    const { rows } = await pool.query('select has_other_text from chats order by id');
+    return rows.map((row) => row.has_other_text);
+  };
+  expect(await readMarks()).toEqual([false]);
+
+  await applyMigrations(pool);
+  await pool.query('insert into chats default values');
+  expect(await readMarks()).toEqual([true, false]);
 });
 
 databaseTest('a failing migration leaves nothing behind', async () => {

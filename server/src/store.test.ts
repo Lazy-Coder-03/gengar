@@ -609,26 +609,6 @@ databaseTest('a part name Postgres refuses does not fail the end of a reply', as
   expect(messages?.[1]).toMatchObject({ status: 'done', contextUse: { tokens: 10 } });
 });
 
-databaseTest('only a new session is given the facts', async () => {
-  const chatId = await store.createChat();
-  await pool.query(
-    "insert into facts (text) values ('Tea, not coffee'), ('The cat is called Pepper')",
-  );
-  const facts = ['Tea, not coffee', 'The cat is called Pepper'];
-  const input = messageIn(chatId);
-  const first = await store.startReply(input);
-  expect(first.facts).toEqual(facts);
-  expect((await store.startReply(input)).facts).toEqual([]);
-  const session = { sessionId: 'session-1', totals };
-  await store.finishReply({ replyId: first.replyId, status: 'done', session });
-
-  const second = await store.startReply(messageIn(chatId));
-  expect(second.facts).toEqual([]);
-  await store.finishReply({ replyId: second.replyId, status: 'done', session });
-  await store.clearChat(chatId);
-  expect((await store.startReply(messageIn(chatId))).facts).toEqual(facts);
-});
-
 databaseTest('a title is asked for until the chat has one', async () => {
   const chatId = await store.createChat();
   expect(await store.readTitleSource(chatId)).toBeUndefined();
@@ -2141,7 +2121,6 @@ databaseTest('an input is stored without its own description only', async () => 
 });
 
 databaseTest('allowing a command starts a reply that can run it', async () => {
-  await pool.query("insert into facts (text) values ('Tea, not coffee')");
   const chatId = await store.createChat();
   const choice = { model: 'opus', effort: 'low' };
   const asking = await store.startReply({ ...messageIn(chatId, 'Tidy up'), ...choice });
@@ -2167,7 +2146,6 @@ databaseTest('allowing a command starts a reply that can run it', async () => {
       { role: 'user', text: 'Tidy up', fileNames: [] },
       { role: 'user', text: 'Thanks', fileNames: [] },
     ],
-    facts: ['Tea, not coffee'],
     command: 'rm old.txt',
     input: { command: 'rm old.txt', timeout: 1000 },
   });
@@ -2184,7 +2162,6 @@ databaseTest('allowing a command starts a reply that can run it', async () => {
 });
 
 databaseTest('allowing a command in a chat with a session tells nothing again', async () => {
-  await pool.query("insert into facts (text) values ('Tea, not coffee')");
   const chatId = await store.createChat();
   const replyId = await startReplyIn(chatId);
   const commandId = await addWaiting(commandIn(chatId, replyId));
@@ -2195,7 +2172,7 @@ databaseTest('allowing a command in a chat with a session tells nothing again', 
     alwaysAllow: false,
     now: decisionTime,
   });
-  expect(allowed).toMatchObject({ sessionId: 'session-1', earlier: [], facts: [] });
+  expect(allowed).toMatchObject({ sessionId: 'session-1', earlier: [] });
 });
 
 databaseTest('allowing a command that cannot be allowed changes nothing', async () => {
@@ -3117,7 +3094,7 @@ databaseTest('a denied command tells the new session nothing of code', async () 
   await store.finishReply({ replyId, status: 'done' });
   await store.clearChat(chatId);
   await store.denyCommand(commandId, decisionTime);
-  expect(await store.startReply(messageIn(chatId))).toMatchObject({ earlier: [], facts: [] });
+  expect(await store.startReply(messageIn(chatId))).toMatchObject({ earlier: [] });
   expect(await store.hasReadCode(chatId)).toBe(false);
 });
 
@@ -3423,7 +3400,6 @@ async function readRest() {
 databaseTest(
   'a deleted chat leaves its cost and its sessions, and other chats keep all',
   async () => {
-    await pool.query("insert into facts (text) values ('Tea, not coffee')");
     const other = await waitingCommand();
     await sendFiles(other.chatId, [await saveTestFile('kept.txt', 'text/plain', 'Kept')]);
     const before = { ...(await readAllTables()), ...(await readRest()) };
@@ -3471,9 +3447,6 @@ databaseTest(
     const left = [...mine.map((row) => row.session_id), session.sessionId].sort();
     expect((await store.listLeftSessions()).sort()).toEqual(left);
     expect(sessions.filter((row) => row.chat_id !== null)).toEqual(before.sessions);
-    expect((await pool.query('select text from facts')).rows).toEqual([
-      { text: 'Tea, not coffee' },
-    ]);
 
     await store.forgetSession(left[0] ?? '');
     expect((await store.listLeftSessions()).sort()).toEqual(left.slice(1));

@@ -174,8 +174,7 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
             </p>
           ))}
           <p className="delete-question-stays">
-            Lasting facts and always allowed commands stay. What the chat cost still counts in your
-            credit.
+            Always allowed commands stay. What the chat cost still counts in your credit.
           </p>
           <p className="delete-question-warning">
             <AlertMark />

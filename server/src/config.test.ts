@@ -8,6 +8,7 @@ import {
   configDirectoryFrom,
   creditSettingsFrom,
   databaseUrlFrom,
+  meaningSocketFrom,
   portFrom,
   replyPauseMillisecondsFrom,
   replyStepsFrom,
@@ -75,6 +76,21 @@ test.each([undefined, '', 'copies', './copies'])('copies folder "%s" is refused'
   const environment = { GENGAR_CODE_SOCKET: CODE_SOCKET, GENGAR_CODE_COPIES_DIRECTORY: value };
   expect(() => codeFrom(environment)).toThrow(
     'GENGAR_CODE_COPIES_DIRECTORY must be set to an absolute folder path',
+  );
+});
+
+test('without GENGAR_MEANING_SOCKET there is no meaning model', () => {
+  expect(meaningSocketFrom(undefined)).toBeUndefined();
+});
+
+test('the socket of the meaning model is used', () => {
+  const socketPath = '/run/gengar-meaning/model.sock';
+  expect(meaningSocketFrom(socketPath)).toBe(socketPath);
+});
+
+test.each(['', 'model.sock', './model.sock'])('meaning socket "%s" is refused', (value) => {
+  expect(() => meaningSocketFrom(value)).toThrow(
+    'GENGAR_MEANING_SOCKET must be an absolute path or not set',
   );
 });
 
@@ -163,6 +179,12 @@ test.each([
   const started = startServer({ [name]: value });
   expect(started.status).toBe(1);
   expect(started.stderr).toContain(name);
+});
+
+test('the server does not start with a meaning socket that is no absolute path', () => {
+  const started = startServer({ GENGAR_MEANING_SOCKET: 'model.sock' });
+  expect(started.status).toBe(1);
+  expect(started.stderr).toContain('GENGAR_MEANING_SOCKET must be an absolute path');
 });
 
 const NO_COMMANDS = 'the agent has no commands, so it reads no code';
