@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
-import type { Pool } from 'pg';
+import { Client, type Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildApp } from './app.ts';
 import { type Credit, createCredit } from './credit.ts';
@@ -2081,7 +2081,7 @@ databaseTest('a chat is deleted while it replies, and its open stream ends', asy
 });
 
 const OLDER_VERSIONS_NOTE =
-  'Older versions of a memory are not listed. They are deleted with it, and stay when it is kept.';
+  'Some older versions are not listed. They are deleted with the memory that replaced them, and stay when it is kept.';
 const CHANGED = 'The memories of this chat have changed';
 
 /** A chat with a message, and a reply that runs until something stops it. */
@@ -2136,7 +2136,9 @@ databaseTest('the list of the memories that a delete would take', async () => {
       { ...current, id: teaId, text: 'Prefers tea to coffee', isPinned: true },
       { ...current, id: catId, text: 'Has a cat called Pepper', kind: 'person' },
     ],
-    staying: [{ ...current, id: leeksId, text: 'Grows leeks' }],
+    staying: [
+      { ...current, id: leeksId, text: 'Grows leeks', reason: 'It also came up in another chat.' },
+    ],
     olderVersionsNote: OLDER_VERSIONS_NOTE,
   });
 
@@ -2150,16 +2152,93 @@ databaseTest('the list of the memories that a delete would take', async () => {
 
 databaseTest('the list of a chat that is deleted while it is read is no empty list', async () => {
   const { app } = open();
-  const chatId = await createChat(app);
-  const readChatMemories = store.readChatMemories;
+  const { readChatMemories, readMemorySaves } = store;
   store.readChatMemories = async (id) => {
     await store.deleteChat(id);
     return readChatMemories(id);
   };
-  const listed = await app.inject(`/api/chats/${chatId}/memories`);
-  expect(listed.statusCode).toBe(404);
-  expect(listed.json()).toEqual({ error: 'This chat does not exist' });
+  store.readMemorySaves = async (id) => {
+    await store.deleteChat(id);
+    return readMemorySaves(id);
+  };
+  for (const list of ['memories', 'memory-saves']) {
+    const chatId = await createChat(app);
+    const listed = await app.inject(`/api/chats/${chatId}/${list}`);
+    expect(listed.statusCode, list).toBe(404);
+    expect(listed.json()).toEqual({ error: 'This chat does not exist' });
+  }
 });
+
+databaseTest('the saves of a chat', async () => {
+  const { app, chatId, replyId } = await openRunningChat();
+  const memoryId = await memoryFrom([chatId], { text: 'Grows leeks' });
+  const { rows } = await pool.query(
+    `insert into memory_saves
+       (chat_id, reply_id, memory_id, is_repeat, replaced_ids, pinned_replaced_ids, left_out,
+        created_at)
+     values ($1, $2, $3, true, '{}', '{}', '{kind}', now()) returning id`,
+    [chatId, replyId, memoryId],
+  );
+  const listed = await app.inject(`/api/chats/0${chatId}/memory-saves`);
+  expect(listed.statusCode).toBe(200);
+  expect(listed.json()).toEqual({
+    memorySaves: [
+      {
+        id: rows[0].id,
+        replyId,
+        toolCallId: null,
+        memoryId,
+        text: 'Grows leeks',
+        isRepeat: true,
+        leftOut: ['kind'],
+        replaced: [],
+        tookOverPin: false,
+        state: 'current',
+        replacedByText: null,
+        canUndo: false,
+        isPinned: false,
+        isPinSuggested: false,
+      },
+    ],
+  });
+  const unknown = await app.inject('/api/chats/999/memory-saves');
+  expect(unknown.statusCode).toBe(404);
+  expect(unknown.json()).toEqual({ error: 'This chat does not exist' });
+  expect((await app.inject('/api/chats/1a/memory-saves')).statusCode).toBe(400);
+});
+
+databaseTest('the look before a delete reads no messages', async () => {
+  const { app } = open();
+  const emptyChatId = await createChat(app);
+  const fullChatId = await createChat(app);
+  await pool.query(
+    `with replies as (
+       insert into messages (chat_id, role, text, status)
+       select $1, 'assistant', 'Leeks', 'done' from generate_series(1, 500) returning id
+     )
+     insert into tool_calls (reply_id, name, input, text_position, status, result)
+     select id, 'Read', '{}', 0, 'done', 'Leeks' from replies`,
+    [fullChatId],
+  );
+  const query = vi.spyOn(Client.prototype, 'query');
+  for (const list of ['memories', 'memory-saves']) {
+    const statements = [];
+    for (const chatId of [emptyChatId, fullChatId]) {
+      query.mockClear();
+      expect((await app.inject(`/api/chats/${chatId}/${list}`)).statusCode).toBe(200);
+      statements.push(query.mock.calls.map(([statement]) => statementText(statement)));
+    }
+    const [forEmpty, forFull] = statements;
+    expect(forFull).toEqual(forEmpty);
+    expect(forFull).toHaveLength(2);
+    expect(forFull?.join()).not.toMatch(/\bmessages\b/);
+  }
+});
+
+/** The pool gives a statement to its connection as text or as an object with the text in it. */
+function statementText(statement: unknown): string {
+  return typeof statement === 'string' ? statement : (statement as { text: string }).text;
+}
 
 databaseTest('nothing to delete: what stays is listed, and an id is refused', async () => {
   const { app, chatId, isStopped } = await openRunningChat();
@@ -2211,7 +2290,7 @@ databaseTest('not confirmed: a chat with memories stays and its reply runs on', 
   const ids = [await memoryFrom([chatId]), await memoryFrom([chatId], { text: 'Grows leeks' })];
   const refusal = {
     error:
-      'This chat has 2 memories that would be deleted with it, and this page cannot list them yet',
+      'This chat has 2 memories that would be deleted with it, and the request does not say which to keep',
   };
   const whileReplying = await deleteChat(app, chatId);
   expect(whileReplying.statusCode).toBe(428);
@@ -2342,7 +2421,8 @@ databaseTest('changed after the stop: the same answers, with the reply stopped',
   const unconfirmed = await deleteChat(app, chatId);
   expect(unconfirmed.statusCode).toBe(428);
   expect(unconfirmed.json()).toEqual({
-    error: 'This chat has 1 memory that would be deleted with it, and this page cannot list it yet',
+    error:
+      'This chat has 1 memory that would be deleted with it, and the request does not say whether to keep it',
   });
   expect((await store.readReply(replyId))?.status).toBe('stopped');
 

@@ -268,6 +268,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, title, firstWords, beganWithFilesAlone, hasRunningReply, createdAt, archivedAt }`. `archivedAt` is null unless the chat is [archived](#archiving). `title` is null until the chat has [one](#titles). `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message. `beganWithFilesAlone` is true when the first message has at least one file and no text but blanks; `firstWords` is then empty or holds only blanks. `hasRunningReply` is true while a reply of the chat runs |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
 | `GET /api/chats/:id/memories` | 200 `{ deleted, staying, olderVersionsNote }`, the memories that a [delete](#the-memories-of-a-deleted-chat) of the chat would take and those that would stay |
+| `GET /api/chats/:id/memory-saves` | 200 `{ memorySaves }`, the [saves of memories](#the-saves-of-a-chat) that the chat made, oldest first, as they stand now |
 | `DELETE /api/chats/:id` with `{ deletedMemoryIds, keptMemoryIds }` or no body | 204 once the chat is [deleted](#deleting). 428 or 409 when its [memories](#the-memories-of-a-deleted-chat) are not confirmed |
 | `POST /api/chats/:id/archive` | 204 once the chat is [archived](#archiving) |
 | `POST /api/chats/:id/unarchive` | 204 once it is out of the archive |
@@ -393,7 +394,7 @@ The agent's own files of the chat are removed as well, from the folder in `GENGA
 
 #### The memories of a deleted chat
 
-A memory that came up in this chat alone goes with it, unless it is kept. A kept memory stays without its source chat. Three kinds of memories stay whatever is decided: one that also came up in another chat, with that chat as its source, one that was kept when an earlier chat was deleted, and one that came from a lasting fact. An older version of the last two kinds is in `deleted` all the same when what replaced it is there or no longer exists.
+A memory that came up in this chat alone goes with it, unless it is kept. A kept memory stays without its source chat. Three kinds of memories stay whatever is decided: one that also came up in another chat, with that chat as its source, one that was kept when an earlier chat was deleted, and one that came from a lasting fact. An older version of the last two kinds is in `deleted` all the same when what replaced it is there or no longer exists. A memory that only another chat holds stays too, when one of this chat replaced it: it stays an older version, also when the newer one goes.
 
 The lasting facts were a list that every new session was told. The migration `0016_facts_become_memories.sql` made each of them a memory of the kind `preference`, with the same text and date and without a source, and removed the list. Facts with exactly the same text became one memory, with the date of the oldest.
 
@@ -402,12 +403,19 @@ The lasting facts were a list that every new session was told. The migration `00
 | Field | Value |
 |---|---|
 | `deleted` | the memories to decide on, which go unless they are kept |
-| `staying` | the memories of this chat that stay whatever is decided, given also when `deleted` is empty. An entry does not say for which of the three reasons it stays |
-| `olderVersionsNote` | always the sentence `Older versions of a memory are not listed. They are deleted with it, and stay when it is kept.` |
+| `staying` | the memories that stay whatever is decided, given also when `deleted` is empty: those of this chat, and those of another chat that one of this chat replaced |
+| `olderVersionsNote` | always the sentence `Some older versions are not listed. They are deleted with the memory that replaced them, and stay when it is kept.` |
 
-Each memory is `{ id, text, kind, isPinned, isReplaced, createdAt }`, where `kind` is `person`, `project`, `preference`, `plan` or `decision`.
+Each memory is `{ id, text, kind, isPinned, isReplaced, createdAt }`, where `kind` is `person`, `project`, `preference`, `plan` or `decision`. One in `staying` also has `reason`, a sentence for the owner, the first of these that is true:
 
-`isReplaced` is true for an older version, one that a newer memory has replaced. Most older versions are not listed: they go with a deleted memory and stay with a kept one. One in `deleted` is there because the owner decides on it by itself: it did not come from this chat alone, or what replaced it is not in the list. It can be deleted while the newer one is kept, and the other way round. One in `staying` is an older version that stays.
+| `reason` | When |
+|---|---|
+| `It also came up in another chat.` | this chat and another one hold it |
+| `You kept it when another chat was deleted.` | it was in `keptMemoryIds` of an earlier delete, or stayed with one that was |
+| `It was one of your lasting facts.` | it came from a lasting fact |
+| `An older version from another chat. It stays in the history.` | only another chat holds it, and a memory of this chat replaced it |
+
+`isReplaced` is true for an older version, one that a newer memory has replaced. Most older versions are not listed: they go with a deleted memory and stay with a kept one. One in `deleted` is there because the owner decides on it by itself: it did not come from this chat alone, or what replaced it is not in the list. It can be deleted while the newer one is kept, and the other way round. One in `staying` is an older version that stays, named when nothing that replaced it is in `staying`.
 
 A client reads the list before each delete and shows it. The delete then sends every id of `deleted` exactly once, in `deletedMemoryIds` or in `keptMemoryIds`, each a list of at most 10,000 ids, and no other id:
 
@@ -421,7 +429,7 @@ A client that can show the list always sends the body, with two empty lists when
 
 | Code | When | Answer |
 |---|---|---|
-| 428 | there is no body and `deleted` is not empty | `{ error }` with `This chat has <n> memories that would be deleted with it, and this page cannot list them yet`, or for one memory `This chat has 1 memory that would be deleted with it, and this page cannot list it yet` |
+| 428 | there is no body and `deleted` is not empty | `{ error }` with `This chat has <n> memories that would be deleted with it, and the request does not say which to keep`, or for one memory `This chat has 1 memory that would be deleted with it, and the request does not say whether to keep it` |
 | 409 | an id of `deleted` is missing or given twice, or another id is given | `{ error, deleted, staying, olderVersionsNote }` with `The memories of this chat have changed` and the lists as they are now |
 | 400 | the body is not as described here | `{ error }` with `A delete takes no body or { deletedMemoryIds, keptMemoryIds }: two lists of at most 10,000 memory ids each, as strings` |
 
@@ -431,7 +439,7 @@ A running reply is stopped only when the memories were confirmed, so such a refu
 
 ### Memories
 
-A memory is saved by a [step](#steps) with the name `mcp__memory__remember`. The page shows it like any other step: it does not use the three routes here yet.
+A memory is saved by a [step](#steps) with the name `mcp__memory__remember`. The page shows it like any other step: it does not use the four routes here yet.
 
 When something was saved, the step is `done`, and the first line of its `result` is JSON:
 
@@ -447,9 +455,9 @@ When something was saved, the step is `done`, and the first line of its `result`
 | `closeTo` | up to 3 other memories that are close to it, each `{ id, text, kind }` |
 | `leftOut` | the names of what the agent gave and what was not stored as given. In a chat that holds [text of others](#memory) it always has `text` for a new memory. When it is not empty, a sentence for the agent follows on a second line |
 
-A result can be longer than the 2,000 characters that a step event brings, and then a client reads the whole [step](#steps) first. When nothing was saved, the step is `failed` and its result is a sentence that says why, without the text that was refused. One exception: when the reply was stopped while the memory was being saved, the step can be `failed` though the memory was saved, and its result does not say so. `GET /api/chats/<id>/memories` of that chat then lists the memory.
+A result can be longer than the 2,000 characters that a step event brings, and then a client reads the whole [step](#steps) first. When nothing was saved, the step is `failed` and its result is a sentence that says why, without the text that was refused. One exception: when the reply was stopped while the memory was being saved, the step can be `failed` though the memory was saved, and its result does not say so. `GET /api/chats/<id>/memory-saves` of that chat then has the save.
 
-The server also keeps a record of each save that stored a memory or found it there already, in the table `memory_saves`. No route gives it yet. A refused save has none, and neither has a save from before the migration `0017_memory_saves.sql`. The record holds no text of a memory, only:
+The server also keeps a record of each save that stored a memory or found it there already, in the table `memory_saves`. A refused save has none, and neither has a save from before the migration `0017_memory_saves.sql`. The record holds no text of a memory, only:
 
 - the ids of the chat, the reply and the memory, and of the memories that it replaced, with those among them that were pinned;
 - the model's own id of the call, `call_id`, which the agent's program gives to the tool. It is not the `id` that the API gives a [step](#steps). The step is the one in the same reply with that `call_id`. When the program gives none, the record is stored without it and names no step;
@@ -459,6 +467,48 @@ The server also keeps a record of each save that stored a memory or found it the
 - when it was saved, and when it was undone, empty until then.
 
 A record stays when its memory is deleted. The [delete](#deleting) of a chat removes the records of the saves in that chat; one of another chat stays, also when it names a memory that went with the deleted chat.
+
+#### The saves of a chat
+
+`GET /api/chats/<id>/memory-saves` gives the record of each save that the chat made, oldest first, with how things stand now. It answers 404 when there is no such chat.
+
+```
+{ "memorySaves": [
+  {
+    "id": "31",
+    "replyId": "2",
+    "toolCallId": "4",
+    "memoryId": "12",
+    "text": "Drinks tea without milk",
+    "isRepeat": false,
+    "leftOut": [],
+    "replaced": [{ "id": "7", "text": "Drinks tea with milk", "wasPinned": true, "isCurrent": false }],
+    "tookOverPin": true,
+    "state": "current",
+    "replacedByText": null,
+    "canUndo": true,
+    "isPinned": true,
+    "isPinSuggested": false
+  }
+] }
+```
+
+| Field | Holds |
+|---|---|
+| `id` | the id of the save, which an undo names as `saveId` |
+| `replyId`, `toolCallId` | the reply, and the `id` of the [step](#steps) in it that made the save, or null when that step is not known. The step can be `failed`, `interrupted` or `taken_back` though the memory was saved |
+| `memoryId` | the id of the memory, also after it is gone |
+| `text` | the text of the memory. After it is gone the text comes from the result of the step, and is null when that does not hold it |
+| `isRepeat`, `leftOut` | as in the result of the step |
+| `replaced` | the memories that the save replaced, those that were pinned then first, each `{ id, text, wasPinned, isCurrent }`. `text` is null when the memory is gone, and `isCurrent` is true when it is current again |
+| `tookOverPin` | true when the memory was new and pinned from the start, because one that it replaced was pinned |
+| `state` | `undone` once the save is undone, else `gone` when the memory no longer exists, `replaced` when a newer one replaced it, or `current` |
+| `replacedByText` | the text of the memory that replaced this one, or null when none did or that one is gone |
+| `canUndo` | true when an undo of this save would succeed at the moment of the read |
+| `isPinned` | whether the memory is pinned; a replaced one keeps the pin it had, and one that is gone has none |
+| `isPinSuggested` | true while a suggested pin of a current memory waits for the owner |
+
+#### Undoing a save and pinning
 
 `POST /api/memories/<id>/undo` with `{ "saveId": "31" }` takes back one save of a memory, named by the id of its record, a string of 1 to 18 digits. It answers 204:
 
@@ -502,6 +552,7 @@ A 409 of this route says in `refused` which case it is, `already_undone` or `not
 `endsOn` is the last day of a plan or a project, such as `2027-03-31`. `replacedAt` and `replacedBy` are always null here, because a memory that was replaced is not suggested.
 
 ```
+curl http://127.0.0.1:4310/api/chats/1/memory-saves
 curl http://127.0.0.1:4310/api/memories/pin-suggestions
 curl -X PUT -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
   -d '{"isPinned":true}' http://127.0.0.1:4310/api/memories/12/pin
@@ -516,6 +567,7 @@ They refuse with these sentences:
 | 400 | `An id must be a number of 1 to 18 digits` |
 | 400 | `A pin must be { isPinned }: true or false` |
 | 400 | `An undo must be { saveId }: the id of a save, as a string` |
+| 404 | `This chat does not exist` |
 | 404 | `Not undone: this memory or this save of it does not exist.` |
 | 404 | `Not changed: this memory does not exist or was replaced.` |
 | 409 | `Already undone.` |

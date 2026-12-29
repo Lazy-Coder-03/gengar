@@ -7,6 +7,7 @@ import {
   deleteMemoriesOfChat,
   readChatMemories,
 } from './memory-delete.ts';
+import { type MemorySave, readMemorySaves } from './memory-saves.ts';
 import { COMPACTION_NAME, type ContextUse, type ModelChoice, type ModelTotals } from './model.ts';
 
 export type ReplyStatus = 'running' | 'done' | 'stopped' | 'failed' | 'interrupted';
@@ -286,8 +287,11 @@ export type Store = {
   archiveChat(chatId: string, now: Date): Promise<boolean>;
   /** False when there is no such chat. */
   unarchiveChat(chatId: string): Promise<boolean>;
+  hasChat(chatId: string): Promise<boolean>;
   /** The memories that a delete of the chat would take, and those that would stay. */
   readChatMemories(chatId: string): Promise<ChatMemories>;
+  /** The saves that the chat made, the oldest first, as they stand now. */
+  readMemorySaves(chatId: string): Promise<MemorySave[]>;
   /**
    * Deletes the chat with all that belongs to it. What it cost stays, without the chat, and so do its
    * sessions, until `forgetSession`. A chat with a running reply is refused, and so is one whose
@@ -600,8 +604,17 @@ export function createStore(pool: Pool): Store {
       return unarchived.rowCount === 1;
     },
 
+    async hasChat(chatId) {
+      const { rowCount } = await pool.query('select from chats where id = $1', [chatId]);
+      return rowCount === 1;
+    },
+
     readChatMemories(chatId) {
       return readChatMemories(pool, chatId);
+    },
+
+    readMemorySaves(chatId) {
+      return readMemorySaves(pool, chatId);
     },
 
     deleteChat(chatId, confirmed) {
