@@ -998,8 +998,8 @@ databaseTest('a deleted chat takes its save records without a body, after an und
   const here = await say();
   const { memory } = await saveIn(here);
   await endReply(here);
-  expect(await createMemoryUndo({ pool }).undo(memory.id, LATER)).toBeUndefined();
-  await pool.query('update memory_saves set undone_at = $1', [LATER]);
+  const { rows } = await pool.query('select id from memory_saves');
+  expect(await createMemoryUndo({ pool }).undo(memory.id, rows[0].id, LATER)).toBeUndefined();
   expect(await chatsWithRecords()).toEqual([here.chatId]);
   await store.deleteChat(here.chatId);
   expect(await chatsWithRecords()).toEqual([]);

@@ -28,6 +28,8 @@ export GENGAR_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar
 export TEST_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar_test
 ```
 
+To see chats with saved [memories](#memories) without a model, start the server once on that database, which applies the migrations, and then run `node scripts/make-memory-chats.ts`. It takes the database from `GENGAR_DATABASE_URL` and makes two chats with invented texts through the server's own save and undo: one with 200 memories, and one with a new memory, one in place of another, one with a suggested pin and one that is undone. It prints the ids of the two chats and no text. Each run adds two more chats, which share no memory with others. It refuses an address with a socket, such as `?host=/var/run/postgresql`, because the live service has one.
+
 `npm start` stops with an error when `GENGAR_DATABASE_URL` is missing, or when the page has not been built. Without `TEST_DATABASE_URL`, `npm test` skips the database tests; on CI they fail instead.
 
 The browser tests in `browser-tests/` run on GitHub Actions only, in the CI job `browser`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size and a desktop's. They send, stop and reopen chats, choose files, look for camera data in what goes up, send them and see refused ones, show and save the files of a sent message, cut requests off, open the chat list, archive a chat, undo it and put it back, delete one, read a hostile reply, leave a reply with hundreds of steps while it runs, watch the text above step lines that become one, show a reply with its steps and markers in order, open and close a step by touch and by keyboard, show a whole result of 130,000 characters, keep opened details in place while text arrives, keep Deny ready while steps come and go, hold the marks of a step's text off a card, allow, always allow and deny a waiting command on its card, measure the strip for waiting commands, use its buttons and watch the text above it as it comes and goes, and open the list of always allowed commands with a hostile one in it, scroll it and remove from it by touch and by keyboard, and each fails when the page does something its `Content-Security-Policy` forbids that the test does not name. `npm run check` type-checks and lints them.
@@ -282,7 +284,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `DELETE /api/always-allowed-commands/:id` | 204 once the command is no longer always allowed |
 | `POST /api/files` | takes a file's bytes; 201 `{ id, mediaType, sizeBytes }`; see [Files](#files) |
 | `GET /api/files/:id` | 200 and the file's bytes |
-| `POST /api/memories/:id/undo` | 204 once the latest step of the memory is [taken back](#memories) |
+| `POST /api/memories/:id/undo` | takes `{ saveId }`; 204 once that save of the memory is [taken back](#memories) |
 | `PUT /api/memories/:id/pin` | takes `{ isPinned }`; 204 once the memory is [pinned or not](#memories) |
 | `GET /api/memories/pin-suggestions` | 200 `{ pinSuggestions }`, the [memories](#memories) that the agent suggests to pin, the oldest suggestion first |
 
@@ -454,17 +456,26 @@ The server also keeps a record of each save that stored a memory or found it the
 - whether the save was a repeat, and the names in `leftOut`;
 - the last entry that the save wrote in the memory's history, empty for a repeat that replaced nothing;
 - for a repeat, the time at which a pin of the memory had been suggested before it, if one was;
-- when it was saved, and a time of undoing, which nothing sets yet.
+- when it was saved, and when it was undone, empty until then.
 
 A record stays when its memory is deleted. The [delete](#deleting) of a chat removes the records of the saves in that chat; one of another chat stays, also when it names a memory that went with the deleted chat.
 
-`POST /api/memories/<id>/undo` takes back the latest step of a memory. A client offers it by the result of that step:
+`POST /api/memories/<id>/undo` with `{ "saveId": "31" }` takes back one save of a memory, named by the id of its record, a string of 1 to 18 digits. It answers 204:
 
-- `isRepeat` is false: undo deletes the new memory, and those it replaced are current again.
-- `isRepeat` is true and `replaced` names an id: undo makes the replaced ones current again and keeps the memory.
-- `isRepeat` is true and `replaced` is empty: there is nothing to undo, so a client offers none. The step may have stored nothing, and an undo would then take back the one before it.
+- after a save that added the memory, the memory is deleted, and those it replaced are current again;
+- after a repeat that replaced others, those are current again and the memory stays.
 
-The request does not name the step, so it is not safe to repeat: sent twice, it can take back two steps. After an answer that did not come, a client does not send it again by itself. A memory that is current again has the pin it had. An undo is refused when the memory was replaced since, or when a memory that would be current again was deleted or was saved anew.
+A memory that is current again has the pin it had. When the repeat had suggested a pin, the suggestion goes, and one from before the repeat comes back, unless the owner pinned the memory or took its pin off since.
+
+Only the latest step of a memory can be taken back; its pins are no step. The same message saved again is none either, unless that replaced something. An undo is refused when the memory was saved again or replaced since, and when a memory that would be current again was deleted or saved anew. A repeat that replaced nothing has nothing to undo, so it is refused too.
+
+The request is safe to repeat. A save is undone once: the same request again gets 409 with `already_undone` and changes nothing, also when both arrive at once. After an answer that did not come, a client can send it again, and `already_undone` then means that the save is undone. Once the chat of the save is deleted, its record is gone and the answer is 404, whether or not the save was undone.
+
+A 409 of this route says in `refused` which case it is, `already_undone` or `not_latest`:
+
+```
+{ "error": "Already undone.", "refused": "already_undone" }
+```
 
 `PUT /api/memories/<id>/pin` with `{ "isPinned": true }` pins a current memory, and with `false` it takes the pin off. Both also settle a suggested pin. The same request can be sent again.
 
@@ -494,7 +505,8 @@ The request does not name the step, so it is not safe to repeat: sent twice, it 
 curl http://127.0.0.1:4310/api/memories/pin-suggestions
 curl -X PUT -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
   -d '{"isPinned":true}' http://127.0.0.1:4310/api/memories/12/pin
-curl -X POST -H 'Origin: http://localhost' http://127.0.0.1:4310/api/memories/12/undo
+curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"saveId":"31"}' http://127.0.0.1:4310/api/memories/12/undo
 ```
 
 They refuse with these sentences:
@@ -503,9 +515,13 @@ They refuse with these sentences:
 |---|---|
 | 400 | `An id must be a number of 1 to 18 digits` |
 | 400 | `A pin must be { isPinned }: true or false` |
-| 404 | `Not undone: this memory does not exist.` |
+| 400 | `An undo must be { saveId }: the id of a save, as a string` |
+| 404 | `Not undone: this memory or this save of it does not exist.` |
 | 404 | `Not changed: this memory does not exist or was replaced.` |
-| 409 | `Not undone: the last step of this memory cannot be taken back, or something changed since.` |
+| 409 | `Already undone.` |
+| 409 | `Not undone: this memory was saved again or replaced since.` |
+| 409 | `Not undone: this save replaced nothing, so there is nothing to undo.` |
+| 409 | `Not undone: the memory it replaced was deleted or saved again since.` |
 
 ### Compacting
 
@@ -775,8 +791,8 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
-| 404 | the chat, reply, step, command, always allowed command, file or [memory](#memories) does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, or undoing a step of a [memory](#memories) that cannot be taken back |
+| 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories) or save to undo does not exist, or the memory to pin was replaced |
+| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, or undoing a save of a [memory](#memories) that is undone already or cannot be taken back |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |

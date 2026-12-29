@@ -6,7 +6,6 @@ import { createMemories } from './memory-changes.ts';
 import { ChatMemoriesChangedError } from './memory-delete.ts';
 import { checkNewMemory } from './memory-origin.ts';
 import { lockText } from './memory-save.ts';
-import { insertTestMemory } from './memory-test-rows.ts';
 import { createMemoryUndo } from './memory-undo.ts';
 import { applyMigrations } from './migrate.ts';
 import { createStore, type Store } from './store.ts';
@@ -19,8 +18,23 @@ const NOW = new Date('2027-02-01T09:00:00Z');
 const LATER = new Date('2027-02-03T09:00:00Z');
 const MUCH_LATER = new Date('2027-02-05T09:00:00Z');
 const MANY_ROUNDS = { timeout: 60_000 };
-const UNKNOWN = { refused: 'unknown_memory', sentence: expect.stringContaining('does not exist') };
-const NOT_LATEST = { refused: 'not_latest', sentence: expect.stringContaining('Not undone') };
+const UNKNOWN = {
+  refused: 'unknown_memory',
+  sentence: 'Not undone: this memory or this save of it does not exist.',
+};
+const ALREADY_UNDONE = { refused: 'already_undone', sentence: 'Already undone.' };
+const NOT_LATEST = {
+  refused: 'not_latest',
+  sentence: 'Not undone: this memory was saved again or replaced since.',
+};
+const REPLACED_NOTHING = {
+  refused: 'not_latest',
+  sentence: 'Not undone: this save replaced nothing, so there is nothing to undo.',
+};
+const REPLACED_ONE_CHANGED = {
+  refused: 'not_latest',
+  sentence: 'Not undone: the memory it replaced was deleted or saved again since.',
+};
 
 // Each test saves many times, which takes longer beside other work, and so does the wait for a lock.
 vi.setConfig({ testTimeout: 20_000, expect: { poll: { timeout: 10_000 } } });
@@ -37,6 +51,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   if (url === undefined) return;
   await dropSchema();
 });
@@ -49,8 +64,24 @@ function memoriesOn(usedPool: Pool = pool) {
   });
 }
 
-function undo(id: string): Promise<Refusal | undefined> {
-  return createMemoryUndo({ pool }).undo(id, MUCH_LATER);
+/** The records of the saves of a memory, the oldest first. */
+async function saveIdsOf(memoryId: string): Promise<string[]> {
+  const { rows } = await pool.query(
+    'select id from memory_saves where memory_id = $1 order by id',
+    [memoryId],
+  );
+  return rows.map(({ id }) => id);
+}
+
+/** Undoes the newest save of the memory that is not undone yet. */
+async function undo(memoryId: string, now = LATER): Promise<Refusal | undefined> {
+  const { rows } = await pool.query(
+    `select id from memory_saves where memory_id = $1 and undone_at is null
+     order by id desc limit 1`,
+    [memoryId],
+  );
+  if (rows.length === 0) throw new Error('Every save of this memory is undone');
+  return memoriesOn().undo(memoryId, rows[0].id, now);
 }
 
 /** The owner says it, in a chat of its own unless one is given, and the reply runs. */
@@ -112,6 +143,11 @@ async function readMemoryTables() {
   };
 }
 
+async function readSaves() {
+  const { rows } = await pool.query('select * from memory_saves order by id');
+  return rows;
+}
+
 async function currentTexts(): Promise<string[]> {
   const { rows } = await pool.query(
     'select text from memories where replaced_at is null order by id',
@@ -128,10 +164,14 @@ async function history(): Promise<string[]> {
   );
 }
 
-async function expectUnchangedBy(id: string, refusal: unknown): Promise<void> {
+/** Without a `saveId` it is the newest save of the memory that is asked for. */
+async function expectUnchangedBy(id: string, refusal: unknown, saveId?: string): Promise<void> {
   const before = await readMemoryTables();
-  expect(await undo(id)).toEqual(refusal);
+  const savesBefore = await readSaves();
+  const answer = saveId === undefined ? undo(id) : memoriesOn().undo(id, saveId, LATER);
+  expect(await answer).toEqual(refusal);
   expect(await readMemoryTables()).toEqual(before);
+  expect(await readSaves()).toEqual(savesBefore);
 }
 
 /** The type of the lock that each waiting query of this test's schema waits for. */
@@ -178,10 +218,12 @@ databaseTest.each<[string, Partial<NewMemory>, string[]]>([
   expect(events.slice(before.events.length).map(({ action }) => action)).toEqual(actions);
   expect(await currentTexts()).toEqual(['Has a friend next door', 'Lives and works in Pune']);
 
-  expect(await undo(saved.id)).toBeUndefined();
+  const [saveId = ''] = await saveIdsOf(saved.id);
+  expect(await memoriesOn().undo(saved.id, saveId, MUCH_LATER)).toBeUndefined();
   // With the pins, the links and the suggestion that the replaced rows had.
   expect(await readMemoryTables()).toEqual(before);
-  expect(await undo(saved.id)).toEqual(UNKNOWN);
+  expect((await readSaves()).at(-1)).toMatchObject({ id: saveId, undone_at: MUCH_LATER });
+  await expectUnchangedBy(saved.id, ALREADY_UNDONE, saveId);
 });
 
 databaseTest('after replaced those rows are current, and the memory stays', async () => {
@@ -202,7 +244,7 @@ databaseTest('after replaced those rows are current, and the memory stays', asyn
   expect(await undo(pune.id)).toBeUndefined();
   expect(await readMemoryTables()).toEqual(before);
   expect(await rowOf(pune.id)).toMatchObject({ isPinned: true, useCount: 1 });
-  await expectUnchangedBy(pune.id, NOT_LATEST);
+  await expectUnchangedBy(pune.id, REPLACED_NOTHING);
 });
 
 databaseTest('a repeat that replaces loses only the replacing', async () => {
@@ -246,7 +288,10 @@ databaseTest('a second undo takes back the step before, down to created', async 
 databaseTest('not_latest changes nothing', async () => {
   const repeated = await remember('Rides a green bicycle');
   await remember('Rides a green bicycle', {}, LATER);
-  await expectUnchangedBy(repeated.id, NOT_LATEST);
+  // The first was repeated from another message, and the second replaced nothing.
+  const [first, second] = await saveIdsOf(repeated.id);
+  await expectUnchangedBy(repeated.id, NOT_LATEST, first);
+  await expectUnchangedBy(repeated.id, REPLACED_NOTHING, second);
 
   for (const action of ['kept', 'from_fact']) {
     const { id } = await remember(`Walks by the river, ${action}`);
@@ -254,7 +299,6 @@ databaseTest('not_latest changes nothing', async () => {
     await pool.query(insert, [id, action, LATER]);
     await expectUnchangedBy(id, NOT_LATEST);
   }
-  await expectUnchangedBy(await insertTestMemory(pool), NOT_LATEST);
 
   const delhi = await remember('Lives in Delhi');
   const pune = await remember('Lives in Pune', { replaces: [delhi.id] });
@@ -262,7 +306,7 @@ databaseTest('not_latest changes nothing', async () => {
   // Its replacement is gone, and it is still no current memory.
   await pool.query('update memories set replaced_by = null where id = $1', [delhi.id]);
   await expectUnchangedBy(delhi.id, NOT_LATEST);
-  await expectUnchangedBy(pune.id, NOT_LATEST);
+  await expectUnchangedBy(pune.id, REPLACED_ONE_CHANGED);
 });
 
 /** A step of each kind that replaced the same two rows. */
@@ -284,7 +328,7 @@ const STEPS: [string, boolean][] = [
 databaseTest.each(STEPS)('not_latest after %s when a row is gone', async (_name, isRepeat) => {
   const { agra, pune } = await replaceTwo(isRepeat);
   await pool.query('delete from memories where id = $1', [agra.id]);
-  await expectUnchangedBy(pune.id, NOT_LATEST);
+  await expectUnchangedBy(pune.id, REPLACED_ONE_CHANGED);
 });
 
 databaseTest.each(STEPS)(
@@ -293,7 +337,7 @@ databaseTest.each(STEPS)(
     const { agra, pune } = await replaceTwo(isRepeat);
     const other = await remember('Lives in Nashik');
     await pool.query('update memories set replaced_by = $2 where id = $1', [agra.id, other.id]);
-    await expectUnchangedBy(pune.id, NOT_LATEST);
+    await expectUnchangedBy(pune.id, REPLACED_ONE_CHANGED);
   },
 );
 
@@ -302,7 +346,7 @@ databaseTest.each(STEPS)(
   async (_name, isRepeat) => {
     const { pune } = await replaceTwo(isRepeat);
     const again = await remember('Lives in Agra', {}, LATER);
-    await expectUnchangedBy(pune.id, NOT_LATEST);
+    await expectUnchangedBy(pune.id, REPLACED_ONE_CHANGED);
     // Once that one is gone, nothing stands in the way.
     expect(await undo(again.id)).toBeUndefined();
     expect(await undo(pune.id)).toBeUndefined();
@@ -322,7 +366,8 @@ databaseTest('pinned and unpinned are no step', async () => {
 
   await remember('Lives in Delhi', {}, LATER);
   await memories.setPinned(delhi.id, true, LATER);
-  await expectUnchangedBy(delhi.id, NOT_LATEST);
+  const [first] = await saveIdsOf(delhi.id);
+  await expectUnchangedBy(delhi.id, NOT_LATEST, first);
 });
 
 databaseTest('a save of the same message again is no step', async () => {
@@ -330,13 +375,68 @@ databaseTest('a save of the same message again is no step', async () => {
   const delhi = await remember('Lives in Delhi');
   const pune = await remember('Lives in Pune', { replaces: [delhi.id] }, NOW, chat);
   await remember('Lives in Pune', {}, LATER, chat);
-  expect(await undo(pune.id)).toBeUndefined();
+  const [first = '', second] = await saveIdsOf(pune.id);
+  await expectUnchangedBy(pune.id, REPLACED_NOTHING, second);
+  expect(await memoriesOn().undo(pune.id, first, LATER)).toBeUndefined();
   expect(await currentTexts()).toEqual(['Lives in Delhi']);
+  await expectUnchangedBy(pune.id, UNKNOWN, second);
 });
 
 databaseTest('an unknown id', async () => {
-  await remember('Lives in Pune');
-  for (const id of ['999', 'm1', '', '99999999999999999999']) await expectUnchangedBy(id, UNKNOWN);
+  const pune = await remember('Lives in Pune');
+  const delhi = await remember('Lives in Delhi');
+  const [saveId = ''] = await saveIdsOf(pune.id);
+  for (const id of ['999', 'm1', '', '99999999999999999999']) {
+    await expectUnchangedBy(id, UNKNOWN, saveId);
+    await expectUnchangedBy(pune.id, UNKNOWN, id);
+  }
+  // A save of another memory is none of this one.
+  await expectUnchangedBy(delhi.id, UNKNOWN, saveId);
+  await pool.query('delete from memories where id = $1', [pune.id]);
+  await expectUnchangedBy(pune.id, UNKNOWN, saveId);
+});
+
+databaseTest('an undone save takes nothing back from an equal one that came later', async () => {
+  const chat = await say('Lives in Pune');
+  const pune = await remember('Lives in Pune', {}, NOW, chat);
+  const delhi = await remember('Lives in Delhi');
+  const agra = await remember('Lives in Agra');
+  await remember('Lives in Pune', { replaces: [delhi.id] }, NOW, chat);
+  const [, undoneSave = ''] = await saveIdsOf(pune.id);
+  expect(await undo(pune.id)).toBeUndefined();
+  await remember('Lives in Pune', { replaces: [delhi.id, agra.id] }, LATER, chat);
+  await expectUnchangedBy(pune.id, ALREADY_UNDONE, undoneSave);
+});
+
+databaseTest.each(STEPS)('two undos of one save at once, after %s', async (_name, isRepeat) => {
+  const { pune } = await replaceTwo(isRepeat);
+  const saveId = (await saveIdsOf(pune.id)).at(-1) ?? '';
+  const twice = [1, 2].map(() => memoriesOn().undo(pune.id, saveId, LATER));
+  const answers = await Promise.all(twice);
+  expect(answers).toHaveLength(2);
+  expect(answers).toEqual(expect.arrayContaining([undefined, ALREADY_UNDONE]));
+  const left = isRepeat ? ['Lives in Pune'] : [];
+  expect(await currentTexts()).toEqual([...left, 'Lives in Delhi', 'Lives in Agra']);
+});
+
+databaseTest('a refused undo logs no text', async () => {
+  const methods = ['debug', 'info', 'log', 'warn', 'error'] as const;
+  const logs = methods.map((method) => vi.spyOn(console, method).mockImplementation(() => {}));
+  const { agra, delhi, pune } = await replaceTwo(false);
+  const [puneSave = ''] = await saveIdsOf(pune.id);
+  const [delhiSave = ''] = await saveIdsOf(delhi.id);
+  const answers = [
+    await memoriesOn().undo(pune.id, '999', LATER),
+    await memoriesOn().undo(delhi.id, delhiSave, LATER),
+  ];
+  const again = await remember('Lives in Agra', {}, LATER);
+  answers.push(await memoriesOn().undo(pune.id, puneSave, LATER));
+  await pool.query('delete from memories where id = $1', [again.id]);
+  await memoriesOn().undo(pune.id, puneSave, LATER);
+  answers.push(await memoriesOn().undo(pune.id, puneSave, LATER));
+  expect(await currentTexts()).toEqual([delhi.text, agra.text]);
+  expect(answers).toEqual([UNKNOWN, NOT_LATEST, REPLACED_ONE_CHANGED, ALREADY_UNDONE]);
+  for (const log of logs) expect(log).not.toHaveBeenCalled();
 });
 
 databaseTest('the suggestion for the pin of a replaced memory goes with the step', async () => {
@@ -387,6 +487,33 @@ databaseTest('a suggestion for the pin of a memory that is gone stays', async ()
   expect(await undo(pune.id)).toBeUndefined();
   expect(await rowOf(pune.id)).toMatchObject({ pinSuggestedAt: LATER });
 });
+
+databaseTest('an undone repeat leaves no suggested pin without a reason', async () => {
+  const chat = await say('Lives in Pune');
+  const pune = await remember('Lives in Pune', {}, NOW, chat);
+  const agra = await remember('Lives in Agra');
+  // This one was not pinned, and stays replaced.
+  await remember('Lives in Pune', { replaces: [agra.id] }, NOW, chat);
+  const delhi = await rememberPinned('Lives in Delhi');
+  await remember('Lives in Pune', { replaces: [delhi] }, LATER, chat);
+  expect(await rowOf(pune.id)).toMatchObject({ pinSuggestedAt: LATER });
+  expect(await undo(pune.id)).toBeUndefined();
+  expect(await rowOf(pune.id)).toMatchObject({ isPinned: false, pinSuggestedAt: null });
+  expect(await rowOf(agra.id)).toMatchObject({ replacedBy: pune.id });
+  expect(await memoriesOn().pinSuggestions()).toEqual([]);
+});
+
+databaseTest.each([true, false])(
+  'a decision of the owner after the repeat stays, on %s',
+  async (isPinned) => {
+    const pune = await remember('Lives in Pune', { suggestPin: true });
+    const delhi = await rememberPinned('Lives in Delhi');
+    await remember('Lives in Pune', { replaces: [delhi] }, LATER);
+    await memoriesOn().setPinned(pune.id, isPinned, MUCH_LATER);
+    expect(await undo(pune.id)).toBeUndefined();
+    expect(await rowOf(pune.id)).toMatchObject({ isPinned, pinSuggestedAt: null });
+  },
+);
 
 databaseTest.each([true, false])(
   'no suggestion comes back once the owner decided, first on %s',
@@ -481,11 +608,11 @@ databaseTest('the life of a memory', async () => {
     history: repeated,
   });
   const afterRepeat = await readMemoryTables();
-  const refused = await step((now) => memoriesOn().undo(delhi.id, now), {
+  const refused = await step((now) => undo(delhi.id, now), {
     current: ['Lives in Delhi'],
     history: repeated,
   });
-  expect(refused).toEqual(NOT_LATEST);
+  expect(refused).toEqual(REPLACED_NOTHING);
   expect(await readMemoryTables()).toEqual(afterRepeat);
   expect(afterRepeat.sources).toHaveLength(2);
 
@@ -517,14 +644,14 @@ databaseTest('the life of a memory', async () => {
     pinned: [joinedText],
     history: [...beforeJoin, joinEvent, `${joinedText} | pinned`],
   });
-  await step((now) => memoriesOn().undo(joined.id, now), {
+  await step((now) => undo(joined.id, now), {
     current: ['Lives in Pune', 'Has a small garden', 'Grows leeks there'],
     replaced: ['Lives in Delhi'],
     history: beforeJoin,
   });
   const afterUndos = [...repeated, 'Has a small garden | created', 'Grows leeks there | created'];
   const three = ['Lives in Delhi', 'Has a small garden', 'Grows leeks there'];
-  await step((now) => memoriesOn().undo(pune.id, now), { current: three, history: afterUndos });
+  await step((now) => undo(pune.id, now), { current: three, history: afterUndos });
 
   const pinned = [...afterUndos, 'Has a small garden | pinned'];
   await step((now) => memoriesOn().setPinned(garden.id, true, now), {
@@ -543,7 +670,7 @@ databaseTest('the life of a memory', async () => {
     ],
   });
   const undone = [...pinned, 'Lives in Delhi | repeated'];
-  await step((now) => memoriesOn().undo(delhi.id, now), {
+  await step((now) => undo(delhi.id, now), {
     current: three,
     pinned: ['Has a small garden'],
     history: undone,
@@ -576,18 +703,16 @@ function poolFailingAtQuery(failingQuery: number): Pool {
   return { connect } as unknown as Pool;
 }
 
-databaseTest.each(STEPS)('an undo after %s stopped partway', async (_name, isRepeat) => {
-  const chat = await say('Lives in Pune');
-  if (isRepeat) await remember('Lives in Pune', {}, NOW, chat);
-  const delhi = await rememberPinned('Lives in Delhi');
-  const pune = await remember('Lives in Pune', { replaces: [delhi] }, LATER, chat);
+/** Stops the undo at each of its queries in turn, which must leave nothing written, then lets it end. */
+async function undoStoppedAtEachQuery(memoryId: string, saveId: string, now: Date): Promise<void> {
   const before = await readMemoryTables();
+  const savesBefore = await readSaves();
   let failingQuery = 0;
   let failure: Error | undefined;
   do {
     failingQuery += 1;
     failure = await createMemoryUndo({ pool: poolFailingAtQuery(failingQuery) })
-      .undo(pune.id, LATER)
+      .undo(memoryId, saveId, now)
       .then(
         () => undefined,
         (error) => error,
@@ -595,11 +720,94 @@ databaseTest.each(STEPS)('an undo after %s stopped partway', async (_name, isRep
     if (failure !== undefined) {
       expect(failure.message).toBe('Planned');
       expect(await readMemoryTables(), `query ${failingQuery}`).toEqual(before);
+      expect(await readSaves(), `query ${failingQuery}`).toEqual(savesBefore);
     }
   } while (failure !== undefined);
   // `begin`, `commit` and the statements in between, each of which failed once.
   expect(failingQuery).toBeGreaterThan(10);
+}
+
+databaseTest.each(STEPS)('an undo after %s stopped partway', async (_name, isRepeat) => {
+  const chat = await say('Lives in Pune');
+  if (isRepeat) await remember('Lives in Pune', {}, NOW, chat);
+  const delhi = await rememberPinned('Lives in Delhi');
+  const pune = await remember('Lives in Pune', { replaces: [delhi] }, LATER, chat);
+  const saveId = (await saveIdsOf(pune.id)).at(-1) ?? '';
+  await undoStoppedAtEachQuery(pune.id, saveId, LATER);
   expect(await currentTexts()).toContain('Lives in Delhi');
+});
+
+/** What must hold after every step, whatever came before it. */
+async function expectRulesHold(): Promise<void> {
+  const current = await currentTexts();
+  expect(new Set(current).size).toBe(current.length);
+  const { memories } = await readMemoryTables();
+  const ids = memories.map(({ id }) => id);
+  for (const { replaced_at, replaced_by } of memories) {
+    if (replaced_by === null) continue;
+    expect(replaced_at).not.toBeNull();
+    expect(ids).toContain(replaced_by);
+  }
+  for (const { id, memory_id, undone_at } of await readSaves()) {
+    if (undone_at !== null) await expectUnchangedBy(memory_id, ALREADY_UNDONE, id);
+  }
+}
+
+databaseTest('the steps of a save, played out', async () => {
+  let now = NOW;
+  /** Does the step a day after the one before it. */
+  async function step<Result>(work: () => Promise<Result>): Promise<Result> {
+    now = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const result = await work();
+    await expectRulesHold();
+    return result;
+  }
+  const { setPinned, undo: undoSave } = memoriesOn();
+  const lastSaveOf = async (id: string) => (await saveIdsOf(id)).at(-1) ?? '';
+  const chat = await say('Lives in Pune');
+  const inChat = (members: Partial<NewMemory> = {}) =>
+    remember('Lives in Pune', members, now, chat);
+
+  const delhi = await step(() => remember(DELHI, {}, now));
+  await step(() => setPinned(delhi.id, true, now));
+  const pune = await step(() => inChat({ replaces: [delhi.id] }));
+  const created = await lastSaveOf(pune.id);
+  expect(await rowOf(pune.id)).toMatchObject({ isPinned: true });
+  await step(() => setPinned(pune.id, false, now));
+
+  const agra = await step(() => remember('Lives in Agra', {}, now));
+  await step(() => setPinned(agra.id, true, now));
+  await step(() => inChat({ replaces: [agra.id] }));
+  const replacing = await lastSaveOf(pune.id);
+  expect(await rowOf(pune.id)).toMatchObject({ pinSuggestedAt: now });
+  expect(await step(() => undoSave(pune.id, created, now))).toEqual(NOT_LATEST);
+
+  const goa = await step(() => remember('Lives in Goa', { replaces: [pune.id] }, now));
+  const later = await lastSaveOf(goa.id);
+  expect(await step(() => undoSave(pune.id, replacing, now))).toEqual(NOT_LATEST);
+  expect(await step(() => undoSave(goa.id, later, now))).toBeUndefined();
+  expect(await currentTexts()).toEqual(['Lives in Pune']);
+
+  await step(() => undoStoppedAtEachQuery(pune.id, replacing, now));
+  expect(await rowOf(pune.id)).toMatchObject({ isPinned: false, pinSuggestedAt: null });
+  expect(await rowOf(agra.id)).toMatchObject({ isPinned: true, replacedAt: null });
+  await step(() => setPinned(pune.id, true, now));
+
+  // The text it would bring back is saved anew, so the undo has to wait for the undo of that save.
+  const again = await step(() => remember(DELHI, {}, now));
+  expect(await step(() => undoSave(pune.id, created, now))).toEqual(REPLACED_ONE_CHANGED);
+  expect(await step(() => undo(again.id, now))).toBeUndefined();
+  await step(() => undoStoppedAtEachQuery(pune.id, created, now));
+  expect(await rowOf(delhi.id)).toMatchObject({ isPinned: true, replacedAt: null });
+
+  const anew = await step(() => inChat({ replaces: [delhi.id, agra.id] }));
+  const last = await lastSaveOf(anew.id);
+  await store.finishReply({ replyId: chat.replyId, status: 'done' });
+  await step(() => deleteUntilGone(chat.chatId, [anew.id]));
+  expect(await step(() => undoSave(anew.id, last, now))).toEqual(UNKNOWN);
+  expect(await currentTexts()).toEqual([]);
+  // The rows from elsewhere stay, without a replacement.
+  expect(await rowOf(delhi.id)).toMatchObject({ replacedAt: expect.any(Date), replacedBy: null });
 });
 
 const DELHI = 'Lives in Delhi';
@@ -626,7 +834,7 @@ databaseTest('beside a save of the same text that came first', async () => {
     await expect.poll(async () => (await waitingFor()).sort()).toEqual(['advisory', 'relation']);
   });
   expect(await saving).toMatchObject({ isRepeat: false });
-  expect(await undoing).toEqual(NOT_LATEST);
+  expect(await undoing).toEqual(REPLACED_ONE_CHANGED);
   await expectOneOf(DELHI);
 });
 
@@ -665,7 +873,7 @@ databaseTest('beside a save of the same text, 50 times', MANY_ROUNDS, async () =
       memoriesOn().save(newMemory('Lives in Agra'), origins[1], LATER),
     ]);
     for (const saved of saves) expect(saved).toHaveProperty('memory');
-    if (undone) expect(undone).toEqual(NOT_LATEST);
+    if (undone) expect(undone).toEqual(REPLACED_ONE_CHANGED);
     const expected = undone ? ['Lives in Pune', DELHI, 'Lives in Agra'] : [DELHI, 'Lives in Agra'];
     expect((await currentTexts()).sort()).toEqual(expected.sort());
     await pool.query('truncate memories cascade');
@@ -760,26 +968,36 @@ databaseTest('crossing locks: a step that comes while the undo waits', async () 
   const delhi = await remember(DELHI);
   let saving: ReturnType<typeof remember> | undefined;
   let undoing: ReturnType<typeof undo> | undefined;
-  await holding(async (texts) => {
-    await lockText(texts, DELHI);
-    await holding(async (client) => {
-      await client.query('lock table memory_events in share mode');
-      saving = remember('Lives in Pune', { replaces: [delhi.id] }, LATER, chat);
-      saving.catch(() => {});
-      await expect.poll(waitingFor).toEqual(['relation']);
-      undoing = undo(pune.id);
-      undoing.catch(() => {});
-      await expect.poll(waitingFor).toHaveLength(2);
-    });
-    // The new step names a row whose text the undo has not locked yet.
-    await expect.poll(waitingFor).toEqual(['advisory']);
-    expect(await freeIds()).toEqual([pune.id, delhi.id]);
+  await holding(async (client) => {
+    await client.query('lock table memory_events in share mode');
+    saving = remember('Lives in Pune', { replaces: [delhi.id] }, LATER, chat);
+    saving.catch(() => {});
+    await expect.poll(waitingFor).toEqual(['relation']);
+    undoing = undo(pune.id);
+    undoing.catch(() => {});
+    await expect.poll(waitingFor).toHaveLength(2);
   });
   expect(await saving).toMatchObject({ id: pune.id });
-  // What it read before it waited was the step that made the memory, which is no longer the latest.
-  expect(await undoing).toBeUndefined();
-  expect(await currentTexts()).toEqual(['Lives in Pune', DELHI]);
-  expect(await history()).toEqual(['Lives in Pune | created', 'Lives in Delhi | created']);
+  // It names the save that made the memory, which was the latest only until it waited.
+  expect(await undoing).toEqual(NOT_LATEST);
+  expect(await currentTexts()).toEqual(['Lives in Pune']);
+});
+
+databaseTest('crossing locks: the record of the save comes last', async () => {
+  const { pune } = await replaceTwo(false);
+  const before = await readMemoryTables();
+  let undoing: ReturnType<typeof undo> | undefined;
+  await holding(async (client) => {
+    // As the delete of a chat does it.
+    await client.query('delete from memory_saves');
+    undoing = undo(pune.id);
+    undoing.catch(() => {});
+    await expect.poll(waitingFor).toEqual(['transactionid']);
+    expect(await freeIds()).toEqual([]);
+    await client.query('commit');
+  });
+  expect(await undoing).toEqual(UNKNOWN);
+  expect(await readMemoryTables()).toEqual(before);
 });
 
 databaseTest('crossing locks: a repeat that comes while the undo waits', async () => {
@@ -883,10 +1101,12 @@ databaseTest('crossing locks: beside the delete of a chat, 50 times', MANY_ROUND
       chat,
     );
     await store.finishReply({ replyId: chat.replyId, status: 'done' });
+    const puneSave = (await saveIdsOf(pune.id)).at(-1) ?? '';
+    const [goaSave = ''] = await saveIdsOf(goa.id);
 
     const [puneUndo, goaUndo] = await Promise.all([
-      undo(pune.id),
-      undo(goa.id),
+      memoriesOn().undo(pune.id, puneSave, LATER),
+      memoriesOn().undo(goa.id, goaSave, LATER),
       deleteUntilGone(chat.chatId, [friend.id, pune.id, goa.id]),
     ]);
     for (const outcome of [puneUndo, goaUndo]) {
