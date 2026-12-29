@@ -491,10 +491,32 @@ databaseTest('each limit of the match is reached by its own number', async () =>
   const exact = { meaningAlone: 1, meaningGap: 1 };
   expect(await idsFor('harbour news', TOWARDS, exact)).toEqual([id]);
   // Its subject is no other word, so with the model it needs this score and no more.
-  const bySubject = { ...never, matchScore: 9, rareWordWeight: 0.1, subjectMatchScore: 1.1 };
+  const byScore = { matchScore: 9, rareWordWeight: 0.1, meaningAlone: 9 };
+  const bySubject = { ...never, ...byScore, subjectMatchScore: 1.1 };
   expect(await idsFor('news of Mira', TOWARDS, bySubject)).toEqual([id]);
   const above = { ...bySubject, subjectMatchScore: 1.11 };
   expect(await idsFor('news of Mira', TOWARDS, above)).toEqual([]);
+});
+
+databaseTest('the closest memory is found by its meaning, also when it shares a word', async () => {
+  const id = await add({ text: 'Dock repairs at the harbour', textVector: vectorAt(0.6) });
+  for (let side = 2; side <= 11; side += 1) {
+    await add({ text: 'Dock repairs at the harbour', textVector: vectorAt(0.3, side) });
+  }
+  const limits = { rareWordWeight: 0, matchScore: 0.9 };
+  expect(await idsFor('harbour news', TOWARDS, limits)).toEqual([id]);
+  expect(await idsFor('harbour news', TOWARDS, { ...limits, meaningAlone: 0.61 })).toEqual([]);
+  expect(await idsFor('harbour news', TOWARDS, { ...limits, meaningGap: 0.31 })).toEqual([]);
+});
+
+databaseTest('a message with one content word is looked up when it has three words', async () => {
+  const id = await add({ text: 'The scissors hang behind the door', textVector: vectorAt(0.9) });
+  for (const text of ['Where are the scissors?', 'the the scissors', 'কাঁচি টা কোথায় আছে']) {
+    expect(await idsFor(text, TOWARDS), text).toEqual([id]);
+  }
+  for (const text of ['scissors', 'the scissors', 'scissors!!! ...', 'where are the']) {
+    expect(await idsFor(text, TOWARDS), text).toEqual([]);
+  }
 });
 
 test('a statement of the lookup may take 1,500 ms, on which the wait of the notes counts', () => {
