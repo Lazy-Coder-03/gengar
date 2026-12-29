@@ -1300,6 +1300,18 @@ test('the focus follows a deleted row', async () => {
   expect(screen.queryByText('Fix the gate')).toBeNull();
 });
 
+test('the focus follows a deleted row to a chat made at the same moment', async () => {
+  const madeAt = new Date(2026, 5, 1, 8, 0);
+  const chats = [chat('10', 'Paint the door', madeAt), chat('9', 'Mend the chair', madeAt), soup];
+  await renderLive({}, chats);
+  await deleteFrom('Paint the door');
+  // The row stays above its neighbour while it closes.
+  const rows = Array.from(document.querySelectorAll('.chat-list-item'));
+  const names = ['Paint the door', 'Mend the chair', 'A soup for six'];
+  expect(rows).toEqual(names.map((name) => rowOf(name)));
+  expect(document.activeElement).toBe(menuOf('Mend the chair'));
+});
+
 test('the focus after the last row goes to the one before, and then to New chat', async () => {
   await renderLive();
   await deleteFrom('A soup for six');

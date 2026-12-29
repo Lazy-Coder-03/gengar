@@ -123,7 +123,7 @@ test('what stands under a step line has no room of its own above it', () => {
   expect(stylesheet).not.toContain('.reply-steps');
 });
 
-test('the word on a text that went stands close under the first, in the muted colour', () => {
+test("the line about a text that is gone stands close under the chat's sentence, in the muted colour", () => {
   expect(declared('.messages-text-gone')).toBe(
     ' margin: var(--space-4) 0 0; color: var(--color-text-muted); ',
   );
