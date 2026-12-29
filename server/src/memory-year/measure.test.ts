@@ -11,6 +11,7 @@ import {
   chooseLimits,
   drawnIds,
   FIRST_RULE,
+  FIRST_RULE_MESSAGES,
   GRID,
   HELD_OUT_HEADING,
   type HeldOutPart,
@@ -189,16 +190,17 @@ test('a rule that is worse than the first one is refused', () => {
   expect(() => refuseWorseThanFirst(subjectsWith())).not.toThrow();
   for (const place of FIRST_RULE.keys()) {
     const changed = (members: Partial<SubjectCounts>) =>
-      FIRST_RULE.map((ofRule, index) => (index === place ? { ...ofRule, ...members } : ofRule));
+      subjectsWith().map((all, index) => (index === place ? { ...all, ...members } : all));
     const { among, quiet, found } = FIRST_RULE[place] as SubjectCounts;
     expect(lossesAgainstFirst(changed({ found: found - 1 }))).toEqual([
       `${found - 1} names among ${among}, and ${found} before`,
     ]);
-    // 9 in 10 of them are enough.
-    const enough = Math.ceil(0.9 * quiet);
+    // 9 in 10 of its share are enough. More messages are asked now than the first rule was.
+    const messages = TUNING_SUBJECT_WORD_MESSAGES.length;
+    const enough = Math.ceil((0.9 * quiet * messages) / FIRST_RULE_MESSAGES);
     expect(lossesAgainstFirst(changed({ quiet: enough }))).toEqual([]);
     expect(() => refuseWorseThanFirst(changed({ quiet: enough - 1 }))).toThrow(
-      `Worse than the first rule: ${enough - 1} quiet messages among ${among}, and ${quiet} before.`,
+      `Worse than the first rule: ${enough - 1} of ${messages} quiet messages among ${among}, and ${quiet} of 51 before.`,
     );
   }
   const [first, ...others] = FIRST_RULE;
@@ -208,16 +210,16 @@ test('a rule that is worse than the first one is refused', () => {
 test('a choice at the edge of its list is named', () => {
   const grid = { ...GRID, matchScore: [0.8, 0.85, 0.9], meaningGap: [0.02, 0.03] };
   // The likeness has one value alone, which is no edge.
-  const inside = { ...LIMITS, rareWordWeight: 0.05, weightForEachWord: 0.35, strengthWeight: 0.02 };
-  const limits = { ...inside, meaningAlone: 0.88 };
+  const inside = { ...LIMITS, rareWordWeight: 0.1, weightForEachWord: 0.35, strengthWeight: 0.03 };
+  const limits = { ...inside, subjectMatchScore: 0.4, meaningAlone: 0.6 };
   expect(choicesAtAnEdge(grid, limits)).toEqual(['`meaningGap` 0.02']);
   expect(choicesAtAnEdge(grid, { ...limits, matchScore: 0.9, meaningGap: 0.025 })).toEqual([
     '`matchScore` 0.9',
   ]);
-  const chosen = { ...MATCH_LIMITS, rareWordWeight: 0.03, weightForEachWord: 0.45 };
+  const chosen = { ...MATCH_LIMITS, rareWordWeight: 0.05, weightForEachWord: 0.45 };
   const report = tuningReport([], chosen, tuningPart(), '');
   expect(report).toMatch(
-    /At an end of its list.*: `rareWordWeight` 0.03, .*`weightForEachWord` 0.45/,
+    /At an end of its list.*: `rareWordWeight` 0.05, .*`weightForEachWord` 0.45/,
   );
 });
 
@@ -528,7 +530,15 @@ test('the likeness of words is fixed, and the report says why', () => {
 });
 
 test('words alone must find what they found before', () => {
-  const asked = askedWith(50, 20);
+  const asked = {
+    others: [],
+    // The first 110 were asked before. What the later ones find does not make up for them.
+    questions: TUNING_QUESTIONS.map((question, place) => ({
+      question,
+      answerId: '1',
+      givenIds: place < 50 || place >= 110 ? ['1'] : [],
+    })),
+  };
   expect(() => refuseBelowBaseLine(asked)).not.toThrow();
   asked.questions[0]?.givenIds.pop();
   expect(() => refuseBelowBaseLine(asked)).toThrow('Words alone find 49 answers, and 50 before.');

@@ -24,7 +24,7 @@ Then the same command without `--dry-run`.
 | `/etc/gengar/settings.env` | yes |
 | `/opt/gengar`, the installed releases | yes |
 | `/etc/systemd/system/gengar.service`, on at boot | yes |
-| `/usr/local/share/gengar-meaning-model`, the files of the [meaning model](#the-meaning-model), about 135 MB for each revision | yes |
+| `/usr/local/share/gengar-meaning-model`, the files of the [meaning model](#the-meaning-model), about 58 MB for each revision | yes |
 | `/etc/systemd/system/gengar-meaning.socket`, on at boot, with its socket in `/run/gengar-meaning` | yes, with that folder |
 | `/etc/systemd/system/gengar-meaning.service`, which the first connection to the socket starts | yes |
 | the line `GENGAR_MEANING_SOCKET` in `/etc/gengar/settings.env`, which names the socket to `gengar` | yes |

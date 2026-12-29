@@ -10,7 +10,6 @@ export const MODEL_FILES = [
   'tokenizer.json',
   'config.json',
   'tokenizer_config.json',
-  'special_tokens_map.json',
 ];
 const DEFAULT_IDLE_SECONDS = 600;
 const IDLE_SECONDS_LIMIT = 86_400;

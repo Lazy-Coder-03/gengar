@@ -2,10 +2,10 @@
 # Downloads the files of the meaning model into a new folder and checks the hash of each one.
 set -euo pipefail
 
-model=Xenova/multilingual-e5-small
+model=cidcodes/indic-e5-small
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-# In bytes. The largest file has 118 million.
-largest_download=150000000
+# In bytes. The largest file has 53 million.
+largest_download=70000000
 list=$repo/deploy/praho/meaning-model-files.txt
 
 fail() {

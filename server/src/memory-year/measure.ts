@@ -81,7 +81,8 @@ const SESSION = 'measure';
 const MOST_NOTES = 8;
 const LOOKUP_TARGET_MILLISECONDS = 200;
 const ANSWERS_TARGET = 45;
-// Short tuning questions that the rules before rare words answered without the model, of the first 110.
+/** Tuning questions that the rules before rare words were asked, and how many they answered without the model. */
+const BASE_LINE_QUESTIONS = new Set(TUNING_QUESTIONS.slice(0, 110));
 const BASE_LINE_ANSWERS_BY_WORDS = 50;
 const STARTS = 3;
 const START_WAIT_MILLISECONDS = 60_000;
@@ -96,8 +97,9 @@ const ASKED_SUBJECTS = [
   ...TUNING_NAME_MESSAGES.map(({ subject }) => subject),
   ...new Set(TOPICS.map(({ area }) => area)),
 ];
+export const FIRST_RULE_MESSAGES = 51;
 /** How many of the messages for tuning got no note and got their name, by the rule of commit 3fd253b.
- * The quiet ones were counted among the first 51 messages with a subject word. */
+ * It was asked the first 51 messages with a subject word, so shares are compared and not counts. */
 export const FIRST_RULE: SubjectCounts[] = [
   { among: '50', quiet: 47, found: 15 },
   { among: '200', quiet: 46, found: 15 },
@@ -129,17 +131,17 @@ export const GRID: { [Name in keyof MatchLimits]: number[] } = {
   // The year has hardly any respelled word. Two pairs decide it: "khaana" is like "khana" (0.625),
   // while "baba" is not like "babar" (0.571).
   wordLikeness: [0.6],
-  rareWordWeight: [0.03, 0.05, 0.08, 0.12],
-  matchScore: [0.91, 0.93, 0.95, 0.97, 1],
-  weightForEachWord: [0.3, 0.35, 0.4, 0.45],
+  rareWordWeight: [0.05, 0.1, 0.15],
+  matchScore: [0.65, 0.7, 0.75, 0.8],
+  weightForEachWord: [0.35, 0.4, 0.45],
   // These two are set by hand, for the reasons in "The rule of the lookup" of the report.
   enoughWordWeight: [1.7],
-  subjectMatchScore: [0.86, 0.87, 0.88, 0.89, 0.9],
+  subjectMatchScore: [0.45, 0.5, 0.55, 0.6],
   subjectRarity: [0.3],
-  meaningAlone: [0.87, 0.88, 0.89],
-  meaningGap: [0.02, 0.03, 0.04],
+  meaningAlone: [0.45, 0.5, 0.55, 0.6],
+  meaningGap: [0.05, 0.08, 0.11],
   // Without any, equal matches come in the order they were saved, which flatters the year.
-  strengthWeight: [0.01, 0.02, 0.05],
+  strengthWeight: [0.01, 0.03, 0.1],
 };
 
 export type AskedQuestion = { question: Question; answerId: string; givenIds: string[] };
@@ -226,8 +228,11 @@ export function lossesAgainstFirst(subjects: SubjectCounts[]): string[] {
     const { among, found, quiet } = counts;
     if (found < first.found)
       losses.push(`${found} names among ${among}, and ${first.found} before`);
-    if (10 * quiet < 9 * first.quiet) {
-      losses.push(`${quiet} quiet messages among ${among}, and ${first.quiet} before`);
+    const share = quiet / TUNING_SUBJECT_WORD_MESSAGES.length;
+    if (share < (0.9 * first.quiet) / FIRST_RULE_MESSAGES) {
+      losses.push(
+        `${quiet} of ${TUNING_SUBJECT_WORD_MESSAGES.length} quiet messages among ${among}, and ${first.quiet} of ${FIRST_RULE_MESSAGES} before`,
+      );
     }
   }
   return losses;
@@ -870,7 +875,7 @@ async function settingLines(pool: Pool): Promise<string[]> {
   return [
     `Measured on ${today()} on ${cpus()[0]?.model.trim()}, ${cpus().length} cores, ${Math.round(totalmem() / 1024 ** 3)} GB of memory.`,
     `Data: the made-up year of seed ${SEED} with ${SAVES.toLocaleString('en')} saves and ${ADDED_FACTS.length} added facts, loaded by bulk, and the questions beside them. All of it is invented.`,
-    `Model: the real one, \`Xenova/multilingual-e5-small\` quantised, revision \`${revision}\`, in its own process on Node ${process.versions.node}. "By words alone" is the same lookup while the model gives no answer.`,
+    `Model: the real one, \`cidcodes/indic-e5-small\` quantised, revision \`${revision}\`, in its own process on Node ${process.versions.node}. "By words alone" is the same lookup while the model gives no answer.`,
     `Database: Postgres ${rows[0].postgres} with pgvector ${rows[0].vector}. The server's own has pgvector 0.6.0.`,
     'Repeat: `TEST_DATABASE_URL=<development database> GENGAR_MEANING_MODEL_DIRECTORY=<files of the model> node server/src/memory-year/measure.ts --in-use` asks the tuning part with the limits in use, and writes this file from "The measurement" down to "The rule of the lookup". Without `--in-use` it chooses the limits first, and writes `server/src/memory-match-limits.ts` as well. It refuses both while a held-out result stands between those two headings. `--held-out` asks the held-out part, once for the limits in use.',
   ];
@@ -1045,7 +1050,9 @@ async function askHeldOut(
 
 /** A better answer of the model must not cost what the lookup finds while the model is down. */
 export function refuseBelowBaseLine(wordsAlone: Asked): void {
-  const hits = hitsOf(ofLength(wordsAlone, false));
+  const hits = wordsAlone.questions.filter(
+    (asked) => BASE_LINE_QUESTIONS.has(asked.question) && isHit(asked),
+  ).length;
   if (hits >= BASE_LINE_ANSWERS_BY_WORDS) return;
   throw new Error(`Words alone find ${hits} answers, and ${BASE_LINE_ANSWERS_BY_WORDS} before.`);
 }
