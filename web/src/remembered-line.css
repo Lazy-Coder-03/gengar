@@ -1,0 +1,120 @@
+/* Built as a step line, but straight on the page: what is pressed is Undo alone. The room under the
+   last row is the line's own, and the words and Undo reach into it. So where Undo drops below, it has
+   that room once above it and twice below, and is seen to belong to the words above. */
+.remembered-line {
+  --remembered-line-room: max(var(--space-8), (44px - 1.5rem) / 2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: var(--space-12);
+  min-height: 44px;
+  margin: var(--space-4) 0;
+  padding-bottom: var(--remembered-line-room);
+}
+
+/* Several under each other touch, as step lines do. */
+.remembered-line:has(+ .remembered-line) {
+  margin-bottom: 0;
+}
+
+.remembered-line + .remembered-line {
+  margin-top: 0;
+}
+
+.reply-card + .remembered-line {
+  margin-top: var(--space-24);
+}
+
+/* A new section stands closer to its own words than to the line above it. */
+.remembered-line + .reply-markdown > :is(h3, h4, h5, h6):first-child {
+  margin-top: var(--space-12);
+}
+
+/* Where the words at this width and Undo do not fit side by side, Undo drops below. */
+.remembered-line-words {
+  flex: 1 1 12rem;
+  min-width: 0;
+  margin-bottom: calc(-1 * var(--remembered-line-room));
+  padding: var(--remembered-line-room) 0;
+  border-radius: var(--radius-8);
+  color: var(--color-text-muted);
+}
+
+/* At its full height from the first frame, so nothing slides. */
+.remembered-line-said {
+  animation: remembered-line-fade var(--motion-feedback);
+}
+
+/* Marks stacked on a letter of a memory would be drawn over the page's own words, Undo or another
+   line. The clip stands here, since around the words it would cut off their focus ring. A clip path
+   cuts only what is drawn, and without `overflow` the marks would make the list scroll sideways. */
+.remembered-line-sentence {
+  margin: 0;
+  overflow: clip;
+  overflow-wrap: anywhere;
+  clip-path: inset(0);
+}
+
+.remembered-line-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remembered-line-sentence + .remembered-line-sentence,
+.remembered-line-sentence + .remembered-line-list,
+.remembered-line-list + .remembered-line-sentence,
+.remembered-line-list > li + li {
+  margin-top: var(--space-4);
+}
+
+/* Over the memory and on the colour of the page, since a memory that goes on in the row under its
+   label could draw its marks up over that. */
+.remembered-line-label {
+  position: relative;
+  background: var(--color-page);
+}
+
+.remembered-line-in-text-color {
+  color: var(--color-text);
+}
+
+.remembered-line-bold {
+  font-weight: 700;
+}
+
+/* Its fill reaches outside the column, so that its word ends where Show ends. */
+.remembered-line-undo {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0 calc(-1 * var(--space-8)) calc(-1 * var(--remembered-line-room)) auto;
+  padding: var(--remembered-line-room) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+  animation: remembered-line-fade var(--motion-feedback);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .remembered-line-undo:hover {
+    background: var(--color-selected);
+  }
+}
+
+/* Last, so that a pressed button changes under a mouse too. */
+.remembered-line-undo:active {
+  background: var(--color-line);
+}
+
+@keyframes remembered-line-fade {
+  from {
+    opacity: 0;
+  }
+}

@@ -1,35 +1,59 @@
 import { cardKind } from './command-card-state.ts';
 import { type StepLine, stepLines } from './step-lines.ts';
-import type { Command, ShownMessage, ToolCall } from './types.ts';
+import type { Command, MemorySave, ShownMessage, ToolCall } from './types.ts';
+
+const REMEMBER = 'mcp__memory__remember';
 
 export type ReplyPart =
   // `start` is where the piece begins in the whole text.
   | { kind: 'text'; key: string; text: string; start: number }
   | { kind: 'command'; key: string; command: Command }
   | { kind: 'steps'; key: string; lines: StepLine[] }
-  | { kind: 'marker'; key: string; step: ToolCall };
+  | { kind: 'marker'; key: string; step: ToolCall }
+  // Without a save while that is not known yet.
+  | { kind: 'memory'; key: string; save: MemorySave | undefined };
+
+type MemoryPart = Extract<ReplyPart, { kind: 'memory' }>;
+
+export type ReadMemories = {
+  // Of the whole chat, oldest first.
+  saves: MemorySave[];
+  // The finished steps whose saves are still to be read.
+  unreadStepIds: ReadonlySet<string>;
+};
 
 type PartsInput = {
   // The steps that ran a command the owner allowed.
   allowedStepIds: ReadonlySet<string>;
   // The steps after which a run of step lines ends.
   runEnds: ReadonlySet<string>;
+  // Without them a step that saved a memory is a step like any other.
+  memories?: ReadMemories;
 };
 
 /**
  * Cuts a reply where its steps began. A step has a line there, or the card of the command it asked
- * for, or the marker of a compaction. Text that only grows changes the last piece alone.
+ * for, or the marker of a compaction, or the memory it saved. Text that only grows changes the last
+ * text alone.
  */
 export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[] {
   const { text, toolCalls, commands } = message;
   const { cardsAfterStep, withoutPlace } = placedCards(toolCalls, commands);
+  const { memoriesAfterStep, memoriesAtEnd, memoryStepIds } = placedMemories(message, input);
   const askingStepIds = stepsWithCard(commands);
   const isOutermost = (step: ToolCall) => step.parentToolCallId === null;
   const hasLine = (step: ToolCall) =>
-    isOutermost(step) && !isCompaction(step) && !askingStepIds.has(step.id);
+    isOutermost(step) &&
+    !isCompaction(step) &&
+    !askingStepIds.has(step.id) &&
+    !memoryStepIds.has(step.id);
   const isMarker = (step: ToolCall) => isOutermost(step) && isCompaction(step);
   const steps = toolCalls.filter(
-    (step) => hasLine(step) || isMarker(step) || cardsAfterStep.has(step.id),
+    (step) =>
+      hasLine(step) ||
+      isMarker(step) ||
+      cardsAfterStep.has(step.id) ||
+      memoriesAfterStep.has(step.id),
   );
   steps.sort((one, other) => one.textPosition - other.textPosition);
 
@@ -87,28 +111,45 @@ export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[
       parts.push({ kind: 'marker', key: `marker-${step.id}`, step });
     }
     const cardsHere = cardsAfterStep.get(step.id) ?? [];
-    if (cardsHere.length > 0 || input.runEnds.has(step.id)) endRun();
-    for (const command of cardsHere) cards.add(command);
+    const memoriesHere = memoriesAfterStep.get(step.id);
+    if (cardsHere.length > 0 || memoriesHere || input.runEnds.has(step.id)) endRun();
+    if (!memoriesHere) {
+      for (const command of cardsHere) cards.add(command);
+      continue;
+    }
+    // In the order of their own steps, so that one that comes later stands below and moves nothing.
+    for (const { id } of toolCalls) {
+      for (const command of cardsHere) if (command.askedByToolCallId === id) cards.add(command);
+      const memory = memoriesHere.get(id);
+      if (memory) {
+        endCards();
+        parts.push(memory);
+      }
+    }
   }
   addTextUpTo(text.length);
   endRun();
   endCards();
   for (const command of withoutPlace) addCard(command);
+  parts.push(...memoriesAtEnd);
   return parts;
 }
 
 /**
  * The lines of the steps directly under each step, by the id of that step, and each of its runs
- * apart. A step with a card has none here, since a card never stands in something that closes.
+ * apart. A step with a card has none here, since a card never stands in something that closes, and
+ * neither does a memory.
  */
 export function linesUnderSteps(message: ShownMessage, input: PartsInput) {
   const askingStepIds = stepsWithCard(message.commands);
+  const { memoryStepIds } = placedMemories(message, input);
   const runsUnder = new Map<string, ToolCall[][]>();
   for (const step of message.toolCalls) {
     if (step.parentToolCallId === null || isCompaction(step)) continue;
     const runs = runsUnder.get(step.parentToolCallId) ?? [[]];
     runsUnder.set(step.parentToolCallId, runs);
-    if (!askingStepIds.has(step.id)) runs.at(-1)?.push(step);
+    const hasLine = !askingStepIds.has(step.id) && !memoryStepIds.has(step.id);
+    if (hasLine) runs.at(-1)?.push(step);
     if (input.runEnds.has(step.id)) runs.push([]);
   }
 
@@ -148,6 +189,37 @@ function placedCards(toolCalls: ToolCall[], commands: Command[]) {
   // Equal ones stay in the order of the commands.
   withoutPlace.sort((one, other) => Date.parse(one.createdAt) - Date.parse(other.createdAt));
   return { cardsAfterStep, withoutPlace };
+}
+
+/**
+ * The memories of a reply by the outermost step they stand after and then by their own, those at its
+ * end, and the steps they stand for. What the server stored decides, and not the status of the step.
+ */
+function placedMemories({ id: replyId, toolCalls }: ShownMessage, { memories }: PartsInput) {
+  const memoriesAfterStep = new Map<string, Map<string, MemoryPart>>();
+  const memoriesAtEnd: MemoryPart[] = [];
+  const memoryStepIds = new Set<string>();
+  if (!memories) return { memoriesAfterStep, memoriesAtEnd, memoryStepIds };
+
+  const saveOfStep = new Map<string, MemorySave>();
+  for (const save of memories.saves) {
+    if (save.replyId !== replyId) continue;
+    const step = toolCalls.find((toolCall) => toolCall.id === save.toolCallId);
+    if (step && !saveOfStep.has(step.id)) saveOfStep.set(step.id, save);
+    else memoriesAtEnd.push({ kind: 'memory', key: `memory-save-${save.id}`, save });
+  }
+
+  for (const step of toolCalls) {
+    const save = saveOfStep.get(step.id);
+    const isUnread = step.status === 'running' || memories.unreadStepIds.has(step.id);
+    if (!save && !(step.name === REMEMBER && isUnread)) continue;
+    memoryStepIds.add(step.id);
+    const place = outermostStep(toolCalls, step.id) ?? step;
+    const memoriesHere = memoriesAfterStep.get(place.id) ?? new Map<string, MemoryPart>();
+    memoriesAfterStep.set(place.id, memoriesHere);
+    memoriesHere.set(step.id, { kind: 'memory', key: `memory-${step.id}`, save });
+  }
+  return { memoriesAfterStep, memoriesAtEnd, memoryStepIds };
 }
 
 /** Finds a step in any message, since the step that uses a command is in a later reply. */
