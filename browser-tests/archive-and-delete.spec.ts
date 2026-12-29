@@ -317,6 +317,18 @@ test("the question's Delete is not where the menu's Delete was", async ({ page, 
   expect((await request.get(`/api/chats/${chatId}`)).status()).toBe(200);
 });
 
+/** Stands in for a long list under the sentences of the question. */
+async function addRows(middle: Locator) {
+  await middle.evaluate((band) => {
+    for (let row = 1; row <= 40; row += 1) {
+      const line = document.createElement('div');
+      line.textContent = `Row ${row}`;
+      line.style.height = '44px';
+      band.append(line);
+    }
+  });
+}
+
 test('a long middle band leaves both buttons of the question in sight', async ({
   page,
   request,
@@ -329,19 +341,67 @@ test('a long middle band leaves both buttons of the question in sight', async ({
   const question = page.getByRole('alertdialog');
   await expect(question).toBeVisible();
   const middle = question.locator('.delete-question-middle');
-  await middle.evaluate((band) => {
-    for (let row = 1; row <= 40; row += 1) {
-      const line = document.createElement('div');
-      line.textContent = `Row ${row}`;
-      line.style.height = '44px';
-      band.append(line);
-    }
-  });
+  await addRows(middle);
   await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
   expect(await middle.evaluate((band) => band.scrollHeight)).toBeGreaterThanOrEqual(40 * 44);
-  for (const name of ['Keep', 'Delete']) {
-    await expect(question.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
-  }
+  const heading = question.getByRole('heading', { level: 2 });
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  const keep = question.getByRole('button', { name: 'Keep' });
+  const deleteButton = question.getByRole('button', { name: 'Delete' });
+  const placesAtStart = [await keep.boundingBox(), await deleteButton.boundingBox()];
+  for (const button of [keep, deleteButton]) await expect(button).toBeInViewport({ ratio: 1 });
+
+  // The name and the sentences go with the rows, and the buttons stand still.
+  await middle.evaluate((band) => {
+    band.scrollTop = band.scrollHeight;
+  });
+  await expect(question.getByText('Row 40', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(heading).not.toBeInViewport();
+  for (const button of [keep, deleteButton]) await expect(button).toBeInViewport({ ratio: 1 });
+  expect([await keep.boundingBox(), await deleteButton.boundingBox()]).toEqual(placesAtStart);
+});
+
+test('a question for another chat opens at its name, also when its list comes late', async ({
+  page,
+  request,
+}) => {
+  const size = test.info().project.name;
+  const other = await makeChat(request, `Oil the hinges, ${size}`);
+  await page.goto(`/chats/${await makeChat(request, `Stack the logs, ${size}`)}`);
+  const question = page.getByRole('alertdialog');
+  const middle = question.locator('.delete-question-middle');
+  const keep = question.getByRole('button', { name: 'Keep' });
+  const menu = await openBarMenu(page);
+  await menu.getByRole('button', { name: 'Delete' }).click();
+  await expect(question).toBeVisible();
+  await addRows(middle);
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  await expect(keep).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(question.getByText('Row 40', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(question.getByRole('heading', { level: 2 })).not.toBeInViewport();
+  await keep.click();
+  await expect(question).toBeHidden();
+  // The list of a chat goes with its question.
+  await page.locator('.delete-question-middle').evaluate((band) => {
+    while (band.children.length > 1) band.lastElementChild?.remove();
+  });
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+
+  const list = await openChatList(page);
+  await list.locator(`a[href="/chats/${other}"]`).click();
+  await expect(page).toHaveURL(`/chats/${other}`);
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  const nextMenu = await openBarMenu(page);
+  await nextMenu.getByRole('button', { name: 'Delete' }).click();
+  await expect(question).toBeVisible();
+  await page.waitForTimeout(200);
+  await addRows(middle);
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  const heading = question.getByRole('heading', { name: `Delete “Oil the hinges, ${size}”?` });
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  expect(await middle.evaluate((band) => band.scrollTop)).toBe(0);
+  await expect(keep).toBeFocused();
 });
 
 test('a question open over Back deletes its own chat and leaves the page there', async ({

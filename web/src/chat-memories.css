@@ -1,0 +1,152 @@
+/* The part of the delete question that scrolls. A row that gets the focus stops under the number,
+   whose height is one line, its padding and its borders. */
+.delete-question-middle:has(> .chat-memories-number) {
+  overscroll-behavior: contain;
+  scroll-padding-top: calc(1.5rem + 2 * var(--space-8) + 2px);
+}
+
+/* Here the number can break onto a second line. */
+@container (width < 20rem) {
+  .delete-question-middle:has(> .chat-memories-number) {
+    scroll-padding-top: calc(2 * 1.5rem + 2 * var(--space-8) + 2px);
+  }
+}
+
+/* It waits at the foot of the view until its place comes, and then stays at the top. It lies over
+   the rows, whose clips would else be drawn over it. */
+.chat-memories-number {
+  position: sticky;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  margin: var(--space-16) 0 0;
+  padding: var(--space-8) var(--space-16);
+  border-block: 1px solid var(--color-line);
+  background: var(--color-surface);
+  font: var(--font-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-memories-note,
+.chat-memories-staying,
+.chat-memories-list {
+  animation: chat-memories-fade var(--motion-feedback);
+}
+
+.chat-memories-note {
+  margin: var(--space-8) var(--space-16) 0;
+  color: var(--color-text-muted);
+}
+
+.chat-memories-staying {
+  margin: var(--space-16) var(--space-16) 0;
+  font: var(--font-body);
+  font-weight: 700;
+}
+
+.chat-memories-list {
+  margin: 0 var(--space-16);
+  padding: 0;
+  list-style: none;
+}
+
+/* Where the words and Keep do not fit side by side, Keep drops below. */
+.chat-memories-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: var(--space-16);
+  padding: var(--space-8) 0;
+}
+
+.chat-memories-row + .chat-memories-row {
+  border-top: 1px solid var(--color-line);
+}
+
+/* One line of text stands level with the word Keep. */
+.chat-memories-words {
+  flex: 1 1 10rem;
+  min-width: 0;
+  padding: max(var(--space-4), (44px - 1.5rem) / 2) 0;
+}
+
+.chat-memories-words p {
+  margin: 0;
+}
+
+.chat-memories-marks {
+  font-weight: 700;
+}
+
+/* Marks stacked on a letter of a memory would be drawn over the page's own words or another row. The
+   clip stands here, since around Keep it would cut off the focus ring. A clip path cuts only what is
+   drawn, and without `overflow` the marks would make the list scroll sideways. */
+.chat-memories-text {
+  overflow: clip;
+  overflow-wrap: anywhere;
+  clip-path: inset(0);
+}
+
+.chat-memories-reason {
+  color: var(--color-text-muted);
+}
+
+.chat-memories-keep {
+  flex: none;
+  min-width: 4.5rem;
+  min-height: 44px;
+  margin-left: auto;
+  /* The ring's room, or the number and the foot would cut it off. */
+  scroll-margin-block: var(--space-4);
+  padding: 0 var(--space-12);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-text);
+  font: var(--font-body);
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* Both words, unseen and in the wider weight, so that the button keeps its width. */
+.chat-memories-keep::after {
+  display: block;
+  height: 0;
+  overflow-y: hidden;
+  visibility: hidden;
+  font-weight: 500;
+  white-space: pre;
+  content: "Keep\a Kept";
+}
+
+.chat-memories-keep[aria-pressed="true"] {
+  background: var(--color-selected);
+  font-weight: 500;
+}
+
+.chat-memories-keep[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .chat-memories-keep[aria-disabled="false"]:hover {
+    background: var(--color-selected);
+  }
+
+  .chat-memories-keep[aria-pressed="true"][aria-disabled="false"]:hover {
+    background: var(--color-line);
+  }
+}
+
+.chat-memories-keep[aria-disabled="false"]:active {
+  background: var(--color-line);
+}
+
+@keyframes chat-memories-fade {
+  from {
+    opacity: 0;
+  }
+}
