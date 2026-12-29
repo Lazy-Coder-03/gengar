@@ -335,7 +335,16 @@ test('two tabs: an undo shows in the other, and there it was already undone', as
   await expect(there.lake).not.toContainText('Replaced since');
 
   await page.waitForTimeout(PAUSE);
-  await here.pinSuggested.getByRole('button').click();
+  await here.pinSuggested.getByRole('button', { name: /^Pin Never flies/ }).click();
+  await expect(here.pinSuggested).toContainText('Pinned.Remove pin');
+  await expect(here.status).toHaveText('Pinned');
+  await expect(there.pinSuggested).toContainText('Gengar suggests a pin');
+  await other.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(there.pinSuggested).toContainText('Pinned.');
+  await expect(there.pinSuggested.getByRole('button')).toHaveText(['Undo']);
+
+  await page.waitForTimeout(PAUSE);
+  await here.pinSuggested.getByRole('button', { name: /^Undo/ }).click();
   await expect(here.pinSuggested).toContainText('Undone: Never flies');
   await expect(there.pinSuggested).toContainText('Remembered: Never flies');
   await other.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -381,6 +390,77 @@ for (const width of [320, 360, 375]) {
     expect(Math.abs((await boxOf(hills)).y - place)).toBeLessThanOrEqual(1);
     expect(undoCount).toBe(1);
     console.log(`Steady taps at ${width} px: ${Math.round(performance.now() - startedAt)} ms`);
+  });
+}
+
+for (const { width, textSize } of [
+  { width: 320, textSize: '110%' },
+  { width: 360, textSize: '110%' },
+  { width: 320, textSize: '200%' },
+]) {
+  test(`pin buttons at ${width} px, text ${textSize}`, async ({ page }) => {
+    test.skip(test.info().project.name !== 'phone', 'The test sets each width itself');
+    const startedAt = performance.now();
+    await page.setViewportSize({ width, height: 844 });
+    const sent: unknown[] = [];
+    await page.route('**/pin', (route) => {
+      sent.push([new URL(route.request().url()).pathname, route.request().postDataJSON()]);
+      return route.fulfill({ status: 204 });
+    });
+    const readSaves = () => {
+      const answer = sent.length > 0 ? { isPinned: true } : { isPinSuggested: true };
+      return { json: { memorySaves: [save('31', '10', WELSH, answer), ...SAVES.slice(1)] } };
+    };
+    await openChatWithSaves(page, readSaves);
+    await setTextSize(page, textSize);
+    const line = page.locator('.remembered-line').first();
+    const undo = line.getByRole('button', { name: `Undo ${WELSH}` });
+    const doNotPin = line.getByRole('button', { name: `Do not pin ${WELSH}` });
+    const pin = line.getByRole('button', { name: `Pin ${WELSH}`, exact: true });
+    const lineBox = await boxOf(line);
+    for (const button of [undo, doNotPin, pin]) {
+      const box = await boxOf(button);
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    }
+    const pinBox = await boxOf(pin);
+    expect(pinBox.x + pinBox.width).toBeCloseTo(lineBox.x + lineBox.width, 0);
+    expect((await boxOf(doNotPin)).x).toBeCloseTo(lineBox.x, 0);
+    expect(await widthTooMuch(page.locator('.message-list'))).toBeLessThanOrEqual(0);
+
+    await undo.focus();
+    await page.keyboard.press('Tab');
+    await expect(doNotPin).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(pin).toBeFocused();
+
+    // The answer stands higher than the button, so here it would be above the view.
+    await pin.evaluate((button) => button.scrollIntoView({ block: 'start' }));
+    await page.waitForTimeout(PAUSE);
+    const { x, y, width: across, height } = await boxOf(pin);
+    const { y: place } = await boxOf(line);
+    for (let taps = 0; taps < 8; taps += 1) {
+      await page.touchscreen.tap(x + across / 2, y + height / 2);
+      await page.waitForTimeout(150);
+    }
+    expect(sent).toEqual([['/api/memories/131/pin', { isPinned: true }]]);
+    await expect(line).toContainText('Pinned.');
+    await expect(line.getByRole('button', { name: `Remove pin from ${WELSH}` })).toBeVisible();
+    // The line moves only for an answer that would stand above the view.
+    const list = await boxOf(page.locator('.message-list'));
+    const answer = await boxOf(line.locator('.remembered-line-answer'));
+    const moved = (await boxOf(line)).y - place;
+    expect(answer.y).toBeGreaterThanOrEqual(list.y - 1);
+    if (Math.abs(moved) > 1) expect(answer.y).toBeCloseTo(list.y, 0);
+    if (textSize === '200%') expect(moved).toBeGreaterThan(1);
+    const removePin = await boxOf(line.getByRole('button', { name: /^Remove pin/ }));
+    expect(removePin.y + removePin.height).toBeLessThanOrEqual(list.y + list.height);
+    expect(await widthTooMuch(page.locator('.message-list'))).toBeLessThanOrEqual(0);
+
+    await page.waitForTimeout(PAUSE);
+    await line.getByRole('button', { name: /^Remove pin/ }).press('Enter');
+    await expect.poll(() => sent.length).toBe(2);
+    await expect(line.getByRole('button', { name: /^(Remove pin|Pin)/ })).toBeFocused();
+    console.log(`Pin at ${width} px, ${textSize}: ${Math.round(performance.now() - startedAt)} ms`);
   });
 }
 

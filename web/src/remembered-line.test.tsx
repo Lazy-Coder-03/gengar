@@ -9,10 +9,12 @@ type ReplacedMemory = MemorySave['replaced'][number];
 const TEA = 'Drinks tea without milk';
 
 const onUndo = vi.fn<(save: MemorySave) => void>();
+const onAnswerPin = vi.fn<(save: MemorySave, isPinned: boolean) => void>();
 const linesChangedAt = { current: Number.NEGATIVE_INFINITY };
 
 beforeEach(() => {
   onUndo.mockReset();
+  onAnswerPin.mockReset();
   linesChangedAt.current = Number.NEGATIVE_INFINITY;
   vi.useFakeTimers();
 });
@@ -373,7 +375,7 @@ test('while it is undone Undo takes no press, and says so after 200 ms', () => {
   act(() => vi.advanceTimersByTime(1));
   expect(undo.textContent).toBe('Undoing');
   expect(undo.getAttribute('aria-label')).toBe(`Undoing ${TEA}`);
-  expect(undo.dataset.undoing).toBe('true');
+  expect(undo.dataset.busy).toBe('true');
   fireEvent.click(undo);
   expect(onUndo).not.toHaveBeenCalled();
 
@@ -445,4 +447,119 @@ test('a new read that leaves Undo there keeps its focus, and the press after it 
   expect(document.activeElement).toBe(undo);
   fireEvent.click(undo);
   expect(onUndo.mock.calls).toEqual([[pinnedNow]]);
+});
+
+const suggested = save({ isPinSuggested: true });
+
+function pinLine(given: MemorySave, props: Partial<ComponentProps<typeof RememberedLine>> = {}) {
+  return <Line save={given} onUndo={onUndo} onAnswerPin={onAnswerPin} pin="offer" {...props} />;
+}
+
+function buttonNames() {
+  return screen.queryAllByRole('button').map((button) => button.getAttribute('aria-label'));
+}
+
+function pinWords() {
+  const parts = document.querySelectorAll('.remembered-line-offer, .remembered-line-answer');
+  return Array.from(parts, ({ textContent }) => textContent);
+}
+
+test('a suggested pin has two buttons after Undo, neither of them chosen', () => {
+  const text = `${'🫖'.repeat(80)}and more`;
+  render(pinLine({ ...suggested, text }));
+  expect(pinWords()).toEqual(['Gengar suggests a pin, so that this never fades.Do not pinPin']);
+  const cut = `${'🫖'.repeat(80)}…`;
+  expect(buttonNames()).toEqual([`Undo ${cut}`, `Do not pin ${cut}`, `Pin ${cut}`]);
+  const [, doNotPin, pin] = screen.getAllByRole('button');
+  expect([doNotPin?.className, pin?.className]).toEqual(['quiet-button', 'quiet-button']);
+  expect(document.activeElement).toBe(document.body);
+  for (const button of [doNotPin, pin]) expect(wordsBox().contains(button as Element)).toBe(false);
+});
+
+test.each<[string, MemorySave, string, string]>([
+  ['Pinned.', save({ isPinned: true }), `Remove pin from ${TEA}`, 'Pinned.Remove pin'],
+  ['Not pinned.', save(), `Pin ${TEA}`, 'Not pinned.Pin'],
+])('answered: %s, and the one button for the other answer', (_, given, name, words) => {
+  render(pinLine(given, { pin: 'answer' }));
+  expect(pinWords()).toEqual([words]);
+  expect(buttonNames()).toEqual([`Undo ${TEA}`, name]);
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(screen.getByRole('button', { name }));
+  expect(onAnswerPin.mock.calls).toEqual([[given, !given.isPinned]]);
+});
+
+test('a pin at rest is a sentence of the words, and an inherited one is told once', () => {
+  const { rerender } = render(pinLine(save({ isPinned: true }), { pin: 'pinned' }));
+  expect(wordsBox().textContent).toBe(`Remembered: ${TEA}Pinned.`);
+  expect(buttonNames()).toEqual([`Undo ${TEA}`]);
+  const tookOver = save({ isPinned: true, tookOverPin: true });
+  rerender(pinLine(tookOver, { pin: undefined }));
+  expect(wordsBox().textContent).toBe(`Remembered: ${TEA}The new one has the pin now.`);
+  rerender(pinLine(tookOver, { pin: 'answer' }));
+  expect(wordsBox().textContent).toBe(`Remembered: ${TEA}`);
+});
+
+test('while an answer is saved no button of the line takes a press', () => {
+  const { rerender } = render(pinLine(suggested));
+  act(() => vi.advanceTimersByTime(400));
+  rerender(pinLine(suggested, { savingPin: 'not pinned' }));
+  const [undo, doNotPin, pin] = screen.getAllByRole('button') as HTMLElement[];
+  act(() => vi.advanceTimersByTime(199));
+  expect(doNotPin?.textContent).toBe('Do not pin');
+  act(() => vi.advanceTimersByTime(201));
+  expect(doNotPin?.textContent).toBe('Saving');
+  expect([undo?.textContent, pin?.textContent]).toEqual(['Undo', 'Pin']);
+  // Room for the longer of its two words from the start.
+  expect(doNotPin?.dataset.words).toBe('Do not pin\nSaving');
+  for (const button of [undo, doNotPin, pin]) {
+    expect(button?.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(button as HTMLElement);
+  }
+  rerender(pinLine(suggested, { isUndoing: true }));
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(pin as HTMLElement);
+  expect(onUndo).not.toHaveBeenCalled();
+  expect(onAnswerPin).not.toHaveBeenCalled();
+});
+
+test('the button that stays after an answer is not pressed by the same taps', () => {
+  const { rerender } = render(pinLine(suggested));
+  act(() => vi.advanceTimersByTime(400));
+  rerender(pinLine(save({ isPinned: true }), { pin: 'answer' }));
+  const remove = screen.getByRole('button', { name: /^Remove pin/ });
+  for (let taps = 0; taps < 4; taps += 1) {
+    act(() => vi.advanceTimersByTime(150));
+    fireEvent.click(remove);
+  }
+  expect(onAnswerPin).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(remove);
+  expect(onAnswerPin).toHaveBeenCalledTimes(1);
+  // The other answer takes its place, on the same button.
+  rerender(pinLine(save(), { pin: 'answer' }));
+  expect(remove.textContent).toBe('Pin');
+  fireEvent.click(remove);
+  expect(onAnswerPin).toHaveBeenCalledTimes(1);
+});
+
+test('focus: from a pressed pin button to the one that is there then, or to the words', () => {
+  const { rerender } = render(pinLine(suggested));
+  screen.getByRole('button', { name: /^Do not pin/ }).focus();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  rerender(pinLine(save(), { pin: 'answer' }));
+  const pin = screen.getByRole('button', { name: /^Pin/ });
+  expect(document.activeElement).toBe(pin);
+  expect(focus.mock.calls).toEqual([[expect.objectContaining({ preventScroll: true })]]);
+  rerender(pinLine(save({ isPinned: true }), { pin: 'answer' }));
+  expect(document.activeElement).toBe(pin);
+  expect(pin.textContent).toBe('Remove pin');
+  rerender(pinLine(save({ state: 'gone', canUndo: false }), { pin: undefined }));
+  expect(document.activeElement).toBe(wordsBox());
+  focus.mockRestore();
+});
+
+test('focus: pin buttons that go without it take it from nowhere', () => {
+  const { rerender } = render(pinLine(suggested));
+  rerender(pinLine(save({ isPinned: true }), { pin: 'answer' }));
+  expect(document.activeElement).toBe(document.body);
 });
