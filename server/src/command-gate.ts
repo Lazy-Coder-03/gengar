@@ -46,6 +46,7 @@ export function createCommandGate({
     | 'useAllowedCommand'
     | 'addWaitingCommand'
     | 'noteCodeRead'
+    | 'noteOtherText'
     | 'hasReadCode'
     | 'hasReadCodeWhileRunning'
   >;
@@ -55,6 +56,12 @@ export function createCommandGate({
 }): CommandGate {
   // Holds from the moment a code call begins, also while the store is slow or when it fails.
   let isCodeNoted = false;
+
+  // What a command prints is not the owner's text, so its chat is marked before the command can run.
+  async function noteOtherText(): Promise<void> {
+    const isStored = await store.noteOtherText({ chatId, replyId });
+    if (!isStored) throw new ReplyEndedError(`Reply ${replyId} is not running`);
+  }
 
   return {
     async noteCodeRead() {
@@ -72,6 +79,7 @@ export function createCommandGate({
       try {
         // First, so an allowed command that waited runs once.
         if (await store.useApproval({ chatId, replyId, callId, input, now: now() })) {
+          await noteOtherText();
           return { verdict: 'run' };
         }
         // These need a decision each time, also when the same text was always allowed.
@@ -87,9 +95,11 @@ export function createCommandGate({
           input,
           command,
         });
+        if (!isAlwaysAllowed && waitsBecause !== null) return { verdict: 'wait' };
+        await noteOtherText();
         // One message can hold a code call too, which may have begun during these checks.
         if (isCodeNoted) return { verdict: 'wait' };
-        if (isAlwaysAllowed) return { verdict: 'run' };
+        return { verdict: isAlwaysAllowed ? 'run' : 'check' };
       } catch (error) {
         console.error(`A command could not be checked (${errorKind(error)})`);
         return {
@@ -98,7 +108,6 @@ export function createCommandGate({
             'The command was not run, because the server could not check it. Do not try it in another form.',
         };
       }
-      return { verdict: waitsBecause === null ? 'check' : 'wait' };
     },
 
     async wait({ callId, input }) {

@@ -264,7 +264,7 @@ export type Store = {
   ): Promise<ModelChoice & { replyId: string; sessionId: string }>;
   /**
    * Ends the chat's session and marks the place. Every message stays. The chat then counts as one
-   * that has read no code.
+   * that has read no code and holds no other text.
    */
   clearChat(chatId: string, asked?: { lastMessageId?: string }): Promise<void>;
   /**
@@ -272,6 +272,11 @@ export type Store = {
    * running, and then nothing is marked.
    */
   noteCodeRead(input: { chatId: string; replyId: string }): Promise<boolean>;
+  /**
+   * Marks that the chat holds text the owner did not type, before that text arrives. False when this
+   * reply of the chat is not running, and then nothing is marked.
+   */
+  noteOtherText(input: { chatId: string; replyId: string }): Promise<boolean>;
   /** Whether the chat may have read code since its last clear. */
   hasReadCode(chatId: string): Promise<boolean>;
   /**
@@ -349,8 +354,9 @@ export type Store = {
   }): Promise<{ commandId: string } | { refused: 'too_many_waiting' }>;
   /**
    * Allows a waiting command and stores a running reply without a user message, in which the agent
-   * can run it. The reply has the model and effort of the one that asked. A command asked for in a
-   * chat that had read code marks its chat again, because the reply is told its text.
+   * can run it. The reply has the model and effort of the one that asked. Every command marks that
+   * its chat holds other text, and one asked for in a chat that had read code marks that again,
+   * because the reply is told its text.
    */
   allowCommand(input: {
     commandId: string;
@@ -497,6 +503,7 @@ export function createStore(pool: Pool): Store {
         if (files.length > 0) {
           await attachFiles(client, userMessageId, files);
           await refuseTooLargeFiles(client, chatId, userMessageId);
+          await client.query('update chats set has_other_text = true where id = $1', [chatId]);
           sentFiles = await readSentFiles(client, userMessageId);
         }
         const replyId = await insertReply(client, chatId, { model, effort });
@@ -552,25 +559,19 @@ export function createStore(pool: Pool): Store {
         );
         if (!cleared.rows[0]) return;
         await client.query(
-          'update chats set session_id = null, has_read_code = false where id = $1',
+          `update chats set session_id = null, has_read_code = false, has_other_text = false
+           where id = $1`,
           [chatId],
         );
       });
     },
 
-    noteCodeRead({ chatId, replyId }) {
-      return inTransaction(pool, async (client) => {
-        // The lock keeps the reply running until the mark is stored, so no clear can come before it.
-        // The reply is locked before its chat, as when a reply ends, so the two cannot deadlock.
-        const reply = await client.query(
-          `select id from messages
-           where id = $1 and chat_id = $2 and status = 'running' for no key update`,
-          [replyId, chatId],
-        );
-        if (!reply.rows[0]) return false;
-        await client.query('update chats set has_read_code = true where id = $1', [chatId]);
-        return true;
-      });
+    noteCodeRead(reply) {
+      return markChatWhileRunning(pool, reply, 'has_read_code');
+    },
+
+    noteOtherText(reply) {
+      return markChatWhileRunning(pool, reply, 'has_other_text');
     },
 
     async hasReadCode(chatId) {
@@ -1072,10 +1073,13 @@ export function createStore(pool: Pool): Store {
             [command],
           );
         }
-        // The chat may have been cleared since, and the new session is told the command's text.
-        if (rows[0].chat_had_read_code) {
-          await client.query('update chats set has_read_code = true where id = $1', [chatId]);
-        }
+        // The chat may have been cleared since, and the new session is told the command's text, which
+        // the agent wrote.
+        await client.query(
+          `update chats set has_other_text = true, has_read_code = has_read_code or $2
+           where id = $1`,
+          [chatId, rows[0].chat_had_read_code],
+        );
         const { earlier, facts } = await readNewSessionContext(client, chatId, sessionId);
         const replyId = await insertReply(client, chatId, { model, effort });
         const newSessionId = await insertNewSession(client, chatId, sessionId);
@@ -1199,6 +1203,26 @@ export function createStore(pool: Pool): Store {
       return rowCount === 1;
     },
   };
+}
+
+/** False when this reply of the chat is not running, and then nothing is marked. */
+function markChatWhileRunning(
+  pool: Pool,
+  { chatId, replyId }: { chatId: string; replyId: string },
+  mark: 'has_read_code' | 'has_other_text',
+): Promise<boolean> {
+  return inTransaction(pool, async (client) => {
+    // The lock keeps the reply running until the mark is stored, so no clear can come before it.
+    // The reply is locked before its chat, as when a reply ends, so the two cannot deadlock.
+    const reply = await client.query(
+      `select id from messages
+       where id = $1 and chat_id = $2 and status = 'running' for no key update`,
+      [replyId, chatId],
+    );
+    if (!reply.rows[0]) return false;
+    await client.query(`update chats set ${mark} = true where id = $1`, [chatId]);
+    return true;
+  });
 }
 
 function shownCommand({
