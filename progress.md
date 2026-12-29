@@ -34,6 +34,14 @@ working session or idleflow run.
 
 <!-- progress start -->
 
+## 2026-12-29 — Memory Gengar builds itself, starting empty, server half (run 20261228-111429-memory-server, Lazy-Coder-03)
+
+- Merged to main in pieces, as pull requests from #302 to #369. The memory tables and checks (`server/migrations/0014_memories.sql` to `0016_facts_become_memories.sql`), the save, repeat, replace, join, pin and undo rules (`server/src/memory-save.ts`, `server/src/memory-changes.ts`, `server/src/memory-undo.ts`), search by meaning and by words (`server/src/memory-search.ts`), the meaning model as its own process with its setup on praho (`meaning/`, `deploy/praho/`), the agent's two memory tools and the notes of a reply (`server/src/memory-tools.ts`, `server/src/memory-notes.ts`), the delete that takes a chat's memories (`server/src/memory-delete.ts`), and the test year with its measurement (`server/src/memory-year/`, `docs/research/memory-lookup.md`).
+- It unblocks the page half of #111, the next run: the list in the delete question, the "remembered" line and Undo. Not live: the go-live waits for that half.
+- Checked: `npm run check` passes, 8,107 tests in 610 s; `deploy/praho/test-here.sh`, sandbox-check and shellcheck pass; the CI job `praho-setup` passes with the real meaning model (first answer 1.0 to 1.5 s, peak 528 MiB of 1024).
+- Not reached: 21 of 50 held-out short questions find their memory (target 45); the slowest lookup took 301 ms (target 200). Issue #350 follows the page half. No milestone box is ticked: M5 "History" speaks of imported chats, which the design dropped, and M5 "Backup" is not built.
+- Next: the page half of #111, then #350, then the go-live. Session note: `docs/sessions/s_20261229-1228-lazy-coder-03.md`.
+
 ## 2026-12-28 — Read the code of both GitHub accounts, second half (run 20261227-234633-code-reading, Lazy-Coder-03)
 
 - Landed on `step-3/code-reading`, fourteen tasks merged there: the agent's thirteen code tools and the copies they read (`server/src/code-tools.ts`, `server/src/code-files.ts`, `server/src/code-texts.ts`); a command that waits in a chat that has read code (`server/src/command-gate.ts`, `web/src/use-chat.ts`); the code helper's unit and setup on praho (`deploy/praho/code-helper.sh`, `deploy/praho/gengar-code.service`); and the setup's checks on CI (`.github/workflows/ci.yml`). Merged on GitHub through pull requests #269 to #292.
