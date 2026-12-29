@@ -8745,3 +8745,499 @@ describe("an undo's answer after leaving", () => {
     expect(api.readMemorySaves).toHaveBeenCalledTimes(readsBefore);
   });
 });
+
+// A suggested pin on the line of a save
+
+const suggestedHills = save('32', { ...hills, isPinSuggested: true });
+const OFFER = 'Gengar suggests a pin, so that this never fades.Do not pinPin';
+const NO_MEMORY = 'Not changed: this memory does not exist or was replaced.';
+const unknownMemory = refused(404, NO_MEMORY);
+
+function pinned(changes: Partial<MemorySave> = {}) {
+  return [savesBefore[0] as MemorySave, save('32', { ...hills, isPinned: true, ...changes })];
+}
+
+function pinPart() {
+  return document.querySelector('.remembered-line-offer, .remembered-line-answer')?.textContent;
+}
+
+function pinButton(word: string) {
+  return screen.getByRole('button', { name: `${word} ${HILLS}` });
+}
+
+/** The chat of `openTwoSaves`, with a pin suggested for the newer memory. */
+async function openSuggestedPin() {
+  const view = await openTwoSaves();
+  serverHasSaves([savesBefore[0] as MemorySave, suggestedHills]);
+  await lookAtPage();
+  expect(pinPart()).toBe(OFFER);
+  await waitForButton();
+  return view;
+}
+
+/** Presses a button of the pin. The test gives the answer, and what the server has then. */
+async function pressPin(word: string) {
+  const give = holdNext(api.setMemoryPinned);
+  const button = pinButton(word);
+  button.focus();
+  await press(button);
+  return async (given: Answer<undefined>, saves?: MemorySave[]) => {
+    if (saves) serverHasSaves(saves);
+    await give(given);
+    await settle();
+  };
+}
+
+async function openAndPress(word: string) {
+  await openSuggestedPin();
+  return pressPin(word);
+}
+
+test('focus on the pin: it waits for its answer, and then takes the other one', async () => {
+  const answer = await openAndPress('Pin');
+  await wait(450);
+  expect(pinButton('Saving').textContent).toBe('Saving');
+  await press(pinButton('Do not pin'));
+  await press(undoOf(HILLS) as HTMLElement);
+  expect(api.undoMemorySave).not.toHaveBeenCalled();
+  await answer(ok(undefined), pinned());
+  expect(pinPart()).toBe('Pinned.Remove pin');
+  expect(statusLine()).toBe('Pinned');
+  expect(document.activeElement).toBe(pinButton('Remove pin from'));
+  // The next look leaves the button there.
+  await lookAtPage();
+  await waitForButton();
+  const answerRemoved = await pressPin('Remove pin from');
+  await answerRemoved(ok(undefined), pinned({ isPinned: false }));
+  expect(pinPart()).toBe('Not pinned.Pin');
+  expect(statusLine()).toBe('Not pinned');
+  expect(document.activeElement).toBe(pinButton('Pin'));
+  // The ids alone, and no text.
+  expect(api.setMemoryPinned.mock.calls).toEqual([
+    [hills.memoryId, true],
+    [hills.memoryId, false],
+  ]);
+});
+
+test('Do not pin is answered with Not pinned, until the chat is left', async () => {
+  const answer = await openAndPress('Do not pin');
+  await answer(ok(undefined), pinned({ isPinned: false }));
+  expect(pinPart()).toBe('Not pinned.Pin');
+  await goTo('/chats/2');
+  await settle();
+  await goTo('/chats/1');
+  await settle();
+  expect(pinPart()).toBeUndefined();
+  expect(linesOf('remembered-line-words')).toEqual(WORDS_BEFORE);
+  // A pin that another tab gives it says so, without a button.
+  serverHasSaves(pinned());
+  await lookAtPage();
+  expect(pinPart()).toBeUndefined();
+  expect(linesOf('remembered-line-words')[1]).toBe(`${WORDS_BEFORE[1]}Pinned.`);
+});
+
+test.each<[string, Partial<MemorySave>, string, string]>([
+  ['deleted', { state: 'gone' }, `Deleted since: ${HILLS}`, `Deleted since: ${HILLS}`],
+  [
+    'replaced',
+    { state: 'replaced', replacedByText: LAKE },
+    `Remembered: ${HILLS}Replaced since by: ${LAKE}`,
+    `Replaced since by: ${LAKE}`,
+  ],
+])(
+  'a pin of a memory that was %s takes the words that are true now',
+  async (_, now, line, said) => {
+    const answer = await openAndPress('Pin');
+    await answer(unknownMemory, pinned({ isPinned: false, canUndo: false, ...now }));
+    expect(linesOf('remembered-line-words')[1]).toBe(line);
+    expect(pinPart()).toBeUndefined();
+    expect(undoNotices()).toEqual([]);
+    expect(statusLine()).toBe(said);
+    expect(document.activeElement?.className).toBe('remembered-line-words');
+  },
+);
+
+test('a refused pin whose read fails says why, and has no button', async () => {
+  const answer = await openAndPress('Pin');
+  api.readMemorySaves.mockImplementation(async () => noConnection);
+  await answer(unknownMemory);
+  expect(pinPart()).toBeUndefined();
+  expect(undoNotices()).toEqual([NO_MEMORY]);
+  expect(statusLine()).toBe(NO_MEMORY);
+  serverHasSaves(pinned({ state: 'gone', canUndo: false, isPinned: false }));
+  await lookAtPage();
+  expect(undoNotices()).toEqual([]);
+  expect(linesOf('remembered-line-words')[1]).toBe(`Deleted since: ${HILLS}`);
+});
+
+test.each(lostAnswers)('%s to a pin that was stored', async (_, lost) => {
+  const answer = await openAndPress('Pin');
+  const reads = holdSaves();
+  await answer(lost);
+  expect(pinButton('Pin').getAttribute('aria-disabled')).toBe('true');
+  expect(reads).toHaveLength(1);
+  await answerWith(reads[0], ok(pinned()));
+  expect(pinPart()).toBe('Pinned.Remove pin');
+  expect(statusLine()).toBe('Pinned');
+  expect(undoNotices()).toEqual([]);
+});
+
+test.each(['Pin', 'Do not pin'])(
+  'no answer to %s, which was not stored, brings the buttons back',
+  async (word) => {
+    const answer = await openAndPress(word);
+    await answer(noConnection);
+    const notice = `Not saved. Press ${word} to try again.`;
+    expect(pinPart()).toBe(OFFER);
+    expect(undoNotices()).toEqual([notice]);
+    expect(statusLine()).toBe(notice);
+    expect(document.activeElement).toBe(pinButton(word));
+    expect(api.setMemoryPinned).toHaveBeenCalledTimes(1);
+    await lookAtPage();
+    expect(undoNotices()).toEqual([]);
+  },
+);
+
+test('no answer to Remove pin, and none to the read after it', async () => {
+  const answerPin = await openAndPress('Pin');
+  await answerPin(ok(undefined), pinned());
+  await waitForButton();
+  const answer = await pressPin('Remove pin from');
+  api.readMemorySaves.mockImplementation(async () => noConnection);
+  await answer(noConnection);
+  const notKnown = 'The server\u2019s answer did not come. Press Remove pin to try again.';
+  expect(pinPart()).toBe('Pinned.Remove pin');
+  expect(undoNotices()).toEqual([notKnown]);
+  expect(statusLine()).toBe(notKnown);
+  // The next look finds out.
+  serverHasSaves(pinned());
+  await lookAtPage();
+  expect(undoNotices()).toEqual(['Not saved. Press Remove pin to try again.']);
+  serverHasSaves(pinned({ isPinned: false }));
+  await lookAtPage();
+  expect(undoNotices()).toEqual([]);
+  expect(pinPart()).toBe('Not pinned.Pin');
+});
+
+test('a pin after the login has ended gives the buttons back and logs in again', async () => {
+  const answer = await openAndPress('Pin');
+  await answer(loginEnded);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(pinPart()).toBe(OFFER);
+  expect(pinButton('Pin').getAttribute('aria-disabled')).toBe('false');
+  expect(undoNotices()).toEqual([]);
+});
+
+test('a press on a pin takes the notice of an ended login away', async () => {
+  await openSuggestedPin();
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  api.listChats.mockResolvedValue(loginEnded);
+  await lookAtPage();
+  expect(loginNotice()).not.toBeNull();
+  await waitForButton();
+  await pressPin('Pin');
+  expect(loginNotice()).toBeNull();
+});
+
+test('an undo takes the offer of a pin away', async () => {
+  await openSuggestedPin();
+  const answer = await pressUndo();
+  serverHasSaves(savesAfter);
+  await answer(ok(undefined));
+  await settle();
+  expect(pinPart()).toBeUndefined();
+  expect(linesOf('remembered-line-words')).toEqual(WORDS_AFTER);
+});
+
+describe("a pin's answer after leaving", () => {
+  test.each<[string, Answer<undefined>]>([
+    ['done', ok(undefined)],
+    ['refused', unknownMemory],
+    ['lost', noConnection],
+  ])(
+    'for another chat with the same memory is neither shown nor said there: %s',
+    async (_, given) => {
+      const answer = await openAndPress('Pin');
+      const here = save('41', { ...suggestedHills, id: '41', replyId: '50', toolCallId: null });
+      api.readChat.mockResolvedValue(ok([{ ...rememberingReply(), id: '50' }]));
+      serverHasSaves([here]);
+      await goTo('/chats/2');
+      await settle();
+      expect(pinPart()).toBe(OFFER);
+      const readsBefore = api.readMemorySaves.mock.calls.length;
+      await answer(given);
+      expect(statusLine()).toBe('');
+      expect(pinPart()).toBe(OFFER);
+      expect(undoNotices()).toEqual([]);
+      expect(api.readMemorySaves).toHaveBeenCalledTimes(readsBefore);
+    },
+  );
+
+  test('and coming back is shown and said, and the buttons wait for it', async () => {
+    const answer = await openAndPress('Pin');
+    await goTo('/chats/2');
+    await settle();
+    await goTo('/chats/1');
+    await settle();
+    expect(pinPart()).toBe(OFFER);
+    await waitForButton();
+    await press(pinButton('Do not pin'));
+    expect(api.setMemoryPinned).toHaveBeenCalledTimes(1);
+    await answer(ok(undefined), pinned());
+    expect(pinPart()).toBe('Pinned.Remove pin');
+    expect(statusLine()).toBe('Pinned');
+  });
+
+  test('after its answer the pin keeps its word, without the button', async () => {
+    const answer = await openAndPress('Pin');
+    await goTo('/chats/2');
+    await answer(ok(undefined));
+    expect(statusLine()).toBe('');
+    serverHasSaves(pinned());
+    await goTo('/chats/1');
+    await settle();
+    expect(pinPart()).toBeUndefined();
+    expect(linesOf('remembered-line-words')[1]).toBe(`${WORDS_BEFORE[1]}Pinned.`);
+    expect(statusLine()).toBe('');
+  });
+
+  test('by a reload shows what the server has', async () => {
+    const view = await openSuggestedPin();
+    const answer = await pressPin('Pin');
+    view.unmount();
+    serverHasSaves(pinned());
+    await openPage('/chats/1');
+    await answer(ok(undefined));
+    expect(linesOf('remembered-line-words')[1]).toBe(`${WORDS_BEFORE[1]}Pinned.`);
+    expect(statusLine()).toBe('');
+  });
+
+  test('from a chat that was deleted elsewhere shows that it is gone', async () => {
+    const answer = await openAndPress('Pin');
+    api.readChat.mockResolvedValue(missing);
+    api.readMemorySaves.mockResolvedValue(missing);
+    await answer(unknownMemory);
+    expect(goneSentence()).not.toBeNull();
+    expect(statusLine()).toBe(DELETED);
+  });
+});
+
+// Saves told to a screen reader
+
+/** The page has read that no save is there yet. The next read of the chat shows the reply ended. */
+async function openBeforeItSaves() {
+  const answers = await openChatThatSaves();
+  await lookAtPage();
+  await answerWith(answers.shift(), ok([]));
+  api.readChat.mockResolvedValue(ok([rememberingReply(rememberStep('70', 'done'))]));
+  return answers;
+}
+
+/** A reply that runs has saved these in its step, and the page has read them. */
+async function saveWhileReplying(...saves: MemorySave[]) {
+  const answers = await openBeforeItSaves();
+  act(() => stream('30').onToolCall(rememberStep('70', 'done')));
+  await settle();
+  serverHasSaves(saves);
+  await answerWith(answers.shift(), ok(saves));
+}
+
+async function finishSavingReply() {
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  await settle();
+}
+
+const COMMAND_WAITS = 'A command waits for your decision';
+
+function replyThatSavedAndWaits() {
+  const command = { ...waitingCommand, explanation: 'Deletes old.txt.' };
+  return { ...rememberingReply(rememberStep('70', 'done')), commands: [command] };
+}
+
+const oldTea = { id: '9', text: 'Drinks tea', wasPinned: true, isCurrent: false };
+
+test.each<[string, MemorySave[], string]>([
+  ['one', [save('31')], `Remembered: ${WELSH}. Reply finished`],
+  [
+    'one in place of a pinned memory, with a suggested pin',
+    [save('31', { replaced: [oldTea], isPinSuggested: true })],
+    `Remembered: ${WELSH}. In place of a pinned memory. A pin is suggested. Reply finished`,
+  ],
+  [
+    'several, and only the current ones count',
+    ['31', '32', '33'].map((id) => save(id)).concat(save('34', undoneHills)),
+    'Remembered 3 memories. Reply finished',
+  ],
+  ['a repeat that replaced nothing', [save('31', { isRepeat: true })], 'Reply finished'],
+])("saves are told with the reply's end: %s", async (_, saves, words) => {
+  await saveWhileReplying(...saves);
+  expect(statusLine()).toBe('Replying');
+  const heard = followStatusLine();
+  await finishSavingReply();
+  await lookAtPage();
+  expect(heard.map(([said]) => said)).toEqual([words]);
+});
+
+test('a save undone before the end is not told', async () => {
+  await saveWhileReplying(save('31', { text: HILLS }));
+  await waitForButton();
+  const answer = await pressUndo();
+  serverHasSaves([save('31', { text: HILLS, ...undoneHills })]);
+  await answer(ok(undefined));
+  await settle();
+  const heard = followStatusLine();
+  await finishSavingReply();
+  // Nor is it told later, when it is current again.
+  serverHasSaves([save('31', { text: HILLS })]);
+  await lookAtPage();
+  expect(heard.map(([said]) => said)).toEqual(['Reply finished']);
+});
+
+test('a save known only after the end is told alone', async () => {
+  const answers = await openBeforeItSaves();
+  const heard = followStatusLine();
+  await finishSavingReply();
+  await answerWith(answers.at(-1), ok([save('31')]));
+  await lookAtPage();
+  await answerWith(answers.at(-1), ok([save('31')]));
+  expect(heard.map(([said]) => said)).toEqual(['Reply finished', `Remembered: ${WELSH}`]);
+});
+
+test('the lines of a first read and what another tab saved are not told', async () => {
+  const before = save('29', { toolCallId: null, text: LAKE });
+  const running = { ...rememberingReply(), status: 'running' as const };
+  api.readChat.mockResolvedValue(ok([running]));
+  serverHasSaves([before]);
+  await openPage('/chats/1');
+  api.readChat.mockResolvedValue(ok([rememberingReply()]));
+  const heard = followStatusLine();
+  await finishSavingReply();
+  // Another tab had a reply of its own, which this one never saw run.
+  const elsewhere = { ...rememberingReply(), id: '40' };
+  api.readChat.mockResolvedValue(ok([rememberingReply(), elsewhere]));
+  serverHasSaves([before, save('41', { replyId: '40', toolCallId: null })]);
+  fireEvent(document, new Event('visibilitychange'));
+  await settle();
+  expect(linesOf('remembered-line-words')).toHaveLength(2);
+  expect(heard.map(([said]) => said)).toEqual(['Reply finished']);
+});
+
+const endedReply = rememberingReply(rememberStep('70', 'done'));
+
+test.each([
+  ['the end', endedReply, 'Reply finished', false],
+  ['the end, whose read answers later', endedReply, 'Reply finished', true],
+  ['a command that waits', replyThatSavedAndWaits(), COMMAND_WAITS, false],
+  ['a command that is read later', replyThatSavedAndWaits(), COMMAND_WAITS, true],
+])(
+  'what was saved waits until the drawer has closed, before %s',
+  async (_, reply, words, isLate) => {
+    await saveWhileReplying(save('31'));
+    await openDrawer();
+    const answerChat = holdNext(api.readChat);
+    await finishSavingReply();
+    if (!isLate) await answerChat(ok([reply]));
+    expect(statusLine()).toBe(isLate ? 'Reply finished' : words);
+    const heard = followStatusLine();
+    await press(screen.getByRole('dialog', { name: 'Chat list' }));
+    if (isLate) await answerChat(ok([reply]));
+    expect(heard).toEqual([[`Remembered: ${WELSH}. ${words}`, false]]);
+  },
+);
+
+test.each([
+  ['before', true],
+  ['after', false],
+])('a late save is told with a new command that waits, read just %s it', async (_, isFirst) => {
+  const answers = await openBeforeItSaves();
+  const answerChat = holdNext(api.readChat);
+  await finishSavingReply();
+  const heard = followStatusLine();
+  await act(async () => {
+    const steps = [
+      () => answers.at(-1)?.(ok([save('31')])),
+      () => void answerChat(ok([replyThatSavedAndWaits()])),
+    ];
+    for (const step of isFirst ? steps : steps.reverse()) step();
+  });
+  await settle();
+  const words = heard.map(([said]) => said).filter((said) => said.includes('Remembered'));
+  expect(words).toEqual([`Remembered: ${WELSH}. ${COMMAND_WAITS}`]);
+  expect(statusLine()).toBe(words[0]);
+});
+
+test('a late save waits for a read of the chat, also for one that fails', async () => {
+  const answers = await openBeforeItSaves();
+  const answerChat = holdNext(api.readChat);
+  await finishSavingReply();
+  await answerWith(answers.at(-1), ok([save('31')]));
+  expect(statusLine()).toBe('Reply finished');
+  await answerChat(noConnection);
+  expect(statusLine()).toBe(`Remembered: ${WELSH}`);
+});
+
+test('a late save waits behind the drawer, and for no read that a message cuts off', async () => {
+  const answers = await openBeforeItSaves();
+  await openDrawer();
+  await finishSavingReply();
+  await answerWith(answers.at(-1), ok([save('31')]));
+  expect(statusLine()).toBe('Reply finished');
+  await press(screen.getByRole('dialog', { name: 'Chat list' }));
+  expect(statusLine()).toBe(`Remembered: ${WELSH}. Reply finished`);
+  api.readChat.mockReturnValue(new Promise(() => {}));
+  fireEvent(document, new Event('visibilitychange'));
+  await waitForButton();
+  holdNext(api.sendMessage);
+  await sendText('And now?');
+  await answerWith(answers.at(-1), ok([save('31'), save('32', { text: HILLS })]));
+  expect(statusLine()).toBe(`Remembered: ${HILLS}`);
+});
+
+test('a step that the end cut off is told, though the first read of the saves failed', async () => {
+  api.readMemorySaves.mockImplementation(async () => noConnection);
+  const step = rememberStep('70', 'running');
+  api.readChat.mockResolvedValue(ok([{ ...rememberingReply(step), status: 'running' as const }]));
+  await openPage('/chats/1');
+  api.readChat.mockResolvedValue(ok([rememberingReply(rememberStep('70', 'interrupted'))]));
+  serverHasSaves([save('31')]);
+  await finishSavingReply();
+  expect(statusLine()).toBe(`Remembered: ${WELSH}`);
+});
+
+test('an offer that was answered before the end is not told', async () => {
+  await saveWhileReplying(save('31', { text: HILLS, isPinSuggested: true }));
+  await waitForButton();
+  const answer = await pressPin('Do not pin');
+  await answer(ok(undefined), [save('31', { text: HILLS })]);
+  await finishSavingReply();
+  expect(statusLine()).toBe(`Remembered: ${HILLS}. Reply finished`);
+});
+
+test('what was saved behind the drawer is not told in the chat that is opened from it', async () => {
+  await saveWhileReplying(save('31'));
+  const drawer = await openDrawer();
+  await finishSavingReply();
+  api.readChat.mockResolvedValue(ok([message('assistant', 'Hello.')]));
+  const heard = followStatusLine();
+  await press(drawer.getByRole('link', { name: /Build a kite/ }));
+  await settle();
+  expect(drawerIsOpen()).toBe(false);
+  expect(heard.filter(([said]) => said.includes('Remembered'))).toEqual([]);
+});
+
+test('an end that only a read shows is told with its saves, before a command that waits', async () => {
+  await saveWhileReplying(save('31'));
+  const waiting = replyThatSavedAndWaits();
+  api.readChat.mockResolvedValue(ok([waiting]));
+  act(() => stream('30').onConnection(false));
+  await settle();
+  expect(statusLine()).toBe(
+    `Remembered: ${WELSH}. Reply finished. A command waits for your decision`,
+  );
+  // The next command that waits is told without them.
+  const second = { ...waitingCommand, id: '6', explanation: 'Deletes new.txt.' };
+  api.readChat.mockResolvedValue(ok([{ ...waiting, commands: [...waiting.commands, second] }]));
+  fireEvent(document, new Event('visibilitychange'));
+  await settle();
+  expect(statusLine()).toBe('2 commands wait for your decision');
+});

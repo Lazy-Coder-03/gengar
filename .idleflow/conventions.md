@@ -292,7 +292,7 @@ listed too so they are not proposed again.
 
 <!-- stack decisions start -->
 - [S1] Language: TypeScript on Node 24 or newer for server, helper and page; Node runs the server's TypeScript directly, with `tsc --noEmit` as the type check. Reasons in `docs/decisions.md`.
-- [S2] Packages: npm workspaces (`server/`, `web/`, later `helper/`), one lockfile.
+- [S2] Packages: npm workspaces (`code-helper/`, `meaning/`, `server/`, `web/`, later `helper/`), one lockfile.
 - [S3] Agent: the Claude Agent SDK. Its caching, compaction, commands and tool loading are used as they come; none is rewritten.
 - [S4] Web server: Fastify. Replies stream over server-sent events, numbered so a page can catch up.
 - [S5] Page: React with Vite. No component library until a screen needs one.

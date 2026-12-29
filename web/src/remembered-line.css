@@ -1,6 +1,6 @@
-/* Built as a step line, but straight on the page: what is pressed is Undo alone. The room under the
-   last row is the line's own, and the words and Undo reach into it. So where Undo drops below, it has
-   that room once above it and twice below, and is seen to belong to the words above. */
+/* Built as a step line, but straight on the page: what is pressed is a button alone. The room under
+   the last row is the line's own, and the words and Undo reach into it. So where Undo drops below,
+   it has that room once above it and twice below, and is seen to belong to the words above. */
 .remembered-line {
   --remembered-line-room: max(var(--space-8), (44px - 1.5rem) / 2);
   display: flex;
@@ -83,8 +83,9 @@
   font-weight: 700;
 }
 
-/* Its fill reaches outside the column, so that its word ends where Show ends. */
-.remembered-line-undo {
+/* Undo, and the one button after an answer on a pin. Its fill reaches outside the column, so that
+   its word ends where Show ends. */
+.remembered-line-text-button {
   flex: none;
   min-width: 44px;
   min-height: 44px;
@@ -103,34 +104,77 @@
 }
 
 /* As wide as its longer word from the start, so that nothing shifts. */
-.remembered-line-undo::after {
+.remembered-line :is(.remembered-line-text-button, .quiet-button)::after {
   display: block;
   height: 0;
   overflow: hidden;
+  white-space: pre;
   visibility: hidden;
-  content: "Undoing";
+  content: attr(data-words);
 }
 
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
-  .remembered-line-undo:hover {
+  .remembered-line-text-button:hover {
     background: var(--color-selected);
   }
 }
 
 /* After it, so that a pressed button changes under a mouse too. */
-.remembered-line-undo:active {
+.remembered-line-text-button:active {
   background: var(--color-line);
 }
 
 /* After those two, since it answers no press. */
-.remembered-line-undo[aria-disabled="true"] {
+.remembered-line-text-button[aria-disabled="true"] {
   background: transparent;
   cursor: default;
 }
 
-.remembered-line-undo[data-undoing] {
+.remembered-line .quiet-button[aria-disabled="true"] {
+  background: var(--color-selected);
+  cursor: default;
+}
+
+.remembered-line button[data-busy] {
   color: var(--color-text-muted);
+}
+
+/* In a row of its own under the words, and clear of the part of Undo that reaches below them. */
+.remembered-line-offer {
+  flex: 1 0 100%;
+  margin: var(--remembered-line-room) 0 calc(var(--space-12) - var(--remembered-line-room));
+  animation: remembered-line-fade var(--motion-feedback);
+}
+
+.remembered-line-offer-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-top: var(--space-8);
+}
+
+/* Pin stands at the right end, also in a row of its own. */
+.remembered-line-offer-buttons > :last-child {
+  margin-left: auto;
+}
+
+/* Built as the words and Undo. */
+.remembered-line-answer {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: var(--space-12);
+  margin: var(--remembered-line-room) 0 var(--space-12);
+}
+
+.remembered-line-answer-words {
+  flex: 1 1 auto;
+  margin-bottom: calc(-1 * var(--remembered-line-room));
+  padding: var(--remembered-line-room) 0;
+  color: var(--color-text-muted);
+  animation: remembered-line-fade var(--motion-feedback);
 }
 
 /* In a row of its own under the words, and clear of the part of Undo that reaches below them. */
