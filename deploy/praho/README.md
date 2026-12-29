@@ -143,7 +143,7 @@ A release takes about 520 MB, most of it the Agent SDK's program. Only what this
 - `gengar` can read a copy and not change it, and can read no login;
 - another user is refused at the socket, and a command of the agent reads no copy and reaches no socket;
 - no copy is left when a login file is gone, nor after the undo of the code helper alone;
-- `setup.sh` downloads the five files of the meaning model from huggingface.co, and each has its hash;
+- `setup.sh` downloads the four files of the meaning model from huggingface.co, and each has its hash;
 - the real model starts inside its unit at the first request of `gengar` and answers with 384 numbers, within its limits on memory and tasks, also for the longest request;
 - another user is refused at its socket, and a command of the agent gets no answer from it;
 - a program in the same unit reaches no name service, makes no pair of sockets and may use neither `io_uring`, nor the kernel's keyring, nor a system call outside the unit's list;

@@ -262,7 +262,9 @@ model_files_have_their_hashes() {
 }
 check "each file of the model has its hash" model_files_have_their_hashes
 # As root, who alone can look into a folder that setup.sh did not finish.
-check "there are five and no other" [ "$(sudo find "$models_directory" -not -type d | wc --lines)" = 5 ]
+listed_files=$(grep --invert-match --count '^revision ' "$model_list")
+check "there are those of the list and no other" \
+  [ "$(sudo find "$models_directory" -not -type d | wc --lines)" = "$listed_files" ]
 check "no other folder is beside theirs" \
   [ "$(sudo find "$models_directory" -mindepth 1 -maxdepth 1)" = "$model_folder" ]
 check "they belong to root" [ "$(sudo find "$models_directory" -printf '%u\n' | sort --unique)" = root ]
