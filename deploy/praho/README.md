@@ -160,15 +160,19 @@ It fills a second database first. Only when that worked does it stop `gengar`, s
 
 ```
 sudo systemctl stop gengar
-sudo -u postgres psql --command 'alter database gengar rename to gengar_before_20260111090000' \
+sudo -u postgres psql --single-transaction --set ON_ERROR_STOP=1 \
+  --command 'alter database gengar rename to gengar_before_20260111090000' \
   --command 'alter database gengar_before_20260110090000 rename to gengar' \
   --command 'alter database gengar owner to gengar' \
   --command 'alter database gengar allow_connections true'
 sudo systemctl start gengar
-sudo -u postgres dropdb gengar_before_20260111090000
 ```
 
-The last line deletes the restored one, once you no longer need it. Give it a name of this form, so that `undo.sh --delete-data` finds it.
+When one of the names is wrong, nothing changes. Give the restored one a name of this form, so that `undo.sh --delete-data` finds it. Look at the page, and once you no longer need the restored one, delete it:
+
+```
+sudo -u postgres dropdb gengar_before_20260111090000
+```
 
 - The server brings the tables of an older backup up to date when it starts.
 - To go back to an older release, restore the backup that the setup made before it switched, with `--leave-stopped`, then run the `setup.sh` of the older commit, which starts the service. Without that option the newer release would start at once and change the restored tables, and the older one cannot run on those. A restart of the machine in between starts the newer one too: then restore again.
