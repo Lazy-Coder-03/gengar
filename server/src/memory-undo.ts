@@ -5,84 +5,108 @@ import { isMemoryId, lockText } from './memory-save.ts';
 
 const UNKNOWN_MEMORY: Refusal = {
   refused: 'unknown_memory',
-  sentence: 'Not undone: this memory does not exist.',
+  sentence: 'Not undone: this memory or this save of it does not exist.',
 };
+const ALREADY_UNDONE: Refusal = { refused: 'already_undone', sentence: 'Already undone.' };
 const NOT_LATEST: Refusal = {
   refused: 'not_latest',
-  sentence:
-    'Not undone: the last step of this memory cannot be taken back, or something changed since.',
+  sentence: 'Not undone: this memory was saved again or replaced since.',
+};
+const REPLACED_NOTHING: Refusal = {
+  refused: 'not_latest',
+  sentence: 'Not undone: this save replaced nothing, so there is nothing to undo.',
+};
+const REPLACED_ONE_CHANGED: Refusal = {
+  refused: 'not_latest',
+  sentence: 'Not undone: the memory it replaced was deleted or saved again since.',
 };
 
-/** What the latest event of a memory, apart from the owner's pins, says can be taken back. */
-type Step = {
+/** What the record of a save says of it. Apart from the time of the undo it never changes. */
+type SaveRecord = {
+  id: string;
+  /** The last event that the save wrote. */
   eventId: string;
-  /** Whether the step created the memory; if not, it only replaced others with a known one. */
-  hasMadeMemory: boolean;
+  /** Whether the memory was there before; the save then only replaced others with it. */
+  isRepeat: boolean;
   replacedIds: string[];
+  /** When the pin of the known memory had been suggested before a repeat. */
+  pinSuggestedBefore: Date | null;
 };
 
 export function createMemoryUndo({ pool }: { pool: Pool }): Pick<Memories, 'undo'> {
   return {
-    async undo(memoryId) {
-      if (!isMemoryId(memoryId)) return UNKNOWN_MEMORY;
-      return inTransaction(pool, (client) => undoInside(client, memoryId));
+    async undo(memoryId, saveId, now) {
+      // The id of a save is a number of the same size.
+      if (!isMemoryId(memoryId) || !isMemoryId(saveId)) return UNKNOWN_MEMORY;
+      return inTransaction(pool, (client) => undoInside(client, memoryId, saveId, now));
     },
   };
 }
 
 /**
- * Locks in the order of a save, first the texts and then the memories, so that the two cannot
- * deadlock. A step or a link that came while it waited names rows that are not locked, so the locks
+ * Locks in the order of a save, first the texts, then the memories and last the record, so that the
+ * two cannot deadlock. A link that came while it waited names a row that is not locked, so the locks
  * are then let go and taken anew.
  */
-async function undoInside(client: PoolClient, memoryId: string): Promise<Refusal | undefined> {
+async function undoInside(
+  client: PoolClient,
+  memoryId: string,
+  saveId: string,
+  now: Date,
+): Promise<Refusal | undefined> {
   for (;;) {
     await client.query('savepoint before_undo_locks');
-    const seenStep = await readLatestStep(client, memoryId);
-    if ('refused' in seenStep) return seenStep;
-    await lockTexts(client, seenStep.replacedIds);
+    const seenSave = await readUndoableSave(client, memoryId, saveId);
+    if ('refused' in seenSave) return seenSave;
+    await lockTexts(client, seenSave.replacedIds);
     const areLinksLocked = await lockMemories(client, memoryId);
-    const step = await readLatestStep(client, memoryId);
-    if ('refused' in step) return step;
-    if (areLinksLocked && step.eventId === seenStep.eventId) {
-      return takeBack(client, memoryId, step);
+    if (areLinksLocked) {
+      await client.query('select from memory_saves where id = $1 for update', [saveId]);
+      // Read again, because another undo, a save or a delete may have come while this one waited.
+      const save = await readUndoableSave(client, memoryId, saveId);
+      if ('refused' in save) return save;
+      return takeBack(client, memoryId, save, now);
     }
     await client.query('rollback to savepoint before_undo_locks');
   }
 }
 
-/** The ids of the events give their order, since two steps can carry the same time. */
-async function readLatestStep(client: PoolClient, memoryId: string): Promise<Step | Refusal> {
-  const { rows } = await client.query<{
-    isReplaced: boolean;
-    eventId: string | null;
-    action: string | null;
-    otherMemoryIds: string[] | null;
-  }>(
-    `select memories.replaced_at is not null as "isReplaced", events.id as "eventId",
-       events.action, events.other_memory_ids as "otherMemoryIds"
-     from memories left join memory_events as events
-       on events.memory_id = memories.id and events.action not in ('pinned', 'unpinned')
-     where memories.id = $1 order by events.id desc`,
-    [memoryId],
+/** The save, or why it is not the latest step of a current memory. */
+async function readUndoableSave(
+  client: PoolClient,
+  memoryId: string,
+  saveId: string,
+): Promise<SaveRecord | Refusal> {
+  const { rows } = await client.query<
+    Omit<SaveRecord, 'eventId'> & {
+      eventId: string | null;
+      isUndone: boolean;
+      hasMemory: boolean;
+      isReplaced: boolean;
+      latestEventId: string | null;
+    }
+  >(
+    // The ids of the events give their order, since two steps can carry the same time.
+    `select saves.id, saves.event_id as "eventId", saves.is_repeat as "isRepeat",
+       saves.replaced_ids as "replacedIds",
+       saves.pin_suggested_before as "pinSuggestedBefore",
+       saves.undone_at is not null as "isUndone",
+       memories.id is not null as "hasMemory",
+       memories.replaced_at is not null as "isReplaced",
+       (select max(id) from memory_events
+        where memory_id = memories.id and action not in ('pinned', 'unpinned')) as "latestEventId"
+     from memory_saves as saves left join memories on memories.id = saves.memory_id
+     where saves.id = $1 and saves.memory_id = $2`,
+    [saveId, memoryId],
   );
-  const [latest] = rows;
-  if (!latest) return UNKNOWN_MEMORY;
-  if (latest.isReplaced || latest.eventId === null) return NOT_LATEST;
-
-  if (latest.action === 'replaced') {
-    const replacedIds = latest.otherMemoryIds ?? [];
-    return { eventId: latest.eventId, hasMadeMemory: false, replacedIds };
-  }
-  if (!['created', 'linked', 'pin_suggested'].includes(latest.action ?? '')) return NOT_LATEST;
-  // The step that made the memory wrote up to three events, and the first names what it replaced.
-  const created = rows.find(({ action }) => action === 'created');
-  if (!created) return NOT_LATEST;
-  return {
-    eventId: latest.eventId,
-    hasMadeMemory: true,
-    replacedIds: created.otherMemoryIds ?? [],
-  };
+  const [found] = rows;
+  if (!found) return UNKNOWN_MEMORY;
+  if (found.isUndone) return ALREADY_UNDONE;
+  if (!found.hasMemory) return UNKNOWN_MEMORY;
+  // Only a repeat that replaced nothing has no event.
+  if (found.eventId === null) return REPLACED_NOTHING;
+  if (found.isReplaced || found.eventId !== found.latestEventId) return NOT_LATEST;
+  return { ...found, eventId: found.eventId };
 }
 
 /** In the order of the texts, so that two undos cannot wait for each other. */
@@ -122,14 +146,15 @@ async function lockMemories(client: PoolClient, memoryId: string): Promise<boole
 async function takeBack(
   client: PoolClient,
   memoryId: string,
-  { eventId, hasMadeMemory, replacedIds }: Step,
+  save: SaveRecord,
+  now: Date,
 ): Promise<Refusal | undefined> {
-  const { rows: replaced } = await client.query<{ isPinned: boolean }>(
-    `select is_pinned as "isPinned" from memories
-     where id = any($1::bigint[]) and replaced_by = $2`,
+  const { replacedIds } = save;
+  const { rowCount: stillReplaced } = await client.query(
+    'select from memories where id = any($1::bigint[]) and replaced_by = $2',
     [replacedIds, memoryId],
   );
-  if (replaced.length < replacedIds.length) return NOT_LATEST;
+  if (stillReplaced !== replacedIds.length) return REPLACED_ONE_CHANGED;
   // The locks on the texts keep the answer true until the end.
   const { rowCount: equalMemories } = await client.query(
     `select from memories
@@ -138,38 +163,39 @@ async function takeBack(
      limit 1`,
     [replacedIds],
   );
-  if (equalMemories === 1) return NOT_LATEST;
+  if (equalMemories === 1) return REPLACED_ONE_CHANGED;
 
+  await client.query('update memory_saves set undone_at = $2 where id = $1', [save.id, now]);
   await client.query(
     'update memories set replaced_at = null, replaced_by = null where id = any($1::bigint[])',
     [replacedIds],
   );
-  if (hasMadeMemory) {
+  if (!save.isRepeat) {
     // Its sources, events and links go with it.
     await client.query('delete from memories where id = $1', [memoryId]);
     return undefined;
   }
-  await client.query('delete from memory_events where id = $1', [eventId]);
-  if (replaced.some(({ isPinned }) => isPinned)) await takeBackSuggestion(client, memoryId);
+  await client.query('delete from memory_events where id = $1', [save.eventId]);
+  await takeBackSuggestion(client, memoryId, save);
   return undefined;
 }
 
 /**
- * The pin that the step suggested stands on the replaced memory again. While another one is still
- * replaced by this memory, the suggestion may be for the pin of that one, so it stays. One that the
- * memory was saved with comes back with its own time, unless the owner decided on it.
+ * A pin that the save suggested stands on the replaced memory again, so what was suggested before the
+ * save counts again, unless the owner decided on the pin since. A save that suggested none left that
+ * as it was.
  */
-async function takeBackSuggestion(client: PoolClient, memoryId: string): Promise<void> {
+async function takeBackSuggestion(
+  client: PoolClient,
+  memoryId: string,
+  { eventId, pinSuggestedBefore }: SaveRecord,
+): Promise<void> {
   await client.query(
-    `update memories set pin_suggested_at = (
-       select at from memory_events as suggested
-       where memory_id = $1 and action = 'pin_suggested' and not exists (
-         select from memory_events
-         where memory_id = $1 and action in ('pinned', 'unpinned') and id > suggested.id
-       )
-     )
-     where id = $1 and pin_suggested_at is not null
-       and not exists (select from memories as behind where behind.replaced_by = $1)`,
-    [memoryId],
+    `update memories set pin_suggested_at = $3
+     where id = $1 and not exists (
+       select from memory_events
+       where memory_id = $1 and action in ('pinned', 'unpinned') and id > $2
+     )`,
+    [memoryId, eventId, pinSuggestedBefore],
   );
 }

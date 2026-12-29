@@ -92,6 +92,15 @@ const pinSchema = {
   properties: { isPinned: { type: 'boolean' } },
 };
 
+const undoSchema = {
+  type: 'object',
+  required: ['saveId'],
+  additionalProperties: false,
+  properties: { saveId: { type: 'string', pattern: '^[0-9]{1,18}$' } },
+};
+
+const NOT_AN_UNDO = 'An undo must be { saveId }: the id of a save, as a string';
+
 const NOT_A_PIN = 'A pin must be { isPinned }: true or false';
 
 const messageFileSchema = {
@@ -543,11 +552,12 @@ function addMemoryRoutes(routes: FastifyInstance, memories: Memories) {
     pinSuggestions: await memories.pinSuggestions(),
   }));
 
-  routes.post<WithId>(
+  routes.post<WithId & { Body: { saveId: string } }>(
     '/api/memories/:id/undo',
-    { schema: { params: idSchema } },
+    { schema: { params: idSchema, body: undoSchema }, errorHandler: sendUndoError },
     async (request, reply) => {
-      const refusal = await memories.undo(plainId(request.params.id), new Date());
+      const memoryId = plainId(request.params.id);
+      const refusal = await memories.undo(memoryId, plainId(request.body.saveId), new Date());
       if (refusal) return sendRefusal(refusal, reply);
       return reply.code(204).send();
     },
@@ -566,7 +576,8 @@ function addMemoryRoutes(routes: FastifyInstance, memories: Memories) {
 }
 
 function sendRefusal({ refused, sentence }: Refusal, reply: FastifyReply) {
-  return reply.code(refused === 'unknown_memory' ? 404 : 409).send({ error: sentence });
+  if (refused === 'unknown_memory') return reply.code(404).send({ error: sentence });
+  return reply.code(409).send({ error: sentence, refused });
 }
 
 function memoryLists({ deleted, staying }: ChatMemories) {
@@ -607,6 +618,11 @@ function sendDeletionError(error: FastifyError, request: FastifyRequest, reply: 
     const message = 'The memories of this chat have changed';
     return reply.code(409).send({ error: message, ...memoryLists(error.memories) });
   }
+  return sendError(error, request, reply);
+}
+
+function sendUndoError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_AN_UNDO });
   return sendError(error, request, reply);
 }
 

@@ -63,8 +63,9 @@ export type Refusal = {
     | 'no_source'
     | 'text'
     | 'unknown_memory'
-    /** Only the latest step can be undone, and never a repeat. */
-    | 'not_latest';
+    /** Only the latest save of a memory can be undone, and only while what it replaced is unchanged. */
+    | 'not_latest'
+    | 'already_undone';
   /** Says why, in plain words. */
   sentence: string;
 };
@@ -109,8 +110,12 @@ export type Memories = {
     now: Date,
     callId?: string,
   ): Promise<{ memory: Memory; isRepeat: boolean; leftOut: string[] } | Refusal>;
-  /** Takes back the latest step of a memory, unless that is a repeat. What it replaced is current again. */
-  undo(memoryId: string, now: Date): Promise<Refusal | undefined>;
+  /**
+   * Takes back one save of a memory, named by the id of its record, while it is the latest step of
+   * the memory. What the save replaced is current again. Asked again for the same save, it refuses
+   * and changes nothing.
+   */
+  undo(memoryId: string, saveId: string, now: Date): Promise<Refusal | undefined>;
   setPinned(memoryId: string, isPinned: boolean, now: Date): Promise<Refusal | undefined>;
   /** The current memories with a suggested pin that the owner has not decided on. */
   pinSuggestions(): Promise<Memory[]>;

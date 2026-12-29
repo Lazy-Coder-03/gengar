@@ -669,3 +669,64 @@ databaseTest('a save and a chat delete at once, 100 rounds', async () => {
     expect(rows).toEqual(new Array(elsewhereSaves).fill({ chat_id: elsewhere.chatId }));
   }
 });
+
+databaseTest('save, undo and chat delete at once, 100 rounds', async () => {
+  const { memories } = createMemoryParts(pool);
+  const quote = 'My neighbour Odalys plays the harp';
+  const saveAndRead = async (origin: Origin, text: string, members: Partial<NewMemory> = {}) => {
+    const input: NewMemory = { text, kind: 'person', subjects: [], searchWords: '', quote };
+    const callId = randomUUID();
+    const saved = await memories.save({ ...input, ...members }, origin, new Date(), callId);
+    if ('refused' in saved) return saved;
+    const { rows } = await pool.query('select id from memory_saves where call_id = $1', [callId]);
+    // Without a row the chat was deleted since the save.
+    return { memoryId: saved.memory.id, saveId: rows[0]?.id as string | undefined };
+  };
+  const saveBefore = async (origin: Origin, text: string, members: Partial<NewMemory> = {}) => {
+    const saved = await saveAndRead(origin, text, members);
+    if ('refused' in saved || saved.saveId === undefined) throw new Error('Nothing was saved');
+    return { memoryId: saved.memoryId, saveId: saved.saveId };
+  };
+  const undo = ({ memoryId, saveId }: { memoryId: string; saveId: string }) =>
+    memories.undo(memoryId, saveId, new Date());
+  let undoneCount = 0;
+  for (let round = 0; round < 100; round += 1) {
+    const here = await startedChat(quote);
+    const elsewhere = await startedChat(quote);
+    const old = await saveBefore(elsewhere, `Old ${round}`);
+    const many = await addManyMemories(here, `Tune ${round}`);
+    const first = await saveBefore(here, `First ${round}`, {
+      replaces: [old.memoryId],
+      links: many,
+    });
+    const endReply = () => store.finishReply({ replyId: here.replyId, status: 'done' });
+    // In every other round the delete need not wait for the save in its own chat.
+    const isEndedBefore = round % 2 === 0;
+    if (isEndedBefore) await endReply();
+    async function saveAndUndo(origin: Origin, text: string, members: Partial<NewMemory>) {
+      const saved = await saveAndRead(origin, text, members);
+      if ('refused' in saved) return saved;
+      return saved.saveId === undefined
+        ? undefined
+        : undo({ memoryId: saved.memoryId, saveId: saved.saveId });
+    }
+    async function deleteHere() {
+      if (!isEndedBefore) await endReply();
+      await deleteUntilGone(here.chatId);
+    }
+    // A deadlock (40P01) rejects one of these, and so ends the test.
+    const [undone, inside, outside] = await Promise.all([
+      undo(first),
+      saveAndUndo(here, `Inside ${round}`, { links: many }),
+      saveAndUndo(elsewhere, `Outside ${round}`, { replaces: [first.memoryId], links: many }),
+      deleteHere(),
+    ]);
+    if (undone === undefined) undoneCount += 1;
+    else expect(['unknown_memory', 'not_latest']).toContain(undone.refused);
+    if (inside) expect(['no_source', 'unknown_memory']).toContain(inside.refused);
+    if (outside) expect(['unknown_memory', 'not_latest']).toContain(outside.refused);
+    const { rows } = await pool.query('select from memory_saves where chat_id = $1', [here.chatId]);
+    expect(rows).toEqual([]);
+  }
+  expect(undoneCount).toBeGreaterThan(0);
+});

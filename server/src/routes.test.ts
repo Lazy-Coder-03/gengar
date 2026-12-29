@@ -2439,23 +2439,49 @@ const unknownMemory: Refusal = { refused: 'unknown_memory', sentence: 'No such m
 
 test('undo takes back a memory or says why not', async () => {
   const memories = createFakeMemories();
-  const undone = await post(openMemoryRoutes(memories), '/api/memories/007/undo');
+  const undone = await post(openMemoryRoutes(memories), '/api/memories/007/undo', {
+    saveId: '031',
+  });
   expect(undone.statusCode).toBe(204);
-  expect(memories.undo.mock.calls).toEqual([['7', expect.any(Date)]]);
+  expect(memories.undo.mock.calls).toEqual([['7', '31', expect.any(Date)]]);
 
   const notLatest: Refusal = { refused: 'not_latest', sentence: 'Something came after it' };
-  for (const [refusal, status] of [
-    [unknownMemory, 404],
-    [notLatest, 409],
+  const alreadyUndone: Refusal = { refused: 'already_undone', sentence: 'Undone before' };
+  for (const [refusal, status, body] of [
+    [unknownMemory, 404, { error: 'No such memory' }],
+    [notLatest, 409, { error: 'Something came after it', refused: 'not_latest' }],
+    [alreadyUndone, 409, { error: 'Undone before', refused: 'already_undone' }],
   ] as const) {
     const app = openMemoryRoutes(createFakeMemories(refusal));
-    const refused = await post(app, '/api/memories/7/undo');
+    const refused = await post(app, '/api/memories/7/undo', { saveId: '31' });
     expect(refused.statusCode).toBe(status);
-    expect(refused.json()).toEqual({ error: refusal.sentence });
+    expect(refused.json()).toEqual(body);
   }
-  const malformed = await post(openMemoryRoutes(memories), '/api/memories/7a/undo');
+});
+
+test('an undo that names no save is refused', async () => {
+  const memories = createFakeMemories();
+  const app = openMemoryRoutes(memories);
+  const wrongBodies = [
+    undefined,
+    {},
+    { saveId: 31 },
+    { saveId: '' },
+    { saveId: '31a' },
+    { saveId: '1'.repeat(19) },
+    { saveId: '31', other: 'value' },
+  ];
+  for (const wrong of wrongBodies) {
+    const answer = await post(app, '/api/memories/7/undo', wrong);
+    expect(answer.statusCode).toBe(400);
+    expect(answer.json()).toEqual({
+      error: 'An undo must be { saveId }: the id of a save, as a string',
+    });
+  }
+  const malformed = await post(app, '/api/memories/7a/undo', { saveId: '31' });
   expect(malformed.statusCode).toBe(400);
   expect(malformed.json()).toEqual({ error: 'An id must be a number of 1 to 18 digits' });
+  expect(memories.undo).not.toHaveBeenCalled();
 });
 
 test('pin sets and takes off the pin of a memory', async () => {
@@ -2489,7 +2515,7 @@ test('pin suggestions are listed', async () => {
 });
 
 const memoryRequests = [
-  { method: 'POST', url: '/api/memories/7/undo' },
+  { method: 'POST', url: '/api/memories/7/undo', payload: { saveId: '31' } },
   { method: 'PUT', url: '/api/memories/7/pin', payload: { isPinned: true } },
   { method: 'GET', url: '/api/memories/pin-suggestions' },
 ] as const;
