@@ -113,6 +113,26 @@
   animation: ledge-notice-place-grow var(--motion-feedback);
 }
 
+/* This one stays for as long as the chat is archived, so on a low page or under large text it gives way
+   to two lines of the messages too. The box counts here with two lines of its field. */
+.ledge-notice-place:has(.ledge-notice[data-tone="plain"]) {
+  max-height: max(
+    var(--app-height, 100dvh) -
+    3.25rem -
+    env(safe-area-inset-top) -
+    3rem -
+    var(--space-8) -
+    var(--space-12) -
+    var(--safe-area-bottom, env(safe-area-inset-bottom)) -
+    3.875rem -
+    3rem -
+    var(--ledge-button-line) -
+    12px,
+    1.5rem +
+    var(--space-4)
+  );
+}
+
 .ledge-notice-place:has(.ledge-notice[data-delayed]) {
   animation: ledge-notice-place-grow var(--motion-feedback) 200ms backwards;
 }
