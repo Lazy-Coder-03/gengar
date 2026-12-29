@@ -319,6 +319,7 @@ test('passes the fixed options and a four-variable environment', async () => {
     strictMcpConfig: true,
     verbatimPrompts: true,
     settings: { promptCacheTtl: '1h', autoCompactWindow: 200_000, autoMemoryEnabled: false },
+    settingsDelivery: 'initialize',
     systemPrompt: { type: 'custom', prompt: expect.stringMatching(/\S/), snapshot: true },
     includePartialMessages: true,
     title: 'Gengar chat',

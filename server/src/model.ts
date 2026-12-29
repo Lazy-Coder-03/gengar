@@ -345,6 +345,8 @@ export function agentOptions(
       // The program would put notes of its own from a file into each new session, unseen by the owner.
       autoMemoryEnabled: false,
     },
+    // On the command line, other users of the machine could read the settings and the sandbox's.
+    settingsDelivery: 'initialize',
     systemPrompt: {
       type: 'custom',
       prompt: call.sideCallInstructions ?? SYSTEM_PROMPT,

@@ -177,6 +177,7 @@ test('settings that name another address lead no request there', TEST_LIMIT, asy
   options.settings = {
     env: { ANTHROPIC_BASE_URL: other.url, ANTHROPIC_AUTH_TOKEN: 'x' },
   };
+  options.settingsDelivery = 'initialize';
   try {
     await runTestAgent('Go', options);
   } finally {
