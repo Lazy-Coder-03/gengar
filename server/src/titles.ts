@@ -1,7 +1,7 @@
 import type { Credit } from './credit.ts';
-import type { Model } from './model.ts';
+import type { Model, ModelCall } from './model.ts';
 import { errorKind } from './replies.ts';
-import { readAnswer } from './side-call.ts';
+import { costOf, readAnswer } from './side-call.ts';
 import type { Store, TitleSource } from './store.ts';
 
 const TITLE_MODEL = 'haiku';
@@ -39,20 +39,21 @@ export function createTitles(input: {
     if (whyAgentCannotSend()) return;
 
     const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(limitMilliseconds)]);
-    const { text, end } = await readAnswer(model, {
+    const call: ModelCall = {
       model: TITLE_MODEL,
       effort: 'low',
       text: titleRequest(source),
       sideCallInstructions: INSTRUCTIONS,
       signal,
-    });
+    };
+    const { text, end } = await readAnswer(model, call);
     const title = end.status === 'done' ? titleFrom(text) : undefined;
     // Saved without a title too, because a call that failed may have cost something.
     await store.saveTitleCall({
       chatId,
       title,
       model: TITLE_MODEL,
-      costUsd: end.totals?.costUsd,
+      costUsd: costOf(call, end),
     });
   }
 
