@@ -28,6 +28,9 @@ Then the same command without `--dry-run`.
 | `/etc/systemd/system/gengar-meaning.socket`, on at boot, with its socket in `/run/gengar-meaning` | yes, with that folder |
 | `/etc/systemd/system/gengar-meaning.service`, which the first connection to the socket starts | yes |
 | the line `GENGAR_MEANING_SOCKET` in `/etc/gengar/settings.env`, which names the socket to `gengar` | yes |
+| `/usr/local/sbin/gengar-backup`, the program of the [backup](#the-nightly-backup) | yes |
+| `/etc/systemd/system/gengar-backup@.service` and `gengar-backup.timer`, on at boot | yes |
+| `/var/lib/gengar-backups`, the backups | with `--delete-data` |
 | Packages `bubblewrap` and `socat`, when `bwrap` or `socat` is missing | no |
 | `/etc/apparmor.d/bwrap`, loaded at once, when the kernel restricts user namespaces and there is no such file | no |
 
@@ -122,6 +125,40 @@ sudo systemctl reset-failed gengar-meaning.service gengar-meaning.socket
 sudo systemctl start gengar-meaning.socket
 ```
 
+## The nightly backup
+
+Every night at 02:40, or at the next boot when the machine was off, the database `gengar` is saved in a file in `/var/lib/gengar-backups`: the chats with their files, the memories and the settings made on the page. The newest 14 are kept. `setup.sh` makes one more before it switches the release, and the newest 3 of those are kept. When that backup fails, `setup.sh` stops and switches nothing.
+
+- Each file is read back in full before it counts. A backup that fails deletes no older one.
+- It needs as much free disk as the database takes, and 1 GB more. With less it makes none and says so.
+- The files belong to root. Neither the server nor a command of the agent can list, read or delete one.
+- **They are on the same disk as the database**, so they do not help when the disk or the machine is lost.
+- **A deleted chat or memory is still in the backups made before**, for up to 14 nights, and in those of the setup until 3 newer ones are there.
+- They hold neither the API key and the logins, nor the agent's folder `/var/lib/gengar`, with its sessions and what its commands wrote.
+
+```
+systemctl list-timers gengar-backup.timer
+journalctl -u 'gengar-backup@*'
+sudo systemctl start gengar-backup@nightly.service
+```
+
+The first says when the next one is due, the second how the last ones ended, and the third makes one now. `/var/lib/gengar-backups/last-good` holds the time of the last good one, and `gengar` can read it.
+
+### Putting one back
+
+`restore.sh` without a name lists the backups. With a name it puts that one back, after you typed `restore`:
+
+```
+sudo deploy/praho/restore.sh
+sudo deploy/praho/restore.sh nightly-20260110T024000Z.dump
+```
+
+It fills a second database first. Only when that worked does it stop `gengar`, swap the names of the two in one step and start `gengar` again. When anything fails, the database in use is as it was. The one of before stays as `gengar_before_<time>`, and the last line says how to delete it.
+
+- The server brings the tables of an older backup up to date when it starts.
+- To go back to an older release, restore the backup that the setup made before it switched, with `--leave-stopped`, then run the `setup.sh` of the older commit, which starts the service. Without that option the newer release would start at once and change the restored tables, and the older one cannot run on those.
+- The agent's sessions are not in the backup. A chat that was deleted after the backup comes back without its session, so its next reply fails: clear the chat, and it goes on with a new one.
+
 ## Before the first run
 
 The dry run must list the user, the role and the database as new. The script stops when it finds another user or database with the name `gengar`.
@@ -134,7 +171,7 @@ A release takes about 520 MB, most of it the Agent SDK's program. Only what this
 
 ## Checks
 
-`bash deploy/praho/test-here.sh` runs on any machine without root, and in the CI job `check`. It checks the units of the code helper and of the meaning model and plays the steps of both scripts for them with stand-ins for the system's commands, in a temp folder: which changes they make and in what order, a run that stops after any change, a code helper or a socket that fails, a database without the right `vector`, and files of the model that are missing, wrong or not to be had. It has no real user, service, login file, database or download.
+`bash deploy/praho/test-here.sh` runs on any machine without root, and in the CI job `check`. It checks the units of the code helper, of the meaning model and of the backup, runs the program of the backup with stand-ins for the database and the disk, and plays the steps of both scripts for all three with stand-ins for the system's commands, in a temp folder: which changes they make and in what order, a run that stops after any change, a code helper or a socket that fails, a database without the right `vector`, and files of the model that are missing, wrong or not to be had. It has no real user, service, login file, database or download.
 
 `test-on-ci.sh` runs both scripts for real and refuses to run anywhere but on GitHub's machines, in the CI job `praho-setup`. Only there is it checked that:
 
@@ -149,7 +186,10 @@ A release takes about 520 MB, most of it the Agent SDK's program. Only what this
 - a program in the same unit reaches no name service, makes no pair of sockets and may use neither `io_uring`, nor the kernel's keyring, nor a system call outside the unit's list;
 - the model ends when nobody asks, the next request starts it again, and a second setup leaves a running one alone;
 - the running service has the setting of the socket, the tables of the memory are there under the `vector` 0.6.0 of Ubuntu's package, and a search by the model's numbers uses their index;
-- `undo.sh` leaves no process, unit, socket, file or setting of the model.
+- `undo.sh` leaves no process, unit, socket, file or setting of the model;
+- a backup is made inside its unit, and `gengar` can neither list, read nor delete it;
+- one that fails leaves the older ones and says that it failed;
+- `restore.sh` gives back every row of every table and the same tables and indexes, keeps the database of before, and changes nothing with a file that is no backup.
 
 The job prints how long the first answer took, the peaks of memory and tasks, the version of `vector`, and whether the processor has memory protection keys (`pku`). With them Node may make a system call that the unit refuses, so only a run on such a processor shows that the model answers there too.
 

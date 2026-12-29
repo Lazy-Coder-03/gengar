@@ -11,6 +11,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - Take a memory back with Undo on its line in the chat. What it had taken the place of is then remembered again (#390).
 - On a small phone with very large text, the notice of an archived chat gives up most of its room above the message box to the messages (#389).
 - A chat title or a command explanation that is cut off counts against the month's credit too, with the most it can have cost (#393).
+- The chats and memories are saved every night, and once more before each new version. The newest 14 nights are kept, and one can be put back (#396).
 
 ## 0.2.0 (2026-12-29)
 

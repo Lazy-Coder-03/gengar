@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly backup of Gengar's database
+
+[Timer]
+OnCalendar=*-*-* 02:40
+# After a night when the machine was off, it runs at the next boot.
+Persistent=true
+Unit=gengar-backup@nightly.service
+
+[Install]
+WantedBy=timers.target

@@ -1,4 +1,4 @@
-# Shared by setup.sh, undo.sh and code-helper.sh.
+# Shared by setup.sh, undo.sh, restore.sh and the files with the steps for each part.
 # shellcheck shell=bash disable=SC2034
 
 service_user=gengar
@@ -103,9 +103,19 @@ role_exists() {
   [[ $found == 1 ]]
 }
 
+# finish_database name: the last steps of a new database that still belongs to postgres.
+finish_database() {
+  ask_postgres "$1" 'create extension if not exists vector' ||
+    fail "the extension vector could not be added. Install the package postgresql-16-pgvector and start again"
+  ask_postgres postgres "revoke connect, temporary on database $1 from public"
+  ask_postgres postgres "alter database $1 owner to gengar"
+}
+
+# database_state name
 # Prints: gengar when the database is ready, unfinished when setup.sh made it and stopped before
 # handing it over, other when it is someone else's, or nothing when there is none.
 database_state() {
+  local name=$1
   ask_postgres postgres "
     select case
       when shobj_description(oid, 'pg_database') is distinct from '$database_mark' then 'other'
@@ -113,6 +123,6 @@ database_state() {
       when pg_get_userbyid(datdba) = 'postgres' then 'unfinished'
       else 'other'
     end
-    from pg_database where datname = 'gengar'" ||
+    from pg_database where datname = '$name'" ||
     fail "Postgres does not answer"
 }

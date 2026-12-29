@@ -12,6 +12,8 @@ source "$directory/common.sh"
 source "$directory/code-helper.sh"
 # shellcheck source=deploy/praho/meaning.sh
 source "$directory/meaning.sh"
+# shellcheck source=deploy/praho/backup.sh
+source "$directory/backup.sh"
 
 # Everything runs from main, called on the last line, so bash has read the whole script
 # before any project code runs and could change it.
@@ -42,6 +44,7 @@ done
 
 owner='' commit='' release='' previous_release='' new_unit='' new_helper_unit=''
 new_meaning_socket_unit='' new_meaning_unit='' new_model_list=''
+new_backup_program='' new_backup_unit='' new_backup_timer=''
 temporary_paths=()
 restart_needed=no helper_restart_needed=no meaning_restart_needed=no
 # Why the code helper is left out. Empty: it is set up.
@@ -105,18 +108,11 @@ set_up_role() {
   [[ $rights == f ]] || fail "the Postgres role gengar has special rights, which it must not have"
 }
 
-finish_database() {
-  ask_postgres gengar 'create extension if not exists vector' ||
-    fail "the extension vector could not be added. Install the package postgresql-16-pgvector and start again"
-  ask_postgres postgres 'revoke connect, temporary on database gengar from public'
-  ask_postgres postgres 'alter database gengar owner to gengar'
-}
-
 # The database belongs to postgres until it is ready. Handing it over is the last step, so
 # one that still belongs to postgres is unfinished.
 set_up_database() {
   local database
-  database=$(database_state)
+  database=$(database_state gengar)
   case $database in
     gengar) return ;;
     unfinished) ;;
@@ -127,7 +123,7 @@ set_up_database() {
     *) fail "there is another database named gengar already, which this script did not make" ;;
   esac
   change "add the vector extension to it and give it to the role gengar, which alone can connect" \
-    finish_database
+    finish_database gengar
 }
 
 install_sandbox_packages() {
@@ -214,6 +210,9 @@ read_commit() {
   new_helper_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-code.service")
   new_meaning_socket_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-meaning.socket")
   new_meaning_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-meaning.service")
+  new_backup_program=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-backup.sh")
+  new_backup_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-backup@.service")
+  new_backup_timer=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-backup.timer")
   new_model_list=$(as_owner git -C "$repository" show "$commit:deploy/praho/meaning-model-files.txt")
   if [[ -n $(as_owner git -C "$repository" status --porcelain) ]]; then
     echo "Note: uncommitted changes in $repository are not installed, only commit $commit."
@@ -266,6 +265,11 @@ set_up_release() {
   fi
   previous_release=$(readlink "$install_directory/current" 2>/dev/null || true)
   [[ $previous_release != "$release" ]] || return 0
+  # A new release can change the tables, and the one before it cannot run on them then. Without a
+  # release before there is nothing to save.
+  if [[ -n $previous_release ]]; then
+    change "back up the database before the release is switched" back_up_now setup
+  fi
   note_restart
   note_meaning_restart
   change "make $commit the release in use" use_release
@@ -354,11 +358,13 @@ main() {
   set_up_sandbox_packages
   set_up_sandbox_profile
   set_up_model_files
+  set_up_backup
   set_up_release
   set_up_settings
   set_up_unit
   set_up_meaning_units
   [[ $dry_run == yes ]] || check_node
+  start_backup_timer
   start_service
   report_changes
 }

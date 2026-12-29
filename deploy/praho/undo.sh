@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Removes what setup.sh installed, with the meaning model: its two units, its setting, the folder of its
 # socket and the folder of its files. To turn only the model off, stop and disable its two units, as
-# README.md says. The chats, the user and the agent's config and work folders stay unless
+# README.md says. The nightly backup ends too. The chats, their backups, the databases that restore.sh
+# set aside, the user and the agent's config and work folders stay unless
 # --delete-data is given. The API key file, the packages bubblewrap and socat, and the
 # AppArmor profile for bwrap stay even then. --code-helper removes the code helper alone. Its login
 # files and its file live-branches always stay.
@@ -14,6 +15,8 @@ source "$directory/common.sh"
 source "$directory/code-helper.sh"
 # shellcheck source=deploy/praho/meaning.sh
 source "$directory/meaning.sh"
+# shellcheck source=deploy/praho/backup.sh
+source "$directory/backup.sh"
 
 usage="Usage: sudo $0 [--delete-data | --code-helper] [--dry-run]"
 delete_data=no only_helper=no
@@ -30,18 +33,19 @@ if [[ $delete_data == yes && $only_helper == yes ]]; then
 fi
 
 undo_everything() {
-  local database='' role=no answer state leftover
+  local database='' role=no answer state leftover other_databases='' other
   if [[ $delete_data == yes ]]; then
     # Before anything is deleted, so a Postgres that is down stops this at once.
-    database=$(database_state)
+    database=$(database_state gengar)
     if role_exists; then role=yes; fi
+    other_databases=$(databases_of_restore)
     if [[ $database == other ]]; then
       fail "the database gengar was not made by setup.sh, so it is not deleted"
     fi
   fi
 
   if [[ $delete_data == yes && $dry_run == no ]]; then
-    echo "This deletes every saved chat for good. Type: delete all chats"
+    echo "This deletes every saved chat and every backup for good. Type: delete all chats"
     read -r answer
     [[ $answer == 'delete all chats' ]] || fail "nothing was changed"
   fi
@@ -50,6 +54,7 @@ undo_everything() {
   remove_helper
   # Before the releases, one of which it runs from.
   remove_meaning_model
+  remove_backup_units
   # A service waiting to be restarted is not active, and must be stopped too.
   state=$(systemctl show gengar --property ActiveState --value)
   if [[ $state != inactive && $state != failed ]]; then
@@ -73,6 +78,12 @@ undo_everything() {
     if [[ -n $database ]]; then
       change "delete the database gengar and every chat in it" runuser -u postgres -- dropdb gengar
     fi
+    for other in $other_databases; do
+      change "delete the database $other, set aside or left by restore.sh" runuser -u postgres -- dropdb "$other"
+    done
+    if [[ -d $backups_directory ]]; then
+      change "delete $backups_directory with every backup" rm --recursive "$backups_directory"
+    fi
     if [[ $role == yes ]]; then
       change "delete the Postgres role gengar" runuser -u postgres -- dropuser gengar
     fi
@@ -84,10 +95,11 @@ undo_everything() {
       change "delete the Linux user $service_user" userdel "$service_user"
     fi
   else
-    echo "Kept: the database gengar, $state_directory with the agent's config folder and the agent's work folder, and the user $service_user. --delete-data deletes them."
+    echo "Kept: the database gengar, its backups in $backups_directory, $state_directory with the agent's config folder and the agent's work folder, and the user $service_user. --delete-data deletes them."
   fi
 
-  for leftover in "$settings_directory"/.settings.* "$(dirname "$sandbox_profile")"/.bwrap.*; do
+  for leftover in "$settings_directory"/.settings.* "$(dirname "$sandbox_profile")"/.bwrap.* \
+    "$(dirname "$backup_program")"/.gengar-backup.*; do
     [[ ! -e $leftover ]] || change "delete $leftover, left by a run that stopped" rm "$leftover"
   done
 
