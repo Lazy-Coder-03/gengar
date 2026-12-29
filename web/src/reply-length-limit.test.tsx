@@ -118,7 +118,7 @@ test('just under and just over the limit for words without marks', () => {
 
 test('letters of any script, their signs and digits are no marks', () => {
   vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
-  const text = repeated('বাগানে ৩টি गाजर é 12\t', 20_000);
+  const text = repeated('বাগানে ৩টি गाजर é 12 ', 20_000);
   expectParsed(renderReply(text), [text]);
 });
 
@@ -172,6 +172,33 @@ test.each([
   ['closing brackets', ']'.repeat(3500)],
   ['closing brackets with marks', repeated(']*!`', 4000)],
 ])('a short text made to be slow is plain text: %s', (_, text) => {
+  expectNeverParsed(renderReply(text), text);
+});
+
+test.each([
+  ['a ', 6800],
+  ['Water the leeks early, and the mint. ', 25_000],
+  ['a ', 99_000],
+  ['water the leeks early ', 99_000],
+])('an open bracket before many words is plain text: %j, %i', (unit, length) => {
+  for (const bracket of ['[', '![', '*[']) {
+    const text = `${bracket}${repeated(unit, length)}`;
+    expectNeverParsed(renderReply(text), text);
+  }
+});
+
+test('an open bracket counts the words up to the next blank line', () => {
+  const part = `See [the plan] first. ${repeated('Water the leeks early ', 6000)}`.trim();
+  const text = Array<string>(5).fill(part).join('\n\n');
+  expectParsed(renderReply(text), Array<string>(5).fill(part));
+  // In a list the parts are one piece, and still blocks of their own.
+  const list = Array<string>(5).fill(`- ${part}`).join('\n\n');
+  vi.mocked(Markdown).mockClear();
+  expectParsed(renderReply(list), [list]);
+});
+
+test('tabs are marks', () => {
+  const text = `[${repeated('a\t', 6000)}`;
   expectNeverParsed(renderReply(text), text);
 });
 

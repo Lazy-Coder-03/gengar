@@ -171,20 +171,32 @@ export function formattingWork(text: string): FormattingWork {
   return { parsing, withTables: parsing + cells * workOfOneCell };
 }
 
-// Each mark can make the parser look through the whole text again, and words alone never do. Fenced
-// code at the start takes little time, but it makes the text after it slower to parse.
+// Each mark can make the parser look through the whole text again, and so do words after an open
+// bracket. Fenced code at the start takes little time, but it makes the text after it slower to parse.
 function workOf(texts: string[]): number {
   let work = 0;
   for (const text of texts) {
     const rest = text.slice(openingCodeLength(text));
     work += marksIn(rest) * text.length + rest.length * workOfOneCharacter + workOfOnePiece;
+    work += workOfBrackets(rest);
   }
   return work;
 }
 
-/** Counts what is no letter, digit or blank. A line end counts, since lists and headings need it. */
+/** Counts what is no letter, digit or space. Line ends count, and so do tabs, which take as long. */
 function marksIn(text: string): number {
-  return text.length - text.replace(/[^\p{L}\p{M}\p{N} \t]/gu, '').length;
+  return text.length - text.replace(/[^\p{L}\p{M}\p{N} ]/gu, '').length;
+}
+
+/** The parser's time grows with the square of the words from an open bracket to the next blank line. */
+function workOfBrackets(text: string): number {
+  let work = 0;
+  for (const block of text.split(/\n[ \t]*\n/)) {
+    const bracket = block.indexOf('[');
+    if (bracket === -1) continue;
+    work += block.slice(bracket).replace(/[^ ]/g, '').length ** 2;
+  }
+  return work;
 }
 
 /** Never less than the tables in it have. The line under a header has a mark between two columns. */

@@ -77,6 +77,7 @@ for (const { name, text } of [
   },
   { name: '20,000 characters of open emphasis', text: repeated('*a_', 20_000) },
   { name: '5,900 closing brackets', text: ']'.repeat(5900) },
+  { name: '99,000 characters of words after a bracket', text: `[${repeated('a ', 99_000)}` },
   {
     name: '40,000 characters in pieces of nested images',
     text: Array<string>(41).fill(nestedImages(990)).join('\n\n'),
