@@ -2081,7 +2081,7 @@ databaseTest('a chat is deleted while it replies, and its open stream ends', asy
 });
 
 const OLDER_VERSIONS_NOTE =
-  'Some older versions are not listed. They are deleted with the memory that replaced them, and stay when it is kept.';
+  'An older version that is not listed is deleted with the memory that replaced it, and stays when that one is kept.';
 const CHANGED = 'The memories of this chat have changed';
 
 /** A chat with a message, and a reply that runs until something stops it. */

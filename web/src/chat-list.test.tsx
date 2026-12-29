@@ -684,7 +684,7 @@ function LiveList({ api, ...props }: LiveProps) {
                 setMenu(undefined);
                 loaded.markDeleted(chosen.id);
               });
-              tellDeleted(showedRing);
+              tellDeleted('Chat deleted, 1 memory kept', showedRing);
             },
           });
         },
@@ -1280,10 +1280,10 @@ async function deleteFrom(name: string, how = 'Delete it') {
   await press(screen.getByRole('button', { name: how }));
 }
 
-test('the list says Chat deleted', async () => {
+test('the list says the words of a delete', async () => {
   await renderLive();
   await deleteFrom('Fix the gate');
-  expect(said()).toBe('Chat deleted');
+  expect(said()).toBe('Chat deleted, 1 memory kept');
   waitForUndo();
   // It is not read out again as the next menu closes.
   await press(menuOf('A soup for six'));

@@ -1,7 +1,6 @@
 import { type MouseEvent, memo, type ReactNode, useEffect, useId, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { AlwaysAllowedCommands } from './always-allowed-commands.tsx';
-import { DELETED_HERE } from './archived-notice.ts';
 import {
   focusAfterDeletedRow,
   ignoreHeldEnter,
@@ -22,8 +21,8 @@ const WIDE = '(min-width: 900px)';
 // What the list that a menu was opened in does for it.
 export type RowMenuActs = {
   moveChat(chatId: string, act: Act): void;
-  // Says that the row's chat was deleted, and moves the focus on from the row.
-  tellDeleted(showedRing: boolean): void;
+  // Says the words about the deleted chat of the row, and moves the focus on from the row.
+  tellDeleted(words: string, showedRing: boolean): void;
 };
 
 export type ChatListProps = {
@@ -93,8 +92,8 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
     say('');
     props.onOpenMenu(chat, opener, {
       moveChat,
-      tellDeleted(showedRing) {
-        say(DELETED_HERE);
+      tellDeleted(words, showedRing) {
+        say(words);
         if (listRef.current) focusAfterDeletedRow(listRef.current, chat, showedRing);
       },
     });

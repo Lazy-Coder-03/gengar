@@ -83,7 +83,7 @@ const NOT_A_CONFIRMATION =
   'A delete takes no body or { deletedMemoryIds, keptMemoryIds }: two lists of at most 10,000 memory ids each, as strings';
 
 const OLDER_VERSIONS_NOTE =
-  'Some older versions are not listed. They are deleted with the memory that replaced them, and stay when it is kept.';
+  'An older version that is not listed is deleted with the memory that replaced it, and stays when that one is kept.';
 
 const pinSchema = {
   type: 'object',

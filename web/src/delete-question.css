@@ -93,12 +93,50 @@
   overflow-wrap: anywhere;
 }
 
+.delete-question-memories {
+  padding: var(--space-16);
+}
+
+.delete-question-memories p {
+  margin: 0;
+}
+
+.delete-question-memories > .quiet-button {
+  margin-top: var(--space-8);
+}
+
+.delete-question-looking {
+  color: var(--color-text-muted);
+}
+
+.delete-question-skeleton {
+  width: 80%;
+  height: 1rem;
+  margin-top: var(--space-8);
+}
+
+.delete-question-skeleton + .delete-question-skeleton {
+  width: 60%;
+}
+
 /* As far apart as the row allows. When large text leaves no room for both, Delete drops below. */
 .delete-question-buttons {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-12);
+}
+
+/* The list or its absence moves the buttons. Delete looks where it stands when a movement ends, so
+   this one, which nobody sees, starts its wait at the new place, with reduced motion too. */
+.delete-question-buttons[data-memories="read"] {
+  animation: delete-question-buttons-placed 1ms;
+}
+
+@keyframes delete-question-buttons-placed {
+  from {
+    opacity: 1;
+  }
 }
 
 /* The border shows only with forced colours, which take the fill away. */
@@ -169,8 +207,10 @@
   transition: background-color var(--motion-instant);
 }
 
-/* Room for two lines, so that the buttons stand still when a sentence of that length comes. */
+/* Room for two lines, so that the buttons stand still when a sentence of that length comes. The words
+   for a screen reader alone are placed in it, or they would make the whole question scroll. */
 .delete-question-failure {
+  position: relative;
   min-height: max(44px, 3rem);
   margin-top: var(--space-8);
 }
@@ -214,6 +254,11 @@
   border-top: 1px solid var(--color-line);
 }
 
+/* Else it ends below the words, which would then scroll for nothing. */
+.delete-question-failure > .visually-hidden {
+  top: 0;
+}
+
 /* No room is kept for a failure, and a long one leaves some to what scrolls. */
 .delete-question:has(.delete-question-top:not(:last-child)) .delete-question-failure {
   min-height: 0;
@@ -223,4 +268,9 @@
 
 .delete-question:has(.delete-question-top:not(:last-child)) .delete-question-failure:empty {
   margin-top: 0;
+}
+
+/* The line stands over a list alone, and keeps its room. */
+.delete-question:has(.delete-question-top + .delete-question-memories) .delete-question-bottom {
+  border-top-color: transparent;
 }

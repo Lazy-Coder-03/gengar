@@ -7,6 +7,8 @@ import { FIRST_CHOICE } from './model-choice.ts';
 import type {
   Answer,
   Api,
+  ChatMemory,
+  ChatMemoryLists,
   ChatMessage,
   ChatSummary,
   Choice,
@@ -3184,6 +3186,7 @@ test('a chat that turns out gone moves the focus of nothing but its menu button'
 
 const REPLY_STOPS = 'The reply that is running is stopped first.';
 const TEXT_GOES = 'The text you have not sent goes too.';
+const NOTHING_TO_DECIDE = { deletedMemoryIds: [], keptMemoryIds: [] };
 
 function questionDialog() {
   return document.querySelector<HTMLDialogElement>('.delete-question[open]');
@@ -3306,7 +3309,7 @@ test('a double tap on Delete sends one request, and a press before 800 ms none',
   await settle();
   await wait(850);
   await press(button);
-  expect(api.deleteChat.mock.calls).toEqual([['1']]);
+  expect(api.deleteChat.mock.calls).toEqual([['1', NOTHING_TO_DECIDE]]);
 });
 
 test('the question tells of a running reply and of an unsent text', async () => {
@@ -3390,7 +3393,7 @@ test('deleted from the bar, the page shows the new chat', async () => {
   await wait(250);
   expect(column().queryByRole('link', { name: /Repot the fern/ })).toBeNull();
   expect(column().getByRole('link', { name: /Build a kite/ })).toBeDefined();
-  expect(api.deleteChat.mock.calls).toEqual([['1']]);
+  expect(api.deleteChat.mock.calls).toEqual([['1', NOTHING_TO_DECIDE]]);
 
   // The chat's own entry became the new chat's, so Back leads to what was open before it.
   expect(push).not.toHaveBeenCalled();
@@ -3572,7 +3575,7 @@ test.each([
   // The question still names its own chat, and its Delete is for that one.
   expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
   await pressDeleteInQuestion();
-  expect(api.deleteChat.mock.calls).toEqual([['1']]);
+  expect(api.deleteChat.mock.calls).toEqual([['1', NOTHING_TO_DECIDE]]);
   await answer(given);
 
   expect(questionDialog()).toBeNull();
@@ -3729,7 +3732,7 @@ test('no second question opens over the first', async () => {
   await waitForButton();
   expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Repot the fern”?');
   await pressDeleteInQuestion();
-  expect(api.deleteChat.mock.calls).toEqual([['1']]);
+  expect(api.deleteChat.mock.calls).toEqual([['1', NOTHING_TO_DECIDE]]);
 });
 
 test('a message to the deleted chat whose answer was lost leaves no text behind', async () => {
@@ -3883,6 +3886,337 @@ test('a made chat deleted from the bar leaves the text of the new chat untied', 
     text: 'Plan a picnic',
   });
   expect(statusLine()).toBe('Chat deleted');
+});
+
+// The memories in the delete question
+
+const LOOKING = 'Looking for the memories of this chat';
+const NOT_LOADED = 'The memories of this chat did not load, so it cannot be deleted yet.';
+const LIST_CHANGED =
+  'Not deleted: the memories of this chat have changed. Look at the list, then press Delete again.';
+
+function memory(id: string, text: string): ChatMemory {
+  return { id, text, kind: 'preference', isPinned: false, isReplaced: false, createdAt };
+}
+
+const NOTE =
+  'An older version that is not listed is deleted with the memory that replaced it, and stays when that one is kept.';
+const walnuts = memory('11', 'Is allergic to walnuts');
+const tea = memory('12', 'Drinks tea without milk');
+const rowing = memory('13', 'Goes rowing on Tuesdays');
+const welsh = { ...memory('19', 'Speaks Welsh'), reason: 'It also came up in another chat.' };
+
+function memoriesOf(
+  deleted: ChatMemory[],
+  staying: ChatMemoryLists['staying'] = [],
+): ChatMemoryLists {
+  return { deleted, staying, olderVersionsNote: NOTE };
+}
+
+/** The server refuses, because the memories are these now. */
+function changedTo(lists: ChatMemoryLists): Answer<never> {
+  const sentence = 'The memories of this chat have changed';
+  const body = { error: sentence, ...lists };
+  return { ok: false, failure: { kind: 'refused', status: 409, sentence, body } };
+}
+
+function inQuestion(name: string) {
+  return question().getByRole('button', { name });
+}
+
+function questionHeadings() {
+  const headings = question().queryAllByRole('heading', { level: 3 });
+  return headings.map((heading) => heading.textContent);
+}
+
+/** The words over and in each row, and its button. */
+function memoryRows() {
+  const rows = question().queryAllByRole('listitem');
+  return rows.map((row) =>
+    Array.from(row.querySelectorAll('p, button'), (part) => part.textContent),
+  );
+}
+
+/** Every word of the question's own status and alert from now on. */
+function followQuestion() {
+  const heard: [string, string][] = [];
+  for (const role of ['status', 'alert']) {
+    const line = question().getByRole(role);
+    const observer = new MutationObserver(() => {
+      const words = line.textContent ?? '';
+      if (words !== '' && heard.at(-1)?.[1] !== words) heard.push([role, words]);
+    });
+    observer.observe(line, { childList: true, characterData: true, subtree: true });
+  }
+  return heard;
+}
+
+/** The question of the open chat, once its memories stand in it. */
+async function askWithMemories(lists: ChatMemoryLists) {
+  api.readChatMemories.mockResolvedValue(ok(lists));
+  await openPage('/chats/1');
+  await askToDelete();
+}
+
+test('the list is told once, and the focus stays on the safe button', async () => {
+  const answer = holdNext(api.readChatMemories);
+  await openPage('/chats/1');
+  const menu = await openMenu();
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  const heard = followQuestion();
+  const pageHeard = followStatusLine();
+  const keep = inQuestion('Keep');
+  expect(document.activeElement).toBe(keep);
+  expect(isToldInQuestion('This cannot be undone.')).toBe(true);
+  expect(question().queryByText(LOOKING, { selector: '.delete-question-looking' })).toBeNull();
+  await wait(900);
+  expect(question().getByText(LOOKING, { selector: '.delete-question-looking' })).toBeDefined();
+  await press(inQuestion('Delete'));
+  expect(api.deleteChat).not.toHaveBeenCalled();
+
+  await answer(ok(memoriesOf([walnuts, tea], [welsh])));
+  expect(questionHeadings()).toEqual(['2 memories go', '1 memory stays']);
+  // The safe button keeps the focus and tells itself from the rows.
+  expect(inQuestion('Keep chat')).toBe(keep);
+  expect(document.activeElement).toBe(keep);
+  await press(inQuestion('Keep Drinks tea without milk'));
+  expect(questionHeadings()[0]).toBe('1 memory goes, 1 kept');
+  expect(heard).toEqual([
+    ['status', LOOKING],
+    ['status', '2 memories go. You can keep each of them'],
+  ]);
+  expect(pageHeard).toEqual([]);
+
+  // Its 800 ms start when the list stands.
+  await press(inQuestion('Delete'));
+  expect(api.deleteChat).not.toHaveBeenCalled();
+  await pressDeleteInQuestion();
+  expect(api.deleteChat.mock.calls).toEqual([
+    ['1', { deletedMemoryIds: ['11'], keptMemoryIds: ['12'] }],
+  ]);
+});
+
+test('no memories: the question is as short as ever', async () => {
+  await askWithMemories(memoriesOf([]));
+  await wait(400);
+  expect(questionHeadings()).toEqual([]);
+  expect(question().getByRole('status').textContent).toBe('');
+  expect(questionDialog()?.querySelector('.delete-question-top:last-child')).not.toBeNull();
+  expect(inQuestion('Keep')).toBeDefined();
+});
+
+test('only memories that stay: No memory goes', async () => {
+  await askWithMemories(memoriesOf([], [welsh]));
+  expect(questionHeadings()).toEqual(['No memory goes', '1 memory stays']);
+  expect(memoryRows()).toEqual([['Speaks Welsh', 'It also came up in another chat.']]);
+  expect(question().getByRole('status').textContent).toBe('No memory goes');
+  await pressDeleteInQuestion();
+  expect(api.deleteChat.mock.calls).toEqual([['1', NOTHING_TO_DECIDE]]);
+});
+
+test('everything kept: the chat goes alone', async () => {
+  await askWithMemories(memoriesOf([walnuts, tea]));
+  await press(inQuestion('Keep Is allergic to walnuts'));
+  await press(inQuestion('Keep Drinks tea without milk'));
+  expect(questionHeadings()).toEqual(['No memory goes, 2 kept']);
+  await pressDeleteInQuestion();
+  expect(api.deleteChat.mock.calls).toEqual([
+    ['1', { deletedMemoryIds: [], keptMemoryIds: ['11', '12'] }],
+  ]);
+  expect(questionDialog()).toBeNull();
+  await settle();
+  expect(statusLine()).toBe('Chat deleted, 2 memories kept');
+});
+
+test.each<[string, () => void]>([
+  ['Close', () => fireEvent.click(inQuestion('Close'))],
+  ['a press beside it', () => fireEvent.click(questionDialog() as Element, { clientX: -9 })],
+])('a chat already gone leaves the question until it is closed: %s', async (_name, close) => {
+  await askWithMemories(memoriesOf([walnuts, tea]));
+  await press(inQuestion('Keep Drinks tea without milk'));
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  serverWithout('1');
+  await answer(missing);
+  expect(question().getByRole('alert').textContent).toBe(
+    'This chat was already deleted. A memory you kept may be gone with it.',
+  );
+  expect(questionHeadings()).toEqual(['1 memory you wanted to keep']);
+  await wait(900);
+  expect(inQuestion('Delete').getAttribute('aria-disabled')).toBe('true');
+  await press(inQuestion('Delete'));
+  expect(api.deleteChat).toHaveBeenCalledTimes(1);
+  close();
+  await settle();
+  expect(questionDialog()).toBeNull();
+  expect(document.location.pathname).toBe('/');
+  expect(statusLine()).toBe('Chat deleted');
+});
+
+test('memories that did not load are read again, and until then nothing is deleted', async () => {
+  api.readChatMemories.mockResolvedValueOnce(noConnection);
+  await openPage('/chats/1');
+  await askToDelete();
+  expect(question().getByRole('alert').textContent).toBe(NOT_LOADED);
+  await pressDeleteInQuestion();
+  expect(api.deleteChat).not.toHaveBeenCalled();
+
+  const answer = holdNext(api.readChatMemories);
+  await press(inQuestion('Try again'));
+  expect(question().getByRole('alert').textContent).toBe('');
+  expect(question().queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(document.activeElement).toBe(inQuestion('Keep'));
+  await answer(ok(memoriesOf([walnuts])));
+  expect(questionHeadings()).toEqual(['1 memory goes']);
+  expect(document.activeElement).toBe(inQuestion('Keep chat'));
+});
+
+test('a chat that is gone when its memories are read ends as deleted', async () => {
+  const answer = holdNext(api.readChatMemories);
+  await openPage('/chats/1');
+  await askToDelete();
+  serverWithout('1');
+  await answer(missing);
+  await settle();
+  expect(questionDialog()).toBeNull();
+  expect(document.location.pathname).toBe('/');
+  expect(statusLine()).toBe('Chat deleted');
+  expect(api.deleteChat).not.toHaveBeenCalled();
+});
+
+test('an ended login found by the memories reloads the page, which says nothing else', async () => {
+  const answer = holdNext(api.readChatMemories);
+  await openPage('/chats/1');
+  await askToDelete();
+  await answer(loginEnded);
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(question().getByRole('alert').textContent).toBe('');
+  expect(question().queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(inQuestion('Delete').getAttribute('aria-disabled')).toBe('true');
+});
+
+test('while it deletes no Keep counts, and a lost answer sends the same choices again', async () => {
+  await askWithMemories(memoriesOf([walnuts, tea]));
+  await press(inQuestion('Keep Drinks tea without milk'));
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  expect(inQuestion('Deleting')).toBeDefined();
+  const kept = inQuestion('Kept Drinks tea without milk');
+  await press(kept);
+  await press(inQuestion('Keep Is allergic to walnuts'));
+  await press(inQuestion('Keep chat'));
+  // A finger that goes down now and comes up after the failure would give a kept memory away.
+  fireEvent.pointerDown(kept);
+  await answer(noConnection);
+  fireEvent.click(kept, { detail: 1 });
+  expect(questionHeadings()).toEqual(['1 memory goes, 1 kept']);
+  expect(question().getByRole('alert').textContent).toBe(
+    'The server’s answer did not come. The chat may already be deleted. Press Delete to try again with the same choices, or close and ask again to change them.',
+  );
+  expect(inQuestion('Close')).toBeDefined();
+
+  await press(inQuestion('Keep Is allergic to walnuts'));
+  expect(inQuestion('Keep Is allergic to walnuts').getAttribute('aria-disabled')).toBe('true');
+  await pressDeleteInQuestion();
+  const decision = { deletedMemoryIds: ['11'], keptMemoryIds: ['12'] };
+  expect(api.deleteChat.mock.calls).toEqual([
+    ['1', decision],
+    ['1', decision],
+  ]);
+  expect(api.readChatMemories).toHaveBeenCalledTimes(1);
+});
+
+test('a changed list stands in place of the old one, and Delete keeps the focus and waits', async () => {
+  const scrolledTo: (string | null)[] = [];
+  HTMLElement.prototype.scrollIntoView = function note() {
+    scrolledTo.push(this.textContent);
+  };
+  await askWithMemories(memoriesOf([walnuts, tea]));
+  await press(inQuestion('Keep Drinks tea without milk'));
+  const answer = holdDelete();
+  await wait(850);
+  inQuestion('Delete').focus();
+  await press(inQuestion('Delete'));
+  const heard = followQuestion();
+  scrolledTo.length = 0;
+  await answer(changedTo(memoriesOf([rowing, walnuts, tea])));
+  expect(questionHeadings()).toEqual(['2 memories go, 1 kept']);
+  expect(memoryRows()).toEqual([
+    ['New in this list', 'Goes rowing on Tuesdays', 'Keep'],
+    ['Is allergic to walnuts', 'Keep'],
+    ['Drinks tea without milk', 'Kept'],
+  ]);
+  expect(scrolledTo).toEqual([expect.stringContaining('Goes rowing on Tuesdays')]);
+  expect(heard).toEqual([['alert', `${LIST_CHANGED}2 memories go, 1 kept.`]]);
+  expect(document.activeElement).toBe(inQuestion('Delete'));
+
+  // No press counts for a moment, also not one on Keep chat.
+  await press(inQuestion('Kept Drinks tea without milk'));
+  await press(inQuestion('Keep chat'));
+  await press(inQuestion('Delete'));
+  expect(questionHeadings()).toEqual(['2 memories go, 1 kept']);
+  await waitForButton();
+  await press(inQuestion('Keep Goes rowing on Tuesdays'));
+  await press(inQuestion('Delete'));
+  expect(api.deleteChat).toHaveBeenCalledTimes(1);
+  // The alert is not said again for a press on Keep.
+  expect(heard).toHaveLength(1);
+  await pressDeleteInQuestion();
+  expect(api.deleteChat.mock.lastCall).toEqual([
+    '1',
+    { deletedMemoryIds: ['11'], keptMemoryIds: ['13', '12'] },
+  ]);
+});
+
+test('the first memory of a chat that comes with a refusal is scrolled to', async () => {
+  await askWithMemories(memoriesOf([]));
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
+  await answer(changedTo(memoriesOf([walnuts])));
+  expect(memoryRows()).toEqual([['New in this list', 'Is allergic to walnuts', 'Keep']]);
+  expect(scrolled.mock.contexts).toEqual([question().getByRole('listitem')]);
+});
+
+test('closed, the choices are dropped and the memories are read again', async () => {
+  await askWithMemories(memoriesOf([walnuts, tea]));
+  await press(inQuestion('Keep Drinks tea without milk'));
+  // A slip beside the question loses no choice.
+  fireEvent.click(questionDialog() as HTMLElement, { clientX: -9, clientY: -9 });
+  expect(questionHeadings()).toEqual(['1 memory goes, 1 kept']);
+  await press(inQuestion('Keep chat'));
+  expect(questionDialog()).toBeNull();
+  await waitForButton();
+  await askToDelete();
+  expect(questionHeadings()).toEqual(['2 memories go']);
+  expect(api.readChatMemories.mock.calls).toEqual([['1'], ['1']]);
+  expect(api.deleteChat).not.toHaveBeenCalled();
+});
+
+test('an answer after closing stands in no other question', async () => {
+  const answerFern = holdNext(api.readChatMemories);
+  await openPage('/chats/1');
+  await askToDelete();
+  await press(inQuestion('Keep'));
+  await waitForButton();
+  const answerKite = holdNext(api.readChatMemories);
+  await goTo('/chats/2');
+  await askToDelete();
+  await answerFern(ok(memoriesOf([walnuts])));
+  expect(questionDialog()?.getAttribute('aria-label')).toBe('Delete “Build a kite”?');
+  expect(questionHeadings()).toEqual([]);
+  await pressDeleteInQuestion();
+  expect(api.deleteChat).not.toHaveBeenCalled();
+  await answerKite(ok(memoriesOf([tea])));
+  expect(memoryRows()).toEqual([['Drinks tea without milk', 'Keep']]);
+});
+
+test('archiving asks for no memories', async () => {
+  await openPage('/chats/1');
+  await archiveFromBar();
+  await press(undoButton());
+  expect(api.archiveChat).toHaveBeenCalledTimes(1);
+  expect(api.readChatMemories).not.toHaveBeenCalled();
 });
 
 // Deleted from a row of the chat list
@@ -4040,7 +4374,7 @@ test('a row deletes its own chat once and leaves the open one', async () => {
   await settle();
   await answer(ok(undefined));
   await wait(250);
-  expect(api.deleteChat.mock.calls).toEqual([['2']]);
+  expect(api.deleteChat.mock.calls).toEqual([['2', NOTHING_TO_DECIDE]]);
   expect(column().queryByRole('link', { name: /Build a kite/ })).toBeNull();
   expect(document.location.pathname).toBe('/chats/1');
   expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
@@ -4056,6 +4390,18 @@ test("deleted from the drawer, only the drawer's list says so", async () => {
   expect(heard).toEqual([['drawer', 'Chat deleted', false]]);
   expect(drawerIsOpen()).toBe(true);
   expect(document.activeElement).toBe(rowMenu(drawer, 'Repot the fern'));
+});
+
+test('the list tells how many memories a delete from its row kept', async () => {
+  api.readChatMemories.mockResolvedValue(ok(memoriesOf([walnuts, tea])));
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  await actFromRow(drawer, 'Build a kite', 'Delete');
+  await press(inQuestion('Keep Drinks tea without milk'));
+  const heard = followLines();
+  await pressDeleteInQuestion();
+  await wait(250);
+  expect(heard).toEqual([['drawer', 'Chat deleted, 1 memory kept', false]]);
 });
 
 test('deleted from the column, only the column says so', async () => {
@@ -4221,7 +4567,7 @@ test.each(
   await wait(250);
   expect(heard).toEqual([['page', 'Chat deleted', false]]);
   expect(screen.queryByRole('link', { name: new RegExp(row), hidden: true })).toBeNull();
-  expect(api.deleteChat.mock.calls).toEqual([[id]]);
+  expect(api.deleteChat.mock.calls).toEqual([[id, NOTHING_TO_DECIDE]]);
   const isBack = name.startsWith('Back');
   if (isBack) expect(document.location.pathname).toBe('/chats/2');
   else expect(document.location.pathname).toBe(isFromArchive ? '/chats/1' : '/');

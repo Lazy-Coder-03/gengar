@@ -39,6 +39,7 @@ afterEach(() => {
 
 type PageProps = {
   canClose?: boolean;
+  closesBeside?: boolean;
   hasOpener?: boolean;
   staysOpen?: boolean;
   isQuestion?: boolean;
@@ -47,6 +48,7 @@ type PageProps = {
 // The dialog is taken away as it closes when `isTakenAway` is set, and else stays in the page.
 function Page({
   canClose,
+  closesBeside,
   hasOpener = true,
   staysOpen = false,
   isQuestion = true,
@@ -72,6 +74,7 @@ function Page({
       {(open || !isTakenAway) && (
         <ChatDialog
           open={open}
+          closesBeside={closesBeside}
           label="Kite plans"
           role={isQuestion ? 'alertdialog' : undefined}
           describedBy="what-goes"
@@ -222,6 +225,14 @@ test('Escape and the scrim close it', () => {
   expect(dialog().open).toBe(false);
   pass(400);
   expect(onClose).toHaveBeenCalledTimes(2);
+});
+
+test('where a press beside it closes nothing, Escape still does', () => {
+  openDialogAndWait({ closesBeside: false });
+  fireEvent.click(dialog());
+  expect(onClose).not.toHaveBeenCalled();
+  askToClose();
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test.each([
