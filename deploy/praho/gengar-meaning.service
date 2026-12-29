@@ -16,9 +16,9 @@ Restart=no
 TimeoutStopSec=30
 
 # The revision is that of meaning-model-files.txt.
-Environment=GENGAR_MEANING_MODEL_DIRECTORY=/usr/local/share/gengar-meaning-model/761b726dd34fb83930e26aab4e9ac3899aa1fa78
+Environment=GENGAR_MEANING_MODEL_DIRECTORY=/usr/local/share/gengar-meaning-model/ffd733c5a6bf7176ac423d683da51a1fae3462a8
 
-# It was measured at up to 716 MiB.
+# It was measured at up to 375 MiB.
 MemoryMax=1G
 MemorySwapMax=0
 TasksMax=32
