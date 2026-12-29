@@ -53,7 +53,7 @@ type HistoryMemory = ChatMemory & {
   isFromHere: boolean;
   isFromElsewhere: boolean;
   /** It came from a fact, or the owner kept it when another chat was deleted. */
-  staysWithoutSource: boolean;
+  isFactOrKept: boolean;
 };
 
 /** A memory that is not named in its list stands behind the one there that replaced it. */
@@ -157,7 +157,7 @@ async function readHistory(database: Pool | PoolClient, chatId: string): Promise
        exists (
          select from memory_events
          where memory_id = memories.id and action in ('from_fact', 'kept')
-       ) as "staysWithoutSource"
+       ) as "isFactOrKept"
      from memories
      where id in (select id from history)
      order by is_pinned desc, created_at desc, id desc`,
@@ -167,7 +167,7 @@ async function readHistory(database: Pool | PoolClient, chatId: string): Promise
 }
 
 function isOnlyFromHere(memory: HistoryMemory): boolean {
-  return memory.isFromHere && !memory.isFromElsewhere && !memory.staysWithoutSource;
+  return memory.isFromHere && !memory.isFromElsewhere && !memory.isFactOrKept;
 }
 
 /** Each memory comes after the one that replaced it, and is visited once however long the chain. */
@@ -183,7 +183,7 @@ function replacementsFirst(history: HistoryMemory[]): HistoryMemory[] {
       chain.push(next);
       next = next.replacedBy === null ? undefined : byId.get(next.replacedBy);
     }
-    for (const link of chain.reverse()) ordered.push(link);
+    for (const step of chain.reverse()) ordered.push(step);
   }
   return ordered;
 }
@@ -225,7 +225,8 @@ function asChatMemory(memory: HistoryMemory): ChatMemory {
   return { id, text, kind, isPinned, isReplaced, createdAt };
 }
 
-function refuseUnconfirmed(
+/** Throws unless `confirmed` decides exactly once on each memory in `deleted`. */
+export function refuseUnconfirmed(
   chatId: string,
   lists: ChatMemories,
   confirmed: ConfirmedMemories | undefined,

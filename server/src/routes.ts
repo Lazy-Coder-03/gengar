@@ -8,6 +8,12 @@ import {
   type Explanations,
 } from './explanations.ts';
 import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
+import type { Memories, Refusal } from './memory.ts';
+import {
+  type ChatMemories,
+  ChatMemoriesChangedError,
+  ChatMemoriesUnconfirmedError,
+} from './memory-delete.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import type { SessionFiles } from './session-files.ts';
@@ -57,6 +63,36 @@ const actSchema = {
   properties: { lastMessageId: { type: 'string', pattern: '^[0-9]{1,18}$' } },
 };
 type ActBody = { lastMessageId?: string } | null | undefined;
+
+const memoryIdsSchema = {
+  type: 'array',
+  maxItems: 10_000,
+  items: { type: 'string', pattern: '^[0-9]{1,18}$' },
+};
+
+// `null` is a request without a body, which confirms nothing.
+const confirmationSchema = {
+  type: ['object', 'null'],
+  required: ['deletedMemoryIds', 'keptMemoryIds'],
+  additionalProperties: false,
+  properties: { deletedMemoryIds: memoryIdsSchema, keptMemoryIds: memoryIdsSchema },
+};
+type ConfirmationBody = { deletedMemoryIds: string[]; keptMemoryIds: string[] } | null | undefined;
+
+const NOT_A_CONFIRMATION =
+  'A delete takes no body or { deletedMemoryIds, keptMemoryIds }: two lists of at most 10,000 memory ids each, as strings';
+
+const OLDER_VERSIONS_NOTE =
+  'Older versions of a memory are not listed. They are deleted with it, and stay when it is kept.';
+
+const pinSchema = {
+  type: 'object',
+  required: ['isPinned'],
+  additionalProperties: false,
+  properties: { isPinned: { type: 'boolean' } },
+};
+
+const NOT_A_PIN = 'A pin must be { isPinned }: true or false';
 
 const messageFileSchema = {
   type: 'object',
@@ -143,6 +179,8 @@ export function addChatRoutes(
     explanations,
     sessionFiles,
     whyAgentCannotSend,
+    memories,
+    wakeMeaningModel,
   }: {
     store: Pick<
       Store,
@@ -151,6 +189,7 @@ export function addChatRoutes(
       | 'archiveChat'
       | 'unarchiveChat'
       | 'readChat'
+      | 'readChatMemories'
       | 'readReply'
       | 'readReplyEvents'
       | 'readToolCall'
@@ -168,8 +207,22 @@ export function addChatRoutes(
     explanations: Explanations;
     sessionFiles: SessionFiles;
     whyAgentCannotSend: () => string | undefined;
+    /** Without it the routes of the memories do not exist. */
+    memories?: Memories;
+    /** Called when the page is looked at, because the model takes seconds to start. */
+    wakeMeaningModel?: () => void;
   },
 ) {
+  /** Never waited for: a page opens the same without the model. */
+  async function wakeModel() {
+    try {
+      // The type also lets a function through that returns a promise, which can fail later.
+      await wakeMeaningModel?.();
+    } catch (error) {
+      console.error(`The meaning model could not be woken (${errorKind(error)})`);
+    }
+  }
+
   // Runs before the app closes its connections, and event streams with them.
   app.addHook('preClose', async () => {
     await Promise.all([replies.stopAll(), explanations.stopAll()]);
@@ -188,27 +241,58 @@ export function addChatRoutes(
 
     routes.get('/api/credit', () => credit.read());
 
-    routes.get('/api/chats', async () => ({ chats: await store.listChats() }));
+    routes.get('/api/chats', async () => {
+      wakeModel();
+      return { chats: await store.listChats() };
+    });
 
     routes.get<WithId>(
       '/api/chats/:id',
       { schema: { params: idSchema } },
       async (request, reply) => {
+        wakeModel();
         const messages = await store.readChat(request.params.id);
         if (!messages) return reply.code(404).send({ error: NO_SUCH_CHAT });
         return { messages };
       },
     );
 
-    routes.delete<WithId>(
-      '/api/chats/:id',
-      { schema: { params: idSchema } },
-      async (request, reply) => {
-        await replies.deleteChat(plainId(request.params.id));
-        await sessionFiles.removeLeft();
-        return reply.code(204).send();
-      },
-    );
+    // A group of their own, because a body that is no confirmation has another refusal.
+    routes.register(async (deletion) => {
+      deletion.setErrorHandler(sendDeletionError);
+
+      deletion.get<WithId>(
+        '/api/chats/:id/memories',
+        { schema: { params: idSchema } },
+        async (request, reply) => {
+          const chatId = plainId(request.params.id);
+          const lists = await store.readChatMemories(chatId);
+          // Asked after the lists, which are also empty when the chat was deleted before them.
+          if (!(await store.readChat(chatId))) return reply.code(404).send({ error: NO_SUCH_CHAT });
+          return memoryLists(lists);
+        },
+      );
+
+      deletion.delete<WithId & { Body: ConfirmationBody }>(
+        '/api/chats/:id',
+        { schema: { params: idSchema, body: confirmationSchema } },
+        async (request, reply) => {
+          const { body } = request;
+          const confirmed = body
+            ? {
+                deletedMemoryIds: body.deletedMemoryIds.map(plainId),
+                keptMemoryIds: body.keptMemoryIds.map(plainId),
+                now: new Date(),
+              }
+            : undefined;
+          await replies.deleteChat(plainId(request.params.id), confirmed);
+          await sessionFiles.removeLeft();
+          return reply.code(204).send();
+        },
+      );
+    });
+
+    if (memories) routes.register(async (group) => addMemoryRoutes(group, memories));
 
     routes.post<WithId>(
       '/api/chats/:id/archive',
@@ -452,6 +536,43 @@ export function addChatRoutes(
   });
 }
 
+function addMemoryRoutes(routes: FastifyInstance, memories: Memories) {
+  routes.setErrorHandler(sendMemoryError);
+
+  routes.get('/api/memories/pin-suggestions', async () => ({
+    pinSuggestions: await memories.pinSuggestions(),
+  }));
+
+  routes.post<WithId>(
+    '/api/memories/:id/undo',
+    { schema: { params: idSchema } },
+    async (request, reply) => {
+      const refusal = await memories.undo(plainId(request.params.id), new Date());
+      if (refusal) return sendRefusal(refusal, reply);
+      return reply.code(204).send();
+    },
+  );
+
+  routes.put<WithId & { Body: { isPinned: boolean } }>(
+    '/api/memories/:id/pin',
+    { schema: { params: idSchema, body: pinSchema } },
+    async (request, reply) => {
+      const memoryId = plainId(request.params.id);
+      const refusal = await memories.setPinned(memoryId, request.body.isPinned, new Date());
+      if (refusal) return sendRefusal(refusal, reply);
+      return reply.code(204).send();
+    },
+  );
+}
+
+function sendRefusal({ refused, sentence }: Refusal, reply: FastifyReply) {
+  return reply.code(refused === 'unknown_memory' ? 404 : 409).send({ error: sentence });
+}
+
+function memoryLists({ deleted, staying }: ChatMemories) {
+  return { deleted, staying, olderVersionsNote: OLDER_VERSIONS_NOTE };
+}
+
 // Replies and chats are looked up by id as text, where `007` is not `7`.
 function plainId(id: string): string {
   return BigInt(id).toString();
@@ -468,6 +589,29 @@ function sendCommandError(error: FastifyError, request: FastifyRequest, reply: F
   if (error instanceof CommandCannotRunError) {
     return reply.code(409).send({ error: error.message });
   }
+  return sendError(error, request, reply);
+}
+
+function sendDeletionError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext === 'body') {
+    return reply.code(400).send({ error: NOT_A_CONFIRMATION });
+  }
+  if (error instanceof ChatMemoriesUnconfirmedError) {
+    const message =
+      error.count === 1
+        ? 'This chat has 1 memory that would be deleted with it, and this page cannot list it yet'
+        : `This chat has ${error.count} memories that would be deleted with it, and this page cannot list them yet`;
+    return reply.code(428).send({ error: message });
+  }
+  if (error instanceof ChatMemoriesChangedError) {
+    const message = 'The memories of this chat have changed';
+    return reply.code(409).send({ error: message, ...memoryLists(error.memories) });
+  }
+  return sendError(error, request, reply);
+}
+
+function sendMemoryError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_A_PIN });
   return sendError(error, request, reply);
 }
 

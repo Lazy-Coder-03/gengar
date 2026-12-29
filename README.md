@@ -233,7 +233,8 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `GET /api/credit` | 200 `{ usedUsd, sizeUsd, cycleStart, cycleEnd }`, the [credit](#agent) used this cycle |
 | `GET /api/chats` | 200 `{ chats }`, newest first, each `{ id, title, firstWords, beganWithFilesAlone, hasRunningReply, createdAt, archivedAt }`. `archivedAt` is null unless the chat is [archived](#archiving). `title` is null until the chat has [one](#titles). `firstWords` is the start of the first message, up to 80 characters, and is empty when the chat has no message. `beganWithFilesAlone` is true when the first message has at least one file and no text but blanks; `firstWords` is then empty or holds only blanks. `hasRunningReply` is true while a reply of the chat runs |
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
-| `DELETE /api/chats/:id` | 204 once the chat is [deleted](#deleting) |
+| `GET /api/chats/:id/memories` | 200 `{ deleted, staying, olderVersionsNote }`, the memories that a [delete](#the-memories-of-a-deleted-chat) of the chat would take and those that would stay |
+| `DELETE /api/chats/:id` with `{ deletedMemoryIds, keptMemoryIds }` or no body | 204 once the chat is [deleted](#deleting). 428 or 409 when its [memories](#the-memories-of-a-deleted-chat) are not confirmed |
 | `POST /api/chats/:id/archive` | 204 once the chat is [archived](#archiving) |
 | `POST /api/chats/:id/unarchive` | 204 once it is out of the archive |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
@@ -353,11 +354,47 @@ An archived chat keeps everything and can be opened, read and written in. `archi
 
 ### Deleting
 
-Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files and commands, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
+Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files and commands, with the [memories](#the-memories-of-a-deleted-chat) that were confirmed, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
 
-Three things stay: the lasting facts, the always allowed commands, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
+Four things stay: the lasting facts, the always allowed commands, the memories that are kept or came up in another chat too, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
 
 The agent's own files of the chat are removed as well, from the folder in `GENGAR_CONFIG_DIRECTORY`. For this the server chooses the id of every session and stores it before the session starts, so sessions from before a [clear](#clearing) or from a reply that failed are found too. The server looks for them again at each later delete and once more at its next start, because an agent that was still exiting may write a last time. When the files cannot be removed, the chat is gone all the same, and the server logs it. A session from before the server stored these ids is known only if it was its chat's current one, so the file of one that was cleared or cut off by then stays.
+
+#### The memories of a deleted chat
+
+A memory that came up in this chat alone goes with it, unless it is kept. A kept memory stays without its source chat. Three kinds of memories stay whatever is decided: one that also came up in another chat, with that chat as its source, one that was kept when an earlier chat was deleted, and one that came from a [lasting fact](#lasting-facts). An older version of the last two kinds is in `deleted` all the same when what replaced it is there or no longer exists.
+
+`GET /api/chats/<id>/memories` lists them, pinned ones first, then the newest:
+
+| Field | Value |
+|---|---|
+| `deleted` | the memories to decide on, which go unless they are kept |
+| `staying` | the memories of this chat that stay whatever is decided, given also when `deleted` is empty. An entry does not say for which of the three reasons it stays |
+| `olderVersionsNote` | always the sentence `Older versions of a memory are not listed. They are deleted with it, and stay when it is kept.` |
+
+Each memory is `{ id, text, kind, isPinned, isReplaced, createdAt }`, where `kind` is `person`, `project`, `preference`, `plan` or `decision`.
+
+`isReplaced` is true for an older version, one that a newer memory has replaced. Most older versions are not listed: they go with a deleted memory and stay with a kept one. One in `deleted` is there because the owner decides on it by itself: it did not come from this chat alone, or what replaced it is not in the list. It can be deleted while the newer one is kept, and the other way round. One in `staying` is an older version that stays.
+
+A client reads the list before each delete and shows it. The delete then sends every id of `deleted` exactly once, in `deletedMemoryIds` or in `keptMemoryIds`, each a list of at most 10,000 ids, and no other id:
+
+```
+curl http://127.0.0.1:4310/api/chats/1/memories
+curl -X DELETE -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"deletedMemoryIds":["7"],"keptMemoryIds":["9"]}' http://127.0.0.1:4310/api/chats/1
+```
+
+A client that can show the list always sends the body, with two empty lists when `deleted` is empty. When a memory was saved after the list was read, the refusal then brings the new lists. A delete without a body confirms nothing, so it goes through only when `deleted` is empty. The delete is refused in these cases, and chat and memories stay as they are:
+
+| Code | When | Answer |
+|---|---|---|
+| 428 | there is no body and `deleted` is not empty | `{ error }` with `This chat has <n> memories that would be deleted with it, and this page cannot list them yet`, or for one memory `This chat has 1 memory that would be deleted with it, and this page cannot list it yet` |
+| 409 | an id of `deleted` is missing or given twice, or another id is given | `{ error, deleted, staying, olderVersionsNote }` with `The memories of this chat have changed` and the lists as they are now |
+| 400 | the body is not as described here | `{ error }` with `A delete takes no body or { deletedMemoryIds, keptMemoryIds }: two lists of at most 10,000 memory ids each, as strings` |
+
+After a 428 a client reads the list, shows it and sends the delete again with the body. After a 409 with `deleted` it shows the lists of that answer and asks again. A 409 without `deleted` means that the running reply could not be saved, and the same delete can be sent again.
+
+A running reply is stopped only when the memories were confirmed, so such a refusal normally leaves it running. When a memory is saved or changed while the reply is being stopped, the delete is refused with the same 428 or 409 after the stop: the chat then stays with its reply stopped.
 
 ### Compacting
 
@@ -628,9 +665,10 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command or file does not exist |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, or stopping a reply that is not running |
+| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, or stopping a reply that is not running |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
+| 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |
 | 500 | a failure on the server |
 | 502 | no explanation came; asking again tries again |
 | 503 | the agent cannot reply, the server is shutting down, or the login cannot be checked |

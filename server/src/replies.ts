@@ -1,4 +1,5 @@
 import type { MemoryNotes, Origin } from './memory.ts';
+import { type ConfirmedMemories, refuseUnconfirmed } from './memory-delete.ts';
 import {
   COMPACTION_NAME,
   type CommandGate,
@@ -66,8 +67,12 @@ export type Replies = {
    * `compact` is when the chat has moved on.
    */
   clear(chatId: string, asked?: { lastMessageId?: string }): Promise<void>;
-  /** Stops the chat's reply and deletes the chat. Nothing can start in it meanwhile. */
-  deleteChat(chatId: string): Promise<void>;
+  /**
+   * Stops the chat's reply and deletes the chat. Nothing can start in it meanwhile. When `confirmed`
+   * does not fit the memories of the chat, it is refused and the reply runs on. A reply that saves a
+   * memory while it is stopped can still make it refused after the stop.
+   */
+  deleteChat(chatId: string, confirmed?: ConfirmedMemories): Promise<void>;
   /** False when the reply is not running here, or when its end could not be saved. */
   stop(replyId: string): Promise<boolean>;
   subscribe(replyId: string, listener: ReplyListener): () => void;
@@ -92,6 +97,7 @@ type ReplyStore = Pick<
   | 'startCompaction'
   | 'allowCommand'
   | 'clearChat'
+  | 'readChatMemories'
   | 'deleteChat'
   | 'appendReplyText'
   | 'startToolCall'
@@ -359,11 +365,15 @@ export function createReplies({
     }
   }
 
-  async function deleteNow(chatId: string): Promise<void> {
+  async function deleteNow(chatId: string, confirmed?: ConfirmedMemories): Promise<void> {
     const replyIds = [...running].filter(([, reply]) => reply.chatId === chatId).map(([id]) => id);
+    // The store checks again in the transaction that deletes. With no reply to spare that is enough.
+    if (replyIds.length > 0) {
+      refuseUnconfirmed(chatId, await store.readChatMemories(chatId), confirmed);
+    }
     // Their ends bring what they cost, which must be stored before the chat goes.
     await Promise.all(replyIds.map(stop));
-    await onFreeChat(chatId, () => store.deleteChat(chatId));
+    await onFreeChat(chatId, () => store.deleteChat(chatId, confirmed));
     lostEnds.delete(chatId);
   }
 
@@ -384,7 +394,7 @@ export function createReplies({
     clear: (chatId, asked) =>
       inTurn(chatId, () => onFreeChat(chatId, () => store.clearChat(chatId, asked))),
 
-    deleteChat: (chatId) => inTurn(chatId, () => deleteNow(chatId)),
+    deleteChat: (chatId, confirmed) => inTurn(chatId, () => deleteNow(chatId, confirmed)),
 
     stop,
 
