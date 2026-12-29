@@ -603,6 +603,43 @@ describe('gone', () => {
     expect(await heldIds()).toEqual([restored]);
   });
 
+  databaseTest('one given again after its undo is told of when it goes again', async () => {
+    const harbour = await add({ text: 'Lives near the harbour' });
+    const lake = await add({ text: 'Lives near the lake' });
+    const notes = openNotes();
+    notes.forMessage.mockImplementation(async ({ sessionId }) => {
+      const memory = await readMemory(harbour);
+      const isHeld = (await heldIds(sessionId)).includes(harbour);
+      return isHeld || memory.replacedAt !== null ? [] : [memory];
+    });
+    await play(notes, 'Where do I live?');
+    await replace(harbour, lake);
+    await notes.sessionCompacted(SESSION);
+    expect(await play(notes, 'thanks!')).toContain(goneLine(harbour));
+    await pool.query('update memories set replaced_at = null, replaced_by = null');
+    expect(await play(notes, 'Where do I live?')).toBe(block(await lineOf(harbour)));
+
+    expect(await play(notes, 'thanks!')).toBe('');
+    await replace(harbour, lake);
+    expect(await play(notes, 'thanks!')).toContain(goneLine(harbour));
+  });
+
+  databaseTest('one that a tool gave after its undo is told of when it goes again', async () => {
+    const [old, newer] = [await add(), await add({ text: 'Lives near the lake' })];
+    const notes = openNotes();
+    await play(openNotes([old]), 'Which tea?');
+    await replace(old, newer);
+    await notes.sessionCompacted(SESSION);
+    await pool.query('update memories set replaced_at = null, replaced_by = null');
+    const origin = await say('Run it');
+    await notes.given(origin, [old]);
+    await end(origin.replyId);
+
+    expect(await play(notes, 'thanks!')).not.toContain(await lineOf(old));
+    await replace(old, newer);
+    expect(await play(notes, 'thanks!')).toBe(block(goneLine(old)));
+  });
+
   databaseTest('a stopped reply with a late lookup takes nothing from the next one', async () => {
     const gone = await add();
     const matched = await add({ text: 'Has a cat called Pepper' });

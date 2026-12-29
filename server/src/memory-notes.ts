@@ -79,8 +79,8 @@ export function createMemoryNotes({
   /** The sessions without a core block, until a reply that was given one is done. */
   const owedCores = new Map<string, { givenWith?: string }>();
   /**
-   * By session, the gone memories whose rows a compaction kept. The session lost their text, so
-   * one that is current again does not count as held.
+   * By session, the gone memories whose rows a compaction kept, until the session is told of them.
+   * It lost their text, so one that is current again before that does not count as held.
    */
   const keptGone = new Map<string, string[]>();
 
@@ -95,11 +95,17 @@ export function createMemoryNotes({
         [sessionId, kept],
       ),
     );
-    const restoredIds = restored.map(({ id }) => id);
-    keptGone.set(
+    leaveKept(
       sessionId,
-      kept.filter((id) => !restoredIds.includes(id)),
+      restored.map(({ id }) => id),
     );
+  }
+
+  /** A row that is written for one of them later is a new one, and must not be taken for it. */
+  function leaveKept(sessionId: string, ids: string[]): void {
+    const left = keptGone.get(sessionId)?.filter((id) => !ids.includes(id)) ?? [];
+    if (left.length > 0) keptGone.set(sessionId, left);
+    else keptGone.delete(sessionId);
   }
 
   /** Empty when the lookup fails or is late. A late answer is dropped, and the log says so. */
@@ -181,6 +187,7 @@ export function createMemoryNotes({
 
       const { core, goneIds, notes, owedIds } = given;
       if (owedCore) owedCore.givenWith = replyId;
+      leaveKept(sessionId, [...goneIds, ...[...core, ...notes].map(({ id }) => id)]);
       if (owedIds.length > 0) owedReplacements.set(sessionId, owedIds);
       else owedReplacements.delete(sessionId);
       if (goneIds.length > 0) toldGone.set(sessionId, { replyId, ids: goneIds });
@@ -240,6 +247,7 @@ export function createMemoryNotes({
       await inLimitedTransaction(pool, (query) =>
         storeGiven(query, { sessionId, replyId }, memoryIds),
       );
+      leaveKept(sessionId, memoryIds);
     },
   };
 }
