@@ -44,6 +44,30 @@ function useSentencesSinceOpening(open: boolean, sentences: string[]) {
   return since.sentences;
 }
 
+function useOpeningCount(open: boolean) {
+  const [last, setLast] = useState({ open, count: 0 });
+  if (last.open !== open) setLast({ open, count: open ? last.count + 1 : last.count });
+  return last.count;
+}
+
+// As far as a browser scrolls for one press of an arrow.
+const ARROW_PIXELS = 40;
+
+/** Where a scroll key leads in a part that scrolls, or nothing for any other key. */
+function placeAfterKey(key: string, part: HTMLElement): number | undefined {
+  const { scrollTop, scrollHeight, clientHeight } = part;
+  // What is sticky covers this much of the view, so a page is less by it.
+  const coveredHeight = Number.parseFloat(getComputedStyle(part).scrollPaddingTop) || 0;
+  const pageHeight = clientHeight - coveredHeight;
+  if (key === 'Home') return 0;
+  if (key === 'End') return scrollHeight;
+  if (key === 'PageUp') return scrollTop - pageHeight;
+  if (key === 'PageDown') return scrollTop + pageHeight;
+  if (key === 'ArrowUp') return scrollTop - ARROW_PIXELS;
+  if (key === 'ArrowDown') return scrollTop + ARROW_PIXELS;
+  return undefined;
+}
+
 type DeleteQuestionProps = {
   open: boolean;
   name?: string;
@@ -55,12 +79,13 @@ type DeleteQuestionProps = {
   extraSentences: string[];
   phase: 'asking' | 'deleting' | 'failed';
   failureSentence?: string;
-  keepWord: 'Keep' | 'Close';
+  // Keep chat where the children have a Keep of their own.
+  keepWord: 'Keep' | 'Keep chat' | 'Close';
   // Where the focus goes when what had it before is gone.
   focusAfterClose?: () => HTMLElement | null;
   onDelete(): void;
   onKeep(): void;
-  // Stands between the sentences and the buttons, and scrolls there.
+  // Stands under the sentences and scrolls with them, over the buttons.
   children?: ReactNode;
 };
 
@@ -71,7 +96,9 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
   const startId = useId();
   const descriptionId = useId();
   const keepRef = useRef<HTMLButtonElement>(null);
+  const middleRef = useRef<HTMLDivElement>(null);
   const failureRef = useRef<HTMLDivElement>(null);
+  const openingCount = useOpeningCount(open);
   const sentencesSinceOpening = useSentencesSinceOpening(open, props.extraSentences);
   // What went down on Keep while it could not be pressed, and whose click is still to come.
   const spoiledKeepPress = useRef<'pointer' | 'key'>(undefined);
@@ -99,7 +126,7 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
     if (isClosedByBrowser) setIsClosedByBrowser(false);
   }, [isClosedByBrowser]);
 
-  // The browser starts at what comes first, which may be in the middle band.
+  // The browser starts at what comes first, which may be among the children.
   useEffect(() => {
     if (isDialogOpen) keepRef.current?.focus();
   }, [isDialogOpen]);
@@ -132,6 +159,18 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
     if (!isDeleting && !isSpoiled) onKeep();
   }
 
+  // The focus starts on a button, outside the part that scrolls, so the browser would scroll nothing.
+  function scrollByKey(event: KeyboardEvent) {
+    const middle = middleRef.current;
+    if (!middle || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    const place = placeAfterKey(event.key, middle);
+    if (place === undefined) return;
+    const placeBefore = middle.scrollTop;
+    middle.scrollTop = place;
+    // Where it cannot scroll, the key is left to the question, which may scroll itself.
+    if (middle.scrollTop !== placeBefore) event.preventDefault();
+  }
+
   // Chrome closes a dialog after repeated Escapes, whatever the page says.
   function handleClose() {
     if (isDeleting) setIsClosedByBrowser(true);
@@ -149,42 +188,47 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
       className="delete-question"
       onClose={handleClose}
     >
-      <div className="delete-question-top">
-        <div className="delete-question-head">
-          <h2 className="delete-question-heading">
-            {name === undefined ? (
-              unquotedQuestion
-            ) : (
-              <>
-                Delete “<bdi>{name}</bdi>”?
-              </>
-            )}
-          </h2>
-          {startSentence && <p id={startId}>{startSentence}</p>}
-        </div>
-        <div id={descriptionId}>
-          <p>Its messages, files, steps and commands are deleted for good.</p>
-          {sentencesSinceOpening.map((sentence) => (
-            <p
-              key={sentence}
-              className="delete-question-extra"
-              data-over={!props.extraSentences.includes(sentence)}
-            >
-              {sentence}
+      {/* Another one for each opening: the browser would give this one its old place back, also when
+          the list comes late, and hide the name of the chat. */}
+      <div key={openingCount} ref={middleRef} className="delete-question-middle">
+        <div className="delete-question-top">
+          <div className="delete-question-head">
+            <h2 className="delete-question-heading">
+              {name === undefined ? (
+                unquotedQuestion
+              ) : (
+                <>
+                  Delete “<bdi>{name}</bdi>”?
+                </>
+              )}
+            </h2>
+            {startSentence && <p id={startId}>{startSentence}</p>}
+          </div>
+          <div id={descriptionId}>
+            <p>Its messages, files, steps and commands are deleted for good.</p>
+            {sentencesSinceOpening.map((sentence) => (
+              <p
+                key={sentence}
+                className="delete-question-extra"
+                data-over={!props.extraSentences.includes(sentence)}
+              >
+                {sentence}
+              </p>
+            ))}
+            <p className="delete-question-stays">
+              Always allowed commands stay. What the chat cost still counts in your credit.
             </p>
-          ))}
-          <p className="delete-question-stays">
-            Always allowed commands stay. What the chat cost still counts in your credit.
-          </p>
-          <p className="delete-question-warning">
-            <AlertMark />
-            <span>This cannot be undone.</span>
-          </p>
+            <p className="delete-question-warning">
+              <AlertMark />
+              <span>This cannot be undone.</span>
+            </p>
+          </div>
         </div>
+        {props.children}
       </div>
-      <div className="delete-question-middle">{props.children}</div>
       <div className="delete-question-bottom">
-        <div className="delete-question-buttons">
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: it only scrolls the list above it */}
+        <div className="delete-question-buttons" onKeyDown={scrollByKey}>
           <button
             ref={keepRef}
             type="button"

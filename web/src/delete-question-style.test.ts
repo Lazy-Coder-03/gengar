@@ -15,28 +15,56 @@ function declared(selector: string): string {
 
 const DELETE = '.delete-question-button[data-act="delete"]';
 
-test('only the middle band scrolls', () => {
-  // The bands stand below each other only while it is open: a closed dialog stays hidden.
+// Something stands under the sentences.
+const WITH_CHILDREN = '.delete-question:has(.delete-question-top:not(:last-child))';
+
+test('the question is measured against the visible page', () => {
+  // What a browser's bars or a keyboard cover is not part of it.
+  const box = declared('.delete-question');
+  expect(box).toContain(
+    'inset: var(--app-top, 0px) 0 calc(100% - var(--app-top, 0px) - var(--app-height, 100dvh));',
+  );
+  expect(box).toContain('max-height: calc(var(--app-height, 100dvh) - var(--space-32));');
+  expect(box).toContain('margin: auto;');
+});
+
+test('with children the sentences scroll with them, over a foot that stands still', () => {
+  // The parts stand below each other only while it is open: a closed dialog stays hidden.
   expect(declared('.delete-question')).not.toContain('display');
   expect(declared('.delete-question[open]')).toContain('display: flex;');
   expect(declared('.delete-question[open]')).toContain('flex-direction: column;');
-  expect(declared('.delete-question')).toContain('max-height: calc(100% - var(--space-32));');
 
-  const middle = declared('.delete-question-middle');
+  const middle = declared(`${WITH_CHILDREN} .delete-question-middle`);
   expect(middle).toContain('flex: 0 1 auto;');
   // Two rows of 44 px: on a lower screen the question scrolls, and its rows can still be read.
   expect(middle).toContain('min-height: 5.5rem;');
   expect(middle).toContain('overflow-y: auto;');
-  expect(middle).toContain('border-block: 1px solid var(--color-line);');
-  expect(declared('.delete-question-top, .delete-question-bottom')).toContain('flex: none;');
-  // The question itself scrolls only when its bands do not fit at their least height.
+  const foot = declared(`${WITH_CHILDREN} .delete-question-bottom`);
+  expect(foot).toContain('padding-top: var(--space-16);');
+  expect(foot).toContain('border-top: 1px solid var(--color-line);');
+  // The question itself scrolls only when its parts do not fit at their least height.
   expect(declared('.delete-question')).toContain('overflow-y: auto;');
+  expect(declared('.delete-question-middle, .delete-question-bottom')).toContain('flex: none;');
+});
+
+test('with children the name scrolls away with the rest', () => {
+  const head = declared(`${WITH_CHILDREN} .delete-question-head`);
+  expect(head).toContain('position: static;');
+  expect(head).toContain('max-height: none;');
+});
+
+test('with children no room is kept for a failure, which takes 30 % of the page at most', () => {
+  const failure = declared(`${WITH_CHILDREN} .delete-question-failure`);
+  expect(failure).toContain('min-height: 0;');
+  expect(failure).toContain('max-height: calc(0.3 * var(--app-height, 100dvh));');
+  expect(failure).toContain('overflow-y: auto;');
+  expect(declared(`${WITH_CHILDREN} .delete-question-failure:empty`)).toContain('margin-top: 0;');
 });
 
 test('the name and the start stay in sight where the question scrolls, and take half the screen at most', () => {
   const head = declared('.delete-question-head');
   expect(head).toContain('position: sticky;');
-  expect(head).toContain('top: calc(-1 * var(--space-16));');
+  expect(head).toContain('top: 0;');
   // The sentences go by under it.
   expect(head).toContain('background: var(--color-surface);');
   // A higher one would cover them for as long as they are there. The rest of its name scrolls.
@@ -44,18 +72,16 @@ test('the name and the start stay in sight where the question scrolls, and take 
   expect(head).toContain('overflow-y: auto;');
 });
 
-test('an empty middle band shows nothing', () => {
-  expect(declared('.delete-question-middle:empty')).toContain('display: none;');
-  // The gap goes with the band.
-  expect(declared('.delete-question-middle')).toContain('margin-top: var(--space-16);');
-  expect(declared('.delete-question[open]')).not.toContain('gap');
-});
-
 test('the question fades in at its place', () => {
   const box = declared('.delete-question');
   expect(box).toContain('width: min(100% - var(--space-32), 400px);');
   expect(box).toContain('margin: auto;');
-  expect(box).toContain('padding: var(--space-16);');
+  // Its parts have the space, so that a line can go across the whole width.
+  expect(box).toContain('padding: 0;');
+  expect(declared('.delete-question-top')).toContain('padding: var(--space-16) var(--space-16) 0;');
+  expect(declared('.delete-question-bottom')).toContain(
+    'padding: var(--space-24) var(--space-16) var(--space-16);',
+  );
   expect(box).toContain('border-radius: var(--radius-8);');
   expect(stylesheet).toContain(
     '.delete-question[open], .delete-question[open]::backdrop { transition: opacity var(--motion-feedback); }',
@@ -91,18 +117,27 @@ test('a ready Delete is amber with dark words: one that cannot be pressed is not
   expect(notReady).toContain('transition: none;');
 });
 
-test('the buttons keep their size and ends', () => {
+test('the buttons keep their ends, and their size at the default text size', () => {
   const row = declared('.delete-question-buttons');
   expect(row).toContain('justify-content: space-between;');
-  expect(row).toContain('margin-top: var(--space-24);');
+  expect(row).toContain('gap: var(--space-12);');
   const button = declared('.delete-question-button');
   expect(button).toContain('flex: none;');
-  expect(button).toContain('width: 6.5rem;');
-  expect(button).toContain('height: 3rem;');
+  // Large text leaves less room in a row, and needs more in a button.
+  expect(button).toContain('min-width: min(6.5rem, 40%);');
+  expect(button).toContain('min-height: max(48px, 1.5rem + var(--space-16));');
   // Forced colours take the fill away and draw this border.
   expect(button).toContain('border: 1px solid transparent;');
   // Below Keep, where large text leaves no room beside it, Delete is still at the right.
   expect(declared(DELETE)).toContain('margin-left: auto;');
+});
+
+test('Delete is as wide as Deleting from the start', () => {
+  const widestWord = declared(`${DELETE}::after`);
+  expect(widestWord).toContain('display: block;');
+  expect(widestWord).toContain('height: 0;');
+  expect(widestWord).toContain('visibility: hidden;');
+  expect(widestWord).toContain('content: "Deleting";');
 });
 
 test('the line for a failure is as high without one', () => {

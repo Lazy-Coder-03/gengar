@@ -1,12 +1,14 @@
 /* In the middle of the screen at every width: the menu's Delete is at the bottom of a phone, and a
-   second tap there falls beside the question. The whole question scrolls only where its bands
-   do not fit at their least height. */
+   second tap there falls beside the question. The screen is what a browser's bars and a keyboard
+   leave of it. The question scrolls where its parts do not fit at their least height. */
 .delete-question {
+  container-type: inline-size;
+  inset: var(--app-top, 0px) 0 calc(100% - var(--app-top, 0px) - var(--app-height, 100dvh));
   width: min(100% - var(--space-32), 400px);
   max-width: none;
-  max-height: calc(100% - var(--space-32));
+  max-height: calc(var(--app-height, 100dvh) - var(--space-32));
   margin: auto;
-  padding: var(--space-16);
+  padding: 0;
   overflow-y: auto;
   border-radius: var(--radius-8);
   font: var(--font-body);
@@ -30,9 +32,17 @@
   }
 }
 
-.delete-question-top,
+.delete-question-middle,
 .delete-question-bottom {
   flex: none;
+}
+
+.delete-question-top {
+  padding: var(--space-16) var(--space-16) 0;
+}
+
+.delete-question-bottom {
+  padding: var(--space-24) var(--space-16) var(--space-16);
 }
 
 .delete-question-top p {
@@ -44,7 +54,7 @@
    screen they scroll in themselves, or they would cover the sentences that go by under them. */
 .delete-question-head {
   position: sticky;
-  top: calc(-1 * var(--space-16));
+  top: 0;
   max-height: 50dvh;
   overflow-y: auto;
   background: var(--color-surface);
@@ -83,35 +93,21 @@
   overflow-wrap: anywhere;
 }
 
-.delete-question-middle {
-  flex: 0 1 auto;
-  /* Two rows of 44 px, and more with large text. */
-  min-height: 5.5rem;
-  margin-top: var(--space-16);
-  overflow-y: auto;
-  border-block: 1px solid var(--color-line);
-}
-
-.delete-question-middle:empty {
-  display: none;
-}
-
 /* As far apart as the row allows. When large text leaves no room for both, Delete drops below. */
 .delete-question-buttons {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--space-24);
-  margin-top: var(--space-24);
+  gap: var(--space-12);
 }
 
 /* The border shows only with forced colours, which take the fill away. */
 .delete-question-button {
   flex: none;
-  /* 104 by 48 at the default text size, and larger with the word in it. */
-  width: 6.5rem;
-  height: 3rem;
-  padding: 0;
+  /* 104 by 48 at the default text size. Large text leaves less room beside the other button. */
+  min-width: min(6.5rem, 40%);
+  min-height: max(48px, 1.5rem + var(--space-16));
+  padding: 0 var(--space-4);
   border: 1px solid transparent;
   border-radius: var(--radius-8);
   font: var(--font-body);
@@ -132,6 +128,15 @@
   background: var(--color-danger);
   color: var(--color-page);
   font-weight: 700;
+}
+
+/* The longer word, unseen, so that the button keeps its width while it deletes. */
+.delete-question-button[data-act="delete"]::after {
+  display: block;
+  height: 0;
+  overflow-y: hidden;
+  visibility: hidden;
+  content: "Deleting";
 }
 
 /* Without a fade: a button must not look ready for a moment longer than it is. */
@@ -188,4 +193,34 @@
   .delete-question-failure > * {
     animation-duration: 1ms;
   }
+}
+
+/* With something under the sentences, all of it scrolls as one over a foot that stands still. */
+.delete-question:has(.delete-question-top:not(:last-child)) .delete-question-middle {
+  flex: 0 1 auto;
+  /* Two rows of 44 px, and more with large text. */
+  min-height: 5.5rem;
+  overflow-y: auto;
+}
+
+/* The room at the top is for what comes under the sentences. */
+.delete-question:has(.delete-question-top:not(:last-child)) .delete-question-head {
+  position: static;
+  max-height: none;
+}
+
+.delete-question:has(.delete-question-top:not(:last-child)) .delete-question-bottom {
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--color-line);
+}
+
+/* No room is kept for a failure, and a long one leaves some to what scrolls. */
+.delete-question:has(.delete-question-top:not(:last-child)) .delete-question-failure {
+  min-height: 0;
+  max-height: calc(0.3 * var(--app-height, 100dvh));
+  overflow-y: auto;
+}
+
+.delete-question:has(.delete-question-top:not(:last-child)) .delete-question-failure:empty {
+  margin-top: 0;
 }

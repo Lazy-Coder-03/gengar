@@ -259,25 +259,135 @@ test('the next question starts without the sentences of the last', () => {
   expect(extraSentences()).toEqual([]);
 });
 
-test('children stand between the sentences and the buttons', () => {
+test('children scroll as one with the sentences, over the buttons', () => {
   openQuestion({ children: <p>Memories</p> });
-  const middle = screen.getByText('Memories').parentElement as HTMLElement;
-  expect(middle.className).toBe('delete-question-middle');
-  const isBefore = (one: Element, other: Element) =>
-    one.compareDocumentPosition(other) === Node.DOCUMENT_POSITION_FOLLOWING;
-  expect(isBefore(screen.getByText('This cannot be undone.'), middle)).toBe(true);
-  expect(isBefore(middle, button('Keep'))).toBe(true);
-  expect(isBefore(middle, screen.getByRole('alert'))).toBe(true);
+  const middle = question().querySelector('.delete-question-middle') as HTMLElement;
+  const sentences = middle.querySelector('.delete-question-top') as HTMLElement;
+  expect(within(sentences).getByRole('heading', { level: 2 })).toBeTruthy();
+  expect(within(sentences).getByText('This cannot be undone.')).toBeTruthy();
+  // Directly in the part that scrolls: what is sticky in them can then stand over the sentences.
+  expect([...middle.children]).toEqual([sentences, screen.getByText('Memories')]);
+
+  const foot = middle.nextElementSibling as HTMLElement;
+  expect(foot.className).toBe('delete-question-bottom');
+  expect(within(foot).getByRole('button', { name: 'Keep' })).toBeTruthy();
+  expect(within(foot).getByRole('button', { name: 'Delete' })).toBeTruthy();
+  expect(within(foot).getByRole('alert')).toBeTruthy();
 });
 
-test('children stand between the sentences and the buttons: without any the middle is empty', () => {
+test('without children the sentences stand alone', () => {
   openQuestion();
-  // The stylesheet takes it away by `:empty`.
-  expect(question().querySelector('.delete-question-middle')?.childNodes).toHaveLength(0);
+  // The stylesheet tells the short question by it.
+  expect(question().querySelector('.delete-question-top:last-child')).not.toBeNull();
+});
+
+test('the description leaves out the children', () => {
+  openQuestion({ children: <p>Memories</p> });
+  const description = document.getElementById(question().getAttribute('aria-describedby') ?? '');
+  expect(description?.textContent).toContain('This cannot be undone.');
+  expect(description?.textContent).not.toContain('Memories');
+});
+
+function middlePart() {
+  return question().querySelector('.delete-question-middle') as HTMLElement;
+}
+
+test('each opening draws the scrolling part anew', () => {
+  // The browser would give the old one its old place back.
+  const { rerender } = openReady({ children: <p>Memories</p> });
+  const first = middlePart();
+  fireEvent.click(button('Keep'));
+  // While the question fades out nothing in it moves.
+  expect(middlePart()).toBe(first);
+  pass(400);
+  fireEvent.click(button('Open'));
+  const second = middlePart();
+  expect(second).not.toBe(first);
+  expect(document.activeElement).toBe(button('Keep'));
+
+  for (const phase of ['asking', 'deleting', 'failed'] as const) {
+    rerender(<Page phase={phase} extraSentences={[TEXT_GOES]} />);
+    expect(middlePart(), phase).toBe(second);
+  }
+});
+
+test('the scrolling part stays the same when the browser closes the question while it deletes', () => {
+  openDeleting();
+  const before = middlePart();
+  act(() => question().close());
+  pass(0);
+  expect(question().open).toBe(true);
+  expect(middlePart()).toBe(before);
+});
+
+/** Gives the scrolling part a view 300 px high. jsdom has no layout, and lets it scroll anywhere. */
+function layOutMiddle(contentsHeight: number) {
+  const middle = middlePart();
+  let place = 0;
+  Object.defineProperties(middle, {
+    clientHeight: { value: 300 },
+    scrollHeight: { value: contentsHeight },
+    scrollTop: {
+      get: () => place,
+      set: (next: number) => {
+        place = Math.max(0, Math.min(next, contentsHeight - 300));
+      },
+    },
+  });
+  // What is sticky at the top, as the number of memories.
+  middle.style.scrollPaddingTop = '40px';
+  return middle;
+}
+
+test.each(['Keep', 'Delete'])('the scroll keys scroll the list from %s', (name) => {
+  openReady({ children: <p>Memories</p> });
+  const middle = layOutMiddle(1000);
+  for (const [key, place] of [
+    ['ArrowDown', 40],
+    ['PageDown', 300],
+    ['ArrowUp', 260],
+    ['PageUp', 0],
+    ['End', 700],
+    ['Home', 0],
+  ] as const) {
+    // Else the browser would scroll as well.
+    expect(fireEvent.keyDown(button(name), { key }), key).toBe(false);
+    expect(middle.scrollTop, key).toBe(place);
+  }
+  expect(question().open).toBe(true);
+  expect(onDelete).not.toHaveBeenCalled();
+});
+
+test('other keys and keys with a modifier scroll nothing', () => {
+  openReady({ children: <p>Memories</p> });
+  const middle = layOutMiddle(1000);
+  for (const key of ['Tab', 'Enter', ' ', 'Escape', 'a']) {
+    expect(fireEvent.keyDown(button('Keep'), { key }), key).toBe(true);
+  }
+  for (const modifier of ['ctrlKey', 'altKey', 'metaKey', 'shiftKey']) {
+    const isLeftAlone = fireEvent.keyDown(button('Keep'), { key: 'End', [modifier]: true });
+    expect(isLeftAlone, modifier).toBe(true);
+  }
+  expect(middle.scrollTop).toBe(0);
+});
+
+test('without something to scroll the scroll keys are left to the browser', () => {
+  openReady();
+  layOutMiddle(300);
+  for (const key of ['ArrowDown', 'PageDown', 'End', 'ArrowUp', 'PageUp', 'Home']) {
+    expect(fireEvent.keyDown(button('Keep'), { key }), key).toBe(true);
+  }
+});
+
+test('the safe button says Keep chat when told', () => {
+  openReady({ keepWord: 'Keep chat' });
+  expect(document.activeElement).toBe(button('Keep chat'));
+  fireEvent.click(button('Keep chat'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
 });
 
 test('the focus starts on Keep and Enter keeps the chat', () => {
-  // A button in the middle comes first, and the browser would start there.
+  // A button among the children comes first, and the browser would start there.
   openReady({ children: <button type="button">Keep this memory</button> });
   expect(document.activeElement).toBe(button('Keep'));
   pressKey(button('Keep'), 'Enter');
