@@ -212,6 +212,9 @@ test('environment: git gets the fixed variables, the fixed settings and those of
   const settings = { 'http.https://github.com/.extraHeader': header, ...FILE_ALLOWED };
 
   const child = startGit(call('cat-file', ['--batch'], { settings }));
+  // A process that has just started can still show an empty environment. One that answers has its own.
+  child.stdin.write('nothing\n');
+  expect(String(await once(child.stdout, 'data'))).toBe('nothing missing\n');
 
   const pairs = [...FIXED_SETTINGS, ...Object.entries(settings)];
   const expected = [
