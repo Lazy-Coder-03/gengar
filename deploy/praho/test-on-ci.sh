@@ -44,10 +44,13 @@ without_secrets() {
 show_state() {
   # Each part is shown, also when one before it fails.
   set +e
-  tail --lines 40 "$output" | sed 's/^/   output: /'
-  systemctl show gengar gengar-code --property Id,ActiveState,SubState,Result,NRestarts | sed 's/^/   state: /'
+  # One line can hold thousands of numbers of the meaning model.
+  tail --lines 40 "$output" | cut --characters 1-500 | sed 's/^/   output: /'
+  systemctl show gengar gengar-code gengar-meaning.service gengar-meaning.socket \
+    --property Id,ActiveState,SubState,Result,NRestarts | sed 's/^/   state: /'
   sudo journalctl --sync
-  sudo journalctl --lines 40 --unit gengar --unit gengar-code --output cat | sed 's/^/   log: /'
+  sudo journalctl --lines 40 --unit gengar --unit gengar-code --unit gengar-meaning.service \
+    --unit gengar-meaning.socket --output cat | sed 's/^/   log: /'
 }
 # `refuses` hides what is printed inside it. What must be seen all the same goes here.
 exec {job_log}>&2
@@ -130,8 +133,40 @@ no_helper() {
   fi
   [[ $found == no ]]
 }
+models_directory=/usr/local/share/gengar-meaning-model
+meaning_socket=/run/gengar-meaning/embed.sock
+state_of() { systemctl show "$1" --property ActiveState --value; }
+# Says what it finds.
+no_meaning_model() {
+  local path unit load_state found=no
+  for path in "$models_directory" /run/gengar-meaning /etc/systemd/system/gengar-meaning.{service,socket} \
+    /opt/gengar/meaning-restart-needed; do
+    if exists "$path"; then
+      echo "$path is there"
+      found=yes
+    fi
+  done
+  # A link to a file that is gone counts too, so this does not follow it.
+  if [[ -L /etc/systemd/system/sockets.target.wants/gengar-meaning.socket ]]; then
+    echo "the socket still opens at boot"
+    found=yes
+  fi
+  for unit in gengar-meaning.service gengar-meaning.socket; do
+    load_state=$(systemctl show "$unit" --property LoadState --value)
+    if [[ $load_state != not-found || $(state_of "$unit") != inactive ]]; then
+      echo "systemd still knows $unit: $load_state, $(state_of "$unit")"
+      found=yes
+    fi
+  done
+  if sudo grep --quiet --no-messages GENGAR_MEANING_ /etc/gengar/settings.env; then
+    echo "the settings have a line of the meaning model"
+    found=yes
+  fi
+  [[ $found == no ]]
+}
 nothing_installed() {
-  no_helper && refuses id gengar && [[ ! -e /etc/gengar && ! -e /opt/gengar && ! -e /var/lib/gengar ]] &&
+  no_helper && no_meaning_model && refuses id gengar &&
+    [[ ! -e /etc/gengar && ! -e /opt/gengar && ! -e /var/lib/gengar ]] &&
     [[ ! -e /etc/systemd/system/gengar.service ]] && ! databases | grep --quiet gengar
 }
 
@@ -214,13 +249,258 @@ check "there is no temporary file or folder left" [ -z "$(sudo find /opt/gengar/
 read_service_log
 check "the server found the work folder" refuses says "$commands_off"
 
+echo "== the meaning model: its files, the setting and the tables"
+model_list=$directory/meaning-model-files.txt
+model_folder=$models_directory/$(sed --quiet 's/^revision //p' "$model_list")
+model_files_have_their_hashes() {
+  grep --invert-match '^revision ' "$model_list" | (cd "$model_folder" && sha256sum --check --strict)
+}
+check "each file of the model has its hash" model_files_have_their_hashes
+# As root, who alone can look into a folder that setup.sh did not finish.
+check "there are five and no other" [ "$(sudo find "$models_directory" -not -type d | wc --lines)" = 5 ]
+check "no other folder is beside theirs" \
+  [ "$(sudo find "$models_directory" -mindepth 1 -maxdepth 1)" = "$model_folder" ]
+check "they belong to root" [ "$(sudo find "$models_directory" -printf '%u\n' | sort --unique)" = root ]
+check "the running service has the setting" \
+  sudo grep --quiet --null-data --line-regexp "GENGAR_MEANING_SOCKET=$meaning_socket" "/proc/$pid/environ"
+memory_tables=$(query "select string_agg(tablename, ' ' order by tablename) from pg_tables
+  where schemaname = 'public' and tablename like '%memor%'")
+check "the server made the tables of the memory" [ "$memory_tables" = \
+  "memories memory_events memory_links memory_sources session_memories" ]
+vector_version=$(query "select extversion from pg_extension where extname = 'vector'")
+echo "The version of the extension vector is $vector_version."
+check "it is the version that Ubuntu's package has" [ "$vector_version" = 0.6.0 ]
+
+echo "== the meaning model: a real answer inside its unit"
+# The server's own client, with more time than the server gives, so that a slow machine does not count.
+meaning_client='
+import { json } from "node:stream/consumers";
+import { createMeaningClient } from "/opt/gengar/current/server/src/meaning-client.ts";
+const [socketPath, as] = process.argv.slice(1);
+const texts = await json(process.stdin);
+const start = performance.now();
+const vectors = await createMeaningClient({ socketPath, waitMilliseconds: 180_000 }).embed(texts, as);
+if (vectors === undefined) process.exit(1);
+console.log(JSON.stringify({ milliseconds: Math.round(performance.now() - start), vectors }));
+'
+# embed user query|passage: sends the JSON list of texts that it reads, as that user. Leaves the answer
+# in $output, or why there is none.
+embed() {
+  sudo -u "$1" /usr/bin/node --input-type=module --eval "$meaning_client" "$meaning_socket" "$2" 2>&1 |
+    cat >"$output"
+}
+# has_vectors count: that many, each with 384 numbers and the length 1.
+has_vectors() {
+  jq --exit-status --argjson count "$1" '(.vectors | length) == $count and
+    all(.vectors[]; length == 384 and all(type == "number") and (map(. * .) | add - 1 | fabs) < 0.01)' \
+    "$output" >/dev/null
+}
+one_text='["Mira keeps her red bicycle in the shed."]'
+
+check "the socket is open" [ "$(state_of gengar-meaning.socket)" = active ]
+check "it is for root and the group gengar" [ "$(sudo stat --format %U:%G:%a "$meaning_socket")" = root:gengar:660 ]
+check "no process runs before the first request" [ "$(state_of gengar-meaning.service)" = inactive ]
+check "a request of gengar is answered" embed gengar passage <<<"$one_text"
+check "with 384 numbers" has_vectors 1
+echo "The first answer took $(jq .milliseconds "$output") ms, with the start of the process."
+# Where the processor has it, Node may make a system call for it that the filter of the unit refuses.
+check "the flags of the processor can be read" grep --quiet '^flags' /proc/cpuinfo
+if grep --quiet '^flags.*\bpku\b' /proc/cpuinfo; then
+  echo "The processor has the flag pku."
+else
+  echo "The processor does not have the flag pku, so this run does not show the answer with it."
+fi
+check "the request started the unit" [ "$(state_of gengar-meaning.service)" = active ]
+meaning_pid=$(pid_of gengar-meaning.service)
+check "another user is refused" refuses embed nobody passage <<<"$one_text"
+check "and at the socket, for its rights" says "(EACCES)"
+
+echo "== the meaning model: what holds its process"
+meaning_user_id=$(stat --format %u "/proc/$meaning_pid")
+# The numbers that systemd gives to the users it makes for one run.
+check "it runs as a user of its own, not below systemd's range" [ "$meaning_user_id" -ge 61184 ]
+check "nor above it" [ "$meaning_user_id" -le 65519 ]
+check "the memory limit is on" [ "$(systemctl show gengar-meaning.service --property MemoryMax --value)" = 1073741824 ]
+meaning_group=/sys/fs/cgroup$(systemctl show gengar-meaning.service --property ControlGroup --value)
+check "it gets no swap" [ "$(<"$meaning_group/memory.swap.max")" = 0 ]
+check "it gets at most 32 tasks" [ "$(<"$meaning_group/pids.max")" = 32 ]
+check "it has the core limit at which the kernel starts no crash program" \
+  sudo grep --quiet --extended-regexp "^Max core file size +1 +1 " "/proc/$meaning_pid/limits"
+check "it can write no file" \
+  sudo grep --quiet --extended-regexp "^Max file size +1 +1 " "/proc/$meaning_pid/limits"
+check "it can get no new rights" \
+  sudo grep --quiet --extended-regexp "^NoNewPrivs:\s+1$" "/proc/$meaning_pid/status"
+check "it can hold no right of root" \
+  sudo grep --quiet --extended-regexp "^CapBnd:\s+0+$" "/proc/$meaning_pid/status"
+interfaces=$(sudo nsenter --target "$meaning_pid" --net ip -brief address show up | awk '{ print $1 }')
+check "it has no network but its own loopback" [ "$interfaces" = lo ]
+
+# The longest request there is.
+many_texts=$(jq --null-input --compact-output \
+  '[range(32) | "\(.) Mira keeps her red bicycle in the shed. " * 60 | .[0:2000]]')
+check "the longest request is answered" embed gengar passage <<<"$many_texts"
+check "with 384 numbers for each text" has_vectors 32
+peak_memory=$(<"$meaning_group/memory.peak")
+peak_tasks=$(<"$meaning_group/pids.peak")
+echo "It took $(jq .milliseconds "$output") ms."
+echo "The peak of the memory is $((peak_memory / 1024 / 1024)) MiB of 1024, with the files it read."
+echo "The peak of the tasks is $peak_tasks of 32."
+check "no process was ended for its memory" grep --quiet --line-regexp 'oom_kill 0' "$meaning_group/memory.events"
+check "no task was refused" grep --quiet --line-regexp 'max 0' "$meaning_group/pids.events"
+check "it is still the same process" [ "$(pid_of gengar-meaning.service)" = "$meaning_pid" ]
+
+echo "== the meaning model: a search in the database"
+# vector_of index
+vector_of() { jq --compact-output ".vectors[$1]" "$output"; }
+check "two texts get numbers" embed gengar passage \
+  <<<'["Mira keeps her red bicycle in the shed.", "Dinner is at eight."]'
+check "384 for each" has_vectors 2
+bicycle_vector=$(vector_of 0)
+dinner_vector=$(vector_of 1)
+check "a question gets numbers" embed gengar query <<<'["Where is the bicycle?"]'
+check "384 of them" has_vectors 1
+question_vector=$(vector_of 0)
+# Takes its rows back at the end. Leaves the plan and what was found in $output. With the reading of the
+# whole table turned off, a table this small is searched with the index too.
+search_the_database() {
+  sudo -u gengar psql --no-psqlrc --quiet --tuples-only --no-align --dbname gengar \
+    --set ON_ERROR_STOP=1 2>&1 <<SQL | cat >"$output"
+begin;
+insert into memories (text, kind, subjects, search_words, created_at, text_vector) values
+  ('Dinner is at eight.', 'plan', '{}', '', now(), '$dinner_vector'),
+  ('Mira keeps her red bicycle in the shed.', 'person', '{}', '', now(), '$bicycle_vector');
+set local enable_seqscan = off;
+explain (costs off) select text from memories where replaced_at is null
+  order by text_vector <=> '$question_vector' limit 1;
+select 'nearest: ' || text from (select text from memories where replaced_at is null
+  order by text_vector <=> '$question_vector' limit 1) as found;
+rollback;
+SQL
+}
+check "the database searches by the numbers" search_the_database
+check "the database uses the hnsw index" says "Index Scan using memories_text_vector_idx"
+check "and finds the memory that fits the question" says "nearest: Mira keeps her red bicycle in the shed."
+check "no memory is left" [ "$(query 'select count(*) from memories')" = 0 ]
+
+echo "== the meaning model: no way out of its unit"
+socket_probe_file=/srv/meaning-probe.mjs
+sudo tee "$socket_probe_file" >/dev/null <<'PROBE'
+import { execFile } from 'node:child_process';
+import { createConnection } from 'node:net';
+
+const resolver = createConnection('/run/systemd/resolve/io.systemd.Resolve');
+resolver.on('connect', () => {
+  console.log('name service: reached');
+  resolver.destroy();
+});
+resolver.on('error', (error) => console.log(`name service: ${error.code}`));
+// Node makes a pair of sockets for the output of a program that it starts.
+try {
+  execFile('/usr/bin/true', (error) => {
+    console.log(`socket pair: ${error?.code ?? 'made'}`);
+  });
+} catch (error) {
+  console.log(`socket pair: ${error.code}`);
+}
+PROBE
+# Python, because Node can neither make these calls itself nor start a program without a pair of sockets.
+call_probe_file=/srv/meaning-probe.py
+sudo tee "$call_probe_file" >/dev/null <<'PROBE'
+import ctypes
+import errno
+
+# The numbers are those of x86_64. None of the calls does any harm when it is let through.
+CALLS = {
+    # With no place for its answer, so that it makes nothing.
+    "io_uring_setup": (425, 1, 0),
+    # Asks for the number of the process's own keyring.
+    "keyctl": (250, 0, -2, 0),
+    # In no group of calls that the unit allows, and named by no line that takes calls away.
+    "pkey_alloc": (330, 0, 0),
+}
+
+libc = ctypes.CDLL(None, use_errno=True)
+for name, numbers in CALLS.items():
+    ctypes.set_errno(0)
+    libc.syscall(*[ctypes.c_long(number) for number in numbers])
+    error = ctypes.get_errno()
+    # Any other error comes from the call itself, so the call was let through.
+    if error in (errno.EPERM, errno.ENOSYS):
+        print(f"{name}: {errno.errorcode[error]}")
+    else:
+        print(f"{name}: let through")
+PROBE
+# probe_unit name command [options of sed]: runs the command in place of the model in the unit as
+# installed, changed by sed. Leaves in $output what it wrote.
+probe_unit() {
+  local unit=gengar-meaning-$1 command=$2
+  shift 2
+  sed --expression "s|^ExecStart=.*|ExecStart=$command|" "$@" \
+    /etc/systemd/system/gengar-meaning.service | sudo tee "/etc/systemd/system/$unit.service" >/dev/null
+  sudo systemctl daemon-reload
+  # The checks read what it wrote, which is nothing when it did not start.
+  sudo systemctl start --wait "$unit" || true
+  sudo journalctl --sync
+  sudo journalctl --unit "$unit" --output cat | cat >"$output"
+  sudo rm "/etc/systemd/system/$unit.service"
+  sudo systemctl daemon-reload
+}
+socket_probe="/usr/bin/node $socket_probe_file"
+call_probe="/usr/bin/python3 -I $call_probe_file"
+without_limits=(--expression '/^RestrictAddressFamilies=/d' --expression '/^SystemCallFilter=/d')
+probe_unit open-sockets "$socket_probe" "${without_limits[@]}"
+check "without its limits on calls, the name service is reached" says "name service: reached"
+check "and a pair of sockets is made" says "socket pair: made"
+probe_unit closed-sockets "$socket_probe"
+check "with them, the name service is not reached" says "name service: EAFNOSUPPORT"
+check "and no pair of sockets is made" says "socket pair: EPERM"
+probe_unit open-calls "$call_probe" "${without_limits[@]}"
+check "without its limits on calls, io_uring is let through" says "io_uring_setup: let through"
+check "and the keyring" says "keyctl: let through"
+check "and a call that the unit's list does not have" says "pkey_alloc: let through"
+probe_unit closed-calls "$call_probe"
+check "with them, io_uring is refused" says "io_uring_setup: EPERM"
+check "and the keyring" says "keyctl: EPERM"
+check "and a call that the unit's list does not have" says "pkey_alloc: EPERM"
+sudo rm "$socket_probe_file" "$call_probe_file"
+
 echo "== second run"
 setup
 check "a second run changes nothing" says "Nothing to change."
+check "it left the meaning model running" [ "$(pid_of gengar-meaning.service)" = "$meaning_pid" ]
 check "without login files it says that the code helper is left out" \
   says "The code helper is left out: $logins/login-personal does not exist"
 check "and nothing of it is there" no_helper
 check "it did not restart the service" [ "$(systemctl show gengar --property MainPID --value)" = "$pid" ]
+
+echo "== the meaning model: its idle end and the next start"
+idle_drop_in=/etc/systemd/system/gengar-meaning.service.d
+sudo mkdir "$idle_drop_in"
+sudo tee "$idle_drop_in/idle.conf" >/dev/null <<'DROP_IN'
+[Service]
+Environment=GENGAR_MEANING_IDLE_SECONDS=2
+DROP_IN
+sudo systemctl daemon-reload
+sudo systemctl stop gengar-meaning.service
+check "a request starts it with a short idle time" embed gengar query <<<"$one_text"
+for _ in {1..30}; do
+  [[ $(state_of gengar-meaning.service) != inactive ]] || break
+  sleep 1
+done
+check "it ends when nobody asks" [ "$(state_of gengar-meaning.service)" = inactive ]
+check "without a failure" [ "$(systemctl show gengar-meaning.service --property Result --value)" = success ]
+sudo journalctl --sync
+sudo journalctl --unit gengar-meaning.service --output cat | cat >"$output"
+check "it says why" says "meaning model ended: no request for 2 seconds"
+check "the socket still listens" [ "$(systemctl show gengar-meaning.socket --property SubState --value)" = listening ]
+check "the next request is answered" embed gengar query <<<"$one_text"
+check "with 384 numbers" has_vectors 1
+sudo rm "$idle_drop_in/idle.conf"
+sudo rmdir "$idle_drop_in"
+sudo systemctl daemon-reload
+sudo systemctl stop gengar-meaning.service
+# These starts must not count for the limit of five within five minutes.
+sudo systemctl reset-failed gengar-meaning.service
 
 echo "== an older installation, which has no work folder"
 sudo -u gengar rmdir /var/lib/gengar/work
@@ -353,6 +633,13 @@ run_command unsandboxed "$database_probe"
 check "with no sandbox, the database answers" came_back it-succeeded
 run_command unsandboxed "$server_probe"
 check "with no sandbox, the server answers" came_back it-succeeded
+# The pause keeps the connection open until the answer has come.
+meaning_probe="{ echo '{\"id\": 1, \"as\": \"query\", \"texts\": [\"shed\"]}'; sleep 5; } |
+  socat - UNIX-CONNECT:$meaning_socket | cut --characters 1-60"
+# So that the process runs, and answers the probe within the pause.
+check "the meaning model answers" embed gengar query <<<"$one_text"
+run_command unsandboxed "$meaning_probe"
+check "with no sandbox, a command gets an answer of the meaning model" gave '"vectors"'
 outside_files=(
   /var/lib/gengar/outside-file
   /var/lib/gengar/sandbox-check/outside-file
@@ -413,6 +700,10 @@ check_probe "$database_probe"
 check "a command cannot use the database" refuses came_back it-succeeded
 check_probe "$server_probe"
 check "a command cannot reach the server" refuses came_back it-succeeded
+# Or an answer that did not come could be the fault of the model.
+check "the meaning model answers" embed gengar query <<<"$one_text"
+check_probe "$meaning_probe"
+check "a command cannot reach the meaning model" refuses gave '"vectors"'
 check_probe "$outside_probe"
 for file in "${outside_files[@]}"; do
   check "a command cannot write $file" refuses exists "$file"
@@ -665,11 +956,17 @@ sudo -u gengar rm --recursive /var/lib/gengar/sandbox-check
 
 echo "== undo, keeping the data"
 query 'insert into chats default values' >/dev/null
+check "the meaning model answers" embed gengar query <<<"$one_text"
+meaning_pid=$(pid_of gengar-meaning.service)
 undo --dry-run
 check "a dry run leaves the service running" systemctl is-active --quiet gengar
 check "and the code helper" systemctl is-active --quiet gengar-code
+check "and the meaning model" [ "$(pid_of gengar-meaning.service)" = "$meaning_pid" ]
+check "whose process is there" [ -e "/proc/$meaning_pid" ]
 undo
 check "the service is gone" refuses systemctl cat gengar
+check "the process of the meaning model is gone" [ ! -e "/proc/$meaning_pid" ]
+check "nothing of the meaning model is left" no_meaning_model
 check "nothing of the code helper is left" no_helper
 check "it says the login files are kept" says "Kept: the login files and the file live-branches in $logins"
 check "they are still there" login_folder_is_whole
