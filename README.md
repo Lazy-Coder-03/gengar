@@ -69,7 +69,7 @@ One more setting belongs to the [memory](#memory) and can be left out, in develo
 
 - `GENGAR_MEANING_SOCKET` — the absolute path of the socket on which the [meaning model](meaning/README.md) answers. Without it the server finds memories by their words alone. A path that is empty or not absolute stops the start with the setting's name.
 
-The count is the sum of the costs saved with the replies, the [titles](#titles) and the [explanations](#explaining), not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. Once it reaches the credit, the server refuses messages, compactions, and allowing or [explaining](#explaining) a [command](#commands) until the next cycle. A reply that is running then goes on to its end.
+The count is the sum of the costs saved with the replies, the [titles](#titles) and the [explanations](#explaining), not what the account was billed: a cost that was not known when its reply ended is missing until a later reply in the same session brings it, and for good when none does. A title or an explanation that is cut off without its cost counts with the most it can have cost, about 5 US cents. Once it reaches the credit, the server refuses messages, compactions, and allowing or [explaining](#explaining) a [command](#commands) until the next cycle. A reply that is running then goes on to its end.
 
 The Agent SDK compacts a chat by itself at about 167,000 tokens. Every message reads the whole chat again, so this bounds what one message costs.
 
