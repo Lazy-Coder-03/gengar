@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Removes what setup.sh installed. The chats, the user and the agent's config and work folders stay
-# unless --delete-data is given. The API key file, the packages bubblewrap and socat, and the
+# Removes what setup.sh installed, with the meaning model: its two units, its setting, the folder of its
+# socket and the folder of its files. To turn only the model off, stop and disable its two units, as
+# README.md says. The chats, the user and the agent's config and work folders stay unless
+# --delete-data is given. The API key file, the packages bubblewrap and socat, and the
 # AppArmor profile for bwrap stay even then. --code-helper removes the code helper alone. Its login
 # files and its file live-branches always stay.
 set -euo pipefail
@@ -10,6 +12,8 @@ directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$directory/common.sh"
 # shellcheck source=deploy/praho/code-helper.sh
 source "$directory/code-helper.sh"
+# shellcheck source=deploy/praho/meaning.sh
+source "$directory/meaning.sh"
 
 usage="Usage: sudo $0 [--delete-data | --code-helper] [--dry-run]"
 delete_data=no only_helper=no
@@ -44,6 +48,8 @@ undo_everything() {
 
   # First, so that nothing else is gone when the code helper cannot be stopped.
   remove_helper
+  # Before the releases, one of which it runs from.
+  remove_meaning_model
   # A service waiting to be restarted is not active, and must be stopped too.
   state=$(systemctl show gengar --property ActiveState --value)
   if [[ $state != inactive && $state != failed ]]; then

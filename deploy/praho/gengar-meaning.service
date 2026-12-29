@@ -1,0 +1,64 @@
+[Unit]
+Description=Gengar meaning model, which turns texts into numbers
+# Give up on a start that keeps failing. A connection that nobody took would otherwise start it for
+# ever. systemd then closes the socket too, until the next boot or run of setup.sh.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+# systemd makes a user for each run, which owns no file.
+DynamicUser=yes
+WorkingDirectory=/opt/gengar/current/meaning
+# Node itself, with no shell or npm before it, since the socket is meant for the process that systemd starts.
+ExecStart=/usr/bin/node src/main.ts
+# It ends when nobody asked for a while, and the next connection starts it, also after a failure.
+Restart=no
+TimeoutStopSec=30
+
+# The revision is that of meaning-model-files.txt.
+Environment=GENGAR_MEANING_MODEL_DIRECTORY=/usr/local/share/gengar-meaning-model/761b726dd34fb83930e26aab4e9ac3899aa1fa78
+
+# It was measured at up to 716 MiB.
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=32
+
+# The memory holds texts of the owner, so a crash must leave no copy of it in a file. At 0 the kernel
+# still starts a crash program. At 1 it starts none, and one byte is too small for a file.
+LimitCORE=1
+# It writes no file, and the disk under its /tmp is shared with other services. At 1 a file gets one byte.
+LimitFSIZE=1
+
+# The process needs no network of any kind and opens no socket. With AF_UNIX it could still ask the name
+# service of the machine, which sends host names to the internet, and a text can hide in such a name.
+# The socket that systemd hands over is not affected.
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+# The native library of the model is large, and reaches only the part of the kernel that a usual service
+# needs. A call that is refused gives an error and does not end the process.
+SystemCallFilter=@system-service
+# Taken out of that list, so this line must stay below it. RestrictAddressFamilies stops only the call
+# socket: io_uring, a part of @aio, makes a socket inside the kernel, and a socket of a pair can send to
+# any datagram socket that has a path. With @keyring the kernel can be asked to start a program outside
+# the sandbox that looks up a host name.
+SystemCallFilter=~@aio @keyring socketpair
+SystemCallErrorNumber=EPERM
+UMask=0077

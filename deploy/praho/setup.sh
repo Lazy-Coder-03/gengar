@@ -40,9 +40,10 @@ for name in public_url access_team_url access_audience allowed_email; do
   [[ -n ${!name} ]] || fail "--${name//_/-} is missing. $usage"
 done
 
-owner='' commit='' release='' previous_release='' new_unit='' new_helper_unit='' new_model_list=''
+owner='' commit='' release='' previous_release='' new_unit='' new_helper_unit=''
+new_meaning_socket_unit='' new_meaning_unit='' new_model_list=''
 temporary_paths=()
-restart_needed=no helper_restart_needed=no
+restart_needed=no helper_restart_needed=no meaning_restart_needed=no
 # Why the code helper is left out. Empty: it is set up.
 helper_problem=''
 
@@ -179,6 +180,7 @@ GENGAR_ACCESS_AUDIENCE=$access_audience
 GENGAR_ALLOWED_EMAIL=$allowed_email
 GENGAR_DATABASE_URL=postgres://gengar@localhost/gengar?host=/var/run/postgresql
 GENGAR_CONFIG_DIRECTORY=$state_directory/claude
+GENGAR_MEANING_SOCKET=$meaning_socket
 SETTINGS
   [[ -n $helper_problem ]] || helper_settings
 }
@@ -210,6 +212,8 @@ read_commit() {
   # Taken from the commit, and before the build.
   new_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar.service")
   new_helper_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-code.service")
+  new_meaning_socket_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-meaning.socket")
+  new_meaning_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-meaning.service")
   new_model_list=$(as_owner git -C "$repository" show "$commit:deploy/praho/meaning-model-files.txt")
   if [[ -n $(as_owner git -C "$repository" status --porcelain) ]]; then
     echo "Note: uncommitted changes in $repository are not installed, only commit $commit."
@@ -252,11 +256,12 @@ set_up_release() {
   previous_release=$(readlink "$install_directory/current" 2>/dev/null || true)
   [[ $previous_release != "$release" ]] || return 0
   note_restart
+  note_meaning_restart
   change "make $commit the release in use" use_release
 }
 
-# Only after both restarts, since the service and the code helper may run from an older release until
-# then. Keeps the release in use and the one before it.
+# Only after all restarts, since the service, the meaning model and the code helper may run from an
+# older release until then. Keeps the release in use and the one before it.
 delete_old_releases() {
   local old
   # When this run did not switch releases, it cannot tell which one came before.
@@ -305,7 +310,10 @@ start_service() {
   if ! systemctl is-enabled --quiet gengar 2>/dev/null; then
     change "start the service at every boot" systemctl enable --quiet gengar
   fi
-  # Last, so that a code helper that fails leaves the service running.
+  # After the service, which runs without them, so that one that fails leaves it running. The code
+  # helper is last, because it can fail for a login or a network that is gone.
+  start_meaning_units
+  delete_old_model_files
   [[ -n $helper_problem ]] || start_helper
   delete_old_releases
 }
@@ -338,6 +346,7 @@ main() {
   set_up_release
   set_up_settings
   set_up_unit
+  set_up_meaning_units
   [[ $dry_run == yes ]] || check_node
   start_service
   report_changes
