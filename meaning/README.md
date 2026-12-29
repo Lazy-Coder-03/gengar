@@ -3,7 +3,7 @@
 A process of its own that turns texts into numbers. Texts with a similar meaning get similar numbers,
 also across languages. The server uses them to find memories that share no word with a message.
 
-The model is the quantised `Xenova/multilingual-e5-small`, run by `@huggingface/transformers` on two
+The model is the quantised `cidcodes/indic-e5-small`, run by `@huggingface/transformers` on two
 threads of the processor. The process never opens a network connection: it reads the files of the model
 from a folder and fails when one is missing.
 
@@ -73,7 +73,7 @@ removed.
 ## Files of the model
 
 `deploy/praho/meaning-model-files.txt` names the revision and the SHA-256 hash of each file. This
-downloads them into a new or empty folder outside the repo, about 135 MB, and checks every hash:
+downloads them into a new or empty folder outside the repo, about 58 MB, and checks every hash:
 
 ```
 scripts/fetch-meaning-model.sh ~/meaning-model

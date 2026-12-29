@@ -37,22 +37,24 @@ Options for the time: accept it, since the notes wait up to 5 seconds for a look
 
 ## The measurement
 
+Not reached: every question about a changed fact gets the new memory. Measured on the tuning part, since no held-out question asks about one: 25 of 26. The others got neither the new nor the replaced memory.
+
 - Measured on 2026-12-30 on Intel(R) Celeron(R) N5105 @ 2.00GHz, 4 cores, 8 GB of memory.
-- Data: the made-up year of seed 1 with 10,000 saves and 130 added facts, loaded by bulk, and the questions beside them. All of it is invented.
+- Data: the made-up year of seed 1 with 10,000 saves and 180 added facts, loaded by bulk, and the questions beside them. All of it is invented.
 - Model: the real one, `cidcodes/indic-e5-small` quantised, revision `ffd733c5a6bf7176ac423d683da51a1fae3462a8`, in its own process on Node 24.22.2. "By words alone" is the same lookup while the model gives no answer.
 - Database: Postgres 16.16 (Debian 16.16-1.pgdg13+1) with pgvector 1.0.0. The server's own has pgvector 0.6.0.
 - Repeat: `TEST_DATABASE_URL=<development database> GENGAR_MEANING_MODEL_DIRECTORY=<files of the model> node server/src/memory-year/measure.ts --in-use` asks the tuning part with the limits in use, and writes this file from "The measurement" down to "The rule of the lookup". Without `--in-use` it chooses the limits first, and writes `server/src/memory-match-limits.ts` as well. It refuses both while a held-out result stands between those two headings. `--held-out` asks the held-out part, once for the limits in use.
 
 ## How the numbers are chosen
 
-Only the 190 questions, the 100 other messages and the 110 messages about subjects for tuning are used. Every combination of these is tried:
+Only the 255 questions, the 140 other messages and the 151 messages about subjects for tuning are used. Every combination of these is tried:
 
 - `wordLikeness`: 0.6
-- `rareWordWeight`: 0.05, 0.1, 0.15
-- `matchScore`: 0.65, 0.7, 0.75, 0.8
+- `rareWordWeight`: 0.1, 0.15, 0.2
+- `matchScore`: 0.75, 0.8, 0.85, 0.9
 - `weightForEachWord`: 0.35, 0.4, 0.45
 - `enoughWordWeight`: 1.7
-- `subjectMatchScore`: 0.45, 0.5, 0.55, 0.6
+- `subjectMatchScore`: 0.55, 0.6, 0.65
 - `subjectRarity`: 0.3
 - `meaningAlone`: 0.45, 0.5, 0.55, 0.6
 - `meaningGap`: 0.05, 0.08, 0.11
@@ -62,9 +64,9 @@ Only the 190 questions, the 100 other messages and the 110 messages about subjec
 
 The score is the mean of ten shares: questions whose answer is among the notes and other messages that get no note, each for short and for long ones, all four again over collections of 5, 9, 12, 20, 50 memories, and, over the year and collections of 50, 200, 1,000, 2,000 memories, the messages with an ordinary word that is a subject and no note, and the names found. In each of these collections every such word and name is a subject of at least two memories. A combination is left out when at one of the five sizes it finds fewer names than the first rule, or keeps fewer than 9 in 10 of the messages quiet that the first rule kept quiet. Among equal scores the combination wins whose neighbours, one step away in one number, score best on average, then the one that gave fewer notes to the questions, then the first.
 
-Chosen: `wordLikeness` 0.6, `rareWordWeight` 0.15, `matchScore` 0.8, `weightForEachWord` 0.4, `enoughWordWeight` 1.7, `subjectMatchScore` 0.6, `subjectRarity` 0.3, `meaningAlone` 0.55, `meaningGap` 0.08, `strengthWeight` 0.03.
+Chosen: `wordLikeness` 0.6, `rareWordWeight` 0.2, `matchScore` 0.9, `weightForEachWord` 0.4, `enoughWordWeight` 1.7, `subjectMatchScore` 0.6, `subjectRarity` 0.3, `meaningAlone` 0.55, `meaningGap` 0.11, `strengthWeight` 0.03.
 
-At an end of its list, so a better number may lie beyond it: `rareWordWeight` 0.15, `matchScore` 0.8, `subjectMatchScore` 0.6.
+At an end of its list, so a better number may lie beyond it: `rareWordWeight` 0.2, `matchScore` 0.9, `meaningGap` 0.11.
 
 ## The tuning part
 
@@ -72,19 +74,19 @@ Messages of up to 8 content words, over the year with the added facts:
 
 | Questions with their answer among the notes | With the model | By words alone |
 |---|---|---|
-| all | 121 of 160 | 67 of 160 |
-| about: a name, changed fact of the year | 24 of 24 | 11 of 24 |
+| all | 145 of 210 | 79 of 210 |
+| about: a name, changed fact of the year | 23 of 24 | 11 of 24 |
 | about: a name, eleven months old fact of the year | 13 of 16 | 5 of 16 |
 | about: a name, the rest of the year | 38 of 40 | 19 of 40 |
-| about: a name, added fact | 30 of 40 | 20 of 40 |
-| about: everyday, added fact | 16 of 40 | 12 of 40 |
-| form: as written | 103 of 113 | 58 of 113 |
-| form: respelled | 15 of 30 | 9 of 30 |
-| form: no shared word | 3 of 17 | 0 of 17 |
-| language: english | 65 of 85 | 33 of 85 |
-| language: hindi | 28 of 39 | 15 of 39 |
-| language: bengali | 28 of 36 | 19 of 36 |
-| other messages without a note | 59 of 60 | 59 of 60 |
+| about: a name, added fact | 52 of 65 | 32 of 65 |
+| about: everyday, added fact | 19 of 65 | 12 of 65 |
+| form: as written | 119 of 134 | 69 of 134 |
+| form: respelled | 23 of 49 | 10 of 49 |
+| form: no shared word | 3 of 27 | 0 of 27 |
+| language: english | 75 of 107 | 38 of 107 |
+| language: hindi | 38 of 54 | 19 of 54 |
+| language: bengali | 32 of 49 | 22 of 49 |
+| other messages without a note | 78 of 80 | 78 of 80 |
 
 - With the model a question got 0 to 8 notes, 8 in the middle.
 - Answers that words alone give and the lookup with the model does not: 3.
@@ -93,48 +95,48 @@ Messages of 12 to 24 content words, over the year with the added facts:
 
 | Questions with their answer among the notes | With the model | By words alone |
 |---|---|---|
-| all | 17 of 30 | 16 of 30 |
+| all | 23 of 45 | 21 of 45 |
 | about: a name, changed fact of the year | 2 of 2 | 2 of 2 |
 | about: a name, the rest of the year | 1 of 2 | 1 of 2 |
-| about: a name, added fact | 10 of 13 | 10 of 13 |
-| about: everyday, added fact | 4 of 13 | 3 of 13 |
-| form: as written | 16 of 20 | 16 of 20 |
-| form: respelled | 1 of 6 | 0 of 6 |
-| form: no shared word | 0 of 4 | 0 of 4 |
-| language: english | 11 of 17 | 10 of 17 |
-| language: hindi | 2 of 6 | 2 of 6 |
-| language: bengali | 4 of 7 | 4 of 7 |
-| other messages without a note | 37 of 40 | 37 of 40 |
+| about: a name, added fact | 16 of 20 | 15 of 20 |
+| about: everyday, added fact | 4 of 21 | 3 of 21 |
+| form: as written | 21 of 30 | 21 of 30 |
+| form: respelled | 2 of 9 | 0 of 9 |
+| form: no shared word | 0 of 6 | 0 of 6 |
+| language: english | 14 of 26 | 12 of 26 |
+| language: hindi | 4 of 9 | 4 of 9 |
+| language: bengali | 5 of 10 | 5 of 10 |
+| other messages without a note | 58 of 60 | 57 of 60 |
 
-- With the model a question got 0 to 8 notes, 2 in the middle.
+- With the model a question got 0 to 8 notes, 4 in the middle.
 - Answers that words alone give and the lookup with the model does not: 0.
 
 Among small collections, each drawn by seed around the answer of its question:
 
 | Memories | Messages | Answers, with the model | Answers, by words alone | Quiet messages, with the model | Quiet messages, by words alone |
 |---|---|---|---|---|---|
-| 5 | short | 138 of 160 | 130 of 160 | 159 of 160 | 159 of 160 |
-| 9 | short | 138 of 160 | 130 of 160 | 158 of 160 | 158 of 160 |
-| 12 | short | 138 of 160 | 130 of 160 | 157 of 160 | 157 of 160 |
-| 20 | short | 137 of 160 | 130 of 160 | 158 of 160 | 156 of 160 |
-| 50 | short | 137 of 160 | 130 of 160 | 157 of 160 | 156 of 160 |
-| 5 | long | 20 of 30 | 20 of 30 | 28 of 30 | 28 of 30 |
-| 9 | long | 20 of 30 | 20 of 30 | 29 of 30 | 27 of 30 |
-| 12 | long | 20 of 30 | 20 of 30 | 30 of 30 | 28 of 30 |
-| 20 | long | 20 of 30 | 20 of 30 | 30 of 30 | 28 of 30 |
-| 50 | long | 20 of 30 | 20 of 30 | 30 of 30 | 28 of 30 |
+| 5 | short | 168 of 210 | 155 of 210 | 210 of 210 | 209 of 210 |
+| 9 | short | 168 of 210 | 155 of 210 | 209 of 210 | 208 of 210 |
+| 12 | short | 168 of 210 | 155 of 210 | 209 of 210 | 208 of 210 |
+| 20 | short | 168 of 210 | 155 of 210 | 207 of 210 | 206 of 210 |
+| 50 | short | 168 of 210 | 155 of 210 | 207 of 210 | 207 of 210 |
+| 5 | long | 28 of 45 | 27 of 45 | 45 of 45 | 43 of 45 |
+| 9 | long | 28 of 45 | 27 of 45 | 45 of 45 | 43 of 45 |
+| 12 | long | 28 of 45 | 27 of 45 | 44 of 45 | 43 of 45 |
+| 20 | long | 28 of 45 | 27 of 45 | 45 of 45 | 43 of 45 |
+| 50 | long | 27 of 45 | 27 of 45 | 44 of 45 | 43 of 45 |
 
-The 92 messages that hold an ordinary word which is also a subject, such as "time", and need no memory, and the 18 that name a person or a place. A name is found when a memory with it as a subject is among the notes. The first rule is the one of commit 3fd253b, before rare words counted. Its two columns were counted once, on 2026-12-29, and a run does not count them again:
+The 133 messages that hold an ordinary word which is also a subject, such as "time", and need no memory, and the 18 that name a person or a place. A name is found when a memory with it as a subject is among the notes. The first rule is the one of commit 3fd253b, before rare words counted. Its two columns were counted once, on 2026-12-29, and a run does not count them again:
 
 | Memories | Quiet, with the model | Quiet, the first rule with the model | Quiet, by words alone | Names found, with the model | Names found, the first rule with the model | Names found, by words alone |
 |---|---|---|---|---|---|---|
-| 50 | 90 | 47 | 0 | 18 | 15 | 18 |
-| 200 | 83 | 46 | 0 | 18 | 15 | 18 |
-| 1,000 | 88 | 44 | 14 | 18 | 17 | 18 |
-| 2,000 | 86 | 44 | 14 | 18 | 17 | 18 |
-| the year | 85 | 39 | 40 | 18 | 18 | 18 |
+| 50 | 129 | 47 | 0 | 18 | 15 | 18 |
+| 200 | 113 | 46 | 0 | 18 | 15 | 18 |
+| 1,000 | 119 | 44 | 22 | 18 | 17 | 18 |
+| 2,000 | 112 | 44 | 22 | 18 | 17 | 18 |
+| the year | 113 | 39 | 64 | 18 | 18 | 18 |
 
-The score, with the model: 0.8663.
+The score, with the model: 0.8426.
 
 ## The rule of the lookup
 
