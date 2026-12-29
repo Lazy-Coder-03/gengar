@@ -10,6 +10,7 @@ import {
 import { checkNewMemory } from './memory-origin.ts';
 import { createMemorySaving } from './memory-save.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
+import { createMemoryUndo } from './memory-undo.ts';
 import { applyMigrations } from './migrate.ts';
 import { ChatBusyError, ChatNotFoundError, createStore, type Store } from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
@@ -945,6 +946,64 @@ databaseTest('beside a save in the same chat that came second', async () => {
   });
   expect(await saving).toMatchObject({ refused: 'no_source' });
   expect(await memoryIds()).toEqual([]);
+});
+
+/** The chats that have records of saves, one entry for each record. */
+async function chatsWithRecords(): Promise<string[]> {
+  const { rows } = await pool.query('select chat_id from memory_saves order by id');
+  return rows.map(({ chat_id: chatId }) => chatId);
+}
+
+const markReplaced: ReplaceInside = async (client, replacementId, replaces, now) => {
+  await client.query(
+    'update memories set replaced_at = $3, replaced_by = $1 where id = any($2::bigint[])',
+    [replacementId, replaces, now],
+  );
+  return undefined;
+};
+
+databaseTest('a deleted chat takes its save records, and no others', async () => {
+  const here = await say();
+  const elsewhere = await say();
+  const { memory: going } = await saveIn(here);
+  await saveIn(here, { text: 'Raises beetroot' });
+  const input = newMemory({ text: 'Raises roses beside the gate', replaces: [going.id] });
+  expect(await savingWith(markReplaced).save(input, elsewhere.origin, NOW)).toMatchObject({
+    isRepeat: false,
+  });
+  await endReply(here);
+  expect(await chatsWithRecords()).toEqual([here.chatId, here.chatId, elsewhere.chatId]);
+
+  const { deleted } = await listedIds(here.chatId);
+  await store.deleteChat(here.chatId, confirm(deleted));
+  expect(await memoryIds()).not.toContain(going.id);
+  // The other chat's record still names the memory that is gone.
+  const { rows } = await pool.query('select chat_id, replaced_ids from memory_saves');
+  expect(rows).toEqual([{ chat_id: elsewhere.chatId, replaced_ids: [going.id] }]);
+});
+
+databaseTest('a deleted chat takes its save records without a body, after a repeat', async () => {
+  const elsewhere = await say();
+  const { memory } = await saveIn(elsewhere);
+  const here = await say();
+  expect(await saveIn(here)).toMatchObject({ isRepeat: true, memory: { id: memory.id } });
+  await endReply(here);
+  expect(await chatsWithRecords()).toEqual([elsewhere.chatId, here.chatId]);
+  await store.deleteChat(here.chatId);
+  expect(await chatsWithRecords()).toEqual([elsewhere.chatId]);
+  expect(await memoryIds()).toEqual([memory.id]);
+});
+
+databaseTest('a deleted chat takes its save records without a body, after an undo', async () => {
+  const here = await say();
+  const { memory } = await saveIn(here);
+  await endReply(here);
+  expect(await createMemoryUndo({ pool }).undo(memory.id, LATER)).toBeUndefined();
+  await pool.query('update memory_saves set undone_at = $1', [LATER]);
+  expect(await chatsWithRecords()).toEqual([here.chatId]);
+  await store.deleteChat(here.chatId);
+  expect(await chatsWithRecords()).toEqual([]);
+  expect(await store.readChat(here.chatId)).toBeUndefined();
 });
 
 /** Deletes the chat as a page does that shows the new list each time it changed. */

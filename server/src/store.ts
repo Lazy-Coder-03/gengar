@@ -642,6 +642,7 @@ export function createStore(pool: Pool): Store {
           ['files', 'message_id'],
           ['tool_calls', 'reply_id'],
           ['reply_events', 'reply_id'],
+          ['memory_saves', 'reply_id'],
         ]) {
           await client.query(
             `delete from ${table} where ${column} in (select id from messages where chat_id = $1)`,

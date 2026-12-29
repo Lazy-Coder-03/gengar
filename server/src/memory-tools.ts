@@ -106,10 +106,13 @@ export function createMemoryTools({
   origin: Origin;
   now: () => Date;
 }): McpSdkServerConfigWithInstance {
-  async function remember(input: z.output<typeof rememberInput>): Promise<ToolResult> {
+  async function remember(
+    input: z.output<typeof rememberInput>,
+    callId: string | undefined,
+  ): Promise<ToolResult> {
     let saved: Awaited<ReturnType<Memories['save']>>;
     try {
-      saved = await memories.save(input, origin, now());
+      saved = await memories.save(input, origin, now(), callId);
     } catch (error) {
       // The SDK would give the model the message, which can hold what the database was told.
       console.error(`A memory was not saved (${errorKind(error)})`);
@@ -191,15 +194,23 @@ function strictTool<Shape extends z.ZodRawShape>(
   name: string,
   description: string,
   inputSchema: z.ZodObject<Shape, z.core.$strict>,
-  handler: (input: z.output<typeof inputSchema>) => Promise<ToolResult>,
+  handler: (input: z.output<typeof inputSchema>, callId: string | undefined) => Promise<ToolResult>,
 ) {
   // The SDK has checked the input with this schema, but its types do not know that.
   return {
     name,
     description,
     inputSchema,
-    handler: (input: unknown) => handler(input as z.output<typeof inputSchema>),
+    handler: (input: unknown, extra: unknown) =>
+      handler(input as z.output<typeof inputSchema>, callIdOf(extra)),
   };
+}
+
+const callExtra = z.object({ _meta: z.object({ 'claudecode/toolUseId': z.string() }) });
+
+/** The model's own id of the call. The SDK's documentation does not name it, so it can be missing. */
+function callIdOf(extra: unknown): string | undefined {
+  return callExtra.safeParse(extra).data?._meta['claudecode/toolUseId'];
 }
 
 /** A row that was once a fact was not cleaned when it was stored, and could close the block. */

@@ -65,13 +65,15 @@ export function createMemorySaving(dependencies: {
 
   /**
    * Locks rows in the order in which the delete of a chat does, so that the two cannot deadlock: the
-   * check locks the messages and the chat, and the memories come after them by ascending id.
+   * check locks the messages and the chat, the memories come after them by ascending id, and the
+   * record of the save is written last.
    */
   async function saveInside(
     client: PoolClient,
     input: NewMemory,
     origin: Origin,
     now: Date,
+    callId: string | undefined,
   ): Promise<Saved> {
     const checked = await check(client, input, origin);
     if ('refused' in checked) throw new RefusedError(checked);
@@ -86,26 +88,34 @@ export function createMemorySaving(dependencies: {
       throw unknownMemory();
     }
     const known = locked.find(({ isEqual, isCurrent }) => isEqual && isCurrent);
+    // The agent may name every memory that says something on the topic, also the known one.
+    const replaced = locked.filter(({ id }) => stored.replaces.includes(id) && id !== known?.id);
     if (known) {
-      await repeat(client, known.id, stored, origin, now);
+      const eventId = await repeat(client, known.id, stored, origin, now);
       const memory = await readMemory(client, known.id);
-      return { memory, isRepeat: true, leftOut: leftOutOfRepeat(stored, memory) };
+      const saved = { memory, isRepeat: true, leftOut: leftOutOfRepeat(stored, memory) };
+      const step = { eventId, replaced, pinSuggestedBefore: known.pinSuggestedAt };
+      await addRecord(client, saved, step, origin, now, callId);
+      return saved;
     }
 
     const currentIds = locked.filter(({ isCurrent }) => isCurrent).map(({ id }) => id);
     if (!stored.links.every((id) => currentIds.includes(id))) throw unknownMemory();
     const id = await insertMemory(client, stored, now);
     await addSource(client, id, stored, origin, now);
-    await addEvent(client, id, 'created', now, stored.replaces);
+    let eventId = await addEvent(client, id, 'created', now, stored.replaces);
     if (stored.links.length > 0) {
       await addLinks(client, id, stored.links);
-      await addEvent(client, id, 'linked', now, stored.links);
+      eventId = await addEvent(client, id, 'linked', now, stored.links);
     }
-    if (stored.suggestPin) await addEvent(client, id, 'pin_suggested', now);
+    if (stored.suggestPin) eventId = await addEvent(client, id, 'pin_suggested', now);
     await replace(client, id, stored.replaces, now);
     // Read last, because the replacing may change the new memory too.
     const memory = await readMemory(client, id);
-    return { memory, isRepeat: false, leftOut: stored.leftOut };
+    const saved = { memory, isRepeat: false, leftOut: stored.leftOut };
+    const step = { eventId, replaced, pinSuggestedBefore: null };
+    await addRecord(client, saved, step, origin, now, callId);
+    return saved;
   }
 
   /** What was written before a refusal goes with the transaction. */
@@ -115,14 +125,17 @@ export function createMemorySaving(dependencies: {
     if (refused) throw new RefusedError(refused);
   }
 
-  /** A message that is a source already was counted when it was added, so it is no new use. */
+  /**
+   * A message that is a source already was counted when it was added, so it is no new use. Returns
+   * the id of the event `replaced`, or null when nothing was replaced.
+   */
   async function repeat(
     client: PoolClient,
     id: string,
     stored: Stored,
     origin: Origin,
     now: Date,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const isNewSource = await addSource(client, id, stored, origin, now);
     if (isNewSource) {
       await addEvent(client, id, 'repeated', now);
@@ -131,17 +144,20 @@ export function createMemorySaving(dependencies: {
         [id, now],
       );
     }
-    // The agent may name every memory that says something on the topic, also the known one.
     const others = stored.replaces.filter((replacedId) => replacedId !== id);
-    if (others.length > 0) await addEvent(client, id, 'replaced', now, others);
+    if (others.length === 0) return null;
+    const eventId = await addEvent(client, id, 'replaced', now, others);
     await replace(client, id, others, now);
+    return eventId;
   }
 
   return {
-    async save(input, origin, now) {
+    async save(input, origin, now, callId) {
       let saved: Saved;
       try {
-        saved = await inTransaction(pool, (client) => saveInside(client, input, origin, now));
+        saved = await inTransaction(pool, (client) =>
+          saveInside(client, input, origin, now, callId),
+        );
       } catch (error) {
         if (error instanceof RefusedError) return error.refusal;
         throw error;
@@ -235,7 +251,13 @@ function unknownMemory(): RefusedError {
   return new RefusedError(UNKNOWN_MEMORY);
 }
 
-type LockedMemory = { id: string; isEqual: boolean; isCurrent: boolean };
+type LockedMemory = {
+  id: string;
+  isEqual: boolean;
+  isCurrent: boolean;
+  isPinned: boolean;
+  pinSuggestedAt: Date | null;
+};
 
 /**
  * Locks the current memory with the same text, those that the save names and those linked to one it
@@ -252,7 +274,8 @@ async function lockMemories(
   for (;;) {
     await client.query('savepoint before_memory_locks');
     const { rows: locked } = await client.query<LockedMemory>(
-      `select id, text = $1 as "isEqual", replaced_at is null as "isCurrent" from memories
+      `select id, text = $1 as "isEqual", replaced_at is null as "isCurrent",
+         is_pinned as "isPinned", pin_suggested_at as "pinSuggestedAt" from memories
        where (text = $1 and replaced_at is null) or id = any($2::bigint[])
          or id in (select memory_id from memory_links where linked_memory_id = any($3::bigint[]))
          or id in (select linked_memory_id from memory_links where memory_id = any($3::bigint[]))
@@ -336,10 +359,45 @@ async function addEvent(
   action: 'created' | 'repeated' | 'replaced' | 'linked' | 'pin_suggested',
   now: Date,
   otherMemoryIds: string[] = [],
-): Promise<void> {
-  await client.query(
-    'insert into memory_events (memory_id, action, other_memory_ids, at) values ($1, $2, $3, $4)',
+): Promise<string> {
+  const { rows } = await client.query<{ id: string }>(
+    `insert into memory_events (memory_id, action, other_memory_ids, at)
+     values ($1, $2, $3, $4) returning id`,
     [memoryId, action, otherMemoryIds, now],
+  );
+  const [inserted] = rows;
+  if (!inserted) throw new Error('The insert of an event returned no id');
+  return inserted.id;
+}
+
+/** What a later undo and the page need to know of the save, which the memory itself does not say. */
+async function addRecord(
+  client: PoolClient,
+  { memory, isRepeat, leftOut }: Saved,
+  step: { eventId: string | null; replaced: LockedMemory[]; pinSuggestedBefore: Date | null },
+  { chatId, replyId }: Origin,
+  now: Date,
+  callId: string | undefined,
+): Promise<void> {
+  const pinnedReplaced = step.replaced.filter(({ isPinned }) => isPinned);
+  await client.query(
+    `insert into memory_saves
+       (chat_id, reply_id, call_id, memory_id, event_id, is_repeat, replaced_ids,
+        pinned_replaced_ids, pin_suggested_before, left_out, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      chatId,
+      replyId,
+      callId,
+      memory.id,
+      step.eventId,
+      isRepeat,
+      step.replaced.map(({ id }) => id),
+      pinnedReplaced.map(({ id }) => id),
+      step.pinSuggestedBefore,
+      leftOut,
+      now,
+    ],
   );
 }
 
