@@ -17,11 +17,17 @@ const MOST_SUBJECTS = 5;
 // Marks the locks on texts. Any number that no other lock in this database uses.
 const TEXT_LOCK = 4312;
 
-const MEMORY_COLUMNS = `
+export const MEMORY_COLUMNS = `
   id, text, kind, subjects, search_words as "searchWords", ends_on::text as "endsOn",
   is_pinned as "isPinned", pin_suggested_at as "pinSuggestedAt", use_count as "useCount",
   last_used_at as "lastUsedAt", created_at as "createdAt", replaced_at as "replacedAt",
   replaced_by as "replacedBy"`;
+
+export const UNKNOWN_MEMORY: Refusal = {
+  refused: 'unknown_memory',
+  sentence:
+    'Not saved: a memory it names does not exist or was replaced. Search for the current one, or leave it out.',
+};
 
 type Saved = { memory: Memory; isRepeat: boolean; leftOut: string[] };
 
@@ -73,11 +79,16 @@ export function createMemorySaving(dependencies: {
     refuseUnusable(stored);
 
     // An equal save at the same moment waits here, and then finds this memory.
-    await client.query('select pg_advisory_xact_lock($1, hashtext($2))', [TEXT_LOCK, stored.text]);
+    await lockText(client, stored.text);
     const locked = await lockMemories(client, stored);
+    // One that came after the locks was never seen by the agent, and is not locked.
+    if (!stored.replaces.every((id) => locked.some((memory) => memory.id === id))) {
+      throw unknownMemory();
+    }
     const known = locked.find(({ isEqual, isCurrent }) => isEqual && isCurrent);
     if (known) {
-      const memory = await repeat(client, known.id, stored, origin, now);
+      await repeat(client, known.id, stored, origin, now);
+      const memory = await readMemory(client, known.id);
       return { memory, isRepeat: true, leftOut: leftOutOfRepeat(stored, memory) };
     }
 
@@ -85,19 +96,45 @@ export function createMemorySaving(dependencies: {
     if (!stored.links.every((id) => currentIds.includes(id))) throw unknownMemory();
     const id = await insertMemory(client, stored, now);
     await addSource(client, id, stored, origin, now);
-    await addEvent(client, id, 'created', now);
+    await addEvent(client, id, 'created', now, stored.replaces);
     if (stored.links.length > 0) {
       await addLinks(client, id, stored.links);
       await addEvent(client, id, 'linked', now, stored.links);
     }
     if (stored.suggestPin) await addEvent(client, id, 'pin_suggested', now);
-    if (stored.replaces.length > 0) {
-      const refused = await replaceInside(client, id, stored.replaces, now);
-      if (refused) throw new RefusedError(refused);
-    }
+    await replace(client, id, stored.replaces, now);
     // Read last, because the replacing may change the new memory too.
     const memory = await readMemory(client, id);
     return { memory, isRepeat: false, leftOut: stored.leftOut };
+  }
+
+  /** What was written before a refusal goes with the transaction. */
+  async function replace(client: PoolClient, id: string, replaces: string[], now: Date) {
+    if (replaces.length === 0) return;
+    const refused = await replaceInside(client, id, replaces, now);
+    if (refused) throw new RefusedError(refused);
+  }
+
+  /** A message that is a source already was counted when it was added, so it is no new use. */
+  async function repeat(
+    client: PoolClient,
+    id: string,
+    stored: Stored,
+    origin: Origin,
+    now: Date,
+  ): Promise<void> {
+    const isNewSource = await addSource(client, id, stored, origin, now);
+    if (isNewSource) {
+      await addEvent(client, id, 'repeated', now);
+      await client.query(
+        'update memories set use_count = use_count + 1, last_used_at = $2 where id = $1',
+        [id, now],
+      );
+    }
+    // The agent may name every memory that says something on the topic, also the known one.
+    const others = stored.replaces.filter((replacedId) => replacedId !== id);
+    if (others.length > 0) await addEvent(client, id, 'replaced', now, others);
+    await replace(client, id, others, now);
   }
 
   return {
@@ -119,6 +156,18 @@ export function createMemorySaving(dependencies: {
       return saved;
     },
   };
+}
+
+/**
+ * Whoever makes a memory current holds this lock on its text, taken before any lock on a memory, so
+ * that two equal ones are never current. The schema is in the key, since the tests save the same
+ * texts in many of them side by side.
+ */
+export async function lockText(client: PoolClient, text: string): Promise<void> {
+  await client.query(
+    "select pg_advisory_xact_lock($1, hashtext(concat(current_schema(), ' ', $2::text)))",
+    [TEXT_LOCK, text],
+  );
 }
 
 function whatIsStored(
@@ -178,59 +227,52 @@ function isRealDay(day: string): boolean {
 }
 
 /** Up to 18 digits always fit the ids of Postgres. */
-function isMemoryId(id: string): boolean {
+export function isMemoryId(id: string): boolean {
   return /^[1-9]\d{0,17}$/.test(id);
 }
 
 function unknownMemory(): RefusedError {
-  return new RefusedError({
-    refused: 'unknown_memory',
-    sentence:
-      'Not saved: a memory it names does not exist or was replaced. Search for the current one, or leave it out.',
-  });
+  return new RefusedError(UNKNOWN_MEMORY);
 }
 
 type LockedMemory = { id: string; isEqual: boolean; isCurrent: boolean };
 
 /**
- * Locks the current memory with the same text and those that the save names. One statement, because
- * a row that is replaced while the save waits for it stays locked, and a second statement could then
- * ask for a lower id. Those to replace are judged by `replaceInside`.
+ * Locks the current memory with the same text, those that the save names and those linked to one it
+ * replaces: a link that the replacement takes over also locks the memory at its other end. One
+ * statement, because a row that is replaced while the save waits for it stays locked, and a second
+ * statement could then ask for a lower id. Another save can link a further memory to one of those to
+ * replace meanwhile, so the locks are then let go and taken anew. Once the row to replace is locked,
+ * nobody can link to it. Whether those to replace are current is judged by `replaceInside`.
  */
 async function lockMemories(
   client: PoolClient,
   { text, links, replaces }: Stored,
 ): Promise<LockedMemory[]> {
-  const { rows } = await client.query<LockedMemory>(
-    `select id, text = $1 as "isEqual", replaced_at is null as "isCurrent" from memories
-     where (text = $1 and replaced_at is null) or id = any($2::bigint[])
-     order by id for no key update`,
-    [text, [...links, ...replaces]],
-  );
-  return rows;
+  for (;;) {
+    await client.query('savepoint before_memory_locks');
+    const { rows: locked } = await client.query<LockedMemory>(
+      `select id, text = $1 as "isEqual", replaced_at is null as "isCurrent" from memories
+       where (text = $1 and replaced_at is null) or id = any($2::bigint[])
+         or id in (select memory_id from memory_links where linked_memory_id = any($3::bigint[]))
+         or id in (select linked_memory_id from memory_links where memory_id = any($3::bigint[]))
+       order by id for no key update`,
+      [text, [...links, ...replaces], replaces],
+    );
+    const { rowCount: unlockedLinks } = await client.query(
+      `select from memory_links
+       where (memory_id = any($1::bigint[]) or linked_memory_id = any($1::bigint[]))
+         and not (memory_id = any($2::bigint[]) and linked_memory_id = any($2::bigint[]))
+       limit 1`,
+      [replaces, locked.map(({ id }) => id)],
+    );
+    if (unlockedLinks === 0) return locked;
+    await client.query('rollback to savepoint before_memory_locks');
+  }
 }
 
 async function readMemory(client: PoolClient, id: string): Promise<Memory> {
   const { rows } = await client.query(`select ${MEMORY_COLUMNS} from memories where id = $1`, [id]);
-  return rows[0];
-}
-
-/** A message that is a source already was counted when it was added, so nothing changes. */
-async function repeat(
-  client: PoolClient,
-  id: string,
-  stored: Stored,
-  origin: Origin,
-  now: Date,
-): Promise<Memory> {
-  const isNewSource = await addSource(client, id, stored, origin, now);
-  if (!isNewSource) return readMemory(client, id);
-  await addEvent(client, id, 'repeated', now);
-  const { rows } = await client.query(
-    `update memories set use_count = use_count + 1, last_used_at = $2
-     where id = $1 returning ${MEMORY_COLUMNS}`,
-    [id, now],
-  );
   return rows[0];
 }
 
@@ -246,7 +288,6 @@ function leftOutOfRepeat(stored: Stored, memory: Memory): string[] {
     leftOut.add('searchWords');
   }
   if (stored.endsOn !== undefined && stored.endsOn !== memory.endsOn) leftOut.add('endsOn');
-  if (stored.replaces.length > 0) leftOut.add('replaces');
   if (stored.links.length > 0) leftOut.add('links');
   if (stored.suggestPin) leftOut.add('suggestPin');
   return [...leftOut];
@@ -292,7 +333,7 @@ async function addSource(
 async function addEvent(
   client: PoolClient,
   memoryId: string,
-  action: 'created' | 'repeated' | 'linked' | 'pin_suggested',
+  action: 'created' | 'repeated' | 'replaced' | 'linked' | 'pin_suggested',
   now: Date,
   otherMemoryIds: string[] = [],
 ): Promise<void> {
