@@ -4,6 +4,7 @@ import { inTransaction } from '../database.ts';
 import type { Embedder, Memories } from '../memory.ts';
 import { embedMissing } from '../memory-vectors.ts';
 import { errorKind } from '../replies.ts';
+import type { AddedFact } from './added-facts.ts';
 import { searchWordsFor } from './search-words.ts';
 import type { YearSave } from './year.ts';
 
@@ -23,6 +24,8 @@ export async function loadYear(
   { pool, embedder, memories }: Dependencies,
   year: YearSave[],
   clock: Clock,
+  /** Facts beside the year. Each goes in by bulk, among the saves of its time. */
+  addedFacts: AddedFact[] = [],
 ): Promise<void> {
   const held = await pool.query('select exists (select from memories) as "holdsMemories"');
   if (held.rows[0].holdsMemories) {
@@ -32,7 +35,7 @@ export async function loadYear(
   const indexes = await dropVectorIndexes(pool);
   let isLoaded = false;
   try {
-    await putInYear(pool, memories, year, clock);
+    await putInYear(pool, memories, year, clock, addedFacts);
     await fillVectors(pool, embedder);
     isLoaded = true;
   } finally {
@@ -67,7 +70,8 @@ async function makeIndexesAgain(
   const failures: unknown[] = [];
   for (const definition of definitions) {
     try {
-      await pool.query(definition);
+      // Workers would share more memory than the development container has.
+      await pool.query(`set local max_parallel_maintenance_workers = 0; ${definition}`);
     } catch (error) {
       failures.push(error);
     }
@@ -83,30 +87,44 @@ async function putInYear(
   memories: Memories | undefined,
   year: YearSave[],
   clock: Clock,
+  addedFacts: AddedFact[],
 ): Promise<void> {
   const chats = new Map<string, string>();
   // The id of the memory of each row, by the place of the row in the year.
   const ids = new Map<number, string>();
   // The times a fact was said again. The real save joins a repeat by itself.
   const repeatedAt = memories ? new Map<number, Date[]>() : timesRepeated(year);
-  let pending: number[] = [];
+  const factsLeft = addedFacts.toSorted(
+    (one, other) => Number(one.savedAt) - Number(other.savedAt),
+  );
+  // An added fact has no place in the year.
+  let pending: { save: BulkSave; place?: number }[] = [];
 
   async function putInPending(): Promise<void> {
     if (pending.length === 0) return;
     const rows: BulkRow[] = [];
-    for (const place of pending) {
-      const save = year[place] as YearSave;
-      const saidAt = [save.savedAt, ...(repeatedAt.get(place) ?? [])];
+    for (const { save, place } of pending) {
+      const repeats = place === undefined ? undefined : repeatedAt.get(place);
+      const saidAt = [save.savedAt, ...(repeats ?? [])];
       const messages: BulkRow['messages'] = [];
       for (const at of saidAt) messages.push({ chatId: await chatOf(pool, chats, at), at });
       rows.push({ save, messages });
     }
     const newIds = await inTransaction(pool, (client) => insertRows(client, rows));
-    for (const [index, place] of pending.entries()) ids.set(place, newIds[index] as string);
+    for (const [index, { place }] of pending.entries()) {
+      if (place !== undefined) ids.set(place, newIds[index] as string);
+    }
     pending = [];
   }
 
+  function addFactsUntil(time: Date): void {
+    while (factsLeft[0] && factsLeft[0].savedAt <= time) {
+      pending.push({ save: factsLeft.shift() as AddedFact });
+    }
+  }
+
   for (const [place, save] of year.entries()) {
+    addFactsUntil(save.savedAt);
     if (memories && save.needsRealSave) {
       // The save may replace or repeat any row before it.
       await putInPending();
@@ -117,9 +135,10 @@ async function putInYear(
       continue;
     }
     if (save.repeats !== undefined) continue;
-    pending.push(place);
-    if (pending.length === ROWS_AT_A_TIME) await putInPending();
+    pending.push({ save: { ...save, searchWords: searchWordsFor(save) }, place });
+    if (pending.length >= ROWS_AT_A_TIME) await putInPending();
   }
+  for (const fact of factsLeft) pending.push({ save: fact });
   await putInPending();
 
   if (!memories) await markReplaced(pool, year, ids);
@@ -197,8 +216,12 @@ function sessionOf(chatId: string): string {
   return `made-up-year-${chatId}`;
 }
 
+type BulkSave = Pick<YearSave, 'text' | 'kind' | 'subjects' | 'endsOn' | 'savedAt'> & {
+  searchWords: string;
+};
+
 type BulkRow = {
-  save: YearSave;
+  save: BulkSave;
   /** The owner's messages that say it: the first one, then one for each repeat. */
   messages: { chatId: string; at: Date }[];
 };
@@ -216,7 +239,7 @@ async function insertRows(client: PoolClient, rows: BulkRow[]): Promise<string[]
       text: save.text,
       kind: save.kind,
       subjects: save.subjects,
-      search_words: searchWordsFor(save),
+      search_words: save.searchWords,
       ends_on: save.endsOn,
       use_count: messages.length - 1,
       last_used_at: isRepeated ? messages.at(-1)?.at : undefined,
