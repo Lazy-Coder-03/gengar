@@ -208,19 +208,24 @@ test('a rule that is worse than the first one is refused', () => {
 });
 
 test('a choice at the edge of its list is named', () => {
-  const grid = { ...GRID, matchScore: [0.8, 0.85, 0.9], meaningGap: [0.02, 0.03] };
-  // The likeness has one value alone, which is no edge.
-  const inside = { ...LIMITS, rareWordWeight: 0.1, weightForEachWord: 0.35, strengthWeight: 0.03 };
-  const limits = { ...inside, subjectMatchScore: 0.4, meaningAlone: 0.6 };
-  expect(choicesAtAnEdge(grid, limits)).toEqual(['`meaningGap` 0.02']);
-  expect(choicesAtAnEdge(grid, { ...limits, matchScore: 0.9, meaningGap: 0.025 })).toEqual([
+  // Every number has one value alone, which is no edge, but for these two.
+  const alone = Object.entries(LIMITS).map(([name, value]) => [name, [value]]);
+  const grid: typeof GRID = {
+    ...Object.fromEntries(alone),
+    matchScore: [0.8, 0.85, 0.9],
+    meaningGap: [0.02, 0.03],
+  };
+  expect(choicesAtAnEdge(grid, LIMITS)).toEqual(['`meaningGap` 0.02']);
+  expect(choicesAtAnEdge(grid, { ...LIMITS, matchScore: 0.9, meaningGap: 0.025 })).toEqual([
     '`matchScore` 0.9',
   ]);
-  const chosen = { ...MATCH_LIMITS, rareWordWeight: 0.05, weightForEachWord: 0.45 };
+  const [least = 0] = GRID.rareWordWeight;
+  const most = GRID.weightForEachWord.at(-1) as number;
+  const chosen = { ...MATCH_LIMITS, rareWordWeight: least, weightForEachWord: most };
   const report = tuningReport([], chosen, tuningPart(), '');
-  expect(report).toMatch(
-    /At an end of its list.*: `rareWordWeight` 0.05, .*`weightForEachWord` 0.45/,
-  );
+  const edges = report.split('\n').find((line) => line.startsWith('At an end of its list'));
+  expect(edges).toContain(`\`rareWordWeight\` ${least}, `);
+  expect(edges).toContain(`\`weightForEachWord\` ${most}`);
 });
 
 test('a collection of the year holds the answer and two memories of each subject', () => {
