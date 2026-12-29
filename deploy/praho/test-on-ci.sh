@@ -999,6 +999,8 @@ contents_of() {
 structure_of() {
   sudo -u gengar pg_dump --schema-only --no-comments -d "$1" | grep --invert-match --extended-regexp '^(--|\\(un)?restrict )'
 }
+# same_text one other: shows the first lines that differ. With pipefail its status is that of diff.
+same_text() { diff <(echo "$1") <(echo "$2") | cut --characters 1-300 | head --lines 10; }
 backup_files() { sudo find "$backups" -name '*.dump' -printf '%f\n' | sort; }
 contents_before=$(contents_of gengar)
 structure_before=$(structure_of gengar)
@@ -1034,23 +1036,23 @@ check "a wrong answer changes nothing" refuses restore "$backup" < <(echo yes)
 check "another name is refused" refuses restore ../gengar/nightly-20260101T000000Z.dump
 echo cut | sudo tee "$backups/nightly-20200101T000000Z.dump" >/dev/null
 check "a file that is no backup is refused" refuses restore nightly-20200101T000000Z.dump < <(echo restore)
-check "and the database in use is as it was" [ "$(contents_of gengar)" = "$contents_after" ]
+check "and the database in use is as it was" same_text "$(contents_of gengar)" "$contents_after"
 check "while the service runs on" [ "$(status)" = 401 ]
 sudo rm "$backups/nightly-20200101T000000Z.dump"
 restore "$backup" < <(echo restore)
 wait_for_service
 check "the service runs on the restored database" [ "$(status)" = 401 ]
-check "every row is as it was at the backup" [ "$(contents_of gengar)" = "$contents_before" ]
-check "and every table and index" [ "$(structure_of gengar)" = "$structure_before" ]
 old_database=$(databases | grep '^gengar_before_')
-check "the database of before is kept whole" [ "$(contents_of "$old_database")" = "$contents_after" ]
+check "the database of before is kept whole" same_text "$(contents_of "$old_database")" "$contents_after"
 check "nothing unfinished is left" refuses grep gengar_restoring <(databases)
 check "other roles cannot connect to the restored one" [ "$(sudo -u postgres psql -At -c "select has_database_privilege('public', 'gengar', 'connect')")" = f ]
 check "gengar owns it" [ "$(query "select pg_get_userbyid(datdba) from pg_database where datname = 'gengar'")" = gengar ]
 sudo -u postgres dropdb "$old_database"
 restore --leave-stopped "$backup" < <(echo restore)
 check "it can leave the service stopped for an older release" [ "$(state_of gengar)" = inactive ]
-check "with the restored rows in place" [ "$(contents_of gengar)" = "$contents_before" ]
+# Only while it is stopped, because the server works on the memories as soon as it starts.
+check "every row is as it was at the backup" same_text "$(contents_of gengar)" "$contents_before"
+check "and every table and index" same_text "$(structure_of gengar)" "$structure_before"
 setup
 check "a setup after it only starts the service" says "1 changes made."
 check "which runs" [ "$(status)" = 401 ]
