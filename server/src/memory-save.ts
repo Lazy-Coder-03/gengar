@@ -236,7 +236,7 @@ function refuseUnusable({ endsOn, links, replaces }: Stored): void {
 
 // `Date` rolls 30 February over into March, so a real day is one that comes back unchanged. It knows
 // a year 0, which Postgres does not.
-function isRealDay(day: string): boolean {
+export function isRealDay(day: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith('0000')) return false;
   const start = new Date(`${day}T00:00:00Z`);
   return !Number.isNaN(start.getTime()) && start.toISOString().startsWith(day);

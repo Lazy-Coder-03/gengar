@@ -143,6 +143,8 @@ describe('the tools', () => {
       'query',
       'kind',
       'subject',
+      'since',
+      'until',
       'limit',
     ]);
     expect(searchTool?.inputSchema.required).toStrictEqual(['query']);
@@ -422,6 +424,39 @@ describe('limits of the input', () => {
     await call('search', { query: `${'q'.repeat(300)}r`, subject: `${'s'.repeat(60)}t` });
     const cut = { query: 'q'.repeat(300), subject: 's'.repeat(60), limit: 8 };
     expect(searchFor.mock.calls).toEqual([[cut], [cut]]);
+  });
+
+  test('a search takes whole days in India', async () => {
+    await call('search', { query: 'plans', since: '2027-03-01', until: '2027-03-31' });
+    await call('search', { query: 'plans', since: '2028-02-29' });
+    expect(searchFor.mock.calls).toEqual([
+      [
+        {
+          query: 'plans',
+          since: new Date('2027-02-28T18:30:00.000Z'),
+          until: new Date('2027-03-31T18:29:59.999Z'),
+          limit: 8,
+        },
+      ],
+      [{ query: 'plans', since: new Date('2028-02-28T18:30:00.000Z'), limit: 8 }],
+    ]);
+  });
+
+  test.each(['2027-02-30', '2027-13-01', '0000-01-01', '2027-3-1', '2027-03-01T10:00', 'March'])(
+    'a search refuses %s as a day',
+    async (day) => {
+      for (const member of ['since', 'until']) {
+        const { text, isError } = await call('search', { query: 'plans', [member]: day });
+        expect(isError).toBe(true);
+        expect(text).toContain('Give a day like 2027-03-31');
+      }
+      expect(searchFor).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(['', '  ', null])('a search takes %j as left out', async (nothing) => {
+    await call('search', { query: 'home', subject: nothing, since: nothing, until: nothing });
+    expect(searchFor.mock.calls).toEqual([[{ query: 'home', limit: 8 }]]);
   });
 
   test('a search takes a kind and a limit from 1 to 20', async () => {

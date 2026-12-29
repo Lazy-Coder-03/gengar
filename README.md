@@ -185,7 +185,7 @@ The agent keeps short statements of what you tell it, and all chats share them. 
 | Tool | What it does |
 |---|---|
 | `mcp__memory__remember` | saves one memory of one of five kinds: `person`, `project`, `preference`, `plan` or `decision`. It can replace older ones, link related ones and suggest a pin |
-| `mcp__memory__search` | gives the memories that fit some words best, 8 unless the agent asks for another number up to 20, in at most 6,000 characters |
+| `mcp__memory__search` | gives the memories that fit some words best, 8 unless the agent asks for another number up to 20, in at most 6,000 characters. The agent can ask for one kind, one subject, and only what you told from one day to another, by the days in India |
 
 They are there without [commands](#running-commands) too, but not in development mode, where nothing is remembered. A chat that began before they were there has them at its next message. The agent's instructions about them reach it only after the chat was [compacted](#compacting) or cleared.
 

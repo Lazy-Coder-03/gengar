@@ -4,6 +4,8 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- Ask Gengar what you told it in a certain time, such as last March: it can look in its memory by day (#382).
+
 ## 0.2.0 (2026-12-29)
 
 - Ask Gengar what it can do or what is new. It looks this up for the version that runs, and says what is not turned on (#301).
