@@ -169,7 +169,9 @@ test('chats are named one at a time, and a shutdown ends the call and starts no 
   await titles.stopAll();
   expect(calls).toHaveLength(1);
   expect(readTitleSource.mock.calls).toEqual([['7']]);
-  expect(saved).toEqual([{ chatId: '7', title: undefined, model: 'haiku', costUsd: undefined }]);
+  expect(saved).toEqual([
+    { chatId: '7', title: undefined, model: 'haiku', costUsd: expect.closeTo(0.052, 3) },
+  ]);
 });
 
 test('a call that hangs is ended, and the next chat gets its turn', async () => {

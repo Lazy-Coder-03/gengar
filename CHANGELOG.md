@@ -10,6 +10,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - Such a menu also turns from Archive to Put back for an archived chat, such a question says which of two chats of one name it is about, and on a desktop the menu no longer moves when the name comes (#388).
 - Take a memory back with Undo on its line in the chat. What it had taken the place of is then remembered again (#390).
 - On a small phone with very large text, the notice of an archived chat gives up most of its room above the message box to the messages (#389).
+- A chat title or a command explanation that is cut off counts against the month's credit too, with the most it can have cost (#393).
 
 ## 0.2.0 (2026-12-29)
 
