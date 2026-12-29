@@ -124,7 +124,7 @@ export function ChatMemories(props: ChatMemoriesProps) {
       </h3>
       {deleted.length > 0 && (
         <>
-          <p className="chat-memories-note">{olderVersionsNote}</p>
+          {!props.isGone && <p className="chat-memories-note">{olderVersionsNote}</p>}
           <ul className="chat-memories-list">
             {deleted.map((memory) => (
               <GoingRow
