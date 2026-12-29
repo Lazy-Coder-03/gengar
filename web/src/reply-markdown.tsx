@@ -21,12 +21,12 @@ type ReplyElement = NonNullable<ExtraProps['node']>;
 type MarkdownNode = { type: string; align?: unknown[] | null; children?: MarkdownNode[] };
 
 const mostTableCells = 5000;
-// One text of 6,000 characters is just over it. A slower one just under it can still hold the page
-// for about 1 to 1.5 seconds on a desktop.
-export const mostParsingWork = 6000 ** 2;
+// A text made to be slow and just under it can still hold the page for about 1.5 seconds on a desktop.
+export const mostParsingWork = 12_000_000;
 // Each piece takes time to draw, however short it is.
-const workOfOnePiece = 7000;
-const workOfOneCell = 600;
+const workOfOnePiece = 2200;
+const workOfOneCell = 200;
+const workOfOneCharacter = 120;
 
 const InsideLink = createContext(false);
 
@@ -171,14 +171,20 @@ export function formattingWork(text: string): FormattingWork {
   return { parsing, withTables: parsing + cells * workOfOneCell };
 }
 
-// The parser's time for a text can grow with the square of its length. Fenced code at its start takes
-// time that grows with its length only, but it makes the text after it slower to parse.
+// Each mark can make the parser look through the whole text again, and words alone never do. Fenced
+// code at the start takes little time, but it makes the text after it slower to parse.
 function workOf(texts: string[]): number {
   let work = 0;
   for (const text of texts) {
-    work += (text.length - openingCodeLength(text)) * text.length + workOfOnePiece;
+    const rest = text.slice(openingCodeLength(text));
+    work += marksIn(rest) * text.length + rest.length * workOfOneCharacter + workOfOnePiece;
   }
   return work;
+}
+
+/** Counts what is no letter, digit or blank. A line end counts, since lists and headings need it. */
+function marksIn(text: string): number {
+  return text.length - text.replace(/[^\p{L}\p{M}\p{N} \t]/gu, '').length;
 }
 
 /** Never less than the tables in it have. The line under a header has a mark between two columns. */
