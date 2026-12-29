@@ -140,8 +140,17 @@ Pull, then run the same command again. A second run on the same commit changes n
 - the code helper starts, answers and fetches a repo inside its unit, with invented logins and a stand-in for GitHub;
 - `gengar` can read a copy and not change it, and can read no login;
 - another user is refused at the socket, and a command of the agent reads no copy and reaches no socket;
-- no copy is left when a login file is gone, nor after the undo of the code helper alone.
+- no copy is left when a login file is gone, nor after the undo of the code helper alone;
+- `setup.sh` downloads the five files of the meaning model from huggingface.co, and each has its hash;
+- the real model starts inside its unit at the first request of `gengar` and answers with 384 numbers, within its limits on memory and tasks, also for the longest request;
+- another user is refused at its socket, and a command of the agent gets no answer from it;
+- a program in the same unit reaches no name service, makes no pair of sockets and may use neither `io_uring`, nor the kernel's keyring, nor a system call outside the unit's list;
+- the model ends when nobody asks, the next request starts it again, and a second setup leaves a running one alone;
+- the running service has the setting of the socket, the tables of the memory are there under the `vector` 0.6.0 of Ubuntu's package, and a search by the model's numbers uses their index;
+- `undo.sh` leaves no process, unit, socket, file or setting of the model.
 
-The job also downloads the real files of the meaning model. That the model starts inside its unit and answers is not checked there.
+The job prints how long the first answer took, the peaks of memory and tasks, the version of `vector`, and whether the processor has memory protection keys (`pku`). With them Node may make a system call that the unit refuses, so only a run on such a processor shows that the model answers there too.
+
+The job downloads the files of the model in every run and keeps no copy between runs, because the download is a part of what it checks.
 
 No check uses a real login or asks the real GitHub. The job fetches from a folder, and git gets no login for that. So it does not cover how git gets the login for a fetch over https, nor that this login shows in no list of processes and no log.
