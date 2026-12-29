@@ -14,7 +14,12 @@ import {
   type ToolCallFinished,
   type ToolCallStarted,
 } from './model.ts';
-import { createReplies, type Replies, ShuttingDownError } from './replies.ts';
+import {
+  createReplies,
+  MEMORY_LIMIT_MILLISECONDS,
+  type Replies,
+  ShuttingDownError,
+} from './replies.ts';
 import {
   ChatBusyError,
   ChatNotFoundError,
@@ -2286,11 +2291,11 @@ async function startHanging(name: (typeof hangingCalls)[number]['name']) {
 }
 
 test.each(hangingCalls)(
-  'a $name that never answers holds its reply for 5 seconds',
+  'a $name that never answers holds its reply until the limit',
   async (call) => {
     const { answer, listener, log, model, replies, store } = await startHanging(call.name);
-    // Of the 5 seconds, 500 ms have passed at most.
-    await vi.advanceTimersByTimeAsync(4_400);
+    // Of the limit, 500 ms have passed at most.
+    await vi.advanceTimersByTimeAsync(MEMORY_LIMIT_MILLISECONDS - 600);
     expect(log).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(log.mock.calls).toEqual([[call.sentence]]);
@@ -2321,7 +2326,7 @@ test.each(
     hasEnded = true;
   });
   // A lookup ends with the stop. What the memory has to be told waits for the limit.
-  await vi.advanceTimersByTimeAsync(name === 'forReply' ? 0 : 5_000);
+  await vi.advanceTimersByTimeAsync(name === 'forReply' ? 0 : MEMORY_LIMIT_MILLISECONDS);
   expect(hasEnded).toBe(true);
   await ending;
   expect(log).toHaveBeenCalledTimes(name === 'forReply' ? 0 : 1);
