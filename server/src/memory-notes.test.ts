@@ -266,6 +266,26 @@ databaseTest('the core block stops after 200 memories that do not fit', async ()
   expect(await ask(openNotes(), await say('Hello', 'session-2'), 'Hello', true)).toBe('');
 });
 
+databaseTest('the core block finds the strongest memory behind thousands of others', async () => {
+  const add = (text: string, useCount: number, isPinned: boolean, count: number) =>
+    pool.query(
+      `insert into memories (text, kind, subjects, search_words, use_count, is_pinned, created_at)
+       select $1 || n, 'person', '{}', '', $2, $3, $4 from generate_series(1, $5::int) as n`,
+      [text, useCount, isPinned, NOW, count],
+    );
+  await add('Pinned long ago ', 0, true, 1);
+  await add('Used often ', 9, false, 1);
+  await add('Planted a row of the garden ', 0, false, 3_000);
+  const given = await ask(openNotes(), await say('Hello'), 'Hello', true);
+  const texts = [...given.matchAll(/Pinned long ago 1|Used often 1|garden \d+/g)].map(String);
+  expect(texts.slice(0, 4)).toEqual([
+    'Pinned long ago 1',
+    'Used often 1',
+    'garden 3000',
+    'garden 2999',
+  ]);
+});
+
 describe('the block for a message', () => {
   databaseTest('gives the best 8 in the order of the search and stores them', async () => {
     const ids: string[] = [];

@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { inTransaction } from './database.ts';
 import type { Memory, MemoryKind, MemoryNotes, MemorySearch } from './memory.ts';
 import { memoryLine, notesBlock } from './memory.ts';
-import { strengthOf } from './memory-strength.ts';
+import { type StrengthInput, strengthOf } from './memory-strength.ts';
 import { estimatedTokens } from './memory-tokens.ts';
 import { cleanMemoryText, contentWords } from './memory-words.ts';
 import { errorKind } from './replies.ts';
@@ -26,6 +26,8 @@ const CORE_HEADINGS: { heading: string; kinds: MemoryKind[] }[] = [
 const MOST_THAT_DO_NOT_FIT = 200;
 // No line of a memory estimates lower, so nothing more is tried once less is left.
 const SHORTEST_LINE_TOKENS = 20;
+// The block is full or given up before it needs another one.
+const MOST_FOR_THE_CORE = MOST_THAT_DO_NOT_FIT + CORE_TOKENS / SHORTEST_LINE_TOKENS;
 
 const WORDS_THAT_SHOW_USE = 2;
 const WORDS_THAT_RAISE = 3;
@@ -149,7 +151,7 @@ export function createMemoryNotes({
         // A reply that was stopped during its lookup must take nothing from the one after it.
         if (!(await lockRunningReply(query, replyId))) return undefined;
         const heldIds = await readHeldIds(query, sessionId);
-        const wholeCore = owedCore ? coreNotes(await readCurrentMemories(query), now) : [];
+        const wholeCore = owedCore ? coreNotes(await readBestForCore(query, now)) : [];
         const core = wholeCore.filter(({ id }) => !heldIds.has(id));
         for (const { id } of core) heldIds.add(id);
 
@@ -295,11 +297,21 @@ async function readHeldIds(query: Query, sessionId: string): Promise<Set<string>
   return new Set(rows.map(({ id }) => id));
 }
 
-async function readCurrentMemories(query: Query): Promise<Memory[]> {
-  return query(
-    `select ${MEMORY_COLUMNS} from memories where replaced_at is null order by id desc`,
+/** Pinned first, then by strength, and the newest first among equals. */
+async function readBestForCore(query: Query, now: Date): Promise<Memory[]> {
+  // Without their texts, since every current memory has a strength to compare.
+  const newestFirst = await query<StrengthInput & { id: string }>(
+    `select id, kind, ends_on::text as "endsOn", is_pinned as "isPinned", use_count as "useCount",
+       last_used_at as "lastUsedAt", created_at as "createdAt"
+     from memories where replaced_at is null order by id desc`,
     [],
   );
+  const ranked = withStrength(newestFirst, now).sort(
+    (one, other) =>
+      Number(other.memory.isPinned) - Number(one.memory.isPinned) || other.strength - one.strength,
+  );
+  const best = ranked.slice(0, MOST_FOR_THE_CORE).map(({ memory }) => memory.id);
+  return readCurrentInOrder(query, best);
 }
 
 /** Read again after the lookup, because a memory may have been deleted or replaced since. */
@@ -468,11 +480,14 @@ function holdsEnough(sharedWords: number, askedFor: number, wordsOfText: number)
   return sharedWords > 0 && sharedWords >= Math.min(askedFor, wordsOfText);
 }
 
-type RankedMemory = { memory: Memory; strength: number };
+type Ranked<Row> = { memory: Row; strength: number };
 
 /** A row that cannot be read is left out, so that it does not take the others along. */
-function withStrength(memories: Memory[], now: Date): RankedMemory[] {
-  const ranked: RankedMemory[] = [];
+function withStrength<Row extends StrengthInput & { id: string }>(
+  memories: Row[],
+  now: Date,
+): Ranked<Row>[] {
+  const ranked: Ranked<Row>[] = [];
   for (const memory of memories) {
     try {
       ranked.push({ memory, strength: strengthOf(memory, now) });
@@ -483,20 +498,16 @@ function withStrength(memories: Memory[], now: Date): RankedMemory[] {
   return ranked;
 }
 
-/** Pinned first, then by strength, and the newest first among equals. */
-function coreNotes(newestFirst: Memory[], now: Date): Note[] {
-  const ranked = withStrength(newestFirst, now).sort(
-    (one, other) =>
-      Number(other.memory.isPinned) - Number(one.memory.isPinned) || other.strength - one.strength,
-  );
+function coreNotes(bestFirst: Memory[]): Note[] {
   const headings = CORE_HEADINGS.map(({ heading }) => heading);
   const frame = `${notesBlock(headings, { isCore: true })}\n`;
-  return fittingNotes(ranked, CORE_TOKENS - estimatedTokens(frame));
+  const memories = bestFirst.map((memory) => ({ memory }));
+  return fittingNotes(memories, CORE_TOKENS - estimatedTokens(frame));
 }
 
 /** Only as many are made into lines as it takes to fill the block. */
 function fittingNotes(
-  memories: RankedMemory[],
+  memories: { memory: Memory }[],
   tokens: number,
   most = Number.POSITIVE_INFINITY,
 ): Note[] {
