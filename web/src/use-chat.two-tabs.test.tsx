@@ -359,6 +359,11 @@ function createTab(chatId?: string): Tab {
         Promise.reject(new Error('Only the chat list removes an always allowed command')),
       readToolCall: () => Promise.reject(new Error('Only the opened details read a step')),
       explainToolCall: () => Promise.reject(new Error('Only an opened step is explained')),
+      readChatMemories: () =>
+        Promise.reject(new Error('Only the delete question reads the memories')),
+      readMemorySaves: () => Promise.reject(new Error('No test here has a save')),
+      undoMemorySave: () => Promise.reject(new Error('No test here has a save')),
+      setMemoryPinned: () => Promise.reject(new Error('No test here has a save')),
     },
     openReplyStream(replyId, _after, listener) {
       const stream = { tab, replyId, listener, isClosed: false, isLost: false };

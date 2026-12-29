@@ -203,6 +203,12 @@ function fakeApi() {
     removeAlwaysAllowedCommand: vi.fn<Api['removeAlwaysAllowedCommand']>(async () => ok(undefined)),
     readToolCall: vi.fn<Api['readToolCall']>(async () => noConnection),
     explainToolCall: vi.fn<Api['explainToolCall']>(async () => ok('Deletes old.txt.')),
+    readChatMemories: vi.fn<Api['readChatMemories']>(async () =>
+      ok({ deleted: [], staying: [], olderVersionsNote: '' }),
+    ),
+    readMemorySaves: vi.fn<Api['readMemorySaves']>(async () => ok([])),
+    undoMemorySave: vi.fn<Api['undoMemorySave']>(async () => ok(undefined)),
+    setMemoryPinned: vi.fn<Api['setMemoryPinned']>(async () => ok(undefined)),
   };
 }
 

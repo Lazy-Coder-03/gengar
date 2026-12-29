@@ -114,6 +114,10 @@ function openPage() {
     removeAlwaysAllowedCommand: notAsked,
     readToolCall: notAsked,
     explainToolCall: notAsked,
+    readChatMemories: notAsked,
+    readMemorySaves: notAsked,
+    undoMemorySave: notAsked,
+    setMemoryPinned: notAsked,
   };
   const uploads = createUploads({
     api,

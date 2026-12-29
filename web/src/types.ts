@@ -122,10 +122,53 @@ export type ChatMessage = {
   contextUse: ContextUse | null;
 };
 
+export type MemoryKind = 'person' | 'project' | 'preference' | 'plan' | 'decision';
+
+// A memory as a chat's lists show it.
+export type ChatMemory = {
+  id: string;
+  text: string;
+  kind: MemoryKind;
+  isPinned: boolean;
+  isReplaced: boolean;
+  createdAt: string;
+};
+
+// What the delete of a chat would mean for the memories with a source in it. The sentences are
+// the server's.
+export type ChatMemoryLists = {
+  deleted: ChatMemory[];
+  staying: (ChatMemory & { reason: string })[];
+  olderVersionsNote: string;
+};
+
+// What the owner decided for each memory in `deleted`.
+export type MemoryDecision = { deletedMemoryIds: string[]; keptMemoryIds: string[] };
+
+// One step of a chat that saved a memory or found it saved already.
+export type MemorySave = {
+  id: string;
+  replyId: string;
+  toolCallId: string | null; // null when the step was not stored
+  memoryId: string;
+  text: string | null; // null when nothing holds it any more
+  isRepeat: boolean;
+  leftOut: string[];
+  // The pinned ones first.
+  replaced: { id: string; text: string | null; wasPinned: boolean; isCurrent: boolean }[];
+  tookOverPin: boolean;
+  state: 'current' | 'undone' | 'replaced' | 'gone';
+  replacedByText: string | null;
+  canUndo: boolean;
+  isPinned: boolean;
+  isPinSuggested: boolean;
+};
+
 export type Failure =
   | { kind: 'login-ended' }
   | { kind: 'no-connection' }
-  | { kind: 'refused'; status: number; sentence: string };
+  // `body` is the parsed JSON of the refusal, and is missing when it is none.
+  | { kind: 'refused'; status: number; sentence: string; body?: unknown };
 
 export type Answer<Value> = { ok: true; value: Value } | { ok: false; failure: Failure };
 
@@ -139,7 +182,8 @@ export type Api = {
   createChat(): Promise<Answer<string>>; // the chat id
   archiveChat(chatId: string): Promise<Answer<undefined>>;
   unarchiveChat(chatId: string): Promise<Answer<undefined>>;
-  deleteChat(chatId: string): Promise<Answer<undefined>>;
+  // Without a decision the server deletes only a chat that would take no memory with it.
+  deleteChat(chatId: string, decision?: MemoryDecision): Promise<Answer<undefined>>;
   // Both are refused once the chat has a newer message, so a request that arrives late does nothing.
   clearChat(chatId: string, lastMessageId: string): Promise<Answer<undefined>>;
   compactChat(chatId: string, lastMessageId: string): Promise<Answer<string>>; // the reply id
@@ -170,6 +214,11 @@ export type Api = {
   readToolCall(id: string): Promise<Answer<WholeToolCall>>;
   // What the command of a step does. The first request for a text makes a paid call.
   explainToolCall(id: string): Promise<Answer<string>>;
+  readChatMemories(chatId: string): Promise<Answer<ChatMemoryLists>>;
+  readMemorySaves(chatId: string): Promise<Answer<MemorySave[]>>; // oldest first
+  // Takes back that one step, and only while it is the memory's latest.
+  undoMemorySave(memoryId: string, saveId: string): Promise<Answer<undefined>>;
+  setMemoryPinned(memoryId: string, isPinned: boolean): Promise<Answer<undefined>>;
 };
 
 export type ReplyEnd = {
