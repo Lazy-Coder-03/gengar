@@ -10,6 +10,8 @@ repository=$(cd "$directory/../.." && pwd)
 source "$directory/common.sh"
 # shellcheck source=deploy/praho/code-helper.sh
 source "$directory/code-helper.sh"
+# shellcheck source=deploy/praho/meaning.sh
+source "$directory/meaning.sh"
 
 # Everything runs from main, called on the last line, so bash has read the whole script
 # before any project code runs and could change it.
@@ -38,7 +40,7 @@ for name in public_url access_team_url access_audience allowed_email; do
   [[ -n ${!name} ]] || fail "--${name//_/-} is missing. $usage"
 done
 
-owner='' commit='' release='' previous_release='' new_unit='' new_helper_unit=''
+owner='' commit='' release='' previous_release='' new_unit='' new_helper_unit='' new_model_list=''
 temporary_paths=()
 restart_needed=no helper_restart_needed=no
 # Why the code helper is left out. Empty: it is set up.
@@ -103,7 +105,8 @@ set_up_role() {
 }
 
 finish_database() {
-  ask_postgres gengar 'create extension if not exists vector'
+  ask_postgres gengar 'create extension if not exists vector' ||
+    fail "the extension vector could not be added. Install the package postgresql-16-pgvector and start again"
   ask_postgres postgres 'revoke connect, temporary on database gengar from public'
   ask_postgres postgres 'alter database gengar owner to gengar'
 }
@@ -207,6 +210,7 @@ read_commit() {
   # Taken from the commit, and before the build.
   new_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar.service")
   new_helper_unit=$(as_owner git -C "$repository" show "$commit:deploy/praho/gengar-code.service")
+  new_model_list=$(as_owner git -C "$repository" show "$commit:deploy/praho/meaning-model-files.txt")
   if [[ -n $(as_owner git -C "$repository" status --porcelain) ]]; then
     echo "Note: uncommitted changes in $repository are not installed, only commit $commit."
   fi
@@ -327,8 +331,10 @@ main() {
   fi
   set_up_role
   set_up_database
+  check_vector
   set_up_sandbox_packages
   set_up_sandbox_profile
+  set_up_model_files
   set_up_release
   set_up_settings
   set_up_unit

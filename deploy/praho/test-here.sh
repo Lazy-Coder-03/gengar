@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Checks the code helper's unit and plays the steps of setup.sh and undo.sh. It changes nothing
-# outside a temp folder and runs on any machine without root:
+# Checks the code helper's unit and plays the steps of setup.sh and undo.sh for it, for the check of
+# vector and for the files of the meaning model. It changes nothing outside a temp folder and runs on
+# any machine without root:
 #   - Every path of the scripts is moved below the temp folder, and a play stops when one is not.
 #   - A play finds only the stand-in commands below. Those that change something refuse any path
 #     outside the temp folder, and any other command is reported as missing.
-# It cannot show a real user, credential or service.
+# It cannot show a real user, credential, service, database or download.
 # shellcheck disable=SC2317,SC2329 # it cannot see the functions called through check
 set -euo pipefail
 
@@ -23,8 +24,9 @@ if [[ ${1:-} == --play ]]; then
     [[ ${!name:-} != /* ]] || printf -v "$name" '%s' "$TEST_ROOT${!name}"
   done
   repository=$TEST_ROOT/checkout
+  if [[ -e $TEST_STATE/largest-hand-over ]]; then largest_hand_over=$(<"$TEST_STATE/largest-hand-over"); fi
 
-  # What the steps of the code helper do not need: root, Postgres, packages and a build.
+  # What the steps played here do not need: root, a new database, packages and a build.
   need_root() { :; }
   check_node() { :; }
   set_up_role() { :; }
@@ -35,6 +37,10 @@ if [[ ${1:-} == --play ]]; then
   unset -f install_sandbox_packages write_sandbox_profile
   install_release() { mkdir --parents "$release"; }
   as_owner() {
+    if [[ $1 == tar || $1 == "$repository/scripts/fetch-meaning-model.sh" ]]; then
+      "$@"
+      return
+    fi
     case "$4 ${5:-}" in
       'rev-parse HEAD') cat "$TEST_STATE/commit" ;;
       "show $commit:deploy/praho/"*) cat "$TEST_STATE/${5##*/}" ;;
@@ -188,15 +194,18 @@ refuse() {
 need_path_below_root() {
   if [[ $1 != "$TEST_ROOT"/* || $1 == *..* ]]; then refuse "$1"; fi
 }
-# is_above_this pid: whether that process started this one, itself or through others.
+# is_above_this pid: whether that process started this one, itself or through others. Leaves those
+# others in $between.
 is_above_this() {
   local pid=$$ field value
+  between=()
   while ((pid > 1)); do
     while read -r field value; do
       if [[ $field == PPid: ]]; then pid=$value; fi
     done <"/proc/$pid/status"
     # With the 0: in a trap, a bare return gives the status from before the trap.
     if [[ $pid == "$1" ]]; then return 0; fi
+    between+=("$pid")
   done
   return 1
 }
@@ -218,7 +227,8 @@ after_change() {
     local play
     play=$(<"$TEST_STATE/play-pid")
     is_above_this "$play" || refuse "to end $play, which did not start this command"
-    kill -KILL "$play"
+    # The script that downloads would go on without the play.
+    kill -KILL "$play" "${between[@]}"
   fi
 }
 groups_of() {
@@ -251,7 +261,8 @@ stop_helper_socket() {
 
 case $name in
   chmod | ln | mkdir | mktemp | mv | rm | rmdir | touch)
-    [[ $last == /* ]] || refuse "$*"
+    if [[ "$name $*" == 'mktemp --directory' ]]; then set -- --directory "${TMPDIR:-/tmp}/tmp.XXXXXX"; fi
+    [[ ${*: -1} == /* ]] || refuse "$*"
     for argument in "$@"; do
       if [[ $argument =~ ^(-.*|[0-7]{3})$ ]]; then continue; fi
       need_path_below_root "$argument"
@@ -261,7 +272,7 @@ case $name in
     ;;
   find)
     need_path_below_root "$1"
-    if [[ $last == -delete ]]; then note "$@"; fi
+    if [[ $last == -delete || $last == + ]]; then note "$@"; fi
     find "$@"
     ;;
   sed)
@@ -332,11 +343,57 @@ case $name in
     note "$@"
     rm "$TEST_STATE/groups/$last"
     ;;
+  chown)
+    [[ $# == 2 ]] || refuse "$*"
+    need_path_below_root "$2"
+    note "$@"
+    echo "$1:$1" >"$TEST_STATE/owners/${2//\//,}"
+    ;;
+  tar)
+    if [[ "$1 $2 $last" == '--create --directory .' && $# == 4 ]]; then
+      need_path_below_root "$3"
+      tar "$@"
+      exit
+    fi
+    [[ "${*:1:5}" == '--extract --no-same-owner --no-same-permissions --no-recursion --directory' ]] || refuse "$*"
+    need_path_below_root "$6"
+    # The names of files to take. Without one it takes all.
+    for argument in "${@:7}"; do
+      if [[ $argument != ./* || $argument == *..* ]]; then refuse "$argument"; fi
+    done
+    note "$@"
+    tar "$@"
+    # As it ends when the disk is full.
+    [[ ! -e $TEST_STATE/disk-is-full ]] || exit 2
+    ;;
   runuser)
+    # The one question to the database, and only as gengar.
+    if [[ "${*:1:10}" == '-u gengar -- psql --no-psqlrc --tuples-only --no-align --dbname gengar --command' &&
+      $# == 11 && $last == 'select extversion, nspname from pg_extension '* ]]; then
+      # What the owner of the database can make psql print.
+      printf '\033[2Kplanted by the database\n' >&2
+      cat "$TEST_STATE/vector"
+      exit
+    fi
     [[ $1 == -u && $3 == -- && ($4 == mkdir || $4 == test) ]] || refuse "$*"
     exec "${0%/*}/$4" "${@:5}"
     ;;
   curl)
+    if [[ $last == https://huggingface.co/*/resolve/* ]]; then
+      while [[ $1 != --output ]]; do shift; done
+      need_path_below_root "$2"
+      path=${last#*/resolve/*/}
+      note "$path"
+      # The name of a file here is what goes wrong, and its text the download it happens to.
+      if [[ $(cat "$TEST_STATE/download-fails" 2>/dev/null) == "$path" ]]; then exit 22; fi
+      if [[ $(cat "$TEST_STATE/download-is-missing" 2>/dev/null) == "$path" ]]; then exit; fi
+      text="invented $path"
+      if [[ $(cat "$TEST_STATE/download-is-wrong" 2>/dev/null) == "$path" ]]; then text=other; fi
+      # Closed to others, so that the mode of the installed file is the work of the setup.
+      umask 077
+      echo "$text" >"$2"
+      exit
+    fi
     status=000
     if [[ $(unit_state gengar) == active ]]; then status=401; fi
     note "answered $status"
@@ -397,11 +454,11 @@ case $name in
 esac
 STAND_IN
 chmod 755 "$stand_ins/stand-in"
-stand_in_names=(chmod curl find getent gpasswd groupdel id install ln mkdir mktemp mv rm rmdir runuser sed
-  sleep stat systemctl touch userdel useradd usermod)
+stand_in_names=(chmod chown curl find getent gpasswd groupdel id install ln mkdir mktemp mv rm rmdir runuser sed
+  sleep stat systemctl tar touch userdel useradd usermod)
 for name in "${stand_in_names[@]}"; do ln --symbolic stand-in "$stand_ins/$name"; done
 # These only read.
-for name in bash cat cut dirname grep readlink test; do
+for name in bash cat cut dirname grep head ls readlink realpath sha256sum test; do
   ln --symbolic "$(type -P "$name")" "$stand_ins/$name"
 done
 
@@ -419,15 +476,40 @@ delete_machine() {
     rm --recursive "$root" "$state"
   fi
 }
-# A machine as Ubuntu leaves it, with the key file of the server.
+# An invented list, with the files that the stand-in for curl gives.
+model_paths=(onnx/model_quantized.onnx tokenizer.json config.json tokenizer_config.json special_tokens_map.json)
+model_revision=0123456789012345678901234567890123456789
+model_list=$test_folder/model-list
+{
+  echo "revision $model_revision"
+  for path in "${model_paths[@]}"; do
+    hash=$(echo "invented $path" | sha256sum)
+    echo "${hash%% *}  $path"
+  done
+} >"$model_list"
+models=/usr/local/share/gengar-meaning-model
+# add_model_files folder
+add_model_files() {
+  local path
+  mkdir --parents "$1/onnx"
+  for path in "${model_paths[@]}"; do echo "invented $path" >"$1/$path"; done
+}
+# A machine as Ubuntu leaves it, with the key file of the server, the extension vector and the files
+# of the meaning model, so that only the plays about those download them.
 new_machine() {
   delete_machine
-  mkdir --parents "$root"/etc/{gengar,systemd/system,apparmor.d} "$root"/{checkout,opt,run,var/lib} \
+  mkdir --parents "$root"/etc/{gengar,systemd/system,apparmor.d} "$root"/{opt,run,tmp,var/lib} \
+    "$root"/checkout/{scripts,deploy/praho} \
     "$state"/{users,groups,owners,services}
   install --mode 600 /dev/null "$root/etc/gengar/api-key"
   set_owner owner:owner "$root/checkout"
   echo commit-1 >"$state/commit"
   cp "$directory/gengar.service" "$directory/gengar-code.service" "$state"
+  cp "$directory/../../scripts/fetch-meaning-model.sh" "$root/checkout/scripts"
+  cp "$model_list" "$root/checkout/deploy/praho/meaning-model-files.txt"
+  cp "$model_list" "$state/meaning-model-files.txt"
+  add_model_files "$root$models/$model_revision"
+  echo '0.6.0|public' >"$state/vector"
   : >"$state/play-pid"
   : >"$log"
 }
@@ -445,7 +527,7 @@ add_logins() {
 play() {
   : >"$log"
   status=0
-  with_stand_ins "$stand_ins/bash" "$directory/test-here.sh" --play "$@" >"$output" 2>&1 || status=$?
+  with_stand_ins TMPDIR="$root/tmp" "$stand_ins/bash" "$directory/test-here.sh" --play "$@" >"$output" 2>&1 || status=$?
   if [[ -e $state/refused ]]; then
     cat "$state/refused" >&2
     check "the play of $1 reached nothing outside and left no copy beside a server without the tools" false
@@ -478,7 +560,11 @@ new_machine
 for call in 'rm /outside/file' 'touch file' "mv $root/opt /outside" "rm $root/../state" \
   'install --directory --owner a --group a --mode 700 /outside' \
   'install --owner root --group root --mode 600 /dev/null /outside' 'sed --in-place s/a/b/ /outside' \
-  'find /outside -delete' 'stat --format %U /outside' 'systemctl reboot' 'runuser -u gengar -- psql' 'mktemp --directory'; do
+  'find /outside -delete' 'stat --format %U /outside' 'systemctl reboot' 'runuser -u gengar -- psql' 'mktemp --directory' \
+  'chown owner /outside' 'tar --create --directory /outside .' \
+  'tar --extract --no-same-owner --no-same-permissions --no-recursion --directory /outside' \
+  'curl --output /outside/file https://huggingface.co/model/resolve/revision/file' \
+  'runuser -u postgres -- psql --no-psqlrc --tuples-only --no-align --dbname gengar --command select'; do
   read -ra words <<<"$call"
   check "$call" refuses with_stand_ins "$stand_ins/${words[0]}" "${words[@]:1}"
   check "and it is noted" [ -s "$state/refused" ]
@@ -551,6 +637,7 @@ wrong_login "live branches of mode 644" "live-branches must belong to root with 
 echo "== the dry run with both login files"
 new_machine
 add_logins
+rm --recursive "$root$models"
 before=$(machine)
 setup --dry-run
 check "it ends well" ended_well
@@ -568,6 +655,9 @@ expected=(
   "would: make the folder /var/lib/gengar-code-copies, owned by gengar-code, mode 750"
   "would: make the empty file /etc/gengar-code/live-branches, so the default branch of every repo is its live one"
   "would: write the service file /etc/systemd/system/gengar-code.service"
+  "would: check as gengar that the database gengar has the extension vector 0.6.0 or newer"
+  "would: make the folder $models, owned by root, mode 755"
+  "would: download the files of the meaning model as owner, about 135 MB, and install them in $models/$model_revision"
   "would: write the settings file /etc/gengar/settings.env:"
   "would: write the service file /etc/systemd/system/gengar.service"
   "would: start the service with the current release and settings"
@@ -581,6 +671,7 @@ check "with the socket in the settings" says "    GENGAR_CODE_SOCKET=/run/gengar
 check "and the copies folder" says "    GENGAR_CODE_COPIES_DIRECTORY=/var/lib/gengar-code-copies"
 
 echo "== both login files"
+add_model_files "$root$models/$model_revision"
 setup
 check "the setup ends well" ended_well
 check "the user has its home and no shell" ran \
@@ -900,7 +991,18 @@ at_once "stops_anywhere new_machine_with_logins setup setup setup_has_helper" \
 at_once "stops_anywhere login_goes setup setup setup_left_helper_out" \
   "stops_anywhere : undo_helper undo_helper undo_took_helper_out" \
   "stops_anywhere : undo_helper setup setup_has_helper"
-stops_anywhere : undo undo undo_took_all_out
+model_goes() { rm --recursive "$root$models"; }
+model_is_there() {
+  local folder=$root$models/$model_revision path
+  [[ $(find "$folder" -type f | wc --lines) == "${#model_paths[@]}" ]] || return 1
+  for path in "${model_paths[@]}"; do
+    [[ $(<"$folder/$path") == "invented $path" && $(stat --format %a "$folder/$path") == 644 ]] || return 1
+  done
+  [[ $(stat --format %a "$root$models" "$folder" "$folder/onnx" | uniq) == 755 ]]
+}
+setup_has_model() { ended_well && model_is_there; }
+at_once "stops_anywhere : undo undo undo_took_all_out" \
+  "stops_anywhere model_goes setup setup setup_has_model"
 
 echo "== the code helper or a copy does not go"
 stays_as_it_was() {
@@ -992,6 +1094,239 @@ for leftover in group lines; do
   undo --code-helper
   check "$leftover: gengar restarts without it" undo_took_helper_out
 done
+
+# Before the release and all that comes after it.
+nothing_switched() {
+  [[ $status == 1 && $(readlink "$root/opt/gengar/current") == */commit-1 ]] && no_service_ran &&
+    [[ ! -e $root/opt/gengar/releases/commit-2 ]]
+}
+new_commit_to_set_up() {
+  set_up_machine
+  echo commit-2 >"$state/commit"
+}
+
+# shows_database: whether anything the database said is in the output.
+shows_database() { says "planted by the database" || says $'\e'; }
+no_follow="The database belongs to the service, so do not follow anything that psql prints there."
+
+echo "== vector is there"
+for version in 0.6.0 0.6.2 0.10.0 1.0.0; do
+  set_up_machine
+  echo "$version|public" >"$state/vector"
+  setup
+  check "$version: the setup ends well" ended_well
+  check "$version: nothing changes" says "Nothing to change."
+  check "$version: nothing the database says is shown" refuses shows_database
+done
+
+echo "== vector is missing"
+# vector_stops_setup found command
+vector_stops_setup() {
+  new_commit_to_set_up
+  model_goes
+  echo -n "$1" >"$state/vector"
+  setup
+  check "\"$1\": the setup stops before the release" nothing_switched
+  check "\"$1\": it changes nothing" [ ! -s "$log" ]
+  check "\"$1\": it names the package" says "Install the package postgresql-16-pgvector"
+  check "\"$1\": and the command" says "  sudo -u postgres psql --no-psqlrc --dbname gengar --command '$2' 2>&1 | cat --show-nonprinting"
+  check "\"$1\": and whom not to follow" says "$no_follow"
+  check "\"$1\": nothing the database says is shown" refuses shows_database
+}
+vector_stops_setup '' 'create extension vector with schema public'
+vector_stops_setup '0.5.1|public' 'alter extension vector update'
+vector_stops_setup '0.6.0|other' 'alter extension vector set schema public'
+rm "$state/vector"
+setup
+check "no answer: the setup stops before the release" nothing_switched
+check "no answer: it says so" says "Postgres does not answer gengar"
+check "no answer: and the command that shows why" \
+  says "  sudo -u gengar psql --no-psqlrc --dbname gengar --command 'select 1' 2>&1 | cat --show-nonprinting"
+check "no answer: and whom not to follow" says "$no_follow"
+check "no answer: nothing the database says is shown" refuses shows_database
+
+echo "== the package of vector is missing on a first run"
+# shellcheck disable=SC2016 # the inner shell fills them in
+finish_without_package() {
+  with_stand_ins "$stand_ins/bash" -c 'directory=$1
+    shift
+    source "$directory/setup.sh" "$@"
+    ask_postgres() { [[ $2 != "create extension"* ]]; }
+    finish_database' - "$directory" "${options[@]}" >"$output" 2>&1
+}
+check "the setup stops" refuses finish_without_package
+finish_without_package || true
+check "it names the package" says "Install the package postgresql-16-pgvector and start again"
+
+echo "== files in place"
+set_up_machine
+setup
+check "with all files there nothing changes" says "Nothing to change."
+check "and nothing is downloaded" [ ! -s "$log" ]
+model_goes
+setup
+check "they are installed" setup_has_model
+check "the owner of the checkout downloads them" grep --quiet '^chown owner /tmp/' "$log"
+check "that is one change beside their folder" says "2 changes made."
+no_leftover() { [[ -z $(find "$root/tmp" "$root$models" -mindepth 1 -maxdepth 1 -not -name "$model_revision") ]]; }
+check "no temporary folder is left" no_leftover
+for path in "${model_paths[@]}"; do
+  echo other >"$root$models/$model_revision/$path"
+  setup
+  check "$path: a wrong one is replaced" setup_has_model
+done
+echo more >"$root$models/$model_revision/sixth"
+setup
+check "a folder with a sixth file is replaced" setup_has_model
+# $( ) cuts line breaks off, so a name of nothing else must not count as no name.
+echo more >"$root$models/$model_revision/"$'\n\n'
+setup
+check "so is one with a file named by line breaks alone" setup_has_model
+mkfifo "$root$models/$model_revision/"$'\n'
+setup
+check "and one with a pipe of such a name" setup_has_model
+# problem_in folder: leaves in $output what model_files_problem says about it.
+problem_in() {
+  # shellcheck disable=SC2016 # the inner shell fills them in
+  with_stand_ins "$stand_ins/bash" -c 'set -euo pipefail
+    source "$1/common.sh"
+    source "$1/meaning.sh"
+    new_model_list=$(cat "$2")
+    model_files_problem "$3"' - "$directory" "$model_list" "$1" >"$output" 2>&1
+}
+for name in $'\n' $'\e]0;title\a'; do
+  echo more >"$root$models/$model_revision/$name"
+  problem_in "$root$models/$model_revision"
+  check "a name of control characters is quoted: $(printf %q "$name")" \
+    [ "$(<"$output")" = "$(printf %q "$name") is not in the list" ]
+  rm "$root$models/$model_revision/$name"
+done
+
+# model_stops_setup what
+model_stops_setup() {
+  check "$1: the setup stops before the release" nothing_switched
+  check "$1: no file is installed" [ ! -e "$root$models/$model_revision" ]
+  check "$1: no temporary folder is left" no_leftover
+}
+# Whether the last tar, that of root, was given the names of the files.
+ran_with_names() {
+  [[ $(grep '^tar --extract' "$log" | tail --lines 1) == *" ${model_paths[*]/#/./}" ]]
+}
+# download_goes_wrong how sentence
+download_goes_wrong() {
+  local path
+  for path in "${model_paths[@]}"; do
+    new_commit_to_set_up
+    model_goes
+    echo "$path" >"$state/$1"
+    setup
+    model_stops_setup "$path"
+    check "$path: it names the file" says "Stopped: $path $2"
+    check "$path: and that the download failed" says "Stopped: the files of the meaning model could not be downloaded"
+  done
+}
+# The owner can change the script, so root cannot count on its checks. This one brings what the test
+# puts into $given, at first the right files.
+given=$root/given
+other_script() {
+  new_commit_to_set_up
+  model_goes
+  add_model_files "$given"
+  cat >"$root/checkout/scripts/fetch-meaning-model.sh" <<SCRIPT
+#!/usr/bin/env bash
+set -euo pipefail
+tar --create --directory "$given" . |
+  tar --extract --no-same-owner --no-same-permissions --no-recursion --directory "\$1"
+SCRIPT
+}
+other_script
+setup
+check "files that another script brought are installed when they are right" setup_has_model
+
+echo "== a wrong hash"
+download_goes_wrong download-is-wrong "has the wrong hash"
+for path in "${model_paths[@]}"; do
+  other_script
+  echo other >"$given/$path"
+  setup
+  model_stops_setup "$path"
+  check "$path: root names it" says "are not right: $path has the wrong hash"
+done
+
+echo "== a missing file"
+download_goes_wrong download-is-missing "is missing after its download"
+other_script
+rm "$given/config.json"
+setup
+model_stops_setup "one that the script did not bring"
+check "root names the file" says "./config.json: Not found in archive"
+
+echo "== a failed download"
+download_goes_wrong download-fails "could not be downloaded"
+
+echo "== a link, a folder or a sixth file"
+other_script
+echo more >"$given/sixth"
+echo more >"$given/"$'\n'
+mkfifo "$given/pipe"
+setup
+check "root takes the files of the list and no other" setup_has_model
+check "it never makes another one" ran_with_names
+other_script
+rm "$given/config.json"
+mkdir "$given/config.json"
+echo more >"$given/config.json/"$'\n'
+setup
+model_stops_setup "a folder with the name of a file"
+check "a folder with the name of a file: root names it" says "are not right: config.json is missing"
+other_script
+mv "$given/config.json" "$root/right"
+ln --symbolic "$root/right" "$given/config.json"
+setup
+model_stops_setup "a link"
+check "a link: root names it" says "are not right: config.json is a link"
+other_script
+mv "$given/onnx" "$root/right"
+ln --symbolic "$root/right" "$given/onnx"
+setup
+model_stops_setup "a link to a folder"
+check "a link to a folder: root names the file" says "./onnx/model_quantized.onnx: Not found in archive"
+
+echo "== the disk is full"
+new_commit_to_set_up
+model_goes
+: >"$state/disk-is-full"
+setup
+model_stops_setup "in the hand-over"
+check "it says what failed" says "the files of the meaning model could not be copied to"
+
+echo "== more than the limit is handed over"
+new_commit_to_set_up
+model_goes
+echo 3000 >"$state/largest-hand-over"
+setup
+model_stops_setup "over the limit"
+check "it says what the limit is" says "or are larger than 3000 bytes"
+# With room for the folders, the names and the blocks of tar.
+echo 20000 >"$state/largest-hand-over"
+setup
+check "under the limit they are installed" setup_has_model
+
+echo "== a list without a revision"
+new_commit_to_set_up
+sed --in-place '/^revision /d' "$state/meaning-model-files.txt"
+setup
+check "the setup stops before the release" nothing_switched
+check "it says why" says "meaning-model-files.txt does not name one revision"
+check "the files stay" model_is_there
+
+echo "== a list without a file"
+new_commit_to_set_up
+sed --in-place '/^revision /!d' "$state/meaning-model-files.txt"
+setup
+check "the setup stops before the release" nothing_switched
+check "it says why" says "meaning-model-files.txt names no file"
+check "the files stay" model_is_there
 
 echo "== the options of the undo"
 undo --code-helper --delete-data
