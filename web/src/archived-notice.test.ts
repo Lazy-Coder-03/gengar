@@ -355,21 +355,24 @@ test("a forgotten chat's press says nothing", () => {
   expect([...result.current.begunInList]).toEqual(['7']);
 });
 
-test('a failure of another chat waits for a free line and is said once', () => {
-  const kite: ChatSummary = {
-    id: '5',
-    title: 'Build a kite',
+test('the ends of moves of other chats are each told once, whatever the line holds', () => {
+  const chatOf = (id: string, title: string): ChatSummary => ({
+    id,
+    title,
     firstWords: '',
     beganWithFilesAlone: false,
     hasRunningReply: false,
     createdAt: '2026-12-24T09:00:00Z',
     archivedAt: null,
-  };
+  });
   const list = {
     status: 'loaded' as const,
-    chats: [kite],
+    chats: [chatOf('5', 'Build a kite'), chatOf('6', 'Paint the shelf')],
     archivedChats: [] as ChatSummary[],
-    moves: { 5: { act: 'archive', step: 'asking' } } as Record<string, Move>,
+    moves: {
+      5: { act: 'archive', step: 'asking' },
+      6: { act: 'archive', step: 'asking' },
+    } as Record<string, Move>,
     refreshFailed: false,
     listsRead: 1,
     reload: vi.fn(),
@@ -386,15 +389,19 @@ test('a failure of another chat waits for a free line and is said once', () => {
     { initialProps: { list, words: '' } },
   );
   act(() => result.current.pressInList('5', 'archive'));
+  act(() => result.current.pressInList('6', 'archive'));
   act(() => result.current.takeOverFromList());
   say.mockClear();
 
   const failed: Move = { act: 'archive', step: 'failed', failure: { kind: 'no-connection' } };
-  const after = { ...list, moves: { 5: failed } };
-  rerender({ list: after, words: 'Replying' });
-  expect(say).not.toHaveBeenCalled();
-  rerender({ list: after, words: '' });
-  rerender({ list: { ...after }, words: 'Reply finished' });
-  rerender({ list: { ...after }, words: '' });
-  expect(say.mock.calls).toEqual([['Build a kite: Not archived: no connection to the server.']]);
+  rerender({ list: { ...list, moves: { 5: failed, 6: failed } }, words: 'Replying' });
+  const sentence = 'Not archived: no connection to the server.';
+  expect(say.mock.calls).toEqual([[`Build a kite: ${sentence} Paint the shelf: ${sentence}`]]);
+
+  // The one is tried again and works. Of the other nothing new is known.
+  rerender({
+    list: { ...list, moves: { 5: { act: 'archive', step: 'done' }, 6: failed } },
+    words: 'Reply finished',
+  });
+  expect(say.mock.calls.slice(1)).toEqual([['Build a kite: Archived.']]);
 });

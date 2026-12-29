@@ -2117,10 +2117,12 @@ test('the page tells of a failure whose drawer was closed before the answer', as
   await answer(noConnection);
   expect(screen.getByRole('alert').getAttribute('aria-live')).toBeNull();
   expect(listLines()).toBe('');
+  // The notice has said it.
+  expect(statusLine()).toBe('');
 });
 
 test.each<[string, Awaited<ReturnType<typeof api.archiveChat>>, string]>([
-  ['done', ok(undefined), 'Build a kite: Archived'],
+  ['done', ok(undefined), 'Build a kite: Archived.'],
   ['failed', noConnection, 'Build a kite: Not archived: no connection to the server.'],
 ])(
   'the page names another chat whose archive was %s after its drawer closed',

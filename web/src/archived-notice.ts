@@ -55,15 +55,16 @@ export function useMovesUnderWay(
   useEffect(() => {
     const everyChat = [...chats, ...archivedChats];
     const goingOn = new Map(underWay);
+    const outcomes: string[] = [];
     for (const [id, pressed] of underWay) {
       const listed = everyChat.find((one) => one.id === id);
       if (moves[id]?.step === 'failed') failedPresses.current.add(pressed);
       const hasFailed = failedPresses.current.has(pressed);
       const end = endOfMove(pressed.act, listed, moves[id], hasFailed);
       // The open chat has its notice. Another one has only this line, which says its name.
-      if (id !== chatId && pressed.wasInList && listed && words === '') {
+      if (id !== chatId && pressed.wasInList && listed) {
         const outcome = outcomeInWords(pressed, end, moves[id]);
-        if (outcome) say(`${chatName(listed)}: ${outcome}`);
+        if (outcome) outcomes.push(`${chatName(listed)}: ${outcome}`);
       }
       // A chat that was put back goes to the main list. An archived one keeps its place for now.
       const settles = end === 'done' && pressed.act === 'put-back' && moves[id] !== undefined;
@@ -71,10 +72,12 @@ export function useMovesUnderWay(
       goingOn.delete(id);
       if (settles) settleMove(id);
       if (id !== chatId || end === 'given-up') continue;
-      const statusLine = { words, say };
+      const statusLine = { words, say: (said: string) => outcomes.push(said) };
       const archivedWords = isOtherNoticeShown ? DONE.archive : ARCHIVED_SAID;
       answerOwner(pressed, end, hasFailed, statusLine, archivedWords, archiveEndedAt);
     }
+    // In one go, because a second word would replace the first before it is heard.
+    if (outcomes.length > 0) say(outcomes.join(' '));
     if (goingOn.size === underWay.size) return;
     // One that was pressed since this drawing stays.
     setUnderWay((now) => {
@@ -136,7 +139,7 @@ export function useMovesUnderWay(
 
 /** What the page says of a press that was made in the list. It says each failure once. */
 function outcomeInWords(pressed: Press, end: ReturnType<typeof endOfMove>, move?: Move) {
-  if (end === 'done') return DONE[pressed.act];
+  if (end === 'done') return `${DONE[pressed.act]}.`;
   if (end === 'gone') return DELETED;
   if (move?.step !== 'failed' || !move.failure || move.failure === pressed.saidFailure) return;
   pressed.saidFailure = move.failure;
