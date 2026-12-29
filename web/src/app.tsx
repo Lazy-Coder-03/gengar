@@ -470,7 +470,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   }
 
   /** Once, as the question opens, and not with each new list, so that the question stands still. */
-  function startToTell(openedMenu: ChatMenuState) {
+  function startSentenceToTell(openedMenu: ChatMenuState) {
     const { chat: menuChat } = openedMenu;
     // A chat without a name of its own shares it with no other, and a made name says the start.
     if (openedMenu.ownName === undefined) return undefined;
@@ -493,7 +493,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     setAsked({
       ownName: openedMenu.ownName,
       madeName: openedMenu.madeName,
-      startSentence: startToTell(openedMenu),
+      startSentence: startSentenceToTell(openedMenu),
       tellDeleted,
       wasDrawerOpen: isDrawerOpen,
     });

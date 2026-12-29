@@ -79,6 +79,15 @@ function topButtonOf(list: Element | null) {
   return list?.querySelector<HTMLElement>('.chat-list-new, .chat-list-back');
 }
 
+type Place = Pick<ChatSummary, 'id' | 'createdAt'>;
+
+/** The order of the list: the newest chat first, and of two made at the same moment the later id. */
+function byNewest(one: Place, other: Place) {
+  const byTime = other.createdAt.localeCompare(one.createdAt);
+  if (byTime !== 0 || one.id === other.id) return byTime;
+  return BigInt(other.id) > BigInt(one.id) ? 1 : -1;
+}
+
 /**
  * Moves the focus on from the row of a deleted chat: to the menu of the next row, else of the one
  * before it, else to the top of the list. That row may be closing, or gone already.
@@ -86,7 +95,9 @@ function topButtonOf(list: Element | null) {
 export function focusAfterDeletedRow(list: Element, deleted: ChatSummary, focusVisible: boolean) {
   const rows = Array.from(list.querySelectorAll<HTMLElement>('.chat-list-item:not([inert])'));
   const rowsWithMenu = rows.filter((row) => row.querySelector('.chat-menu-button'));
-  const next = rowsWithMenu.find((row) => (row.dataset.createdAt ?? '') < deleted.createdAt);
+  const next = rowsWithMenu.find(({ dataset: { chatId = deleted.id, createdAt = '' } }) => {
+    return byNewest(deleted, { id: chatId, createdAt }) < 0;
+  });
   const row = next ?? rowsWithMenu.at(-1);
   const target = row?.querySelector<HTMLElement>('.chat-menu-button') ?? topButtonOf(list);
   target?.focus({ focusVisible });
@@ -442,6 +453,7 @@ function Row(props: RowProps) {
     <li
       ref={itemRef}
       className="chat-list-item"
+      data-chat-id={chat.id}
       data-created-at={chat.createdAt}
       data-open={(props.isOpen && !isUndoRow && !isGone) || undefined}
       data-leaving={props.isLeaving || undefined}
@@ -516,7 +528,7 @@ export function Rows({ chats, openChatId, menuOpener, rowMenus, ...props }: Rows
 
   const listed = chats.map((chat) => ({ chat, move: rowMenus.moves[chat.id] }));
   const newestFirst = [...listed, ...leaving.values()].toSorted((one, other) =>
-    other.chat.createdAt.localeCompare(one.chat.createdAt),
+    byNewest(one.chat, other.chat),
   );
 
   return (
