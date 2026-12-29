@@ -51,7 +51,7 @@ make_new_database() {
 # As gengar, because a backup holds what the owner of the database put there. The extension is there
 # already, and only its owner may comment on it.
 fill_new_database() {
-  runuser -u "$service_user" -- pg_restore --single-transaction --exit-on-error --no-owner --no-comments \
+  as_service_user pg_restore --single-transaction --exit-on-error --no-owner --no-comments \
     --no-password --dbname "$new_database" <"$backups_directory/$backup" ||
     fail "the backup could not be restored. The database in use is as it was"
 }
@@ -61,12 +61,13 @@ stop_the_service() {
   systemctl stop gengar
 }
 
-# swap_databases name for the old one. Both names change or neither does. The old one goes to postgres,
-# so that the service can no longer open, change or drop it.
+# swap_databases name for the old one. Both names change or neither does. The old one goes to postgres
+# and takes no connection, whatever rights the service gave away on it, so that nothing can change it.
 swap_databases() {
   ask_postgres postgres "
     alter database gengar rename to $1;
     alter database $1 owner to postgres;
+    alter database $1 allow_connections false;
     alter database $new_database rename to gengar" ||
     fail "the databases could not be swapped. The database in use is as it was"
 }

@@ -154,13 +154,14 @@ sudo deploy/praho/restore.sh
 sudo deploy/praho/restore.sh nightly-20260110T024000Z.dump
 ```
 
-It fills a second database first. Only when that worked does it stop `gengar`, swap the names of the two in one step and start `gengar` again. When anything fails, the database in use is as it was. The one of before stays as `gengar_before_<time>` and belongs to `postgres`, so that the service can no longer change it. The last line says how to delete it. To take it back instead:
+It fills a second database first. Only when that worked does it stop `gengar`, swap the names of the two in one step and start `gengar` again. When anything fails, the database in use is as it was. The one of before stays as `gengar_before_<time>` and takes no connection, so that nothing can change it. The last line says how to delete it. To take it back instead:
 
 ```
 sudo systemctl stop gengar
 sudo -u postgres psql --command 'alter database gengar rename to gengar_not_used' \
   --command 'alter database gengar_before_20260110090000 rename to gengar' \
-  --command 'alter database gengar owner to gengar'
+  --command 'alter database gengar owner to gengar' \
+  --command 'alter database gengar allow_connections true'
 sudo systemctl start gengar
 ```
 

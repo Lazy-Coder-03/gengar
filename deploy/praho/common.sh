@@ -28,6 +28,7 @@ database_mark='Gengar, made by setup.sh'
 export PGHOST=/var/run/postgresql
 
 script_lock_file=/run/gengar-setup.lock
+script_lock=''
 
 dry_run=no
 change_count=0
@@ -57,9 +58,20 @@ need_root() {
 # Two of these scripts at once would undo each other's steps. A dry run changes nothing and needs none.
 need_no_other_run() {
   [[ $dry_run == no ]] || return 0
-  exec {script_lock}>"$script_lock_file"
+  # Whoever can open the file could hold the lock.
+  (umask 077 && : >>"$script_lock_file")
+  exec {script_lock}>>"$script_lock_file"
   flock --nonblock "$script_lock" || fail "setup.sh, undo.sh or restore.sh is running already"
 }
+
+# as_user name command [arguments]: without the lock, which the command could otherwise hold on to.
+as_user() (
+  user=$1
+  shift
+  [[ -z $script_lock ]] || exec {script_lock}>&-
+  exec runuser -u "$user" -- "$@"
+)
+as_service_user() { as_user "$service_user" "$@"; }
 
 # set_up_user name home
 set_up_user() {

@@ -1008,10 +1008,15 @@ same_text() { diff <(echo "$1") <(echo "$2") | cut --characters 1-300 | head --l
 backup_files() { sudo find "$backups" -name '*.dump' -printf '%f\n' | sort; }
 contents_before=$(contents_of gengar)
 structure_before=$(structure_of gengar)
-# What a server that was taken over could write, to send the backup to a database of its own.
-echo '16 /var/lib/gengar/elsewhere *' | sudo -u gengar tee /var/lib/gengar/.postgresqlrc >/dev/null
+# What a server that was taken over could write, to send a backup or a restore to a database of its
+# own. The commands of this test would follow it too, so it is there only for a moment.
+other_database=/var/lib/gengar/.postgresqlrc
+plant_other_database() { echo '16 /var/lib/gengar/elsewhere: *' | sudo -u gengar tee "$other_database" >/dev/null; }
+plant_other_database
+check "a file of gengar can name another database" refuses sudo -u gengar psql -d gengar -c 'select 1'
 sudo systemctl start gengar-backup@nightly.service
-check "a file of gengar does not send it elsewhere" [ "$(backup_files | grep --count '^nightly-')" = 1 ]
+sudo rm "$other_database"
+check "but does not send the backup there" [ "$(backup_files | grep --count '^nightly-')" = 1 ]
 backup=$(backup_files | grep '^nightly-')
 check "there is one file of the night" [ "$(wc --lines <<<"$backup")" = 1 ]
 check "it belongs to root alone" [ "$(sudo stat --format %U:%a "$backups/$backup")" = root:600 ]
@@ -1046,12 +1051,19 @@ check "a file that is no backup is refused" refuses restore nightly-20200101T000
 check "and the database in use is as it was" same_text "$(contents_of gengar)" "$contents_after"
 check "while the service runs on" [ "$(status)" = 401 ]
 sudo rm "$backups/nightly-20200101T000000Z.dump"
+# The owner of a database can let everyone in.
+query 'grant connect on database gengar to public' >/dev/null
+plant_other_database
 restore "$backup" < <(echo restore)
+sudo rm "$other_database"
 wait_for_service
 check "the service runs on the restored database" [ "$(status)" = 401 ]
 old_database=$(databases | grep '^gengar_before_')
+check "gengar can no longer open the database of before" refuses sudo -u gengar psql -d "$old_database" -c 'select 1'
+check "nor can another user" refuses psql -d "$old_database" -c 'select 1'
+check "nobody but root can open the lock" [ "$(owner_and_mode /run/gengar-setup.lock)" = root:600 ]
+sudo -u postgres psql -q -c "alter database $old_database allow_connections true"
 check "the database of before is kept whole" same_text "$(contents_of "$old_database" postgres)" "$contents_after"
-check "and gengar can no longer open it" refuses sudo -u gengar psql -d "$old_database" -c 'select 1'
 check "nothing unfinished is left" refuses grep gengar_restoring <(databases)
 check "other roles cannot connect to the restored one" [ "$(sudo -u postgres psql -At -c "select has_database_privilege('public', 'gengar', 'connect')")" = f ]
 check "gengar owns it" [ "$(query "select pg_get_userbyid(datdba) from pg_database where datname = 'gengar'")" = gengar ]

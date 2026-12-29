@@ -68,7 +68,7 @@ note_restart() {
 check_node() {
   local version
   if id "$service_user" >/dev/null 2>&1; then
-    version=$(runuser -u "$service_user" -- /usr/bin/node --version) ||
+    version=$(as_service_user /usr/bin/node --version) ||
       fail "$service_user cannot run /usr/bin/node"
   else
     version=$(/usr/bin/node --version) || fail "/usr/bin/node does not run"
@@ -89,12 +89,12 @@ set_up_directory() {
 # root would follow.
 set_up_agent_directory() {
   local path=$1
-  if [[ -d $state_directory ]] && runuser -u "$service_user" -- test -d "$path"; then return; fi
+  if [[ -d $state_directory ]] && as_service_user test -d "$path"; then return; fi
   # The server looks for its work folder only when it starts. A first run has no place for the note
   # yet, and starts the service anyway.
   [[ ! -d $install_directory ]] || note_restart
   change "make the folder $path, as $service_user" \
-    runuser -u "$service_user" -- mkdir --mode 700 "$path"
+    as_service_user mkdir --mode 700 "$path"
 }
 
 set_up_role() {
@@ -197,7 +197,7 @@ set_up_settings() {
 
 # As the checkout's owner, never as root: building runs the project's packages.
 as_owner() {
-  runuser -u "$owner" -- env PATH=/usr/bin:/bin "$@"
+  as_user "$owner" env PATH=/usr/bin:/bin "$@"
 }
 
 read_commit() {
