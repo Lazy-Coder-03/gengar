@@ -339,7 +339,12 @@ export function agentOptions(
     tools: [],
     settingSources: [],
     strictMcpConfig: true,
-    settings: { promptCacheTtl: '1h', autoCompactWindow: COMPACT_WINDOW_TOKENS },
+    settings: {
+      promptCacheTtl: '1h',
+      autoCompactWindow: COMPACT_WINDOW_TOKENS,
+      // The program would put notes of its own from a file into each new session, unseen by the owner.
+      autoMemoryEnabled: false,
+    },
     systemPrompt: {
       type: 'custom',
       prompt: call.sideCallInstructions ?? SYSTEM_PROMPT,

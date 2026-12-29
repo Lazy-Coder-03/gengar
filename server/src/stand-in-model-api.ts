@@ -38,6 +38,8 @@ export type ModelRequest = {
   toolNames: string[];
   /** Every tool result in the conversation so far, the oldest first. */
   toolResults: ToolResult[];
+  /** Everything the model gets, as JSON. */
+  body: string;
 };
 
 export type StandInModelApi = {
@@ -70,7 +72,7 @@ export async function createStandInModelApi(steps: ScriptedStep[]): Promise<Stan
     const toolNames = (body?.tools ?? []).map((tool) => tool.name);
     const toolResults = toolResultsOf(body);
     const key = incoming.headers['x-api-key']?.toString();
-    requests.push({ path, key, toolNames, toolResults });
+    requests.push({ path, key, toolNames, toolResults, body: JSON.stringify(body ?? null) });
 
     // Only the agent's own turn is scripted. A test sees any other request in the list.
     if (path !== '/v1/messages' || !body?.stream || toolNames.length === 0) {
