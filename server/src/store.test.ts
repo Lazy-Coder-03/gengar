@@ -3565,6 +3565,43 @@ databaseTest('a delete and a command that asks to wait never block each other', 
   expect((await readAllTables()).commands).toEqual([]);
 });
 
+databaseTest('a delete and an always allowed command never block each other', async () => {
+  const { chatId: allowedIn, commandId } = await waitingCommand();
+  await store.allowCommand({
+    chatId: allowedIn,
+    commandId,
+    alwaysAllow: true,
+    now: decisionTime,
+  });
+  const chatId = await store.createChat();
+  const replyId = await startReplyIn(chatId);
+  await store.finishReply({ replyId, status: 'done' });
+  const waitingCount = async () => {
+    const waiting = `select from pg_locks as waiting join pg_locks as holds using (pid)
+      where not waiting.granted and holds.relation = 'messages'::regclass`;
+    return (await pool.query(waiting)).rowCount;
+  };
+
+  // Both wait for the reply, the delete first, so each holds what it locked before it.
+  const holder = await pool.connect();
+  await holder.query('begin');
+  await holder.query('select id from messages where id = $1 for update', [replyId]);
+  const deleted = store.deleteChat(chatId);
+  await expect.poll(waitingCount).toBeGreaterThan(0);
+  const afterDelete = Number(await waitingCount());
+  const used = store.useAllowedCommand(commandIn(chatId, replyId));
+  const outcomes = Promise.allSettled([deleted, used]);
+  await expect.poll(waitingCount).toBeGreaterThan(afterDelete);
+  await holder.query('commit');
+  holder.release();
+
+  // The chat is gone when the command has its turn: a missing row, and no deadlock.
+  expect(await outcomes).toEqual([
+    { status: 'fulfilled', value: undefined },
+    { status: 'rejected', reason: expect.objectContaining({ code: '23503' }) },
+  ]);
+});
+
 databaseTest('a session the agent named itself is on the list of a deleted chat too', async () => {
   const chatId = await store.createChat();
   const replyId = await startReplyIn(chatId);
