@@ -131,12 +131,12 @@ export const GRID: { [Name in keyof MatchLimits]: number[] } = {
   // The year has hardly any respelled word. Two pairs decide it: "khaana" is like "khana" (0.625),
   // while "baba" is not like "babar" (0.571).
   wordLikeness: [0.6],
-  rareWordWeight: [0.05, 0.1, 0.15],
-  matchScore: [0.65, 0.7, 0.75, 0.8],
+  rareWordWeight: [0.1, 0.15, 0.2],
+  matchScore: [0.75, 0.8, 0.85, 0.9],
   weightForEachWord: [0.35, 0.4, 0.45],
   // These two are set by hand, for the reasons in "The rule of the lookup" of the report.
   enoughWordWeight: [1.7],
-  subjectMatchScore: [0.45, 0.5, 0.55, 0.6],
+  subjectMatchScore: [0.55, 0.6, 0.65],
   subjectRarity: [0.3],
   meaningAlone: [0.45, 0.5, 0.55, 0.6],
   meaningGap: [0.05, 0.08, 0.11],
