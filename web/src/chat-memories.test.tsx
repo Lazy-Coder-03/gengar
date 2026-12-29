@@ -103,6 +103,12 @@ test("the server's note stands under the number: not where no memory is in the l
   expect(screen.queryByText(NOTE)).toBeNull();
 });
 
+test("the server's note stands under the number: not once the chat is gone", () => {
+  show(listsOf(THREE), { keptIds: new Set(['1']), isGone: true });
+  expect(screen.queryByText(NOTE)).toBeNull();
+  expect(screen.getAllByRole('listitem')).toHaveLength(3);
+});
+
 test('a list is there only for memories it has', () => {
   const { unmount } = show(listsOf(THREE));
   expect(screen.getAllByRole('list')).toHaveLength(1);
