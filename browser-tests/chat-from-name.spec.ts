@@ -92,3 +92,27 @@ test('a chat of a file alone is listed by its start, and its question fits', asy
   expect(await heading.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
   expect(await question.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
 });
+
+test('the menu stays where it opened when the list names the chat', async ({ page, request }) => {
+  const { id, createdAt } = await makeChatOfAFile(request);
+  const list = Promise.withResolvers<void>();
+  await page.route('**/api/chats', async (route) => {
+    await list.promise;
+    await route.continue();
+  });
+  await page.goto(`/chats/${id}`);
+  await page.getByRole('button', { name: 'Menu for this chat' }).click();
+  const menu = page.locator('dialog.chat-menu');
+  await expect(menu.locator('.chat-menu-name')).toHaveText('Chat');
+  // It has arrived by then.
+  await page.waitForTimeout(AFTER_THE_MENU_MILLISECONDS);
+  const before = await placeOf(menu);
+
+  list.resolve();
+  const name = `Chat ${madeNameEnd(createdAt, 'short')}`;
+  await expect(menu.locator('.chat-menu-name')).toHaveText(name);
+  const after = await placeOf(menu);
+  expect([after.left, after.right]).toEqual([before.left, before.right]);
+  await menu.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+});

@@ -7997,11 +7997,14 @@ test('a chat of files alone is named by its start everywhere', async () => {
   expect(row?.textContent).toBe(`Archived:${name}`);
 });
 
-/** Opens a chat whose name only the list knows. The list comes when the test says so. */
-async function openBeforeTheList() {
+/**
+ * Opens a chat before the list has come, which it does when the test says so. Only the list knows
+ * the name of a chat that began with a file alone.
+ */
+async function openBeforeTheList(firstWords = '') {
   const reads = Promise.withResolvers<Answer<ChatSummary[]>>();
   api.listChats.mockReturnValue(reads.promise);
-  api.readChat.mockResolvedValue(ok([filesAloneMessage()]));
+  api.readChat.mockResolvedValue(ok([filesAloneMessage(firstWords)]));
   await openPage('/chats/6');
   return async (listed: ChatSummary[]) => {
     reads.resolve(ok(listed));
@@ -8045,6 +8048,45 @@ test('a delete question asked before the list came gets the name with it', async
   api.listChats.mockResolvedValue(ok([...chats, { ...named, title: 'Leeks' }]));
   await lookAtPage();
   expect(askedToDelete()).toBe('Delete “Seed list”?');
+});
+
+test('a menu opened before the list came learns from it that the chat is archived', async () => {
+  const bringList = await openBeforeTheList('Sow the leeks');
+  const menu = await openMenu();
+  const leeks = { ...filesAlone, firstWords: 'Sow the leeks', beganWithFilesAlone: false };
+  await bringList([...chats, { ...leeks, archivedAt: leeks.createdAt }]);
+  expect(menu.queryByRole('button', { name: 'Archive' })).toBeNull();
+
+  // The finger was on its way to Archive.
+  await press(menu.getByRole('button', { name: 'Put back' }));
+  expect(api.unarchiveChat).not.toHaveBeenCalled();
+  await wait(400);
+  await press(menu.getByRole('button', { name: 'Put back' }));
+  expect(api.unarchiveChat).toHaveBeenCalledExactlyOnceWith('6');
+  expect(api.archiveChat).not.toHaveBeenCalled();
+});
+
+test('a delete question tells twins apart once the list has come', async () => {
+  const bringList = await openBeforeTheList('Twin name');
+  const menu = await openMenu();
+  await press(menu.getByRole('button', { name: 'Delete' }));
+  expect(askedToDelete()).toBe('Delete “Twin name”?');
+  expect(startInQuestion()).toBeUndefined();
+  // The question stands as it was read, also where the list has a title for the chat.
+  const twin = { ...filesAlone, title: 'Twin title', beganWithFilesAlone: false };
+  await bringList([...chats, twin, { ...twin, id: '8' }]);
+  expect(askedToDelete()).toBe('Delete “Twin name”?');
+  expect(startInQuestion()).toContain('This chat was started on');
+});
+
+test("the bar keeps its title while its menu is open, as the menu stands at the title's end", async () => {
+  const bringList = await openBeforeTheList();
+  const menu = await openMenu();
+  const before = title();
+  await bringList([...chats, filesAlone]);
+  expect(title()).toBe(before);
+  await press(menu.getByRole('button', { name: 'Close' }));
+  expect(title()).toBe(`Chat ${madeNameEnd('short')}`);
 });
 
 test("a title takes the made name's place", async () => {

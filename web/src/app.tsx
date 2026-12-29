@@ -97,7 +97,7 @@ const OFFERED = COMMANDS.map(({ name }) => name);
 
 type ChatMenuState = {
   // As the chat was when the menu opened, so that a press does what the owner read. A menu that opened
-  // before the chat had a name takes it, and the rest, from the list once that has come.
+  // before a list had the chat takes from it, once, what it could not say yet.
   chat: ComponentProps<typeof ChatMenu>['chat'];
   // Missing where the menu can only say Chat.
   ownName: string | undefined;
@@ -108,6 +108,9 @@ type ChatMenuState = {
   isOpen: boolean;
   // Which button opened it: the bar's, or one row of one list.
   opener: string;
+  // The bar's title when its own menu opened. Another one would move the button, and with it the menu
+  // that stands at it, so it waits until the menu closes.
+  barTitle?: string;
   // Archive or Put back, as whoever opened the menu does it.
   moveChat(act: Act): void;
   // Tells of a delete in the list whose row opened the menu. The bar has none.
@@ -115,7 +118,7 @@ type ChatMenuState = {
 };
 
 // What the question keeps of the menu it was asked in, also after it has closed.
-type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'madeName' | 'tellDeleted'> & {
+type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'madeName' | 'createdAt' | 'tellDeleted'> & {
   // When the chat was started, where its name does not tell which chat it is.
   startSentence: string | undefined;
   wasDrawerOpen: boolean;
@@ -452,6 +455,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
       createdAt: listedChat?.createdAt,
       isOpen: true,
       opener: BAR,
+      barTitle,
       moveChat(act) {
         hideNotice();
         pageMoves.press(id, { act });
@@ -474,7 +478,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   }
 
   /**
-   * Once, as the question opens or gets its name, and not with each new list, so that the question
+   * Once, as the question opens or a list first has its chat, and not with each new list, so that the question
    * stands still.
    */
   function startSentenceToTell(id: string, named: Pick<ChatMenuState, 'ownName' | 'createdAt'>) {
@@ -499,6 +503,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     setAsked({
       ownName: openedMenu.ownName,
       madeName: openedMenu.madeName,
+      createdAt: openedMenu.createdAt,
       startSentence: startSentenceToTell(menuChat.id, openedMenu),
       tellDeleted,
       wasDrawerOpen: isDrawerOpen,
@@ -860,20 +865,20 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   // Until the list has the chat, its first message names it.
   const firstMessage = chat.messages.find(({ role }) => role === 'user');
   const namedBy = listedChat ?? namedByFirstMessage(firstMessage?.text ?? '');
-  const isMenuInList = listedChat !== undefined && listedChat.id === menu?.chat.id;
-  if (menu?.isOpen && isMenuInList && isNameless(menu) && !isNameless(namesOf(listedChat))) {
+  const barTitle = ownName(namedBy) ?? madeName(namedBy, 'short');
+  const isBarMenuOpen = menu?.isOpen === true && menu.opener === BAR;
+  if (menu?.isOpen && !menu.createdAt && listedChat?.id === menu.chat.id) {
     const isArchived = Boolean(listedChat.archivedAt);
+    const name = isNameless(menu) ? chatName(listedChat) : menu.chat.name;
     setMenu({
       ...menu,
-      ...namesOf(listedChat),
-      chat: { id: listedChat.id, name: chatName(listedChat), isArchived },
-      createdAt: listedChat.createdAt,
+      ...addedByList(menu, listedChat),
+      chat: { ...menu.chat, name, isArchived },
     });
   }
-  if (asked && askedInList && isNameless(asked) && !isNameless(namesOf(askedInList))) {
-    const names = namesOf(askedInList);
-    const named = { ...names, createdAt: askedInList.createdAt };
-    setAsked({ ...asked, ...names, startSentence: startSentenceToTell(askedInList.id, named) });
+  if (asked && !asked.createdAt && askedInList) {
+    const added = { ...asked, ...addedByList(asked, askedInList) };
+    setAsked({ ...added, startSentence: startSentenceToTell(askedInList.id, added) });
   }
   // While the page reloads for a new login, no failure is shown.
   let listStatus = list.status;
@@ -914,7 +919,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     <>
       <Frame
         // The list may still have a chat that is gone.
-        title={chat.isGone ? undefined : (ownName(namedBy) ?? madeName(namedBy, 'short'))}
+        title={chat.isGone ? undefined : isBarMenuOpen ? menu.barTitle : barTitle}
         isNewChat={chatId === undefined}
         announcement={statusLine.words}
         menuButton={
@@ -923,7 +928,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
             <BarMenuButton
               focusRef={barFocusRef}
               label="Menu for this chat"
-              isOpen={menu?.isOpen === true && menu.opener === BAR}
+              isOpen={isBarMenuOpen}
               // The server could answer a delete and a move of one chat in either order.
               isDisabled={list.moves[chatId]?.step === 'asking'}
               onOpen={() => openBarMenu(chatId)}
@@ -1079,8 +1084,16 @@ function namesOf(chat: Parameters<typeof ownName>[0]) {
   return { ownName: ownName(chat), madeName: madeName(chat, 'long') };
 }
 
-function isNameless(names: ReturnType<typeof namesOf>) {
-  return names.ownName === undefined && names.madeName === undefined;
+type Names = Pick<ChatMenuState, 'ownName' | 'madeName'>;
+
+function isNameless(shown: Names) {
+  return shown.ownName === undefined && shown.madeName === undefined;
+}
+
+/** What a list tells of a chat that was shown before the list had it. A name already read stays. */
+function addedByList(shown: Names, listed: ChatSummary) {
+  const names = isNameless(shown) ? namesOf(listed) : undefined;
+  return { ...names, createdAt: listed.createdAt };
 }
 
 /** What names a chat that no list has yet. Only the list tells that it began with files alone. */
