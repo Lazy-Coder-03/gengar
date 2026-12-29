@@ -49,6 +49,28 @@ test('Undo is at least 44 by 44, at the right, level with the first line of the 
   expect(declared('.remembered-line-undo:active')).toBe(' background: var(--color-line); ');
 });
 
+test('Undo is as wide as Undoing from the start, which is quiet and answers no press', () => {
+  const longerWord = declared('.remembered-line-undo::after');
+  expect(longerWord).toContain('content: "Undoing";');
+  expect(longerWord).toContain('height: 0;');
+  expect(longerWord).toContain('visibility: hidden;');
+  expect(declared('.remembered-line-undo')).toContain('text-align: end;');
+  const muted = ' color: var(--color-text-muted); ';
+  expect(declared('.remembered-line-undo[data-undoing]')).toBe(muted);
+  const disabled = '.remembered-line-undo[aria-disabled="true"]';
+  expect(declared(disabled)).toBe(' background: transparent; cursor: default; ');
+  // As specific as the rules for hover and press, so it has to come after them.
+  expect(stylesheet.indexOf(disabled)).toBeGreaterThan(stylesheet.indexOf(':active'));
+});
+
+test('a notice has a row of its own under the words and Undo, in `danger`', () => {
+  const notice = declared('.remembered-line-notice');
+  expect(notice).toContain('flex: 1 0 100%;');
+  expect(notice).toContain(`margin: ${ROOM} 0 0;`);
+  expect(notice).toContain('color: var(--color-danger);');
+  expect(stylesheet.match(/--color-danger/g)).toHaveLength(1);
+});
+
 // The room under the last row is the line's own. Undo reaches into it, and under the words into theirs.
 test('an Undo under the words stands nearer to them than to the next line', () => {
   expect(declared('.remembered-line')).toContain(`padding-bottom: ${ROOM};`);
@@ -64,7 +86,7 @@ test('each sentence is clipped by itself, and nothing with a focus ring is', () 
   expect(sentence).toContain('overflow: clip;');
   expect(sentence).toContain('clip-path: inset(0);');
   expect(sentence).toContain('overflow-wrap: anywhere;');
-  expect(stylesheet.match(/overflow: |clip-path/g)).toHaveLength(2);
+  expect(stylesheet.match(/overflow: clip|clip-path/g)).toHaveLength(2);
 });
 
 test('a label lies over the marks of a memory in the row under it', () => {
@@ -77,7 +99,6 @@ test('the words are quiet but for what counts now', () => {
   expect(declared('.remembered-line-words')).toContain('color: var(--color-text-muted);');
   expect(declared('.remembered-line-in-text-color')).toBe(' color: var(--color-text); ');
   expect(declared('.remembered-line-bold')).toBe(' font-weight: 700; ');
-  expect(stylesheet).not.toContain('--color-danger');
   expect(stylesheet).toContain(
     '.remembered-line-sentence + .remembered-line-sentence, .remembered-line-sentence + .remembered-line-list, .remembered-line-list + .remembered-line-sentence, .remembered-line-list > li + li { margin-top: var(--space-4); }',
   );
@@ -100,4 +121,18 @@ test('movement: it fades over `feedback`, which reduced motion makes none, and n
   expect(stylesheet).not.toMatch(/transform|translate|line-through/);
   const [, reduced = ''] = readStylesheet('tokens.css').split('(prefers-reduced-motion: reduce)');
   expect(reduced).toContain('--motion-feedback: 0ms linear;');
+});
+
+// Tells a line without Undo from a sentence of the agent that reads like one.
+test('its first words are muted, which a reply has only behind the rule of a quote', () => {
+  expect(declared('.remembered-line-words')).toContain('color: var(--color-text-muted);');
+  expect(declared('.remembered-line-label')).not.toMatch(/(?:^| )color:/);
+  const rules = readStylesheet('reply-markdown.css').matchAll(/([^{}]+)\{([^{}]*)\}/g);
+  const muted = [...rules].filter(([, , declares]) => declares?.includes('--color-text-muted'));
+  expect(muted.map(([, selector]) => selector?.trim())).toEqual([
+    '.reply-markdown-destination',
+    '.reply-markdown-note',
+    '.reply-markdown blockquote',
+  ]);
+  expect(muted[2]?.[2]).toContain('border-left: 2px solid');
 });

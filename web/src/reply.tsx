@@ -1,10 +1,11 @@
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { useAlwaysAllowStep } from './always-allow-step-state.ts';
 import { CommandCard } from './command-card.tsx';
 import { cardKind, waitingCommands } from './command-card-state.ts';
 import { DecidedCommand } from './decided-command.tsx';
 import { Marker } from './marker.tsx';
+import { isUnderWay } from './memory-saves.ts';
 import { ReplyStatus } from './messages.tsx';
 import { RememberedLine } from './remembered-line.tsx';
 import {
@@ -57,7 +58,11 @@ type ReplyProps = {
   explanations?: StepExplaining;
   // Without them a memory that was saved is a step line. An unchanged save that stays the same
   // object is not drawn again, as long as `onUndo` stays the same too.
-  memories?: ReadMemories & { onUndo?(save: MemorySave): void };
+  memories?: ReadMemories & {
+    onUndo?(save: MemorySave): void;
+    // One for all replies of the page.
+    linesChangedAt: RefObject<number>;
+  };
   onNewChat(): void;
   // For a failed reply whose message can be put in the box again.
   onEditAgain?(): void;
@@ -148,13 +153,19 @@ export function Reply(props: ReplyProps) {
           return <Marker key={part.key} sentence={compactionSentence(part.step)} />;
         }
         if (part.kind === 'memory') {
+          // Without the saves no part is a memory.
+          if (!memories) return null;
+          const press = part.save && memories.undoPresses?.get(part.save.id);
           return (
             <RememberedLine
               key={part.key}
               ref={passFocusToList}
               save={part.save}
-              isFromBefore={memories?.endedAtOpening?.has(message.id)}
-              onUndo={memories?.onUndo}
+              isFromBefore={memories.endedAtOpening?.has(message.id)}
+              onUndo={memories.onUndo}
+              isUndoing={isUnderWay(press)}
+              notice={press && 'notice' in press ? press.notice : undefined}
+              linesChangedAt={memories.linesChangedAt}
             />
           );
         }

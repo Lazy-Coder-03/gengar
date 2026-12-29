@@ -1,4 +1,17 @@
-import { type KeyboardEvent, memo, type ReactNode, type Ref, useCallback, useRef } from 'react';
+import {
+  type KeyboardEvent,
+  memo,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { AlertMark } from './alert-mark.tsx';
+import { WORDS_NOT_STORED } from './memory-saves.ts';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import { withCodes } from './shown-characters.ts';
 import { cutAfter } from './step-words.ts';
@@ -6,8 +19,8 @@ import type { MemorySave } from './types.ts';
 import './remembered-line.css';
 
 const NAMED_CHARACTERS = 80;
+const UNDOING_WORD_MILLISECONDS = 200;
 
-const WORDS_NOT_STORED = 'a memory whose words are no longer stored';
 const DELETED_SINCE = 'a memory that was deleted since';
 
 type ReplacedMemory = MemorySave['replaced'][number];
@@ -19,6 +32,12 @@ type RememberedLineProps = {
   isFromBefore?: boolean;
   // Without it there is no Undo.
   onUndo?(save: MemorySave): void;
+  isUndoing?: boolean;
+  // Why the last press on Undo did not undo it. The status line says it, so it is no alert.
+  notice?: string;
+  // When a line of the chat last came, went or changed its height, or the lines were last moved.
+  // All lines share it, since each of these can bring the Undo of another line under a finger.
+  linesChangedAt: RefObject<number>;
   ref?: Ref<HTMLDivElement>;
 };
 
@@ -27,21 +46,64 @@ type RememberedLineProps = {
  * change to one save does not draw the lines of the others.
  */
 export const RememberedLine = memo(function RememberedLine(props: RememberedLineProps) {
-  const { save, isFromBefore = false, onUndo, ref } = props;
+  const { save, isFromBefore = false, onUndo, isUndoing = false, notice } = props;
+  const { linesChangedAt, ref } = props;
+  const wordsRef = useRef<HTMLDivElement>(null);
+  const ownUndoChangedAt = useChangesNoted(wordsRef, notice, linesChangedAt);
   const wordsUntilRead = isFromBefore ? 'Loading a memory' : 'Saving a memory';
   return (
     <div ref={ref} className="remembered-line">
       {/* It takes the focus when Undo goes. */}
-      <div className="remembered-line-words" tabIndex={-1}>
+      <div ref={wordsRef} className="remembered-line-words" tabIndex={-1}>
         {/* Another state is another element, so that its words fade in. */}
         <div key={save?.state ?? 'saving'} className="remembered-line-said">
           {save ? <Said save={save} /> : <Sentence>{wordsUntilRead}</Sentence>}
         </div>
       </div>
-      {save?.canUndo && onUndo && <UndoButton save={save} onUndo={onUndo} />}
+      {save?.canUndo && onUndo && (
+        <UndoButton
+          save={save}
+          onUndo={onUndo}
+          isUndoing={isUndoing}
+          linesChangedAt={linesChangedAt}
+          ownUndoChangedAt={ownUndoChangedAt}
+        />
+      )}
+      {notice !== undefined && (
+        <p className="remembered-line-notice">
+          <AlertMark />
+          <span className="remembered-line-notice-sentence">{notice}</span>
+        </p>
+      )}
     </div>
   );
 });
+
+/**
+ * Notes in `linesChangedAt` when this line comes, goes or changes its height. What it returns tells
+ * when this line's own Undo last came, could be pressed again, or got other words above it.
+ */
+function useChangesNoted(
+  wordsRef: RefObject<HTMLElement | null>,
+  notice: string | undefined,
+  linesChangedAt: RefObject<number>,
+) {
+  const ownUndoChangedAt = useRef(Number.NEGATIVE_INFINITY);
+  const before = useRef<{ said: string; height?: number }>(undefined);
+  useLayoutEffect(() => {
+    const said = `${wordsRef.current?.textContent} ${notice}`;
+    const height = wordsRef.current?.parentElement?.getBoundingClientRect().height;
+    if (said !== before.current?.said) ownUndoChangedAt.current = performance.now();
+    if (height !== before.current?.height) linesChangedAt.current = performance.now();
+    before.current = { said, height };
+  });
+  useLayoutEffect(() => {
+    return () => {
+      linesChangedAt.current = performance.now();
+    };
+  }, [linesChangedAt]);
+  return ownUndoChangedAt;
+}
 
 /** Built from the first state that is true. */
 function Said({ save }: { save: MemorySave }) {
@@ -221,38 +283,71 @@ function Memory(props: { text: string | null; missingWords?: string }) {
   return <bdi translate="no">{withCodes(text)}</bdi>;
 }
 
-function UndoButton({ save, onUndo }: { save: MemorySave; onUndo(save: MemorySave): void }) {
-  const cameAt = useRef(Number.NEGATIVE_INFINITY);
+type UndoButtonProps = Required<
+  Pick<RememberedLineProps, 'save' | 'onUndo' | 'isUndoing' | 'linesChangedAt'>
+> & { ownUndoChangedAt: RefObject<number> };
 
+function UndoButton(props: UndoButtonProps) {
+  const { save, onUndo, isUndoing, linesChangedAt, ownUndoChangedAt } = props;
   // The same function at every drawing, or React would run it, and what it returns, at each.
-  const noteComing = useCallback((button: HTMLButtonElement) => {
-    cameAt.current = performance.now();
-    // React runs what this returns while the button that goes is still in the page.
+  const noteComing = useCallback(
+    (button: HTMLButtonElement) => {
+      ownUndoChangedAt.current = performance.now();
+      // React runs what this returns while the button that goes is still in the page.
+      return () => {
+        if (document.activeElement !== button) return;
+        const words = button.previousElementSibling as HTMLElement | null;
+        words?.focus({ preventScroll: true });
+      };
+    },
+    [ownUndoChangedAt],
+  );
+
+  const [undoingTakesLong, setUndoingTakesLong] = useState(false);
+  useEffect(() => {
+    if (!isUndoing) return;
+    const timer = setTimeout(() => setUndoingTakesLong(true), UNDOING_WORD_MILLISECONDS);
     return () => {
-      if (document.activeElement !== button) return;
-      const words = button.previousElementSibling as HTMLElement | null;
-      words?.focus({ preventScroll: true });
+      clearTimeout(timer);
+      setUndoingTakesLong(false);
     };
-  }, []);
+  }, [isUndoing]);
+
+  // Undo that can be pressed again has taken the place of the one that could not.
+  useLayoutEffect(() => {
+    if (!isUndoing) return;
+    return () => {
+      ownUndoChangedAt.current = performance.now();
+    };
+  }, [isUndoing, ownUndoChangedAt]);
 
   function ignoreHeldEnter(event: KeyboardEvent) {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
   }
 
   function press() {
-    if (!isPressTooSoonAfter(cameAt.current)) onUndo(save);
+    if (isUndoing) return;
+    if (isPressTooSoonAfter(Math.max(linesChangedAt.current, ownUndoChangedAt.current))) {
+      // Steady taps at one place are all meant for what stood there before.
+      linesChangedAt.current = performance.now();
+      return;
+    }
+    onUndo(save);
   }
 
+  const word = isUndoing && undoingTakesLong ? 'Undoing' : 'Undo';
   return (
     <button
       ref={noteComing}
       type="button"
       className="remembered-line-undo"
-      aria-label={`Undo ${cutAfter(withCodes(save.text ?? WORDS_NOT_STORED), NAMED_CHARACTERS)}`}
+      aria-disabled={isUndoing}
+      aria-label={`${word} ${cutAfter(withCodes(save.text ?? WORDS_NOT_STORED), NAMED_CHARACTERS)}`}
+      data-undoing={word === 'Undoing' || undefined}
       onKeyDown={ignoreHeldEnter}
       onClick={press}
     >
-      Undo
+      {word}
     </button>
   );
 }

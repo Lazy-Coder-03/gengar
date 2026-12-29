@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import type { ComponentProps, ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { RememberedLine } from './remembered-line.tsx';
 import type { MemorySave } from './types.ts';
@@ -8,9 +9,11 @@ type ReplacedMemory = MemorySave['replaced'][number];
 const TEA = 'Drinks tea without milk';
 
 const onUndo = vi.fn<(save: MemorySave) => void>();
+const linesChangedAt = { current: Number.NEGATIVE_INFINITY };
 
 beforeEach(() => {
   onUndo.mockReset();
+  linesChangedAt.current = Number.NEGATIVE_INFINITY;
   vi.useFakeTimers();
 });
 
@@ -45,8 +48,16 @@ function old(text: string | null, changes: Partial<ReplacedMemory> = {}): Replac
 const pinned = { wasPinned: true };
 const isCurrent = true;
 
+function Line(props: Omit<ComponentProps<typeof RememberedLine>, 'linesChangedAt'>) {
+  return <RememberedLine linesChangedAt={linesChangedAt} {...props} />;
+}
+
 function show(given: MemorySave | undefined) {
-  return render(<RememberedLine save={given} onUndo={onUndo} />);
+  return render(<Line save={given} onUndo={onUndo} />);
+}
+
+function undoButton() {
+  return screen.getByRole('button');
 }
 
 function wordsBox() {
@@ -241,9 +252,9 @@ test('Undo stands outside the clipped words, and only where it can be used', () 
   expect(wordsBox().contains(undo)).toBe(false);
   expect(wordsBox().nextElementSibling).toBe(undo);
 
-  rerender(<RememberedLine save={save({ canUndo: false })} onUndo={onUndo} />);
+  rerender(<Line save={save({ canUndo: false })} onUndo={onUndo} />);
   expect(screen.queryByRole('button')).toBeNull();
-  rerender(<RememberedLine save={save()} />);
+  rerender(<Line save={save()} />);
   expect(screen.queryByRole('button')).toBeNull();
 });
 
@@ -299,13 +310,90 @@ test('words of the page in place of a memory are not marked as a memory', () => 
 test('Undo hands over its save, but not on a tap meant for what stood there before', () => {
   const given = save();
   show(given);
-  const undo = screen.getByRole('button');
   act(() => vi.advanceTimersByTime(399));
+  fireEvent.click(undoButton());
+  expect(onUndo).not.toHaveBeenCalled();
+  // Steady taps go on being meant for that.
+  act(() => vi.advanceTimersByTime(399));
+  fireEvent.click(undoButton());
+  expect(onUndo).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(undoButton());
+  expect(onUndo.mock.calls).toEqual([[given]]);
+});
+
+const other = <Line key="other" save={save({ id: '3', canUndo: false })} />;
+const otherGone = <Line key="other" save={save({ id: '3', canUndo: false, state: 'gone' })} />;
+
+test.each<[string, ReactNode, ReactNode, number, number]>([
+  ['comes', null, other, 44, 0],
+  ['changes its height', other, otherGone, 68, 0],
+  ['goes', other, null, 44, 0],
+  ['only changes its words', other, otherGone, 44, 1],
+])('a press on Undo right after another line %s', (_, before, after, heightAfter, calls) => {
+  let height = 44;
+  const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+  box.mockImplementation(() => new DOMRect(0, 0, 358, height));
+  const line = <Line key="this" save={save()} onUndo={onUndo} />;
+  const { rerender } = render([before, line]);
+  act(() => vi.advanceTimersByTime(400));
+  height = heightAfter;
+  rerender([after, line]);
+  box.mockRestore();
+  fireEvent.click(undoButton());
+  expect(onUndo).toHaveBeenCalledTimes(calls);
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(undoButton());
+  expect(onUndo).toHaveBeenCalledTimes(calls + 1);
+});
+
+test.each([
+  ['says something else', save({ text: 'Drinks coffee' })],
+  ['had no Undo', save({ canUndo: false })],
+])('no press on Undo counts for 400 ms after its own line %s', (_, before) => {
+  const { rerender } = show(before);
+  act(() => vi.advanceTimersByTime(400));
+  rerender(<Line save={save()} onUndo={onUndo} />);
+  fireEvent.click(undoButton());
+  expect(onUndo).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(undoButton());
+  expect(onUndo).toHaveBeenCalledTimes(1);
+});
+
+test('while it is undone Undo takes no press, and says so after 200 ms', () => {
+  const { rerender } = show(save());
+  act(() => vi.advanceTimersByTime(400));
+  const undo = undoButton();
+  expect(undo.getAttribute('aria-disabled')).toBe('false');
+  rerender(<Line save={save()} onUndo={onUndo} isUndoing />);
+  expect(undo.getAttribute('aria-disabled')).toBe('true');
+  act(() => vi.advanceTimersByTime(199));
+  expect(undo.textContent).toBe('Undo');
+  act(() => vi.advanceTimersByTime(1));
+  expect(undo.textContent).toBe('Undoing');
+  expect(undo.getAttribute('aria-label')).toBe(`Undoing ${TEA}`);
+  expect(undo.dataset.undoing).toBe('true');
   fireEvent.click(undo);
   expect(onUndo).not.toHaveBeenCalled();
-  act(() => vi.advanceTimersByTime(1));
+
+  // It is back in place of Undoing, so the pause starts anew.
+  rerender(<Line save={save()} onUndo={onUndo} />);
+  expect(undo.textContent).toBe('Undo');
   fireEvent.click(undo);
-  expect(onUndo.mock.calls).toEqual([[given]]);
+  expect(onUndo).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(400));
+  fireEvent.click(undo);
+  expect(onUndo).toHaveBeenCalledTimes(1);
+});
+
+test('a notice stands under the words and Undo, with the mark, and is no alert', () => {
+  render(<Line save={save()} onUndo={onUndo} notice="Not undone. Press Undo to try again." />);
+  const notice = document.querySelector('.remembered-line-notice');
+  expect(notice?.textContent).toBe('Not undone. Press Undo to try again.');
+  expect(notice?.querySelector('svg')).not.toBeNull();
+  expect(notice?.previousElementSibling).toBe(undoButton());
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 test('a held Enter presses Undo once', () => {
@@ -323,14 +411,14 @@ test('focus: the words can take it, and get it when a focused Undo goes', () => 
   expect(words.getAttribute('tabindex')).toBe('-1');
   screen.getByRole('button').focus();
   const focus = vi.spyOn(words, 'focus');
-  rerender(<RememberedLine save={save({ state: 'undone', canUndo: false })} onUndo={onUndo} />);
+  rerender(<Line save={save({ state: 'undone', canUndo: false })} onUndo={onUndo} />);
   expect(document.activeElement).toBe(words);
   expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
 });
 
 test('focus: an Undo that goes without it takes it from nowhere', () => {
   const { rerender } = show(save());
-  rerender(<RememberedLine save={save({ canUndo: false })} onUndo={onUndo} />);
+  rerender(<Line save={save({ canUndo: false })} onUndo={onUndo} />);
   expect(document.activeElement).toBe(document.body);
 });
 
@@ -338,12 +426,12 @@ test('movement: the words are drawn anew, and fade, only when the state changes'
   const said = () => wordsBox().firstElementChild;
   const { rerender } = show(undefined);
   const saving = said();
-  rerender(<RememberedLine save={save()} onUndo={onUndo} />);
+  rerender(<Line save={save()} onUndo={onUndo} />);
   const remembered = said();
   expect(remembered).not.toBe(saving);
-  rerender(<RememberedLine save={save({ canUndo: false })} onUndo={onUndo} />);
+  rerender(<Line save={save({ canUndo: false })} onUndo={onUndo} />);
   expect(said()).toBe(remembered);
-  rerender(<RememberedLine save={save({ state: 'undone' })} onUndo={onUndo} />);
+  rerender(<Line save={save({ state: 'undone' })} onUndo={onUndo} />);
   expect(said()).not.toBe(remembered);
 });
 
@@ -353,7 +441,7 @@ test('a new read that leaves Undo there keeps its focus, and the press after it 
   undo.focus();
   act(() => vi.advanceTimersByTime(400));
   const pinnedNow = save({ isPinned: true });
-  rerender(<RememberedLine save={pinnedNow} onUndo={onUndo} />);
+  rerender(<Line save={pinnedNow} onUndo={onUndo} />);
   expect(document.activeElement).toBe(undo);
   fireEvent.click(undo);
   expect(onUndo.mock.calls).toEqual([[pinnedNow]]);
