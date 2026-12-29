@@ -276,7 +276,7 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
             {startSentence && <p id={startId}>{startSentence}</p>}
           </div>
           <div id={descriptionId}>
-            <p>Its messages, files, steps and commands are deleted for good.</p>
+            <p>Its messages, files, steps and commands are deleted.</p>
             {sentencesSinceOpening.map((sentence) => (
               <p
                 key={sentence}
@@ -287,7 +287,8 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
               </p>
             ))}
             <p className="delete-question-stays">
-              Always allowed commands stay. What the chat cost still counts in your credit.
+              Always allowed commands stay. What the chat cost still counts in your credit. Older
+              backups keep what is deleted for 14 nights or more.
             </p>
             <p className="delete-question-warning">
               <AlertMark />

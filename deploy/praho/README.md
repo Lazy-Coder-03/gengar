@@ -131,7 +131,7 @@ Every night at 02:40, or at the next boot when the machine was off, the database
 
 - Each file is read back in full before it counts, and one without the chats does not count when the one before has them. A backup that fails deletes no older one.
 - A failed backup is in the journal. When the last good one of the night is older than 48 hours, the page says so in the chat list, and `setup.sh` warns.
-- It needs as much free disk as the database takes, and 1 GB more. With less it makes none and says so.
+- It needs as much free disk as the database takes, and 1 GB more. With less it makes none, deletes none and says so. Then it stays so until there is room, and `setup.sh` stops too. If the backups take the room, `sudo ls -l /var/lib/gengar-backups` shows them: delete the oldest with `sudo rm`, and keep the newest of the night.
 - The files belong to root. Neither the server nor a command of the agent can list, read or delete one.
 - **They are on the same disk as the database**, so they do not help when the disk or the machine is lost.
 - **A deleted chat or memory is still in the backups made before**, for up to 14 nights, and in those of the setup until 3 newer ones are there.
