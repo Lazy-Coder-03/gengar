@@ -8,6 +8,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - When Gengar saves a memory, the chat shows it in full in a line of its own, with what it took the place of. The line also says when the memory was undone, replaced or deleted since (#383).
 - A menu or a delete question that opens before the chat list has loaded shows the chat's name as soon as it is there (#386).
 - Such a menu also turns from Archive to Put back for an archived chat, such a question says which of two chats of one name it is about, and on a desktop the menu no longer moves when the name comes (#388).
+- Take a memory back with Undo on its line in the chat. What it had taken the place of is then remembered again (#390).
 
 ## 0.2.0 (2026-12-29)
 

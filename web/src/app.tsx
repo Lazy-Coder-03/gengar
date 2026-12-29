@@ -60,6 +60,7 @@ import type {
   Choice,
   ChosenFile,
   Drafts,
+  MemorySave,
   Model,
   Notice,
   OpenReplyStream,
@@ -240,6 +241,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     onAlwaysAllowed: () => readAlwaysAllowedInView(),
     // A model has read the chat now, or may have, so the owner's yes to that is used up.
     onChoiceSpent: (spentIn, { model }) => modelChoice.endAnswer(spentIn, model),
+    sayIn: (saidChatKey, words) => statusLine.sayIn(saidChatKey, words),
   });
   // The chat that a first message was tried in is still the new one, until the message is there.
   const isNewChat = chatId === undefined || chat.state === 'new';
@@ -791,6 +793,15 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     close: () => setOpenSheet(undefined),
   });
 
+  const linesChangedAt = useRef(Number.NEGATIVE_INFINITY);
+  const { onUndo } = useSteady({
+    onUndo(save: MemorySave) {
+      hideNotice();
+      chat.undoSave(save);
+    },
+  });
+  const memories = { ...chat.memories, onUndo, linesChangedAt };
+
   const stepExplaining: StepExplaining = {
     ...chat,
     askStepExplanation(stepId) {
@@ -822,7 +833,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
             message={message}
             chat={replyChat}
             explanations={stepExplaining}
-            memories={chat.memories}
+            memories={memories}
             onNewChat={startNewChat}
             onEditAgain={isLast && chat.canEditAgain ? editAgain : undefined}
           />
@@ -993,6 +1004,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
           sentCount={chat.sentCount}
           waitingCommandIds={waitingCommandIds}
           memories={chat.memories}
+          linesChangedAt={linesChangedAt}
         >
           {messagesOrState()}
         </MessageList>

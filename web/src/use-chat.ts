@@ -13,7 +13,12 @@ import {
   withoutFile,
 } from './drafts.ts';
 import { createExplanationLine, type ExplanationLine } from './explanation-line.ts';
-import { createMemorySaves, endedRememberSteps, NO_MEMORIES } from './memory-saves.ts';
+import {
+  createMemorySaves,
+  endedRememberSteps,
+  NO_MEMORIES,
+  type SentUndos,
+} from './memory-saves.ts';
 import { isSameChoice } from './model-choice.ts';
 import { isCompaction, type ReadMemories } from './reply-parts.ts';
 import { createStepExplanations, type StepExplanations } from './step-explanations.ts';
@@ -30,6 +35,7 @@ import type {
   Drafts,
   Failure,
   LedgePhase,
+  MemorySave,
   Notice,
   OpenReplyStream,
   ReplyEnd,
@@ -141,6 +147,8 @@ type ChatOptions = {
   // A model may have read the chat for a message of this page: it was accepted, or its answer was
   // lost. The key is the chat's id, or 'new'. Also told once the owner is at another chat.
   onChoiceSpent?(chatKey: string, choice: Choice): void;
+  // What a press on Undo has brought, for the status line while this chat is open.
+  sayIn?(chatKey: string, words: string): void;
 };
 
 export type ActName = 'clear' | 'compact';
@@ -178,6 +186,7 @@ type KeptOutsideVisits = {
   sentDecisions: SentDecisions;
   lostDecisions: LostDecisions;
   lostActs: LostActs;
+  sentUndos: SentUndos;
   explanationLine: ExplanationLine;
   stepExplanations: StepExplanations;
   filePlaces: FilePlaces;
@@ -247,6 +256,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
   const [sentDecisions] = useState<SentDecisions>(() => new Map());
   const [lostDecisions] = useState<LostDecisions>(() => new Map());
   const [lostActs] = useState<LostActs>(() => new Map());
+  const [sentUndos] = useState<SentUndos>(() => new Map());
   const [explanationLine] = useState(() =>
     createExplanationLine((commandId) => latestOptions.current.api.explainCommand(commandId)),
   );
@@ -261,6 +271,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     sentDecisions,
     lostDecisions,
     lostActs,
+    sentUndos,
     explanationLine,
     stepExplanations,
   };
@@ -331,6 +342,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     openStepExplanation: visit.openStepExplanation,
     askStepExplanation: visit.askStepExplanation,
     readStep: visit.readStep,
+    undoSave: visit.undoSave,
   };
 }
 
@@ -345,7 +357,7 @@ function createChatVisit(
   countSent: () => void,
   kept: KeptOutsideVisits,
 ) {
-  const { sentDecisions, lostDecisions, lostActs } = kept;
+  const { sentDecisions, lostDecisions, lostActs, sentUndos } = kept;
   const { explanationLine, stepExplanations, filePlaces, goneChats } = kept;
   const { api, drafts, uploads } = latestOptions.current;
   const chatKey = openedChatId ?? nextNewChatKey();
@@ -434,7 +446,12 @@ function createChatVisit(
   const stepIdsReadAgain = new Set<string>();
   // The last reply whose end was followed by a read of the chat.
   let replyIdReadAtEnd: string | undefined;
-  const memorySaves = createMemorySaves(api.readMemorySaves, (memories) => change({ memories }));
+  const memorySaves = createMemorySaves(api, sentUndos, {
+    showMemories: (memories) => change({ memories }),
+    say: (words) => latestOptions.current.sayIn?.(chatKey, words),
+    tellLoginEnded: () => latestOptions.current.onLoginEnded(),
+    readChatAgain: () => readAgain(),
+  });
   noteTried();
   waitForSentDecisions();
 
@@ -527,6 +544,7 @@ function createChatVisit(
     setLookAgain();
     letExplanationsGo = explanationLine.follow(handleExplanation);
     letStepExplanationsGo = stepExplanations.follow(handleStepExplanation);
+    if (chatId !== undefined && !isGone(screen)) memorySaves.waitForSentUndos(chatId);
     // The answer to a message on its way tells more than a load would.
     if (screen.phase !== 'sending') {
       load();
@@ -598,6 +616,10 @@ function createChatVisit(
   async function readMemorySaves(): Promise<boolean> {
     if (chatId === undefined || isGone(screen)) return false;
     return memorySaves.read(chatId);
+  }
+
+  function undoSave(save: MemorySave) {
+    if (isOnScreen && chatId !== undefined && !isGone(screen)) memorySaves.undo(chatId, save);
   }
 
   function savesInTime(savesRead: Promise<boolean>) {
@@ -730,13 +752,14 @@ function createChatVisit(
     // The new chat was tied to another chat before it became this one.
     if (goneChatId !== chatId || isGone(screen)) return;
 
+    // Before anything changes the screen, which then has no row for an upload that was ended.
+    const isTextGone = screen.files.length > 0 || notSent.some(hasSomethingToSend);
     cancelLoad();
     memorySaves.leave();
     stopFollowing();
     clearTimeout(takenBackTimer);
     clearTimeout(lookAgainTimer);
     const wasLoaded = screen.state === 'loaded';
-    const isTextGone = screen.files.length > 0 || notSent.some(hasSomethingToSend);
     draft = { text: '' };
     const sentences = [wasLoaded ? DELETED : MISSING];
     if (isTextGone) sentences.push(NOT_SENT_GONE);
@@ -2277,6 +2300,7 @@ function createChatVisit(
     openStepExplanation,
     askStepExplanation,
     readStep,
+    undoSave,
   };
 }
 

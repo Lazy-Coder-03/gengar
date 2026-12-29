@@ -96,9 +96,19 @@
   color: var(--color-link);
   font: var(--font-body);
   font-weight: 500;
+  text-align: end;
   cursor: pointer;
   transition: background-color var(--motion-instant);
   animation: remembered-line-fade var(--motion-feedback);
+}
+
+/* As wide as its longer word from the start, so that nothing shifts. */
+.remembered-line-undo::after {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: "Undoing";
 }
 
 /* A phone keeps the hover colour after a tap, as if still pressed. */
@@ -108,9 +118,39 @@
   }
 }
 
-/* Last, so that a pressed button changes under a mouse too. */
+/* After it, so that a pressed button changes under a mouse too. */
 .remembered-line-undo:active {
   background: var(--color-line);
+}
+
+/* After those two, since it answers no press. */
+.remembered-line-undo[aria-disabled="true"] {
+  background: transparent;
+  cursor: default;
+}
+
+.remembered-line-undo[data-undoing] {
+  color: var(--color-text-muted);
+}
+
+/* In a row of its own under the words, and clear of the part of Undo that reaches below them. */
+.remembered-line-notice {
+  display: flex;
+  flex: 1 0 100%;
+  gap: var(--space-8);
+  margin: var(--remembered-line-room) 0 0;
+  color: var(--color-danger);
+  animation: remembered-line-fade var(--motion-feedback);
+}
+
+.remembered-line-notice svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+.remembered-line-notice-sentence {
+  flex: 1;
+  min-width: 0;
 }
 
 @keyframes remembered-line-fade {

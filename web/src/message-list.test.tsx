@@ -4,8 +4,10 @@ import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
+import { memorySave } from './memory-saves-test-answers.ts';
 import { tellHeightChanges } from './message-growth.ts';
 import { MessageList } from './message-list.tsx';
+import { RememberedLine } from './remembered-line.tsx';
 import { Reply, type ReplyChat } from './reply.tsx';
 import type { StepExplanation } from './step-explanations.ts';
 import { StepLine } from './step-line.tsx';
@@ -89,6 +91,8 @@ beforeEach(() => {
   buttonsTop = 1300;
   lastMessageBottom = 976;
   onDecide.mockReset();
+  onUndo.mockReset();
+  linesChangedAt.current = Number.NEGATIVE_INFINITY;
   readStep.mockReset();
   FakeResizeObserver.live.clear();
   vi.useFakeTimers();
@@ -190,6 +194,9 @@ function OpenedParts() {
   );
 }
 
+const onUndo = vi.fn();
+const linesChangedAt = { current: Number.NEGATIVE_INFINITY };
+
 const toolCall: ToolCall = {
   id: '4',
   parentToolCallId: null,
@@ -289,6 +296,8 @@ type Shown = {
   waiting?: Record<string, number>;
   // Those cards have Deny and Allow, which end 52 px above the foot of the frame.
   hasRow?: boolean;
+  // A remembered line with Undo, which is pressed already when it is at Undoing.
+  undo?: 'Undo' | 'Undoing';
 };
 
 function view(shown: Shown) {
@@ -301,6 +310,7 @@ function view(shown: Shown) {
         chatKey={chatKey}
         sentCount={sentCount}
         waitingCommandIds={waiting.map(([id]) => id)}
+        linesChangedAt={linesChangedAt}
       >
         {sentTops.map((top) => (
           <article key={top} data-role="user" data-top={top} />
@@ -316,6 +326,14 @@ function view(shown: Shown) {
             </div>
           ))}
           {canOpen && <OpenedParts />}
+          {shown.undo && (
+            <RememberedLine
+              save={memorySave('31')}
+              onUndo={onUndo}
+              isUndoing={shown.undo === 'Undoing'}
+              linesChangedAt={linesChangedAt}
+            />
+          )}
           {shown.card && <CommandInReply {...shown.card} />}
           <div className="reply-steps" data-running={runs || undefined}>
             {hasStep && <OpenedStep explanation={shown.explanation} />}
@@ -1567,6 +1585,126 @@ describe('lines that change their height by themselves while the owner reads', (
     expect(list().scrollTop).toBe(place);
   });
 
+  /** A remembered line whose Undo is pressed at 900 of the contents, 200 under the top of the view. */
+  function pressUndoOfLine() {
+    openAndReadAt(700);
+    const line = document.createElement('div');
+    line.className = 'remembered-line';
+    line.innerHTML = '<button type="button" class="remembered-line-undo">Undo</button>';
+    list().firstElementChild?.prepend(line);
+    const place = { inContents: 900 };
+    line.getBoundingClientRect = () =>
+      new DOMRect(16, place.inContents - list().scrollTop, 358, 100);
+    fireEvent.click(line.firstElementChild as Element);
+    return place;
+  }
+
+  test('the line whose Undo was pressed stays under the finger', () => {
+    const place = pressUndoOfLine();
+    // One above the view, two between it and the line, the line itself, and one under it.
+    place.inContents = 900 + 20 - 40 - 30;
+    linesChange([600, 20], [800, -40], [890, -30], [1000, -60], [1100, 80]);
+    expect(list().scrollTop).toBe(650);
+    // The scroll event of that is not the owner's, and the next read moves nothing either.
+    hearOfScrollAndSize();
+    place.inContents += 25;
+    linesChange([800, 25]);
+    expect(list().scrollTop).toBe(675);
+  });
+
+  test('at the end of the chat the pressed line stays too, and its notice comes into sight', () => {
+    const place = pressUndoOfLine();
+    ownerScrollsTo(end());
+    const top = list().scrollTop;
+    const line = list().querySelector('.remembered-line') as HTMLElement;
+    fireEvent.click(line.firstElementChild as Element);
+    place.inContents = top + 200;
+    // It gets lower, and the text under it does not drop.
+    linesChange([top + 300, -30]);
+    expect(list().scrollTop).toBe(top);
+    hearOfScrollAndSize();
+    expect(list().scrollTop).toBe(top);
+
+    // The view ends 400 under its top.
+    const notice = document.createElement('p');
+    notice.className = 'remembered-line-notice';
+    notice.getBoundingClientRect = () => new DOMRect(16, top + 380 - list().scrollTop, 358, 44);
+    line.append(notice);
+    linesChange([top + 270, 54]);
+    expect(list().scrollTop).toBe(top + 24);
+    hearOfScrollAndSize();
+    // As after opening a part, the list does not follow what comes under it.
+    textArrives();
+    expect(list().scrollTop).toBe(top + 24);
+
+    // Of a notice higher than the view the start comes into sight.
+    notice.getBoundingClientRect = () => new DOMRect(16, top + 100 - list().scrollTop, 358, 900);
+    linesChange([top + 324, 620]);
+    expect(list().scrollTop).toBe(top + 100);
+  });
+
+  /** The view shows the contents from 700 to 1100. The places are those in the contents. */
+  function addToLine(line: Element, className: string, top: number, height: number) {
+    const part = document.createElement('p');
+    part.className = className;
+    part.getBoundingClientRect = () => new DOMRect(16, top - list().scrollTop, 358, height);
+    line.append(part);
+  }
+
+  test.each<[string, { keepsUndo?: boolean; notice?: number }, number]>([
+    ['once Undo has gone, the start of the words comes into sight', {}, 600],
+    ['while Undo is there, the line stays where it is', { keepsUndo: true }, 700],
+    ['but not so far that the notice goes out of sight', { notice: 1030 }, 674],
+  ])('of a line higher than the view: %s', (_, { keepsUndo, notice }, place) => {
+    const pressed = pressUndoOfLine();
+    pressed.inContents = 600;
+    const line = list().querySelector('.remembered-line') as HTMLElement;
+    if (!keepsUndo) line.firstElementChild?.remove();
+    addToLine(line, 'remembered-line-words', 600, 400);
+    if (notice) addToLine(line, 'remembered-line-notice', notice, 44);
+    linesChange([1100, 10]);
+    expect(list().scrollTop).toBe(place);
+    hearOfScrollAndSize();
+    textArrives();
+    expect(list().scrollTop).toBe(place);
+  });
+
+  test.each([
+    ['floats over the list', 340, 2000, 764],
+    ['stands in the strip under it', 410, 2000, 704],
+    ['does not show near the end', 340, 1140, 704],
+  ])('a notice comes into sight, and "Go to latest" %s', (_, buttonTop, height, place) => {
+    pressUndoOfLine();
+    contentsHeight = height;
+    latest().getBoundingClientRect = () => new DOMRect(143, buttonTop, 104, 44);
+    const line = list().querySelector('.remembered-line') as HTMLElement;
+    addToLine(line, 'remembered-line-notice', 1060, 44);
+    linesChange([1100, 10]);
+    expect(latestShows()).toBe(height === 2000);
+    expect(list().scrollTop).toBe(place);
+  });
+
+  test('under a finger the list stays, though a notice is out of sight', () => {
+    pressUndoOfLine();
+    fireEvent.pointerDown(list(), { pointerId: 1, pointerType: 'mouse' });
+    const line = list().querySelector('.remembered-line') as HTMLElement;
+    addToLine(line, 'remembered-line-notice', 1060, 44);
+    linesChange([1100, 10]);
+    expect(list().scrollTop).toBe(700);
+  });
+
+  test.each<[string, () => void]>([
+    ['a scroll', () => ownerScrollsTo(710)],
+    ['another press', () => fireEvent.click(list())],
+  ])('after %s of the owner the line of an earlier Undo keeps no place', (_, act) => {
+    const place = pressUndoOfLine();
+    act();
+    const top = list().scrollTop;
+    place.inContents -= 40;
+    linesChange([800, -40]);
+    expect(list().scrollTop).toBe(top);
+  });
+
   test('near the end, where the browser has moved the list up to the new end', () => {
     openAndReadAt(1500);
     const top = list().scrollTop;
@@ -1598,6 +1736,91 @@ describe('lines that change their height by themselves while the owner reads', (
     linesChange([300, -100]);
     expect(kept()).toBe('1900px');
     expect(list().scrollTop).toBe(1480);
+  });
+});
+
+describe('an Undo that the list moves while it follows', () => {
+  beforeEach(() => {
+    isMotionReduced = true;
+  });
+
+  function undo() {
+    return screen.getByRole('button', { name: /^Undo/ });
+  }
+
+  function openWithUndo(state: Shown['undo'] = 'Undo') {
+    openAtEnd({ undo: state });
+    act(() => vi.advanceTimersByTime(400));
+  }
+
+  test('takes no press for 400 ms, but the list follows no further', () => {
+    openWithUndo();
+    textArrives(22);
+    fireEvent.click(undo());
+    expect(onUndo).not.toHaveBeenCalled();
+    const top = list().scrollTop;
+    textArrives();
+    expect(list().scrollTop).toBe(top);
+    act(() => vi.advanceTimersByTime(400));
+    fireEvent.click(undo());
+    expect(onUndo).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['by less than half its height', [21], 0, 0, 1],
+    ['in small moves that add up', [11, 11], 0, 0, 0],
+    ['in small moves far apart', [11, 11], 400, 0, 1],
+    ['far, and a little while the pause ran', [22, 1], 300, 100, 1],
+  ])('pressed after it was moved %s', (_, heights, pause, lastPause, calls) => {
+    openWithUndo();
+    for (const [index, height] of heights.entries()) {
+      if (index > 0) act(() => vi.advanceTimersByTime(pause));
+      textArrives(height);
+    }
+    act(() => vi.advanceTimersByTime(lastPause));
+    fireEvent.click(undo());
+    expect(onUndo).toHaveBeenCalledTimes(calls);
+  });
+
+  test('takes no press right after a keyboard has moved it up', () => {
+    openWithUndo();
+    viewHeight -= 100;
+    resize();
+    fireEvent.click(undo());
+    expect(onUndo).not.toHaveBeenCalled();
+  });
+
+  test('a glide counts as the sum of its steps', () => {
+    isMotionReduced = false;
+    openWithUndo();
+    textArrives(60);
+    fireEvent.click(undo());
+    expect(onUndo).not.toHaveBeenCalled();
+  });
+
+  // The view shows the contents from 400 to 800, and the places are those in the window.
+  test.each([
+    ['22 px in view', 50, 22, false, 0],
+    ['21 px in view', 50, 21, false, 1],
+    ['100 px above the view', -50, -100, false, 1],
+    ['100 px above the view, under a finger', -50, -100, true, 0],
+    ['100 px below the view', 450, 100, false, 1],
+  ])('after a change of %s of a list that stays', (_, bottomBefore, grewBy, isHeld, calls) => {
+    openWithUndo();
+    ownerScrollsTo(400);
+    if (isHeld) fireEvent.pointerDown(list(), { pointerId: 1, pointerType: 'mouse' });
+    contentsHeight += grewBy;
+    const contents = list().firstElementChild as HTMLElement;
+    act(() => tellHeightChanges(contents, [{ bottomBefore, grewBy }]));
+    fireEvent.click(undo());
+    expect(onUndo).toHaveBeenCalledTimes(calls);
+  });
+
+  test('goes on moving after a press at Undoing', () => {
+    openWithUndo('Undoing');
+    fireEvent.click(undo());
+    textArrives();
+    expect(list().scrollTop).toBe(end());
   });
 });
 
