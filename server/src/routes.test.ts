@@ -7,6 +7,8 @@ import { buildApp } from './app.ts';
 import { type Credit, createCredit } from './credit.ts';
 import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
+import type { Memories, Memory, Refusal } from './memory.ts';
+import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
 import {
   createScriptedModel,
@@ -72,12 +74,21 @@ function open(
   model: Model = createScriptedModel(),
   whyAgentCannotSend = () => undefined as string | undefined,
   credit: Credit = enoughCredit,
+  memoryParts: { memories?: Memories; wakeMeaningModel?: () => void } = {},
 ) {
   const app = buildApp({ mode: 'development' });
   const replies = createReplies({ store, model });
   const explanations = createExplanations({ store, model, credit, whyAgentCannotSend });
   const sessionFiles = createSessionFiles({ store });
-  addChatRoutes(app, { store, replies, credit, explanations, sessionFiles, whyAgentCannotSend });
+  addChatRoutes(app, {
+    store,
+    replies,
+    credit,
+    explanations,
+    sessionFiles,
+    whyAgentCannotSend,
+    ...memoryParts,
+  });
   apps.push(app);
   return { app, replies };
 }
@@ -844,6 +855,7 @@ function openWithOneReply() {
   const during: { read?: () => void } = {};
   const fakeStore = {
     readReply: async () => ({ chatId: '1', ...reply }),
+    readChatMemories: async () => ({ deleted: [], staying: [] }),
     readReplyEvents: async (_id: string, after: number) => {
       const rows = events.filter((event) => event.number > after);
       const happen = during.read;
@@ -2089,3 +2101,488 @@ databaseTest('a chat is deleted while it replies, and its open stream ends', asy
   const again = await change(app, 'DELETE', `/api/chats/${chatId}`);
   expect(again.statusCode).toBe(404);
 });
+
+const OLDER_VERSIONS_NOTE =
+  'Older versions of a memory are not listed. They are deleted with it, and stay when it is kept.';
+const CHANGED = 'The memories of this chat have changed';
+
+/** A chat with a message, and a reply that runs until something stops it. */
+async function openRunningChat() {
+  const model = endlessModel();
+  const { app } = open(model);
+  const chatId = await createChat(app);
+  const replyId = await send(app, chatId);
+  const isStopped = () => model.calls[0]?.signal.aborted;
+  return { app, chatId, replyId, isStopped };
+}
+
+/** A memory with a source in each of these chats, which have a message already. */
+async function memoryFrom(
+  chatIds: string[],
+  members: Parameters<typeof insertTestMemory>[1] = {},
+): Promise<string> {
+  const id = await insertTestMemory(pool, members);
+  for (const chatId of chatIds) {
+    await pool.query(
+      `insert into memory_sources (memory_id, chat_id, session_id, message_id, added_at)
+       select $1, $2, 'session-1', min(id), $3 from messages where chat_id = $2`,
+      [id, chatId, new Date('2027-01-15T09:00:00Z')],
+    );
+  }
+  return id;
+}
+
+async function storedMemoryIds(): Promise<string[]> {
+  const { rows } = await pool.query('select id from memories order by id');
+  return rows.map((row) => row.id);
+}
+
+function deleteChat(app: FastifyInstance, chatId: string, payload?: object) {
+  return change(app, 'DELETE', `/api/chats/${chatId}`, payload);
+}
+
+databaseTest('the list of the memories that a delete would take', async () => {
+  const { app, chatId } = await openRunningChat();
+  const otherChatId = await createChat(app);
+  await send(app, otherChatId);
+  const catId = await memoryFrom([chatId], { text: 'Has a cat called Pepper', kind: 'person' });
+  const teaId = await memoryFrom([chatId], { isPinned: true });
+  const leeksId = await memoryFrom([chatId, otherChatId], { text: 'Grows leeks' });
+
+  const listed = await app.inject(`/api/chats/${chatId}/memories`);
+  expect(listed.statusCode).toBe(200);
+  const createdAt = '2027-01-15T09:00:00.000Z';
+  const current = { kind: 'preference', isPinned: false, isReplaced: false, createdAt };
+  expect(listed.json()).toEqual({
+    deleted: [
+      { ...current, id: teaId, text: 'Prefers tea to coffee', isPinned: true },
+      { ...current, id: catId, text: 'Has a cat called Pepper', kind: 'person' },
+    ],
+    staying: [{ ...current, id: leeksId, text: 'Grows leeks' }],
+    olderVersionsNote: OLDER_VERSIONS_NOTE,
+  });
+
+  const unknown = await app.inject('/api/chats/999/memories');
+  expect(unknown.statusCode).toBe(404);
+  expect(unknown.json()).toEqual({ error: 'This chat does not exist' });
+  const malformed = await app.inject('/api/chats/1a/memories');
+  expect(malformed.statusCode).toBe(400);
+  expect(malformed.json()).toEqual({ error: 'An id must be a number of 1 to 18 digits' });
+});
+
+databaseTest('the list of a chat that is deleted while it is read is no empty list', async () => {
+  const { app } = open();
+  const chatId = await createChat(app);
+  const readChatMemories = store.readChatMemories;
+  store.readChatMemories = async (id) => {
+    await store.deleteChat(id);
+    return readChatMemories(id);
+  };
+  const listed = await app.inject(`/api/chats/${chatId}/memories`);
+  expect(listed.statusCode).toBe(404);
+  expect(listed.json()).toEqual({ error: 'This chat does not exist' });
+});
+
+databaseTest('nothing to delete: what stays is listed, and an id is refused', async () => {
+  const { app, chatId, isStopped } = await openRunningChat();
+  const otherChatId = await createChat(app);
+  await send(app, otherChatId);
+  const id = await memoryFrom([chatId, otherChatId]);
+  const listed = await app.inject(`/api/chats/${chatId}/memories`);
+  expect(listed.json()).toMatchObject({
+    deleted: [],
+    staying: [{ id }],
+    olderVersionsNote: OLDER_VERSIONS_NOTE,
+  });
+
+  const withAnId = await deleteChat(app, chatId, { deletedMemoryIds: [id], keptMemoryIds: [] });
+  expect(withAnId.statusCode).toBe(409);
+  expect(withAnId.json()).toEqual({ error: CHANGED, ...listed.json() });
+  expect(isStopped()).toBe(false);
+});
+
+databaseTest('no body: a chat goes when no memory goes with it', async () => {
+  const { app, chatId, isStopped } = await openRunningChat();
+  const otherChatId = await createChat(app);
+  await send(app, otherChatId);
+  const id = await memoryFrom([chatId, otherChatId]);
+  expect((await deleteChat(app, chatId)).statusCode).toBe(204);
+  expect(isStopped()).toBe(true);
+  expect(await storedMemoryIds()).toEqual([id]);
+  const emptyChatId = await createChat(app);
+  const emptyLists = { deletedMemoryIds: [], keptMemoryIds: [] };
+  expect((await deleteChat(app, emptyChatId, emptyLists)).statusCode).toBe(204);
+});
+
+databaseTest('a replaced row that stays is listed as replaced', async () => {
+  const { app, chatId } = await openRunningChat();
+  const otherChatId = await createChat(app);
+  await send(app, otherChatId);
+  const newerId = await memoryFrom([otherChatId], { text: 'Lives in Pune' });
+  const id = await memoryFrom([chatId, otherChatId], {
+    text: 'Lives in Delhi',
+    replacedAt: new Date('2027-01-20T09:00:00Z'),
+    replacedBy: newerId,
+  });
+  const listed = await app.inject(`/api/chats/${chatId}/memories`);
+  expect(listed.json()).toMatchObject({ deleted: [], staying: [{ id, isReplaced: true }] });
+});
+
+databaseTest('not confirmed: a chat with memories stays and its reply runs on', async () => {
+  const { app, chatId, replyId, isStopped } = await openRunningChat();
+  const ids = [await memoryFrom([chatId]), await memoryFrom([chatId], { text: 'Grows leeks' })];
+  const refusal = {
+    error:
+      'This chat has 2 memories that would be deleted with it, and this page cannot list them yet',
+  };
+  const whileReplying = await deleteChat(app, chatId);
+  expect(whileReplying.statusCode).toBe(428);
+  expect(whileReplying.json()).toEqual(refusal);
+  expect(isStopped()).toBe(false);
+  expect((await store.readReply(replyId))?.status).toBe('running');
+
+  expect(await stop(app, replyId)).toBe(204);
+  const afterwards = await deleteChat(app, chatId);
+  expect(afterwards.statusCode).toBe(428);
+  expect(afterwards.json()).toEqual(refusal);
+  expect(await storedMemoryIds()).toEqual(ids);
+});
+
+databaseTest('the list changed: a missing or an unknown id is answered with the list', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { app, chatId, replyId, isStopped } = await openRunningChat();
+  const teaId = await memoryFrom([chatId]);
+  const leeksId = await memoryFrom([chatId], { text: 'Grows leeks' });
+  const listed = (await app.inject(`/api/chats/${chatId}/memories`)).json();
+  const wrongLists = [
+    { deletedMemoryIds: [], keptMemoryIds: [] },
+    { deletedMemoryIds: [teaId], keptMemoryIds: [] },
+    { deletedMemoryIds: [teaId], keptMemoryIds: ['999'] },
+    { deletedMemoryIds: [teaId, leeksId], keptMemoryIds: ['999'] },
+  ];
+  async function expectRefusals() {
+    for (const lists of wrongLists) {
+      const answer = await deleteChat(app, chatId, lists);
+      expect(answer.statusCode, JSON.stringify(lists)).toBe(409);
+      expect(answer.json()).toEqual({ error: CHANGED, ...listed });
+    }
+  }
+  await expectRefusals();
+  expect(isStopped()).toBe(false);
+  // Without a running reply only the store refuses.
+  expect(await stop(app, replyId)).toBe(204);
+  await expectRefusals();
+  expect(await storedMemoryIds()).toEqual([teaId, leeksId]);
+  expect(log).not.toHaveBeenCalled();
+});
+
+databaseTest('an id twice is no decision', async () => {
+  const { app, chatId, isStopped } = await openRunningChat();
+  const teaId = await memoryFrom([chatId]);
+  const leeksId = await memoryFrom([chatId], { text: 'Grows leeks' });
+  for (const lists of [
+    { deletedMemoryIds: [teaId], keptMemoryIds: [teaId] },
+    { deletedMemoryIds: [teaId, leeksId], keptMemoryIds: [leeksId] },
+    { deletedMemoryIds: [teaId, leeksId, `0${teaId}`], keptMemoryIds: [] },
+  ]) {
+    const answer = await deleteChat(app, chatId, lists);
+    expect(answer.statusCode, JSON.stringify(lists)).toBe(409);
+    expect(answer.json().error).toBe(CHANGED);
+  }
+  expect(isStopped()).toBe(false);
+});
+
+databaseTest('a confirmed delete stops the reply, takes the one and keeps the other', async () => {
+  const { app, chatId, isStopped } = await openRunningChat();
+  const teaId = await memoryFrom([chatId]);
+  const leeksId = await memoryFrom([chatId], { text: 'Grows leeks' });
+  const lists = { deletedMemoryIds: [`0${teaId}`], keptMemoryIds: [`0${leeksId}`] };
+  const before = Date.now();
+  expect((await deleteChat(app, chatId, lists)).statusCode).toBe(204);
+  expect(isStopped()).toBe(true);
+  expect(await storedMemoryIds()).toEqual([leeksId]);
+  const { rows } = await pool.query('select memory_id, action, at from memory_events');
+  expect(rows).toEqual([{ memory_id: leeksId, action: 'kept', at: expect.any(Date) }]);
+  expect(rows[0].at.getTime()).toBeGreaterThanOrEqual(before);
+  expect(rows[0].at.getTime()).toBeLessThanOrEqual(Date.now());
+  // The memories went with the chat, so their ids are not compared with an empty list.
+  const again = await deleteChat(app, chatId, lists);
+  expect(again.statusCode).toBe(404);
+  expect(again.json()).toEqual({ error: 'This chat does not exist' });
+});
+
+databaseTest('a chat with more than 1,000 memories is deleted with all of them', async () => {
+  const { app, chatId } = await openRunningChat();
+  await pool.query(
+    `with added as (
+       insert into memories (text, kind, subjects, search_words, created_at)
+       select 'Grows leek number ' || number, 'preference', '{}', '', $2
+       from generate_series(1, 1001) as number
+       returning id
+     )
+     insert into memory_sources (memory_id, chat_id, session_id, message_id, added_at)
+     select id, $1, 'session-1', (select min(id) from messages where chat_id = $1), $2 from added`,
+    [chatId, new Date('2027-01-15T09:00:00Z')],
+  );
+  const deletedMemoryIds = await storedMemoryIds();
+  expect(deletedMemoryIds).toHaveLength(1001);
+  const lists = { deletedMemoryIds, keptMemoryIds: [] };
+  expect((await deleteChat(app, chatId, lists)).statusCode).toBe(204);
+  expect(await storedMemoryIds()).toEqual([]);
+});
+
+databaseTest('older deleted, newer kept: each goes its own way', async () => {
+  const { app, chatId } = await openRunningChat();
+  const newerId = await memoryFrom([chatId], { text: 'Lives in Pune' });
+  const olderId = await memoryFrom([chatId], {
+    text: 'Lives in Delhi',
+    replacedAt: new Date('2027-01-20T09:00:00Z'),
+    replacedBy: newerId,
+  });
+  // The owner kept it once, so it is named beside the one that replaced it.
+  await pool.query("insert into memory_events (memory_id, action, at) values ($1, 'kept', $2)", [
+    olderId,
+    new Date('2027-01-18T09:00:00Z'),
+  ]);
+  const listed = (await app.inject(`/api/chats/${chatId}/memories`)).json();
+  expect(listed.deleted).toHaveLength(2);
+  expect(listed.deleted).toContainEqual(expect.objectContaining({ id: olderId, isReplaced: true }));
+
+  const lists = { deletedMemoryIds: [olderId], keptMemoryIds: [newerId] };
+  expect((await deleteChat(app, chatId, lists)).statusCode).toBe(204);
+  expect(await storedMemoryIds()).toEqual([newerId]);
+});
+
+databaseTest('changed after the stop: the same answers, with the reply stopped', async () => {
+  const { app, chatId, replyId } = await openRunningChat();
+  const finishReply = store.finishReply;
+  let teaId = '';
+  store.finishReply = async (input) => {
+    teaId = await memoryFrom([chatId]);
+    return finishReply(input);
+  };
+  const unconfirmed = await deleteChat(app, chatId);
+  expect(unconfirmed.statusCode).toBe(428);
+  expect(unconfirmed.json()).toEqual({
+    error: 'This chat has 1 memory that would be deleted with it, and this page cannot list it yet',
+  });
+  expect((await store.readReply(replyId))?.status).toBe('stopped');
+
+  store.finishReply = finishReply;
+  const nextReplyId = await send(app, chatId);
+  store.finishReply = async (input) => {
+    await memoryFrom([chatId], { text: 'Grows leeks' });
+    return finishReply(input);
+  };
+  const changed = await deleteChat(app, chatId, { deletedMemoryIds: [teaId], keptMemoryIds: [] });
+  expect(changed.statusCode).toBe(409);
+  expect(changed.json()).toEqual({
+    error: CHANGED,
+    ...(await app.inject(`/api/chats/${chatId}/memories`)).json(),
+  });
+  expect(changed.json().deleted).toHaveLength(2);
+  expect((await store.readReply(nextReplyId))?.status).toBe('stopped');
+});
+
+databaseTest('checks what the body of a delete may be', async () => {
+  const { app, chatId, isStopped } = await openRunningChat();
+  const keptMemoryIds: string[] = [];
+  const wrongBodies = [
+    {},
+    [],
+    { deletedMemoryIds: [] },
+    { keptMemoryIds },
+    { deletedMemoryIds: '1', keptMemoryIds },
+    { deletedMemoryIds: null, keptMemoryIds },
+    { deletedMemoryIds: [1], keptMemoryIds },
+    { deletedMemoryIds: ['1a'], keptMemoryIds },
+    { deletedMemoryIds: [''], keptMemoryIds },
+    { deletedMemoryIds: ['1'.repeat(19)], keptMemoryIds },
+    { deletedMemoryIds: Array(10_001).fill('1'), keptMemoryIds },
+    { deletedMemoryIds: [], keptMemoryIds: Array(10_001).fill('1') },
+    { deletedMemoryIds: [], keptMemoryIds, other: 'value' },
+  ];
+  for (const payload of wrongBodies) {
+    const answer = await deleteChat(app, chatId, payload);
+    expect(answer.statusCode, JSON.stringify(payload).slice(0, 50)).toBe(400);
+    expect(answer.json()).toEqual({
+      error:
+        'A delete takes no body or { deletedMemoryIds, keptMemoryIds }: two lists of at most 10,000 memory ids each, as strings',
+    });
+  }
+  // As many as may be named, so it is the list that does not fit.
+  const longestList = Array(10_000).fill('1'.repeat(18));
+  const most = { deletedMemoryIds: longestList, keptMemoryIds: longestList };
+  expect((await deleteChat(app, chatId, most)).statusCode).toBe(409);
+  expect(isStopped()).toBe(false);
+});
+
+const suggested: Memory = {
+  id: '7',
+  text: 'Is allergic to walnuts',
+  kind: 'person',
+  subjects: ['walnuts'],
+  searchWords: 'nuts food',
+  endsOn: null,
+  isPinned: false,
+  pinSuggestedAt: new Date('2027-01-16T09:00:00Z'),
+  useCount: 0,
+  lastUsedAt: null,
+  createdAt: new Date('2027-01-15T09:00:00Z'),
+  replacedAt: null,
+  replacedBy: null,
+};
+
+function createFakeMemories(refusal?: Refusal) {
+  return {
+    save: vi.fn<Memories['save']>(),
+    undo: vi.fn<Memories['undo']>(async () => refusal),
+    setPinned: vi.fn<Memories['setPinned']>(async () => refusal),
+    pinSuggestions: vi.fn<Memories['pinSuggestions']>(async () => [suggested]),
+  };
+}
+
+/** The routes without a database. */
+function openMemoryRoutes(memories?: Memories, app = buildApp({ mode: 'development' })) {
+  addChatRoutes(app, {
+    store: {} as Store,
+    replies: { stopAll: async () => {} } as Replies,
+    credit: enoughCredit,
+    explanations: noExplanations,
+    sessionFiles: noSessionFiles,
+    whyAgentCannotSend: () => undefined,
+    memories,
+  });
+  apps.push(app);
+  return app;
+}
+
+const unknownMemory: Refusal = { refused: 'unknown_memory', sentence: 'No such memory' };
+
+test('undo takes back a memory or says why not', async () => {
+  const memories = createFakeMemories();
+  const undone = await post(openMemoryRoutes(memories), '/api/memories/007/undo');
+  expect(undone.statusCode).toBe(204);
+  expect(memories.undo.mock.calls).toEqual([['7', expect.any(Date)]]);
+
+  const notLatest: Refusal = { refused: 'not_latest', sentence: 'Something came after it' };
+  for (const [refusal, status] of [
+    [unknownMemory, 404],
+    [notLatest, 409],
+  ] as const) {
+    const app = openMemoryRoutes(createFakeMemories(refusal));
+    const refused = await post(app, '/api/memories/7/undo');
+    expect(refused.statusCode).toBe(status);
+    expect(refused.json()).toEqual({ error: refusal.sentence });
+  }
+  const malformed = await post(openMemoryRoutes(memories), '/api/memories/7a/undo');
+  expect(malformed.statusCode).toBe(400);
+  expect(malformed.json()).toEqual({ error: 'An id must be a number of 1 to 18 digits' });
+});
+
+test('pin sets and takes off the pin of a memory', async () => {
+  const memories = createFakeMemories();
+  const app = openMemoryRoutes(memories);
+  for (const isPinned of [true, false]) {
+    const answer = await change(app, 'PUT', '/api/memories/7/pin', { isPinned });
+    expect(answer.statusCode).toBe(204);
+    expect(memories.setPinned).toHaveBeenLastCalledWith('7', isPinned, expect.any(Date));
+  }
+  for (const wrong of [undefined, {}, { isPinned: 'true' }, { isPinned: true, other: 'value' }]) {
+    const answer = await change(app, 'PUT', '/api/memories/7/pin', wrong);
+    expect(answer.statusCode).toBe(400);
+    expect(answer.json()).toEqual({ error: 'A pin must be { isPinned }: true or false' });
+  }
+  expect(memories.setPinned).toHaveBeenCalledTimes(2);
+
+  const refusingApp = openMemoryRoutes(createFakeMemories(unknownMemory));
+  const refused = await change(refusingApp, 'PUT', '/api/memories/7/pin', { isPinned: true });
+  expect(refused.statusCode).toBe(404);
+  expect(refused.json()).toEqual({ error: 'No such memory' });
+});
+
+test('pin suggestions are listed', async () => {
+  const listed = await openMemoryRoutes(createFakeMemories()).inject(
+    '/api/memories/pin-suggestions',
+  );
+  expect(listed.statusCode).toBe(200);
+  expect(listed.headers['cache-control']).toBe('no-store');
+  expect(listed.json()).toEqual({ pinSuggestions: [JSON.parse(JSON.stringify(suggested))] });
+});
+
+const memoryRequests = [
+  { method: 'POST', url: '/api/memories/7/undo' },
+  { method: 'PUT', url: '/api/memories/7/pin', payload: { isPinned: true } },
+  { method: 'GET', url: '/api/memories/pin-suggestions' },
+] as const;
+
+test('without the memories their routes do not exist', async () => {
+  const app = openMemoryRoutes();
+  for (const request of memoryRequests) {
+    expect((await app.inject({ ...request, headers: { origin } })).statusCode).toBe(404);
+  }
+});
+
+test('only the logged-in page reaches the memories', async () => {
+  const memories = createFakeMemories();
+  const app = openMemoryRoutes(memories, buildApp(access, keys));
+  const requests = [
+    ...memoryRequests,
+    { method: 'GET', url: '/api/chats/1/memories' },
+    { method: 'DELETE', url: '/api/chats/1' },
+  ] as const;
+  const now = Math.floor(Date.now() / 1000);
+  const expired = await tokenThatExpires(now - 3600);
+  const withoutLogin: Record<string, string>[] = [{}, { 'cf-access-jwt-assertion': expired }];
+  for (const login of withoutLogin) {
+    const headers = { origin: access.publicOrigin, ...login };
+    for (const request of requests) {
+      expect((await app.inject({ ...request, headers })).statusCode).toBe(401);
+    }
+  }
+  const valid = { 'cf-access-jwt-assertion': await tokenThatExpires(now + 3600) };
+  const otherPages: Record<string, string>[] = [{}, { origin: 'https://other.example.com' }];
+  for (const otherPage of otherPages) {
+    const headers = { ...valid, ...otherPage };
+    for (const request of requests.filter(({ method }) => method !== 'GET')) {
+      expect((await app.inject({ ...request, headers })).statusCode).toBe(403);
+    }
+  }
+  expect(memories.undo).not.toHaveBeenCalled();
+  expect(memories.setPinned).not.toHaveBeenCalled();
+  const listed = await app.inject({ url: '/api/memories/pin-suggestions', headers: valid });
+  expect(listed.statusCode).toBe(200);
+});
+
+const wakes: [string, boolean, () => void][] = [
+  ['works', false, () => {}],
+  ['never returns', false, () => new Promise(() => {})],
+  [
+    'throws',
+    true,
+    () => {
+      throw new Error('Invented secret');
+    },
+  ],
+  ['fails later', true, () => Promise.reject(new Error('Invented secret'))],
+];
+
+databaseTest.each(wakes)(
+  'the wake of the meaning model that %s changes no answer',
+  async (_name, isFailing, wake) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const chatId = await store.createChat();
+    const wakeMeaningModel = vi.fn(wake);
+    const { app } = open(undefined, undefined, undefined, { wakeMeaningModel });
+    const { app: appWithout } = open();
+    for (const path of ['/api/chats', `/api/chats/${chatId}`]) {
+      wakeMeaningModel.mockClear();
+      const answer = await app.inject(path);
+      expect(answer.statusCode).toBe(200);
+      expect(answer.json()).toEqual((await appWithout.inject(path)).json());
+      expect(wakeMeaningModel).toHaveBeenCalledTimes(1);
+    }
+    const logged = Array(isFailing ? 2 : 0).fill(['The meaning model could not be woken (Error)']);
+    expect(log.mock.calls).toEqual(logged);
+  },
+);

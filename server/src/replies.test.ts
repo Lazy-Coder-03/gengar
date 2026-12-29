@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createCommandGate } from './command-gate.ts';
 import type { MemoryNotes } from './memory.ts';
+import {
+  type ChatMemories,
+  ChatMemoriesChangedError,
+  ChatMemoriesUnconfirmedError,
+  type ConfirmedMemories,
+} from './memory-delete.ts';
 import { applyMigrations } from './migrate.ts';
 import {
   type CommandGate,
@@ -94,6 +100,8 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
   const sessionIds = new Map<string, string>([['1', '']]);
   let earlier: EarlierMessage[] = [];
   let facts: string[] = [];
+  let chatMemories: ChatMemories = { deleted: [], staying: [] };
+  const confirmations: (ConfirmedMemories | undefined)[] = [];
   const allowedCommandIds = new Set<string>();
   const toolCalls: SavedToolCall[] = [];
   const calls: string[] = [];
@@ -138,6 +146,11 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
     calls,
     finished,
     overlappingSaves,
+    /** What each delete was given. */
+    confirmations,
+    setChatMemories(memories: ChatMemories) {
+      chatMemories = memories;
+    },
     makeSlow(milliseconds: number) {
       pauseMilliseconds = milliseconds;
     },
@@ -178,7 +191,11 @@ function createMemoryStore(options: { failAtCalls?: number[]; error?: Error } = 
       const newSessionId = sessionId ? undefined : NEW_SESSION_ID;
       return { ...known, newSessionId, earlier, facts, files: [], isRepeat: false };
     },
-    async deleteChat(chatId: string) {
+    async readChatMemories() {
+      return chatMemories;
+    },
+    async deleteChat(chatId: string, confirmed?: ConfirmedMemories) {
+      confirmations.push(confirmed);
       await write('deleteChat');
       if (!sessionIds.has(chatId)) throw new ChatNotFoundError();
       for (const [replyId, reply] of replies) {
@@ -2034,6 +2051,70 @@ test('a reply whose end was lost has it saved before its chat is deleted', async
   await deleting;
   expect(store.finished.at(-1)).toMatchObject({ replyId: '1', session: { totals } });
   expect(store.calls.slice(-3)).toEqual(['deleteChat', 'finishReply', 'deleteChat']);
+});
+
+const memoryOfChat = {
+  id: '7',
+  text: 'Grows leeks',
+  kind: 'preference',
+  isPinned: false,
+  isReplaced: false,
+  createdAt: new Date('2027-01-15T09:00:00Z'),
+} as const;
+const deletedAt = new Date('2027-02-01T09:00:00Z');
+
+test('a delete whose memories are not confirmed leaves the reply alone', async () => {
+  const store = createMemoryStore();
+  const memories = { deleted: [memoryOfChat, { ...memoryOfChat, id: '8' }], staying: [] };
+  store.setChatMemories(memories);
+  const model = createScriptedModel({ pauseMilliseconds: 1000 });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+
+  const unconfirmed = replies.deleteChat('1');
+  await expect(unconfirmed).rejects.toThrow(ChatMemoriesUnconfirmedError);
+  await expect(unconfirmed).rejects.toMatchObject({ count: 2 });
+  for (const [deletedMemoryIds, keptMemoryIds] of [
+    [['7'], []],
+    [['7'], ['9']],
+    [['7'], ['7']],
+    [['7', '8'], ['8']],
+  ] as string[][][]) {
+    const confirmed = { deletedMemoryIds, keptMemoryIds, now: deletedAt } as ConfirmedMemories;
+    const changed = replies.deleteChat('1', confirmed);
+    await expect(changed).rejects.toThrow(ChatMemoriesChangedError);
+    await expect(changed).rejects.toMatchObject({ memories });
+  }
+  expect(model.calls[0]?.signal.aborted).toBe(false);
+  expect(store.confirmations).toEqual([]);
+  await vi.runAllTimersAsync();
+  expect(reply(store, '1').status).toBe('done');
+});
+
+test('a delete that cannot read the memories leaves the reply alone', async () => {
+  const store = createMemoryStore();
+  store.readChatMemories = async () => {
+    throw new Error('The database is gone');
+  };
+  const model = createScriptedModel({ pauseMilliseconds: 1000 });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  await expect(replies.deleteChat('1')).rejects.toThrow('The database is gone');
+  expect(model.calls[0]?.signal.aborted).toBe(false);
+  await vi.runAllTimersAsync();
+});
+
+test('a confirmed delete stops the reply and reaches the store as it was confirmed', async () => {
+  const store = createMemoryStore();
+  store.setChatMemories({ deleted: [memoryOfChat, { ...memoryOfChat, id: '8' }], staying: [] });
+  const model = createScriptedModel({ pauseMilliseconds: 1000 });
+  const replies = open(store, model);
+  await replies.start({ chatId: '1', text: 'Hello', sendId: 'send-1' });
+  const confirmed = { deletedMemoryIds: ['8'], keptMemoryIds: ['7'], now: deletedAt };
+  await replies.deleteChat('1', confirmed);
+  expect(model.calls[0]?.signal.aborted).toBe(true);
+  expect(store.calls.slice(-2)).toEqual(['finishReply', 'deleteChat']);
+  expect(store.confirmations).toEqual([confirmed]);
 });
 
 const NOTES = '<memory-notes>\n[m1] person, 2027-01-15: Has a cat called Pepper\n</memory-notes>';
