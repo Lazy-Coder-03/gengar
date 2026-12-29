@@ -152,7 +152,7 @@ export type MemoryNotes = {
     now: Date;
   }): Promise<string>;
   replyEnded(origin: Origin, now: Date): Promise<void>;
-  /** The session no longer holds what it was given. */
+  /** The session no longer holds what it was given, and gets a core summary again. */
   sessionCompacted(sessionId: string): Promise<void>;
   /** Records that the session holds these memories, so none is given to it again. */
   given(origin: Origin, memoryIds: string[]): Promise<void>;

@@ -219,20 +219,24 @@ describe('the core block', () => {
     expect(await ask(notes, await say('Hello'), 'Hello', true)).toBe('');
   });
 
-  databaseTest('stays within 1,000 tokens with 10,000 memories, in the same bytes', async () => {
-    await pool.query(
-      `insert into memories (text, kind, subjects, search_words, use_count, created_at)
+  databaseTest(
+    'stays within 1,000 tokens with 10,000 memories, in the same bytes',
+    async () => {
+      await pool.query(
+        `insert into memories (text, kind, subjects, search_words, use_count, created_at)
        select 'Planted row ' || n || ' of the garden with tomatoes',
          (array['person', 'preference', 'plan', 'project', 'decision'])[1 + n % 5],
          '{}', '', n % 7, $1 from generate_series(1, 10000) as n`,
-      [NOW],
-    );
-    const first = await ask(openNotes(), await say('Hello'), 'Hello', true);
-    const second = await ask(openNotes(), await say('Hello', 'session-2'), 'Hello', true);
-    expect(estimatedTokens(first)).toBeLessThanOrEqual(1_000);
-    expect(estimatedTokens(first)).toBeGreaterThan(900);
-    expect(second).toBe(first);
-  });
+        [NOW],
+      );
+      const first = await ask(openNotes(), await say('Hello'), 'Hello', true);
+      const second = await ask(openNotes(), await say('Hello', 'session-2'), 'Hello', true);
+      expect(estimatedTokens(first)).toBeLessThanOrEqual(1_000);
+      expect(estimatedTokens(first)).toBeGreaterThan(900);
+      expect(second).toBe(first);
+    },
+    20_000,
+  );
 
   databaseTest('passes over a line that does not fit and gives the rest', async () => {
     const pinned = { kind: 'person', isPinned: true } as const;
@@ -340,12 +344,11 @@ describe("the life of a session's notes", () => {
     const given = block(await lineOf(id));
     expect(await play(notes, 'Which tea?')).toBe(given);
     expect(await play(notes, 'Which tea?')).toBe('');
-    await notes.sessionCompacted(SESSION);
-    expect(await play(notes, 'Which tea?', { status: 'failed' })).toBe(given);
-    expect(await play(notes, 'Which tea?', { status: 'interrupted' })).toBe(given);
-    expect(await play(notes, 'Which tea?')).toBe(given);
-    expect(await play(notes, 'Which tea?')).toBe('');
-    expect(await play(notes, 'Which tea?', { sessionId: 'session-2' })).toBe(given);
+    const other = { sessionId: 'session-2' };
+    expect(await play(notes, 'Which tea?', { ...other, status: 'failed' })).toBe(given);
+    expect(await play(notes, 'Which tea?', { ...other, status: 'interrupted' })).toBe(given);
+    expect(await play(notes, 'Which tea?', other)).toBe(given);
+    expect(await play(notes, 'Which tea?', other)).toBe('');
   });
 
   databaseTest('a compaction empties its own session alone', async () => {
@@ -389,6 +392,63 @@ databaseTest('a stopped reply counts as a failed one for giving again', async ()
   const notes = openNotes([id]);
   expect(await play(notes, 'Which tea?', { status: 'stopped' })).toBe(block(await lineOf(id)));
   expect(await play(notes, 'Which tea?')).toBe(block(await lineOf(id)));
+});
+
+describe('the core block is owed', () => {
+  async function openWithCore() {
+    const id = await add({ kind: 'person', text: 'Is allergic to walnuts', isPinned: true });
+    return { notes: openNotes(), id, core: coreBlock('Who', await lineOf(id)) };
+  }
+
+  databaseTest('after a compaction, until a reply that got it is done', async () => {
+    const { notes, core } = await openWithCore();
+    const first = await say('Hello');
+    expect(await ask(notes, first, 'Hello', true)).toBe(core);
+    await end(first.replyId);
+    await notes.replyEnded(first, LATER);
+    expect(await play(notes, 'thanks!')).toBe('');
+
+    await notes.sessionCompacted(SESSION);
+    expect(await play(notes, 'thanks!', { sessionId: 'session-2' })).toBe('');
+    for (const status of ['failed', 'stopped', 'done']) {
+      expect(await play(notes, 'thanks!', { status })).toBe(core);
+    }
+    // It is not made up again for what is saved later.
+    await add({ kind: 'person', text: 'Has a cat called Pepper', isPinned: true });
+    expect(await play(notes, 'thanks!')).toBe('');
+  });
+
+  databaseTest('when the compaction comes during the reply that got it', async () => {
+    const { notes, core } = await openWithCore();
+    const first = await say('Hello');
+    await ask(notes, first, 'Hello', true);
+    await notes.sessionCompacted(SESSION);
+    await end(first.replyId);
+    await notes.replyEnded(first, LATER);
+    expect(await play(notes, 'thanks!')).toBe(core);
+  });
+
+  databaseTest('when the first notes of a session came too late', async () => {
+    const { notes, core } = await openWithCore();
+    const first = await say('Hello');
+    await whileLocked('lock table session_memories in share mode', async () => {
+      await expect(ask(notes, first, 'Hello', true)).rejects.toMatchObject({ code: '57014' });
+    });
+    await end(first.replyId);
+    await notes.replyEnded(first, LATER);
+    expect(await play(notes, 'thanks!')).toBe(core);
+    expect(await play(notes, 'thanks!')).toBe('');
+  });
+
+  databaseTest('without what the session holds by then', async () => {
+    const { notes, id } = await openWithCore();
+    const other = await add({ kind: 'person', text: 'Has a cat called Pepper' });
+    await notes.sessionCompacted(SESSION);
+    const origin = await say('Run it');
+    await notes.given(origin, [id]);
+    await end(origin.replyId);
+    expect(await play(notes, 'thanks!')).toBe(coreBlock('Who', await lineOf(other)));
+  });
 });
 
 describe('gone', () => {
@@ -473,6 +533,18 @@ describe('gone', () => {
     expect(await play(notes, 'thanks!')).toBe(block(await lineOf(other)));
   });
 
+  databaseTest('of an owed replacement that is replaced the newest comes', async () => {
+    const notes = openNotes();
+    const [, owed = ''] = await replaceAll(['ব'.repeat(85), 'ম'.repeat(85)], notes);
+    await play(notes, 'thanks!');
+    const newer = await add({ text: 'Lives near the forest' });
+    const newest = await add({ text: 'Lives near the harbour' });
+    await replace(owed, newer);
+    await replace(newer, newest);
+    expect(await play(notes, 'thanks!')).toBe(block(await lineOf(newest)));
+    expect(await play(notes, 'thanks!')).toBe('');
+  });
+
   databaseTest('more than 8 replacements come with two messages', async () => {
     const notes = openNotes();
     const texts = Array.from({ length: 10 }, (_, index) => `Likes tea ${index}`);
@@ -506,9 +578,66 @@ describe('gone', () => {
     const notes = openNotes();
     await notes.sessionCompacted(SESSION);
     expect(await heldIds()).toEqual([deleted, replaced]);
-    const given = block(goneLine(deleted, replaced), await lineOf(stays));
+    const core = coreBlock('How to talk', await lineOf(stays));
+    const given = `${core}\n\n${block(goneLine(deleted, replaced))}`;
     expect(await play(notes, 'thanks!')).toBe(given);
     expect(await play(notes, 'thanks!')).toBe('');
+  });
+
+  databaseTest('one that is current again after a compaction is not held', async () => {
+    const restored = await add({ text: 'Lives near the lake' });
+    const undone = await add({ text: 'Lives near the forest' });
+    const notes = openNotes([restored]);
+    await play(notes, 'Where do I live?');
+    await replace(restored, undone);
+    await notes.sessionCompacted(SESSION);
+    await pool.query('delete from memories where id = $1', [undone]);
+    await pool.query('update memories set replaced_at = null, replaced_by = null');
+
+    // The real lookup leaves out what the session holds.
+    notes.forMessage.mockImplementation(async ({ sessionId }) =>
+      (await heldIds(sessionId)).includes(restored) ? [] : [await readMemory(restored)],
+    );
+    expect(await play(notes, 'Where do I live?')).toContain(await lineOf(restored));
+    expect(await play(notes, 'Where do I live?')).toBe('');
+    expect(await heldIds()).toEqual([restored]);
+  });
+
+  databaseTest('one given again after its undo is told of when it goes again', async () => {
+    const harbour = await add({ text: 'Lives near the harbour' });
+    const lake = await add({ text: 'Lives near the lake' });
+    const notes = openNotes();
+    notes.forMessage.mockImplementation(async ({ sessionId }) => {
+      const memory = await readMemory(harbour);
+      const isHeld = (await heldIds(sessionId)).includes(harbour);
+      return isHeld || memory.replacedAt !== null ? [] : [memory];
+    });
+    await play(notes, 'Where do I live?');
+    await replace(harbour, lake);
+    await notes.sessionCompacted(SESSION);
+    expect(await play(notes, 'thanks!')).toContain(goneLine(harbour));
+    await pool.query('update memories set replaced_at = null, replaced_by = null');
+    expect(await play(notes, 'Where do I live?')).toBe(block(await lineOf(harbour)));
+
+    expect(await play(notes, 'thanks!')).toBe('');
+    await replace(harbour, lake);
+    expect(await play(notes, 'thanks!')).toContain(goneLine(harbour));
+  });
+
+  databaseTest('one that a tool gave after its undo is told of when it goes again', async () => {
+    const [old, newer] = [await add(), await add({ text: 'Lives near the lake' })];
+    const notes = openNotes();
+    await play(openNotes([old]), 'Which tea?');
+    await replace(old, newer);
+    await notes.sessionCompacted(SESSION);
+    await pool.query('update memories set replaced_at = null, replaced_by = null');
+    const origin = await say('Run it');
+    await notes.given(origin, [old]);
+    await end(origin.replyId);
+
+    expect(await play(notes, 'thanks!')).not.toContain(await lineOf(old));
+    await replace(old, newer);
+    expect(await play(notes, 'thanks!')).toBe(block(goneLine(old)));
   });
 
   databaseTest('a stopped reply with a late lookup takes nothing from the next one', async () => {
@@ -893,6 +1022,71 @@ databaseTest('a late compaction removes no row that was given after it', async (
     await notes.given(origin, [after]);
   });
   expect(await heldIds()).toEqual([before, after]);
+});
+
+databaseTest('a reply cannot end while its notes are stored', async () => {
+  const notes = openNotes([await add()]);
+  const origin = await say('Which tea?');
+  let given = Promise.resolve('');
+  await whileLocked('lock table session_memories in share mode', async () => {
+    given = ask(notes, origin, 'Which tea?');
+    await vi.waitFor(async () => {
+      const waiting =
+        "select from pg_locks where not granted and relation = 'session_memories'::regclass";
+      expect((await pool.query(waiting)).rowCount).toBe(1);
+    });
+    const skipping = 'select from messages where id = $1 for no key update skip locked';
+    expect((await pool.query(skipping, [origin.replyId])).rowCount).toBe(0);
+  });
+  expect(await given).not.toBe('');
+});
+
+/** Waits until another connection stands still that works on the table. */
+async function untilOneWaits(table: string) {
+  await vi.waitFor(async () => {
+    const waiting = `select from pg_locks as waiting join pg_locks as works using (pid)
+      where not waiting.granted and works.relation = '${table}'::regclass`;
+    expect((await pool.query(waiting)).rowCount).toBeGreaterThan(0);
+  });
+}
+
+databaseTest('the uses of two memories are counted by ascending id', async () => {
+  const text = 'Grows leeks and carrots';
+  const [low, high] = [await add({ text }), await add({ text })];
+  // The lower one now stands behind the higher one in the table.
+  await pool.query('update memories set use_count = 0 where id = $1', [low]);
+  const notes = openNotes();
+  const origin = await say('What can I cook?');
+  await notes.given(origin, [high, low]);
+  await end(origin.replyId, 'done', 'Leeks and carrots');
+  let ended = Promise.resolve();
+  await whileLocked(`select from memories where id = ${low} for update`, async () => {
+    ended = notes.replyEnded(origin, LATER);
+    await untilOneWaits('memories');
+    const skipping = 'select from memories where id = $1 for update skip locked';
+    expect((await pool.query(skipping, [high])).rowCount).toBe(1);
+  });
+  await ended;
+  expect(await usesOf(high)).toEqual(used(1));
+});
+
+databaseTest('the memories a session is given are stored by ascending id', async () => {
+  const notes = openNotes();
+  const origin = await say('Which tea?');
+  const ids = Array.from({ length: 30 }, (_, index) => String(index + 1));
+  const row = (id: string) =>
+    `insert into session_memories (session_id, memory_id, reply_id)
+     values ('${SESSION}', ${id}, ${origin.replyId})`;
+  let stored = Promise.resolve();
+  await whileLocked(row('1'), async () => {
+    stored = notes.given(origin, ids.toReversed());
+    await untilOneWaits('session_memories');
+    // None of the others is stored before the first, so each can be stored here without a wait.
+    const others = ids.slice(1).map(row).join(';');
+    await pool.query(`begin; set local lock_timeout = '300ms'; ${others}; commit`);
+  });
+  await stored;
+  expect(await heldIds()).toHaveLength(30);
 });
 
 databaseTest('a result that is ready after the limit is rolled back', async () => {

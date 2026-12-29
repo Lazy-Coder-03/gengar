@@ -50,7 +50,7 @@ type Note = { id: string; kind: MemoryKind; line: string };
 
 type GoneMemory = {
   id: string;
-  /** The current memory that took its place. Null when there is none. */
+  /** What took its place, which may be replaced itself. Null when nothing did. */
   replacementId: string | null;
 };
 
@@ -76,6 +76,37 @@ export function createMemoryNotes({
    * gone ones there may be no room for them, and they come first in the next message.
    */
   const owedReplacements = new Map<string, string[]>();
+  /** The sessions without a core block, until a reply that was given one is done. */
+  const owedCores = new Map<string, { givenWith?: string }>();
+  /**
+   * By session, the gone memories whose rows a compaction kept, until the session is told of them.
+   * It lost their text, so one that is current again before that does not count as held.
+   */
+  const keptGone = new Map<string, string[]>();
+
+  async function forgetRestored(sessionId: string): Promise<void> {
+    const kept = keptGone.get(sessionId);
+    if (kept === undefined) return;
+    const restored = await inLimitedTransaction(pool, (query) =>
+      query<{ id: string }>(
+        `delete from session_memories where session_id = $1 and memory_id = any($2::bigint[])
+           and exists (select from memories where id = memory_id and replaced_at is null)
+         returning memory_id as id`,
+        [sessionId, kept],
+      ),
+    );
+    leaveKept(
+      sessionId,
+      restored.map(({ id }) => id),
+    );
+  }
+
+  /** A row that is written for one of them later is a new one, and must not be taken for it. */
+  function leaveKept(sessionId: string, ids: string[]): void {
+    const left = keptGone.get(sessionId)?.filter((id) => !ids.includes(id)) ?? [];
+    if (left.length > 0) keptGone.set(sessionId, left);
+    else keptGone.delete(sessionId);
+  }
 
   /** Empty when the lookup fails or is late. A late answer is dropped, and the log says so. */
   async function lookUp(message: Parameters<MemorySearch['forMessage']>[0]): Promise<Memory[]> {
@@ -89,6 +120,8 @@ export function createMemoryNotes({
 
     async function readAnswer(): Promise<Memory[]> {
       try {
+        // The lookup leaves out what the session holds, so this comes first.
+        await forgetRestored(message.sessionId);
         const memories = await search.forMessage(message);
         if (isLate) console.error('A late lookup of memories was dropped (answer)');
         return memories;
@@ -110,7 +143,9 @@ export function createMemoryNotes({
 
   return {
     async forReply({ sessionId, replyId, isNewSession, text, now }) {
+      if (isNewSession) owedCores.set(sessionId, {});
       if (text === undefined && !isNewSession) return '';
+      const owedCore = owedCores.get(sessionId);
       // Outside the transaction, so that no connection is held while the meaning model works.
       const matched = text === undefined ? [] : await lookUp({ text, sessionId, now });
 
@@ -118,15 +153,16 @@ export function createMemoryNotes({
         // A reply that was stopped during its lookup must take nothing from the one after it.
         if (!(await lockRunningReply(query, replyId))) return undefined;
         const heldIds = await readHeldIds(query, sessionId);
-        const core = isNewSession ? coreNotes(await readCurrentMemories(query), now) : [];
+        const wholeCore = owedCore ? coreNotes(await readCurrentMemories(query), now) : [];
+        const core = wholeCore.filter(({ id }) => !heldIds.has(id));
         for (const { id } of core) heldIds.add(id);
 
         const gone = text === undefined ? [] : fittingGone(await readGone(query, sessionId));
         const goneIds = gone.map(({ id }) => id);
-        const replacementIds = [
+        const replacementIds = await readNewest(query, [
           ...(owedReplacements.get(sessionId) ?? []),
           ...gone.flatMap(({ replacementId }) => replacementId ?? []),
-        ];
+        ]);
         const wantedIds = [...replacementIds, ...matched.map(({ id }) => id)];
         const memories = withStrength(
           await readCurrentInOrder(
@@ -150,6 +186,8 @@ export function createMemoryNotes({
       if (given === undefined) return '';
 
       const { core, goneIds, notes, owedIds } = given;
+      if (owedCore) owedCore.givenWith = replyId;
+      leaveKept(sessionId, [...goneIds, ...[...core, ...notes].map(({ id }) => id)]);
       if (owedIds.length > 0) owedReplacements.set(sessionId, owedIds);
       else owedReplacements.delete(sessionId);
       if (goneIds.length > 0) toldGone.set(sessionId, { replyId, ids: goneIds });
@@ -162,17 +200,20 @@ export function createMemoryNotes({
 
     async replyEnded({ chatId, replyId, sessionId }, now) {
       const told = toldGone.get(sessionId);
-      await inLimitedTransaction(pool, async (query) => {
+      const isDone = await inLimitedTransaction(pool, async (query) => {
         const reply = await readDoneReply(query, chatId, replyId);
-        if (reply === undefined) return;
+        if (reply === undefined) return false;
         await countUses(query, sessionId, reply, now);
-        if (told?.replyId !== replyId) return;
+        if (told?.replyId !== replyId) return true;
         await query(
           `delete from session_memories
            where session_id = $1 and reply_id = $2 and memory_id = any($3::bigint[])`,
           [sessionId, replyId, told.ids],
         );
+        return true;
       });
+      // A compaction during the reply owes a new one.
+      if (isDone && owedCores.get(sessionId)?.givenWith === replyId) owedCores.delete(sessionId);
       // The next reply may have been told meanwhile.
       if (told?.replyId === replyId && toldGone.get(sessionId) === told) {
         toldGone.delete(sessionId);
@@ -180,20 +221,33 @@ export function createMemoryNotes({
     },
 
     async sessionCompacted(sessionId) {
+      owedCores.set(sessionId, {});
       // The summary may repeat a gone memory, so its row stays until the session is told.
-      await inLimitedTransaction(pool, (query) =>
-        query(
-          `delete from session_memories where session_id = $1
-             and exists (select from memories where id = memory_id and replaced_at is null)`,
+      const kept = await inLimitedTransaction(pool, (query) =>
+        query<{ id: string }>(
+          `with current as (select id from memories where replaced_at is null),
+           emptied as (
+             delete from session_memories
+             where session_id = $1 and memory_id in (select id from current)
+           )
+           select memory_id as id from session_memories
+           where session_id = $1 and memory_id not in (select id from current)`,
           [sessionId],
         ),
       );
+      if (kept.length > 0) {
+        keptGone.set(
+          sessionId,
+          kept.map(({ id }) => id),
+        );
+      } else keptGone.delete(sessionId);
     },
 
     async given({ sessionId, replyId }, memoryIds) {
       await inLimitedTransaction(pool, (query) =>
         storeGiven(query, { sessionId, replyId }, memoryIds),
       );
+      leaveKept(sessionId, memoryIds);
     },
   };
 }
@@ -269,24 +323,30 @@ async function readCurrentInOrder(query: Query, ids: string[]): Promise<Memory[]
  */
 async function readGone(query: Query, sessionId: string): Promise<GoneMemory[]> {
   return query(
-    `with recursive given as (
-       select memory_id from session_memories where session_id = $1
-     ),
-     steps as (
-       select memory_id as gone_id, id, replaced_by, false as is_current
-       from given join memories on id = memory_id where replaced_at is not null
-       union
-       select gone_id, memories.id, memories.replaced_by, replaced_at is null
-       from steps join memories on memories.id = steps.replaced_by
-     )
-     select memory_id as id,
-       (select steps.id from steps where gone_id = memory_id and is_current limit 1)
-         as "replacementId"
-     from given
-     where not exists (select from memories where id = memory_id and replaced_at is null)
+    `select memory_id as id, replaced_by as "replacementId"
+     from session_memories left join memories on id = memory_id
+     where session_id = $1 and (id is null or replaced_at is not null)
      order by memory_id`,
     [sessionId],
   );
+}
+
+/** For each memory the current one at the end of its replacements, in the order of the ids. */
+async function readNewest(query: Query, ids: string[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const rows = await query<{ id: string }>(
+    `with recursive steps as (
+       select id as first_id, id, replaced_by, replaced_at
+       from memories where id = any($1::bigint[])
+       union
+       select first_id, memories.id, memories.replaced_by, memories.replaced_at
+       from steps join memories on memories.id = steps.replaced_by
+     )
+     select id from steps where replaced_at is null
+     order by array_position($1::bigint[], first_id)`,
+    [ids],
+  );
+  return rows.map(({ id }) => id);
 }
 
 /**
