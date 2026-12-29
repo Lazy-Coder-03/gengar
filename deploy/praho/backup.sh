@@ -6,6 +6,8 @@ backups_directory=/var/lib/gengar-backups
 backup_program=/usr/local/sbin/gengar-backup
 backup_unit_file=/etc/systemd/system/gengar-backup@.service
 backup_timer_file=/etc/systemd/system/gengar-backup.timer
+# Where systemd notes when the timer last ran.
+backup_timer_stamp=/var/lib/systemd/timers/stamp-gengar-backup.timer
 # On disk, so that a run that stops before systemd read the new files leads to that by the next one.
 backup_reload_marker=$install_directory/backup-reload-needed
 
@@ -79,6 +81,14 @@ databases_of_restore() {
     fail "Postgres does not answer"
 }
 
+# Nobody looks into the journal every day.
+warn_about_old_backup() {
+  local last=$backups_directory/last-good
+  if [[ -n $(find "$last" -mmin +2880 2>/dev/null) ]]; then
+    echo "Warning: the last good backup of the database is from $(date --reference "$last"). See: journalctl -u 'gengar-backup@*'"
+  fi
+}
+
 # back_up_now why
 back_up_now() {
   systemctl start "gengar-backup@$1.service" ||
@@ -93,7 +103,11 @@ remove_backup_units() {
   if systemctl is-enabled --quiet gengar-backup.timer 2>/dev/null; then
     change "no longer start that timer at boot" systemctl disable --quiet gengar-backup.timer
   fi
-  for file in "$backup_timer_file" "$backup_unit_file" "$backup_program"; do
+  # One that runs would hold the database and write into the folder. It is not active yet.
+  if [[ -n $(systemctl list-units --no-legend --state activating 'gengar-backup@*.service') ]]; then
+    change "stop the backup that is running" systemctl stop 'gengar-backup@*.service'
+  fi
+  for file in "$backup_timer_file" "$backup_unit_file" "$backup_program" "$backup_timer_stamp"; do
     if [[ -f $file ]]; then
       reload=yes
       change "delete $file" rm "$file"

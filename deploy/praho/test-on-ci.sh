@@ -171,7 +171,8 @@ backups=/var/lib/gengar-backups
 no_backup_units() {
   local path found=no
   for path in /usr/local/sbin/gengar-backup /etc/systemd/system/gengar-backup{@.service,.timer} \
-    /etc/systemd/system/timers.target.wants/gengar-backup.timer; do
+    /etc/systemd/system/timers.target.wants/gengar-backup.timer \
+    /var/lib/systemd/timers/stamp-gengar-backup.timer; do
     if sudo test -e "$path" -o -L "$path"; then
       echo "$path is there"
       found=yes
@@ -989,22 +990,28 @@ query "insert into memories (text, kind, subjects, search_words, created_at, tex
 # Every row of every table, whatever tables there are.
 contents_of() {
   local table
-  for table in $(sudo -u gengar psql -At -d "$1" -c \
+  local reader=${2:-gengar}
+  for table in $(sudo -u "$reader" psql -At -d "$1" -c \
     "select tablename from pg_tables where schemaname = 'public' order by 1"); do
     echo "$table"
-    sudo -u gengar psql -At -d "$1" -c "select t::text from \"$table\" t order by 1"
+    sudo -u "$reader" psql -At -d "$1" -c "select t::text from \"$table\" t order by 1"
   done
 }
-# Indexes, constraints and sequences too.
+# Indexes, constraints and sequences too. Without brackets, because Postgres writes a rule of three
+# parts with fewer of them after a restore.
 structure_of() {
-  sudo -u gengar pg_dump --schema-only --no-comments -d "$1" | grep --invert-match --extended-regexp '^(--|\\(un)?restrict )'
+  sudo -u gengar pg_dump --schema-only --no-comments -d "$1" | grep --invert-match --extended-regexp '^(--|\\(un)?restrict )' |
+    tr --delete '()'
 }
 # same_text one other: shows the first lines that differ. With pipefail its status is that of diff.
 same_text() { diff <(echo "$1") <(echo "$2") | cut --characters 1-300 | head --lines 10; }
 backup_files() { sudo find "$backups" -name '*.dump' -printf '%f\n' | sort; }
 contents_before=$(contents_of gengar)
 structure_before=$(structure_of gengar)
+# What a server that was taken over could write, to send the backup to a database of its own.
+echo '16 /var/lib/gengar/elsewhere *' | sudo -u gengar tee /var/lib/gengar/.postgresqlrc >/dev/null
 sudo systemctl start gengar-backup@nightly.service
+check "a file of gengar does not send it elsewhere" [ "$(backup_files | grep --count '^nightly-')" = 1 ]
 backup=$(backup_files | grep '^nightly-')
 check "there is one file of the night" [ "$(wc --lines <<<"$backup")" = 1 ]
 check "it belongs to root alone" [ "$(sudo stat --format %U:%a "$backups/$backup")" = root:600 ]
@@ -1043,7 +1050,8 @@ restore "$backup" < <(echo restore)
 wait_for_service
 check "the service runs on the restored database" [ "$(status)" = 401 ]
 old_database=$(databases | grep '^gengar_before_')
-check "the database of before is kept whole" same_text "$(contents_of "$old_database")" "$contents_after"
+check "the database of before is kept whole" same_text "$(contents_of "$old_database" postgres)" "$contents_after"
+check "and gengar can no longer open it" refuses sudo -u gengar psql -d "$old_database" -c 'select 1'
 check "nothing unfinished is left" refuses grep gengar_restoring <(databases)
 check "other roles cannot connect to the restored one" [ "$(sudo -u postgres psql -At -c "select has_database_privilege('public', 'gengar', 'connect')")" = f ]
 check "gengar owns it" [ "$(query "select pg_get_userbyid(datdba) from pg_database where datname = 'gengar'")" = gengar ]

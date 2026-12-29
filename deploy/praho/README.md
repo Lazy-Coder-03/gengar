@@ -129,7 +129,8 @@ sudo systemctl start gengar-meaning.socket
 
 Every night at 02:40, or at the next boot when the machine was off, the database `gengar` is saved in a file in `/var/lib/gengar-backups`: the chats with their files, the memories and the settings made on the page. The newest 14 are kept. `setup.sh` makes one more before it switches the release, and the newest 3 of those are kept. When that backup fails, `setup.sh` stops and switches nothing.
 
-- Each file is read back in full before it counts. A backup that fails deletes no older one.
+- Each file is read back in full before it counts, and one without the chats does not count when the one before has them. A backup that fails deletes no older one.
+- **A failed backup is only in the journal**, and `setup.sh` warns when the last good one is older than 48 hours.
 - It needs as much free disk as the database takes, and 1 GB more. With less it makes none and says so.
 - The files belong to root. Neither the server nor a command of the agent can list, read or delete one.
 - **They are on the same disk as the database**, so they do not help when the disk or the machine is lost.
@@ -153,10 +154,18 @@ sudo deploy/praho/restore.sh
 sudo deploy/praho/restore.sh nightly-20260110T024000Z.dump
 ```
 
-It fills a second database first. Only when that worked does it stop `gengar`, swap the names of the two in one step and start `gengar` again. When anything fails, the database in use is as it was. The one of before stays as `gengar_before_<time>`, and the last line says how to delete it.
+It fills a second database first. Only when that worked does it stop `gengar`, swap the names of the two in one step and start `gengar` again. When anything fails, the database in use is as it was. The one of before stays as `gengar_before_<time>` and belongs to `postgres`, so that the service can no longer change it. The last line says how to delete it. To take it back instead:
+
+```
+sudo systemctl stop gengar
+sudo -u postgres psql --command 'alter database gengar rename to gengar_not_used' \
+  --command 'alter database gengar_before_20260110090000 rename to gengar' \
+  --command 'alter database gengar owner to gengar'
+sudo systemctl start gengar
+```
 
 - The server brings the tables of an older backup up to date when it starts.
-- To go back to an older release, restore the backup that the setup made before it switched, with `--leave-stopped`, then run the `setup.sh` of the older commit, which starts the service. Without that option the newer release would start at once and change the restored tables, and the older one cannot run on those.
+- To go back to an older release, restore the backup that the setup made before it switched, with `--leave-stopped`, then run the `setup.sh` of the older commit, which starts the service. Without that option the newer release would start at once and change the restored tables, and the older one cannot run on those. A restart of the machine in between starts the newer one too: then restore again.
 - The agent's sessions are not in the backup. A chat that was deleted after the backup comes back without its session, so its next reply fails: clear the chat, and it goes on with a new one.
 
 ## Before the first run

@@ -335,6 +335,7 @@ start_service() {
 
 main() {
   need_root
+  need_no_other_run
   # The other users this runs commands as may not be able to read the current folder.
   cd /
   helper_problem=$(login_problem)
@@ -366,6 +367,7 @@ main() {
   [[ $dry_run == yes ]] || check_node
   start_backup_timer
   start_service
+  warn_about_old_backup
   report_changes
 }
 

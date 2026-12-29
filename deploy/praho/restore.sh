@@ -61,10 +61,12 @@ stop_the_service() {
   systemctl stop gengar
 }
 
-# swap_databases name for the old one. Both names change or neither does.
+# swap_databases name for the old one. Both names change or neither does. The old one goes to postgres,
+# so that the service can no longer open, change or drop it.
 swap_databases() {
   ask_postgres postgres "
     alter database gengar rename to $1;
+    alter database $1 owner to postgres;
     alter database $new_database rename to gengar" ||
     fail "the databases could not be swapped. The database in use is as it was"
 }
@@ -76,6 +78,7 @@ start_the_service() {
 main() {
   local state old_name answer runs=no
   need_root
+  need_no_other_run
   cd /
   if [[ -z $backup ]]; then
     list_backups
@@ -86,7 +89,7 @@ main() {
   state=$(database_state gengar)
   [[ $state == gengar ]] || fail "there is no finished database gengar. Run setup.sh first"
   state=$(database_state "$new_database")
-  [[ $state != other ]] || fail "there is a database $new_database that this script did not make"
+  [[ $state != other ]] || fail "there is a database $new_database that this script did not finish making. If nobody else made it: sudo -u postgres dropdb $new_database"
   if [[ $dry_run == no ]]; then
     echo "This puts back the chats and memories of $backup. What came after it is then no longer in use. Type: restore"
     read -r answer
@@ -109,7 +112,7 @@ main() {
   change "rename the database gengar to $old_name and $new_database to gengar" swap_databases "$old_name"
   service_was_stopped=no
   if [[ $leave_stopped == yes ]]; then
-    echo "The service is not started. Run the setup.sh of the older commit now, which starts it."
+    echo "The service is not started. Run the setup.sh of the older commit now, which starts it. Do not restart the machine before that: it would start the newer release, and you would have to restore again."
   elif [[ $runs == yes ]]; then
     change "start the service" start_the_service
   fi

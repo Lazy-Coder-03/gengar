@@ -268,7 +268,15 @@ back_up() {
       case $1 in
         psql) echo "$stand_in_size" ;;
         pg_dump) echo "a dump of ${*: -1}" ;;
-        pg_restore) [[ $(cat) == 'a dump of gengar' ]] ;;
+        pg_restore)
+          content=$(cat)
+          if [[ $2 == --list ]]; then
+            [[ $content != *gengar* || $broken == chats ]] || printf '1; TABLE DATA public %s gengar\n' chats messages
+            [[ $content != old ]] || printf '1; TABLE DATA public %s gengar\n' chats messages
+          else
+            [[ $content == 'a dump of gengar' ]]
+          fi
+          ;;
         *) return 127 ;;
       esac
     }
@@ -303,6 +311,11 @@ check "nor does one that cannot be read back" failed_backup "cannot be read back
 check "nor a database that does not answer" failed_backup "does not answer" broken=psql
 check "nor a disk that is too full" failed_backup "1004 MB free, and 1005 MB are needed" stand_in_free=1004999999
 check "nor a size that is no number" failed_backup "does not tell its size" stand_in_size=x
+check "nor one without the chats, which the one before has" failed_backup "the chats or their messages are missing" broken=chats
+echo old >"$backups/nightly-20990101T024000Z.dump"
+files_before=$(backup_files)
+check "nor one made while the clock is behind" failed_backup "the clock is behind" broken=none
+rm "$backups/nightly-20990101T024000Z.dump"
 echo half >"$backups/.unfinished.killed"
 back_up nightly
 check "a good one keeps the newest 14 of the night" [ "$(backup_files | grep --count nightly)" = 14 ]
@@ -559,6 +572,7 @@ case $name in
     # For a unit without a file it ends as systemd 255 does.
     case $1 in
       show) unit_state "$2" ;;
+      list-units) cat "$TEST_STATE/running-backup" 2>/dev/null || true ;;
       is-active)
         [[ $(unit_state "$last") != active ]] || exit 0
         if has_unit_file "$last"; then exit 3; else exit 4; fi
@@ -600,6 +614,7 @@ case $name in
             [[ ! -e $TEST_STATE/refuses-stop-$last ]] || exit 1
             [[ ! -e $TEST_STATE/goes-on-after-stop-$last ]] || exit 0
             rm --force "$TEST_STATE/services/$last"
+            if [[ $last == 'gengar-backup@*.service' ]]; then rm --force "$TEST_STATE/running-backup"; fi
             if [[ $last == gengar-code ]]; then stop_helper_socket; fi
             # A client that waits at the open socket starts it again.
             if [[ $last == gengar-meaning.service && $(unit_state gengar-meaning.socket) == active ]]; then
@@ -628,7 +643,7 @@ stand_in_names=(chmod chown curl find getent gpasswd groupdel id install ln mkdi
   sleep stat systemctl tar touch userdel useradd usermod)
 for name in "${stand_in_names[@]}"; do ln --symbolic stand-in "$stand_ins/$name"; done
 # These only read.
-for name in bash cat cut dirname grep head ls readlink realpath sha256sum test; do
+for name in bash cat cut date dirname flock grep head ls readlink realpath sha256sum test; do
   ln --symbolic "$(type -P "$name")" "$stand_ins/$name"
 done
 
@@ -1775,7 +1790,23 @@ setup
 check "a new time reaches a timer that runs" ran 'systemctl try-restart gengar-backup.timer'
 check "and the file" backup_is_set_up
 echo dump >"$root/var/lib/gengar-backups/nightly-20260110T024000Z.dump"
+echo earlier >"$root/var/lib/gengar-backups/last-good"
+setup
+check "it is silent about a new backup" refuses says "Warning:"
+touch --date '3 days ago' "$root/var/lib/gengar-backups/last-good"
+setup
+check "and warns about an old one" says "Warning: the last good backup of the database is from"
+echo running >"$state/running-backup"
+mkdir --parents "$root/var/lib/systemd/timers"
+: >"$root/var/lib/systemd/timers/stamp-gengar-backup.timer"
+exec {other_run}>"$root/run/gengar-setup.lock"
+flock "$other_run"
 undo
+check "two of the scripts do not run at once" says "setup.sh, undo.sh or restore.sh is running already"
+exec {other_run}>&-
+undo
+check "it stops a backup that runs" ran 'systemctl stop gengar-backup@*.service'
+check "and takes the note of the timer" [ ! -e "$root/var/lib/systemd/timers/stamp-gengar-backup.timer" ]
 check "the undo leaves no timer, no unit and no program" no_backup_units
 check "but every backup" [ -e "$root/var/lib/gengar-backups/nightly-20260110T024000Z.dump" ]
 check "and says so" says "its backups in $root/var/lib/gengar-backups"

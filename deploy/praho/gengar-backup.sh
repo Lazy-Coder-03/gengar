@@ -13,25 +13,31 @@ folder=/var/lib/gengar-backups
 state_file=$folder/last-good
 # What must stay free on the disk, which is shared with other services.
 free_bytes_kept=1000000000
+# Without a host the programs of Postgres read a file in the home of gengar, which could send them to
+# another database.
+export PGHOST=/var/run/postgresql
+lock=''
 
 fail() {
   echo "No backup was made: $1" >&2
   exit 1
 }
 
-as_gengar() {
-  setpriv --reuid gengar --regid gengar --init-groups --no-new-privs -- "$@"
-}
+# Without the lock, which a process of gengar could otherwise hold on to.
+as_gengar() (
+  exec {lock}>&-
+  exec setpriv --reuid gengar --regid gengar --init-groups --no-new-privs -- "$@"
+)
 
 free_bytes() { df --output=avail --block-size=1 "$folder" | tail --lines 1; }
 
 check_free_disk() {
   local size free
   size=$(as_gengar psql --no-psqlrc --tuples-only --no-align --dbname gengar \
-    --command 'select pg_database_size(current_database())') || fail "the database does not answer"
+    --command 'select pg_catalog.pg_database_size(pg_catalog.current_database())') || fail "the database does not answer"
   [[ $size =~ ^[0-9]+$ ]] || fail "the database does not tell its size"
   free=$(free_bytes)
-  # The file is compressed, so it is smaller than the database.
+  # The file is compressed and usually smaller than the database. The limit in main holds when it is not.
   ((free > size + free_bytes_kept)) ||
     fail "the disk has $((free / 1000000)) MB free, and $(((size + free_bytes_kept) / 1000000)) MB are needed"
 }
@@ -43,8 +49,18 @@ delete_old() {
   ((count <= 0)) || rm -- "${files[@]:0:count}"
 }
 
+# newest pattern: the newest backup of those names, by the time at the end of a name.
+newest() { find "$folder" -name "$1" -printf '%f\n' | sort --field-separator - --key 2 | tail --lines 1; }
+
+# holds_the_chats file
+holds_the_chats() {
+  local list
+  list=$(as_gengar pg_restore --list <"$1") || return 1
+  [[ $list == *'TABLE DATA public chats '* && $list == *'TABLE DATA public messages '* ]]
+}
+
 main() {
-  local kind=${1:-} kept unfinished name
+  local kind=${1:-} kept unfinished name older
   case $kind in
     nightly) kept=14 ;;
     setup) kept=3 ;;
@@ -57,15 +73,23 @@ main() {
   # Left by a run that was killed. The lock says that nobody writes one now.
   rm --force -- "$folder"/.unfinished.*
   check_free_disk
+  # In blocks of 1,024 bytes. The database gives the size above, and this does not rest on it.
+  ulimit -f "$((($(free_bytes) - free_bytes_kept) / 1024))"
+  name=$kind-$(date --utc +%Y%m%dT%H%M%SZ).dump
+  # The oldest names are deleted, so one from a clock that is behind would be deleted itself.
+  [[ $name > $(newest "$kind-*.dump") ]] || fail "the clock is behind the newest backup"
+  older=$(newest '*-*.dump')
 
   unfinished=$(mktemp "$folder/.unfinished.XXXXXX")
   # shellcheck disable=SC2064 # the name is known now
   trap "rm --force -- '$unfinished'" EXIT
-  as_gengar pg_dump --format custom --no-password --dbname gengar >"$unfinished" || fail "pg_dump failed"
+  as_gengar pg_dump --format custom --no-password --dbname gengar | cat >"$unfinished" || fail "pg_dump failed"
   # Reads all of it. The list of its contents alone would also be there in a file that was cut short.
   as_gengar pg_restore --file /dev/null <"$unfinished" || fail "the file cannot be read back"
+  if [[ -n $older ]] && holds_the_chats "$folder/$older" && ! holds_the_chats "$unfinished"; then
+    fail "the chats or their messages are missing in it, and $older has them"
+  fi
   sync "$unfinished"
-  name=$kind-$(date --utc +%Y%m%dT%H%M%SZ).dump
   mv --no-target-directory "$unfinished" "$folder/$name"
 
   # Only now, so that a backup that fails never costs an older one.

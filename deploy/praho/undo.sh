@@ -95,7 +95,7 @@ undo_everything() {
       change "delete the Linux user $service_user" userdel "$service_user"
     fi
   else
-    echo "Kept: the database gengar, its backups in $backups_directory, $state_directory with the agent's config folder and the agent's work folder, and the user $service_user. --delete-data deletes them."
+    echo "Kept: the database gengar, its backups in $backups_directory, any database gengar_before_<time> that restore.sh set aside, $state_directory with the agent's config folder and the agent's work folder, and the user $service_user. --delete-data deletes them."
   fi
 
   for leftover in "$settings_directory"/.settings.* "$(dirname "$sandbox_profile")"/.bwrap.* \
@@ -116,6 +116,7 @@ undo_everything() {
 main() {
   local key_problem
   need_root
+  need_no_other_run
   cd /
   if [[ $only_helper == yes ]]; then
     key_problem=$(secret_file_problem "$key_file")

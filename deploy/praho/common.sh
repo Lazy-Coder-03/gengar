@@ -23,6 +23,12 @@ helper_unit_file=/etc/systemd/system/gengar-code.service
 # Written on the database when setup.sh creates it, to tell it from one made by hand.
 database_mark='Gengar, made by setup.sh'
 
+# Without a host the programs of Postgres read a file in the home of the user they run as, and gengar
+# could send them to another database there.
+export PGHOST=/var/run/postgresql
+
+script_lock_file=/run/gengar-setup.lock
+
 dry_run=no
 change_count=0
 
@@ -46,6 +52,13 @@ change() {
 
 need_root() {
   [[ $EUID -eq 0 ]] || fail "run this with sudo"
+}
+
+# Two of these scripts at once would undo each other's steps. A dry run changes nothing and needs none.
+need_no_other_run() {
+  [[ $dry_run == no ]] || return 0
+  exec {script_lock}>"$script_lock_file"
+  flock --nonblock "$script_lock" || fail "setup.sh, undo.sh or restore.sh is running already"
 }
 
 # set_up_user name home
