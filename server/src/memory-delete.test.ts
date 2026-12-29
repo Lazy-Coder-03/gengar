@@ -220,19 +220,89 @@ databaseTest('staying names a replaced memory that no other one there replaced',
   const current = await memoryFrom([here, elsewhere]);
   const behindCurrent = await memoryFrom([here, elsewhere], replacedBy(current));
   await memoryFrom([here, elsewhere], replacedBy(behindCurrent));
-  // Behind one that this chat has no part in, so nothing in a list stands for it.
-  const unnamed = await memoryFrom([elsewhere], replacedBy(going));
-  const behindUnnamed = await memoryFrom([here, elsewhere], replacedBy(unnamed));
+  // This chat replaced it, and it stands for the one behind it.
+  const onlyElsewhere = await memoryFrom([elsewhere], replacedBy(going));
+  await memoryFrom([here, elsewhere], replacedBy(onlyElsewhere));
 
   expect(await listedIds(here.chatId)).toEqual({
     deleted: [going],
-    staying: [behindUnnamed, current, factReplacedElsewhere, replacedElsewhere, behindGoing],
+    staying: [onlyElsewhere, current, factReplacedElsewhere, replacedElsewhere, behindGoing],
   });
   const { staying } = await store.readChatMemories(here.chatId);
   expect(staying.map(({ isReplaced }) => isReplaced)).toEqual([true, false, true, true, true]);
   const before = await memoryIds();
   await store.deleteChat(here.chatId, confirm([going]));
   expect(await memoryIds()).toEqual(before.filter((id) => id !== going));
+});
+
+/** The sentence for each memory that stays. */
+async function reasons(chatId: string): Promise<Record<string, string>> {
+  const { staying } = await store.readChatMemories(chatId);
+  return Object.fromEntries(staying.map(({ id, reason }) => [id, reason]));
+}
+
+databaseTest('stays because it also came up in another chat', async () => {
+  const here = await sayAndEnd();
+  const inBoth = await memoryFrom([here, await sayAndEnd()]);
+  const keptInBoth = await memoryFrom([here, await sayAndEnd()]);
+  await addEvent(keptInBoth, 'from_fact');
+  await addEvent(keptInBoth, 'kept');
+  const reason = 'It also came up in another chat.';
+  expect(await reasons(here.chatId)).toEqual({ [inBoth]: reason, [keptInBoth]: reason });
+});
+
+databaseTest('stays because it was kept when another chat was deleted', async () => {
+  const first = await sayAndEnd();
+  const kept = await memoryFrom([first]);
+  const keptFact = await memoryFrom([first]);
+  await addEvent(keptFact, 'from_fact');
+  await store.deleteChat(first.chatId, confirm([], [kept]));
+  await addEvent(keptFact, 'kept');
+  const here = await sayAndEnd();
+  await addSource(kept, here);
+  await addSource(keptFact, here);
+  const reason = 'You kept it when another chat was deleted.';
+  expect(await reasons(here.chatId)).toEqual({ [kept]: reason, [keptFact]: reason });
+});
+
+databaseTest('stays because it was a lasting fact', async () => {
+  const here = await sayAndEnd();
+  const fact = await memoryFrom([here]);
+  await addEvent(fact, 'from_fact');
+  expect(await reasons(here.chatId)).toEqual({ [fact]: 'It was one of your lasting facts.' });
+});
+
+databaseTest('stays in the history: one of another chat that this chat replaced', async () => {
+  const here = await sayAndEnd();
+  const elsewhere = await sayAndEnd();
+  const replacedBy = (id: string) => ({ replacedAt: NOW, replacedBy: id });
+  const going = await memoryFrom([here]);
+  const behindGoing = await memoryFrom([here], replacedBy(going));
+  const older = await memoryFrom([elsewhere], replacedBy(going));
+  const olderStill = await memoryFrom([elsewhere], replacedBy(behindGoing));
+  const keptOlder = await memoryFrom([elsewhere], replacedBy(going));
+  await addEvent(keptOlder, 'kept');
+  // Behind one that is named, and behind one that stays.
+  await memoryFrom([elsewhere], replacedBy(older));
+  const staying = await memoryFrom([here, elsewhere]);
+  await memoryFrom([elsewhere], replacedBy(staying));
+
+  const reason = 'An older version from another chat. It stays in the history.';
+  const expected = {
+    [older]: reason,
+    [olderStill]: reason,
+    [keptOlder]: 'You kept it when another chat was deleted.',
+    [staying]: 'It also came up in another chat.',
+  };
+  expect(await reasons(here.chatId)).toEqual(expected);
+  const lists = await store.readChatMemories(here.chatId);
+  expect(lists.deleted.map(({ id }) => id)).toEqual([going]);
+  await expect(store.deleteChat(here.chatId, confirm([]))).rejects.toMatchObject({
+    memories: lists,
+  });
+  const before = await memoryIds();
+  await store.deleteChat(here.chatId, confirm([going]));
+  expect(await memoryIds()).toEqual(before.filter((id) => ![going, behindGoing].includes(id)));
 });
 
 databaseTest('a delete that is not confirmed exactly changes nothing', async () => {

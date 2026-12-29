@@ -1,7 +1,13 @@
 import type { Pool, PoolClient } from 'pg';
 import type { ChatMemory } from './memory.ts';
 
-/** What the delete of a chat means for the memories that have a source in it. */
+/** A memory that a delete of the chat leaves, with a sentence for the page that says why. */
+type StayingMemory = ChatMemory & { reason: string };
+
+/**
+ * What the delete of a chat means for the memories that have a source in it, and for all that they
+ * replaced.
+ */
 export type ChatMemories = {
   /**
    * Would be deleted with the chat, since no other chat holds them. One that was replaced is named
@@ -11,9 +17,9 @@ export type ChatMemories = {
   deleted: ChatMemory[];
   /**
    * Stay whatever is confirmed. A replaced one is named only when nothing that replaced it is named
-   * here.
+   * here, also one that only another chat holds.
    */
-  staying: ChatMemory[];
+  staying: StayingMemory[];
 };
 
 /**
@@ -52,15 +58,18 @@ type HistoryMemory = ChatMemory & {
   replacedBy: string | null;
   isFromHere: boolean;
   isFromElsewhere: boolean;
-  /** It came from a fact, or the owner kept it when another chat was deleted. */
-  isFactOrKept: boolean;
+  /** The owner kept it when another chat was deleted. */
+  wasKept: boolean;
+  /** It came from a lasting fact. */
+  isFact: boolean;
 };
 
 /** A memory that is not named in its list stands behind the one there that replaced it. */
 type Place = { list: 'deleted' | 'staying'; isNamed: boolean };
 
-/** Without a place: a memory with no source in this chat that stays. */
-type Places = Map<string, Place | undefined>;
+type Places = Map<string, Place>;
+
+const OLDER_FROM_ANOTHER_CHAT = 'An older version from another chat. It stays in the history.';
 
 export async function readChatMemories(
   database: Pool | PoolClient,
@@ -155,9 +164,11 @@ async function readHistory(database: Pool | PoolClient, chatId: string): Promise
          select from memory_sources where memory_id = memories.id and chat_id <> $1
        ) as "isFromElsewhere",
        exists (
-         select from memory_events
-         where memory_id = memories.id and action in ('from_fact', 'kept')
-       ) as "isFactOrKept"
+         select from memory_events where memory_id = memories.id and action = 'kept'
+       ) as "wasKept",
+       exists (
+         select from memory_events where memory_id = memories.id and action = 'from_fact'
+       ) as "isFact"
      from memories
      where id in (select id from history)
      order by is_pinned desc, created_at desc, id desc`,
@@ -167,7 +178,8 @@ async function readHistory(database: Pool | PoolClient, chatId: string): Promise
 }
 
 function isOnlyFromHere(memory: HistoryMemory): boolean {
-  return memory.isFromHere && !memory.isFromElsewhere && !memory.isFactOrKept;
+  const { isFromHere, isFromElsewhere, wasKept, isFact } = memory;
+  return isFromHere && !isFromElsewhere && !wasKept && !isFact;
 }
 
 /** Each memory comes after the one that replaced it, and is visited once however long the chain. */
@@ -197,7 +209,7 @@ function placesOf(memories: HistoryMemory[]): Places {
   return places;
 }
 
-function placeOf(memory: HistoryMemory, placeOfReplacement: Place | undefined): Place | undefined {
+function placeOf(memory: HistoryMemory, placeOfReplacement: Place | undefined): Place {
   const isReplacementListed = placeOfReplacement?.list === 'deleted';
   if (isOnlyFromHere(memory)) return { list: 'deleted', isNamed: !isReplacementListed };
   if (placeOfReplacement?.list === 'staying') return { list: 'staying', isNamed: false };
@@ -207,7 +219,7 @@ function placeOf(memory: HistoryMemory, placeOfReplacement: Place | undefined): 
     // The agent chooses what a memory replaces, so the owner reads what came from outside this chat.
     return { list: 'deleted', isNamed: true };
   }
-  return memory.isFromHere ? { list: 'staying', isNamed: true } : undefined;
+  return { list: 'staying', isNamed: true };
 }
 
 /** In the order of the history. */
@@ -215,9 +227,20 @@ function listsOf(history: HistoryMemory[], places: Places): ChatMemories {
   const lists: ChatMemories = { deleted: [], staying: [] };
   for (const memory of history) {
     const place = places.get(memory.id);
-    if (place?.isNamed) lists[place.list].push(asChatMemory(memory));
+    if (!place?.isNamed) continue;
+    const listed = asChatMemory(memory);
+    if (place.list === 'deleted') lists.deleted.push(listed);
+    else lists.staying.push({ ...listed, reason: reasonToStay(memory) });
   }
   return lists;
+}
+
+/** The first that is true of the memory. */
+function reasonToStay({ isFromHere, isFromElsewhere, wasKept, isFact }: HistoryMemory): string {
+  if (isFromHere && isFromElsewhere) return 'It also came up in another chat.';
+  if (wasKept) return 'You kept it when another chat was deleted.';
+  if (isFact) return 'It was one of your lasting facts.';
+  return OLDER_FROM_ANOTHER_CHAT;
 }
 
 function asChatMemory(memory: HistoryMemory): ChatMemory {

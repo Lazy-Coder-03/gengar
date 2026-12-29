@@ -83,7 +83,7 @@ const NOT_A_CONFIRMATION =
   'A delete takes no body or { deletedMemoryIds, keptMemoryIds }: two lists of at most 10,000 memory ids each, as strings';
 
 const OLDER_VERSIONS_NOTE =
-  'Older versions of a memory are not listed. They are deleted with it, and stay when it is kept.';
+  'Some older versions are not listed. They are deleted with the memory that replaced them, and stay when it is kept.';
 
 const pinSchema = {
   type: 'object',
@@ -198,7 +198,9 @@ export function addChatRoutes(
       | 'archiveChat'
       | 'unarchiveChat'
       | 'readChat'
+      | 'hasChat'
       | 'readChatMemories'
+      | 'readMemorySaves'
       | 'readReply'
       | 'readReplyEvents'
       | 'readToolCall'
@@ -277,7 +279,7 @@ export function addChatRoutes(
           const chatId = plainId(request.params.id);
           const lists = await store.readChatMemories(chatId);
           // Asked after the lists, which are also empty when the chat was deleted before them.
-          if (!(await store.readChat(chatId))) return reply.code(404).send({ error: NO_SUCH_CHAT });
+          if (!(await store.hasChat(chatId))) return reply.code(404).send({ error: NO_SUCH_CHAT });
           return memoryLists(lists);
         },
       );
@@ -300,6 +302,18 @@ export function addChatRoutes(
         },
       );
     });
+
+    routes.get<WithId>(
+      '/api/chats/:id/memory-saves',
+      { schema: { params: idSchema } },
+      async (request, reply) => {
+        const chatId = plainId(request.params.id);
+        const memorySaves = await store.readMemorySaves(chatId);
+        // Asked after the saves, which are also missing when the chat was deleted before them.
+        if (!(await store.hasChat(chatId))) return reply.code(404).send({ error: NO_SUCH_CHAT });
+        return { memorySaves };
+      },
+    );
 
     if (memories) routes.register(async (group) => addMemoryRoutes(group, memories));
 
@@ -610,8 +624,8 @@ function sendDeletionError(error: FastifyError, request: FastifyRequest, reply: 
   if (error instanceof ChatMemoriesUnconfirmedError) {
     const message =
       error.count === 1
-        ? 'This chat has 1 memory that would be deleted with it, and this page cannot list it yet'
-        : `This chat has ${error.count} memories that would be deleted with it, and this page cannot list them yet`;
+        ? 'This chat has 1 memory that would be deleted with it, and the request does not say whether to keep it'
+        : `This chat has ${error.count} memories that would be deleted with it, and the request does not say which to keep`;
     return reply.code(428).send({ error: message });
   }
   if (error instanceof ChatMemoriesChangedError) {
