@@ -984,12 +984,14 @@ function save(id: string, toolCallId: string | null, text: string): MemorySave {
 }
 
 const onUndo = vi.fn<(save: MemorySave) => void>();
+const linesChangedAt = { current: Number.NEGATIVE_INFINITY };
 
 type Memories = NonNullable<ComponentProps<typeof Reply>['memories']>;
 
 /** One reply of a chat whose saves are read. */
 function replyWithMemories(message: ShownMessage, memories: Partial<Memories>) {
-  const given = { saves: [], unreadStepIds: new Set<string>(), onUndo, ...memories };
+  const none = { saves: [], unreadStepIds: new Set<string>() };
+  const given = { ...none, onUndo, linesChangedAt, ...memories };
   return (
     <div className="message-list" tabIndex={-1}>
       <article>

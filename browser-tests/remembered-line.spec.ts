@@ -1,4 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import { createDatabasePool } from '../server/src/database.ts';
+import { makeMemoryChats } from '../server/src/memory-chats.ts';
 import { test } from './page-test.ts';
 
 const CHAT = '/chats/1';
@@ -110,14 +112,14 @@ for (const { width, height, textSize, reducedMotion } of [
     const parts = page.locator('article[data-role="assistant"] > :not(h2)');
     await expect(parts).toHaveText([
       'I note it.',
-      `Remembered: ${WELSH}`,
-      /^Remembered: Grows .* leeks \[U\+202E\]on the roof$/,
-      `Remembered: ${TEA}In place of a pinned memory: ${OLD.text}The new one has the pin now.`,
+      `Remembered: ${WELSH}Undo`,
+      /^Remembered: Grows .* leeks \[U\+202E\]on the roofUndo$/,
+      `Remembered: ${TEA}In place of a pinned memory: ${OLD.text}The new one has the pin now.Undo`,
       'Undone: Has two cats',
       'That is all.',
     ]);
     await expect(page.locator('.step-line')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^Undo/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Undo/ })).toHaveCount(3);
 
     const lines = page.locator('.remembered-line');
     for (const [index, line] of (await lines.all()).entries()) {
@@ -244,7 +246,7 @@ test('the text that is read stands still when saves above it change', async ({ p
   await expectAt(page, paragraph, place);
 
   // Undone in a window beside this one.
-  const undone = save('33', '12', TEA, { state: 'undone' });
+  const undone = save('33', '12', TEA, { state: 'undone', canUndo: false });
   answer = { json: { memorySaves: [LONG_SAVE, SAVES[1], undone, SAVES[3]] } };
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(lines.nth(2)).toHaveText(`Undone: ${TEA}`);
@@ -277,4 +279,165 @@ test('it stands still when a running reply gets the words of a save above it', a
   await expect(line).toContainText('Water the north bed');
   expect((await boxOf(line)).height).toBeGreaterThan(100);
   await expectAt(page, paragraph, place);
+});
+
+/** A chat with one save of each kind in the database of the server, opened as the owner does. */
+async function openRealSaves(page: Page) {
+  const url = process.env.GENGAR_DATABASE_URL;
+  if (!url) throw new Error('GENGAR_DATABASE_URL is not set');
+  const pool = createDatabasePool(url);
+  const { savesChatId } = await makeMemoryChats(pool).finally(() => pool.end());
+  await page.goto(`/chats/${savesChatId}`);
+  await expect(page.locator('.remembered-line')).toHaveCount(5);
+  return `/chats/${savesChatId}`;
+}
+
+function partsOf(page: Page) {
+  const line = (text: string) => page.locator('.remembered-line', { hasText: text });
+  return {
+    lake: page.locator('.remembered-line').nth(1),
+    hills: page.locator('.remembered-line').nth(2),
+    pinSuggested: line('Never flies'),
+    status: page.locator('.frame > [role="status"]'),
+  };
+}
+
+// No press on Undo counts for 400 ms after a line came or changed.
+const PAUSE = 500;
+
+test('two tabs: an undo shows in the other, and there it was already undone', async ({
+  page,
+  context,
+}) => {
+  const startedAt = performance.now();
+  const chat = await openRealSaves(page);
+  const other = await context.newPage();
+  await other.goto(chat);
+  const here = partsOf(page);
+  const there = partsOf(other);
+  await expect(there.hills).toContainText('In place of: Stays by the lake');
+  await page.waitForTimeout(PAUSE);
+  await here.hills.getByRole('button').click();
+  await expect(here.hills).toContainText(
+    /^Undone: Stays in the hills .*Remembered again: Stays by/,
+  );
+  await expect(here.lake).not.toContainText('Replaced since');
+  await expect(here.lake.getByRole('button', { name: /^Undo Stays by the lake/ })).toBeVisible();
+  await expect(here.status).toHaveText(/^Undone: Stays in the hills .* Remembered again: Stays by/);
+  await expect(here.hills.locator('.remembered-line-words')).toBeFocused();
+
+  // The other tab has not looked since.
+  await there.hills.getByRole('button').click();
+  await expect(there.status).toHaveText('Already undone.');
+  await expect(there.hills).toContainText(
+    /^Undone: Stays in the hills .*Remembered again: Stays by/,
+  );
+  await expect(there.lake).not.toContainText('Replaced since');
+
+  await page.waitForTimeout(PAUSE);
+  await here.pinSuggested.getByRole('button').click();
+  await expect(here.pinSuggested).toContainText('Undone: Never flies');
+  await expect(there.pinSuggested).toContainText('Remembered: Never flies');
+  await other.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(there.pinSuggested).toContainText('Undone: Never flies');
+  await expect(there.pinSuggested.getByRole('button')).toHaveCount(0);
+  // It was not done there, so nothing is said of it.
+  await expect(there.status).toHaveText('Already undone.');
+  await other.close();
+  console.log(`Two tabs: ${Math.round(performance.now() - startedAt)} ms`);
+});
+
+for (const width of [320, 360, 375]) {
+  test(`steady taps send one undo, and the line stays under them: ${width} px`, async ({
+    page,
+  }) => {
+    test.skip(test.info().project.name !== 'phone', 'The widths are those of a phone');
+    const startedAt = performance.now();
+    // Low enough that the list can scroll by what the line above gets lower.
+    await page.setViewportSize({ width, height: 400 });
+    let undoCount = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith('/undo')) undoCount += 1;
+    });
+    // The letters at the end of each memory are drawn by lot, and wide ones would wrap a line more.
+    await page.route('**/memory-saves', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(/(lake|hills) [a-z]{10}/g, '$1 abcdefghij');
+      await route.fulfill({ response, body });
+    });
+    await openRealSaves(page);
+    const { lake, hills } = partsOf(page);
+    await hills.evaluate((line) => line.scrollIntoView({ block: 'end' }));
+    await page.waitForTimeout(PAUSE);
+    const undo = await boxOf(hills.getByRole('button'));
+    const { height: lakeHeight } = await boxOf(lake);
+    const { y: place } = await boxOf(hills);
+    for (let taps = 0; taps < 16; taps += 1) {
+      await page.touchscreen.tap(undo.x + undo.width / 2, undo.y + undo.height / 2);
+      await page.waitForTimeout(150);
+    }
+    await expect(hills).toContainText('Undone: Stays in the hills');
+    expect((await boxOf(lake)).height).toBeLessThan(lakeHeight - 20);
+    expect(Math.abs((await boxOf(hills)).y - place)).toBeLessThanOrEqual(1);
+    expect(undoCount).toBe(1);
+    console.log(`Steady taps at ${width} px: ${Math.round(performance.now() - startedAt)} ms`);
+  });
+}
+
+/** Leaves no room between a button of the list and Go to latest. */
+async function moveAboveLatest(page: Page, button: Locator) {
+  const latest = page.getByRole('button', { name: 'Go to latest' });
+  await expect(latest).toBeVisible();
+  const { y, height } = await boxOf(button);
+  const room = (await boxOf(latest)).y - (y + height);
+  await page.locator('.message-list').evaluate((list, by) => list.scrollBy(0, -by), room);
+}
+
+/** Presses Undo of the longest save, with other lines and a long reply under it. */
+async function undoLongSave(page: Page, size: { width: number; height: number }, text: string) {
+  test.skip(test.info().project.name !== 'phone', 'The test sets the width itself');
+  await page.setViewportSize(size);
+  const sent = { undoCount: 0, isDone: text === '200%' };
+  const undone = { ...LONG_SAVE, state: 'undone', canUndo: false };
+  await page.route('**/undo', (route) => {
+    sent.undoCount += 1;
+    return sent.isDone ? route.fulfill({ status: 204 }) : route.abort();
+  });
+  const readSaves = () => {
+    const first = sent.isDone && sent.undoCount > 0 ? undone : LONG_SAVE;
+    return { json: { memorySaves: [first, ...SAVES.slice(1)] } };
+  };
+  const later = message('4', { text: PARAGRAPHS.join('\n\n') });
+  await openChatWithSaves(page, readSaves, [ASKED, NOTED, later]);
+  await setTextSize(page, text);
+  const line = page.locator('.remembered-line').first();
+  // The title bar and Go to latest would take the tap, and a wide font moves Undo.
+  await line.getByRole('button').evaluate((undo) => undo.scrollIntoView({ block: 'center' }));
+  if (text !== '200%') await moveAboveLatest(page, line.getByRole('button'));
+  await page.waitForTimeout(PAUSE);
+  const undo = await boxOf(line.getByRole('button'));
+  const tap = () => page.touchscreen.tap(undo.x + undo.width / 2, undo.y + undo.height / 2);
+  await tap();
+  return { line, sent, tap };
+}
+
+test('with large text the words Undone come into sight, and a second tap undoes nothing else', async ({
+  page,
+}) => {
+  const { line, sent, tap } = await undoLongSave(page, { width: 320, height: 760 }, '200%');
+  await expect(line).toContainText('Undone: Water');
+  await tap();
+  const list = await boxOf(page.locator('.message-list'));
+  const { y } = await boxOf(line.locator('.remembered-line-words'));
+  expect(Math.abs(y - list.y)).toBeLessThanOrEqual(1);
+  expect(sent.undoCount).toBe(1);
+});
+
+test('Go to latest does not cover why an undo did not work', async ({ page }) => {
+  const { line } = await undoLongSave(page, { width: 390, height: 560 }, '100%');
+  await expect(line.locator('.remembered-line-notice')).toContainText('Not undone.');
+  const latest = page.getByRole('button', { name: 'Go to latest' });
+  await expect(latest).toBeVisible();
+  const { y, height } = await boxOf(line.locator('.remembered-line-notice'));
+  expect(y + height).toBeLessThanOrEqual((await boxOf(latest)).y);
 });

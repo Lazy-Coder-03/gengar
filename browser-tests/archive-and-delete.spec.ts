@@ -596,3 +596,33 @@ test('the start of one of two chats of one name stays in sight on a low screen',
   await question.getByRole('button', { name: 'Keep' }).tap();
   await expect(question).toBeHidden();
 });
+
+test('the notice of an archived chat gives way to the messages under large text', async ({
+  page,
+  request,
+}) => {
+  const id = await makeChat(request, 'When do I sow the leeks?');
+  const headers = { origin: 'http://localhost' };
+  const archived = await request.post(`/api/chats/${id}/archive`, { headers });
+  expect(archived.status()).toBe(204);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`/chats/${id}`);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '32px';
+  });
+  const notice = page.locator('.ledge-notice');
+  await expect(notice).toContainText('This chat is archived.');
+  const list = page.locator('.message-list');
+  await expect(list).toContainText(WHOLE_REPLY, REPLY_TIMEOUT);
+  // The larger text can have moved the end out of sight.
+  await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  // The font decides how high the message box gets. The messages have two lines, or the notice has
+  // given them all but one line of its own.
+  const { height: listHeight } = (await list.boundingBox()) ?? { height: 0 };
+  const place = await page.locator('.ledge-notice-place').boundingBox();
+  expect(place?.height).toBeGreaterThanOrEqual(48);
+  expect(listHeight >= 96 || (place?.height ?? Number.POSITIVE_INFINITY) <= 53).toBe(true);
+  const putBack = page.getByRole('button', { name: 'Put back' });
+  await putBack.focus();
+  await expect(putBack).toBeInViewport({ ratio: 0.5 });
+});

@@ -1,8 +1,8 @@
 import { UNSHOWN_CHARACTER } from './command-gate.ts';
 import type { Credit } from './credit.ts';
-import type { Model } from './model.ts';
+import type { Model, ModelCall } from './model.ts';
 import { ShuttingDownError } from './replies.ts';
-import { readAnswer } from './side-call.ts';
+import { costOf, readAnswer } from './side-call.ts';
 import { PaidCallRefusedError, type Store } from './store.ts';
 
 const EXPLANATION_MODEL = 'haiku';
@@ -60,14 +60,15 @@ export function createExplanations(input: {
     if (unavailable) throw new AgentUnavailableError(unavailable);
 
     const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(limitMilliseconds)]);
-    const { text, end } = await readAnswer(model, {
+    const call: ModelCall = {
       model: EXPLANATION_MODEL,
       effort: 'low',
       // As JSON, so nothing in the command can look like the end of it.
       text: `Explain this command:\n\n${JSON.stringify(command)}`,
       sideCallInstructions: INSTRUCTIONS,
       signal,
-    });
+    };
+    const { text, end } = await readAnswer(model, call);
     const explanation = end.status === 'done' ? explanationFrom(text) : undefined;
     // Saved without an explanation too, because a call that failed may have cost something.
     await store.saveExplanationCall({
@@ -75,7 +76,7 @@ export function createExplanations(input: {
       command,
       explanation,
       model: EXPLANATION_MODEL,
-      costUsd: end.totals?.costUsd,
+      costUsd: costOf(call, end),
     });
     if (shutdown.signal.aborted) throw new ShuttingDownError();
     if (explanation === undefined) {

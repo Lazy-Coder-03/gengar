@@ -162,7 +162,10 @@ test('a call that hangs is ended', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const { explanations, saved } = open({ model: heldModel().model, limitMilliseconds: 10 });
   await expect(explanations.explain(removal)).rejects.toThrow(ExplanationFailedError);
-  expect(saved).toHaveLength(1);
+  // It was paid for, though no totals tell how much.
+  expect(saved).toEqual([
+    { ...removal, explanation: undefined, model: 'haiku', costUsd: expect.closeTo(0.052, 3) },
+  ]);
 });
 
 test('a shutdown ends the call and starts no other', async () => {
