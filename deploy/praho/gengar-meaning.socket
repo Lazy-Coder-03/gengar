@@ -1,0 +1,12 @@
+[Unit]
+Description=Socket of Gengar's meaning model
+
+[Socket]
+# A connection starts gengar-meaning.service, which is handed this one socket. systemd makes the folder.
+ListenStream=/run/gengar-meaning/embed.sock
+# The server runs in this group. The process of the model needs no right of its own to the socket.
+SocketGroup=gengar
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

@@ -24,6 +24,10 @@ Then the same command without `--dry-run`.
 | `/etc/gengar/settings.env` | yes |
 | `/opt/gengar`, the installed releases | yes |
 | `/etc/systemd/system/gengar.service`, on at boot | yes |
+| `/usr/local/share/gengar-meaning-model`, the files of the [meaning model](#the-meaning-model), about 135 MB for each revision | yes |
+| `/etc/systemd/system/gengar-meaning.socket`, on at boot, with its socket in `/run/gengar-meaning` | yes, with that folder |
+| `/etc/systemd/system/gengar-meaning.service`, which the first connection to the socket starts | yes |
+| the line `GENGAR_MEANING_SOCKET` in `/etc/gengar/settings.env`, which names the socket to `gengar` | yes |
 | Packages `bubblewrap` and `socat`, when `bwrap` or `socat` is missing | no |
 | `/etc/apparmor.d/bwrap`, loaded at once, when the kernel restricts user namespaces and there is no such file | no |
 
@@ -93,6 +97,31 @@ The path of the copies, `GENGAR_CODE_COPIES_DIRECTORY` in the unit and in the se
 
 A chat that began before the code helper was set up can use the code tools at once, but its session keeps the instructions it began with. Clear it to give the agent the ones on reading code. Commands wait there after code was read in either case.
 
+## The meaning model
+
+The [meaning model](../../meaning/README.md) is a process of its own that helps the server find memories that share no word with a message. `gengar` alone can connect to its socket. The first connection starts it, and after 600 seconds without a request it ends and gives its memory back. It runs without a network and can open no socket of its own, not even to another service of the machine. It runs as a user that systemd makes for each run, and with at most 1 GB of memory.
+
+`setup.sh` downloads the files of the model from huggingface.co as the owner of the checkout, at the first run and at each new revision in `meaning-model-files.txt`. Root checks the hash of every file before it installs them. During that the machine needs about 270 MB of free disk. When the download fails or a hash is wrong, `setup.sh` stops before it changes the release, the settings, the unit of `gengar` or the units of the model, so `gengar` runs on as before: without the model, or with the older revision.
+
+Once the units use the new files, `setup.sh` deletes the folders of other revisions, and those that a killed run left unfinished, when they have not changed for a day. A younger one could belong to another run of `setup.sh`, so a later run deletes it. Going back to a commit with an older revision of the model therefore downloads its files again, and `setup.sh` stops when that fails.
+
+The database needs the extension `vector` 0.6.0 or newer in the schema `public`. `setup.sh` adds it to the database it creates. In one that is there already it only checks: when it does not fit, it stops before the release, names the package `postgresql-16-pgvector` and prints the command for you to run.
+
+To turn the model off alone:
+
+```
+sudo systemctl disable --now gengar-meaning.socket gengar-meaning.service
+```
+
+`gengar` goes on and finds memories by shared words. The next `setup.sh` turns the model on again. An older `setup.sh` knows nothing of the model and would leave its units on: turn it off before you install a commit without these units.
+
+After five failed starts within five minutes systemd closes the socket, and `gengar` goes on without the model. One request to a process that cannot start is enough, because the connection that waits starts it again at once. `journalctl -u gengar-meaning` says why. The next boot or the next `setup.sh` opens the socket again, or these two commands:
+
+```
+sudo systemctl reset-failed gengar-meaning.service gengar-meaning.socket
+sudo systemctl start gengar-meaning.socket
+```
+
 ## Before the first run
 
 The dry run must list the user, the role and the database as new. The script stops when it finds another user or database with the name `gengar`.
@@ -103,7 +132,7 @@ Pull, then run the same command again. A second run on the same commit changes n
 
 ## Checks
 
-`bash deploy/praho/test-here.sh` runs on any machine without root, and in the CI job `check`. It checks the unit of the code helper and plays the steps of both scripts for it with stand-ins for the system's commands, in a temp folder: which changes they make and in what order, a run that stops after any change, and a code helper that fails. It has no real user, service or login file.
+`bash deploy/praho/test-here.sh` runs on any machine without root, and in the CI job `check`. It checks the units of the code helper and of the meaning model and plays the steps of both scripts for them with stand-ins for the system's commands, in a temp folder: which changes they make and in what order, a run that stops after any change, a code helper or a socket that fails, a database without the right `vector`, and files of the model that are missing, wrong or not to be had. It has no real user, service, login file, database or download.
 
 `test-on-ci.sh` runs both scripts for real and refuses to run anywhere but on GitHub's machines, in the CI job `praho-setup`. Only there is it checked that:
 
@@ -112,5 +141,7 @@ Pull, then run the same command again. A second run on the same commit changes n
 - `gengar` can read a copy and not change it, and can read no login;
 - another user is refused at the socket, and a command of the agent reads no copy and reaches no socket;
 - no copy is left when a login file is gone, nor after the undo of the code helper alone.
+
+The job also downloads the real files of the meaning model. That the model starts inside its unit and answers is not checked there.
 
 No check uses a real login or asks the real GitHub. The job fetches from a folder, and git gets no login for that. So it does not cover how git gets the login for a fetch over https, nor that this login shows in no list of processes and no log.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Checks the code helper's unit and plays the steps of setup.sh and undo.sh for it, for the check of
-# vector and for the files of the meaning model. It changes nothing outside a temp folder and runs on
-# any machine without root:
+# Checks the units of the code helper and of the meaning model and plays the steps of setup.sh and
+# undo.sh for them, for the check of vector and for the files of the model. It changes nothing
+# outside a temp folder and runs on any machine without root:
 #   - Every path of the scripts is moved below the temp folder, and a play stops when one is not.
 #   - A play finds only the stand-in commands below. Those that change something refuse any path
 #     outside the temp folder, and any other command is reported as missing.
@@ -121,7 +121,7 @@ check() {
 }
 refuses() { ! "$@" >/dev/null 2>&1; }
 
-echo "== the unit"
+echo "== the unit of the code helper"
 unit=$directory/gengar-code.service
 settings_of() { grep --invert-match --extended-regexp '^(#|$|\[)' "$1"; }
 # has line [line]: these are all the lines of that key.
@@ -159,14 +159,15 @@ check "it reads no settings file" refuses grep '^EnvironmentFile=' "$unit"
 names_other_unit() { settings_of "$unit" | grep --extended-regexp 'gengar\.service|\.socket|^Sockets='; }
 check "it is tied to neither the server's unit nor a socket unit" refuses names_other_unit
 check "there is no socket unit" [ ! -e "$directory/gengar-code.socket" ]
-# Every line of the server's service but those that are its own, so that a new protection counts.
+# missing_protections keys: every line of the server's service but those of the keys, which are its own,
+# so that a new protection counts.
 missing_protections() {
   settings_of "$directory/gengar.service" |
-    grep --invert-match --extended-regexp \
-      '^(Description|After|User|Group|WorkingDirectory|Environment|EnvironmentFile|LoadCredential|StateDirectory|MemoryHigh|TasksMax|LimitFSIZE|UMask)=' |
+    grep --invert-match --extended-regexp "^($1)=" |
     grep --invert-match --line-regexp --fixed-strings --file "$unit"
 }
-check "it has every protection of the server's unit" [ -z "$(missing_protections)" ]
+check "it has every protection of the server's unit" [ -z "$(missing_protections \
+  'Description|After|User|Group|WorkingDirectory|Environment|EnvironmentFile|LoadCredential|StateDirectory|MemoryHigh|TasksMax|LimitFSIZE|UMask')" ]
 for line in ProtectKernelTunables=yes ProtectKernelLogs=yes ProtectHostname=yes RestrictNamespaces=yes \
   SystemCallArchitectures=native; do
   check "and one of its own, $line" has "$line"
@@ -176,6 +177,53 @@ mkdir "$test_folder/unit"
 sed 's|^ExecStart=/usr/bin/node|ExecStart=/usr/bin/env node|' "$unit" >"$test_folder/unit/gengar-code.service"
 check "systemd finds no fault in it" \
   systemd-analyze verify --recursive-errors=no "$test_folder/unit/gengar-code.service"
+
+echo "== the units of the meaning model"
+unit=$directory/gengar-meaning.socket
+meaning_socket=/run/gengar-meaning/embed.sock
+check "one socket is handed over, as the process demands" [ \
+  "$(settings_of "$unit" | grep '^Listen')" = "ListenStream=$meaning_socket" ]
+check "the server's group may connect" has SocketGroup=gengar
+check "and nobody else" has SocketMode=0660
+# With the default mode of its folder, 0755, gengar can reach it.
+check "its folder is not closed to gengar" refuses grep '^DirectoryMode=' "$unit"
+check "it opens at boot" has WantedBy=sockets.target
+unit=$directory/gengar-meaning.service
+real_revision=$(sed --quiet 's/^revision //p' "$directory/meaning-model-files.txt")
+model_variable=GENGAR_MEANING_MODEL_DIRECTORY
+check "its one setting is the folder of the revision in the list" has \
+  "Environment=$model_variable=/usr/local/share/gengar-meaning-model/$real_revision"
+check "which is the one that the process reads" grep --quiet --fixed-strings "process.env.$model_variable" \
+  "$directory/../../meaning/src/run.ts"
+for line in DynamicUser=yes WorkingDirectory=/opt/gengar/current/meaning 'ExecStart=/usr/bin/node src/main.ts' \
+  MemoryMax=1G MemorySwapMax=0 TasksMax=32 LimitCORE=1 LimitFSIZE=1 PrivateNetwork=yes RestrictAddressFamilies=none \
+  ProtectSystem=strict ProtectHome=yes NoNewPrivileges=yes CapabilityBoundingSet= \
+  Restart=no StartLimitIntervalSec=300 StartLimitBurst=5 \
+  ProtectKernelTunables=yes ProtectKernelLogs=yes ProtectHostname=yes RestrictNamespaces=yes \
+  SystemCallArchitectures=native SystemCallErrorNumber=EPERM; do
+  check "the service has $line" has "$line"
+done
+# The first line decides whether the filter allows or denies, so their order counts.
+check "it allows the calls of a usual service without those that lead out another way" has \
+  SystemCallFilter=@system-service 'SystemCallFilter=~@aio @keyring socketpair'
+check "it runs the main file of the process" [ -f "$directory/../../meaning/src/main.ts" ]
+check "it has every other protection of the server's unit" [ -z "$(missing_protections \
+  'Description|After|Wants|User|Group|WorkingDirectory|Restart|RestartSec|Environment|EnvironmentFile|LoadCredential|StateDirectory|StateDirectoryMode|MemoryHigh|MemoryMax|MemorySwapMax|TasksMax|OOMPolicy|LimitFSIZE|RestrictAddressFamilies|WantedBy')" ]
+# Those that have another value here, such as a limit, must be there too.
+missing_keys() {
+  settings_of "$directory/gengar.service" | cut --delimiter = --fields 1 | sort --unique |
+    grep --invert-match --line-regexp --extended-regexp \
+      'After|Wants|User|Group|RestartSec|EnvironmentFile|LoadCredential|StateDirectory|StateDirectoryMode|MemoryHigh|OOMPolicy|WantedBy' |
+    grep --invert-match --line-regexp --fixed-strings --file <(settings_of "$unit" | cut --delimiter = --fields 1)
+}
+check "it sets every limit that the server's unit sets" [ -z "$(missing_keys)" ]
+check "it is given no login and no folder to write to" refuses \
+  grep --extended-regexp '^(EnvironmentFile|LoadCredential|ReadWritePaths|StateDirectory|User|Group)' "$unit"
+check "only a connection starts it" refuses grep '^\[Install\]' "$unit"
+cp "$directory/gengar-meaning.socket" "$test_folder/unit"
+sed 's|^ExecStart=/usr/bin/node|ExecStart=/usr/bin/env node|' "$unit" >"$test_folder/unit/gengar-meaning.service"
+check "systemd finds no fault in the two" systemd-analyze verify --recursive-errors=no \
+  "$test_folder/unit/gengar-meaning.socket" "$test_folder/unit/gengar-meaning.service"
 
 # The stand-ins of all commands, one program under many names. They keep users, groups, owners and
 # services as files in $TEST_STATE.
@@ -235,7 +283,11 @@ groups_of() {
   echo "$1"
   grep --files-with-matches --line-regexp --recursive "$1" "$TEST_STATE/groups" | sed 's|.*/||' || true
 }
-has_unit_file() { [[ -f $TEST_ROOT/etc/systemd/system/$1.service ]]; }
+has_unit_file() {
+  local file=$1
+  [[ $file == *.* ]] || file=$file.service
+  [[ -f $TEST_ROOT/etc/systemd/system/$file ]]
+}
 unit_state() { cat "$TEST_STATE/services/$1" 2>/dev/null || echo inactive; }
 start_unit() {
   echo active >"$TEST_STATE/services/$1"
@@ -254,6 +306,14 @@ start_unit() {
   mkdir --parents "$TEST_ROOT/var/lib/gengar-code" \
     "$TEST_ROOT/var/lib/gengar-code-copies/repos/example-owner/notes"
   echo text >"$TEST_ROOT/var/lib/gengar-code-copies/repos/example-owner/notes/file"
+}
+# As systemd: it opens no socket for a service that runs, and leaves the socket's file when it closes.
+open_meaning_socket() {
+  [[ ! -e $TEST_STATE/refuses-gengar-meaning.socket ]] || exit 1
+  [[ $(unit_state gengar-meaning.service) != active ]] || exit 1
+  echo active >"$TEST_STATE/services/gengar-meaning.socket"
+  mkdir --parents "$TEST_ROOT/run/gengar-meaning"
+  : >"$TEST_ROOT/run/gengar-meaning/embed.sock"
 }
 stop_helper_socket() {
   [[ ! -d $TEST_ROOT/run/gengar-code ]] || rm --recursive "$TEST_ROOT/run/gengar-code"
@@ -425,6 +485,11 @@ case $name in
             [[ ! -e $TEST_STATE/refuses-$last ]] || exit 1
             start_unit "$last"
             ;;
+          start)
+            has_unit_file "$last" || exit 5
+            [[ $last == gengar-meaning.socket ]] || refuse "$*"
+            open_meaning_socket
+            ;;
           try-restart)
             has_unit_file "$last" || exit 5
             if [[ $(unit_state "$last") != inactive ]]; then start_unit "$last"; fi
@@ -435,6 +500,10 @@ case $name in
             [[ ! -e $TEST_STATE/goes-on-after-stop-$last ]] || exit 0
             rm --force "$TEST_STATE/services/$last"
             if [[ $last == gengar-code ]]; then stop_helper_socket; fi
+            # A client that waits at the open socket starts it again.
+            if [[ $last == gengar-meaning.service && $(unit_state gengar-meaning.socket) == active ]]; then
+              echo active >"$TEST_STATE/services/$last"
+            fi
             ;;
           enable)
             has_unit_file "$last" || exit 1
@@ -504,7 +573,7 @@ new_machine() {
   install --mode 600 /dev/null "$root/etc/gengar/api-key"
   set_owner owner:owner "$root/checkout"
   echo commit-1 >"$state/commit"
-  cp "$directory/gengar.service" "$directory/gengar-code.service" "$state"
+  cp "$directory"/gengar{,-code,-meaning}.service "$directory/gengar-meaning.socket" "$state"
   cp "$directory/../../scripts/fetch-meaning-model.sh" "$root/checkout/scripts"
   cp "$model_list" "$root/checkout/deploy/praho/meaning-model-files.txt"
   cp "$model_list" "$state/meaning-model-files.txt"
@@ -542,15 +611,26 @@ undo() { play undo.sh "$@"; }
 says() { grep --quiet --fixed-strings -- "$1" "$output"; }
 ran() { grep --quiet --line-regexp --fixed-strings -- "$1" "$log"; }
 ended_well() { [[ $status == 0 ]]; }
-# The starts and stops of services, and the health checks, in order.
+# The starts and stops of gengar and the code helper, and the health checks, in order.
 services_ran() {
   [[ $(grep --extended-regexp '^(curl|systemctl (restart|try-restart|stop|enable|disable)) ' "$log" |
-    sed 's/ --quiet//') == "$(printf '%s\n' "$@")" ]]
+    grep --invert-match gengar-meaning | sed 's/ --quiet//') == "$(printf '%s\n' "$@")" ]]
 }
-no_service_ran() { ! grep --quiet --extended-regexp '^systemctl (restart|try-restart|stop) ' "$log"; }
+no_service_ran() { ! grep --quiet --extended-regexp '^systemctl (start|restart|try-restart|stop) ' "$log"; }
 service_is() { [[ $(cat "$state/services/$1" 2>/dev/null || echo inactive) == "$2" ]]; }
 starts_at_boot() { [[ -e $state/enabled-$1 ]]; }
 settings_name_code() { grep --quiet --no-messages GENGAR_CODE "$root/etc/gengar/settings.env"; }
+settings_name_model() { grep --quiet --no-messages GENGAR_MEANING "$root/etc/gengar/settings.env"; }
+nothing_of_model() {
+  ! settings_name_model && service_is gengar-meaning.socket inactive && service_is gengar-meaning.service inactive &&
+    ! starts_at_boot gengar-meaning.socket && [[ -z $(find "$root" -name '*meaning*' -not -path "$root/checkout/*") ]]
+}
+model_is_set_up() {
+  service_is gengar-meaning.socket active && service_is gengar-meaning.service inactive &&
+    starts_at_boot gengar-meaning.socket && settings_name_model && [[ -e $root$meaning_socket ]] &&
+    cmp "$state/gengar-meaning.socket" "$root/etc/systemd/system/gengar-meaning.socket" &&
+    cmp "$state/gengar-meaning.service" "$root/etc/systemd/system/gengar-meaning.service"
+}
 machine() {
   (cd "$test_folder" && find root state -not -name log -not -name play-pid -printf '%p %m %s %T@ %l\n' | sort)
 }
@@ -660,8 +740,12 @@ expected=(
   "would: download the files of the meaning model as owner, about 135 MB, and install them in $models/$model_revision"
   "would: write the settings file /etc/gengar/settings.env:"
   "would: write the service file /etc/systemd/system/gengar.service"
+  "would: write the socket file /etc/systemd/system/gengar-meaning.socket"
+  "would: write the service file /etc/systemd/system/gengar-meaning.service"
   "would: start the service with the current release and settings"
   "would: start the service at every boot"
+  "would: open the socket of the meaning model, whose first connection starts it with the current release"
+  "would: open the socket of the meaning model at every boot"
   "would: start the code helper with the current release"
   "would: start the code helper at every boot"
 )
@@ -690,7 +774,7 @@ check "the settings have the two lines" [ "$(grep GENGAR_CODE "$root/etc/gengar/
 check "the code helper starts after gengar answered" services_ran "systemctl restart gengar" \
   "curl answered 401" "systemctl enable gengar" "systemctl restart gengar-code" \
   "systemctl enable gengar-code"
-no_marker() { [[ ! -e $root/opt/gengar/restart-needed && ! -e $root/opt/gengar/helper-restart-needed ]]; }
+no_marker() { [[ -z $(find "$root/opt/gengar" -name '*restart-needed') ]]; }
 check "no marker is left" no_marker
 setup
 check "a second run changes nothing" says "Nothing to change."
@@ -698,7 +782,7 @@ check "and starts nothing" no_service_ran
 
 only_helper_restarted() {
   ended_well && ran "systemctl restart gengar-code" && ! ran "systemctl restart gengar" &&
-    ! ran "systemctl try-restart gengar" && no_marker
+    ! ran "systemctl try-restart gengar" && ! ran "systemctl start gengar-meaning.socket" && no_marker
 }
 
 echo "== the copies folder is put right"
@@ -821,7 +905,9 @@ chmod 644 "$root/etc/gengar/api-key"
 echo commit-2 >"$state/commit"
 setup
 check "nothing is restarted" no_service_ran
-check "both markers stay" [ -e "$root/opt/gengar/restart-needed" -a -e "$root/opt/gengar/helper-restart-needed" ]
+for marker in restart-needed helper-restart-needed meaning-restart-needed; do
+  check "$marker stays" [ -e "$root/opt/gengar/$marker" ]
+done
 
 no_copy() { [[ -z $(find "$root/var/lib/gengar-code-copies" -mindepth 1 2>/dev/null) ]]; }
 server_has_no_tools() { service_is gengar active && [[ ! -e $state/server-has-tools ]]; }
@@ -897,7 +983,7 @@ STEPS
 )" ]
 check "nothing of the code helper is left" nothing_of_helper
 check "the settings have no code line" refuses settings_name_code
-check "and all others" [ "$(wc --lines <"$root/etc/gengar/settings.env")" = 6 ]
+check "and all others" [ "$(wc --lines <"$root/etc/gengar/settings.env")" = 7 ]
 kept_files="Kept: the login files and the file live-branches in"
 check "it says the login files and the live branches are kept" says "$kept_files"
 check "and what follows from that" says "While both login files exist, setup.sh sets the code helper up again."
@@ -938,9 +1024,9 @@ no_server_marker() { [[ ! -e $root/opt/gengar/restart-needed ]]; }
 server_is_apart() { [[ ! -e $state/server-has-tools && ! -e $state/server-in-group ]]; }
 undo_took_first_helper_out() { ended_well && server_is_apart && nothing_of_helper && ! settings_name_code; }
 undo_took_helper_out() { undo_took_first_helper_out && service_is gengar active; }
-undo_took_all_out() { ended_well && nothing_of_helper && [[ ! -e $root/opt/gengar ]] && service_is gengar inactive; }
+undo_took_all_out() { ended_well && nothing_of_helper && nothing_of_model && [[ ! -e $root/opt/gengar ]] && service_is gengar inactive; }
 setup_has_helper() {
-  ended_well && no_marker && service_is gengar active && [[ -e $state/server-has-tools ]] &&
+  ended_well && no_marker && model_is_set_up && service_is gengar active && [[ -e $state/server-has-tools ]] &&
     service_is gengar-code active && starts_at_boot gengar-code && settings_name_code
 }
 # stops_anywhere prepare stopped_run next_run result: next_run repairs what stopped_run leaves
@@ -1000,7 +1086,7 @@ model_is_there() {
   done
   [[ $(stat --format %a "$root$models" "$folder" "$folder/onnx" | uniq) == 755 ]]
 }
-setup_has_model() { ended_well && model_is_there; }
+setup_has_model() { ended_well && model_is_there && model_is_set_up && no_marker; }
 at_once "stops_anywhere : undo undo undo_took_all_out" \
   "stops_anywhere model_goes setup setup setup_has_model"
 
@@ -1167,7 +1253,8 @@ model_goes
 setup
 check "they are installed" setup_has_model
 check "the owner of the checkout downloads them" grep --quiet '^chown owner /tmp/' "$log"
-check "that is one change beside their folder" says "2 changes made."
+check "beside their folder and the socket that is all" says "3 changes made."
+check "gengar goes on" refuses ran "systemctl restart gengar"
 no_leftover() { [[ -z $(find "$root/tmp" "$root$models" -mindepth 1 -maxdepth 1 -not -name "$model_revision") ]]; }
 check "no temporary folder is left" no_leftover
 for path in "${model_paths[@]}"; do
@@ -1327,6 +1414,217 @@ setup
 check "the setup stops before the release" nothing_switched
 check "it says why" says "meaning-model-files.txt names no file"
 check "the files stay" model_is_there
+
+only_model_restarted() {
+  ended_well && model_is_set_up && no_marker &&
+    [[ $(grep --extended-regexp '^systemctl (start|restart|try-restart|stop) ' "$log") == "$(printf '%s\n' \
+      "systemctl stop gengar-meaning.socket" "systemctl stop gengar-meaning.service" \
+      "systemctl start gengar-meaning.socket")" ]]
+}
+model_runs() { echo active >"$state/services/gengar-meaning.service"; }
+
+echo "== only the units of the meaning model restart"
+for name in gengar-meaning.socket gengar-meaning.service; do
+  set_up_machine
+  model_runs
+  echo '# changed' >>"$state/$name"
+  setup
+  check "$name: after a change of it" only_model_restarted
+  check "$name: systemd reads it first" [ "$(line_of 'systemctl daemon-reload')" -lt \
+    "$(line_of 'systemctl stop gengar-meaning.socket')" ]
+  setup
+  check "$name: a second run changes nothing" says "Nothing to change."
+done
+touch "$root/opt/gengar/meaning-restart-needed"
+setup
+check "after a run that stopped before the restart" only_model_restarted
+echo failed >"$state/services/gengar-meaning.socket"
+echo failed >"$state/services/gengar-meaning.service"
+setup
+check "after too many failed starts" only_model_restarted
+check "which systemd then forgets" ran "systemctl reset-failed gengar-meaning.service"
+model_runs
+echo other >"$root$models/$model_revision/config.json"
+setup
+check "after a wrong file was replaced" only_model_restarted
+model_runs
+setup
+check "a process that runs is no change" says "Nothing to change."
+
+echo "== the meaning model is turned off by hand"
+rm "$state/enabled-gengar-meaning.socket" "$state"/services/gengar-meaning.*
+setup
+check "the next setup turns it on again" only_model_restarted
+
+echo "== the setting of the meaning model"
+set_up_machine
+check "it is the socket of the unit" grep --quiet --line-regexp --fixed-strings \
+  "GENGAR_MEANING_SOCKET=$root$meaning_socket" "$root/etc/gengar/settings.env"
+sed --in-place /GENGAR_MEANING/d "$root/etc/gengar/settings.env"
+setup
+check "one that is gone is written again" settings_name_model
+check "and restarts gengar once" [ "$(grep --count --line-regexp 'systemctl restart gengar' "$log")" = 1 ]
+check "but not the model" refuses ran "systemctl start gengar-meaning.socket"
+
+echo "== a new release restarts the meaning model"
+set_up_machine
+for commit in commit-2 commit-3; do
+  model_runs
+  echo "$commit" >"$state/commit"
+  setup
+  check "$commit: it is set up" setup_has_model
+  check "$commit: it follows gengar" [ "$(line_of 'systemctl start gengar-meaning.socket')" -gt \
+    "$(line_of 'systemctl restart gengar')" ]
+  check "$commit: the code helper follows it" [ "$(line_of 'systemctl start gengar-meaning.socket')" -lt \
+    "$(line_of 'systemctl restart gengar-code')" ]
+done
+check "the oldest release goes after that" [ "$(line_of 'rm --recursive /opt/gengar/releases/commit-1')" -gt \
+  "$(line_of 'systemctl start gengar-meaning.socket')" ]
+
+echo "== the units of the meaning model fail"
+for failure in refuses-gengar-meaning.socket refuses-stop-gengar-meaning.socket refuses-stop-gengar-meaning.service; do
+  new_commit_to_set_up
+  : >"$state/$failure"
+  setup
+  check "$failure: the setup ends with status 1" [ "$status" = 1 ]
+  case $failure in
+    refuses-stop-*) why="Stopped: the meaning model could not be stopped." ;;
+    *) why="the service runs without the model. See: journalctl -u gengar-meaning.socket" ;;
+  esac
+  check "$failure: it says why" grep --quiet --ignore-case --fixed-strings "$why" "$output"
+  check "$failure: gengar runs with the new release" service_is gengar active
+  check "$failure: no release goes" [ -d "$root/opt/gengar/releases/commit-1" ]
+  rm "$state/$failure"
+  setup
+  check "$failure: the next run finishes" setup_has_model
+  check "$failure: and leaves gengar alone" refuses ran "systemctl restart gengar"
+done
+
+# As a setup left it that knew nothing of the model.
+machine_before_model() {
+  set_up_machine
+  model_goes
+  rm --recursive "$root/run/gengar-meaning"
+  rm "$root"/etc/systemd/system/gengar-meaning.* "$state"/services/gengar-meaning.* "$state/enabled-gengar-meaning.socket"
+  sed --in-place /GENGAR_MEANING/d "$root/etc/gengar/settings.env"
+  echo commit-2 >"$state/commit"
+}
+# units_left_out: the units of the model, its files and its setting are missing, and gengar runs as before.
+units_left_out() {
+  nothing_switched && service_is gengar active && ! settings_name_model && ! starts_at_boot gengar-meaning.socket &&
+    [[ -z $(find "$root/etc/systemd/system" "$root$models" -name '*meaning.*' -o -path "$root$models/*") ]]
+}
+new_revision=9876543210987654321098765432109876543210
+new_revision_to_set_up() {
+  new_commit_to_set_up
+  sed --in-place "s/^revision .*/revision $new_revision/" "$state/meaning-model-files.txt" \
+    "$root/checkout/deploy/praho/meaning-model-files.txt"
+  sed --in-place "s|gengar-meaning-model/.*|gengar-meaning-model/$new_revision|" "$state/gengar-meaning.service"
+}
+echo "== the first files of the meaning model fail"
+for failure in download-fails download-is-wrong; do
+  machine_before_model
+  echo tokenizer.json >"$state/$failure"
+  setup
+  check "$failure: the units are left out and gengar runs without the setting" units_left_out
+  check "$failure: it says so" says "Stopped: the files of the meaning model could not be downloaded"
+  rm "$state/$failure"
+  setup
+  check "$failure: the next run sets it up" setup_has_model
+  check "$failure: and restarts gengar once" [ "$(grep --count --line-regexp 'systemctl restart gengar' "$log")" = 1 ]
+
+  new_revision_to_set_up
+  cp "$root/etc/systemd/system/gengar-meaning.service" "$test_folder/unit-before"
+  model_runs
+  echo tokenizer.json >"$state/$failure"
+  setup
+  check "$failure, with an older revision there: nothing is switched" nothing_switched
+  check "$failure, with an older revision there: its files stay" model_is_there
+  check "$failure, with an older revision there: and its unit" cmp "$test_folder/unit-before" \
+    "$root/etc/systemd/system/gengar-meaning.service"
+  check "$failure, with an older revision there: and the setting" settings_name_model
+  check "$failure, with an older revision there: it runs on" service_is gengar-meaning.service active
+done
+
+echo "== old files of the meaning model"
+new_revision_to_set_up
+mkdir "$root$models"/.unfinished.{oldone,newone}
+touch --date '1445 minutes ago' "$root$models/$model_revision" "$root$models/.unfinished.oldone"
+touch --date '23 hours ago' "$root$models/.unfinished.newone"
+model_runs
+setup --dry-run
+check "the dry run names the old revision" says "would: delete the old files of the meaning model in $root$models/$model_revision"
+: >"$state/refuses-gengar-meaning.socket"
+setup
+check "they stay when the new ones are not in use" [ -d "$root$models/$model_revision" -a -d "$root$models/.unfinished.oldone" ]
+rm "$state/refuses-gengar-meaning.socket"
+setup
+check "the setup ends well" ended_well
+check "those of the new revision are in use" model_is_set_up
+check "they are there" [ -f "$root$models/$new_revision/config.json" ]
+check "the old revision is gone" [ ! -e "$root$models/$model_revision" ]
+check "after the units use the new one" [ "$(line_of "rm --recursive $models/$model_revision")" -gt \
+  "$(line_of 'systemctl start gengar-meaning.socket')" ]
+check "what a killed run left is gone" [ ! -e "$root$models/.unfinished.oldone" ]
+check "what another run may still need stays" [ -d "$root$models/.unfinished.newone" ]
+touch --date '25 hours ago' "$root$models/$new_revision"
+setup
+check "the files in use stay however old they are" says "Nothing to change."
+
+# Its service is inactive only when the process that ran before was stopped.
+running_model_with_new_revision() {
+  new_revision_to_set_up
+  model_runs
+}
+setup_has_new_revision() { ended_well && no_marker && model_is_set_up && [[ -f $root$models/$new_revision/config.json ]]; }
+at_once "stops_anywhere running_model_with_new_revision setup setup setup_has_new_revision"
+
+echo "== setup, undo, setup of the meaning model"
+set_up_machine
+model_runs
+mkdir "$root$models/.unfinished.newone"
+undo --dry-run
+for change in "stop the meaning model and close its socket" \
+  "no longer open the socket of the meaning model at boot" \
+  "delete $root/etc/systemd/system/gengar-meaning.socket" "delete $root/etc/systemd/system/gengar-meaning.service" \
+  "delete $root/run/gengar-meaning" "delete $root$models"; do
+  check "the dry run says: ${change//"$root"/}" grep --quiet --line-regexp --fixed-strings "would: $change" "$output"
+done
+undo
+check "nothing of it is left" undo_took_all_out
+check "the socket closes first" [ "$(line_of 'systemctl stop gengar-meaning.socket')" -lt \
+  "$(line_of 'systemctl stop gengar-meaning.service')" ]
+check "it stops before its release goes" [ "$(line_of 'systemctl stop gengar-meaning.service')" -lt \
+  "$(line_of 'rm --recursive /opt/gengar')" ]
+undo
+check "a second undo changes nothing" says "Nothing to change."
+setup
+check "the setup after it has the model and the code helper" setup_has_helper
+check "with its files" setup_has_model
+: >"$state/refuses-stop-gengar-meaning.socket"
+undo
+check "an undo that cannot stop it ends with status 1" [ "$status" = 1 ]
+check "it says why" says "the meaning model could not be stopped"
+check "and leaves gengar and the files" [ -d "$root/opt/gengar" -a -d "$root$models" ]
+rm "$state/refuses-stop-gengar-meaning.socket"
+undo
+check "the next undo finishes" undo_took_all_out
+set_up_machine
+model_runs
+rm "$state/services/gengar-meaning.socket"
+undo
+check "a process that runs on after its socket was closed is stopped too" undo_took_all_out
+
+echo "== the texts name the parts of the meaning model"
+for path in /etc/systemd/system/gengar-meaning.socket /etc/systemd/system/gengar-meaning.service \
+  /run/gengar-meaning "$models" GENGAR_MEANING_SOCKET 'systemctl disable --now gengar-meaning.socket gengar-meaning.service' \
+  'systemctl reset-failed gengar-meaning.service gengar-meaning.socket' 'systemctl start gengar-meaning.socket'; do
+  check "README.md names $path" grep --quiet --fixed-strings -- "$path" "$directory/README.md"
+done
+undo_header=$(sed --quiet '/^set /q; p' "$directory/undo.sh")
+for part in 'two units' 'its setting' 'its files' 'stop and disable'; do
+  check "the header of undo.sh names: $part" grep --quiet "$part" <<<"${undo_header//$'\n# '/ }"
+done
 
 echo "== the options of the undo"
 undo --code-helper --delete-data

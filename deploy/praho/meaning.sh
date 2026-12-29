@@ -1,10 +1,17 @@
-# The steps for finding memories by meaning, for setup.sh: the extension vector and the files of the
-# model. The names come from common.sh and setup.sh.
+# The steps for finding memories by meaning, for setup.sh and undo.sh: the extension vector, the files
+# of the model and its units. The names come from common.sh and setup.sh.
 # shellcheck shell=bash disable=SC2154
 
 models_directory=/usr/local/share/gengar-meaning-model
 # In bytes, for all files of the model together. They have about 135 million.
 largest_hand_over=200000000
+
+meaning_socket_directory=/run/gengar-meaning
+# shellcheck disable=SC2034 # setup.sh writes it into the settings
+meaning_socket=$meaning_socket_directory/embed.sock
+meaning_socket_unit_file=/etc/systemd/system/gengar-meaning.socket
+meaning_unit_file=/etc/systemd/system/gengar-meaning.service
+meaning_restart_marker=$install_directory/meaning-restart-needed
 
 # vector_is_new_enough version
 vector_is_new_enough() {
@@ -115,7 +122,101 @@ set_up_model_files() {
   revision_directory=$models_directory/$revision
   problem=$(model_files_problem "$revision_directory")
   [[ -n $problem ]] || return 0
+  # A process that runs has read the files that are replaced.
+  note_meaning_restart
   set_up_directory "$models_directory" root 755
   change "download the files of the meaning model as $owner, about 135 MB, and install them in $revision_directory" \
     install_model_files "$revision_directory"
+}
+
+# On disk and apart from the server's marker, so that a new unit leaves the server alone.
+note_meaning_restart() {
+  meaning_restart_needed=yes
+  [[ $dry_run == yes ]] || touch "$meaning_restart_marker"
+}
+
+set_up_meaning_units() {
+  if [[ ! -f $meaning_socket_unit_file || $(<"$meaning_socket_unit_file") != "$new_meaning_socket_unit" ]]; then
+    note_meaning_restart
+    change "write the socket file $meaning_socket_unit_file" \
+      write_unit "$meaning_socket_unit_file" "$new_meaning_socket_unit"
+  fi
+  if [[ ! -f $meaning_unit_file || $(<"$meaning_unit_file") != "$new_meaning_unit" ]]; then
+    note_meaning_restart
+    change "write the service file $meaning_unit_file" write_unit "$meaning_unit_file" "$new_meaning_unit"
+  fi
+}
+
+# The socket first, or a connection would start the process again.
+stop_meaning_units() {
+  systemctl stop gengar-meaning.socket && systemctl stop gengar-meaning.service
+}
+
+restart_meaning_units() {
+  systemctl daemon-reload
+  # systemd opens no socket for a process that runs already.
+  stop_meaning_units || fail "the meaning model could not be stopped. The service runs"
+  # After too many failed starts systemd would otherwise refuse the next one.
+  systemctl reset-failed gengar-meaning.socket 2>/dev/null || true
+  systemctl reset-failed gengar-meaning.service 2>/dev/null || true
+  systemctl start gengar-meaning.socket ||
+    fail "the socket of the meaning model did not open. The service runs without the model. See: journalctl -u gengar-meaning.socket"
+  rm --force "$meaning_restart_marker"
+}
+
+start_meaning_units() {
+  if [[ $meaning_restart_needed == yes || -e $meaning_restart_marker ]] ||
+    ! systemctl is-active --quiet gengar-meaning.socket; then
+    change "open the socket of the meaning model, whose first connection starts it with the current release" \
+      restart_meaning_units
+  fi
+  if ! systemctl is-enabled --quiet gengar-meaning.socket 2>/dev/null; then
+    change "open the socket of the meaning model at every boot" systemctl enable --quiet gengar-meaning.socket
+  fi
+}
+
+# Only after the units use the new files. Takes the files of other revisions, and what a run left that
+# was killed while it copied. Nothing forbids two runs of setup.sh at once, so what changed within the
+# last day stays: the other run may still need it.
+delete_old_model_files() {
+  local revision old_folders old
+  # A first dry run has no folder yet.
+  [[ -d $models_directory ]] || return 0
+  revision=$(sed --quiet 's/^revision //p' <<<"$new_model_list")
+  old_folders=$(find "$models_directory" -mindepth 1 -maxdepth 1 -type d -not -name "$revision" -mmin +1440) ||
+    fail "$models_directory could not be read"
+  [[ -n $old_folders ]] || return 0
+  while read -r old; do
+    change "delete the old files of the meaning model in $old" rm --recursive "$old"
+  done <<<"$old_folders"
+}
+
+meaning_units_are_stopped() {
+  local unit state
+  for unit in gengar-meaning.socket gengar-meaning.service; do
+    state=$(systemctl show "$unit" --property ActiveState --value) ||
+      fail "systemd does not say whether the meaning model runs"
+    [[ $state == inactive || $state == failed ]] || return 1
+  done
+}
+
+remove_meaning_model() {
+  local file folder
+  if ! meaning_units_are_stopped; then
+    change "stop the meaning model and close its socket" stop_meaning_units ||
+      fail "the meaning model could not be stopped"
+  fi
+  if systemctl is-enabled --quiet gengar-meaning.socket 2>/dev/null; then
+    change "no longer open the socket of the meaning model at boot" \
+      systemctl disable --quiet gengar-meaning.socket
+  fi
+  for file in "$meaning_socket_unit_file" "$meaning_unit_file"; do
+    if [[ -f $file ]]; then
+      change "delete $file" rm "$file"
+      change "make systemd forget it" systemctl daemon-reload
+    fi
+  done
+  for folder in "$meaning_socket_directory" "$models_directory"; do
+    [[ ! -d $folder ]] || change "delete $folder" rm --recursive "$folder"
+  done
 }
