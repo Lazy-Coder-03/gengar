@@ -6,9 +6,10 @@ import { insertTestMemory } from '../memory-test-rows.ts';
 import { cleanMemoryText } from '../memory-words.ts';
 import { applyMigrations } from '../migrate.ts';
 import { createTestSchema, testDatabaseUrlFrom } from '../test-database.ts';
+import { ADDED_FACTS, type AddedFact } from './added-facts.ts';
 import { loadYear } from './load.ts';
 import { searchWordsFor } from './search-words.ts';
-import { madeUpYear, YEAR_START, type YearSave } from './year.ts';
+import { madeUpYear, YEAR_END, YEAR_START, type YearSave } from './year.ts';
 
 const url = testDatabaseUrlFrom(process.env);
 const databaseTest = test.skipIf(url === undefined);
@@ -213,6 +214,57 @@ describe('loadYear', () => {
     },
   );
 
+  databaseTest('added facts', async () => {
+    const { embedder } = fakeEmbedder();
+    const ofTuning = ADDED_FACTS.filter(({ part }) => part === 'tuning');
+    // One is saved among the rows and one after the last of them.
+    const [among, after] = [
+      { ...ofTuning[0], text: 'Said among the rows', savedAt: rows[100]?.savedAt },
+      { ...ofTuning[1], text: 'Said after them', savedAt: YEAR_END },
+    ] as [AddedFact, AddedFact];
+
+    await loadYear({ pool, embedder }, rows, { now: YEAR_START }, [after, among]);
+
+    const stored = await storedMemories();
+    const facts = rows.filter((row) => row.repeats === undefined);
+    expect(stored).toHaveLength(facts.length + 2);
+    for (const fact of [among, after]) {
+      expect(stored.find(({ text }) => text === fact.text)).toMatchObject({
+        kind: fact.kind,
+        subjects: fact.subjects,
+        searchWords: fact.searchWords,
+        createdAt: fact.savedAt,
+        useCount: 0,
+        replacedAt: null,
+      });
+    }
+    expect(stored.map(({ createdAt }) => Number(createdAt))).toEqual(
+      stored.map(({ createdAt }) => Number(createdAt)).toSorted((one, other) => one - other),
+    );
+    expect(await count('memory_sources')).toBe(rows.length + 2);
+    // The links of the year still name the right rows.
+    const textOf = new Map(stored.map(({ id, text }) => [id, text]));
+    const replaced = stored.filter(({ replacedAt }) => replacedAt !== null);
+    expect(
+      replaced.map(({ text, replacedBy }) => [text, textOf.get(replacedBy)]).toSorted(),
+    ).toEqual(changes.map((row) => [rows[Number(row.replaces)]?.text, row.text]).toSorted());
+  });
+
+  databaseTest('makes the vector indexes without workers, which share memory', async () => {
+    const statements: string[] = [];
+    const listening = poolThat((sql) => {
+      if (sql.includes('CREATE INDEX')) statements.push(sql);
+      return sql;
+    });
+    await loadYear({ pool: listening, embedder: fakeEmbedder().embedder }, rows.slice(0, 5), {
+      now: YEAR_START,
+    });
+    expect(statements).toHaveLength(2);
+    for (const statement of statements) {
+      expect(statement).toMatch(/^set local max_parallel_maintenance_workers = 0; CREATE INDEX /);
+    }
+  });
+
   /** Stands in for the real save: it checks what it is given and stores as little as it must. */
   function fakeMemories() {
     const saves: { input: NewMemory; now: Date }[] = [];
@@ -330,7 +382,7 @@ describe('loadYear', () => {
   function poolWithoutFirstIndex(): Pool {
     let creates = 0;
     return poolThat((sql) => {
-      if (!sql.startsWith('CREATE INDEX')) return sql;
+      if (!sql.includes('CREATE INDEX')) return sql;
       creates += 1;
       if (creates === 1) throw new Error('the index cannot be made');
       return sql;

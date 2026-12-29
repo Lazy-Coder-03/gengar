@@ -1,6 +1,6 @@
 // Long messages, as one pastes or describes them: some need no memory, some have a real need of
 // one fact. Every text is invented. The tuning parts are for choosing the rules of the lookup, the
-// held-out parts for measuring them once. Imports are as from `server/src/memory-year/`.
+// held-out parts for measuring them once.
 import type { Language, Message, Question } from './questions.ts';
 
 function say(language: Language, text: string): Message {
