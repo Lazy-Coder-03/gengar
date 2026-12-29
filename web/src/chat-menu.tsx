@@ -66,24 +66,27 @@ export function ChatMenu(props: ChatMenuProps) {
     if (open) actRef.current?.focus();
   }, [open]);
 
-  // A name that comes while the menu is open can move the acts under it.
-  const shownBefore = useRef({ open: false, name: '' });
-  const nameCameAt = useRef(Number.NEGATIVE_INFINITY);
+  // A name that comes while the menu is open can move the acts under it, and the first act can become
+  // the other one.
+  const shownBefore = useRef({ open: false, name: '', isArchived: false });
+  const changedAt = useRef(Number.NEGATIVE_INFINITY);
+  const { name, isArchived } = chat;
   useLayoutEffect(() => {
     const before = shownBefore.current;
-    if (before.open && open && before.name !== chat.name) nameCameAt.current = performance.now();
-    shownBefore.current = { open, name: chat.name };
-  }, [open, chat.name]);
+    const hasChanged = before.name !== name || before.isArchived !== isArchived;
+    if (before.open && open && hasChanged) changedAt.current = performance.now();
+    shownBefore.current = { open, name, isArchived };
+  }, [open, name, isArchived]);
 
   function pressAct() {
-    if (isPressTooSoonAfter(nameCameAt.current)) return;
+    if (isPressTooSoonAfter(changedAt.current)) return;
     onClose();
     if (chat.isArchived) onPutBack();
     else onArchive();
   }
 
   function pressDelete() {
-    if (isPressTooSoonAfter(nameCameAt.current)) return;
+    if (isPressTooSoonAfter(changedAt.current)) return;
     // The focus is back on the menu's button before a question opens, which gives it back there.
     flushSync(onClose);
     onDelete();
