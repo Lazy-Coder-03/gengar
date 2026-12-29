@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { findToolCall, linesUnderSteps, replyParts } from './reply-parts.ts';
-import type { Command, ShownMessage, ToolCall } from './types.ts';
+import type { Command, MemorySave, ShownMessage, ToolCall } from './types.ts';
 
 function step(id: string, textPosition: number, parentToolCallId: string | null = null): ToolCall {
   return {
@@ -54,14 +54,20 @@ function reply(text: string, toolCalls: ToolCall[] = [], commands: Command[] = [
   };
 }
 
+type PartsInput = Parameters<typeof replyParts>[1];
+
 const NONE = { allowedStepIds: new Set<string>(), runEnds: new Set<string>() };
 
-/** The parts in short: a text as it is, a card as [its command], lines as <their steps>, a marker as -its step-. */
-function shown(message: ShownMessage, input: Partial<typeof NONE> = {}): string[] {
+/**
+ * The parts in short: a text as it is, a card as [its command], lines as <their steps>, a marker as
+ * -its step-, a memory as {its save}, or as {} while that is not read.
+ */
+function shown(message: ShownMessage, input: Partial<PartsInput> = {}): string[] {
   return replyParts(message, { ...NONE, ...input }).map((part) => {
     if (part.kind === 'text') return part.text;
     if (part.kind === 'command') return `[${part.command.id}]`;
     if (part.kind === 'marker') return `-${part.step.id}-`;
+    if (part.kind === 'memory') return `{${part.save?.id ?? ''}}`;
     const lines = part.lines.map(({ as, steps }) => {
       const ids = steps.map(({ id }) => id).join('+');
       return as === 'kind' ? ids : `${as} ${ids}`;
@@ -339,4 +345,156 @@ test('a step is found in a later reply', () => {
   expect(findToolCall(messages, '7')).toBe(used);
   expect(findToolCall(messages, '99')).toBeUndefined();
   expect(findToolCall(messages, null)).toBeUndefined();
+});
+
+const REMEMBER = 'mcp__memory__remember';
+
+function remember(id: string, textPosition: number, values: Partial<ToolCall> = {}): ToolCall {
+  return { ...step(id, textPosition), name: REMEMBER, status: 'done', ...values };
+}
+
+function save(id: string, toolCallId: string | null, replyId = '2'): MemorySave {
+  return {
+    id,
+    replyId,
+    toolCallId,
+    memoryId: `1${id}`,
+    text: 'Drinks tea without milk',
+    isRepeat: false,
+    leftOut: [],
+    replaced: [],
+    tookOverPin: false,
+    state: 'current',
+    replacedByText: null,
+    canUndo: true,
+    isPinned: false,
+    isPinSuggested: false,
+  };
+}
+
+function memories(saves: MemorySave[], unreadStepIds: string[] = []): Partial<PartsInput> {
+  return { memories: { saves, unreadStepIds: new Set(unreadStepIds) } };
+}
+
+test('given no saves, a remember step is a step line like any other', () => {
+  const steps = [step('4', 1), remember('5', 1), remember('6', 1, { status: 'running' })];
+  expect(shown(reply('ab', steps))).toEqual(['a', '<4, 5+6>', 'b']);
+});
+
+test('a save ends the run of step lines and is never folded', () => {
+  const names = ['Bash', 'Read', 'Bash', 'Read'];
+  const before = names.map((name, index) => ({ ...step(`${index + 10}`, 1), name }));
+  const after = names.map((name, index) => ({ ...step(`${index + 20}`, 1), name }));
+  const message = reply('ab', [...before, remember('5', 1), remember('6', 1), ...after]);
+  expect(shown(message, memories([save('31', '5'), save('32', '6')]))).toEqual([
+    'a',
+    '<run 10+11+12+13>',
+    '{31}',
+    '{32}',
+    '<run 20+21+22+23>',
+    'b',
+  ]);
+});
+
+test('a step keeps its part from its start to the read of its save', () => {
+  const partOf = (status: string, input: Partial<PartsInput>) =>
+    replyParts(reply('ab', [remember('5', 1, { status })]), { ...NONE, ...input })[1];
+  const saving = { kind: 'memory', key: 'memory-5', save: undefined };
+  expect(partOf('running', memories([]))).toEqual(saving);
+  expect(partOf('done', memories([], ['5']))).toEqual(saving);
+  const stored = save('31', '5');
+  expect(partOf('done', memories([stored]))).toEqual({ ...saving, save: stored });
+});
+
+test('a finished step that was read and has no save is the step line of today', () => {
+  const message = reply('ab', [step('4', 1), remember('5', 1, { status: 'failed' })]);
+  expect(shown(message, memories([]))).toEqual(['a', '<4, 5>', 'b']);
+  expect(shown(message, memories([save('31', '5', '9')]))).toEqual(['a', '<4, 5>', 'b']);
+});
+
+test('what the server stored decides, and not the status of the step', () => {
+  for (const status of ['failed', 'interrupted', 'taken_back', 'running']) {
+    const message = reply('ab', [remember('5', 1, { status })]);
+    expect(shown(message, memories([save('31', '5')]))).toEqual(['a', '{31}', 'b']);
+  }
+  const failed = reply('ab', [remember('5', 1, { status: 'failed' })]);
+  expect(shown(failed, memories([], ['5']))).toEqual(['a', '{}', 'b']);
+});
+
+test('only a remember step waits for a save', () => {
+  const search = remember('5', 1, { name: 'mcp__memory__search', status: 'running' });
+  expect(shown(reply('ab', [search]), memories([], ['5']))).toEqual(['a', '<5>', 'b']);
+});
+
+test('a save under a subagent stands after the line of the outermost step, not in its steps', () => {
+  const subagent = { ...step('4', 1), name: 'Agent' };
+  const inner = { ...step('5', 1, '4'), name: 'Agent' };
+  const steps = [
+    subagent,
+    inner,
+    remember('6', 1, { parentToolCallId: '5' }),
+    step('7', 1, '5'),
+    remember('8', 1, { parentToolCallId: '4', status: 'running' }),
+    remember('9', 1, { parentToolCallId: '4' }),
+    step('10', 1),
+  ];
+  const message = reply('ab', steps);
+  const input = memories([save('31', '6')]);
+  expect(shown(message, input)).toEqual(['a', '<4>', '{31}', '{}', '<10>', 'b']);
+
+  const stepIdsUnder = (id: string, given: Partial<PartsInput>) => {
+    const runs = linesUnderSteps(message, { ...NONE, ...given }).get(id) ?? [];
+    return runs.flat().flatMap((line) => line.steps.map((one) => one.id));
+  };
+  expect(stepIdsUnder('4', input)).toEqual(['5', '9']);
+  expect(stepIdsUnder('5', input)).toEqual(['7']);
+  expect(stepIdsUnder('4', {})).toEqual(['5', '8', '9']);
+  expect(stepIdsUnder('5', {})).toEqual(['6', '7']);
+});
+
+test('a save whose parent is not in the reply stands at its own step', () => {
+  const message = reply('ab', [remember('5', 1, { parentToolCallId: '99' })]);
+  expect(shown(message, memories([save('31', '5')]))).toEqual(['a', '{31}', 'b']);
+});
+
+test('saves and cards at one place stand in the order of their own steps', () => {
+  const steps = [step('4', 1), remember('5', 1), { ...step('6', 1), name: 'Agent' }];
+  const under = [
+    step('7', 1, '6'),
+    remember('8', 1, { parentToolCallId: '6' }),
+    remember('9', 1, { parentToolCallId: '6', status: 'running' }),
+    step('10', 1, '6'),
+  ];
+  const commands = [command('A', '4'), command('B', '7'), command('C', '10')];
+  const input = memories([save('31', '5'), save('32', '8')]);
+  const whole = ['a', '[A]', '{31}', '<6>', '[B]', '{32}', '{}', '[C]'];
+  expect(shown(reply('ab', [...steps, ...under], commands), input)).toEqual([...whole, 'b']);
+
+  // Each comes under what stood before it.
+  for (const [stepCount, commandCount, partCount] of [
+    [1, 2, 5],
+    [2, 2, 6],
+    [3, 2, 7],
+    [4, 3, 8],
+  ]) {
+    const toolCalls = [...steps, ...under.slice(0, stepCount)];
+    const message = reply('a', toolCalls, commands.slice(0, commandCount));
+    const known = [save('31', '5'), save('32', '8')].slice(0, stepCount);
+    expect(shown(message, memories(known))).toEqual(whole.slice(0, partCount));
+  }
+});
+
+test('saves without a step stand at the end of their reply, in the order they were made', () => {
+  const message = reply('ab', [remember('5', 1)], [command('A', '99')]);
+  const saves = [save('31', null), save('32', '5'), save('33', null), save('34', null, '9')];
+  const input = memories(saves);
+  expect(shown(message, input)).toEqual(['a', '{32}', 'b', '[A]', '{31}', '{33}']);
+  const keys = replyParts(message, { ...NONE, ...input }).map(({ key }) => key);
+  expect(new Set(keys).size).toBe(keys.length);
+});
+
+test('no save is lost whose step the page does not have, or that shares its step', () => {
+  const message = reply('ab', [remember('5', 1)]);
+  const saves = [save('31', '98'), save('32', '5'), save('33', '5')];
+  expect(shown(message, memories(saves))).toEqual(['a', '{32}', 'b', '{31}', '{33}']);
 });

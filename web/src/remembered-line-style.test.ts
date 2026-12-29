@@ -1,0 +1,103 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+
+// jsdom has no layout, so these read the stylesheet itself.
+function readStylesheet(name: string): string {
+  return readFileSync(join(import.meta.dirname, name), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ');
+}
+
+const stylesheet = readStylesheet('remembered-line.css');
+
+// What the first rule written with exactly this selector declares.
+function declared(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[{}]) *${escaped} \\{([^}]*)\\}`).exec(stylesheet)?.[1] ?? '';
+}
+
+const ROOM = 'var(--remembered-line-room)';
+
+test('it is at least 44 px high, and Undo drops under the words where both do not fit', () => {
+  const line = declared('.remembered-line');
+  expect(line).toContain('display: flex;');
+  expect(line).toContain('flex-wrap: wrap;');
+  expect(line).toContain('align-items: flex-start;');
+  expect(line).toContain('column-gap: var(--space-12);');
+  expect(line).toContain('min-height: 44px;');
+  expect(line).toContain('--remembered-line-room: max(var(--space-8), (44px - 1.5rem) / 2);');
+  expect(line).not.toMatch(/background|border/);
+  const words = declared('.remembered-line-words');
+  expect(words).toContain('flex: 1 1 12rem;');
+  // Else a column narrower than that would scroll sideways.
+  expect(words).toContain('min-width: 0;');
+});
+
+test('Undo is at least 44 by 44, at the right, level with the first line of the words', () => {
+  expect(declared('.remembered-line-words')).toContain(`padding: ${ROOM} 0;`);
+  const undo = declared('.remembered-line-undo');
+  expect(undo).toContain(`padding: ${ROOM} var(--space-8);`);
+  expect(undo).toContain('min-width: 44px;');
+  expect(undo).toContain('min-height: 44px;');
+  // Its fill stands outside the column, so that its word ends where Show ends.
+  expect(undo).toContain(`margin: 0 calc(-1 * var(--space-8)) calc(-1 * ${ROOM}) auto;`);
+  expect(undo).toContain('color: var(--color-link);');
+  expect(undo).toContain('font-weight: 500;');
+  expect(undo).toContain('background: transparent;');
+  expect(declared('.remembered-line-undo:hover')).toBe(' background: var(--color-selected); ');
+  expect(declared('.remembered-line-undo:active')).toBe(' background: var(--color-line); ');
+});
+
+// The room under the last row is the line's own. Undo reaches into it, and under the words into theirs.
+test('an Undo under the words stands nearer to them than to the next line', () => {
+  expect(declared('.remembered-line')).toContain(`padding-bottom: ${ROOM};`);
+  expect(declared('.remembered-line-words')).toContain(`margin-bottom: calc(-1 * ${ROOM});`);
+});
+
+test('the ring of the words has round corners, as that of Undo', () => {
+  expect(declared('.remembered-line-words')).toContain('border-radius: var(--radius-8);');
+});
+
+test('each sentence is clipped by itself, and nothing with a focus ring is', () => {
+  const sentence = declared('.remembered-line-sentence');
+  expect(sentence).toContain('overflow: clip;');
+  expect(sentence).toContain('clip-path: inset(0);');
+  expect(sentence).toContain('overflow-wrap: anywhere;');
+  expect(stylesheet.match(/overflow: |clip-path/g)).toHaveLength(2);
+});
+
+test('a label lies over the marks of a memory in the row under it', () => {
+  const label = declared('.remembered-line-label');
+  expect(label).toContain('position: relative;');
+  expect(label).toContain('background: var(--color-page);');
+});
+
+test('the words are quiet but for what counts now', () => {
+  expect(declared('.remembered-line-words')).toContain('color: var(--color-text-muted);');
+  expect(declared('.remembered-line-in-text-color')).toBe(' color: var(--color-text); ');
+  expect(declared('.remembered-line-bold')).toBe(' font-weight: 700; ');
+  expect(stylesheet).not.toContain('--color-danger');
+  expect(stylesheet).toContain(
+    '.remembered-line-sentence + .remembered-line-sentence, .remembered-line-sentence + .remembered-line-list, .remembered-line-list + .remembered-line-sentence, .remembered-line-list > li + li { margin-top: var(--space-4); }',
+  );
+});
+
+test('its distances: lines touch, 4 px to a text, 12 px to a heading, 24 px to a card', () => {
+  expect(declared('.remembered-line')).toContain('margin: var(--space-4) 0;');
+  expect(declared('.remembered-line:has(+ .remembered-line)')).toBe(' margin-bottom: 0; ');
+  expect(declared('.remembered-line + .remembered-line')).toBe(' margin-top: 0; ');
+  expect(declared('.reply-card + .remembered-line')).toBe(' margin-top: var(--space-24); ');
+  const heading = '.remembered-line + .reply-markdown > :is(h3, h4, h5, h6):first-child';
+  expect(declared(heading)).toBe(' margin-top: var(--space-12); ');
+});
+
+test('movement: it fades over `feedback`, which reduced motion makes none, and never slides', () => {
+  const fade = 'animation: remembered-line-fade var(--motion-feedback);';
+  expect(declared('.remembered-line-said')).toContain(fade);
+  expect(declared('.remembered-line-undo')).toContain(fade);
+  expect(stylesheet).toContain('@keyframes remembered-line-fade { from { opacity: 0; } }');
+  expect(stylesheet).not.toMatch(/transform|translate|line-through/);
+  const [, reduced = ''] = readStylesheet('tokens.css').split('(prefers-reduced-motion: reduce)');
+  expect(reduced).toContain('--motion-feedback: 0ms linear;');
+});

@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { StrictMode } from 'react';
+import { type ComponentProps, StrictMode } from 'react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
-import type { Command, ShownMessage, ToolCall } from './types.ts';
+import type { Command, MemorySave, ShownMessage, ToolCall } from './types.ts';
 
 const markdown = vi.hoisted(() => ({ parsed: [] as string[] }));
 
@@ -14,6 +14,15 @@ vi.mock('react-markdown', async (importOriginal) => {
     return original.default(props);
   }
   return { ...original, default: CountedMarkdown };
+});
+
+const { withCodes } = vi.hoisted(() => ({ withCodes: vi.fn<(text: string) => string>() }));
+
+// Tells which texts are drawn, and draws them all the same.
+vi.mock('./shown-characters.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./shown-characters.ts')>();
+  withCodes.mockImplementation(original.withCodes);
+  return { ...original, withCodes };
 });
 
 const decide = vi.fn<ReplyChat['decide']>();
@@ -949,4 +958,115 @@ test('the last reply tells of a command that did not load', () => {
   expect(retryCommandRead).toHaveBeenCalledTimes(1);
   // The button goes with its press.
   expect(document.activeElement?.className).toBe('message-list');
+});
+
+function rememberStep(id: string, textPosition: number, status = 'done'): ToolCall {
+  return { ...step(id, textPosition, status), name: 'mcp__memory__remember' };
+}
+
+function save(id: string, toolCallId: string | null, text: string): MemorySave {
+  return {
+    id,
+    replyId: '2',
+    toolCallId,
+    memoryId: `1${id}`,
+    text,
+    isRepeat: false,
+    leftOut: [],
+    replaced: [],
+    tookOverPin: false,
+    state: 'current',
+    replacedByText: null,
+    canUndo: true,
+    isPinned: false,
+    isPinSuggested: false,
+  };
+}
+
+const onUndo = vi.fn<(save: MemorySave) => void>();
+
+type Memories = NonNullable<ComponentProps<typeof Reply>['memories']>;
+
+/** One reply of a chat whose saves are read. */
+function replyWithMemories(message: ShownMessage, memories: Partial<Memories>) {
+  const given = { saves: [], unreadStepIds: new Set<string>(), onUndo, ...memories };
+  return (
+    <div className="message-list" tabIndex={-1}>
+      <article>
+        <Reply
+          message={message}
+          chat={chatWith([message])}
+          explanations={explanations}
+          memories={given}
+          onNewChat={() => {}}
+        />
+      </article>
+    </div>
+  );
+}
+
+test('without saves a remember step is drawn as a step line', () => {
+  render(page([reply('First.', { toolCalls: [rememberStep('4', 6)] })]));
+  expect(shownParts()).toEqual(['First.', 'Used memory: remember']);
+});
+
+test('a save has a line of its own at the place of its step', () => {
+  const toolCalls = [step('3', 6), rememberStep('4', 6), step('5', 6)];
+  const message = reply('First.Then.', { toolCalls });
+  const saves = [save('31', '4', 'Drinks tea without milk')];
+  render(replyWithMemories(message, { saves }));
+  expect(shownParts()).toEqual([
+    'First.',
+    'A command failed',
+    'Remembered: Drinks tea without milkUndo',
+    'A command failed',
+    'Then.',
+  ]);
+  wait(400);
+  fireEvent.click(button('Undo Drinks tea without milk'));
+  expect(onUndo.mock.calls).toEqual([[saves[0]]]);
+});
+
+test('the line stands from the start of the step, and the working line under it', () => {
+  const message = running('First.', [rememberStep('4', 6, 'running')]);
+  const { rerender } = render(replyWithMemories(message, {}));
+  expect(shownParts()).toEqual(['First.', 'Saving a memory', 'Working']);
+  const line = document.querySelector('.remembered-line');
+
+  const finished = running('First.', [rememberStep('4', 6)]);
+  rerender(replyWithMemories(finished, { unreadStepIds: new Set(['4']) }));
+  expect(shownParts()).toEqual(['First.', 'Saving a memory', 'Working']);
+  rerender(replyWithMemories(finished, { saves: [save('31', '4', 'Speaks Welsh')] }));
+  expect(shownParts()).toEqual(['First.', 'Remembered: Speaks WelshUndo', 'Working']);
+  expect(document.querySelector('.remembered-line')).toBe(line);
+});
+
+test('the working line stands also under a save without a step', () => {
+  const saves = [save('31', null, 'Speaks Welsh')];
+  const { rerender } = render(replyWithMemories(running('First.', []), { saves }));
+  expect(shownParts()).toEqual(['First.', 'Remembered: Speaks WelshUndo', 'Working']);
+  rerender(replyWithMemories(reply('First.'), { saves }));
+  expect(shownParts()).toEqual(['First.', 'Remembered: Speaks WelshUndo']);
+});
+
+test('a focused line that gives way to a step line leaves the focus in the list', () => {
+  const message = reply('First.', { toolCalls: [rememberStep('4', 6)] });
+  const { rerender } = render(replyWithMemories(message, { unreadStepIds: new Set(['4']) }));
+  document.querySelector<HTMLElement>('.remembered-line-words')?.focus();
+  rerender(replyWithMemories(message, {}));
+  expect(shownParts()).toEqual(['First.', 'Used memory: remember']);
+  expect(document.activeElement?.className).toBe('message-list');
+});
+
+test('a new read of one save draws its line, and not that of another', () => {
+  const toolCalls = [rememberStep('4', 6), rememberStep('5', 6)];
+  const message = reply('First.', { toolCalls });
+  const tea = save('31', '4', 'Drinks tea without milk');
+  const welsh = save('32', '5', 'Speaks Welsh');
+  const { rerender } = render(replyWithMemories(message, { saves: [tea, welsh] }));
+  withCodes.mockClear();
+  const undone: MemorySave = { ...welsh, state: 'undone', canUndo: false };
+  rerender(replyWithMemories(message, { saves: [tea, undone] }));
+  expect(shownParts().at(-1)).toBe('Undone: Speaks Welsh');
+  expect(withCodes.mock.calls).toEqual([['Speaks Welsh']]);
 });

@@ -6,18 +6,25 @@ import { cardKind, waitingCommands } from './command-card-state.ts';
 import { DecidedCommand } from './decided-command.tsx';
 import { Marker } from './marker.tsx';
 import { ReplyStatus } from './messages.tsx';
+import { RememberedLine } from './remembered-line.tsx';
 import {
   type FormattingWork,
   formattingWork,
   mostParsingWork,
   ReplyMarkdown,
 } from './reply-markdown.tsx';
-import { findToolCall, linesUnderSteps, type ReplyPart, replyParts } from './reply-parts.ts';
+import {
+  findToolCall,
+  linesUnderSteps,
+  type ReadMemories,
+  type ReplyPart,
+  replyParts,
+} from './reply-parts.ts';
 import { type Explanations, hasExplanation } from './step-details.tsx';
 import { StepLine } from './step-line.tsx';
 import type { StepLine as StepLineOfRun } from './step-lines.ts';
 import { compactionSentence } from './step-words.ts';
-import type { Command, Decision, ShownMessage, ToolCall } from './types.ts';
+import type { Command, Decision, MemorySave, ShownMessage, ToolCall } from './types.ts';
 import type { useChat } from './use-chat.ts';
 import './reply.css';
 
@@ -48,12 +55,16 @@ type ReplyProps = {
   chat: ReplyChat;
   // Without them no step has an explanation.
   explanations?: StepExplaining;
+  // Without them a memory that was saved is a step line. An unchanged save that stays the same
+  // object is not drawn again, as long as `onUndo` stays the same too.
+  memories?: ReadMemories & { onUndo?(save: MemorySave): void };
   onNewChat(): void;
   // For a failed reply whose message can be put in the box again.
   onEditAgain?(): void;
 };
 
-export function Reply({ message, chat, explanations, onNewChat, onEditAgain }: ReplyProps) {
+export function Reply(props: ReplyProps) {
+  const { message, chat, explanations, memories, onNewChat, onEditAgain } = props;
   const { text, status } = message;
   const { connectionLost } = chat;
   // The only place where the page asks for the explanation of a step by itself, which can be paid.
@@ -62,7 +73,7 @@ export function Reply({ message, chat, explanations, onNewChat, onEditAgain }: R
   });
   const allowedStepIds = stepsOfCommands(chat.messages, 'used');
   const alwaysAllowedStepIds = stepsOfCommands(chat.messages, 'always_allowed');
-  const partsInput = { allowedStepIds, runEnds: opened.runEnds };
+  const partsInput = { allowedStepIds, runEnds: opened.runEnds, memories };
   const parts = replyParts(message, partsInput);
   const linesUnder = linesUnderSteps(message, partsInput);
   const lines = parts.flatMap((part) => (part.kind === 'steps' ? part.lines : []));
@@ -72,12 +83,14 @@ export function Reply({ message, chat, explanations, onNewChat, onEditAgain }: R
   const plainKeys = usePlainParts(textParts);
   const stepsUnder = stepsByParent(linesUnder);
   const endsWithStepLine = parts.at(-1)?.kind === 'steps';
+  const endsWithMemory = parts.at(-1)?.kind === 'memory';
   const { hasWords, tellShown } = useHasWords(parts, lastText?.key);
   const isRunning = status === 'running';
   const isCutShort = isRunning && (connectionLost || chat.phase === 'stopping');
   // Only a reply that ends by itself lets its last words flow.
   const endsAtOnce = isCutShort || (!isRunning && status !== 'done');
   const isEnding = useIsEnding(status === 'done' && !hasWords && readLength < text.length);
+  const awaitsFirstWord = !hasWords && !endsWithStepLine && (isRunning || isEnding);
   const isLastOfChat = chat.messages.at(-1)?.id === message.id;
 
   function drawRun(run: StepLineOfRun[]) {
@@ -130,6 +143,16 @@ export function Reply({ message, chat, explanations, onNewChat, onEditAgain }: R
         if (part.kind === 'marker') {
           return <Marker key={part.key} sentence={compactionSentence(part.step)} />;
         }
+        if (part.kind === 'memory') {
+          return (
+            <RememberedLine
+              key={part.key}
+              ref={passFocusToList}
+              save={part.save}
+              onUndo={memories?.onUndo}
+            />
+          );
+        }
         const isPlain = plainKeys.has(part.key);
         // Text that something follows is whole at once, so no word comes above a card or a line.
         if (index < parts.length - 1) {
@@ -149,7 +172,8 @@ export function Reply({ message, chat, explanations, onNewChat, onEditAgain }: R
       })}
       <ReplyStatus
         message={message}
-        awaitsFirstWord={!hasWords && !endsWithStepLine && (isRunning || isEnding)}
+        // Under a remembered line, as under a card, only the working line says that the reply runs.
+        awaitsFirstWord={awaitsFirstWord || (isRunning && endsWithMemory)}
         endsWithStepLine={endsWithStepLine}
         isStepOpen={(stepId) => isStepOpen(lines, stepId)}
         connectionLost={connectionLost}
