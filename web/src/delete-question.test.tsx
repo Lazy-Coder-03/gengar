@@ -7,6 +7,8 @@ type QuestionProps = ComponentProps<typeof DeleteQuestion>;
 
 const onDelete = vi.fn();
 const onKeep = vi.fn();
+const onReadAgain = vi.fn();
+const scrollIntoView = vi.fn();
 
 // The dialog remembers its last change from one test to the next. A browser's clock never goes back,
 // so each test starts later than any one before it ended.
@@ -21,6 +23,7 @@ beforeEach(() => {
   testCount += 1;
   vi.advanceTimersByTime(testCount * LONGER_THAN_A_TEST);
   deleteTop = 500;
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
   HTMLDialogElement.prototype.showModal = function show() {
     this.open = true;
     this.querySelector('button')?.focus();
@@ -42,6 +45,7 @@ beforeEach(() => {
 afterEach(() => {
   // Taking the question out of the page is a change too, so it belongs on the test's clock.
   cleanup();
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   vi.useRealTimers();
   vi.resetAllMocks();
   vi.restoreAllMocks();
@@ -66,6 +70,8 @@ function Page({ hasOpener = true, ...props }: PageProps) {
         extraSentences={[]}
         phase="asking"
         keepWord="Keep"
+        memories="read"
+        onReadAgain={onReadAgain}
         focusAfterClose={() => screen.queryByRole('textbox', { name: 'Field' })}
         onDelete={onDelete}
         onKeep={() => {
@@ -356,6 +362,55 @@ test.each(['Keep', 'Delete'])('the scroll keys scroll the list from %s', (name) 
   }
   expect(question().open).toBe(true);
   expect(onDelete).not.toHaveBeenCalled();
+});
+
+test('a page key on a Keep takes the focus to the first whole row in sight', () => {
+  const rows = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((row) => (
+    <li key={row}>
+      <button type="button" className="chat-memories-keep">
+        Row {row}
+      </button>
+    </li>
+  ));
+  openReady({ children: <ul>{rows}</ul> });
+  const middle = layOutMiddle(900);
+  let listTop = 0;
+  // A Keep each 100 px, 30 px under the top of its row, in a view of 300 px, whose first 40 lie
+  // under the number.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this === middle) return new DOMRect(0, 0, 300, 300);
+    const row = Number(this.textContent?.match(/\d/)?.[0]);
+    const top = listTop + row * 100 - middle.scrollTop;
+    return this.matches('li') ? new DOMRect(0, top - 30, 300, 130) : new DOMRect(0, top, 72, 44);
+  });
+  scrollIntoView.mockClear();
+  button('Row 0').focus();
+  for (const [key, focused] of [
+    ['ArrowDown', 'Row 0'],
+    ['PageDown', 'Row 4'], // 260 px on, where row 3 is cut off
+    ['End', 'Row 7'],
+    ['PageUp', 'Row 5'],
+    ['Home', 'Row 1'],
+  ] as const) {
+    fireEvent.keyDown(document.activeElement as Element, { key });
+    expect(document.activeElement, key).toBe(button(focused));
+  }
+  // With no row in sight, the next one below is scrolled to, and one above never takes the focus.
+  button('Row 5').focus();
+  listTop = -1600;
+  fireEvent.keyDown(button('Row 5'), { key: 'End' });
+  expect(document.activeElement).toBe(button('Row 5'));
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  listTop = 500;
+  fireEvent.keyDown(button('Row 5'), { key: 'Home' });
+  expect(document.activeElement).toBe(button('Row 0'));
+  expect(scrollIntoView.mock.contexts).toEqual([button('Row 0')]);
+  // From the foot the list scrolls and the focus stays.
+  button('Keep').focus();
+  fireEvent.keyDown(button('Keep'), { key: 'PageDown' });
+  expect(document.activeElement).toBe(button('Keep'));
 });
 
 test('other keys and keys with a modifier scroll nothing', () => {
@@ -671,4 +726,124 @@ test('a failure is brought into view from its start, and the focus stays', () =>
     rerender(<Page phase="deleting" />);
     expect(question().scrollTop).toBe(50);
   }
+});
+
+const LOOKING = 'Looking for the memories of this chat';
+const NOT_LOADED = 'The memories of this chat did not load, so it cannot be deleted yet.';
+
+function statusWords() {
+  return within(question()).getByRole('status').textContent;
+}
+
+function greyBlocks() {
+  return question().querySelectorAll('.skeleton');
+}
+
+test('while the memories are read Delete cannot be pressed, and words say so after 300 ms', () => {
+  const { rerender } = openQuestion({ memories: 'reading' });
+  pass(299);
+  expect(greyBlocks()).toHaveLength(0);
+  expect(statusWords()).toBe('');
+  pass(1);
+  expect(greyBlocks()).toHaveLength(2);
+  // Beside the sentences it scrolls over a foot that stands still.
+  const block = question().querySelector('.delete-question-top + .delete-question-memories');
+  expect(scrollIntoView.mock.contexts.at(-1)).toBe(block);
+  expect(question().querySelector('.delete-question-looking')?.textContent).toBe(LOOKING);
+  expect(statusWords()).toBe(LOOKING);
+  expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'end' });
+  middlePart().scrollTop = 90;
+
+  pass(5000);
+  const deleteButton = button('Delete');
+  expect(deleteButton.getAttribute('aria-disabled')).toBe('true');
+  tap(deleteButton);
+  pressKey(deleteButton, 'Enter');
+  expect(onDelete).not.toHaveBeenCalled();
+
+  // Its 800 ms start when the list stands.
+  rerender(<Page memories="read" listWords="2 memories go. You can keep each of them" />);
+  expect(greyBlocks()).toHaveLength(0);
+  expect(statusWords()).toBe('2 memories go. You can keep each of them');
+  expect(scrollIntoView.mock.contexts.at(-1)).toBe(button('Keep').parentElement);
+  expect(middlePart().scrollTop).toBe(0);
+  pass(799);
+  tap(button('Delete'));
+  expect(onDelete).not.toHaveBeenCalled();
+  pass(800);
+  tap(button('Delete'));
+  expect(onDelete).toHaveBeenCalledTimes(1);
+});
+
+test('a closed question looks for nothing', () => {
+  render(<Page memories="reading" />);
+  pass(1000);
+  expect(greyBlocks()).toHaveLength(0);
+});
+
+test('memories that did not load leave Try again in place of Delete', () => {
+  const { rerender } = openQuestion({ memories: 'reading' });
+  pass(400);
+  rerender(<Page memories="not-loaded" />);
+  expect(within(question()).getByRole('alert').textContent).toBe(NOT_LOADED);
+  expect(statusWords()).toBe('');
+  const shown = question().querySelector('.delete-question-memories .delete-question-warning');
+  expect(shown?.textContent).toBe(NOT_LOADED);
+  expect(shown?.querySelector('svg')).not.toBeNull();
+  // The alert says it, so it is not there twice.
+  expect(shown?.getAttribute('aria-hidden')).toBe('true');
+
+  pass(5000);
+  tap(button('Delete'));
+  expect(onDelete).not.toHaveBeenCalled();
+  button('Try again').focus();
+  tap(button('Try again'));
+  expect(onReadAgain).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(button('Keep'));
+});
+
+test('an Enter held on Try again does not go on to Keep', () => {
+  openQuestion({ memories: 'not-loaded' });
+  pass(800);
+  holdKey(button('Try again'), 'Enter');
+  expect(document.activeElement).toBe(button('Keep'));
+  holdKey(button('Keep'), 'Enter', { repeat: true });
+  expect(onKeep).not.toHaveBeenCalled();
+});
+
+test('for a moment after the list changed nothing in the question counts', () => {
+  const { rerender } = openReady();
+  const failure = { phase: 'failed', failureSentence: 'Not deleted: changed.' } as const;
+  rerender(<Page {...failure} failureNumber="2 memories go, 1 kept." isPaused />);
+  expect(within(question()).getByRole('alert').textContent).toBe(
+    'Not deleted: changed.2 memories go, 1 kept.',
+  );
+  expect(button('Keep').getAttribute('aria-disabled')).toBe('true');
+  tap(button('Keep'));
+  fireEvent.click(question(), { clientX: -9, clientY: -9 });
+  askToClose();
+  expect(onKeep).not.toHaveBeenCalled();
+
+  fireEvent.pointerDown(button('Keep'));
+  rerender(<Page {...failure} />);
+  fireEvent.click(button('Keep'), { detail: 1 });
+  expect(onKeep).not.toHaveBeenCalled();
+  tap(button('Keep'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
+});
+
+test('a question the browser closes in that moment comes back with its choices', () => {
+  const { rerender } = openReady();
+  const changed = { phase: 'failed', children: <p>Kept</p> } as const;
+  rerender(<Page {...changed} isPaused />);
+  // As Chrome does after repeated Escapes, whatever the page says.
+  act(() => question().close());
+  pass(0);
+  expect(question().open).toBe(true);
+  expect(question().textContent).toContain('Kept');
+  expect(onKeep).not.toHaveBeenCalled();
+  rerender(<Page {...changed} />);
+  pass(400);
+  fireEvent.click(button('Keep'));
+  expect(onKeep).toHaveBeenCalledTimes(1);
 });

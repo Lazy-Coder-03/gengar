@@ -59,6 +59,8 @@ test('with children no room is kept for a failure, which takes 30 % of the page 
   expect(failure).toContain('max-height: calc(0.3 * var(--app-height, 100dvh));');
   expect(failure).toContain('overflow-y: auto;');
   expect(declared(`${WITH_CHILDREN} .delete-question-failure:empty`)).toContain('margin-top: 0;');
+  // Words for a screen reader alone bring no scrollbar.
+  expect(declared('.delete-question-failure > .visually-hidden')).toContain('top: 0;');
 });
 
 test('the name and the start stay in sight where the question scrolls, and take half the screen at most', () => {
@@ -155,4 +157,21 @@ test('a failure fades in, whose end tells Delete that a long one moved it', () =
 
 test('a sentence that is over is neither seen nor read out', () => {
   expect(declared('.delete-question-extra[data-over="true"]')).toBe(' visibility: hidden; ');
+});
+
+test('the end of an unseen movement tells Delete that the list moved it', () => {
+  expect(declared('.delete-question-buttons[data-memories="read"]')).toContain(
+    'animation: delete-question-buttons-placed 1ms;',
+  );
+  expect(stylesheet).toContain('@keyframes delete-question-buttons-placed {');
+});
+
+test('the unseen words of a failure scroll with it, and not the whole question', () => {
+  expect(declared('.delete-question-failure')).toContain('position: relative;');
+});
+
+test('while there is no list the foot stands still without its line', () => {
+  const withoutList =
+    '.delete-question:has(.delete-question-top + .delete-question-memories) .delete-question-bottom';
+  expect(declared(withoutList)).toContain('border-top-color: transparent;');
 });

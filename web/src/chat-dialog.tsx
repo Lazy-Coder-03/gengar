@@ -123,6 +123,8 @@ type ChatDialogProps = {
   role?: 'alertdialog';
   describedBy?: string;
   canClose?: boolean;
+  // False where a press beside it would lose what was chosen in it.
+  closesBeside?: boolean;
   // Where the focus goes when what had it before is gone.
   focusAfterClose?: () => HTMLElement | null;
   className: string;
@@ -133,7 +135,7 @@ type ChatDialogProps = {
 // A modal dialog about one chat. For a moment after it opens or closes no press counts, in it or
 // behind it.
 export function ChatDialog(props: ChatDialogProps) {
-  const { open, canClose = true, onClose } = props;
+  const { open, canClose = true, closesBeside = true, onClose } = props;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const focusedBefore = useRef<Element>(null);
   // The text of a field that had the focus, and where the caret stood. Chrome forgets the place
@@ -181,7 +183,7 @@ export function ChatDialog(props: ChatDialogProps) {
 
   function closeByScrim(event: MouseEvent<HTMLDialogElement>) {
     const dialog = event.currentTarget;
-    if (!canClose || event.target !== dialog) return;
+    if (!canClose || !closesBeside || event.target !== dialog) return;
     // The scrim belongs to the dialog, and so do its border and padding, which close nothing.
     const { left, right, top, bottom } = dialog.getBoundingClientRect();
     const isBeside = event.clientX < left || event.clientX >= right;

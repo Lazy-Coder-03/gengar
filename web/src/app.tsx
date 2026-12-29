@@ -22,6 +22,7 @@ import {
 import { useChatAddress } from './chat-address.ts';
 import type { ChatFigures } from './chat-figures.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
+import { ChatMemories } from './chat-memories.tsx';
 import { ChatMenu, ChatMenuButton, focusTargetWithoutButton } from './chat-menu.tsx';
 import { chatName, firstWordsOf, madeName, nameKey, ownName } from './chat-name.ts';
 import { ChosenFiles } from './chosen-files.tsx';
@@ -120,7 +121,7 @@ type AskedInMenu = Pick<ChatMenuState, 'ownName' | 'madeName' | 'tellDeleted'> &
 };
 
 // A chat that was deleted here, and whether Delete showed the focus ring when it was pressed.
-type DeletedChat = { chatId: string; showedRing: boolean };
+type DeletedChat = { chatId: string; keptCount: number; showedRing: boolean };
 
 // The question before another model reads a long chat again. It stands as it was asked.
 type AskedChange = {
@@ -283,6 +284,9 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     onLoginEnded: login.handleEnded,
   });
   const { askedChatId } = deletion;
+  const { askedMemories, memoriesState } = deletion;
+  const shownDeletionPhase =
+    login.isReloading && deletion.phase === 'failed' ? 'deleting' : deletion.phase;
   // This and the sentences stay after the question has closed, as the menu does.
   const [asked, setAsked] = useState<AskedInMenu>();
   const isAskedChatOpen = askedChatId !== undefined && askedChatId === chatId;
@@ -380,14 +384,15 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
 
   const finishDelete = useEffectEvent((deleted: DeletedChat) => {
     chat.dropDeletedChat(deleted.chatId);
+    const words = deletedWords(deleted.keptCount);
     // The list that it was asked in tells, unless that is out of sight by now.
     const isDrawerAsBefore = asked?.wasDrawerOpen === isDrawerOpen;
     const isListInSight = isDrawerOpen || window.matchMedia(WIDE).matches;
     if (asked?.tellDeleted && isDrawerAsBefore && isListInSight) {
-      asked.tellDeleted(deleted.showedRing);
+      asked.tellDeleted(words, deleted.showedRing);
       return;
     }
-    say(DELETED_HERE);
+    say(words);
     focusAfterDelete(deleted.showedRing);
   });
   // Once the question has closed: the page behind it takes no focus and is not heard.
@@ -501,6 +506,8 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     say('');
     setDeletedChat(undefined);
     const listed = [...list.chats, ...list.archivedChats].find(({ id }) => id === menuChat.id);
+    // The chat may turn out to be gone before the question's own Delete is pressed.
+    deleteShowedRingRef.current = document.querySelector('.chat-menu :focus-visible') !== null;
     whatElseGoes.startAnew(listed?.hasRunningReply === true, unsentIn(menuChat.id));
     deletion.ask(menuChat.id);
     // A reply in a chat that is not open can have begun or ended since the list was read.
@@ -521,8 +528,13 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     deletion.confirm();
   }
 
+  function readMemoriesAgain() {
+    hideNotice();
+    deletion.readAgain();
+  }
+
   /** The owner may be at another chat by now, and stays there. */
-  function leaveDeletedChat(deletedChatId: string) {
+  function leaveDeletedChat(deletedChatId: string, keptCount: number) {
     list.markDeleted(deletedChatId);
     pageMoves.forget(deletedChatId);
     // Before the address changes, so that nothing finds them any more.
@@ -530,7 +542,8 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     drafts.forgetMadeChat(deletedChatId);
     modelChoice.forget(deletedChatId);
     if (deletedChatId === chatId) replaceWithNewChat();
-    setDeletedChat({ chatId: deletedChatId, showedRing: deleteShowedRingRef.current });
+    const showedRing = deleteShowedRingRef.current;
+    setDeletedChat({ chatId: deletedChatId, keptCount, showedRing });
   }
 
   function moveFromList(id: string, act: Act) {
@@ -980,15 +993,33 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
         madeName={asked?.madeName}
         startSentence={asked?.startSentence}
         extraSentences={whatElseGoes.sentences}
-        // The page is about to load anew, so it does not say that the delete failed.
-        phase={login.isReloading && deletion.phase === 'failed' ? 'deleting' : deletion.phase}
+        // The page is about to load anew, so it does not say that the delete or the read failed.
+        phase={shownDeletionPhase}
         failureSentence={deletion.failureSentence}
+        failureNumber={deletion.failureNumber}
+        memories={login.isReloading && memoriesState === 'not-loaded' ? 'reading' : memoriesState}
+        listWords={deletion.listWords}
+        isPaused={deletion.isPaused}
+        isGone={deletion.isGone}
+        closesBeside={deletion.isGone || !askedMemories?.keptIds.size}
         keepWord={deletion.keepWord}
         // After a delete `finishDelete` moves the focus, and knows whether to show the ring.
         focusAfterClose={() => (deletedChat ? null : focusTargetWithoutButton())}
         onDelete={confirmDelete}
         onKeep={deletion.keep}
-      />
+        onReadAgain={readMemoriesAgain}
+      >
+        {askedMemories && (
+          <ChatMemories
+            lists={askedMemories.lists}
+            keptIds={askedMemories.keptIds}
+            newIds={askedMemories.newIds}
+            canPress={shownDeletionPhase !== 'deleting' && deletion.canChoose}
+            isGone={deletion.isGone}
+            onToggleKept={deletion.toggleKept}
+          />
+        )}
+      </DeleteQuestion>
       <ModelSheet
         open={isModelSheetOpen}
         choice={modelChoice.shown}
@@ -1378,6 +1409,11 @@ function useWhatElseGoes(
   const startAnew = (hasRunningReply: boolean, unsentThere: Unsent) =>
     setLast({ isReplyRunning: hasRunningReply, unsent: unsentThere });
   return { sentences, startAnew };
+}
+
+function deletedWords(keptCount: number): string {
+  if (keptCount === 0) return DELETED_HERE;
+  return `${DELETED_HERE}, ${keptCount} ${keptCount === 1 ? 'memory' : 'memories'} kept`;
 }
 
 function unsentOf(text: string, fileCount: number): Unsent {

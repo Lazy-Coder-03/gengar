@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { type ComponentProps, useState } from 'react';
-import { expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ChatMemories } from './chat-memories.tsx';
 import type { ChatMemory, ChatMemoryLists } from './types.ts';
 
@@ -38,6 +40,15 @@ const THREE = [
 
 const onToggleKept = vi.fn();
 
+// jsdom has none.
+beforeEach(() => {
+  HTMLElement.prototype.scrollIntoView = () => {};
+});
+
+afterEach(() => {
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+});
+
 type MemoriesProps = ComponentProps<typeof ChatMemories>;
 
 function show(lists: ChatMemoryLists, props: Partial<MemoriesProps> = {}) {
@@ -46,7 +57,7 @@ function show(lists: ChatMemoryLists, props: Partial<MemoriesProps> = {}) {
       lists={lists}
       keptIds={new Set()}
       newIds={new Set()}
-      isDeleting={false}
+      canPress={true}
       onToggleKept={onToggleKept}
       {...props}
     />,
@@ -70,8 +81,10 @@ test.each([
   [3, ['1', '3'], '1 memory goes, 2 kept'],
   [2, ['1', '2'], 'No memory goes, 2 kept'],
   [0, [], 'No memory goes'],
-])('of %i memories with %j kept the number says: %s', (count, kept, words) => {
-  show(listsOf(THREE.slice(0, count), [staying('9', 'Speaks Welsh')]), { keptIds: new Set(kept) });
+  [3, ['1', '3'], '2 memories you wanted to keep', true],
+])('of %i memories with %j kept the number says: %s', (count, kept, words, isGone = false) => {
+  const lists = listsOf(THREE.slice(0, count), [staying('9', 'Speaks Welsh')]);
+  show(lists, { keptIds: new Set(kept), isGone });
   expect(headings()[0]).toBe(words);
 });
 
@@ -146,6 +159,16 @@ test('an older version from another chat is told by its reason alone', () => {
   expect(wordsInRow('Lived by the sea')).toEqual(['Lived by the sea', OLDER_ELSEWHERE]);
 });
 
+test("the reason that takes the mark away is the server's own sentence", () => {
+  const source = readFileSync(
+    join(import.meta.dirname, '../../server/src/memory-delete.ts'),
+    'utf8',
+  );
+  const reason = /const OLDER_FROM_ANOTHER_CHAT = '([^']+)';/.exec(source)?.[1] ?? 'none there';
+  show(listsOf([], [staying('9', 'Lived by the sea', { isReplaced: true, reason })]));
+  expect(wordsInRow('Lived by the sea')).toEqual(['Lived by the sea', reason]);
+});
+
 test('Keep is a toggle that names its memory', () => {
   show(listsOf(THREE), { keptIds: new Set(['2']) });
   const keep = screen.getByRole('button', { name: 'Keep Is allergic to walnuts' });
@@ -165,9 +188,9 @@ test('the name of Keep is cut after 80 characters', () => {
   expect(names).toEqual([`Keep ${'x'.repeat(80)}`, `Keep ${'y'.repeat(80)}…`]);
 });
 
-test('while the chat is deleted no Keep can be pressed', () => {
+test('while no press counts no Keep can be pressed', () => {
   onToggleKept.mockClear();
-  show(listsOf(THREE), { isDeleting: true });
+  show(listsOf(THREE), { canPress: false });
   for (const button of screen.getAllByRole('button')) {
     expect(button.getAttribute('aria-disabled')).toBe('true');
     // A disabled one would lose the focus.
@@ -204,7 +227,7 @@ function Page({ lists }: { lists: ChatMemoryLists }) {
       lists={lists}
       keptIds={keptIds}
       newIds={newIds}
-      isDeleting={false}
+      canPress={true}
       onToggleKept={(id) => setKeptIds(new Set([...keptIds, id]))}
     />
   );
@@ -240,4 +263,69 @@ test('Keep draws one row', () => {
     expect(new Set(drawnIds)).toEqual(new Set([`go-${index}`]));
     expect(headings()[0]).toBe(words);
   }
+});
+
+type MemoriesView = ReturnType<typeof show>;
+
+function showAgain(view: MemoriesView, lists: ChatMemoryLists, props: Partial<MemoriesProps> = {}) {
+  const usual = { keptIds: new Set<string>(), newIds: new Set<string>(), canPress: true };
+  view.rerender(<ChatMemories lists={lists} {...usual} onToggleKept={onToggleKept} {...props} />);
+}
+
+test.each<[string, (keep: HTMLElement) => void, (keep: HTMLElement) => void]>([
+  [
+    'a finger',
+    (keep) => fireEvent.pointerDown(keep),
+    (keep) => fireEvent.click(keep, { detail: 1 }),
+  ],
+  ['a key', (keep) => fireEvent.keyDown(keep, { key: ' ' }), (keep) => fireEvent.click(keep)],
+  [
+    'a key that repeats',
+    (keep) => fireEvent.keyDown(keep, { key: ' ' }),
+    (keep) => {
+      fireEvent.keyDown(keep, { key: ' ', repeat: true });
+      fireEvent.click(keep);
+    },
+  ],
+])('a press on Keep that began while none counts is ignored: %s', (by, goDown, comeUp) => {
+  onToggleKept.mockClear();
+  const lists = listsOf(THREE);
+  const keptIds = new Set(['2']);
+  const view = show(lists, { keptIds, canPress: false });
+  const kept = screen.getByRole('button', { name: 'Kept Drinks tea without milk' });
+  goDown(kept);
+  // The delete failed, and presses count again.
+  showAgain(view, lists, { keptIds });
+  comeUp(kept);
+  expect(onToggleKept).not.toHaveBeenCalled();
+  // The next press is a whole one.
+  goDown(kept);
+  fireEvent.click(kept, { detail: by === 'a finger' ? 1 : 0 });
+  expect(onToggleKept.mock.calls).toEqual([['2']]);
+});
+
+test('a held Enter presses Keep once', () => {
+  show(listsOf(THREE));
+  const [keep] = screen.getAllByRole('button') as [HTMLElement];
+  expect(fireEvent.keyDown(keep, { key: 'Enter' })).toBe(true);
+  expect(fireEvent.keyDown(keep, { key: 'Enter', repeat: true })).toBe(false);
+});
+
+test('a changed list goes to its first new row, or to its start', () => {
+  const scrolledTo: [string | null, unknown][] = [];
+  HTMLElement.prototype.scrollIntoView = function note(options) {
+    scrolledTo.push([this.textContent, options]);
+  };
+  const atTheTop = { block: 'start' };
+  const view = show(listsOf(THREE));
+  showAgain(view, listsOf(THREE.slice(1)), {});
+  expect(scrolledTo).toEqual([[NOTE, atTheTop]]);
+
+  const changed = listsOf(THREE);
+  showAgain(view, changed, { newIds: new Set(['2', '3']) });
+  expect(scrolledTo).toHaveLength(2);
+  expect(scrolledTo[1]?.[0]).toContain('Drinks tea without milk');
+  // A press on Keep scrolls nothing.
+  showAgain(view, changed, { newIds: new Set(['2', '3']), keptIds: new Set(['1']) });
+  expect(scrolledTo).toHaveLength(2);
 });

@@ -159,7 +159,9 @@ function fakeApi() {
     removeAlwaysAllowedCommand: vi.fn<Api['removeAlwaysAllowedCommand']>(notAsked),
     readToolCall: vi.fn<Api['readToolCall']>(notAsked),
     explainToolCall: vi.fn<Api['explainToolCall']>(notAsked),
-    readChatMemories: vi.fn<Api['readChatMemories']>(notAsked),
+    readChatMemories: vi.fn<Api['readChatMemories']>(async () =>
+      ok({ deleted: [], staying: [], olderVersionsNote: '' }),
+    ),
     readMemorySaves: vi.fn<Api['readMemorySaves']>(notAsked),
     undoMemorySave: vi.fn<Api['undoMemorySave']>(notAsked),
     setMemoryPinned: vi.fn<Api['setMemoryPinned']>(notAsked),
@@ -737,7 +739,7 @@ test.each([
   expect(fromRow.queryByText(TEXT_GOES)).toBeNull();
   await press(fromRow.getByRole('button', { name: 'Delete' }));
   await waitForPresses();
-  expect(api.deleteChat).toHaveBeenCalledWith('1');
+  expect(api.deleteChat).toHaveBeenCalledWith('1', { deletedMemoryIds: [], keptMemoryIds: [] });
   if (!isThere) expect(upload(0).end).toHaveBeenCalled();
   expect(Object.keys(localStorage).filter((key) => /draft\.1$|filesNotThere/.test(key))).toEqual(
     [],

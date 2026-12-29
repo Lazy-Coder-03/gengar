@@ -137,12 +137,18 @@ function isDate(value: unknown): boolean {
 }
 
 /** One entry that is not as it should be fails the whole answer: a part of a list would mislead. */
+export function isChatMemoryLists(value: object): value is ChatMemoryLists {
+  const { deleted, staying, olderVersionsNote }: Unchecked<ChatMemoryLists> = value;
+  return (
+    isListOf(deleted, isChatMemory) &&
+    isListOf(staying, isStayingMemory) &&
+    isString(olderVersionsNote)
+  );
+}
+
 function chatMemoryLists(text: string): ChatMemoryLists {
   const lists = JSON.parse(text);
-  const { deleted, staying, olderVersionsNote } = lists;
-  if (!isListOf(deleted, isChatMemory)) throw new Error('The answer has no memories to delete');
-  if (!isListOf(staying, isStayingMemory)) throw new Error('The answer has no memories that stay');
-  if (typeof olderVersionsNote !== 'string') throw new Error('The answer has no note');
+  if (!isChatMemoryLists(lists)) throw new Error('The answer has no memory lists');
   return lists;
 }
 
