@@ -50,10 +50,10 @@ function count<Item>(items: Item[], nameOf: (item: Item) => string): Record<stri
 }
 
 describe('the long messages', () => {
-  test('are 40 and 30 for tuning, 20 and 15 held out', () => {
-    expect(TUNING_LONG_MESSAGES).toHaveLength(40);
+  test('are 60 and 45 for tuning, 20 and 15 held out', () => {
+    expect(TUNING_LONG_MESSAGES).toHaveLength(60);
     expect(HELD_OUT_LONG_MESSAGES).toHaveLength(20);
-    expect(TUNING_LONG_QUESTIONS).toHaveLength(30);
+    expect(TUNING_LONG_QUESTIONS).toHaveLength(45);
     expect(HELD_OUT_LONG_QUESTIONS).toHaveLength(15);
   });
 
@@ -66,9 +66,9 @@ describe('the long messages', () => {
 
   test('are often enough in Hindi or Bengali, in script and in Latin letters', () => {
     for (const [part, atLeast] of [
-      [TUNING_LONG_MESSAGES, 14],
+      [TUNING_LONG_MESSAGES, 21],
       [HELD_OUT_LONG_MESSAGES, 7],
-      [TUNING_LONG_QUESTIONS, 10],
+      [TUNING_LONG_QUESTIONS, 15],
       [HELD_OUT_LONG_QUESTIONS, 5],
     ] as [Message[], number][]) {
       const other = part.filter(({ language }) => language !== 'english');
@@ -112,14 +112,14 @@ describe('the long questions', () => {
       expect(partOf(key) === 'tuning' || answerKeys.has(key), key).toBe(true);
     }
     for (const { key } of HELD_OUT_LONG_QUESTIONS) expect(partOf(key), key).toBe('held-out');
-    expect(new Set(questions.map(({ key }) => key)).size).toBe(45);
+    expect(new Set(questions.map(({ key }) => key)).size).toBe(60);
   });
 
   test('are in each part two thirds as written, a fifth respelled, the rest without a shared word', () => {
     expect(count(TUNING_LONG_QUESTIONS, ({ form }) => form)).toEqual({
-      'as written': 20,
-      respelled: 6,
-      'no shared word': 4,
+      'as written': 30,
+      respelled: 9,
+      'no shared word': 6,
     });
     expect(count(HELD_OUT_LONG_QUESTIONS, ({ form }) => form)).toEqual({
       'as written': 10,

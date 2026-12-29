@@ -20,7 +20,7 @@ const inHindiOrBengali = (messages: Message[]) =>
   messages.filter(({ language }) => language !== 'english');
 
 test('the messages with an ordinary word are enough, and hold a subject of the year', () => {
-  expect(TUNING_SUBJECT_WORD_MESSAGES.length).toBeGreaterThanOrEqual(80);
+  expect(TUNING_SUBJECT_WORD_MESSAGES.length).toBeGreaterThanOrEqual(120);
   const held = TUNING_SUBJECT_WORD_MESSAGES.map(({ text }) =>
     areas.filter((area) => holds(text, area)),
   );
@@ -53,7 +53,7 @@ test('the names are enough, and each is a subject of the year', () => {
 
 test('both are often enough in Hindi or Bengali, in script and in Latin letters', () => {
   for (const [messages, atLeast] of [
-    [TUNING_SUBJECT_WORD_MESSAGES, 20],
+    [TUNING_SUBJECT_WORD_MESSAGES, 30],
     [TUNING_NAME_MESSAGES, 5],
   ] as const) {
     const others = inHindiOrBengali([...messages]);
