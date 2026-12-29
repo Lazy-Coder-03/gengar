@@ -24,7 +24,7 @@ Then the same command without `--dry-run`.
 | `/etc/gengar/settings.env` | yes |
 | `/opt/gengar`, the installed releases | yes |
 | `/etc/systemd/system/gengar.service`, on at boot | yes |
-| `/usr/local/share/gengar-meaning-model`, the files of the [meaning model](#the-meaning-model), about 135 MB for each revision | yes |
+| `/usr/local/share/gengar-meaning-model`, the files of the [meaning model](#the-meaning-model), about 58 MB for each revision | yes |
 | `/etc/systemd/system/gengar-meaning.socket`, on at boot, with its socket in `/run/gengar-meaning` | yes, with that folder |
 | `/etc/systemd/system/gengar-meaning.service`, which the first connection to the socket starts | yes |
 | the line `GENGAR_MEANING_SOCKET` in `/etc/gengar/settings.env`, which names the socket to `gengar` | yes |
@@ -101,7 +101,7 @@ A chat that began before the code helper was set up can use the code tools at on
 
 The [meaning model](../../meaning/README.md) is a process of its own that helps the server find memories that share no word with a message. `gengar` alone can connect to its socket. The first connection starts it, and after 600 seconds without a request it ends and gives its memory back. It runs without a network and can open no socket of its own, not even to another service of the machine. It runs as a user that systemd makes for each run, and with at most 1 GB of memory.
 
-`setup.sh` downloads the files of the model from huggingface.co as the owner of the checkout, at the first run and at each new revision in `meaning-model-files.txt`. Root checks the hash of every file before it installs them. During that the machine needs about 270 MB of free disk. When the download fails or a hash is wrong, `setup.sh` stops before it changes the release, the settings, the unit of `gengar` or the units of the model, so `gengar` runs on as before: without the model, or with the older revision.
+`setup.sh` downloads the files of the model from huggingface.co as the owner of the checkout, at the first run and at each new revision in `meaning-model-files.txt`. Root checks the hash of every file before it installs them. During that the machine needs about 120 MB of free disk. When the download fails or a hash is wrong, `setup.sh` stops before it changes the release, the settings, the unit of `gengar` or the units of the model, so `gengar` runs on as before: without the model, or with the older revision.
 
 Once the units use the new files, `setup.sh` deletes the folders of other revisions, and those that a killed run left unfinished, when they have not changed for a day. A younger one could belong to another run of `setup.sh`, so a later run deletes it. Going back to a commit with an older revision of the model therefore downloads its files again, and `setup.sh` stops when that fails.
 
@@ -143,7 +143,7 @@ A release takes about 520 MB, most of it the Agent SDK's program. Only what this
 - `gengar` can read a copy and not change it, and can read no login;
 - another user is refused at the socket, and a command of the agent reads no copy and reaches no socket;
 - no copy is left when a login file is gone, nor after the undo of the code helper alone;
-- `setup.sh` downloads the five files of the meaning model from huggingface.co, and each has its hash;
+- `setup.sh` downloads the four files of the meaning model from huggingface.co, and each has its hash;
 - the real model starts inside its unit at the first request of `gengar` and answers with 384 numbers, within its limits on memory and tasks, also for the longest request;
 - another user is refused at its socket, and a command of the agent gets no answer from it;
 - a program in the same unit reaches no name service, makes no pair of sockets and may use neither `io_uring`, nor the kernel's keyring, nor a system call outside the unit's list;

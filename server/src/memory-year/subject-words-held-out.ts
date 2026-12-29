@@ -1,113 +1,84 @@
 // Messages that need no memory, though each holds an ordinary word that is a subject of memories.
 // They are for measuring the lookup once and never for choosing its rules.
-import type { Message } from './questions.ts';
+import type { Language, Message } from './questions.ts';
+
+function say(language: Language, text: string): Message {
+  return { language, text };
+}
 
 export const HELD_OUT_SUBJECT_WORD_MESSAGES: Message[] = [
-  { language: 'english', text: 'Why does food go bad faster in humid weather?' },
-  {
-    language: 'english',
-    text: 'Rewrite this notice in a polite tone and keep it under fifty words: Residents must not leave food in the corridor, because stray animals tear open the bags, the smell spreads across every floor and the cleaning staff have to scrub the tiles twice.',
-  },
-  { language: 'hindi', text: 'food poisoning और stomach flu में क्या फर्क होता है?' },
-  { language: 'bengali', text: 'fridge chhara ranna kora food koto ghonta bhalo thake?' },
+  say('english', 'is honey the only food that never spoils?'),
+  say('english', 'what does food grade plastic mean'),
+  say('hindi', 'astronaut wala freeze dried food kaise banta hai?'),
+  say('bengali', 'food chain কাকে বলে, একটা উদাহরণ দাও'),
 
-  { language: 'english', text: 'Translate into Italian: Public health depends on clean water.' },
-  {
-    language: 'english',
-    text: 'Summarise the following paragraph in three bullet points for a school poster: Good public health begins with clean water, working drains and regular vaccination, while crowded housing and poor ventilation help infections spread from one family to another.',
-  },
-  {
-    language: 'hindi',
-    text: 'health insurance mein deductible aur copay ka matlab simple words mein samjhao',
-  },
-  {
-    language: 'bengali',
-    text: 'World health day নিয়ে স্কুলের দেয়াল পত্রিকার জন্য পাঁচ লাইনের একটা লেখা দাও',
-  },
+  say('english', 'what is a health bar in video games'),
+  say(
+    'english',
+    'Fill in a sample timetable for a school health week: vaccination talks on Monday, a skipping contest, posters about handwashing, a visiting nurse, fruit tasting, and a quiz that parents can also join on Friday.',
+  ),
+  say('hindi', '"health is wealth" पर चार लाइन की कविता लिखो'),
+  say('bengali', 'health shobdo ta diye duto bakyo banao'),
 
-  {
-    language: 'english',
-    text: 'train covers 340 km at 85 km/h, how much time does it take',
-  },
-  { language: 'english', text: 'What time is it in UTC when a clock in Tokyo shows 9 pm?' },
-  {
-    language: 'hindi',
-    text: 'ek python function likho jo log file padhe, har line se time nikale, sabse dheemi request dhoondhe aur result ko table format mein print kare, saath mein chhote comments bhi likhna',
-  },
-  { language: 'bengali', text: 'সূর্য থেকে পৃথিবীতে আলো আসতে কত time নেয়?' },
+  say('english', 'Time zones: is Nepal really 45 minutes off?'),
+  say('english', 'does time stop at absolute zero'),
+  say(
+    'english',
+    'this javascript prints the wrong time after midnight, it builds a date from hours and minutes, adds ninety minutes, then formats everything with leading zeros, where should the next calendar date come from?',
+  ),
+  say('hindi', 'cricket mein time out ka rule kya hai'),
+  say('bengali', 'Once upon a time দিয়ে শুরু করে একটা গল্প লেখো'),
 
-  {
-    language: 'english',
-    text: 'Is "free time" ever written with a hyphen, for example before a noun?',
-  },
-  {
-    language: 'english',
-    text: 'Write a short debate speech for class eight arguing that children today have less free time than children had fifty years ago, with one opening question, three reasons, a counterargument and a strong closing line.',
-  },
-  { language: 'hindi', text: '"free time" का संस्कृत में क्या अनुवाद होगा?' },
-  {
-    language: 'bengali',
-    text: 'free time niye ekta chhoto english paragraph likhe dao, class five er level e',
-  },
+  say('english', 'whats a fancy word for free time'),
+  say('hindi', 'robots के आने से इंसानों का free time बढ़ेगा या घटेगा?'),
+  say('bengali', 'free time er opor ekta bitorko lekho, pokkhe ar bipokkhe duto kore jukti'),
 
-  { language: 'english', text: 'Explain the internet of things to a ten year old' },
-  { language: 'english', text: 'What three things should every rental agreement mention?' },
-  {
-    language: 'english',
-    text: 'Turn these rough notes into a formal email to a building manager: printer jams every morning, two chairs broken, lift light flickers, water cooler leaks, these things must be repaired before the inspection, ask for a written reply.',
-  },
-  {
-    language: 'hindi',
-    text: 'english mein "all things considered" ka matlab kya hota hai? do sentence bana ke dikhao',
-  },
+  say('english', 'five things invented by accident?'),
+  say(
+    'english',
+    "Write a scene for a school play where lost things come alive inside a railway cupboard: a left glove, three umbrellas, somebody's false teeth and a trumpet argue about whose owner will return first.",
+  ),
+  say('hindi', "'first things first' कहावत का हिंदी रूप क्या है?"),
 
-  { language: 'english', text: 'what is a double blind study' },
-  {
-    language: 'english',
-    text: 'Correct the grammar: The study were conducted on two hundred mice and it show no effect.',
-  },
-  { language: 'hindi', text: 'case study और survey में क्या अंतर है, एक उदाहरण के साथ बताओ' },
-  {
-    language: 'bengali',
-    text: 'নিচের অংশটা সহজ বাংলায় বুঝিয়ে দাও: The study followed four hundred farmers over six seasons and found that mixed planting reduced insect damage, although the total harvest stayed nearly the same.',
-  },
+  say('english', 'Can a study be both random and blind?'),
+  say(
+    'english',
+    'Suggest a headline and a two sentence summary: a small study found that office plants lowered reported stress, however only thirty workers took part, nobody measured sleep, and the plant seller paid for everything.',
+  ),
+  say('hindi', 'study tour और picnic में क्या फ़र्क़ होता है'),
+  say('bengali', 'study leave এর জন্য আবেদনপত্রের একটা নমুনা দেখাও'),
 
-  { language: 'english', text: 'How do parrots talk without lips?' },
-  { language: 'english', text: 'give me 5 catchy titles for a talk on saving rainwater' },
-  {
-    language: 'hindi',
-    text: 'पाँच मिनट की talk के लिए भाषण लिखो जिसमें प्लास्टिक कचरे की समस्या, नदियों पर असर, सरल घरेलू उपाय, बच्चों की भूमिका, सरकार की जिम्मेदारी और अंत में एक छोटी कविता शामिल हो',
-  },
-  { language: 'bengali', text: '"small talk" er bangla protishobdo ki hobe?' },
+  say('english', 'when do babies start to talk?'),
+  say('english', 'who gave the first TED talk'),
+  say(
+    'english',
+    'Improve the opening of this talk on volcanoes: "Hello everyone, today there will be some information about volcanoes, which are mountains that sometimes explode, and afterwards there will probably be questions."',
+  ),
+  say('bengali', 'pep talk mane ta ki, bangla te bolo'),
 
-  { language: 'english', text: 'How do noise cancelling headphones work?' },
-  { language: 'english', text: 'In physics, is any work done when a heavy bag is held still?' },
-  {
-    language: 'english',
-    text: 'Proofread this and fix only the spelling: We beleive remote work improves concentraton, lowers traffic and helps smaller towns, but managers must definately set clear goals, share writen updates and respect evening hours.',
-  },
-  { language: 'hindi', text: 'vaccine body mein kaise work karti hai, 3 line mein batao' },
-  { language: 'bengali', text: 'heat pump কীভাবে work করে?' },
+  say('english', 'how do vaccines work'),
+  say('english', 'does "work" have a plural?'),
+  say(
+    'english',
+    'Explain how traffic lights work at a busy crossing, including sensors under the road, timers during rush hour, priority for ambulances, and what happens when the power suddenly fails.',
+  ),
+  say('hindi', 'magnet कैसे work करता है, आसान भाषा में'),
+  say('bengali', 'GPS কীভাবে work করে?'),
 
-  { language: 'english', text: 'Who decides how much money a central bank prints?' },
-  { language: 'english', text: 'Make up a limerick about a goat that eats paper money' },
-  {
-    language: 'english',
-    text: 'Solve this step by step: A school fair collected money from two hundred and forty tickets. Children paid fifteen rupees each, adults paid forty rupees each, and the total collection was six thousand one hundred rupees. How many adults came?',
-  },
-  {
-    language: 'bengali',
-    text: 'money laundering mane ki, ekta sohoj udahoron diye bojhao',
-  },
+  say('english', 'when did paper money start in China'),
+  say('english', 'who is on the money in Mexico?'),
+  say(
+    'english',
+    'Write a dialogue for language learners at a currency counter: changing money before a trip, asking about commission, noticing a torn note, counting everything twice and politely requesting smaller notes.',
+  ),
+  say(
+    'hindi',
+    'money heist jaisi kisi kahani ka plot socho, chor buddhe hain, bank mein sirf purane sikke milte hain, police wale unke school ke dost nikalte hain aur ant mein sab saath chai peete hain',
+  ),
+  say('bengali', 'money bill ar shadharon bill er tofat ki?'),
 
-  { language: 'english', text: 'Round 3.14159 to four decimal places' },
-  {
-    language: 'english',
-    text: 'List the ten coldest inhabited places on earth in a table with the average january temperature',
-  },
-  {
-    language: 'hindi',
-    text: 'इस वाक्य की गलती ठीक करो: There is many beautiful places in the mountains.',
-  },
-  { language: 'bengali', text: 'দশমিকের পর তিন places পর্যন্ত 22/7 কত হয়?' },
+  say('english', 'What are the wettest places in the world?'),
+  say('english', 'how many places are there on a podium lol'),
+  say('hindi', 'decimal places ginne ka aasan tareeka batao'),
+  say('bengali', 'ঐতিহাসিক places চেনার মতো পাঁচটা ধাঁধা বানাও'),
 ];

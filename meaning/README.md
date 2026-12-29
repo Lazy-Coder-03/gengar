@@ -3,7 +3,7 @@
 A process of its own that turns texts into numbers. Texts with a similar meaning get similar numbers,
 also across languages. The server uses them to find memories that share no word with a message.
 
-The model is the quantised `Xenova/multilingual-e5-small`, run by `@huggingface/transformers` on two
+The model is the quantised `cidcodes/indic-e5-small`, run by `@huggingface/transformers` on two
 threads of the processor. The process never opens a network connection: it reads the files of the model
 from a folder and fails when one is missing.
 
@@ -19,12 +19,11 @@ from a folder and fails when one is missing.
 When systemd holds the socket, the next connection starts the process again. That client waits until
 the model is loaded.
 
-Measured with the real model on x64: from start to first answer 1.9 to 2.1 seconds on Node 24 and 2.5
-to 2.8 seconds on Node 26. The memory it takes varies by machine and run: 452 to 557 MiB at the first
-answer, up to 676 MiB after texts of 2,000 characters, and up to 716 MiB with long batches, a line over
-the limit and 40 clients that left. It levels off there. A limit on its memory has to leave room above
-that.
-Such a long text takes about 1 second.
+Measured with the real model on x64 and Node 24: 0.8 seconds from start to first answer, on a machine with
+little else to do. Beside other work it can take 2 seconds. The memory it takes was 271 to 276 MiB at the first
+answer, up to 293 MiB after a text of 2,000 characters, and up to 375 MiB with batches of 32 such texts, a line
+over the limit and 20 clients that left. A limit on its memory has to leave room above that. Such a long text
+takes about 1 second.
 
 ## Protocol
 
@@ -73,7 +72,7 @@ removed.
 ## Files of the model
 
 `deploy/praho/meaning-model-files.txt` names the revision and the SHA-256 hash of each file. This
-downloads them into a new or empty folder outside the repo, about 135 MB, and checks every hash:
+downloads them into a new or empty folder outside the repo, about 58 MB, and checks every hash:
 
 ```
 scripts/fetch-meaning-model.sh ~/meaning-model

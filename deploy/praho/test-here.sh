@@ -546,7 +546,7 @@ delete_machine() {
   fi
 }
 # An invented list, with the files that the stand-in for curl gives.
-model_paths=(onnx/model_quantized.onnx tokenizer.json config.json tokenizer_config.json special_tokens_map.json)
+model_paths=(onnx/model_quantized.onnx tokenizer.json config.json tokenizer_config.json)
 model_revision=0123456789012345678901234567890123456789
 model_list=$test_folder/model-list
 {
@@ -737,7 +737,7 @@ expected=(
   "would: write the service file /etc/systemd/system/gengar-code.service"
   "would: check as gengar that the database gengar has the extension vector 0.6.0 or newer"
   "would: make the folder $models, owned by root, mode 755"
-  "would: download the files of the meaning model as owner, about 135 MB, and install them in $models/$model_revision"
+  "would: download the files of the meaning model as owner, about 58 MB, and install them in $models/$model_revision"
   "would: write the settings file /etc/gengar/settings.env:"
   "would: write the service file /etc/systemd/system/gengar.service"
   "would: write the socket file /etc/systemd/system/gengar-meaning.socket"

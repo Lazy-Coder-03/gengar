@@ -9,6 +9,8 @@ import { cleanMemoryText, contentWords } from './memory-words.ts';
 import { errorKind } from './replies.ts';
 
 const FEWEST_WORDS_TO_LOOK_UP = 2;
+// "Where are the scissors?" asks for something with one content word, which "thanks!" does not.
+const FEWEST_WORDS_WITH_ONE_THAT_COUNTS = 3;
 const FEWEST_WORDS_THAT_MATCH_ALONE = 2;
 const CANDIDATES_FROM_EACH = 20;
 // The matches must stand out from the crowd, and the tenth closest memory stands for the crowd.
@@ -132,8 +134,15 @@ export async function candidatesForMessage(
   { text, sessionId }: { text: string; sessionId: string },
 ): Promise<Candidate[]> {
   const ends = bothEnds(text);
-  if (contentWords(ends).size < FEWEST_WORDS_TO_LOOK_UP) return [];
+  if (!saysEnough(ends)) return [];
   return candidatesFor(pool, embedder, limits, ends, 'query', { sessionId });
+}
+
+function saysEnough(text: string): boolean {
+  const { size } = contentWords(text);
+  if (size !== 1) return size >= FEWEST_WORDS_TO_LOOK_UP;
+  const words = text.match(/[\p{L}\p{M}\p{N}'’]+/gu) ?? [];
+  return words.length >= FEWEST_WORDS_WITH_ONE_THAT_COUNTS;
 }
 
 async function candidatesFor(
@@ -235,10 +244,11 @@ export function matching(candidates: Candidate[], limits: MatchLimits): Candidat
     if (matchesByWords(candidate, limits)) return true;
     // Without a closeness nothing tells whether the subject or an ordinary word like it is meant.
     if (meaning === null) return subjectRarity >= limits.subjectRarity;
+    // The closest of all is meant, whether it shares a word or not.
+    if (meaning >= limits.meaningAlone && meaning - crowd >= limits.meaningGap) return true;
     const score = meaning + limits.rareWordWeight * wordWeight;
     if (subjectRarity > 0) return score >= limits.subjectMatchScore;
-    if (sharedWords > 0) return score >= limits.matchScore;
-    return meaning >= limits.meaningAlone && meaning - crowd >= limits.meaningGap;
+    return sharedWords > 0 && score >= limits.matchScore;
   });
 }
 
