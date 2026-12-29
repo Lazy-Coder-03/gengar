@@ -5,6 +5,7 @@ import {
 import { z } from 'zod';
 import type { Memories, Memory, MemoryKind, MemoryNotes, MemorySearch, Origin } from './memory.ts';
 import { memoryLine, notesBlock } from './memory.ts';
+import { isRealDay } from './memory-save.ts';
 import { cleanMemoryText } from './memory-words.ts';
 import { errorKind } from './replies.ts';
 
@@ -79,12 +80,25 @@ const rememberInput = z.strictObject({
   ),
 });
 
+// A model sometimes fills a member that it does not need with an empty text.
+const optionalText = z
+  .string()
+  .nullish()
+  .transform((text) => (text?.trim() ? text : undefined));
+
+const optionalDay = optionalText.refine(
+  (day) => day === undefined || isRealDay(day),
+  'Give a day like 2027-03-31',
+);
+
 const searchInput = z.strictObject({
   query: z
     .string()
     .describe(`What to look for. Only the first ${QUERY_CHARACTERS} characters count`),
   kind: optional(z.enum(KINDS)).describe('Only memories of this kind'),
-  subject: optional(z.string()).describe('Only memories with this subject'),
+  subject: optionalText.describe('Only memories with this subject'),
+  since: optionalDay.describe('Only what the owner told on this day or later, like 2027-03-01'),
+  until: optionalDay.describe('Only what the owner told on this day or earlier, like 2027-03-31'),
   limit: optional(z.int().min(1).max(MOST_FOUND)).describe(
     `The most memories to give; left out: ${USUALLY_FOUND}`,
   ),
@@ -155,6 +169,8 @@ export function createMemoryTools({
         query: input.query.slice(0, QUERY_CHARACTERS),
         kind: input.kind,
         subject: input.subject?.slice(0, SUBJECT_CHARACTERS),
+        since: timeInIndia(input.since, '00:00:00'),
+        until: timeInIndia(input.until, '23:59:59.999'),
         limit: input.limit ?? USUALLY_FOUND,
       });
       fitting = thatFit(readable(found));
@@ -252,6 +268,11 @@ function leftOutSentence(leftOut: string[], isRepeat: boolean): string {
     return `This chat holds text that is not from the owner, so the owner's whole message was kept in place of what you gave as: ${members}.`;
   }
   return `The memory was saved, but not everything you gave was kept of: ${members}.`;
+}
+
+/** The day in a memory's line is the one in India too. */
+function timeInIndia(day: string | undefined, time: string): Date | undefined {
+  return day === undefined ? undefined : new Date(`${day}T${time}+05:30`);
 }
 
 /** The model may leave the member out or send it as null, which means the same. */
