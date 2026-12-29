@@ -55,7 +55,8 @@ const replaceInside: ReplaceInside = async (client, replacementId, replaces, now
 /**
  * A new memory goes with its pin when its step is undone. A known one would stay pinned then, and the
  * owner may have unpinned it, so it gets a suggestion. That writes no event, since `pin_suggested`
- * stands for a step that made the memory.
+ * stands for a step that made the memory. The read of the saves works out `tookOverPin` from this
+ * rule, and the undo what becomes of the suggestion, so a change here changes both.
  */
 async function inheritPin(client: PoolClient, replacementId: string, now: Date): Promise<void> {
   // The save writes `replaced` before it replaces, and only for a known memory.

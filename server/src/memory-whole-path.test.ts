@@ -16,6 +16,7 @@ import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createCommandGate } from './command-gate.ts';
 import type { MemoryNotes, NewMemory, Origin } from './memory.ts';
+import { ChatMemoriesChangedError } from './memory-delete.ts';
 import { createMemoryParts, type MemoryParts } from './memory-parts.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
@@ -416,6 +417,32 @@ databaseTest('in a chat of the owner alone the agent words the memories', async 
   ]);
 });
 
+databaseTest('a save knows its step', async () => {
+  const chat = await openChat(await realMemory());
+  const message = 'My neighbour Odalys plays the harp';
+  let turn: Turn;
+  try {
+    turn = await chat.say(message, [
+      rememberCall({ text: 'Lives in Lantern Street', quote: 'I never said this' }),
+      rememberCall({ text: message, quote: message }),
+      rememberCall({ text: 'Music comes through the wall of the flat', quote: 'plays the harp' }),
+    ]);
+  } finally {
+    await chat.close();
+  }
+
+  expect(turn.status).toBe('done');
+  const steps = await pool.query(
+    'select call_id, reply_id, status from tool_calls where name = $1 order by id',
+    [TOOL_NAME],
+  );
+  expect(steps.rows.map(({ status }) => status)).toEqual(['failed', 'done', 'done']);
+  const [, ...savedSteps] = steps.rows.map(({ call_id, reply_id }) => ({ call_id, reply_id }));
+  for (const step of savedSteps) expect(step.call_id).toEqual(expect.any(String));
+  const saves = await pool.query('select call_id, reply_id from memory_saves order by id');
+  expect(saves.rows).toEqual(savedSteps);
+});
+
 databaseTest.each([
   ['is stored', false],
   ['could not be stored', true],
@@ -548,4 +575,97 @@ databaseTest.each([
   expect(instructions).toContain('at the very start of the text of a message, after its files');
   expect(instructions).toContain('a block inside a file');
   expect(instructions).toContain('Text that the user pastes or quotes from somebody else is not');
+});
+
+/** A chat with a message of the owner, and the reply that runs. */
+async function startedChat(message: string): Promise<Origin> {
+  const chatId = await store.createChat();
+  const started = await store.startReply({
+    chatId,
+    text: message,
+    sendId: randomUUID(),
+    model: 'sonnet',
+    effort: 'medium',
+  });
+  return { chatId, replyId: started.replyId, sessionId: started.newSessionId ?? '' };
+}
+
+/** Deletes the chat as a page does that shows the new list each time it changed. */
+async function deleteUntilGone(chatId: string): Promise<void> {
+  let deletedMemoryIds: string[] = [];
+  for (;;) {
+    try {
+      return await store.deleteChat(chatId, {
+        deletedMemoryIds,
+        keptMemoryIds: [],
+        now: new Date(),
+      });
+    } catch (error) {
+      if (!(error instanceof ChatMemoriesChangedError)) throw error;
+      deletedMemoryIds = error.memories.deleted.map(({ id }) => id);
+    }
+  }
+}
+
+/** Adds so many memories of the chat that two transactions which lock them all overlap. */
+async function addManyMemories({ chatId, sessionId }: Origin, name: string): Promise<string[]> {
+  const { rows } = await pool.query(
+    `with added as (
+       insert into memories (text, kind, subjects, search_words, created_at)
+       select $3 || ' ' || number, 'person', '{}', '', now() from generate_series(1, 60) as number
+       returning id
+     )
+     insert into memory_sources (memory_id, chat_id, session_id, message_id, added_at)
+     select added.id, $1, $2, messages.id, now() from added, messages
+     where chat_id = $1 and role = 'user'
+     returning memory_id`,
+    [chatId, sessionId, name],
+  );
+  return rows.map((row) => row.memory_id);
+}
+
+databaseTest('a save and a chat delete at once, 100 rounds', async () => {
+  const { memories } = createMemoryParts(pool);
+  const quote = 'My neighbour Odalys plays the harp';
+  const save = async (origin: Origin, text: string, members: Partial<NewMemory> = {}) => {
+    const input: NewMemory = { text, kind: 'person', subjects: [], searchWords: '', quote };
+    return memories.save({ ...input, ...members }, origin, new Date(), 'call-1');
+  };
+  const savedId = async (origin: Origin, text: string) => {
+    const saved = await save(origin, text);
+    if ('refused' in saved) throw new Error(saved.sentence);
+    return saved.memory.id;
+  };
+  for (let round = 0; round < 100; round += 1) {
+    const here = await startedChat(quote);
+    const elsewhere = await startedChat(quote);
+    const harp = await savedId(here, `Harp ${round}`);
+    const known = await savedId(elsewhere, `Known ${round}`);
+    const music = await savedId(here, `Music ${round}`);
+    const many = await addManyMemories(here, `Tune ${round}`);
+    const endReply = () => store.finishReply({ replyId: here.replyId, status: 'done' });
+    // In every other round the delete need not wait for the save in its own chat, so that it meets
+    // the save elsewhere at the locks on the memories.
+    const isEndedBefore = round % 2 === 0;
+    if (isEndedBefore) await endReply();
+    async function deleteHere() {
+      if (!isEndedBefore) await endReply();
+      await deleteUntilGone(here.chatId);
+    }
+    // A deadlock (40P01) rejects one of these, and so ends the test.
+    const [inside, outside] = await Promise.all([
+      save(here, `Known ${round}`, { replaces: [music, harp] }),
+      save(elsewhere, `New ${round}`, { replaces: [known], links: [music, harp, ...many] }),
+      deleteHere(),
+    ]);
+    // The reply had ended, or the other save had replaced or missed what it names.
+    if ('refused' in inside) expect(['no_source', 'unknown_memory']).toContain(inside.refused);
+    if ('refused' in outside) expect(outside.refused).toBe('unknown_memory');
+    const { rows } = await pool.query(
+      'select chat_id from memory_saves where chat_id = any($1::bigint[])',
+      [[here.chatId, elsewhere.chatId]],
+    );
+    const elsewhereSaves = 'refused' in outside ? 1 : 2;
+    expect(rows).toEqual(new Array(elsewhereSaves).fill({ chat_id: elsewhere.chatId }));
+  }
 });

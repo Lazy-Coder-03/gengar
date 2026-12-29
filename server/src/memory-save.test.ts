@@ -136,6 +136,20 @@ async function eventsOf(memoryId: string) {
   return rows;
 }
 
+/** The records of the saves in the order in which they were written. */
+async function records() {
+  const { rows } = await pool.query('select * from memory_saves order by id');
+  return rows;
+}
+
+async function lastEventId(memoryId: string): Promise<string> {
+  const { rows } = await pool.query(
+    'select id from memory_events where memory_id = $1 order by id desc limit 1',
+    [memoryId],
+  );
+  return rows[0].id;
+}
+
 /** The type of the lock that each waiting query of this test's schema waits for. */
 async function waitingFor(): Promise<string[]> {
   const { rows } = await pool.query(
@@ -582,6 +596,119 @@ databaseTest('the same message replaces', async () => {
   ]);
 });
 
+databaseTest('a save leaves one record: a new memory', async () => {
+  const { origin } = await say();
+  const plain = await insertTestMemory(pool, { text: 'Grows okra' });
+  const pinned = await insertTestMemory(pool, { text: 'Grows beans', isPinned: true });
+  const linked = await insertTestMemory(pool, { text: 'Has a garden', isPinned: true });
+  const saving = savingWith({
+    check: acceptWith({ leftOut: ['subjects'] }),
+    replaceInside: markReplaced,
+  });
+  const input = newMemory({ replaces: [pinned, plain], links: [linked], suggestPin: true });
+  const { memory } = savedOf(await saving.save(input, origin, NOW, 'call-1'));
+  const record = {
+    id: expect.any(String),
+    chat_id: origin.chatId,
+    reply_id: origin.replyId,
+    call_id: 'call-1',
+    memory_id: memory.id,
+    // The suggestion of the pin is the last of the three events of this step.
+    event_id: await lastEventId(memory.id),
+    is_repeat: false,
+    replaced_ids: [plain, pinned],
+    pinned_replaced_ids: [pinned],
+    pin_suggested_before: null,
+    left_out: ['subjects'],
+    created_at: NOW,
+    undone_at: null,
+  };
+  expect(await records()).toEqual([record]);
+
+  const linking = newMemory({ text: 'Plants in rows', links: [linked] });
+  const second = savedOf(await savingWith().save(linking, origin, NOW)).memory;
+  const alone = savedOf(await savingWith().save(newMemory({ text: 'Alone' }), origin, NOW)).memory;
+  // Without a `callId` the record holds none.
+  const others = { ...record, call_id: null, replaced_ids: [], pinned_replaced_ids: [] };
+  expect(await records()).toEqual([
+    record,
+    { ...others, memory_id: second.id, event_id: await lastEventId(second.id), left_out: [] },
+    { ...others, memory_id: alone.id, event_id: await lastEventId(alone.id), left_out: [] },
+  ]);
+});
+
+databaseTest('a save leaves one record: a repeat', async () => {
+  const { origin } = await say();
+  const suggestedAt = new Date('2027-01-20T09:00:00Z');
+  const known = await insertTestMemory(pool, { text: TEXT, pinSuggestedAt: suggestedAt });
+  const plain = await insertTestMemory(pool, { text: 'Grows okra' });
+  const pinned = await insertTestMemory(pool, { text: 'Grows beans', isPinned: true });
+  // As the real one does when a known memory replaces a pinned one.
+  const replaceInside: ReplaceInside = async (client, replacementId, replaces, now) => {
+    await client.query('update memories set pin_suggested_at = $2 where id = $1', [
+      replacementId,
+      now,
+    ]);
+    return markReplaced(client, replacementId, replaces, now);
+  };
+  const saving = savingWith({ replaceInside });
+  const input = newMemory({ kind: 'plan', replaces: [known, pinned, plain] });
+  const saved = savedOf(await saving.save(input, origin, NOW, 'call-1'));
+  expect(saved).toMatchObject({ isRepeat: true, memory: { id: known, pinSuggestedAt: NOW } });
+  const record = {
+    id: expect.any(String),
+    chat_id: origin.chatId,
+    reply_id: origin.replyId,
+    call_id: 'call-1',
+    memory_id: known,
+    event_id: await lastEventId(known),
+    is_repeat: true,
+    replaced_ids: [plain, pinned],
+    pinned_replaced_ids: [pinned],
+    pin_suggested_before: suggestedAt,
+    left_out: ['kind'],
+    created_at: NOW,
+    undone_at: null,
+  };
+  expect(await records()).toEqual([record]);
+  expect((await eventsOf(known)).at(-1)).toMatchObject({ action: 'replaced' });
+
+  // Another message says it again and replaces nothing, though it writes the event `repeated`.
+  const again = await say();
+  await saving.save(newMemory({ kind: 'plan', replaces: [known] }), again.origin, LATER, 'call-2');
+  expect((await eventsOf(known)).at(-1)).toMatchObject({ action: 'repeated' });
+  expect(await records()).toEqual([
+    record,
+    {
+      ...record,
+      chat_id: again.origin.chatId,
+      reply_id: again.origin.replyId,
+      call_id: 'call-2',
+      event_id: null,
+      replaced_ids: [],
+      pinned_replaced_ids: [],
+      pin_suggested_before: NOW,
+      created_at: LATER,
+    },
+  ]);
+});
+
+databaseTest('a save leaves one record, and a refused one none', async () => {
+  const { origin } = await say();
+  await insertTestMemory(pool, { text: TEXT });
+  const old = await insertTestMemory(pool, { text: 'Grows okra' });
+  const refusal: Refusal = { refused: 'unknown_memory', sentence: 'Not saved: replaced.' };
+  const refusing = savingWith({ replaceInside: async () => refusal });
+  // A repeat and a new memory, each refused by the last thing that can refuse it.
+  for (const text of [TEXT, 'Plays chess']) {
+    const input = newMemory({ text, replaces: [old] });
+    expect(await refusing.save(input, origin, NOW, 'call-1')).toEqual(refusal);
+  }
+  const byCheck = savingWith({ check: async () => refusal });
+  expect(await byCheck.save(newMemory(), origin, NOW, 'call-1')).toEqual(refusal);
+  expect(await records()).toEqual([]);
+});
+
 databaseTest('a repeat whose replacing is refused changes nothing', async () => {
   const first = await say();
   const second = await say();
@@ -760,6 +887,7 @@ async function deleteChat(client: PoolClient, chatId: string): Promise<void> {
   const goingIds = rows.filter(({ isGoing }) => isGoing).map(({ id }) => id);
   await client.query('delete from memory_sources where chat_id = $1', [chatId]);
   await client.query('delete from memories where id = any($1::bigint[])', [goingIds]);
+  await client.query('delete from memory_saves where chat_id = $1', [chatId]);
   await client.query('delete from messages where chat_id = $1', [chatId]);
   await client.query('delete from chats where id = $1', [chatId]);
 }

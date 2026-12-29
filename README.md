@@ -383,7 +383,7 @@ An archived chat keeps everything and can be opened, read and written in. `archi
 
 ### Deleting
 
-Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files and commands, with the [memories](#the-memories-of-a-deleted-chat) that were confirmed, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
+Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files, commands and [records of saves](#memories), with the [memories](#the-memories-of-a-deleted-chat) that were confirmed, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
 
 Three things stay: the always allowed commands, the memories that are kept, came up in another chat too or came from a lasting fact, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
 
@@ -446,6 +446,17 @@ When something was saved, the step is `done`, and the first line of its `result`
 | `leftOut` | the names of what the agent gave and what was not stored as given. In a chat that holds [text of others](#memory) it always has `text` for a new memory. When it is not empty, a sentence for the agent follows on a second line |
 
 A result can be longer than the 2,000 characters that a step event brings, and then a client reads the whole [step](#steps) first. When nothing was saved, the step is `failed` and its result is a sentence that says why, without the text that was refused. One exception: when the reply was stopped while the memory was being saved, the step can be `failed` though the memory was saved, and its result does not say so. `GET /api/chats/<id>/memories` of that chat then lists the memory.
+
+The server also keeps a record of each save that stored a memory or found it there already, in the table `memory_saves`. No route gives it yet. A refused save has none, and neither has a save from before the migration `0017_memory_saves.sql`. The record holds no text of a memory, only:
+
+- the ids of the chat, the reply and the memory, and of the memories that it replaced, with those among them that were pinned;
+- the model's own id of the call, `call_id`, which the agent's program gives to the tool. It is not the `id` that the API gives a [step](#steps). The step is the one in the same reply with that `call_id`. When the program gives none, the record is stored without it and names no step;
+- whether the save was a repeat, and the names in `leftOut`;
+- the last entry that the save wrote in the memory's history, empty for a repeat that replaced nothing;
+- for a repeat, the time at which a pin of the memory had been suggested before it, if one was;
+- when it was saved, and a time of undoing, which nothing sets yet.
+
+A record stays when its memory is deleted. The [delete](#deleting) of a chat removes the records of the saves in that chat; one of another chat stays, also when it names a memory that went with the deleted chat.
 
 `POST /api/memories/<id>/undo` takes back the latest step of a memory. A client offers it by the result of that step:
 

@@ -98,11 +98,16 @@ export type ReplaceInside = (
 ) => Promise<Refusal | undefined>;
 
 export type Memories = {
-  /** A repeat of a current memory returns that one and adds none. */
+  /**
+   * A repeat of a current memory returns that one and adds none. The `callId` is the model's own id
+   * of the call, by which the record of the save finds its step. Left out when the agent's program
+   * gave none, and then the record names no step.
+   */
   save(
     input: NewMemory,
     origin: Origin,
     now: Date,
+    callId?: string,
   ): Promise<{ memory: Memory; isRepeat: boolean; leftOut: string[] } | Refusal>;
   /** Takes back the latest step of a memory, unless that is a repeat. What it replaced is current again. */
   undo(memoryId: string, now: Date): Promise<Refusal | undefined>;

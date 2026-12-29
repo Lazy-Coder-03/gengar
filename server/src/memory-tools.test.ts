@@ -97,8 +97,9 @@ async function request(method: string, params: Record<string, unknown>): Promise
 async function call(
   name: 'remember' | 'search',
   input: Record<string, unknown>,
+  meta?: Record<string, unknown>,
 ): Promise<{ text: string; isError: boolean }> {
-  const result = (await request('tools/call', { name, arguments: input })) as Result;
+  const result = (await request('tools/call', { name, arguments: input, _meta: meta })) as Result;
   expect(result.content).toHaveLength(1);
   return { text: result.content[0]?.text ?? '', isError: result.isError === true };
 }
@@ -184,6 +185,16 @@ describe('remember', () => {
     expect(sentences).toStrictEqual([]);
     expect(closestTo.mock.calls).toStrictEqual([['Lives in Pune']]);
     expect(given.mock.calls).toStrictEqual([[ORIGIN, ['12', '3']]]);
+  });
+
+  test.each([
+    ['its id', { 'claudecode/toolUseId': 'toolu_1', progressToken: 1 }, 'toolu_1'],
+    ['an id that is no text', { 'claudecode/toolUseId': 7 }, undefined],
+    ['no id', { progressToken: 1 }, undefined],
+    ['nothing', undefined, undefined],
+  ])('hands on the step when the program gives %s', async (_name, meta, callId) => {
+    expect((await call('remember', INPUT, meta)).isError).toBe(false);
+    expect(save.mock.calls).toStrictEqual([[expect.anything(), ORIGIN, NOW, callId]]);
   });
 
   test('looks for close memories by the text that was stored', async () => {
@@ -431,7 +442,7 @@ describe('limits of the input', () => {
 describe('origin', () => {
   test("is the server's own", async () => {
     await remember();
-    expect(save.mock.calls).toEqual([[INPUT, ORIGIN, NOW]]);
+    expect(save.mock.calls).toEqual([[INPUT, ORIGIN, NOW, undefined]]);
   });
 
   test.each(['chatId', 'replyId', 'sessionId', 'sourceMessageId', 'origin'])(

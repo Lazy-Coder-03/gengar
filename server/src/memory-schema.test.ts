@@ -176,6 +176,74 @@ databaseTest(
   },
 );
 
+databaseTest('the record of a save has these columns, and none for a text', async () => {
+  const { rows } = await pool.query(
+    `select column_name as name, data_type as type, udt_name as udt, is_nullable = 'YES' as nullable
+     from information_schema.columns
+     where table_schema = current_schema() and table_name = 'memory_saves'
+     order by ordinal_position`,
+  );
+  const columns = rows.map(({ name, type, udt, nullable }) => {
+    const typeName = type === 'ARRAY' ? `${udt.slice(1)}[]` : type;
+    return `${name} ${typeName}${nullable ? '' : ' not null'}`;
+  });
+  expect(columns).toEqual([
+    'id bigint not null',
+    'chat_id bigint not null',
+    'reply_id bigint not null',
+    'call_id text',
+    'memory_id bigint not null',
+    'event_id bigint',
+    'is_repeat boolean not null',
+    'replaced_ids int8[] not null',
+    'pinned_replaced_ids int8[] not null',
+    'pin_suggested_before timestamp with time zone',
+    'left_out text[] not null',
+    'created_at timestamp with time zone not null',
+    'undone_at timestamp with time zone',
+  ]);
+
+  const keys = await pool.query(
+    `select pg_get_constraintdef(oid) as definition from pg_constraint
+     where conrelid = 'memory_saves'::regclass and contype in ('p', 'f') order by 1`,
+  );
+  // The step, the memory and its event have none: a row can come before the first and outlive the rest.
+  expect(keys.rows.map(({ definition }) => definition)).toEqual([
+    'FOREIGN KEY (chat_id) REFERENCES chats(id)',
+    'FOREIGN KEY (reply_id) REFERENCES messages(id)',
+    'PRIMARY KEY (id)',
+  ]);
+  const indexes = await pool.query(
+    `select substring(indexdef from 'USING .*') as index from pg_indexes
+     where schemaname = current_schema() and tablename = 'memory_saves' order by 1`,
+  );
+  expect(indexes.rows.map(({ index }) => index)).toEqual([
+    'USING btree (chat_id)',
+    'USING btree (id)',
+    'USING btree (memory_id)',
+    'USING btree (reply_id)',
+  ]);
+});
+
+databaseTest('the record of a save outlives its memory, and holds its chat and reply', async () => {
+  const { chatId, messageId } = await addMessage();
+  const memoryId = await insertTestMemory(pool);
+  // No step has this `call_id` and no event this id.
+  await pool.query(
+    `insert into memory_saves
+       (chat_id, reply_id, call_id, memory_id, event_id, is_repeat, replaced_ids,
+        pinned_replaced_ids, left_out, created_at)
+     values ($1, $2, 'call-1', $3, 999, false, '{}', '{}', '{}', $4)`,
+    [chatId, messageId, memoryId, NOW],
+  );
+  await pool.query('delete from memories');
+  expect((await pool.query('select memory_id from memory_saves')).rows).toEqual([
+    { memory_id: memoryId },
+  ]);
+  const deleteMessage = pool.query('delete from messages where id = $1', [messageId]);
+  await expect(deleteMessage).rejects.toThrow('memory_saves_reply_id_fkey');
+});
+
 databaseTest('the memory has its indexes, and the vector ones hold current rows only', async () => {
   const { rows } = await pool.query(
     `select substring(indexdef from 'USING .*') as index from pg_indexes
@@ -325,6 +393,7 @@ databaseTest(
             '0014_memories.sql',
             '0015_other_text.sql',
             '0016_facts_become_memories.sql',
+            '0017_memory_saves.sql',
           ]);
           await insertTestMemory(owner);
         } finally {
