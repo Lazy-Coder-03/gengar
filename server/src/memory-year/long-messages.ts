@@ -106,9 +106,6 @@ export const TUNING_LONG_MESSAGES: Message[] = [
     'bengali',
     'ট্রেন আর বাসে লম্বা যাত্রার তুলনা করো: খরচ, আরাম, সময়, নিরাপত্তা, খাবার আর বয়স্ক যাত্রীদের সুবিধার দিক থেকে।',
   ),
-];
-
-export const HELD_OUT_LONG_MESSAGES: Message[] = [
   say(
     'english',
     'This query takes forty seconds: it joins the invoices table to customers, filters on a date range and sorts by amount. Which indexes help?',
@@ -188,6 +185,169 @@ export const HELD_OUT_LONG_MESSAGES: Message[] = [
   say(
     'bengali',
     'এই কথাটার মানে বুঝিয়ে দাও: "মুদ্রাস্ফীতি বাড়লে সঞ্চয়ের ক্রয়ক্ষমতা কমে, যদি সুদের হার দামের বৃদ্ধির চেয়ে নিচে থাকে।"',
+  ),
+  say(
+    'english',
+    'git says "refusing to merge unrelated histories" after pulling from a fresh remote, the local folder has twelve commits already. safest way to combine both?',
+  ),
+  say(
+    'english',
+    'can you make this less stiff: "Kindly be advised that the swimming pool shall remain inaccessible to all members pending completion of tiling works."',
+  ),
+  say(
+    'english',
+    'Need a riddle for kids where the answer is a lighthouse. Four rhyming lines, no hard words, and dont mention ships or the sea directly.',
+  ),
+  say(
+    'english',
+    'whats actually happening when bread dough rises, and why does it collapse if left overnight on a warm counter instead of the fridge?',
+  ),
+  say(
+    'english',
+    'Sort these by population, biggest first, and give rough figures: Peru, Norway, Ghana, Vietnam, Portugal, Kenya, Chile, Nepal, Hungary, Cuba',
+  ),
+  say(
+    'english',
+    'Pretend you are a grumpy museum guard and answer a tourist who keeps asking whether the dinosaur skeleton is real and why touching is banned.',
+  ),
+  say(
+    'english',
+    'Which is cheaper over ten years, a gas heater or a heat pump? Assume a small brick house, mild winters and electricity prices rising slowly.',
+  ),
+  say(
+    'english',
+    'Turn into bullet points: "The bakery will switch suppliers in spring, train two apprentices, repaint the front window and stop selling plastic cutlery altogether."',
+  ),
+  say(
+    'english',
+    'what makes an old laptop fan spin loudly even when nothing is open, and in which order should a beginner check the possible reasons?',
+  ),
+  say(
+    'english',
+    'Summarise the plot of a typical heist film in sixty words, then the same plot again but every thief is a retired librarian with terrible eyesight.',
+  ),
+  say(
+    'english',
+    'A tank fills through one tap in six hours and empties through a drain in nine. Both are open, how long until full? Show steps.',
+  ),
+  say(
+    'english',
+    'Is this contract clause fair to a freelancer: "Payment falls ninety days after acceptance, and the client may reject deliverables without giving reasons"?',
+  ),
+  say(
+    'hindi',
+    'yeh message thoda pyaar se likho: "Aapka kutta har raat bhaunkta hai aur poori building jaag jaati hai, isko chup karaiye warna shikayat hogi."',
+  ),
+  say(
+    'hindi',
+    'cricket aur baseball mein kya fark hai, pitch, bat, players ki ginti, out hone ke tareeke aur match ki lambai ke hisaab se table banao',
+  ),
+  say(
+    'hindi',
+    'कक्षा पाँच के बच्चों के लिए ज्वालामुखी पर छोटा नाटक लिखो, जिसमें पहाड़, लावा, चिड़िया और एक डरपोक बादल आपस में बहस करते हैं।',
+  ),
+  say(
+    'hindi',
+    'इस मुहावरे का मतलब और दो उदाहरण दो: "ऊँट के मुँह में जीरा", फिर इससे मिलता जुलता अंग्रेज़ी मुहावरा और उसका शाब्दिक अनुवाद भी लिखो।',
+  ),
+  say(
+    'bengali',
+    'ekta choto natok lekho, duto biral ek tukro mach niye jhogra korche, sheshe ekta kaak eshe mach niye ure jay, sobai haste thake.',
+  ),
+  say(
+    'bengali',
+    'javascript e array theke duplicate soriye boro theke choto sajanor code dao, sathe proti line er pashe bangla comment likhe bujhiye dio.',
+  ),
+  say(
+    'bengali',
+    'বিজ্ঞান মেলার জন্য আগ্নেয়গিরির মডেল বানানোর ধাপগুলো বলো, ভিনেগার, খাবার সোডা, মাটি আর রং লাগবে, খরচ যেন কম হয়।',
+  ),
+  say(
+    'bengali',
+    'এই লাইনটা আরও সুন্দর করে লেখো: "নদীর ধারে সন্ধ্যা নামছে, পাখিরা ফিরছে, দূরে মাঝির গান শোনা যাচ্ছে, হাওয়ায় কাশফুল দুলছে।"',
+  ),
+];
+
+export const HELD_OUT_LONG_MESSAGES: Message[] = [
+  say(
+    'english',
+    'docker build fails at the npm install step with "no space left on device" although the disk shows forty gigabytes free, what else fills up?',
+  ),
+  say(
+    'english',
+    'Write a thank you speech for a fictional football coach retiring after thirty seasons, warm but not soppy, with one joke about muddy boots.',
+  ),
+  say(
+    'english',
+    'what would happen to the tides, the seasons, night animals and the length of a day if the moon suddenly drifted twice as far away?',
+  ),
+  say(
+    'english',
+    'Check the tone of this reply, does it sound rude: "As mentioned twice already, the file was attached. Please scroll down before asking again."',
+  ),
+  say(
+    'english',
+    'Give three opening moves for a chess beginner playing white, with the idea behind each and the most common mistake black players punish.',
+  ),
+  say(
+    'english',
+    'Put these events in order with dates: fall of Constantinople, first printed Bible, Magellan sets sail, Black Death reaches Europe, Columbus lands.',
+  ),
+  say(
+    'english',
+    'this regex should match postcodes but also accepts lowercase letters and trailing spaces: ^[A-Z]{2}[0-9]{4}. How to tighten it and test edge cases?',
+  ),
+  say(
+    'english',
+    'Explain compound interest to a teenager using pizza slices, then show how a small sum doubles over twenty years at five percent.',
+  ),
+  say(
+    'english',
+    'Come up with ten names for an imaginary cat cafe, playful, short, easy to pronounce, no puns on "purr" and nothing sounding like a hospital.',
+  ),
+  say(
+    'english',
+    'Which stretches help after sitting at a desk for eight hours? List six, how long to hold each, and when to stop if something hurts.',
+  ),
+  say(
+    'english',
+    'Rephrase for a road sign, twelve words at most: "Drivers are requested to reduce speed because cattle frequently wander across this stretch after sunset."',
+  ),
+  say(
+    'english',
+    'Script a phone call between a polite robot and an impatient customer who ordered purple curtains but received a crate of live lobsters.',
+  ),
+  say(
+    'hindi',
+    'is shayari ka matlab samjhao aur batao kis mood ki hai: "Raaste khamosh hain, mausam bhi thehra hua, ek dariya hai jo andar behta raha."',
+  ),
+  say(
+    'hindi',
+    'pressure cooker mein rajma jaldi kyun galta hai, bhaap, dabav aur ubalne ke taapmaan ka science aasan shabdon mein samjhao, ek chhota diagram bhi banao',
+  ),
+  say(
+    'hindi',
+    'किसी काल्पनिक गाँव के मेले का वर्णन करो, जिसमें झूले, जलेबी, कठपुतली का खेल, खोया हुआ बच्चा और अंत में अचानक आई आँधी शामिल हो।',
+  ),
+  say(
+    'hindi',
+    'इन शब्दों से पाँच वाक्य बनाओ और हर वाक्य का काल भी बताओ: नदी, पतंग, दौड़ना, चुपचाप, पुराना, सोचना, खिड़की, अचानक।',
+  ),
+  say(
+    'bengali',
+    'ei email er uttor ta bhodro kore likho: "Apnader order deri hobe, truck majhpothe noshto hoyeche, notun tarikh porer soptahe janano hobe."',
+  ),
+  say(
+    'bengali',
+    'football ar rugby r niyom er tulona koro: khelowar koto jon, bol er akar, point paoar upay, match er somoy ar foul er shasti.',
+  ),
+  say(
+    'bengali',
+    'এই অঙ্কটা ধাপে ধাপে করে দেখাও: একটা দোকানদার বারোশো টাকার জিনিস পনেরো শতাংশ ছাড়ে বেচে তবু দশ শতাংশ লাভ করে, কেনা দাম কত?',
+  ),
+  say(
+    'bengali',
+    'সুন্দরবনের বাঘ নিয়ে চতুর্থ শ্রেণির উপযোগী একটা রচনা লেখো, বাসস্থান, খাদ্য, বিপদ আর সংরক্ষণের উপায় আলাদা অনুচ্ছেদে থাকবে।',
   ),
 ];
 
@@ -273,9 +433,6 @@ export const TUNING_LONG_QUESTIONS: Question[] = [
     'bengali',
     'সামনের সপ্তাহে বড় পরীক্ষা, দুশ্চিন্তায় কোন বদঅভ্যাসটা ফিরে আসে বলো তো, আর সেটা থামানোর কয়েকটা সহজ উপায় লিখে দাও।',
   ),
-];
-
-export const HELD_OUT_LONG_QUESTIONS: Question[] = [
   ask(
     'job/Tobren',
     'english',
@@ -356,5 +513,170 @@ export const HELD_OUT_LONG_QUESTIONS: Question[] = [
     'everyday/salary',
     'hindi',
     'किस्तों की तारीख़ें तय करने से पहले बताओ कि तनख़्वाह महीने में किस दिन खाते में आती है, और एक आसान बचत योजना सुझाओ।',
+  ),
+  ask(
+    'shop/Sohrab',
+    'english',
+    "Guests land on Friday and I still have to get three spare sets cut for the flat. Whereabouts is Sohrab's shop, can I walk there from the station?",
+  ),
+  ask(
+    'vegetarian/Kavesh',
+    'english',
+    'booking the farewell dinner now, fixed menu, chicken starters then a fish main and some pudding. is that alright for Kavesh or should i ring the restaurant',
+  ),
+  ask(
+    'exams/Ritvi',
+    'english',
+    'Thinking of a beach weekend with the whole gang, probably around the 12th of march. Does that clash with Ritvi and the exams or are they over by then?',
+  ),
+  ask(
+    'everyday/rubbish',
+    'english',
+    'Party leftovers everywhere, six full bags in the hallway, and the flight leaves tomorrow at noon. Will the rubbish get picked up before that or must I drag it somewhere?',
+  ),
+  ask(
+    'everyday/tailor',
+    'english',
+    'so the blazer I ordered online is two inches too long in the sleeves and the wedding is saturday. who was that tailor again, maybe it can be fixed quickly',
+  ),
+  ask(
+    'everyday/water-filter',
+    'english',
+    'Kitchen tap tastes metallic since yesterday and the flow has slowed down to a trickle. When did we last put in a filter, could it be finished already?',
+  ),
+  ask(
+    'lift/Jyotra',
+    'hindi',
+    'Jyotra ko naya office dikhana hai, meeting barahvi manzil par hai aur hum pehle se late chal rahe hain. lift le lein ya koi dikkat hogi?',
+  ),
+  ask(
+    'registration/Fivzora',
+    'hindi',
+    'पड़ोस के दो बच्चे Fivzora में आना चाहते हैं, पर उनके माता-पिता बाहर गए हैं और अगले हफ़्ते लौटेंगे। registration तब तक चलेगा या आज ही करवा दूँ?',
+  ),
+  ask(
+    'car-sick/Tirzah',
+    'bengali',
+    'kal bhor e Tirzah ke niye pahar e jacchi, rasta khub ankabanka, pray pach ghonta lagbe. or jonno alada kore kichu bebostha korte hobe ki?',
+  ),
+  ask(
+    'instrument/Mitul',
+    'bengali',
+    'রবিবার পাড়ার অনুষ্ঠানে গানের সঙ্গে সঙ্গত করার লোক পাচ্ছি না, শুধু হারমোনিয়াম জোগাড় হয়েছে। Mitul কী বাজায় যেন, ওকে একবার বলে দেখব?',
+  ),
+  respell(
+    'everyday/washing-machine',
+    'english',
+    'garantee',
+    'guarantee',
+    'The drum makes a horrible grinding noise on every spin and the man at the shop wants four thousand just to open it. Is the garantee still running?',
+  ),
+  respell(
+    'everyday/neighbour',
+    'english',
+    'neighbor',
+    'neighbour',
+    'A courier left somebody elses parcel with me by mistake and nobody answers the bell. Before I write a note, what was our neighbor called again?',
+  ),
+  respell(
+    'everyday/plumber',
+    'bengali',
+    'mistry',
+    'mistri',
+    'sink er niche theke jol chuiye porche, balti diye rekhechi kintu raat porjonto bhore jabe. kon mistry ke phone kori bolo to, ekhoni dorkar',
+  ),
+  reword(
+    'everyday/swimming',
+    'english',
+    'The resort has snorkelling, kayaks and a banana boat ride on the second day, all for one price. The others said yes already, should I join or sit out?',
+  ),
+  reword(
+    'everyday/chilli',
+    'hindi',
+    'team ke saath Andhra thali khane ja rahe hain, sab log wahan ki lal chutney aur achaar ki tareef kar rahe hain. mere liye theek rahega ya kuch aur mangwa loon?',
+  ),
+];
+
+export const HELD_OUT_LONG_QUESTIONS: Question[] = [
+  ask(
+    'flight/Ashwen',
+    'english',
+    "The cab driver wants to know when to be at the airport and whether to wait outside or in the car park. What time does Ashwen's flight land?",
+  ),
+  ask(
+    'interview/Bodhi',
+    'english',
+    "want to drop off a good luck card and some sweets before Bodhi's interview, but this whole week is packed with audits. how many days do i still have",
+  ),
+  ask(
+    'everyday/ladder',
+    'english',
+    'Two bulbs blew in the stairwell last night and the ceiling is far too high for a chair. Somebody borrowed the ladder I think, whose door do I knock on?',
+  ),
+  ask(
+    'everyday/tent',
+    'english',
+    'camping with the kids next weekend. packed so far: stove, sleeping mats, mosquito spray, plates, rope. still missing the tent, who do i have to ring for it',
+  ),
+  ask(
+    'craft/Maelis',
+    'english',
+    'My niece graduates soon and loves handmade earrings but never wears anything gold. Would something from Maelis suit, what sort of jewellery is it exactly?',
+  ),
+  ask(
+    'adapter/Yovzik projector',
+    'english',
+    'Showing the match on the terrace on Sunday, speakers sorted, bedsheet for a screen, snacks ordered. Can the Yovzik projector plug straight into a new laptop or is something missing?',
+  ),
+  ask(
+    'luggage/Vemzoq station',
+    'hindi',
+    'ट्रेन रात ग्यारह बजे की है और होटल सुबह ही खाली करना पड़ेगा। तीन बड़े बैग लेकर शहर कैसे घूमेंगे, Vemzoq station पर कहीं रख सकते हैं क्या?',
+  ),
+  ask(
+    'surprises/Sarvani',
+    'hindi',
+    'Sarvani ka promotion hua hai, office wale chupke se cake aur balloons lekar ghar pahunchna chahte hain. surprise theek rahega ya pehle se bata dein?',
+  ),
+  ask(
+    'bargaining/Kelvozu Bazaar',
+    'bengali',
+    'বিয়ের কেনাকাটা করতে কাল Kelvozu Bazaar যাচ্ছি, শাড়ি, চাদর আর পিতলের বাসন মিলিয়ে লম্বা লিস্ট। দোকানদারের সাথে দাম নিয়ে কথা বলে লাভ হবে?',
+  ),
+  ask(
+    'snoring/Tobren',
+    'bengali',
+    'pahare ekta ghor e tinjon thakbo, Tobren o jacche, ar amar ghum khub patla. alada room nebo naki eksathe cholbe, tomar ki mone hoy?',
+  ),
+  respell(
+    'everyday/electrician',
+    'english',
+    'electritian',
+    'electrician',
+    'Half the sockets in the back bedroom are dead, the breaker looks fine and there is a faint burning smell. Which electritian fixed things for us before?',
+  ),
+  respell(
+    'everyday/birth-certificate',
+    'english',
+    'certifcate',
+    'certificate',
+    'Filling in the pension form now and it asks for proof of age, two photos, a signature and a cancelled cheque. Where on earth is that certifcate lying?',
+  ),
+  respell(
+    'everyday/letters',
+    'bengali',
+    'chitthi',
+    'chithi',
+    'pishi ashche shonibar, purono hater lekha dekhte chay, album ta to peyechi, kintu chitthi gulo khuje pacchi na. kothay tule rekhechilam bolo to',
+  ),
+  reword(
+    'everyday/smoking',
+    'english',
+    'The insurance nurse comes round at noon with a long questionnaire and a blood pressure kit. If they ask when my last cigarette was, what do I say?',
+  ),
+  reword(
+    'everyday/weight',
+    'hindi',
+    'जिम वाले फ़ॉर्म में उम्र, लंबाई और पता भर दिया है, पर वहाँ की मशीन ख़राब पड़ी है। पिछली बार मेरा वज़न कितना निकला था, याद है क्या?',
   ),
 ];

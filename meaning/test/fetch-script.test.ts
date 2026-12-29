@@ -68,8 +68,8 @@ test.skipIf(process.getuid?.() === 0)('refuses a folder of another user', async 
   });
 });
 
-test('lets no download grow over 150 MB', async () => {
+test('lets no download grow over 70 MB', async () => {
   const given = join(folder, 'given');
   await fetchInto(target, `printf '%s\\n' "$@" >"${given}"; exit 22`);
-  expect(readFileSync(given, 'utf8')).toContain('--max-filesize\n150000000\n');
+  expect(readFileSync(given, 'utf8')).toContain('--max-filesize\n70000000\n');
 });

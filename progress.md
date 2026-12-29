@@ -41,6 +41,8 @@ working session or idleflow run.
 - Checked: `npm run check` passes, 8,107 tests in 610 s; `deploy/praho/test-here.sh`, sandbox-check and shellcheck pass; the CI job `praho-setup` passes with the real meaning model (first answer 1.0 to 1.5 s, peak 528 MiB of 1024).
 - Not reached: 21 of 50 held-out short questions find their memory (target 45); the slowest lookup took 301 ms (target 200). Issue #350 follows the page half. No milestone box is ticked: M5 "History" speaks of imported chats, which the design dropped, and M5 "Backup" waits for its first night on praho.
 - Next: the page half of #111, then #350, then the go-live. Session note: `docs/sessions/s_20261229-1228-lazy-coder-03.md`.
+- Not reached: 21 of 50 held-out short questions find their memory (target 45), also with a meaning model for Indian languages and new rules, where the model before found 15; the slowest lookup took 353 ms beside other work (target 200). Issue #350 stays open for the rest. No milestone box is ticked: M5 "History" speaks of imported chats, which the design dropped, and M5 "Backup" is not built.
+- Next: the page half of #111, then the go-live. Session note: `docs/sessions/s_20261229-1228-lazy-coder-03.md`.
 
 ## 2026-12-28 — Read the code of both GitHub accounts, second half (run 20261227-234633-code-reading, Lazy-Coder-03)
 

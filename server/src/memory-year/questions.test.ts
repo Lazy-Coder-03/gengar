@@ -52,6 +52,106 @@ const oldKeys = new Set(
 
 // The words of each added fact that answer a question about it.
 const ADDED_DETAILS: Record<string, string> = {
+  'extension/Yamira': '214',
+  'interview/Bodhi': '6 November',
+  'baby/Ruzan': 'July',
+  'band/Chirag': 'Tin Lantern',
+  'flight/Ashwen': 'four Friday',
+  'room/Jorun': 'university',
+  'craft/Maelis': 'silver',
+  'scholarship/Devlo': 'council',
+  'book/Kestan': 'pahadon',
+  'sleep/Talvik': 'halki',
+  'party/Harluk': 'terrace',
+  'benches/Tevzoli Square': 'fountain',
+  'temper/Corvin': 'chup',
+  'dance/Junaro': 'bachchader',
+  'donations/Wizvum': 'jama kapor',
+  'heights/Parvik': 'ऊँचाई',
+  'newsletter/Mazuvik': 'Marathi English',
+  'luggage/Vemzoq station': 'platform two',
+  'adapter/Yovzik projector': 'HDMI adapter',
+  'surprises/Sarvani': 'pasand',
+  'logo/Tivvox': 'Ulvia',
+  'snoring/Tobren': 'নাক',
+  'bangla/Ulvia': 'পড়তে',
+  'bargaining/Kelvozu Bazaar': 'fixed দরদাম',
+  'minibus/Grazvim': 'minibus twelve',
+  'everyday/ladder': 'caretaker basement',
+  'everyday/suitcases': 'loft',
+  'everyday/lawyer': 'Zubeda Merchant',
+  'everyday/tent': 'Dilip',
+  'everyday/mattress': '2021',
+  'everyday/vacuum': 'K bags',
+  'everyday/birth-certificate': 'bank locker',
+  'everyday/newspaper': 'December',
+  'everyday/electrician': 'Gobinda',
+  'everyday/trekking-shoes': 'balcony',
+  'everyday/wall-paint': 'peeli',
+  'everyday/mosquitoes': 'coil',
+  'everyday/letters': 'kather baksho',
+  'everyday/rainy-day': 'khichuri',
+  'everyday/iron': 'mashir',
+  'everyday/plane-seat': 'aisle',
+  'everyday/first-aid': 'cabinet',
+  'everyday/chickenpox': 'chickenpox',
+  'everyday/smoking': 'April',
+  'everyday/first-language': 'Tulu',
+  'everyday/leaving-home': 'nine',
+  'everyday/weight': '৬৮',
+  'everyday/eggs': 'boiled',
+  'everyday/time-off': 'August',
+  'everyday/chemist': 'corner',
+  'surname/Veska': 'Marwick',
+  'shop/Sohrab': 'cinema',
+  'visa/Kiyan': 'September',
+  'exams/Ritvi': 'March',
+  'mother/Ovelle': 'Romola',
+  'colour/Cyrah': 'teal',
+  'tuition/Urvik': 'Tuesdays Fridays',
+  'restaurant/Ishmel': 'highway',
+  'age/Hridan': '34',
+  'singing/Eshani': 'shaadiyon',
+  'day-off/Fiza': 'Thursday',
+  'water/Nimvoxa Colony': 'subah',
+  'friend/Ojasvi': 'college',
+  'height/Udyan': 'chho',
+  'fee/Brivvox': 'dusho',
+  'vegetarian/Kavesh': 'vegetarian',
+  'registration/Fivzora': '15 March',
+  'cash/Rasvoqi Crossing': 'chemist',
+  'charger/Mavzuk drill': 'पेटी',
+  'lift/Jyotra': 'seedhi',
+  'contact/Hozzuvi': 'Dhrisa',
+  'car-sick/Tirzah': 'বমি',
+  'instrument/Mitul': 'তবলা',
+  'closed/Pemzuvo Arcade': 'বৃহস্পতিবার',
+  'start/Cavzumi': '2018',
+  'everyday/winter-clothes': 'trunk bed',
+  'everyday/scissors': 'nail',
+  'everyday/water-filter': 'May',
+  'everyday/tailor': 'Iqbal',
+  'everyday/rubbish': 'Mondays Thursdays',
+  'everyday/neighbour': 'Purnima Kundu',
+  'everyday/library': 'June',
+  'everyday/washing-machine': 'August 2027',
+  'everyday/passport': 'February',
+  'everyday/cupboard-key': 'chawal',
+  'everyday/milk': 'chhe',
+  'everyday/vegetables': 'Budhwar',
+  'everyday/plumber': 'Nimai',
+  'everyday/pillows': 'duto',
+  'everyday/socks': 'drawer',
+  'everyday/swimming': 'swim',
+  'everyday/tea': 'sugar',
+  'everyday/manager': 'Farida Sethna',
+  'everyday/batteries': 'fridge',
+  'everyday/water-valve': 'sink',
+  'everyday/degree': 'botany',
+  'everyday/walk': 'canal',
+  'everyday/chilli': 'ঝাল',
+  'everyday/haircut': 'Salim',
+  'everyday/polling-booth': 'school',
   'job/Tobren': 'physiotherapist',
   'city/Ishvik': 'Nagpur',
   'pet/Maelis': 'Biscuit',
@@ -243,7 +343,7 @@ describe('the questions', () => {
 });
 
 describe('the tuning part', () => {
-  test('is the 80 questions of the year as written and 30 on the tuning facts', () => {
+  test('is the 80 questions of the year as written and 130 on the tuning facts', () => {
     expect(TUNING_QUESTIONS.slice(0, 80)).toEqual(QUESTIONS);
     expect(count(QUESTIONS, ({ form }) => form)).toEqual({ 'as written': 80 });
     const added = TUNING_QUESTIONS.slice(80);
@@ -264,26 +364,27 @@ describe('the tuning part', () => {
     });
     const added = TUNING_QUESTIONS.slice(80);
     expect(countByLanguage(added)).toEqual({
-      english: 15,
-      'hindi script': 4,
-      'hindi romanised': 4,
-      'bengali script': 2,
-      'bengali romanised': 5,
+      english: 59,
+      'hindi script': 14,
+      'hindi romanised': 24,
+      'bengali script': 12,
+      'bengali romanised': 21,
     });
     expect(count(added, ({ form }) => form)).toEqual({
-      'as written': 12,
-      respelled: 11,
-      'no shared word': 7,
+      'as written': 54,
+      respelled: 49,
+      'no shared word': 27,
     });
     expect(count(added, (question) => factOf(question).kind)).toEqual({
-      person: 24,
-      preference: 3,
-      project: 2,
-      plan: 1,
+      person: 102,
+      preference: 13,
+      project: 10,
+      plan: 3,
+      decision: 2,
     });
   });
 
-  test('has the 30 messages of the year and 10 more', () => {
+  test('has the 30 messages of the year and 50 more', () => {
     expect(TUNING_NO_MEMORY_MESSAGES.slice(0, 30)).toEqual(NO_MEMORY_MESSAGES);
     expect(countByLanguage(NO_MEMORY_MESSAGES)).toEqual({
       english: 20,
@@ -293,11 +394,11 @@ describe('the tuning part', () => {
       'bengali romanised': 2,
     });
     expect(countByLanguage(TUNING_NO_MEMORY_MESSAGES.slice(30))).toEqual({
-      english: 5,
-      'hindi script': 1,
-      'hindi romanised': 1,
-      'bengali script': 1,
-      'bengali romanised': 2,
+      english: 29,
+      'hindi script': 5,
+      'hindi romanised': 5,
+      'bengali script': 5,
+      'bengali romanised': 6,
     });
   });
 });
@@ -331,6 +432,44 @@ describe('the held-out part', () => {
       plan: 1,
       decision: 1,
     });
+  });
+
+  // On a phone the apostrophe is often left out, so "miras" is to be read as the name "Mira".
+  test('asks at least 5 times with a possessive that lacks its apostrophe', () => {
+    const possessives = HELD_OUT_QUESTIONS.filter((question) => {
+      const { text } = question;
+      const names = factOf(question).subjects.map((name) => name.toLowerCase());
+      return !/['’]/u.test(text) && names.some((name) => wordsOf(text).includes(`${name}s`));
+    });
+    expect(possessives.length).toBeGreaterThanOrEqual(5);
+  });
+
+  test('asks at least 5 plain everyday questions that share one word with their fact', () => {
+    const sharingOne = HELD_OUT_QUESTIONS.filter((question) => {
+      const fact = factOf(question);
+      if (question.form !== 'as written' || fact.about !== 'everyday') return false;
+      const held = contentWords(heldBy(fact));
+      return [...contentWords(question.text)].filter((word) => held.has(word)).length === 1;
+    });
+    expect(sharingOne.length).toBeGreaterThanOrEqual(5);
+  });
+
+  // Nothing but the thing itself tells which fact is meant.
+  test('asks at least 4 everyday questions whose only content word is the thing asked about', () => {
+    const naming = HELD_OUT_QUESTIONS.filter((question) => {
+      const fact = factOf(question);
+      const [thing, ...others] = contentWords(question.text);
+      if (fact.about !== 'everyday' || thing === undefined || others.length > 0) return false;
+      return contentWords(fact.text).has(thing);
+    });
+    expect(naming.length).toBeGreaterThanOrEqual(4);
+  });
+
+  test('has at least 4 messages of three words or more with one content word', () => {
+    const withOne = HELD_OUT_NO_MEMORY_MESSAGES.filter(
+      ({ text }) => contentWords(text).size === 1 && wordsOf(text).length >= 3,
+    );
+    expect(withOne.length).toBeGreaterThanOrEqual(4);
   });
 
   test('has 20 messages of its own, at least 8 with a word that a memory holds', () => {
@@ -377,7 +516,7 @@ describe('the questions on the added facts', () => {
 });
 
 describe('respelled', () => {
-  test('is at least 15 held out and 9 for tuning, in English, Hindi and Bengali', () => {
+  test('is at least 15 held out and 49 for tuning, in English, Hindi and Bengali', () => {
     const inLatinLetters = (questions: Question[]) =>
       countByLanguage(questions.filter(({ form }) => form === 'respelled'));
     expect(inLatinLetters(HELD_OUT_QUESTIONS)).toEqual({
@@ -386,9 +525,9 @@ describe('respelled', () => {
       'bengali romanised': 5,
     });
     expect(inLatinLetters(TUNING_QUESTIONS)).toEqual({
-      english: 4,
-      'hindi romanised': 3,
-      'bengali romanised': 4,
+      english: 18,
+      'hindi romanised': 17,
+      'bengali romanised': 14,
     });
   });
 
@@ -457,10 +596,10 @@ describe('no shared word', () => {
 describe('the messages that need no memory', () => {
   const all = [...TUNING_NO_MEMORY_MESSAGES, ...HELD_OUT_NO_MEMORY_MESSAGES];
 
-  test('are 40 for tuning and 20 held out, none twice', () => {
-    expect(TUNING_NO_MEMORY_MESSAGES).toHaveLength(40);
+  test('are 80 for tuning and 20 held out, none twice', () => {
+    expect(TUNING_NO_MEMORY_MESSAGES).toHaveLength(80);
     expect(HELD_OUT_NO_MEMORY_MESSAGES).toHaveLength(20);
-    expect(new Set(all.map(({ text }) => text)).size).toBe(60);
+    expect(new Set(all.map(({ text }) => text)).size).toBe(100);
   });
 
   test('name nobody and nothing that the year speaks of', () => {
@@ -481,13 +620,13 @@ describe('the messages that need no memory', () => {
 });
 
 describe('added facts', () => {
-  test('are 80, 50 held out and 30 for tuning, half of each part about a name', () => {
-    expect(ADDED_FACTS).toHaveLength(80);
-    expect(new Set(ADDED_FACTS.map(({ key }) => key)).size).toBe(80);
-    expect(new Set(ADDED_FACTS.map(({ text }) => text)).size).toBe(80);
+  test('are 180, 50 held out and 130 for tuning, half of each part about a name', () => {
+    expect(ADDED_FACTS).toHaveLength(180);
+    expect(new Set(ADDED_FACTS.map(({ key }) => key)).size).toBe(180);
+    expect(new Set(ADDED_FACTS.map(({ text }) => text)).size).toBe(180);
     for (const [part, factCount] of [
       ['held-out', 50],
-      ['tuning', 30],
+      ['tuning', 130],
     ] as const) {
       const facts = factsOf(part);
       expect(facts).toHaveLength(factCount);
@@ -504,12 +643,12 @@ describe('added facts', () => {
     expect(wrong).toEqual([]);
   });
 
-  test('are in Hindi or Bengali at least 30 times, in script and in Latin letters', () => {
+  test('are in Hindi or Bengali at least 66 times, in script and in Latin letters', () => {
     const texts = ADDED_FACTS.map(({ text }) => text).filter(isHindiOrBengali);
     const inScript = texts.filter((text) => BENGALI.test(text) || DEVANAGARI.test(text));
-    expect(texts.length).toBeGreaterThanOrEqual(30);
-    expect(inScript.length).toBeGreaterThanOrEqual(8);
-    expect(texts.length - inScript.length).toBeGreaterThanOrEqual(8);
+    expect(texts.length).toBeGreaterThanOrEqual(66);
+    expect(inScript.length).toBeGreaterThanOrEqual(18);
+    expect(texts.length - inScript.length).toBeGreaterThanOrEqual(18);
   });
 
   test('are a whole message with no search words in a third of each part or more', () => {

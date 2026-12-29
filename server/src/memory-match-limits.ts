@@ -42,13 +42,13 @@ export type MatchLimits = {
 // why three of them are set by hand and not chosen by that script.
 export const MATCH_LIMITS: MatchLimits = {
   wordLikeness: 0.6,
-  rareWordWeight: 0.03,
-  matchScore: 0.93,
+  rareWordWeight: 0.2,
+  matchScore: 0.9,
   weightForEachWord: 0.4,
   enoughWordWeight: 1.7,
-  subjectMatchScore: 0.87,
+  subjectMatchScore: 0.6,
   subjectRarity: 0.3,
-  meaningAlone: 0.88,
-  meaningGap: 0.03,
-  strengthWeight: 0.01,
+  meaningAlone: 0.55,
+  meaningGap: 0.11,
+  strengthWeight: 0.03,
 };

@@ -125,7 +125,7 @@ set_up_model_files() {
   # A process that runs has read the files that are replaced.
   note_meaning_restart
   set_up_directory "$models_directory" root 755
-  change "download the files of the meaning model as $owner, about 135 MB, and install them in $revision_directory" \
+  change "download the files of the meaning model as $owner, about 58 MB, and install them in $revision_directory" \
     install_model_files "$revision_directory"
 }
 
