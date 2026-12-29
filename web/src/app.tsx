@@ -96,7 +96,8 @@ const CLEAR_SENTENCES = [
 const OFFERED = COMMANDS.map(({ name }) => name);
 
 type ChatMenuState = {
-  // As the chat was when the menu opened, so that a press does what the owner read.
+  // As the chat was when the menu opened, so that a press does what the owner read. A menu that opened
+  // before the chat had a name takes it, and the rest, from the list once that has come.
   chat: ComponentProps<typeof ChatMenu>['chat'];
   // Missing where the menu can only say Chat.
   ownName: string | undefined;
@@ -447,8 +448,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     const isArchived = Boolean(listedChat?.archivedAt);
     setMenu({
       chat: { id, name: chatName(namedBy), isArchived },
-      ownName: ownName(namedBy),
-      madeName: madeName(namedBy, 'long'),
+      ...namesOf(namedBy),
       createdAt: listedChat?.createdAt,
       isOpen: true,
       opener: BAR,
@@ -464,8 +464,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     if (list.moves[row.id]?.step === 'failed') settleMove(row.id);
     setMenu({
       chat: { id: row.id, name: chatName(row), isArchived: Boolean(row.archivedAt) },
-      ownName: ownName(row),
-      madeName: madeName(row, 'long'),
+      ...namesOf(row),
       createdAt: row.createdAt,
       isOpen: true,
       opener,
@@ -474,20 +473,22 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     });
   }
 
-  /** Once, as the question opens, and not with each new list, so that the question stands still. */
-  function startSentenceToTell(openedMenu: ChatMenuState) {
-    const { chat: menuChat } = openedMenu;
+  /**
+   * Once, as the question opens or gets its name, and not with each new list, so that the question
+   * stands still.
+   */
+  function startSentenceToTell(id: string, named: Pick<ChatMenuState, 'ownName' | 'createdAt'>) {
     // A chat without a name of its own shares it with no other, and a made name says the start.
-    if (openedMenu.ownName === undefined) return undefined;
+    if (named.ownName === undefined) return undefined;
     const everyChat = [...list.chats, ...list.archivedChats];
-    const listed = everyChat.find(({ id }) => id === menuChat.id);
+    const listed = everyChat.find((other) => other.id === id);
     // A list that came after the menu was opened can name the chat in another way.
-    const keys = [nameKey(openedMenu.ownName)];
+    const keys = [nameKey(named.ownName)];
     if (listed) keys.push(nameKey(ownName(listed)));
-    const otherChats = everyChat.filter(({ id }) => id !== menuChat.id);
+    const otherChats = everyChat.filter((other) => other.id !== id);
     const isNameShared = otherChats.some((other) => keys.includes(nameKey(ownName(other))));
     // The list may have lost the chat since the menu was opened, or have it only since then.
-    const createdAt = openedMenu.createdAt ?? listed?.createdAt;
+    const createdAt = named.createdAt ?? listed?.createdAt;
     return isNameShared && createdAt ? startSentenceOf(createdAt) : undefined;
   }
 
@@ -498,7 +499,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     setAsked({
       ownName: openedMenu.ownName,
       madeName: openedMenu.madeName,
-      startSentence: startSentenceToTell(openedMenu),
+      startSentence: startSentenceToTell(menuChat.id, openedMenu),
       tellDeleted,
       wasDrawerOpen: isDrawerOpen,
     });
@@ -859,6 +860,21 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   // Until the list has the chat, its first message names it.
   const firstMessage = chat.messages.find(({ role }) => role === 'user');
   const namedBy = listedChat ?? namedByFirstMessage(firstMessage?.text ?? '');
+  const isMenuInList = listedChat !== undefined && listedChat.id === menu?.chat.id;
+  if (menu?.isOpen && isMenuInList && isNameless(menu) && !isNameless(namesOf(listedChat))) {
+    const isArchived = Boolean(listedChat.archivedAt);
+    setMenu({
+      ...menu,
+      ...namesOf(listedChat),
+      chat: { id: listedChat.id, name: chatName(listedChat), isArchived },
+      createdAt: listedChat.createdAt,
+    });
+  }
+  if (asked && askedInList && isNameless(asked) && !isNameless(namesOf(askedInList))) {
+    const names = namesOf(askedInList);
+    const named = { ...names, createdAt: askedInList.createdAt };
+    setAsked({ ...asked, ...names, startSentence: startSentenceToTell(askedInList.id, named) });
+  }
   // While the page reloads for a new login, no failure is shown.
   let listStatus = list.status;
   if (login.isReloading && listStatus === 'failed') listStatus = 'loading';
@@ -1057,6 +1073,14 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
       )}
     </>
   );
+}
+
+function namesOf(chat: Parameters<typeof ownName>[0]) {
+  return { ownName: ownName(chat), madeName: madeName(chat, 'long') };
+}
+
+function isNameless(names: ReturnType<typeof namesOf>) {
+  return names.ownName === undefined && names.madeName === undefined;
 }
 
 /** What names a chat that no list has yet. Only the list tells that it began with files alone. */
