@@ -20,8 +20,9 @@ import {
 
 const DEFAULT_CHOICE: ModelChoice = { model: 'sonnet', effort: 'medium' };
 const SAVE_WAIT_MILLISECONDS = 100;
-// Above the 3 seconds that a lookup may wait for the meaning model.
-const MEMORY_LIMIT_MILLISECONDS = 5_000;
+// Above the 5,000 ms the notes wait for a lookup (3,500 for the meaning model and 1,500 for the
+// query) and the 1,200 ms of their own transaction together.
+export const MEMORY_LIMIT_MILLISECONDS = 6_500;
 const NOT_SAVED = 'The reply could not be saved';
 const NOT_STARTED = 'The reply could not be started';
 
