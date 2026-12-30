@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
 import { allMemories, createMemoriesApiFake, memoryRow, oneMemory } from './memories-api-fake.ts';
-import type { AllMemories, OneMemory } from './memories-types.ts';
+import type { AllMemories, MemoryRow, OneMemory } from './memories-types.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
 import type {
@@ -9963,6 +9963,74 @@ describe('back from a memory', () => {
     await goBack();
     expect(within(memoriesRegion()).getAllByRole('link')).toHaveLength(200);
     expect(document.activeElement).toBe(memoryLink(/bed 150 /));
+  });
+});
+
+describe('a search in the list of memories', () => {
+  const rows = [memoryRow('9'), memoryRow('8'), memoryRow('7')];
+
+  /** Opens memory 7 from far down what the search for tea has found. */
+  async function openFromSearch() {
+    memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('9')]));
+    memoriesApi.readMemory.mockImplementation(async (id) => ok(oneMemory(id)));
+    memoriesApi.searchMemories.mockResolvedValue(ok(rows));
+    await openPage('/memories/list');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'tea' } });
+    await press(screen.getByRole('button', { name: 'Search' }));
+    expect(statusLine()).toBe('3 memories, the closest first.');
+    await waitForButton();
+    memoriesRegion().scrollTop = 500;
+    memoryLink(/bed 7/).focus();
+    await press(memoryLink(/bed 7/));
+    expect(document.location.pathname).toBe('/memories/7');
+    expect(statusLine()).toBe('');
+  }
+
+  /** Goes back to the search, which the test answers. As in a browser, an empty page is not scrolled. */
+  async function goBackToSearch() {
+    let give = (_answer: Answer<MemoryRow[]>) => {};
+    const late = new Promise<Answer<MemoryRow[]>>((resolve) => {
+      give = resolve;
+    });
+    memoriesApi.searchMemories.mockReturnValue(late);
+    await goBack();
+    expect(within(memoriesRegion()).queryByRole('link')).toBeNull();
+    memoriesRegion().scrollTop = 0;
+    return (answer: Answer<MemoryRow[]>) => act(async () => give(answer));
+  }
+
+  test('a search is made again on return', async () => {
+    await openFromSearch();
+    memoriesApi.searchMemories.mockClear();
+    const answer = await goBackToSearch();
+    expect(memoriesApi.searchMemories).toHaveBeenLastCalledWith('tea');
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('tea');
+    const changed = memoryRow('7', { text: 'Waters bed 7 at night' });
+    await answer(ok([memoryRow('9'), changed]));
+    expect(document.activeElement).toBe(memoryLink(/bed 7 at night/));
+    expect(memoriesRegion().scrollTop).toBe(500);
+    expect(`${document.location.href} ${JSON.stringify(history.state)}`).not.toContain('tea');
+  });
+
+  test('the place in what a search found is kept when the page is left before its answer', async () => {
+    await openFromSearch();
+    await goBackToSearch();
+    await follow(() => history.forward());
+    const answer = await goBackToSearch();
+    await answer(ok(rows));
+    expect(document.activeElement).toBe(memoryLink(/bed 7/));
+    expect(memoriesRegion().scrollTop).toBe(500);
+  });
+
+  test('a reload shows the whole list', async () => {
+    await openFromSearch();
+    await goBack();
+    cleanup();
+    memoriesApi.searchMemories.mockClear();
+    await openPage();
+    expect(memoryLink(/bed 9/)).toBeDefined();
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('');
+    expect(memoriesApi.searchMemories).not.toHaveBeenCalled();
   });
 });
 

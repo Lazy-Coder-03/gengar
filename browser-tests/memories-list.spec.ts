@@ -523,3 +523,110 @@ for (const width of [390, 1440]) {
     expect(await scrollOf(page)).toBe(scrolled);
   });
 }
+
+async function searchFor(page: Page, words: string) {
+  await page.route('**/api/memories/search', (route) =>
+    route.fulfill({ json: { memories: memoryRows(20).toReversed() } }),
+  );
+  const field = page.getByRole('searchbox', { name: 'Search all memories' });
+  await field.fill(words);
+  await field.press('Enter');
+  await expect(page.getByRole('heading', { name: `Closest to “${words}”: 20` })).toBeVisible();
+}
+
+test('the field keeps the focus after a search, unless a finger works the page', async ({
+  page,
+}) => {
+  await openList(page, 100);
+  await searchFor(page, 'tea');
+  const field = page.getByRole('searchbox');
+  const isTouch = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+  expect(isTouch).toBe(test.info().project.name === 'phone');
+  if (isTouch) await expect(field).not.toBeFocused();
+  else await expect(field).toBeFocused();
+  await expect(field).toHaveValue('tea');
+});
+
+test('a memory opened from a search leads back to its row, and Clear to the groups', async ({
+  page,
+}) => {
+  await openList(page, 100);
+  const addresses: string[] = [];
+  page.on('request', (request) => addresses.push(request.url()));
+  await regionOf(page).evaluate((region) => region.scrollTo(0, 20));
+  await searchFor(page, 'tea');
+  expect(await scrollOf(page)).toBe(0);
+  const row = page.locator('.memory-list-link').nth(15);
+  await row.evaluate((link) => link.scrollIntoView({ block: 'center' }));
+  // Rows take no press just after they have come.
+  await page.waitForTimeout(450);
+  const place = await row.boundingBox();
+  await row.click();
+  await expect(page.locator('.one-memory-text')).toBeVisible();
+  await page.goBack();
+  await expect(row).toBeFocused();
+  expect((await row.boundingBox())?.y).toBeCloseTo(place?.y ?? Number.NaN, 0);
+
+  await page.waitForTimeout(450);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(page.locator('.memory-list-link')).toHaveCount(100);
+  expect(await scrollOf(page)).toBe(20);
+  // The keyboard of a phone would come with the focus and cover the list.
+  const isPhone = test.info().project.name === 'phone';
+  await expect(isPhone ? regionOf(page) : page.getByRole('searchbox')).toBeFocused();
+  expect(addresses.filter((address) => address.includes('tea'))).toEqual([]);
+});
+
+test('the field draws no cross, and Escape in it brings the groups back', async ({ page }) => {
+  await openList(page, 100);
+  await searchFor(page, 'tea');
+  const field = page.getByRole('searchbox');
+  const box = await field.boundingBox();
+  if (!box) throw new Error('The field is not drawn');
+  for (const fromEdge of [8, 14, 20, 26]) {
+    await field.click({ position: { x: box.width - fromEdge, y: box.height / 2 } });
+    await expect(field).toHaveValue('tea');
+  }
+  await field.press('Escape');
+  await expect(page.locator('.memory-list-link')).toHaveCount(100);
+  await expect(field).toHaveValue('');
+});
+
+for (const { width, textSize, isOneLine } of [
+  { width: 390, textSize: '100%', isOneLine: true },
+  { width: 320, textSize: '100%', isOneLine: true },
+  { width: 320, textSize: '200%', isOneLine: false },
+  { width: 1440, textSize: '100%', isOneLine: true },
+]) {
+  test(`the search stands whole over what it finds: ${width} px, ${textSize}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openList(page, 100);
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+    const field = page.getByRole('searchbox');
+    const button = page.getByRole('button', { name: 'Search' });
+    const [fieldBox, buttonBox] = [await field.boundingBox(), await button.boundingBox()];
+    if (!fieldBox || !buttonBox) throw new Error('The search is not drawn');
+    expect(fieldBox.height).toBeGreaterThanOrEqual(44);
+    expect(buttonBox.height).toBeGreaterThanOrEqual(44);
+    expect(buttonBox.y < fieldBox.y + fieldBox.height).toBe(isOneLine);
+
+    let answer = () => {};
+    const isAnswered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route('**/api/memories/search', async (route) => {
+      await isAnswered;
+      await route.fulfill({ json: { memories: memoryRows(20) } });
+    });
+    await field.fill('tea '.repeat(75));
+    await button.click();
+    const busy = page.getByRole('button', { name: 'Searching' });
+    await expect(busy).toBeVisible();
+    expect(await busy.boundingBox()).toEqual(buttonBox);
+    answer();
+    await expect(page.getByRole('button', { name: 'Clear' })).toBeVisible();
+    expect(await faults(page)).toEqual([]);
+  });
+}

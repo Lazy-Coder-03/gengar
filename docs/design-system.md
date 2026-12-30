@@ -56,7 +56,7 @@ CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, against the backgr
 | `surface` | `#1b1428` | drawer, message box, code blocks, command boxes, the waiting strip, later panels |
 | `selected` | `#2a1f3d` | open chat, hover, quiet button, Stop, a button that cannot be pressed, skeleton, the room of a picture |
 | `line` | `#3a2d52` | dividers and table lines, pressed quiet button; never a control's only boundary |
-| `edge` | `#836fa6` | the border of the message box, New chat, Deny, Cancel and Keep of a memory, a command card, the command list, a dialog about a chat, and the line of a chosen option: page 4.4, surface 4.1, selected 3.5, `surface` under the scrim 4.5 |
+| `edge` | `#836fa6` | the border of the message box, New chat, Deny, Cancel and Keep of a memory, a command card, the command list, the search field of the memories, a dialog about a chat, and the line of a chosen option: page 4.4, surface 4.1, selected 3.5, `surface` under the scrim 4.5 |
 | `sent` | `#3a295c` | background of the owner's messages |
 | `text` | `#ece8f3` | page 16.0, surface 14.8, selected 12.8, line 10.4, sent 10.5 |
 | `text-muted` | `#b3a8c6` | page 8.6, surface 7.9, selected 6.9, sent 5.7 |
@@ -88,10 +88,10 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 
 ## Shape and depth
 
-- Radius: 0 for what is attached to the screen's edge (the drawer, the sheets on a phone), 4 for inline code, skeletons, pictures and the rows of the command list, 8 for buttons, rows, code blocks, command cards, the command list, questions and the chat menu from 900 px, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
+- Radius: 0 for what is attached to the screen's edge (the drawer, the sheets on a phone), 4 for inline code, skeletons, pictures and the rows of the command list, 8 for buttons, rows, code blocks, command cards, the command list, the search field of the memories, questions and the chat menu from 900 px, 14 for the two boxes that hold the owner's words: the message box and a sent message. Send lies 6 px inside the message box, so 14 − 6 = 8. No pills.
 - Depth by surface colour only. No shadows, no blur. The scrim is the one overlay.
 - **One glow** (`neon-glow`), because it shows a state: around Send while a message is ready, `0 0 18px` of `link` at 45 %. Nothing else glows.
-- Borders: 1 px `edge` around the message box, New chat, Deny, Cancel, Keep of a memory, a command card, the command list, a chosen option and a dialog about a chat (at the top only for a sheet); 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, between the memories of a list and around their number, and over the foot of the chat list and of a command box.
+- Borders: 1 px `edge` around the message box, New chat, Deny, Cancel, Keep of a memory, a command card, the command list, the search field of the memories, a chosen option and a dialog about a chat (at the top only for a sheet); 1 px `line` in tables, over a marker, beside nested steps and an explanation, between the lines of a command, between the memories of a list and around their number, and over the foot of the chat list and of a command box.
 - A command card is a closed frame and no fill, the one frame that holds a box: the command. It stands in the column's side padding, so the command gets the full column. 16 px lie above and below the card's contents, 12 px at their sides with the line, and 24 px between the card and its neighbours, also another card. A reply can draw no line in `edge` and nothing outside the column but the numbers of a list, a frame of characters in a code block lies on its fill, and text between two cards stands outside both. So text that imitates a card stands apart from a real one.
 - Icons: only the chat list glyph and the alert mark, drawn as inline SVG with round 2 px strokes, and three filled dots of radius 1.75 in `text-muted` for the menu of one chat. Every other control is a word: what folds says Show or Hide. A later icon set needs its own decision.
 

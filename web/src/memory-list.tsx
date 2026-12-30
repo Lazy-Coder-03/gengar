@@ -12,12 +12,15 @@ import './memory-list.css';
 const ROWS_AT_A_TIME = 100;
 const GROUPS: StrengthWord[] = ['Pinned', 'Strong', 'Clear', 'Fading', 'Faint'];
 
-type MemoryListProps = {
+export type MemoryRowsProps = {
   memories: MemoryRow[];
   onOpenMemory(memoryId: string): void;
   rowsMovedAtRef: RefObject<number>; // when rows, or something over them, last changed
   // Draws the days anew on another day where a sleep of the device holds back the timer of midnight.
   today: string;
+};
+
+type MemoryListProps = MemoryRowsProps & {
   firstRowCount?: number; // how many rows stood there when the list was left
   onRowCount(rowCount: number): void;
 };
@@ -64,17 +67,12 @@ export const MemoryList = memo(function MemoryList(props: MemoryListProps) {
             <h2 className="memory-list-heading">
               {word}, {rows.length.toLocaleString('en-US')}
             </h2>
-            <ul className="memory-list-rows">
-              {shownRows.map((memory) => (
-                <Row
-                  key={memory.id}
-                  memory={memory}
-                  onOpenMemory={onOpenMemory}
-                  rowsMovedAtRef={rowsMovedAtRef}
-                  today={new Date().toDateString()}
-                />
-              ))}
-            </ul>
+            <MemoryRows
+              memories={shownRows}
+              onOpenMemory={onOpenMemory}
+              rowsMovedAtRef={rowsMovedAtRef}
+              today={new Date().toDateString()}
+            />
           </Fragment>
         );
       })}
@@ -92,7 +90,18 @@ export const MemoryList = memo(function MemoryList(props: MemoryListProps) {
   );
 });
 
-type RowProps = Pick<MemoryListProps, 'onOpenMemory' | 'rowsMovedAtRef' | 'today'> & {
+/** Rows in the order that they are given in. */
+export function MemoryRows({ memories, ...rowProps }: MemoryRowsProps) {
+  return (
+    <ul className="memory-list-rows">
+      {memories.map((memory) => (
+        <Row key={memory.id} memory={memory} {...rowProps} />
+      ))}
+    </ul>
+  );
+}
+
+type RowProps = Omit<MemoryRowsProps, 'memories'> & {
   memory: MemoryRow;
 };
 

@@ -19,7 +19,7 @@ function answerWith(status: number, body: unknown) {
   fetchFake.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
 }
 
-const { readMemories, readMemory } = createMemoriesApi();
+const { readMemories, readMemory, searchMemories } = createMemoriesApi();
 const older = oneMemory('7', {
   state: 'older',
   newerId: '9',
@@ -42,6 +42,23 @@ test.each([
   expect(fetchFake.mock.calls[0]?.[0]).toBe(address);
   expect(fetchFake.mock.calls[0]?.[1]).toMatchObject({ method: 'GET', redirect: 'manual' });
 });
+
+test('a search sends its words in the body alone', async () => {
+  answerWith(200, { memories: [memoryRow('8'), memoryRow('7')] });
+  const found = await searchMemories('green tea');
+  expect(found).toEqual({ ok: true, value: [memoryRow('8'), memoryRow('7')] });
+  const [address, options] = fetchFake.mock.calls[0] ?? [];
+  expect(address).toBe('/api/memories/search');
+  expect(options).toMatchObject({ method: 'POST', body: '{"query":"green tea"}' });
+});
+
+test.each([{ memories: [{ ...memoryRow('7'), strength: 'high' }] }, {}, null])(
+  'found memories that are not as they should be are none: %j',
+  async (body) => {
+    answerWith(200, body);
+    expect(await searchMemories('tea')).toMatchObject(notAsPromised);
+  },
+);
 
 const notAsPromised = { ok: false, failure: { kind: 'refused', status: 200 } };
 
@@ -96,6 +113,7 @@ test('a missing memory, an ended login and no connection are told apart', async 
 test.each([
   ['the list', readMemories],
   ['one memory', () => readMemory('7')],
+  ['a search', () => searchMemories('tea')],
 ])('%s is waited for 20 s at most', async (_, read) => {
   fetchFake.mockImplementationOnce(
     (_address, options) =>

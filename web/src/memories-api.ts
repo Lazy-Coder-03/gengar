@@ -39,6 +39,8 @@ const REASONS_WITHOUT_SOURCE: unknown[] = [
 export function createMemoriesApi(): MemoriesApi {
   return {
     readMemories: () => ask('GET', '/api/memories', allMemories),
+    // The words stand in the body, because an address can end up in a log.
+    searchMemories: (query) => ask('POST', '/api/memories/search', foundMemories, { query }),
     readMemory: (id) => ask('GET', `/api/memories/${id}`, oneMemory),
   };
 }
@@ -56,6 +58,12 @@ function allMemories(text: string): AllMemories {
     throw new Error('The answer has no memories');
   }
   return answer;
+}
+
+function foundMemories(text: string): MemoryRow[] {
+  const { memories } = JSON.parse(text);
+  if (!isListOf(memories, isMemoryRow)) throw new Error('The answer has no memories');
+  return memories;
 }
 
 function oneMemory(text: string): OneMemory {
