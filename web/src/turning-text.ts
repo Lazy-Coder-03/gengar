@@ -10,16 +10,15 @@ const RIGHT_TO_LEFT =
   '\\p{Script=Hebrew}\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Thaana}\\p{Script=Nko}';
 const SETS_DIRECTION = '\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069';
 const TURNING = new RegExp(`[${RIGHT_TO_LEFT}${SETS_DIRECTION}]`, 'u');
-const TURN = new RegExp(
-  `[${SETS_DIRECTION}]|[${RIGHT_TO_LEFT}][^\\p{L}\\p{N}]*(?![${RIGHT_TO_LEFT}])[\\p{L}\\p{N}]`,
-  'gu',
-);
+const NO_DIRECTION = new RegExp(`[^\\p{L}\\p{N}${SETS_DIRECTION}]+`, 'gu');
+const TURN = new RegExp(`[${SETS_DIRECTION}]|[${RIGHT_TO_LEFT}][^${RIGHT_TO_LEFT}]`, 'gu');
 
 /** Whether the writing direction changes so often that the layout would hold the page. */
 export function turnsTooOften(text: string): boolean {
   if (text.length <= MOST_TURNS || !TURNING.test(text)) return false;
   let turns = 0;
-  for (const _ of text.matchAll(TURN)) {
+  // Taken out first, so that a long run of marks or blanks is passed once.
+  for (const _ of text.replace(NO_DIRECTION, '').matchAll(TURN)) {
     turns += 1;
     if (turns > MOST_TURNS / 2) return true;
   }

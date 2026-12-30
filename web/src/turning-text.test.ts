@@ -27,6 +27,15 @@ test.each([
   expect(withBoundedLayout(text)).toBe(text);
 });
 
+test('a long run of marks is counted in one pass', () => {
+  for (const run of ['\u05b0', '\u05d0'.padEnd(50, '\u05b0'), '\u05d0 ', '\u05be', '\u0640.']) {
+    const text = run.repeat(100_000 / run.length);
+    const startedAt = performance.now();
+    expect(turnsTooOften(text)).toBe(false);
+    expect(performance.now() - startedAt).toBeLessThan(500);
+  }
+});
+
 test.each([
   ['no blanks', 'a\u05d0', 2000],
   ['words', 'mint \u05d0\u05d1 ', 2000],
