@@ -19,6 +19,7 @@ import {
   useArchivedNotice,
   useMovesUnderWay,
 } from './archived-notice.ts';
+import { withBoundedLayout } from './bounded-layout.ts';
 import { useChatAddress } from './chat-address.ts';
 import type { ChatFigures } from './chat-figures.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
@@ -833,7 +834,9 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
               <SentFiles files={message.files} drawingOf={uploads.drawingOf} />
             )}
             {/* Blanks beside files would show as an empty line. */}
-            {message.text.trim() !== '' && <p className="messages-words">{message.text}</p>}
+            {message.text.trim() !== '' && (
+              <p className="messages-words">{withBoundedLayout(message.text)}</p>
+            )}
           </>
         ) : (
           <Reply

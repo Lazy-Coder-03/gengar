@@ -13,12 +13,20 @@ import {
 } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { isSlowToLayOut, withBoundedLayout } from './bounded-layout.ts';
 import { markdownPieces, openingCodeLength } from './markdown-pieces.ts';
 import { withMarksClosed } from './unfinished-marks.ts';
 import { usePacedText } from './use-paced-text.ts';
 
 type ReplyElement = NonNullable<ExtraProps['node']>;
-type MarkdownNode = { type: string; align?: unknown[] | null; children?: MarkdownNode[] };
+type MarkdownNode = {
+  type: string;
+  value?: string;
+  alt?: string | null;
+  url?: string;
+  align?: unknown[] | null;
+  children?: MarkdownNode[];
+};
 
 const mostTableCells = 5000;
 // A text made to be slow and just under it can still hold the page for about 1.5 seconds on a desktop.
@@ -217,7 +225,7 @@ const MarkdownPiece = memo(function MarkdownPiece({ text, newFrom }: NewWords) {
   return (
     <FadeStarts value={fadeStarts}>
       <Markdown
-        remarkPlugins={[remarkGfm, refuseLargeTables]}
+        remarkPlugins={[remarkGfm, refuseLargeTables, refuseSlowBlocks]}
         // The way back from a footnote is an address inside the page, which is never a link.
         remarkRehypeOptions={{ footnoteBackContent: () => '' }}
         urlTransform={safeAddress}
@@ -364,23 +372,28 @@ function PlainText({ text }: { text: string }) {
       <p className="reply-markdown-note">
         This reply is too long or too complex to format, so it is shown as plain text.
       </p>
-      <p className="reply-markdown-plain">{text}</p>
+      <p className="reply-markdown-plain">{withBoundedLayout(text)}</p>
     </>
   );
 }
 
-type Attempt = { text: string; failed: boolean };
+class SlowBlockError extends Error {}
+
+type Attempt = { text: string; failed: boolean; staysPlain: boolean };
 
 class PlainTextOnFailure extends Component<{ text: string; children: ReactNode }, Attempt> {
-  override state: Attempt = { text: this.props.text, failed: false };
+  override state: Attempt = { text: this.props.text, failed: false, staysPlain: false };
 
-  static getDerivedStateFromError(): Partial<Attempt> {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown): Partial<Attempt> {
+    return { failed: true, staysPlain: error instanceof SlowBlockError };
   }
 
-  // More of an arriving reply can make it possible to draw, so a new text is tried again.
-  static getDerivedStateFromProps(props: { text: string }, attempt: Attempt): Attempt | null {
-    return props.text === attempt.text ? null : { text: props.text, failed: false };
+  // More of an arriving reply can make it possible to draw, so a new text is tried again. A block
+  // that is too long only grows.
+  static getDerivedStateFromProps({ text }: { text: string }, attempt: Attempt): Attempt | null {
+    if (text === attempt.text) return null;
+    if (attempt.staysPlain && text.startsWith(attempt.text)) return { ...attempt, text };
+    return { text, failed: false, staysPlain: false };
   }
 
   override render() {
@@ -423,6 +436,36 @@ function countTableCells(node: MarkdownNode): number {
   let cells = node.type === 'table' ? (node.align ?? []).length * children.length : 0;
   for (const child of children) cells += countTableCells(child);
   return cells;
+}
+
+// Each of these is laid out by itself. All other nodes are part of the text of the one around them.
+const blockTypes = new Set([
+  'root',
+  'blockquote',
+  'list',
+  'listItem',
+  'table',
+  'tableRow',
+  'tableCell',
+  'paragraph',
+  'heading',
+  'code',
+  'definition',
+  'footnoteDefinition',
+]);
+
+function refuseSlowBlocks() {
+  return (tree: MarkdownNode) => {
+    textOutsideBlocks(tree);
+  };
+}
+
+/** The text that a node adds to the block around it, once the blocks in it were looked at. */
+function textOutsideBlocks({ type, value, alt, url, children = [] }: MarkdownNode): string {
+  const text = [value, alt, url, ...children.map(textOutsideBlocks)].join('');
+  if (!blockTypes.has(type)) return text;
+  if (isSlowToLayOut(text)) throw new SlowBlockError('A block of text takes too long to draw');
+  return '';
 }
 
 // The slashes matter: a browser reads `https:chats/1` as an address on this page's own site.
