@@ -72,6 +72,33 @@ test('a working subagent counts its steps', () => {
   expect(wordsOf(subagent)).toBe('A subagent is working');
 });
 
+test('subagents side by side say how many steps under them failed, and so does each row', () => {
+  const subagents = [
+    step('4', 'Agent', 'done', { description: 'Look' }),
+    step('5', 'Agent', 'done', { description: 'Compare' }),
+    step('6', 'Agent', 'done', { description: 'Write' }),
+  ];
+  const stepsUnder = new Map([
+    ['4', [step('7', 'Read', 'failed')]],
+    ['5', [step('8', 'Read'), step('9', 'Read', 'interrupted')]],
+    ['6', [step('10', 'Read', 'failed'), step('11', 'Bash', 'failed')]],
+  ]);
+  const container = renderLine(subagents, 'kind', stepsUnder);
+  const [line] = screen.getAllByRole('button');
+  expect(line?.textContent).toBe('Subagents did 3\u00A0tasks, 3\u00A0steps failedShow');
+  fireEvent.click(line as HTMLElement);
+  const rows = [...container.querySelectorAll('.step-line-rows .step-line-words')];
+  const parts = rows.map((row) => [...row.children].map((part) => part.textContent));
+  expect(parts).toEqual([
+    ['Look', '1\u00A0step failed'],
+    ['Compare'],
+    ['Write', '2\u00A0steps failed'],
+  ]);
+
+  const running = [step('4', 'Agent', 'running'), step('5', 'Agent', 'running')];
+  expect(wordsOf(running, 'kind', stepsUnder)).toBe('2\u00A0subagents are working');
+});
+
 test('the name of a tool stands apart from the words of the page, as text only', () => {
   const name = '<b>**Your** key</b>';
   const container = renderLine([step('4', name)]);
