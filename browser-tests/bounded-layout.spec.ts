@@ -5,6 +5,7 @@ const CHAT = '/chats/1';
 const MOST_MILLISECONDS = 1500;
 const letters = 'aא'.repeat(30_000);
 const bengali = 'গাছে জল দিই। '.repeat(7600);
+const alphabets = 'aж'.repeat(49_000);
 const lines = `${'aא bב\n'.repeat(10_000)}end`;
 
 /** The test answers for the server. `sentAt` is when it first did. */
@@ -31,11 +32,12 @@ async function answerWith(page: Page, sent: string, reply: string) {
 
 for (const { name, sent, reply } of [
   { name: 'a reply', sent: 'Say it back', reply: letters },
+  { name: 'two alphabets in a reply', sent: 'Say it back', reply: alphabets },
   { name: 'code in a reply', sent: 'Say it back', reply: `\`\`\`\n${lines}\n\`\`\`` },
   { name: 'a sent message', sent: letters, reply: 'Done.' },
   { name: 'a sent message in Bengali', sent: bengali, reply: 'Done.' },
 ]) {
-  test(`long text in letters of another font does not hold the page: ${name}`, async ({ page }) => {
+  test(`long text that is slow to lay out does not hold the page: ${name}`, async ({ page }) => {
     test.setTimeout(90_000);
     const answer = await answerWith(page, sent, reply);
     await page.goto(CHAT);
