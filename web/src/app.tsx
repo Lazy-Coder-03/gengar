@@ -19,6 +19,7 @@ import {
   useArchivedNotice,
   useMovesUnderWay,
 } from './archived-notice.ts';
+import { withBoundedLayout } from './bounded-layout.ts';
 import { useChatAddress } from './chat-address.ts';
 import type { ChatFigures } from './chat-figures.ts';
 import { ChatList, ChatListDrawer, type RowMenuActs } from './chat-list.tsx';
@@ -54,7 +55,6 @@ import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { SentFiles } from './sent-files.tsx';
 import { withCodes } from './shown-characters.ts';
 import { CLEARED_SENTENCE } from './step-words.ts';
-import { withBoundedLayout } from './turning-text.ts';
 import type {
   Api,
   ChatSummary,

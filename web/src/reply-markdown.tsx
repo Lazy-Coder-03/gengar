@@ -13,8 +13,8 @@ import {
 } from 'react';
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { isSlowToLayOut, withBoundedLayout } from './bounded-layout.ts';
 import { markdownPieces, openingCodeLength } from './markdown-pieces.ts';
-import { turnsTooOften, withBoundedLayout } from './turning-text.ts';
 import { withMarksClosed } from './unfinished-marks.ts';
 import { usePacedText } from './use-paced-text.ts';
 
@@ -180,9 +180,18 @@ function workOf(texts: string[]): number {
     const rest = text.slice(openingCodeLength(text));
     work += marksIn(rest) * text.length + rest.length * workOfOneCharacter + workOfOnePiece;
     work += workOfBrackets(rest);
-    if (turnsTooOften(text)) work += mostParsingWork;
+    if (blocksOf(text).some(isSlowToLayOut)) work += mostParsingWork;
   }
   return work;
+}
+
+// Each of these lines ends a paragraph above it.
+const startsBlock = /\n(?=[ \t]*(?:\n|[-*+>][ \t]|#{1,6}[ \t]|1[.)][ \t]))/;
+
+/** The parts of a piece that are laid out each by itself, or larger ones. */
+function blocksOf(piece: string): string[] {
+  if (/```|~~~/.test(piece)) return [piece];
+  return piece.split(mostCellsIn(piece) > 0 ? '\n' : startsBlock);
 }
 
 /** Counts what is no letter, digit or space. Line ends count, and so do tabs, which take as long. */

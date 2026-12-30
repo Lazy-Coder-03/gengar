@@ -4,6 +4,7 @@ import { test } from './page-test.ts';
 const CHAT = '/chats/1';
 const MOST_MILLISECONDS = 1500;
 const letters = 'aא'.repeat(30_000);
+const bengali = 'গাছে জল দিই। '.repeat(7600);
 const lines = `${'aא bב\n'.repeat(10_000)}end`;
 
 /** The test answers for the server. `sentAt` is when it first did. */
@@ -32,10 +33,9 @@ for (const { name, sent, reply } of [
   { name: 'a reply', sent: 'Say it back', reply: letters },
   { name: 'code in a reply', sent: 'Say it back', reply: `\`\`\`\n${lines}\n\`\`\`` },
   { name: 'a sent message', sent: letters, reply: 'Done.' },
+  { name: 'a sent message in Bengali', sent: bengali, reply: 'Done.' },
 ]) {
-  test(`text of two writing directions in turn does not hold the page: ${name}`, async ({
-    page,
-  }) => {
+  test(`long text in letters of another font does not hold the page: ${name}`, async ({ page }) => {
     test.setTimeout(90_000);
     const answer = await answerWith(page, sent, reply);
     await page.goto(CHAT);
@@ -49,7 +49,7 @@ for (const { name, sent, reply } of [
 }
 
 test('such text is copied unchanged', async ({ page }) => {
-  for (const text of [letters, lines]) {
+  for (const text of [letters, bengali.trim(), lines]) {
     await answerWith(page, text, 'Done.');
     await page.goto(CHAT);
     const words = page.locator('.messages-words');

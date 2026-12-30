@@ -14,7 +14,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - A message finds more of the memories that belong to it, also in Hindi and Bengali written in Latin letters and with misspelled names. Everyday facts are still found rarely (#395).
 - When Gengar suggests to pin a memory, so that it never fades, the line of that memory asks you: Pin or Do not pin. A slip is put right with the one button that stays there until you leave the chat. A screen reader hears at the end of a reply what was saved (#399).
 - Long lists, tables and documents in a reply keep their formatting: only a text that would really hold the page is shown plain (#404).
-- A text that changes its writing direction at almost every letter no longer holds the page for seconds each time its chat is opened (#406).
+- A chat with a very long text in Bengali, Hindi, Arabic or another script beside Latin opens quickly. It could hold the page for seconds (#406).
 
 ## 0.2.0 (2026-12-29)
 
