@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { changedMemoryIn, createMemoriesApi, isMemoryGone } from './memories-api.ts';
+import {
+  changedMemoryIn,
+  createMemoriesApi,
+  isMemoryGone,
+  newerMemoryIn,
+  refusedTextIn,
+} from './memories-api.ts';
 import { memoryRow, oneMemory } from './memories-api-fake.ts';
 
 const fetchFake = vi.fn<typeof fetch>();
@@ -19,7 +25,7 @@ function answerWith(status: number, body: unknown) {
   fetchFake.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
 }
 
-const { readMemories, readMemory, searchMemories, setMemoryPinned, deleteMemory } =
+const { readMemories, readMemory, searchMemories, setMemoryPinned, deleteMemory, correctMemory } =
   createMemoriesApi();
 const older = oneMemory('7', {
   state: 'older',
@@ -88,6 +94,37 @@ test('a delete of a missing memory has a sentence of its own', async () => {
   answerWith(404, { error: 'Not deleted: this memory does not exist.' });
   const missing = await deleteMemory('7', 0);
   expect(!missing.ok && isMemoryGone(missing.failure)).toBe(true);
+});
+
+test('a correction sends its text in the body, and gets the id of the new version', async () => {
+  answerWith(200, { id: '12' });
+  expect(await correctMemory('7', 'Drinks coffee')).toEqual({ ok: true, value: '12' });
+  const [address, options] = fetchFake.mock.calls[0] ?? [];
+  expect(address).toBe('/api/memories/7/text');
+  expect(options).toMatchObject({ method: 'PUT', body: '{"text":"Drinks coffee"}' });
+  answerWith(200, { id: 12 });
+  expect(await correctMemory('7', 'Drinks coffee')).toMatchObject(notAsPromised);
+  answerWith(404, { error: 'Not saved: this memory does not exist.' });
+  const missing = await correctMemory('7', 'Drinks coffee');
+  expect(!missing.ok && isMemoryGone(missing.failure)).toBe(true);
+});
+
+test('a refused correction tells what the memory has become, or what is wrong with the text', async () => {
+  async function told(status: number, body: object) {
+    answerWith(status, { error: 'Not saved: no.', ...body });
+    const answer = await correctMemory('7', 'Tea');
+    if (answer.ok) return 'saved';
+    return [newerMemoryIn(answer.failure), refusedTextIn(answer.failure)];
+  }
+  const current = { id: '9', text: 'Drinks coffee', isPinned: true };
+  expect(await told(409, { refused: 'changed', current })).toEqual([current, undefined]);
+  expect(await told(409, { refused: 'changed', current: null })).toEqual([null, undefined]);
+  for (const refused of ['text', 'secret', 'same_text']) {
+    expect(await told(409, { refused })).toEqual([undefined, 'Not saved: no.']);
+  }
+  const wrong = { ...current, isPinned: 1 };
+  expect(await told(409, { refused: 'changed', current: wrong })).toEqual([undefined, undefined]);
+  expect(await told(500, { refused: 'secret' })).toEqual([undefined, undefined]);
 });
 
 test('a delete of a changed memory tells what it has become', async () => {
@@ -169,6 +206,7 @@ test.each([
   ['a search', () => searchMemories('tea')],
   ['a pin', () => setMemoryPinned('7', true)],
   ['a delete', () => deleteMemory('7', 0)],
+  ['a correction', () => correctMemory('7', 'Tea')],
 ])('%s is waited for 20 s at most', async (_, read) => {
   fetchFake.mockImplementationOnce(
     (_address, options) =>

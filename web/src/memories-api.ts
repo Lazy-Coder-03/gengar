@@ -15,12 +15,18 @@ import type {
   HistoryEntry,
   MemoriesApi,
   MemoryRow,
+  NewerMemory,
   OneMemory,
 } from './memories-types.ts';
 import type { Failure } from './types.ts';
 
-// The server's own sentences, to a read and to a delete.
-const GONE_SENTENCES = ['This memory does not exist', 'Not deleted: this memory does not exist.'];
+// The server's own sentences, to a read, a delete and a correction.
+const GONE_SENTENCES = [
+  'This memory does not exist',
+  'Not deleted: this memory does not exist.',
+  'Not saved: this memory does not exist.',
+];
+const REFUSED_TEXTS: unknown[] = ['text', 'secret', 'same_text'];
 const WHAT_HAPPENED: unknown[] = [
   'learned',
   'changed_in_chat',
@@ -49,6 +55,7 @@ export function createMemoriesApi(): MemoriesApi {
       ask('PUT', `/api/memories/${id}/pin`, expectNoBody, { isPinned }),
     deleteMemory: (id, olderVersions) =>
       ask('DELETE', `/api/memories/${id}`, expectNoBody, { olderVersions }),
+    correctMemory: (id, text) => ask('PUT', `/api/memories/${id}/text`, idOfNewVersion, { text }),
   };
 }
 
@@ -63,20 +70,40 @@ export function isMemoryGone(failure: Failure): boolean {
  * any other failure.
  */
 export function changedMemoryIn(failure: Failure): CurrentMemory | null | undefined {
+  return currentIn(failure, isCurrentMemory);
+}
+
+/** The same for a correction, which is not told the number of older versions. */
+export function newerMemoryIn(failure: Failure): NewerMemory | null | undefined {
+  return currentIn(failure, isNewerMemory);
+}
+
+/** The server's sentence on a text that it does not take. Nothing for any other failure. */
+export function refusedTextIn(failure: Failure): string | undefined {
   if (failure.kind !== 'refused' || failure.status !== 409) return undefined;
-  const body = failure.body as Unchecked<{ refused: string; current: CurrentMemory | null }>;
+  const body = failure.body as Unchecked<{ refused: string }>;
+  return REFUSED_TEXTS.includes(body?.refused) ? failure.sentence : undefined;
+}
+
+function currentIn<Current>(
+  failure: Failure,
+  isCurrent: (value: unknown) => value is Current,
+): Current | null | undefined {
+  if (failure.kind !== 'refused' || failure.status !== 409) return undefined;
+  const body = failure.body as Unchecked<{ refused: string; current: unknown }>;
   if (body?.refused !== 'changed') return undefined;
   if (body.current === null) return null;
-  return isCurrentMemory(body.current) ? body.current : undefined;
+  return isCurrent(body.current) ? body.current : undefined;
+}
+
+function isNewerMemory(value: unknown): value is NewerMemory {
+  const memory = value as Unchecked<NewerMemory>;
+  return isString(memory?.id) && isString(memory.text) && isBoolean(memory.isPinned);
 }
 
 function isCurrentMemory(value: unknown): value is CurrentMemory {
-  const memory = value as Unchecked<CurrentMemory>;
   return (
-    isString(memory?.id) &&
-    isString(memory.text) &&
-    Number.isInteger(memory.olderVersions) &&
-    isBoolean(memory.isPinned)
+    isNewerMemory(value) && Number.isInteger((value as Unchecked<CurrentMemory>).olderVersions)
   );
 }
 
@@ -99,6 +126,12 @@ function oneMemory(text: string): OneMemory {
   const memory = JSON.parse(text);
   if (!isOneMemory(memory)) throw new Error('The answer has no memory');
   return memory;
+}
+
+function idOfNewVersion(text: string): string {
+  const { id } = JSON.parse(text);
+  if (!isString(id)) throw new Error('The answer has no id');
+  return id;
 }
 
 function isMemoryRow(memory: Unchecked<MemoryRow>): boolean {

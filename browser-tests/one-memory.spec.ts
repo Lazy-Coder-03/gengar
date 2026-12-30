@@ -119,7 +119,7 @@ test('a pin under way does not look as if it could be pressed', async ({ page })
   await page.route('**/api/memories/7', (route) => route.fulfill({ json: memory }));
   await page.route('**/api/memories/7/pin', () => {});
   await page.goto('/memories/7');
-  const pin = page.locator('.one-memory-acts button');
+  const pin = page.locator('.one-memory-acts .memory-pin');
   const fill = () => pin.evaluate((button) => getComputedStyle(button).backgroundColor);
   const atRest = await fill();
   await page.waitForTimeout(450);

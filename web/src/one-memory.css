@@ -35,12 +35,27 @@
   font: var(--font-heading);
 }
 
+/* The page itself stays, so only the text fades. */
+.one-memory-text[data-corrected] {
+  animation: one-memory-text-fade var(--motion-feedback);
+}
+
+@keyframes one-memory-text-fade {
+  from {
+    opacity: 0;
+  }
+}
+
 /* What came of a press stands in a row of its own under the buttons. */
 .one-memory-acts {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-8);
   margin-bottom: var(--space-16);
+}
+
+.one-memory-acts[hidden] {
+  display: none;
 }
 
 .one-memory-acts > .memory-pin-notice {

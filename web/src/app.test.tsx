@@ -6,10 +6,12 @@ import { createDrafts } from './drafts.ts';
 import {
   allMemories,
   changedMeanwhile,
+  correctionRefused,
   createMemoriesApiFake,
   memoryMissing,
   memoryRow,
   oneMemory,
+  replacedMeanwhile,
 } from './memories-api-fake.ts';
 import type { AllMemories, MemoryRow, OneMemory } from './memories-types.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
@@ -10398,6 +10400,131 @@ describe('a delete answered after leaving', () => {
     expect(memoriesApi.deleteMemory).toHaveBeenCalledOnce();
     await follow(() => history.forward());
     expect(document.location.pathname).toBe('/memories');
+  });
+});
+
+/** Saves a correction of the memory on show, and leaves the answer to the test. */
+async function pressSaveCorrection(id = '7', text = 'Waters bed 7 at night') {
+  const answer = Promise.withResolvers<Answer<string>>();
+  memoriesApi.correctMemory.mockReturnValueOnce(answer.promise);
+  await waitForButton();
+  await press(screen.getByRole('button', { name: 'Correct' }));
+  await waitForButton();
+  const correctionField = screen.getByRole('textbox', { name: 'What Gengar should remember' });
+  fireEvent.change(correctionField, { target: { value: text } });
+  await press(screen.getByRole('button', { name: 'Save correction' }));
+  expect(memoriesApi.correctMemory).toHaveBeenLastCalledWith(id, text);
+  return (given: Answer<string>) => act(async () => answer.resolve(given));
+}
+
+describe('a corrected memory', () => {
+  const oldText = 'Waters bed 7 on dry days';
+  const changed = replacedMeanwhile({ id: '12', text: 'Waters bed 7 at dawn', isPinned: false });
+  const refused = correctionRefused('secret', 'Not saved: the text holds a password.');
+
+  test('leads back to the list as it was left, with its new text', async () => {
+    await openFromList();
+    const steps = history.length;
+    const answer = await pressSaveCorrection();
+    await answer(ok('12'));
+    expect(document.location.pathname).toBe('/memories/12');
+    expect(history.length).toBe(steps);
+    expect(statusLine()).toBe('Corrected.');
+    memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+    await follow(() => fireEvent.click(allMemoriesButton()));
+    expect(document.location.pathname).toBe('/memories/list');
+    expect(memoriesRegion().scrollTop).toBe(900);
+    expect(memoriesRegion().textContent).not.toContain(oldText);
+    expect(document.activeElement).toBe(memoryLink(/at night/));
+    await follow(() => history.forward());
+    expect(document.location.pathname).toBe('/memories/12');
+    expect(document.querySelector('[data-corrected]')).toBeNull();
+  });
+
+  test('can be corrected again, and that is said anew', async () => {
+    await openFromList();
+    await (await pressSaveCorrection())(ok('12'));
+    const heard = followStatusLine();
+    await (await pressSaveCorrection('12', 'Waters no bed'))(ok('13'));
+    expect(document.location.pathname).toBe('/memories/13');
+    expect(heard.map(([said]) => said)).toEqual(['', 'Corrected.']);
+  });
+
+  test.each([
+    ['it is saved', ok('12'), 'The memory you left was corrected.', /at night/],
+    ['it was changed', changed, 'The memory you left was not corrected.', /at dawn/],
+    ['it is refused', refused, 'The memory you left was not corrected.', /on dry days/],
+    ['the login ended', loginEnded, 'Your login has ended.', /on dry days/],
+  ])('answered after leaving is said once over the list: %s', async (_, given, words, name) => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    const heard = followStatusLine();
+    // The list is read anew, and neither that nor an older answer brings the old text back.
+    memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+    await answer(given);
+    await wait(400);
+    expect(heard.map(([said]) => said)).toEqual([words]);
+    expect(document.location.pathname).toBe('/memories/list');
+    const links = within(memoriesRegion()).getAllByRole('link');
+    expect(links.at(-1)?.textContent).toMatch(name);
+    expect(memoriesApi.correctMemory).toHaveBeenCalledOnce();
+  });
+
+  test('answered after leaving shows its new text in what a search found', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    memoriesApi.searchMemories.mockResolvedValue(ok([memoryRow('7'), memoryRow('9')]));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'beds' } });
+    await press(screen.getByRole('button', { name: 'Search' }));
+    expect(memoryLink(/bed 7 on dry days/)).toBeDefined();
+    await answer(ok('12'));
+    expect(memoryLink(/at night/).getAttribute('href')).toBe('/memories/12');
+    expect(memoriesRegion().textContent).not.toContain(oldText);
+    expect(memoriesApi.searchMemories).toHaveBeenCalledOnce();
+  });
+
+  test('that joined another one stands once in the list and in what a search found', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    memoriesApi.searchMemories.mockResolvedValue(ok([memoryRow('7'), memoryRow('9')]));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'beds' } });
+    await press(screen.getByRole('button', { name: 'Search' }));
+    memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+    await answer(replacedMeanwhile({ id: '9', text: 'Waters bed 9', isPinned: false }));
+    const rows = () => within(memoriesRegion()).getAllByRole('link');
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/memories/9']);
+    // The notice of the read moves the rows once more.
+    await wait(800);
+    await press(screen.getByRole('button', { name: 'Clear' }));
+    expect(rows().map((row) => row.getAttribute('href'))).toEqual(['/memories/9', '/memories/8']);
+    expect(memoriesRegion().textContent).not.toContain('are shown');
+  });
+
+  test('answered after the list read it leaves the row as it was read', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection('7', 'Waters <3 beds');
+    memoriesApi.readMemories.mockResolvedValue(
+      allMemories([memoryRow('12', { text: 'Waters ‹3 beds' })]),
+    );
+    await goBack();
+    memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+    await answer(ok('12'));
+    expect(memoryLink(/‹3 beds/)).toBeDefined();
+  });
+
+  test('answered on its page that was opened anew is read there again', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    await follow(() => history.forward());
+    const older = oneMemory('7', { state: 'older', newerId: '12' });
+    memoriesApi.readMemory.mockResolvedValue(ok(older));
+    await answer(ok('12'));
+    expect(statusLine()).toBe('The memory you left was corrected.');
+    expect(screen.getByRole('button', { name: 'Show the newer one' })).toBeDefined();
   });
 });
 

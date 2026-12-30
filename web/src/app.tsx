@@ -519,6 +519,11 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
     else openChat(target);
   }
 
+  function openMemory(memoryId: string, options?: { replacesStep: boolean }) {
+    if (options?.replacesStep) address.replaceMemories({ memoryId });
+    else address.openMemory(memoryId);
+  }
+
   function openChatOfMemory(id: string) {
     returnShowsRing.current = isRingInPane();
     openListedChat(id);
@@ -1102,7 +1107,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
             takeBack={statusLine.takeBack}
             onLoginEnded={login.handleEnded}
             onOpenAll={() => address.replaceMemories({ view: 'auto' })}
-            onOpenMemory={address.openMemory}
+            onOpenMemory={openMemory}
             onOpenChat={openChatOfMemory}
           />
         ) : (
