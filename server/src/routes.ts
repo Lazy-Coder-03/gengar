@@ -14,6 +14,7 @@ import {
   ChatMemoriesChangedError,
   ChatMemoriesUnconfirmedError,
 } from './memory-delete.ts';
+import type { MemoryReads } from './memory-reads.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import type { SessionFiles } from './session-files.ts';
@@ -140,6 +141,7 @@ const messageSchema = {
 const NO_SUCH_CHAT = 'This chat does not exist';
 const NO_SUCH_STEP = 'This step does not exist';
 const NO_SUCH_COMMAND = 'This command does not exist';
+const NO_SUCH_MEMORY = 'This memory does not exist';
 
 const decisionSchema = {
   type: 'object',
@@ -155,6 +157,9 @@ const decisionSchema = {
 
 const NOT_A_DECISION =
   'A decision must be { decision, alwaysAllow? }: a decision of allow or deny, and an alwaysAllow of true or false, which only goes with allow';
+
+// What Postgres answers for a statement that ran over its time limit.
+const STATEMENT_ENDED = '57014';
 
 const eventNumberSchema = { type: 'string', pattern: '^[0-9]{1,18}$' };
 
@@ -189,6 +194,7 @@ export function addChatRoutes(
     sessionFiles,
     whyAgentCannotSend,
     memories,
+    memoryReads,
     wakeMeaningModel,
   }: {
     store: Pick<
@@ -220,6 +226,8 @@ export function addChatRoutes(
     whyAgentCannotSend: () => string | undefined;
     /** Without it the routes of the memories do not exist. */
     memories?: Memories;
+    /** Without it the routes that list the memories and read one do not exist. */
+    memoryReads?: MemoryReads;
     /** Called when the page is looked at, because the model takes seconds to start. */
     wakeMeaningModel?: () => void;
   },
@@ -316,6 +324,7 @@ export function addChatRoutes(
     );
 
     if (memories) routes.register(async (group) => addMemoryRoutes(group, memories));
+    if (memoryReads) routes.register(async (group) => addMemoryReadRoutes(group, memoryReads));
 
     routes.post<WithId>(
       '/api/chats/:id/archive',
@@ -589,6 +598,22 @@ function addMemoryRoutes(routes: FastifyInstance, memories: Memories) {
   );
 }
 
+function addMemoryReadRoutes(routes: FastifyInstance, memoryReads: MemoryReads) {
+  routes.setErrorHandler(sendReadError);
+
+  routes.get('/api/memories', () => memoryReads.all(new Date()));
+
+  routes.get<WithId>(
+    '/api/memories/:id',
+    { schema: { params: idSchema } },
+    async (request, reply) => {
+      const memory = await memoryReads.one(plainId(request.params.id), new Date());
+      if (!memory) return reply.code(404).send({ error: NO_SUCH_MEMORY });
+      return memory;
+    },
+  );
+}
+
 function sendRefusal({ refused, sentence }: Refusal, reply: FastifyReply) {
   if (refused === 'unknown_memory') return reply.code(404).send({ error: sentence });
   return reply.code(409).send({ error: sentence, refused });
@@ -642,6 +667,14 @@ function sendUndoError(error: FastifyError, request: FastifyRequest, reply: Fast
 
 function sendMemoryError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
   if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_A_PIN });
+  return sendError(error, request, reply);
+}
+
+function sendReadError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.code === STATEMENT_ENDED) {
+    console.error(`A read of the memories took too long (${errorKind(error)})`);
+    return reply.code(503).send({ error: 'The memories could not be read in time' });
+  }
   return sendError(error, request, reply);
 }
 
