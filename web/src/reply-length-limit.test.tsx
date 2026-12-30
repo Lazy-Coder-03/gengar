@@ -236,6 +236,8 @@ test('a reply with too long a block stays plain while it grows, and is not parse
 test.each([
   ['paragraphs', Array<string>(8).fill(bengali(3000)).join('\n\n')],
   ['a list', repeated(`- ${bengali(700)}\n`, 16_000)],
+  ['raw HTML in a list', repeated(`- <p>${bengali(3000)}\n`, 16_000)],
+  ['blocks of code', repeated(`\`\`\`\n${bengali(3000)}\n\`\`\`\n`, 16_000)],
   [
     'a table',
     `| a | b |\n|---|---|\n${repeated(`| ${bengali(120)} | ${bengali(120)} |\n`, 11_000)}`,

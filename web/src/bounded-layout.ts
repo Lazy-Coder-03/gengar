@@ -7,14 +7,19 @@ const MOST_WORK = 50_000_000;
 const LONGEST_PIECE = 2000;
 // Latin, Greek and Cyrillic, dashes and quotation marks: what the page's own font has.
 const IN_THE_FONT = /[\0-\u024F\u0370-\u052F\u2010-\u2026]+/g;
+const NOT_OF_AN_ALPHABET = /[^0-9A-Za-z\u00C0-\u024F\u0370-\u052F]+/g;
+const ONE_ALPHABET = /[0-9A-Za-z\u00C0-\u024F]+|[\u0370-\u03FF]+|[\u0400-\u052F]+/g;
 
 /**
  * Whether the browser takes long to lay out this text as one. In Chrome that time grows with its
- * length times the characters that come from another font, as those of Bengali and Hebrew do.
+ * length times the characters that come from another font, as those of Bengali and Hebrew do, and
+ * times the changes between two alphabets.
  */
 export function isSlowToLayOut(text: string): boolean {
   if (text.length ** 2 <= MOST_WORK) return false;
-  return text.replace(IN_THE_FONT, '').length * text.length > MOST_WORK;
+  const foreign = text.replace(IN_THE_FONT, '').length;
+  const runs = text.replace(NOT_OF_AN_ALPHABET, '').match(ONE_ALPHABET)?.length ?? 0;
+  return (foreign + runs) * text.length > MOST_WORK;
 }
 
 /** The text as it is, or in pieces that are laid out each by itself. */

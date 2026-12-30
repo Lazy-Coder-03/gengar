@@ -8,6 +8,8 @@ test.each([
   ['Latin and Hebrew letters in turn', 'a\u05d0', 10_100],
   ['direction marks', 'a\u200f', 10_100],
   ['emoji', 'mint \u{1f331} ', 14_200],
+  ['Latin and Cyrillic letters in turn', 'a\u0436', 7100],
+  ['Latin and Greek words in turn', 'mint \u03bc\u03ae\u03bb\u03bf ', 16_000],
 ])('slow from a certain length on: %s', (_, unit, length) => {
   const text = unit.repeat(length / unit.length);
   expect(isSlowToLayOut(text)).toBe(true);
@@ -17,10 +19,10 @@ test.each([
 test.each([
   ['English', 'Water the leeks early. '],
   ['English with dashes and quotation marks', 'Leeks \u2013 \u201cearly\u201d\u2026 '],
-  [
-    'French, Greek and Russian',
-    '\u00e9t\u00e9 \u03b8\u03c5\u03bc\u03ac\u03c1\u03b9 \u043c\u044f\u0442\u0430 ',
-  ],
+  ['French', '\u00e9t\u00e9 '],
+  ['Greek', '\u03b8\u03c5\u03bc\u03ac\u03c1\u03b9 '],
+  ['Russian', '\u043c\u044f\u0442\u0430, '],
+  ['Russian with a few English words', `${'\u043c\u044f\u0442\u0430 '.repeat(200)}mint `],
   ['digits', '12,345.6;78\n'],
   ['English with a few words of Bengali', `${'Water the leeks. '.repeat(100)}\u0997\u09be\u099b `],
 ])('never slow: %s', (_, unit) => {
@@ -34,6 +36,7 @@ test.each([
   ['words', 'mint \u05d0\u05d1 ', 2000],
   ['lines', 'a\u05d0 b\u05d1\n', 1998],
   ['letters of two halves', '\u{1f331}a\u05d0', 2000],
+  ['a cut that would fall inside a letter', '\u{1f331}', 2000],
 ])('the pieces hold the whole text: %s', (_, unit, longest) => {
   const text = `x${unit.repeat(8000)}`;
   const { container } = render(withBoundedLayout(text));
