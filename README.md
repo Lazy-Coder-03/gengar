@@ -127,7 +127,7 @@ The server recognizes a command that has to wait by its text, and that can be ev
 
 ### Reading code
 
-The agent can read the GitHub repos of your personal and your work account. It asks the [code helper](code-helper/README.md), a service of its own that holds the logins and can only read. Two settings turn this on:
+The agent can read the GitHub repos of your personal and your work account. It asks the [code helper](code-helper/README.md), a service of its own that holds the logins and only reads. Two settings turn this on:
 
 | Setting | What it is |
 |---|---|

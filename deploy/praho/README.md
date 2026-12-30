@@ -65,17 +65,15 @@ Save it by hand in `/etc/gengar/api-key`, owned by root with mode 600. systemd h
 
 ## The code helper
 
-The [code helper](../../code-helper/README.md) reads GitHub repos for the agent and holds the logins. Two files turn it on, one for each account. Make them empty first, so that nobody else can read a login at any time, then write the logins into them:
+The [code helper](../../code-helper/README.md) reads GitHub repos for the agent and holds the logins. Two files turn it on, one for each account, with the token that `gh` holds for it. Put the names of the two accounts into these commands. No token is shown or stands in a command:
 
 ```
-sudo install --directory --mode 700 /etc/gengar-code
-sudo install --mode 600 /dev/null /etc/gengar-code/login-personal
-sudo install --mode 600 /dev/null /etc/gengar-code/login-work
-sudo nano /etc/gengar-code/login-personal
-sudo nano /etc/gengar-code/login-work
+sudo install -d -m 700 -o root -g root /etc/gengar-code
+gh auth token --user <personal account> | sudo install -m 600 -o root -g root /dev/stdin /etc/gengar-code/login-personal
+gh auth token --user <work account> | sudo install -m 600 -o root -g root /dev/stdin /etc/gengar-code/login-work
 ```
 
-Each file has one fine-grained token a line, one for each owner whose repos the account opens. A token may read contents, issues, pull requests and metadata, and no more. A fine-grained token reaches the repos of one owner only, and never a repo of another owner that the account is only a collaborator on. Such a repo cannot be read: a classic token could open it, but it can also write, so none is used. [Login files](../../code-helper/README.md#login-files) has the details.
+These tokens can also write. The code helper only reads with them, and only root and the code helper can read the files. When one gets out, revoke it on GitHub at once. [Login files](../../code-helper/README.md#login-files) has the details, also on tokens that can only read.
 
 The file `live-branches` beside them names the repos whose default branch is not the live one, with the branch, or with `*` when the newest branch is live:
 
@@ -84,7 +82,7 @@ example-owner/shop release
 example-owner/app *
 ```
 
-`setup.sh` makes it empty when it is missing and never writes over it. All three files belong to root with mode 600. The scripts check only owner and mode, and never open, change or delete one. Delete them by hand, and the tokens on GitHub, when they are no longer needed.
+`setup.sh` makes it empty when it is missing and never writes over it. All three files belong to root with mode 600. The scripts check only owner and mode, and never open, change or delete one. Delete them by hand when they are no longer needed, and a token on GitHub too when it was made for the code helper alone.
 
 The code helper reads the files when it starts. After a change in one of them:
 

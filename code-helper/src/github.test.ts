@@ -399,6 +399,24 @@ function nameUsedBy(node: CodeNode): string {
   return String((node.property as { value?: unknown }).value);
 }
 
+/** True for `fetch(url, { method: 'GET' })`, where nothing in the options can put in another method. */
+function isGetCall(node: CodeNode): boolean {
+  if (node.type !== 'CallExpression' || nameUsedBy(node.callee as CodeNode) !== 'fetch')
+    return false;
+  const [, options] = node.arguments as [CodeNode?, CodeNode?];
+  if (options?.type !== 'ObjectExpression') return false;
+  const members = options.properties as CodeNode[];
+  // A `...rest` or a `[name]` can hold the method, and the last one of two counts.
+  if (members.some(({ type, computed }) => type !== 'Property' || computed)) return false;
+  const methods = members.filter(({ key }) => {
+    const { name, value } = key as { name?: string; value?: unknown };
+    return (name ?? value) === 'method';
+  });
+  return (
+    methods.length === 1 && (methods[0]?.value as { value?: unknown } | undefined)?.value === 'GET'
+  );
+}
+
 /** False for `import type` and `import('node:http').Server`, which are gone when the code runs. */
 function loadsModule(node: CodeNode): node is ImportNode {
   if (node.importKind === 'type' || node.exportKind === 'type') return false;
@@ -435,7 +453,12 @@ async function brokenRequestRules(folder: string): Promise<string[]> {
       broken.add(`${file} is not a .ts file`);
       continue;
     }
-    for (const node of nodesIn(parseAst(await readFile(path, 'utf8'), { lang: 'ts' }))) {
+    const nodes = [...nodesIn(parseAst(await readFile(path, 'utf8'), { lang: 'ts' }))];
+    const fetches = nodes.filter((node) => nameUsedBy(node) === 'fetch');
+    if (file === 'github.ts' && fetches.length !== nodes.filter(isGetCall).length) {
+      broken.add('github.ts uses fetch for more than a GET');
+    }
+    for (const node of nodes) {
       const name = nameUsedBy(node);
       const isFetchInGithubFile = file === 'github.ts' && name === 'fetch';
       if (REFUSED_NAMES.includes(name) && !isFetchInGithubFile) broken.add(`${file} uses ${name}`);
@@ -453,7 +476,7 @@ test("the helper's code holds no request that writes", async () => {
   await mkdir(join(folder, 'inner'));
   const loads = 'loads a refused module';
   const planted: [name: string, code: string, broken?: string][] = [
-    ['github.ts', 'await fetch(url);'],
+    ['github.ts', "await fetch(url, { method: 'GET', headers });"],
     ['git-runner.ts', "import { spawn } from 'node:child_process';\nspawn('git', ['fetch']);"],
     ['skipped.test.ts', "import { request } from 'node:https'; await fetch(url);"],
     ['server.ts', "import { createServer, type Server } from 'node:http';"],
@@ -505,4 +528,24 @@ test("the helper's code holds no request that writes", async () => {
   expect(await brokenRequestRules(folder)).toStrictEqual(
     expected.map(([name, , broken]) => `${name} ${broken}`).sort(),
   );
+});
+
+test.each([
+  "await fetch(url, { method: 'GET' }); await fetch(url, { method: 'POST' });",
+  "await fetch(url, { 'method': 'DELETE' });",
+  'await fetch(url, { method });',
+  "await fetch(url, { method: 'GET', ...options });",
+  "await fetch(url, { method: 'GET', ['method']: 'PUT' });",
+  "await fetch(url, { method: 'GET', method: 'PATCH' });",
+  'await fetch(url, options);',
+  'await fetch(request);',
+  "const send = fetch; await fetch(url, { method: 'GET' });",
+  "await globalThis['fetch'](url, { method: 'POST' });",
+])('the file of the requests may not hold %j', async (code) => {
+  const folder = await mkdtemp(join(tmpdir(), 'only-get-'));
+  cleanups.push(() => rm(folder, { recursive: true }));
+  await writeFile(join(folder, 'github.ts'), code);
+  expect(await brokenRequestRules(folder)).toStrictEqual([
+    'github.ts uses fetch for more than a GET',
+  ]);
 });
