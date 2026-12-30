@@ -291,6 +291,18 @@
   transition: background-color var(--motion-instant);
 }
 
+/* A link, which does not put its words in the middle of its height as the buttons beside it do. */
+.chat-list-memories {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.chat-list-memories[aria-current="page"] {
+  background: var(--color-selected);
+  font-weight: 500;
+}
+
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .chat-list-new:hover,
@@ -300,8 +312,9 @@
     background: var(--color-selected);
   }
 
-  /* On the open chat's row the usual step of hover would not show. */
+  /* On the row of what is open the usual step of hover would not show. */
   .chat-list-row[aria-current="page"]:hover,
+  .chat-list-memories[aria-current="page"]:hover,
   .chat-list-item[data-open] .chat-menu-button:not([aria-disabled="true"]):hover {
     background: var(--color-line);
   }
@@ -314,6 +327,7 @@
 .chat-list-new:active,
 .chat-list-back:active,
 .chat-list-foot-row:active,
+.chat-list-memories[aria-current="page"]:active,
 .chat-list-row:active,
 .chat-list-row[aria-current="page"]:active {
   background: var(--color-line);

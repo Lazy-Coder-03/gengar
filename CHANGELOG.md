@@ -5,6 +5,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 ## Unreleased
 
 - When a command got no explanation, a reload of the page or a second tab no longer pays for another try. Only Ask again does. (#445)
+- All memories have a page of their own, from Memories at the foot of the chat list. Each one shows where it came from and its history (#450).
 
 ## 0.3.0 (2026-12-30)
 

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { makeMemoryChats } from './memory-chats.ts';
+import { createMemoryParts } from './memory-parts.ts';
 import { applyMigrations } from './migrate.ts';
 import { createStore } from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
@@ -60,7 +61,7 @@ databaseTest('two calls make chats that share no memory', MANY_SAVES, async () =
   for (const { manyMemoriesChatId, savesChatId } of calls) {
     const { deleted, staying } = await store.readChatMemories(manyMemoriesChatId);
     expect(deleted).toHaveLength(200);
-    expect(deleted.filter(({ isPinned }) => isPinned)).toEqual([]);
+    expect(deleted.filter(({ isPinned }) => isPinned)).toHaveLength(2);
     expect(staying).toEqual([]);
     expect(await savesOf(manyMemoriesChatId)).toHaveLength(200);
 
@@ -84,6 +85,37 @@ databaseTest('two calls make chats that share no memory', MANY_SAVES, async () =
     'select count(*)::int as count from memory_saves where is_repeat',
   );
   expect(rows).toEqual([{ count: 0 }]);
+});
+
+databaseTest('the 200 memories fill every group of the list and the map', MANY_SAVES, async () => {
+  const { manyMemoriesChatId } = await makeMemoryChats(pool);
+  const { rows } = await pool.query<{ id: string }>(
+    'select distinct memory_id as id from memory_sources where chat_id = $1',
+    [manyMemoriesChatId],
+  );
+  const ids = new Set(rows.map(({ id }) => id));
+  const now = new Date();
+  const { memories } = await createMemoryParts(pool).memoryReads.all(now);
+  const made = memories.filter(({ id }) => ids.has(id));
+  expect(made).toHaveLength(200);
+
+  expect(new Set(made.flatMap(({ topics }) => topics)).size).toBe(8);
+  expect(new Set(made.map(({ topics }) => topics.length))).toEqual(new Set([0, 1, 2]));
+  expect(new Set(made.map(({ kind }) => kind)).size).toBe(5);
+  expect(made.filter(({ isPinned }) => isPinned)).toHaveLength(2);
+  expect(made.filter(({ linkedIds }) => linkedIds.length > 0).length).toBeGreaterThan(20);
+
+  const daysAgo = made.map(({ createdAt }) => (now.getTime() - createdAt.getTime()) / 86_400_000);
+  const weeks = new Set(daysAgo.map((days) => Math.floor(days / 7)));
+  expect([...weeks].toSorted((one, other) => one - other)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+  // The limits of the page's words: Strong, Clear, Fading and Faint.
+  const unpinned = made.filter(({ isPinned }) => !isPinned).map(({ strength }) => strength);
+  const groups = [unpinned.filter((strength) => strength >= 0.65)];
+  groups.push(unpinned.filter((strength) => strength >= 0.4 && strength < 0.65));
+  groups.push(unpinned.filter((strength) => strength >= 0.15 && strength < 0.4));
+  groups.push(unpinned.filter((strength) => strength < 0.15));
+  for (const group of groups) expect(group.length).toBeGreaterThan(5);
 });
 
 test.each([SOCKET_URL, 'postgres://gengar@%2Fnonexistent%2Fgengar-socket/gengar'])(

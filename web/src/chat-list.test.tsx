@@ -51,7 +51,9 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
       isReloading={false}
       onMove={() => {}}
       onOpenMenu={() => {}}
+      isAtMemories={false}
       onOpenChat={() => {}}
+      onOpenMemories={() => {}}
       onNewChat={() => {}}
       onRetry={() => {}}
       {...props}
@@ -59,10 +61,13 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
   );
 }
 
+/** The rows, without the link to the memories at the foot. */
+function chatLinks(): HTMLElement[] {
+  return screen.queryAllByRole('link').filter((link) => link.matches('.chat-list-row'));
+}
+
 function rowTexts(): (string | null)[] {
-  return screen
-    .queryAllByRole('link')
-    .map((link) => link.querySelector('.chat-list-chat-name')?.textContent ?? null);
+  return chatLinks().map((link) => link.querySelector('.chat-list-chat-name')?.textContent ?? null);
 }
 
 function dateOf(name: RegExp): string | null | undefined {
@@ -100,7 +105,7 @@ test('it is a navigation named Chats with the product name and New chat', () => 
 test('the rows are newest first and each links to its chat', () => {
   render(list());
   expect(rowTexts()).toEqual(['Plan the garden', 'Fix the gate', 'A soup for six']);
-  expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+  expect(chatLinks().map((link) => link.getAttribute('href'))).toEqual([
     '/chats/1',
     '/chats/2',
     '/chats/3',
@@ -114,7 +119,7 @@ test('a row shows the title before the first words', () => {
 
 test('the name in a row is set apart from the direction of the text around it', () => {
   render(list({ chats: [{ ...garden, title: 'Spring beds' }] }));
-  expect(screen.getByRole('link').querySelector('bdi')?.textContent).toBe('Spring beds');
+  expect(chatLinks()[0]?.querySelector('bdi')?.textContent).toBe('Spring beds');
 });
 
 test('a row of first words that the server cut ends with …', () => {
@@ -181,7 +186,7 @@ test('each date keeps the moment it stands for', () => {
 
 test('only the open chat is marked as the current page', () => {
   render(list({ openChatId: '2' }));
-  const current = screen.getAllByRole('link').map((link) => link.getAttribute('aria-current'));
+  const current = chatLinks().map((link) => link.getAttribute('aria-current'));
   expect(current).toEqual([null, 'page', null]);
 });
 
@@ -427,12 +432,47 @@ test.each(['Archived', 'Always allowed commands', 'Back'])(
   },
 );
 
-test('the foot has Archived and Always allowed commands', () => {
+test('Memories is a link that opens them here, or in a new tab with a modifier key', () => {
+  const onOpenMemories = vi.fn();
+  render(list({ onOpenMemories }));
+  const link = screen.getByRole('link', { name: 'Memories' });
+  expect(link.getAttribute('href')).toBe('/memories');
+  expect(link.getAttribute('aria-current')).toBeNull();
+  link.addEventListener('click', (event) => event.preventDefault(), { once: true });
+  fireEvent.click(link, { ctrlKey: true });
+  expect(onOpenMemories).not.toHaveBeenCalled();
+  expect(fireEvent.click(link)).toBe(false);
+  expect(onOpenMemories).toHaveBeenCalledOnce();
+});
+
+test('at the memories their link alone is marked as open', () => {
+  render(list({ isAtMemories: true }));
+  const link = screen.getByRole('link', { name: 'Memories' });
+  expect(screen.getAllByRole('link', { current: 'page' })).toEqual([link]);
+});
+
+test('a press on Memories closes the drawer', () => {
+  const onClose = vi.fn();
+  HTMLDialogElement.prototype.showModal = vi.fn();
+  render(
+    <ChatListDrawer open={false} onClose={onClose}>
+      {list()}
+    </ChatListDrawer>,
+  );
+  fireEvent.click(screen.getByRole('link', { name: 'Memories', hidden: true }));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+test('the foot has Memories, Archived and Always allowed commands', () => {
   render(list());
   const foot = footButton().parentElement as HTMLElement;
-  const rows = within(foot).getAllByRole('button');
-  expect(rows.map((row) => row.textContent)).toEqual(['Archived', 'Always allowed commands']);
-  expect(rows[1]?.className).toBe(rows[0]?.className);
+  const rows = Array.from(foot.children);
+  expect(rows.map((row) => row.textContent)).toEqual([
+    'Memories',
+    'Archived',
+    'Always allowed commands',
+  ]);
+  expect(rows[2]?.className).toBe(rows[1]?.className);
 });
 
 test.each(['Archived', 'Always allowed commands'])(

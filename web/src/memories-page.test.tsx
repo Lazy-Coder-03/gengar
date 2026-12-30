@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
-import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import type { MemoriesPlace } from './chat-address.ts';
 import { formattedDate } from './formatted-date.ts';
 import {
@@ -12,7 +12,7 @@ import {
   memoryRow,
   noConnection,
 } from './memories-api-fake.ts';
-import { MemoriesPage, shownSentence } from './memories-page.tsx';
+import { createVisits, MemoriesPage, shownSentence } from './memories-page.tsx';
 import type { AllMemories } from './memories-types.ts';
 import type { Answer } from './types.ts';
 
@@ -23,6 +23,7 @@ const READ_AGAIN_FAILED = `The memories were not read again. What you see is fro
 )}.`;
 
 let api: ReturnType<typeof createMemoriesApiFake>;
+let visits: ReturnType<typeof createVisits>;
 const say = vi.fn();
 const takeBack = vi.fn();
 const onOpenMemory = vi.fn();
@@ -31,6 +32,16 @@ beforeEach(() => {
   vi.useFakeTimers({ now: ARRIVED });
   vi.clearAllMocks();
   api = createMemoriesApiFake();
+  visits = createVisits();
+  // jsdom has none, and no layout that one could tell of.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  history.replaceState(null, '', '/memories');
 });
 
 afterEach(() => {
@@ -42,6 +53,7 @@ function page(place: MemoriesPlace, changes: Partial<ComponentProps<typeof Memor
     <MemoriesPage
       place={place}
       api={api}
+      visits={visits}
       chats={[]}
       areChatsLoading={false}
       isReloading={false}
@@ -200,11 +212,12 @@ test('an ended login is told where the read stands, but not while the page loads
   vi.stubGlobal('location', { reload });
   onTestFinished(() => void vi.unstubAllGlobals());
   api.readMemories.mockResolvedValue(loginEnded);
-  const { rerender } = render(page({ view: 'auto' }, { isReloading: true }));
+  const place: MemoriesPlace = { view: 'auto' };
+  const { rerender } = render(page(place, { isReloading: true }));
   await settle(300);
   expect(screen.queryByRole('alert')).toBeNull();
   expect(say).toHaveBeenLastCalledWith('Loading the memories');
-  rerender(page({ view: 'auto' }));
+  rerender(page(place));
   expect(screen.getByRole('alert').textContent).toBe('Your login has ended.');
   fireEvent.click(screen.getByRole('button', { name: 'Log in again' }));
   expect(reload).toHaveBeenCalledOnce();
@@ -337,4 +350,104 @@ test('a look that fails in a new year writes the year, also when no timer fired'
   api.readMemories.mockResolvedValue(noConnection);
   await look();
   expect(document.querySelector('.memory-list-day')?.textContent).toContain('2026');
+});
+
+test('the old memories stand at once on return, and a read that fails is told over them', async () => {
+  api.readMemories.mockResolvedValue(allMemories([seven, eight]));
+  const { unmount } = await show();
+  unmount();
+  api.readMemories.mockResolvedValue(noConnection);
+  render(page({ view: 'auto' }));
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+  await settle();
+  expect(screen.getByRole('alert').textContent).toBe(READ_AGAIN_FAILED);
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+});
+
+describe('Tab', () => {
+  /** jsdom has no layout: the region is 700 high, and each row 100 below the one before. */
+  function place(scrolled: number, noticeHeight = 0) {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(
+      this: HTMLElement,
+    ) {
+      if (this.matches('.memories-page')) return new DOMRect(0, 50, 390, 700);
+      if (this.matches('.all-memories-notice')) return new DOMRect(0, 50, 390, noticeHeight);
+      const index = screen.getAllByRole('link').indexOf(this);
+      return new DOMRect(0, 50 + index * 100 - scrolled, 390, 100);
+    });
+    region().scrollTop = scrolled;
+  }
+
+  beforeEach(async () => {
+    const rows = Array.from({ length: 30 }, (_, index) => memoryRow(String(30 - index)));
+    api.readMemories.mockResolvedValue(allMemories(rows));
+    await show();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function focusedRow() {
+    return screen.getAllByRole('link').indexOf(document.activeElement as HTMLElement);
+  }
+
+  test('from the scrolled list goes to the first row that is whole in view', () => {
+    place(550);
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    expect(fireEvent.keyDown(region(), { key: 'Tab' })).toBe(false);
+    expect(focusedRow()).toBe(6);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    // From a row on, the browser goes to the next one.
+    expect(fireEvent.keyDown(document.activeElement as Element, { key: 'Tab' })).toBe(true);
+  });
+
+  test('from a row out of sight goes to a row in view, and else to the next', () => {
+    place(550);
+    screen.getAllByRole('link')[2]?.focus();
+    expect(fireEvent.keyDown(document.activeElement as Element, { key: 'Tab' })).toBe(false);
+    expect(focusedRow()).toBe(6);
+    screen.getAllByRole('link')[25]?.focus();
+    expect(fireEvent.keyDown(document.activeElement as Element, { key: 'Tab' })).toBe(false);
+    expect(focusedRow()).toBe(6);
+    // At the top too, after Home.
+    place(0);
+    screen.getAllByRole('link')[25]?.focus();
+    expect(fireEvent.keyDown(document.activeElement as Element, { key: 'Tab' })).toBe(false);
+    expect(focusedRow()).toBe(0);
+    screen.getAllByRole('link')[3]?.focus();
+    expect(fireEvent.keyDown(document.activeElement as Element, { key: 'Tab' })).toBe(true);
+    expect(focusedRow()).toBe(3);
+  });
+
+  test('is left to the browser at the top, and with Shift', () => {
+    place(0);
+    expect(fireEvent.keyDown(region(), { key: 'Tab' })).toBe(true);
+    place(550);
+    expect(fireEvent.keyDown(region(), { key: 'Tab', shiftKey: true })).toBe(true);
+    expect(document.activeElement).toBe(region());
+  });
+
+  test('goes from the list to Try again, and from there to the first row below the notice', async () => {
+    api.readMemories.mockResolvedValue(noConnection);
+    await look();
+    place(550, 120);
+    expect(fireEvent.keyDown(region(), { key: 'Tab' })).toBe(true);
+    const tryAgain = screen.getByRole('button', { name: 'Try again' });
+    tryAgain.focus();
+    expect(fireEvent.keyDown(tryAgain, { key: 'Tab' })).toBe(false);
+    expect(focusedRow()).toBe(7);
+  });
+
+  test('a page key leaves out the notice, and any other key does not', async () => {
+    api.readMemories.mockResolvedValue(noConnection);
+    await look();
+    place(550, 120);
+    for (const key of ['PageDown', 'PageUp', ' ']) {
+      expect(fireEvent.keyDown(region(), { key })).toBe(true);
+      expect(region().style.scrollPaddingTop, key).toBe('120px');
+      fireEvent.keyDown(region(), { key: 'Tab', shiftKey: true });
+      expect(region().style.scrollPaddingTop).toBe('');
+    }
+  });
 });

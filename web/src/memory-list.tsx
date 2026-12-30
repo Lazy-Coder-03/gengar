@@ -1,4 +1,6 @@
-import { Fragment, type MouseEvent, memo, type RefObject } from 'react';
+import { Fragment, type MouseEvent, memo, type RefObject, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { shortDay } from './formatted-date.ts';
 import type { MemoryRow } from './memories-types.ts';
 import { MemoryText } from './memory-text.tsx';
@@ -7,6 +9,7 @@ import { type StrengthWord, strengthWord } from './strength-words.ts';
 import { useNewDay } from './use-new-day.ts';
 import './memory-list.css';
 
+const ROWS_AT_A_TIME = 100;
 const GROUPS: StrengthWord[] = ['Pinned', 'Strong', 'Clear', 'Fading', 'Faint'];
 
 type MemoryListProps = {
@@ -15,6 +18,8 @@ type MemoryListProps = {
   rowsMovedAtRef: RefObject<number>; // when rows, or something over them, last changed
   // Draws the days anew on another day where a sleep of the device holds back the timer of midnight.
   today: string;
+  firstRowCount?: number; // how many rows stood there when the list was left
+  onRowCount(rowCount: number): void;
 };
 
 /**
@@ -22,11 +27,78 @@ type MemoryListProps = {
  * for every piece of a reply that runs behind it.
  */
 export const MemoryList = memo(function MemoryList(props: MemoryListProps) {
-  const { memories, onOpenMemory, rowsMovedAtRef } = props;
+  const { memories, onOpenMemory, rowsMovedAtRef, onRowCount } = props;
+  const [rowCount, setRowCount] = useState(props.firstRowCount ?? ROWS_AT_A_TIME);
   useNewDay();
   const strongestFirst = memories.toSorted(byStrengthThenNewest);
+  const groups = GROUPS.map((word) => ({
+    word,
+    rows: strongestFirst.filter((memory) => wordOf(memory) === word),
+  }));
+  const inOrder = groups.flatMap(({ rows }) => rows);
+  const shown = new Set(inOrder.slice(0, rowCount));
 
-  function open(event: MouseEvent, memoryId: string) {
+  function showMore(event: MouseEvent) {
+    const showedRing = event.currentTarget.matches(':focus-visible');
+    const firstNew = inOrder[rowCount];
+    // The button stands there only while a row is left.
+    if (!firstNew) return;
+    const nextCount = rowCount + ROWS_AT_A_TIME;
+    // The new rows are drawn first, so that one can take the focus.
+    flushSync(() => setRowCount(nextCount));
+    onRowCount(nextCount);
+    rowsMovedAtRef.current = performance.now();
+    const link = document.querySelector<HTMLElement>(
+      `.memory-list-link[href="${memoryAddress(firstNew.id)}"]`,
+    );
+    link?.focus({ focusVisible: showedRing });
+  }
+
+  return (
+    <>
+      {groups.map(({ word, rows }) => {
+        const shownRows = rows.filter((memory) => shown.has(memory));
+        if (shownRows.length === 0) return null;
+        return (
+          <Fragment key={word}>
+            <h2 className="memory-list-heading">
+              {word}, {rows.length.toLocaleString('en-US')}
+            </h2>
+            <ul className="memory-list-rows">
+              {shownRows.map((memory) => (
+                <Row
+                  key={memory.id}
+                  memory={memory}
+                  onOpenMemory={onOpenMemory}
+                  rowsMovedAtRef={rowsMovedAtRef}
+                  today={new Date().toDateString()}
+                />
+              ))}
+            </ul>
+          </Fragment>
+        );
+      })}
+      {rowCount < inOrder.length && (
+        <div className="memory-list-more">
+          <button type="button" className="quiet-button" onClick={showMore}>
+            Show {Math.min(ROWS_AT_A_TIME, inOrder.length - rowCount)} more
+          </button>
+          <p>
+            {rowCount.toLocaleString('en-US')} of {inOrder.length.toLocaleString('en-US')} are shown
+          </p>
+        </div>
+      )}
+    </>
+  );
+});
+
+type RowProps = Pick<MemoryListProps, 'onOpenMemory' | 'rowsMovedAtRef' | 'today'> & {
+  memory: MemoryRow;
+};
+
+/** Held by `memo`, so that more rows draw none of those that stand there. */
+const Row = memo(function Row({ memory, onOpenMemory, rowsMovedAtRef }: RowProps) {
+  function open(event: MouseEvent) {
     if (isPressTooSoonAfter(rowsMovedAtRef.current)) {
       event.preventDefault();
       return;
@@ -34,35 +106,28 @@ export const MemoryList = memo(function MemoryList(props: MemoryListProps) {
     // A press with a modifier key asks the browser for a new tab or window.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    onOpenMemory(memoryId);
+    onOpenMemory(memory.id);
   }
 
-  return GROUPS.map((word) => {
-    const group = strongestFirst.filter((memory) => wordOf(memory) === word);
-    if (group.length === 0) return null;
-    return (
-      <Fragment key={word}>
-        <h2 className="memory-list-heading">
-          {word}, {group.length.toLocaleString('en-US')}
-        </h2>
-        <ul className="memory-list-rows">
-          {group.map((memory) => (
-            <li key={memory.id}>
-              <a
-                className="memory-list-link"
-                href={`/memories/${memory.id}`}
-                onClick={(event) => open(event, memory.id)}
-              >
-                <MemoryText text={memory.text} />
-              </a>
-              <Facts memory={memory} />
-            </li>
-          ))}
-        </ul>
-      </Fragment>
-    );
-  });
+  return (
+    <li>
+      {/* The focus can come here while the Enter that brought it is still held. */}
+      <a
+        className="memory-list-link"
+        href={memoryAddress(memory.id)}
+        onClick={open}
+        onKeyDown={ignoreHeldEnter}
+      >
+        <MemoryText text={memory.text} />
+      </a>
+      <Facts memory={memory} />
+    </li>
+  );
 });
+
+function memoryAddress(memoryId: string): string {
+  return `/memories/${memoryId}`;
+}
 
 function byStrengthThenNewest(one: MemoryRow, other: MemoryRow): number {
   if (one.strength !== other.strength) return other.strength - one.strength;

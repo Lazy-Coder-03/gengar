@@ -8398,8 +8398,13 @@ test('Undo that is pressed waits for its answer and takes no second press', asyn
   expect(linesOf('remembered-line-words')).toEqual(WORDS_BEFORE);
 });
 
-test('the other lines follow an undo', async () => {
+test('the other lines follow an undo, and only the memory of its save is drawn no more', async () => {
+  const rows = [memoryRow('9'), memoryRow(hills.memoryId)];
+  memoriesApi.readMemories.mockResolvedValue(allMemories(rows));
   await openTwoSaves();
+  await goTo('/memories');
+  await goBack();
+  await waitForButton();
   const answer = await pressUndo();
   const reads = holdSaves();
   await answer(ok(undefined));
@@ -8417,6 +8422,10 @@ test('the other lines follow an undo', async () => {
   expect(api.undoMemorySave).toHaveBeenCalledTimes(1);
   await press(undoOf(LAKE) as HTMLElement);
   expect(api.undoMemorySave).toHaveBeenLastCalledWith(lake.memoryId, '31');
+  holdMemoryReads();
+  await goTo('/memories');
+  expect(memoriesRegion().textContent).toContain('bed 9 ');
+  expect(memoriesRegion().textContent).not.toContain(`bed ${hills.memoryId} `);
 });
 
 test('a line of another reply that changes its height holds back a press on Undo', async () => {
@@ -9275,7 +9284,8 @@ test('the memories stand in the place of the chat, and no row is marked as open'
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
   expect(screen.queryByRole('group', { name: 'Messages' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
-  expect(column().queryByRole('link', { current: 'page' })).toBeNull();
+  const current = column().getAllByRole('link', { current: 'page' });
+  expect(current.map(({ textContent }) => textContent)).toEqual(['Memories']);
 });
 
 test('loading a memories address puts the focus on what scrolls, also on a desktop', async () => {
@@ -9438,10 +9448,12 @@ test('a chat deleted elsewhere behind the memories is told on return', async () 
   expect(heard.map(([said]) => said)).toEqual([DELETED]);
 });
 
-test('a chat deleted from the list behind the memories leaves the page where it is', async () => {
+test('a chat deleted from the list behind the memories leaves the page where it is, and no memory is drawn from before it', async () => {
   isDesktop = true;
+  memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('9')]));
   await openPage('/chats/1');
   await goTo('/memories');
+  holdMemoryReads();
   await deleteFromRow(column(), 'Repot the fern', '1');
   expect(document.location.pathname).toBe('/memories');
   expect(title()).toBe('Memories');
@@ -9449,6 +9461,22 @@ test('a chat deleted from the list behind the memories leaves the page where it 
   await press(backToChat());
   expect(document.location.pathname).toBe('/');
   expect(title()).toBe('New chat');
+  await goTo('/memories');
+  expect(memoriesRegion().textContent).not.toContain('bed 9');
+});
+
+test('a chat deleted beside the list of memories has it read anew', async () => {
+  isDesktop = true;
+  const before = allMemories([memoryRow('9'), memoryRow('8')]);
+  memoriesApi.readMemories.mockResolvedValue(before);
+  await openPage('/memories/list');
+  const giveOlder = holdNext(memoriesApi.readMemories);
+  await lookAtPage();
+  memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('8')]));
+  await deleteFromRow(column(), 'Repot the fern', '1');
+  await giveOlder(before);
+  expect(memoryLink(/bed 8/)).toBeDefined();
+  expect(memoriesRegion().textContent).not.toContain('bed 9');
 });
 
 test('a sheet of the message box closes as the memories open, and stays closed', async () => {
@@ -9805,4 +9833,414 @@ test('a piece of a running reply draws no row of the memories again', async () =
   expect(draws).toBe(0);
   await press(link);
   expect(document.location.pathname).toBe('/memories/7');
+});
+
+/** What the browser does with a step, once the page has followed it. */
+async function follow(step: () => void) {
+  await act(async () => {
+    const arrived = new Promise((resolve) => {
+      window.addEventListener('popstate', resolve, { once: true });
+    });
+    step();
+    await arrived;
+  });
+  await settle();
+}
+
+function goBack() {
+  return follow(() => history.back());
+}
+
+function allMemoriesButton() {
+  return screen.getByRole('button', { name: 'All memories' });
+}
+
+function memoryLink(name: RegExp) {
+  return within(memoriesRegion()).getByRole('link', { name });
+}
+
+/** Opens memory 7 from far down the list. */
+async function openFromList() {
+  memoriesApi.readMemories.mockResolvedValue(
+    allMemories([memoryRow('9'), memoryRow('8'), memoryRow('7')]),
+  );
+  memoriesApi.readMemory.mockImplementation(async (id) => ok(oneMemory(id)));
+  await openPage('/memories/list');
+  memoriesRegion().scrollTop = 900;
+  memoryLink(/bed 7/).focus();
+  await press(memoryLink(/bed 7/));
+  expect(document.location.pathname).toBe('/memories/7');
+}
+
+function expectListAsLeft() {
+  expect(document.location.pathname).toBe('/memories/list');
+  expect(memoriesRegion().scrollTop).toBe(900);
+  expect(document.activeElement).toBe(memoryLink(/bed 7/));
+}
+
+describe('back from a memory', () => {
+  test('All memories and Back lead to the list as it was left, and Forward to the memory', async () => {
+    await openFromList();
+    const steps = history.length;
+    expect(memoriesRegion().scrollTop).toBe(0);
+    await follow(() => fireEvent.click(allMemoriesButton()));
+    expectListAsLeft();
+    await follow(() => history.forward());
+    expect(document.location.pathname).toBe('/memories/7');
+    expect(document.activeElement).toBe(memoriesRegion());
+    await goBack();
+    expectListAsLeft();
+    // Neither way has added a step.
+    expect(history.length).toBe(steps);
+  });
+
+  test('the list stands there before its new read has answered', async () => {
+    await openFromList();
+    memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+    await goBack();
+    expectListAsLeft();
+  });
+
+  test('an Undo in its chat keeps the place, of the memory and of the list', async () => {
+    await openTwoSaves();
+    cleanup();
+    await openFromList();
+    memoriesRegion().scrollTop = 300;
+    await press(memoryLink(/Repot the fern/));
+    await waitForButton();
+    await (await pressUndo())(ok(undefined));
+    holdMemoryReads();
+    await goBack();
+    expect(memoriesRegion().scrollTop).toBe(300);
+    expect(document.activeElement).toBe(memoryLink(/Repot the fern/));
+    await goBack();
+    expectListAsLeft();
+  });
+
+  test('two presses on All memories go back one step', async () => {
+    await openFromList();
+    const back = vi.spyOn(history, 'back');
+    await follow(() => {
+      fireEvent.click(allMemoriesButton());
+      fireEvent.click(allMemoriesButton());
+    });
+    expect(back).toHaveBeenCalledOnce();
+    expectListAsLeft();
+  });
+
+  test('a second tap on All memories opens no row', async () => {
+    await openFromList();
+    await follow(() => fireEvent.click(allMemoriesButton()));
+    await press(memoryLink(/bed 9/));
+    expect(document.location.pathname).toBe('/memories/list');
+    await waitForButton();
+    await press(memoryLink(/bed 9/));
+    expect(document.location.pathname).toBe('/memories/9');
+  });
+
+  test('Back from its chat keeps its place, with the focus on the link to the chat', async () => {
+    await openFromList();
+    memoriesRegion().scrollTop = 300;
+    memoriesApi.readMemory.mockReturnValue(new Promise(() => {}));
+    await press(memoryLink(/Repot the fern/));
+    expect(document.location.pathname).toBe('/chats/1');
+    await goBack();
+    expect(document.location.pathname).toBe('/memories/7');
+    expect(memoriesRegion().scrollTop).toBe(300);
+    expect(document.activeElement).toBe(memoryLink(/Repot the fern/));
+    await goBack();
+    expectListAsLeft();
+  });
+
+  test('the number of rows shown is kept', async () => {
+    const rows = Array.from({ length: 250 }, (_, index) => memoryRow(String(index + 1)));
+    memoriesApi.readMemory.mockImplementation(async (id) => ok(oneMemory(id)));
+    memoriesApi.readMemories.mockResolvedValue(allMemories(rows));
+    await openPage('/memories/list');
+    await press(screen.getByRole('button', { name: 'Show 100 more' }));
+    await waitForButton();
+    await press(memoryLink(/bed 150 /));
+    await goBack();
+    expect(within(memoriesRegion()).getAllByRole('link')).toHaveLength(200);
+    expect(document.activeElement).toBe(memoryLink(/bed 150 /));
+  });
+});
+
+describe('all memories after an address', () => {
+  test('also after the newer version of a memory that was opened from the list', async () => {
+    await openFromList();
+    memoriesApi.readMemory.mockImplementation(async (id) =>
+      ok(id === '8' ? oneMemory('8', { state: 'older', newerId: '9' }) : oneMemory(id)),
+    );
+    await goBack();
+    await waitForButton();
+    await press(memoryLink(/bed 8/));
+    await press(screen.getByRole('button', { name: 'Show the newer one' }));
+    expect(document.location.pathname).toBe('/memories/9');
+    await press(allMemoriesButton());
+    // The step before is the older version, not the list.
+    expect(document.location.pathname).toBe('/memories');
+  });
+
+  test('the address is replaced', async () => {
+    memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+    await openPage('/memories/7');
+    const steps = history.length;
+    await press(allMemoriesButton());
+    expect(document.location.pathname).toBe('/memories');
+    expect(history.length).toBe(steps);
+  });
+
+  test('also after a reload of a memory that was opened from the list', async () => {
+    await openFromList();
+    cleanup();
+    await openPage();
+    const steps = history.length;
+    const back = vi.spyOn(history, 'back');
+    await press(allMemoriesButton());
+    expect(document.location.pathname).toBe('/memories');
+    expect(back).not.toHaveBeenCalled();
+    expect(history.length).toBe(steps);
+    expect(memoriesRegion().scrollTop).toBe(0);
+    // The list has come in the place of the memory, so a second tap opens nothing.
+    await press(memoryLink(/bed 9/));
+    expect(document.location.pathname).toBe('/memories');
+  });
+});
+
+describe('a step to the same kind of place', () => {
+  test('two lists side by side after a reload each keep their own place', async () => {
+    await openFromList();
+    cleanup();
+    await openPage();
+    await press(allMemoriesButton());
+    memoriesRegion().scrollTop = 200;
+    await goBack();
+    // Nothing of the first list is kept over the reload.
+    expect(document.location.pathname).toBe('/memories/list');
+    expect(memoriesRegion().scrollTop).toBe(0);
+    expect(document.activeElement).toBe(memoriesRegion());
+    await waitForButton();
+    memoriesRegion().scrollTop = 900;
+    await press(memoryLink(/bed 7/));
+    await follow(() => fireEvent.click(allMemoriesButton()));
+    expectListAsLeft();
+  });
+
+  test('two steps back to an older list show it as it was left, before its new read', async () => {
+    await openFromList();
+    await press(column().getByRole('link', { name: 'Memories' }));
+    memoriesRegion().scrollTop = 200;
+    memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+    await follow(() => history.go(-2));
+    expectListAsLeft();
+    await follow(() => history.go(2));
+    expect(document.location.pathname).toBe('/memories');
+    expect(memoriesRegion().scrollTop).toBe(200);
+  });
+
+  test('two steps back to the same memory, All memories does not leave the page', async () => {
+    memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+    memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+    await openPage('/memories/7');
+    memoriesRegion().scrollTop = 300;
+    await press(column().getByRole('link', { name: 'Memories' }));
+    await waitForButton();
+    await press(memoryLink(/bed 7/));
+    memoriesApi.readMemory.mockReturnValue(new Promise(() => {}));
+    await follow(() => history.go(-2));
+    expect(memoriesRegion().scrollTop).toBe(300);
+    expect(screen.getByRole('heading', { name: 'History' })).toBeDefined();
+    const back = vi.spyOn(history, 'back');
+    await press(allMemoriesButton());
+    expect(back).not.toHaveBeenCalled();
+    expect(document.location.pathname).toBe('/memories');
+  });
+
+  test('a new read of the same step draws no new page', async () => {
+    await openFromList();
+    await goBack();
+    const region = memoriesRegion();
+    await lookAtPage();
+    expect(memoriesRegion()).toBe(region);
+    expectListAsLeft();
+  });
+});
+
+/** Keeps the later reads of the memories waiting, so that only what was kept can show. */
+function holdMemoryReads() {
+  memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+  memoriesApi.readMemory.mockReturnValue(new Promise(() => {}));
+}
+
+describe('what is kept of the memories', () => {
+  const goneMemory: Answer<never> = {
+    ok: false,
+    failure: { kind: 'refused', status: 404, sentence: 'This memory does not exist' },
+  };
+
+  test('a memory that is gone is not drawn again at any step', async () => {
+    await openFromList();
+    await goBack();
+    memoriesApi.readMemory.mockResolvedValue(goneMemory);
+    await follow(() => history.forward());
+    expect(screen.getByRole('alert').textContent).toContain('This memory is gone.');
+    holdMemoryReads();
+    await goBack();
+    expect(memoryLink(/bed 9/)).toBeDefined();
+    expect(memoriesRegion().textContent).not.toContain('bed 7');
+    expect(document.activeElement).toBe(memoriesRegion());
+    await follow(() => history.forward());
+    expect(memoriesRegion().textContent).not.toContain('bed 7');
+    // The list is still the step before.
+    await follow(() => fireEvent.click(allMemoriesButton()));
+    expect(document.location.pathname).toBe('/memories/list');
+  });
+
+  test('a row that a newer list left out is not drawn again at an older step', async () => {
+    await openFromList();
+    memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('10'), memoryRow('9')]));
+    await press(column().getByRole('link', { name: 'Memories' }));
+    holdMemoryReads();
+    await goBack();
+    expect(document.location.pathname).toBe('/memories/7');
+    expect(memoriesRegion().textContent).not.toContain('bed 7');
+    await goBack();
+    expect(memoriesRegion().scrollTop).toBe(900);
+    expect(memoryLink(/bed 10/)).toBeDefined();
+    expect(memoriesRegion().textContent).not.toContain('bed 7');
+  });
+
+  test('an older version has no row, but stays known until the newer one is gone', async () => {
+    await openFromList();
+    memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7', { state: 'older', newerId: '8' })));
+    await goBack();
+    await follow(() => history.forward());
+    holdMemoryReads();
+    await press(column().getByRole('link', { name: 'Memories' }));
+    expect(memoryLink(/bed 9/)).toBeDefined();
+    expect(memoriesRegion().textContent).not.toContain('bed 7');
+    memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('9')]));
+    await lookAtPage();
+    await goBack();
+    expect(screen.getByRole('heading', { name: 'Waters bed 7 on dry days' })).toBeDefined();
+    memoriesApi.readMemory.mockResolvedValue(goneMemory);
+    await press(screen.getByRole('button', { name: 'Show the newer one' }));
+    holdMemoryReads();
+    await goBack();
+    expect(document.location.pathname).toBe('/memories/7');
+    expect(memoriesRegion().textContent).not.toContain('bed 7');
+  });
+});
+
+describe('Back to chat after a look at the chat of a memory', () => {
+  /** From where the page is: Memories, memory 7, its chat 1 and back to the memory. */
+  async function lookAtItsChat() {
+    memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+    memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+    await press(column().getByRole('link', { name: 'Memories' }));
+    await press(memoryLink(/bed 7/));
+    await press(memoryLink(/Repot the fern/));
+    expect(document.location.pathname).toBe('/chats/1');
+    await goBack();
+  }
+
+  test('leads to the chat that the memories were opened from, with its draft', async () => {
+    await openPage('/chats/2');
+    fireEvent.change(field(), { target: { value: 'And a tail' } });
+    await lookAtItsChat();
+    await goBack();
+    expect(document.location.pathname).toBe('/memories');
+    await press(backToChat());
+    expect(document.location.pathname).toBe('/chats/2');
+    expect(field().value).toBe('And a tail');
+    expect(document.activeElement).toBe(messageList());
+  });
+
+  test('leads there from the memory and from a list opened there too', async () => {
+    await openPage('/chats/2');
+    await lookAtItsChat();
+    await press(column().getByRole('link', { name: 'Memories' }));
+    await press(backToChat());
+    expect(document.location.pathname).toBe('/chats/2');
+    await goBack();
+    await goBack();
+    expect(document.location.pathname).toBe('/memories/7');
+    await press(backToChat());
+    expect(document.location.pathname).toBe('/chats/2');
+  });
+
+  test('leads to the new chat when they were opened from it', async () => {
+    await openPage('/');
+    fireEvent.change(field(), { target: { value: 'Plan a picnic' } });
+    await lookAtItsChat();
+    await press(backToChat());
+    expect(document.location.pathname).toBe('/');
+    expect(field().value).toBe('Plan a picnic');
+  });
+
+  test('leads to the chat that the new one has become meanwhile', async () => {
+    const accept = holdNext(api.sendMessage);
+    await openPage('/');
+    await sendText('Plan a picnic');
+    await lookAtItsChat();
+    await accept(ok('30'));
+    await press(backToChat());
+    expect(document.location.pathname).toBe('/chats/3');
+  });
+
+  test('leads to the chat shown last when the first one is deleted', async () => {
+    isDesktop = true;
+    await openPage('/chats/2');
+    await lookAtItsChat();
+    serverWithout('2');
+    await lookAtPage();
+    await press(backToChat());
+    expect(document.location.pathname).toBe('/chats/1');
+  });
+});
+
+test('Memories pressed at the list takes no focus at a later step', async () => {
+  isDesktop = true;
+  await openFromList();
+  const link = column().getByRole('link', { name: 'Memories' });
+  await press(link);
+  link.focus();
+  await press(link);
+  await goBack();
+  expect(document.location.pathname).toBe('/memories/7');
+  expect(document.activeElement).toBe(link);
+});
+
+test('Memories in the drawer leads from a memory to a new list, and Back to the memory', async () => {
+  await openFromList();
+  const steps = history.length;
+  // The drawer gives the focus back to its button as it closes.
+  chatListButton().focus();
+  const drawer = await openDrawer();
+  await press(drawer.getByRole('link', { name: 'Memories' }));
+  expect(drawerIsOpen()).toBe(false);
+  expect(document.location.pathname).toBe('/memories');
+  expect(history.length).toBe(steps + 1);
+  expect(memoriesRegion().scrollTop).toBe(0);
+  expect(document.activeElement).toBe(memoriesRegion());
+  await goBack();
+  expect(document.location.pathname).toBe('/memories/7');
+  // The older of the two lists is still the one that the memory was opened from.
+  await goBack();
+  expectListAsLeft();
+});
+
+test('Memories in the column leads from a chat to the list, and adds no step there', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  const link = column().getByRole('link', { name: 'Memories' });
+  link.focus();
+  await press(link);
+  expect(document.location.pathname).toBe('/memories');
+  expect(document.activeElement).toBe(memoriesRegion());
+  expect(column().getAllByRole('link', { current: 'page' })).toEqual([link]);
+  const steps = history.length;
+  await press(link);
+  expect(history.length).toBe(steps);
 });

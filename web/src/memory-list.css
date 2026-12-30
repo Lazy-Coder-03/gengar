@@ -81,6 +81,16 @@
   clip-path: none;
 }
 
+.memory-list-more {
+  margin-top: var(--space-16);
+}
+
+.memory-list-more p {
+  margin: var(--space-8) 0 0;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .memory-list-link:hover {

@@ -73,6 +73,17 @@ test("the foot's rows touch and wrap", () => {
   expect(row).not.toMatch(/margin|white-space|[^-]height/);
 });
 
+test('Memories looks like the rows beside it, and has the fill of an open row at its page', () => {
+  const link = declared('.chat-list-memories');
+  expect(link).toContain('text-decoration: none;');
+  // A link does not put its words in the middle of its height by itself, as a button does.
+  expect(link).toContain('align-items: center;');
+  const current = declared('.chat-list-memories[aria-current="page"]');
+  expect(current).toContain('background: var(--color-selected);');
+  expect(current).toContain('font-weight: 500;');
+  expect(usualRules).toContain('.chat-list-memories[aria-current="page"]:hover');
+});
+
 test('a name from right to left is cut at its end, on the element that sets its direction', () => {
   const name = declared('.chat-list-chat-name bdi');
   expect(name).toContain('display: block;');
