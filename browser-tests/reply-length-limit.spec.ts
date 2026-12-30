@@ -24,6 +24,11 @@ const ordinaryReply = [
   `\`\`\`ts\n${repeated('const a = b(c);\n', 1500)}\`\`\``,
 ].join('\n\n');
 
+const longList = Array.from(
+  { length: 40 },
+  (_, index) => `${index + 1}. ${repeated('Water the **leeks** and the `mint` early. ', 200)}`,
+).join('\n\n');
+
 /** The test answers for the server. `sentAt` is when it first did. */
 async function answerWithReply(page: Page, text: string) {
   const createdAt = '2026-01-05T09:30:00.000Z';
@@ -71,6 +76,8 @@ for (const { name, text } of [
     text: `www.a.b${repeated('&a;', 19_992)}x`,
   },
   { name: '20,000 characters of open emphasis', text: repeated('*a_', 20_000) },
+  { name: '5,900 closing brackets', text: ']'.repeat(5900) },
+  { name: '99,000 characters of words after a bracket', text: `[${repeated('a ', 99_000)}` },
   {
     name: '40,000 characters in pieces of nested images',
     text: Array<string>(41).fill(nestedImages(990)).join('\n\n'),
@@ -91,12 +98,18 @@ test('the page stays usable when it opens the last chat with a slow reply', asyn
   await expectPageStaysUsable(page, '/', nestedImages(20_000));
 });
 
-test('an ordinary long reply and long code keep their look', async ({ page }) => {
+test('an ordinary long reply, a long list and long code keep their look', async ({ page }) => {
   await answerWithReply(page, ordinaryReply);
   await page.goto(CHAT);
   const reply = page.locator('.reply-markdown');
   await expect(reply.getByRole('group', { name: 'Table' })).toBeVisible();
   await expect(reply.getByRole('group', { name: 'Code' })).toBeVisible();
+  await expect(page.getByText(NOTE)).toHaveCount(0);
+
+  await page.unroute(`**/api${CHAT}`);
+  await answerWithReply(page, longList);
+  await page.reload();
+  await expect(reply.getByRole('listitem')).toHaveCount(40);
   await expect(page.getByText(NOTE)).toHaveCount(0);
 
   await page.unroute(`**/api${CHAT}`);

@@ -478,10 +478,11 @@ test('a long run of spaces after a dash is drawn quickly', () => {
   expect(formatted.querySelector('pre')?.textContent).toBe(`${line}\n`);
   expect(formatted.querySelector('.reply-markdown-note')).toBeNull();
 
-  const plainStartedAt = performance.now();
-  const plain = renderReply(line);
-  expect(performance.now() - plainStartedAt).toBeLessThan(2000);
-  expectPlainText(plain, line);
+  const ofLineStartedAt = performance.now();
+  const ofLine = renderReply(line);
+  expect(performance.now() - ofLineStartedAt).toBeLessThan(2000);
+  expect(ofLine.querySelector('p')?.textContent).toBe(line);
+  expect(ofLine.querySelector('.reply-markdown-note')).toBeNull();
 });
 
 test('a reply near the limit for tables keeps its elements while more arrives', () => {
@@ -709,7 +710,7 @@ describe('words that flow', () => {
   test('a reply that grows past the limit turns plain once', () => {
     // The parser is not what is tested, and hundreds of long parses take seconds.
     vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
-    const text = 'Water the leeks early. '.repeat(300).trim();
+    const text = 'At 7.30, no. 4. '.repeat(500).trim();
     const onShown = vi.fn();
     const draw = (length: number, isArriving: boolean) => (
       <StrictMode>
