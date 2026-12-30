@@ -207,7 +207,7 @@ Text that you paste into the message box counts as yours: the server cannot tell
 
 ## Page
 
-The page is a chat with a list of all chats: a column from 900 px, a drawer below that.
+The page is a chat with a list of all chats: a column from 900 px, a drawer below that. Text set larger in the browser moves that width up with it: twice as large, 1,800 px.
 
 - A reply appears as it is written, as Markdown. It runs on while the page is closed, and opening the chat again shows the rest. Stop ends it.
 - What the agent did stands in the reply as lines in plain words, where it did it, such as Read 2 files. Neighbouring steps of one kind share a line, and a run of more than three lines is one line, such as 40 steps: 1 failed. Steps of a subagent stand in the subagent's own step, once that is opened, and its line counts them while it works. While the last thing in a running reply is such a line, one row under it names the newest step that runs: a command's first line, with `…` when the command goes on, a file, what is searched for. A step that saves a memory is not named there, as its own line tells it. While the named step is open, or when there is none to name, the working line stands there instead. When text follows, the working line stands in place of that row until its first word shows. In the name of a tool and in that row, a character that turns the writing direction shows as its code, such as `[U+202E]`, and so does a name with nothing to see in it.

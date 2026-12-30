@@ -25,7 +25,7 @@ test('it opens as the model sheet does', () => {
 });
 
 test('from 900 px it stands above the context control', () => {
-  const fromDesktop = own.slice(own.indexOf('@media (min-width: 900px)'));
+  const fromDesktop = own.slice(own.indexOf('@media (min-width: 56.25em)'));
   expect(fromDesktop).toContain('@supports (anchor-name: --context-control)');
   expect(fromDesktop).toContain(
     '.ledge-controls-context[aria-expanded="true"] { anchor-name: --context-control; }',

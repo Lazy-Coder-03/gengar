@@ -261,6 +261,27 @@ for (const { width, height } of [
   });
 }
 
+test('text set twice as large in the browser leaves no room for the column of the chat list', async ({
+  page,
+}) => {
+  await page.route('**/api/chats/*/messages', (route) => route.abort());
+  await page.setViewportSize({ width: 900, height: 390 });
+  await page.goto('/');
+  const openChatList = page.getByRole('button', { name: 'Open the chat list' });
+  await expect(control(page)).toBeVisible();
+  await expect(openChatList).toBeHidden();
+
+  // The setting of the browser itself, which the page's breakpoint follows.
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send('Page.setFontSizes', { fontSizes: { standard: 32 } });
+  await expect(openChatList).toBeVisible();
+  await field(page).fill('Name two autumn soups');
+  await sendButton(page).click();
+  await expect(notice(page)).toContainText('Not sent: no connection');
+  await notice(page).evaluate(waitForMotion);
+  expect((await placeOf(sendButton(page))).bottom).toBeLessThanOrEqual(390);
+});
+
 test('a notice that scrolls shows that more follows', async ({ page }) => {
   await page.route('**/api/chats/*/messages', (route) => route.abort());
   await page.setViewportSize({ width: 320, height: 700 });

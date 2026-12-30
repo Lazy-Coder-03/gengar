@@ -270,7 +270,7 @@ test('the title has the width of the reading column at every text size', () => {
 test('Back to chat stands at the right at every width', () => {
   const styles = readFileSync(join(import.meta.dirname, 'frame.css'), 'utf8');
   expect(styles).toContain('\n.frame-back-to-chat {\n  margin-left: auto;\n}');
-  const wideRules = styles.slice(styles.indexOf('@media (min-width: 900px)'));
+  const wideRules = styles.slice(styles.indexOf('@media (min-width: 56.25em)'));
   expect(wideRules).toContain('.frame-new-chat {\n    display: none;');
   expect(wideRules).not.toContain('.frame-back-to-chat');
 });

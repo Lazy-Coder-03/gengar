@@ -92,7 +92,7 @@ test('the question fades in at its place', () => {
     '@starting-style { .delete-question[open], .delete-question[open]::backdrop { opacity: 0; } }',
   );
   expect(stylesheet).not.toMatch(/transform|translate/);
-  expect(stylesheet).not.toContain('min-width: 900px');
+  expect(stylesheet).not.toContain('min-width: 56.25em');
 });
 
 test('a ready Delete is amber with dark words', () => {

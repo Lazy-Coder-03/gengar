@@ -145,7 +145,7 @@ beforeEach(() => {
   history.replaceState(null, '', '/');
   // jsdom has none of these.
   vi.stubGlobal('matchMedia', (query: string) =>
-    Object.assign(new EventTarget(), { matches: query === '(min-width: 900px)' && isDesktop }),
+    Object.assign(new EventTarget(), { matches: query === '(min-width: 56.25em)' && isDesktop }),
   );
   vi.stubGlobal(
     'ResizeObserver',
@@ -2942,7 +2942,7 @@ test("a gone chat whose row's menu closes over the drawer waits for the drawer",
 test('a gone chat is announced once when its cover closes in one moment with a menu', async () => {
   const wide = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal('matchMedia', (query: string) =>
-    query === '(min-width: 900px)' ? wide : Object.assign(new EventTarget(), { matches: false }),
+    query === '(min-width: 56.25em)' ? wide : Object.assign(new EventTarget(), { matches: false }),
   );
   await openPage('/chats/1');
   const drawer = await openDrawer();
@@ -4272,7 +4272,7 @@ function followLines() {
 function widthThatChanges() {
   const queries: (EventTarget & { matches: boolean })[] = [];
   vi.stubGlobal('matchMedia', (query: string) => {
-    const matches = query === '(min-width: 900px)' && isDesktop;
+    const matches = query === '(min-width: 56.25em)' && isDesktop;
     const watched = Object.assign(new EventTarget(), { matches });
     queries.push(watched);
     return watched;

@@ -603,7 +603,7 @@ test('a close that is reported after the drawer opened again is ignored', () => 
 
 test('widening closes the drawer', () => {
   const { dialog, matchMedia, widen } = openDrawer();
-  expect(matchMedia).toHaveBeenCalledWith('(min-width: 900px)');
+  expect(matchMedia).toHaveBeenCalledWith('(min-width: 56.25em)');
   widen(true);
   expect(dialog.open).toBe(false);
 });
