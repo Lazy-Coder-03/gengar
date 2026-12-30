@@ -9,6 +9,11 @@ test.each([
   ['direction marks', 'a\u200f', 10_100],
   ['emoji', 'mint \u{1f331} ', 14_200],
   ['Latin and Cyrillic letters in turn', 'a\u0436', 7100],
+  ['Greek and Cyrillic letters in turn', '\u03bb\u0436', 7100],
+  ['control characters', ' \u0001', 10_100],
+  ['later control characters', ' \u0080', 10_100],
+  ['a progress bar of a terminal', '\u001b[2K\u001b[1G\u001b[32m#\u001b[0m 12% ', 17_500],
+  ['Coptic letters', ' \u03e2', 10_100],
   ['Latin and Greek words in turn', 'mint \u03bc\u03ae\u03bb\u03bf ', 16_000],
 ])('slow from a certain length on: %s', (_, unit, length) => {
   const text = unit.repeat(length / unit.length);
@@ -24,6 +29,7 @@ test.each([
   ['Russian', '\u043c\u044f\u0442\u0430, '],
   ['Russian with a few English words', `${'\u043c\u044f\u0442\u0430 '.repeat(200)}mint `],
   ['digits', '12,345.6;78\n'],
+  ['tabs and line ends', '1\t2\r\n'],
   ['English with a few words of Bengali', `${'Water the leeks. '.repeat(100)}\u0997\u09be\u099b `],
 ])('never slow: %s', (_, unit) => {
   const text = unit.repeat(100_000 / unit.length);
