@@ -162,6 +162,42 @@ databaseTest('whoever asks waits for a message that is being forgotten', async (
   }
 });
 
+/** How many connections wait for a lock that one of this schema's transactions holds or waits for. */
+async function waitingCount(): Promise<number> {
+  const { rowCount } = await pool.query(
+    `select distinct waiting.pid from pg_locks as waiting join pg_locks as works using (pid)
+     where not waiting.granted and works.relation = 'memories'::regclass`,
+  );
+  return rowCount ?? 0;
+}
+
+// Chance alone could let the same one win every round.
+const ROUNDS_IN_CERTAIN_ORDER = 8;
+
+/** Starts both, the second once the first waits for the message. So the first one gets it first. */
+async function inOrder<First, Second>(
+  messageId: string,
+  startFirst: () => Promise<First>,
+  startSecond: () => Promise<Second>,
+): Promise<[First, Second]> {
+  const holder = await pool.connect();
+  try {
+    await holder.query('begin');
+    await holder.query(
+      "select pg_advisory_xact_lock(4313, hashtext(concat(current_schema(), ' ', $1::bigint)))",
+      [messageId],
+    );
+    const first = startFirst();
+    await expect.poll(waitingCount).toBe(1);
+    const second = startSecond();
+    await expect.poll(waitingCount).toBe(2);
+    await holder.query('commit');
+    return await Promise.all([first, second]);
+  } finally {
+    holder.release(true);
+  }
+}
+
 databaseTest('forgetting and a save at once, 100 rounds', MANY_ROUNDS, async () => {
   const { save } = createMemorySaving({
     pool,
@@ -169,7 +205,6 @@ databaseTest('forgetting and a save at once, 100 rounds', MANY_ROUNDS, async () 
     embedder: { embed: async () => undefined },
     replaceInside: async () => undefined,
   });
-  let refusedCount = 0;
   for (let round = 0; round < 100; round += 1) {
     const said = await say();
     const text = `Keeps bees ${round}`;
@@ -182,12 +217,19 @@ databaseTest('forgetting and a save at once, 100 rounds', MANY_ROUNDS, async () 
       quote: MESSAGE,
     };
     // A deadlock (40P01) rejects one of these, and so ends the test.
-    const [saved] = await Promise.all([
-      save(input, said.origin, LATER),
-      inTransaction(pool, (client) => forgetAndDelete(client, id)),
-    ]);
+    const startSave = () => save(input, said.origin, LATER);
+    const startForgetting = () => inTransaction(pool, (client) => forgetAndDelete(client, id));
+    let saved: Awaited<ReturnType<typeof save>>;
+    if (round >= ROUNDS_IN_CERTAIN_ORDER) {
+      [saved] = await Promise.all([startSave(), startForgetting()]);
+    } else if (round % 4 < 2) {
+      [saved] = await inOrder(said.messageId, startSave, startForgetting);
+      expect(saved).not.toHaveProperty('refused');
+    } else {
+      [, saved] = await inOrder(said.messageId, startForgetting, startSave);
+      expect(saved).toHaveProperty('refused');
+    }
     if ('refused' in saved) {
-      refusedCount += 1;
       expect(saved.refused).toBe('forgotten_message');
       const { rows } = await pool.query('select from memory_sources where message_id = $1', [
         said.messageId,
@@ -197,7 +239,6 @@ databaseTest('forgetting and a save at once, 100 rounds', MANY_ROUNDS, async () 
     const again = { ...input, text: `Likes honey ${round}` };
     expect(await save(again, said.origin, LATER)).toMatchObject({ refused: 'forgotten_message' });
   }
-  expect(refusedCount).toBeGreaterThan(0);
 });
 
 /** Deletes the chat as a page does that shows the new list each time it changed. */
