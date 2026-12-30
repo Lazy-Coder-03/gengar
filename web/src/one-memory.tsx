@@ -1,10 +1,26 @@
-import { Fragment, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { LoadFailure, SkeletonRows } from './chat-list-rows.tsx';
+import {
+  Fragment,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { flushSync } from 'react-dom';
+import { ignoreHeldEnter, LoadFailure, SkeletonRows } from './chat-list-rows.tsx';
 import { chatName } from './chat-name.ts';
 import { wholeDay } from './formatted-date.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import { isMemoryGone } from './memories-api.ts';
 import type { HistoryEntry, MemoriesApi, OneMemory as Memory } from './memories-types.ts';
+import {
+  type Correction,
+  type CorrectionProblem,
+  MemoryCorrection,
+  showFromStart,
+} from './memory-correction.tsx';
 import { type DeleteProblem, MemoryDeleteQuestion } from './memory-delete-question.tsx';
 import {
   type Known,
@@ -14,6 +30,7 @@ import {
   useMemoryPin,
 } from './memory-pin.tsx';
 import { MemoryText } from './memory-text.tsx';
+import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary } from './types.ts';
 import './one-memory.css';
 
@@ -286,6 +303,9 @@ type OneMemoryProps = StatusLineWords & {
   onGone(): void;
   /** Deletes the memory that is shown. Without a problem this page is left. */
   onDelete(shown: Pick<Memory, 'id' | 'olderVersions'>): Promise<DeleteProblem | undefined>;
+  /** Corrects the memory that is shown. Without a problem the new version takes its place. */
+  onCorrect(shown: Memory, correction: Correction): Promise<CorrectionProblem | undefined>;
+  isCorrected?: boolean; // just now, and this version came in the place of the field
   // A read can take away the link that had the focus.
   takeLostFocus(): void;
   // Those that the page knows, archived ones too. They name the chats of the memory.
@@ -302,7 +322,7 @@ type OneMemoryProps = StatusLineWords & {
 /** One memory, whole: what is known of it, the chats it came from and its history. */
 export function OneMemory(props: OneMemoryProps) {
   const { memoryId, visits, pinning, isReloading, onShowNewer, takeLostFocus } = props;
-  const { say, takeBack } = props;
+  const { say, takeBack, isCorrected = false } = props;
   const { read, retry, readAnew } = useOneMemory(
     memoryId,
     props.api,
@@ -311,6 +331,11 @@ export function OneMemory(props: OneMemoryProps) {
   );
   const allRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
+  const textRef = useRef<HTMLHeadingElement>(null);
+  const correctRef = useRef<HTMLButtonElement>(null);
+  const [memoryInField, setMemoryInField] = useState<Memory>(); // while its text is corrected
+  const [isFadingIn, setIsFadingIn] = useState(isCorrected); // the text, until the field opens
+  const isCorrectionSentRef = useRef(false); // since the field opened
   const [askedMemory, setAskedMemory] = useState<ShownMemory>();
   const isOutcomeUnknownRef = useRef(false); // of the last delete
   const pin = useMemoryPin(pinning.pins, memoryId);
@@ -318,6 +343,13 @@ export function OneMemory(props: OneMemoryProps) {
   const [isForgotten, setIsForgotten] = useState(false);
   const knownText = isForgotten ? undefined : props.knownText;
   const text = memory ? memory.text : knownText;
+
+  // Before the lost focus goes to what scrolls, and after that has gone to its place.
+  useEffect(() => {
+    if (!isCorrected || !textRef.current || document.activeElement !== document.body) return;
+    textRef.current.focus({ preventScroll: true, focusVisible: false });
+    showFromStart(textRef.current);
+  }, [isCorrected]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each read is told of once
   useEffect(() => {
@@ -372,6 +404,24 @@ export function OneMemory(props: OneMemoryProps) {
     isOutcomeUnknownRef.current = false;
   }
 
+  function correct(shown: ShownMemory) {
+    say('');
+    isCorrectionSentRef.current = false;
+    setIsFadingIn(false);
+    // Without a strength its pin was just removed, and the new version is read anew.
+    setMemoryInField({ ...shown, strength: shown.strength ?? 0 });
+  }
+
+  function closeField() {
+    const showedRing = document.activeElement?.matches(':focus-visible') === true;
+    flushSync(() => setMemoryInField(undefined));
+    // Correct and the pin come in the place of the buttons of the field.
+    pinning.pins.noteChange();
+    (correctRef.current ?? allRef.current)?.focus({ focusVisible: showedRing });
+    // Else a memory that may be changed or corrected would stand there as it was.
+    if (isCorrectionSentRef.current) readAnew();
+  }
+
   function whyNotRead() {
     const hasFailed = read.status === 'failed' || read.status === 'login-ended';
     if (read.status === 'loading' || (hasFailed && isReloading)) {
@@ -388,7 +438,9 @@ export function OneMemory(props: OneMemoryProps) {
     return (
       <>
         {memory.state === 'current' && (
-          <div className="one-memory-acts">
+          // Hidden, since the pin would tell of its last press anew when it comes back.
+          <div className="one-memory-acts" hidden={memoryInField !== undefined}>
+            <CorrectButton ref={correctRef} pin={pin} onPress={() => correct(memory)} />
             <MemoryPin memory={memory} pin={pin} pinning={pinning} className="quiet-button" />
           </div>
         )}
@@ -402,7 +454,7 @@ export function OneMemory(props: OneMemoryProps) {
         />
         <h2 className="one-memory-heading">History</h2>
         <History history={memory.history} historyCount={memory.historyCount} />
-        {memory.state === 'current' && (
+        {memory.state === 'current' && !memoryInField && (
           <div className="one-memory-delete">
             <button
               ref={deleteRef}
@@ -427,12 +479,31 @@ export function OneMemory(props: OneMemoryProps) {
         {memory?.state === 'older' && (
           <OlderVersion newerId={memory.newerId} onShowNewer={onShowNewer} />
         )}
-        {text !== undefined && read.status !== 'gone' && (
-          <h2 className="one-memory-text">
+        {memoryInField && (
+          <MemoryCorrection
+            memory={memoryInField}
+            isGone={read.status === 'gone'}
+            onSave={(correction) => {
+              isCorrectionSentRef.current = true;
+              return props.onCorrect(memoryInField, correction);
+            }}
+            onCancel={closeField}
+            onOpenAll={props.onOpenAll}
+          />
+        )}
+        {!memoryInField && text !== undefined && read.status !== 'gone' && (
+          <h2
+            ref={textRef}
+            className="one-memory-text"
+            tabIndex={isCorrected ? -1 : undefined}
+            data-corrected={isFadingIn || undefined}
+          >
             <MemoryText text={text} />
           </h2>
         )}
-        {memory ? whatIsKnownOf(memory) : whyNotRead()}
+        {memory && whatIsKnownOf(memory)}
+        {/* The field itself tells that its memory is gone. */}
+        {!memory && !(memoryInField && read.status === 'gone') && whyNotRead()}
       </div>
       {askedMemory && (
         <MemoryDeleteQuestion
@@ -443,6 +514,42 @@ export function OneMemory(props: OneMemoryProps) {
         />
       )}
     </>
+  );
+}
+
+type CorrectButtonProps = {
+  ref: Ref<HTMLButtonElement>;
+  pin: ReturnType<typeof useMemoryPin>;
+  onPress(): void;
+};
+
+/** It waits for a pin that is being saved, whose answer can change what the memory is. */
+function CorrectButton({ ref, pin, onPress }: CorrectButtonProps) {
+  const shownAtRef = useRef(Number.NEGATIVE_INFINITY);
+  useLayoutEffect(() => {
+    shownAtRef.current = performance.now();
+  }, []);
+
+  function press() {
+    if (pin.isSaving) return;
+    if (isPressTooSoonAfter(shownAtRef.current)) {
+      shownAtRef.current = performance.now();
+      return;
+    }
+    if (!pin.refusePressTooSoon()) onPress();
+  }
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="quiet-button"
+      aria-disabled={pin.isSaving}
+      onKeyDown={ignoreHeldEnter}
+      onClick={press}
+    >
+      Correct
+    </button>
   );
 }
 

@@ -1,0 +1,155 @@
+/* It stands where the text stood, with its label on the text's first line. */
+.memory-correction {
+  margin: var(--space-12) 0 var(--space-16);
+}
+
+.memory-correction label {
+  display: block;
+  margin-bottom: var(--space-8);
+  font-weight: 500;
+}
+
+/* The field and an unseen copy of its text share one cell, so the copy's height is the field's. */
+.memory-correction-grow {
+  display: grid;
+}
+
+/* The page is as high as a keyboard leaves it, and the field takes at most half of that. Two lines
+   always show. */
+.memory-correction-field,
+.memory-correction-grow::after {
+  grid-area: 1 / 1;
+  min-width: 0;
+  max-height: max(3rem + 2 * var(--space-12), 50cqh);
+  padding: calc(var(--space-12) - 1px) var(--space-12);
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-8);
+  font: var(--font-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.memory-correction-grow::after {
+  /* The space gives a new last line its height. */
+  content: attr(data-text) " ";
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.memory-correction-field {
+  width: 100%;
+  margin: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  resize: none;
+}
+
+/* The count stands at the right, or under the hint where large text leaves no room beside it. */
+.memory-correction-hint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-16);
+  margin-top: var(--space-8);
+  color: var(--color-text-muted);
+}
+
+.memory-correction-hint > :first-child {
+  flex: 1 1 10rem;
+}
+
+.memory-correction-hint > .memory-correction-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-correction-problem:not(:empty) {
+  margin-top: var(--space-12);
+}
+
+.memory-correction-problem .chat-list-failure {
+  padding-inline: 0;
+}
+
+/* The changed text runs on in its sentence, so the clip of a text stands around all of it. */
+.memory-correction-problem .chat-list-failure-line > span {
+  overflow: clip;
+  overflow-wrap: anywhere;
+  clip-path: inset(0);
+}
+
+.memory-correction-problem .memory-text {
+  display: inline;
+  overflow: visible;
+  clip-path: none;
+}
+
+/* As far apart as the row allows. When large text leaves no room for both, the second drops below. */
+.memory-correction-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-12);
+  margin-top: var(--space-16);
+}
+
+.memory-correction-button {
+  flex: none;
+  max-width: 100%;
+  min-height: max(48px, 1.5rem + var(--space-16));
+  padding: 0 var(--space-16);
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  font: var(--font-body);
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.memory-correction-button[data-act="cancel"] {
+  border-color: var(--color-edge);
+  background: transparent;
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.memory-correction-button[data-act="save"] {
+  margin-left: auto;
+  background: var(--color-link);
+  color: var(--color-page);
+  font-weight: 700;
+}
+
+/* The longer words, unseen, so that the button keeps its width while it saves. */
+.memory-correction-button[data-act="save"]::after {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: "Save correction";
+}
+
+.memory-correction-buttons .memory-correction-button[aria-disabled="true"] {
+  border-color: transparent;
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .memory-correction-button[data-act="cancel"][aria-disabled="false"]:hover {
+    background: var(--color-selected);
+  }
+
+  .memory-correction-button[data-act="save"][aria-disabled="false"]:hover {
+    background: color-mix(in srgb, var(--color-link) 85%, var(--color-text));
+  }
+}
+
+.memory-correction-button[data-act="cancel"][aria-disabled="false"]:active {
+  background: var(--color-line);
+}
+
+.memory-correction-button[data-act="save"][aria-disabled="false"]:active {
+  background: color-mix(in srgb, var(--color-link) 75%, var(--color-text));
+}

@@ -44,6 +44,9 @@ export type OneMemory = MemoryRow & {
 /** What a memory has become, as the refusal of a delete tells it. */
 export type CurrentMemory = Pick<OneMemory, 'id' | 'text' | 'olderVersions' | 'isPinned'>;
 
+/** The same as the refusal of a correction tells it. */
+export type NewerMemory = Pick<CurrentMemory, 'id' | 'text' | 'isPinned'>;
+
 /** The strongest first, equal ones newest first. `count` is the number of all, listed or not. */
 export type AllMemories = { memories: MemoryRow[]; count: number };
 
@@ -57,4 +60,9 @@ export type MemoriesApi = {
    * a refused one has become.
    */
   deleteMemory(id: string, olderVersions: number): Promise<Answer<undefined>>;
+  /**
+   * Gives the id of the version that has the new text. `newerMemoryIn` tells what a memory has become
+   * whose correction was refused, and `refusedTextIn` why its text was.
+   */
+  correctMemory(id: string, text: string): Promise<Answer<string>>;
 };

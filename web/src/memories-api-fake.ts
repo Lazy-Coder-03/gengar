@@ -4,6 +4,7 @@ import type {
   CurrentMemory,
   MemoriesApi,
   MemoryRow,
+  NewerMemory,
   OneMemory,
 } from './memories-types.ts';
 import type { Answer } from './types.ts';
@@ -35,6 +36,24 @@ export const deletedAlready: Answer<never> = {
 export function changedMeanwhile(current: CurrentMemory | null): Answer<never> {
   const sentence = 'Not deleted: this memory was changed since it was read.';
   const body = { error: sentence, refused: 'changed', current };
+  return { ok: false, failure: { kind: 'refused', status: 409, sentence, body } };
+}
+
+/** What a correction gets for a memory that is not there. */
+export const correctedGone: Answer<never> = {
+  ok: false,
+  failure: { kind: 'refused', status: 404, sentence: 'Not saved: this memory does not exist.' },
+};
+
+/** What a correction gets for a version that is no longer the current one. */
+export function replacedMeanwhile(current: NewerMemory | null): Answer<never> {
+  return correctionRefused('changed', 'Not saved: this memory was changed since it was read.', {
+    current,
+  });
+}
+
+export function correctionRefused(refused: string, sentence: string, rest = {}): Answer<never> {
+  const body = { error: sentence, refused, ...rest };
   return { ok: false, failure: { kind: 'refused', status: 409, sentence, body } };
 }
 
@@ -85,5 +104,6 @@ export function createMemoriesApiFake() {
     readMemory: vi.fn<MemoriesApi['readMemory']>(async () => memoryMissing),
     setMemoryPinned: vi.fn<MemoriesApi['setMemoryPinned']>(async () => done),
     deleteMemory: vi.fn<MemoriesApi['deleteMemory']>(async () => done),
+    correctMemory: vi.fn<MemoriesApi['correctMemory']>(async () => ({ ok: true, value: '12' })),
   };
 }
