@@ -362,7 +362,7 @@ test('a subject cannot turn or be empty to the eye', () => {
   expect(command('ls \u202Egpj.exe')).toEqual(fromAgent('ls [U+202E]gpj.exe'));
   expect(command('\u200B')).toEqual(fromAgent('[U+200B]'));
   expect(command(`${'a'.repeat(199)}\u202E`).text).toBe(`${'a'.repeat(199)}…`);
-  expect(subject('Read', '{"file_path": "/a/b/\u3164"}')).toEqual(fromAgent('…/b/\u3164'));
+  expect(subject('Read', '{"file_path": "/a/b/\u3164"}')).toEqual(fromAgent('…/b/[U+3164]'));
   expect(subject('Read', '{"file_path": "\u3164"}')).toEqual(fromAgent('[U+3164]'));
   expect(subject('Grep', '{"pattern": "\u200B"}')).toEqual(fromAgent('“[U+200B]”'));
   const query = JSON.stringify({ query: `${'a'.repeat(190)}\u202E` });
