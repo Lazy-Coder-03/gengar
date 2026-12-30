@@ -421,7 +421,11 @@ async function addLinks(client: PoolClient, newMemoryId: string, links: string[]
 }
 
 /** Runs after the transaction, so that a slow model holds no lock and no connection. */
-async function storeVectors(pool: Pool, embedder: Embedder, memory: Memory): Promise<void> {
+export async function storeVectors(
+  pool: Pool,
+  embedder: Embedder,
+  memory: Pick<Memory, 'id' | 'text' | 'searchWords'>,
+): Promise<void> {
   const texts = [memory.text];
   if (memory.searchWords !== '') texts.push(memory.searchWords);
   const vectors = await embedder.embed(texts, 'passage');

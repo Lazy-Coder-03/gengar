@@ -4,6 +4,8 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+## 0.3.0 (2026-12-30)
+
 - The chats and memories are saved every night, and once more before each new version. The newest 14 nights are kept, and one can be put back (#396).
 - When the nightly backup has failed for two days, the chat list says so, with the day of the last good one (#398).
 - The question before a delete says that older backups keep what is deleted for 14 nights or more (#403).

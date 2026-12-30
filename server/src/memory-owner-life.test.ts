@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import type { Origin } from './memory.ts';
 import { ChatMemoriesChangedError, type ConfirmedMemories } from './memory-delete.ts';
 import { createMemoryParts } from './memory-parts.ts';
+import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
 import { createStore, type Store } from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
@@ -68,18 +69,26 @@ async function messagesBehind(memoryIds: string[]): Promise<string[]> {
   return rows.map(({ id }) => id);
 }
 
-async function deleteChat({ chatId, replyId }: Origin, now: Date): Promise<void> {
+/** Returns the ids of the memories that were asked about and kept. */
+async function deleteChat(
+  { chatId, replyId }: Origin,
+  now: Date,
+  isKept: () => boolean,
+): Promise<string[]> {
   await store.finishReply({ replyId, status: 'done' });
   let confirmed: ConfirmedMemories = { deletedMemoryIds: [], keptMemoryIds: [], now };
   for (;;) {
     try {
-      return await store.deleteChat(chatId, confirmed);
+      await store.deleteChat(chatId, confirmed);
+      return confirmed.keptMemoryIds;
     } catch (error) {
       if (!(error instanceof ChatMemoriesChangedError)) throw error;
-      const { deleted } = error.memories;
+      const kept = error.memories.deleted.filter(isKept);
+      const deleted = error.memories.deleted.filter((memory) => !kept.includes(memory));
       confirmed = {
         ...confirmed,
         deletedMemoryIds: deleted.map(({ id }) => id),
+        keptMemoryIds: kept.map(({ id }) => id),
         pinnedMemoryIds: deleted.filter(({ isPinned }) => isPinned).map(({ id }) => id),
       };
     }
@@ -91,6 +100,8 @@ async function playLife(draw: () => number, counts: Map<string, number>): Promis
   const chats: Origin[] = [];
   const goneIds: string[] = [];
   const forgottenIds = new Set<string>();
+  // Kept once, or from the older facts, or a correction of such a one.
+  const protectedIds = new Set<string>();
   let now = START;
   const oneOf = <Item>(items: Item[]): Item | undefined => items[Math.floor(draw() * items.length)];
   const count = (what: string) => counts.set(what, (counts.get(what) ?? 0) + 1);
@@ -163,12 +174,42 @@ async function playLife(draw: () => number, counts: Map<string, number>): Promis
     for (const id of messages) forgottenIds.add(id);
   }
 
+  async function correctMemory() {
+    const rows = await readMemories();
+    const row = oneOf(rows);
+    if (!row) return;
+    const text = oneOf(TEXTS) ?? '';
+    const messages = await messagesBehind([row.id]);
+    const outcome = await ownerChanges.correct(row.id, text, now);
+    let expected: string | undefined;
+    if (rows.some((other) => other.isCurrent && other.text === text)) expected = 'same_text';
+    if (row.text === text) expected = 'text';
+    if (!row.isCurrent) expected = 'changed';
+    expect('refused' in outcome ? outcome.refused : undefined).toBe(expected);
+    count('refused' in outcome ? 'correction refused' : 'correction');
+    if ('refused' in outcome) {
+      expect(await readMemories()).toEqual(rows);
+      return;
+    }
+    for (const id of messages) forgottenIds.add(id);
+    if (protectedIds.has(row.id)) protectedIds.add(outcome.id);
+  }
+
   async function deleteOneChat() {
     const origin = oneOf(chats);
     if (!origin) return;
     chats.splice(chats.indexOf(origin), 1);
-    await deleteChat(origin, now);
+    const current = (await readMemories()).filter((row) => row.isCurrent);
+    const mustStay = current.filter(({ id }) => protectedIds.has(id));
+    const keptIds = await deleteChat(origin, now, () => draw() < 0.4);
     count('chat delete');
+    if (mustStay.length > 0) count('chat delete beside a protected memory');
+    // Not asked about again, and still there.
+    for (const { id } of mustStay) expect(keptIds).not.toContain(id);
+    expect(await readMemories()).toEqual(
+      expect.arrayContaining(mustStay.map((row) => expect.objectContaining(row))),
+    );
+    for (const id of keptIds) protectedIds.add(id);
   }
 
   async function expectRules() {
@@ -192,9 +233,29 @@ async function playLife(draw: () => number, counts: Map<string, number>): Promis
        where added_at > forgotten_at`,
     );
     expect(learnedAgain.rows).toEqual([]);
+    const lostSources = await pool.query(
+      `select from memory_events as events
+         join memory_sources as older on older.memory_id = any(events.other_memory_ids)
+       where events.action = 'corrected' and not exists (
+         select from memory_sources as newer
+         where newer.memory_id = events.memory_id and newer.message_id = older.message_id
+       )`,
+    );
+    expect(lostSources.rows).toEqual([]);
   }
 
-  const steps = [say, save, save, save, save, pin, undo, deleteMemory, deleteMemory, deleteOneChat];
+  const steps = [
+    ...[say, save, save, save, save, pin, undo, correctMemory, correctMemory],
+    ...[deleteMemory, deleteMemory, deleteOneChat],
+  ];
+  if (draw() < 0.5) {
+    const factId = await insertTestMemory(pool, { text: TEXTS[1] });
+    await pool.query(
+      "insert into memory_events (memory_id, action, at) values ($1, 'from_fact', $2)",
+      [factId, START],
+    );
+    protectedIds.add(factId);
+  }
   await say();
   for (let number = 0; number < STEPS; number += 1) {
     now = new Date(now.getTime() + 60 * 60 * 1000);
@@ -204,7 +265,7 @@ async function playLife(draw: () => number, counts: Map<string, number>): Promis
 }
 
 databaseTest(
-  '200 lives of save, undo and delete in a drawn order',
+  '200 lives of save, undo, correction and delete in a drawn order',
   { timeout: 240_000 },
   async () => {
     const seed = Number(process.env.MEMORY_LIFE_SEED ?? randomInt(2 ** 31));
@@ -217,39 +278,46 @@ databaseTest(
     }
     // The rules mean little for a step that never came to pass.
     const wanted =
-      'save, repeat, save forgotten_message, undo, delete, delete refused, chat delete';
+      'save, repeat, save forgotten_message, undo, correction, correction refused, delete, delete refused, chat delete, chat delete beside a protected memory';
     for (const what of wanted.split(', ')) expect(counts.get(what), what).toBeGreaterThan(10);
   },
 );
 
-databaseTest('a delete that fails after its first write changes nothing', async () => {
-  const { memories, ownerChanges } = createMemoryParts(pool);
+async function saveOne() {
   const chatId = await store.createChat();
+  const quote = 'I keep bees behind the shed';
   const { replyId, newSessionId } = await store.startReply({
     chatId,
-    text: 'I keep bees behind the shed',
+    text: quote,
     sendId: randomUUID(),
     model: 'sonnet',
     effort: 'medium',
   });
   const origin = { chatId, replyId, sessionId: newSessionId ?? '' };
-  const quote = 'I keep bees behind the shed';
-  const input = {
-    text: 'Keeps bees',
-    kind: 'person' as const,
-    subjects: [],
-    searchWords: '',
-    quote,
-  };
-  const saved = await memories.save(input, origin, START);
+  const input = { text: 'Keeps bees', subjects: [], searchWords: '', quote };
+  const { memories } = createMemoryParts(pool);
+  const saved = await memories.save({ ...input, kind: 'person' }, origin, START);
   if ('refused' in saved) throw new Error(saved.sentence);
-  const read = async () => ({
-    memories: await readMemories(),
+  return saved.memory.id;
+}
+
+async function readTables() {
+  return {
+    memories: (await pool.query('select * from memories')).rows,
     sources: (await pool.query('select * from memory_sources')).rows,
     events: (await pool.query('select * from memory_events')).rows,
     forgotten: (await pool.query('select * from forgotten_memory_messages')).rows,
-  });
-  const before = await read();
+  };
+}
+
+databaseTest.each([
+  ['delete', 'delete on memories'],
+  ['correction', 'insert on memory_events'],
+  ['correction', 'update on memories'],
+])('a %s that fails before its %s changes nothing', async (change, write) => {
+  const id = await saveOne();
+  const { ownerChanges } = createMemoryParts(pool);
+  const before = await readTables();
   // By then the messages are forgotten.
   await pool.query(`
     create function refuse() returns trigger language plpgsql as $$
@@ -259,7 +327,11 @@ databaseTest('a delete that fails after its first write changes nothing', async 
       end if;
       raise exception 'Invented failure';
     end $$;
-    create trigger refuse before delete on memories for each row execute function refuse()`);
-  await expect(ownerChanges.delete(saved.memory.id, 0, START)).rejects.toThrow('Invented failure');
-  expect(await read()).toEqual(before);
+    create trigger refuse before ${write} for each row execute function refuse()`);
+  const changing =
+    change === 'delete'
+      ? ownerChanges.delete(id, 0, START)
+      : ownerChanges.correct(id, 'Has hives', START);
+  await expect(changing).rejects.toThrow('Invented failure');
+  expect(await readTables()).toEqual(before);
 });

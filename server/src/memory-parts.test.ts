@@ -194,3 +194,13 @@ databaseTest('the owner deletes what was saved', async () => {
   expect(await ownerChanges.delete(id, 0, new Date())).toBeUndefined();
   expect((await memoryReads.all(new Date())).count).toBe(0);
 });
+
+databaseTest('a correction gets its vectors from the meaning model', async () => {
+  const id = await insertTestMemory(pool, { text: 'Odalys plays the harp', searchWords: 'music' });
+  await startModel();
+  const { ownerChanges, memoryReads } = createMemoryParts(pool, socketPath);
+  const corrected = await ownerChanges.correct(id, 'Odalys plays the lute', new Date());
+  expect(requests).toMatchObject([{ as: 'passage', texts: ['Odalys plays the lute', 'music'] }]);
+  expect(await memoriesWithoutVector()).toEqual(['Odalys plays the harp']);
+  expect((await memoryReads.all(new Date())).memories).toMatchObject([corrected]);
+});

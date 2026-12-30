@@ -60,9 +60,9 @@ type HistoryMemory = ChatMemory & {
   replacedBy: string | null;
   isFromHere: boolean;
   isFromElsewhere: boolean;
-  /** The owner kept it when another chat was deleted. */
+  /** The owner kept it, or a version that it corrects, when another chat was deleted. */
   wasKept: boolean;
-  /** It came from a lasting fact. */
+  /** It came from a lasting fact, or corrects one. */
   isFact: boolean;
 };
 
@@ -153,10 +153,23 @@ async function lockMemoriesOfChat(client: PoolClient, chatId: string): Promise<v
   );
 }
 
-/** Pinned first, then newest. */
+/**
+ * Pinned first, then newest. What the owner corrected is still the same memory, so the marks of a
+ * version count for each that corrects it, but not for one that a chat put in its place. `union`
+ * drops a mark that was found before, so this walk ends too.
+ */
 async function readHistory(database: Pool | PoolClient, chatId: string): Promise<HistoryMemory[]> {
   const { rows } = await database.query<HistoryMemory>(
-    `${HISTORY}
+    `${HISTORY}, marks as (
+       select memory_id, action from memory_events
+       where memory_id in (select id from history) and action in ('kept', 'from_fact')
+       union
+       select corrections.memory_id, marks.action
+       from marks
+         join memories as corrected on corrected.id = marks.memory_id
+         join memory_events as corrections on corrections.memory_id = corrected.replaced_by
+       where corrections.action = 'corrected' and corrected.id = any(corrections.other_memory_ids)
+     )
      select id, text, kind, is_pinned as "isPinned", replaced_at is not null as "isReplaced",
        created_at as "createdAt", replaced_by as "replacedBy",
        exists (
@@ -165,12 +178,8 @@ async function readHistory(database: Pool | PoolClient, chatId: string): Promise
        exists (
          select from memory_sources where memory_id = memories.id and chat_id <> $1
        ) as "isFromElsewhere",
-       exists (
-         select from memory_events where memory_id = memories.id and action = 'kept'
-       ) as "wasKept",
-       exists (
-         select from memory_events where memory_id = memories.id and action = 'from_fact'
-       ) as "isFact"
+       id in (select memory_id from marks where action = 'kept') as "wasKept",
+       id in (select memory_id from marks where action = 'from_fact') as "isFact"
      from memories
      where id in (select id from history)
      order by is_pinned desc, created_at desc, id desc`,

@@ -54,7 +54,8 @@ function memories() {
 }
 
 function deleteMemory(id: string, olderVersions: number) {
-  return createOwnerChanges({ pool }).delete(id, olderVersions, LATER);
+  const embedder = { embed: async () => undefined };
+  return createOwnerChanges({ pool, embedder }).delete(id, olderVersions, LATER);
 }
 
 type Said = { origin: Origin; messageId: string; text: string };

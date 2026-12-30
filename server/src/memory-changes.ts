@@ -36,8 +36,8 @@ export function createMemories(dependencies: {
   };
 }
 
-/** The save holds the locks on all these memories, and takes back what is written here if refused. */
-const replaceInside: ReplaceInside = async (client, replacementId, replaces, now) => {
+/** The caller holds the locks on all these memories, and takes back what is written here if refused. */
+export const replaceInside: ReplaceInside = async (client, replacementId, replaces, now) => {
   // The replaced rows keep their own pin and links, for the day they are current again.
   const { rows: replaced } = await client.query<{ isPinned: boolean }>(
     `update memories set replaced_at = $3, replaced_by = $1

@@ -123,6 +123,15 @@ const memoryDeletionSchema = {
 const NOT_A_MEMORY_DELETION =
   'A delete must be { olderVersions }: the number of older versions that the memory had when it was read';
 
+const correctionSchema = {
+  type: 'object',
+  required: ['text'],
+  additionalProperties: false,
+  properties: { text: { type: 'string' } },
+};
+
+const NOT_A_CORRECTION = 'A correction must be { text }: the new text of the memory';
+
 const memorySearchSchema = {
   type: 'object',
   required: ['query'],
@@ -258,7 +267,7 @@ export function addChatRoutes(
     memories?: Memories;
     /** Without it the routes that list the memories, search them and read one do not exist. */
     memoryReads?: MemoryReads;
-    /** Without it the route that deletes a memory does not exist. */
+    /** Without it the routes that delete and correct a memory do not exist. */
     ownerChanges?: OwnerChanges;
     /** Called when the page is looked at, because the model takes seconds to start. */
     wakeMeaningModel?: () => void;
@@ -675,6 +684,19 @@ function addOwnerRoutes(routes: FastifyInstance, ownerChanges: OwnerChanges) {
       return reply.code(409).send({ error: sentence, ...reason });
     },
   );
+
+  routes.put<WithId & { Body: { text: string } }>(
+    '/api/memories/:id/text',
+    { schema: { params: idSchema, body: correctionSchema }, errorHandler: sendCorrectionError },
+    async (request, reply) => {
+      const memoryId = plainId(request.params.id);
+      const outcome = await ownerChanges.correct(memoryId, request.body.text, new Date());
+      if (!('refused' in outcome)) return outcome;
+      const { sentence, ...reason } = outcome;
+      if (reason.refused === 'unknown_memory') return reply.code(404).send({ error: sentence });
+      return reply.code(409).send({ error: sentence, ...reason });
+    },
+  );
 }
 
 function sendRefusal({ refused, sentence }: Refusal, reply: FastifyReply) {
@@ -741,6 +763,11 @@ function sendMemoryDeletionError(
   if (error.validationContext === 'body') {
     return reply.code(400).send({ error: NOT_A_MEMORY_DELETION });
   }
+  return sendError(error, request, reply);
+}
+
+function sendCorrectionError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_A_CORRECTION });
   return sendError(error, request, reply);
 }
 
