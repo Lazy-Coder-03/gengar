@@ -295,7 +295,7 @@ check "and that of the last backup" \
 memory_tables=$(query "select string_agg(tablename, ' ' order by tablename) from pg_tables
   where schemaname = 'public' and tablename like '%memor%'")
 check "the server made the tables of the memory" [ "$memory_tables" = \
-  "memories memory_events memory_links memory_saves memory_sources session_memories" ]
+  "forgotten_memory_messages memories memory_events memory_links memory_saves memory_sources session_memories" ]
 vector_version=$(query "select extversion from pg_extension where extname = 'vector'")
 echo "The version of the extension vector is $vector_version."
 check "it is the version that Ubuntu's package has" [ "$vector_version" = 0.6.0 ]

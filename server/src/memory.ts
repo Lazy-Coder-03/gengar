@@ -63,6 +63,8 @@ export type Refusal = {
     | 'no_source'
     | 'text'
     | 'unknown_memory'
+    /** The owner deleted or corrected a memory that came from the message. */
+    | 'forgotten_message'
     /** Only the latest save of a memory can be undone, and only while what it replaced is unchanged. */
     | 'not_latest'
     | 'already_undone';

@@ -15,8 +15,10 @@ import {
 import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createCommandGate } from './command-gate.ts';
+import { inTransaction } from './database.ts';
 import type { MemoryNotes, NewMemory, Origin } from './memory.ts';
 import { ChatMemoriesChangedError } from './memory-delete.ts';
+import { forgetSourcesOf } from './memory-forgetting.ts';
 import { createMemoryParts, type MemoryParts } from './memory-parts.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
@@ -150,10 +152,14 @@ type OpenChat = {
   close(): Promise<void>;
 };
 
-/** A new chat with the agent's real program. With `hasCommands` the real gate decides on them. */
+/** A new chat, or the known one, with the agent's real program. With `hasCommands` the real gate decides on them. */
 async function openChat(
   memory: MemoryOfChat,
-  { hasCommands = false, usedStore = store } = {},
+  {
+    hasCommands = false,
+    usedStore = store,
+    knownChatId,
+  }: { hasCommands?: boolean; usedStore?: Store; knownChatId?: string } = {},
 ): Promise<OpenChat> {
   const steps: ScriptedStep[] = [];
   const api = await createStandInModelApi(steps);
@@ -189,7 +195,7 @@ async function openChat(
     commandGateFor: (ids) => createCommandGate({ store, ...ids, now: () => new Date() }),
     memoryNotes: memory.notes,
   });
-  const chatId = await store.createChat();
+  const chatId = knownChatId ?? (await store.createChat());
   return {
     chatId,
     replies,
@@ -538,6 +544,42 @@ databaseTest('a session is told that a memory it held was deleted with its chat'
   expect(told).toContain(`\nNo longer valid, do not use: m${memoryId}\n`);
   expect(told).not.toContain('Odalys');
   expect(await storedMemories()).toEqual([]);
+});
+
+databaseTest('a forgotten message gives nothing after a clear and a restart', async () => {
+  const fact = 'My neighbour Odalys plays the harp';
+  const tryAgain = rememberCall({ text: 'Odalys has a harp', quote: 'Odalys plays the harp' });
+  const chat = await openChat(await realMemory());
+  const turns: Turn[] = [];
+  try {
+    await chat.say(fact, [rememberCall({ text: fact, quote: fact })]);
+    const { rows } = await pool.query('select id from memories');
+    await inTransaction(pool, (client) => forgetSourcesOf(client, [rows[0].id], new Date()));
+    await pool.query('delete from memories');
+    turns.push(await chat.say('Good morning', [tryAgain]));
+    await chat.replies.clear(chat.chatId);
+  } finally {
+    await chat.close();
+  }
+  const restarted = await openChat(await realMemory(), { knownChatId: chat.chatId });
+  try {
+    turns.push(await restarted.say('Good night', [tryAgain]));
+  } finally {
+    await restarted.close();
+  }
+
+  expect(turns.map(({ status }) => status)).toEqual(['done', 'done']);
+  const steps = await pool.query(
+    'select status, result from tool_calls where name = $1 order by id',
+    [TOOL_NAME],
+  );
+  const [first, ...later] = steps.rows;
+  expect(first.status).toBe('done');
+  const refused = { status: 'failed', result: expect.stringContaining('nothing more is saved') };
+  expect(later).toEqual([refused, refused]);
+  expect(await storedMemories()).toEqual([]);
+  const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
+  expect(logged).not.toMatch(/Odalys|harp/);
 });
 
 databaseTest.each([

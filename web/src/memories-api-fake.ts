@@ -1,0 +1,53 @@
+import { vi } from 'vitest';
+import type { MemoriesApi, MemoryRow, OneMemory } from './memories-types.ts';
+import type { Answer } from './types.ts';
+
+export const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
+export const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
+export const memoryMissing: Answer<never> = {
+  ok: false,
+  failure: { kind: 'refused', status: 404, sentence: 'This memory does not exist' },
+};
+
+export function memoryRow(id: string, changes: Partial<MemoryRow> = {}): MemoryRow {
+  return {
+    id,
+    placeId: id,
+    text: `Waters bed ${id} on dry days`,
+    kind: 'preference',
+    topics: [],
+    strength: 0.5,
+    isPinned: false,
+    createdAt: '2026-01-05T09:30:00.000Z',
+    linkedIds: [],
+    ...changes,
+  };
+}
+
+/** A current memory from chat 1, unless the test says otherwise. */
+export function oneMemory(id: string, changes: Partial<OneMemory> = {}): OneMemory {
+  return {
+    ...memoryRow(id),
+    lastUsedAt: null,
+    endsOn: null,
+    state: 'current',
+    newerId: null,
+    olderVersions: 0,
+    sources: [{ chatId: '1', addedAt: '2026-01-05T09:30:00.000Z' }],
+    sourcesGone: null,
+    history: [{ what: 'learned', at: '2026-01-05T09:30:00.000Z', before: [] }],
+    historyCount: 1,
+    ...changes,
+  };
+}
+
+/** The server without a memory, until the test says what it answers. */
+export function createMemoriesApiFake() {
+  return {
+    readMemories: vi.fn<MemoriesApi['readMemories']>(async () => ({
+      ok: true,
+      value: { memories: [], count: 0 },
+    })),
+    readMemory: vi.fn<MemoriesApi['readMemory']>(async () => memoryMissing),
+  };
+}

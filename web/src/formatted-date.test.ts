@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { formattedDate } from './formatted-date.ts';
+import { formattedDate, wholeDay } from './formatted-date.ts';
 
 const DAY = { day: 'numeric', month: 'short' } as const;
 const TIME = { hour: 'numeric', minute: '2-digit' } as const;
@@ -31,4 +31,10 @@ test('makes a new formatter once the device is in another time zone', () => {
   offset.mockReturnValue(-60);
   formattedDate(NOON, form);
   expect(make).toHaveBeenCalledTimes(1);
+});
+
+test('a whole day has its month in full and its year, also this year', () => {
+  const form = { day: 'numeric', month: 'long', year: 'numeric' } as const;
+  const now = new Date();
+  expect(wholeDay(now.toISOString())).toBe(new Intl.DateTimeFormat(undefined, form).format(now));
 });

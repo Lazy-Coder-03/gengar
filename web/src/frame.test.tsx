@@ -22,7 +22,7 @@ function frame(props: Partial<ComponentProps<typeof Frame>> = {}) {
       onBackToChat={() => {}}
       {...props}
     >
-      <p>The messages</p>
+      {props.children ?? <p>The messages</p>}
     </Frame>
   );
 }
@@ -193,35 +193,34 @@ test('the document is titled after the memories, and never after the text of one
   expect(document.title).toBe('Plan the garden – Gengar');
 });
 
-test('the focus is on the heading on arrival, and stays where it went after that', () => {
-  const { rerender } = render(frame());
-  expect(document.activeElement).toBe(document.body);
-  rerender(memoriesFrame());
-  const heading = screen.getByRole('heading', { level: 1 });
-  expect(document.activeElement).toBe(heading);
-  expect(heading.tabIndex).toBe(-1);
-
-  const back = screen.getByRole('button', { name: 'Back to chat' });
-  back.focus();
-  rerender(memoriesFrame({ memories: { view: 'list' } }));
-  expect(document.activeElement).toBe(back);
-});
-
-test('the heading of a chat takes no focus, also after the memories', () => {
-  const { rerender } = render(memoriesFrame());
-  rerender(frame());
+test('the heading takes no focus, also at the memories', () => {
+  render(memoriesFrame());
   expect(document.activeElement).toBe(document.body);
   expect(screen.getByRole('heading', { level: 1 }).hasAttribute('tabindex')).toBe(false);
 });
 
-test('at the memories the first Tab stop skips to their heading', () => {
-  const { container } = render(memoriesFrame());
+test('what scrolls takes the focus on arrival, which stays where it went after that', () => {
+  const region = <div className="memories-page" tabIndex={-1} />;
+  const { container, rerender } = render(frame());
+  screen.getByRole('button', { name: 'New chat' }).focus();
+  rerender(memoriesFrame({ children: region }));
+  expect(document.activeElement).toBe(container.querySelector('.memories-page'));
+
+  const back = screen.getByRole('button', { name: 'Back to chat' });
+  back.focus();
+  rerender(memoriesFrame({ children: region, memories: { view: 'list' } }));
+  expect(document.activeElement).toBe(back);
+});
+
+test('at the memories the first Tab stop skips to what scrolls under the bar', () => {
+  const region = <div className="memories-page" tabIndex={-1} />;
+  const { container } = render(memoriesFrame({ children: region }));
   screen.getByRole('button', { name: 'Back to chat' }).focus();
   expect(screen.queryByRole('link', { name: 'Skip to the message box' })).toBeNull();
   const link = screen.getByRole('link', { name: 'Skip to the memories' });
   expect(container.querySelector('a[href], button')).toBe(link);
   expect(fireEvent.click(link)).toBe(false);
-  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  expect(document.activeElement).toBe(container.querySelector('.memories-page'));
 });
 
 test('the second tap of a double tap on Back to chat starts no new chat', () => {
