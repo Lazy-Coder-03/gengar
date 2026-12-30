@@ -13,6 +13,7 @@ type CurrentMemory = {
   text: string;
   /** How many other versions its history has. */
   olderVersions: number;
+  isPinned: boolean;
 };
 
 export type DeleteRefusal =
@@ -39,7 +40,7 @@ export type CorrectionRefusal =
       refused: 'changed';
       sentence: string;
       /** What the memory became. Null when that is gone. */
-      current: Pick<CurrentMemory, 'id' | 'text'> | null;
+      current: Pick<CurrentMemory, 'id' | 'text' | 'isPinned'> | null;
     };
 
 /** What the owner does to a memory without a chat. */
@@ -200,18 +201,21 @@ async function areLinksLocked(
 async function readCurrent(client: PoolClient, memoryId: string): Promise<CurrentMemory | null> {
   const { rows } = await client.query<CurrentMemory>(
     `with recursive newer as (
-       select id, text, replaced_by, replaced_at from memories where id = $1
+       select id, text, is_pinned, replaced_by, replaced_at from memories where id = $1
        union
-       select memories.id, memories.text, memories.replaced_by, memories.replaced_at
+       select memories.id, memories.text, memories.is_pinned, memories.replaced_by,
+         memories.replaced_at
        from memories join newer on memories.id = newer.replaced_by
      ), current as (
-       select id, text from newer where replaced_at is null
+       select id, text, is_pinned from newer where replaced_at is null
      ), history as (
        select id from current
        union
        select memories.id from memories join history on memories.replaced_by = history.id
      )
-     select id, text, (select count(*)::int - 1 from history) as "olderVersions" from current`,
+     select id, text, is_pinned as "isPinned",
+       (select count(*)::int - 1 from history) as "olderVersions"
+     from current`,
     [memoryId],
   );
   return rows[0] ?? null;
@@ -282,7 +286,7 @@ async function changedOrGone(
   return {
     refused: 'changed',
     sentence: 'Not saved: this memory was changed since it was read.',
-    current: current && { id: current.id, text: current.text },
+    current: current && { id: current.id, text: current.text, isPinned: current.isPinned },
   };
 }
 

@@ -41,6 +41,9 @@ export type OneMemory = MemoryRow & {
   historyCount: number; // also those that `history` leaves out
 };
 
+/** What a memory has become, as the refusal of a delete tells it. */
+export type CurrentMemory = Pick<OneMemory, 'id' | 'text' | 'olderVersions' | 'isPinned'>;
+
 /** The strongest first, equal ones newest first. `count` is the number of all, listed or not. */
 export type AllMemories = { memories: MemoryRow[]; count: number };
 
@@ -49,6 +52,9 @@ export type MemoriesApi = {
   searchMemories(query: string): Promise<Answer<MemoryRow[]>>; // the closest, best first
   readMemory(id: string): Promise<Answer<OneMemory>>;
   setMemoryPinned(id: string, isPinned: boolean): Promise<Answer<undefined>>;
-  /** With its history, whose number of older versions the owner was shown. */
+  /**
+   * With its history, whose number of older versions the owner was shown. `changedMemoryIn` tells what
+   * a refused one has become.
+   */
   deleteMemory(id: string, olderVersions: number): Promise<Answer<undefined>>;
 };

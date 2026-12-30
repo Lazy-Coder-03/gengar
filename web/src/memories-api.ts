@@ -11,6 +11,7 @@ import {
 } from './api.ts';
 import type {
   AllMemories,
+  CurrentMemory,
   HistoryEntry,
   MemoriesApi,
   MemoryRow,
@@ -55,6 +56,28 @@ export function createMemoriesApi(): MemoriesApi {
 export function isMemoryGone(failure: Failure): boolean {
   if (failure.kind !== 'refused') return false;
   return failure.status === 404 && GONE_SENTENCES.includes(failure.sentence);
+}
+
+/**
+ * What the memory has become that a delete was refused for, or null when that is gone too. Nothing for
+ * any other failure.
+ */
+export function changedMemoryIn(failure: Failure): CurrentMemory | null | undefined {
+  if (failure.kind !== 'refused' || failure.status !== 409) return undefined;
+  const body = failure.body as Unchecked<{ refused: string; current: CurrentMemory | null }>;
+  if (body?.refused !== 'changed') return undefined;
+  if (body.current === null) return null;
+  return isCurrentMemory(body.current) ? body.current : undefined;
+}
+
+function isCurrentMemory(value: unknown): value is CurrentMemory {
+  const memory = value as Unchecked<CurrentMemory>;
+  return (
+    isString(memory?.id) &&
+    isString(memory.text) &&
+    Number.isInteger(memory.olderVersions) &&
+    isBoolean(memory.isPinned)
+  );
 }
 
 /** One memory that is not as it should be fails the whole answer: a part of a list would mislead. */

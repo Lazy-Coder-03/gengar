@@ -3,7 +3,14 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
-import { allMemories, createMemoriesApiFake, memoryRow, oneMemory } from './memories-api-fake.ts';
+import {
+  allMemories,
+  changedMeanwhile,
+  createMemoriesApiFake,
+  memoryMissing,
+  memoryRow,
+  oneMemory,
+} from './memories-api-fake.ts';
 import type { AllMemories, MemoryRow, OneMemory } from './memories-types.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
@@ -10253,6 +10260,145 @@ test('a delete leads back to the list, and says so once more for the next memory
     await waitForButton();
   }
   expect(heard.filter(([said]) => said === 'Deleted.')).toHaveLength(2);
+});
+
+/** Presses Delete in the question about the memory on show, and leaves the answer to the test. */
+async function pressDelete() {
+  let give = (_answer: Answer<undefined>) => {};
+  const late = new Promise<Answer<undefined>>((resolve) => {
+    give = resolve;
+  });
+  memoriesApi.deleteMemory.mockReturnValueOnce(late);
+  await waitForButton();
+  await press(screen.getByRole('button', { name: 'Delete this memory' }));
+  await wait(850);
+  await press(screen.getByRole('button', { name: 'Delete' }));
+  expect(memoriesApi.deleteMemory).toHaveBeenCalledOnce();
+  return (answer: Answer<undefined>) => act(async () => give(answer));
+}
+
+describe('back after a delete', () => {
+  test('of a memory opened by its address leads to the step before it', async () => {
+    await openPage('/chats/1');
+    memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+    await goTo('/memories/7');
+    await (await pressDelete())(ok(undefined));
+    expect(document.location.pathname).toBe('/memories');
+    await goBack();
+    expect(document.location.pathname).toBe('/chats/1');
+  });
+
+  test('leads to no older version of it, and to no earlier step of its own', async () => {
+    await openFromList();
+    memoriesApi.readMemory.mockImplementation(async (id) => {
+      const older = oneMemory('7', { state: 'older', newerId: '9' });
+      return ok(id === '7' ? older : oneMemory(id, { placeId: '7' }));
+    });
+    await goBack();
+    await follow(() => history.forward());
+    await waitForButton();
+    await press(screen.getByRole('button', { name: 'Show the newer one' }));
+    expect(document.location.pathname).toBe('/memories/9');
+    await press(column().getByRole('link', { name: 'Memories' }));
+    await waitForButton();
+    await press(memoryLink(/bed 9/));
+    const answer = await pressDelete();
+    await follow(() => answer(ok(undefined)));
+    const addresses = [document.location.pathname];
+    memoriesApi.readMemory.mockResolvedValue(memoryMissing);
+    for (let steps = 0; steps < 3; steps += 1) {
+      await goBack();
+      addresses.push(document.location.pathname);
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+    expect(addresses).toEqual(['/memories', '/memories', '/memories', '/memories/list']);
+  });
+});
+
+describe('a delete answered after leaving', () => {
+  const NOT_THERE = 'Not deleted: this memory was changed since you opened it.';
+  const refused500: Answer<never> = {
+    ok: false,
+    failure: { kind: 'refused', status: 500, sentence: 'The server answered 500' },
+  };
+  const changed = changedMeanwhile({
+    id: '9',
+    text: 'Waters bed 9',
+    olderVersions: 1,
+    isPinned: false,
+  });
+
+  test.each([
+    ['it is deleted', ok(undefined), 'Deleted.'],
+    ['it was changed', changed, NOT_THERE],
+    ['it was gone', changedMeanwhile(null), 'This memory was already deleted.'],
+    ['the login ended', loginEnded, 'Your login has ended.'],
+    ['the answer was lost', noConnection, 'Not deleted.'],
+  ])('is said once over the list: %s', async (_, answer, words) => {
+    await openFromList();
+    const give = await pressDelete();
+    await goBack();
+    const back = vi.spyOn(history, 'back');
+    const heard = followStatusLine();
+    // The list is read anew after a delete, and that does not take the place of the words.
+    memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+    await give(answer);
+    await wait(400);
+    expect(heard.map(([said]) => said)).toEqual([words]);
+    expect(document.location.pathname).toBe('/memories/list');
+    expect(back).not.toHaveBeenCalled();
+    expect(memoriesApi.deleteMemory).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    ['it is deleted', ok(undefined), 'The memory you left was deleted.'],
+    ['it was gone', changedMeanwhile(null), 'The memory you left was deleted.'],
+    ['it was changed', changed, 'The memory you left was not deleted.'],
+    ['it is still there', refused500, 'The memory you left was not deleted.'],
+    ['nothing is known', noConnection, 'Whether the memory you left was deleted is not known.'],
+    ['the login ended', loginEnded, 'Your login has ended.'],
+  ])('names the memory that was left over another one: %s', async (_, answer, words) => {
+    await openFromList();
+    const give = await pressDelete();
+    await goBack();
+    await waitForButton();
+    await press(memoryLink(/bed 8/));
+    if (answer === noConnection) memoriesApi.readMemory.mockResolvedValue(noConnection);
+    const heard = followStatusLine();
+    await give(answer);
+    await wait(400);
+    expect(heard.map(([said]) => said)).toEqual([words]);
+    expect(screen.getByRole('heading', { name: 'Waters bed 8 on dry days' })).toBeDefined();
+  });
+
+  test.each([
+    ['it is deleted', ok(undefined), 'The memory you left was deleted.'],
+    ['it is still there', refused500, 'The memory you left was not deleted.'],
+  ])('names the memory in a chat: %s', async (_, answer, words) => {
+    await openPage('/chats/1');
+    memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+    await goTo('/memories/7');
+    const give = await pressDelete();
+    await goBack();
+    await give(answer);
+    expect(statusLine()).toBe(words);
+  });
+
+  test('is said once in a chat, and the memory shows at no later step', async () => {
+    await openPage('/chats/1');
+    memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+    await goTo('/memories/7');
+    const give = await pressDelete();
+    await goBack();
+    const heard = followStatusLine();
+    await give(ok(undefined));
+    await wait(400);
+    expect(heard.map(([said]) => said)).toEqual(['The memory you left was deleted.']);
+    expect(document.location.pathname).toBe('/chats/1');
+    expect(memoriesApi.deleteMemory).toHaveBeenCalledOnce();
+    await follow(() => history.forward());
+    expect(document.location.pathname).toBe('/memories');
+  });
 });
 
 describe('Back to chat after a look at the chat of a memory', () => {

@@ -2804,7 +2804,7 @@ test('DELETE /api/memories/:id deletes a memory or says why not', async () => {
   expect(changes.delete.mock.calls).toEqual([['7', 2, expect.any(Date)]]);
 
   const sentence = 'Something changed';
-  const current = { id: '9', text: 'Dislikes nuts', olderVersions: 1 };
+  const current = { id: '9', text: 'Dislikes nuts', olderVersions: 1, isPinned: true };
   for (const [refusal, status, body] of [
     [{ refused: 'unknown_memory', sentence }, 404, { error: sentence }],
     [
@@ -2861,7 +2861,7 @@ test('PUT /api/memories/:id/text corrects a memory or says why not', async () =>
   expect(changes.correct.mock.calls).toEqual([['7', 'Likes nuts', expect.any(Date)]]);
 
   const sentence = 'Something is wrong with it';
-  const current = { id: '9', text: 'Dislikes nuts' };
+  const current = { id: '9', text: 'Dislikes nuts', isPinned: true };
   const refusals: [CorrectionRefusal, number, unknown][] = [
     [{ refused: 'unknown_memory', sentence }, 404, { error: sentence }],
     [{ refused: 'text', sentence }, 409, { error: sentence, refused: 'text' }],

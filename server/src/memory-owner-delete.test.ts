@@ -201,13 +201,36 @@ databaseTest('a delete names its version', async () => {
     expect(await deleteMemory(id, olderVersions)).toEqual({ ...CHANGED, current });
     expect(await readTables()).toEqual(before);
   }
-  await expectRefused(delhi, 0, { id: puneId, text: 'Lives in Pune', olderVersions: 1 });
+  await expectRefused(delhi, 0, {
+    id: puneId,
+    text: 'Lives in Pune',
+    olderVersions: 1,
+    isPinned: false,
+  });
 
   // A known memory replaces another, and the undo makes that one current again.
   await remember(pune, undefined, { replaces: [goa] });
-  await expectRefused(delhi, 0, { id: puneId, text: 'Lives in Pune', olderVersions: 2 });
+  await expectRefused(delhi, 0, {
+    id: puneId,
+    text: 'Lives in Pune',
+    olderVersions: 2,
+    isPinned: false,
+  });
   expect(await undoNewest(puneId)).toBeUndefined();
-  await expectRefused(puneId, 2, { id: puneId, text: 'Lives in Pune', olderVersions: 1 });
+  await expectRefused(puneId, 2, {
+    id: puneId,
+    text: 'Lives in Pune',
+    olderVersions: 1,
+    isPinned: false,
+  });
+  // The current one tells of its own pin, whatever the one that was named had.
+  await pool.query('update memories set is_pinned = true where id = $1', [puneId]);
+  await expectRefused(delhi, 0, {
+    id: puneId,
+    text: 'Lives in Pune',
+    olderVersions: 1,
+    isPinned: true,
+  });
 
   // As the delete of a chat leaves an older version from another one.
   await pool.query('delete from memories where id = $1', [puneId]);
@@ -220,7 +243,7 @@ databaseTest('a delete names the history it saw', async () => {
   const hens = await remember(await say('Keeps hens'));
   await remember(bees, undefined, { replaces: [hens] });
   const before = await readTables();
-  const current = { id, text: 'Keeps bees', olderVersions: 1 };
+  const current = { id, text: 'Keeps bees', olderVersions: 1, isPinned: false };
   expect(await deleteMemory(id, 0)).toEqual({ ...CHANGED, current });
   expect(await readTables()).toEqual(before);
 
@@ -363,7 +386,7 @@ databaseTest('a memory that joins the history while the delete waits refuses it'
     ]);
     await client.query('commit');
   });
-  const current = { id, text: 'Keeps bees', olderVersions: 1 };
+  const current = { id, text: 'Keeps bees', olderVersions: 1, isPinned: false };
   expect(await deleting).toEqual({ ...CHANGED, current });
   expect(await forgottenIds()).toEqual([]);
   expect((await readTables()).memories).toHaveLength(2);
@@ -386,7 +409,7 @@ databaseTest('another history of the same size refuses the delete too', async ()
     await expect.poll(waitingFor).toEqual(['transactionid']);
     await client.query('commit');
   });
-  const current = { id, text: 'Keeps bees', olderVersions: 1 };
+  const current = { id, text: 'Keeps bees', olderVersions: 1, isPinned: false };
   expect(await deleting).toEqual({ ...CHANGED, current });
   expect(await currentTexts()).toEqual(['Keeps wasps', 'Keeps bees']);
 });
@@ -544,7 +567,7 @@ databaseTest(
 
       await expectNoTextTwice();
       if (deleted !== undefined) {
-        const current = { id, text: 'Keeps bees', olderVersions: 1 };
+        const current = { id, text: 'Keeps bees', olderVersions: 1, isPinned: false };
         expect(deleted).toEqual({ ...CHANGED, current });
         expect(saved).toMatchObject({ isRepeat: true, memory: { id } });
         expect((await readTables()).memories).toHaveLength(2);

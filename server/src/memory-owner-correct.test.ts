@@ -301,8 +301,9 @@ databaseTest('a correction names its version', async () => {
   const delhi = await remember(await say('Lives in Delhi'));
   const pune = await remember(await say('Lives in Pune'), undefined, { replaces: [delhi] });
   const goa = await corrected(pune, 'Lives in Goa');
+  await pool.query('update memories set is_pinned = true where id = $1', [goa]);
   const before = await readTables();
-  const current = { id: goa, text: 'Lives in Goa' };
+  const current = { id: goa, text: 'Lives in Goa', isPinned: true };
   for (const id of [delhi, pune]) {
     expect(await correct(id, 'Lives in Agra')).toEqual({ ...CHANGED, current });
     // Not that it already says this, since it is no longer what the memory says.

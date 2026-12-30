@@ -51,6 +51,14 @@ async function answerMemories(page: Page, memories = [memory(7, LONG_TEXT)], del
   return server;
 }
 
+async function installClock(page: Page) {
+  await page.clock.install();
+  // The clock leaves the time of a press as it is, and the page compares the two.
+  await page.addInitScript(() => {
+    Object.defineProperty(Event.prototype, 'timeStamp', { get: () => performance.now() });
+  });
+}
+
 function partsOf(page: Page) {
   const question = page.getByRole('alertdialog', { name: 'Delete this memory?' });
   return {
@@ -74,11 +82,7 @@ for (const width of [320, 360, 375]) {
       test.skip(test.info().project.name !== 'phone', 'The widths are those of a phone');
       const server = await answerMemories(page);
       await page.setViewportSize({ width, height: 740 });
-      await page.clock.install();
-      // The clock leaves the time of a press as it is, and the page compares the two.
-      await page.addInitScript(() => {
-        Object.defineProperty(Event.prototype, 'timeStamp', { get: () => performance.now() });
-      });
+      await installClock(page);
       await page.goto('/memories/7');
       const { opener, question, keep, deleteButton } = partsOf(page);
       await expect(opener).toBeVisible();
@@ -157,6 +161,91 @@ for (const [status, sentence] of [
   });
 }
 
+test('the warning is whole in view as the question opens on the smallest phone', async ({
+  page,
+}) => {
+  await answerMemories(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/memories/7');
+  const { opener, question } = partsOf(page);
+  await opener.click();
+  await expect(question.getByText('This cannot be undone.')).toBeInViewport({ ratio: 1 });
+});
+
+test('a changed memory shows as it is now, and steady taps on Delete do not delete it', async ({
+  page,
+}) => {
+  test.skip(test.info().project.name !== 'phone', 'The width is that of a phone');
+  await answerMemories(page);
+  const text = `Now ${LONG_TEXT}`.slice(0, 300);
+  const asked: string[] = [];
+  await page.route(/\/api\/memories\/\d+$/, (route) => {
+    const request = route.request();
+    if (request.method() !== 'DELETE') return route.fallback();
+    asked.push(`${request.url().split('/').at(-1)} ${request.postData()}`);
+    if (asked.length > 1) return route.fulfill({ status: 204 });
+    const current = { id: '9', text, olderVersions: 3, isPinned: true };
+    return route.fulfill({ status: 409, json: { error: 'No', refused: 'changed', current } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installClock(page);
+  await page.goto('/memories/7');
+  const { opener, question, deleteButton } = partsOf(page);
+  await expect(opener).toBeVisible();
+  await page.clock.runFor(PAGE_PAUSE_MILLISECONDS);
+  await opener.click();
+  await page.clock.runFor(1000);
+  await deleteButton.tap();
+  await expect(question.getByRole('alert')).toHaveText(
+    'Not deleted: this memory was changed since you opened it. This is how it is now.',
+  );
+  await expect(question.getByText(text)).toBeInViewport({ ratio: 1 });
+  await expect(question.getByText('3 older versions')).toBeVisible();
+
+  const box = await deleteButton.boundingBox();
+  if (!box) throw new Error('Delete is not drawn');
+  for (let taps = 0; taps < 10; taps += 1) {
+    await page.clock.runFor(200);
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  await page.clock.runFor(700);
+  await expect(deleteButton).toHaveAttribute('aria-disabled', 'true');
+  expect(asked).toEqual(['7 {"olderVersions":2}']);
+  await page.clock.runFor(1000);
+  await deleteButton.tap();
+  await expect(question).toBeHidden();
+  await expect(page.locator('.frame > [role="status"]')).toHaveText('Deleted.');
+  expect(asked).toEqual(['7 {"olderVersions":2}', '9 {"olderVersions":3}']);
+});
+
+test('at 320 px with text at 200 % a changed memory shows from its start', async ({ page }) => {
+  const current = { id: '9', text: `Now ${LONG_TEXT}`, olderVersions: 3, isPinned: true };
+  await answerMemories(page);
+  await page.route(/\/api\/memories\/\d+$/, (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    return route.fulfill({ status: 409, json: { error: 'No', refused: 'changed', current } });
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/memories/7');
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  const { opener, question, deleteButton } = partsOf(page);
+  await opener.click();
+  await expect(deleteButton).toHaveAttribute('aria-disabled', 'false');
+  await deleteButton.click();
+  await expect(question.getByRole('alert')).toContainText('this memory was changed');
+  await nextDrawnFrame(page);
+  await expect(question.getByRole('heading')).toBeInViewport({ ratio: 1 });
+  const text = await question.getByText(current.text).boundingBox();
+  const words = await question.locator('.delete-question-middle').boundingBox();
+  if (!text || !words) throw new Error('The words are not drawn');
+  // The first line of the text, 48 px high, stands in the part that scrolls.
+  expect(text.y).toBeGreaterThanOrEqual(words.y);
+  expect(text.y + 48).toBeLessThanOrEqual(words.y + words.height + 1);
+  await expect(deleteButton).toBeInViewport({ ratio: 1 });
+});
+
 test('low windows scroll the words by the keys on the buttons, under a line', async ({ page }) => {
   await answerMemories(page);
   await page.setViewportSize({ width: 390, height: 400 });
@@ -169,12 +258,17 @@ test('low windows scroll the words by the keys on the buttons, under a line', as
   expect(await words.evaluate((one) => one.scrollHeight > one.clientHeight)).toBe(true);
   await expect(question.locator('.delete-question-bottom')).toHaveCSS('border-top-width', '1px');
 
-  const warning = question.getByText('This cannot be undone.');
-  await expect(warning).not.toBeInViewport();
+  const last = question.getByText('The chat it came from stays.');
+  await expect(last).not.toBeInViewport({ ratio: 1 });
+  await expect(question.getByText('This cannot be undone.')).toBeInViewport({ ratio: 1 });
   await expect(keep).toBeFocused();
   await page.keyboard.press('End');
-  await expect(warning).toBeInViewport({ ratio: 1 });
+  await expect(last).toBeInViewport({ ratio: 1 });
   await expect(keep).toBeFocused();
+  const [lastBox, wordsBox] = [await last.boundingBox(), await words.boundingBox()];
+  if (!lastBox || !wordsBox) throw new Error('The words are not drawn');
+  const room = wordsBox.y + wordsBox.height - (lastBox.y + lastBox.height);
+  expect(room).toBeCloseTo(16, 0);
 
   // The dialog cuts a ring that reaches out of the part.
   await words.focus();

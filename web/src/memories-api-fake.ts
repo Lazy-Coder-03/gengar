@@ -1,5 +1,11 @@
 import { vi } from 'vitest';
-import type { AllMemories, MemoriesApi, MemoryRow, OneMemory } from './memories-types.ts';
+import type {
+  AllMemories,
+  CurrentMemory,
+  MemoriesApi,
+  MemoryRow,
+  OneMemory,
+} from './memories-types.ts';
 import type { Answer } from './types.ts';
 
 export const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
@@ -24,6 +30,13 @@ export const deletedAlready: Answer<never> = {
   ok: false,
   failure: { kind: 'refused', status: 404, sentence: 'Not deleted: this memory does not exist.' },
 };
+
+/** What a delete gets for a memory that is not as the owner saw it. */
+export function changedMeanwhile(current: CurrentMemory | null): Answer<never> {
+  const sentence = 'Not deleted: this memory was changed since it was read.';
+  const body = { error: sentence, refused: 'changed', current };
+  return { ok: false, failure: { kind: 'refused', status: 409, sentence, body } };
+}
 
 export function memoryRow(id: string, changes: Partial<MemoryRow> = {}): MemoryRow {
   return {

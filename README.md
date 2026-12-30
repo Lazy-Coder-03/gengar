@@ -261,7 +261,7 @@ The page is a chat with a list of all chats: a column from 900 px, a drawer belo
 - A field over the list searches all memories and shows at most the 20 closest, the best first. Clear, an empty field or Escape brings the groups back at their old place. The words stand in no address and are not kept over a reload. The way back from a memory that was found searches for them again. A search that failed keeps its words and is sent again only by the owner. After an ended login the search says so and does not reload the page itself; the next read of the list does.
 - `/memories/<id>` shows one memory: its text, its strength, its kind, its topics, the day it was saved and when it was last used. That day is named Learned, or Changed for a version that replaced another, or Saved when the part of the history that is read does not tell which. A memory that the owner corrected keeps the day it had. Ends shows only for a plan or a project that has a last day. An older version leads to the newer one, or says that it was deleted. A row of the list leads there.
 - A memory is pinned and unpinned from the list, from what a search found and from its own page. A row keeps its place and its group until the next read, so several can be pinned one after the other. When the answer is lost, the page reads the memory once more and tells what it found; a pin is never sent again by itself.
-- A memory is deleted after a question that names it, with its [whole history](#deleting-a-memory), and is not [learned again](#memory) from the same message. When the memory changed meanwhile, the delete is refused and nothing is deleted. The page never sends a delete again by itself.
+- A memory is deleted after a question that names it, with its [whole history](#deleting-a-memory), and is not [learned again](#memory) from the same message. When the memory changed meanwhile, nothing is deleted, and the question shows it as it is now. After a lost answer the page reads the memory once and tells whether it is gone. The page never sends a delete again by itself.
 - Under that stand the chats the memory came from, each named once as a link with its newest day, and marked archived when it is. A memory without a chat says either that its chat was deleted or that it was saved before Gengar kept the chat of each memory. Then comes its history, newest first, at most 200 entries: what happened on which day, with the text before each change.
 - When the login has ended, the page reloads once to log in again. If the login is still refused, it says so beside a button that reloads.
 
@@ -716,13 +716,13 @@ They refuse with these sentences:
 
 `DELETE /api/memories/<id>` with `{ "olderVersions": 1 }` deletes a current memory with every older version in its history, however many chats they come from, and with all their sources, events and links. It answers 204, and it cannot be undone. An older version whose newer one went with a deleted chat is no longer part of the history: it stays, and goes only with a chat that it came from, if there is one. The chats stay with their messages and steps, and the steps can still hold the text of the memory. The messages that a version came from give [no further memory](#memory). A session that holds the memory is told with its next message that it is no longer valid. The record of its save stays, and the line in the chat says that the memory was deleted.
 
-`olderVersions` is the number that [`GET /api/memories/<id>`](#all-memories-and-one-memory) gave, a whole number from 0. The delete is refused with 409 and changes nothing when the id is no longer the current version, or when the history has another number of older versions by now. The check compares only the number, so a history in which one version left and another joined since the read passes. In the 409, `current` holds the current version, or null when that one is gone:
+`olderVersions` is the number that [`GET /api/memories/<id>`](#all-memories-and-one-memory) gave, a whole number from 0. The delete is refused with 409 and changes nothing when the id is no longer the current version, or when the history has another number of older versions by now. The check compares only the number, so a history in which one version left and another joined since the read passes. In the 409, `current` holds the current version and whether it is pinned, or null when that one is gone:
 
 ```
 {
   "error": "Not deleted: this memory was changed since it was read.",
   "refused": "changed",
-  "current": { "id": "15", "text": "Drinks tea with lemon", "olderVersions": 2 }
+  "current": { "id": "15", "text": "Drinks tea with lemon", "olderVersions": 2, "isPinned": true }
 }
 ```
 
@@ -753,13 +753,13 @@ The rules of a [save](#memory) hold: 1 to 300 characters, fewer in some scripts,
 | `text` | the text cannot be a memory, or the memory has it already |
 | `secret` | the text holds a secret, alone or together with the topics and the search words |
 | `same_text` | another current memory has this text |
-| `changed` | the id is no longer the current version. `current` then holds the current one as `{ id, text }`, or null when that one is gone |
+| `changed` | the id is no longer the current version. `current` then holds the current one as `{ id, text, isPinned }`, or null when that one is gone |
 
 ```
 {
   "error": "Not saved: this memory was changed since it was read.",
   "refused": "changed",
-  "current": { "id": "15", "text": "Drinks tea with lemon" }
+  "current": { "id": "15", "text": "Drinks tea with lemon", "isPinned": true }
 }
 ```
 
