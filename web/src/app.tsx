@@ -224,7 +224,9 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
   const [askedChange, setAskedChange] = useState<AskedChange>();
   const [askedAct, setAskedAct] = useState<AskedAct>();
   const [openSheet, setOpenSheet] = useState<OpenSheet>();
-  const login = useEndedLogin(() => {
+  const [memoriesVisits] = useState(createVisits);
+  const holdsTypedText = () => memoriesVisits.keptTexts.size > 0;
+  const login = useEndedLogin(holdsTypedText, () => {
     setAskedChange(undefined);
     setAskedAct(undefined);
     // The notice in the message box says what the sheet cannot, and the sheet would cover it.
@@ -237,7 +239,6 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
   // The chat is still open behind them, but nothing of it shows or is heard.
   const isAtMemories = memoriesPlace !== undefined;
   const shownChatId = isAtMemories ? undefined : chatId;
-  const [memoriesVisits] = useState(createVisits);
   const chatApi = useMemo(() => forgetsWhatIsUndone(api, memoriesVisits), [api, memoriesVisits]);
   const list = useLoadedChats(api, login.handleEnded);
   const chat = useChat(chatId, {
@@ -1469,8 +1470,11 @@ function forgetsWhatIsUndone(api: Api, visits: Visits): Api {
   };
 }
 
-/** The first refused request reloads the page. Only a login refused after that is told. */
-function useEndedLogin(onEnded: () => void) {
+/**
+ * The first refused request reloads the page. A login refused after that is told, and so is one
+ * that ends over a typed text, which a reload would drop.
+ */
+function useEndedLogin(holdsTypedText: () => boolean, onEnded: () => void) {
   const [state, setState] = useState<'unknown' | 'reloading' | 'ended'>('unknown');
   // Several requests can be refused at once, before the page goes and before it renders.
   const isReloading = useRef(false);
@@ -1478,7 +1482,7 @@ function useEndedLogin(onEnded: () => void) {
   function handleEnded() {
     if (isReloading.current) return;
     onEnded();
-    isReloading.current = reloadOnceForLogin();
+    isReloading.current = !holdsTypedText() && reloadOnceForLogin();
     setState(isReloading.current ? 'reloading' : 'ended');
   }
 
