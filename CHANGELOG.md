@@ -8,6 +8,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - Ask Gengar what you told it in a certain time, such as last March: it can look in its memory by day (#382).
 - When Gengar saves a memory, the chat shows it in full in a line of its own, with what it took the place of. The line also says when the memory was undone, replaced or deleted since (#383).
 - A menu or a delete question that opens before the chat list has loaded shows the chat's name as soon as it is there (#386).
+- Undo on a memory's line also takes no press just after the result of an open step or an explanation has moved the line, so a tap meant for something else takes nothing back (#413).
 - Such a menu also turns from Archive to Put back for an archived chat, such a question says which of two chats of one name it is about, and on a desktop the menu no longer moves when the name comes (#388).
 - Take a memory back with Undo on its line in the chat. What it had taken the place of is then remembered again (#390).
 - On a small phone with very large text, the notice of an archived chat gives up most of its room above the message box to the messages (#389).
@@ -16,7 +17,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - When Gengar suggests to pin a memory, so that it never fades, the line of that memory asks you: Pin or Do not pin. A slip is put right with the one button that stays there until you leave the chat. A screen reader hears at the end of a reply what was saved (#399).
 - Long lists, tables and documents in a reply keep their formatting: only a text that would really hold the page is shown plain (#404).
 - A chat with a very long text in Bengali, Hindi, Arabic or another script beside Latin opens quickly. It could hold the page for seconds (#406).
-- Undo on a memory's line also takes no press just after the result of an open step or an explanation has moved the line, so a tap meant for something else takes nothing back (#413).
+- On a page left open past midnight, the chat list shows the day of yesterday's chats, not their time (#417).
 
 ## 0.2.0 (2026-12-29)
 

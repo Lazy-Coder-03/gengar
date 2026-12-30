@@ -196,6 +196,14 @@ test('the view is a region with a list under its heading', async () => {
   expect(onBack).toHaveBeenCalledTimes(1);
 });
 
+test('at midnight the time an entry was added becomes its day', async () => {
+  await setUpWith(newest);
+  act(() => vi.advanceTimersByTime(6 * 3_600_000));
+  const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+  const added = entries()[0]?.querySelector('time')?.textContent;
+  expect(added).toBe(day.format(new Date(newest.createdAt)));
+});
+
 test('an entry shows its command, when it was added and Remove', async () => {
   const long = { ...newest, command: 'one\ntwo\nthree\nfour' };
   await setUpWith(oldest, middle, long);
