@@ -66,7 +66,7 @@ function open(input: {
   const saved: SavedCall[] = [];
   const store = {
     readExplanation: async (command: string) =>
-      saved.find((call) => call.command === command)?.explanation,
+      saved.find((call) => call.command === command && call.explanation)?.explanation,
     saveExplanationCall: async (call: SavedCall) => {
       saved.push(call);
     },
@@ -114,6 +114,79 @@ test.each<[string, string, ModelEnd, string]>([
   expect(log.mock.calls).toEqual([[`A command got no explanation (${reason})`]]);
   await expect(explanations.explain(removal)).rejects.toThrow(ExplanationFailedError);
   expect(calls).toHaveLength(2);
+});
+
+test('a command that got no explanation is tried again only when it is asked for', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const calls: ModelCall[] = [];
+  let answer = '';
+  const model: Model = {
+    async *reply(call) {
+      calls.push(call);
+      yield answer;
+      return done;
+    },
+  };
+  const { explanations, saved } = open({ model });
+  const unasked = { ...removal, chatId: '8', skipIfFailed: true };
+  await expect(explanations.explain(unasked)).rejects.toThrow(ExplanationFailedError);
+  await expect(explanations.explain(unasked)).rejects.toThrow(ExplanationFailedError);
+  expect(calls).toHaveLength(1);
+  await expect(explanations.explain(removal)).rejects.toThrow(ExplanationFailedError);
+  expect(calls).toHaveLength(2);
+  await expect(explanations.explain({ ...unasked, command: 'ls' })).rejects.toThrow();
+  expect(calls).toHaveLength(3);
+
+  answer = 'It deletes a file.';
+  expect(await explanations.explain(removal)).toBe(answer);
+  expect(await explanations.explain(unasked)).toBe(answer);
+  expect(calls).toHaveLength(4);
+  // As after the delete of the chats that had it.
+  saved.length = 0;
+  expect(await explanations.explain(unasked)).toBe(answer);
+  expect(calls).toHaveLength(5);
+});
+
+test('a request that nobody asked for joins the call of one that somebody did', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const failing = modelAnswering('');
+  const { explanations } = open({ model: failing.model });
+  await expect(explanations.explain(removal)).rejects.toThrow(ExplanationFailedError);
+  const both = [explanations.explain(removal), explanations.explain(removal)];
+  await Promise.allSettled([...both, explanations.explain({ ...removal, skipIfFailed: true })]);
+  expect(failing.calls).toHaveLength(2);
+});
+
+test('a refusal before the call is no failure of the command', async () => {
+  const { model, calls } = modelAnswering('It deletes a file.');
+  let usedUp: string | undefined = 'Used up';
+  const explanations = createExplanations({
+    store: { readExplanation: async () => undefined, saveExplanationCall: async () => {} },
+    model,
+    credit: { whyUsedUp: async () => usedUp },
+    whyAgentCannotSend: () => undefined,
+  });
+  const unasked = { ...removal, skipIfFailed: true };
+  await expect(explanations.explain(unasked)).rejects.toThrow(PaidCallRefusedError);
+  usedUp = undefined;
+  expect(await explanations.explain(unasked)).toBe('It deletes a file.');
+  expect(calls).toHaveLength(1);
+});
+
+test('the oldest of more than 1,000 failed commands is forgotten', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { model, calls } = modelAnswering('');
+  const { explanations } = open({ model });
+  for (let number = 0; number <= 1_000; number += 1) {
+    await explanations.explain({ chatId: '7', command: `ls ${number}` }).catch(() => {});
+  }
+  const unasked = (command: string) =>
+    explanations.explain({ chatId: '7', command, skipIfFailed: true }).catch(() => {});
+  await unasked('ls 1');
+  await unasked('ls 1000');
+  expect(calls).toHaveLength(1_001);
+  await unasked('ls 0');
+  expect(calls).toHaveLength(1_002);
 });
 
 test('no call is made once the credit is used up, or while the agent cannot send', async () => {

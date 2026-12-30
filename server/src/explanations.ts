@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { UNSHOWN_CHARACTER } from './command-gate.ts';
 import type { Credit } from './credit.ts';
 import type { Model, ModelCall } from './model.ts';
@@ -9,6 +10,9 @@ const EXPLANATION_MODEL = 'haiku';
 const CALL_LIMIT_MILLISECONDS = 30_000;
 // Far above the three sentences asked for. A longer answer did something else than asked.
 const EXPLANATION_CHARACTERS_LIMIT = 1_000;
+
+// More commands than ever wait at once. The oldest is then tried once more.
+const REMEMBERED_FAILURES_LIMIT = 1_000;
 
 const INSTRUCTIONS = `You explain a shell command to a person who decides whether it may run, and who does not read shell. You get the command as a JSON string. Answer in English, in at most three short sentences of plain words and nothing else, with no Markdown:
 1. What the command does.
@@ -25,10 +29,11 @@ export class ExplanationFailedError extends Error {}
 export type Explanations = {
   /**
    * What the command does, from the store or else from a paid call that sees only the command.
-   * Throws `PaidCallRefusedError`, `AgentUnavailableError`, `ShuttingDownError` or
+   * With `skipIfFailed` a command whose last call gave none gets no new call. Throws
+   * `PaidCallRefusedError`, `AgentUnavailableError`, `ShuttingDownError` or
    * `ExplanationFailedError`.
    */
-  explain(input: { chatId: string; command: string }): Promise<string>;
+  explain(input: { chatId: string; command: string; skipIfFailed?: boolean }): Promise<string>;
   /** Ends the call under way and starts no other. */
   stopAll(): Promise<void>;
 };
@@ -45,6 +50,8 @@ export function createExplanations(input: {
   const shutdown = new AbortController();
   // Two requests for one command, as from two tabs, share one call.
   const underWay = new Map<string, Promise<string>>();
+  // Hashes, so that no command stays here after its chat was deleted.
+  const failed = new Set<string>();
   // One at a time, because every call is a process of its own and memory is short.
   let newest: Promise<unknown> = Promise.resolve();
 
@@ -79,6 +86,7 @@ export function createExplanations(input: {
       costUsd: costOf(call, end),
     });
     if (shutdown.signal.aborted) throw new ShuttingDownError();
+    rememberOutcome(command, explanation !== undefined);
     if (explanation === undefined) {
       const reason = end.status === 'done' ? 'the answer was empty or too long' : end.error;
       console.error(`A command got no explanation (${reason ?? end.status})`);
@@ -87,12 +95,22 @@ export function createExplanations(input: {
     return explanation;
   }
 
+  function rememberOutcome(command: string, hasCome: boolean): void {
+    // The newest failure stands last.
+    failed.delete(hashOf(command));
+    if (hasCome) return;
+    failed.add(hashOf(command));
+    const [oldest] = failed;
+    if (oldest !== undefined && failed.size > REMEMBERED_FAILURES_LIMIT) failed.delete(oldest);
+  }
+
   return {
-    async explain({ chatId, command }) {
+    async explain({ chatId, command, skipIfFailed = false }) {
       const stored = await store.readExplanation(command);
       if (stored !== undefined) return stored;
       const other = underWay.get(command);
       if (other) return other;
+      if (skipIfFailed && failed.has(hashOf(command))) throw new ExplanationFailedError();
 
       const own = newest.then(() => explainNow(chatId, command));
       underWay.set(command, own);
@@ -105,6 +123,10 @@ export function createExplanations(input: {
       await newest;
     },
   };
+}
+
+function hashOf(command: string): string {
+  return createHash('sha256').update(command).digest('base64');
 }
 
 function explanationFrom(answer: string): string | undefined {

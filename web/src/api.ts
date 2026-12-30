@@ -76,13 +76,15 @@ export function createApi(): Api {
         (answer) => (decision === 'deny' ? undefined : promised(answer, 'replyId')),
         decision === 'always-allow' ? { decision: 'allow', alwaysAllow: true } : { decision },
       ),
-    explainCommand: (commandId) => askExplanation(`/api/commands/${commandId}/explanation`),
+    explainCommand: (commandId, isAskedAgain) =>
+      askExplanation(`/api/commands/${commandId}/explanation`, isAskedAgain),
     listAlwaysAllowedCommands: () =>
       ask('GET', '/api/always-allowed-commands', (text) => promised(text, 'alwaysAllowedCommands')),
     removeAlwaysAllowedCommand: (id) =>
       ask('DELETE', `/api/always-allowed-commands/${id}`, expectNoBody),
     readToolCall: (id) => ask('GET', `/api/tool-calls/${id}`, wholeToolCall),
-    explainToolCall: (id) => askExplanation(`/api/tool-calls/${id}/explanation`),
+    explainToolCall: (id, isAskedAgain) =>
+      askExplanation(`/api/tool-calls/${id}/explanation`, isAskedAgain),
     readChatMemories: (chatId) => ask('GET', `/api/chats/${chatId}/memories`, chatMemoryLists),
     readMemorySaves: (chatId) => ask('GET', `/api/chats/${chatId}/memory-saves`, memorySaves),
     undoMemorySave: (memoryId, saveId) =>
@@ -237,12 +239,12 @@ function uploadedFile(text: string): UploadedFile {
   return { id, mediaType, sizeBytes };
 }
 
-function askExplanation(address: string): Promise<Answer<string>> {
+function askExplanation(address: string, isAskedAgain = false): Promise<Answer<string>> {
   return ask(
     'POST',
     address,
     (text) => promised(text, 'explanation'),
-    undefined,
+    isAskedAgain ? undefined : { skipIfFailed: true },
     LONGEST_EXPLANATION_WAIT_MILLISECONDS,
   );
 }

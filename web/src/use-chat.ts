@@ -265,10 +265,10 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     pins: new Set(),
   }));
   const [explanationLine] = useState(() =>
-    createExplanationLine((commandId) => latestOptions.current.api.explainCommand(commandId)),
+    createExplanationLine((...asked) => latestOptions.current.api.explainCommand(...asked)),
   );
   const [stepExplanations] = useState(() =>
-    createStepExplanations((stepId) => latestOptions.current.api.explainToolCall(stepId)),
+    createStepExplanations((...asked) => latestOptions.current.api.explainToolCall(...asked)),
   );
   const [filePlaces] = useState<FilePlaces>(() => new Map());
   const [goneChats] = useState(() => new Set<string>());

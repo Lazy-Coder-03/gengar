@@ -216,14 +216,15 @@ export type Api = {
   stopReply(replyId: string): Promise<Answer<undefined>>;
   // The id of the reply that an allow started, and nothing for a deny.
   decideCommand(commandId: string, decision: Decision): Promise<Answer<string | undefined>>;
-  // What the command does. The first request for a text makes a paid call.
-  explainCommand(commandId: string): Promise<Answer<string>>;
+  // What the command does. The first request for a text makes a paid call. After a call that gave
+  // no explanation, only a request with `isAskedAgain` makes another one.
+  explainCommand(commandId: string, isAskedAgain?: boolean): Promise<Answer<string>>;
   listAlwaysAllowedCommands(): Promise<Answer<AlwaysAllowedCommand[]>>; // oldest first
   // The id is the entry's own in that list, not the id of the command that was decided.
   removeAlwaysAllowedCommand(id: string): Promise<Answer<undefined>>;
   readToolCall(id: string): Promise<Answer<WholeToolCall>>;
-  // What the command of a step does. The first request for a text makes a paid call.
-  explainToolCall(id: string): Promise<Answer<string>>;
+  // The same for the command of a step.
+  explainToolCall(id: string, isAskedAgain?: boolean): Promise<Answer<string>>;
   readChatMemories(chatId: string): Promise<Answer<ChatMemoryLists>>;
   readMemorySaves(chatId: string): Promise<Answer<MemorySave[]>>; // oldest first
   // Takes back that one step, and only while it is the memory's latest.

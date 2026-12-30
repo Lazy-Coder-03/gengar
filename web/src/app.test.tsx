@@ -4913,7 +4913,7 @@ test('Allow on a card sends one decision and the new reply is followed', async (
   api.readChat.mockResolvedValue(ok([replyWithCommand()]));
   api.decideCommand.mockResolvedValue(ok('31'));
   await openPage('/chats/1');
-  expect(api.explainCommand.mock.calls).toEqual([['5']]);
+  expect(api.explainCommand.mock.calls).toEqual([['5', false]]);
   await wait(850);
   const allowed = replyWithCommand({ status: 'allowed', decidedAt: createdAt });
   const next = message('assistant', '', { id: '31', status: 'running' });
@@ -4988,7 +4988,7 @@ test('an explanation asked for before leaving is there after coming back', async
   expect(screen.queryByText('Deletes old.txt.')).toBeNull();
   await press(lineOf('Ran a command'));
   expect(screen.getByText('Deletes old.txt.')).toBeDefined();
-  expect(api.explainToolCall.mock.calls).toEqual([['6']]);
+  expect(api.explainToolCall.mock.calls).toEqual([['6', false]]);
 });
 
 test('one opening of a command asks once, and nothing else asks', async () => {
@@ -5025,7 +5025,7 @@ test('one opening of a command asks once, and nothing else asks', async () => {
   await press(lineOf('Ran 2\u00A0commands'));
   await press(lineOf('Ran 2\u00A0commands'));
   expect(screen.getByText('Deletes old.txt.')).toBeDefined();
-  expect(api.explainToolCall.mock.calls).toEqual([['6']]);
+  expect(api.explainToolCall.mock.calls).toEqual([['6', false]]);
   expect(api.explainCommand).not.toHaveBeenCalled();
 });
 
@@ -5041,7 +5041,10 @@ test('a press on Ask again of a step asks once and takes the notice away', async
   expect(loginNotice()).toBeNull();
   expect(screen.getByText('The explanation is on its way.')).toBeDefined();
   expect(document.activeElement).toBe(lineOf('Ran a command'));
-  expect(api.explainToolCall.mock.calls).toEqual([['6'], ['6']]);
+  expect(api.explainToolCall.mock.calls).toEqual([
+    ['6', false],
+    ['6', true],
+  ]);
 });
 
 test('an opened step that asked becomes its card', async () => {

@@ -4119,7 +4119,7 @@ const onItsWay = { kind: 'on-its-way' };
 
 /** The ids asked for so far, in the order of the requests. */
 function explanationsAsked() {
-  return server.explainCommand.ask.mock.calls.flat();
+  return server.explainCommand.ask.mock.calls.map(([id]) => id);
 }
 
 function cannotRun(id: string): Command {
@@ -4687,7 +4687,7 @@ test.each(tries.flatMap((first) => tries.map((second) => ({ first, second }))))(
 
 /** The steps asked for so far, in the order of the requests. */
 function stepsAsked() {
-  return server.explainToolCall.ask.mock.calls.flat();
+  return server.explainToolCall.ask.mock.calls.map(([id]) => id);
 }
 
 function chatWithSteps(...ids: string[]): ChatMessage[] {
