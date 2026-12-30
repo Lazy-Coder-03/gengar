@@ -10,32 +10,77 @@ import {
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { isMemoryGone, newerMemoryIn, refusedTextIn } from './memories-api.ts';
-import type { MemoriesApi, NewerMemory, OneMemory } from './memories-types.ts';
+import type { HistoryEntry, MemoriesApi, NewerMemory, OneMemory } from './memories-types.ts';
 import { MemoryText } from './memory-text.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import { useTakesLong } from './remembered-line.tsx';
-import { answerOrLost } from './use-chat-deletion.ts';
+import { answerOrLost, isAnswerLost } from './use-chat-deletion.ts';
 import './memory-correction.css';
 
 // As many as the server takes.
 const MOST_CHARACTERS = 300;
 
+const HINT = 'One line. The old text stays in the history.';
+const KEPT_HINT = 'Not saved yet. This is what you typed before.';
+
 /** The version that a request names, as the owner saw it, and the text that is to take its place. */
 export type Correction = { named: NewerMemory; text: string };
 
-/** Why a correction was not saved. A lost answer counts as failed. */
+/** What was typed for a memory and is not saved. */
+export type KeptText = {
+  text: string;
+  versionId: string; // the version on show when it was typed
+  newerId?: string; // the one that took its place, as far as the page knows
+  underWay?: Promise<CorrectionProblem | undefined>; // until the answer to its correction
+};
+
+/**
+ * By the place of the memory, which all its versions share. The text can be a secret, so it stands
+ * here alone, in the memory of the open tab: in no storage, no address and no step of the history.
+ */
+export type KeptTexts = Map<string, KeptText>;
+
+/** What was typed for any version of this memory, unless the memory says the same by now. */
+export function takeKeptText(texts: KeptTexts, shown: OneMemory): KeptText | undefined {
+  const { id, placeId } = shown;
+  if (!texts.has(placeId)) {
+    // A memory that joined another one has the place of that one.
+    for (const [place, kept] of texts) {
+      if (kept.versionId !== id && kept.newerId !== id) continue;
+      texts.delete(place);
+      texts.set(placeId, kept);
+      break;
+    }
+  }
+  if (texts.get(placeId)?.text.trim() === shown.text) texts.delete(placeId);
+  return texts.get(placeId);
+}
+
+export function noteNewerVersion(texts: KeptTexts, id: string, newerId: string) {
+  for (const kept of texts.values()) {
+    if (kept.versionId === id || kept.newerId === id) kept.newerId = newerId;
+  }
+}
+
+/** Why a correction was not saved, or is not known to be. */
 export type CorrectionProblem =
-  | { kind: 'failed' | 'deleted' | 'login-ended' }
+  | { kind: 'failed' | 'unknown' | 'deleted' | 'login-ended' }
   | { kind: 'refused'; sentence: string }
   | { kind: 'changed'; current: NewerMemory };
 
 export type CorrectionOutcome = { kind: 'corrected'; newId: string } | CorrectionProblem;
 
-/** Sends one correction. Nothing sends it again but another press. */
+/**
+ * Sends one correction, and after a lost answer one read. `lost` holds the corrections of this tab
+ * whose answer was lost, and gets this one when its answer is too.
+ */
 export async function correctOnce(
   api: MemoriesApi,
-  { named, text }: Correction,
+  correction: Correction,
+  seenHistory: HistoryEntry[],
+  lost: Set<Correction>,
 ): Promise<CorrectionOutcome> {
+  const { named, text } = correction;
   const answer = await answerOrLost(api.correctMemory(named.id, text));
   if (answer.ok) return { kind: 'corrected', newId: answer.value };
   const { failure } = answer;
@@ -45,13 +90,51 @@ export async function correctOnce(
   const sentence = refusedTextIn(failure);
   if (sentence !== undefined) return { kind: 'refused', sentence };
 
-  return current ? { kind: 'changed', current } : { kind: 'failed' };
+  const lostOfVersion = [...lost].filter((earlier) => earlier.named.id === named.id);
+  if (current && lostOfVersion.length === 0) return { kind: 'changed', current };
+  if (!current && !isAnswerLost(failure)) return { kind: 'failed' };
+  if (!current) lost.add(correction);
+  // An entry in the history does not tell which of two texts was stored.
+  const isTheOnlyText = lostOfVersion.every((earlier) => earlier.text === text);
+  if (current && !isTheOnlyText) return { kind: 'changed', current };
+
+  const outcome = await readAfterLost(api, named, seenHistory, isTheOnlyText);
+  return current && outcome.kind === 'failed' ? { kind: 'changed', current } : outcome;
+}
+
+/** What the version that a lost correction named has become. */
+async function readAfterLost(
+  api: MemoriesApi,
+  named: NewerMemory,
+  seenHistory: HistoryEntry[],
+  isTheOnlyText: boolean,
+): Promise<CorrectionOutcome> {
+  const read = await answerOrLost(api.readMemory(named.id));
+  if (!read.ok) {
+    if (isMemoryGone(read.failure)) return { kind: 'deleted' };
+    return { kind: read.failure.kind === 'login-ended' ? 'login-ended' : 'unknown' };
+  }
+  const { state, newerId, history } = read.value;
+  if (state === 'current') return { kind: 'failed' };
+  if (newerId === null) return { kind: 'deleted' };
+  if (!hasNewCorrection(history, seenHistory, named.text)) return { kind: 'failed' };
+  return isTheOnlyText ? { kind: 'corrected', newId: newerId } : { kind: 'unknown' };
+}
+
+/** The same words can have been corrected before, so only an entry that was not there counts. */
+function hasNewCorrection(history: HistoryEntry[], seen: HistoryEntry[], oldText: string) {
+  return history
+    .filter(({ what, before }) => what === 'corrected' && before.includes(oldText))
+    .some(({ at }) => !seen.some((entry) => entry.what === 'corrected' && entry.at === at));
 }
 
 type MemoryCorrectionProps = {
   // As its page showed it when the field opened. A read changes nothing here.
   memory: Pick<OneMemory, 'id' | 'text' | 'isPinned'>;
+  keptText?: KeptText; // of an earlier look, which the field then opens with
   isGone: boolean; // by a read of the page
+  /** Hears each change, and what the memory says by now. */
+  onType(text: string, currentText: string): void;
   /** Sends one correction. Without a problem the page shows the new version, and the field goes. */
   onSave(correction: Correction): Promise<CorrectionProblem | undefined>;
   onCancel(): void;
@@ -60,6 +143,7 @@ type MemoryCorrectionProps = {
 
 /** The field for the right text, in the place of the old one. */
 export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCorrectionProps) {
+  const { keptText } = props;
   const fieldId = useId();
   const hintId = useId();
   const countId = useId();
@@ -69,14 +153,22 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
   const cancelRef = useRef<HTMLButtonElement>(null);
   // When the buttons came, or something moved them.
   const buttonsMovedAtRef = useRef(Number.NEGATIVE_INFINITY);
-  const [typed, setTyped] = useState(memory.text);
+  const [typed, setTyped] = useState(keptText?.text ?? memory.text);
   const [named, setNamed] = useState<NewerMemory>({
     id: memory.id,
     text: memory.text,
     isPinned: memory.isPinned,
   });
-  const [isSaving, setIsSaving] = useState(false);
-  const [problem, setProblem] = useState<CorrectionProblem>();
+  const [underWay] = useState(keptText?.underWay); // sent at an earlier look
+  const [isSaving, setIsSaving] = useState(underWay !== undefined);
+  const isOverNewer = keptText !== undefined && keptText.versionId !== memory.id;
+  const [problem, setProblem] = useState<CorrectionProblem | undefined>(
+    isOverNewer && !underWay ? { kind: 'changed', current: memory } : undefined,
+  );
+  // The field holds what an earlier look left, and nothing tells yet that it is not saved.
+  const [isKeptUntold, setIsKeptUntold] = useState(
+    keptText !== undefined && !isOverNewer && !underWay,
+  );
   const takesLong = useTakesLong(isSaving);
 
   const text = typed.trim();
@@ -84,6 +176,7 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
   // Over a text that is not the first one, the first one is a correction too.
   const isAnother = text !== memory.text || named.id !== memory.id;
   const isDeleted = !isSaving && (isGone || problem?.kind === 'deleted');
+  const isKeptHintShown = isKeptUntold && !isDeleted;
   const canSave = !isSaving && !isDeleted && text !== '' && isAnother && !isTooLong;
 
   useLayoutEffect(() => {
@@ -106,6 +199,15 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
     height.observe(region);
     return () => height.disconnect();
   }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it has one answer
+  useEffect(() => {
+    void underWay?.then((newProblem) => {
+      // Another change took its place, whose text the owner has not read yet.
+      const isUnread = newProblem?.kind === 'failed' && isOverNewer;
+      showOutcome(isUnread ? { kind: 'changed', current: memory } : newProblem);
+    });
+  }, [underWay]);
 
   useLayoutEffect(() => {
     const line = problemRef.current;
@@ -131,10 +233,14 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
     if (!canSave || isPressTooSoon()) return;
     setProblem(undefined);
     setIsSaving(true);
-    const newProblem = await onSave({ named, text });
+    showOutcome(await onSave({ named, text }));
+  }
+
+  function showOutcome(newProblem: CorrectionProblem | undefined) {
     if (!newProblem) return;
     if (newProblem.kind === 'changed') setNamed(newProblem.current);
     setProblem(newProblem);
+    setIsKeptUntold(false);
     setIsSaving(false);
   }
 
@@ -167,6 +273,9 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
       field.setSelectionRange(caret, caret);
     }
     setTyped(line);
+    setIsKeptUntold(false);
+    // For a memory that is gone nothing is kept.
+    if (!isDeleted) props.onType(line, named.text);
     if (problem?.kind !== 'refused') return;
     // It was about the text before, and the buttons move up as it goes.
     setProblem(undefined);
@@ -200,7 +309,9 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
         />
       </div>
       <div className="memory-correction-hint">
-        <p id={hintId}>One line. The old text stays in the history.</p>
+        <p id={hintId} data-other={keptText && (isKeptHintShown ? HINT : KEPT_HINT)}>
+          <span>{isKeptHintShown ? KEPT_HINT : HINT}</span>
+        </p>
         <p id={countId} className="memory-correction-count">
           <Count characters={text.length} />
         </p>
@@ -265,6 +376,7 @@ function Problem({ problem }: { problem: CorrectionProblem }) {
         <span>
           {problem.kind === 'refused' && problem.sentence}
           {problem.kind === 'deleted' && 'Not saved: this memory was deleted meanwhile.'}
+          {problem.kind === 'unknown' && 'Whether it was saved is not known.'}
           {problem.kind === 'failed' && 'Not saved. Press Save correction to try again.'}
           {problem.kind === 'login-ended' &&
             'Not saved: your login has ended. Copy your text first, since logging in again drops it.'}

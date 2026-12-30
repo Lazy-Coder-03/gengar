@@ -16,19 +16,30 @@ import {
   oneMemory,
   replacedMeanwhile,
 } from './memories-api-fake.ts';
-import { createVisits, MemoriesPage, returnToOpened } from './memories-page.tsx';
-import type { OneMemory as Memory } from './memories-types.ts';
+import { createVisits, forgetMemories, MemoriesPage, returnToOpened } from './memories-page.tsx';
+import type { HistoryEntry, OneMemory as Memory } from './memories-types.ts';
+import { noteNewerVersion } from './memory-correction.tsx';
 import type { Answer } from './types.ts';
 
 const TEXT = 'Drinks tea without milk';
 const TYPED = 'Drinks tea with lemon';
 const TRY_AGAIN = 'Not saved. Press Save correction to try again.';
+const HINT = 'One line. The old text stays in the history.';
+const KEPT_HINT = 'Not saved yet. This is what you typed before.';
+const NOT_KNOWN = 'Whether it was saved is not known.';
+const LATER = '2026-06-09T14:05:00.000Z';
+const LOGIN_ENDED =
+  'Not saved: your login has ended. Copy your text first, since logging in again drops it.';
 const DELETED = 'Not saved: this memory was deleted meanwhile.';
 const SECRET = 'Not saved: the text holds a password, and secrets are never kept as a memory.';
 const SAME_TEXT = 'Not saved: another memory already says this.';
 const CHANGED =
   'Not saved: this memory was changed since you opened it. It now says “Drinks coffee”. Save correction puts your text in its place.';
 const changed = replacedMeanwhile({ id: '9', text: 'Drinks coffee', isPinned: true });
+const failed: Answer<never> = {
+  ok: false,
+  failure: { kind: 'refused', status: 500, sentence: 'The server answered 500' },
+};
 
 let api: ReturnType<typeof createMemoriesApiFake>;
 let visits: ReturnType<typeof createVisits>;
@@ -70,12 +81,15 @@ function serverHas(...memories: Memory[]) {
   });
 }
 
+function correctedEntry(before: string, at = LATER): HistoryEntry {
+  return { what: 'corrected', at, before: [before] };
+}
+
 /** The server once memory 7 was corrected. */
-function serverHasCorrected() {
-  const history = [{ what: 'corrected' as const, at: '2026-06-09T14:05:00.000Z', before: [TEXT] }];
+function serverHasCorrected(text = TYPED, history = [correctedEntry(TEXT)]) {
   serverHas(
     oneMemory('7', { text: TEXT, state: 'older', newerId: '12', history }),
-    oneMemory('12', { text: TYPED, olderVersions: 1, history }),
+    oneMemory('12', { text, olderVersions: 1, history }),
   );
 }
 
@@ -133,6 +147,12 @@ function problem() {
   return screen.getByRole('alert').textContent;
 }
 
+/** The line under the field, as a screen reader finds it. */
+function hint() {
+  const [id = ''] = field().getAttribute('aria-describedby')?.split(' ') ?? [];
+  return document.getElementById(id)?.textContent;
+}
+
 function canSave() {
   return button('Save correction').getAttribute('aria-disabled') === 'false';
 }
@@ -162,10 +182,10 @@ async function saveAgain(answer: Answer<string>) {
   await press(button('Save correction'));
 }
 
-function expectCorrected() {
+function expectCorrected(text = TYPED) {
   expect(document.location.pathname).toBe('/memories/12');
   expect(noField()).toBe(true);
-  expect(screen.getAllByRole('heading', { level: 2 })[0]?.textContent).toBe(TYPED);
+  expect(screen.getAllByRole('heading', { level: 2 })[0]?.textContent).toBe(text);
   expect(say).toHaveBeenLastCalledWith('Corrected.');
 }
 
@@ -331,7 +351,6 @@ test.each([
   ['a secret', correctionRefused('secret', SECRET), SECRET],
   ['a text that another memory has', correctionRefused('same_text', SAME_TEXT), SAME_TEXT],
   ['a refusal for another reason', correctionRefused('other', 'No'), TRY_AGAIN],
-  ['a lost answer', noConnection, TRY_AGAIN],
 ])('%s is told with what was typed kept', async (_, answer, sentence) => {
   await save(answer);
   expect(problem()).toBe(sentence);
@@ -346,7 +365,12 @@ test.each([
 });
 
 test('a correction of a changed memory shows its text, and the next press names it', async () => {
-  await save(changed);
+  await openField(TYPED);
+  api.readMemory.mockClear();
+  api.correctMemory.mockResolvedValueOnce(changed);
+  await press(button('Save correction'));
+  // No answer was lost, so there is nothing to look at.
+  expect(api.readMemory).not.toHaveBeenCalled();
   expect(problem()).toBe(CHANGED);
   expect(field().value).toBe(TYPED);
   // The text is in sight and no Enter sends before the owner goes on.
@@ -410,13 +434,109 @@ test.each([
 
 test('a correction after the login ended', async () => {
   await save(loginEnded);
-  expect(problem()).toContain(
-    'Not saved: your login has ended. Copy your text first, since logging in again drops it.',
-  );
+  expect(problem()).toContain(LOGIN_ENDED);
   expect(button('Log in again')).toBeDefined();
   expect(field().value).toBe(TYPED);
   // The page would load anew for it, and lose what was typed.
   expect(onLoginEnded).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['no connection', noConnection],
+  ['an error of the server', failed],
+])('a correction whose answer was lost was saved: %s', async (_, answer) => {
+  await openField(TYPED);
+  serverHasCorrected();
+  api.readMemory.mockClear();
+  api.correctMemory.mockResolvedValueOnce(answer);
+  await press(button('Save correction'));
+  expect(api.readMemory.mock.calls.filter(([id]) => id === '7')).toHaveLength(1);
+  expectCorrected();
+  expect(api.correctMemory).toHaveBeenCalledOnce();
+});
+
+test('a lost answer and a cleaned text', async () => {
+  await openField('Tea <3 cups');
+  serverHasCorrected('Tea ‹3 cups');
+  api.correctMemory.mockResolvedValueOnce(noConnection);
+  await press(button('Save correction'));
+  expectCorrected('Tea ‹3 cups');
+});
+
+const earlier = correctedEntry(TEXT, '2026-02-01T08:00:00.000Z');
+test.each([
+  ['is as it was', oneMemory('7', { text: TEXT }), TRY_AGAIN],
+  [
+    'was changed in a chat after an earlier correction of the same words',
+    oneMemory('7', { text: TEXT, state: 'older', newerId: '9', history: [earlier] }),
+    TRY_AGAIN,
+  ],
+  [
+    'has a newer version that is gone',
+    oneMemory('7', { text: TEXT, state: 'older', history: [correctedEntry(TEXT)] }),
+    DELETED,
+  ],
+])('a correction whose answer was lost was not saved: the memory %s', async (_, now, words) => {
+  serverHas(oneMemory('7', { text: TEXT, history: [earlier] }));
+  await openField(TYPED);
+  serverHas(now);
+  api.correctMemory.mockResolvedValueOnce(noConnection);
+  await press(button('Save correction'));
+  expect(problem()).toBe(words);
+  expect(field().value).toBe(TYPED);
+  expect(api.correctMemory).toHaveBeenCalledOnce();
+});
+
+test.each([
+  [noConnection, NOT_KNOWN],
+  [loginEnded, `${LOGIN_ENDED}Log in again`],
+  [memoryMissing, DELETED],
+])('a correction whose answer was lost, and whose read fails', async (read, words) => {
+  await openField(TYPED);
+  api.readMemory.mockResolvedValue(read);
+  api.correctMemory.mockResolvedValueOnce(noConnection);
+  await press(button('Save correction'));
+  expect(problem()).toBe(words);
+  // Of a memory that is gone nothing typed stays.
+  expect(visits.lostCorrections.size).toBe(words === DELETED ? 0 : 1);
+});
+
+test('a changed memory after a lost answer is looked at before anything is said', async () => {
+  await openField(TYPED);
+  api.readMemory.mockResolvedValue(noConnection);
+  api.correctMemory.mockResolvedValueOnce(noConnection);
+  await press(button('Save correction'));
+  const newer = replacedMeanwhile({ id: '12', text: TYPED, isPinned: false });
+  await saveAgain(newer);
+  expect(problem()).toBe(NOT_KNOWN);
+  serverHasCorrected();
+  await saveAgain(newer);
+  expectCorrected();
+});
+
+test('another text after a lost answer is not told as saved', async () => {
+  await openField(TYPED);
+  api.readMemory.mockResolvedValue(noConnection);
+  api.correctMemory.mockResolvedValueOnce(noConnection);
+  await press(button('Save correction'));
+  serverHasCorrected();
+  type('Drinks water');
+  // The first correction is stored, and the answer to this one is lost as well.
+  await saveAgain(noConnection);
+  expect(problem()).toBe(NOT_KNOWN);
+  await saveAgain(replacedMeanwhile({ id: '12', text: TYPED, isPinned: false }));
+  expect(problem()).toContain(`It now says “${TYPED}”.`);
+  expect(field().value).toBe('Drinks water');
+});
+
+test('Cancel after an unknown outcome reads the page anew', async () => {
+  await openField(TYPED);
+  api.readMemory.mockResolvedValue(noConnection);
+  api.correctMemory.mockResolvedValueOnce(noConnection);
+  await press(button('Save correction'));
+  await settle(400);
+  await press(button('Cancel'));
+  expect(screen.getByRole('alert').textContent).toContain('This memory did not load.');
 });
 
 test('a memory that a read finds deleted leaves only Cancel, and what was typed', async () => {
@@ -427,6 +547,9 @@ test('a memory that a read finds deleted leaves only Cancel, and what was typed'
   expect(screen.getAllByRole('alert')).toHaveLength(1);
   expect(problem()).toBe(DELETED);
   expect(field().value).toBe(TYPED);
+  // Nothing brings that text back, or what is typed over it.
+  type('Drinks water');
+  expect(visits.keptTexts.size).toBe(0);
 });
 
 // jsdom has no layout, so this reads the stylesheets themselves.
@@ -438,4 +561,217 @@ test('the buttons are 48 high, the figures tabular, and the new text fades in', 
   expect(read('one-memory.css')).toContain(
     'animation: one-memory-text-fade var(--motion-feedback);',
   );
+});
+
+/** Leaves the page of memory 7, and opens the memory at this address in the same tab. */
+async function lookAgain(id = '7') {
+  cleanup();
+  history.replaceState(null, '', `/memories/${id}`);
+  render(<Page />, { wrapper: StrictMode });
+  await settle();
+  await settle(500);
+}
+
+async function reopenField() {
+  await press(button('Correct'));
+  await settle(400);
+  return field().value;
+}
+
+test('Correct opens with a kept text', async () => {
+  await openField(`${TYPED} `);
+  await lookAgain();
+  expect(noField()).toBe(true);
+  expect(await reopenField()).toBe(`${TYPED} `);
+  expect(document.activeElement).toBe(field());
+  expect(field().selectionStart).toBe(TYPED.length + 1);
+  expect(screen.getByText('21 of 300')).toBeDefined();
+  expect(problem()).toBe('');
+  expect(hint()).toBe(KEPT_HINT);
+  await press(button('Save correction'));
+  expect(api.correctMemory).toHaveBeenCalledExactlyOnceWith('7', TYPED);
+});
+
+test('a kept text is told as not saved until it is changed or something is said of it', async () => {
+  await openField(TYPED);
+  expect(hint()).toBe(HINT);
+  await lookAgain();
+  await reopenField();
+  expect(hint()).toBe(KEPT_HINT);
+  await saveAgain(failed);
+  expect(problem()).toBe(TRY_AGAIN);
+  expect(hint()).toBe(HINT);
+  await lookAgain();
+  await reopenField();
+  expect(hint()).toBe(KEPT_HINT);
+  type(`${TYPED} `);
+  expect(hint()).toBe(HINT);
+});
+
+test('a text that was put back is not kept', async () => {
+  await openField(TYPED);
+  expect(visits.keptTexts.size).toBe(1);
+  type(`${TEXT} `);
+  expect(visits.keptTexts.size).toBe(0);
+});
+
+test('a field over a version that a read finds replaced closes, and its text goes over', async () => {
+  await openField();
+  await press(button('Cancel'));
+  const read = Promise.withResolvers<Answer<Memory>>();
+  api.readMemory.mockReturnValue(read.promise);
+  await lookAgain();
+  await press(button('Correct'));
+  type(TYPED);
+  serverHas(oneMemory('9', { text: 'Drinks coffee' }));
+  const older = oneMemory('7', { text: TEXT, state: 'older', newerId: '9' });
+  read.resolve({ ok: true, value: older });
+  await settle();
+  expect(noField()).toBe(true);
+  expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Memory' }));
+  await press(button('Show the newer one'));
+  await settle(400);
+  expect(await reopenField()).toBe(TYPED);
+  expect(problem()).toBe(CHANGED);
+  // The sentence tells it.
+  expect(hint()).toBe(HINT);
+  type('Drinks water');
+  await lookAgain('9');
+  expect(await reopenField()).toBe('Drinks water');
+  expect(problem()).toBe(CHANGED);
+});
+
+test.each([
+  ['a list without its memory drops', [memoryRow('8')], 1, TEXT],
+  ['a list that leaves some out keeps', [memoryRow('8')], 2, TYPED],
+  ['a list with a newer version keeps', [memoryRow('11', { placeId: '7' })], 1, TYPED],
+  ['a list with the one that it joined keeps', [memoryRow('9', { placeId: '3' })], 1, TYPED],
+])('after a deleted chat %s what was typed', async (_, rows, count, expected) => {
+  await openField(TYPED);
+  noteNewerVersion(visits.keptTexts, '7', '9');
+  cleanup();
+  forgetMemories(visits);
+  api.readMemories.mockResolvedValue(allMemories(rows, count));
+  history.replaceState(null, '', '/memories/list');
+  render(<Page />, { wrapper: StrictMode });
+  await settle();
+  await lookAgain();
+  expect(await reopenField()).toBe(expected);
+});
+
+test('a pin that finds its memory gone drops what was typed', async () => {
+  await openField(TYPED);
+  api.setMemoryPinned.mockResolvedValue(memoryMissing);
+  serverHas();
+  cleanup();
+  history.replaceState(null, '', '/memories/list');
+  render(<Page />, { wrapper: StrictMode });
+  await settle();
+  await settle(500);
+  await press(button(`Pin ${TEXT}`));
+  expect(visits.keptTexts.size).toBe(0);
+});
+
+test('an older version without a newer one drops what was typed', async () => {
+  await openField(TYPED);
+  serverHas(oneMemory('7', { text: TEXT, state: 'older' }));
+  await lookAgain();
+  expect(visits.keptTexts.size).toBe(0);
+});
+
+const olderOfJoined = oneMemory('7', { text: TEXT, placeId: '3', state: 'older', newerId: '9' });
+const joined = oneMemory('9', { placeId: '3', text: 'Drinks coffee' });
+test.each(['a read', 'a pin', 'a lost answer', 'a refusal'])(
+  'a text typed for a memory that joined another one is found there, known from %s',
+  async (way) => {
+    await openField(TYPED);
+    if (way === 'a pin') await lookAgain();
+    serverHas(olderOfJoined, joined);
+    if (way === 'a read') await lookAgain();
+    if (way === 'a lost answer') {
+      await saveAgain(noConnection);
+      type('Drinks water');
+      type(TYPED);
+    }
+    if (way === 'a refusal') {
+      await saveAgain(changed);
+      // Over another text the first one is a correction too.
+      type(TEXT);
+      expect(visits.keptTexts.size).toBe(1);
+      type(TYPED);
+    }
+    if (way === 'a pin') {
+      api.setMemoryPinned.mockResolvedValue(changed);
+      await press(button(`Pin ${TEXT}`));
+    }
+    await lookAgain('9');
+    expect(await reopenField()).toBe(TYPED);
+    expect(problem()).toBe(CHANGED);
+    await press(button('Cancel'));
+    expect(visits.keptTexts.size).toBe(0);
+  },
+);
+
+test('a text typed for a newer version is found once an undo has brought the older one back', async () => {
+  serverHas(oneMemory('9', { placeId: '7', text: 'Drinks coffee' }));
+  await lookAgain('9');
+  await reopenField();
+  type(TYPED);
+  serverHas(oneMemory('7', { text: TEXT }));
+  await lookAgain('7');
+  expect(await reopenField()).toBe(TYPED);
+  expect(problem()).toContain(`It now says “${TEXT}”.`);
+});
+
+test('a text stays with its memory as others join it and it joins others', async () => {
+  serverHas(oneMemory('9', { text: 'Drinks coffee' }));
+  await lookAgain('9');
+  await reopenField();
+  type(TYPED);
+  serverHas(oneMemory('9', { placeId: '7', text: 'Drinks coffee' }));
+  await lookAgain('9');
+  expect(await reopenField()).toBe(TYPED);
+  for (const [older, newerId] of [
+    ['9', '11'],
+    ['11', '13'],
+  ] as const) {
+    const place = { placeId: '3', text: 'Drinks coffee' };
+    serverHas(oneMemory(older, { ...place, state: 'older', newerId }), oneMemory(newerId, place));
+    await lookAgain(older);
+  }
+  await lookAgain('13');
+  expect(await reopenField()).toBe(TYPED);
+});
+
+test('Cancel leaves a text that the field did not show', async () => {
+  await openField(TYPED);
+  serverHas(olderOfJoined, joined);
+  await lookAgain('9');
+  expect(await reopenField()).toBe('Drinks coffee');
+  type('Drinks water');
+  await press(button('Cancel'));
+  await lookAgain('7');
+  await lookAgain('9');
+  expect(await reopenField()).toBe(TYPED);
+});
+
+// The last one: its question drops a click that comes soon after it, also one of a later test.
+test('the delete of a newer version drops what was typed for an older one', async () => {
+  await openField(TYPED);
+  serverHas(oneMemory('9', { placeId: '7', olderVersions: 1 }));
+  await lookAgain('9');
+  HTMLDialogElement.prototype.showModal = function show() {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function hide() {
+    this.open = false;
+  };
+  // This one joined it, and no list tells of either.
+  api.readMemories.mockResolvedValue(noConnection);
+  visits.keptTexts.set('3', { text: TYPED, versionId: '3', newerId: '9' });
+  await press(button('Delete this memory'));
+  await settle(850);
+  await press(button('Delete'));
+  expect(api.deleteMemory).toHaveBeenCalledOnce();
+  expect(visits.keptTexts.size).toBe(0);
 });

@@ -32,7 +32,7 @@ beforeEach(() => {
   const pins = createMemoryPins({ onRead: () => {}, onGone: () => {} });
   props = {
     api,
-    visits: {},
+    visits: { keptTexts: new Map() },
     pinning: { pins, api: pins.watch(api), say: vi.fn(), takeBack: vi.fn() },
     chats,
     areChatsLoading: false,

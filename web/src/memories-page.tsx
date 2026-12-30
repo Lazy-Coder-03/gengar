@@ -28,6 +28,8 @@ import {
   type CorrectionOutcome,
   type CorrectionProblem,
   correctOnce,
+  type KeptTexts,
+  noteNewerVersion,
 } from './memory-correction.tsx';
 import { type DeleteProblem, PROBLEM_WORDS } from './memory-delete-question.tsx';
 import { MemoryList } from './memory-list.tsx';
@@ -39,7 +41,9 @@ import {
   type SearchProblem,
   searchOutcome,
 } from './memory-search.tsx';
+import { MemoryText } from './memory-text.tsx';
 import { OneMemory, type OpenMemory, type StatusLineWords } from './one-memory.tsx';
+import { withCodes } from './shown-characters.ts';
 import { strengthWord } from './strength-words.ts';
 import type { Answer, ChatSummary } from './types.ts';
 import { answerOrLost, isAnswerLost } from './use-chat-deletion.ts';
@@ -97,6 +101,11 @@ export type Visits = {
   openList?: OpenList;
   openMemory?: OpenMemory;
   deletedIds: Set<string>; // no step leads to them again
+  keptTexts: KeptTexts;
+  isKeptTextInDoubt: boolean; // since a memory may have gone with a chat or an undo
+  lostCorrections: Set<Correction>; // whose answer never came
+  wordsForList?: WordsInSight; // of a correction that was not saved, until the list is opened
+  showWords?(words: WordsInSight): void; // of the same over the list, while the memories are shown
 };
 
 /** The list, while it is shown. */
@@ -113,12 +122,18 @@ export function createVisits(): Visits {
     memories: new Map(),
     pins: createMemoryPins({
       onRead: (memory) => keepMemory(visits, memory),
-      onGone: (memoryId) => dropMemory(visits, memoryId),
+      onGone(memoryId) {
+        dropMemory(visits, memoryId);
+        dropTextTypedOn(visits, memoryId);
+      },
     }),
     isRowPressed: false,
     leftMemoryAt: Number.NEGATIVE_INFINITY,
     forgottenCount: 0,
     deletedIds: new Set(),
+    keptTexts: new Map(),
+    isKeptTextInDoubt: false,
+    lostCorrections: new Set(),
   };
   return visits;
 }
@@ -135,11 +150,23 @@ function keepList(visits: Visits, all: NonNullable<Visits['all']>) {
     // No list has the older versions.
     if (state === 'current' && !ids.has(id)) visits.memories.delete(id);
   }
+  dropTextsWithoutMemory(visits, all);
+}
+
+/** Only a list of all memories tells that one is gone, and a newer version has its place. */
+function dropTextsWithoutMemory(visits: Visits, { memories, count }: MemoriesAnswer) {
+  if (!visits.isKeptTextInDoubt || count > memories.length) return;
+  visits.isKeptTextInDoubt = false;
+  for (const [place, { newerId }] of visits.keptTexts) {
+    const isThere = memories.some(({ id, placeId }) => id === newerId || placeId === place);
+    if (!isThere) visits.keptTexts.delete(place);
+  }
 }
 
 /** After a deleted chat, which took some with it. An answer from before it then counts for nothing. */
 export function forgetMemories(visits: Visits) {
   visits.forgottenCount += 1;
+  visits.isKeptTextInDoubt = true;
   visits.all = undefined;
   visits.memories.clear();
   visits.pins.forget();
@@ -150,11 +177,43 @@ function keepMemory(visits: Visits, memory: Memory) {
   // The list has only current ones.
   if (memory.state === 'older') dropMemory(visits, memory.id);
   visits.memories.set(memory.id, memory);
+  if (memory.state === 'older' && memory.newerId === null) {
+    dropTextsOf(visits, [memory.id], [memory.placeId]);
+  }
 }
 
-/** After a delete or an undo, or once its page finds it gone. */
+/** Drops what was typed for these versions, or for any other of these histories. */
+function dropTextsOf({ keptTexts }: Visits, ids: string[], placeIds: string[]) {
+  for (const [place, { versionId, newerId = '' }] of keptTexts) {
+    const isOfThem = placeIds.includes(place) || ids.includes(versionId) || ids.includes(newerId);
+    if (isOfThem) keptTexts.delete(place);
+  }
+}
+
+/**
+ * For a version that is gone. An undo elsewhere can have made an older one current again, so the next
+ * list tells whether a text typed for that one goes.
+ */
+function dropTextTypedOn(visits: Visits, memoryId: string) {
+  visits.isKeptTextInDoubt = true;
+  for (const [place, { versionId }] of visits.keptTexts) {
+    if (versionId === memoryId) visits.keptTexts.delete(place);
+  }
+  for (const lost of visits.lostCorrections) {
+    if (lost.named.id === memoryId) visits.lostCorrections.delete(lost);
+  }
+}
+
+/** After a delete, or once a read finds it gone. */
+function forgetGone(visits: Visits, memoryId: string) {
+  forgetMemory(visits, memoryId);
+  dropTextTypedOn(visits, memoryId);
+}
+
+/** Also around an undo, after which the memory can still be there. */
 export function forgetMemory(visits: Visits, memoryId: string) {
   visits.forgottenCount += 1;
+  visits.isKeptTextInDoubt = true;
   dropMemory(visits, memoryId);
   // One can be of its history and name a newer version that was itself replaced since that read.
   for (const { id, state } of visits.memories.values()) {
@@ -174,7 +233,10 @@ function noteReplaced(visits: Visits, ids: string[], newer: NewerMemory) {
   for (const { id, newerId } of visits.memories.values()) {
     if (ids.includes(id) || ids.includes(newerId ?? '')) visits.memories.delete(id);
   }
-  for (const id of ids) visits.pins.forget(id);
+  for (const id of ids) {
+    visits.pins.forget(id);
+    noteNewerVersion(visits.keptTexts, id, newer.id);
+  }
   const addresses = ids.map((id) => `/memories/${id}`);
   for (const visit of visits.bySteps.values()) {
     if (!visit.opened || !addresses.includes(visit.opened.address)) continue;
@@ -186,6 +248,12 @@ function noteReplaced(visits: Visits, ids: string[], newer: NewerMemory) {
     visits.all = { ...visits.all, memories, count };
   }
   visits.openList?.putNewer(ids, newer);
+}
+
+/** These versions may have been replaced. A read that was sent before counts for nothing. */
+function forgetRead(visits: Visits, ids: string[]) {
+  visits.forgottenCount += 1;
+  for (const id of ids) visits.memories.delete(id);
 }
 
 /** The newer version can have a row of its own already, when the memory joined another one. */
@@ -201,7 +269,9 @@ function withNewer(memories: MemoryRow[], ids: string[], newer: NewerMemory): Me
 
 /** Every version that the page knows went with it. The oldest one's id tells them. */
 function noteHistoryDeleted(visits: Visits, ids: string[]) {
-  const placeIds = ids.map((id) => visits.memories.get(id)?.placeId);
+  const known = ids.flatMap((id) => visits.memories.get(id) ?? []);
+  const placeIds = known.map(({ placeId }) => placeId);
+  dropTextsOf(visits, ids, placeIds);
   for (const { id, placeId } of visits.memories.values()) {
     if (placeIds.includes(placeId)) visits.deletedIds.add(id);
   }
@@ -220,12 +290,6 @@ const WORDS_ELSEWHERE: Record<(Gone | DeleteProblem)['kind'], string> = {
   // It can have ended before the delete or after it.
   'login-ended': PROBLEM_WORDS['login-ended'],
 };
-
-/** What the status line says of a correction once its page was left. */
-function lateWordsOf(kind: CorrectionOutcome['kind']): string {
-  if (kind === 'login-ended') return PROBLEM_WORDS[kind];
-  return `The memory you left was ${kind === 'corrected' ? 'corrected' : 'not corrected'}.`;
-}
 
 /** Sends one delete, and after a lost answer one read. */
 async function deleteOnce(
@@ -258,6 +322,16 @@ function readPastForgetting(visits: Visits, api: MemoriesApi): MemoriesApi {
     const { forgottenCount } = visits;
     const answer = await api.readMemory(id);
     return forgottenCount === visits.forgottenCount ? answer : readMemory(id);
+  }
+  return { ...api, readMemory };
+}
+
+/** The same requests. Whoever reads an older version, a text typed for it is then found at the newer. */
+function noteNewerInReads({ keptTexts }: Visits, api: MemoriesApi): MemoriesApi {
+  async function readMemory(id: string) {
+    const answer = await api.readMemory(id);
+    if (answer.ok && answer.value.newerId) noteNewerVersion(keptTexts, id, answer.value.newerId);
+    return answer;
   }
   return { ...api, readMemory };
 }
@@ -299,6 +373,13 @@ function restorePlace(region: HTMLElement, { scrollTop, opened }: Visit) {
   if (openedLink && opened.top !== undefined) {
     region.scrollTop += topIn(region, openedLink) - opened.top;
   }
+}
+
+/** The place is noted as it is without a notice, and one can stand there on arrival. */
+function placeUnderNotice(region: HTMLElement, visit: Visit): Visit {
+  const notice = region.querySelector<HTMLElement>('.all-memories-notice');
+  if (!notice || visit.scrollTop === 0) return visit;
+  return { ...visit, scrollTop: visit.scrollTop + notice.offsetHeight };
 }
 
 /** Whether the page is back at a search and has not drawn anew what it finds. */
@@ -395,13 +476,28 @@ export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
   useDroppedFiles(undefined);
   const { visits, api, say, takeBack } = props;
   const pinning = useMemo(
-    () => ({ pins: visits.pins, api: visits.pins.watch(api), say, takeBack }),
+    () => ({
+      pins: visits.pins,
+      api: visits.pins.watch(noteNewerInReads(visits, api)),
+      say,
+      takeBack,
+    }),
     [visits, api, say, takeBack],
   );
   const latestApi = useMemo(() => readPastForgetting(visits, pinning.api), [visits, pinning.api]);
   const memoryId = 'memoryId' in place ? place.memoryId : undefined;
-  // They stay while the list is open, since a line that goes would move the rows.
-  const [wordsInSight, setWordsInSight] = useState<string>();
+  // They stay while the list is open, since a line that goes would move the rows. In a chat they wait
+  // for the list, but for no list after a memory.
+  const [wordsInSight, setWordsInSight] = useState<WordsInSight | undefined>(() => {
+    return memoryId === undefined ? visits.wordsForList : undefined;
+  });
+  useEffect(() => {
+    visits.wordsForList = undefined;
+    visits.showWords = setWordsInSight;
+    return () => {
+      visits.showWords = undefined;
+    };
+  }, [visits]);
   const [correctedId, setCorrectedId] = useState<string>();
   const [step, setStep] = useState({ place, count: 0, isCorrected: false });
   if (step.place !== place) {
@@ -409,8 +505,8 @@ export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
     const isCorrected = memoryId !== undefined && memoryId === correctedId;
     setStep({ place, count: isCorrected ? step.count : step.count + 1, isCorrected });
     setCorrectedId(undefined);
-    // After a look at another memory they would seem to be about that one.
-    if (memoryId !== undefined) setWordsInSight(undefined);
+    // They stay until a memory is opened, which one that was just corrected is not.
+    if (memoryId !== undefined && !isCorrected) setWordsInSight(undefined);
   }
   function showCorrected(newId: string) {
     setCorrectedId(newId);
@@ -427,17 +523,23 @@ export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
       api={latestApi}
       pinning={pinning}
       wordsInSight={wordsInSight}
-      onDeletedFromAddress={setWordsInSight}
+      onDeletedFromAddress={(words) => setWordsInSight({ words })}
       isCorrected={step.isCorrected}
       onCorrected={showCorrected}
     />
   );
 }
 
+/**
+ * What stands over the list of an act that no row shows. A correction can fail while the owner is far
+ * down the list, so its words stay at the top of what scrolls.
+ */
+type WordsInSight = { words: string; ofText?: string }; // the memory that a correction was meant for
+
 type RegionProps = Omit<MemoriesPageProps, 'place'> & {
   memoryId: string | undefined;
   pinning: Pinning;
-  wordsInSight: string | undefined; // of a delete that no missing row in the list shows
+  wordsInSight: WordsInSight | undefined;
   onDeletedFromAddress(words: string): void;
   isCorrected: boolean; // the memory, just now and on this page
   onCorrected(newId: string): void;
@@ -458,7 +560,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     visits.bySteps.set(step, visit);
     visits.current = visit;
     visits.isRowPressed = false;
-    restorePlace(region, visit);
+    restorePlace(region, placeUnderNotice(region, visit));
     return () => {
       visits.current = undefined;
       noteForReturn(region, visit);
@@ -524,13 +626,24 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     if (!isLeft) visits.openMemory = undefined;
     if (outcome.isHistoryDeleted) noteHistoryDeleted(visits, ids);
     else visits.deletedIds.add(shown.id);
-    for (const id of ids) forgetMemory(visits, id);
+    for (const id of ids) forgetGone(visits, id);
     if (isLeft) return undefined;
     if (memoryId !== undefined) noteRowDeleted(visits, memoryId, showedRing);
     visits.wordsOnArrival = outcome.words;
     if (!visit.isFromList) props.onDeletedFromAddress(outcome.words);
     openAll();
     return undefined;
+  }
+
+  /** What was typed is not saved, so these words also stand where the owner sees them. */
+  function tellOfCorrection(kind: CorrectionOutcome['kind'], ofText: string) {
+    const tell = visits.openList?.tell ?? say;
+    if (kind === 'corrected') return tell('The memory you left was corrected.');
+    if (kind === 'login-ended') return tell(PROBLEM_WORDS[kind]);
+    const words = kind === 'unknown' ? 'Not known whether this was corrected:' : 'Not corrected:';
+    tell(`${words} “${withCodes(ofText)}”.`);
+    if (visits.showWords) visits.showWords({ words, ofText });
+    else visits.wordsForList = { words, ofText };
   }
 
   /** Once it is saved, the new version takes the place of this one. Nothing sends it again. */
@@ -540,25 +653,33 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
   ): Promise<CorrectionProblem | undefined> {
     const { named, text } = correction;
     const showedRing = document.activeElement?.matches(':focus-visible') === true;
-    const outcome = await correctOnce(props.api, correction);
+    const { keptTexts, lostCorrections } = visits;
+    const outcome = await correctOnce(props.api, correction, shown.history, lostCorrections);
     const isLeft = !regionRef.current;
     // The page can have named a version that has taken the place of the one at its address.
     const ids = memoryId === undefined ? [named.id] : [named.id, memoryId];
     let newer: NewerMemory | undefined;
     if (outcome.kind === 'corrected') newer = { ...named, id: outcome.newId, text };
     if (outcome.kind === 'changed') newer = outcome.current;
-    if (isLeft) (visits.openList?.tell ?? say)(lateWordsOf(outcome.kind));
+    // The field of its page that was opened anew tells of a failure itself.
+    const isInField = isLeft && visits.openMemory?.waitsForCorrection(shown.placeId) === true;
+    const isTold = isInField && outcome.kind !== 'corrected';
+    if (isLeft && !isTold) tellOfCorrection(outcome.kind, newer?.text ?? named.text);
+    // The memory can have been opened by its new version meanwhile, and another text typed.
+    const isKept = keptTexts.get(shown.placeId)?.text === text;
+    if (outcome.kind === 'corrected' && isKept) keptTexts.delete(shown.placeId);
     if (newer) noteReplaced(visits, ids, newer);
     if (outcome.kind === 'deleted') {
       noteRowDeleted(visits, named.id, showedRing);
-      forgetMemory(visits, named.id);
+      forgetGone(visits, named.id);
     }
-    if (isLeft) {
-      // Its page can have been opened anew, and shows it as it was.
-      if (newer) for (const id of ids) visits.openMemory?.forget(id);
-      return undefined;
-    }
+    // A look at it later reads it before it can be corrected.
+    if (outcome.kind === 'unknown') forgetRead(visits, ids);
+    // Its page can have been opened anew, and shows it as it was.
+    const mayBeReplaced = newer !== undefined || outcome.kind === 'unknown';
+    if (isLeft && !isTold && mayBeReplaced) for (const id of ids) visits.openMemory?.forget(id);
     if (outcome.kind !== 'corrected') return outcome;
+    if (isLeft) return undefined;
 
     // Its facts stand there as they were until it is read.
     const corrected = { ...shown, ...newer, olderVersions: shown.olderVersions + 1 };
@@ -616,7 +737,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
           knownText={(knownMemory ?? row)?.text}
           knownMemory={knownMemory}
           onRead={(memory) => keepMemory(visits, memory)}
-          onGone={() => forgetMemory(visits, memoryId)}
+          onGone={() => forgetGone(visits, memoryId)}
           onDelete={deleteShown}
           onCorrect={correctShown}
           takeLostFocus={takeLostFocus}
@@ -679,7 +800,7 @@ type AllMemoriesProps = StatusLineWords &
     pinning: Pinning;
     visit: Visit;
     regionRef: RefObject<HTMLElement | null>;
-    wordsInSight: string | undefined;
+    wordsInSight: WordsInSight | undefined;
     wordsOnArrival: string | undefined;
     takeLostFocus(): void;
   };
@@ -890,9 +1011,9 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   // While the page loads anew for a login, no failure is told.
   const shownProblem = isReloading ? undefined : problem;
 
-  // A read can take away the row that had the focus, and a try its own button.
+  // A read can take away the row that had the focus, and a try or a line over it its own button.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change takes the focus once
-  useEffect(takeLostFocus, [all, problem, underField]);
+  useEffect(takeLostFocus, [all, problem, underField, props.wordsInSight]);
 
   function readAgain() {
     setHeldWords(undefined);
@@ -970,12 +1091,23 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
     );
   }
 
-  return (
-    <div className="all-memories">
-      {props.wordsInSight && (
-        <p className="all-memories-muted memory-deleted-words">{props.wordsInSight}</p>
+  const { wordsInSight } = props;
+  const words = wordsInSight && (
+    <p className="all-memories-muted memory-deleted-words">
+      {wordsInSight.words}
+      {wordsInSight.ofText !== undefined && (
+        <>
+          {' '}
+          <span className="all-memories-named">
+            <MemoryText text={wordsInSight.ofText} isQuoted />.
+          </span>
+        </>
       )}
-      {!all && !shownProblem && <Loading say={sayLoading} takeBack={takeBack} />}
+    </p>
+  );
+  // Inside the notice of the words it is a part of that one, so that neither covers the other.
+  const noticeOfRead = (
+    <>
       {all && isTrying && (
         <LoadingAgain say={sayLoading} takeBack={takeBack} rowsMovedAtRef={rowsMovedAtRef} />
       )}
@@ -984,6 +1116,27 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
           <ReadProblem problem={shownProblem} readAt={all?.readAt} onRetry={readAgain} />
         </NoticeOverRows>
       )}
+    </>
+  );
+
+  return (
+    <div className="all-memories">
+      {wordsInSight?.ofText !== undefined ? (
+        <NoticeOverRows
+          key={wordsInSight.words + wordsInSight.ofText}
+          className="all-memories-words"
+          rowsMovedAtRef={rowsMovedAtRef}
+        >
+          {words}
+          {noticeOfRead}
+        </NoticeOverRows>
+      ) : (
+        <>
+          {words}
+          {noticeOfRead}
+        </>
+      )}
+      {!all && !shownProblem && <Loading say={sayLoading} takeBack={takeBack} />}
       {contents()}
     </div>
   );
@@ -1101,8 +1254,10 @@ function LoadingAgain({ say, takeBack, rowsMovedAtRef }: StatusLineWords & RowsM
   );
 }
 
+type NoticeOverRowsProps = RowsMovedAtRef & { className?: string; children: ReactNode };
+
 /** Stays in sight while the rows scroll. It moves them as it comes and as it goes. */
-function NoticeOverRows({ rowsMovedAtRef, children }: RowsMovedAtRef & { children: ReactNode }) {
+function NoticeOverRows({ rowsMovedAtRef, className = '', children }: NoticeOverRowsProps) {
   const noticeRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     rowsMovedAtRef.current = performance.now();
@@ -1117,24 +1272,27 @@ function NoticeOverRows({ rowsMovedAtRef, children }: RowsMovedAtRef & { childre
     // It is first called once the notice is laid out and the browser has held the rows in place.
     const placed = new ResizeObserver(() => {
       placed.disconnect();
-      showFocusedRowBelow(notice);
+      const region = notice.closest<HTMLElement>('.memories-page');
+      if (region) showFocusBelowNotice(region);
     });
     placed.observe(notice);
     return () => placed.disconnect();
   }, []);
 
   return (
-    <div ref={noticeRef} className="all-memories-notice">
+    <div ref={noticeRef} className={`all-memories-notice ${className}`.trim()}>
       {children}
     </div>
   );
 }
 
 /** The browser holds the rows in place as a notice comes, and so can leave one under it. */
-function showFocusedRowBelow(notice: HTMLElement) {
-  const region = notice.closest('.memories-page');
-  const control = document.activeElement?.closest('.memory-list-rows :is(a, button)');
-  if (!region || !control || !isInSight(control, region)) return;
+function showFocusBelowNotice(region: HTMLElement) {
+  const notice = region.querySelector('.all-memories-notice');
+  const control = document.activeElement?.closest(
+    '.all-memories > :not(.all-memories-notice) :is(a, button, input)',
+  );
+  if (!notice || !control || !isInSight(control, region)) return;
   const covered = notice.getBoundingClientRect().bottom - control.getBoundingClientRect().top;
   if (covered > 0) region.scrollTop -= covered;
 }
