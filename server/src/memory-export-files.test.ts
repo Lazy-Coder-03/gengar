@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
+import { withCodes } from '../../web/src/shown-characters.ts';
 import {
   type ExportedMemory,
   exportFiles,
@@ -421,25 +422,18 @@ describe('no text breaks a file', () => {
   });
 
   test('every character that the page writes as its code is written so here too', () => {
-    const page = readFileSync(join(WEB, 'shown-characters.ts'), 'utf8');
-    const turnsText = /TURNS_TEXT = \/(.+)\/g;/.exec(page)?.[1];
-    const showsNothing = /SHOWS_NOTHING = \/(.+)\/u;/.exec(page)?.[1];
-    if (!turnsText || !showsNothing) throw new Error('shown-characters.ts has other expressions');
-    const isCodeOnPage = new RegExp(`${turnsText}|${showsNothing}`, 'u');
-
     const characters = [];
-    for (let code = 0; code <= 0x10ffff; code += 1) {
-      const character = String.fromCodePoint(code);
-      if (isCodeOnPage.test(character)) characters.push(character);
-    }
-    expect(characters.length).toBeGreaterThan(4_000);
+    for (let code = 0; code <= 0x10ffff; code += 1) characters.push(String.fromCodePoint(code));
+    const alone = characters.filter((character) => withCodes(character) !== character);
+    const inText = characters.filter(
+      (character) => withCodes(`a${character}b`) !== `a${character}b`,
+    );
+    expect(alone.length).toBeGreaterThan(4_000);
+    expect(inText.length).toBeGreaterThan(4_000);
 
-    const file = made(...characters.map((text) => memory({ text, topics: [] })))['no-topic.md'];
+    const texts = [...alone, ...inText.map((character) => `a${character}b`)];
+    const file = made(...texts.map((text) => memory({ text, topics: [] })))['no-topic.md'];
     const headings = [...(file ?? '').matchAll(/^## (.*)$/gm)].map(([, heading]) => heading);
-    const codes = characters.map((character) => {
-      const code = (character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0');
-      return `\\[U\\+${code}\\]`;
-    });
-    expect(headings).toEqual(codes);
+    expect(headings).toEqual(texts.map((text) => withCodes(text).replace(/[[\]+]/g, '\\$&')));
   });
 });
