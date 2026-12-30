@@ -1,0 +1,104 @@
+import {
+  ask,
+  isBoolean,
+  isDate,
+  isListOf,
+  isString,
+  isStringOrNull,
+  MEMORY_KINDS,
+  type Unchecked,
+} from './api.ts';
+import type {
+  AllMemories,
+  HistoryEntry,
+  MemoriesApi,
+  MemoryRow,
+  OneMemory,
+} from './memories-types.ts';
+import type { Failure } from './types.ts';
+
+const NO_SUCH_MEMORY = 'This memory does not exist'; // the server's own sentence
+const WHAT_HAPPENED: unknown[] = [
+  'learned',
+  'changed_in_chat',
+  'corrected',
+  'came_up_again',
+  'pinned',
+  'unpinned',
+  'pin_suggested',
+  'kept',
+  'from_fact',
+] satisfies HistoryEntry['what'][];
+const STATES: unknown[] = ['current', 'older'] satisfies OneMemory['state'][];
+const REASONS_WITHOUT_SOURCE: unknown[] = [
+  'chat_deleted',
+  'before_sources',
+  null,
+] satisfies OneMemory['sourcesGone'][];
+
+export function createMemoriesApi(): MemoriesApi {
+  return {
+    readMemories: () => ask('GET', '/api/memories', allMemories),
+    readMemory: (id) => ask('GET', `/api/memories/${id}`, oneMemory),
+  };
+}
+
+/** A 404 with any other sentence comes from something in front of the server and proves nothing. */
+export function isMemoryGone(failure: Failure): boolean {
+  if (failure.kind !== 'refused') return false;
+  return failure.status === 404 && failure.sentence === NO_SUCH_MEMORY;
+}
+
+/** One memory that is not as it should be fails the whole answer: a part of a list would mislead. */
+function allMemories(text: string): AllMemories {
+  const answer = JSON.parse(text);
+  if (!isListOf(answer.memories, isMemoryRow) || !Number.isInteger(answer.count)) {
+    throw new Error('The answer has no memories');
+  }
+  return answer;
+}
+
+function oneMemory(text: string): OneMemory {
+  const memory = JSON.parse(text);
+  if (!isOneMemory(memory)) throw new Error('The answer has no memory');
+  return memory;
+}
+
+function isMemoryRow(memory: Unchecked<MemoryRow>): boolean {
+  return (
+    isString(memory?.id) &&
+    isString(memory.placeId) &&
+    isString(memory.text) &&
+    MEMORY_KINDS.includes(memory.kind) &&
+    isListOf(memory.topics, isString) &&
+    Number.isFinite(memory.strength) &&
+    isBoolean(memory.isPinned) &&
+    isDate(memory.createdAt) &&
+    isListOf(memory.linkedIds, isString)
+  );
+}
+
+function isOneMemory(memory: Unchecked<OneMemory>): boolean {
+  return (
+    isMemoryRow(memory) &&
+    (memory.lastUsedAt === null || isDate(memory.lastUsedAt)) &&
+    isStringOrNull(memory.endsOn) &&
+    STATES.includes(memory.state) &&
+    isStringOrNull(memory.newerId) &&
+    Number.isInteger(memory.olderVersions) &&
+    isListOf(memory.sources, isSource) &&
+    REASONS_WITHOUT_SOURCE.includes(memory.sourcesGone) &&
+    isListOf(memory.history, isHistoryEntry) &&
+    Number.isInteger(memory.historyCount)
+  );
+}
+
+function isSource(source: Unchecked<OneMemory['sources'][number]>): boolean {
+  return isString(source?.chatId) && isDate(source.addedAt);
+}
+
+function isHistoryEntry(entry: Unchecked<HistoryEntry>): boolean {
+  return (
+    WHAT_HAPPENED.includes(entry?.what) && isDate(entry.at) && isListOf(entry.before, isString)
+  );
+}

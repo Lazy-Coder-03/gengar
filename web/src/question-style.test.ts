@@ -27,7 +27,7 @@ test('it stands in the middle at every width, at most 400 wide', () => {
   expect(box).toContain('overflow-y: auto;');
   // A closed dialog stays hidden.
   expect(box).not.toContain('display');
-  expect(stylesheet).not.toContain('min-width: 900px');
+  expect(stylesheet).not.toContain('min-width: 56.25em');
 });
 
 test('the heading and the sentences', () => {

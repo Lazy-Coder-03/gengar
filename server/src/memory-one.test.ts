@@ -227,8 +227,6 @@ databaseTest('a known memory that replaced another was changed in a chat', async
 });
 
 databaseTest('a corrected memory names the text before', async () => {
-  // A correction is to be readable from the day the table takes one.
-  await pool.query('alter table memory_events drop constraint memory_events_action_check');
   const id = await insertTestMemory(pool, { text: 'Grows beans' });
   const older = await insertTestMemory(pool, {
     text: 'Grows beams',

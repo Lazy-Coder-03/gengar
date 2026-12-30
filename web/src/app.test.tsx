@@ -3,6 +3,8 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { createMemoriesApiFake, oneMemory } from './memories-api-fake.ts';
+import type { OneMemory } from './memories-types.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
 import type {
@@ -120,6 +122,7 @@ const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, '
 const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
 let isDesktop = false;
 let api: ReturnType<typeof fakeApi>;
+let memoriesApi: ReturnType<typeof createMemoriesApiFake>;
 let streams: Record<string, ReplyStreamListener>;
 // The latest time that the clock of a test has shown.
 let latestTime = 0;
@@ -138,6 +141,7 @@ beforeEach(() => {
   startAfterEarlierTests();
   isDesktop = false;
   api = fakeApi();
+  memoriesApi = createMemoriesApiFake();
   streams = {};
   markdown.parsed = [];
   localStorage.clear();
@@ -145,7 +149,7 @@ beforeEach(() => {
   history.replaceState(null, '', '/');
   // jsdom has none of these.
   vi.stubGlobal('matchMedia', (query: string) =>
-    Object.assign(new EventTarget(), { matches: query === '(min-width: 900px)' && isDesktop }),
+    Object.assign(new EventTarget(), { matches: query === '(min-width: 56.25em)' && isDesktop }),
   );
   vi.stubGlobal(
     'ResizeObserver',
@@ -277,7 +281,13 @@ async function openPage(address?: string) {
   const uploads = createUploads({ api, drafts, onLoginEnded: tellUploadLoginEnded });
   const view = render(
     <StrictMode>
-      <App api={api} openReplyStream={openStream} drafts={drafts} uploads={uploads} />
+      <App
+        api={api}
+        memoriesApi={memoriesApi}
+        openReplyStream={openStream}
+        drafts={drafts}
+        uploads={uploads}
+      />
     </StrictMode>,
   );
   await settle();
@@ -2942,7 +2952,7 @@ test("a gone chat whose row's menu closes over the drawer waits for the drawer",
 test('a gone chat is announced once when its cover closes in one moment with a menu', async () => {
   const wide = Object.assign(new EventTarget(), { matches: false });
   vi.stubGlobal('matchMedia', (query: string) =>
-    query === '(min-width: 900px)' ? wide : Object.assign(new EventTarget(), { matches: false }),
+    query === '(min-width: 56.25em)' ? wide : Object.assign(new EventTarget(), { matches: false }),
   );
   await openPage('/chats/1');
   const drawer = await openDrawer();
@@ -4272,7 +4282,7 @@ function followLines() {
 function widthThatChanges() {
   const queries: (EventTarget & { matches: boolean })[] = [];
   vi.stubGlobal('matchMedia', (query: string) => {
-    const matches = query === '(min-width: 900px)' && isDesktop;
+    const matches = query === '(min-width: 56.25em)' && isDesktop;
     const watched = Object.assign(new EventTarget(), { matches });
     queries.push(watched);
     return watched;
@@ -9233,4 +9243,501 @@ test('an end that only a read shows is told with its saves, before a command tha
   fireEvent(document, new Event('visibilitychange'));
   await settle();
   expect(statusLine()).toBe('2 commands wait for your decision');
+});
+
+// The memories, at their addresses
+
+function backToChat() {
+  return screen.getByRole('button', { name: 'Back to chat' });
+}
+
+/** What scrolls under the bar. */
+function memoriesRegion() {
+  return screen.getByRole('group', { name: /^Memor(y|ies)$/ });
+}
+
+test('the memories stand in the place of the chat, and no row is marked as open', async () => {
+  await openPage('/chats/1');
+  expect(column().getByRole('link', { current: 'page' }).textContent).toContain('Repot the fern');
+  await goTo('/memories');
+  expect(title()).toBe('Memories');
+  expect(document.title).toBe('Memories – Gengar');
+  expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Messages' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
+  expect(column().queryByRole('link', { current: 'page' })).toBeNull();
+});
+
+test('loading a memories address puts the focus on what scrolls, also on a desktop', async () => {
+  isDesktop = true;
+  localStorage.setItem('gengar.lastChat', '1');
+  await openPage('/memories/7');
+  expect(document.location.pathname).toBe('/memories/7');
+  expect(document.title).toBe('Memory – Gengar');
+  expect(document.activeElement).toBe(memoriesRegion());
+});
+
+test('Back to chat opens the chat behind and gives the focus to its messages', async () => {
+  localStorage.setItem('gengar.lastChat', '1');
+  await openPage('/memories');
+  await press(backToChat());
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(title()).toBe('Repot the fern');
+  expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
+  expect(document.activeElement).toBe(messageList());
+});
+
+test('Back to chat without a chat before opens the new chat', async () => {
+  await openPage('/memories/map');
+  await press(backToChat());
+  expect(document.location.pathname).toBe('/');
+  expect(title()).toBe('New chat');
+  expect(document.activeElement).toBe(messageList());
+});
+
+test('a chat opened from the drawer takes the place of the memories', async () => {
+  localStorage.setItem('gengar.lastChat', '1');
+  await openPage('/memories');
+  let drawer = await openDrawer();
+  await press(drawer.getByRole('link', { name: /Repot the fern/ }));
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(title()).toBe('Repot the fern');
+
+  await goTo('/memories');
+  drawer = await openDrawer();
+  fireEvent.click(drawer.getByRole('button', { name: 'New chat' }));
+  expect(document.activeElement).toBe(field());
+  await settle();
+  expect(title()).toBe('New chat');
+});
+
+test.each([
+  ['Back to chat', () => press(backToChat())],
+  ["the browser's Back", () => goTo('/chats/1')],
+])('a draft survives a visit to the memories, left by %s', async (_, goBack) => {
+  await openPage('/chats/1');
+  const readsBefore = api.readChat.mock.calls.length;
+  fireEvent.change(field(), { target: { value: 'And in win' } });
+  await goTo('/memories');
+  await goBack();
+  expect(field().value).toBe('And in win');
+  expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
+  // The chat was open all the time, so nothing of it is read anew.
+  expect(api.readChat).toHaveBeenCalledTimes(readsBefore);
+});
+
+test('a draft survives a reload at the memories', async () => {
+  const before = await openPage('/chats/1');
+  fireEvent.change(field(), { target: { value: 'And in win' } });
+  await goTo('/memories');
+  before.unmount();
+  await openPage('/memories');
+  await press(backToChat());
+  expect(title()).toBe('Repot the fern');
+  expect(field().value).toBe('And in win');
+});
+
+test('a reply runs on behind the memories', async () => {
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  act(() => stream('30').onText('Keep it '));
+  await goTo('/memories');
+  act(() => stream('30').onText('dry.'));
+  await press(backToChat());
+  expect(shownMessages().at(-1)).toContain('Keep it dry.');
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeDefined();
+  // What came in before is there, and does not arrive a second time.
+  expect(document.querySelector('.messages-message[data-arrived]')).toBeNull();
+});
+
+test('an answer that comes behind the memories is said once, on return', async () => {
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  expect(statusLine()).toBe('Replying');
+  await goTo('/memories');
+  expect(statusLine()).toBe('');
+  const heard = followStatusLine();
+  act(() => stream('30').onText('Keep it dry.'));
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  await settle();
+  expect(heard).toEqual([]);
+
+  await press(backToChat());
+  expect(heard.map(([said]) => said)).toEqual(['Reply finished']);
+  await goTo('/memories');
+  await press(backToChat());
+  expect(heard.map(([said]) => said)).toEqual(['Reply finished', '']);
+});
+
+test('an answer that comes behind the memories is said together with what it saved', async () => {
+  await saveWhileReplying(save('31'));
+  await goTo('/memories');
+  await finishSavingReply();
+  const heard = followStatusLine();
+  await press(backToChat());
+  expect(heard.map(([said]) => said)).toEqual([`Remembered: ${WELSH}. Reply finished`]);
+});
+
+test('a reply that runs all the time is not said again on return', async () => {
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  await goTo('/memories');
+  const heard = followStatusLine();
+  await press(backToChat());
+  expect(heard).toEqual([]);
+});
+
+test('an undo that ends behind the memories is said on return', async () => {
+  await openTwoSaves();
+  const answer = await pressUndo();
+  await goTo('/memories');
+  const heard = followStatusLine();
+  serverHasSaves([save('31', { text: LAKE }), save('32', { text: HILLS, ...undoneHills })]);
+  await answer(ok(undefined));
+  await settle();
+  expect(heard).toEqual([]);
+  await press(backToChat());
+  expect(heard).toHaveLength(1);
+  expect(statusLine()).toContain(`Undone: ${HILLS}`);
+});
+
+test('a chat made behind the memories is the one that Back to chat opens', async () => {
+  const accept = holdNext(api.sendMessage);
+  await openPage();
+  await sendText('Plan a picnic');
+  await goTo('/memories');
+  await accept(ok('30'));
+  await settle();
+  expect(document.location.pathname).toBe('/memories');
+  expect(title()).toBe('Memories');
+  await press(backToChat());
+  expect(document.location.pathname).toBe('/chats/3');
+  expect(shownMessages()).toEqual(['YouPlan a picnic', 'GengarWorking']);
+});
+
+test('a chat deleted elsewhere behind the memories is told on return', async () => {
+  await openPage('/chats/1');
+  await goTo('/memories');
+  const heard = followStatusLine();
+  serverWithout('1');
+  await lookAtPage();
+  expect(title()).toBe('Memories');
+  expect(heard).toEqual([]);
+  await press(backToChat());
+  expect(goneSentence()).not.toBeNull();
+  expect(heard.map(([said]) => said)).toEqual([DELETED]);
+});
+
+test('a chat deleted from the list behind the memories leaves the page where it is', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await goTo('/memories');
+  await deleteFromRow(column(), 'Repot the fern', '1');
+  expect(document.location.pathname).toBe('/memories');
+  expect(title()).toBe('Memories');
+  await waitForButton();
+  await press(backToChat());
+  expect(document.location.pathname).toBe('/');
+  expect(title()).toBe('New chat');
+});
+
+test('a sheet of the message box closes as the memories open, and stays closed', async () => {
+  holdClock();
+  await openPage('/chats/1');
+  await openModelSheet();
+  expect(modelSheet()).not.toBeNull();
+  await goTo('/memories');
+  expect(document.querySelector('dialog[open]')).toBeNull();
+  await press(backToChat());
+  expect(document.querySelector('dialog[open]')).toBeNull();
+});
+
+test('an archive that ends behind the memories is not said there', async () => {
+  const answer = holdArchive();
+  await openPage('/chats/1');
+  await archiveFromBar();
+  await goTo('/memories');
+  const heard = followStatusLine();
+  await answer(ok(undefined));
+  await settle();
+  expect(heard).toEqual([]);
+  await press(backToChat());
+  expect(ledgeNotice()).toContain('Archived. A new message puts this chat back in the list.');
+});
+
+const waysBackToChat: [string, 'phone' | 'desktop', () => Promise<unknown>][] = [
+  ['Back to chat', 'phone', () => press(backToChat())],
+  ["the browser's Back", 'phone', () => goTo('/chats/1')],
+  ["the browser's Back", 'desktop', () => goTo('/chats/1')],
+  [
+    "the chat's row",
+    'desktop',
+    () => press(column().getByRole('link', { name: /Repot the fern/ })),
+  ],
+  [
+    "the chat's row",
+    'phone',
+    async () => press((await openDrawer()).getByRole('link', { name: /Repot the fern/ })),
+  ],
+];
+
+/** Sends in chat 1 and goes to the memories, where the server refuses the login. */
+async function endLoginBehindMemories() {
+  sessionStorage.setItem('gengar.loginReload', 'yes');
+  const answer = holdNext(api.sendMessage);
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  await goTo('/memories');
+  await answer(loginEnded);
+  api.listChats.mockResolvedValue(loginEnded);
+}
+
+test.each(waysBackToChat)(
+  'a login that ended behind the memories is told in the chat on return: %s, %s',
+  async (_, width, goBack) => {
+    isDesktop = width === 'desktop';
+    await endLoginBehindMemories();
+    await goBack();
+    expect(title()).toBe('Repot the fern');
+    expect(loginNotice()).not.toBeNull();
+    expect(field().value).toBe('And in winter?');
+  },
+);
+
+test('a login that ended behind the memories is told in the new chat too', async () => {
+  await endLoginBehindMemories();
+  await press(column().getByRole('button', { name: 'New chat' }));
+  expect(title()).toBe('New chat');
+  expect(loginNotice()).not.toBeNull();
+});
+
+/** Presses Archive in the bar of chat 1 and goes to the memories, where the archive fails. */
+async function failArchiveBehindMemories() {
+  const answer = holdArchive();
+  await openPage('/chats/1');
+  await archiveFromBar();
+  await goTo('/memories');
+  await answer(noConnection);
+  await settle();
+}
+
+const NOT_ARCHIVED = 'Not archived: no connection to the server.Try again';
+
+test.each(waysBackToChat)(
+  'an archive that failed behind the memories is told in the chat on return: %s, %s',
+  async (_, width, goBack) => {
+    isDesktop = width === 'desktop';
+    await failArchiveBehindMemories();
+    await goBack();
+    expect(title()).toBe('Repot the fern');
+    expect(ledgeNotice()).toBe(NOT_ARCHIVED);
+  },
+);
+
+test.each<[string, 'phone' | 'desktop', () => Promise<unknown>]>([
+  [
+    'New chat',
+    'phone',
+    async () => press((await openDrawer()).getByRole('button', { name: 'New chat' })),
+  ],
+  ['the Archived view', 'desktop', () => press(column().getByRole('button', { name: 'Archived' }))],
+])('an archive that failed behind the memories waits for its chat: %s', async (_, width, goOn) => {
+  isDesktop = width === 'desktop';
+  await failArchiveBehindMemories();
+  await goOn();
+  expect(ledgeNotice()).toBeNull();
+  await goTo('/chats/1');
+  expect(ledgeNotice()).toBe(NOT_ARCHIVED);
+});
+
+test('after New chat at the memories the row still tells of an archive that failed', async () => {
+  isDesktop = true;
+  await failArchiveBehindMemories();
+  await press(column().getByRole('button', { name: 'New chat' }));
+  expect(title()).toBe('New chat');
+  expect(column().getByRole('button', { name: 'Try again' })).toBeDefined();
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ['the main list', () => archiveFromRow(column(), 'Build a kite')],
+  ['the Archived view', () => putBackFromArchive(column())],
+])('leaving the memories settles the other chats of %s', async (_, move) => {
+  isDesktop = true;
+  api.listChats.mockResolvedValue(ok([...chats, shelf]));
+  await openPage('/chats/1');
+  await goTo('/memories');
+  await move();
+  expect(column().getByRole('button', { name: 'Undo' })).toBeDefined();
+  await goTo('/chats/1');
+  // The row closes first.
+  await wait(250);
+  expect(column().queryByRole('button', { name: 'Undo' })).toBeNull();
+});
+
+test('leaving the memories keeps a failure that the always allowed commands hide', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await goTo('/memories');
+  const answer = holdArchive();
+  await archiveFromRow(column(), 'Build a kite');
+  await openAlwaysAllowed(column());
+  await answer(noConnection);
+  await settle();
+  await goTo('/chats/1');
+  await press(column().getByRole('button', { name: 'Back' }));
+  expect(column().getByRole('button', { name: 'Try again' })).toBeDefined();
+});
+
+test('Keep in a question that stays open over the memories gives the focus to them', async () => {
+  await openPage('/chats/1');
+  await askToDelete();
+  await goTo('/memories');
+  // As a browser leaves it when the pressed button goes with the question.
+  (document.activeElement as HTMLElement).blur();
+  await press(question().getByRole('button', { name: 'Keep' }));
+  expect(questionDialog()).toBeNull();
+  expect(document.activeElement).toBe(memoriesRegion());
+});
+
+test('a chat deleted in a question that Back left open gives the focus to the memories', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  await askToDelete();
+  await goTo('/memories');
+  // As a browser leaves it when the pressed button goes with the question.
+  (document.activeElement as HTMLElement).blur();
+  const answer = holdDelete();
+  const heard = followStatusLine();
+  await pressDeleteInQuestion();
+  await answer(ok(undefined));
+  expect(heard.map(([said]) => said)).toEqual(['Chat deleted']);
+  expect(document.location.pathname).toBe('/memories');
+  expect(document.activeElement).toBe(memoriesRegion());
+});
+
+test('an end that waits behind the memories is said with a save that is known later', async () => {
+  const answers = await openBeforeItSaves();
+  await goTo('/memories');
+  await finishSavingReply();
+  await answerWith(answers.at(-1), ok([save('31')]));
+  const heard = followStatusLine();
+  await press(backToChat());
+  expect(heard.map(([said]) => said)).toEqual([`Remembered: ${WELSH}. Reply finished`]);
+});
+
+test('what waited behind the memories goes with its chat', async () => {
+  isDesktop = true;
+  await openTwoSaves();
+  const answer = await pressUndo();
+  await goTo('/memories');
+  serverHasSaves([save('31', { text: LAKE }), save('32', { text: HILLS, ...undoneHills })]);
+  await answer(ok(undefined));
+  await settle();
+  await deleteFromRow(column(), 'Repot the fern', '1');
+  await waitForButton();
+  await press(backToChat());
+  expect(title()).toBe('New chat');
+  expect(statusLine()).toBe('');
+});
+
+test('a chat opened from the column at the memories leaves the focus on its row', async () => {
+  isDesktop = true;
+  await openPage('/memories');
+  const row = column().getByRole('link', { name: /Build a kite/ });
+  row.focus();
+  await press(row);
+  expect(title()).toBe('Build a kite');
+  expect(document.activeElement).toBe(row);
+});
+
+test('Back to chat pressed with the focus ring shows the ring around the messages', async () => {
+  await openPage('/memories');
+  backToChat().focus();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  await press(backToChat());
+  expect(focus.mock.contexts.at(-1)).toBe(messageList());
+  expect(focus).toHaveBeenLastCalledWith({ focusVisible: true });
+});
+
+test('a memory shows no name for its chat before the chat list has answered', async () => {
+  memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+  let answerList = (_answer: Answer<ChatSummary[]>) => {};
+  const list = new Promise<Answer<ChatSummary[]>>((resolve) => {
+    answerList = resolve;
+  });
+  api.listChats.mockReturnValue(list);
+  await openPage('/memories/7');
+  const { getByRole } = within(screen.getByRole('main'));
+  expect(getByRole('link', { name: 'The name of this chat is loading' })).toBeDefined();
+  answerList(noConnection);
+  await settle();
+  expect(getByRole('link', { name: 'Chat' })).toBeDefined();
+});
+
+test('the name of a chat goes on loading while the page reloads for a new login', async () => {
+  memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+  api.listChats.mockResolvedValue(loginEnded);
+  await openPage('/memories/7');
+  expect(reload).toHaveBeenCalledOnce();
+  const { getByRole } = within(screen.getByRole('main'));
+  expect(getByRole('link', { name: 'The name of this chat is loading' })).toBeDefined();
+});
+
+test('a memory leads to its newer version, to all memories and to its chat', async () => {
+  const older = oneMemory('7', { state: 'older', newerId: '9' });
+  memoriesApi.readMemory.mockResolvedValue(ok(older));
+  await openPage('/memories/7');
+  const steps = history.length;
+  screen.getByRole('button', { name: 'Show the newer one' }).focus();
+  let answerNewer = (_answer: Answer<OneMemory>) => {};
+  const newer = new Promise<Answer<OneMemory>>((resolve) => {
+    answerNewer = resolve;
+  });
+  memoriesApi.readMemory.mockReturnValue(newer);
+  await press(screen.getByRole('button', { name: 'Show the newer one' }));
+  // Nothing of the older one stays at the address of the newer one.
+  expect(screen.queryByRole('heading', { level: 2, name: /Waters bed/ })).toBeNull();
+  answerNewer(ok(oneMemory('9')));
+  await settle();
+  expect(document.location.pathname).toBe('/memories/9');
+  expect(history.length).toBe(steps + 1);
+  expect(screen.getByRole('heading', { name: 'Waters bed 9 on dry days' })).toBeDefined();
+  expect(document.activeElement).toBe(memoriesRegion());
+
+  screen.getByRole('button', { name: 'All memories' }).focus();
+  await press(screen.getByRole('button', { name: 'All memories' }));
+  expect(document.location.pathname).toBe('/memories');
+  expect(history.length).toBe(steps + 1);
+  expect(document.activeElement).toBe(memoriesRegion());
+
+  memoriesRegion().blur();
+  await goTo('/memories/9');
+  const { getByRole } = within(screen.getByRole('main'));
+  getByRole('link', { name: 'Repot the fern' }).focus();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  await press(getByRole('link', { name: 'Repot the fern' }));
+  expect(focus).toHaveBeenLastCalledWith({ focusVisible: true });
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
+  expect(document.activeElement).toBe(messageList());
+});
+
+test('a login that ended at a memory reloads the page once, and is then told there', async () => {
+  memoriesApi.readMemory.mockResolvedValue(loginEnded);
+  const { unmount } = await openPage('/memories/7');
+  expect(reload).toHaveBeenCalledOnce();
+  expect(loginNotice()).toBeNull();
+  unmount();
+  await openPage('/memories/7');
+  expect(reload).toHaveBeenCalledOnce();
+  expect(loginNotice()).not.toBeNull();
+});
+
+test('the status line says that a memory loads, until its page is left', async () => {
+  memoriesApi.readMemory.mockReturnValue(new Promise(() => {}));
+  await openPage('/memories/7');
+  await waitForButton();
+  expect(statusLine()).toBe('Loading the memory');
+  await goTo('/memories');
+  expect(statusLine()).toBe('');
 });

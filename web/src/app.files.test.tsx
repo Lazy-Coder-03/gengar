@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { createMemoriesApiFake } from './memories-api-fake.ts';
 import { type Prepared, preparedFile } from './picture.ts';
 import type {
   Answer,
@@ -224,7 +225,13 @@ async function openPage(address: string, prepare?: (file: File) => Promise<Prepa
   });
   render(
     <StrictMode>
-      <App api={api} openReplyStream={openStream} drafts={drafts} uploads={pageUploads} />
+      <App
+        api={api}
+        memoriesApi={createMemoriesApiFake()}
+        openReplyStream={openStream}
+        drafts={drafts}
+        uploads={pageUploads}
+      />
     </StrictMode>,
   );
   await settleAll();
@@ -1064,4 +1071,23 @@ test('Edit and send again takes the place of the ended login', async () => {
   expect(noticeText()).toBe('Your login has ended.');
   await press(editAgainButton());
   expect(noticeText()).toBe(NOT_EMPTY);
+});
+
+test('chosen files and their uploads go on behind the memories', async () => {
+  await openPage('/chats/1');
+  await choose('leeks.txt', 'onions.txt');
+  await goTo('/memories');
+  expect(rows()).toEqual([]);
+  expect(statusLine()).toBe('');
+  await upload(0).answer(ok(answerFor('10')));
+  await upload(1).answer(ok(answerFor('11')));
+  expect(statusLine()).toBe('');
+
+  await press(screen.getByRole('button', { name: 'Back to chat' }));
+  expect(rows().map(([name]) => name)).toEqual(['leeks.txt', 'onions.txt']);
+  expect(statusLine()).toBe('All files are there');
+  expect(uploads).toHaveLength(2);
+  await waitForPresses();
+  await press(sendButton());
+  expect(sentNames().at(-1)).toEqual(['leeks.txt', 'onions.txt']);
 });

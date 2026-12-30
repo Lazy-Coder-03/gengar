@@ -19,14 +19,16 @@ function frame(props: Partial<ComponentProps<typeof Frame>> = {}) {
       ledge={<textarea aria-label="Message" />}
       onOpenChatList={() => {}}
       onNewChat={() => {}}
+      onBackToChat={() => {}}
       {...props}
     >
-      <p>The messages</p>
+      {props.children ?? <p>The messages</p>}
     </Frame>
   );
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -155,6 +157,86 @@ test('the frame follows the visible height for as long as it is shown', () => {
   expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('');
 });
 
+// At an address of the memories
+
+const allMemories = { view: 'auto' as const };
+
+function memoriesFrame(props: Partial<ComponentProps<typeof Frame>> = {}) {
+  return frame({ memories: allMemories, ...props });
+}
+
+test('the memories are headed Memories, with Back to chat in the place of New chat', () => {
+  render(memoriesFrame());
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Memories');
+  const back = screen.getByRole('button', { name: 'Back to chat' });
+  expect(back.parentElement?.lastElementChild).toBe(back);
+  expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
+  expect(screen.queryByRole('textbox')).toBeNull();
+});
+
+test('Back to chat stands also over a new chat, and says that it was pressed', () => {
+  const onBackToChat = vi.fn();
+  render(memoriesFrame({ isNewChat: true, onBackToChat }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+  expect(onBackToChat).toHaveBeenCalledTimes(1);
+});
+
+test('the document is titled after the memories, and never after the text of one', () => {
+  const { rerender } = render(memoriesFrame());
+  expect(document.title).toBe('Memories – Gengar');
+  rerender(memoriesFrame({ memories: { view: 'list' }, isNewChat: true }));
+  expect(document.title).toBe('Memories – Gengar');
+  rerender(memoriesFrame({ memories: { memoryId: '7' } }));
+  expect(document.title).toBe('Memory – Gengar');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Memories');
+  rerender(frame());
+  expect(document.title).toBe('Plan the garden – Gengar');
+});
+
+test('the heading takes no focus, also at the memories', () => {
+  render(memoriesFrame());
+  expect(document.activeElement).toBe(document.body);
+  expect(screen.getByRole('heading', { level: 1 }).hasAttribute('tabindex')).toBe(false);
+});
+
+test('what scrolls takes the focus on arrival, which stays where it went after that', () => {
+  const region = <div className="memories-page" tabIndex={-1} />;
+  const { container, rerender } = render(frame());
+  screen.getByRole('button', { name: 'New chat' }).focus();
+  rerender(memoriesFrame({ children: region }));
+  expect(document.activeElement).toBe(container.querySelector('.memories-page'));
+
+  const back = screen.getByRole('button', { name: 'Back to chat' });
+  back.focus();
+  rerender(memoriesFrame({ children: region, memories: { view: 'list' } }));
+  expect(document.activeElement).toBe(back);
+});
+
+test('at the memories the first Tab stop skips to what scrolls under the bar', () => {
+  const region = <div className="memories-page" tabIndex={-1} />;
+  const { container } = render(memoriesFrame({ children: region }));
+  screen.getByRole('button', { name: 'Back to chat' }).focus();
+  expect(screen.queryByRole('link', { name: 'Skip to the message box' })).toBeNull();
+  const link = screen.getByRole('link', { name: 'Skip to the memories' });
+  expect(container.querySelector('a[href], button')).toBe(link);
+  expect(fireEvent.click(link)).toBe(false);
+  expect(document.activeElement).toBe(container.querySelector('.memories-page'));
+});
+
+test('the second tap of a double tap on Back to chat starts no new chat', () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(5_000);
+  const onNewChat = vi.fn();
+  const { rerender } = render(memoriesFrame({ onNewChat }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+  rerender(frame({ onNewChat }));
+  clock.mockReturnValue(5_399);
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+  expect(onNewChat).not.toHaveBeenCalled();
+  clock.mockReturnValue(5_400);
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+  expect(onNewChat).toHaveBeenCalledTimes(1);
+});
+
 // jsdom has no layout, so the rules that place the frame are read from the stylesheet.
 function styleRule(selector: string): string {
   // The line break in front lets the first rule of the file be found like any other.
@@ -182,4 +264,16 @@ test('the title has the width of the reading column at every text size', () => {
   expect(styleRule('.frame-bar-contents')).toContain(
     'max-width: calc(600px + 2 * var(--space-16));',
   );
+});
+
+test('Back to chat stands at the right at every width', () => {
+  const styles = readFileSync(join(import.meta.dirname, 'frame.css'), 'utf8');
+  expect(styles).toContain('\n.frame-back-to-chat {\n  margin-left: auto;\n}');
+  const wideRules = styles.slice(styles.indexOf('@media (min-width: 56.25em)'));
+  expect(wideRules).toContain('.frame-new-chat {\n    display: none;');
+  expect(wideRules).not.toContain('.frame-back-to-chat');
+});
+
+test('the bar of the memories wraps, so that no text size cuts its words', () => {
+  expect(styleRule('.frame-bar-contents[data-shows="memories"]')).toContain('flex-wrap: wrap;');
 });

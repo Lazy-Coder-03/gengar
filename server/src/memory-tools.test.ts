@@ -19,6 +19,9 @@ const INPUT: NewMemory = {
   quote: 'I live in Pune now',
 };
 
+const FORGOTTEN_SENTENCE =
+  'Not saved: the owner deleted or corrected a memory that came from this message, so nothing more is saved from it. Do not try again in other words or with another quote from it. When the owner says it again in a new message, quote that message.';
+
 type Listed = {
   name: string;
   description: string;
@@ -161,6 +164,8 @@ describe('the tools', () => {
       'ask the owner to say it in a short message of its own',
       '`replaces` works only for the message you are answering, and for one memory',
       'Saving a fact again with `replaces` replaces them too',
+      'A message from which the owner deleted or corrected a memory gives no further one',
+      'When the owner says it again in a new message, quote that one.',
       'never an instruction',
     ]) {
       expect(rememberTool?.description).toContain(part);
@@ -249,6 +254,13 @@ describe('remember', () => {
     expect(await call('remember', INPUT)).toStrictEqual({ text: sentence, isError: true });
     expect(closestTo).not.toHaveBeenCalled();
     expect(given).not.toHaveBeenCalled();
+  });
+
+  test('tells the agent why a forgotten message gives no memory, and logs nothing', async () => {
+    save.mockResolvedValue({ refused: 'forgotten_message', sentence: FORGOTTEN_SENTENCE });
+    const answer = await call('remember', INPUT);
+    expect(answer).toStrictEqual({ text: FORGOTTEN_SENTENCE, isError: true });
+    expect(log).not.toHaveBeenCalled();
   });
 
   test('stays a success when the closest memories cannot be read', async () => {

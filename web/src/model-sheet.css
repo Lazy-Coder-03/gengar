@@ -47,7 +47,7 @@
   background: var(--color-line);
 }
 
-@media (min-width: 900px) {
+@media (min-width: 56.25em) {
   @supports (anchor-name: --model-control) {
     .ledge-controls-model[aria-expanded="true"] {
       anchor-name: --model-control;
