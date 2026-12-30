@@ -733,7 +733,7 @@ test('a view that grows until the end is in sight follows again', () => {
   expect(list().scrollTop).toBe(end());
 });
 
-test('it watches the size of the view and of the contents of the chat on screen', () => {
+test('it watches the size of the view, of the contents of the chat on screen and of its messages', () => {
   const { rerender, unmount } = render(view({}));
   rerender(view({ chatKey: '2' }));
   expect(FakeResizeObserver.live.size).toBe(1);
@@ -741,6 +741,7 @@ test('it watches the size of the view and of the contents of the chat on screen'
   expect(observer?.observed[0]).toBe(list());
   expect(observer?.observed[1]).toBe(list().firstElementChild);
   expect(observer?.observed[2]).toBe(list().parentElement);
+  expect(observer?.observed.slice(3)).toEqual([...document.querySelectorAll('article')]);
   unmount();
   expect(FakeResizeObserver.live.size).toBe(0);
 });

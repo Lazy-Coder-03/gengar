@@ -8,8 +8,10 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - Ask Gengar what you told it in a certain time, such as last March: it can look in its memory by day (#382).
 - When Gengar saves a memory, the chat shows it in full in a line of its own, with what it took the place of. The line also says when the memory was undone, replaced or deleted since (#383).
 - A menu or a delete question that opens before the chat list has loaded shows the chat's name as soon as it is there (#386).
+- Undo on a memory's line also takes no press just after the result of an open step or an explanation has moved the line, so a tap meant for something else takes nothing back (#413).
 - Such a menu also turns from Archive to Put back for an archived chat, such a question says which of two chats of one name it is about, and on a desktop the menu no longer moves when the name comes (#388).
 - Take a memory back with Undo on its line in the chat. What it had taken the place of is then remembered again (#390).
+- A chat with a long output of a terminal, pasted with its colour codes, opens quickly. A progress bar of a download could use up the memory of the page (#414).
 - On a small phone with very large text, the notice of an archived chat gives up most of its room above the message box to the messages (#389).
 - A chat title or a command explanation that is cut off counts against the month's credit too, with the most it can have cost (#393).
 - A message finds more of the memories that belong to it, also in Hindi and Bengali written in Latin letters and with misspelled names. Everyday facts are still found rarely (#395).
