@@ -142,8 +142,12 @@ export type ChatMemoryLists = {
   olderVersionsNote: string;
 };
 
-// What the owner decided for each memory in `deleted`.
-export type MemoryDecision = { deletedMemoryIds: string[]; keptMemoryIds: string[] };
+// What the owner decided for each memory in `deleted`, and which of them the page showed as pinned.
+export type MemoryDecision = {
+  deletedMemoryIds: string[];
+  keptMemoryIds: string[];
+  pinnedMemoryIds: string[];
+};
 
 // One step of a chat that saved a memory or found it saved already.
 export type MemorySave = {

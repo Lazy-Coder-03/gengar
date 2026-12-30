@@ -593,16 +593,20 @@ async function startedChat(message: string): Promise<Origin> {
 /** Deletes the chat as a page does that shows the new list each time it changed. */
 async function deleteUntilGone(chatId: string): Promise<void> {
   let deletedMemoryIds: string[] = [];
+  let pinnedMemoryIds: string[] = [];
   for (;;) {
     try {
       return await store.deleteChat(chatId, {
         deletedMemoryIds,
         keptMemoryIds: [],
+        pinnedMemoryIds,
         now: new Date(),
       });
     } catch (error) {
       if (!(error instanceof ChatMemoriesChangedError)) throw error;
-      deletedMemoryIds = error.memories.deleted.map(({ id }) => id);
+      const { deleted } = error.memories;
+      deletedMemoryIds = deleted.map(({ id }) => id);
+      pinnedMemoryIds = deleted.filter(({ isPinned }) => isPinned).map(({ id }) => id);
     }
   }
 }

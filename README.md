@@ -223,7 +223,7 @@ The page is a chat with a list of all chats: a column from 900 px, a drawer belo
 - A rule with one sentence under it marks where the chat was [cleared](#clearing) or [compacted](#compacting). What stands above it stays as it was, and a command that waits there can still be decided.
 - A list that stands at its end follows the reply. Scrolling up stops that, and so does a finger held on it while more comes, or opening a long command, the second step of Always allow, a step line or Show all of its text. Go to latest leads back to the end. It floats over the end of the list, and while a command waits for a decision it stands in a strip above the message box, unless the chat is too low for that, as over a keyboard with large text, where Show waiting command floats in the place of Go to latest, at the end of the list, while no waiting card is in sight. Show waiting command, at the left of that strip, puts the card of the next waiting command at the top of the list and gives it the focus; after the last comes the first, and the list no longer follows until it is at its end again. The text that is read stays where it is when the strip comes or goes, unless the list follows its end, and for 400 ms after Show waiting command came or went neither of the two buttons takes a press. Lines that become one leave the text above where it is, also when the reply ends.
 - Nothing in a reply runs or loads by itself. HTML shows as text, and an image becomes a link to its address.
-- A reply that could take the browser too long to format is plain text under a note, with every word kept. The page formats a reply in pieces, cut at blank lines where a new block begins. For each piece it multiplies its length by the number of its marks, which are all characters that are no letter, digit or space, line ends and tabs included. It adds 120 for each character and 2,200 for the piece. An open bracket also adds the square of the number of spaces from it to the next blank line, since the parser reads the words after it again and again. Fenced code that a piece begins with counts for its length only. A reply whose sum is over 12 million is plain. So a list of 34 steps, a table of 12,000 characters and 99,000 characters of words stay formatted, and neither 3,500 brackets nor 3,500 words after one do. Steps and cards cut a reply into texts, and each is counted by itself. Texts whose sum is over 3 million are also added up: from the one that takes them over 12 million together, each such text is plain. A second limit of 24 million holds for all texts whose sum is over 400,000, with 200 more for each table cell. So 300 texts of 1,000 characters stay formatted. A text that turned plain stays so while the reply grows, and turns no text above it plain. Code alone, with plain line ends, is formatted at any length, and 100,000 characters of it can take over half a second. Text directly above code makes the code count in full. Text directly below it counts together with the code. A reply with `]:` outside fenced code, as in a link address (`[1]: https://a.example`), is not cut, so all of it counts as one piece. A reply just under the limit that is made to be slow still holds the page for about 1 to 1.5 seconds on a desktop, and longer on a phone. Several such replies in one chat add up.
+- A reply that could take the browser too long to format is plain text under a note, with every word kept. The page formats a reply in pieces, cut at blank lines where a new block begins. For each piece it multiplies its length by the number of its marks, which are all characters that are no letter, digit or space, line ends and tabs included. It adds 120 for each character and 2,200 for the piece. An open bracket also adds the square of the number of spaces from it to the next blank line, since the parser reads the words after it again and again. Fenced code that a piece begins with counts for its length only. A reply whose sum is over 12 million is plain. So a list of 34 steps, a table of 12,000 characters and 99,000 characters of words stay formatted, and neither 3,500 brackets nor 3,500 words after one do. Steps and cards cut a reply into texts, and each is counted by itself. Texts whose sum is over 3 million are also added up: from the one that takes them over 12 million together, each such text is plain. A second limit of 24 million holds for all texts whose sum is over 400,000, with 200 more for each table cell. So 300 texts of 1,000 characters stay formatted. A text that turned plain stays so while the reply grows, and turns no text above it plain. Code alone, with plain line ends, is formatted at any length, and 100,000 characters of it can take over half a second. Text directly above code makes the code count in full. Text directly below it counts together with the code. A reply with `]:` outside fenced code, as in a link address (`[1]: https://a.example`), is not cut, so all of it counts as one piece. A reply just under the limit that is made to be slow still holds the page for about 1 to 1.5 seconds on a desktop, and longer on a phone. Several such replies in one chat add up. The browser also takes long to lay out one long text in letters that come from another font, as those of Bengali, Hindi, Arabic or Hebrew do, and emoji, or one that changes often between two alphabets, such as Latin and Cyrillic. A reply is plain when such letters and changes in one block, times its length, are over 50 million, which a paragraph of about 8,000 Bengali characters reaches. Such plain text, and a message of the owner like it, is drawn in pieces of at most 2,000 characters. Each begins a new line, and ends at a line end or between two words where there is one.
 - A [command](#commands) that waits has a card in the reply, where it was asked for: its [explanation](#explaining), the exact command, why it waits, and Deny and Allow. Deny can be pressed at any time. Allow can be pressed once no reply runs, no other decision is on its way, the explanation is there and the whole command was shown. A press counts only after the button has stood still for 800 ms, and 800 ms after the page has uncovered it. Allow covers one run. To [always allow](#always-allow) the command takes two presses: Always allow this command, under the two buttons, first puts in their place what that means, over Cancel and Always allow, and only the second press sends it. It is offered when Allow can be pressed. A command that uses sudo or touches a protected service always asks, and so does each command in a chat that [read code](#which-commands-wait); one whose text is already always allowed needs no offer: the card says so in the place of that button. It is undone with Remove in Always allowed commands, below the chat list. A command that can never be allowed, as every sudo command for now, has a card that says so, with neither button and without why it waits. After a decision the card says what was decided and whether the command ran, and also that the command runs without asking when it is [always allowed](#always-allow). When the answer to a press is lost, the page reads the chat again and sends nothing by itself.
 - The message box has the field at its full width, and under it a row with the model and effort of the next message, such as Sonnet, medium, how full the context is, such as 42% full, Files, and the Send button. In a low, wide page, as on a phone held sideways, all of it stands in one line, unless a file is chosen. A press on the model and effort opens a sheet, from 900 px a panel over them, with Sonnet, Opus, Haiku and Fable, and low, medium, high, xhigh and max. A press on one chooses it and closes the sheet, also while a message is sent or a reply runs, and counts from the next message. Each chat keeps its own choice until the page is reloaded. A chat starts from what its last reply was asked of, a new chat from Sonnet, medium. What was chosen in the new chat goes along into the chat its first message makes.
 - Files opens the device's own chooser for one file or several, and files pasted into the field are added too. When the clipboard holds text as well, only the text is pasted. On a computer, files can also be dropped anywhere on the page: while they are held over it, the message box says so. Over an open dialog, or a chat that has not loaded, a drop does nothing. A folder is not sent. Each file has a row above the words, with its name, how it stands and Remove, and a picture has a small one of itself. The page uploads the files at once, one after another, before the message is sent. Send waits until each is there, and a press before that says why and brings the first file that failed into view. A file without an answer, or one the server failed on, has Try again. One the server refused for what it is says so in the server's words and can only be removed. The words stay in the box in both cases. Files can go without words, and a command such as `/clear` leaves them in the box.
@@ -241,7 +241,7 @@ The page is a chat with a list of all chats: a column from 900 px, a drawer belo
 - A tab reads the list and the open chat again when it is looked at again. While a message is on its way, a look reads only the saves of memories, and the chat is read after the answer to the message. The tab also reads the chat once after each reply that ends in it, 3 seconds later when the reply was stopped elsewhere. A look at the tab within those 3 seconds reads only the saves of memories. When one of these reads of the chat fails, the tab asks again after 3 seconds. It also reads the chat when no list has it, and when Archive, Put back or Undo finds it deleted. Only the server's 404 to a read of the chat or to a message shows that the chat is gone: This chat was deleted. Its row then leaves the list. An address without a chat says This chat does not exist. Both offer New chat, take no message, and drop the text and files not sent to that chat from the box and from the browser. Where there was something, the page adds: What you had not sent is gone too. Any other failed answer keeps the text.
 - Each row of the list and the title of the open chat have a menu with Archive, or Put back for an archived chat. An archived chat is under Archived, at the foot of the list, and a new message or `/compact` puts it back. An open archived chat says so above the message box, with Put back or Undo. The row of a chat just archived offers Undo until the drawer closes, a chat is opened, New chat is pressed, the browser goes back or another view of the list is opened. A row put back under Archived offers Undo until the view is left, the drawer closes, a chat is opened, New chat is pressed or the browser goes back. A row that leaves either list closes up.
 - Each of these menus also has Delete. A question names the chat, and only its Delete sends the request, once it has stood still for 800 ms. Where another chat in the list has the same name, archived or not, the question also says when this one was started. When a reply of the chat runs, the question says that it is stopped first; for a chat that is not open, the page reads the list for this when the question opens. A chat named by its start is asked about as in Delete the chat from 24 December, 09:05?, without quotation marks and without that sentence. After a delete from a row the list stays in the view it was in, and a drawer stays open. If the deleted chat is open at that moment, the page goes to the new chat. In every case the page removes from the browser the text and files not sent to the deleted chat, ends its uploads, and removes what it kept of that chat's first message. What was written or chosen in the new chat stays. A first message still on its way to the deleted chat goes with it and does not come back into the box. A chat the server no longer has counts as deleted. When a memory was kept and no earlier try may have deleted the chat, the question first says that the memory may be gone too, and only Close is left. After a delete whose answer did not come, the question says that the chat may already be deleted. The question also lists the [memories of the chat](#the-memories-of-a-deleted-chat), as the next entry says.
-- Each time the question opens, the page reads the memories that would go with the chat and those that stay, each of the latter with the server's reason. Delete can be pressed only once this list stands. Each memory that goes has a button Keep, which says Kept once pressed. Nothing is sent before Delete, which then sends the id of every listed memory once, as deleted or as kept, and two empty lists when there is none. When the memories have changed meanwhile, nothing is deleted: the new list stands in the question, with New in this list over what the one before did not have. What was kept and is still in it stays kept, and Delete has to be pressed again. When the answer to a delete does not come, the list and the choices stay for another try, which sends the same: what was kept can no longer be changed then, unless the server's refusal shows that the chat is still there. When the memories cannot be read, the question says so and offers Try again. Closing the question drops the choices, so a press beside it closes it only while nothing is kept. After a delete the page's status line, or that of the list for a delete from a row, says how many memories were kept. A chat found already gone gives no number. Archiving a chat reads no memories.
+- Each time the question opens, the page reads the memories that would go with the chat and those that stay, each of the latter with the server's reason. Delete can be pressed only once this list stands. Each memory that goes has a button Keep, which says Kept once pressed. Nothing is sent before Delete, which then sends the id of every listed memory once, as deleted or as kept, and which of them were shown as pinned, or empty lists when there is none. When the memories have changed meanwhile, or one that would go was pinned, nothing is deleted: the new list stands in the question, with New in this list over what the one before did not have. What was kept and is still in it stays kept, and Delete has to be pressed again. When the answer to a delete does not come, the list and the choices stay for another try, which sends the same: what was kept can no longer be changed then, unless the server's refusal shows that the chat is still there. When the memories cannot be read, the question says so and offers Try again. Closing the question drops the choices, so a press beside it closes it only while nothing is kept. After a delete the page's status line, or that of the list for a delete from a row, says how many memories were kept. A chat found already gone gives no number. Archiving a chat reads no memories.
 - Under Archived, the foot of the list has Always allowed commands. It shows in the place of the list what [runs without asking](#always-allow) in every chat that has read no code, newest first: each command, cut after 3 lines until Show the whole command is pressed, the day it was added, or the time of today, and Remove. Remove asks nothing. The commands are read each time the view opens, after an Always allow on a card, and when the page is looked at again. When they cannot be read, the page says so and shows none. After a removal whose answer did not come, it says that the command may already be removed, and reads them once more.
 - The bare address leads to the chat last open in that browser. After New chat it stays the new chat.
 - When the login has ended, the page reloads once to log in again. If the login is still refused, it says so beside a button that reloads.
@@ -275,7 +275,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `GET /api/chats/:id` | 200 `{ messages }`, oldest first |
 | `GET /api/chats/:id/memories` | 200 `{ deleted, staying, olderVersionsNote }`, the memories that a [delete](#the-memories-of-a-deleted-chat) of the chat would take and those that would stay |
 | `GET /api/chats/:id/memory-saves` | 200 `{ memorySaves }`, the [saves of memories](#the-saves-of-a-chat) that the chat made, oldest first, as they stand now |
-| `DELETE /api/chats/:id` with `{ deletedMemoryIds, keptMemoryIds }` or no body | 204 once the chat is [deleted](#deleting). 428 or 409 when its [memories](#the-memories-of-a-deleted-chat) are not confirmed |
+| `DELETE /api/chats/:id` with `{ deletedMemoryIds, keptMemoryIds, pinnedMemoryIds }` or no body | 204 once the chat is [deleted](#deleting). 428 or 409 when its [memories](#the-memories-of-a-deleted-chat) are not confirmed |
 | `POST /api/chats/:id/archive` | 204 once the chat is [archived](#archiving) |
 | `POST /api/chats/:id/unarchive` | 204 once it is out of the archive |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
@@ -291,6 +291,8 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `DELETE /api/always-allowed-commands/:id` | 204 once the command is no longer always allowed |
 | `POST /api/files` | takes a file's bytes; 201 `{ id, mediaType, sizeBytes }`; see [Files](#files) |
 | `GET /api/files/:id` | 200 and the file's bytes |
+| `GET /api/memories` | 200 `{ memories, count }`, the 2,000 strongest [current memories](#all-memories-and-one-memory) and the number of all current ones |
+| `GET /api/memories/:id` | 200 with [one memory](#all-memories-and-one-memory), current or older, its source chats and its history |
 | `POST /api/memories/:id/undo` | takes `{ saveId }`; 204 once that save of the memory is [taken back](#memories) |
 | `PUT /api/memories/:id/pin` | takes `{ isPinned }`; 204 once the memory is [pinned or not](#memories) |
 | `GET /api/memories/pin-suggestions` | 200 `{ pinSuggestions }`, the [memories](#memories) that the agent suggests to pin, the oldest suggestion first |
@@ -423,7 +425,7 @@ Each memory is `{ id, text, kind, isPinned, isReplaced, createdAt }`, where `kin
 
 `isReplaced` is true for an older version, one that a newer memory has replaced. Most older versions are not listed: they go with a deleted memory and stay with a kept one. One in `deleted` is there because the owner decides on it by itself: it did not come from this chat alone, or what replaced it is not in the list. It can be deleted while the newer one is kept, and the other way round. One in `staying` is an older version that stays, named when nothing that replaced it is in `staying`.
 
-A client reads the list before each delete and shows it. The delete then sends every id of `deleted` exactly once, in `deletedMemoryIds` or in `keptMemoryIds`, each a list of at most 10,000 ids, and no other id:
+A client reads the list before each delete and shows it. The delete then sends every id of `deleted` exactly once, in `deletedMemoryIds` or in `keptMemoryIds`, each a list of at most 10,000 ids, and no other id. `pinnedMemoryIds` names those of them that were shown as pinned, and may be left out when none was:
 
 ```
 curl http://127.0.0.1:4310/api/chats/1/memories
@@ -431,13 +433,13 @@ curl -X DELETE -H 'Origin: http://localhost' -H 'Content-Type: application/json'
   -d '{"deletedMemoryIds":["7"],"keptMemoryIds":["9"]}' http://127.0.0.1:4310/api/chats/1
 ```
 
-A client that can show the list always sends the body, with two empty lists when `deleted` is empty. When a memory was saved after the list was read, the refusal then brings the new lists. A delete without a body confirms nothing, so it goes through only when `deleted` is empty. The delete is refused in these cases, and chat and memories stay as they are:
+A client that can show the list always sends the body, with empty lists when `deleted` is empty. When a memory was saved after the list was read, the refusal then brings the new lists. A delete without a body confirms nothing, so it goes through only when `deleted` is empty. The delete is refused in these cases, and chat and memories stay as they are:
 
 | Code | When | Answer |
 |---|---|---|
 | 428 | there is no body and `deleted` is not empty | `{ error }` with `This chat has <n> memories that would be deleted with it, and the request does not say which to keep`, or for one memory `This chat has 1 memory that would be deleted with it, and the request does not say whether to keep it` |
-| 409 | an id of `deleted` is missing or given twice, or another id is given | `{ error, deleted, staying, olderVersionsNote }` with `The memories of this chat have changed` and the lists as they are now |
-| 400 | the body is not as described here | `{ error }` with `A delete takes no body or { deletedMemoryIds, keptMemoryIds }: two lists of at most 10,000 memory ids each, as strings` |
+| 409 | an id of `deleted` is missing or given twice, another id is given, or a memory to delete is pinned and not in `pinnedMemoryIds` | `{ error, deleted, staying, olderVersionsNote }` with `The memories of this chat have changed` and the lists as they are now |
+| 400 | the body is not as described here | `{ error }` with `A delete takes no body or { deletedMemoryIds, keptMemoryIds, pinnedMemoryIds }: lists of at most 10,000 memory ids each, as strings, the last one optional` |
 
 After a 428 a client reads the list, shows it and sends the delete again with the body. After a 409 with `deleted` it shows the lists of that answer and asks again. A 409 without `deleted` means that the running reply could not be saved, and the same delete can be sent again.
 
@@ -513,6 +515,103 @@ A record stays when its memory is deleted. The [delete](#deleting) of a chat rem
 | `canUndo` | true when an undo of this save would succeed at the moment of the read |
 | `isPinned` | whether the memory is pinned; a replaced one keeps the pin it had, and one that is gone has none |
 | `isPinSuggested` | true while a suggested pin of a current memory waits for the owner |
+
+#### All memories and one memory
+
+`GET /api/memories` gives the current memories, the strongest first, then the newest, then the highest id. It gives at most 2,000, and no part of a request changes that. `count` is the number of all current ones.
+
+```
+{ "memories": [
+  {
+    "id": "12",
+    "text": "Drinks tea without milk",
+    "kind": "preference",
+    "topics": ["tea"],
+    "isPinned": false,
+    "createdAt": "2026-01-05T09:30:00.000Z",
+    "strength": 0.75,
+    "placeId": "7",
+    "linkedIds": ["9"]
+  }
+], "count": 1 }
+```
+
+| Field | Holds |
+|---|---|
+| `id`, `text`, `kind`, `createdAt` | the id, the text, one of the five [kinds](#memory) and when this version was saved |
+| `topics` | its subjects, up to 5 |
+| `isPinned` | whether it is pinned |
+| `strength` | from 0 to 1, worked out at the read from its use, its age and its kind. A pinned memory has 1, and one whose end day cannot be read has 0 |
+| `placeId` | the lowest id among all versions of its history. It stays when the memory is replaced, unless the version with that id is deleted or the memory is joined with an older one |
+| `linkedIds` | the current memories linked to it, the lowest ids first, at most 20 |
+
+`GET /api/memories/<id>` gives one memory, also an older version that was replaced, with these fields and:
+
+| Field | Holds |
+|---|---|
+| `lastUsedAt` | when it was last used, or null |
+| `endsOn` | the last day of a plan or a project, such as `2027-03-31`, or null |
+| `state` | `current`, or `older` when a newer version replaced it |
+| `newerId` | for an older version the id of the current one, however many versions lie between. Null when that one was deleted, and for a current memory |
+| `olderVersions` | how many other versions its history has |
+| `sources` | the chats that this version comes from, each `{ chatId, addedAt }`, newest first, at most 50. A chat is named once for each message that says it |
+| `sourcesGone` | null when there is a source. Else `before_sources` for one of the older facts, which came from no chat, and `chat_deleted` for any other. An older fact that was said again in a chat also has `before_sources` once that chat is deleted, and its history then shows `came_up_again`. One that the owner kept at the delete of a chat has `chat_deleted` |
+| `history` | what happened to all versions, newest first, at most 200 entries, each `{ what, at, before }` |
+| `historyCount` | how many entries there are, also those over 200 |
+
+`before` holds the texts that a step replaced, without those deleted since. It is empty for a step that replaced nothing. `what` is one of these:
+
+| `what` | Means |
+|---|---|
+| `learned` | saved, in place of nothing |
+| `changed_in_chat` | saved in place of one or more others, or known already and put in their place |
+| `corrected` | corrected by the owner. No route does this yet |
+| `came_up_again` | said again in another message |
+| `pinned`, `unpinned` | pinned, or its pin taken off |
+| `pin_suggested` | saved with a suggestion to pin it |
+| `kept` | kept when a chat was deleted |
+| `from_fact` | taken over from the older facts |
+
+A link to another memory is no entry.
+
+```
+{
+  "id": "12",
+  "text": "Drinks tea without milk",
+  "kind": "preference",
+  "topics": ["tea"],
+  "isPinned": false,
+  "createdAt": "2026-01-05T09:30:00.000Z",
+  "strength": 0.75,
+  "placeId": "7",
+  "linkedIds": ["9"],
+  "lastUsedAt": "2026-01-06T08:00:00.000Z",
+  "endsOn": null,
+  "state": "current",
+  "newerId": null,
+  "olderVersions": 1,
+  "sources": [{ "chatId": "3", "addedAt": "2026-01-05T09:30:00.000Z" }],
+  "sourcesGone": null,
+  "history": [
+    { "what": "changed_in_chat", "at": "2026-01-05T09:30:00.000Z", "before": ["Drinks tea with milk"] },
+    { "what": "learned", "at": "2026-01-02T18:00:00.000Z", "before": [] }
+  ],
+  "historyCount": 2
+}
+```
+
+Neither request counts as a use of a memory. Each statement of a read may take 1,500 ms, and the answer is a 503 when one takes longer.
+
+```
+curl http://127.0.0.1:4310/api/memories
+curl http://127.0.0.1:4310/api/memories/12
+```
+
+| Code | `error` |
+|---|---|
+| 400 | `An id must be a number of 1 to 18 digits` |
+| 404 | `This memory does not exist` |
+| 503 | `The memories could not be read in time` |
 
 #### Undoing a save and pinning
 
@@ -856,7 +955,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |
 | 500 | a failure on the server |
 | 502 | no explanation came; asking again tries again |
-| 503 | the agent cannot reply, the server is shutting down, or the login cannot be checked |
+| 503 | the agent cannot reply, the server is shutting down, the login cannot be checked, or a read of the [memories](#all-memories-and-one-memory) took too long |
 
 The [command](#commands) routes refuse with these sentences:
 
