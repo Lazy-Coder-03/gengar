@@ -147,14 +147,30 @@ test('a command that got no explanation is tried again only when it is asked for
   expect(calls).toHaveLength(5);
 });
 
-test('a request that nobody asked for joins the call of one that somebody did', async () => {
+test('a request that nobody asked for gets the answer of the call under way', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const failing = modelAnswering('');
-  const { explanations } = open({ model: failing.model });
+  const calls: ModelCall[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const model: Model = {
+    async *reply(call) {
+      calls.push(call);
+      if (calls.length > 1) await held;
+      yield calls.length === 1 ? '' : 'It deletes a file.';
+      return done;
+    },
+  };
+  const { explanations } = open({ model });
   await expect(explanations.explain(removal)).rejects.toThrow(ExplanationFailedError);
-  const both = [explanations.explain(removal), explanations.explain(removal)];
-  await Promise.allSettled([...both, explanations.explain({ ...removal, skipIfFailed: true })]);
-  expect(failing.calls).toHaveLength(2);
+  const asked = explanations.explain(removal);
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  const unasked = explanations.explain({ ...removal, skipIfFailed: true });
+  // Released once the request has read the store and looked for a call under way.
+  setTimeout(release, 10);
+  expect(await Promise.all([asked, unasked])).toEqual(['It deletes a file.', 'It deletes a file.']);
+  expect(calls).toHaveLength(2);
 });
 
 test('a refusal before the call is no failure of the command', async () => {
