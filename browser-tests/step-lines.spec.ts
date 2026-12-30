@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { test } from './page-test.ts';
+import { answerNoMemories, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const RUNNING_REPLY = '4';
@@ -46,6 +46,7 @@ async function openChatWithHundredsOfSteps(page: Page) {
     { ...sent, id: '3', text: 'And once more', sendId: 'a-2' },
     { ...reply, id: RUNNING_REPLY, status: 'running', ...running, lastEventNumber: 0 },
   ];
+  await answerNoMemories(page, CHAT);
   await page.route(`**/api${CHAT}`, (route) => route.fulfill({ json: { messages } }));
   await page.addInitScript(sendTextEvents, {
     count: TEXT_EVENTS,
@@ -183,6 +184,7 @@ function toolCall(id: string, name: string, textPosition: number, changes: objec
 /** The test answers for the server. What a running reply does next comes from `sendEvent`. */
 async function openChatWithSteps(page: Page, messages: object[]) {
   await page.route('**/api/chats', (route) => route.fulfill({ json: { chats: [] } }));
+  await answerNoMemories(page, CHAT);
   await page.route(`**/api${CHAT}`, (route) => route.fulfill({ json: { messages } }));
   await page.addInitScript(() => {
     let number = 0;
@@ -348,6 +350,7 @@ async function openChatToExplain(page: Page, hasCard: boolean) {
     },
     { ...reply, id: '3', text: long },
   ];
+  await answerNoMemories(page, CHAT);
   await page.route(`**/api${CHAT}`, (route) => route.fulfill({ json: { messages } }));
   let answerStep = () => {};
   let answerCard = () => {};

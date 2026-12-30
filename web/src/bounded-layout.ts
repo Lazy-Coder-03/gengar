@@ -5,8 +5,11 @@ import './bounded-layout.css';
 // About a tenth of a second on a desktop.
 const MOST_WORK = 50_000_000;
 const LONGEST_PIECE = 2000;
-// Latin, Greek and Cyrillic, dashes and quotation marks: what the page's own font has.
-const IN_THE_FONT = /[\0-\u024F\u0370-\u052F\u2010-\u2026]+/g;
+// Latin, Greek and Cyrillic, dashes and quotation marks: what the page's own font has. It lacks the
+// control characters, such as those that colour the output of a terminal, and the Coptic letters
+// among the Greek.
+const IN_THE_FONT =
+  /[\t\n\f\r -~\u00A0-\u024F\u0370-\u0377\u037A-\u037F\u0384-\u038A\u038C\u038E-\u03A1\u03A3-\u03E1\u03F0-\u052F\u2010-\u2026]+/g;
 const NOT_OF_AN_ALPHABET = /[^0-9A-Za-z\u00C0-\u024F\u0370-\u052F]+/g;
 const ONE_ALPHABET = /[0-9A-Za-z\u00C0-\u024F]+|[\u0370-\u03FF]+|[\u0400-\u052F]+/g;
 

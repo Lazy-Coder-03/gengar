@@ -10,6 +10,12 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { ALWAYS_ALLOW_STEP_CLOSED, ALWAYS_ALLOW_STEP_OPENED } from './always-allow-step-state.ts';
+import {
+  haveLinesMoved,
+  type LinePlaces,
+  leaveOutScroll,
+  MOVES_LINES_PIXELS,
+} from './line-moves.ts';
 import { HEIGHT_CHANGED, type HeightChange, LineGrowth } from './message-growth.ts';
 import { PAUSE_MILLISECONDS } from './press-pause.ts';
 import type { ReadMemories } from './reply-parts.ts';
@@ -29,8 +35,6 @@ const CLOSES_A_PART = '.text-block-button[data-whole="true"], [aria-expanded="tr
 const CARD_BELOW_TOP_PIXELS = 16;
 // In a lower area the strip would leave the list too little to read, or nothing.
 const STRIP_NEEDS_REM = 12;
-// Half the height of a button. Moved by this much, a line can have its button where another was.
-const MOVES_LINES_PIXELS = 22;
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 // What the list remembers about the chat on screen between renders.
@@ -70,6 +74,7 @@ type Position = {
   // How far it moved the lines while it followed, but for what `linesChangedAt` counts already.
   moves: { at: number; by: number }[];
   linesChangedAt?: RefObject<number>;
+  linePlaces: LinePlaces;
 };
 
 function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()): Position {
@@ -90,6 +95,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     hasButtonRoom: false,
     wasPutInPlace: false,
     moves: [],
+    linePlaces: new Map(),
   };
 }
 
@@ -138,6 +144,13 @@ function followTo(list: HTMLElement, position: Position, top: number) {
 
 function noteLinesMoved({ linesChangedAt }: Position) {
   if (linesChangedAt) linesChangedAt.current = performance.now();
+}
+
+// Whatever moved them: a step that got its result, a text shown whole, an explanation.
+function noteMovedLines(list: HTMLElement, position: Position) {
+  // The owner's scroll whose event has not arrived is no move of theirs.
+  if (placeOf(list) !== position.lastScrollTop) noteScroll(list, position);
+  if (haveLinesMoved(position.linePlaces, list)) noteLinesMoved(position);
 }
 
 function stopGlide(position: Position) {
@@ -221,6 +234,7 @@ function isLedToEnd(list: HTMLElement, position: Position, top: number) {
 // moves it up only as far as the end, so any other move up is the owner's.
 function noteScroll(list: HTMLElement, position: Position) {
   const top = placeOf(list);
+  leaveOutScroll(position.linePlaces, placeOfOwner(list, position) - position.lastScrollTop);
   // A bounce past the end, or contents that shrank, leave the old position beyond the old or new end.
   // Not so for a list put in place: its heights are whole pixels, so its end can seem to lie above
   // its place, which is no move of the owner.
@@ -697,6 +711,7 @@ export function MessageList(props: MessageListProps) {
       if (position.isFollowing && hasNewSize(list, position)) followNewSize(list, position);
       rememberSize(list, position);
       keepRoomAtEnd(list, contents, position);
+      noteMovedLines(list, position);
       setWayOut(wayOutOf(list, position));
     });
     observer.observe(list);
@@ -704,7 +719,17 @@ export function MessageList(props: MessageListProps) {
     // A size watcher tells in the same frame only of boxes deeper than the shallowest one it has just
     // told of, so the area is watched to hear of the list that the strip changes.
     observer.observe(area);
-    return () => observer.disconnect();
+    // The room at the end can keep the contents as high as they were while a message in them grows.
+    const watchMessages = () => {
+      for (const message of contents.children) observer.observe(message);
+    };
+    watchMessages();
+    const messages = new MutationObserver(watchMessages);
+    messages.observe(contents, { childList: true });
+    return () => {
+      messages.disconnect();
+      observer.disconnect();
+    };
   }, [chatKey]);
 
   useEffect(() => {
@@ -716,6 +741,7 @@ export function MessageList(props: MessageListProps) {
       // A hidden page is not told that its view grew.
       if (contentsRef.current) keepPlaceInGrownView(list, contentsRef.current, positionRef.current);
       change(list, positionRef.current);
+      noteMovedLines(list, positionRef.current);
       setWayOut(wayOutOf(list, positionRef.current));
     };
     followOwner(list, signal, {
