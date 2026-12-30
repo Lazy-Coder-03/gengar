@@ -36,10 +36,15 @@ function ChatListGlyph() {
   );
 }
 
+/** What scrolls under the bar at an address of the memories. */
+function memoriesIn(main: HTMLElement | null) {
+  return main?.querySelector<HTMLElement>('.memories-page');
+}
+
 export function Frame(props: FrameProps) {
   const { title, isNewChat, memories, announcement, chatListColumn, ledge, children } = props;
   const isAtMemories = memories !== undefined;
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const ledgeRef = useRef<HTMLDivElement>(null);
   const wentBackAt = useRef(Number.NEGATIVE_INFINITY);
 
@@ -57,10 +62,11 @@ export function Frame(props: FrameProps) {
     document.title = documentTitle;
   }, [documentTitle]);
 
-  // On arrival alone: from one view of the memories to another the focus stays where it is. Without
-  // the ring, which the browser would also draw after a tap or a reload.
+  // On arrival alone: from one view of the memories to another the focus stays where it is. On what
+  // scrolls, so that the page keys work at once. Without the ring, which the browser would also draw
+  // after a tap or a reload.
   useEffect(() => {
-    if (isAtMemories) headingRef.current?.focus({ focusVisible: false });
+    if (isAtMemories) memoriesIn(mainRef.current)?.focus({ focusVisible: false });
   }, [isAtMemories]);
 
   function focusMessageBox(event: MouseEvent) {
@@ -69,9 +75,9 @@ export function Frame(props: FrameProps) {
     ledgeRef.current?.querySelector('textarea')?.focus();
   }
 
-  function focusHeading(event: MouseEvent) {
+  function focusMemories(event: MouseEvent) {
     event.preventDefault();
-    headingRef.current?.focus();
+    memoriesIn(mainRef.current)?.focus();
   }
 
   function pressBackToChat() {
@@ -88,7 +94,7 @@ export function Frame(props: FrameProps) {
     <div className="frame">
       {isAtMemories ? (
         // biome-ignore lint/a11y/useValidAnchor: a skip link is a link, though the focus is set here
-        <a className="frame-skip" href="#memories" onClick={focusHeading}>
+        <a className="frame-skip" href="#memories" onClick={focusMemories}>
           Skip to the memories
         </a>
       ) : (
@@ -109,13 +115,7 @@ export function Frame(props: FrameProps) {
             >
               <ChatListGlyph />
             </button>
-            {/* With a key of its own, so that the heading of a chat does not keep the focus. */}
-            <h1
-              key={isAtMemories ? 'memories' : 'chat'}
-              ref={headingRef}
-              className="frame-title"
-              tabIndex={isAtMemories ? -1 : undefined}
-            >
+            <h1 className="frame-title">
               <bdi>{heading}</bdi>
             </h1>
             {!isAtMemories && props.menuButton}
@@ -131,7 +131,9 @@ export function Frame(props: FrameProps) {
             )}
           </div>
         </header>
-        <main className="frame-main">{children}</main>
+        <main ref={mainRef} className="frame-main">
+          {children}
+        </main>
         {!isAtMemories && <div ref={ledgeRef}>{ledge}</div>}
       </div>
       <p className="visually-hidden" role="status">

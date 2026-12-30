@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { createApi } from './api.ts';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { createMemoriesApi } from './memories-api.ts';
 import { createReplyStreams } from './reply-stream.ts';
 import { createUploads } from './uploads.ts';
 
@@ -17,6 +18,12 @@ const uploads = createUploads({ api, drafts, onLoginEnded: tellUploadLoginEnded 
 
 createRoot(root).render(
   <StrictMode>
-    <App api={api} openReplyStream={createReplyStreams(api)} drafts={drafts} uploads={uploads} />
+    <App
+      api={api}
+      memoriesApi={createMemoriesApi()}
+      openReplyStream={createReplyStreams(api)}
+      drafts={drafts}
+      uploads={uploads}
+    />
   </StrictMode>,
 );

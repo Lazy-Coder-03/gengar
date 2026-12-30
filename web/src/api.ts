@@ -18,7 +18,7 @@ const LONGEST_EXPLANATION_WAIT_MILLISECONDS = 60_000;
 // A file on a slow line may take many minutes, so only the time in which nothing moves counts.
 const LONGEST_STILLNESS_MILLISECONDS = 60_000;
 const NO_SUCH_CHAT = 'This chat does not exist'; // the server's own sentence
-const MEMORY_KINDS: unknown[] = [
+export const MEMORY_KINDS: unknown[] = [
   'person',
   'project',
   'preference',
@@ -37,7 +37,7 @@ const NO_CONNECTION: Answer<never> = { ok: false, failure: { kind: 'no-connectio
 
 type UploadedFile = Omit<SentFile, 'name'>;
 // Parsed JSON meant to be a `Value`. It may be null, so its first member is asked with `?.`.
-type Unchecked<Value> = { [Field in keyof Value]?: unknown };
+export type Unchecked<Value> = { [Field in keyof Value]?: unknown };
 
 export function createApi(): Api {
   return {
@@ -132,7 +132,7 @@ function creditFrom(text: string): Credit {
   return credit;
 }
 
-function isDate(value: unknown): boolean {
+export function isDate(value: unknown): boolean {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value));
 }
 
@@ -158,7 +158,7 @@ function memorySaves(text: string): MemorySave[] {
   return saves as MemorySave[];
 }
 
-function isListOf<Entry>(value: unknown, isEntry: (entry: Entry) => boolean): boolean {
+export function isListOf<Entry>(value: unknown, isEntry: (entry: Entry) => boolean): boolean {
   return Array.isArray(value) && value.every(isEntry);
 }
 
@@ -205,15 +205,15 @@ function isReplacedMemory(memory: Unchecked<MemorySave['replaced'][number]>): bo
   );
 }
 
-function isString(value: unknown): boolean {
+export function isString(value: unknown): boolean {
   return typeof value === 'string';
 }
 
-function isStringOrNull(value: unknown): boolean {
+export function isStringOrNull(value: unknown): boolean {
   return value === null || isString(value);
 }
 
-function isBoolean(value: unknown): boolean {
+export function isBoolean(value: unknown): boolean {
   return typeof value === 'boolean';
 }
 
@@ -237,7 +237,7 @@ function askExplanation(address: string): Promise<Answer<string>> {
   );
 }
 
-async function ask<Value>(
+export async function ask<Value>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   address: string,
   valueFrom: (text: string) => Value,

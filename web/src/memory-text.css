@@ -1,0 +1,11 @@
+/* A box of its own, since a clip on a run of words would not hold back marks stacked on a letter.
+   At the top of its line, because a box that is cut has no baseline to stand on. */
+.memory-text {
+  display: inline-block;
+  max-width: 100%;
+  overflow: clip;
+  overflow-wrap: anywhere;
+  clip-path: inset(0);
+  text-align: left;
+  vertical-align: top;
+}

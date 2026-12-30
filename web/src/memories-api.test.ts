@@ -1,0 +1,112 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createMemoriesApi, isMemoryGone } from './memories-api.ts';
+import { memoryRow, oneMemory } from './memories-api-fake.ts';
+
+const fetchFake = vi.fn<typeof fetch>();
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', fetchFake);
+});
+
+afterEach(() => {
+  fetchFake.mockReset();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function answerWith(status: number, body: unknown) {
+  fetchFake.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
+}
+
+const { readMemories, readMemory } = createMemoriesApi();
+const older = oneMemory('7', {
+  state: 'older',
+  newerId: '9',
+  lastUsedAt: '2026-02-01T08:00:00.000Z',
+  endsOn: '2027-03-31',
+  history: [{ what: 'corrected', at: '2026-02-01T08:00:00.000Z', before: ['Likes tea'] }],
+});
+
+test.each([
+  ['/api/memories', readMemories, { memories: [memoryRow('7'), memoryRow('8')], count: 2431 }],
+  ['/api/memories/7', () => readMemory('7'), older],
+  [
+    '/api/memories/8',
+    () => readMemory('8'),
+    oneMemory('8', { sources: [], sourcesGone: 'chat_deleted' }),
+  ],
+])('%s is read', async (address, read, value) => {
+  answerWith(200, value);
+  expect(await read()).toEqual({ ok: true, value });
+  expect(fetchFake.mock.calls[0]?.[0]).toBe(address);
+  expect(fetchFake.mock.calls[0]?.[1]).toMatchObject({ method: 'GET', redirect: 'manual' });
+});
+
+const notAsPromised = { ok: false, failure: { kind: 'refused', status: 200 } };
+
+test.each(Object.keys(memoryRow('7')))('a list with a wrong %s is no list', async (field) => {
+  answerWith(200, { memories: [memoryRow('8'), { ...memoryRow('7'), [field]: {} }], count: 2 });
+  expect(await readMemories()).toMatchObject(notAsPromised);
+});
+
+test.each([{ memories: [] }, { count: 0 }, { memories: null, count: 0 }, null])(
+  'a list without all its parts is no list: %j',
+  async (body) => {
+    answerWith(200, body);
+    expect(await readMemories()).toMatchObject(notAsPromised);
+  },
+);
+
+test.each(Object.keys(older))('one memory with a wrong %s is none', async (field) => {
+  answerWith(200, { ...older, [field]: {} });
+  expect(await readMemory('7')).toMatchObject(notAsPromised);
+});
+
+test.each([
+  { sources: [{ chatId: 1, addedAt: older.createdAt }] },
+  { sources: [{ chatId: '1', addedAt: 'soon' }] },
+  { history: [{ what: 'linked', at: older.createdAt, before: [] }] },
+  { history: [{ what: 'pinned', at: 'soon', before: [] }] },
+  { history: [{ what: 'pinned', at: older.createdAt, before: [null] }] },
+])('one memory with a wrong entry is none: %j', async (changes) => {
+  answerWith(200, { ...older, ...changes });
+  expect(await readMemory('7')).toMatchObject(notAsPromised);
+});
+
+test('a missing memory, an ended login and no connection are told apart', async () => {
+  answerWith(404, { error: 'This memory does not exist' });
+  const missing = await readMemory('7');
+  expect(!missing.ok && isMemoryGone(missing.failure)).toBe(true);
+  // From something in front of the server.
+  for (const [status, error] of [
+    [404, 'Not found'],
+    [502, 'This memory does not exist'],
+  ] as const) {
+    answerWith(status, { error });
+    const other = await readMemory('7');
+    expect(!other.ok && isMemoryGone(other.failure)).toBe(false);
+  }
+  answerWith(401, {});
+  expect(await readMemory('7')).toEqual({ ok: false, failure: { kind: 'login-ended' } });
+  fetchFake.mockRejectedValueOnce(new TypeError('offline'));
+  expect(await readMemory('7')).toEqual({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+test.each([
+  ['the list', readMemories],
+  ['one memory', () => readMemory('7')],
+])('%s is waited for 20 s at most', async (_, read) => {
+  fetchFake.mockImplementationOnce(
+    (_address, options) =>
+      new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(options.signal?.reason));
+      }),
+  );
+  const settled = vi.fn();
+  read().then(settled);
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(settled).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+});

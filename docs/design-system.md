@@ -40,7 +40,7 @@ Fixed by `docs/design.md`, "Look and movement" and "Chat": always dark, near-bla
 | `title` | 28 / 34 | 700 | page titles of later screens, such as settings |
 | `lead` | 23 / 30 | 700 | the empty chat's sentence |
 | `heading` | 19 / 26 | 700 | first and second level headings in a reply; the product name in the drawer and the headings of the panel's views |
-| `body` | 16 / 24 | 400 | messages, controls, status and errors; the chat title and deeper reply headings at 700 |
+| `body` | 16 / 24 | 400 | messages, controls, status and errors; the chat title, deeper reply headings and the headings of the parts of one memory at 700 |
 | `code` | 14 / 20 | 400 | code blocks, commands, what a step was given and gave; inline code is 0.9em |
 | `small` | 13 / 18 | 400 | dates only |
 
@@ -71,7 +71,7 @@ CSS custom properties, `--color-<role>`. Ratios are WCAG 2.x, against the backgr
 2. That work is running: the working line, and the message box's edge.
 3. The keyboard's focus ring, except on the message field, and the same ring around the marked row of the command list.
 
-Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or the open chat's row. On a page at rest with no link in it, the only violet in sight is the word New chat, Back to chat on the memories page, or Back in a view of the chat list's panel.
+Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or the open chat's row. On a page at rest with no link in it, the only violet in sight is the word New chat, Back to chat on the memories page, or Back in a view of the chat list's panel. The memories page also has its text buttons in violet.
 
 **The red point is in two places:** the working line and the app icon. Never on a control, a count, a badge or text, and never at a failure: the line has gone before a reply's failure shows, and a lost connection takes the point away. A later screen does not add a third.
 
@@ -102,7 +102,7 @@ Never on headings, borders at rest, icons, dates, Stop, Deny, quiet buttons or t
 | `instant` | 100 ms linear | hover and pressed colour |
 | `feedback` | 180 ms `cubic-bezier(0.2, 0, 0, 1)` | Send lighting, the message box's edge, a notice growing or closing, a status line, a card, an explanation, an opened step line, a remembered line, the second step of Always allow, a question, the command list or a picture fading in, a row of a chosen file, an entry that is removed |
 | `arrive` | 280 ms `cubic-bezier(0.05, 0.7, 0.1, 1)` | a sent message and the reply's first row |
-| `transition` | 280 ms `cubic-bezier(0.2, 0, 0, 1)` | the drawer in, a chat fading in, the memories page fading in |
+| `transition` | 280 ms `cubic-bezier(0.2, 0, 0, 1)` | the drawer in, a chat fading in, the memories page and a memory fading in |
 | `exit` | 200 ms `cubic-bezier(0.4, 0, 1, 1)` | the drawer out, a message taken back |
 | `word` | 240 ms `cubic-bezier(0.2, 0, 0.4, 1)` | the words one drawing adds to a reply, fading in |
 | `work` | 2000 ms linear, repeating | the working line, the only loop |

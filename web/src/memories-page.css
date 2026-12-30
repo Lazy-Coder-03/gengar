@@ -5,6 +5,11 @@
   animation: memories-page-fade var(--motion-transition);
 }
 
+/* The page cuts off what reaches past it, so the ring is drawn inside. */
+.memories-page:focus-visible {
+  outline-offset: -2px;
+}
+
 @keyframes memories-page-fade {
   from {
     opacity: 0;

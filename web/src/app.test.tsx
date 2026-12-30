@@ -3,6 +3,8 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { createMemoriesApiFake, oneMemory } from './memories-api-fake.ts';
+import type { OneMemory } from './memories-types.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
 import type {
@@ -120,6 +122,7 @@ const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, '
 const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
 let isDesktop = false;
 let api: ReturnType<typeof fakeApi>;
+let memoriesApi: ReturnType<typeof createMemoriesApiFake>;
 let streams: Record<string, ReplyStreamListener>;
 // The latest time that the clock of a test has shown.
 let latestTime = 0;
@@ -138,6 +141,7 @@ beforeEach(() => {
   startAfterEarlierTests();
   isDesktop = false;
   api = fakeApi();
+  memoriesApi = createMemoriesApiFake();
   streams = {};
   markdown.parsed = [];
   localStorage.clear();
@@ -277,7 +281,13 @@ async function openPage(address?: string) {
   const uploads = createUploads({ api, drafts, onLoginEnded: tellUploadLoginEnded });
   const view = render(
     <StrictMode>
-      <App api={api} openReplyStream={openStream} drafts={drafts} uploads={uploads} />
+      <App
+        api={api}
+        memoriesApi={memoriesApi}
+        openReplyStream={openStream}
+        drafts={drafts}
+        uploads={uploads}
+      />
     </StrictMode>,
   );
   await settle();
@@ -9241,6 +9251,11 @@ function backToChat() {
   return screen.getByRole('button', { name: 'Back to chat' });
 }
 
+/** What scrolls under the bar. */
+function memoriesRegion() {
+  return screen.getByRole('group', { name: /^Memor(y|ies)$/ });
+}
+
 test('the memories stand in the place of the chat, and no row is marked as open', async () => {
   await openPage('/chats/1');
   expect(column().getByRole('link', { current: 'page' }).textContent).toContain('Repot the fern');
@@ -9253,13 +9268,13 @@ test('the memories stand in the place of the chat, and no row is marked as open'
   expect(column().queryByRole('link', { current: 'page' })).toBeNull();
 });
 
-test('loading a memories address keeps the focus on the heading, also on a desktop', async () => {
+test('loading a memories address puts the focus on what scrolls, also on a desktop', async () => {
   isDesktop = true;
   localStorage.setItem('gengar.lastChat', '1');
   await openPage('/memories/7');
   expect(document.location.pathname).toBe('/memories/7');
   expect(document.title).toBe('Memory – Gengar');
-  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  expect(document.activeElement).toBe(memoriesRegion());
 });
 
 test('Back to chat opens the chat behind and gives the focus to its messages', async () => {
@@ -9573,7 +9588,7 @@ test('leaving the memories keeps a failure that the always allowed commands hide
   expect(column().getByRole('button', { name: 'Try again' })).toBeDefined();
 });
 
-test('Keep in a question that stays open over the memories gives the focus to the heading', async () => {
+test('Keep in a question that stays open over the memories gives the focus to them', async () => {
   await openPage('/chats/1');
   await askToDelete();
   await goTo('/memories');
@@ -9581,10 +9596,10 @@ test('Keep in a question that stays open over the memories gives the focus to th
   (document.activeElement as HTMLElement).blur();
   await press(question().getByRole('button', { name: 'Keep' }));
   expect(questionDialog()).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  expect(document.activeElement).toBe(memoriesRegion());
 });
 
-test('a chat deleted in a question that Back left open gives the focus to the heading', async () => {
+test('a chat deleted in a question that Back left open gives the focus to the memories', async () => {
   isDesktop = true;
   await openPage('/chats/1');
   await askToDelete();
@@ -9597,7 +9612,7 @@ test('a chat deleted in a question that Back left open gives the focus to the he
   await answer(ok(undefined));
   expect(heard.map(([said]) => said)).toEqual(['Chat deleted']);
   expect(document.location.pathname).toBe('/memories');
-  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+  expect(document.activeElement).toBe(memoriesRegion());
 });
 
 test('an end that waits behind the memories is said with a save that is known later', async () => {
@@ -9642,4 +9657,87 @@ test('Back to chat pressed with the focus ring shows the ring around the message
   await press(backToChat());
   expect(focus.mock.contexts.at(-1)).toBe(messageList());
   expect(focus).toHaveBeenLastCalledWith({ focusVisible: true });
+});
+
+test('a memory shows no name for its chat before the chat list has answered', async () => {
+  memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+  let answerList = (_answer: Answer<ChatSummary[]>) => {};
+  const list = new Promise<Answer<ChatSummary[]>>((resolve) => {
+    answerList = resolve;
+  });
+  api.listChats.mockReturnValue(list);
+  await openPage('/memories/7');
+  const { getByRole } = within(screen.getByRole('main'));
+  expect(getByRole('link', { name: 'The name of this chat is loading' })).toBeDefined();
+  answerList(noConnection);
+  await settle();
+  expect(getByRole('link', { name: 'Chat' })).toBeDefined();
+});
+
+test('the name of a chat goes on loading while the page reloads for a new login', async () => {
+  memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+  api.listChats.mockResolvedValue(loginEnded);
+  await openPage('/memories/7');
+  expect(reload).toHaveBeenCalledOnce();
+  const { getByRole } = within(screen.getByRole('main'));
+  expect(getByRole('link', { name: 'The name of this chat is loading' })).toBeDefined();
+});
+
+test('a memory leads to its newer version, to all memories and to its chat', async () => {
+  const older = oneMemory('7', { state: 'older', newerId: '9' });
+  memoriesApi.readMemory.mockResolvedValue(ok(older));
+  await openPage('/memories/7');
+  const steps = history.length;
+  screen.getByRole('button', { name: 'Show the newer one' }).focus();
+  let answerNewer = (_answer: Answer<OneMemory>) => {};
+  const newer = new Promise<Answer<OneMemory>>((resolve) => {
+    answerNewer = resolve;
+  });
+  memoriesApi.readMemory.mockReturnValue(newer);
+  await press(screen.getByRole('button', { name: 'Show the newer one' }));
+  // Nothing of the older one stays at the address of the newer one.
+  expect(screen.queryByRole('heading', { level: 2, name: /Waters bed/ })).toBeNull();
+  answerNewer(ok(oneMemory('9')));
+  await settle();
+  expect(document.location.pathname).toBe('/memories/9');
+  expect(history.length).toBe(steps + 1);
+  expect(screen.getByRole('heading', { name: 'Waters bed 9 on dry days' })).toBeDefined();
+  expect(document.activeElement).toBe(memoriesRegion());
+
+  screen.getByRole('button', { name: 'All memories' }).focus();
+  await press(screen.getByRole('button', { name: 'All memories' }));
+  expect(document.location.pathname).toBe('/memories');
+  expect(history.length).toBe(steps + 1);
+  expect(document.activeElement).toBe(memoriesRegion());
+
+  memoriesRegion().blur();
+  await goTo('/memories/9');
+  const { getByRole } = within(screen.getByRole('main'));
+  getByRole('link', { name: 'Repot the fern' }).focus();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  await press(getByRole('link', { name: 'Repot the fern' }));
+  expect(focus).toHaveBeenLastCalledWith({ focusVisible: true });
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
+  expect(document.activeElement).toBe(messageList());
+});
+
+test('a login that ended at a memory reloads the page once, and is then told there', async () => {
+  memoriesApi.readMemory.mockResolvedValue(loginEnded);
+  const { unmount } = await openPage('/memories/7');
+  expect(reload).toHaveBeenCalledOnce();
+  expect(loginNotice()).toBeNull();
+  unmount();
+  await openPage('/memories/7');
+  expect(reload).toHaveBeenCalledOnce();
+  expect(loginNotice()).not.toBeNull();
+});
+
+test('the status line says that a memory loads, until its page is left', async () => {
+  memoriesApi.readMemory.mockReturnValue(new Promise(() => {}));
+  await openPage('/memories/7');
+  await waitForButton();
+  expect(statusLine()).toBe('Loading the memory');
+  await goTo('/memories');
+  expect(statusLine()).toBe('');
 });
