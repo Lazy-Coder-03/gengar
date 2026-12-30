@@ -6,6 +6,7 @@ import { createDrafts } from './drafts.ts';
 import {
   allMemories,
   changedMeanwhile,
+  correctedGone,
   correctionRefused,
   createMemoriesApiFake,
   memoryMissing,
@@ -10403,15 +10404,27 @@ describe('a delete answered after leaving', () => {
   });
 });
 
+function correctionField() {
+  return screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'What Gengar should remember' });
+}
+
+/** Opens the field for the memory on show, whose buttons then count a press. */
+async function pressCorrect() {
+  await waitForButton();
+  await press(screen.getByRole('button', { name: 'Correct' }));
+  await waitForButton();
+  return correctionField();
+}
+
+async function typeCorrection(text: string) {
+  fireEvent.change(await pressCorrect(), { target: { value: text } });
+}
+
 /** Saves a correction of the memory on show, and leaves the answer to the test. */
 async function pressSaveCorrection(id = '7', text = 'Waters bed 7 at night') {
   const answer = Promise.withResolvers<Answer<string>>();
   memoriesApi.correctMemory.mockReturnValueOnce(answer.promise);
-  await waitForButton();
-  await press(screen.getByRole('button', { name: 'Correct' }));
-  await waitForButton();
-  const correctionField = screen.getByRole('textbox', { name: 'What Gengar should remember' });
-  fireEvent.change(correctionField, { target: { value: text } });
+  await typeCorrection(text);
   await press(screen.getByRole('button', { name: 'Save correction' }));
   expect(memoriesApi.correctMemory).toHaveBeenLastCalledWith(id, text);
   return (given: Answer<string>) => act(async () => answer.resolve(given));
@@ -10421,6 +10434,8 @@ describe('a corrected memory', () => {
   const oldText = 'Waters bed 7 on dry days';
   const changed = replacedMeanwhile({ id: '12', text: 'Waters bed 7 at dawn', isPinned: false });
   const refused = correctionRefused('secret', 'Not saved: the text holds a password.');
+  const NOT_CORRECTED = `Not corrected: “${oldText}”.`;
+  const NOT_KNOWN = `Not known whether this was corrected: “${oldText}”.`;
 
   test('leads back to the list as it was left, with its new text', async () => {
     await openFromList();
@@ -10452,8 +10467,8 @@ describe('a corrected memory', () => {
 
   test.each([
     ['it is saved', ok('12'), 'The memory you left was corrected.', /at night/],
-    ['it was changed', changed, 'The memory you left was not corrected.', /at dawn/],
-    ['it is refused', refused, 'The memory you left was not corrected.', /on dry days/],
+    ['it was changed', changed, 'Not corrected: “Waters bed 7 at dawn”.', /at dawn/],
+    ['it is refused', refused, NOT_CORRECTED, /on dry days/],
     ['the login ended', loginEnded, 'Your login has ended.', /on dry days/],
   ])('answered after leaving is said once over the list: %s', async (_, given, words, name) => {
     await openFromList();
@@ -10515,16 +10530,558 @@ describe('a corrected memory', () => {
     expect(memoryLink(/‹3 beds/)).toBeDefined();
   });
 
-  test('answered on its page that was opened anew is read there again', async () => {
+  test.each([
+    ['it is saved', ok('12'), 'The memory you left was corrected.'],
+    ['it is refused', refused, NOT_CORRECTED],
+    ['nothing is known', noConnection, NOT_KNOWN],
+  ])('answered after leaving is named over another memory: %s', async (_, given, words) => {
     await openFromList();
     const answer = await pressSaveCorrection();
     await goBack();
+    await waitForButton();
+    await press(memoryLink(/bed 8/));
+    memoriesApi.readMemory.mockResolvedValue(noConnection);
+    const heard = followStatusLine();
+    await answer(given);
+    await wait(400);
+    expect(heard.map(([said]) => said)).toEqual([words]);
+    expect(document.location.pathname).toBe('/memories/8');
+  });
+
+  test.each([
+    ['saved', ok('12'), 'The memory you left was corrected.'],
+    ['not known', noConnection, NOT_KNOWN],
+  ])(
+    'answered on its page that was opened anew is read there again: %s',
+    async (_, given, words) => {
+      await openFromList();
+      const answer = await pressSaveCorrection();
+      await goBack();
+      await follow(() => history.forward());
+      const older = oneMemory('7', { state: 'older', newerId: '12' });
+      memoriesApi.readMemory.mockResolvedValue(ok(older));
+      // The read after a lost answer is lost as well.
+      if (given === noConnection) memoriesApi.readMemory.mockResolvedValueOnce(noConnection);
+      await answer(given);
+      expect(statusLine()).toBe(words);
+      expect(screen.getByRole('button', { name: 'Show the newer one' })).toBeDefined();
+    },
+  );
+
+  test('answered in a chat is named there, and what was typed is kept', async () => {
+    await openPage('/chats/1');
+    memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+    await goTo('/memories/7');
+    const answer = await pressSaveCorrection();
+    await goBack();
+    await answer(refused);
+    expect(statusLine()).toBe(NOT_CORRECTED);
     await follow(() => history.forward());
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(memoriesRegion().textContent).toContain(oldText);
+    expect((await pressCorrect()).value).toBe('Waters bed 7 at night');
+  });
+
+  test('whose end is not known is read before it can be corrected again', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    memoriesApi.readMemory.mockResolvedValue(noConnection);
+    await answer(noConnection);
+    expect(screen.getByRole('alert').textContent).toBe('Whether it was saved is not known.');
+    await goBack();
+    holdMemoryReads();
+    await follow(() => history.forward());
+    expect(screen.getByRole('heading', { name: oldText })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Correct' })).toBeNull();
+  });
+});
+
+describe('a text typed for a memory', () => {
+  const oldText = 'Waters bed 7 on dry days';
+  const typed = 'Waters bed 7 at night';
+  const atDawn = 'Waters bed 7 at dawn';
+  const refused = correctionRefused('secret', 'Not saved: the text holds a password.');
+  const NOT_CORRECTED = `Not corrected: “${oldText}”.`;
+  const NOT_KNOWN = `Not known whether this was corrected: “${oldText}”.`;
+
+  /** The server once version 12 with this text has taken the place of version 7. */
+  function serverHasNewer(text: string) {
     const older = oneMemory('7', { state: 'older', newerId: '12' });
-    memoriesApi.readMemory.mockResolvedValue(ok(older));
+    const newer = oneMemory('12', { placeId: '7', text, olderVersions: 1 });
+    memoriesApi.readMemory.mockImplementation(async (id) => ok(id === '7' ? older : newer));
+  }
+
+  async function backAndForward() {
+    await goBack();
+    await follow(() => history.forward());
+  }
+
+  function canSave() {
+    const save = screen.getByRole('button', { name: 'Save correction' });
+    return save.getAttribute('aria-disabled') === 'false';
+  }
+
+  function wordsInSight() {
+    // The notice stays at the top of what scrolls.
+    const words = '.all-memories > .all-memories-notice > .all-memories-muted.memory-deleted-words';
+    return document.querySelector(words)?.textContent;
+  }
+
+  test('what was typed is kept over Back and Forward', async () => {
+    await openFromList();
+    await typeCorrection(typed);
+    await backAndForward();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByRole('heading', { name: oldText })).toBeDefined();
+    const field = await pressCorrect();
+    expect(field.value).toBe(typed);
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(typed.length);
+    expect(screen.getByText('21 of 300')).toBeDefined();
+    expect(screen.getByRole('alert').textContent).toBe('');
+    expect(canSave()).toBe(true);
+    expect(memoriesApi.correctMemory).not.toHaveBeenCalled();
+  });
+
+  test('what was typed is kept over All memories, and stays with its memory', async () => {
+    await openFromList();
+    await typeCorrection(typed);
+    await follow(() => fireEvent.click(allMemoriesButton()));
+    await waitForButton();
+    await press(memoryLink(/bed 8/));
+    expect((await pressCorrect()).value).toBe('Waters bed 8 on dry days');
+    await goBack();
+    await waitForButton();
+    await press(memoryLink(/bed 7/));
+    expect((await pressCorrect()).value).toBe(typed);
+  });
+
+  test('what was typed is kept over Back to chat', async () => {
+    await openFromList();
+    await typeCorrection(typed);
+    await press(backToChat());
+    await goBack();
+    expect((await pressCorrect()).value).toBe(typed);
+  });
+
+  test.each([
+    ['refused', refused],
+    ['not known', noConnection],
+  ])(
+    'what was typed is kept after a save that failed once the page was left: %s',
+    async (_, given) => {
+      await openFromList();
+      const answer = await pressSaveCorrection();
+      await goBack();
+      if (given === noConnection) memoriesApi.readMemory.mockResolvedValueOnce(noConnection);
+      await answer(given);
+      await waitForButton();
+      await press(memoryLink(/bed 7/));
+      expect((await pressCorrect()).value).toBe(typed);
+      expect(memoriesApi.correctMemory).toHaveBeenCalledOnce();
+    },
+  );
+
+  test.each(['Cancel', 'Escape'])('%s drops what was kept', async (way) => {
+    await openFromList();
+    await typeCorrection(typed);
+    await backAndForward();
+    const field = await pressCorrect();
+    if (way === 'Escape') fireEvent.keyDown(field, { key: 'Escape' });
+    else await press(screen.getByRole('button', { name: 'Cancel' }));
+    await backAndForward();
+    expect((await pressCorrect()).value).toBe(oldText);
+  });
+
+  test.each(['on its page', 'after leaving', 'on its page opened anew'])(
+    'a saved correction drops what was kept: %s',
+    async (where) => {
+      await openFromList();
+      const answer = await pressSaveCorrection('7', 'Waters <3 beds');
+      if (where !== 'on its page') await goBack();
+      if (where === 'on its page opened anew') {
+        await follow(() => history.forward());
+        await pressCorrect();
+      }
+      serverHasNewer('Waters ‹3 beds');
+      await answer(ok('12'));
+      if (where === 'after leaving') await follow(() => history.forward());
+      if (where !== 'on its page') {
+        expect(screen.queryByRole('textbox')).toBeNull();
+        await press(screen.getByRole('button', { name: 'Show the newer one' }));
+      }
+      expect(document.location.pathname).toBe('/memories/12');
+      expect((await pressCorrect()).value).toBe('Waters ‹3 beds');
+      expect(screen.getByRole('alert').textContent).toBe('');
+    },
+  );
+
+  test.each(['on its page', 'elsewhere', 'before its correction'])(
+    'a deleted memory drops what was kept: %s',
+    async (where) => {
+      await openFromList();
+      if (where === 'before its correction') {
+        const answer = await pressSaveCorrection();
+        await goBack();
+        await answer(correctedGone);
+      } else {
+        await typeCorrection(typed);
+        if (where === 'elsewhere') memoriesApi.readMemory.mockResolvedValue(memoryMissing);
+        await backAndForward();
+        if (where === 'on its page') {
+          const answer = await pressDelete();
+          await follow(() => answer(ok(undefined)));
+        } else {
+          expect(screen.getByRole('alert').textContent).toContain('This memory is gone.');
+          await goBack();
+        }
+      }
+      // An undo elsewhere can have brought it back.
+      memoriesApi.readMemory.mockImplementation(async (id) => ok(oneMemory(id)));
+      await wait(450);
+      await press(column().getByRole('link', { name: 'Memories' }));
+      await waitForButton();
+      await press(memoryLink(/bed 7/));
+      expect((await pressCorrect()).value).toBe(oldText);
+    },
+    10_000, // the pauses before a press counts add up
+  );
+
+  test('what was typed is in no storage and not in the address', async () => {
+    await openFromList();
+    const expectNowhere = () => {
+      const state = JSON.stringify([history.state, { ...sessionStorage }, { ...localStorage }]);
+      expect(`${state} ${document.location.href} ${document.title}`).not.toMatch(/orchid|%20key/);
+    };
+    await typeCorrection('orchid key');
+    expectNowhere();
+    await backAndForward();
+    expectNowhere();
+    await follow(() => fireEvent.click(allMemoriesButton()));
+    expectNowhere();
+    await waitForButton();
+    await press(memoryLink(/bed 7/));
+    const answer = await pressSaveCorrection('7', 'orchid key too');
+    await press(backToChat());
+    expectNowhere();
+    await answer(refused);
+    expectNowhere();
+    await goBack();
+    cleanup();
+    await openPage();
+    expect((await pressCorrect()).value).toBe(oldText);
+  });
+
+  test.each(['a late refusal', 'the list'])(
+    'a kept text over a newer version opens with what the memory now says: %s',
+    async (what) => {
+      await openFromList();
+      const newerRow = memoryRow('12', { placeId: '7', text: atDawn });
+      if (what === 'the list') {
+        await typeCorrection(typed);
+        memoriesApi.readMemories.mockResolvedValue(allMemories([newerRow]));
+        await goBack();
+      } else {
+        const answer = await pressSaveCorrection();
+        await goBack();
+        memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+        await answer(replacedMeanwhile({ id: '12', text: atDawn, isPinned: false }));
+      }
+      memoriesApi.correctMemory.mockClear();
+      serverHasNewer(atDawn);
+      // Its row leads there without a look at the older version, once the rows stand still.
+      await wait(800);
+      await press(memoryLink(/at dawn/));
+      expect(screen.getByRole('heading', { name: atDawn })).toBeDefined();
+      expect((await pressCorrect()).value).toBe(typed);
+      const sentence = screen.getByRole('alert');
+      expect(sentence.textContent).toBe(
+        `Not saved: this memory was changed since you opened it. It now says “${atDawn}”. Save correction puts your text in its place.`,
+      );
+      expect(document.activeElement).toBe(sentence);
+      // It stays so over another look.
+      await backAndForward();
+      expect((await pressCorrect()).value).toBe(typed);
+      expect(document.activeElement).toBe(screen.getByRole('alert'));
+      await press(screen.getByRole('button', { name: 'Save correction' }));
+      expect(memoriesApi.correctMemory).toHaveBeenCalledExactlyOnceWith('12', typed);
+    },
+  );
+
+  test.each(['a late refusal', 'a read'])(
+    'a kept text that the newer version already says is dropped: %s',
+    async (what) => {
+      await openFromList();
+      if (what === 'a read') {
+        await typeCorrection(typed);
+        await goBack();
+      } else {
+        const answer = await pressSaveCorrection();
+        await goBack();
+        await answer(replacedMeanwhile({ id: '12', text: typed, isPinned: false }));
+      }
+      serverHasNewer(typed);
+      await follow(() => history.forward());
+      await press(screen.getByRole('button', { name: 'Show the newer one' }));
+      expect((await pressCorrect()).value).toBe(typed);
+      expect(screen.getByRole('alert').textContent).toBe('');
+      expect(canSave()).toBe(false);
+    },
+  );
+
+  test('a read of the older version that comes after a late corrected is read anew', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    // Of more memories than the list holds this one is left out, as after a search for it.
+    memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('9')], 3000));
+    await goBack();
+    const read = Promise.withResolvers<Answer<OneMemory>>();
+    memoriesApi.readMemory.mockReturnValue(read.promise);
+    await follow(() => history.forward());
+    serverHasNewer(typed);
     await answer(ok('12'));
-    expect(statusLine()).toBe('The memory you left was corrected.');
+    await act(async () => read.resolve(ok(oneMemory('7'))));
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Correct' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Show the newer one' })).toBeDefined();
+  });
+
+  /** Leaves while a correction is sent, and opens its page and its field again. */
+  async function returnWhileSaving() {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await backAndForward();
+    await pressCorrect();
+    return answer;
+  }
+
+  const failedWords = 'Not saved. Press Save correction to try again.';
+  test.each([
+    ['refused', refused, 'Not saved: the text holds a password.'],
+    ['lost', noConnection, failedWords],
+    ['changed', replacedMeanwhile({ id: '12', text: atDawn, isPinned: false }), atDawn],
+  ])('a field opened again while it is saved waits for the answer: %s', async (_, given, words) => {
+    const answer = await returnWhileSaving();
+    const field = correctionField();
+    expect(field.value).toBe(typed);
+    expect(field.readOnly).toBe(true);
+    expect(memoriesRegion().textContent).not.toContain('Not saved yet');
+    await wait(1100);
+    expect(screen.getByRole('button', { name: 'Saving' })).toBeDefined();
+    await press(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.keyDown(field, { key: 'Escape' });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(correctionField().value).toBe(typed);
+    const heard = followStatusLine();
+    // The page is not read anew under the field, which would close it.
+    if (words === atDawn) serverHasNewer(atDawn);
+    await answer(given);
+    expect(screen.getByRole('alert').textContent).toContain(words);
+    expect(correctionField().readOnly).toBe(false);
+    await wait(400);
+    // The field tells it, so nothing else does, also not over the list.
+    expect(heard).toEqual([]);
+    expect(memoriesApi.correctMemory).toHaveBeenCalledOnce();
+    await press(screen.getByRole('button', { name: 'Save correction' }));
+    const id = words === atDawn ? '12' : '7';
+    expect(memoriesApi.correctMemory).toHaveBeenLastCalledWith(id, typed);
+    await goBack();
+    expect(wordsInSight()).toBeUndefined();
+  });
+
+  test('a lost text of an earlier look keeps the next one from being told as saved', async () => {
+    const answer = await returnWhileSaving();
+    await answer(noConnection);
+    fireEvent.change(correctionField(), { target: { value: 'Waters no bed' } });
+    const corrected = { what: 'corrected', at: '2026-03-01T08:00:00.000Z', before: [oldText] };
+    const older = oneMemory('7', { state: 'older', newerId: '12' });
+    const history = [corrected, ...older.history] as OneMemory['history'];
+    memoriesApi.readMemory.mockResolvedValue(ok({ ...older, history }));
+    memoriesApi.correctMemory.mockResolvedValueOnce(noConnection);
+    await waitForButton();
+    await press(screen.getByRole('button', { name: 'Save correction' }));
+    expect(screen.getByRole('alert').textContent).toBe('Whether it was saved is not known.');
+    expect(correctionField().value).toBe('Waters no bed');
+  });
+
+  test('a newer version opened while the older one is saved is told when that fails', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    memoriesApi.readMemories.mockResolvedValue(
+      allMemories([memoryRow('12', { placeId: '7', text: atDawn })]),
+    );
+    serverHasNewer(atDawn);
+    await goBack();
+    await waitForButton();
+    await press(memoryLink(/at dawn/));
+    expect((await pressCorrect()).readOnly).toBe(true);
+    expect(screen.getByRole('alert').textContent).toBe('');
+    await answer(noConnection);
+    expect(screen.getByRole('alert').textContent).toContain(`It now says “${atDawn}”.`);
+    expect(correctionField().value).toBe(typed);
+    memoriesApi.readMemory.mockClear();
+    await waitForButton();
+    await press(screen.getByRole('button', { name: 'Cancel' }));
+    expect(memoriesApi.readMemory).toHaveBeenCalledWith('12');
+  });
+
+  test('a field that waits stays over a newer version until the answer', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    const read = Promise.withResolvers<Answer<OneMemory>>();
+    memoriesApi.readMemory.mockReturnValue(read.promise);
+    await follow(() => history.forward());
+    await pressCorrect();
+    const older = oneMemory('7', { state: 'older', newerId: '12' });
+    await act(async () => read.resolve(ok(older)));
+    expect(correctionField().readOnly).toBe(true);
+    memoriesApi.readMemory.mockResolvedValue(noConnection);
+    await answer(ok('12'));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(memoriesRegion().textContent).toContain('This memory did not load.');
+  });
+
+  test('a late corrected leaves another text that was typed meanwhile', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    memoriesApi.readMemories.mockResolvedValue(
+      allMemories([memoryRow('12', { placeId: '7', text: typed })]),
+    );
+    serverHasNewer(typed);
+    await goBack();
+    await waitForButton();
+    await press(memoryLink(/at night/));
+    await typeCorrection('Waters no bed');
+    await answer(ok('12'));
+    await backAndForward();
+    expect((await pressCorrect()).value).toBe('Waters no bed');
+  });
+
+  test('a failure of one memory is told while the field of another one waits', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    await waitForButton();
+    await press(memoryLink(/bed 8/));
+    await pressSaveCorrection('8', 'Waters no bed');
+    await backAndForward();
+    await pressCorrect();
+    await answer(refused);
+    expect(statusLine()).toBe(NOT_CORRECTED);
+  });
+
+  test.each([
+    ['refused', refused, NOT_CORRECTED],
+    ['not known', noConnection, NOT_KNOWN],
+  ])(
+    'a correction that failed after All memories stands over the list: %s',
+    async (_, given, words) => {
+      await openFromList();
+      const answer = await pressSaveCorrection();
+      memoriesApi.readMemory.mockResolvedValue(noConnection);
+      await follow(() => fireEvent.click(allMemoriesButton()));
+      await waitForButton();
+      const heard = followStatusLine();
+      await answer(given);
+      expect(wordsInSight()).toBe(words);
+      // The line has moved the rows.
+      await press(memoryLink(/bed 8/));
+      expect(document.location.pathname).toBe('/memories/list');
+      await wait(400);
+      expect(heard.map(([said]) => said)).toEqual([words]);
+    },
+  );
+
+  test('the words over the list and a read that failed stand in one notice', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    memoriesApi.readMemories.mockResolvedValue(noConnection);
+    await lookAtPage();
+    const button = () => screen.getByRole('button', { name: 'Try again' });
+    button().focus();
+    await answer(refused);
+    expect(wordsInSight()).toBe(NOT_CORRECTED);
+    expect(document.querySelectorAll('.all-memories > .all-memories-notice')).toHaveLength(1);
+    expect(button().closest('.all-memories > .all-memories-notice')?.textContent).toContain(
+      NOT_CORRECTED,
+    );
+    // Its button came anew, and the page keys still scroll.
+    expect(document.activeElement).toBe(memoriesRegion());
+  });
+
+  test('a correction that failed over another memory stands over the list when it is opened', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    await waitForButton();
+    await press(memoryLink(/bed 8/));
+    await answer(refused);
+    expect(memoriesRegion().textContent).not.toContain(NOT_CORRECTED);
+    await goBack();
+    expect(wordsInSight()).toBe(NOT_CORRECTED);
+  });
+
+  test('the words wait for the list also while another memory is corrected', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    await waitForButton();
+    await press(memoryLink(/bed 8/));
+    await answer(refused);
+    await (await pressSaveCorrection('8', 'Waters no bed'))(ok('13'));
+    expect(document.location.pathname).toBe('/memories/13');
+    await goBack();
+    expect(wordsInSight()).toBe(NOT_CORRECTED);
+  });
+
+  test('a correction that failed after Back to chat stands over the list when it is opened', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await press(backToChat());
+    const heard = followStatusLine();
+    await answer(refused);
+    await wait(400);
+    expect(heard.map(([said]) => said)).toEqual([NOT_CORRECTED]);
+    await press(column().getByRole('link', { name: 'Memories' }));
+    expect(wordsInSight()).toBe(NOT_CORRECTED);
+    // They go when the memories are left.
+    await press(backToChat());
+    await goBack();
+    expect(wordsInSight()).toBeUndefined();
+  });
+
+  test.each(['the list', 'the chat'])(
+    'the words over the list go when a memory is opened: from %s',
+    async (place) => {
+      await openFromList();
+      const answer = await pressSaveCorrection();
+      if (place === 'the list') await goBack();
+      else await press(backToChat());
+      await answer(refused);
+      if (place === 'the list') {
+        expect(wordsInSight()).toBe(NOT_CORRECTED);
+        await waitForButton();
+        await press(memoryLink(/bed 8/));
+      }
+      await goBack();
+      if (place === 'the chat') await goBack();
+      expect(document.location.pathname).toBe('/memories/list');
+      expect(wordsInSight()).toBeUndefined();
+    },
+  );
+
+  test.each([
+    ['a late corrected', ok('12')],
+    ['a late ended login', loginEnded],
+  ])('%s shows no line', async (_, given) => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    await answer(given);
+    expect(statusLine()).not.toBe('');
+    expect(wordsInSight()).toBeUndefined();
   });
 });
 

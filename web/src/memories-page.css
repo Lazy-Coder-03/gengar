@@ -65,6 +65,77 @@
   }
 }
 
+/* No more than its words need, since it stands there until a memory is opened. */
+.all-memories > .all-memories-words {
+  padding-block: var(--space-8);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.all-memories-words > .memory-deleted-words {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-4);
+}
+
+/* The text takes what is left of the line, or the next one where that is too little. */
+.all-memories-named {
+  display: flex;
+  flex: 1 1 6rem;
+  min-width: 0;
+  max-width: max-content;
+}
+
+.all-memories-named > .memory-text {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.all-memories-words > .all-memories-notice {
+  margin-top: var(--space-8);
+}
+
+/* The words alone are three lines from 18rem of width, and five at most below that. */
+@container memories (min-height: 14rem) {
+  .all-memories > .all-memories-words {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  .all-memories
+    > .all-memories-notice.all-memories-words
+    ~ *
+    :is(.memory-list-link, button, input) {
+    scroll-margin-top: calc(4.5rem + var(--space-24));
+  }
+}
+
+@container memories (min-height: 14rem) and (max-width: 17.99rem) {
+  .all-memories
+    > .all-memories-notice.all-memories-words
+    ~ *
+    :is(.memory-list-link, button, input) {
+    scroll-margin-top: calc(7.5rem + var(--space-24));
+  }
+}
+
+/* With a failed read in it, it takes more, and scrolls away where that is over a third. */
+@container memories (min-width: 18rem) and (min-height: 31rem) {
+  .all-memories
+    > .all-memories-notice.all-memories-words:has(> .all-memories-notice)
+    ~ *
+    :is(.memory-list-link, button, input) {
+    scroll-margin-top: calc(9rem + max(44px, 1.5rem) + var(--space-48));
+  }
+}
+
+@container memories (max-width: 17.99rem) or (max-height: 30.99rem) {
+  .all-memories > .all-memories-words:has(> .all-memories-notice) {
+    position: static;
+  }
+}
+
 /* The grey rows and a failure start where the text does. */
 .all-memories .chat-list-skeleton-row,
 .all-memories .chat-list-failure {

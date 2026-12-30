@@ -18,8 +18,11 @@ import type { HistoryEntry, MemoriesApi, OneMemory as Memory } from './memories-
 import {
   type Correction,
   type CorrectionProblem,
+  type KeptText,
+  type KeptTexts,
   MemoryCorrection,
   showFromStart,
+  takeKeptText,
 } from './memory-correction.tsx';
 import { type DeleteProblem, MemoryDeleteQuestion } from './memory-delete-question.tsx';
 import {
@@ -63,6 +66,8 @@ export type OpenMemory = {
    */
   forget(memoryId: string): void;
   isAt(memoryId: string): boolean;
+  /** Whether its field waits for a correction of the memory at this place, sent at an earlier look. */
+  waitsForCorrection(placeId: string): boolean;
 };
 
 type LoadingProps = StatusLineWords & { words: string };
@@ -292,7 +297,7 @@ function History({ history, historyCount }: Pick<Memory, 'history' | 'historyCou
 type OneMemoryProps = StatusLineWords & {
   // Another memory gets a key of its own, so that nothing of this one is left.
   memoryId: string;
-  visits: { openMemory?: OpenMemory };
+  visits: { openMemory?: OpenMemory; keptTexts: KeptTexts };
   api: MemoriesApi;
   pinning: Pinning;
   // What its row in the list says, which stands there until the memory is read.
@@ -334,6 +339,7 @@ export function OneMemory(props: OneMemoryProps) {
   const textRef = useRef<HTMLHeadingElement>(null);
   const correctRef = useRef<HTMLButtonElement>(null);
   const [memoryInField, setMemoryInField] = useState<Memory>(); // while its text is corrected
+  const [keptText, setKeptText] = useState<KeptText>(); // that the field has opened with
   const [isFadingIn, setIsFadingIn] = useState(isCorrected); // the text, until the field opens
   const isCorrectionSentRef = useRef(false); // since the field opened
   const [askedMemory, setAskedMemory] = useState<ShownMemory>();
@@ -353,10 +359,20 @@ export function OneMemory(props: OneMemoryProps) {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each read is told of once
   useEffect(() => {
-    if (read.status === 'loaded') props.onRead(read.memory);
+    if (read.status === 'loaded') {
+      props.onRead(read.memory);
+      // What was typed is kept for the newer version. An answer still to come tells more.
+      const isReplaced = read.memory.state === 'older' && read.memory.newerId !== null;
+      const kept = visits.keptTexts.get(memoryInField?.placeId ?? '');
+      if (isReplaced && !kept?.underWay) setMemoryInField(undefined);
+    }
     if (read.status === 'gone') props.onGone();
     takeLostFocus();
   }, [read]);
+
+  // A read can close the field, and the focus goes with it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: looked at once as the field goes
+  useEffect(takeLostFocus, [memoryInField]);
 
   useEffect(() => {
     visits.openMemory = {
@@ -371,6 +387,8 @@ export function OneMemory(props: OneMemoryProps) {
         retry();
       },
       isAt: (id) => memoryId === id || memory?.id === id,
+      waitsForCorrection: (placeId) =>
+        memoryInField?.placeId === placeId && keptText?.underWay !== undefined,
     };
     return () => {
       visits.openMemory = undefined;
@@ -406,13 +424,42 @@ export function OneMemory(props: OneMemoryProps) {
 
   function correct(shown: ShownMemory) {
     say('');
-    isCorrectionSentRef.current = false;
     setIsFadingIn(false);
     // Without a strength its pin was just removed, and the new version is read anew.
-    setMemoryInField({ ...shown, strength: shown.strength ?? 0 });
+    const inField = { ...shown, strength: shown.strength ?? 0 };
+    const kept = takeKeptText(visits.keptTexts, inField);
+    isCorrectionSentRef.current = kept?.underWay !== undefined;
+    // Once it is saved, the page is read anew.
+    void kept?.underWay?.then((problem) => {
+      if (!problem) setMemoryInField(undefined);
+    });
+    setKeptText(kept);
+    setMemoryInField(inField);
   }
 
-  function closeField() {
+  function keepTyped(shown: Memory, text: string, currentText: string) {
+    if (text.trim() === currentText) visits.keptTexts.delete(shown.placeId);
+    else keepText(shown, text);
+  }
+
+  function keepText({ id, placeId }: Memory, text: string): KeptText {
+    // The first version stays, so that the sentence about a change comes again at the next look.
+    const kept = { versionId: id, ...visits.keptTexts.get(placeId), text };
+    visits.keptTexts.set(placeId, kept);
+    return kept;
+  }
+
+  async function sendCorrection(shown: Memory, correction: Correction) {
+    isCorrectionSentRef.current = true;
+    const kept = keepText(shown, correction.text);
+    kept.underWay = props.onCorrect(shown, correction);
+    const problem = await kept.underWay;
+    kept.underWay = undefined;
+    return problem;
+  }
+
+  function closeField(shown: Memory) {
+    visits.keptTexts.delete(shown.placeId);
     const showedRing = document.activeElement?.matches(':focus-visible') === true;
     flushSync(() => setMemoryInField(undefined));
     // Correct and the pin come in the place of the buttons of the field.
@@ -482,12 +529,11 @@ export function OneMemory(props: OneMemoryProps) {
         {memoryInField && (
           <MemoryCorrection
             memory={memoryInField}
+            keptText={keptText}
             isGone={read.status === 'gone'}
-            onSave={(correction) => {
-              isCorrectionSentRef.current = true;
-              return props.onCorrect(memoryInField, correction);
-            }}
-            onCancel={closeField}
+            onType={(typed, currentText) => keepTyped(memoryInField, typed, currentText)}
+            onSave={(correction) => sendCorrection(memoryInField, correction)}
+            onCancel={() => closeField(memoryInField)}
             onOpenAll={props.onOpenAll}
           />
         )}

@@ -58,6 +58,21 @@
   flex: 1 1 10rem;
 }
 
+/* The words that can take their place, unseen, so that the buttons stand still as they do. */
+.memory-correction-hint > [data-other] {
+  display: grid;
+}
+
+.memory-correction-hint > [data-other] > span,
+.memory-correction-hint > [data-other]::after {
+  grid-area: 1 / 1;
+}
+
+.memory-correction-hint > [data-other]::after {
+  visibility: hidden;
+  content: attr(data-other);
+}
+
 .memory-correction-hint > .memory-correction-count {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
