@@ -15,6 +15,7 @@ import {
   ChatMemoriesChangedError,
   ChatMemoriesUnconfirmedError,
 } from './memory-delete.ts';
+import type { MemoryExport } from './memory-export.ts';
 import type { OwnerChanges } from './memory-owner.ts';
 import type { MemoryReads } from './memory-reads.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
@@ -141,6 +142,15 @@ const memorySearchSchema = {
 
 const NOT_A_MEMORY_SEARCH = 'A search must be { query }: a text of 1 to 300 characters';
 
+const memoryExportSchema = {
+  type: 'object',
+  required: ['withReplaced'],
+  additionalProperties: false,
+  properties: { withReplaced: { type: 'boolean' } },
+};
+
+const NOT_A_MEMORY_EXPORT = 'An export must be { withReplaced }: true or false';
+
 const messageFileSchema = {
   type: 'object',
   required: ['id', 'name'],
@@ -233,6 +243,7 @@ export function addChatRoutes(
     memories,
     memoryReads,
     ownerChanges,
+    memoryExport,
     wakeMeaningModel,
     lastBackupPath,
   }: {
@@ -269,6 +280,8 @@ export function addChatRoutes(
     memoryReads?: MemoryReads;
     /** Without it the routes that delete and correct a memory do not exist. */
     ownerChanges?: OwnerChanges;
+    /** Without it the route that exports the memories does not exist. */
+    memoryExport?: MemoryExport;
     /** Called when the page is looked at, because the model takes seconds to start. */
     wakeMeaningModel?: () => void;
     /** The file with the time of the last good backup. Without it none is expected. */
@@ -372,6 +385,7 @@ export function addChatRoutes(
     if (memories) routes.register(async (group) => addMemoryRoutes(group, memories));
     if (memoryReads) routes.register(async (group) => addMemoryReadRoutes(group, memoryReads));
     if (ownerChanges) routes.register(async (group) => addOwnerRoutes(group, ownerChanges));
+    if (memoryExport) routes.register(async (group) => addExportRoute(group, memoryExport));
 
     routes.post<WithId>(
       '/api/chats/:id/archive',
@@ -699,6 +713,34 @@ function addOwnerRoutes(routes: FastifyInstance, ownerChanges: OwnerChanges) {
   );
 }
 
+function addExportRoute(routes: FastifyInstance, memoryExport: MemoryExport) {
+  routes.setErrorHandler(sendExportError);
+
+  // A post, because it takes the server seconds, which no link of another page may start.
+  routes.post<{ Body: { withReplaced: boolean } }>(
+    '/api/memories/export',
+    { schema: { body: memoryExportSchema } },
+    async (request, reply) => {
+      const pageLeft = new AbortController();
+      reply.raw.once('close', () => pageLeft.abort());
+
+      // The connection can have closed before this began to listen.
+      if (reply.raw.destroyed) pageLeft.abort();
+
+      const { withReplaced } = request.body;
+      const made = await memoryExport.make(withReplaced, new Date(), pageLeft.signal);
+      if ('refused' in made) {
+        const { refused, sentence } = made;
+        return reply.code(refused === 'too_much' ? 413 : 503).send({ error: sentence, refused });
+      }
+      return reply
+        .header('content-type', 'application/zip')
+        .header('content-disposition', `attachment; filename="${made.name}"`)
+        .send(made.zip);
+    },
+  );
+}
+
 function sendRefusal({ refused, sentence }: Refusal, reply: FastifyReply) {
   if (refused === 'unknown_memory') return reply.code(404).send({ error: sentence });
   return reply.code(409).send({ error: sentence, refused });
@@ -779,6 +821,15 @@ function sendReadError(error: FastifyError, request: FastifyRequest, reply: Fast
     return reply.code(503).send({ error: 'The memories could not be read in time' });
   }
   return sendError(error, request, reply);
+}
+
+function sendExportError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext === 'body') {
+    return reply.code(400).send({ error: NOT_A_MEMORY_EXPORT });
+  }
+  // The page closed the connection, so nobody reads this answer and nothing has failed.
+  if (error.name === 'AbortError') return reply.code(503).send({ error: 'The export was ended' });
+  return sendReadError(error, request, reply);
 }
 
 function sendFileError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {

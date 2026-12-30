@@ -285,7 +285,7 @@ Every answer for the page and its files carries three headers:
 
 ## Routes
 
-Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. Every request but a `GET` needs the page's own `Origin` header, also one that changes nothing, such as a search. Every answer of these routes has `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, errors and the event stream included. An address or method not listed here gets a plain 404 without them.
+Bodies are JSON, except the bytes of a [file](#files) and the zip of an [export](#exporting-the-memories). Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. Every request but a `GET` needs the page's own `Origin` header, also one that changes nothing, such as a search. Every answer of these routes has `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, errors and the event stream included. Apart from `GET /healthz`, which answers 200 `{ "ok": true }`, and the addresses of the [page](#page), an address or method not listed here gets a plain 404 without them.
 
 | Route | Answer |
 |---|---|
@@ -315,6 +315,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `GET /api/memories/:id` | 200 with [one memory](#all-memories-and-one-memory), current or older, its source chats and its history |
 | `DELETE /api/memories/:id` | takes `{ olderVersions }`; 204 once the memory is [deleted](#deleting-a-memory) with its history |
 | `POST /api/memories/search` | takes `{ query }`; 200 `{ memories }`, at most 20 [current memories](#all-memories-and-one-memory) that are closest to the query, the best first |
+| `POST /api/memories/export` | takes `{ withReplaced }`; 200 and a zip with all current memories as Markdown files; see [Exporting the memories](#exporting-the-memories) |
 | `POST /api/memories/:id/undo` | takes `{ saveId }`; 204 once that save of the memory is [taken back](#memories) |
 | `PUT /api/memories/:id/text` | takes `{ text }`; 200 `{ id }` of the new version once the memory is [corrected](#correcting-a-memory) |
 | `PUT /api/memories/:id/pin` | takes `{ isPinned }`; 204 once the memory is [pinned or not](#memories) |
@@ -781,6 +782,47 @@ curl -X PUT -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
 | 409 | `Not saved: another memory already says this.` |
 | 409 | `Not saved: this memory was changed since it was read.` |
 
+#### Exporting the memories
+
+`POST /api/memories/export` with `{ "withReplaced": false }` answers 200 with a zip of all current memories, to read and to keep. It is a copy: nothing is ever read back from it. It is a `POST` though it changes nothing, so that the page's `Origin` is needed and no link of another page can start it.
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/zip` |
+| `Content-Disposition` | `attachment; filename="gengar-memories-2026-12-30.zip"`, with the day in India |
+| `Cache-Control` | `no-store` |
+| `X-Content-Type-Options` | `nosniff` |
+
+The zip has `index.md`, with the day it was made and each topic with its number of memories, a file for each topic, and `no-topic.md` for memories without one. A memory with several topics stands whole in the file of each. In a file the strongest memories come first, then the newest, then the highest id. Each has its text, its strength as a word, its kind, when it was learned and last used, the end day of a plan or a project, whether it is pinned, and the chats it comes from, the newest first. A chat stands there by its title, or as `Chat <id>` without one, with its address. That address begins with `GENGAR_PUBLIC_URL`, or in development mode with `http://127.0.0.1` and the port of the server. For a memory without a source the file says why there is none. The day is called `Changed` in place of `Learned` when the memory was first saved in the place of another, as on the page, also when the older ones are not in the zip.
+
+With `"withReplaced": true` each memory also has all older versions in its history, those that were [corrected](#correcting-a-memory) included, the last replaced first, each with the days it was saved, there always called `learned`, and replaced. An older version whose newer one went with a deleted chat belongs to no current memory and is not in the zip.
+
+All memories are read as they are at one moment. An export counts as no use of a memory and changes nothing. The zip is made in the server's own memory, and no file is written on the server.
+
+| Limit | When it is passed |
+|---|---|
+| 10,000 files, the index included, and 32 MB (33,554,432 bytes) of text before it is packed | 413 with `"refused": "too_much"`. The export stops while it reads the memories, before it builds a file, when what they add to the files at the least passes 32 MB, or when there are more than 10,000 topics |
+| one export at a time | 503 with `"refused": "busy"` for the second one |
+| 20 seconds | 503 with `"refused": "too_long"`. The work ends at the next statement or file |
+| 1,500 ms for each statement of the read | 503 without `refused` |
+
+When the client closes the connection, the work ends in the same way, and another export can be made. The request changes nothing, so it can be sent again at any time. After `too_much` the same request is refused again until there are fewer memories. After `too_much` or `too_long`, `"withReplaced": false` asks for a smaller export.
+
+```
+curl -fOJ -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"withReplaced":false}' http://127.0.0.1:4310/api/memories/export
+```
+
+Without `-f`, `curl` would save a refusal as if it were the zip.
+
+| Code | `error` |
+|---|---|
+| 400 | `An export must be { withReplaced }: true or false` |
+| 413 | `Not exported: the memories do not fit into 10,000 files and 32 MB of text.` |
+| 503 | `Not exported: another export is being made. Try again when it is done.` |
+| 503 | `Not exported: it took longer than 20 seconds.` |
+| 503 | `The memories could not be read in time` |
+
 ### Compacting
 
 Compacting replaces what the model holds of a chat with a summary, and deletes nothing here. It is a paid model call that runs as a reply with no message before it: it has events, can be stopped and has a cost. It uses the model and effort of the chat's last reply, because another model would read the whole chat again at full price.
@@ -1051,12 +1093,12 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories) or save to undo does not exist, or the memory to pin was replaced |
 | 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, or correcting one to a text that is refused |
-| 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
+| 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, files that are too large [together](#sending), or memories that do not fit into one [export](#exporting-the-memories) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |
 | 500 | a failure on the server |
 | 502 | no explanation came; asking again tries again |
-| 503 | the agent cannot reply, the server is shutting down, the login cannot be checked, or a read of the [memories](#all-memories-and-one-memory) took too long |
+| 503 | the agent cannot reply, the server is shutting down, the login cannot be checked, a read or an [export](#exporting-the-memories) of the [memories](#all-memories-and-one-memory) took too long, or another export is being made |
 
 The [command](#commands) routes refuse with these sentences:
 

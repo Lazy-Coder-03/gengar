@@ -99,7 +99,7 @@ export function createMemoryReads({
  * All statements see the memories as they are at one moment. Postgres would compile a read of many
  * memories first, which takes longer than the read.
  */
-function inOneRead<Result>(
+export function inOneRead<Result>(
   pool: Pool,
   read: (client: PoolClient) => Promise<Result>,
 ): Promise<Result> {
@@ -197,7 +197,7 @@ function memoryRow(
   return { id, text, kind, topics: subjects, isPinned, createdAt, ...readBeside };
 }
 
-function strengthAt(memory: Memory, now: Date): number {
+export function strengthAt(memory: Memory, now: Date): number {
   try {
     return strengthOf(memory, now);
   } catch (error) {

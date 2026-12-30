@@ -8,6 +8,9 @@ const MOST_NAME_BYTES = 120;
 // Room for a number up to `-99999` behind a name that others have too.
 const NUMBER_CHARACTERS = 6;
 const NO_TOPIC_FILE = 'no-topic';
+// What `memorySection` and `replacedLine` write beside the texts is never shorter than this.
+const LEAST_BYTES_BESIDE_MEMORY = 120;
+const LEAST_BYTES_BESIDE_REPLACED = 40;
 
 // A run of letters and digits, each letter with its marks. The left out ones are drawn as nothing.
 const WORDS = /(?:[[\p{L}\p{Nd}]--\p{DI}][\p{M}--\p{DI}]*)+/gv;
@@ -38,6 +41,8 @@ export type ExportedMemory = {
   strength: number;
   isPinned: boolean;
   createdAt: Date;
+  /** Whether it was saved in place of another, which was learned before it. */
+  isChanged: boolean;
   lastUsedAt: Date | null;
   /** A day such as `2027-03-31`. */
   endsOn: string | null;
@@ -93,11 +98,12 @@ function fileOf(name: string, title: string, memories: ExportedMemory[]): FileFo
 }
 
 function memorySection(memory: ExportedMemory): string {
-  const { text, kind, isPinned, createdAt, lastUsedAt, endsOn, sources, replaced } = memory;
+  const { text, kind, isPinned, createdAt, isChanged, lastUsedAt, endsOn } = memory;
+  const { sources, replaced } = memory;
   const lines = [
     `- Strength: ${strengthWord(memory)}`,
     `- Kind: ${kind}`,
-    `- Learned: ${DAY_FORMAT.format(createdAt)}`,
+    `- ${isChanged ? 'Changed' : 'Learned'}: ${DAY_FORMAT.format(createdAt)}`,
     `- Last used: ${lastUsedAt ? DAY_FORMAT.format(lastUsedAt) : 'not yet'}`,
     `- Ends: ${endsOn === null ? 'no day given' : endDay(endsOn)}`,
     `- Pinned: ${isPinned ? 'yes' : 'no'}`,
@@ -108,6 +114,20 @@ function memorySection(memory: ExportedMemory): string {
   if (sources.length === 0) lines.push(`- Source: ${whyWithoutSource(memory)}`);
   if (replaced.length > 0) lines.push('- Replaced:', ...replaced.map(replacedLine));
   return `\n## ${markdownOf(text)}\n\n${lines.join('\n')}\n`;
+}
+
+/**
+ * What the memory adds to all files at the least, since it stands whole in the file of each topic.
+ * It tells that there is too much before a file is built.
+ */
+export function leastBytes({ text, topics, sources, replaced }: ExportedMemory): number {
+  const texts = [text, ...replaced.map((older) => older.text)];
+  for (const { name, address } of sources) texts.push(name, address);
+  const bytesInOneFile =
+    Buffer.byteLength(texts.join('')) +
+    LEAST_BYTES_BESIDE_MEMORY +
+    replaced.length * LEAST_BYTES_BESIDE_REPLACED;
+  return bytesInOneFile * Math.max(1, topics.length);
 }
 
 function replacedLine({ text, createdAt, replacedAt }: ExportedMemory['replaced'][number]): string {

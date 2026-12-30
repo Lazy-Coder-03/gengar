@@ -1,7 +1,11 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 
 // These check how long something takes, which files running beside them would lengthen.
-const TIMED_SERVER_TESTS = ['src/memory-search.test.ts', 'src/memory-year/loaded-year.test.ts'];
+const TIMED_SERVER_TESTS = [
+  'src/memory-export-timed.test.ts',
+  'src/memory-search.test.ts',
+  'src/memory-year/loaded-year.test.ts',
+];
 
 export default defineConfig({
   test: {
