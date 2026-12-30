@@ -1,6 +1,9 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 const LAST_CHAT = 'gengar.lastChat';
+
+/** All memories, in the view the page takes or the one the owner chose, or one memory. */
+export type MemoriesPlace = { view: 'auto' | 'map' | 'list' } | { memoryId: string };
 
 /** Ids go into request paths, so one kept on the device or read from the address is checked first. */
 export function isChatId(value: unknown): value is string {
@@ -13,11 +16,15 @@ function plainChatId(value: unknown): string | undefined {
 }
 
 /**
- * The chat the page's address names. Without one the page shows the new chat. `onBackOrForward` is
- * called while the chat that is left still stands.
+ * The chat the page's address names. Without one the page shows the new chat. At an address of the
+ * memories `memories` says which, and `chatId` is the chat that stays open behind them.
+ * `onBackOrForward` is called while the chat that is left still stands.
  */
 export function useChatAddress(onBackOrForward?: () => void) {
   const [chatId, setChatId] = useState(chatAtPageLoad);
+  const [memories, setMemories] = useState(memoriesFromAddress);
+  // The chat behind the memories became another one. The step before them still has the old address.
+  const changeBehind = useRef<{ from: string | undefined; to: string | undefined }>(undefined);
   const tellOfBackOrForward = useEffectEvent(() => onBackOrForward?.());
 
   useEffect(() => {
@@ -25,6 +32,14 @@ export function useChatAddress(onBackOrForward?: () => void) {
     // new listener in the place of the second, which is then never called.
     function followAddress() {
       tellOfBackOrForward();
+      const memoriesNow = memoriesFromAddress();
+      setMemories(memoriesNow);
+      if (memoriesNow) return;
+      const change = changeBehind.current;
+      changeBehind.current = undefined;
+      if (change && change.from === chatFromAddress()) {
+        history.replaceState(null, '', chatAddress(change.to));
+      }
       setChatId(chatFromAddress());
     }
     window.addEventListener('popstate', followAddress);
@@ -37,47 +52,118 @@ export function useChatAddress(onBackOrForward?: () => void) {
     else rememberLastChat(chatId);
   }, [chatId]);
 
+  function showChat(id: string | undefined) {
+    changeBehind.current = undefined;
+    setChatId(id);
+    setMemories(undefined);
+  }
+
   function openChat(id: string) {
     if (chatFromAddress() === id) return;
     history.pushState(null, '', chatAddress(id));
-    setChatId(id);
+    showChat(id);
   }
 
   function openNewChat() {
     if (location.pathname === '/') return;
     history.pushState(null, '', '/');
-    setChatId(undefined);
+    showChat(undefined);
   }
 
-  function replaceWithChat(id: string) {
+  /** Puts another chat in the place of the open one, also while that is behind the memories. */
+  function replaceChat(id: string | undefined) {
+    if (memoriesFromAddress()) {
+      changeBehind.current = { from: chatId, to: id };
+      setChatId(id);
+      return;
+    }
     history.replaceState(null, '', chatAddress(id));
-    setChatId(id);
+    showChat(id);
   }
 
-  function replaceWithNewChat() {
-    history.replaceState(null, '', '/');
-    setChatId(undefined);
+  function openMemories() {
+    const memoriesNow = memoriesFromAddress();
+    if (memoriesNow && 'view' in memoriesNow) return;
+    history.pushState(null, '', '/memories');
+    setMemories({ view: 'auto' });
   }
 
-  const replacing = { replaceWithChat, replaceWithNewChat };
-  return { chatId, openChat, openNewChat, ...replacing, forgetLastChat };
+  function openMemory(memoryId: string) {
+    const address = memoriesAddress({ memoryId });
+    if (location.pathname === address) return;
+    history.pushState(null, '', address);
+    setMemories({ memoryId });
+  }
+
+  /** Adds no step to the history. */
+  function replaceMemories(place: MemoriesPlace) {
+    history.replaceState(null, '', memoriesAddress(place));
+    setMemories(place);
+  }
+
+  return {
+    chatId,
+    memories,
+    openChat,
+    openNewChat,
+    replaceWithChat: (id: string) => replaceChat(id),
+    replaceWithNewChat: () => replaceChat(undefined),
+    openMemories,
+    openMemory,
+    replaceMemories,
+    forgetLastChat,
+  };
 }
 
-/** The bare address leads to the chat last open. A second call finds that chat's address there. */
+/**
+ * The bare address leads to the chat last open. A second call finds that chat's address there. An
+ * address of the memories stays, with that chat behind them.
+ */
 function chatAtPageLoad(): string | undefined {
   const lastChat = readLastChat();
+  if (memoriesFromAddress()) return lastChat;
   if (location.pathname !== '/' || lastChat === undefined) return chatFromAddress();
   history.replaceState(null, '', chatAddress(lastChat));
   return lastChat;
 }
 
+/**
+ * The path as the server reads it, which answers /memories/%37 as /memories/7. One that cannot be
+ * decoded names nothing.
+ */
+function decodedPath(): string | undefined {
+  try {
+    return decodeURI(location.pathname);
+  } catch {
+    // decodeURI throws only for a path that is not encoded text.
+    return undefined;
+  }
+}
+
 function chatFromAddress(): string | undefined {
-  const [, id] = location.pathname.match(/^\/chats\/([^/]*)$/) ?? [];
+  const [, id] = decodedPath()?.match(/^\/chats\/([^/]*)$/) ?? [];
   return plainChatId(id);
 }
 
-function chatAddress(chatId: string) {
-  return `/chats/${chatId}`;
+/** Without an id, that of the new chat. */
+function chatAddress(chatId: string | undefined) {
+  return chatId === undefined ? '/' : `/chats/${chatId}`;
+}
+
+function memoriesFromAddress(): MemoriesPlace | undefined {
+  const path = decodedPath();
+  if (path === '/memories') return { view: 'auto' };
+  if (path === '/memories/map') return { view: 'map' };
+  if (path === '/memories/list') return { view: 'list' };
+  const [, id] = path?.match(/^\/memories\/([^/]*)$/) ?? [];
+  // A memory's id has the form of a chat's.
+  const memoryId = plainChatId(id);
+  return memoryId === undefined ? undefined : { memoryId };
+}
+
+function memoriesAddress(place: MemoriesPlace) {
+  if ('memoryId' in place) return `/memories/${place.memoryId}`;
+  return place.view === 'auto' ? '/memories' : `/memories/${place.view}`;
 }
 
 function readLastChat(): string | undefined {

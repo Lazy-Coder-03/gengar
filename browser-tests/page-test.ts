@@ -44,6 +44,13 @@ export async function makeChat(request: APIRequestContext, text: string): Promis
   return id;
 }
 
+/** For a chat that a test answers for: the chat with that number in the database can have memories. */
+export async function answerNoMemories(page: Page, chat: string) {
+  await page.route(`**/api${chat}/memory-saves`, (route) =>
+    route.fulfill({ json: { memorySaves: [] } }),
+  );
+}
+
 export async function placeOf(locator: Locator) {
   const box = await locator.boundingBox();
   if (!box) throw new Error(`Nothing is drawn for ${locator}`);

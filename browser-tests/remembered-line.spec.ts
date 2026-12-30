@@ -521,3 +521,109 @@ test('Go to latest does not cover why an undo did not work', async ({ page }) =>
   const { y, height } = await boxOf(line.locator('.remembered-line-notice'));
   expect(y + height).toBeLessThanOrEqual((await boxOf(latest)).y);
 });
+
+/** Presses Undo of the line in the first frame in which the page has moved it. */
+async function pressOnceMoved(line: Locator, move: () => unknown) {
+  await line.evaluate((element) => {
+    const { top } = element.getBoundingClientRect();
+    const look = () => {
+      const movedBy = Math.abs(element.getBoundingClientRect().top - top);
+      if (movedBy < 22) return requestAnimationFrame(look);
+      const button = element.querySelector('button')?.getBoundingClientRect();
+      const list = element.closest('.message-list')?.getBoundingClientRect();
+      const isInSight = button && list && button.top >= list.top && button.bottom <= list.bottom;
+      Reflect.set(window, 'stoodInSight', isInSight);
+      element.querySelector('button')?.click();
+      Reflect.set(window, 'pressedAfterMoveOf', movedBy);
+    };
+    requestAnimationFrame(look);
+  });
+  await move();
+  await line.page().waitForFunction(() => Reflect.get(window, 'pressedAfterMoveOf') !== undefined);
+  // A finger could press it.
+  expect(await line.page().evaluate(() => Reflect.get(window, 'stoodInSight'))).toBe(true);
+}
+
+/** A saved memory, a step of another kind and a second memory. Tells of each undo that is sent. */
+async function openStepBetweenSaves(page: Page, step: object) {
+  test.skip(test.info().project.name !== 'phone', 'The test sets the width itself');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const text = 'I note it.Then I look.And I note it.That is all.';
+  const at = (words: string) => ({ textPosition: text.indexOf(words) + words.length });
+  const toolCalls = [
+    { ...remember('10'), ...at('note it.') },
+    { ...remember('20'), ...at('look.'), ...step },
+    { ...remember('11'), ...at('And I note it.') },
+  ];
+  const undone: string[] = [];
+  let saves = [save('31', '10', TEA), save('32', '11', 'Has two cats')];
+  await openChatWithSaves(page, () => ({ json: { memorySaves: saves } }), [
+    ASKED,
+    message(REPLY, { text, toolCalls }),
+  ]);
+  await page.route('**/api/memories/*/undo', (route) => {
+    const { saveId } = route.request().postDataJSON();
+    undone.push(saveId);
+    saves = saves.map((entry) =>
+      entry.id === saveId ? { ...entry, state: 'undone', canUndo: false } : entry,
+    );
+    return route.fulfill({ status: 204 });
+  });
+  const lines = page.locator('.remembered-line');
+  await expect(lines).toHaveCount(2);
+  return { undone, first: lines.first(), second: lines.last() };
+}
+
+function answerLater() {
+  let answer = () => {};
+  const mayAnswer = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  return { answer: () => answer(), mayAnswer };
+}
+
+test('no press counts right after a text shown whole has moved the lines under it', async ({
+  page,
+}) => {
+  const result = 'Water the leeks.\n'.repeat(6);
+  const cut = { result: result.slice(0, 16), isResultCut: true };
+  const { undone, second } = await openStepBetweenSaves(page, { name: 'Read', ...cut });
+  const { answer, mayAnswer } = answerLater();
+  await page.route('**/api/tool-calls/20', async (route) => {
+    await mayAnswer;
+    const step = { ...remember('20'), name: 'Read', replyId: REPLY, input: {}, result };
+    await route.fulfill({ json: step });
+  });
+  await page.getByRole('button', { name: 'Read a file' }).click();
+  await page.getByRole('button', { name: 'Show all' }).click();
+  await page.waitForTimeout(PAUSE);
+  await pressOnceMoved(second, answer);
+  await page.waitForTimeout(PAUSE);
+  expect(undone).toEqual([]);
+  await second.getByRole('button').click();
+  await expect(second).toContainText('Undone: Has two cats');
+  expect(undone).toEqual(['32']);
+});
+
+test('no press counts on a line that an explanation has moved up', async ({ page }) => {
+  const { undone, first, second } = await openStepBetweenSaves(page, {
+    name: 'Bash',
+    inputText: '{"command":"ls beds"}',
+  });
+  const { answer, mayAnswer } = answerLater();
+  await page.route('**/api/tool-calls/20/explanation', async (route) => {
+    await mayAnswer;
+    await route.fulfill({ json: { explanation: 'It lists the beds. '.repeat(4) } });
+  });
+  await page.getByRole('button', { name: 'Ran a command' }).click();
+  await page.waitForTimeout(PAUSE);
+  // From now on this line keeps its place.
+  await second.getByRole('button').click();
+  await expect(second).toContainText('Undone: Has two cats');
+  await page.waitForTimeout(PAUSE);
+  await pressOnceMoved(first, answer);
+  await page.waitForTimeout(PAUSE);
+  expect(undone).toEqual(['32']);
+  await first.getByRole('button').click();
+  await expect(first).toContainText(`Undone: ${TEA}`);
+});

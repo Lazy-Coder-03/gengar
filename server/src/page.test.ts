@@ -21,6 +21,14 @@ const policyHeaders = {
   'referrer-policy': 'no-referrer',
 };
 
+const memoriesAddresses = [
+  '/memories',
+  '/memories/map',
+  '/memories/list',
+  '/memories/7',
+  `/memories/${'9'.repeat(18)}`,
+];
+
 let folder: string;
 let pageFolder: string;
 const apps: FastifyInstance[] = [];
@@ -46,9 +54,10 @@ function open() {
   return app;
 }
 
-test('the page document answers at its two addresses', async () => {
+test('the page document answers at its addresses', async () => {
   const app = open();
-  for (const address of ['/', '/chats/7', `/chats/${'9'.repeat(18)}`, '/chats/7?from=list']) {
+  const chats = ['/', '/chats/7', `/chats/${'9'.repeat(18)}`, '/chats/7?from=list'];
+  for (const address of [...chats, ...memoriesAddresses]) {
     const response = await app.inject(address);
     expect(response.statusCode, address).toBe(200);
     expect(response.body).toBe(pageDocument);
@@ -72,6 +81,15 @@ test.each([
   '/chats/-7',
   `/chats/${'1'.repeat(19)}`,
   '/chats/7/more',
+  '/memories/',
+  '/memories/abc',
+  '/memories/7a',
+  '/memories/-7',
+  `/memories/${'1'.repeat(19)}`,
+  '/memories/7/more',
+  '/memories/map/7',
+  '/memories/maps',
+  '/memories/Map',
   '/unknown',
   '/assets/',
   '/assets/unknown.js',
@@ -126,6 +144,7 @@ test('page answers carry the policy', async () => {
   const requests = [
     { url: '/', status: 200 },
     { url: '/chats/7', status: 200 },
+    ...memoriesAddresses.map((url) => ({ url, status: 200 })),
     { url: '/index.html', status: 200 },
     { url: '/assets/index-1a2b.js', status: 200 },
     { url: '/', method: 'HEAD', status: 200 },
@@ -159,7 +178,13 @@ test('page files need a login', async () => {
   addPage(app, pageFolder);
   apps.push(app);
 
-  for (const address of ['/', '/chats/7', '/index.html', '/assets/index-1a2b.js']) {
+  for (const address of [
+    '/',
+    '/chats/7',
+    ...memoriesAddresses,
+    '/index.html',
+    '/assets/index-1a2b.js',
+  ]) {
     const refused = await app.inject(address);
     expect(refused.statusCode, address).toBe(401);
     expect(refused.json()).toEqual({ error: 'Login needed' });

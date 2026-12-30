@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { test } from './page-test.ts';
+import { answerNoMemories, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const NOTE = 'This reply is too long or too complex to format, so it is shown as plain text.';
@@ -45,6 +45,7 @@ async function answerWithReply(page: Page, text: string) {
     { ...shared, id: '2', role: 'assistant', text, status: 'done', sendId: null },
   ];
   const answer = { sentAt: Number.NaN };
+  await answerNoMemories(page, CHAT);
   await page.route(`**/api${CHAT}`, (route) => {
     if (Number.isNaN(answer.sentAt)) answer.sentAt = performance.now();
     return route.fulfill({ json: { messages } });

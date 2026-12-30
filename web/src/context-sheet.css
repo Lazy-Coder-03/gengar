@@ -52,7 +52,7 @@
   cursor: default;
 }
 
-@media (min-width: 900px) {
+@media (min-width: 56.25em) {
   @supports (anchor-name: --context-control) {
     .ledge-controls-context[aria-expanded="true"] {
       anchor-name: --context-control;

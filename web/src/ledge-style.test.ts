@@ -399,7 +399,7 @@ test('the sides of the screen stay clear, but for the side the chat list covers'
   expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-right))');
   expect(declared('.ledge')).toContain('calc(var(--space-16) + env(safe-area-inset-left))');
   expect(stylesheet).toContain(
-    '@media (min-width: 900px) { .ledge { padding-left: max(var(--space-16), var(--ledge-beside-box)); } }',
+    '@media (min-width: 56.25em) { .ledge { padding-left: max(var(--space-16), var(--ledge-beside-box)); } }',
   );
 });
 
