@@ -54,6 +54,7 @@ import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { SentFiles } from './sent-files.tsx';
 import { withCodes } from './shown-characters.ts';
 import { CLEARED_SENTENCE } from './step-words.ts';
+import { withBoundedLayout } from './turning-text.ts';
 import type {
   Api,
   ChatSummary,
@@ -833,7 +834,9 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
               <SentFiles files={message.files} drawingOf={uploads.drawingOf} />
             )}
             {/* Blanks beside files would show as an empty line. */}
-            {message.text.trim() !== '' && <p className="messages-words">{message.text}</p>}
+            {message.text.trim() !== '' && (
+              <p className="messages-words">{withBoundedLayout(message.text)}</p>
+            )}
           </>
         ) : (
           <Reply

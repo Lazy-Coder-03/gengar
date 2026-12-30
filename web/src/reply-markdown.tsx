@@ -14,6 +14,7 @@ import {
 import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { markdownPieces, openingCodeLength } from './markdown-pieces.ts';
+import { turnsTooOften, withBoundedLayout } from './turning-text.ts';
 import { withMarksClosed } from './unfinished-marks.ts';
 import { usePacedText } from './use-paced-text.ts';
 
@@ -179,6 +180,7 @@ function workOf(texts: string[]): number {
     const rest = text.slice(openingCodeLength(text));
     work += marksIn(rest) * text.length + rest.length * workOfOneCharacter + workOfOnePiece;
     work += workOfBrackets(rest);
+    if (turnsTooOften(text)) work += mostParsingWork;
   }
   return work;
 }
@@ -364,7 +366,7 @@ function PlainText({ text }: { text: string }) {
       <p className="reply-markdown-note">
         This reply is too long or too complex to format, so it is shown as plain text.
       </p>
-      <p className="reply-markdown-plain">{text}</p>
+      <p className="reply-markdown-plain">{withBoundedLayout(text)}</p>
     </>
   );
 }

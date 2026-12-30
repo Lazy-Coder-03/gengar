@@ -1,0 +1,50 @@
+import { createElement, type ReactNode } from 'react';
+import { cutAt } from './cut-text.ts';
+import './turning-text.css';
+
+// In Chrome the layout of one text grows with the square of these.
+const MOST_TURNS = 5000;
+const LONGEST_PIECE = 2000;
+// Letters written from right to left, and the unseen characters that set a direction.
+const RIGHT_TO_LEFT =
+  '\\p{Script=Hebrew}\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Thaana}\\p{Script=Nko}';
+const SETS_DIRECTION = '\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069';
+const TURNING = new RegExp(`[${RIGHT_TO_LEFT}${SETS_DIRECTION}]`, 'u');
+const TURN = new RegExp(
+  `[${SETS_DIRECTION}]|[${RIGHT_TO_LEFT}][^\\p{L}\\p{N}]*(?![${RIGHT_TO_LEFT}])[\\p{L}\\p{N}]`,
+  'gu',
+);
+
+/** Whether the writing direction changes so often that the layout would hold the page. */
+export function turnsTooOften(text: string): boolean {
+  if (text.length <= MOST_TURNS || !TURNING.test(text)) return false;
+  let turns = 0;
+  for (const _ of text.matchAll(TURN)) {
+    turns += 1;
+    if (turns > MOST_TURNS / 2) return true;
+  }
+  return false;
+}
+
+/** The text as it is, or in pieces that are laid out each by itself. */
+export function withBoundedLayout(text: string): ReactNode {
+  if (!turnsTooOften(text)) return text;
+  const pieces: ReactNode[] = [];
+  for (let start = 0; start < text.length; ) {
+    const end = endOfPiece(text, start);
+    const piece = text.slice(start, end);
+    pieces.push(createElement('span', { key: start, className: 'turning-text-piece' }, piece));
+    start = end;
+  }
+  return pieces;
+}
+
+function endOfPiece(text: string, start: number): number {
+  const longest = text.slice(start, start + LONGEST_PIECE + 1);
+  if (longest.length <= LONGEST_PIECE) return text.length;
+  // A piece begins a new line, so it best ends where one does, or between two words.
+  const lineBreak = longest.lastIndexOf('\n', LONGEST_PIECE - 1);
+  if (lineBreak !== -1) return start + lineBreak + 1;
+  const blank = longest.lastIndexOf(' ', LONGEST_PIECE - 1);
+  return start + (blank === -1 ? cutAt(longest, LONGEST_PIECE) : blank + 1);
+}
