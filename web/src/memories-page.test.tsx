@@ -440,6 +440,19 @@ describe('a memory that is forgotten', () => {
   });
 });
 
+test('an older version goes with any memory that is forgotten, kept or on show', async () => {
+  // Its newer version was replaced in turn after this read.
+  const older = oneMemory('7', { state: 'older', newerId: '8' });
+  api.readMemory.mockResolvedValue({ ok: true, value: older });
+  await show({ memoryId: '7' });
+  expect(visits.memories.has('7')).toBe(true);
+  api.readMemory.mockResolvedValue(memoryMissing);
+  act(() => forgetMemory(visits, '9'));
+  expect(visits.memories.size).toBe(0);
+  await settle();
+  expect(screen.getByRole('alert').textContent).toContain('This memory is gone.');
+});
+
 describe('the place in the list after a read without some rows', () => {
   const ROW_HEIGHT = 100;
   const rows = Array.from({ length: 12 }, (_, index) => memoryRow(String(index)));

@@ -8,9 +8,18 @@
   outline-offset: -2px;
 }
 
+.memory-delete-question .delete-question-top {
+  padding-bottom: var(--space-16);
+}
+
 .memory-delete-question .delete-question-bottom {
   padding-top: var(--space-16);
   border-top: 1px solid var(--color-line);
+}
+
+/* Over the buttons, where it is in sight however long the words are. */
+.memory-delete-question .delete-question-bottom > .delete-question-warning {
+  margin: 0 0 var(--space-16);
 }
 
 .memory-delete-question-pinned {

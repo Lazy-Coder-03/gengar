@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createMemoriesApi, isMemoryGone } from './memories-api.ts';
+import { changedMemoryIn, createMemoriesApi, isMemoryGone } from './memories-api.ts';
 import { memoryRow, oneMemory } from './memories-api-fake.ts';
 
 const fetchFake = vi.fn<typeof fetch>();
@@ -88,6 +88,29 @@ test('a delete of a missing memory has a sentence of its own', async () => {
   answerWith(404, { error: 'Not deleted: this memory does not exist.' });
   const missing = await deleteMemory('7', 0);
   expect(!missing.ok && isMemoryGone(missing.failure)).toBe(true);
+});
+
+test('a delete of a changed memory tells what it has become', async () => {
+  const current = { id: '9', text: 'Drinks coffee', olderVersions: 1, isPinned: true };
+  async function changedFrom(status: number, body: object) {
+    answerWith(status, { error: 'Not deleted', ...body });
+    const answer = await deleteMemory('7', 0);
+    return answer.ok ? 'deleted' : changedMemoryIn(answer.failure);
+  }
+  expect(await changedFrom(409, { refused: 'changed', current })).toEqual(current);
+  expect(await changedFrom(409, { refused: 'changed', current: null })).toBeNull();
+  for (const wrong of [
+    {},
+    { refused: 'changed' },
+    { refused: 'other', current },
+    { refused: 'changed', current: { ...current, id: 9 } },
+    { refused: 'changed', current: { ...current, text: null } },
+    { refused: 'changed', current: { ...current, olderVersions: '1' } },
+    { refused: 'changed', current: { ...current, isPinned: null } },
+  ]) {
+    expect(await changedFrom(409, wrong)).toBeUndefined();
+  }
+  expect(await changedFrom(500, { refused: 'changed', current: null })).toBeUndefined();
 });
 
 const notAsPromised = { ok: false, failure: { kind: 'refused', status: 200 } };

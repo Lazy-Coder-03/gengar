@@ -38,6 +38,16 @@ export type StatusLineWords = {
   takeBack(words: string): void;
 };
 
+/** The page of a memory, while it is shown. */
+export type OpenMemory = {
+  /**
+   * Where it shows this memory or an older version, its text goes and it is read anew. A question
+   * about this memory closes.
+   */
+  forget(memoryId: string): void;
+  isAt(memoryId: string): boolean;
+};
+
 type LoadingProps = StatusLineWords & { words: string };
 
 /** Grey blocks and words for the status line, once a load is no quick one. */
@@ -109,7 +119,12 @@ function useOneMemory(
     setTries((before) => before + 1);
   }
 
-  return { read, retry };
+  /** What is known stands there until the answer. */
+  function readAnew() {
+    setTries((before) => before + 1);
+  }
+
+  return { read, retry, readAnew };
 }
 
 type FactProps = { name: string; children: ReactNode };
@@ -260,6 +275,7 @@ function History({ history, historyCount }: Pick<Memory, 'history' | 'historyCou
 type OneMemoryProps = StatusLineWords & {
   // Another memory gets a key of its own, so that nothing of this one is left.
   memoryId: string;
+  visits: { openMemory?: OpenMemory };
   api: MemoriesApi;
   pinning: Pinning;
   // What its row in the list says, which stands there until the memory is read.
@@ -285,14 +301,23 @@ type OneMemoryProps = StatusLineWords & {
 
 /** One memory, whole: what is known of it, the chats it came from and its history. */
 export function OneMemory(props: OneMemoryProps) {
-  const { memoryId, pinning, isReloading, onShowNewer, takeLostFocus, say, takeBack } = props;
-  const { read, retry } = useOneMemory(memoryId, props.api, props.onLoginEnded, props.knownMemory);
+  const { memoryId, visits, pinning, isReloading, onShowNewer, takeLostFocus } = props;
+  const { say, takeBack } = props;
+  const { read, retry, readAnew } = useOneMemory(
+    memoryId,
+    props.api,
+    props.onLoginEnded,
+    props.knownMemory,
+  );
   const allRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);
   const [askedMemory, setAskedMemory] = useState<ShownMemory>();
+  const isOutcomeUnknownRef = useRef(false); // of the last delete
   const pin = useMemoryPin(pinning.pins, memoryId);
   const memory = read.status === 'loaded' ? { ...read.memory, ...pin.known } : undefined;
-  const text = memory ? memory.text : props.knownText;
+  const [isForgotten, setIsForgotten] = useState(false);
+  const knownText = isForgotten ? undefined : props.knownText;
+  const text = memory ? memory.text : knownText;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each read is told of once
   useEffect(() => {
@@ -300,6 +325,25 @@ export function OneMemory(props: OneMemoryProps) {
     if (read.status === 'gone') props.onGone();
     takeLostFocus();
   }, [read]);
+
+  useEffect(() => {
+    visits.openMemory = {
+      forget(forgottenId) {
+        // An older version goes with the newer one, which can have another id than it had at the read.
+        const isItself = memory?.id === forgottenId || memoryId === forgottenId;
+        const showsForgotten = memory !== undefined && (isItself || memory.state === 'older');
+        if (!showsForgotten) return;
+        setIsForgotten(true);
+        // Behind the question about a changed memory an older version stands.
+        if (isItself) setAskedMemory(undefined);
+        retry();
+      },
+      isAt: (id) => memoryId === id || memory?.id === id,
+    };
+    return () => {
+      visits.openMemory = undefined;
+    };
+  });
 
   function tryAgain() {
     // Try again leaves while the memory loads, and would take the focus with it.
@@ -311,6 +355,21 @@ export function OneMemory(props: OneMemoryProps) {
     // The line may still tell of an earlier delete, and the same words are not heard again.
     say('');
     setAskedMemory(shown);
+  }
+
+  async function deleteAsked(shown: Pick<Memory, 'id' | 'olderVersions'>) {
+    const problem = await props.onDelete(shown);
+    // After Keep the page shows what the memory has become.
+    if (problem?.kind === 'changed') readAnew();
+    isOutcomeUnknownRef.current = problem?.kind === 'unknown';
+    return problem;
+  }
+
+  function keep() {
+    setAskedMemory(undefined);
+    // Else a memory that may be gone would stand there as if it had been kept.
+    if (isOutcomeUnknownRef.current) readAnew();
+    isOutcomeUnknownRef.current = false;
   }
 
   function whyNotRead() {
@@ -378,8 +437,8 @@ export function OneMemory(props: OneMemoryProps) {
       {askedMemory && (
         <MemoryDeleteQuestion
           memory={askedMemory}
-          onDelete={() => props.onDelete(askedMemory)}
-          onKeep={() => setAskedMemory(undefined)}
+          onDelete={deleteAsked}
+          onKeep={keep}
           focusAfterClose={() => deleteRef.current ?? allRef.current}
         />
       )}

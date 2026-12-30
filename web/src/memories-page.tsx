@@ -15,12 +15,13 @@ import { LoadFailure, SkeletonRows, shownDate } from './chat-list-rows.tsx';
 import { hasCoarsePointer } from './coarse-pointer.ts';
 import { useDroppedFiles } from './dropped-files.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
-import { isMemoryGone } from './memories-api.ts';
+import { changedMemoryIn, isMemoryGone } from './memories-api.ts';
 import type {
   AllMemories as MemoriesAnswer,
   MemoriesApi,
   OneMemory as Memory,
 } from './memories-types.ts';
+import { type DeleteProblem, PROBLEM_WORDS } from './memory-delete-question.tsx';
 import { MemoryList } from './memory-list.tsx';
 import { createMemoryPins, isInSight, type MemoryPins, type Pinning } from './memory-pin.tsx';
 import {
@@ -30,10 +31,10 @@ import {
   type SearchProblem,
   searchOutcome,
 } from './memory-search.tsx';
-import { OneMemory, type StatusLineWords } from './one-memory.tsx';
+import { OneMemory, type OpenMemory, type StatusLineWords } from './one-memory.tsx';
 import { strengthWord } from './strength-words.ts';
 import type { Answer, ChatSummary } from './types.ts';
-import { answerOrLost } from './use-chat-deletion.ts';
+import { answerOrLost, isAnswerLost } from './use-chat-deletion.ts';
 import { type MemoriesRead, useMemories } from './use-memories.ts';
 import { useNewDay } from './use-new-day.ts';
 import { useSteady } from './use-steady.ts';
@@ -86,12 +87,15 @@ export type Visits = {
   forgottenCount: number; // how many times something was forgotten
   wordsOnArrival?: string; // for the status line, once the page that a delete leads to is there
   openList?: OpenList;
+  openMemory?: OpenMemory;
+  deletedIds: Set<string>; // no step leads to them again
 };
 
 /** The list, while it is shown. */
 type OpenList = {
   readAgain(): void;
   takeOut(memoryId: string): void;
+  tell(words: string): void; // what came of a delete whose page was left
 };
 
 export function createVisits(): Visits {
@@ -105,6 +109,7 @@ export function createVisits(): Visits {
     isRowPressed: false,
     leftMemoryAt: Number.NEGATIVE_INFINITY,
     forgottenCount: 0,
+    deletedIds: new Set(),
   };
   return visits;
 }
@@ -142,8 +147,60 @@ function keepMemory(visits: Visits, memory: Memory) {
 export function forgetMemory(visits: Visits, memoryId: string) {
   visits.forgottenCount += 1;
   dropMemory(visits, memoryId);
+  // One can be of its history and name a newer version that was itself replaced since that read.
+  for (const { id, state } of visits.memories.values()) {
+    if (state === 'older') visits.memories.delete(id);
+  }
   visits.pins.forget(memoryId);
   visits.openList?.takeOut(memoryId);
+  visits.openMemory?.forget(memoryId);
+}
+
+/** Every version that the page knows went with it. The oldest one's id tells them. */
+function noteHistoryDeleted(visits: Visits, ids: string[]) {
+  const placeIds = ids.map((id) => visits.memories.get(id)?.placeId);
+  for (const { id, placeId } of visits.memories.values()) {
+    if (placeIds.includes(placeId)) visits.deletedIds.add(id);
+  }
+  for (const id of ids) visits.deletedIds.add(id);
+}
+
+/** A memory that is gone. Its older versions are known to be gone only where this delete took them. */
+type Gone = { kind: 'gone'; words: string; isHistoryDeleted: boolean };
+
+/** What the status line says in a chat or while another memory is open. */
+const WORDS_ELSEWHERE: Record<(Gone | DeleteProblem)['kind'], string> = {
+  gone: 'The memory you left was deleted.',
+  failed: 'The memory you left was not deleted.',
+  changed: 'The memory you left was not deleted.',
+  unknown: 'Whether the memory you left was deleted is not known.',
+  // It can have ended before the delete or after it.
+  'login-ended': PROBLEM_WORDS['login-ended'],
+};
+
+/** Sends one delete, and after a lost answer one read. */
+async function deleteOnce(
+  api: MemoriesApi,
+  { id, olderVersions }: Pick<Memory, 'id' | 'olderVersions'>,
+): Promise<Gone | DeleteProblem> {
+  const answer = await answerOrLost(api.deleteMemory(id, olderVersions));
+  if (answer.ok) return { kind: 'gone', words: 'Deleted.', isHistoryDeleted: true };
+  const { failure } = answer;
+  const current = changedMemoryIn(failure);
+  // An undo elsewhere can have taken this version alone, and an older one is current again.
+  if (isMemoryGone(failure) || current === null) {
+    return { kind: 'gone', words: 'This memory was already deleted.', isHistoryDeleted: false };
+  }
+  if (current) return { kind: 'changed', current };
+  if (failure.kind === 'login-ended') return { kind: 'login-ended' };
+  if (!isAnswerLost(failure)) return { kind: 'failed' };
+
+  const read = await answerOrLost(api.readMemory(id));
+  if (read.ok) return { kind: 'failed' };
+  if (isMemoryGone(read.failure)) {
+    return { kind: 'gone', words: 'Deleted.', isHistoryDeleted: false };
+  }
+  return { kind: read.failure.kind === 'login-ended' ? 'login-ended' : 'unknown' };
 }
 
 /** The same requests. A memory that was read while one was forgotten may be that one: it is read anew. */
@@ -293,10 +350,14 @@ export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
   );
   const latestApi = useMemo(() => readPastForgetting(visits, pinning.api), [visits, pinning.api]);
   const memoryId = 'memoryId' in place ? place.memoryId : undefined;
-  // They stay until the memories are left, since a line that goes would move the rows.
+  // They stay while the list is open, since a line that goes would move the rows.
   const [wordsInSight, setWordsInSight] = useState<string>();
   const [step, setStep] = useState({ place, count: 0 });
-  if (step.place !== place) setStep({ place, count: step.count + 1 });
+  if (step.place !== place) {
+    setStep({ place, count: step.count + 1 });
+    // After a look at another memory they would seem to be about that one.
+    if (memoryId !== undefined) setWordsInSight(undefined);
+  }
   // Each step gets a page of its own, which fades in, also one to another list or the same memory.
   // Else it would go on with what the step before showed.
   return (
@@ -342,6 +403,12 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     };
   }, [memoryId, visit, visits]);
 
+  // Before the browser paints, and once this step is noted, so that the list has the chat behind it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a step is looked at once, as it opens
+  useLayoutEffect(() => {
+    if (memoryId !== undefined && visits.deletedIds.has(memoryId)) onOpenAll();
+  }, []);
+
   function noteOpened(address: string) {
     const showedRing = document.activeElement?.matches(':focus-visible') === true;
     visit.opened = { address, showedRing };
@@ -350,6 +417,8 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
   function openRow(id: string) {
     noteOpened(`/memories/${id}`);
     visits.isRowPressed = true;
+    // An undo elsewhere can have left it as a memory of its own before the newer one was deleted.
+    visits.deletedIds.delete(id);
     onOpenMemory(id);
   }
 
@@ -369,24 +438,34 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     history.back();
   }
 
+  /** The owner has left this page before the answer, and stays there. */
+  function tellAfterLeaving(outcome: Gone | DeleteProblem, ids: string[]) {
+    const { openList, openMemory } = visits;
+    const words = outcome.kind === 'gone' ? outcome.words : PROBLEM_WORDS[outcome.kind];
+    const isAtSameMemory = openMemory !== undefined && ids.some(openMemory.isAt);
+    if (openList) openList.tell(words);
+    else say(isAtSameMemory ? words : WORDS_ELSEWHERE[outcome.kind]);
+  }
+
   /** Once the memory is gone, leads to where it was opened from. Nothing sends a delete again. */
   async function deleteShown(shown: Pick<Memory, 'id' | 'olderVersions'>) {
     const showedRing = document.activeElement?.matches(':focus-visible') === true;
-    const answer = await answerOrLost(props.api.deleteMemory(shown.id, shown.olderVersions));
-    if (!answer.ok && !isMemoryGone(answer.failure)) {
-      const { kind } = answer.failure;
-      return kind === 'login-ended' ? 'login-ended' : 'failed';
-    }
-
-    forgetMemory(visits, shown.id);
+    const outcome = await deleteOnce(props.api, shown);
+    const isLeft = !regionRef.current;
     // The page can show the version that has taken the place of the one at its address.
-    if (memoryId !== undefined && memoryId !== shown.id) forgetMemory(visits, memoryId);
-    // The owner has left this page meanwhile, and stays there.
-    if (!regionRef.current) return undefined;
+    const ids = memoryId === undefined ? [shown.id] : [shown.id, memoryId];
+    if (isLeft) tellAfterLeaving(outcome, ids);
+    if (outcome.kind !== 'gone') return outcome;
+
+    // This page goes now, and is not read anew before it does.
+    if (!isLeft) visits.openMemory = undefined;
+    if (outcome.isHistoryDeleted) noteHistoryDeleted(visits, ids);
+    else visits.deletedIds.add(shown.id);
+    for (const id of ids) forgetMemory(visits, id);
+    if (isLeft) return undefined;
     if (memoryId !== undefined) noteRowDeleted(visits, memoryId, showedRing);
-    const words = answer.ok ? 'Deleted.' : 'This memory was already deleted.';
-    visits.wordsOnArrival = words;
-    if (!visit.isFromList) props.onDeletedFromAddress(words);
+    visits.wordsOnArrival = outcome.words;
+    if (!visit.isFromList) props.onDeletedFromAddress(outcome.words);
     openAll();
     return undefined;
   }
@@ -433,6 +512,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
       ) : (
         <OneMemory
           {...props}
+          visits={visits}
           memoryId={memoryId}
           knownText={(knownMemory ?? row)?.text}
           knownMemory={knownMemory}
@@ -651,6 +731,8 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   useEffect(() => {
     visits.openList = {
       readAgain() {
+        // Another act of the owner brought it, so an earlier delete is not told of again.
+        setHeldWords(undefined);
         retry();
         search.repeat();
       },
@@ -659,6 +741,11 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
         search.takeOut(memoryId);
         // A read that is still out can have the memory.
         retry();
+      },
+      tell(words) {
+        setHeldWords(words);
+        // The failure of a search is then said anew, behind these words.
+        if (!searchProblem || search.isUnderWay) say(words);
       },
     };
     return () => {
