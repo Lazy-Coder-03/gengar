@@ -197,6 +197,14 @@ They are there without [commands](#running-commands) too, but not in development
 
 **What can be saved.** A memory has at most 300 characters, and fewer in a script such as Bengali or Devanagari, about 160. A longer text is refused and never cut. Passwords, keys, codes and card, bank and identity numbers are refused. The agent has to quote your own words from a message in the same chat, and that message becomes the source.
 
+**What is not learned again.** A message from which the owner deleted or corrected a memory gives no further one. A save that quotes it is refused in any words, also after a clear or in a new session, and the agent gets this sentence:
+
+```
+Not saved: the owner deleted or corrected a memory that came from this message, so nothing more is saved from it. Do not try again in other words or with another quote from it. When the owner says it again in a new message, quote that message.
+```
+
+The same words in a newer message, in any chat, are learned again. For this the server keeps the id of the message and the time in the table `forgotten_memory_messages`, no text and no id of a memory. The row goes only with the [chat](#deleting). Another fact in that message that was not saved yet is never learned from it, while memories that already came from it stay. The rule does not cover other messages: the agent can still quote any of them, also one that does not say the fact.
+
 A chat can hold text that is not yours: from the first command that may run, a file that you send, or [reading code](#reading-code), until you clear it. A chat that is older than this rule counts as one as well. There a memory is your whole message as you typed it, stored as `Owner: "<the message>"`, and never the agent's wording or a part of what you wrote. A message that is too long for a memory is refused there, and the agent is told to ask you to say it in a short one. Only the message that is being answered can replace a memory there, and only one.
 
 Text that you paste into the message box counts as yours: the server cannot tell it from what you typed, so it cannot hold it back. The agent is told to save and replace nothing because of such text unless you say so in words of your own, but nothing makes it obey. To have the server hold a text to the stricter rule above, send it as a file.
@@ -298,6 +306,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `GET /api/files/:id` | 200 and the file's bytes |
 | `GET /api/memories` | 200 `{ memories, count }`, the 2,000 strongest [current memories](#all-memories-and-one-memory) and the number of all current ones |
 | `GET /api/memories/:id` | 200 with [one memory](#all-memories-and-one-memory), current or older, its source chats and its history |
+| `DELETE /api/memories/:id` | takes `{ olderVersions }`; 204 once the memory is [deleted](#deleting-a-memory) with its history |
 | `POST /api/memories/:id/undo` | takes `{ saveId }`; 204 once that save of the memory is [taken back](#memories) |
 | `PUT /api/memories/:id/pin` | takes `{ isPinned }`; 204 once the memory is [pinned or not](#memories) |
 | `GET /api/memories/pin-suggestions` | 200 `{ pinSuggestions }`, the [memories](#memories) that the agent suggests to pin, the oldest suggestion first |
@@ -399,7 +408,7 @@ An archived chat keeps everything and can be opened, read and written in. `archi
 
 ### Deleting
 
-Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files, commands and [records of saves](#memories), with the [memories](#the-memories-of-a-deleted-chat) that were confirmed, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
+Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files, commands, [records of saves](#memories) and rows of [messages that give no memory](#memory), with the [memories](#the-memories-of-a-deleted-chat) that were confirmed, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
 
 Three things stay: the always allowed commands, the memories that are kept, came up in another chat too or came from a lasting fact, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
 
@@ -685,6 +694,34 @@ They refuse with these sentences:
 | 409 | `Not undone: this save replaced nothing, so there is nothing to undo.` |
 | 409 | `Not undone: the memory it replaced was deleted or saved again since.` |
 
+#### Deleting a memory
+
+`DELETE /api/memories/<id>` with `{ "olderVersions": 1 }` deletes a current memory with every older version in its history, however many chats they come from, and with all their sources, events and links. It answers 204, and it cannot be undone. An older version whose newer one went with a deleted chat is no longer part of the history: it stays, and goes only with a chat that it came from, if there is one. The chats stay with their messages and steps, and the steps can still hold the text of the memory. The messages that a version came from give [no further memory](#memory). A session that holds the memory is told with its next message that it is no longer valid. The record of its save stays, and the line in the chat says that the memory was deleted.
+
+`olderVersions` is the number that [`GET /api/memories/<id>`](#all-memories-and-one-memory) gave, a whole number from 0. The delete is refused with 409 and changes nothing when the id is no longer the current version, or when the history has another number of older versions by now. The check compares only the number, so a history in which one version left and another joined since the read passes. In the 409, `current` holds the current version, or null when that one is gone:
+
+```
+{
+  "error": "Not deleted: this memory was changed since it was read.",
+  "refused": "changed",
+  "current": { "id": "15", "text": "Drinks tea with lemon", "olderVersions": 2 }
+}
+```
+
+The request is safe to repeat: after a delete the same request gets 404 and changes nothing. After an answer that did not come, a client can send it again, and 404 then means that the memory is gone.
+
+```
+curl -X DELETE -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"olderVersions":1}' http://127.0.0.1:4310/api/memories/12
+```
+
+| Code | `error` |
+|---|---|
+| 400 | `An id must be a number of 1 to 18 digits` |
+| 400 | `A delete must be { olderVersions }: the number of older versions that the memory had when it was read` |
+| 404 | `Not deleted: this memory does not exist.` |
+| 409 | `Not deleted: this memory was changed since it was read.` |
+
 ### Compacting
 
 Compacting replaces what the model holds of a chat with a summary, and deletes nothing here. It is a paid model call that runs as a reply with no message before it: it has events, can be stopped and has a cost. It uses the model and effort of the chat's last reply, because another model would read the whole chat again at full price.
@@ -954,7 +991,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories) or save to undo does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, or undoing a save of a [memory](#memories) that is undone already or cannot be taken back |
+| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, or [deleting a memory](#deleting-a-memory) that was changed since it was read |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |

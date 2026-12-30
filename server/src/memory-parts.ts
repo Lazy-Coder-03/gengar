@@ -6,6 +6,7 @@ import { createMemories } from './memory-changes.ts';
 import { MATCH_LIMITS } from './memory-match-limits.ts';
 import { createMemoryNotes } from './memory-notes.ts';
 import { checkNewMemory } from './memory-origin.ts';
+import { createOwnerChanges } from './memory-owner.ts';
 import { createMemoryReads } from './memory-reads.ts';
 import { createMemorySearch } from './memory-search.ts';
 import { embedMissing } from './memory-vectors.ts';
@@ -44,6 +45,7 @@ export function createMemoryParts(pool: Pool, socketPath?: string) {
   return {
     memories,
     memoryReads: createMemoryReads({ pool }),
+    ownerChanges: createOwnerChanges({ pool }),
     notes,
     fillMissingVectors,
 

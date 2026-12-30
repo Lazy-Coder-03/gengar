@@ -102,7 +102,9 @@ databaseTest(
 databaseTest('a history entry has a known action', async () => {
   const id = await insertTestMemory(pool);
   const actions =
-    'created repeated replaced linked pinned unpinned pin_suggested kept from_fact'.split(' ');
+    'created repeated replaced linked pinned unpinned pin_suggested kept from_fact corrected'.split(
+      ' ',
+    );
   for (const action of actions) await addEvent(id, action);
   await expect(addEvent(id, 'forgotten')).rejects.toThrow('memory_events_action_check');
   expect(await countOf('memory_events')).toBe(actions.length);
@@ -242,6 +244,25 @@ databaseTest('the record of a save outlives its memory, and holds its chat and r
   ]);
   const deleteMessage = pool.query('delete from messages where id = $1', [messageId]);
   await expect(deleteMessage).rejects.toThrow('memory_saves_reply_id_fkey');
+});
+
+databaseTest('a forgotten message is a number and a time, and holds no message', async () => {
+  const { rows } = await pool.query(
+    `select column_name as name, data_type as type, is_nullable as nullable
+     from information_schema.columns
+     where table_schema = current_schema() and table_name = 'forgotten_memory_messages'
+     order by ordinal_position`,
+  );
+  expect(rows).toEqual([
+    { name: 'message_id', type: 'bigint', nullable: 'NO' },
+    { name: 'forgotten_at', type: 'timestamp with time zone', nullable: 'NO' },
+  ]);
+  const keys = await pool.query(
+    `select pg_get_constraintdef(oid) as definition from pg_constraint
+     where conrelid = 'forgotten_memory_messages'::regclass and contype in ('p', 'f')`,
+  );
+  expect(keys.rows).toEqual([{ definition: 'PRIMARY KEY (message_id)' }]);
+  expect(await countOf('forgotten_memory_messages')).toBe(0);
 });
 
 databaseTest('the memory has its indexes, and the vector ones hold current rows only', async () => {
@@ -394,6 +415,7 @@ databaseTest(
             '0015_other_text.sql',
             '0016_facts_become_memories.sql',
             '0017_memory_saves.sql',
+            '0018_forgotten_messages.sql',
           ]);
           await insertTestMemory(owner);
         } finally {

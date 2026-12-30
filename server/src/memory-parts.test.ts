@@ -174,3 +174,10 @@ databaseTest('the reads see what was saved', async () => {
   const { memories, count } = await createMemoryParts(pool).memoryReads.all(new Date());
   expect({ ids: memories.map((memory) => memory.id), count }).toEqual({ ids: [id], count: 1 });
 });
+
+databaseTest('the owner deletes what was saved', async () => {
+  const id = await insertTestMemory(pool, { text: 'Odalys plays the harp' });
+  const { ownerChanges, memoryReads } = createMemoryParts(pool);
+  expect(await ownerChanges.delete(id, 0, new Date())).toBeUndefined();
+  expect((await memoryReads.all(new Date())).count).toBe(0);
+});

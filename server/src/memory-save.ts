@@ -11,6 +11,7 @@ import type {
   ReplaceInside,
 } from './memory.ts';
 import { isUsableVector } from './memory.ts';
+import { isForgotten } from './memory-forgetting.ts';
 import { errorKind } from './replies.ts';
 
 const MOST_SUBJECTS = 5;
@@ -27,6 +28,12 @@ export const UNKNOWN_MEMORY: Refusal = {
   refused: 'unknown_memory',
   sentence:
     'Not saved: a memory it names does not exist or was replaced. Search for the current one, or leave it out.',
+};
+
+const FORGOTTEN_MESSAGE: Refusal = {
+  refused: 'forgotten_message',
+  sentence:
+    'Not saved: the owner deleted or corrected a memory that came from this message, so nothing more is saved from it. Do not try again in other words or with another quote from it. When the owner says it again in a new message, quote that message.',
 };
 
 type Saved = { memory: Memory; isRepeat: boolean; leftOut: string[] };
@@ -65,8 +72,8 @@ export function createMemorySaving(dependencies: {
 
   /**
    * Locks rows in the order in which the delete of a chat does, so that the two cannot deadlock: the
-   * check locks the messages and the chat, the memories come after them by ascending id, and the
-   * record of the save is written last.
+   * check locks the messages and the chat, the memories come after them by ascending id, then the
+   * lock on forgetting the source, and the record of the save is written last.
    */
   async function saveInside(
     client: PoolClient,
@@ -83,6 +90,9 @@ export function createMemorySaving(dependencies: {
     // An equal save at the same moment waits here, and then finds this memory.
     await lockText(client, stored.text);
     const locked = await lockMemories(client, stored);
+    if (await isForgotten(client, stored.sourceMessageId)) {
+      throw new RefusedError(FORGOTTEN_MESSAGE);
+    }
     // One that came after the locks was never seen by the agent, and is not locked.
     if (!stored.replaces.every((id) => locked.some((memory) => memory.id === id))) {
       throw unknownMemory();

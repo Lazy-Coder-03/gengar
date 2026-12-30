@@ -3582,3 +3582,18 @@ databaseTest('a session the agent named itself is on the list of a deleted chat 
   await store.deleteChat(chatId);
   expect(await store.listLeftSessions()).toContain('session-1');
 });
+
+databaseTest('a deleted chat takes its forgotten rows', async () => {
+  const chatId = await store.createChat();
+  const otherChatId = await store.createChat();
+  const mine = await store.startReply(messageIn(chatId));
+  const other = await store.startReply(messageIn(otherChatId));
+  await store.finishReply({ replyId: mine.replyId, status: 'done' });
+  await pool.query('insert into forgotten_memory_messages values ($1, now()), ($2, now())', [
+    mine.userMessageId,
+    other.userMessageId,
+  ]);
+  await store.deleteChat(chatId);
+  const { rows } = await pool.query('select message_id from forgotten_memory_messages');
+  expect(rows).toEqual([{ message_id: other.userMessageId }]);
+});
