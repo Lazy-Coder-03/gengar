@@ -13,6 +13,7 @@ import {
   useState,
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
+import { hasCoarsePointer } from './coarse-pointer.ts';
 import { useDroppedFiles } from './dropped-files.ts';
 import { FilesControl } from './ledge-controls.tsx';
 import type { ChosenFile, LedgePhase, Notice } from './types.ts';
@@ -239,10 +240,6 @@ export function Ledge(props: LedgeProps) {
       </div>
     </form>
   );
-}
-
-function hasCoarsePointer() {
-  return window.matchMedia('(pointer: coarse)').matches;
 }
 
 type SharedScrollParts = {

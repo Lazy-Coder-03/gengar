@@ -1,8 +1,8 @@
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { AlertMark } from './alert-mark.tsx';
 import { LoadFailure, SkeletonRows } from './chat-list-rows.tsx';
 import { chatName } from './chat-name.ts';
 import { wholeDay } from './formatted-date.ts';
+import { LoginEndedLine } from './login-ended-line.tsx';
 import { isMemoryGone } from './memories-api.ts';
 import type { HistoryEntry, MemoriesApi, OneMemory as Memory } from './memories-types.ts';
 import { MemoryText } from './memory-text.tsx';
@@ -43,20 +43,6 @@ function Loading({ words, say, takeBack }: LoadingProps) {
     };
   }, [words, say, takeBack]);
   return <SkeletonRows />;
-}
-
-function LoginEnded() {
-  return (
-    <div className="chat-list-failure">
-      <p className="chat-list-failure-line" role="alert">
-        <AlertMark />
-        <span>Your login has ended.</span>
-      </p>
-      <button type="button" className="quiet-button" onClick={() => location.reload()}>
-        Log in again
-      </button>
-    </div>
-  );
 }
 
 /** Whether a press asks the browser itself for a new tab or window. */
@@ -310,7 +296,7 @@ export function OneMemory(props: OneMemoryProps) {
     if (read.status === 'loading' || (hasFailed && isReloading)) {
       return <Loading words="Loading the memory" say={say} takeBack={takeBack} />;
     }
-    if (read.status === 'login-ended') return <LoginEnded />;
+    if (read.status === 'login-ended') return <LoginEndedLine />;
     if (read.status === 'failed') {
       return <LoadFailure sentence="This memory did not load." onRetry={tryAgain} />;
     }

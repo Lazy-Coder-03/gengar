@@ -2,21 +2,30 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
-import { AlertMark } from './alert-mark.tsx';
 import type { MemoriesPlace } from './chat-address.ts';
 import { LoadFailure, SkeletonRows, shownDate } from './chat-list-rows.tsx';
+import { hasCoarsePointer } from './coarse-pointer.ts';
 import { useDroppedFiles } from './dropped-files.ts';
+import { LoginEndedLine } from './login-ended-line.tsx';
 import type {
   AllMemories as MemoriesAnswer,
   MemoriesApi,
   OneMemory as Memory,
 } from './memories-types.ts';
 import { MemoryList } from './memory-list.tsx';
+import {
+  ClosestMemories,
+  type FoundMemories,
+  MemorySearch,
+  type SearchProblem,
+  searchOutcome,
+} from './memory-search.tsx';
 import { OneMemory, type StatusLineWords } from './one-memory.tsx';
 import { strengthWord } from './strength-words.ts';
 import type { ChatSummary } from './types.ts';
@@ -36,6 +45,17 @@ type Visit = {
   rowCount?: number;
   isFromList: boolean; // a memory that was opened from the list, which is then the step before
   chatBehind: string | undefined; // the chat that the memories were opened from, or the new chat
+  searchWords?: string; // that were sent last, and stand in the field
+  shownSearch?: ShownSearch;
+};
+
+/**
+ * The search whose results stand in the place of the groups. It is kept without them, so that a
+ * return shows each memory as it is by then.
+ */
+type ShownSearch = {
+  words: string;
+  groupsScrollTop: number; // where the groups were left
 };
 
 /**
@@ -119,10 +139,18 @@ function restorePlace(region: HTMLElement, { scrollTop, opened }: Visit) {
   }
 }
 
+/** Whether the page is back at a search and has not drawn anew what it finds. */
+function isSearchAwaited(region: HTMLElement, { shownSearch }: Visit): boolean {
+  return shownSearch !== undefined && !region.querySelector('.memory-search-title');
+}
+
+function forgetPlace(visit: Visit) {
+  visit.scrollTop = 0;
+  visit.opened = undefined;
+}
+
 function notePlace(region: HTMLElement, visit: Visit) {
-  // The rows come back without the notice of a failed read, which stood over them.
-  const notice = region.querySelector<HTMLElement>('.all-memories-notice');
-  visit.scrollTop = region.scrollTop - (notice?.offsetHeight ?? 0);
+  visit.scrollTop = region.scrollTop;
   // Forward and Back leave without a press on the link that has the focus.
   const focused = document.activeElement?.closest('.memories-page a');
   if (!visit.opened && focused && isInSight(focused, region)) {
@@ -133,10 +161,24 @@ function notePlace(region: HTMLElement, visit: Visit) {
   if (visit.opened && link) visit.opened.top = topIn(region, link);
 }
 
-/** After Back or Forward: gives the focus to the link that led away, where nothing else has it. */
+function notePlaceOnLeaving(region: HTMLElement, visit: Visit) {
+  // A return searches for these words, so the field holds them then.
+  if (visit.shownSearch) visit.searchWords = visit.shownSearch.words;
+  // The place to come back to is still the one that was noted before.
+  if (isSearchAwaited(region, visit)) return;
+  notePlace(region, visit);
+  // The rows come back without the notice of a failed read, which stood over them.
+  const notice = region.querySelector<HTMLElement>('.all-memories-notice');
+  visit.scrollTop -= notice?.offsetHeight ?? 0;
+}
+
+/**
+ * After Back or Forward, and once a search has its rows again: gives the focus to the link that led
+ * away, where nothing else has it.
+ */
 export function returnToOpened({ current: visit }: Visits) {
   const region = document.querySelector<HTMLElement>('.memories-page');
-  if (!visit?.opened || !region) return;
+  if (!visit?.opened || !region || isSearchAwaited(region, visit)) return;
   const { address, showedRing } = visit.opened;
   visit.opened = undefined;
   const { activeElement } = document;
@@ -206,7 +248,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     restorePlace(region, visit);
     return () => {
       visits.current = undefined;
-      notePlace(region, visit);
+      notePlaceOnLeaving(region, visit);
       if (memoryId !== undefined) visits.leftMemoryAt = performance.now();
     };
   }, [memoryId, visit, visits]);
@@ -265,6 +307,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
           {...props}
           visit={visit}
           visits={visits}
+          regionRef={regionRef}
           onOpenMemory={openRow}
           takeLostFocus={takeLostFocus}
         />
@@ -335,12 +378,116 @@ function goOnFromWhatIsInSight(event: KeyboardEvent<HTMLElement>) {
 type AllMemoriesProps = StatusLineWords &
   Pick<MemoriesPageProps, 'api' | 'visits' | 'isReloading' | 'onLoginEnded' | 'onOpenMemory'> & {
     visit: Visit;
+    regionRef: RefObject<HTMLElement | null>;
     takeLostFocus(): void;
   };
 
+type SearchState = {
+  isUnderWay: boolean;
+  isAwaited: boolean; // on return, while nothing stands in the place of what it finds
+  found?: FoundMemories; // stays when a later search fails
+  problem?: SearchProblem; // of the last answer
+};
+
+/** The search over the list. What a step had found is searched for anew on return to it. */
+function useSearch(api: MemoriesApi, visit: Visit, regionRef: RefObject<HTMLElement | null>) {
+  const isReturn = visit.shownSearch !== undefined;
+  const [state, setState] = useState<SearchState>({ isUnderWay: isReturn, isAwaited: isReturn });
+  const underWayRef = useRef<{ words: string; isPressed: boolean }>(undefined);
+  // What was found may have changed since, and stands only until an answer.
+  const isOutdatedRef = useRef(false);
+
+  const send = useCallback(
+    async (words: string, isPressed: boolean) => {
+      const thisSearch = { words, isPressed };
+      underWayRef.current = thisSearch;
+      setState((before) => ({ ...before, isUnderWay: true }));
+      const answer = await api.searchMemories(words);
+      const region = regionRef.current;
+      // The page was left, or the search was cleared, or a later one has started.
+      if (thisSearch !== underWayRef.current || !region) return;
+      underWayRef.current = undefined;
+      const wasOutdated = isOutdatedRef.current;
+      isOutdatedRef.current = false;
+
+      if (!answer.ok) {
+        // An ended login is told in place. The page would load anew for it, and lose the words.
+        const problem = answer.failure.kind === 'login-ended' ? 'login-ended' : 'failed';
+        const failed = { problem, isUnderWay: false, isAwaited: false } as const;
+        if (wasOutdated) {
+          // The groups come instead, from their top, where the failure stands.
+          forgetPlace(visit);
+          visit.shownSearch = undefined;
+          setState(failed);
+          return;
+        }
+        setState(({ found }) => ({ ...failed, found }));
+        return;
+      }
+      if (isPressed) forgetPlace(visit);
+      else if (!isSearchAwaited(region, visit)) notePlace(region, visit);
+      const groupsScrollTop = visit.shownSearch?.groupsScrollTop ?? region.scrollTop;
+      visit.shownSearch = { words, groupsScrollTop };
+      setState({ found: { words, memories: answer.value }, isUnderWay: false, isAwaited: false });
+    },
+    [api, visit, regionRef],
+  );
+
+  /** Searches anew for what stands on the screen, unless the owner waits for another answer. */
+  const repeat = useCallback(() => {
+    isOutdatedRef.current = true;
+    const underWay = underWayRef.current;
+    // Its answer can be from before the change too.
+    if (underWay?.isPressed) void send(underWay.words, true);
+    else if (visit.shownSearch) void send(visit.shownSearch.words, false);
+  }, [send, visit]);
+
+  useEffect(repeat, [repeat]);
+
+  function start(words: string) {
+    // Each search can cost a run of the model.
+    if (underWayRef.current?.words === words) return;
+    visit.searchWords = words;
+    void send(words, true);
+  }
+
+  function clear() {
+    underWayRef.current = undefined;
+    if (visit.shownSearch) {
+      forgetPlace(visit);
+      visit.scrollTop = visit.shownSearch.groupsScrollTop;
+    }
+    visit.searchWords = undefined;
+    visit.shownSearch = undefined;
+    setState({ isUnderWay: false, isAwaited: false });
+  }
+
+  return { ...state, start, clear, repeat };
+}
+
+function contentsUnderField({ isAwaited, found }: Pick<SearchState, 'isAwaited' | 'found'>) {
+  if (isAwaited) return 'nothing yet';
+  if (found) return found;
+  return 'groups';
+}
+
+/** Goes to the place of this step each time that other contents come under the field. */
+function usePlaceOfContents(
+  contents: unknown,
+  { visit, visits, regionRef }: Pick<AllMemoriesProps, 'visit' | 'visits' | 'regionRef'>,
+) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: other contents have another place
+  useLayoutEffect(() => {
+    // On arrival the region does it, which is not there yet.
+    if (!regionRef.current) return;
+    restorePlace(regionRef.current, visit);
+    returnToOpened(visits);
+  }, [contents, visit, visits, regionRef]);
+}
+
 /** Every current memory, and under which of the states of their read they stand. */
 function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesProps) {
-  const { takeLostFocus } = props;
+  const { say, takeBack, regionRef, takeLostFocus } = props;
   const { problem, isTrying, retry, ...read } = useMemories(api, props.onLoginEnded);
   // On return the rows stand there at once, as they were read before.
   const all = read.all ?? visits.all;
@@ -352,12 +499,21 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   });
   const rowsMovedAtRef = useRowsMovedAt(all);
 
+  const { found, isAwaited, ...search } = useSearch(api, visit, regionRef);
+  const fieldRef = useRef<HTMLInputElement>(null);
+  const searchProblem = isReloading ? undefined : search.problem;
+  const underField = contentsUnderField({ isAwaited, found });
+  usePlaceOfContents(all && underField, { visit, visits, regionRef });
+
   useEffect(() => {
     if (read.all) keepList(visits, read.all);
   }, [read.all, visits]);
 
   useEffect(() => {
-    visits.readListAgain = retry;
+    visits.readListAgain = () => {
+      retry();
+      search.repeat();
+    };
     return () => {
       visits.readListAgain = undefined;
     };
@@ -367,16 +523,50 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   useLayoutEffect(() => {
     rowsMovedAtRef.current = Math.max(rowsMovedAtRef.current, visits.leftMemoryAt);
   }, [rowsMovedAtRef, visits]);
+
+  // What a search found, and a failure of one, move the rows as they come and as they go.
+  useLayoutEffect(() => {
+    if (!found && !searchProblem) return;
+    rowsMovedAtRef.current = performance.now();
+    return () => {
+      rowsMovedAtRef.current = performance.now();
+    };
+  }, [found, searchProblem, rowsMovedAtRef]);
+
+  // While a search runs, the line is empty, so that the same words are said anew.
+  const outcome = search.isUnderWay ? undefined : searchOutcome(found, searchProblem);
+  useEffect(() => {
+    if (!outcome) return;
+    say(outcome);
+    return () => takeBack(outcome);
+  }, [outcome, say, takeBack]);
+
   // While the page loads anew for a login, no failure is told.
   const shownProblem = isReloading ? undefined : problem;
 
   // A read can take away the row that had the focus, and a try its own button.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change takes the focus once
-  useEffect(takeLostFocus, [all, problem]);
+  useEffect(takeLostFocus, [all, problem, underField]);
 
-  function contents() {
-    if (!all) return null;
-    if (all.memories.length === 0) return <NoMemories />;
+  function startSearch(words: string) {
+    search.start(words);
+    takeLostFocus();
+  }
+
+  function clearSearch() {
+    search.clear();
+    if (!fieldRef.current) return;
+    fieldRef.current.value = '';
+    if (hasCoarsePointer()) {
+      // The keyboard would come with the focus in the field, and cover the groups.
+      regionRef.current?.focus({ preventScroll: true, focusVisible: false });
+      return;
+    }
+    // The groups come back at their old scroll, where the field can be out of sight.
+    fieldRef.current.focus({ preventScroll: true });
+  }
+
+  function groups(all: MemoriesAnswer) {
     return (
       <>
         {all.count > all.memories.length && (
@@ -394,11 +584,39 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
     );
   }
 
+  function contents() {
+    if (!all) return null;
+    if (all.memories.length === 0) return <NoMemories />;
+    return (
+      <>
+        <MemorySearch
+          fieldRef={fieldRef}
+          firstWords={visit.searchWords}
+          hasResults={underField !== 'groups'}
+          isUnderWay={search.isUnderWay}
+          problem={searchProblem}
+          onSearch={startSearch}
+          onClear={clearSearch}
+        />
+        {isAwaited && <Loading say={say} takeBack={takeBack} />}
+        {found && (
+          <ClosestMemories
+            found={found}
+            onClear={clearSearch}
+            onOpenMemory={onOpenMemory}
+            rowsMovedAtRef={rowsMovedAtRef}
+          />
+        )}
+        {underField === 'groups' && groups(all)}
+      </>
+    );
+  }
+
   return (
     <div className="all-memories">
-      {!all && !shownProblem && <Loading say={props.say} takeBack={props.takeBack} />}
+      {!all && !shownProblem && <Loading say={say} takeBack={takeBack} />}
       {all && isTrying && (
-        <LoadingAgain say={props.say} takeBack={props.takeBack} rowsMovedAtRef={rowsMovedAtRef} />
+        <LoadingAgain say={say} takeBack={takeBack} rowsMovedAtRef={rowsMovedAtRef} />
       )}
       {shownProblem && (
         <NoticeOverRows rowsMovedAtRef={rowsMovedAtRef}>
@@ -528,24 +746,10 @@ type ReadProblemProps = {
 
 function ReadProblem({ problem, readAt, onRetry }: ReadProblemProps) {
   useNewDay();
-  if (problem === 'login-ended') return <LoginEnded />;
+  if (problem === 'login-ended') return <LoginEndedLine />;
   const sentence =
     readAt === undefined
       ? 'The memories did not load.'
       : `The memories were not read again. What you see is from ${shownDate(readAt)}.`;
   return <LoadFailure sentence={sentence} onRetry={onRetry} />;
-}
-
-function LoginEnded() {
-  return (
-    <div className="chat-list-failure">
-      <p className="chat-list-failure-line" role="alert">
-        <AlertMark />
-        <span>Your login has ended.</span>
-      </p>
-      <button type="button" className="quiet-button" onClick={() => location.reload()}>
-        Log in again
-      </button>
-    </div>
-  );
 }

@@ -52,6 +52,7 @@ export function oneMemory(id: string, changes: Partial<OneMemory> = {}): OneMemo
 export function createMemoriesApiFake() {
   return {
     readMemories: vi.fn<MemoriesApi['readMemories']>(async () => allMemories([])),
+    searchMemories: vi.fn<MemoriesApi['searchMemories']>(async () => ({ ok: true, value: [] })),
     readMemory: vi.fn<MemoriesApi['readMemory']>(async () => memoryMissing),
   };
 }

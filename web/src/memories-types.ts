@@ -46,5 +46,6 @@ export type AllMemories = { memories: MemoryRow[]; count: number };
 
 export type MemoriesApi = {
   readMemories(): Promise<Answer<AllMemories>>;
+  searchMemories(query: string): Promise<Answer<MemoryRow[]>>; // the closest, best first
   readMemory(id: string): Promise<Answer<OneMemory>>;
 };
