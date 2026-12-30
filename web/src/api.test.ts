@@ -1018,10 +1018,15 @@ test.each([
   },
   {
     name: 'deleteChat with a decision',
-    call: () => createApi().deleteChat('7', { deletedMemoryIds: ['12'], keptMemoryIds: ['13'] }),
+    call: () =>
+      createApi().deleteChat('7', {
+        deletedMemoryIds: ['12'],
+        keptMemoryIds: ['13'],
+        pinnedMemoryIds: [],
+      }),
     method: 'DELETE',
     address: '/api/chats/7',
-    sentBody: { deletedMemoryIds: ['12'], keptMemoryIds: ['13'] },
+    sentBody: { deletedMemoryIds: ['12'], keptMemoryIds: ['13'], pinnedMemoryIds: [] },
   },
 ])('$name sends ids and no text', async ({ call, method, address, sentBody }) => {
   answerWith(204);

@@ -3207,7 +3207,7 @@ test('a chat that turns out gone moves the focus of nothing but its menu button'
 
 const REPLY_STOPS = 'The reply that is running is stopped first.';
 const TEXT_GOES = 'The text you have not sent goes too.';
-const NOTHING_TO_DECIDE = { deletedMemoryIds: [], keptMemoryIds: [] };
+const NOTHING_TO_DECIDE = { deletedMemoryIds: [], keptMemoryIds: [], pinnedMemoryIds: [] };
 
 function questionDialog() {
   return document.querySelector<HTMLDialogElement>('.delete-question[open]');
@@ -4013,7 +4013,7 @@ test('the list is told once, and the focus stays on the safe button', async () =
   expect(api.deleteChat).not.toHaveBeenCalled();
   await pressDeleteInQuestion();
   expect(api.deleteChat.mock.calls).toEqual([
-    ['1', { deletedMemoryIds: ['11'], keptMemoryIds: ['12'] }],
+    ['1', { deletedMemoryIds: ['11'], keptMemoryIds: ['12'], pinnedMemoryIds: [] }],
   ]);
 });
 
@@ -4042,7 +4042,7 @@ test('everything kept: the chat goes alone', async () => {
   expect(questionHeadings()).toEqual(['No memory goes, 2 kept']);
   await pressDeleteInQuestion();
   expect(api.deleteChat.mock.calls).toEqual([
-    ['1', { deletedMemoryIds: [], keptMemoryIds: ['11', '12'] }],
+    ['1', { deletedMemoryIds: [], keptMemoryIds: ['11', '12'], pinnedMemoryIds: [] }],
   ]);
   expect(questionDialog()).toBeNull();
   await settle();
@@ -4139,7 +4139,7 @@ test('while it deletes no Keep counts, and a lost answer sends the same choices 
   await press(inQuestion('Keep Is allergic to walnuts'));
   expect(inQuestion('Keep Is allergic to walnuts').getAttribute('aria-disabled')).toBe('true');
   await pressDeleteInQuestion();
-  const decision = { deletedMemoryIds: ['11'], keptMemoryIds: ['12'] };
+  const decision = { deletedMemoryIds: ['11'], keptMemoryIds: ['12'], pinnedMemoryIds: [] };
   expect(api.deleteChat.mock.calls).toEqual([
     ['1', decision],
     ['1', decision],
@@ -4185,7 +4185,7 @@ test('a changed list stands in place of the old one, and Delete keeps the focus 
   await pressDeleteInQuestion();
   expect(api.deleteChat.mock.lastCall).toEqual([
     '1',
-    { deletedMemoryIds: ['11'], keptMemoryIds: ['13', '12'] },
+    { deletedMemoryIds: ['11'], keptMemoryIds: ['13', '12'], pinnedMemoryIds: [] },
   ]);
 });
 

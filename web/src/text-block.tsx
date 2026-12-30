@@ -1,6 +1,7 @@
 import { type ClipboardEvent, useMemo, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
+import { cutAt } from './cut-text.ts';
 import { codeOf, TURNS_TEXT } from './shown-characters.ts';
 import { bringIntoView } from './use-counted-press.ts';
 import './text-block.css';
@@ -15,10 +16,6 @@ const LONGEST_PIECE = 1_000;
 // Where letters join, a stretch without a blank takes far longer than its length tells.
 const LONGEST_STRETCH = 250;
 const TOO_LONG_STRETCH = new RegExp(`(?<![^ \\t\\n])[^ \\t\\n]{${LONGEST_STRETCH + 1}}`);
-// A mark belongs to the letter before it, and a line break to its line.
-const BELONGS_TO_WHAT_IS_BEFORE = /^(?:\p{M}|\r?\n)/u;
-// Marks can go on without end.
-const MOST_STEPS_BACK = 30;
 const PART_OF_CODE_AT_END = /\[(?:U(?:\+[0-9A-F]{0,4})?)?$/;
 
 /** The place in the stored text of a place in the drawn one, where codes stand for characters. */
@@ -29,16 +26,6 @@ function storedPlace(text: string, drawnPlace: number): number {
     place = Math.max(index + 1, place - codeOf(character).length + 1);
   }
   return place;
-}
-
-/** Where to cut a text at the latest. Never inside an emoji or another character of two halves. */
-function cutAt(text: string, at: number): number {
-  const isInsideCharacter = (place: number) => (text.codePointAt(place - 1) ?? 0) > 0xffff;
-  const isBadPlace = (place: number) =>
-    isInsideCharacter(place) || BELONGS_TO_WHAT_IS_BEFORE.test(text.slice(place, place + 2));
-  let place = at;
-  while (place > at - MOST_STEPS_BACK && isBadPlace(place)) place -= 1;
-  return isInsideCharacter(place) ? place - 1 : place;
 }
 
 function beginningOf(text: string): string {

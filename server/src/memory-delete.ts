@@ -30,6 +30,8 @@ export type ChatMemories = {
 export type ConfirmedMemories = {
   deletedMemoryIds: string[];
   keptMemoryIds: string[];
+  /** Those among them that the owner was shown as pinned. */
+  pinnedMemoryIds?: string[];
   now: Date;
 };
 
@@ -248,7 +250,10 @@ function asChatMemory(memory: HistoryMemory): ChatMemory {
   return { id, text, kind, isPinned, isReplaced, createdAt };
 }
 
-/** Throws unless `confirmed` decides exactly once on each memory in `deleted`. */
+/**
+ * Throws unless `confirmed` decides exactly once on each memory in `deleted`, and the owner knew of
+ * each pinned one to delete that it is pinned.
+ */
 export function refuseUnconfirmed(
   chatId: string,
   lists: ChatMemories,
@@ -267,7 +272,12 @@ export function refuseUnconfirmed(
   const uniqueIds = new Set(decidedIds);
   const isSameSet =
     decidedIds.length === count && lists.deleted.every(({ id }) => uniqueIds.has(id));
-  if (!isSameSet) {
+  const deletedIds = new Set(confirmed.deletedMemoryIds);
+  const shownAsPinnedIds = new Set(confirmed.pinnedMemoryIds);
+  const isPinUnseen = lists.deleted.some(
+    ({ id, isPinned }) => isPinned && deletedIds.has(id) && !shownAsPinnedIds.has(id),
+  );
+  if (!isSameSet || isPinUnseen) {
     throw new ChatMemoriesChangedError(`Chat ${chatId} has other memories now`, lists);
   }
 }
