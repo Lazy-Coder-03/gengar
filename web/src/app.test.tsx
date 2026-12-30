@@ -9952,6 +9952,16 @@ describe('back from a memory', () => {
     expectListAsLeft();
   });
 
+  test('the browser’s Back takes no focus from the list of chats beside it', async () => {
+    isDesktop = true;
+    await openFromList();
+    const chat = column().getByRole('link', { name: /Repot the fern/ });
+    chat.focus();
+    await goBack();
+    expect(document.activeElement).toBe(chat);
+    expect(memoriesRegion().scrollTop).toBe(900);
+  });
+
   test('the number of rows shown is kept', async () => {
     const rows = Array.from({ length: 250 }, (_, index) => memoryRow(String(index + 1)));
     memoriesApi.readMemory.mockImplementation(async (id) => ok(oneMemory(id)));
