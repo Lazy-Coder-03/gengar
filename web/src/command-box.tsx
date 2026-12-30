@@ -1,5 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { codeOf, TURNS_TEXT } from './shown-characters.ts';
 import './command-box.css';
 
 // `view` is as high as the box shows, `lines` as high as the whole command. The heights are
@@ -29,8 +30,11 @@ function LineText({ line }: { line: string }) {
   );
 }
 
+// The server refuses a command that holds a character that turns the text, so a code in its place
+// shows why, and no command that can run is changed.
 function CommandLines({ command }: { command: string }) {
-  return command.split('\n').map((line, index) => (
+  const drawn = command.replace(TURNS_TEXT, codeOf);
+  return drawn.split('\n').map((line, index) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: a line has no name but its number
     <div key={index} className="command-box-line">
       {/* An empty block has no height, and a copy of the command would lose its line. */}
@@ -48,7 +52,7 @@ type CommandBoxProps = {
   onCutChange(isCut: boolean): void;
 };
 
-// The exact text of a command. It never hides a part of it without saying so.
+// The exact text of a command that can run. It never hides a part of it without saying so.
 export function CommandBox({
   command,
   mostLines,

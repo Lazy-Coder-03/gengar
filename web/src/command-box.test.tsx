@@ -134,6 +134,11 @@ test('blanks, tabs and right-to-left letters are kept as they are', () => {
   expect(shownLines()).toEqual(lines);
 });
 
+test('characters that turn the text are shown as codes', () => {
+  render(box({ command: 'rm \u202Etxt.seton\u202C\nls \u2066a\u2069 \u200F' }));
+  expect(shownLines()).toEqual(['rm [U+202E]txt.seton[U+202C]', 'ls [U+2066]a[U+2069] [U+200F]']);
+});
+
 test('an empty line keeps its row', () => {
   render(box({ command: 'echo one\n\n\necho two\n' }));
   expect(shownLines()).toEqual(['echo one', '', '', 'echo two', '']);

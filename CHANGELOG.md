@@ -5,6 +5,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 ## Unreleased
 
 - When a command got no explanation, a reload of the page or a second tab no longer pays for another try. Only Ask again does. (#445)
+- A refused command with hidden characters that turn its text around shows them as codes, so you read it in its true order (#448).
 
 ## 0.3.0 (2026-12-30)
 
