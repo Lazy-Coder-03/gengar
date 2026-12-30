@@ -4,6 +4,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- The chats and memories are saved every night, and once more before each new version. The newest 14 nights are kept, and one can be put back (#396).
 - A memory that you pin while the question about deleting its chat is open is no longer deleted unseen: you see the list again first (#405).
 - Ask Gengar what you told it in a certain time, such as last March: it can look in its memory by day (#382).
 - When Gengar saves a memory, the chat shows it in full in a line of its own, with what it took the place of. The line also says when the memory was undone, replaced or deleted since (#383).

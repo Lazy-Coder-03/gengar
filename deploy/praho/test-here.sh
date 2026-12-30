@@ -225,6 +225,120 @@ sed 's|^ExecStart=/usr/bin/node|ExecStart=/usr/bin/env node|' "$unit" >"$test_fo
 check "systemd finds no fault in the two" systemd-analyze verify --recursive-errors=no \
   "$test_folder/unit/gengar-meaning.socket" "$test_folder/unit/gengar-meaning.service"
 
+echo "== the units of the backup"
+unit=$directory/gengar-backup.timer
+check "it runs once a night" [ "$(settings_of "$unit" | grep '^On')" = 'OnCalendar=*-*-* 02:40' ]
+check "and after a night when the machine was off" has Persistent=true
+check "it starts the nightly backup" has Unit=gengar-backup@nightly.service
+check "it runs at boot" has WantedBy=timers.target
+unit=$directory/gengar-backup@.service
+for line in Type=oneshot 'ExecStart=/usr/local/sbin/gengar-backup %i' LimitCORE=1 \
+  'CapabilityBoundingSet=CAP_SETUID CAP_SETGID' ReadWritePaths=/var/lib/gengar-backups PrivateNetwork=yes \
+  RestrictAddressFamilies=AF_UNIX NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes UMask=0077; do
+  check "it has $line" has "$line"
+done
+check "it has every protection of the server's unit" [ -z "$(missing_protections \
+  'Description|After|Wants|StartLimit.*|User|Group|WorkingDirectory|ExecStart|Restart|RestartSec|TimeoutStopSec|Environment|EnvironmentFile|LoadCredential|StateDirectory.*|Memory.*|TasksMax|OOMPolicy|LimitFSIZE|CapabilityBoundingSet|RestrictAddressFamilies|WantedBy')" ]
+# systemd looks for the program of ExecStart=, which only the setup installs.
+sed 's|^ExecStart=.*|ExecStart=/usr/bin/env true|' "$unit" >"$test_folder/unit/gengar-backup@nightly.service"
+cp "$directory/gengar-backup.timer" "$test_folder/unit"
+check "systemd finds no fault in the two" systemd-analyze verify --recursive-errors=no \
+  "$test_folder/unit/gengar-backup.timer" "$test_folder/unit/gengar-backup@nightly.service"
+
+echo "== the program of the backup"
+backups=$test_folder/backups
+mkdir "$backups"
+# back_up why [name=value]: the program with stand-ins for the database and the disk. A name says what
+# goes wrong.
+back_up() {
+  status=0
+  (
+    # shellcheck source=deploy/praho/gengar-backup.sh
+    source "$directory/gengar-backup.sh"
+    # shellcheck disable=SC2034 # the program reads them
+    folder=$backups state_file=$backups/last-good
+    stand_in_size=5000000 stand_in_free=9000000000 broken=''
+    [[ $# == 1 ]] || declare "$2"
+    as_gengar() {
+      [[ $1 != "$broken" ]] || {
+        # As much as a run writes that ends in the middle.
+        echo half
+        return 1
+      }
+      case $1 in
+        psql) echo "$stand_in_size" ;;
+        pg_dump) echo "a dump of ${*: -1}" ;;
+        pg_restore)
+          content=$(cat)
+          if [[ $2 == --list ]]; then
+            [[ $content != *gengar* || $broken == chats ]] || printf '1; TABLE DATA public %s gengar\n' chats messages
+            [[ $content != old ]] || printf '1; TABLE DATA public %s gengar\n' chats messages
+          else
+            [[ $content == 'a dump of gengar' ]]
+          fi
+          ;;
+        *) return 127 ;;
+      esac
+    }
+    free_bytes() { echo "$stand_in_free"; }
+    main "$1"
+  ) >"$output" 2>&1 || status=$?
+}
+backup_files() { (cd "$backups" && find . -name '*.dump' -printf '%f\n' | sort); }
+hidden_files() { find "$backups" -name '.unfinished*'; }
+backups_say() { grep --quiet --fixed-strings -- "$1" "$output"; }
+back_up nightly
+check "a backup ends well" [ "$status" = 0 ]
+check "there is one file" [ "$(backup_files | wc --lines)" = 1 ]
+check "named after why and when" grep --quiet --extended-regexp '^nightly-[0-9]{8}T[0-9]{6}Z\.dump$' <(backup_files)
+check "with the dump in it" [ "$(cat "$backups"/nightly-*.dump)" = 'a dump of gengar' ]
+check "only its owner can read it" [ "$(stat --format %a "$backups"/nightly-*.dump)" = 600 ]
+check "the group can read the time of the last good one" [ "$(stat --format %a "$backups/last-good")" = 640 ]
+check "which is a time" grep --quiet --extended-regexp '^[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){2}Z$' "$backups/last-good"
+rm "$backups"/*.dump
+for day in {10..24}; do echo old >"$backups/nightly-202601${day}T024000Z.dump"; done
+for day in 10 11 12; do echo old >"$backups/setup-202601${day}T120000Z.dump"; done
+echo earlier >"$backups/last-good"
+files_before=$(backup_files)
+# failed_backup what-it-says name=value
+failed_backup() {
+  back_up nightly "$2"
+  [[ $status == 1 ]] && backups_say "$1" && [[ $(backup_files) == "$files_before" ]] &&
+    [[ $(<"$backups/last-good") == earlier ]] && [[ -z $(hidden_files) ]]
+}
+check "a dump that fails costs no older one" failed_backup "pg_dump failed" broken=pg_dump
+check "nor does one that cannot be read back" failed_backup "cannot be read back" broken=pg_restore
+check "nor a database that does not answer" failed_backup "does not answer" broken=psql
+check "nor a disk that is too full" failed_backup "1004 MB free, and 1005 MB are needed" stand_in_free=1004999999
+check "nor a size that is no number" failed_backup "does not tell its size" stand_in_size=x
+check "nor one without the chats, which the one before has" failed_backup "the chats or their messages are missing" broken=chats
+echo old >"$backups/nightly-20990101T024000Z.dump"
+files_before=$(backup_files)
+check "nor one made while the clock is behind" failed_backup "nightly-20990101T024000Z.dump is from later than now" broken=none
+rm "$backups/nightly-20990101T024000Z.dump"
+echo half >"$backups/.unfinished.killed"
+back_up nightly
+check "a good one keeps the newest 14 of the night" [ "$(backup_files | grep --count nightly)" = 14 ]
+check "without the oldest" refuses grep 'nightly-2026011[01]' <(backup_files)
+check "and with the next" grep --quiet nightly-20260112 <(backup_files)
+check "it leaves those of the setup" [ "$(backup_files | grep --count setup)" = 3 ]
+check "and takes away what a killed run left" [ -z "$(hidden_files)" ]
+back_up setup
+check "one of the setup keeps the newest 3 of its kind" [ "$(backup_files | grep setup | head --lines 1)" = setup-20260111T120000Z.dump ]
+check "and leaves the nightly ones" [ "$(backup_files | grep --count nightly)" = 14 ]
+echo earlier >"$backups/last-good"
+# Two of one second would have the same name.
+rm "$backups"/*.dump
+back_up setup
+check "it does not pass for one of the night" grep --quiet earlier "$backups/last-good"
+back_up nightly
+check "which that one does" refuses grep --quiet earlier "$backups/last-good"
+rm "$backups/last-good" "$backups"/*.dump
+back_up setup
+check "the first one of all tells its time" [ -s "$backups/last-good" ]
+back_up often
+check "it makes none without a known reason" [ "$status" = 1 ]
+
 # The stand-ins of all commands, one program under many names. They keep users, groups, owners and
 # services as files in $TEST_STATE.
 mkdir "$stand_ins"
@@ -286,6 +400,8 @@ groups_of() {
 has_unit_file() {
   local file=$1
   [[ $file == *.* ]] || file=$file.service
+  # A unit with a word after the @ comes from the file without it.
+  if [[ $file == *@*.service ]]; then file=${file%%@*}@.service; fi
   [[ -f $TEST_ROOT/etc/systemd/system/$file ]]
 }
 unit_state() { cat "$TEST_STATE/services/$1" 2>/dev/null || echo inactive; }
@@ -466,6 +582,7 @@ case $name in
     # For a unit without a file it ends as systemd 255 does.
     case $1 in
       show) unit_state "$2" ;;
+      list-units) cat "$TEST_STATE/running-backup" 2>/dev/null || true ;;
       is-active)
         [[ $(unit_state "$last") != active ]] || exit 0
         if has_unit_file "$last"; then exit 3; else exit 4; fi
@@ -487,11 +604,19 @@ case $name in
             ;;
           start)
             has_unit_file "$last" || exit 5
-            [[ $last == gengar-meaning.socket ]] || refuse "$*"
-            open_meaning_socket
+            case $last in
+              gengar-meaning.socket) open_meaning_socket ;;
+              gengar-backup.timer) echo active >"$TEST_STATE/services/$last" ;;
+              gengar-backup@setup.service)
+                [[ -d $TEST_ROOT/var/lib/gengar-backups && -x $TEST_ROOT/usr/local/sbin/gengar-backup ]] || exit 1
+                [[ ! -e $TEST_STATE/fails-gengar-backup ]] || exit 1
+                ;;
+              *) refuse "$*" ;;
+            esac
             ;;
           try-restart)
             has_unit_file "$last" || exit 5
+            [[ $last != gengar-backup.timer ]] || exit 0
             if [[ $(unit_state "$last") != inactive ]]; then start_unit "$last"; fi
             ;;
           stop)
@@ -499,6 +624,7 @@ case $name in
             [[ ! -e $TEST_STATE/refuses-stop-$last ]] || exit 1
             [[ ! -e $TEST_STATE/goes-on-after-stop-$last ]] || exit 0
             rm --force "$TEST_STATE/services/$last"
+            if [[ $last == 'gengar-backup@*.service' ]]; then rm --force "$TEST_STATE/running-backup"; fi
             if [[ $last == gengar-code ]]; then stop_helper_socket; fi
             # A client that waits at the open socket starts it again.
             if [[ $last == gengar-meaning.service && $(unit_state gengar-meaning.socket) == active ]]; then
@@ -527,7 +653,7 @@ stand_in_names=(chmod chown curl find getent gpasswd groupdel id install ln mkdi
   sleep stat systemctl tar touch userdel useradd usermod)
 for name in "${stand_in_names[@]}"; do ln --symbolic stand-in "$stand_ins/$name"; done
 # These only read.
-for name in bash cat cut dirname grep head ls readlink realpath sha256sum test; do
+for name in bash cat cut date dirname flock grep head ls readlink realpath sha256sum test; do
   ln --symbolic "$(type -P "$name")" "$stand_ins/$name"
 done
 
@@ -567,13 +693,14 @@ add_model_files() {
 # of the meaning model, so that only the plays about those download them.
 new_machine() {
   delete_machine
-  mkdir --parents "$root"/etc/{gengar,systemd/system,apparmor.d} "$root"/{opt,run,tmp,var/lib} \
+  mkdir --parents "$root"/etc/{gengar,systemd/system,apparmor.d} "$root"/{opt,run,tmp,var/lib,usr/local/sbin} \
     "$root"/checkout/{scripts,deploy/praho} \
     "$state"/{users,groups,owners,services}
   install --mode 600 /dev/null "$root/etc/gengar/api-key"
   set_owner owner:owner "$root/checkout"
   echo commit-1 >"$state/commit"
   cp "$directory"/gengar{,-code,-meaning}.service "$directory/gengar-meaning.socket" "$state"
+  cp "$directory"/gengar-backup{.sh,.timer,@.service} "$state"
   cp "$directory/../../scripts/fetch-meaning-model.sh" "$root/checkout/scripts"
   cp "$model_list" "$root/checkout/deploy/praho/meaning-model-files.txt"
   cp "$model_list" "$state/meaning-model-files.txt"
@@ -614,9 +741,12 @@ ended_well() { [[ $status == 0 ]]; }
 # The starts and stops of gengar and the code helper, and the health checks, in order.
 services_ran() {
   [[ $(grep --extended-regexp '^(curl|systemctl (restart|try-restart|stop|enable|disable)) ' "$log" |
-    grep --invert-match gengar-meaning | sed 's/ --quiet//') == "$(printf '%s\n' "$@")" ]]
+    grep --invert-match --extended-regexp 'gengar-(meaning|backup)' | sed 's/ --quiet//') == "$(printf '%s\n' "$@")" ]]
 }
-no_service_ran() { ! grep --quiet --extended-regexp '^systemctl (start|restart|try-restart|stop) ' "$log"; }
+no_restart_of_gengar() { ! grep --quiet --line-regexp 'systemctl restart gengar' "$log"; }
+no_service_ran() {
+  ! grep --extended-regexp '^systemctl (start|restart|try-restart|stop) ' "$log" | grep --quiet --invert-match gengar-backup
+}
 service_is() { [[ $(cat "$state/services/$1" 2>/dev/null || echo inactive) == "$2" ]]; }
 starts_at_boot() { [[ -e $state/enabled-$1 ]]; }
 settings_name_code() { grep --quiet --no-messages GENGAR_CODE "$root/etc/gengar/settings.env"; }
@@ -630,6 +760,18 @@ model_is_set_up() {
     starts_at_boot gengar-meaning.socket && settings_name_model && [[ -e $root$meaning_socket ]] &&
     cmp "$state/gengar-meaning.socket" "$root/etc/systemd/system/gengar-meaning.socket" &&
     cmp "$state/gengar-meaning.service" "$root/etc/systemd/system/gengar-meaning.service"
+}
+backup_is_set_up() {
+  service_is gengar-backup.timer active && starts_at_boot gengar-backup.timer &&
+    cmp "$state/gengar-backup.sh" "$root/usr/local/sbin/gengar-backup" &&
+    cmp "$state/gengar-backup.timer" "$root/etc/systemd/system/gengar-backup.timer" &&
+    cmp "$state/gengar-backup@.service" "$root/etc/systemd/system/gengar-backup@.service" &&
+    [[ $(<"$state/owners/${root//\//,},var,lib,gengar-backups") == root:gengar ]] &&
+    [[ $(stat --format %a "$root/var/lib/gengar-backups") == 2710 ]]
+}
+no_backup_units() {
+  service_is gengar-backup.timer inactive && ! starts_at_boot gengar-backup.timer &&
+    [[ -z $(find "$root/etc" "$root/usr/local/sbin" -name '*backup*') ]]
 }
 machine() {
   (cd "$test_folder" && find root state -not -name log -not -name play-pid -printf '%p %m %s %T@ %l\n' | sort)
@@ -738,10 +880,17 @@ expected=(
   "would: check as gengar that the database gengar has the extension vector 0.6.0 or newer"
   "would: make the folder $models, owned by root, mode 755"
   "would: download the files of the meaning model as owner, about 58 MB, and install them in $models/$model_revision"
+  "would: make the folder /var/lib/gengar-backups, which only root can read"
+  "would: write the program /usr/local/sbin/gengar-backup"
+  "would: write the service file /etc/systemd/system/gengar-backup@.service"
+  "would: write the timer file /etc/systemd/system/gengar-backup.timer"
+  "would: make systemd read the files of the backup"
   "would: write the settings file /etc/gengar/settings.env:"
   "would: write the service file /etc/systemd/system/gengar.service"
   "would: write the socket file /etc/systemd/system/gengar-meaning.socket"
   "would: write the service file /etc/systemd/system/gengar-meaning.service"
+  "would: start the timer of the nightly backup"
+  "would: start that timer at every boot"
   "would: start the service with the current release and settings"
   "would: start the service at every boot"
   "would: open the socket of the meaning model, whose first connection starts it with the current release"
@@ -774,7 +923,7 @@ check "the settings have the two lines" [ "$(grep GENGAR_CODE "$root/etc/gengar/
 check "the code helper starts after gengar answered" services_ran "systemctl restart gengar" \
   "curl answered 401" "systemctl enable gengar" "systemctl restart gengar-code" \
   "systemctl enable gengar-code"
-no_marker() { [[ -z $(find "$root/opt/gengar" -name '*restart-needed') ]]; }
+no_marker() { [[ -z $(find "$root/opt/gengar" -name '*-needed') ]]; }
 check "no marker is left" no_marker
 setup
 check "a second run changes nothing" says "Nothing to change."
@@ -1024,9 +1173,10 @@ no_server_marker() { [[ ! -e $root/opt/gengar/restart-needed ]]; }
 server_is_apart() { [[ ! -e $state/server-has-tools && ! -e $state/server-in-group ]]; }
 undo_took_first_helper_out() { ended_well && server_is_apart && nothing_of_helper && ! settings_name_code; }
 undo_took_helper_out() { undo_took_first_helper_out && service_is gengar active; }
-undo_took_all_out() { ended_well && nothing_of_helper && nothing_of_model && [[ ! -e $root/opt/gengar ]] && service_is gengar inactive; }
+undo_took_all_out() { ended_well && nothing_of_helper && nothing_of_model && no_backup_units && [[ ! -e $root/opt/gengar ]] && service_is gengar inactive; }
 setup_has_helper() {
-  ended_well && no_marker && model_is_set_up && service_is gengar active && [[ -e $state/server-has-tools ]] &&
+  ended_well && no_marker && model_is_set_up && backup_is_set_up && service_is gengar active &&
+    [[ -e $state/server-has-tools ]] &&
     service_is gengar-code active && starts_at_boot gengar-code && settings_name_code
 }
 # stops_anywhere prepare stopped_run next_run result: next_run repairs what stopped_run leaves
@@ -1238,7 +1388,7 @@ finish_without_package() {
     shift
     source "$directory/setup.sh" "$@"
     ask_postgres() { [[ $2 != "create extension"* ]]; }
-    finish_database' - "$directory" "${options[@]}" >"$output" 2>&1
+    finish_database gengar' - "$directory" "${options[@]}" >"$output" 2>&1
 }
 check "the setup stops" refuses finish_without_package
 finish_without_package || true
@@ -1625,6 +1775,62 @@ undo_header=$(sed --quiet '/^set /q; p' "$directory/undo.sh")
 for part in 'two units' 'its setting' 'its files' 'stop and disable'; do
   check "the header of undo.sh names: $part" grep --quiet "$part" <<<"${undo_header//$'\n# '/ }"
 done
+
+echo "== the backup"
+new_machine
+setup
+check "the first setup has it" backup_is_set_up
+check "and makes none of a database that is new" refuses ran 'systemctl start gengar-backup@setup.service'
+setup
+check "a second setup changes nothing" says "Nothing to change."
+echo commit-2 >"$state/commit"
+: >"$state/fails-gengar-backup"
+setup
+check "a setup whose backup fails ends with status 1" [ "$status" = 1 ]
+check "it says why" says "the backup of the database failed, so nothing was switched"
+check "and leaves the release in use" [ "$(readlink "$root/opt/gengar/current")" = "$root/opt/gengar/releases/commit-1" ]
+check "and the service alone" no_restart_of_gengar
+rm "$state/fails-gengar-backup"
+setup
+check "the next one backs up before it switches the release" [ \
+  "$(line_of 'systemctl start gengar-backup@setup.service')" -lt \
+  "$(line_of 'ln --symbolic --force --no-dereference /opt/gengar/releases/commit-2 /opt/gengar/current')" ]
+sed --in-place 's/02:40/02:50/' "$state/gengar-backup.timer"
+setup
+check "a new time reaches a timer that runs" ran 'systemctl try-restart gengar-backup.timer'
+check "and the file" backup_is_set_up
+echo dump >"$root/var/lib/gengar-backups/nightly-20260110T024000Z.dump"
+echo earlier >"$root/var/lib/gengar-backups/last-good"
+setup
+check "it is silent about a new backup" refuses says "Warning:"
+touch --date '3 days ago' "$root/var/lib/gengar-backups/last-good"
+setup
+check "and warns about an old one" says "Warning: the nightly backup fails, the last good one is from"
+touch --date 'next year' "$root/var/lib/gengar-backups/last-good"
+setup
+check "and about one from later than now" says "Warning: the nightly backup fails, the last good one is from"
+rm "$root/var/lib/gengar-backups/last-good"
+setup
+check "it is silent when the first night is still to come" refuses says "Warning:"
+touch --date '3 days ago' "$root/etc/systemd/system/gengar-backup.timer"
+setup
+check "and warns when no night was ever good" says "Warning: the nightly backup fails, there is no good one yet"
+echo running >"$state/running-backup"
+mkdir --parents "$root/var/lib/systemd/timers"
+: >"$root/var/lib/systemd/timers/stamp-gengar-backup.timer"
+exec {other_run}>"$root/run/gengar-setup.lock"
+flock "$other_run"
+undo
+check "two of the scripts do not run at once" says "setup.sh, undo.sh or restore.sh is running already"
+exec {other_run}>&-
+undo
+check "it stops a backup that runs" ran 'systemctl stop gengar-backup@*.service'
+check "and takes the note of the timer" [ ! -e "$root/var/lib/systemd/timers/stamp-gengar-backup.timer" ]
+check "the undo leaves no timer, no unit and no program" no_backup_units
+check "but every backup" [ -e "$root/var/lib/gengar-backups/nightly-20260110T024000Z.dump" ]
+check "and says so" says "its backups in $root/var/lib/gengar-backups"
+undo
+check "a second undo changes nothing" says "Nothing to change."
 
 echo "== the options of the undo"
 undo --code-helper --delete-data

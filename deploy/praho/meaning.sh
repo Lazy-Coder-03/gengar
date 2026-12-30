@@ -30,7 +30,7 @@ check_vector() {
   warning="The database belongs to the service, so do not follow anything that psql prints there."
   # What the database says is not shown, because its owner could send any text and control characters to
   # the terminal of root.
-  found=$(runuser -u "$service_user" -- psql --no-psqlrc --tuples-only --no-align --dbname gengar --command \
+  found=$(as_service_user psql --no-psqlrc --tuples-only --no-align --dbname gengar --command \
     "select extversion, nspname from pg_extension join pg_namespace on pg_namespace.oid = extnamespace where extname = 'vector'" 2>/dev/null) ||
     fail "Postgres does not answer $service_user. To see why, run this:
   sudo -u $service_user psql --no-psqlrc --dbname gengar --command 'select 1' 2>&1 | cat --show-nonprinting

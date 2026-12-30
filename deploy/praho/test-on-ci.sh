@@ -47,10 +47,11 @@ show_state() {
   # One line can hold thousands of numbers of the meaning model.
   tail --lines 40 "$output" | cut --characters 1-500 | sed 's/^/   output: /'
   systemctl show gengar gengar-code gengar-meaning.service gengar-meaning.socket \
+    gengar-backup.timer gengar-backup@nightly.service gengar-backup@setup.service \
     --property Id,ActiveState,SubState,Result,NRestarts | sed 's/^/   state: /'
   sudo journalctl --sync
   sudo journalctl --lines 40 --unit gengar --unit gengar-code --unit gengar-meaning.service \
-    --unit gengar-meaning.socket --output cat | sed 's/^/   log: /'
+    --unit gengar-meaning.socket --unit 'gengar-backup@*' --output cat | sed 's/^/   log: /'
 }
 # `refuses` hides what is printed inside it. What must be seen all the same goes here.
 exec {job_log}>&2
@@ -87,6 +88,7 @@ run_script() {
 }
 setup() { run_script setup.sh "${options[@]}" "$@"; }
 undo() { run_script undo.sh "$@"; }
+restore() { run_script restore.sh "$@"; }
 query() { sudo -u gengar psql -At -d gengar -c "$1"; }
 status() { curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:4310/healthz; }
 owner_and_mode() { sudo stat --format %U:%a "$1"; }
@@ -164,8 +166,26 @@ no_meaning_model() {
   fi
   [[ $found == no ]]
 }
+backups=/var/lib/gengar-backups
+# Says what it finds. The backups themselves stay after an undo that keeps the data.
+no_backup_units() {
+  local path found=no
+  for path in /usr/local/sbin/gengar-backup /etc/systemd/system/gengar-backup{@.service,.timer} \
+    /etc/systemd/system/timers.target.wants/gengar-backup.timer \
+    /var/lib/systemd/timers/stamp-gengar-backup.timer; do
+    if sudo test -e "$path" -o -L "$path"; then
+      echo "$path is there"
+      found=yes
+    fi
+  done
+  if [[ $(systemctl show gengar-backup.timer --property LoadState --value) != not-found ]]; then
+    echo "systemd still knows the timer"
+    found=yes
+  fi
+  [[ $found == no ]]
+}
 nothing_installed() {
-  no_helper && no_meaning_model && refuses id gengar &&
+  no_backup_units && [[ ! -e $backups ]] && no_helper && no_meaning_model && refuses id gengar &&
     [[ ! -e /etc/gengar && ! -e /opt/gengar && ! -e /var/lib/gengar ]] &&
     [[ ! -e /etc/systemd/system/gengar.service ]] && ! databases | grep --quiet gengar
 }
@@ -961,8 +981,105 @@ sudo rm "/etc/systemd/system/$check_unit.service"
 sudo systemctl daemon-reload
 sudo -u gengar rm --recursive /var/lib/gengar/sandbox-check
 
-echo "== undo, keeping the data"
+echo "== the nightly backup"
+check "its timer waits for the night" [ "$(state_of gengar-backup.timer)" = active ]
+check "also after a boot" systemctl is-enabled --quiet gengar-backup.timer
+check "its folder is closed" [ "$(sudo stat --format %U:%G:%a "$backups")" = root:gengar:2710 ]
 query 'insert into chats default values' >/dev/null
+query "insert into memories (text, kind, subjects, search_words, created_at, text_vector)
+  select 'Invented note ' || g, 'person', '{note}', 'note', now(), array_fill(g::real, array[384])::vector
+  from generate_series(1, 500) g" >/dev/null
+# Every row of every table, whatever tables there are.
+contents_of() {
+  local table
+  local reader=${2:-gengar}
+  for table in $(sudo -u "$reader" psql -At -d "$1" -c \
+    "select tablename from pg_tables where schemaname = 'public' order by 1"); do
+    echo "$table"
+    sudo -u "$reader" psql -At -d "$1" -c "select t::text from \"$table\" t order by 1"
+  done
+}
+# Indexes, constraints and sequences too. Without brackets, because Postgres writes a rule of three
+# parts with fewer of them after a restore.
+structure_of() {
+  sudo -u gengar pg_dump --schema-only --no-comments -d "$1" | grep --invert-match --extended-regexp '^(--|\\(un)?restrict )' |
+    tr --delete '()'
+}
+# same_text one other: shows the first lines that differ. With pipefail its status is that of diff.
+same_text() { diff <(echo "$1") <(echo "$2") | cut --characters 1-300 | head --lines 10; }
+backup_files() { sudo find "$backups" -name '*.dump' -printf '%f\n' | sort; }
+contents_before=$(contents_of gengar)
+structure_before=$(structure_of gengar)
+# What a server that was taken over could write, to send a backup or a restore to a database of its
+# own. The commands of this test would follow it too, so it is there only for a moment.
+other_database=/var/lib/gengar/.postgresqlrc
+plant_other_database() { echo '16 /var/lib/gengar/elsewhere: *' | sudo -u gengar tee "$other_database" >/dev/null; }
+plant_other_database
+check "a file of gengar can name another database" refuses sudo -u gengar psql -d gengar -c 'select 1'
+sudo systemctl start gengar-backup@nightly.service
+sudo rm "$other_database"
+check "but does not send the backup there" [ "$(backup_files | grep --count '^nightly-')" = 1 ]
+backup=$(backup_files | grep '^nightly-')
+check "there is one file of the night" [ "$(wc --lines <<<"$backup")" = 1 ]
+check "it belongs to root alone" [ "$(sudo stat --format %U:%a "$backups/$backup")" = root:600 ]
+check "gengar cannot read it" refuses sudo -u gengar cat "$backups/$backup"
+check "nor list the folder" refuses sudo -u gengar ls "$backups"
+check "nor delete it" refuses sudo -u gengar rm --force "$backups/$backup"
+check "but can read the time of the last good one" sudo -u gengar grep --quiet "^$(date --utc +%Y)" "$backups/last-good"
+check "restore.sh lists it" restore
+check "with its name" says "$backup"
+
+echo "== a backup that fails"
+state_before=$(sudo cat "$backups/last-good")
+sudo -u postgres psql -q -c 'alter database gengar allow_connections false'
+check "it says that it failed" refuses sudo systemctl start gengar-backup@nightly.service
+sudo -u postgres psql -q -c 'alter database gengar allow_connections true'
+check "the older one stays" [ "$(backup_files | grep '^nightly-')" = "$backup" ]
+check "and so does its time" [ "$(sudo cat "$backups/last-good")" = "$state_before" ]
+check "nothing unfinished is left" [ -z "$(sudo find "$backups" -name '.unfinished*')" ]
+
+echo "== the restore"
+query 'insert into chats default values' >/dev/null
+query 'delete from memories' >/dev/null
+contents_after=$(contents_of gengar)
+databases_before=$(databases)
+restore --dry-run "$backup"
+check "a dry run lists the swap" says "would: rename the database gengar to gengar_before_"
+check "and changes nothing" [ "$(databases)" = "$databases_before" ]
+check "a wrong answer changes nothing" refuses restore "$backup" < <(echo yes)
+check "another name is refused" refuses restore ../gengar/nightly-20260101T000000Z.dump
+echo cut | sudo tee "$backups/nightly-20200101T000000Z.dump" >/dev/null
+check "a file that is no backup is refused" refuses restore nightly-20200101T000000Z.dump < <(echo restore)
+check "and the database in use is as it was" same_text "$(contents_of gengar)" "$contents_after"
+check "while the service runs on" [ "$(status)" = 401 ]
+sudo rm "$backups/nightly-20200101T000000Z.dump"
+# The owner of a database can let everyone in.
+query 'grant connect on database gengar to public' >/dev/null
+plant_other_database
+restore "$backup" < <(echo restore)
+sudo rm "$other_database"
+wait_for_service
+check "the service runs on the restored database" [ "$(status)" = 401 ]
+old_database=$(databases | grep '^gengar_before_')
+check "gengar can no longer open the database of before" refuses sudo -u gengar psql -d "$old_database" -c 'select 1'
+check "nor can another user" refuses psql -d "$old_database" -c 'select 1'
+check "nobody but root can open the lock" [ "$(owner_and_mode /run/gengar-setup.lock)" = root:600 ]
+sudo -u postgres psql -q -c "alter database $old_database allow_connections true"
+check "the database of before is kept whole" same_text "$(contents_of "$old_database" postgres)" "$contents_after"
+check "nothing unfinished is left" refuses grep gengar_restoring <(databases)
+check "other roles cannot connect to the restored one" [ "$(sudo -u postgres psql -At -c "select has_database_privilege('public', 'gengar', 'connect')")" = f ]
+check "gengar owns it" [ "$(query "select pg_get_userbyid(datdba) from pg_database where datname = 'gengar'")" = gengar ]
+sudo -u postgres dropdb "$old_database"
+restore --leave-stopped "$backup" < <(echo restore)
+check "it can leave the service stopped for an older release" [ "$(state_of gengar)" = inactive ]
+# Only while it is stopped, because the server works on the memories as soon as it starts.
+check "every row is as it was at the backup" same_text "$(contents_of gengar)" "$contents_before"
+check "and every table and index" same_text "$(structure_of gengar)" "$structure_before"
+setup
+check "a setup after it only starts the service" says "1 changes made."
+check "which runs" [ "$(status)" = 401 ]
+
+echo "== undo, keeping the data"
 check "the meaning model answers" embed gengar query <<<"$one_text"
 meaning_pid=$(pid_of gengar-meaning.service)
 undo --dry-run
@@ -975,6 +1092,8 @@ check "the service is gone" refuses systemctl cat gengar
 check "the process of the meaning model is gone" [ ! -e "/proc/$meaning_pid" ]
 check "nothing of the meaning model is left" no_meaning_model
 check "nothing of the code helper is left" no_helper
+check "nothing runs a backup any more" no_backup_units
+check "the backups are kept" [ "$(backup_files | grep --count '^nightly-')" = 1 ]
 check "it says the login files are kept" says "Kept: the login files and the file live-branches in $logins"
 check "they are still there" login_folder_is_whole
 check "the releases are gone" [ ! -e /opt/gengar ]
@@ -990,6 +1109,8 @@ check "a wrong answer deletes nothing" refuses undo --delete-data < <(echo yes)
 check "the chats are still there" [ "$(query 'select count(*) from chats')" = 1 ]
 undo --delete-data < <(echo 'delete all chats')
 check "the user is gone" refuses id gengar
+check "the backups are gone" [ ! -e "$backups" ]
+check "and the database that the restore set aside" refuses grep gengar <(databases)
 check "the database is gone" refuses sudo -u postgres psql -d gengar -c 'select 1'
 check "it says the key file is kept" says "Kept: the API key"
 check "it says the work folder is deleted" says "the agent's work folder"

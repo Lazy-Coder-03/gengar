@@ -1,4 +1,4 @@
-# Shared by setup.sh, undo.sh and code-helper.sh.
+# Shared by setup.sh, undo.sh, restore.sh and the files with the steps for each part.
 # shellcheck shell=bash disable=SC2034
 
 service_user=gengar
@@ -22,6 +22,13 @@ helper_unit_file=/etc/systemd/system/gengar-code.service
 
 # Written on the database when setup.sh creates it, to tell it from one made by hand.
 database_mark='Gengar, made by setup.sh'
+
+# Without a host the programs of Postgres read a file in the home of the user they run as, and gengar
+# could send them to another database there.
+export PGHOST=/var/run/postgresql
+
+script_lock_file=/run/gengar-setup.lock
+script_lock=''
 
 dry_run=no
 change_count=0
@@ -47,6 +54,24 @@ change() {
 need_root() {
   [[ $EUID -eq 0 ]] || fail "run this with sudo"
 }
+
+# Two of these scripts at once would undo each other's steps. A dry run changes nothing and needs none.
+need_no_other_run() {
+  [[ $dry_run == no ]] || return 0
+  # Whoever can open the file could hold the lock.
+  (umask 077 && : >>"$script_lock_file")
+  exec {script_lock}>>"$script_lock_file"
+  flock --nonblock "$script_lock" || fail "setup.sh, undo.sh or restore.sh is running already"
+}
+
+# as_user name command [arguments]: without the lock, which the command could otherwise hold on to.
+as_user() (
+  user=$1
+  shift
+  [[ -z $script_lock ]] || exec {script_lock}>&-
+  exec runuser -u "$user" -- "$@"
+)
+as_service_user() { as_user "$service_user" "$@"; }
 
 # set_up_user name home
 set_up_user() {
@@ -103,9 +128,19 @@ role_exists() {
   [[ $found == 1 ]]
 }
 
+# finish_database name: the last steps of a new database that still belongs to postgres.
+finish_database() {
+  ask_postgres "$1" 'create extension if not exists vector' ||
+    fail "the extension vector could not be added. Install the package postgresql-16-pgvector and start again"
+  ask_postgres postgres "revoke connect, temporary on database $1 from public"
+  ask_postgres postgres "alter database $1 owner to gengar"
+}
+
+# database_state name
 # Prints: gengar when the database is ready, unfinished when setup.sh made it and stopped before
 # handing it over, other when it is someone else's, or nothing when there is none.
 database_state() {
+  local name=$1
   ask_postgres postgres "
     select case
       when shobj_description(oid, 'pg_database') is distinct from '$database_mark' then 'other'
@@ -113,6 +148,6 @@ database_state() {
       when pg_get_userbyid(datdba) = 'postgres' then 'unfinished'
       else 'other'
     end
-    from pg_database where datname = 'gengar'" ||
+    from pg_database where datname = '$name'" ||
     fail "Postgres does not answer"
 }
