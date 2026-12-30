@@ -5,12 +5,16 @@ import './turning-text.css';
 // In Chrome the layout of one text grows with the square of these.
 const MOST_TURNS = 5000;
 const LONGEST_PIECE = 2000;
-// Letters written from right to left, and the unseen characters that set a direction.
+// Characters written from right to left, and the unseen ones that set a direction.
 const RIGHT_TO_LEFT =
-  '\\p{Script=Hebrew}\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Thaana}\\p{Script=Nko}';
+  '\\u0590-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFE\\u{10800}-\\u{10FFF}\\u{1E800}-\\u{1EFFF}';
 const SETS_DIRECTION = '\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069';
 const TURNING = new RegExp(`[${RIGHT_TO_LEFT}${SETS_DIRECTION}]`, 'u');
-const NO_DIRECTION = new RegExp(`[^\\p{L}\\p{N}${SETS_DIRECTION}]+`, 'gu');
+// Marks on a letter, blanks and common signs. What is not listed counts, since a sign taken for one
+// without a direction would let a slow text pass. The five taken out are marks written from left to
+// right.
+const NO_DIRECTION =
+  /(?:(?![\u0CBF\u0CC6\u{11A07}\u{11A08}\u{11C3F}])[\p{Mn}\p{Me}\s\0-/:-@[-`{-\u00A9\u00AB-\u00B1\u00B4\u00B6-\u00B8\u00BB-\u00BF\u200B-\u200D\u2010-\u2027\u2030-\u2060])+/gu;
 const TURN = new RegExp(`[${SETS_DIRECTION}]|[${RIGHT_TO_LEFT}][^${RIGHT_TO_LEFT}]`, 'gu');
 
 /** Whether the writing direction changes so often that the layout would hold the page. */

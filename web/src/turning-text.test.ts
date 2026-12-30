@@ -7,6 +7,14 @@ test.each([
   ['a line end after each pair', 'a\u05d0\n', 7506],
   ['digits between Arabic letters', '\u0628 1 ', 10_004],
   ['direction marks', 'a\u200f', 5002],
+  ['a Hebrew sign', 'a\u05be', 5004],
+  ['an Arabic full stop', 'a\u06d4', 5004],
+  ['Arabic digits', 'a\u0663', 5004],
+  ['N\u2019Ko, a script of its own', 'a\u07ca', 5004],
+  ['a raised digit', '\u05d0\u00b2', 5002],
+  ['a sign written from left to right', '\u05d0\u0964', 5002],
+  ['a vowel sign written from left to right', '\u05d0\u0cc6', 5002],
+  ['Braille', '\u05d0\u2801', 5002],
 ])('many turns: %s', (_, unit, length) => {
   const text = unit.repeat(length / unit.length);
   expect(turnsTooOften(text)).toBe(true);
@@ -19,6 +27,8 @@ test.each([
     'Hebrew with an English word in each long sentence',
     `${'\u05e9\u05dc\u05d5\u05dd '.repeat(20)}leeks `,
   ],
+  ['Persian, with its unseen joiners', '\u0645\u06cc\u200c\u0631\u0648\u0645\u060c '],
+  ['Hebrew with signs', '\u05d0. \u05d1 \u2013 (\u05d2) \u201c\u05d3\u201d'],
   ['English', 'Water the leeks early. '],
   ['Bengali and digits', '\u0997\u09be\u099b 12 '],
 ])('ordinary text is left alone: %s', (_, unit) => {
