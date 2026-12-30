@@ -8,8 +8,10 @@ import { type Credit, createCredit } from './credit.ts';
 import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
 import type { Memories, Memory, Refusal } from './memory.ts';
+import { MATCH_LIMITS } from './memory-match-limits.ts';
 import type { DeleteRefusal, OwnerChanges } from './memory-owner.ts';
 import { createMemoryReads, type MemoryReads, type OneMemory } from './memory-reads.ts';
+import { createMemorySearch } from './memory-search.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
 import {
@@ -2653,6 +2655,7 @@ function createFakeReads() {
   return {
     all: vi.fn<MemoryReads['all']>(async () => ({ memories: [oneMemory], count: 2_001 })),
     one: vi.fn<MemoryReads['one']>(async (id) => (id === '7' ? oneMemory : undefined)),
+    search: vi.fn<MemoryReads['search']>(async () => [oneMemory]),
   };
 }
 
@@ -2691,6 +2694,75 @@ test('GET /api/memories/:id gives one memory or says that there is none', async 
   expect(reads.one).toHaveBeenCalledTimes(2);
   // The list of suggested pins is no id.
   expect((await app.inject('/api/memories/pin-suggestions')).statusCode).toBe(200);
+});
+
+test('POST /api/memories/search gives what is found', async () => {
+  const reads = createFakeReads();
+  const app = openMemoryRoutes(undefined, undefined, reads);
+  for (const query of ['nuts', ' ', '\u{1f330}'.repeat(300)]) {
+    const found = await post(app, '/api/memories/search', { query });
+    expect(found.statusCode).toBe(200);
+    expect(found.headers['cache-control']).toBe('no-store');
+    expect(found.json()).toEqual({ memories: [JSON.parse(JSON.stringify(oneMemory))] });
+    expect(reads.search).toHaveBeenLastCalledWith(query, expect.any(Date));
+  }
+});
+
+test('POST /api/memories/search needs a query of 1 to 300 characters', async () => {
+  const reads = createFakeReads();
+  const app = openMemoryRoutes(undefined, undefined, reads);
+  for (const wrong of [
+    undefined,
+    {},
+    { query: '' },
+    { query: 'a'.repeat(301) },
+    { query: 7 },
+    { query: null },
+    { query: 'nuts', limit: 50 },
+  ]) {
+    const answer = await post(app, '/api/memories/search', wrong);
+    expect(answer.statusCode).toBe(400);
+    expect(answer.json()).toEqual({
+      error: 'A search must be { query }: a text of 1 to 300 characters',
+    });
+  }
+  expect(reads.search).not.toHaveBeenCalled();
+});
+
+/** The reads with a search that has no meaning model. */
+function readsOfDatabase() {
+  const embedder = { embed: async () => undefined };
+  return createMemoryReads({ pool, search: createMemorySearch(pool, embedder, MATCH_LIMITS) });
+}
+
+databaseTest('a search logs no word', async () => {
+  const outputs = [
+    vi.spyOn(console, 'error').mockImplementation(() => {}),
+    vi.spyOn(console, 'warn').mockImplementation(() => {}),
+    vi.spyOn(console, 'log').mockImplementation(() => {}),
+  ];
+  const id = await insertTestMemory(pool, { text: 'Hides the key under the fern' });
+  const { app } = open(undefined, undefined, undefined, { memoryReads: readsOfDatabase() });
+  const search = () => post(app, '/api/memories/search', { query: 'fern' });
+  expect((await search()).json().memories).toMatchObject([{ id }]);
+
+  const blocker = await pool.connect();
+  await blocker.query('begin; lock table memories in access exclusive mode');
+  const late = await search();
+  await blocker.query('rollback');
+  expect(late.statusCode).toBe(503);
+  expect(late.json()).toEqual({ error: 'The memories could not be read in time' });
+
+  await blocker.query('alter table memories rename to renamed_memories');
+  blocker.release();
+  const failed = await search();
+  expect(failed.statusCode).toBe(500);
+  expect(failed.body).not.toContain('fern');
+
+  const logged = outputs.flatMap(({ mock }) => mock.calls.map((call) => call.join(' ')));
+  expect(logged).toHaveLength(2);
+  expect(logged[0]).toBe('A read of the memories took too long (57014)');
+  expect(logged[1]).not.toContain('fern');
 });
 
 function createFakeChanges(refusal?: DeleteRefusal) {
@@ -2758,7 +2830,7 @@ databaseTest('a read of the memories that takes too long is a 503 without their 
   const text = 'Hides the key under the fern';
   const id = await insertTestMemory(pool, { text });
   const { app } = open(undefined, undefined, undefined, {
-    memoryReads: createMemoryReads({ pool }),
+    memoryReads: readsOfDatabase(),
   });
   const blocker = await pool.connect();
   await blocker.query('begin; lock table memories in access exclusive mode');
@@ -2779,6 +2851,7 @@ const memoryRequests = [
   { method: 'GET', url: '/api/memories/pin-suggestions' },
   { method: 'GET', url: '/api/memories' },
   { method: 'GET', url: '/api/memories/7' },
+  { method: 'POST', url: '/api/memories/search', payload: { query: 'nuts' } },
   { method: 'DELETE', url: '/api/memories/7', payload: { olderVersions: 0 } },
 ] as const;
 
@@ -2820,6 +2893,7 @@ test('only the logged-in page reaches the memories', async () => {
   expect(memories.setPinned).not.toHaveBeenCalled();
   expect(reads.all).not.toHaveBeenCalled();
   expect(reads.one).not.toHaveBeenCalled();
+  expect(reads.search).not.toHaveBeenCalled();
   expect(changes.delete).not.toHaveBeenCalled();
   const listed = await app.inject({ url: '/api/memories/pin-suggestions', headers: valid });
   expect(listed.statusCode).toBe(200);
