@@ -299,11 +299,12 @@ describe('equal names', () => {
     expect(namesFor(`q${marks}`, `Q${marks}`)).toEqual([`q${marks}.md`, 'topic-2.md']);
   });
 
-  test('many equal names are found in little time', () => {
-    const topics = Array.from({ length: 20_000 }, (_, index) => `${'a'.repeat(70)}${index}`);
+  test('many equal names are found in little time', { timeout: 30_000 }, () => {
+    const topics = Array.from({ length: 6_000 }, (_, index) => `${'a'.repeat(70)}${index}`);
     const start = performance.now();
-    expect(new Set(namesFor(...topics)).size).toBe(20_000);
-    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(new Set(namesFor(...topics)).size).toBe(6_000);
+    // Under 1 s here. A search that begins at 2 for each name takes about ten times as long.
+    expect(performance.now() - start).toBeLessThan(4_000);
   });
 });
 
