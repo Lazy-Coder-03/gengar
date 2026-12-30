@@ -6,6 +6,7 @@ const MOST_MILLISECONDS = 1500;
 const letters = 'aא'.repeat(30_000);
 const bengali = 'গাছে জল দিই। '.repeat(7600);
 const alphabets = 'aж'.repeat(49_000);
+const bar = '\u001b[2K\u001b[1G\u001b[32m#\u001b[0m 12% '.repeat(4260);
 const lines = `${'aא bב\n'.repeat(10_000)}end`;
 
 /** The test answers for the server. `sentAt` is when it first did. */
@@ -36,6 +37,7 @@ for (const { name, sent, reply } of [
   { name: 'two alphabets in a reply', sent: 'Say it back', reply: alphabets },
   { name: 'code in a reply', sent: 'Say it back', reply: `\`\`\`\n${lines}\n\`\`\`` },
   { name: 'a sent message', sent: letters, reply: 'Done.' },
+  { name: 'a pasted progress bar', sent: bar, reply: 'Done.' },
   { name: 'a sent message in Bengali', sent: bengali, reply: 'Done.' },
 ]) {
   test(`long text that is slow to lay out does not hold the page: ${name}`, async ({ page }) => {
@@ -52,7 +54,7 @@ for (const { name, sent, reply } of [
 }
 
 test('such text is copied unchanged', async ({ page }) => {
-  for (const text of [letters, bengali.trim(), lines]) {
+  for (const text of [letters, bengali.trim(), bar.trim(), lines]) {
     await answerWith(page, text, 'Done.');
     await page.goto(CHAT);
     const words = page.locator('.messages-words');
