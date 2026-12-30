@@ -2310,6 +2310,23 @@ databaseTest('not confirmed: a chat with memories stays and its reply runs on', 
   expect(await storedMemoryIds()).toEqual(ids);
 });
 
+databaseTest('a memory pinned after the list was read is not deleted unseen', async () => {
+  const { app, chatId, replyId, isStopped } = await openRunningChat();
+  const id = await memoryFrom([chatId]);
+  const lists = { deletedMemoryIds: [id], keptMemoryIds: [] };
+  await pool.query('update memories set is_pinned = true where id = $1', [id]);
+  const refused = await deleteChat(app, chatId, { ...lists, pinnedMemoryIds: [] });
+  expect(refused.statusCode).toBe(409);
+  expect(refused.json()).toMatchObject({ error: CHANGED, deleted: [{ id, isPinned: true }] });
+  expect(isStopped()).toBe(false);
+  expect(await stop(app, replyId)).toBe(204);
+  expect(await storedMemoryIds()).toEqual([id]);
+
+  const seen = await deleteChat(app, chatId, { ...lists, pinnedMemoryIds: [`0${id}`] });
+  expect(seen.statusCode).toBe(204);
+  expect(await storedMemoryIds()).toEqual([]);
+});
+
 databaseTest('the list changed: a missing or an unknown id is answered with the list', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const { app, chatId, replyId, isStopped } = await openRunningChat();
@@ -2463,6 +2480,8 @@ databaseTest('checks what the body of a delete may be', async () => {
     { deletedMemoryIds: ['1'.repeat(19)], keptMemoryIds },
     { deletedMemoryIds: Array(10_001).fill('1'), keptMemoryIds },
     { deletedMemoryIds: [], keptMemoryIds: Array(10_001).fill('1') },
+    { deletedMemoryIds: [], keptMemoryIds, pinnedMemoryIds: [1] },
+    { deletedMemoryIds: [], keptMemoryIds, pinnedMemoryIds: null },
     { deletedMemoryIds: [], keptMemoryIds, other: 'value' },
   ];
   for (const payload of wrongBodies) {
@@ -2470,7 +2489,7 @@ databaseTest('checks what the body of a delete may be', async () => {
     expect(answer.statusCode, JSON.stringify(payload).slice(0, 50)).toBe(400);
     expect(answer.json()).toEqual({
       error:
-        'A delete takes no body or { deletedMemoryIds, keptMemoryIds }: two lists of at most 10,000 memory ids each, as strings',
+        'A delete takes no body or { deletedMemoryIds, keptMemoryIds, pinnedMemoryIds }: lists of at most 10,000 memory ids each, as strings, the last one optional',
     });
   }
   // As many as may be named, so it is the list that does not fit.

@@ -1073,12 +1073,16 @@ databaseTest('crossing locks: two undos over crossing links, 50 times', MANY_ROU
 /** Deletes the chat as a page does that shows the new list each time it changed. */
 async function deleteUntilGone(chatId: string, shown: string[]): Promise<void> {
   let deletedMemoryIds = shown;
+  let pinnedMemoryIds: string[] = [];
   for (;;) {
     try {
-      return await store.deleteChat(chatId, { deletedMemoryIds, keptMemoryIds: [], now: LATER });
+      const decided = { deletedMemoryIds, keptMemoryIds: [], pinnedMemoryIds };
+      return await store.deleteChat(chatId, { ...decided, now: LATER });
     } catch (error) {
       if (!(error instanceof ChatMemoriesChangedError)) throw error;
-      deletedMemoryIds = error.memories.deleted.map(({ id }) => id);
+      const { deleted } = error.memories;
+      deletedMemoryIds = deleted.map(({ id }) => id);
+      pinnedMemoryIds = deleted.filter(({ isPinned }) => isPinned).map(({ id }) => id);
     }
   }
 }

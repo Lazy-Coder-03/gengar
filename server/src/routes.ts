@@ -76,12 +76,19 @@ const confirmationSchema = {
   type: ['object', 'null'],
   required: ['deletedMemoryIds', 'keptMemoryIds'],
   additionalProperties: false,
-  properties: { deletedMemoryIds: memoryIdsSchema, keptMemoryIds: memoryIdsSchema },
+  properties: {
+    deletedMemoryIds: memoryIdsSchema,
+    keptMemoryIds: memoryIdsSchema,
+    pinnedMemoryIds: memoryIdsSchema,
+  },
 };
-type ConfirmationBody = { deletedMemoryIds: string[]; keptMemoryIds: string[] } | null | undefined;
+type ConfirmationBody =
+  | { deletedMemoryIds: string[]; keptMemoryIds: string[]; pinnedMemoryIds?: string[] }
+  | null
+  | undefined;
 
 const NOT_A_CONFIRMATION =
-  'A delete takes no body or { deletedMemoryIds, keptMemoryIds }: two lists of at most 10,000 memory ids each, as strings';
+  'A delete takes no body or { deletedMemoryIds, keptMemoryIds, pinnedMemoryIds }: lists of at most 10,000 memory ids each, as strings, the last one optional';
 
 const OLDER_VERSIONS_NOTE =
   'An older version that is not listed is deleted with the memory that replaced it, and stays when that one is kept.';
@@ -301,6 +308,7 @@ export function addChatRoutes(
             ? {
                 deletedMemoryIds: body.deletedMemoryIds.map(plainId),
                 keptMemoryIds: body.keptMemoryIds.map(plainId),
+                pinnedMemoryIds: body.pinnedMemoryIds?.map(plainId),
                 now: new Date(),
               }
             : undefined;

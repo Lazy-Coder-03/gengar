@@ -118,7 +118,9 @@ async function deleteChat({ chatId, replyId }: Origin): Promise<void> {
   await store.finishReply({ replyId, status: 'done' });
   const { deleted } = await store.readChatMemories(chatId);
   const deletedMemoryIds = deleted.map(({ id }) => id);
-  await store.deleteChat(chatId, { deletedMemoryIds, keptMemoryIds: [], now: LATER });
+  const pinnedMemoryIds = deleted.filter(({ isPinned }) => isPinned).map(({ id }) => id);
+  const decided = { deletedMemoryIds, keptMemoryIds: [], pinnedMemoryIds };
+  await store.deleteChat(chatId, { ...decided, now: LATER });
 }
 
 function deleteRow({ memoryId }: Made) {
