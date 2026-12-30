@@ -1621,8 +1621,71 @@ test('a made chat found gone after the owner left the new chat is not told', asy
   await server.createChat.answer(ok('9'));
   chat.goTo('8');
   await server.sendMessage.answer(refused(404, 'This chat does not exist'));
-  expect(createDrafts().read('new')).toEqual({ text: 'Leeks?' });
+  expect(createDrafts().read('new')).toEqual({ text: 'Leeks?', notSentUntold: true });
   expect(chat.onMadeChatGone).not.toHaveBeenCalled();
+});
+
+const NOT_SENT_BEFORE =
+  'Not sent when you last tried. Your message is still here. Press Send to try again.';
+
+/** The send fails while the owner is at chat 8. */
+async function leaveAndFail(failure: Answer<never>) {
+  const chat = await openLoaded('7');
+  chat.type('Leeks?');
+  await chat.send();
+  chat.goTo('8');
+  await server.readChat.answer(ok([]));
+  await server.sendMessage.answer(failure);
+  expect(chat.now.notice).toBeUndefined();
+  return chat;
+}
+
+test.each([
+  ['no connection', noConnection],
+  ['a refusal', refused(402, 'The credit is used up')],
+  ['an ended login', loginEnded],
+])('a send that failed at another chat is told on coming back: %s', async (_, failure) => {
+  const chat = await leaveAndFail(failure);
+  chat.goTo('7');
+  await server.readChat.answer(ok([]));
+  expect(chat.now).toMatchObject({ text: 'Leeks?', notice: { text: NOT_SENT_BEFORE } });
+
+  chat.type('Leeks? Rice?');
+  expect(chat.now.notice).toBeUndefined();
+  chat.goTo('8');
+  chat.goTo('7');
+  expect(chat.now.notice).toBeUndefined();
+});
+
+test('a send that failed at another chat is told after a reload too, until it is sent', async () => {
+  const chat = await leaveAndFail(noConnection);
+  chat.unmount();
+  const reopened = openChat('7');
+  await server.readChat.answer(noConnection);
+  expect(reopened.now.notice).toEqual({ text: NOT_SENT_BEFORE });
+
+  await reopened.retryLoad();
+  await server.readChat.answer(ok([]));
+  await reopened.send();
+  expect(reopened.now.notice).toBeUndefined();
+  expect(createDrafts().read('7').notSentUntold).toBeUndefined();
+});
+
+test('a first message that failed at another chat is told at the new chat', async () => {
+  const chat = openChat();
+  chat.type('Leeks?');
+  await chat.send();
+  chat.goTo('8');
+  await server.createChat.answer(noConnection);
+  chat.goTo();
+  expect(chat.now).toMatchObject({ text: 'Leeks?', notice: { text: NOT_SENT_BEFORE } });
+});
+
+test('a message that arrived although its answer was lost is not told as not sent', async () => {
+  const chat = await leaveAndFail(noConnection);
+  chat.goTo('7');
+  await server.readChat.answer(ok([sent('1', 'Leeks?', 'send-1'), reply('2', 'Yes', 'done')]));
+  expect(chat.now).toMatchObject({ text: '', notice: undefined });
 });
 
 test('another chat deleted here changes nothing in the open one', async () => {
@@ -5574,7 +5637,8 @@ test.each(['read', 'read after leaving', 'sent', 'sent and left'])(
     if (way !== 'read' && way !== 'sent') chat.goTo('8');
     // Sent, the look for its parts comes first.
     await server.readChat.answer(gone);
-    expect(createDrafts().read('new')).toEqual({ text: joined.text });
+    const isUntold = way === 'sent and left' || undefined;
+    expect(createDrafts().read('new')).toEqual({ text: joined.text, notSentUntold: isUntold });
     expect(createDrafts().madeChat('send-9')).toBeUndefined();
     expect(storedDraft('9')).toBeNull();
     if (way === 'sent') {
@@ -6201,7 +6265,11 @@ test('a refusal that comes after the owner left drops the choice too', async () 
   await chat.send(OPUS);
   chat.goTo('8');
   await server.sendMessage.answer(refused(402, 'The credit is used up'));
-  expect(createDrafts().read('7')).toEqual({ text: 'Leeks?', sendId: 'send-1' });
+  expect(createDrafts().read('7')).toEqual({
+    text: 'Leeks?',
+    sendId: 'send-1',
+    notSentUntold: true,
+  });
 });
 
 test('a refused first message, typed again after a reload, goes with the new choice', async () => {
@@ -6422,7 +6490,7 @@ test('one message, one choice, over a reload and a stay elsewhere', async () => 
   expect(createDrafts().read('new')).toEqual(firstTry);
   chat.unmount();
   await server.createChat.answer(noConnection);
-  expect(createDrafts().read('new')).toEqual(firstTry);
+  expect(createDrafts().read('new')).toEqual({ ...firstTry, notSentUntold: true });
 
   const reopened = openChat();
   expect(reopened.now).toMatchObject({ text: 'Leeks?', retryChoice: OPUS });

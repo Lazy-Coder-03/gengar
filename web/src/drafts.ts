@@ -274,8 +274,9 @@ function draftFrom(stored: string | null): Draft {
   const draft: Draft | undefined = draftPartFrom(value);
   if (!draft) return { text: '' };
 
-  const { chatId } = value as Record<string, unknown>;
+  const { chatId, notSentUntold } = value as Record<string, unknown>;
   if (isChatId(chatId)) draft.chatId = chatId;
+  if (notSentUntold === true) draft.notSentUntold = true;
   return draft;
 }
 
