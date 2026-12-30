@@ -229,9 +229,9 @@ test('a done subagent tells of the steps under it that failed', () => {
   const did = 'A subagent did a task';
   expect(line('Agent', ['done'], ['failed', 'done'])).toBe(`${did}, 1 step failed`);
   expect(line('Agent', ['done'], ['failed', 'done', 'failed'])).toBe(`${did}, 2 steps failed`);
-  // It says of itself how it ended, and steps under several are not told apart.
+  expect(line('Agent', ['done', 'done'], ['failed'])).toBe('Subagents did 2 tasks, 1 step failed');
+  // It says of itself how it ended.
   expect(line('Agent', ['failed'], ['failed'])).toBe('A subagent task failed');
-  expect(line('Agent', ['done', 'done'], ['failed'])).toBe('Subagents did 2 tasks');
 });
 
 test('a tool’s name is shown apart', () => {

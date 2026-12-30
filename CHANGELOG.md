@@ -20,6 +20,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - Long lists, tables and documents in a reply keep their formatting: only a text that would really hold the page is shown plain (#404).
 - A chat with a very long text in Bengali, Hindi, Arabic or another script beside Latin opens quickly. It could hold the page for seconds (#406).
 - On a page left open past midnight, the chat list shows the day of yesterday's chats, not their time (#417).
+- When several subagents worked side by side, their line and each of their rows say how many steps failed (#423).
 
 ## 0.2.0 (2026-12-29)
 
