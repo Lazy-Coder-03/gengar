@@ -107,7 +107,8 @@ for (const [width, height, textSize] of [
     await field.fill(`${LONG_TEXT} and more`);
     await expect(count).toHaveText('9 characters too many.');
     for (const part of [field, count, cancel, save]) {
-      await part.scrollIntoViewIfNeeded();
+      // The browser's own scroll if needed leaves a part that is cut by less than half a pixel.
+      await part.evaluate((one) => one.scrollIntoView({ block: 'center' }));
       await expect(part).toBeInViewport({ ratio: 1 });
       expect(await part.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
     }
