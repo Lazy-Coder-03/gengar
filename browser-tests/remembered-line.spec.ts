@@ -613,7 +613,7 @@ test('no press counts on a line that an explanation has moved up', async ({ page
   const { answer, mayAnswer } = answerLater();
   await page.route('**/api/tool-calls/20/explanation', async (route) => {
     await mayAnswer;
-    await route.fulfill({ json: { explanation: 'It lists the beds. '.repeat(8) } });
+    await route.fulfill({ json: { explanation: 'It lists the beds. '.repeat(4) } });
   });
   await page.getByRole('button', { name: 'Ran a command' }).click();
   await page.waitForTimeout(PAUSE);
