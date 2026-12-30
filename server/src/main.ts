@@ -20,6 +20,7 @@ import { createCredit } from './credit.ts';
 import { createDatabasePool } from './database.ts';
 import { createExplanations } from './explanations.ts';
 import { loginSettingsFrom } from './login-settings.ts';
+import { createMemoryExport } from './memory-export.ts';
 import { createMemoryParts, type MemoryParts } from './memory-parts.ts';
 import { applyMigrations } from './migrate.ts';
 import {
@@ -132,6 +133,9 @@ const agentSettings = login.mode === 'development' ? undefined : agentSettingsFr
 const databaseUrl = databaseUrlFrom(process.env.GENGAR_DATABASE_URL);
 const pool = createDatabasePool(databaseUrl);
 const memory = createMemoryParts(pool, meaningSocket);
+const port = portFrom(process.env.GENGAR_PORT);
+// Development mode has no public address, and the page is opened on this machine.
+const origin = login.mode === 'development' ? `http://127.0.0.1:${port}` : login.publicOrigin;
 
 const agent: Agent =
   agentSettings === undefined
@@ -169,6 +173,7 @@ addChatRoutes(app, {
   memories: memory.memories,
   memoryReads: memory.memoryReads,
   ownerChanges: memory.ownerChanges,
+  memoryExport: createMemoryExport({ pool, origin }),
   wakeMeaningModel: memory.wakeMeaningModel,
   lastBackupPath,
 });
@@ -195,7 +200,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 // The tunnel runs on this machine, so nothing else needs to reach the server.
-const address = await app.listen({ host: '127.0.0.1', port: portFrom(process.env.GENGAR_PORT) });
+const address = await app.listen({ host: '127.0.0.1', port });
 console.log(`Listening on ${address}`);
 
 // After the start, because many memories take the model minutes. No page waits for them.

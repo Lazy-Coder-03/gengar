@@ -8,6 +8,7 @@ import { type Credit, createCredit } from './credit.ts';
 import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
 import type { Memories, Memory, Refusal } from './memory.ts';
+import type { ExportRefusal, MemoryExport } from './memory-export.ts';
 import { MATCH_LIMITS } from './memory-match-limits.ts';
 import type { CorrectionRefusal, DeleteRefusal, OwnerChanges } from './memory-owner.ts';
 import { createMemoryReads, type MemoryReads, type OneMemory } from './memory-reads.ts';
@@ -2543,6 +2544,7 @@ function openMemoryRoutes(
   app = buildApp({ mode: 'development' }),
   memoryReads?: MemoryReads,
   ownerChanges?: OwnerChanges,
+  memoryExport?: MemoryExport,
 ) {
   addChatRoutes(app, {
     store: {} as Store,
@@ -2554,6 +2556,7 @@ function openMemoryRoutes(
     memories,
     memoryReads,
     ownerChanges,
+    memoryExport,
   });
   apps.push(app);
   return app;
@@ -2918,6 +2921,130 @@ databaseTest('a read of the memories that takes too long is a 503 without their 
   expect((await app.inject(`/api/memories/${id}`)).json()).toMatchObject({ text });
 });
 
+function createFakeExport(refusal?: ExportRefusal) {
+  return {
+    make: vi.fn<MemoryExport['make']>(
+      async () => refusal ?? { name: 'gengar-memories-2026-12-30.zip', zip: Buffer.from('a zip') },
+    ),
+  };
+}
+
+function openExportRoute(memoryExport: MemoryExport) {
+  return openMemoryRoutes(undefined, undefined, undefined, undefined, memoryExport);
+}
+
+test('POST /api/memories/export gives the zip as a file to save', async () => {
+  const memoryExport = createFakeExport();
+  const app = openExportRoute(memoryExport);
+  for (const withReplaced of [true, false]) {
+    const made = await post(app, '/api/memories/export', { withReplaced });
+    expect(made.statusCode).toBe(200);
+    expect(made.headers).toMatchObject({
+      'content-type': 'application/zip',
+      'content-disposition': 'attachment; filename="gengar-memories-2026-12-30.zip"',
+      'content-length': '5',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    expect(made.body).toBe('a zip');
+    expect(memoryExport.make).toHaveBeenLastCalledWith(
+      withReplaced,
+      expect.any(Date),
+      expect.any(AbortSignal),
+    );
+  }
+});
+
+test('POST /api/memories/export needs to be told about the replaced ones', async () => {
+  const memoryExport = createFakeExport();
+  const app = openExportRoute(memoryExport);
+  for (const wrong of [
+    undefined,
+    {},
+    { withReplaced: 'true' },
+    { withReplaced: 1 },
+    { withReplaced: null },
+    { withReplaced: true, other: 'value' },
+  ]) {
+    const answer = await post(app, '/api/memories/export', wrong);
+    expect(answer.statusCode).toBe(400);
+    expect(answer.json()).toEqual({ error: 'An export must be { withReplaced }: true or false' });
+  }
+  expect(memoryExport.make).not.toHaveBeenCalled();
+});
+
+test('POST /api/memories/export says why there is no zip', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const sentence = 'Something is in the way';
+  for (const [refused, status, body] of [
+    ['too_much', 413, { error: sentence, refused: 'too_much' }],
+    ['busy', 503, { error: sentence, refused: 'busy' }],
+    ['too_long', 503, { error: sentence, refused: 'too_long' }],
+  ] as const) {
+    const app = openExportRoute(createFakeExport({ refused, sentence }));
+    const answer = await post(app, '/api/memories/export', { withReplaced: false });
+    expect(answer.statusCode).toBe(status);
+    expect(answer.headers['cache-control']).toBe('no-store');
+    expect(answer.headers['content-disposition']).toBeUndefined();
+    expect(answer.json()).toEqual(body);
+  }
+  expect(log).not.toHaveBeenCalled();
+
+  const secret = 'Hides the key under the fern';
+  const failing = createFakeExport();
+  const app = openExportRoute(failing);
+  for (const [error, status, body, logged] of [
+    [
+      Object.assign(new Error(secret), { code: '57014' }),
+      503,
+      { error: 'The memories could not be read in time' },
+      'A read of the memories took too long (57014)',
+    ],
+    [
+      new Error(secret),
+      500,
+      { error: 'Something went wrong on the server' },
+      'A chat request failed (Error)',
+    ],
+  ] as const) {
+    failing.make.mockRejectedValueOnce(error);
+    const answer = await post(app, '/api/memories/export', { withReplaced: false });
+    expect(answer.statusCode).toBe(status);
+    expect(answer.json()).toEqual(body);
+    expect(log.mock.lastCall).toEqual([logged]);
+  }
+});
+
+test('an export whose connection closed before it began is ended at once', async () => {
+  const app = buildApp({ mode: 'development' });
+  const reached = Promise.withResolvers<void>();
+  // Holds the request between its body and the route until the connection is gone.
+  app.addHook('preHandler', async (_request, reply) => {
+    const isClosed = new Promise((resolve) => reply.raw.once('close', resolve));
+    reached.resolve();
+    await isClosed;
+  });
+  const wasEnded = Promise.withResolvers<boolean>();
+  openMemoryRoutes(undefined, app, undefined, undefined, {
+    async make(_withReplaced, _now, signal) {
+      wasEnded.resolve(signal.aborted);
+      return { refused: 'busy', sentence: 'Nobody reads this' };
+    },
+  });
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const page = new AbortController();
+  const answer = fetch(`${address}/api/memories/export`, {
+    method: 'POST',
+    headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ withReplaced: false }),
+    signal: page.signal,
+  });
+  answer.catch(() => {});
+  await reached.promise;
+  page.abort();
+  expect(await wasEnded.promise).toBe(true);
+});
+
 const memoryRequests = [
   { method: 'POST', url: '/api/memories/7/undo', payload: { saveId: '31' } },
   { method: 'PUT', url: '/api/memories/7/pin', payload: { isPinned: true } },
@@ -2927,6 +3054,7 @@ const memoryRequests = [
   { method: 'POST', url: '/api/memories/search', payload: { query: 'nuts' } },
   { method: 'DELETE', url: '/api/memories/7', payload: { olderVersions: 0 } },
   { method: 'PUT', url: '/api/memories/7/text', payload: { text: 'Likes nuts' } },
+  { method: 'POST', url: '/api/memories/export', payload: { withReplaced: true } },
 ] as const;
 
 test('without the memories their routes do not exist', async () => {
@@ -2940,7 +3068,8 @@ test('only the logged-in page reaches the memories', async () => {
   const memories = createFakeMemories();
   const reads = createFakeReads();
   const changes = createFakeChanges();
-  const app = openMemoryRoutes(memories, buildApp(access, keys), reads, changes);
+  const memoryExport = createFakeExport();
+  const app = openMemoryRoutes(memories, buildApp(access, keys), reads, changes, memoryExport);
   const requests = [
     ...memoryRequests,
     { method: 'GET', url: '/api/chats/1/memories' },
@@ -2970,6 +3099,7 @@ test('only the logged-in page reaches the memories', async () => {
   expect(reads.search).not.toHaveBeenCalled();
   expect(changes.delete).not.toHaveBeenCalled();
   expect(changes.correct).not.toHaveBeenCalled();
+  expect(memoryExport.make).not.toHaveBeenCalled();
   const listed = await app.inject({ url: '/api/memories/pin-suggestions', headers: valid });
   expect(listed.statusCode).toBe(200);
 });

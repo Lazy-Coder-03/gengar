@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { type ExportedMemory, exportFiles, safeFileName } from './memory-export-files.ts';
+import {
+  type ExportedMemory,
+  exportFiles,
+  leastBytes,
+  safeFileName,
+} from './memory-export-files.ts';
 
 // The evening before in UTC, and already the 30th in India.
 const MADE_ON = new Date('2026-12-29T20:00:00Z');
@@ -15,6 +20,7 @@ function memory(changes: Partial<ExportedMemory> = {}): ExportedMemory {
     strength: 0.5,
     isPinned: false,
     createdAt: new Date('2026-01-05T06:00:00Z'),
+    isChanged: false,
     lastUsedAt: null,
     endsOn: null,
     sources: [],
@@ -141,6 +147,14 @@ describe('one memory', () => {
     expect(lines).toContain('- Ends: no day given');
   });
 
+  test('the day of one that replaced another is called Changed, as on the page', () => {
+    const page = readFileSync(join(WEB, 'one-memory.tsx'), 'utf8');
+    expect(page).toContain("what === 'changed_in_chat')) return 'Changed';");
+    const lines = linesOf({ isChanged: true });
+    expect(lines).toContain('- Changed: 5 January 2026');
+    expect(lines.join()).not.toContain('Learned');
+  });
+
   test('without a source it says why, in the words of the page', () => {
     const page = readFileSync(join(WEB, 'one-memory.tsx'), 'utf8');
     const sentences = /=== 'before_sources'\s+\? 'It (.+)\.'\s+: 'Its (.+)\.';/.exec(page);
@@ -200,6 +214,40 @@ describe('one memory', () => {
       expect(wordOf(Number(limit))).toBe(words[index]);
       expect(wordOf(Number(limit) - 0.000001)).toBe(words[index + 1]);
     }
+  });
+});
+
+describe('leastBytes', () => {
+  const MAY = new Date('2027-05-01T06:00:00Z');
+  // Nothing that a file says of a memory can be shorter.
+  const shortest = memory({
+    text: 'a',
+    kind: 'plan',
+    topics: [],
+    strength: 0,
+    createdAt: MAY,
+    endsOn: 'infinity',
+    sources: [{ name: 'b', address: 'c' }],
+    sourcesGone: null,
+  });
+  const older = { text: 'd', createdAt: MAY, replacedAt: MAY };
+  /** The bytes of all files without what they hold beside the memories. */
+  function writtenBytes(one: ExportedMemory): number {
+    const { 'index.md': _index, ...files } = made(one);
+    const sections = Object.values(files).map((text) => text.slice(text.indexOf('\n')));
+    return Buffer.byteLength(sections.join(''));
+  }
+
+  test.each([
+    ['the shortest memory', shortest],
+    ['one that replaced others', { ...shortest, replaced: Array(1_000).fill(older) }],
+    ['one with topics', { ...shortest, topics: ['x', 'y', 'z'], replaced: [older] }],
+    ['one with signs and other scripts', { ...shortest, text: '\\ <ক> \u202e', isPinned: true }],
+  ])('%s is written with at least as many, and hardly more', (_, one) => {
+    const written = writtenBytes(one);
+    expect(leastBytes(one)).toBeLessThanOrEqual(written);
+    // Else many short memories would be read before it shows that they are too much.
+    expect(leastBytes(one)).toBeGreaterThan(written * 0.75);
   });
 });
 
