@@ -174,10 +174,10 @@ test('the sentences are the description', () => {
   const description = document.getElementById(question().getAttribute('aria-describedby') ?? '');
   const sentences = [...(description?.querySelectorAll('p') ?? [])];
   expect(sentences.map((sentence) => sentence.textContent)).toEqual([
-    'Its messages, files, steps and commands are deleted for good.',
+    'Its messages, files, steps and commands are deleted.',
     'The reply that is running is stopped first.',
     'The text goes too.',
-    'Always allowed commands stay. What the chat cost still counts in your credit.',
+    'Always allowed commands stay. What the chat cost still counts in your credit. Older backups keep what is deleted for 14 nights or more.',
     'This cannot be undone.',
   ]);
   expect(sentences.at(-1)?.querySelector('svg')).not.toBeNull();

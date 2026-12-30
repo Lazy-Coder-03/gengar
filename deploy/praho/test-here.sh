@@ -259,6 +259,8 @@ back_up() {
     folder=$backups state_file=$backups/last-good
     stand_in_size=5000000 stand_in_free=9000000000 broken=''
     [[ $# == 1 ]] || declare "$2"
+    # The size the database tells fits, and what is written passes the 4,882 bytes that may be used.
+    if [[ $broken == large ]]; then stand_in_size=1000 stand_in_free=1000005000; fi
     as_gengar() {
       [[ $1 != "$broken" ]] || {
         # As much as a run writes that ends in the middle.
@@ -267,7 +269,10 @@ back_up() {
       }
       case $1 in
         psql) echo "$stand_in_size" ;;
-        pg_dump) echo "a dump of ${*: -1}" ;;
+        pg_dump)
+          [[ $broken != large ]] || head --bytes 9000 /dev/zero
+          echo "a dump of ${*: -1}"
+          ;;
         pg_restore)
           content=$(cat)
           if [[ $2 == --list ]]; then
@@ -310,6 +315,8 @@ check "a dump that fails costs no older one" failed_backup "pg_dump failed" brok
 check "nor does one that cannot be read back" failed_backup "cannot be read back" broken=pg_restore
 check "nor a database that does not answer" failed_backup "does not answer" broken=psql
 check "nor a disk that is too full" failed_backup "1004 MB free, and 1005 MB are needed" stand_in_free=1004999999
+check "nor a dump larger than the database said, which ends before the disk is full" \
+  failed_backup "pg_dump failed" broken=large
 check "nor a size that is no number" failed_backup "does not tell its size" stand_in_size=x
 check "nor one without the chats, which the one before has" failed_backup "the chats or their messages are missing" broken=chats
 echo old >"$backups/nightly-20990101T024000Z.dump"
@@ -333,6 +340,17 @@ back_up setup
 check "it does not pass for one of the night" grep --quiet earlier "$backups/last-good"
 back_up nightly
 check "which that one does" refuses grep --quiet earlier "$backups/last-good"
+rm "$backups"/*.dump
+exec {other_backup}>"$backups/.lock"
+flock "$other_backup"
+back_up nightly &
+waiting=$!
+sleep 1
+check "while another backup runs, it writes nothing" [ -z "$(backup_files)$(hidden_files)" ]
+flock --unlock "$other_backup"
+exec {other_backup}>&-
+wait "$waiting"
+check "and is made after that" [ "$(backup_files | wc --lines)" = 1 ]
 rm "$backups/last-good" "$backups"/*.dump
 back_up setup
 check "the first one of all tells its time" [ -s "$backups/last-good" ]
