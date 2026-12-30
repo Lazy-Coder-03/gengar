@@ -1,8 +1,9 @@
 /** They turn the order of the letters after them, also against the stylesheet. */
 export const TURNS_TEXT = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
-// U+2800 is an empty Braille cell: a sign to Unicode, and a blank to the eye.
-const SHOWS_NOTHING = /^[\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u;
+// The five named ones are drawn as nothing, though they count as symbols, letters or marks.
+const UNSEEN = '\\p{Cc}\\p{Cf}\\p{DI}\\u2800\\u{1D159}\\u{13441}\\u{13442}\\u{16FE4}';
+const SHOWS_NOTHING = new RegExp(`^[\\s${UNSEEN}]*$`, 'u');
 
 // These hold characters that show nothing by themselves: the flags of England, Scotland and Wales, a
 // key such as 1 in a box, and emoji with a skin tone, a form or others joined to them. The same
@@ -27,9 +28,9 @@ const OF_THESE_SCRIPTS = SCRIPTS_WITH_JOINERS.map((name) => `\\p{scx=${name}}`).
 const LETTER_BESIDE_JOINER = `(?=[\\p{L}\\p{M}])(?!\\p{DI})[${OF_THESE_SCRIPTS}]`;
 const JOINER_IN_WORD = `(?<=${LETTER_BESIDE_JOINER})[\\u200C\\u200D](?=${LETTER_BESIDE_JOINER})`;
 const FORM_OF_IDEOGRAPH = /(?<=\p{Ideographic})[\uFE00-\uFE02\u{E0100}-\u{E01EF}]/u;
-// Anywhere else such a character can hide words that only the agent reads.
+// Anywhere else such a character can hide words that only the agent reads. Tabs and line breaks stay.
 const KEPT_OR_UNSEEN = new RegExp(
-  `(${EMOJI.source}|${JOINER_IN_WORD}|${FORM_OF_IDEOGRAPH.source})|\\p{DI}+`,
+  `(${EMOJI.source}|${JOINER_IN_WORD}|${FORM_OF_IDEOGRAPH.source})|(?:(?![\\t\\n\\v\\f\\r\\u0085])[${UNSEEN}])+`,
   'gu',
 );
 

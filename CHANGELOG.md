@@ -7,7 +7,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - When a command got no explanation, a reload of the page or a second tab no longer pays for another try. Only Ask again does. (#445)
 - All memories have a page of their own, from Memories at the foot of the chat list. Each one shows where it came from and its history (#450).
 - A field over the list of memories searches all of them and shows the 20 closest, the best first (#453).
-- Words hidden in a memory, in characters that show nothing, are now seen as codes such as [U+E0061] (#455).
+- Characters that show nothing, in the name of a file or in a step, are now seen as codes such as [U+200B] (#455).
 
 ## 0.3.0 (2026-12-30)
 

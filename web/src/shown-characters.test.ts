@@ -13,11 +13,13 @@ test('a text without a visible character is drawn as codes', () => {
   expect(withCodes('\u3164\u00A0 ')).toBe('[U+3164][U+00A0][U+0020]');
   expect(withCodes('\u2800\n')).toBe('[U+2800][U+000A]');
   expect(withCodes('\u{E0041}')).toBe('[U+E0041]');
+  expect(withCodes('\u{1D159} \u{13442}')).toBe('[U+1D159][U+0020][U+13442]');
   expect(withCodes('')).toBe('');
 });
 
 test('a character that shows nothing is drawn as its code inside a text', () => {
-  for (const code of ['00AD', '200B', '200C', '200D', 'FE00', 'FE0F', 'E0061', 'E0101']) {
+  const codes = ['0081', '007F', '00AD', '200B', '200C', '200D', '2800', 'FE00', 'FE0F', 'FFF9'];
+  for (const code of [...codes, '1D159', '13441', '16FE4', 'E0061', 'E0101']) {
     const character = String.fromCodePoint(Number.parseInt(code, 16));
     expect(withCodes(`te${character}a`)).toBe(`te[U+${code}]a`);
     expect(withCodes(`t${character.repeat(2)}ea`)).toBe(`t${`[U+${code}]`.repeat(2)}ea`);
@@ -33,7 +35,7 @@ test('a character that shows nothing is drawn as its code inside a text', () => 
 
 test('every other text stays as it is', () => {
   for (const text of [
-    'leeks and mint, two\nlines',
+    'leeks and\tmint, two\r\nlines',
     'می\u200Cخواهم',
     'क्\u200Dष',
     'র\u200D্যাম',
