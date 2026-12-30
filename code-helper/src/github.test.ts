@@ -412,7 +412,9 @@ function isGetCall(node: CodeNode): boolean {
     const { name, value } = key as { name?: string; value?: unknown };
     return (name ?? value) === 'method';
   });
-  return methods.length === 1 && (methods[0]?.value as { value?: unknown } | undefined)?.value === 'GET';
+  return (
+    methods.length === 1 && (methods[0]?.value as { value?: unknown } | undefined)?.value === 'GET'
+  );
 }
 
 /** False for `import type` and `import('node:http').Server`, which are gone when the code runs. */
