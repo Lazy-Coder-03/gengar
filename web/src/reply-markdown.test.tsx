@@ -28,12 +28,15 @@ vi.mock('./use-paced-text.ts', async (importOriginal) => {
   return { ...original, usePacedText: vi.fn(original.usePacedText) };
 });
 
-// React reports a wrong tree, such as a link inside a link, only on the console.
 beforeEach(() => {
+  // React reports a wrong tree, such as a link inside a link, only on the console.
   vi.spyOn(console, 'error');
+  // On this clock no drawing is slow. After a slow one the next text would wait.
+  vi.useFakeTimers({ toFake: ['performance'] });
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   expect(console.error).not.toHaveBeenCalled();
   vi.restoreAllMocks();
 });
@@ -470,6 +473,7 @@ test('while a reply arrives, only its last part is parsed again', () => {
 });
 
 test('a long run of spaces after a dash is drawn quickly', () => {
+  vi.useRealTimers();
   const line = `a-${' '.repeat(50_000)}b`;
   const code = `\`\`\`\n${line}\n\`\`\``;
   const startedAt = performance.now();
