@@ -2,6 +2,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  container: memories / size;
   animation: memories-page-fade var(--motion-transition);
 }
 
@@ -14,4 +15,58 @@
   from {
     opacity: 0;
   }
+}
+
+.all-memories {
+  max-width: calc(600px + 2 * var(--space-16));
+  margin: 0 auto;
+  padding: var(--space-12) var(--space-16) var(--space-48);
+}
+
+.all-memories > :first-child {
+  margin-top: 0;
+}
+
+.all-memories-lead {
+  margin: 0 0 var(--space-8);
+  font: var(--font-lead);
+}
+
+.all-memories-muted {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+/* As wide as the column with its padding, so that no part of a row shows beside it. */
+.all-memories > .all-memories-notice {
+  margin: calc(-1 * var(--space-12)) calc(-1 * var(--space-16)) 0;
+  padding: var(--space-12) var(--space-16);
+  background: var(--color-page);
+}
+
+.all-memories > .all-memories-notice + * {
+  margin-top: var(--space-12);
+}
+
+/* It stays in sight only where it takes no more than about a third of the height: its sentence has
+   three lines at most from 18rem of width, and one from 40rem. */
+@container memories ((min-width: 18rem) and (min-height: 28rem)) or (
+  (min-width: 40rem) and (min-height: 19rem)
+) {
+  .all-memories > .all-memories-notice {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  /* Room for the notice at its highest, so that a row that takes the focus is not hidden under it. */
+  .all-memories-notice ~ .memory-list-rows .memory-list-link {
+    scroll-margin-top: min(34cqh, 4.5rem + max(44px, 1.5rem) + var(--space-32) + var(--space-8));
+  }
+}
+
+/* The grey rows and a failure start where the text does. */
+.all-memories .chat-list-skeleton-row,
+.all-memories .chat-list-failure {
+  padding-inline: 0;
 }
