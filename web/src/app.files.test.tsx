@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { createMemoriesApiFake } from './memories-api-fake.ts';
 import { type Prepared, preparedFile } from './picture.ts';
 import type {
   Answer,
@@ -224,7 +225,13 @@ async function openPage(address: string, prepare?: (file: File) => Promise<Prepa
   });
   render(
     <StrictMode>
-      <App api={api} openReplyStream={openStream} drafts={drafts} uploads={pageUploads} />
+      <App
+        api={api}
+        memoriesApi={createMemoriesApiFake()}
+        openReplyStream={openStream}
+        drafts={drafts}
+        uploads={pageUploads}
+      />
     </StrictMode>,
   );
   await settleAll();
