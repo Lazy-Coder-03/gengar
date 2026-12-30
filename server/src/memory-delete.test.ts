@@ -8,6 +8,7 @@ import {
   type ConfirmedMemories,
 } from './memory-delete.ts';
 import { checkNewMemory } from './memory-origin.ts';
+import { createOwnerChanges } from './memory-owner.ts';
 import { createMemorySaving } from './memory-save.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { createMemoryUndo } from './memory-undo.ts';
@@ -616,6 +617,112 @@ async function keptEventIds(): Promise<string[]> {
   );
   return rows.map(({ memory_id: id }) => id);
 }
+
+/** Corrects the memory as the owner does, and returns the id of the new version. */
+async function correct(id: string, text: string): Promise<string> {
+  const embedder = { embed: async () => undefined };
+  const outcome = await createOwnerChanges({ pool, embedder }).correct(id, text, NOW);
+  if ('refused' in outcome) throw new Error(outcome.sentence);
+  return outcome.id;
+}
+
+const marks = [
+  ['kept', 'You kept it when another chat was deleted.'],
+  ['from_fact', 'It was one of your lasting facts.'],
+] as const;
+
+databaseTest.each(marks)(
+  'a memory marked %s stays after one correction and after two',
+  async (mark, reason) => {
+    for (const texts of [['Likes green tea'], ['Likes mint tea', 'Likes iced tea']]) {
+      const first = await insertTestMemory(pool, { text: `Likes tea, ${texts.length}` });
+      await addEvent(first, mark);
+      let newest = first;
+      for (const text of texts) newest = await correct(newest, text);
+      const here = await sayAndEnd();
+      await addSource(newest, here);
+
+      const { deleted, staying } = await store.readChatMemories(here.chatId);
+      expect(deleted).toEqual([]);
+      expect(staying).toMatchObject([{ id: newest, text: texts.at(-1), reason }]);
+      expect(staying).toHaveLength(1);
+      const before = await memoryIds();
+      await store.deleteChat(here.chatId, confirm(deleted.map(({ id }) => id)));
+      expect(await memoryIds()).toEqual(before);
+    }
+  },
+);
+
+databaseTest.each(marks)(
+  'a memory marked %s that a chat replaced is asked about, corrected or not',
+  async (mark) => {
+    for (const isCorrected of [false, true]) {
+      const here = await sayAndEnd();
+      const text = `Likes tea, ${isCorrected}`;
+      const marked = await insertTestMemory(pool, { text });
+      await addEvent(marked, mark);
+      const versions = [marked];
+      if (isCorrected) versions.unshift(await correct(marked, 'Likes green tea'));
+      const replacement = await memoryFrom([here]);
+      await pool.query(
+        "insert into memory_events (memory_id, action, other_memory_ids, at) values ($1, 'created', $2, $3)",
+        [replacement, [versions[0]], NOW],
+      );
+      await pool.query('update memories set replaced_at = $3, replaced_by = $2 where id = $1', [
+        versions[0],
+        replacement,
+        NOW,
+      ]);
+      // The mark does not go over to what a chat put in its place.
+      const lists = await listedIds(here.chatId);
+      expect(lists).toEqual({ deleted: [replacement, ...versions], staying: [] });
+      await store.deleteChat(here.chatId, confirm([replacement], versions));
+      expect(await memoryIds()).toEqual(expect.arrayContaining(versions));
+      expect(await memoryIds()).not.toContain(replacement);
+      await pool.query('truncate memories cascade');
+    }
+  },
+);
+
+databaseTest.each(marks)(
+  'a corrected memory that took the place of one marked %s is asked about',
+  async (mark) => {
+    const here = await sayAndEnd();
+    const marked = await insertTestMemory(pool, { text: 'Likes tea' });
+    await addEvent(marked, mark);
+    const wrong = await memoryFrom([here], { text: 'Drinks tee' });
+    // It is a correction, but not of the marked one.
+    const corrected = await correct(wrong, 'Drinks tea');
+    await pool.query(
+      "insert into memory_events (memory_id, action, other_memory_ids, at) values ($1, 'replaced', $2, $3)",
+      [corrected, [marked], NOW],
+    );
+    await pool.query('update memories set replaced_at = $3, replaced_by = $2 where id = $1', [
+      marked,
+      corrected,
+      NOW,
+    ]);
+    const { deleted, staying } = await listedIds(here.chatId);
+    expect(deleted.toSorted()).toEqual([marked, corrected].toSorted());
+    expect(staying).toEqual([]);
+  },
+);
+
+databaseTest('corrections that form a circle do not hold up the list', async () => {
+  const here = await sayAndEnd();
+  const one = await memoryFrom([here], { replacedAt: NOW });
+  const other = await memoryFrom([here], { replacedAt: NOW, replacedBy: one });
+  await pool.query('update memories set replaced_by = $2 where id = $1', [one, other]);
+  await addEvent(one, 'kept');
+  await pool.query(
+    `insert into memory_events (memory_id, action, other_memory_ids, at)
+     values ($1, 'corrected', array[$2::bigint], $3), ($2, 'corrected', array[$1::bigint], $3)`,
+    [one, other, NOW],
+  );
+  const { deleted, staying } = await listedIds(here.chatId);
+  expect(deleted).toEqual([]);
+  expect(staying.length).toBeGreaterThan(0);
+});
 
 databaseTest('a chain with keep, delete and keep loses only the middle', async () => {
   const here = await sayAndEnd();

@@ -150,7 +150,7 @@ export type MemorySearch = {
    * first. Empty when none matches well.
    */
   forMessage(message: { text: string; sessionId: string; now: Date }): Promise<Memory[]>;
-  /** What the agent's own search finds, best first. */
+  /** What a search of the agent or of the owner's page finds, best first. */
   search(request: {
     query: string;
     kind?: MemoryKind;
