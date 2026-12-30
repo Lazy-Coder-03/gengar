@@ -1021,7 +1021,7 @@ A step is one tool call of a reply. The API calls it a tool call: it is an entry
 |---|---|
 | `id` | the step's id |
 | `parentToolCallId` | the `id` of the step this one runs under, or null |
-| `name` | the tool's name, or `compact` for a [compaction](#compacting) |
+| `name` | the tool's name, or `compact` for a [compaction](#compacting). A tool that the agent itself calls `compact` is stored as `tool:compact` |
 | `status` | `running`, `done`, `failed`, `interrupted` (the reply ended first) or `taken_back` (the Agent SDK withdrew the step, also after it had finished) |
 | `textPosition` | an index into the reply's `text` as a JavaScript string: `text.slice(0, textPosition)` came before the step |
 | `inputText` | the first 2,000 characters of the input's JSON text, so not always whole JSON |
