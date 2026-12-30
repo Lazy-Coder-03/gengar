@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -19,6 +20,7 @@ import type {
   OneMemory as Memory,
 } from './memories-types.ts';
 import { MemoryList } from './memory-list.tsx';
+import { createMemoryPins, isInSight, type MemoryPins, type Pinning } from './memory-pin.tsx';
 import {
   ClosestMemories,
   type FoundMemories,
@@ -67,18 +69,24 @@ export type Visits = {
   current?: Visit; // while the memories are shown
   all?: MemoriesRead['all'];
   memories: Map<string, Memory>;
+  pins: MemoryPins;
   isRowPressed: boolean; // and the step to its memory is still to come
   leftMemoryAt: number;
   readListAgain?(): void; // while the list is shown
 };
 
 export function createVisits(): Visits {
-  return {
+  const visits: Visits = {
     bySteps: new Map(),
     memories: new Map(),
+    pins: createMemoryPins({
+      onRead: (memory) => keepMemory(visits, memory),
+      onGone: (memoryId) => dropMemory(visits, memoryId),
+    }),
     isRowPressed: false,
     leftMemoryAt: Number.NEGATIVE_INFINITY,
   };
+  return visits;
 }
 
 /** The chat that a first message has made takes the place of the new one. */
@@ -99,16 +107,23 @@ function keepList(visits: Visits, all: NonNullable<Visits['all']>) {
 export function forgetMemories(visits: Visits) {
   visits.all = undefined;
   visits.memories.clear();
+  visits.pins.forget();
   visits.readListAgain?.();
 }
 
 function keepMemory(visits: Visits, memory: Memory) {
   // The list has only current ones.
-  if (memory.state === 'older') forgetMemory(visits, memory.id);
+  if (memory.state === 'older') dropMemory(visits, memory.id);
   visits.memories.set(memory.id, memory);
 }
 
+/** After an undo, or once its page finds it gone. */
 export function forgetMemory(visits: Visits, memoryId: string) {
+  dropMemory(visits, memoryId);
+  visits.pins.forget(memoryId);
+}
+
+function dropMemory(visits: Visits, memoryId: string) {
   for (const { id, newerId } of visits.memories.values()) {
     if (id === memoryId || newerId === memoryId) visits.memories.delete(id);
   }
@@ -197,12 +212,6 @@ function topIn(region: Element, link: Element): number {
   return link.getBoundingClientRect().top - region.getBoundingClientRect().top;
 }
 
-function isInSight(link: Element, region: Element): boolean {
-  const { top, bottom } = region.getBoundingClientRect();
-  const place = link.getBoundingClientRect();
-  return place.bottom >= top && place.top <= bottom;
-}
-
 type MemoriesPageProps = StatusLineWords & {
   place: MemoriesPlace; // a new object at each step of the browser's history
   visits: Visits;
@@ -221,15 +230,25 @@ type MemoriesPageProps = StatusLineWords & {
 export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
   // Nothing here takes a file, and without this the browser would open a dropped one.
   useDroppedFiles(undefined);
+  const { visits, api, say, takeBack } = props;
+  const pinning = useMemo(
+    () => ({ pins: visits.pins, api: visits.pins.watch(api), say, takeBack }),
+    [visits, api, say, takeBack],
+  );
   const memoryId = 'memoryId' in place ? place.memoryId : undefined;
   const [step, setStep] = useState({ place, count: 0 });
   if (step.place !== place) setStep({ place, count: step.count + 1 });
   // Each step gets a page of its own, which fades in, also one to another list or the same memory.
   // Else it would go on with what the step before showed.
-  return <Region key={step.count} memoryId={memoryId} {...props} />;
+  return (
+    <Region key={step.count} memoryId={memoryId} {...props} api={pinning.api} pinning={pinning} />
+  );
 }
 
-type RegionProps = Omit<MemoriesPageProps, 'place'> & { memoryId: string | undefined };
+type RegionProps = Omit<MemoriesPageProps, 'place'> & {
+  memoryId: string | undefined;
+  pinning: Pinning;
+};
 
 /** What scrolls under the bar, at the place where this step of the history was left. */
 function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }: RegionProps) {
@@ -377,6 +396,7 @@ function goOnFromWhatIsInSight(event: KeyboardEvent<HTMLElement>) {
 
 type AllMemoriesProps = StatusLineWords &
   Pick<MemoriesPageProps, 'api' | 'visits' | 'isReloading' | 'onLoginEnded' | 'onOpenMemory'> & {
+    pinning: Pinning;
     visit: Visit;
     regionRef: RefObject<HTMLElement | null>;
     takeLostFocus(): void;
@@ -487,7 +507,7 @@ function usePlaceOfContents(
 
 /** Every current memory, and under which of the states of their read they stand. */
 function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesProps) {
-  const { say, takeBack, regionRef, takeLostFocus } = props;
+  const { say, takeBack, pinning, regionRef, takeLostFocus } = props;
   const { problem, isTrying, retry, ...read } = useMemories(api, props.onLoginEnded);
   // On return the rows stand there at once, as they were read before.
   const all = read.all ?? visits.all;
@@ -576,6 +596,7 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
           memories={all.memories}
           onOpenMemory={onOpenMemory}
           rowsMovedAtRef={rowsMovedAtRef}
+          pinning={pinning}
           today={new Date().toDateString()}
           firstRowCount={visit.rowCount}
           onRowCount={onRowCount}
@@ -605,6 +626,7 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
             onClear={clearSearch}
             onOpenMemory={onOpenMemory}
             rowsMovedAtRef={rowsMovedAtRef}
+            pinning={pinning}
           />
         )}
         {underField === 'groups' && groups(all)}
@@ -721,9 +743,9 @@ function NoticeOverRows({ rowsMovedAtRef, children }: RowsMovedAtRef & { childre
 /** The browser holds the rows in place as a notice comes, and so can leave one under it. */
 function showFocusedRowBelow(notice: HTMLElement) {
   const region = notice.closest('.memories-page');
-  const link = document.activeElement?.closest('.memory-list-link');
-  if (!region || !link || !isInSight(link, region)) return;
-  const covered = notice.getBoundingClientRect().bottom - link.getBoundingClientRect().top;
+  const control = document.activeElement?.closest('.memory-list-rows :is(a, button)');
+  if (!region || !control || !isInSight(control, region)) return;
+  const covered = notice.getBoundingClientRect().bottom - control.getBoundingClientRect().top;
   if (covered > 0) region.scrollTop -= covered;
 }
 

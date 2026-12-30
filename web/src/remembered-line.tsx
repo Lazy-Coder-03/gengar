@@ -20,7 +20,7 @@ import { cutAfter } from './step-words.ts';
 import type { MemorySave } from './types.ts';
 import './remembered-line.css';
 
-const NAMED_CHARACTERS = 80;
+export const NAMED_CHARACTERS = 80;
 const BUSY_WORD_MILLISECONDS = 200;
 
 const DELETED_SINCE = 'a memory that was deleted since';
@@ -422,6 +422,20 @@ function Pin({ save, isOffer, saving, onAnswer, noteButton, shared }: PinProps) 
   );
 }
 
+/** A quick answer passes without the busy word. */
+export function useTakesLong(isBusy: boolean): boolean {
+  const [takesLong, setTakesLong] = useState(false);
+  useEffect(() => {
+    if (!isBusy) return;
+    const timer = setTimeout(() => setTakesLong(true), BUSY_WORD_MILLISECONDS);
+    return () => {
+      clearTimeout(timer);
+      setTakesLong(false);
+    };
+  }, [isBusy]);
+  return takesLong;
+}
+
 type LineButtonProps = {
   ref: Ref<HTMLButtonElement>;
   className: string;
@@ -439,15 +453,7 @@ type LineButtonProps = {
 function LineButton(props: LineButtonProps) {
   const { ref, className, word, wordInName = word, busyWord, isBusy, save, onPress } = props;
   const { isHeld, linesChangedAt, ownButtonsChangedAt } = props.shared;
-  const [takesLong, setTakesLong] = useState(false);
-  useEffect(() => {
-    if (!isBusy) return;
-    const timer = setTimeout(() => setTakesLong(true), BUSY_WORD_MILLISECONDS);
-    return () => {
-      clearTimeout(timer);
-      setTakesLong(false);
-    };
-  }, [isBusy]);
+  const takesLong = useTakesLong(isBusy);
 
   function ignoreHeldEnter(event: KeyboardEvent) {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();

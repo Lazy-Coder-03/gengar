@@ -1,5 +1,6 @@
 import {
   ask,
+  expectNoBody,
   isBoolean,
   isDate,
   isListOf,
@@ -42,6 +43,8 @@ export function createMemoriesApi(): MemoriesApi {
     // The words stand in the body, because an address can end up in a log.
     searchMemories: (query) => ask('POST', '/api/memories/search', foundMemories, { query }),
     readMemory: (id) => ask('GET', `/api/memories/${id}`, oneMemory),
+    setMemoryPinned: (id, isPinned) =>
+      ask('PUT', `/api/memories/${id}/pin`, expectNoBody, { isPinned }),
   };
 }
 

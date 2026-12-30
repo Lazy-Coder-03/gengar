@@ -8,6 +8,7 @@ import {
   loginEnded,
   memoryRow,
   noConnection,
+  oneMemory,
 } from './memories-api-fake.ts';
 import { createVisits, forgetMemories, MemoriesPage } from './memories-page.tsx';
 import type { MemoryRow } from './memories-types.ts';
@@ -314,6 +315,27 @@ test('the field keeps the focus on a computer and gives it up on a phone', async
   fireEvent.click(button('Clear'));
   expect(headings()).toEqual(['Clear, 2']);
   expect(document.activeElement).toBe(region());
+});
+
+test('a pin among what was found shows in the list too, without a new search', async () => {
+  await show();
+  api.searchMemories.mockResolvedValueOnce(found('2', '1'));
+  await searchFor('tea');
+  await settle(400);
+  const pinned = oneMemory('2', { isPinned: true, strength: 1 });
+  api.readMemory.mockResolvedValue({ ok: true, value: pinned });
+  fireEvent.click(button('Pin Waters bed 2 on dry days'));
+  await settle();
+  expect(shownIds()).toEqual(['2', '1']);
+  expect(button('Remove pin from Waters bed 2 on dry days')).toBeDefined();
+  await settle(400);
+  fireEvent.click(button('Clear'));
+  // The groups are still those of the last read.
+  expect(headings()).toEqual(['Clear, 2']);
+  expect(button('Remove pin from Waters bed 2 on dry days')).toBeDefined();
+  expect(visits.memories.get('2')).toEqual(pinned);
+  expect(api.searchMemories).toHaveBeenCalledOnce();
+  expect(api.readMemories).toHaveBeenCalledOnce();
 });
 
 test('a later search wins', async () => {

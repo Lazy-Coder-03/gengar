@@ -1,9 +1,10 @@
 import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { formattedDate } from './formatted-date.ts';
-import { memoryRow } from './memories-api-fake.ts';
+import { createMemoriesApiFake, memoryRow } from './memories-api-fake.ts';
 import type { MemoryRow } from './memories-types.ts';
 import { MemoryList } from './memory-list.tsx';
+import { createMemoryPins } from './memory-pin.tsx';
 
 const FIFTH = '2026-01-05T09:30:00.000Z';
 const NINTH = '2026-03-09T09:30:00.000Z';
@@ -11,11 +12,13 @@ const DAY = { day: 'numeric', month: 'short' } as const;
 
 const onOpenMemory = vi.fn();
 const onRowCount = vi.fn();
+let api: ReturnType<typeof createMemoriesApiFake>;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 18, 0) });
   onOpenMemory.mockClear();
   onRowCount.mockClear();
+  api = createMemoriesApiFake();
 });
 
 afterEach(() => {
@@ -28,11 +31,14 @@ function show(
   firstRowCount?: number,
 ) {
   const rowsMovedAtRef = { current: rowsMovedAt };
+  const pins = createMemoryPins({ onRead: () => {}, onGone: () => {} });
+  const pinning = { pins, api: pins.watch(api), say: () => {}, takeBack: () => {} };
   return render(
     <MemoryList
       memories={memories}
       onOpenMemory={onOpenMemory}
       rowsMovedAtRef={rowsMovedAtRef}
+      pinning={pinning}
       today={new Date().toDateString()}
       firstRowCount={firstRowCount}
       onRowCount={onRowCount}
@@ -99,6 +105,46 @@ test('a row has the memory, and under it its strength, kind, day and topics', ()
     `Strong, preference, ${day}. Topics: tea, market`,
   ]);
   expect(screen.getAllByText('Pinned').map(({ tagName }) => tagName)).toEqual(['STRONG']);
+});
+
+describe('the pin of a row', () => {
+  async function press(name: string) {
+    act(() => vi.advanceTimersByTime(400));
+    fireEvent.click(screen.getByRole('button', { name }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  }
+
+  test('a pinned row keeps its place', async () => {
+    show([memoryRow('1', { strength: 0.7 }), memoryRow('2'), memoryRow('3', { strength: 0.2 })]);
+    const before = groups();
+    await press('Pin Waters bed 3 on dry days');
+    expect(groups()).toEqual(before);
+    expect(facts()[2]).toMatch(/^Pinned, preference/);
+    // Its word is that of a pinned one, though no read has told so yet.
+    expect(facts()[0]).toMatch(/^Strong/);
+  });
+
+  test('draws no other row', async () => {
+    let draws = 0;
+    const counted = {
+      ...memoryRow('1'),
+      get topics() {
+        draws += 1;
+        return [];
+      },
+    };
+    show([counted, memoryRow('2')]);
+    draws = 0;
+    await press('Pin Waters bed 2 on dry days');
+    expect(api.setMemoryPinned).toHaveBeenCalledExactlyOnceWith('2', true);
+    expect(draws).toBe(0);
+  });
+
+  test('takes no press within 400 ms after the rows moved', async () => {
+    show([memoryRow('7')], performance.now() + 300);
+    await press('Pin Waters bed 7 on dry days');
+    expect(api.setMemoryPinned).not.toHaveBeenCalled();
+  });
 });
 
 test('text the agent wrote shows its codes, each topic in a box with its comma', () => {

@@ -35,6 +35,27 @@
   font: var(--font-heading);
 }
 
+/* What came of a press stands in a row of its own under the buttons. */
+.one-memory-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-bottom: var(--space-16);
+}
+
+.one-memory-acts > .memory-pin-notice {
+  flex: 0 0 100%;
+}
+
+/* It answers no press, so a pointer over it changes nothing. */
+.one-memory-acts > .quiet-button[aria-disabled="true"] {
+  background: var(--color-selected);
+}
+
+.one-memory-acts > .memory-pin-gone {
+  display: none;
+}
+
 .one-memory-heading {
   margin: var(--space-24) 0 var(--space-4);
   font: var(--font-body);
