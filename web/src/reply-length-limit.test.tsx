@@ -47,6 +47,12 @@ function expectPlainText(reply: HTMLElement, text: string) {
   expect(box?.lastElementChild?.textContent).toBe(text);
 }
 
+/** Its text may be drawn in pieces. */
+function expectPlain(reply: HTMLElement, text: string) {
+  expect(reply.querySelector('.reply-markdown-note')).not.toBeNull();
+  expect(reply.querySelector('.reply-markdown-plain')?.textContent).toBe(text);
+}
+
 function expectNeverParsed(reply: HTMLElement, text: string) {
   expectPlainText(reply, text);
   expect(Markdown).not.toHaveBeenCalled();
@@ -118,7 +124,7 @@ test('just under and just over the limit for words without marks', () => {
 
 test('letters of any script, their signs and digits are no marks', () => {
   vi.mocked(Markdown).mockImplementation(({ children }) => <p>{children}</p>);
-  const text = repeated('বাগানে ৩টি गाजर é 12 ', 20_000);
+  const text = repeated('বাগানে ৩টি गाजर é 12 ', 7000);
   expectParsed(renderReply(text), [text]);
 });
 
@@ -195,6 +201,49 @@ test('an open bracket counts the words up to the next blank line', () => {
   const list = Array<string>(5).fill(`- ${part}`).join('\n\n');
   vi.mocked(Markdown).mockClear();
   expectParsed(renderReply(list), [list]);
+});
+
+const bengali = (length: number) => repeated('গাছে জল দিই ', length).trim();
+
+test.each([
+  ['one paragraph', bengali(12_000)],
+  ['lines of a list that ends no paragraph', `a\n${repeated(`2. ${bengali(1500)}\n`, 12_000)}`],
+  ['a line that ends like a table', `${bengali(6000)} -\n${bengali(6000)}`],
+  ['lines with a mark that starts no list', repeated(`${bengali(1500)}\n     - `, 12_000)],
+  ['raw HTML', repeated(`<p>${bengali(1500)}\n`, 12_000)],
+  ['code', `\`\`\`\n${repeated('- গাছ\n', 12_000)}\`\`\``],
+])('a long block in letters of another font is plain: %s', (_, text) => {
+  vi.mocked(console.error).mockImplementation(() => {});
+  expectPlain(renderReply(text), text);
+  expect(console.error).toHaveBeenCalled();
+  vi.mocked(console.error).mockClear();
+});
+
+test('a reply with too long a block stays plain while it grows, and is not parsed again', () => {
+  vi.mocked(console.error).mockImplementation(() => {});
+  const text = bengali(12_000);
+  const { container, rerender } = render(<ReplyMarkdown text={text} isArriving />);
+  expectPlain(container, text);
+  vi.mocked(Markdown).mockClear();
+  rerender(<ReplyMarkdown text={`${text}\n\nDone.`} isArriving />);
+  expectPlain(container, `${text}\n\nDone.`);
+  expect(Markdown).not.toHaveBeenCalled();
+  rerender(<ReplyMarkdown text="Another reply." />);
+  expect(container.querySelector('.reply-markdown-note')).toBeNull();
+  vi.mocked(console.error).mockClear();
+});
+
+test.each([
+  ['paragraphs', Array<string>(8).fill(bengali(3000)).join('\n\n')],
+  ['a list', repeated(`- ${bengali(700)}\n`, 16_000)],
+  ['raw HTML in a list', repeated(`- <p>${bengali(3000)}\n`, 16_000)],
+  ['blocks of code', repeated(`\`\`\`\n${bengali(3000)}\n\`\`\`\n`, 16_000)],
+  [
+    'a table',
+    `| a | b |\n|---|---|\n${repeated(`| ${bengali(120)} | ${bengali(120)} |\n`, 11_000)}`,
+  ],
+])('a long reply in Bengali keeps its look: %s', (_, text) => {
+  expect(renderReply(text).querySelector('.reply-markdown-note')).toBeNull();
 });
 
 test('tabs are marks', () => {

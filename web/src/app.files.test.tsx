@@ -740,7 +740,11 @@ test.each([
   expect(fromRow.queryByText(TEXT_GOES)).toBeNull();
   await press(fromRow.getByRole('button', { name: 'Delete' }));
   await waitForPresses();
-  expect(api.deleteChat).toHaveBeenCalledWith('1', { deletedMemoryIds: [], keptMemoryIds: [] });
+  expect(api.deleteChat).toHaveBeenCalledWith('1', {
+    deletedMemoryIds: [],
+    keptMemoryIds: [],
+    pinnedMemoryIds: [],
+  });
   if (!isThere) expect(upload(0).end).toHaveBeenCalled();
   expect(Object.keys(localStorage).filter((key) => /draft\.1$|filesNotThere/.test(key))).toEqual(
     [],

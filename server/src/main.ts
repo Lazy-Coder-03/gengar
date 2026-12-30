@@ -167,6 +167,7 @@ addChatRoutes(app, {
   sessionFiles,
   whyAgentCannotSend: agent.whyAgentCannotSend,
   memories: memory.memories,
+  memoryReads: memory.memoryReads,
   wakeMeaningModel: memory.wakeMeaningModel,
   lastBackupPath,
 });

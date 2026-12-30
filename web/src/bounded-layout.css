@@ -1,0 +1,6 @@
+/* Not `block`, which would put a line break between two pieces of a copied text. */
+.bounded-layout-piece {
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+}
