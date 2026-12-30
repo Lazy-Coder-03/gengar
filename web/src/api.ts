@@ -6,6 +6,7 @@ import type {
   ChatMemoryLists,
   Credit,
   Failure,
+  LastBackup,
   MemoryKind,
   MemorySave,
   SentFile,
@@ -55,6 +56,7 @@ export function createApi(): Api {
         lastMessageId,
       }),
     readCredit: () => ask('GET', '/api/credit', creditFrom),
+    readLastBackup: () => ask('GET', '/api/last-backup', lastBackupFrom),
     sendMessage: (chatId, text, sendId, { model, effort }, files) =>
       ask('POST', `/api/chats/${chatId}/messages`, (answer) => promised(answer, 'replyId'), {
         text,
@@ -132,7 +134,15 @@ function creditFrom(text: string): Credit {
   return credit;
 }
 
-export function isDate(value: unknown): boolean {
+function lastBackupFrom(text: string): LastBackup {
+  const { isLate, lastGoodAt }: Unchecked<LastBackup> = JSON.parse(text);
+  if (typeof isLate !== 'boolean') throw new Error('The answer does not tell of the backup');
+  if (lastGoodAt === null) return { isLate, lastGoodAt };
+  if (!isDate(lastGoodAt)) throw new Error('The answer has no date');
+  return { isLate, lastGoodAt };
+}
+
+export function isDate(value: unknown): value is string {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value));
 }
 

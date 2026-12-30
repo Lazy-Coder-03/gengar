@@ -210,6 +210,7 @@ function fakeApi() {
     clearChat: vi.fn<Api['clearChat']>(async () => ok(undefined)),
     compactChat: vi.fn<Api['compactChat']>(async () => ok('31')),
     readCredit: vi.fn<Api['readCredit']>(async () => noConnection),
+    readLastBackup: vi.fn<Api['readLastBackup']>(async () => noConnection),
     sendMessage: vi.fn<Api['sendMessage']>(async () => ok('30')),
     uploadFile: vi.fn<Api['uploadFile']>(() => ({
       answer: Promise.resolve(noConnection),
@@ -419,6 +420,12 @@ test('the column keeps the Archived view when a chat opens', async () => {
   expect(column.getByRole('link', { name: /Paint the shelf/ }).getAttribute('aria-current')).toBe(
     'page',
   );
+});
+
+test('the chat list tells of a late backup', async () => {
+  api.readLastBackup.mockResolvedValue(ok({ isLate: true, lastGoodAt: null }));
+  await openPage();
+  expect(screen.getAllByText('No backup of your chats is known.')).not.toHaveLength(0);
 });
 
 test('Back closes the drawer', async () => {

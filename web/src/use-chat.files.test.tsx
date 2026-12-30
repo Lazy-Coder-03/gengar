@@ -99,6 +99,7 @@ function openPage() {
     clearChat: server.clearChat.ask,
     compactChat: notAsked,
     readCredit: notAsked,
+    readLastBackup: notAsked,
     readChat: server.readChat.ask,
     createChat: server.createChat.ask,
     sendMessage: server.sendMessage.ask,

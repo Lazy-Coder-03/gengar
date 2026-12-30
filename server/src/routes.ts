@@ -8,6 +8,7 @@ import {
   type Explanations,
 } from './explanations.ts';
 import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
+import { readLastBackup } from './last-backup.ts';
 import type { Memories, Refusal } from './memory.ts';
 import {
   type ChatMemories,
@@ -224,6 +225,7 @@ export function addChatRoutes(
     memoryReads,
     ownerChanges,
     wakeMeaningModel,
+    lastBackupPath,
   }: {
     store: Pick<
       Store,
@@ -260,6 +262,8 @@ export function addChatRoutes(
     ownerChanges?: OwnerChanges;
     /** Called when the page is looked at, because the model takes seconds to start. */
     wakeMeaningModel?: () => void;
+    /** The file with the time of the last good backup. Without it none is expected. */
+    lastBackupPath?: string;
   },
 ) {
   /** Never waited for: a page opens the same without the model. */
@@ -289,6 +293,8 @@ export function addChatRoutes(
     });
 
     routes.get('/api/credit', () => credit.read());
+
+    routes.get('/api/last-backup', () => readLastBackup(lastBackupPath, new Date()));
 
     routes.get('/api/chats', async () => {
       wakeModel();

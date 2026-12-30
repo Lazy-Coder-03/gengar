@@ -3,6 +3,8 @@
 # shellcheck shell=bash disable=SC2154
 
 backups_directory=/var/lib/gengar-backups
+# The program writes it, and the server reads it for the page.
+last_backup_file=$backups_directory/last-good
 backup_program=/usr/local/sbin/gengar-backup
 backup_unit_file=/etc/systemd/system/gengar-backup@.service
 backup_timer_file=/etc/systemd/system/gengar-backup.timer
@@ -86,7 +88,7 @@ is_of_two_days() { [[ -n $(find "$1" \( -mmin +2880 -o -newermt now \)) ]]; }
 
 # Nobody looks into the journal every day.
 warn_about_old_backup() {
-  local last=$backups_directory/last-good what
+  local last=$last_backup_file what
   if [[ -e $last ]]; then
     ! is_of_two_days "$last" || what="the last good one is from $(date --reference "$last")"
   elif [[ -e $backup_timer_file ]] && is_of_two_days "$backup_timer_file"; then

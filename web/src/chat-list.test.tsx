@@ -316,6 +316,18 @@ test.each([
   expect(footButton()).toBeDefined();
 });
 
+test.each(['loading', 'loaded', 'failed'] as const)(
+  'a late backup is told over the foot of a list that is %s',
+  (status) => {
+    const lateBackup = 'The nightly backup fails.';
+    const { rerender } = render(list({ status, lateBackup }));
+    const foot = footButton().parentElement;
+    expect(foot?.previousElementSibling?.textContent).toBe(lateBackup);
+    rerender(list({ status }));
+    expect(screen.queryByText(lateBackup)).toBeNull();
+  },
+);
+
 test('a press on Archived asks for the view', () => {
   const onViewChange = vi.fn();
   render(list({ onViewChange }));

@@ -370,6 +370,23 @@
   color: var(--color-danger);
 }
 
+/* On a low page or under large text it is cut to what leaves the list two rows, and scrolls. */
+.chat-list-late-backup {
+  min-height: 1.5rem;
+  margin-top: auto;
+  padding: 0 var(--space-12);
+  overflow-y: auto;
+}
+
+.chat-list:has(> .chat-list-late-backup) > .chat-list-rows {
+  min-height: 5.5rem;
+}
+
+/* The room above both goes above the sentence. */
+.chat-list-late-backup + .chat-list-foot {
+  margin-top: 0;
+}
+
 .chat-list-failure-line svg {
   flex: none;
   margin-top: var(--space-4);

@@ -78,10 +78,11 @@ function open(
   model: Model = createScriptedModel(),
   whyAgentCannotSend = () => undefined as string | undefined,
   credit: Credit = enoughCredit,
-  memoryParts: {
+  parts: {
     memories?: Memories;
     memoryReads?: MemoryReads;
     wakeMeaningModel?: () => void;
+    lastBackupPath?: string;
   } = {},
 ) {
   const app = buildApp({ mode: 'development' });
@@ -95,7 +96,7 @@ function open(
     explanations,
     sessionFiles,
     whyAgentCannotSend,
-    ...memoryParts,
+    ...parts,
   });
   apps.push(app);
   return { app, replies };
@@ -1324,6 +1325,15 @@ test.each(['clear', 'compact'])('%s takes only a message id beside the chat', as
   for (const body of [{ lastMessageId: 'x' }, { lastMessageId: 7 }, { more: '7' }, []]) {
     expect((await post(app, `/api/chats/1/${act}`, body)).statusCode).toBe(400);
   }
+});
+
+test('the page can ask whether the nightly backup is late', async () => {
+  const read = async (lastBackupPath?: string) => {
+    const { app } = open(undefined, undefined, undefined, { lastBackupPath });
+    return (await app.inject('/api/last-backup')).json();
+  };
+  expect(await read()).toEqual({ isLate: false, lastGoodAt: null });
+  expect(await read('/nowhere/last-good')).toEqual({ isLate: true, lastGoodAt: null });
 });
 
 test('a compaction is refused while the agent cannot send', async () => {

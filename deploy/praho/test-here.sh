@@ -1132,7 +1132,7 @@ STEPS
 )" ]
 check "nothing of the code helper is left" nothing_of_helper
 check "the settings have no code line" refuses settings_name_code
-check "and all others" [ "$(wc --lines <"$root/etc/gengar/settings.env")" = 7 ]
+check "and all others" [ "$(wc --lines <"$root/etc/gengar/settings.env")" = 8 ]
 kept_files="Kept: the login files and the file live-branches in"
 check "it says the login files and the live branches are kept" says "$kept_files"
 check "and what follows from that" says "While both login files exist, setup.sh sets the code helper up again."

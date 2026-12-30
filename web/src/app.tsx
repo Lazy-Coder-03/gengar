@@ -77,6 +77,7 @@ import { useChatDeletion } from './use-chat-deletion.ts';
 import { useCommandList } from './use-command-list.ts';
 import { UNCOVERED } from './use-counted-press.ts';
 import { useCredit } from './use-credit.ts';
+import { useLateBackup } from './use-late-backup.ts';
 import { useSteady } from './use-steady.ts';
 
 // From this width the page has its desktop layout.
@@ -264,6 +265,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
   const isModelSheetOpen = isSheetOpen && openSheet.kind !== 'context';
   const isContextSheetOpen = isSheetOpen && openSheet.kind === 'context';
   const credit = useCredit({ api, onLoginEnded: login.handleEnded });
+  const lateBackup = useLateBackup(api);
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);
@@ -947,6 +949,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
       view={listView}
       alwaysAllowedCommands={alwaysAllowedCommands}
       refreshFailed={list.refreshFailed && !login.isReloading}
+      lateBackup={lateBackup}
       openChatId={shownChatId}
       moves={list.moves}
       spokenByPage={spokenByPage}

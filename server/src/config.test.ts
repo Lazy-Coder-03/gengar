@@ -8,6 +8,7 @@ import {
   configDirectoryFrom,
   creditSettingsFrom,
   databaseUrlFrom,
+  lastBackupPathFrom,
   meaningSocketFrom,
   portFrom,
   replyPauseMillisecondsFrom,
@@ -91,6 +92,17 @@ test('the socket of the meaning model is used', () => {
 test.each(['', 'model.sock', './model.sock'])('meaning socket "%s" is refused', (value) => {
   expect(() => meaningSocketFrom(value)).toThrow(
     'GENGAR_MEANING_SOCKET must be an absolute path or not set',
+  );
+});
+
+test('the file of the last backup can be left out', () => {
+  expect(lastBackupPathFrom(undefined)).toBeUndefined();
+  expect(lastBackupPathFrom('/var/lib/backups/last-good')).toBe('/var/lib/backups/last-good');
+});
+
+test.each(['', 'last-good', './last-good'])('the backup file "%s" is refused', (value) => {
+  expect(() => lastBackupPathFrom(value)).toThrow(
+    'GENGAR_LAST_BACKUP_FILE must be an absolute path or not set',
   );
 });
 

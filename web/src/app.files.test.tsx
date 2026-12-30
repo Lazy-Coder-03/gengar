@@ -153,6 +153,7 @@ function fakeApi() {
     clearChat: vi.fn<Api['clearChat']>(notAsked),
     compactChat: vi.fn<Api['compactChat']>(notAsked),
     readCredit: vi.fn<Api['readCredit']>(notAsked),
+    readLastBackup: vi.fn<Api['readLastBackup']>(notAsked),
     stopReply: vi.fn<Api['stopReply']>(notAsked),
     decideCommand: vi.fn<Api['decideCommand']>(notAsked),
     explainCommand: vi.fn<Api['explainCommand']>(notAsked),

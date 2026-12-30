@@ -130,7 +130,7 @@ sudo systemctl start gengar-meaning.socket
 Every night at 02:40, or at the next boot when the machine was off, the database `gengar` is saved in a file in `/var/lib/gengar-backups`: the chats with their files, the memories and the settings made on the page. The newest 14 are kept. `setup.sh` makes one more before it switches the release, and the newest 3 of those are kept. When that backup fails, `setup.sh` stops and switches nothing.
 
 - Each file is read back in full before it counts, and one without the chats does not count when the one before has them. A backup that fails deletes no older one.
-- **A failed backup is only in the journal**, and `setup.sh` warns when the last good one of the night is older than 48 hours.
+- A failed backup is in the journal. When the last good one of the night is older than 48 hours, the page says so in the chat list, and `setup.sh` warns.
 - It needs as much free disk as the database takes, and 1 GB more. With less it makes none and says so.
 - The files belong to root. Neither the server nor a command of the agent can list, read or delete one.
 - **They are on the same disk as the database**, so they do not help when the disk or the machine is lost.

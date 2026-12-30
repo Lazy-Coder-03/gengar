@@ -177,6 +177,7 @@ GENGAR_ALLOWED_EMAIL=$allowed_email
 GENGAR_DATABASE_URL=postgres://gengar@localhost/gengar?host=/var/run/postgresql
 GENGAR_CONFIG_DIRECTORY=$state_directory/claude
 GENGAR_MEANING_SOCKET=$meaning_socket
+GENGAR_LAST_BACKUP_FILE=$last_backup_file
 SETTINGS
   [[ -n $helper_problem ]] || helper_settings
 }
