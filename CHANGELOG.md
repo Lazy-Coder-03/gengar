@@ -12,6 +12,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - When a memory changed while you were asked about its delete, the question shows how it is now. After a lost answer the page looks once and says whether the memory is gone (#459).
 - You can correct what Gengar remembers on the memory's page. The old text stays in its history (#460).
 - What you typed in Correct is still there when you leave the page and come back. When the connection fails during the save, the page finds out whether it was saved (#463).
+- A login that ends in the meantime no longer throws away a correction you are typing. The page says that the login has ended and waits for you (#464).
 - Characters that show nothing, in the name of a file or in a step, are now seen as codes such as [U+200B] (#455).
 
 ## 0.3.0 (2026-12-30)

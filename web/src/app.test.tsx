@@ -10627,6 +10627,30 @@ describe('a text typed for a memory', () => {
     return document.querySelector(words)?.textContent;
   }
 
+  test('an ended login found by the list of chats leaves an open correction, until it is cancelled', async () => {
+    await openFromList();
+    await typeCorrection(typed);
+    api.listChats.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe(typed);
+    await press(screen.getByRole('button', { name: 'Cancel' }));
+    await lookAtPage();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  test('an ended login is told in the chat while a typed correction is kept', async () => {
+    await openFromList();
+    await typeCorrection(typed);
+    await press(backToChat());
+    api.listChats.mockResolvedValue(loginEnded);
+    await lookAtPage();
+    expect(reload).not.toHaveBeenCalled();
+    expect(loginNotice()?.textContent).toContain('Log in again');
+    await follow(() => history.back());
+    expect((await pressCorrect()).value).toBe(typed);
+  });
+
   test('what was typed is kept over Back and Forward', async () => {
     await openFromList();
     await typeCorrection(typed);
