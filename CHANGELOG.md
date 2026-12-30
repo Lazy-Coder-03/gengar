@@ -15,6 +15,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - On a small phone with very large text, the notice of an archived chat gives up most of its room above the message box to the messages (#389).
 - A chat title or a command explanation that is cut off counts against the month's credit too, with the most it can have cost (#393).
 - A message finds more of the memories that belong to it, also in Hindi and Bengali written in Latin letters and with misspelled names. Everyday facts are still found rarely (#395).
+- A message that could not be sent after you left its chat says so when you open that chat again (#420).
 - When Gengar suggests to pin a memory, so that it never fades, the line of that memory asks you: Pin or Do not pin. A slip is put right with the one button that stays there until you leave the chat. A screen reader hears at the end of a reply what was saved (#399).
 - Long lists, tables and documents in a reply keep their formatting: only a text that would really hold the page is shown plain (#404).
 - A chat with a very long text in Bengali, Hindi, Arabic or another script beside Latin opens quickly. It could hold the page for seconds (#406).

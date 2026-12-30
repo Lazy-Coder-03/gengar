@@ -260,6 +260,7 @@ export type DraftPart = {
 
 export type Draft = DraftPart & {
   chatId?: string; // the chat a new chat's first send made
+  notSentUntold?: true; // its send failed while the owner was at another chat
 };
 
 export type TriedText = {
