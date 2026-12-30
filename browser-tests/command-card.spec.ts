@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { nextDrawnFrame, placeOf, test } from './page-test.ts';
+import { answerNoMemories, nextDrawnFrame, placeOf, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const NEW_REPLY = '9';
@@ -113,6 +113,7 @@ async function openChatWithCommand(page: Page, changes: Partial<typeof COMMAND> 
     };
     return route.fulfill({ json: { chats: [chat] } });
   });
+  await answerNoMemories(page, CHAT);
   await page.route(`**/api${CHAT}`, (route) =>
     route.fulfill({ json: { messages: messagesOf(server) } }),
   );

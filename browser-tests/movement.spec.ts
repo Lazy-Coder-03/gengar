@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { test } from './page-test.ts';
+import { answerNoMemories, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const PARAGRAPH =
@@ -21,6 +21,7 @@ async function openLongChat(page: Page) {
     { ...shared, id: '1', role: 'user', text: 'And the beds?', status: null, sendId: 'a-1' },
     { ...shared, id: '2', role: 'assistant', text, status: 'done', sendId: null },
   ];
+  await answerNoMemories(page, CHAT);
   await page.route(`**/api${CHAT}`, (route) => route.fulfill({ json: { messages } }));
   await page.route(`**/api${CHAT}/messages`, async (route) => {
     // The list has come to rest after the send.

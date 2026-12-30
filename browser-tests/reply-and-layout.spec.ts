@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { placeOf, test } from './page-test.ts';
+import { answerNoMemories, placeOf, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 
@@ -28,6 +28,7 @@ async function openChatWithReply(page: Page, text: string) {
     { ...shared, id: '1', role: 'user', text: 'Sum it up', status: null, sendId: 'a-1' },
     { ...shared, id: '2', role: 'assistant', text, status: 'done', sendId: null },
   ];
+  await answerNoMemories(page, CHAT);
   await page.route(`**/api${CHAT}`, (route) => route.fulfill({ json: { messages } }));
   await page.goto(CHAT);
   await expect(page.locator('article[data-role="assistant"]')).toBeVisible();

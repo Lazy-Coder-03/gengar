@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { test } from './page-test.ts';
+import { answerNoMemories, test } from './page-test.ts';
 
 const CHAT = '/chats/1';
 const MOST_MILLISECONDS = 1500;
@@ -23,6 +23,7 @@ async function answerWith(page: Page, sent: string, reply: string) {
     { ...shared, id: '2', role: 'assistant', text: reply, status: 'done', sendId: null },
   ];
   const answer = { sentAt: Number.NaN };
+  await answerNoMemories(page, CHAT);
   await page.route(`**/api${CHAT}`, (route) => {
     if (Number.isNaN(answer.sentAt)) answer.sentAt = performance.now();
     return route.fulfill({ json: { messages } });
