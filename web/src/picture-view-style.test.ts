@@ -24,7 +24,7 @@ test('it lies over the whole page at every width, on the ground of the page and 
   expect(view).toContain('background: var(--color-page);');
   expect(declared('.picture-view::backdrop')).toBe(' background: transparent; ');
   expect(stylesheet).not.toContain('color-scrim');
-  expect(stylesheet).not.toContain('min-width: 900px');
+  expect(stylesheet).not.toContain('min-width: 56.25em');
   // A closed dialog stays hidden.
   expect(view).not.toContain('display: flex');
   expect(declared('.picture-view[open]')).toContain('display: flex;');

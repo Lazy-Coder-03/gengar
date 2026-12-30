@@ -8,7 +8,7 @@ const stylesheet = readFileSync(join(import.meta.dirname, 'chat-menu.css'), 'utf
   .replace(/\s+/g, ' ');
 
 // The blocks stand in this order: a phone's rules, the desktop's, reduced motion, forced colours.
-const [phoneRules = '', fromDesktop = ''] = stylesheet.split('@media (min-width: 900px)');
+const [phoneRules = '', fromDesktop = ''] = stylesheet.split('@media (min-width: 56.25em)');
 const [desktopRules = '', fromReducedMotion = ''] = fromDesktop.split(
   '@media (prefers-reduced-motion: reduce)',
 );

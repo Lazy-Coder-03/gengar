@@ -67,6 +67,8 @@ const NO_EXPLANATION = 'No explanation';
 
 const NO_CONNECTION =
   'Not sent: no connection to the server. Your message is still here. Press Send to try again.';
+const NOT_SENT_BEFORE =
+  'Not sent when you last tried. Your message is still here. Press Send to try again.';
 const REPLY_RUNNING = 'Not sent: this chat has a reply running. Your message is still here.';
 const GONE_ELSEWHERE = 'This text was sent or cleared in another tab.';
 const PART_ARRIVED =
@@ -386,7 +388,7 @@ function createChatVisit(
     text: draft.text,
     files: rowsOf(draft.files, []),
     phase: 'idle',
-    notice: undefined,
+    notice: draft.notSentUntold && { text: NOT_SENT_BEFORE },
     unknownAct: unknownActIn(openedChatId),
     announcement: '',
     commandRead: 'none',
@@ -2017,7 +2019,7 @@ function createChatVisit(
       draft = { ...draft, chatId };
     }
     // Kept before the request leaves, so that a try after a reload is known as the same message.
-    saveDraft({ ...draft, sendId, choice });
+    saveDraft({ ...draft, sendId, choice, notSentUntold: undefined });
     // A file that gets there meanwhile changes the draft, and is of the next message.
     const sentDraft = draft;
     noteTriedMessage({ text, sendId, choice, files });
@@ -2201,6 +2203,14 @@ function createChatVisit(
     noteTried();
   }
 
+  /** The owner is at another chat. The draft tells it when this one is opened again. */
+  function noteNotSentUntold(sendId: string) {
+    const stored = drafts.read(draftKey);
+    // Another tab has seen the message in the chat, and put it back since.
+    if (holdsNothing(stored) || putBackIds(stored).includes(sendId)) return;
+    drafts.write(draftKey, { ...stored, notSentUntold: true });
+  }
+
   /** Another tab that found a message in the chat has forgotten its try for this tab too. */
   function keepTriesAgain() {
     if (chatId === undefined) return;
@@ -2248,8 +2258,11 @@ function createChatVisit(
   function handleNotSent(failure: Failure, sendId: string, sentTo?: string) {
     takeBack(sendId);
     if (sentTo !== undefined && isChatGone(failure)) handleChatGone(sentTo);
-    // The draft is kept with its sendId, and is looked at when its chat opens again.
-    if (!isOnScreen || isGone(screen)) return;
+    if (isGone(screen)) return;
+    if (!isOnScreen) {
+      noteNotSentUntold(sendId);
+      return;
+    }
     if (failure.kind === 'login-ended') {
       giveUpCommandRead();
       keepCheckingUnknowns();
@@ -2297,6 +2310,7 @@ function createChatVisit(
       tellMessageArrived();
     } else {
       takeBack(sendId);
+      if (!isOnScreen) noteNotSentUntold(sendId);
     }
     if (!isOnScreen) {
       if (hasArrived && draftKey === NEW_CHAT) latestOptions.current.onNewChatMade?.(sentTo);

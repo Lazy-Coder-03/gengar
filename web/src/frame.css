@@ -39,6 +39,12 @@
   padding: 0 var(--space-16);
 }
 
+/* Both words there are the page's own and short, so with large text they take two lines and none is
+   cut. */
+.frame-bar-contents[data-shows="memories"] {
+  flex-wrap: wrap;
+}
+
 .frame-title {
   flex: 0 1 auto;
   min-width: 0;
@@ -58,7 +64,8 @@
 }
 
 .frame-open-chat-list,
-.frame-new-chat {
+.frame-new-chat,
+.frame-back-to-chat {
   display: flex;
   flex: none;
   align-items: center;
@@ -74,7 +81,8 @@
   transition: background-color var(--motion-instant);
 }
 
-.frame-new-chat {
+.frame-new-chat,
+.frame-back-to-chat {
   padding: 0 var(--space-8);
   color: var(--color-link);
   font: var(--font-body);
@@ -87,16 +95,22 @@
   margin-left: auto;
 }
 
+.frame-back-to-chat {
+  margin-left: auto;
+}
+
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .frame-open-chat-list:hover,
-  .frame-new-chat:hover {
+  .frame-new-chat:hover,
+  .frame-back-to-chat:hover {
     background: var(--color-selected);
   }
 }
 
 .frame-open-chat-list:active,
-.frame-new-chat:active {
+.frame-new-chat:active,
+.frame-back-to-chat:active {
   background: var(--color-line);
 }
 
@@ -109,7 +123,7 @@
   padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 
-@media (min-width: 900px) {
+@media (min-width: 56.25em) {
   /* Out of sight above the page until the keyboard reaches it. */
   .frame-skip {
     display: block;

@@ -1484,7 +1484,8 @@ test.each(TIMES_LEFT)('held files stay for a chat that was left %s', async (when
   expect(addAgain).not.toHaveBeenCalled();
   chat.goTo('7');
   await server.readChat.answer(ok([]));
-  expect(chat.now).toMatchObject({ text: 'Leeks?', notice: undefined, canSend: true });
+  expect(chat.now).toMatchObject({ text: 'Leeks?', canSend: true });
+  expect(chat.now.notice?.text).toMatch(/^Not sent when you last tried/);
   expect(names(chat)).toEqual(['list-5.txt there', 'list-6.txt there']);
 });
 
@@ -2285,6 +2286,14 @@ test.each(['on its way', 'there', 'taken out'])(
     expect(sendingTab.now.text).toBe('Leeks?');
   },
 );
+
+test('a message put back in another tab is not told as not sent by the one that left', async () => {
+  const { sendingTab } = await putBackBesideSendingTab([]);
+  sendingTab.goTo('8');
+  await server.sendMessage.answer(noConnection);
+  expect(createDrafts().read('7')).toMatchObject({ text: 'Leeks?', putBackFrom: 'send-1' });
+  expect(createDrafts().read('7').notSentUntold).toBeUndefined();
+});
 
 /** The message was put back, sent, and put back once more after its second reply failed too. */
 async function putBackTwice(other: Chat, chatKey: string, files: SentFile[]) {

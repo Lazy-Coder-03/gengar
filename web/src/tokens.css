@@ -14,6 +14,9 @@
   --color-link: #b896f4;
   --color-danger: #f7c55c;
   --color-point: #e8364e;
+  --color-memory-clear: #9a83cc;
+  --color-memory-fading: #83779c;
+  --color-memory-faint: #6e677c;
   --color-scrim: rgb(6 3 10 / 0.64);
 
   --space-4: 4px;

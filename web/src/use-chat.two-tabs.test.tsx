@@ -613,6 +613,7 @@ test('a change made elsewhere before an answer that comes after leaving keeps bo
   expect(createDrafts().read('7')).toEqual({
     text: 'Rice?\nLeeks?',
     parts: [{ text: 'Rice?' }, { text: 'Leeks?', sendId: 'send-1', choice: SONNET }],
+    notSentUntold: true,
   });
   await step(() => first.goTo('7'));
   expect(first.now.text).toBe('Rice?\nLeeks?');

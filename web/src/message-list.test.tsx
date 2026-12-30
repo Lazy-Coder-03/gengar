@@ -373,6 +373,15 @@ function tellOfSize() {
   });
 }
 
+/** The browser tells of the size of one element, and only a watcher that observes it hears. */
+function tellOfSizeOf(element: HTMLElement) {
+  act(() => {
+    for (const observer of FakeResizeObserver.live) {
+      if (observer.observed.includes(element)) observer.callback();
+    }
+  });
+}
+
 /** One frame: the event of the last scroll, and then what asked for the frame. */
 function drawFrame() {
   fireEvent.scroll(list());
@@ -733,7 +742,7 @@ test('a view that grows until the end is in sight follows again', () => {
   expect(list().scrollTop).toBe(end());
 });
 
-test('it watches the size of the view and of the contents of the chat on screen', () => {
+test('it watches the size of the view, of the contents of the chat on screen and of its messages', () => {
   const { rerender, unmount } = render(view({}));
   rerender(view({ chatKey: '2' }));
   expect(FakeResizeObserver.live.size).toBe(1);
@@ -741,6 +750,7 @@ test('it watches the size of the view and of the contents of the chat on screen'
   expect(observer?.observed[0]).toBe(list());
   expect(observer?.observed[1]).toBe(list().firstElementChild);
   expect(observer?.observed[2]).toBe(list().parentElement);
+  expect(observer?.observed.slice(3)).toEqual([...document.querySelectorAll('article')]);
   unmount();
   expect(FakeResizeObserver.live.size).toBe(0);
 });
@@ -1752,8 +1762,11 @@ describe('an Undo that the list moves while it follows', () => {
     return screen.getByRole('button', { name: /^Undo/ });
   }
 
+  let rerenderWith: (shown: Shown) => void;
+
   function openWithUndo(state: Shown['undo'] = 'Undo') {
-    openAtEnd({ undo: state });
+    const { rerender } = openAtEnd({ undo: state });
+    rerenderWith = (shown) => rerender(view(shown));
     act(() => vi.advanceTimersByTime(400));
   }
 
@@ -1818,6 +1831,27 @@ describe('an Undo that the list moves while it follows', () => {
     act(() => tellHeightChanges(contents, [{ bottomBefore, grewBy }]));
     fireEvent.click(undo());
     expect(onUndo).toHaveBeenCalledTimes(calls);
+  });
+
+  // The room at the end keeps the contents as high as they were, so only the message tells of it.
+  // The press looks for a move too, and would take one it is the first to see for a new one.
+  test.each([
+    ['that was there at the opening', [100, 500], '100'],
+    ['that came later', [100, 500, 700], '700'],
+  ])('takes a press 400 ms after a message %s has moved it', async (_, sentTops, grown) => {
+    buttonsTop = 750;
+    openWithUndo();
+    // The page is told of a message that comes once its own work is done.
+    await act(async () => rerenderWith({ undo: 'Undo', sentTops }));
+    // What the owner does has the list look where the line stands.
+    fireEvent.wheel(list());
+    act(() => vi.advanceTimersByTime(400));
+
+    buttonsTop += 30;
+    tellOfSizeOf(document.querySelector(`article[data-top="${grown}"]`) as HTMLElement);
+    act(() => vi.advanceTimersByTime(400));
+    fireEvent.click(undo());
+    expect(onUndo).toHaveBeenCalledTimes(1);
   });
 
   test('goes on moving after a press at Undoing', () => {

@@ -50,6 +50,21 @@ test.each([
   expect(location.pathname).toBe(address);
 });
 
+test.each(['/chats/%37', '/chat%73/7'])('%s is chat 7, as the server reads it', (address) => {
+  expect(loadPage(address).current.chatId).toBe('7');
+  expect(localStorage.getItem(LAST_CHAT)).toBe('7');
+});
+
+test.each(['/chats/%', '/chats/%ff', '/memories/%', '/memories/%ff'])(
+  '%s cannot be decoded, and opens the new chat',
+  (address) => {
+    const page = loadPage(address);
+    expect(page.current.chatId).toBeUndefined();
+    expect(page.current.memories).toBeUndefined();
+    expect(location.pathname).toBe(address);
+  },
+);
+
 test('the longest chat id counts', () => {
   expect(loadPage('/chats/123456789012345678').current.chatId).toBe('123456789012345678');
 });
@@ -224,4 +239,186 @@ test('Back is told while the chat that is left still stands', async () => {
   await waitFor(() => expect(page.current.chatId).toBe('7'));
   expect(seen).toEqual(['8']);
   unmount();
+});
+
+// The memories' addresses
+
+test.each([
+  ['/memories', { view: 'auto' }],
+  ['/memories/map', { view: 'map' }],
+  ['/memories/list', { view: 'list' }],
+  ['/memories/7', { memoryId: '7' }],
+  ['/memories/007', { memoryId: '7' }],
+  ['/memories/123456789012345678', { memoryId: '123456789012345678' }],
+  ['/memories/%37', { memoryId: '7' }],
+  ['/memorie%73', { view: 'auto' }],
+  ['/memories/%6cist', { view: 'list' }],
+])('%s shows the memories, with the chat last open behind them', (address, memories) => {
+  localStorage.setItem(LAST_CHAT, '7');
+  const page = loadPage(address);
+  expect(page.current.memories).toEqual(memories);
+  expect(page.current.chatId).toBe('7');
+  expect(location.pathname).toBe(address);
+  expect(localStorage.getItem(LAST_CHAT)).toBe('7');
+});
+
+test.each([
+  '/',
+  '/chats/7',
+  '/memories/',
+  '/memories/abc',
+  '/memories/map/7',
+  '/memories/1234567890123456789',
+  '/old/memories',
+  '/old/memories/7',
+  '/memories/7/more',
+  '/memories%2f7',
+  '/memories/%2537',
+])('%s is no address of the memories', (address) => {
+  expect(loadPage(address).current.memories).toBeUndefined();
+});
+
+test('without a chat last open the new chat is behind the memories', () => {
+  const page = loadPage('/memories');
+  expect(page.current.chatId).toBeUndefined();
+  expect(page.current.memories).toEqual({ view: 'auto' });
+});
+
+test('the memories and one of them open with a step each, and the chat stays behind', async () => {
+  const page = loadPage('/chats/7');
+  const push = vi.spyOn(history, 'pushState');
+  act(() => page.current.openMemories());
+  expect(location.pathname).toBe('/memories');
+  expect(page.current).toMatchObject({ memories: { view: 'auto' }, chatId: '7' });
+  act(() => page.current.openMemory('12'));
+  expect(location.pathname).toBe('/memories/12');
+  expect(page.current).toMatchObject({ memories: { memoryId: '12' }, chatId: '7' });
+  expect(push).toHaveBeenCalledTimes(2);
+  expect(localStorage.getItem(LAST_CHAT)).toBe('7');
+
+  await goBack();
+  await waitFor(() => expect(page.current.memories).toEqual({ view: 'auto' }));
+  await goBack();
+  await waitFor(() => expect(page.current.memories).toBeUndefined());
+  expect(page.current.chatId).toBe('7');
+  expect(location.pathname).toBe('/chats/7');
+
+  history.forward();
+  await waitFor(() => expect(page.current.memories).toEqual({ view: 'auto' }));
+  expect(page.current.chatId).toBe('7');
+  expect(localStorage.getItem(LAST_CHAT)).toBe('7');
+});
+
+test('what is open already is opened without a step', () => {
+  const page = loadPage('/memories/list');
+  const push = vi.spyOn(history, 'pushState');
+  act(() => page.current.openMemories());
+  expect(location.pathname).toBe('/memories/list');
+  act(() => page.current.openMemory('12'));
+  act(() => page.current.openMemory('12'));
+  expect(push).toHaveBeenCalledTimes(1);
+  act(() => page.current.openMemories());
+  expect(location.pathname).toBe('/memories');
+  expect(push).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ['/memories/map', { view: 'map' as const }],
+  ['/memories/list', { view: 'list' as const }],
+  ['/memories', { view: 'auto' as const }],
+  ['/memories/13', { memoryId: '13' }],
+])('another place among the memories, %s, replaces the address', (address, memories) => {
+  const page = loadPage('/memories/12');
+  const push = vi.spyOn(history, 'pushState');
+  const entries = history.length;
+  act(() => page.current.replaceMemories(memories));
+  expect(location.pathname).toBe(address);
+  expect(page.current.memories).toEqual(memories);
+  expect(push).not.toHaveBeenCalled();
+  expect(history.length).toBe(entries);
+});
+
+test('the chat behind the memories opens with a step, and so does the new chat', async () => {
+  localStorage.setItem(LAST_CHAT, '7');
+  const page = loadPage('/memories');
+  const push = vi.spyOn(history, 'pushState');
+  act(() => page.current.openChat('7'));
+  expect(location.pathname).toBe('/chats/7');
+  expect(page.current.memories).toBeUndefined();
+  expect(page.current.chatId).toBe('7');
+  expect(push).toHaveBeenCalledTimes(1);
+
+  await goBack();
+  await waitFor(() => expect(page.current.memories).toEqual({ view: 'auto' }));
+  act(() => page.current.openNewChat());
+  expect(location.pathname).toBe('/');
+  expect(page.current.memories).toBeUndefined();
+  expect(page.current.chatId).toBeUndefined();
+  expect(localStorage.getItem(LAST_CHAT)).toBeNull();
+});
+
+test('a chat made behind the memories leaves their address, and Back leads to it', async () => {
+  const page = loadPage('/');
+  act(() => page.current.openMemories());
+  act(() => page.current.replaceWithChat('9'));
+  expect(location.pathname).toBe('/memories');
+  expect(page.current).toMatchObject({ memories: { view: 'auto' }, chatId: '9' });
+  expect(localStorage.getItem(LAST_CHAT)).toBe('9');
+
+  history.back();
+  await waitFor(() => expect(page.current.memories).toBeUndefined());
+  expect(location.pathname).toBe('/chats/9');
+  expect(page.current.chatId).toBe('9');
+});
+
+test('a chat deleted behind the memories leaves their address, and Back leads to the new chat', async () => {
+  const page = loadPage('/chats/7');
+  act(() => page.current.openMemories());
+  act(() => page.current.replaceWithNewChat());
+  expect(location.pathname).toBe('/memories');
+  expect(page.current.chatId).toBeUndefined();
+  expect(localStorage.getItem(LAST_CHAT)).toBeNull();
+
+  history.back();
+  await waitFor(() => expect(page.current.memories).toBeUndefined());
+  expect(location.pathname).toBe('/');
+  expect(page.current.chatId).toBeUndefined();
+});
+
+test('a chat made behind the memories takes the place of the step before them alone', async () => {
+  const page = loadPage('/');
+  act(() => page.current.openChat('8'));
+  act(() => page.current.openNewChat());
+  act(() => page.current.openMemories());
+  act(() => page.current.replaceWithChat('9'));
+  for (const [address, chatId] of [
+    ['/chats/9', '9'],
+    ['/chats/8', '8'],
+    ['/', undefined],
+  ]) {
+    history.back();
+    await waitFor(() => expect(page.current.memories).toBeUndefined());
+    await waitFor(() => expect(page.current.chatId).toBe(chatId));
+    expect(location.pathname).toBe(address);
+  }
+});
+
+test('Back past the step before the memories leads to the chat of its address', async () => {
+  const page = loadPage('/chats/8');
+  act(() => page.current.openNewChat());
+  act(() => page.current.openMemories());
+  act(() => page.current.replaceWithChat('9'));
+  history.go(-2);
+  await waitFor(() => expect(page.current.chatId).toBe('8'));
+  expect(location.pathname).toBe('/chats/8');
+});
+
+test('once the memories are left, the address before them is the chat it names', async () => {
+  const page = loadPage('/');
+  act(() => page.current.openMemories());
+  act(() => page.current.replaceWithChat('9'));
+  act(() => page.current.openChat('8'));
+  history.go(-2);
+  await waitFor(() => expect(location.pathname).toBe('/'));
+  await waitFor(() => expect(page.current.chatId).toBeUndefined());
 });

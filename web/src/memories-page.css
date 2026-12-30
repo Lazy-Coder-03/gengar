@@ -1,0 +1,12 @@
+.memories-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  animation: memories-page-fade var(--motion-transition);
+}
+
+@keyframes memories-page-fade {
+  from {
+    opacity: 0;
+  }
+}

@@ -168,7 +168,7 @@
 }
 
 /* A small panel at its button, or in the middle where the browser cannot place it there. */
-@media (min-width: 900px) {
+@media (min-width: 56.25em) {
   .chat-menu {
     inset: 0;
     width: 15rem;

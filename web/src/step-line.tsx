@@ -1,7 +1,13 @@
 import type { ReactNode } from 'react';
 import { type Explanations, focusNearby, passFocusToOpener, StepDetails } from './step-details.tsx';
 import type { StepLine as Line } from './step-lines.ts';
-import { type LineWords, lineWords, stateWord, stepSubject } from './step-words.ts';
+import {
+  failedStepsWord,
+  type LineWords,
+  lineWords,
+  stateWord,
+  stepSubject,
+} from './step-words.ts';
 import type { ToolCall } from './types.ts';
 import type { useChat } from './use-chat.ts';
 import './step-line.css';
@@ -26,8 +32,8 @@ type StepLineProps = {
 /** Says in one line what neighbouring steps did. A press shows the steps themselves. */
 export function StepLine(props: StepLineProps) {
   const { line, stepsUnder, isOpen, openRowIds, onPress, onPressRow } = props;
-  const [first] = line.steps;
-  const words = lineWords(line.steps, line.as, stepsUnder.get(first?.id ?? '') ?? []);
+  const under = line.steps.flatMap((step) => stepsUnder.get(step.id) ?? []);
+  const words = lineWords(line.steps, line.as, under);
 
   function details(step: ToolCall) {
     const isAlwaysAllowed = props.alwaysAllowedStepIds.has(step.id);
@@ -62,7 +68,7 @@ export function StepLine(props: StepLineProps) {
                     stepsUnder={stepsUnder.get(step.id) ?? []}
                   />
                 ) : (
-                  <RowWords step={step} />
+                  <RowWords step={step} stepsUnder={stepsUnder.get(step.id) ?? []} />
                 )}
               </LineButton>
               {openRowIds.has(step.id) && details(step)}
@@ -150,9 +156,9 @@ function RunRowWords(props: { step: ToolCall; isAllowed: boolean; stepsUnder: To
   );
 }
 
-function RowWords({ step }: { step: ToolCall }) {
+function RowWords({ step, stepsUnder }: { step: ToolCall; stepsUnder: ToolCall[] }) {
   const { text, isFromAgent } = stepSubject(step);
-  const state = stateWord(step.status);
+  const state = step.status === 'done' ? failedStepsWord(stepsUnder) : stateWord(step.status);
   return (
     <>
       {isFromAgent ? <Subject text={text} /> : text}

@@ -17,6 +17,7 @@ import type { AlwaysAllowedCommand } from './types.ts';
 import type { AlwaysAllowedList, Removal } from './use-always-allowed-commands.ts';
 import { bringIntoView } from './use-counted-press.ts';
 import './always-allowed-commands.css';
+import { useNewDay } from './use-new-day.ts';
 
 const NAMED_CHARACTERS = 80;
 
@@ -130,6 +131,7 @@ export function AlwaysAllowedCommands(props: AlwaysAllowedCommandsProps) {
   const [wholeIds, setWholeIds] = useState<string[]>([]);
   // A view that opens later does not say again what was said before.
   const [countAtOpening] = useState(said.count);
+  useNewDay();
   const { headingRef, rememberFocusOnRemoval } = useFocusAfterRemoval(commands);
 
   const hasFailed = list.status === 'failed' && !isReloading;

@@ -148,7 +148,7 @@ function kindWords(kind: StepKind): KindWords {
 export function lineWords(
   steps: ToolCall[],
   as: 'kind' | 'run' | 'allowed',
-  stepsUnder: ToolCall[], // of the first step, when it is a subagent
+  stepsUnder: ToolCall[], // directly under these steps, when they are subagents
 ): LineWords {
   const [first] = steps;
   if (!first) throw new Error('A step line has no step');
@@ -179,12 +179,8 @@ export function lineWords(
     return filled(words.running[form], count, name);
   }
   if (status === 'done') {
-    const failed = stepsUnder.filter((step) => step.status === 'failed').length;
-    if (kind === 'subagent' && count === 1 && failed > 0) {
-      const unit = failed === 1 ? 'step' : 'steps';
-      return filled(`${words.done[0]}, {n} ${unit} failed`, failed, name);
-    }
-    return filled(words.done[form], count, name);
+    const failed = kind === 'subagent' ? failedStepsWord(stepsUnder) : undefined;
+    return filled(failed ? `${words.done[form]}, ${failed}` : words.done[form], count, name);
   }
   if (count === 1) {
     const ended = ENDED_WORDS.get(first.status);
@@ -192,6 +188,13 @@ export function lineWords(
   }
   const counted = countedStatuses(steps, COUNTED_STATUSES);
   return filled(`{n} ${words.nouns[1]}${counted}`, count, name);
+}
+
+/** Such as "2 steps failed", for what stands directly under subagents that are done. */
+export function failedStepsWord(stepsUnder: ToolCall[]): string | undefined {
+  const failed = stepsUnder.filter((step) => step.status === 'failed').length;
+  if (failed === 0) return undefined;
+  return `${failed}${NO_BREAK}${failed === 1 ? 'step' : 'steps'} failed`;
 }
 
 // A status the page does not know is in none of the parts.
