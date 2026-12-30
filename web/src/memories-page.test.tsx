@@ -1,27 +1,78 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
-import { expect, onTestFinished, test, vi } from 'vitest';
-import { createMemoriesApiFake } from './memories-api-fake.ts';
-import { MemoriesPage } from './memories-page.tsx';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import type { MemoriesPlace } from './chat-address.ts';
+import { formattedDate } from './formatted-date.ts';
+import {
+  allMemories,
+  createMemoriesApiFake,
+  loginEnded,
+  memoryRow,
+  noConnection,
+} from './memories-api-fake.ts';
+import { MemoriesPage, shownSentence } from './memories-page.tsx';
+import type { AllMemories } from './memories-types.ts';
+import type { Answer } from './types.ts';
 
-function page(place: ComponentProps<typeof MemoriesPage>['place']) {
+const ARRIVED = new Date(2026, 5, 9, 14, 5);
+const READ_AGAIN_FAILED = `The memories were not read again. What you see is from ${formattedDate(
+  ARRIVED,
+  { hour: 'numeric', minute: '2-digit' },
+)}.`;
+
+let api: ReturnType<typeof createMemoriesApiFake>;
+const say = vi.fn();
+const takeBack = vi.fn();
+const onOpenMemory = vi.fn();
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: ARRIVED });
+  vi.clearAllMocks();
+  api = createMemoriesApiFake();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function page(place: MemoriesPlace, changes: Partial<ComponentProps<typeof MemoriesPage>> = {}) {
   return (
     <MemoriesPage
       place={place}
-      api={createMemoriesApiFake()}
+      api={api}
       chats={[]}
       areChatsLoading={false}
       isReloading={false}
-      say={() => {}}
-      takeBack={() => {}}
+      say={say}
+      takeBack={takeBack}
       onLoginEnded={() => {}}
       onOpenAll={() => {}}
-      onOpenMemory={() => {}}
+      onOpenMemory={onOpenMemory}
       onOpenChat={() => {}}
+      {...changes}
     />
   );
+}
+
+async function settle(milliseconds = 0) {
+  await act(() => vi.advanceTimersByTimeAsync(milliseconds));
+}
+
+async function look() {
+  act(() => void window.dispatchEvent(new Event('focus')));
+  await settle();
+}
+
+async function show(place: MemoriesPlace = { view: 'auto' }) {
+  const view = render(page(place));
+  await settle();
+  return view;
+}
+
+function region() {
+  return screen.getByRole('group', { name: 'Memories' });
 }
 
 // jsdom has no layout and runs no animation, so this reads the stylesheet itself.
@@ -60,4 +111,230 @@ test('what scrolls takes the focus on arrival, without a ring, and later only a 
   elsewhere.focus();
   rerender(page({ memoryId: '8' }));
   expect(document.activeElement).toBe(elsewhere);
+});
+
+test.each<MemoriesPlace>([{ view: 'auto' }, { view: 'map' }, { view: 'list' }])(
+  'all memories stand at the address of $view',
+  async (place) => {
+    api.readMemories.mockResolvedValue(allMemories([memoryRow('7'), memoryRow('8')]));
+    await show(place);
+    expect(screen.getByRole('heading', { level: 2, name: 'Clear, 2' })).toBeDefined();
+    expect(screen.getAllByRole('link')).toHaveLength(2);
+    expect(screen.queryByText(/are shown/)).toBeNull();
+  },
+);
+
+test('nothing shows for 300 ms, then five grey rows, and the status line says what loads', async () => {
+  let answer = (_answer: ReturnType<typeof allMemories>) => {};
+  api.readMemories.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  const { container } = await show();
+  await settle(299);
+  expect(region().textContent).toBe('');
+  expect(container.querySelectorAll('.skeleton')).toHaveLength(0);
+  expect(say).not.toHaveBeenCalled();
+  await settle(1);
+  expect(container.querySelectorAll('.skeleton')).toHaveLength(5);
+  expect(say).toHaveBeenCalledExactlyOnceWith('Loading the memories');
+  answer(allMemories([memoryRow('7')]));
+  await settle();
+  expect(container.querySelectorAll('.skeleton')).toHaveLength(0);
+  expect(takeBack).toHaveBeenLastCalledWith('Loading the memories');
+});
+
+test('without a memory the page says how they come', async () => {
+  await show();
+  expect(Array.from(region().querySelectorAll('p'), ({ textContent }) => textContent)).toEqual([
+    'Nothing is remembered yet.',
+    'Gengar saves what is worth keeping as you talk. Each save shows in the chat, with Undo.',
+  ]);
+});
+
+test('memories that did not load are read again by Try again, which leaves its focus', async () => {
+  api.readMemories.mockResolvedValue(noConnection);
+  await show();
+  expect(screen.getByRole('alert').textContent).toBe('The memories did not load.');
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+  screen.getByRole('button', { name: 'Try again' }).focus();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(document.activeElement).toBe(region());
+  await settle();
+  expect(screen.getByRole('link', { name: 'Waters bed 7 on dry days' })).toBeDefined();
+});
+
+test('a later read that failed keeps the old memories under the time of their read', async () => {
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+  await show();
+  api.readMemories.mockResolvedValue(noConnection);
+  await look();
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).toBe(READ_AGAIN_FAILED);
+  const row = screen.getByRole('link');
+  expect(alert.compareDocumentPosition(row)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+  // The notice moved the row, which takes no press at first.
+  await settle(399);
+  fireEvent.click(row);
+  expect(onOpenMemory).not.toHaveBeenCalled();
+
+  // The same holds when the notice leaves.
+  await settle(1000);
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(screen.getByRole('link')).toBe(row);
+  await settle(399);
+  expect(screen.queryByRole('alert')).toBeNull();
+  fireEvent.click(screen.getByRole('link'));
+  expect(onOpenMemory).not.toHaveBeenCalled();
+  await settle(1);
+  fireEvent.click(screen.getByRole('link'));
+  expect(onOpenMemory).toHaveBeenCalledExactlyOnceWith('7');
+});
+
+test('an ended login is told where the read stands, but not while the page loads anew', async () => {
+  const reload = vi.fn();
+  vi.stubGlobal('location', { reload });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  api.readMemories.mockResolvedValue(loginEnded);
+  const { rerender } = render(page({ view: 'auto' }, { isReloading: true }));
+  await settle(300);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(say).toHaveBeenLastCalledWith('Loading the memories');
+  rerender(page({ view: 'auto' }));
+  expect(screen.getByRole('alert').textContent).toBe('Your login has ended.');
+  fireEvent.click(screen.getByRole('button', { name: 'Log in again' }));
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+test('a login that ended later is told over the old memories', async () => {
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+  await show();
+  api.readMemories.mockResolvedValue(loginEnded);
+  await look();
+  expect(screen.getByRole('alert').textContent).toBe('Your login has ended.');
+  expect(screen.getByRole('button', { name: 'Log in again' })).toBeDefined();
+  expect(screen.getByRole('link')).toBeDefined();
+});
+
+test('when not all are listed, the page says how many there are', async () => {
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7'), memoryRow('8')], 2431));
+  await show();
+  expect(screen.getByText(shownSentence(2, 2431))).toBeDefined();
+  const sentence = 'The 2,000 strongest of 2,431 are shown. A search finds the others.';
+  expect(shownSentence(2000, 2431)).toBe(sentence);
+});
+
+test('a focus that a later read took away with its row goes to what scrolls', async () => {
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7'), memoryRow('8')]));
+  await show();
+  screen.getByRole('link', { name: /bed 7/ }).focus();
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7'), memoryRow('9')]));
+  await look();
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: /bed 7/ }));
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('9')]));
+  await look();
+  expect(document.activeElement).toBe(region());
+});
+
+test('from midnight on, the time of the last read is its day', async () => {
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+  await show();
+  api.readMemories.mockResolvedValue(noConnection);
+  await look();
+  await settle(new Date(2026, 5, 10).getTime() - Date.now());
+  const day = formattedDate(ARRIVED, { day: 'numeric', month: 'short' });
+  const sentence = `The memories were not read again. What you see is from ${day}.`;
+  expect(screen.getByRole('alert').textContent).toBe(sentence);
+});
+
+test('a try over the old memories says that they load once it is no quick one', async () => {
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+  const { container } = await show();
+  api.readMemories.mockResolvedValue(noConnection);
+  await look();
+  let answer = (_answer: Answer<AllMemories>) => {};
+  api.readMemories.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  say.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await settle(299);
+  expect(screen.queryByText('Loading the memories')).toBeNull();
+  expect(say).not.toHaveBeenCalled();
+  await settle(1);
+  const words = screen.getByText('Loading the memories');
+  const row = screen.getByRole('link');
+  expect(words.compareDocumentPosition(row)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(container.querySelectorAll('.skeleton')).toHaveLength(0);
+  expect(say).toHaveBeenCalledExactlyOnceWith('Loading the memories');
+
+  // The words moved the row, which takes no press at first.
+  await settle(399);
+  fireEvent.click(row);
+  expect(onOpenMemory).not.toHaveBeenCalled();
+
+  answer(noConnection);
+  await settle();
+  expect(screen.queryByText('Loading the memories')).toBeNull();
+  expect(takeBack).toHaveBeenLastCalledWith('Loading the memories');
+  expect(screen.getByRole('alert').textContent).toBe(READ_AGAIN_FAILED);
+});
+
+test('a look that reads while the old memories stand says nothing of it', async () => {
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+  await show();
+  api.readMemories.mockReturnValue(new Promise(() => {}));
+  await look();
+  await settle(1000);
+  expect(screen.queryByText('Loading the memories')).toBeNull();
+  expect(say).not.toHaveBeenCalled();
+});
+
+const seven = memoryRow('7');
+const eight = memoryRow('8');
+
+test.each([
+  ['takes a row away', allMemories([eight])],
+  ['adds a row', allMemories([memoryRow('6'), seven, eight])],
+  ['orders them anew', allMemories([eight, seven])],
+  ['puts one into another group', allMemories([seven, { ...eight, strength: 0.2 }])],
+  ['brings the sentence over them', allMemories([seven, eight], 2431)],
+])('a later read that %s holds back a press for 400 ms', async (_, later) => {
+  api.readMemories.mockResolvedValue(allMemories([seven, eight]));
+  await show();
+  api.readMemories.mockResolvedValue(later);
+  await look();
+  await settle(399);
+  fireEvent.click(screen.getByRole('link', { name: /bed 8/ }));
+  expect(onOpenMemory).not.toHaveBeenCalled();
+  await settle(1);
+  fireEvent.click(screen.getByRole('link', { name: /bed 8/ }));
+  expect(onOpenMemory).toHaveBeenCalledExactlyOnceWith('8');
+});
+
+test('rows take a press at once on arrival, and after a read that moved none', async () => {
+  api.readMemories.mockResolvedValue(allMemories([seven, eight]));
+  await show();
+  fireEvent.click(screen.getByRole('link', { name: /bed 7/ }));
+  expect(onOpenMemory).toHaveBeenCalledOnce();
+  api.readMemories.mockResolvedValue(allMemories([{ ...seven }, { ...eight, strength: 0.45 }]));
+  await look();
+  fireEvent.click(screen.getByRole('link', { name: /bed 8/ }));
+  expect(onOpenMemory).toHaveBeenCalledTimes(2);
+});
+
+test('a look that fails in a new year writes the year, also when no timer fired', async () => {
+  api.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+  await show();
+  expect(screen.queryByText(/2026/)).toBeNull();
+  vi.setSystemTime(new Date(2027, 0, 1, 9, 0));
+  api.readMemories.mockResolvedValue(noConnection);
+  await look();
+  expect(document.querySelector('.memory-list-day')?.textContent).toContain('2026');
 });

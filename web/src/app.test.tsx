@@ -3,8 +3,8 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
-import { createMemoriesApiFake, oneMemory } from './memories-api-fake.ts';
-import type { OneMemory } from './memories-types.ts';
+import { allMemories, createMemoriesApiFake, memoryRow, oneMemory } from './memories-api-fake.ts';
+import type { AllMemories, OneMemory } from './memories-types.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
 import type {
@@ -9747,4 +9747,59 @@ test('the status line says that a memory loads, until its page is left', async (
   expect(statusLine()).toBe('Loading the memory');
   await goTo('/memories');
   expect(statusLine()).toBe('');
+});
+
+test('a row of the list opens its memory with a step, and the focus goes to its page', async () => {
+  memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+  memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+  await openPage('/memories/list');
+  const steps = history.length;
+  const row = within(screen.getByRole('main')).getByRole('link');
+  row.focus();
+  await press(row);
+  expect(document.location.pathname).toBe('/memories/7');
+  expect(history.length).toBe(steps + 1);
+  expect(screen.getByRole('button', { name: 'All memories' })).toBeDefined();
+  expect(document.activeElement).toBe(memoriesRegion());
+});
+
+test('an answer after the page was left is said by no status line', async () => {
+  let answerLate = (_answer: Answer<AllMemories>) => {};
+  const late = new Promise<Answer<AllMemories>>((resolve) => {
+    answerLate = resolve;
+  });
+  memoriesApi.readMemories.mockReturnValue(late);
+  await openPage('/memories');
+  await waitForButton();
+  expect(statusLine()).toBe('Loading the memories');
+  await press(backToChat());
+  expect(statusLine()).toBe('');
+  answerLate(loginEnded);
+  await settle();
+  expect(statusLine()).toBe('');
+  expect(reload).not.toHaveBeenCalled();
+  expect(loginNotice()).toBeNull();
+});
+
+test('a piece of a running reply draws no row of the memories again', async () => {
+  let draws = 0;
+  const row = {
+    ...memoryRow('7'),
+    get text() {
+      draws += 1;
+      return 'Drinks tea';
+    },
+  };
+  memoriesApi.readMemories.mockResolvedValue(allMemories([row]));
+  await openPage('/chats/1');
+  await sendText('And in winter?');
+  await goTo('/memories');
+  const link = within(screen.getByRole('main')).getByRole('link', { name: 'Drinks tea' });
+  expect(draws).toBeGreaterThan(0);
+  draws = 0;
+  act(() => stream('30').onText('Keep it '));
+  act(() => stream('30').onText('dry.'));
+  expect(draws).toBe(0);
+  await press(link);
+  expect(document.location.pathname).toBe('/memories/7');
 });
