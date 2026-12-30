@@ -20,3 +20,12 @@ export function formattedDate(date: Date, options: Intl.DateTimeFormatOptions): 
 export function wholeDay(date: string): string {
   return formattedDate(new Date(date), { day: 'numeric', month: 'long', year: 'numeric' });
 }
+
+/** The day of a stored time, with its month in short, and with its year when it is another one. */
+export function shortDay(date: string): string {
+  const day = new Date(date);
+  if (day.getFullYear() === new Date().getFullYear()) {
+    return formattedDate(day, { day: 'numeric', month: 'short' });
+  }
+  return formattedDate(day, { day: 'numeric', month: 'short', year: 'numeric' });
+}

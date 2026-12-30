@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { MemoriesApi, MemoryRow, OneMemory } from './memories-types.ts';
+import type { AllMemories, MemoriesApi, MemoryRow, OneMemory } from './memories-types.ts';
 import type { Answer } from './types.ts';
 
 export const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
@@ -24,6 +24,13 @@ export function memoryRow(id: string, changes: Partial<MemoryRow> = {}): MemoryR
   };
 }
 
+export function allMemories(
+  memories: MemoryRow[],
+  count = memories.length,
+): { ok: true; value: AllMemories } {
+  return { ok: true, value: { memories, count } };
+}
+
 /** A current memory from chat 1, unless the test says otherwise. */
 export function oneMemory(id: string, changes: Partial<OneMemory> = {}): OneMemory {
   return {
@@ -44,10 +51,7 @@ export function oneMemory(id: string, changes: Partial<OneMemory> = {}): OneMemo
 /** The server without a memory, until the test says what it answers. */
 export function createMemoriesApiFake() {
   return {
-    readMemories: vi.fn<MemoriesApi['readMemories']>(async () => ({
-      ok: true,
-      value: { memories: [], count: 0 },
-    })),
+    readMemories: vi.fn<MemoriesApi['readMemories']>(async () => allMemories([])),
     readMemory: vi.fn<MemoriesApi['readMemory']>(async () => memoryMissing),
   };
 }

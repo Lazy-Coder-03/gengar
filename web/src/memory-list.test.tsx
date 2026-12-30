@@ -1,0 +1,150 @@
+import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { formattedDate } from './formatted-date.ts';
+import { memoryRow } from './memories-api-fake.ts';
+import type { MemoryRow } from './memories-types.ts';
+import { MemoryList } from './memory-list.tsx';
+
+const FIFTH = '2026-01-05T09:30:00.000Z';
+const NINTH = '2026-03-09T09:30:00.000Z';
+const DAY = { day: 'numeric', month: 'short' } as const;
+
+const onOpenMemory = vi.fn();
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 31, 18, 0) });
+  onOpenMemory.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function show(memories: MemoryRow[], rowsMovedAt = Number.NEGATIVE_INFINITY) {
+  const rowsMovedAtRef = { current: rowsMovedAt };
+  return render(
+    <MemoryList
+      memories={memories}
+      onOpenMemory={onOpenMemory}
+      rowsMovedAtRef={rowsMovedAtRef}
+      today={new Date().toDateString()}
+    />,
+  );
+}
+
+/** Each group's heading, and the ids of the memories in the list under it. */
+function groups() {
+  return screen.getAllByRole('heading', { level: 2 }).map((heading) => {
+    const list = heading.nextElementSibling;
+    expect(list?.tagName).toBe('UL');
+    const links = Array.from(list?.querySelectorAll('li > a') ?? []);
+    return [
+      heading.textContent,
+      links.map((link) => link.getAttribute('href')?.replace('/memories/', '')),
+    ];
+  });
+}
+
+/** The line under each memory. */
+function facts() {
+  return screen
+    .getAllByRole('listitem')
+    .map((row) => row.querySelector('a')?.nextElementSibling?.textContent);
+}
+
+test('the groups stand by strength, the strongest first and equal ones newest first', () => {
+  show([
+    memoryRow('1', { strength: 0.1 }),
+    memoryRow('2', { strength: 0.5 }),
+    memoryRow('3', { strength: 0.2 }),
+    memoryRow('4', { strength: 0.7, createdAt: FIFTH }),
+    memoryRow('5', { strength: 0.7, createdAt: NINTH }),
+    memoryRow('6', { strength: 0.9 }),
+    memoryRow('7', { strength: 1, isPinned: true, createdAt: FIFTH }),
+    memoryRow('8', { strength: 1, isPinned: true, createdAt: NINTH }),
+  ]);
+  expect(groups()).toEqual([
+    ['Pinned, 2', ['8', '7']],
+    ['Strong, 3', ['6', '5', '4']],
+    ['Clear, 1', ['2']],
+    ['Fading, 1', ['3']],
+    ['Faint, 1', ['1']],
+  ]);
+});
+
+test('a group without a memory is left out', () => {
+  show([memoryRow('1', { strength: 0.1 }), memoryRow('2', { strength: 0.7 })]);
+  expect(groups()).toEqual([
+    ['Strong, 1', ['2']],
+    ['Faint, 1', ['1']],
+  ]);
+});
+
+test('a row has the memory, and under it its strength, kind, day and topics', () => {
+  const day = formattedDate(new Date(FIFTH), DAY);
+  show([
+    memoryRow('7', { isPinned: true, strength: 1, kind: 'decision' }),
+    memoryRow('8', { strength: 0.7, topics: ['tea', 'market'] }),
+  ]);
+  expect(facts()).toEqual([
+    `Pinned, decision, ${day}`,
+    `Strong, preference, ${day}. Topics: tea, market`,
+  ]);
+  expect(screen.getAllByText('Pinned').map(({ tagName }) => tagName)).toEqual(['STRONG']);
+});
+
+test('text the agent wrote shows its codes, each topic in a box with its comma', () => {
+  show([memoryRow('7', { text: 'Pays \u202Eeht rent', topics: ['a\u202Eb', 'شاي'] })]);
+  const link = screen.getByRole('link', { name: 'Pays [U+202E]eht rent' });
+  expect(link.querySelector('bdi')?.getAttribute('translate')).toBe('no');
+  const topics = Array.from(document.querySelectorAll('.memory-list-topic'));
+  expect(topics.map(({ textContent }) => textContent)).toEqual(['a[U+202E]b,', 'شاي']);
+  expect(topics.map((topic) => topic.querySelector('bdi')?.textContent)).toEqual([
+    'a[U+202E]b',
+    'شاي',
+  ]);
+});
+
+test('a press opens the memory here, and one with a modifier key is left to the browser', () => {
+  show([memoryRow('7')]);
+  const link = screen.getByRole('link');
+  expect(link.getAttribute('href')).toBe('/memories/7');
+  for (const key of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) {
+    const click = createEvent.click(link, { [key]: true });
+    let wasLeft = false;
+    // jsdom follows no link, and says so for each one that is left to it.
+    window.addEventListener(
+      'click',
+      (event) => {
+        wasLeft = !event.defaultPrevented;
+        event.preventDefault();
+      },
+      { once: true },
+    );
+    fireEvent(link, click);
+    expect(wasLeft, key).toBe(true);
+  }
+  expect(onOpenMemory).not.toHaveBeenCalled();
+  expect(fireEvent.click(link)).toBe(false);
+  expect(onOpenMemory).toHaveBeenCalledExactlyOnceWith('7');
+});
+
+test('a press within 400 ms after the rows moved opens nothing', () => {
+  show([memoryRow('7')], performance.now());
+  vi.advanceTimersByTime(399);
+  expect(fireEvent.click(screen.getByRole('link'))).toBe(false);
+  expect(onOpenMemory).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  fireEvent.click(screen.getByRole('link'));
+  expect(onOpenMemory).toHaveBeenCalledOnce();
+});
+
+test('the days are written anew at midnight', () => {
+  show([memoryRow('7')]);
+  const day = formattedDate(new Date(FIFTH), DAY);
+  act(() => vi.advanceTimersByTime(6 * 3_600_000 - 1));
+  expect(facts()).toEqual([`Clear, preference, ${day}`]);
+  act(() => vi.advanceTimersByTime(1));
+  const dayWithYear = formattedDate(new Date(FIFTH), { ...DAY, year: 'numeric' });
+  expect(facts()).toEqual([`Clear, preference, ${dayWithYear}`]);
+});
