@@ -244,6 +244,7 @@ The page is a chat with a list of all chats: a column from 900 px, a drawer belo
 - Each time the question opens, the page reads the memories that would go with the chat and those that stay, each of the latter with the server's reason. Delete can be pressed only once this list stands. Each memory that goes has a button Keep, which says Kept once pressed. Nothing is sent before Delete, which then sends the id of every listed memory once, as deleted or as kept, and which of them were shown as pinned, or empty lists when there is none. When the memories have changed meanwhile, or one that would go was pinned, nothing is deleted: the new list stands in the question, with New in this list over what the one before did not have. What was kept and is still in it stays kept, and Delete has to be pressed again. When the answer to a delete does not come, the list and the choices stay for another try, which sends the same: what was kept can no longer be changed then, unless the server's refusal shows that the chat is still there. When the memories cannot be read, the question says so and offers Try again. Closing the question drops the choices, so a press beside it closes it only while nothing is kept. After a delete the page's status line, or that of the list for a delete from a row, says how many memories were kept. A chat found already gone gives no number. Archiving a chat reads no memories.
 - Under Archived, the foot of the list has Always allowed commands. It shows in the place of the list what [runs without asking](#always-allow) in every chat that has read no code, newest first: each command, cut after 3 lines until Show the whole command is pressed, the day it was added, or the time of today, and Remove. Remove asks nothing. The commands are read each time the view opens, after an Always allow on a card, and when the page is looked at again. When they cannot be read, the page says so and shows none. After a removal whose answer did not come, it says that the command may already be removed, and reads them once more.
 - The bare address leads to the chat last open in that browser. After New chat it stays the new chat.
+- The [memories](#all-memories-and-one-memory) have addresses of their own: `/memories` for all of them, `/memories/map` and `/memories/list` for one of the two views, and `/memories/<id>` for one memory. The chat stays open behind such an address, with its half-written message, its chosen files and its running reply.
 - When the login has ended, the page reloads once to log in again. If the login is still refused, it says so beside a button that reloads.
 
 The server serves the built page from `web/dist` on its own address, behind the same login as the routes:
@@ -252,10 +253,14 @@ The server serves the built page from `web/dist` on its own address, behind the 
 |---|---|
 | `/` | a new chat |
 | `/chats/<id>` | the chat with that id, 1 to 18 digits |
+| `/memories` | all memories |
+| `/memories/map` | all memories as a map |
+| `/memories/list` | all memories as a list |
+| `/memories/<id>` | the memory with that id, 1 to 18 digits |
 
-The server does not check that the chat exists: the page opens, and `GET /api/chats/:id` answers 404.
+The server does not check that the chat or the memory exists: the page opens, and `GET /api/chats/:id` or `GET /api/memories/:id` answers 404.
 
-Both answer with the page document, which a browser checks for a new version each time (`Cache-Control: no-cache`). The other files of the page keep the paths they have in `web/dist`. The server lists them when it starts, so it is started again after a build.
+Each answers with the page document, which a browser checks for a new version each time (`Cache-Control: no-cache`). The other files of the page keep the paths they have in `web/dist`. The server lists them when it starts, so it is started again after a build.
 
 Every answer for the page and its files carries three headers:
 
