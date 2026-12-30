@@ -1281,6 +1281,12 @@ test('a tool call is bounded: a name is cut to 200 characters', async () => {
   }
 });
 
+test('tool call: a tool the agent names compact does not pass as a compaction', async () => {
+  const message = assistantBlocks([{ ...readBlock, name: 'compact' }]);
+  const { pieces } = await readReply(modelSending(message, successResult), callWith());
+  expect(pieces).toStrictEqual([{ ...readStarted, name: 'tool:compact' }]);
+});
+
 test('a tool call is bounded: a result is cut and says how much is left out', async () => {
   const longest = 'r'.repeat(130_000);
   for (const { content, result } of [

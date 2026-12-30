@@ -649,7 +649,7 @@ function startedToolCalls(message: SDKAssistantMessage, seen: SeenToolCalls): To
     const call: ToolCallStarted = {
       kind: 'tool_call_started',
       callId: block.id,
-      name: block.name.slice(0, TOOL_NAME_CHARACTERS_LIMIT),
+      name: toolName(block.name),
       input: boundedInput(block.input),
     };
     if (message.parent_tool_use_id !== null) call.parentCallId = message.parent_tool_use_id;
@@ -658,6 +658,11 @@ function startedToolCalls(message: SDKAssistantMessage, seen: SeenToolCalls): To
   }
   addMessageCalls(message.uuid, started, seen);
   return started;
+}
+
+/** The agent can ask for any name, also one that would pass its call off as a compaction. */
+function toolName(asked: string): string {
+  return asked === COMPACTION_NAME ? `tool:${asked}` : asked.slice(0, TOOL_NAME_CHARACTERS_LIMIT);
 }
 
 function addMessageCalls(
