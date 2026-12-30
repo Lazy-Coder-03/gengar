@@ -79,7 +79,7 @@ import { useCredit } from './use-credit.ts';
 import { useSteady } from './use-steady.ts';
 
 // From this width the page has its desktop layout.
-const WIDE = '(min-width: 900px)';
+const WIDE = '(min-width: 56.25em)';
 
 // Long enough for the browser to draw the empty line. The same words are not heard again without it.
 const EMPTY_LINE_MILLISECONDS = 100;

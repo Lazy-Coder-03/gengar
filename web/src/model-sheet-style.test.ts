@@ -13,7 +13,7 @@ const shared = read('ledge-sheet.css');
 const own = read('model-sheet.css');
 
 // The blocks stand in this order: a phone's rules, the desktop's, reduced motion.
-const [phoneRules = '', fromDesktop = ''] = shared.split('@media (min-width: 900px)');
+const [phoneRules = '', fromDesktop = ''] = shared.split('@media (min-width: 56.25em)');
 const [desktopRules = '', reducedMotionRules = ''] = fromDesktop.split(
   '@media (prefers-reduced-motion: reduce)',
 );

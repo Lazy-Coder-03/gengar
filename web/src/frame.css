@@ -123,7 +123,7 @@
   padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 
-@media (min-width: 900px) {
+@media (min-width: 56.25em) {
   /* Out of sight above the page until the keyboard reaches it. */
   .frame-skip {
     display: block;

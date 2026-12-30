@@ -16,7 +16,7 @@ import type { AlwaysAllowedList } from './use-always-allowed-commands.ts';
 import './chat-list.css';
 
 // From this width the list is a column of the page.
-const WIDE = '(min-width: 900px)';
+const WIDE = '(min-width: 56.25em)';
 
 // What the list that a menu was opened in does for it.
 export type RowMenuActs = {

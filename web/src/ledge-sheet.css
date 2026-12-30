@@ -103,7 +103,7 @@
 }
 
 /* A panel above its control, or in the middle where the browser cannot place it there. */
-@media (min-width: 900px) {
+@media (min-width: 56.25em) {
   .ledge-sheet {
     inset: 0;
     width: 24rem;
