@@ -21,13 +21,11 @@ The first four are required. The three folders are absolute paths and are there 
 
 ## Login files
 
-The credentials folder holds `login-personal` and `login-work`. Each has one GitHub token a line, one line for each owner whose repos the account opens. It is a fine-grained token that may read contents, issues, pull requests and metadata, and no more.
+The credentials folder holds `login-personal` and `login-work`. Each has one GitHub token a line, and one line is enough: the token that the owner's `gh` holds for the account. It reaches every repo the account can open, also one of another owner that the account is only a collaborator on, unless an organisation keeps such tokens out.
 
-A fine-grained token reaches the repos of one owner only:
+Such a token can also write. The code helper only reads with it: it sends GitHub's API nothing but `GET`, and of the git commands that talk to a server it runs only `fetch`. Tests of `github.ts` and `git-runner.ts` fail when anything else gets into the code. Revoke a token that got out at once, on GitHub. That also ends the login of `gh` it came from.
 
-- A repo of an organisation needs a token of that organisation, where the organisation allows them.
-- A repo of another owner that the account is only a collaborator on is reached by no fine-grained token, and it answers `not_in_list`. GitHub says: "Outside collaborators can only use personal access tokens (classic) to access organization repositories that they are a collaborator on."
-- A classic token would read such a repo, but it can also write, so none is used.
+A fine-grained token that can only read contents, issues, pull requests and metadata works too. It reaches the repos of one owner, so each owner needs a line, and never a repo that the account is only a collaborator on. Such a repo answers `not_in_list`.
 
 The files are read once, at the start, so a new token needs a new start. The start goes on when an account has no login file, and the log names the account. A line with anything but letters, digits and `_` is skipped, and the log names its file and line number but not the line. A file that cannot be read stops the start.
 
