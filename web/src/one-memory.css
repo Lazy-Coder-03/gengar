@@ -56,6 +56,13 @@
   display: none;
 }
 
+/* Last and apart, so that no thumb meant for another control meets it. */
+.one-memory-delete {
+  margin-top: var(--space-24);
+  padding-top: var(--space-24);
+  border-top: 1px solid var(--color-line);
+}
+
 .one-memory-heading {
   margin: var(--space-24) 0 var(--space-4);
   font: var(--font-body);

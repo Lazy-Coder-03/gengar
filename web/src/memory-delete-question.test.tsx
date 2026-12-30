@@ -1,0 +1,537 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { StrictMode, useEffect } from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { useChatAddress } from './chat-address.ts';
+import {
+  allMemories,
+  createMemoriesApiFake,
+  deletedAlready,
+  done,
+  loginEnded,
+  memoryMissing,
+  memoryRow,
+  noConnection,
+  oneMemory,
+  pinRefused,
+} from './memories-api-fake.ts';
+import { createVisits, MemoriesPage, returnToOpened } from './memories-page.tsx';
+import type { AllMemories, OneMemory as Memory, MemoryRow } from './memories-types.ts';
+import type { Answer } from './types.ts';
+
+const TEXT = 'Drinks tea without milk';
+const NOT_DELETED = 'Not deleted. Press Delete to try again.';
+const FORGETS = 'Gengar does not learn it again from the same message.';
+// The dialog remembers its last change from one test to the next. A browser's clock never goes back,
+// so each test starts later than any one before it ended.
+const LONGER_THAN_A_TEST = 60_000;
+let testCount = 0;
+
+let api: ReturnType<typeof createMemoriesApiFake>;
+let visits: ReturnType<typeof createVisits>;
+const say = vi.fn();
+const reload = vi.fn();
+const onLoginEnded = vi.fn();
+
+// jsdom has no modal dialog and no layout.
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  testCount += 1;
+  vi.advanceTimersByTime(testCount * LONGER_THAN_A_TEST);
+  HTMLElement.prototype.scrollIntoView = () => {};
+  HTMLDialogElement.prototype.showModal = function show() {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function hide() {
+    if (!this.open) return;
+    this.open = false;
+    setTimeout(() => this.dispatchEvent(new Event('close')));
+  };
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  api = createMemoriesApiFake();
+  visits = createVisits();
+  answerWith(oneMemory('7', { text: TEXT }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+});
+
+/** The server has this memory between two others, until it is told to delete it. */
+function answerWith(memory: Memory, rows = [memoryRow('8'), memory, memoryRow('6')]) {
+  api.readMemories.mockResolvedValue(allMemories(rows));
+  api.readMemory.mockResolvedValue({ ok: true, value: memory });
+  api.deleteMemory.mockImplementation(async (deletedId) => {
+    api.readMemories.mockResolvedValue(allMemories(rows.filter(({ id }) => id !== deletedId)));
+    api.readMemory.mockResolvedValue(memoryMissing);
+    return done;
+  });
+}
+
+function Page() {
+  const { memories, openMemory, replaceMemories } = useChatAddress();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as the page does at each step
+  useEffect(() => returnToOpened(visits), [memories]);
+  if (!memories) return null;
+  return (
+    <MemoriesPage
+      place={memories}
+      api={api}
+      visits={visits}
+      chats={[]}
+      areChatsLoading={false}
+      isReloading={false}
+      say={say}
+      takeBack={() => {}}
+      onLoginEnded={onLoginEnded}
+      onOpenAll={() => replaceMemories({ view: 'auto' })}
+      onOpenMemory={openMemory}
+      onOpenChat={() => {}}
+    />
+  );
+}
+
+async function settle(milliseconds = 0) {
+  await act(() => vi.advanceTimersByTimeAsync(milliseconds));
+}
+
+/** Does what makes the browser take a step, and waits until the page has followed it. */
+async function follow(step: () => void) {
+  const arrived = vi.fn();
+  window.addEventListener('popstate', arrived, { once: true });
+  step();
+  await vi.waitFor(async () => {
+    await settle(1);
+    expect(arrived).toHaveBeenCalledOnce();
+  });
+}
+
+async function openAt(address: string) {
+  history.pushState(null, '', address);
+  render(<Page />, { wrapper: StrictMode });
+  await settle();
+  // Its buttons take a press only after a while.
+  await settle(500);
+}
+
+async function press(element: HTMLElement) {
+  fireEvent.click(element);
+  await settle();
+}
+
+function button(name: string) {
+  return screen.getByRole('button', { name });
+}
+
+function question() {
+  return screen.queryByRole('alertdialog', { name: 'Delete this memory?' });
+}
+
+/** What a screen reader reads out with the question. */
+function description() {
+  const id = question()?.getAttribute('aria-describedby') ?? '';
+  const parts = document.getElementById(id)?.querySelectorAll('p') ?? [];
+  return Array.from(parts, ({ textContent }) => textContent);
+}
+
+/** Opens the question on the page of the memory, whose Delete can then be pressed. */
+async function ask() {
+  button('Delete this memory').focus();
+  await press(button('Delete this memory'));
+  await settle(800);
+}
+
+async function askAt(address = '/memories/7') {
+  await openAt(address);
+  await ask();
+}
+
+/** Opens the memory from its row in the list, and the question there. */
+async function askFromList(text = TEXT) {
+  await openAt('/memories/list');
+  await press(screen.getByRole('link', { name: text }));
+  await settle(500);
+  await ask();
+}
+
+/** Searches, opens the memory from what was found, and the question there. */
+async function askFromSearch() {
+  await openAt('/memories/list');
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'tea' } });
+  await press(button('Search'));
+  await settle(500);
+  await press(screen.getByRole('link', { name: TEXT }));
+  await settle(500);
+  await ask();
+}
+
+function holdDelete() {
+  const { promise, resolve } = Promise.withResolvers<Answer<undefined>>();
+  api.deleteMemory.mockReturnValueOnce(promise);
+  return resolve;
+}
+
+function shownRows() {
+  return screen.queryAllByRole('link').map((link) => link.getAttribute('href'));
+}
+
+function region() {
+  return document.querySelector('.memories-page');
+}
+
+test('Delete this memory stands last on the page of a current memory', async () => {
+  await openAt('/memories/7');
+  const page = document.querySelector('.one-memory');
+  expect(page?.lastElementChild?.textContent).toBe('Delete this memory');
+});
+
+test('an older version has no Delete', async () => {
+  answerWith(oneMemory('7', { state: 'older', newerId: '9' }));
+  await openAt('/memories/7');
+  expect(screen.queryByRole('button', { name: 'Delete this memory' })).toBeNull();
+});
+
+test('the question shows the whole memory and what goes with it', async () => {
+  answerWith(oneMemory('7', { text: `Pays \u202Eeht rent`, isPinned: true, olderVersions: 2 }));
+  await askAt();
+  expect(description()).toEqual([
+    '“Pays [U+202E]eht rent”',
+    'It is pinned.',
+    'Its history goes with it: 2 older versions.',
+    `${FORGETS} The chat it came from stays.`,
+    'This cannot be undone.',
+  ]);
+});
+
+test.each([
+  [0, 'Its history goes with it.'],
+  [1, 'Its history goes with it: 1 older version.'],
+])('a memory without a pin and a chat, %i older', async (olderVersions, sentence) => {
+  answerWith(oneMemory('7', { text: TEXT, olderVersions, sources: [] }));
+  await askAt();
+  expect(description()).toEqual([`“${TEXT}”`, sentence, FORGETS, 'This cannot be undone.']);
+});
+
+test('Keep has the focus, sends nothing and gives the focus back', async () => {
+  await askAt();
+  expect(document.activeElement).toBe(button('Keep'));
+  await press(button('Keep'));
+  expect(question()).toBeNull();
+  expect(document.activeElement).toBe(button('Delete this memory'));
+  expect(api.deleteMemory).not.toHaveBeenCalled();
+});
+
+test('Delete takes a press after 800 ms', async () => {
+  await openAt('/memories/7');
+  await press(button('Delete this memory'));
+  await settle(799);
+  expect(button('Delete').getAttribute('aria-disabled')).toBe('true');
+  await press(button('Delete'));
+  expect(api.deleteMemory).not.toHaveBeenCalled();
+  await settle(1);
+  expect(button('Delete').getAttribute('aria-disabled')).toBe('false');
+});
+
+test('nothing moves in an open question', async () => {
+  const pin = Promise.withResolvers<Answer<undefined>>();
+  api.setMemoryPinned.mockReturnValueOnce(pin.promise);
+  await openAt('/memories/7');
+  await press(button(`Pin ${TEXT}`));
+  expect(api.setMemoryPinned).toHaveBeenCalledOnce();
+  const reads = api.readMemory.mock.calls.length;
+  await ask();
+  expect(api.readMemory).toHaveBeenCalledTimes(reads);
+  const before = question()?.innerHTML;
+  // The pin is stored, and the read after it has another text and history as well.
+  answerWith(oneMemory('7', { text: 'Drinks coffee', isPinned: true, olderVersions: 3 }));
+  pin.resolve(done);
+  await settle();
+  expect(api.readMemory).toHaveBeenCalledTimes(reads + 1);
+  expect(question()?.innerHTML).toBe(before);
+  await press(button('Delete'));
+  expect(api.deleteMemory).toHaveBeenCalledExactlyOnceWith('7', 0);
+});
+
+test('a question stays when a read finds that its memory is gone', async () => {
+  await openAt('/memories/7');
+  cleanup();
+  const read = Promise.withResolvers<Answer<Memory>>();
+  api.readMemory.mockReturnValue(read.promise);
+  render(<Page />, { wrapper: StrictMode });
+  await settle(500);
+  await ask();
+  read.resolve(memoryMissing);
+  await settle();
+  expect(description()[0]).toBe(`“${TEXT}”`);
+  await press(button('Keep'));
+  expect(document.activeElement).toBe(button('All memories'));
+});
+
+test('a delete sends the number it showed', async () => {
+  answerWith(oneMemory('7', { text: TEXT, olderVersions: 2 }));
+  await askAt();
+  await press(button('Delete'));
+  expect(api.deleteMemory).toHaveBeenCalledExactlyOnceWith('7', 2);
+});
+
+test('while it deletes nothing closes the question and no press sends it again', async () => {
+  holdDelete();
+  await askAt();
+  const deleteButton = button('Delete');
+  fireEvent.click(deleteButton);
+  await press(deleteButton);
+  expect(button('Deleting').getAttribute('aria-disabled')).toBe('true');
+  await settle(1000);
+  await press(button('Deleting'));
+  await press(button('Keep'));
+  // Chrome closes a dialog after repeated Escapes, whatever the page says.
+  act(() => (question() as HTMLDialogElement).close());
+  await settle();
+  expect(question()?.hasAttribute('open')).toBe(true);
+  expect(api.deleteMemory).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ['the next row', TEXT, ['8', '6'], 'Waters bed 6 on dry days'],
+  ['the row before', 'Waters bed 6 on dry days', ['8', '7'], TEXT],
+])('after a delete the focus goes to %s', async (_, deleted, left, focused) => {
+  await openAt('/memories/list');
+  const steps = history.length;
+  const id = deleted === TEXT ? '7' : '6';
+  api.readMemory.mockResolvedValue({ ok: true, value: oneMemory(id, { text: deleted }) });
+  await press(screen.getByRole('link', { name: deleted }));
+  await settle(500);
+  await ask();
+  // Only what the page has kept can show the rows.
+  api.deleteMemory.mockResolvedValue(done);
+  api.readMemories.mockReturnValue(new Promise(() => {}));
+  await follow(() => fireEvent.click(button('Delete')));
+
+  expect(history.length).toBe(steps + 1);
+  expect(document.location.pathname).toBe('/memories/list');
+  expect(question()).toBeNull();
+  expect(shownRows()).toEqual(left.map((row) => `/memories/${row}`));
+  expect(say).toHaveBeenLastCalledWith('Deleted.');
+  const row = screen.getByRole('link', { name: focused });
+  expect(document.activeElement).toBe(row);
+
+  await settle(399);
+  await press(row);
+  expect(document.location.pathname).toBe('/memories/list');
+  await settle(1);
+  await press(row);
+  expect(document.location.pathname).toBe(row.getAttribute('href'));
+});
+
+test('after a delete of the only memory the focus goes to what scrolls', async () => {
+  const memory = oneMemory('7', { text: TEXT });
+  answerWith(memory, [memory]);
+  await askFromList();
+  await follow(() => fireEvent.click(button('Delete')));
+  expect(screen.getByText('Nothing is remembered yet.')).toBeDefined();
+  expect(document.activeElement).toBe(region());
+});
+
+test('a memory opened by its address leaves its place to all memories', async () => {
+  await askAt();
+  const steps = history.length;
+  await press(button('Delete'));
+  expect(document.location.pathname).toBe('/memories');
+  expect(history.length).toBe(steps);
+  expect(say).toHaveBeenLastCalledWith('Deleted.');
+  expect(document.activeElement).toBe(region());
+  expect(shownRows()).toEqual(['/memories/8', '/memories/6']);
+});
+
+test('after a delete from what a search found the focus goes to the next one found', async () => {
+  const found = [memoryRow('6'), memoryRow('7', { text: TEXT }), memoryRow('8')];
+  api.searchMemories.mockResolvedValue({ ok: true, value: found });
+  await askFromSearch();
+  api.searchMemories.mockResolvedValue({ ok: true, value: [memoryRow('6'), memoryRow('8')] });
+  await follow(() => fireEvent.click(button('Delete')));
+  expect(shownRows()).toEqual(['/memories/6', '/memories/8']);
+  expect(document.activeElement?.getAttribute('href')).toBe('/memories/8');
+  // The search repeats by itself, and its number does not take the place of the words.
+  expect(say).toHaveBeenLastCalledWith('Deleted.');
+  expect(screen.queryByText('Deleted.')).toBeNull();
+  // The question drops a click that comes too soon after it.
+  await settle(500);
+  await press(button('Search'));
+  expect(say).toHaveBeenLastCalledWith('2 memories, the closest first.');
+});
+
+test('a slow search after a delete leaves the words, and a failed one is told with them', async () => {
+  api.searchMemories.mockResolvedValue({ ok: true, value: [memoryRow('7', { text: TEXT })] });
+  await askFromSearch();
+  const search = Promise.withResolvers<Answer<MemoryRow[]>>();
+  api.searchMemories.mockReturnValue(search.promise);
+  await follow(() => fireEvent.click(button('Delete')));
+  await settle(1000);
+  expect(say).toHaveBeenLastCalledWith('Deleted.');
+  search.resolve(noConnection);
+  await settle();
+  expect(say).toHaveBeenLastCalledWith(
+    'Deleted. The search did not work. Press Search to try again.',
+  );
+});
+
+test('after a delete a list that the owner asks for again is said to load', async () => {
+  await askAt();
+  api.deleteMemory.mockResolvedValue(done);
+  api.readMemories.mockResolvedValue(noConnection);
+  await press(button('Delete'));
+  await settle(500);
+  expect(say).toHaveBeenLastCalledWith('Deleted.');
+  api.readMemories.mockReturnValue(new Promise(() => {}));
+  await press(button('Try again'));
+  await settle(500);
+  expect(say).toHaveBeenLastCalledWith('Loading the memories');
+});
+
+test.each([
+  ['Deleted.', done],
+  ['This memory was already deleted.', deletedAlready],
+])(
+  'after an address the words stand in sight until the memories are left: %s',
+  async (words, answer) => {
+    await askAt();
+    api.deleteMemory.mockResolvedValue(answer);
+    const list = Promise.withResolvers<Answer<AllMemories>>();
+    api.readMemories.mockReturnValue(list.promise);
+    await press(button('Delete'));
+    await settle(1000);
+    expect(say).toHaveBeenLastCalledWith(words);
+    expect(screen.getByText(words).className).toBe('all-memories-muted memory-deleted-words');
+    list.resolve(allMemories([memoryRow('8')]));
+    await settle(500);
+    await press(screen.getByRole('link'));
+    await follow(() => history.back());
+    expect(screen.getByText(words)).toBeDefined();
+
+    history.replaceState(null, '', '/');
+    act(() => void window.dispatchEvent(new PopStateEvent('popstate')));
+    history.replaceState(null, '', '/memories');
+    act(() => void window.dispatchEvent(new PopStateEvent('popstate')));
+    await settle();
+    expect(shownRows()).toEqual(['/memories/8']);
+    expect(screen.queryByText(words)).toBeNull();
+  },
+);
+
+test('a memory that was deleted already leaves as after a delete', async () => {
+  await askFromList();
+  api.deleteMemory.mockResolvedValue(deletedAlready);
+  api.readMemories.mockReturnValue(new Promise(() => {}));
+  await follow(() => fireEvent.click(button('Delete')));
+  expect(shownRows()).toEqual(['/memories/8', '/memories/6']);
+  expect(say).toHaveBeenLastCalledWith('This memory was already deleted.');
+});
+
+function refused(status: number, sentence: string): Answer<never> {
+  return { ok: false, failure: { kind: 'refused', status, sentence } };
+}
+
+test.each([
+  ['no connection', noConnection],
+  ['a changed memory', refused(409, 'Not deleted: this memory was changed since it was read.')],
+  ['a 404 from something before the server', refused(404, 'Not Found')],
+  ['an error', refused(500, 'The server answered 500')],
+])('%s: the question stays, and only another press sends it again', async (_, answer) => {
+  await askAt();
+  api.deleteMemory.mockResolvedValue(answer);
+  await press(button('Delete'));
+  const alert = within(question() as HTMLElement).getByRole('alert');
+  expect(alert.textContent).toBe(NOT_DELETED);
+  // It stands under the buttons.
+  expect(button('Delete').compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  await settle(60_000);
+  expect(api.deleteMemory).toHaveBeenCalledOnce();
+  api.deleteMemory.mockResolvedValue(done);
+  await press(button('Delete'));
+  expect(api.deleteMemory).toHaveBeenCalledTimes(2);
+  expect(document.location.pathname).toBe('/memories');
+});
+
+test('an answer that the browser cannot store does not leave the question waiting', async () => {
+  await askAt();
+  api.deleteMemory.mockRejectedValueOnce(new Error('No storage'));
+  await press(button('Delete'));
+  expect(screen.getByRole('alert').textContent).toBe(NOT_DELETED);
+});
+
+test('a delete after the login ended', async () => {
+  await askAt();
+  vi.stubGlobal('location', { reload });
+  api.deleteMemory.mockResolvedValue(loginEnded);
+  await press(button('Delete'));
+  expect(screen.getByRole('alert').textContent).toBe('Your login has ended.Log in again');
+  expect(question()?.textContent).not.toContain('try again');
+  // The page does not load anew by itself.
+  expect(onLoginEnded).not.toHaveBeenCalled();
+  await settle(60_000);
+  expect(api.deleteMemory).toHaveBeenCalledOnce();
+  await press(button('Log in again'));
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+test('a pin that waits while its memory is deleted neither brings it back nor speaks', async () => {
+  const pin = Promise.withResolvers<Answer<undefined>>();
+  api.setMemoryPinned.mockReturnValueOnce(pin.promise);
+  await openAt('/memories/list');
+  await press(screen.getByRole('link', { name: TEXT }));
+  await settle(500);
+  await press(button(`Pin ${TEXT}`));
+  expect(api.setMemoryPinned).toHaveBeenCalledOnce();
+  await ask();
+  await follow(() => fireEvent.click(button('Delete')));
+  pin.resolve(pinRefused);
+  await settle();
+  expect(shownRows()).toEqual(['/memories/8', '/memories/6']);
+  expect(say).toHaveBeenLastCalledWith('Deleted.');
+});
+
+test('the version that a pin found in its place is the one that is deleted', async () => {
+  await openAt('/memories/list');
+  await press(screen.getByRole('link', { name: TEXT }));
+  await settle(500);
+  api.setMemoryPinned.mockResolvedValue(pinRefused);
+  const newer = oneMemory('9', { text: 'Drinks coffee', olderVersions: 1 });
+  api.readMemory.mockImplementation(async (id) => {
+    const older = oneMemory('7', { text: TEXT, state: 'older', newerId: '9' });
+    return { ok: true, value: id === '9' ? newer : older };
+  });
+  await press(button(`Pin ${TEXT}`));
+  await ask();
+  expect(description()[0]).toBe('“Drinks coffee”');
+  api.deleteMemory.mockResolvedValue(done);
+  api.readMemories.mockReturnValue(new Promise(() => {}));
+  await follow(() => fireEvent.click(button('Delete')));
+  expect(api.deleteMemory).toHaveBeenCalledExactlyOnceWith('9', 1);
+  expect(shownRows()).toEqual(['/memories/8', '/memories/6']);
+});
+
+test('a page that was left while it deletes goes nowhere, and the row leaves the list', async () => {
+  await askFromList();
+  const answer = holdDelete();
+  await press(button('Delete'));
+  await follow(() => history.back());
+  expect(question()).toBeNull();
+  expect(shownRows()).toHaveLength(3);
+  const back = vi.spyOn(history, 'back');
+  api.readMemories.mockReturnValue(new Promise(() => {}));
+  answer(done);
+  await settle();
+  expect(shownRows()).toEqual(['/memories/8', '/memories/6']);
+  expect(document.location.pathname).toBe('/memories/list');
+  expect(back).not.toHaveBeenCalled();
+  back.mockRestore();
+});

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { ChatDialog } from './chat-dialog.tsx';
+import { coveredHeightOf, scrollByKey } from './scroll-keys.ts';
 import { useCountedPress } from './use-counted-press.ts';
 import { useWholePress } from './use-whole-press.ts';
 import './delete-question.css';
@@ -71,27 +72,6 @@ function useIsSlow(isUnderWay: boolean) {
   }, [isUnderWay]);
 
   return isUnderWay && isSlow;
-}
-
-// As far as a browser scrolls for one press of an arrow.
-const ARROW_PIXELS = 40;
-
-/** What is sticky covers this much of the view. */
-function coveredHeightOf(part: HTMLElement): number {
-  return Number.parseFloat(getComputedStyle(part).scrollPaddingTop) || 0;
-}
-
-/** Where a scroll key leads in a part that scrolls, or nothing for any other key. */
-function placeAfterKey(key: string, part: HTMLElement): number | undefined {
-  const { scrollTop, scrollHeight, clientHeight } = part;
-  const pageHeight = clientHeight - coveredHeightOf(part);
-  if (key === 'Home') return 0;
-  if (key === 'End') return scrollHeight;
-  if (key === 'PageUp') return scrollTop - pageHeight;
-  if (key === 'PageDown') return scrollTop + pageHeight;
-  if (key === 'ArrowUp') return scrollTop - ARROW_PIXELS;
-  if (key === 'ArrowDown') return scrollTop + ARROW_PIXELS;
-  return undefined;
 }
 
 /** Focuses the Keep of the first row that is whole in sight, or else goes to the next one below. */
@@ -209,22 +189,10 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
     keepRef.current?.parentElement?.scrollIntoView({ block: 'nearest' });
   }, [isLooking, memories]);
 
-  // The focus starts on a button, outside the part that scrolls, so the browser would scroll nothing.
-  function scrollByKey(event: KeyboardEvent) {
-    const middle = middleRef.current;
-    if (!middle || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-    const place = placeAfterKey(event.key, middle);
-    if (place === undefined) return;
-    const placeBefore = middle.scrollTop;
-    middle.scrollTop = place;
-    // Where it cannot scroll, the key is left to the question, which may scroll itself.
-    if (middle.scrollTop !== placeBefore) event.preventDefault();
-  }
-
   // The focus goes along, or the next Tab would lead back to where the list was before.
   function scrollFromRow(event: KeyboardEvent) {
     if (!['PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) return;
-    scrollByKey(event);
+    scrollByKey(event, middleRef.current);
     const middle = middleRef.current;
     if (event.isDefaultPrevented() && middle) focusKeepInSight(middle);
   }
@@ -323,7 +291,11 @@ export function DeleteQuestion(props: DeleteQuestionProps) {
           {isLooking ? LOOKING : props.listWords}
         </p>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: it only scrolls the list above it */}
-        <div className="delete-question-buttons" data-memories={memories} onKeyDown={scrollByKey}>
+        <div
+          className="delete-question-buttons"
+          data-memories={memories}
+          onKeyDown={(event) => scrollByKey(event, middleRef.current)}
+        >
           <button
             ref={keepRef}
             type="button"

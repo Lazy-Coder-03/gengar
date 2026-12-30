@@ -19,6 +19,12 @@ export const memoryMissing: Answer<never> = {
   failure: { kind: 'refused', status: 404, sentence: 'This memory does not exist' },
 };
 
+/** What a delete gets for a memory that is not there. */
+export const deletedAlready: Answer<never> = {
+  ok: false,
+  failure: { kind: 'refused', status: 404, sentence: 'Not deleted: this memory does not exist.' },
+};
+
 export function memoryRow(id: string, changes: Partial<MemoryRow> = {}): MemoryRow {
   return {
     id,
@@ -65,5 +71,6 @@ export function createMemoriesApiFake() {
     searchMemories: vi.fn<MemoriesApi['searchMemories']>(async () => ({ ok: true, value: [] })),
     readMemory: vi.fn<MemoriesApi['readMemory']>(async () => memoryMissing),
     setMemoryPinned: vi.fn<MemoriesApi['setMemoryPinned']>(async () => done),
+    deleteMemory: vi.fn<MemoriesApi['deleteMemory']>(async () => done),
   };
 }

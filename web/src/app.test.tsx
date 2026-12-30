@@ -10211,6 +10211,50 @@ describe('what is kept of the memories', () => {
   });
 });
 
+test('what the memories read between the press of Undo and its answer is not kept', async () => {
+  await openTwoSaves();
+  const undone = memoryRow(hills.memoryId);
+  const before = allMemories([memoryRow('9'), undone]);
+  memoriesApi.readMemories.mockResolvedValue(before);
+  const answer = await pressUndo();
+  await goTo('/memories/list');
+  expect(memoryLink(new RegExp(undone.text))).toBeDefined();
+  holdMemoryReads();
+  // It can be stored without an answer.
+  await answer(noConnection);
+  expect(memoryLink(/bed 9/)).toBeDefined();
+  expect(memoriesRegion().textContent).not.toContain(undone.text);
+  await goTo('/memories');
+  expect(memoriesRegion().textContent).not.toContain(undone.text);
+});
+
+test('a delete leads back to the list, and says so once more for the next memory', async () => {
+  await openFromList();
+  memoriesApi.readMemories.mockImplementation(async () => {
+    const deletedIds = memoriesApi.deleteMemory.mock.calls.map(([id]) => id);
+    const rows = [memoryRow('9'), memoryRow('8'), memoryRow('7')];
+    return allMemories(rows.filter(({ id }) => !deletedIds.includes(id)));
+  });
+  const heard = followStatusLine();
+  for (const [deleted, next] of [
+    [7, 8],
+    [8, 9],
+  ]) {
+    await press(screen.getByRole('button', { name: 'Delete this memory' }));
+    await wait(850);
+    await follow(() => fireEvent.click(screen.getByRole('button', { name: 'Delete' })));
+    expect(document.location.pathname).toBe('/memories/list');
+    expect(statusLine()).toBe('Deleted.');
+    expect(memoriesRegion().textContent).not.toContain(`bed ${deleted}`);
+    const row = memoryLink(new RegExp(`bed ${next}`));
+    expect(document.activeElement).toBe(row);
+    await waitForButton();
+    await press(row);
+    await waitForButton();
+  }
+  expect(heard.filter(([said]) => said === 'Deleted.')).toHaveLength(2);
+});
+
 describe('Back to chat after a look at the chat of a memory', () => {
   /** From where the page is: Memories, memory 7, its chat 1 and back to the memory. */
   async function lookAtItsChat() {

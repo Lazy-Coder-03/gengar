@@ -8,6 +8,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - All memories have a page of their own, from Memories at the foot of the chat list. Each one shows where it came from and its history (#450).
 - A field over the list of memories searches all of them and shows the 20 closest, the best first (#453).
 - You can pin a memory, or remove its pin, in the list of memories and on its own page (#456).
+- You can delete a memory for good on its page. Gengar asks first, shows what goes with it, and does not learn it again from the same message (#457).
 - Characters that show nothing, in the name of a file or in a step, are now seen as codes such as [U+200B] (#455).
 
 ## 0.3.0 (2026-12-30)

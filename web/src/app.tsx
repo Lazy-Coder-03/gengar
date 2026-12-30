@@ -47,6 +47,7 @@ import {
   MemoriesPage,
   noteChatMade,
   returnToOpened,
+  type Visits,
 } from './memories-page.tsx';
 import type { MemoriesApi } from './memories-types.ts';
 import { joinSentences } from './memory-saves.ts';
@@ -237,9 +238,10 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
   const isAtMemories = memoriesPlace !== undefined;
   const shownChatId = isAtMemories ? undefined : chatId;
   const [memoriesVisits] = useState(createVisits);
+  const chatApi = useMemo(() => forgetsWhatIsUndone(api, memoriesVisits), [api, memoriesVisits]);
   const list = useLoadedChats(api, login.handleEnded);
   const chat = useChat(chatId, {
-    api,
+    api: chatApi,
     openReplyStream,
     drafts,
     uploads,
@@ -1445,6 +1447,21 @@ function useDeletedElsewhere(
   useEffect(() => {
     if (isGone && chatId !== undefined && step === 'gone') settleMove(chatId);
   }, [isGone, chatId, step, settleMove]);
+}
+
+/**
+ * The same requests. What the memories read before the undo was stored is forgotten once it has
+ * answered. It can be stored without an answer, so each one counts.
+ */
+function forgetsWhatIsUndone(api: Api, visits: Visits): Api {
+  return {
+    ...api,
+    async undoMemorySave(memoryId, saveId) {
+      const answer = await api.undoMemorySave(memoryId, saveId);
+      forgetMemory(visits, memoryId);
+      return answer;
+    },
+  };
 }
 
 /** The first refused request reloads the page. Only a login refused after that is told. */
