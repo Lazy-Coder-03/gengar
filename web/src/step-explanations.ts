@@ -6,7 +6,7 @@ import type { Answer, Api } from './types.ts';
 export type StepExplanation = { text: string | null; state: ExplanationState | undefined };
 
 type AnswerListener = (stepId: string, answer: Answer<string>) => void;
-type StepOfChat = { chatId: string | undefined; stepId: string };
+type StepInLine = { chatId: string | undefined; stepId: string; isAskedAgain: boolean };
 
 export type StepExplanations = ReturnType<typeof createStepExplanations>;
 
@@ -19,7 +19,7 @@ const ON_ITS_WAY: StepExplanation = { text: null, state: { kind: 'on-its-way' } 
  */
 export function createStepExplanations(explainToolCall: Api['explainToolCall']) {
   // In the order they were opened. The request of each is still to go out.
-  let line: StepOfChat[] = [];
+  let line: StepInLine[] = [];
   let isRequestOut = false;
   // By step id. What became of each step whose request went out.
   const asked = new Map<string, { chatId: string | undefined; explanation: StepExplanation }>();
@@ -44,16 +44,16 @@ export function createStepExplanations(explainToolCall: Api['explainToolCall']) 
 
   function open(chatId: string | undefined, stepId: string) {
     if (asked.has(stepId)) return;
-    putInLine({ chatId, stepId });
+    putInLine({ chatId, stepId, isAskedAgain: false });
   }
 
   function askAgain(chatId: string | undefined, stepId: string) {
     const state = asked.get(stepId)?.explanation.state;
     if (state === undefined || state.kind === 'on-its-way') return;
-    putInLine({ chatId, stepId });
+    putInLine({ chatId, stepId, isAskedAgain: true });
   }
 
-  function putInLine(step: StepOfChat) {
+  function putInLine(step: StepInLine) {
     if (line.some(({ stepId }) => stepId === step.stepId)) return;
     line.push(step);
     askNext();
@@ -80,11 +80,11 @@ export function createStepExplanations(explainToolCall: Api['explainToolCall']) 
       showExplanations();
       return;
     }
-    const { chatId, stepId } = next;
+    const { chatId, stepId, isAskedAgain } = next;
     isRequestOut = true;
     asked.set(stepId, { chatId, explanation: ON_ITS_WAY });
     showExplanations();
-    const answer = await explainToolCall(stepId);
+    const answer = await explainToolCall(stepId, isAskedAgain);
     isRequestOut = false;
     if (asked.has(stepId)) {
       asked.set(stepId, { chatId, explanation: explanationFrom(answer) });

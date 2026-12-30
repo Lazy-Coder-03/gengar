@@ -1815,8 +1815,8 @@ databaseTest('an explanation that does not come says why', async () => {
   const credit = { ...enoughCredit, whyUsedUp: async () => usedUp };
   const { app } = open(model, () => unavailable, credit);
   const commandId = await addWaiting(await createChat(app), explainable);
-  async function ask() {
-    const response = await post(app, `/api/commands/${commandId}/explanation`);
+  async function ask(body?: object) {
+    const response = await post(app, `/api/commands/${commandId}/explanation`, body);
     return [response.statusCode, response.json().error];
   }
   expect(await ask()).toEqual([503, 'There is no key yet']);
@@ -1825,9 +1825,19 @@ databaseTest('an explanation that does not come says why', async () => {
   expect(await ask()).toEqual([402, 'Used up']);
   usedUp = undefined;
   expect(model.calls).toEqual([]);
-  expect(await ask()).toEqual([502, 'This command was not explained']);
+  expect(await ask({ skipIfFailed: true })).toEqual([502, 'This command was not explained']);
+  expect(await ask({ skipIfFailed: true })).toEqual([502, 'This command was not explained']);
+  const input = { command: explainable };
+  const replyId = await startStoredReply(await createChat(app));
+  const step = { replyId, name: 'Bash', textPosition: 0, input };
+  const stepPath = `/api/tool-calls/${(await store.startToolCall(step)).toolCallId}/explanation`;
+  expect((await post(app, stepPath, { skipIfFailed: true })).statusCode).toBe(502);
   expect(model.calls).toHaveLength(1);
   expect(log).toHaveBeenCalledOnce();
+  expect((await ask({ skipIfFailed: 1 }))[0]).toBe(400);
+  expect((await ask({ again: true }))[0]).toBe(400);
+  expect(await ask()).toEqual([502, 'This command was not explained']);
+  expect(model.calls).toHaveLength(2);
   log.mockRestore();
 });
 

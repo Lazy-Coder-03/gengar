@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { createExplanationLine } from './explanation-line.ts';
-import type { Answer, Command, ShownMessage } from './types.ts';
+import type { Answer, Api, Command, ShownMessage } from './types.ts';
 
 const failed: Answer<never> = {
   ok: false,
@@ -8,7 +8,7 @@ const failed: Answer<never> = {
 };
 
 let answers: ((answer: Answer<string>) => void)[] = [];
-let explainCommand = vi.fn<(commandId: string) => Promise<Answer<string>>>();
+let explainCommand = vi.fn<Api['explainCommand']>();
 let line: ReturnType<typeof createExplanationLine>;
 
 beforeEach(() => {
@@ -27,7 +27,7 @@ async function answer(given: Answer<string>) {
 }
 
 function asked() {
-  return explainCommand.mock.calls.flat();
+  return explainCommand.mock.calls.map(([commandId]) => commandId);
 }
 
 function command(id: string, changes: Partial<Command> = {}): Command {
@@ -89,7 +89,10 @@ test('a command is asked for once, and again only when the owner asks', async ()
   expect(asked()).toEqual(['5']);
   line.askAgain('5');
   line.askAgain('5');
-  expect(asked()).toEqual(['5', '5']);
+  expect(explainCommand.mock.calls).toEqual([
+    ['5', false],
+    ['5', true],
+  ]);
   await answer({ ok: true, value: 'Deletes old.txt.' });
   line.show('7', commands);
   line.askAgain('5');

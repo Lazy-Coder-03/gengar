@@ -305,7 +305,7 @@ Bodies are JSON, except the bytes of a [file](#files) and the zip of an [export]
 | `POST /api/replies/:id/stop` | 204 once the reply has stopped and is saved |
 | `GET /api/tool-calls/:id` | 200 and one [step](#steps) with all that is stored of its input and result |
 | `POST /api/commands/:id/decision` | takes `{ decision, alwaysAllow? }`; 202 `{ replyId }` for `allow`, 204 for `deny`; see [Deciding](#deciding) |
-| `POST /api/commands/:id/explanation` | 200 `{ explanation }`, what the command does in plain words; see [Explaining](#explaining) |
+| `POST /api/commands/:id/explanation` with `{ skipIfFailed? }` | 200 `{ explanation }`, what the command does in plain words; see [Explaining](#explaining) |
 | `POST /api/tool-calls/:id/explanation` | the same for the command of a `Bash` [step](#steps) |
 | `GET /api/always-allowed-commands` | 200 `{ alwaysAllowedCommands }`, oldest first, each `{ id, command, createdAt }`; see [Always allow](#always-allow) |
 | `DELETE /api/always-allowed-commands/:id` | 204 once the command is no longer always allowed |
@@ -949,7 +949,7 @@ The input of a command may have three members: `command`, up to 10,000 character
 
 The first request for a text makes a paid call to Haiku, and takes some seconds. The answer is stored for this exact text, so every later request gets it at once, from any chat, also while the agent cannot reply. The call sees only the command: not the chat, not the agent's `description`, and not the `timeout`. One explanation is made at a time.
 
-A page offers Allow only once the explanation has come, so that a person can read it first. When none came, it offers to ask again, and Deny. After a 502 it asks again only when the person wants it to, because each try is paid. A page knows only its own tries: after a reload, and in another tab, it tries a failed one once more by itself. A stored explanation stays: after a change of the instructions, a migration has to empty the table `explanations`.
+A page offers Allow only once the explanation has come, so that a person can read it first. When none came, it offers to ask again, and Deny. After a 502 it asks again only when the person wants it to, because each try is paid. The body `{ "skipIfFailed": true }` is for a request that no person asked for, as after a reload or in another tab: when the last call for this text gave no explanation, it gets the 502 at once and pays nothing. A request without a body makes the call again. The server remembers the last 1,000 failed texts, as hashes and until it restarts. A stored explanation stays: after a change of the instructions, a migration has to empty the table `explanations`.
 
 An explanation can be wrong, because the command itself can try to mislead the model. So a page always shows the exact command with it, shows the explanation as text and not as Markdown, and says so when there is none. In development mode the explanation is the invented reply.
 

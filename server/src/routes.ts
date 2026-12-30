@@ -68,6 +68,14 @@ const actSchema = {
 };
 type ActBody = { lastMessageId?: string } | null | undefined;
 
+// `null` is a request without a body.
+const explainSchema = {
+  type: ['object', 'null'],
+  additionalProperties: false,
+  properties: { skipIfFailed: { type: 'boolean' } },
+};
+type ExplainBody = { skipIfFailed?: boolean } | null | undefined;
+
 const memoryIdsSchema = {
   type: 'array',
   maxItems: 10_000,
@@ -501,9 +509,9 @@ export function addChatRoutes(
     );
 
     // Posts, because an explanation that is not stored yet costs a paid call.
-    routes.post<WithId>(
+    routes.post<WithId & { Body: ExplainBody }>(
       '/api/tool-calls/:id/explanation',
-      { schema: { params: idSchema } },
+      { schema: { params: idSchema, body: explainSchema } },
       async (request, reply) => {
         const step = await store.readStepCommand(plainId(request.params.id));
         if (!step) return reply.code(404).send({ error: NO_SUCH_STEP });
@@ -515,17 +523,19 @@ export function addChatRoutes(
         if (command.length > COMMAND_CHARACTERS_LIMIT) {
           return reply.code(409).send({ error: 'This command is too long to explain' });
         }
-        return { explanation: await explanations.explain({ chatId, command }) };
+        const skipIfFailed = request.body?.skipIfFailed;
+        return { explanation: await explanations.explain({ chatId, command, skipIfFailed }) };
       },
     );
 
-    routes.post<WithId>(
+    routes.post<WithId & { Body: ExplainBody }>(
       '/api/commands/:id/explanation',
-      { schema: { params: idSchema } },
+      { schema: { params: idSchema, body: explainSchema } },
       async (request, reply) => {
         const command = await store.readCommandText(plainId(request.params.id));
         if (!command) return reply.code(404).send({ error: NO_SUCH_COMMAND });
-        return { explanation: await explanations.explain(command) };
+        const skipIfFailed = request.body?.skipIfFailed;
+        return { explanation: await explanations.explain({ ...command, skipIfFailed }) };
       },
     );
 

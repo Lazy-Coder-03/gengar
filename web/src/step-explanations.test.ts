@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createStepExplanations } from './step-explanations.ts';
-import type { Answer } from './types.ts';
+import type { Answer, Api } from './types.ts';
 
 const notExplained: Answer<never> = {
   ok: false,
@@ -14,7 +14,7 @@ const none = { text: null, state: { kind: 'none' } };
 const explained = { text: 'Deletes old.txt.', state: undefined };
 
 let answers: ((answer: Answer<string>) => void)[] = [];
-let explainToolCall = vi.fn<(id: string) => Promise<Answer<string>>>();
+let explainToolCall = vi.fn<Api['explainToolCall']>();
 let steps: ReturnType<typeof createStepExplanations>;
 
 beforeEach(() => {
@@ -38,7 +38,7 @@ async function answer(given: Answer<string>) {
 }
 
 function asked() {
-  return explainToolCall.mock.calls.flat();
+  return explainToolCall.mock.calls.map(([stepId]) => stepId);
 }
 
 test('a step is asked for once', async () => {
@@ -66,7 +66,10 @@ test('a step that failed is asked for again only by Ask again', async () => {
   expect(steps.read()).toEqual({ 4: onItsWay });
   await answer(text);
   expect(steps.read()).toEqual({ 4: explained });
-  expect(asked()).toEqual(['4', '4']);
+  expect(explainToolCall.mock.calls).toEqual([
+    ['4', false],
+    ['4', true],
+  ]);
 });
 
 test('one step at a time', async () => {

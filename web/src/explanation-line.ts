@@ -20,6 +20,8 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
   let out: { chatId: string | undefined; commandId: string } | undefined;
   // The chat of each command asked for.
   const askedChatIds = new Map<string, string | undefined>();
+  // Commands whose next request the owner asked for.
+  const askedAgainIds = new Set<string>();
   const failures = new Map<string, ExplanationState>();
   // A read asked for before an explanation was stored does not have it yet.
   const texts = new Map<string, string>();
@@ -53,6 +55,7 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
 
   function askAgain(commandId: string) {
     if (!failures.delete(commandId)) return;
+    askedAgainIds.add(commandId);
     askedChatIds.delete(commandId);
     askNext();
   }
@@ -88,7 +91,7 @@ export function createExplanationLine(explainCommand: Api['explainCommand']) {
     out = asked;
     askedChatIds.set(asked.commandId, asked.chatId);
     showStates();
-    const answer = await explainCommand(asked.commandId);
+    const answer = await explainCommand(asked.commandId, askedAgainIds.delete(asked.commandId));
     out = undefined;
     if (!goneChatIds.has(asked.chatId)) {
       if (!answer.ok) failures.set(asked.commandId, stateAfter(answer.failure));

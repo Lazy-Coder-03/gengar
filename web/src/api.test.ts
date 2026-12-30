@@ -397,13 +397,25 @@ test.each(['allow', 'deny'] as const)('a decision that is refused: %s', async (d
 
 test('explaining gives the text', async () => {
   answerWith(200, { explanation: 'Deletes old.txt.' });
-  expect(await createApi().explainCommand('5')).toEqual({ ok: true, value: 'Deletes old.txt.' });
+  expect(await createApi().explainCommand('5', true)).toEqual({
+    ok: true,
+    value: 'Deletes old.txt.',
+  });
   const { address, options, headers } = sentRequest();
   expect(address).toBe('/api/commands/5/explanation');
   expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin' });
   expect(options?.body).toBeUndefined();
   expect(Object.fromEntries(headers)).toEqual({ 'x-requested-with': 'XMLHttpRequest' });
 });
+
+test.each(['explainCommand', 'explainToolCall'] as const)(
+  '%s pays for no second try by itself',
+  async (name) => {
+    answerWith(200, { explanation: 'Deletes old.txt.' });
+    await createApi()[name]('5');
+    expect(sentRequest().options?.body).toBe('{"skipIfFailed":true}');
+  },
+);
 
 test('one whole step is read', async () => {
   const step: WholeToolCall = {
@@ -424,7 +436,10 @@ test('one whole step is read', async () => {
 
 test('the command of a step is explained', async () => {
   answerWith(200, { explanation: 'Deletes old.txt.' });
-  expect(await createApi().explainToolCall('4')).toEqual({ ok: true, value: 'Deletes old.txt.' });
+  expect(await createApi().explainToolCall('4', true)).toEqual({
+    ok: true,
+    value: 'Deletes old.txt.',
+  });
   const { address, options, headers } = sentRequest();
   expect(address).toBe('/api/tool-calls/4/explanation');
   expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin' });
