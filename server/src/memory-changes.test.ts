@@ -756,12 +756,15 @@ databaseTest.each(['deleted', 'kept'])(
 /** Deletes the chat as a page does that shows the new list each time it changed. */
 async function deleteUntilGone(chatId: string, shown: string[]): Promise<void> {
   let deletedIds = shown;
+  let pinnedMemoryIds: string[] = [];
   for (;;) {
     try {
-      return await store.deleteChat(chatId, confirm(deletedIds));
+      return await store.deleteChat(chatId, { ...confirm(deletedIds), pinnedMemoryIds });
     } catch (error) {
       if (!(error instanceof ChatMemoriesChangedError)) throw error;
-      deletedIds = error.memories.deleted.map(({ id }) => id);
+      const { deleted } = error.memories;
+      deletedIds = deleted.map(({ id }) => id);
+      pinnedMemoryIds = deleted.filter(({ isPinned }) => isPinned).map(({ id }) => id);
     }
   }
 }
