@@ -257,7 +257,7 @@ The page is a chat with a list of all chats: a column from 900 px, a drawer belo
 - Under Archived, the foot of the list has Always allowed commands. It shows in the place of the list what [runs without asking](#always-allow) in every chat that has read no code, newest first: each command, cut after 3 lines until Show the whole command is pressed, the day it was added, or the time of today, and Remove. Remove asks nothing. The commands are read each time the view opens, after an Always allow on a card, and when the page is looked at again. When they cannot be read, the page says so and shows none. After a removal whose answer did not come, it says that the command may already be removed, and reads them once more.
 - The bare address leads to the chat last open in that browser. After New chat it stays the new chat.
 - The [memories](#all-memories-and-one-memory) have addresses of their own: `/memories` for all of them, `/memories/map` and `/memories/list` for one of the two views, and `/memories/<id>` for one memory. The chat stays open behind such an address, with its half-written message, its chosen files and its running reply.
-- `/memories/<id>` shows one memory: its text, its strength, its kind, its topics, the day it was saved and when it was last used. That day is named Learned, or Changed for a version that replaced another, or Saved when the part of the history that is read does not tell which. Ends shows only for a plan or a project that has a last day. An older version leads to the newer one, or says that it was deleted. No link of the page leads there yet.
+- `/memories/<id>` shows one memory: its text, its strength, its kind, its topics, the day it was saved and when it was last used. That day is named Learned, or Changed for a version that replaced another, or Saved when the part of the history that is read does not tell which. A memory that the owner corrected keeps the day it had. Ends shows only for a plan or a project that has a last day. An older version leads to the newer one, or says that it was deleted. No link of the page leads there yet.
 - Under that stand the chats the memory came from, each named once as a link with its newest day, and marked archived when it is. A memory without a chat says either that its chat was deleted or that it was saved before Gengar kept the chat of each memory. Then comes its history, newest first, at most 200 entries: what happened on which day, with the text before each change.
 - When the login has ended, the page reloads once to log in again. If the login is still refused, it says so beside a button that reloads.
 
@@ -315,6 +315,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `DELETE /api/memories/:id` | takes `{ olderVersions }`; 204 once the memory is [deleted](#deleting-a-memory) with its history |
 | `POST /api/memories/search` | takes `{ query }`; 200 `{ memories }`, at most 20 [current memories](#all-memories-and-one-memory) that are closest to the query, the best first |
 | `POST /api/memories/:id/undo` | takes `{ saveId }`; 204 once that save of the memory is [taken back](#memories) |
+| `PUT /api/memories/:id/text` | takes `{ text }`; 200 `{ id }` of the new version once the memory is [corrected](#correcting-a-memory) |
 | `PUT /api/memories/:id/pin` | takes `{ isPinned }`; 204 once the memory is [pinned or not](#memories) |
 | `GET /api/memories/pin-suggestions` | 200 `{ pinSuggestions }`, the [memories](#memories) that the agent suggests to pin, the oldest suggestion first |
 
@@ -423,7 +424,7 @@ The agent's own files of the chat are removed as well, from the folder in `GENGA
 
 #### The memories of a deleted chat
 
-A memory that came up in this chat alone goes with it, unless it is kept. A kept memory stays without its source chat. Three kinds of memories stay whatever is decided: one that also came up in another chat, with that chat as its source, one that was kept when an earlier chat was deleted, and one that came from a lasting fact. An older version of the last two kinds is in `deleted` all the same when what replaced it is there or no longer exists. A memory that only another chat holds stays too, when one of this chat replaced it: it stays an older version, also when the newer one goes.
+A memory that came up in this chat alone goes with it, unless it is kept. A kept memory stays without its source chat. Three kinds of memories stay whatever is decided: one that also came up in another chat, with that chat as its source, one that was kept when an earlier chat was deleted, and one that came from a lasting fact. The last two stay also after the owner [corrected](#correcting-a-memory) them. An older version of the last two kinds is in `deleted` all the same when what replaced it is there or no longer exists. A memory that only another chat holds stays too, when one of this chat replaced it: it stays an older version, also when the newer one goes.
 
 The lasting facts were a list that every new session was told. The migration `0016_facts_become_memories.sql` made each of them a memory of the kind `preference`, with the same text and date and without a source, and removed the list. Facts with exactly the same text became one memory, with the date of the oldest.
 
@@ -440,8 +441,8 @@ Each memory is `{ id, text, kind, isPinned, isReplaced, createdAt }`, where `kin
 | `reason` | When |
 |---|---|
 | `It also came up in another chat.` | this chat and another one hold it |
-| `You kept it when another chat was deleted.` | it was in `keptMemoryIds` of an earlier delete, or stayed with one that was |
-| `It was one of your lasting facts.` | it came from a lasting fact |
+| `You kept it when another chat was deleted.` | it, or a version that it corrects, was in `keptMemoryIds` of an earlier delete, or stayed with one that was |
+| `It was one of your lasting facts.` | it came from a lasting fact, or corrects one that did |
 | `An older version from another chat. It stays in the history.` | only another chat holds it, and a memory of this chat replaced it |
 
 `isReplaced` is true for an older version, one that a newer memory has replaced. Most older versions are not listed: they go with a deleted memory and stay with a kept one. One in `deleted` is there because the owner decides on it by itself: it did not come from this chat alone, or what replaced it is not in the list. It can be deleted while the newer one is kept, and the other way round. One in `staying` is an older version that stays, named when nothing that replaced it is in `staying`.
@@ -559,7 +560,7 @@ A record stays when its memory is deleted. The [delete](#deleting) of a chat rem
 
 | Field | Holds |
 |---|---|
-| `id`, `text`, `kind`, `createdAt` | the id, the text, one of the five [kinds](#memory) and when this version was saved |
+| `id`, `text`, `kind`, `createdAt` | the id, the text, one of the five [kinds](#memory) and when this version was saved. A version that the owner [corrected](#correcting-a-memory) has the time of the one before it |
 | `topics` | its subjects, up to 5 |
 | `isPinned` | whether it is pinned |
 | `strength` | from 0 to 1, worked out at the read from its use, its age and its kind. A pinned memory has 1, and one whose end day cannot be read has 0 |
@@ -588,7 +589,7 @@ A record stays when its memory is deleted. The [delete](#deleting) of a chat rem
 |---|---|
 | `learned` | saved, in place of nothing |
 | `changed_in_chat` | saved in place of one or more others, or known already and put in their place |
-| `corrected` | corrected by the owner. No route does this yet |
+| `corrected` | [corrected](#correcting-a-memory) by the owner |
 | `came_up_again` | said again in another message |
 | `pinned`, `unpinned` | pinned, or its pin taken off |
 | `pin_suggested` | saved with a suggestion to pin it |
@@ -733,6 +734,51 @@ curl -X DELETE -H 'Origin: http://localhost' -H 'Content-Type: application/json'
 | 400 | `A delete must be { olderVersions }: the number of older versions that the memory had when it was read` |
 | 404 | `Not deleted: this memory does not exist.` |
 | 409 | `Not deleted: this memory was changed since it was read.` |
+
+#### Correcting a memory
+
+`PUT /api/memories/<id>/text` with `{ "text": "Drinks tea with lemon" }` puts a new version with this text in the place of a current memory. It answers 200 with the id of the new version, `{ "id": "15" }`. The new version keeps the kind, the topics, the search words, the end day, the pin or the suggestion of one, the links, the source chats, the time it was saved, its uses and the time of the last one, so it is as strong as before. The old version stays in its history, where the correction is an entry `corrected`.
+
+The messages that the corrected version came from give [no further memory](#memory), so the old text does not come back from them. A newer message can still replace the corrected memory. A session that holds the old version is told with its next message that it is no longer valid, and is given the new one. The correction is stored before the server asks the [meaning model](#memory), and the answer to the request waits up to 3,500 ms for the model. The new version is found by its words from the moment it is stored, and by its meaning once the model has answered.
+
+The rules of a [save](#memory) hold: 1 to 300 characters, fewer in some scripts, and no secret, also not together with the topics and the search words. A line break becomes a blank. A text that is too long is refused and never cut. No refusal repeats the text that was sent. A 409 says in `refused` which case it is:
+
+| `refused` | When |
+|---|---|
+| `text` | the text cannot be a memory, or the memory has it already |
+| `secret` | the text holds a secret, alone or together with the topics and the search words |
+| `same_text` | another current memory has this text |
+| `changed` | the id is no longer the current version. `current` then holds the current one as `{ id, text }`, or null when that one is gone |
+
+```
+{
+  "error": "Not saved: this memory was changed since it was read.",
+  "refused": "changed",
+  "current": { "id": "15", "text": "Drinks tea with lemon" }
+}
+```
+
+A correction is stored once: the same request again gets 409 with `changed`. After an answer that did not come, a client reads the memory. The correction is stored when the memory is now an older version, and the history has a `corrected` entry with its text in `before` that was not there when the client read the memory before the request. An older entry does not count, since the same words may have been corrected before. A correction from another tab looks the same.
+
+```
+curl -X PUT -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"text":"Drinks tea with lemon"}' http://127.0.0.1:4310/api/memories/12/text
+```
+
+| Code | `error` |
+|---|---|
+| 400 | `An id must be a number of 1 to 18 digits` |
+| 400 | `A correction must be { text }: the new text of the memory` |
+| 404 | `Not saved: this memory does not exist.` |
+| 409 | `Not saved: it holds nothing to read.` |
+| 409 | `Not saved: it is longer than 300 characters. Shorten it.` |
+| 409 | `Not saved: it is too long for the notes. Shorten it: in a script such as Bengali or Devanagari about 160 characters fit.` |
+| 409 | `Not saved: it holds the name of the tag around the notes, memory-notes.` |
+| 409 | `Not saved: this memory already says this.` |
+| 409 | `Not saved: the text holds a password, and secrets are never kept as a memory.`, with the kind of secret that was found |
+| 409 | `Not saved: the text together with the topics or search words of this memory reads as a secret, and secrets are never kept as a memory. Leave the number or code out of the text.` |
+| 409 | `Not saved: another memory already says this.` |
+| 409 | `Not saved: this memory was changed since it was read.` |
 
 ### Compacting
 
@@ -1003,7 +1049,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories) or save to undo does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, or [deleting a memory](#deleting-a-memory) that was changed since it was read |
+| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, or correcting one to a text that is refused |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, or files that are too large [together](#sending) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |

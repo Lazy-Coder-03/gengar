@@ -147,7 +147,7 @@ async function wouldReplaceAgain(
 }
 
 /** Never cut off, because the end of a text can turn what it says. */
-function cleanWholeText(text: string): string | Refusal {
+export function cleanWholeText(text: string): string | Refusal {
   const whole = cleanMemoryText(text, { characters: Number.POSITIVE_INFINITY });
   if (typeof whole !== 'string') return whole;
   if (whole.length > TEXT_CHARACTERS) {
@@ -167,7 +167,7 @@ function cleanSearchWords(searchWords: string): string {
   return typeof cleaned === 'string' ? cleaned : '';
 }
 
-function secretRefusal(text: string, others: string[]): Refusal | undefined {
+export function secretRefusal(text: string, others: string[]): Refusal | undefined {
   for (const member of [text, ...others]) {
     const kind = secretIn(member);
     if (kind) return { refused: 'secret', sentence: secretSentence(kind) };

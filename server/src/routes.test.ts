@@ -9,7 +9,7 @@ import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
 import type { Memories, Memory, Refusal } from './memory.ts';
 import { MATCH_LIMITS } from './memory-match-limits.ts';
-import type { DeleteRefusal, OwnerChanges } from './memory-owner.ts';
+import type { CorrectionRefusal, DeleteRefusal, OwnerChanges } from './memory-owner.ts';
 import { createMemoryReads, type MemoryReads, type OneMemory } from './memory-reads.ts';
 import { createMemorySearch } from './memory-search.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
@@ -2775,8 +2775,11 @@ databaseTest('a search logs no word', async () => {
   expect(logged[1]).not.toContain('fern');
 });
 
-function createFakeChanges(refusal?: DeleteRefusal) {
-  return { delete: vi.fn<OwnerChanges['delete']>(async () => refusal) };
+function createFakeChanges(refusal?: DeleteRefusal, correction?: CorrectionRefusal) {
+  return {
+    delete: vi.fn<OwnerChanges['delete']>(async () => refusal),
+    correct: vi.fn<OwnerChanges['correct']>(async () => correction ?? { id: '12' }),
+  };
 }
 
 test('DELETE /api/memories/:id deletes a memory or says why not', async () => {
@@ -2835,6 +2838,66 @@ test('DELETE /api/memories/:id needs the number of older versions', async () => 
   expect(changes.delete).not.toHaveBeenCalled();
 });
 
+test('PUT /api/memories/:id/text corrects a memory or says why not', async () => {
+  const changes = createFakeChanges();
+  const app = openMemoryRoutes(undefined, undefined, undefined, changes);
+  const corrected = await change(app, 'PUT', '/api/memories/007/text', { text: 'Likes nuts' });
+  expect(corrected.statusCode).toBe(200);
+  expect(corrected.headers['cache-control']).toBe('no-store');
+  expect(corrected.json()).toEqual({ id: '12' });
+  expect(changes.correct.mock.calls).toEqual([['7', 'Likes nuts', expect.any(Date)]]);
+
+  const sentence = 'Something is wrong with it';
+  const current = { id: '9', text: 'Dislikes nuts' };
+  const refusals: [CorrectionRefusal, number, unknown][] = [
+    [{ refused: 'unknown_memory', sentence }, 404, { error: sentence }],
+    [{ refused: 'text', sentence }, 409, { error: sentence, refused: 'text' }],
+    [{ refused: 'secret', sentence }, 409, { error: sentence, refused: 'secret' }],
+    [{ refused: 'same_text', sentence }, 409, { error: sentence, refused: 'same_text' }],
+    [
+      { refused: 'changed', sentence, current },
+      409,
+      { error: sentence, refused: 'changed', current },
+    ],
+    [
+      { refused: 'changed', sentence, current: null },
+      409,
+      { error: sentence, refused: 'changed', current: null },
+    ],
+  ];
+  for (const [refusal, status, body] of refusals) {
+    const refusing = createFakeChanges(undefined, refusal);
+    const refusingApp = openMemoryRoutes(undefined, undefined, undefined, refusing);
+    const refused = await change(refusingApp, 'PUT', '/api/memories/7/text', { text: 'x' });
+    expect(refused.statusCode).toBe(status);
+    expect(refused.headers['cache-control']).toBe('no-store');
+    expect(refused.json()).toEqual(body);
+  }
+});
+
+test('PUT /api/memories/:id/text needs a text', async () => {
+  const changes = createFakeChanges();
+  const app = openMemoryRoutes(undefined, undefined, undefined, changes);
+  for (const wrong of [
+    undefined,
+    {},
+    { text: 7 },
+    { text: null },
+    { text: ['x'] },
+    { text: 'x', kind: 'plan' },
+  ]) {
+    const answer = await change(app, 'PUT', '/api/memories/7/text', wrong);
+    expect(answer.statusCode).toBe(400);
+    expect(answer.json()).toEqual({
+      error: 'A correction must be { text }: the new text of the memory',
+    });
+  }
+  const malformed = await change(app, 'PUT', '/api/memories/7a/text', { text: 'x' });
+  expect(malformed.statusCode).toBe(400);
+  expect(malformed.json()).toEqual({ error: 'An id must be a number of 1 to 18 digits' });
+  expect(changes.correct).not.toHaveBeenCalled();
+});
+
 databaseTest('a read of the memories that takes too long is a 503 without their text', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const text = 'Hides the key under the fern';
@@ -2863,6 +2926,7 @@ const memoryRequests = [
   { method: 'GET', url: '/api/memories/7' },
   { method: 'POST', url: '/api/memories/search', payload: { query: 'nuts' } },
   { method: 'DELETE', url: '/api/memories/7', payload: { olderVersions: 0 } },
+  { method: 'PUT', url: '/api/memories/7/text', payload: { text: 'Likes nuts' } },
 ] as const;
 
 test('without the memories their routes do not exist', async () => {
@@ -2905,6 +2969,7 @@ test('only the logged-in page reaches the memories', async () => {
   expect(reads.one).not.toHaveBeenCalled();
   expect(reads.search).not.toHaveBeenCalled();
   expect(changes.delete).not.toHaveBeenCalled();
+  expect(changes.correct).not.toHaveBeenCalled();
   const listed = await app.inject({ url: '/api/memories/pin-suggestions', headers: valid });
   expect(listed.statusCode).toBe(200);
 });
