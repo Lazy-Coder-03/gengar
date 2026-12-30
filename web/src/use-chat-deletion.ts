@@ -226,6 +226,7 @@ function decisionOf({ lists, keptIds }: ReadMemories): MemoryDecision {
   return {
     deletedMemoryIds: listedIds.filter((id) => !keptIds.has(id)),
     keptMemoryIds: listedIds.filter((id) => keptIds.has(id)),
+    pinnedMemoryIds: lists.deleted.filter(({ isPinned }) => isPinned).map(({ id }) => id),
   };
 }
 
@@ -247,11 +248,18 @@ function withChangedList(asked: Question, before: ReadMemories, lists: object): 
   const keptIds = new Set(listedIds.filter((id) => before.keptIds.has(id)));
   const newIds = new Set(listedIds.filter((id) => !idsBefore.has(id)));
   const stayingIds = new Set(lists.staying.map(({ id }) => id));
+  const pinnedBefore = new Set(
+    before.lists.deleted.filter((one) => one.isPinned).map(({ id }) => id),
+  );
+  const isPinNew = lists.deleted.some(
+    ({ id, isPinned }) =>
+      isPinned && idsBefore.has(id) && !pinnedBefore.has(id) && !keptIds.has(id),
+  );
   const isKeptOneGone = [...before.keptIds].some((id) => !keptIds.has(id) && !stayingIds.has(id));
   return {
     ...unanswered,
     phase: 'failed',
-    failureSentence: sentenceForChangedList(lists, isKeptOneGone),
+    failureSentence: sentenceForChangedList(lists, isPinNew, isKeptOneGone),
     failureNumber: isEmpty(lists)
       ? undefined
       : `${wordsOfNumber(listedIds.length - keptIds.size, keptIds.size)}.`,
@@ -260,9 +268,14 @@ function withChangedList(asked: Question, before: ReadMemories, lists: object): 
   };
 }
 
-function sentenceForChangedList(lists: ChatMemoryLists, isKeptOneGone: boolean): string {
+function sentenceForChangedList(
+  lists: ChatMemoryLists,
+  isPinNew: boolean,
+  isKeptOneGone: boolean,
+): string {
   if (isEmpty(lists)) return `${LIST_CHANGED} None is left to delete. Press Delete again.`;
-  const sentence = `${LIST_CHANGED} Look at the list, then press Delete again.`;
+  const pin = isPinNew ? ' A memory that would go is pinned now.' : '';
+  const sentence = `${LIST_CHANGED}${pin} Look at the list, then press Delete again.`;
   if (!isKeptOneGone) return sentence;
   return `${sentence} A memory you kept is no longer listed. It may go with the one that replaced it.`;
 }

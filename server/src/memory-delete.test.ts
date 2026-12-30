@@ -346,6 +346,31 @@ databaseTest('a delete that is not confirmed exactly changes nothing', async () 
   expect(await memoryIds()).toEqual([first, staying, foreign]);
 });
 
+databaseTest(
+  'a pin that the owner was not shown refuses the delete of that memory only',
+  async () => {
+    const here = await sayAndEnd();
+    const pinned = await memoryFrom([here]);
+    const other = await memoryFrom([here]);
+    await pool.query('update memories set is_pinned = true where id = $1', [pinned]);
+    const before = await readEverything();
+    for (const confirmed of [
+      confirm([pinned, other]),
+      { ...confirm([pinned], [other]), pinnedMemoryIds: [other] },
+    ]) {
+      const deleting = store.deleteChat(here.chatId, confirmed);
+      await expect(deleting).rejects.toBeInstanceOf(ChatMemoriesChangedError);
+      expect(await readEverything()).toEqual(before);
+    }
+    // A kept memory loses nothing, and one that is no longer pinned is as good as shown.
+    await store.deleteChat(here.chatId, {
+      ...confirm([other], [pinned]),
+      pinnedMemoryIds: [other],
+    });
+    expect(await memoryIds()).toEqual([pinned]);
+  },
+);
+
 databaseTest('a list that changed after it was shown is not confirmed', async () => {
   const here = await sayAndEnd();
   const elsewhere = await sayAndEnd();

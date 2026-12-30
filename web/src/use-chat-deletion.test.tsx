@@ -20,7 +20,11 @@ function refused(status: number, sentence: string): Answer<never> {
 
 const NOTE = 'Older versions of a memory are not listed. They are deleted with it.';
 const NONE: ChatMemoryLists = { deleted: [], staying: [], olderVersionsNote: NOTE };
-const NOTHING_TO_DECIDE: MemoryDecision = { deletedMemoryIds: [], keptMemoryIds: [] };
+const NOTHING_TO_DECIDE: MemoryDecision = {
+  deletedMemoryIds: [],
+  keptMemoryIds: [],
+  pinnedMemoryIds: [],
+};
 
 const createdAt = '2026-12-20T10:00:00.000Z';
 
@@ -407,7 +411,7 @@ test('the decision names each memory once', async () => {
   for (const id of ['2', '4', '3', '4']) toggle(id);
   confirm();
   expect(deleteChat.mock.calls).toEqual([
-    ['7', { deletedMemoryIds: ['1', '4'], keptMemoryIds: ['2', '3'] }],
+    ['7', { deletedMemoryIds: ['1', '4'], keptMemoryIds: ['2', '3'], pinnedMemoryIds: [] }],
   ]);
 });
 
@@ -418,7 +422,7 @@ test('everything kept: the chat goes alone', async () => {
   toggle('2');
   confirm();
   expect(deleteChat.mock.calls).toEqual([
-    ['7', { deletedMemoryIds: [], keptMemoryIds: ['1', '2'] }],
+    ['7', { deletedMemoryIds: [], keptMemoryIds: ['1', '2'], pinnedMemoryIds: [] }],
   ]);
   await answer(0, done);
   expect(onDeleted.mock.calls).toEqual([['7', 2]]);
@@ -451,7 +455,7 @@ test.each([
   expect(result.current.failureSentence).toContain(words);
   expect(result.current.failureNumber).toBeUndefined();
   confirm();
-  const decision = { deletedMemoryIds: ['1'], keptMemoryIds: ['2'] };
+  const decision = { deletedMemoryIds: ['1'], keptMemoryIds: ['2'], pinnedMemoryIds: [] };
   expect(deleteChat.mock.calls).toEqual([
     ['7', decision],
     ['7', decision],
@@ -496,8 +500,42 @@ test('a changed list', async () => {
   confirm();
   expect(deletion.deleteChat.mock.lastCall).toEqual([
     '7',
-    { deletedMemoryIds: ['5', '1'], keptMemoryIds: ['2'] },
+    { deletedMemoryIds: ['5', '1'], keptMemoryIds: ['2'], pinnedMemoryIds: [] },
   ]);
+});
+
+test('a memory pinned while the question is open is told, and sent as shown', async () => {
+  const { ask, confirm, answer, deleteChat, result } = setUp(listsOf(['1', '2']));
+  await ask('7');
+  confirm();
+  const lists = listsOf(['1', '2']);
+  const pinned = { ...lists, deleted: [{ ...memory('2'), isPinned: true }, memory('1')] };
+  await answer(0, changedTo(pinned));
+  expect(result.current.failureSentence).toBe(
+    'Not deleted: the memories of this chat have changed. A memory that would go is pinned now. Look at the list, then press Delete again.',
+  );
+  expect(result.current.askedMemories?.newIds).toEqual(new Set());
+  act(() => vi.advanceTimersByTime(400));
+  confirm();
+  expect(deleteChat.mock.lastCall?.[1]).toEqual({
+    deletedMemoryIds: ['2', '1'],
+    keptMemoryIds: [],
+    pinnedMemoryIds: ['2'],
+  });
+});
+
+test('a pin on a kept memory, or one seen before, is not told', async () => {
+  const lists = listsOf(['1', '2', '3']);
+  const seen = { ...memory('2'), isPinned: true };
+  const { ask, toggle, confirm, answer, result } = setUp({
+    ...lists,
+    deleted: [memory('1'), seen, memory('3')],
+  });
+  await ask('7');
+  toggle('1');
+  confirm();
+  await answer(0, changedTo({ ...lists, deleted: [{ ...memory('1'), isPinned: true }, seen] }));
+  expect(result.current.failureSentence).toBe(CHANGED);
 });
 
 test('a list changed twice', async () => {
@@ -520,6 +558,7 @@ test('a list changed twice', async () => {
   expect(deleteChat.mock.lastCall?.[1]).toEqual({
     deletedMemoryIds: ['2', '3'],
     keptMemoryIds: ['1'],
+    pinnedMemoryIds: [],
   });
 });
 
