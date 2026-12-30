@@ -18,6 +18,7 @@ import { formattedDate } from './formatted-date.ts';
 import type { Act, Move } from './loaded-chats.ts';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import type { ChatSummary } from './types.ts';
+import { useNewDay } from './use-new-day.ts';
 
 /** The time of today, else the day, with the year when it is another one. */
 export function shownDate(createdAt: string): string {
@@ -519,6 +520,7 @@ export type RowsProps = Pick<
 };
 
 export function Rows({ chats, openChatId, menuOpener, rowMenus, ...props }: RowsProps) {
+  useNewDay();
   const rowsMovedAtRef = useRef(Number.NEGATIVE_INFINITY);
   const { leaving, removeRow } = useLeavingRows(chats, rowMenus.moves);
   // The last row closes too before the sentence takes the place of the rows.

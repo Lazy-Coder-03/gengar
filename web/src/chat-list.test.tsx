@@ -143,6 +143,22 @@ test('the same day of another month is not today', () => {
   expect(dateOf(/shed/)).toBe(formatted(lastMonth, { day: 'numeric', month: 'short' }));
 });
 
+test('at midnight the time of a chat becomes its day, every night', () => {
+  const late = chat('5', 'Close the shed', new Date(2026, 11, 26, 9, 0));
+  const { rerender } = render(list({ chats: [garden] }));
+  const time = formatted(garden, { hour: 'numeric', minute: '2-digit' });
+  act(() => vi.advanceTimersByTime(6 * 3_600_000 - 1));
+  expect(dateOf(/garden/)).toBe(time);
+  act(() => vi.advanceTimersByTime(1));
+  expect(dateOf(/garden/)).toBe(formatted(garden, { day: 'numeric', month: 'short' }));
+
+  act(() => vi.advanceTimersByTime(24 * 3_600_000));
+  rerender(list({ chats: [late] }));
+  expect(dateOf(/shed/)).toBe(formatted(late, { hour: 'numeric', minute: '2-digit' }));
+  act(() => vi.advanceTimersByTime(24 * 3_600_000));
+  expect(dateOf(/shed/)).toBe(formatted(late, { day: 'numeric', month: 'short' }));
+});
+
 test('each date keeps the moment it stands for', () => {
   render(list());
   const time = screen.getByRole('link', { name: /garden/ }).querySelector('time');
@@ -203,7 +219,8 @@ test('loading shows nothing for 300 ms and then five skeleton rows', () => {
 test('the wait for the skeleton rows ends with the loading', () => {
   const { rerender } = render(list({ status: 'loading', chats: [] }));
   rerender(list());
-  expect(vi.getTimerCount()).toBe(0);
+  // The one that waits for midnight.
+  expect(vi.getTimerCount()).toBe(1);
 });
 
 test('a loaded list without chats says so', () => {
