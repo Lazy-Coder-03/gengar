@@ -381,6 +381,16 @@ test('Escape is left to the browser while the groups stand', async () => {
   expect(fireEvent.keyDown(field(), { key: 'Escape' })).toBe(true);
 });
 
+test('an Escape that ends a word of an input method leaves the search alone', async () => {
+  await show();
+  api.searchMemories.mockResolvedValueOnce(found('2'));
+  await searchFor('tea');
+  expect(fireEvent.keyDown(field(), { key: 'Escape', isComposing: true })).toBe(true);
+  await settle();
+  expect(field().value).toBe('tea');
+  expect(shownIds()).toEqual(['2']);
+});
+
 describe('a chat deleted beside the list', () => {
   async function deleteChat() {
     act(() => forgetMemories(visits));
