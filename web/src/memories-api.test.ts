@@ -19,7 +19,7 @@ function answerWith(status: number, body: unknown) {
   fetchFake.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
 }
 
-const { readMemories, readMemory, searchMemories } = createMemoriesApi();
+const { readMemories, readMemory, searchMemories, setMemoryPinned } = createMemoriesApi();
 const older = oneMemory('7', {
   state: 'older',
   newerId: '9',
@@ -57,6 +57,19 @@ test.each([{ memories: [{ ...memoryRow('7'), strength: 'high' }] }, {}, null])(
   async (body) => {
     answerWith(200, body);
     expect(await searchMemories('tea')).toMatchObject(notAsPromised);
+  },
+);
+
+test.each([true, false])(
+  'a pin is sent as %s, and only an empty answer says done',
+  async (isPinned) => {
+    fetchFake.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    expect(await setMemoryPinned('7', isPinned)).toEqual({ ok: true, value: undefined });
+    const [address, options] = fetchFake.mock.calls[0] ?? [];
+    expect(address).toBe('/api/memories/7/pin');
+    expect(options).toMatchObject({ method: 'PUT', body: `{"isPinned":${isPinned}}` });
+    answerWith(200, {});
+    expect(await setMemoryPinned('7', isPinned)).toMatchObject(notAsPromised);
   },
 );
 
@@ -114,6 +127,7 @@ test.each([
   ['the list', readMemories],
   ['one memory', () => readMemory('7')],
   ['a search', () => searchMemories('tea')],
+  ['a pin', () => setMemoryPinned('7', true)],
 ])('%s is waited for 20 s at most', async (_, read) => {
   fetchFake.mockImplementationOnce(
     (_address, options) =>

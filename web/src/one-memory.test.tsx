@@ -9,6 +9,7 @@ import {
   oneMemory,
 } from './memories-api-fake.ts';
 import type { OneMemory as Memory } from './memories-types.ts';
+import { createMemoryPins } from './memory-pin.tsx';
 import { OneMemory } from './one-memory.tsx';
 import type { Answer, ChatSummary } from './types.ts';
 
@@ -28,8 +29,10 @@ let props: Omit<ComponentProps<typeof OneMemory>, 'memoryId'>;
 beforeEach(() => {
   vi.useFakeTimers();
   api = createMemoriesApiFake();
+  const pins = createMemoryPins({ onRead: () => {}, onGone: () => {} });
   props = {
     api,
+    pinning: { pins, api: pins.watch(api), say: vi.fn(), takeBack: vi.fn() },
     chats,
     areChatsLoading: false,
     isReloading: false,
@@ -128,6 +131,17 @@ test.each([
   // Also when the history holds more than the entries that came.
   await show(oneMemory('7', { createdAt: NINTH, history, historyCount: 260 }));
   expect(facts()[3]).toEqual([name, wholeDay(NINTH)]);
+});
+
+test('its pin stands between its text and its facts', async () => {
+  await show(oneMemory('7', { text: 'Drinks tea' }));
+  const button = screen.getByRole('button', { name: 'Pin Drinks tea' });
+  const text = screen.getByRole('heading', { name: 'Drinks tea' });
+  const [firstFact] = screen.getAllByRole('term');
+  expect(text.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(button.compareDocumentPosition(firstFact as Element)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
 });
 
 test('the day of the first version stays Learned after a change', async () => {

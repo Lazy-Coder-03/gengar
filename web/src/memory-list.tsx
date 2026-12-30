@@ -1,8 +1,23 @@
-import { Fragment, type MouseEvent, memo, type RefObject, useState } from 'react';
+import {
+  Fragment,
+  type MouseEvent,
+  memo,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { shortDay } from './formatted-date.ts';
 import type { MemoryRow } from './memories-types.ts';
+import {
+  type Known,
+  MemoryPin,
+  type Pinning,
+  strengthOrPinRemoved,
+  useMemoryPin,
+} from './memory-pin.tsx';
 import { MemoryText } from './memory-text.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import { type StrengthWord, strengthWord } from './strength-words.ts';
@@ -16,6 +31,7 @@ export type MemoryRowsProps = {
   memories: MemoryRow[];
   onOpenMemory(memoryId: string): void;
   rowsMovedAtRef: RefObject<number>; // when rows, or something over them, last changed
+  pinning: Pinning;
   // Draws the days anew on another day where a sleep of the device holds back the timer of midnight.
   today: string;
 };
@@ -30,7 +46,7 @@ type MemoryListProps = MemoryRowsProps & {
  * for every piece of a reply that runs behind it.
  */
 export const MemoryList = memo(function MemoryList(props: MemoryListProps) {
-  const { memories, onOpenMemory, rowsMovedAtRef, onRowCount } = props;
+  const { memories, onOpenMemory, rowsMovedAtRef, pinning, onRowCount } = props;
   const [rowCount, setRowCount] = useState(props.firstRowCount ?? ROWS_AT_A_TIME);
   useNewDay();
   const strongestFirst = memories.toSorted(byStrengthThenNewest);
@@ -71,6 +87,7 @@ export const MemoryList = memo(function MemoryList(props: MemoryListProps) {
               memories={shownRows}
               onOpenMemory={onOpenMemory}
               rowsMovedAtRef={rowsMovedAtRef}
+              pinning={pinning}
               today={new Date().toDateString()}
             />
           </Fragment>
@@ -105,10 +122,22 @@ type RowProps = Omit<MemoryRowsProps, 'memories'> & {
   memory: MemoryRow;
 };
 
-/** Held by `memo`, so that more rows draw none of those that stand there. */
-const Row = memo(function Row({ memory, onOpenMemory, rowsMovedAtRef }: RowProps) {
+/** Held by `memo`, so that more rows, or the pin of one, draw none of those that stand there. */
+const Row = memo(function Row({ memory: read, onOpenMemory, rowsMovedAtRef, pinning }: RowProps) {
+  const pin = useMemoryPin(pinning.pins, read.id);
+  const memory = { ...read, ...pin.known };
+  const rowRef = useRef<HTMLLIElement>(null);
+  const heightRef = useRef<number>(undefined);
+
+  // The rows below move only with another height. No press on them is lost otherwise.
+  useLayoutEffect(() => {
+    const height = rowRef.current?.getBoundingClientRect().height;
+    if (heightRef.current !== undefined && height !== heightRef.current) pinning.pins.noteChange();
+    heightRef.current = height;
+  });
+
   function open(event: MouseEvent) {
-    if (isPressTooSoonAfter(rowsMovedAtRef.current)) {
+    if (pin.refusePressTooSoon() || isPressTooSoonAfter(rowsMovedAtRef.current)) {
       event.preventDefault();
       return;
     }
@@ -119,7 +148,7 @@ const Row = memo(function Row({ memory, onOpenMemory, rowsMovedAtRef }: RowProps
   }
 
   return (
-    <li>
+    <li ref={rowRef}>
       {/* The focus can come here while the Enter that brought it is still held. */}
       <a
         className="memory-list-link"
@@ -130,6 +159,13 @@ const Row = memo(function Row({ memory, onOpenMemory, rowsMovedAtRef }: RowProps
         <MemoryText text={memory.text} />
       </a>
       <Facts memory={memory} />
+      <MemoryPin
+        memory={memory}
+        pin={pin}
+        pinning={pinning}
+        className="memory-list-pin"
+        rowsMovedAtRef={rowsMovedAtRef}
+      />
     </li>
   );
 });
@@ -147,9 +183,9 @@ function wordOf({ strength, isPinned }: MemoryRow): StrengthWord {
   return strengthWord(strength, isPinned);
 }
 
-function Facts({ memory }: { memory: MemoryRow }) {
+function Facts({ memory }: { memory: Known }) {
   const { kind, createdAt, topics } = memory;
-  const word = wordOf(memory);
+  const word = strengthOrPinRemoved(memory);
   return (
     <p className="memory-list-facts">
       {word === 'Pinned' ? <strong>Pinned</strong> : word}, {kind},{' '}

@@ -1,11 +1,4 @@
-import {
-  type FormEvent,
-  type KeyboardEvent,
-  type RefObject,
-  useEffect,
-  useId,
-  useState,
-} from 'react';
+import { type FormEvent, type KeyboardEvent, type RefObject, useId } from 'react';
 import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { hasCoarsePointer } from './coarse-pointer.ts';
@@ -14,11 +7,11 @@ import type { MemoryRow } from './memories-types.ts';
 import { MemoryRows, type MemoryRowsProps } from './memory-list.tsx';
 import { MemoryText } from './memory-text.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
+import { useTakesLong } from './remembered-line.tsx';
 import { useNewDay } from './use-new-day.ts';
 import './memory-search.css';
 
 const LONGEST_SEARCH = 300;
-const BUSY_WORD_MILLISECONDS = 200;
 
 export type SearchProblem = 'failed' | 'login-ended';
 export type FoundMemories = { words: string; memories: MemoryRow[] };
@@ -92,20 +85,6 @@ export function MemorySearch(props: MemorySearchProps) {
   );
 }
 
-/** A quick answer passes without the busy word. */
-function useTakesLong(isUnderWay: boolean): boolean {
-  const [takesLong, setTakesLong] = useState(false);
-  useEffect(() => {
-    if (!isUnderWay) return;
-    const timer = setTimeout(() => setTakesLong(true), BUSY_WORD_MILLISECONDS);
-    return () => {
-      clearTimeout(timer);
-      setTakesLong(false);
-    };
-  }, [isUnderWay]);
-  return takesLong;
-}
-
 /** Not an alert, because the status line of the page says it. */
 function Problem({ problem }: { problem: SearchProblem }) {
   return (
@@ -134,7 +113,7 @@ export function searchOutcome(
   return length === 1 ? '1 memory found.' : `${length} memories, the closest first.`;
 }
 
-type ClosestMemoriesProps = Pick<MemoryRowsProps, 'onOpenMemory' | 'rowsMovedAtRef'> & {
+type ClosestMemoriesProps = Pick<MemoryRowsProps, 'onOpenMemory' | 'rowsMovedAtRef' | 'pinning'> & {
   found: FoundMemories;
   onClear(): void;
 };

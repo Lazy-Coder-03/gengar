@@ -114,6 +114,20 @@ for (const { width, textSize } of [
   });
 }
 
+test('a pin under way does not look as if it could be pressed', async ({ page }) => {
+  const memory = { ...memoryFrom('1'), state: 'current', newerId: null };
+  await page.route('**/api/memories/7', (route) => route.fulfill({ json: memory }));
+  await page.route('**/api/memories/7/pin', () => {});
+  await page.goto('/memories/7');
+  const pin = page.locator('.one-memory-acts button');
+  const fill = () => pin.evaluate((button) => getComputedStyle(button).backgroundColor);
+  const atRest = await fill();
+  await page.waitForTimeout(450);
+  await pin.click();
+  await expect(pin).toHaveText('Saving');
+  await expect.poll(fill).toBe(atRest);
+});
+
 test('a memory that is not there is gone, and its page leads to all memories', async ({ page }) => {
   await page.goto('/memories/999999999');
   await expect(page.getByText('This memory is gone.')).toBeVisible();

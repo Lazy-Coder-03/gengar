@@ -5,8 +5,14 @@ import { wholeDay } from './formatted-date.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import { isMemoryGone } from './memories-api.ts';
 import type { HistoryEntry, MemoriesApi, OneMemory as Memory } from './memories-types.ts';
+import {
+  type Known,
+  MemoryPin,
+  type Pinning,
+  strengthOrPinRemoved,
+  useMemoryPin,
+} from './memory-pin.tsx';
 import { MemoryText } from './memory-text.tsx';
-import { strengthWord } from './strength-words.ts';
 import type { ChatSummary } from './types.ts';
 import './one-memory.css';
 
@@ -116,10 +122,13 @@ function Fact({ name, children }: FactProps) {
   );
 }
 
-function Facts({ memory }: { memory: Memory }) {
+/** With what its pin has changed since the read. */
+type ShownMemory = Omit<Memory, 'strength'> & Known;
+
+function Facts({ memory }: { memory: ShownMemory }) {
   const { kind, topics, lastUsedAt, endsOn } = memory;
   const canEnd = kind === 'plan' || kind === 'project';
-  const word = strengthWord(memory.strength, memory.isPinned);
+  const word = strengthOrPinRemoved(memory);
   return (
     <dl className="one-memory-facts">
       <Fact name="Strength">{word === 'Pinned' ? 'Pinned, always strong' : word}</Fact>
@@ -133,7 +142,7 @@ function Facts({ memory }: { memory: Memory }) {
 }
 
 /** What the day of this version was. A version can replace another, which was learned before it. */
-function nameOfDay({ createdAt, history, historyCount }: Memory): string {
+function nameOfDay({ createdAt, history, historyCount }: ShownMemory): string {
   const madeAt = Date.parse(createdAt);
   const atThatTime = history.filter(({ at }) => Date.parse(at) === madeAt);
   if (atThatTime.some(({ what }) => what === 'changed_in_chat')) return 'Changed';
@@ -162,7 +171,7 @@ function lastDay(endsOn: string): string {
 }
 
 type SourcesProps = {
-  memory: Memory;
+  memory: ShownMemory;
   chats: ChatSummary[];
   areChatsLoading: boolean;
   onOpenChat(chatId: string): void;
@@ -251,6 +260,7 @@ type OneMemoryProps = StatusLineWords & {
   // Another memory gets a key of its own, so that nothing of this one is left.
   memoryId: string;
   api: MemoriesApi;
+  pinning: Pinning;
   // What its row in the list says, which stands there until the memory is read.
   knownText?: string;
   // As it was read at an earlier look at this page. It stands there until it is read again.
@@ -272,15 +282,16 @@ type OneMemoryProps = StatusLineWords & {
 
 /** One memory, whole: what is known of it, the chats it came from and its history. */
 export function OneMemory(props: OneMemoryProps) {
-  const { memoryId, isReloading, onShowNewer, takeLostFocus, say, takeBack } = props;
+  const { memoryId, pinning, isReloading, onShowNewer, takeLostFocus, say, takeBack } = props;
   const { read, retry } = useOneMemory(memoryId, props.api, props.onLoginEnded, props.knownMemory);
   const allRef = useRef<HTMLButtonElement>(null);
-  const memory = read.status === 'loaded' ? read.memory : undefined;
+  const pin = useMemoryPin(pinning.pins, memoryId);
+  const memory = read.status === 'loaded' ? { ...read.memory, ...pin.known } : undefined;
   const text = memory ? memory.text : props.knownText;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: each read is told of once
   useEffect(() => {
-    if (memory) props.onRead(memory);
+    if (read.status === 'loaded') props.onRead(read.memory);
     if (read.status === 'gone') props.onGone();
     takeLostFocus();
   }, [read]);
@@ -303,9 +314,14 @@ export function OneMemory(props: OneMemoryProps) {
     return <p role="alert">This memory is gone. It was deleted, or its save was undone.</p>;
   }
 
-  function whatIsKnownOf(memory: Memory) {
+  function whatIsKnownOf(memory: ShownMemory) {
     return (
       <>
+        {memory.state === 'current' && (
+          <div className="one-memory-acts">
+            <MemoryPin memory={memory} pin={pin} pinning={pinning} className="quiet-button" />
+          </div>
+        )}
         <Facts memory={memory} />
         <h2 className="one-memory-heading">Where it came from</h2>
         <Sources

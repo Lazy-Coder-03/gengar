@@ -31,8 +31,7 @@ function memoryRows(count: number) {
 }
 
 /** Answers for the server, so that no memory is written anywhere. */
-async function answerMemories(page: Page, count: number) {
-  const memories = memoryRows(count);
+async function answerMemories(page: Page, count: number, memories = memoryRows(count)) {
   await page.route('**/api/memories', (route) => route.fulfill({ json: { memories, count } }));
   const rest = {
     lastUsedAt: null,
@@ -48,6 +47,12 @@ async function answerMemories(page: Page, count: number) {
   await page.route(/\/api\/memories\/\d+$/, (route) => {
     const id = route.request().url().split('/').at(-1);
     return route.fulfill({ json: { ...memories.find((memory) => memory.id === id), ...rest } });
+  });
+  await page.route(/\/api\/memories\/\d+\/pin$/, (route) => {
+    const id = route.request().url().split('/').at(-2);
+    const memory = memories.find((one) => one.id === id);
+    if (memory) memory.isPinned = route.request().postDataJSON().isPinned;
+    return route.fulfill({ status: 204 });
   });
 }
 
@@ -90,7 +95,9 @@ function faults(page: Page) {
   return page.locator('.all-memories').evaluate((list) => {
     const found: string[] = [];
     const lineHeight = Number.parseFloat(getComputedStyle(list).lineHeight);
-    for (const part of list.querySelectorAll('h2, a, p, .memory-text, .memory-list-topic')) {
+    for (const part of list.querySelectorAll(
+      'h2, a, p, button, .memory-text, .memory-list-topic',
+    )) {
       const name = `${part.tagName} ${part.textContent?.slice(0, 20)}`;
       const { left, right } = part.getBoundingClientRect();
       if (left < 0 || right > innerWidth) found.push(`${name} leaves the window`);
@@ -114,6 +121,29 @@ function faults(page: Page) {
       const name = facts.textContent?.slice(0, 30);
       const day = facts.querySelector('.memory-list-day');
       if (day?.getClientRects().length !== 1) found.push(`${name} has a day on two lines`);
+    }
+    for (const pin of list.querySelectorAll('.memory-list-pin')) {
+      const name = pin.ariaLabel?.slice(0, 30);
+      const { left, top, width, height } = pin.getBoundingClientRect();
+      if (width < 44 || height < 44) found.push(`${name} is ${width} x ${height}`);
+      const row = pin.closest('li');
+      const rowBox = row?.getBoundingClientRect();
+      if (!rowBox || top < rowBox.top || top + height > rowBox.bottom) {
+        found.push(`${name} leaves its row`);
+      }
+      const facts = row?.querySelector('.memory-list-facts');
+      const words = [
+        row?.querySelector('.memory-list-link .memory-text'),
+        ...(facts?.children ?? []),
+      ];
+      for (const place of words.map((part) => part?.getBoundingClientRect())) {
+        // The room of its fill may reach over the start of a line.
+        const isBelow = place && place.top + 2 >= top + (height + lineHeight) / 2;
+        const isAbove = place && place.bottom - 2 <= top + (height - lineHeight) / 2;
+        if (place && place.right > left && !isBelow && !isAbove) {
+          found.push(`${name} lies over the words`);
+        }
+      }
     }
     const scroller = list.parentElement;
     if (scroller && scroller.scrollWidth > scroller.clientWidth) found.push('it scrolls sideways');
@@ -415,6 +445,20 @@ for (const [where, pastRow] of [
   });
 }
 
+test('a notice that comes does not cover a pin with the focus', async ({ page }) => {
+  await openList(page, 100);
+  const pin = page.locator('.memory-list-pin').nth(60);
+  await pin.focus();
+  await pin.evaluate((button) => {
+    const region = button.closest('.memories-page');
+    if (!region) throw new Error('There is no region');
+    region.scrollTop += button.getBoundingClientRect().top - region.getBoundingClientRect().top - 4;
+  });
+  await nextDrawnFrame(page);
+  await failLaterReads(page);
+  await expect.poll(async () => (await noticePlace(page)).covered).toBeLessThanOrEqual(0);
+});
+
 test('Show 100 more puts the focus on the first new row, in view', async ({ page }) => {
   await openList(page, 200);
   await page.getByRole('button', { name: 'Show 100 more' }).click();
@@ -475,12 +519,14 @@ for (const width of [390, 1440]) {
     await expect(page.locator('.memory-list-link').nth(100)).toBeFocused();
     await expectTabToKeepPlace('PageDown');
 
-    // From a row in view it is the browser's: the next row.
+    // From a row in view it is the browser's: the pin of the row, then the next row.
     const next = await page.evaluate(() => {
       const links = Array.from(document.querySelectorAll('.memory-list-link'));
       const { activeElement } = document;
       return activeElement ? links.indexOf(activeElement) + 1 : -1;
     });
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.memory-list-pin').nth(next - 1)).toBeFocused();
     await page.keyboard.press('Tab');
     const row = page.locator('.memory-list-link').nth(next);
     await expect(row).toBeFocused();
@@ -629,4 +675,165 @@ for (const { width, textSize, isOneLine } of [
     await expect(page.getByRole('button', { name: 'Clear' })).toBeVisible();
     expect(await faults(page)).toEqual([]);
   });
+}
+
+for (const { width, textSize } of [
+  { width: 390, textSize: '100%' },
+  { width: 320, textSize: '200%' },
+]) {
+  test(`a pin that fails at the foot says so in sight: ${width} px, ${textSize}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openList(page, 20);
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, textSize);
+    await page.route(/\/pin$/, (route) => route.fulfill({ status: 500, json: {} }));
+    const row = page.locator('.memory-list-rows > li').nth(8);
+    // The button is just whole in sight.
+    await row.locator('.memory-list-pin').evaluate((pin) => pin.scrollIntoView({ block: 'end' }));
+    await page.waitForTimeout(450);
+    const pressed = await scrollOf(page);
+    await row.locator('.memory-list-pin').click();
+    const notice = row.locator('.memory-pin-notice');
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    expect(await scrollOf(page)).toBeGreaterThan(pressed);
+
+    // The next failure stands in sight, and moves nothing.
+    const before = await scrollOf(page);
+    await page.waitForTimeout(450);
+    const isRead = page.waitForResponse(/\/api\/memories\/\d+$/);
+    await row.locator('.memory-list-pin').click();
+    await isRead;
+    await nextDrawnFrame(page);
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    expect(await scrollOf(page)).toBe(before);
+  });
+}
+
+test('six pins one after the other are all sent', async ({ page }) => {
+  // Each keeps its height as Strong becomes Pinned.
+  const short = { text: 'Waters the leeks', topics: [], strength: 0.7, isPinned: false };
+  const rows = memoryRows(6).map((memory) => ({ ...memory, ...short }));
+  await answerMemories(page, 6, rows);
+  await page.route(/\/pin$/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.fallback();
+  });
+  await page.goto('/memories/list');
+  const pins = page.locator('.memory-list-pin');
+  await expect(pins).toHaveCount(6);
+  for (let row = 0; row < 6; row += 1) {
+    await page.waitForTimeout(600);
+    await pins.nth(row).click();
+  }
+  await expect(page.locator('.memory-list-facts strong')).toHaveCount(6);
+});
+
+test('a pin that fails late leaves the list where the owner has scrolled to', async ({ page }) => {
+  await openList(page, 100);
+  let fail = () => {};
+  await page.route(/\/pin$/, (route) => {
+    fail = () => void route.fulfill({ status: 500, json: {} });
+  });
+  await page.waitForTimeout(450);
+  const row = page.locator('.memory-list-rows > li').nth(1);
+  await row.locator('.memory-list-pin').click();
+  await expect(row.getByText('Saving')).toBeVisible();
+  await regionOf(page).evaluate((region) => region.scrollTo(0, 3000));
+  const place = page.locator('.memory-list-link').nth(40);
+  const before = await place.boundingBox();
+  fail();
+  await expect(row.locator('.memory-pin-notice')).toBeAttached();
+  await nextDrawnFrame(page);
+  await nextDrawnFrame(page);
+  expect((await place.boundingBox())?.y).toBeCloseTo(before?.y ?? Number.NaN, 0);
+});
+
+for (const width of [320, 390, 1440]) {
+  test(`the lines of a row stay when its memory was deleted: ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openList(page, 20);
+    const row = page.locator('.memory-list-rows > li').nth(8);
+    await row.locator('.memory-list-pin').evaluate((pin) => pin.scrollIntoView({ block: 'end' }));
+    const widths = () =>
+      row.evaluate((item) =>
+        ['.memory-text', '.memory-list-facts'].map((part) => item.querySelector(part)?.clientWidth),
+      );
+    const before = await widths();
+    // The facts stand under the button, and have the whole row.
+    expect(before[1]).toBe(await row.evaluate(({ clientWidth }) => clientWidth));
+    const json = { error: 'This memory does not exist' };
+    await page.route(/\/api\/memories\/\d+(\/pin)?$/, (route) =>
+      route.fulfill({ status: 404, json }),
+    );
+    await page.waitForTimeout(450);
+    await row.locator('.memory-list-pin').click();
+    await expect(row.getByText('This memory was deleted meanwhile.')).toBeInViewport({ ratio: 1 });
+    await expect(row.getByRole('button')).toHaveCount(0);
+    expect(await widths()).toEqual(before);
+  });
+}
+
+for (const { width, isBeside } of [
+  { width: 320, isBeside: false },
+  { width: 360, isBeside: true },
+  { width: 375, isBeside: true },
+]) {
+  test(`the pin stands beside the words where both fit, else below: ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openList(page, 20);
+    expect(await faults(page)).toEqual([]);
+    // Its word is level with the first line of the text, or stands under all the words.
+    const areLevel = await page.locator('.memory-list-rows > li').evaluateAll((rows) =>
+      rows.map((row) => {
+        const text = row.querySelector('.memory-text')?.getBoundingClientRect();
+        const pin = row.querySelector('.memory-list-pin')?.getBoundingClientRect();
+        if (!text || !pin) throw new Error('A row has no text or no pin');
+        return Math.abs(text.top + 12 - (pin.top + pin.bottom) / 2) <= 1;
+      }),
+    );
+    expect(new Set(areLevel)).toEqual(new Set([isBeside]));
+    // Pin and Remove pin take the same room.
+    const widths = await page
+      .locator('.memory-list-pin')
+      .evaluateAll((pins) => pins.map((pin) => pin.clientWidth));
+    expect(new Set(widths).size).toBe(1);
+  });
+
+  for (const { how, pause, isRefused } of [
+    { how: 'quick', pause: 120, isRefused: false },
+    { how: 'slow', pause: 330, isRefused: false },
+    { how: 'refused', pause: 330, isRefused: true },
+  ]) {
+    test(`steady taps on a pin stay with its row: ${width} px, ${how}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await openList(page, 20);
+      const pressed: string[] = [];
+      page.on('request', (request) => {
+        if (request.url().endsWith('/pin')) pressed.push(request.url().split('/').at(-2) ?? '');
+      });
+      if (isRefused) await page.route(/\/pin$/, (route) => route.abort());
+      const rows = page.locator('.memory-list-rows > li');
+      // A pinned one with a short text, and one of three lines without a pin.
+      for (const index of [0, 5]) {
+        const row = rows.nth(index);
+        await row.scrollIntoViewIfNeeded();
+        const id = (await row.locator('a').getAttribute('href'))?.split('/').at(-1) ?? '';
+        const box = await row.locator('.memory-list-pin').boundingBox();
+        if (!box) throw new Error('The row has no pin');
+        await page.waitForTimeout(450);
+        pressed.length = 0;
+        for (let tap = 0; tap < 6; tap += 1) {
+          await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+          await page.waitForTimeout(pause);
+        }
+        expect(pressed).toEqual([id]);
+        await expect(page).toHaveURL('/memories/list');
+      }
+    });
+  }
 }

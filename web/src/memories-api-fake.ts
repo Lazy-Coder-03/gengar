@@ -4,6 +4,16 @@ import type { Answer } from './types.ts';
 
 export const loginEnded: Answer<never> = { ok: false, failure: { kind: 'login-ended' } };
 export const noConnection: Answer<never> = { ok: false, failure: { kind: 'no-connection' } };
+export const done: Answer<undefined> = { ok: true, value: undefined };
+/** What a pin gets for a memory that is not current any more. */
+export const pinRefused: Answer<never> = {
+  ok: false,
+  failure: {
+    kind: 'refused',
+    status: 404,
+    sentence: 'Not changed: this memory does not exist or was replaced.',
+  },
+};
 export const memoryMissing: Answer<never> = {
   ok: false,
   failure: { kind: 'refused', status: 404, sentence: 'This memory does not exist' },
@@ -54,5 +64,6 @@ export function createMemoriesApiFake() {
     readMemories: vi.fn<MemoriesApi['readMemories']>(async () => allMemories([])),
     searchMemories: vi.fn<MemoriesApi['searchMemories']>(async () => ({ ok: true, value: [] })),
     readMemory: vi.fn<MemoriesApi['readMemory']>(async () => memoryMissing),
+    setMemoryPinned: vi.fn<MemoriesApi['setMemoryPinned']>(async () => done),
   };
 }

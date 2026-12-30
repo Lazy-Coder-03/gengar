@@ -1,0 +1,27 @@
+/* As wide as its longest word from the start, so that nothing beside it shifts. */
+.memory-pin::after {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  white-space: pre;
+  visibility: hidden;
+  content: "Remove pin";
+}
+
+.memory-pin[data-busy] {
+  color: var(--color-text-muted);
+}
+
+.memory-pin[aria-disabled="true"] {
+  cursor: default;
+}
+
+/* Where the button of a deleted memory was. */
+.memory-pin-gone {
+  visibility: hidden;
+}
+
+/* The words of a failure start where the text does. */
+.memory-pin-notice .chat-list-failure {
+  padding-inline: 0;
+}

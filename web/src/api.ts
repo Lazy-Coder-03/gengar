@@ -110,7 +110,7 @@ function expectOk(text: string): undefined {
 }
 
 /** `ask` takes any 2xx for success, and these routes say done with an empty one. */
-function expectNoBody(text: string): undefined {
+export function expectNoBody(text: string): undefined {
   if (text !== '') throw new Error('The answer has a body');
 }
 
