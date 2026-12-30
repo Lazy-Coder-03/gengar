@@ -7304,12 +7304,15 @@ test.each(ACTS)(
     await server.sendMessage.answer(ok('5'));
     chat.type(`/${name}`);
     chat.onLostActDone.mockClear();
+    chat.onChatListChanged.mockClear();
     const later = [sent('4', 'Rice?'), reply('5', 'Fry it.', 'done')];
     await wait(3_000);
     await server.readChat.answer(ok([...talk, done, ...later]));
     expect(chat.now).toMatchObject({ text: `/${name}`, isActUnknown: false });
     expect(chat.now.announcement).not.toBe('Chat cleared');
     expect(chat.onLostActDone).not.toHaveBeenCalled();
+    // A compaction takes the chat out of the archive, which only the list shows.
+    expect(chat.onChatListChanged).toHaveBeenCalledTimes(name === 'compact' ? 1 : 0);
   },
 );
 
