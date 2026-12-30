@@ -15,3 +15,8 @@ export function formattedDate(date: Date, options: Intl.DateTimeFormatOptions): 
   }
   return formatter.format(date);
 }
+
+/** The day of a stored time, with its month in full and its year. */
+export function wholeDay(date: string): string {
+  return formattedDate(new Date(date), { day: 'numeric', month: 'long', year: 'numeric' });
+}

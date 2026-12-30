@@ -8,6 +8,7 @@ import { type Credit, createCredit } from './credit.ts';
 import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
 import type { Memories, Memory, Refusal } from './memory.ts';
+import type { DeleteRefusal, OwnerChanges } from './memory-owner.ts';
 import { createMemoryReads, type MemoryReads, type OneMemory } from './memory-reads.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
@@ -2539,6 +2540,7 @@ function openMemoryRoutes(
   memories?: Memories,
   app = buildApp({ mode: 'development' }),
   memoryReads?: MemoryReads,
+  ownerChanges?: OwnerChanges,
 ) {
   addChatRoutes(app, {
     store: {} as Store,
@@ -2549,6 +2551,7 @@ function openMemoryRoutes(
     whyAgentCannotSend: () => undefined,
     memories,
     memoryReads,
+    ownerChanges,
   });
   apps.push(app);
   return app;
@@ -2700,6 +2703,66 @@ test('GET /api/memories/:id gives one memory or says that there is none', async 
   expect((await app.inject('/api/memories/pin-suggestions')).statusCode).toBe(200);
 });
 
+function createFakeChanges(refusal?: DeleteRefusal) {
+  return { delete: vi.fn<OwnerChanges['delete']>(async () => refusal) };
+}
+
+test('DELETE /api/memories/:id deletes a memory or says why not', async () => {
+  const changes = createFakeChanges();
+  const app = openMemoryRoutes(undefined, undefined, undefined, changes);
+  const deleted = await change(app, 'DELETE', '/api/memories/007', { olderVersions: 2 });
+  expect(deleted.statusCode).toBe(204);
+  expect(deleted.body).toBe('');
+  expect(changes.delete.mock.calls).toEqual([['7', 2, expect.any(Date)]]);
+
+  const sentence = 'Something changed';
+  const current = { id: '9', text: 'Dislikes nuts', olderVersions: 1 };
+  for (const [refusal, status, body] of [
+    [{ refused: 'unknown_memory', sentence }, 404, { error: sentence }],
+    [
+      { refused: 'changed', sentence, current },
+      409,
+      { error: sentence, refused: 'changed', current },
+    ],
+    [
+      { refused: 'changed', sentence, current: null },
+      409,
+      { error: sentence, refused: 'changed', current: null },
+    ],
+  ] as [DeleteRefusal, number, unknown][]) {
+    const refusing = openMemoryRoutes(undefined, undefined, undefined, createFakeChanges(refusal));
+    const refused = await change(refusing, 'DELETE', '/api/memories/7', { olderVersions: 0 });
+    expect(refused.statusCode).toBe(status);
+    expect(refused.headers['cache-control']).toBe('no-store');
+    expect(refused.json()).toEqual(body);
+  }
+});
+
+test('DELETE /api/memories/:id needs the number of older versions', async () => {
+  const changes = createFakeChanges();
+  const app = openMemoryRoutes(undefined, undefined, undefined, changes);
+  for (const wrong of [
+    undefined,
+    {},
+    { olderVersions: '2' },
+    { olderVersions: -1 },
+    { olderVersions: 1.5 },
+    { olderVersions: null },
+    { olderVersions: 2, other: 'value' },
+  ]) {
+    const answer = await change(app, 'DELETE', '/api/memories/7', wrong);
+    expect(answer.statusCode).toBe(400);
+    expect(answer.json()).toEqual({
+      error:
+        'A delete must be { olderVersions }: the number of older versions that the memory had when it was read',
+    });
+  }
+  const malformed = await change(app, 'DELETE', '/api/memories/7a', { olderVersions: 2 });
+  expect(malformed.statusCode).toBe(400);
+  expect(malformed.json()).toEqual({ error: 'An id must be a number of 1 to 18 digits' });
+  expect(changes.delete).not.toHaveBeenCalled();
+});
+
 databaseTest('a read of the memories that takes too long is a 503 without their text', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const text = 'Hides the key under the fern';
@@ -2726,6 +2789,7 @@ const memoryRequests = [
   { method: 'GET', url: '/api/memories/pin-suggestions' },
   { method: 'GET', url: '/api/memories' },
   { method: 'GET', url: '/api/memories/7' },
+  { method: 'DELETE', url: '/api/memories/7', payload: { olderVersions: 0 } },
 ] as const;
 
 test('without the memories their routes do not exist', async () => {
@@ -2738,7 +2802,8 @@ test('without the memories their routes do not exist', async () => {
 test('only the logged-in page reaches the memories', async () => {
   const memories = createFakeMemories();
   const reads = createFakeReads();
-  const app = openMemoryRoutes(memories, buildApp(access, keys), reads);
+  const changes = createFakeChanges();
+  const app = openMemoryRoutes(memories, buildApp(access, keys), reads, changes);
   const requests = [
     ...memoryRequests,
     { method: 'GET', url: '/api/chats/1/memories' },
@@ -2765,6 +2830,7 @@ test('only the logged-in page reaches the memories', async () => {
   expect(memories.setPinned).not.toHaveBeenCalled();
   expect(reads.all).not.toHaveBeenCalled();
   expect(reads.one).not.toHaveBeenCalled();
+  expect(changes.delete).not.toHaveBeenCalled();
   const listed = await app.inject({ url: '/api/memories/pin-suggestions', headers: valid });
   expect(listed.statusCode).toBe(200);
 });

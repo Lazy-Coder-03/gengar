@@ -5,6 +5,11 @@ function heading(page: Page) {
   return page.getByRole('heading', { level: 1, name: 'Memories' });
 }
 
+/** What scrolls under the bar. */
+function region(page: Page) {
+  return page.locator('main').getByRole('group', { name: /^Memor(y|ies)$/ });
+}
+
 function backToChat(page: Page) {
   return page.getByRole('button', { name: 'Back to chat' });
 }
@@ -15,7 +20,7 @@ async function goToMemories(page: Page) {
     history.pushState(null, '', '/memories');
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  await expect(heading(page)).toBeFocused();
+  await expect(region(page)).toBeFocused();
 }
 
 /** Nothing is cut, and the whole of both lies in the window. */
@@ -37,17 +42,53 @@ test('the memories page shows its heading and the way back, also after a reload'
 }) => {
   for (const address of ['/memories', '/memories/list', '/memories/7']) {
     await page.goto(address);
-    await expect(heading(page)).toBeFocused();
-    await expect(page.locator('h1:focus-visible')).toHaveCount(0);
+    await expect(region(page)).toBeFocused();
+    await expect(page.locator('main :focus-visible')).toHaveCount(0);
     await expectWhole(page);
     // A phone opens its keyboard for a field alone.
     await expect(page.locator('main ~ * textarea, main textarea')).toHaveCount(0);
 
     await page.reload();
     await expect(page).toHaveURL(address);
-    await expect(heading(page)).toBeFocused();
+    await expect(region(page)).toBeFocused();
   }
   await expect(page).toHaveTitle('Memory – Gengar');
+});
+
+test('the page keys scroll a long memory from its arrival on', async ({ page }) => {
+  const day = '2026-01-05T09:30:00.000Z';
+  const history = Array.from({ length: 200 }, () => ({ what: 'pinned', at: day, before: [] }));
+  const memory = {
+    id: '7',
+    placeId: '7',
+    text: 'Waters the leeks on dry days',
+    kind: 'preference',
+    topics: [],
+    strength: 0.7,
+    isPinned: false,
+    createdAt: day,
+    linkedIds: [],
+    lastUsedAt: null,
+    endsOn: null,
+    state: 'current',
+    newerId: null,
+    olderVersions: 0,
+    sources: [],
+    sourcesGone: 'chat_deleted',
+    history,
+    historyCount: 200,
+  };
+  await page.route('**/api/memories/7', (route) => route.fulfill({ json: memory }));
+  await page.goto('/memories/7');
+  await expect(page.getByRole('heading', { name: 'History' })).toBeAttached();
+  const scrolled = () => region(page).evaluate((element) => element.scrollTop);
+  for (const key of ['PageDown', 'Space', 'ArrowDown', 'End']) {
+    const before = await scrolled();
+    await page.keyboard.press(key);
+    await expect.poll(scrolled, key).toBeGreaterThan(before);
+    // The scroll glides, and the next key starts from where it ends.
+    await page.waitForTimeout(400);
+  }
 });
 
 test('at 320 px with text at 200 % both words are whole, on two lines', async ({ page }) => {

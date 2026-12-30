@@ -1,0 +1,146 @@
+.one-memory {
+  max-width: calc(600px + 2 * var(--space-16));
+  margin: 0 auto;
+  padding: 0 var(--space-16) var(--space-48);
+  font-variant-numeric: tabular-nums;
+}
+
+.one-memory :is(p, dd) {
+  margin: 0;
+}
+
+/* Its fill reaches outside the column, so that its words start where the text does. */
+.one-memory-all {
+  display: block;
+  min-height: 44px;
+  margin: 0 calc(-1 * var(--space-8));
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.one-memory > .quiet-button {
+  margin-top: var(--space-8);
+}
+
+.one-memory-text {
+  margin: var(--space-12) 0 var(--space-16);
+  font: var(--font-heading);
+}
+
+.one-memory-heading {
+  margin: var(--space-24) 0 var(--space-4);
+  font: var(--font-body);
+  font-weight: 700;
+}
+
+.one-memory-facts {
+  margin: 0;
+}
+
+/* The values stand under each other. Where a name and its value do not fit, the value drops below. */
+.one-memory-fact {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-16);
+  padding: var(--space-4) 0;
+}
+
+.one-memory-fact dt {
+  flex: 0 0 6rem;
+  color: var(--color-text-muted);
+}
+
+.one-memory-fact dd {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+/* A topic and its comma share the box that cuts, so that the comma follows the topic's last word and
+   never starts a line. */
+.one-memory-topic {
+  display: inline-block;
+  max-width: 100%;
+  overflow: clip;
+  clip-path: inset(0);
+  vertical-align: top;
+}
+
+.one-memory-topic .memory-text {
+  display: inline;
+  overflow: visible;
+  clip-path: none;
+}
+
+.one-memory-muted {
+  color: var(--color-text-muted);
+}
+
+.one-memory-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.one-memory-list > li + li,
+.one-memory-list + .one-memory-muted {
+  margin-top: var(--space-12);
+}
+
+.one-memory-chat {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  border-radius: var(--radius-8);
+  color: var(--color-link);
+  text-decoration: none;
+}
+
+/* As long as a short name, and as high as the grey rows of the chat list. */
+.one-memory-chat-skeleton {
+  width: 10rem;
+  max-width: 100%;
+  height: 1rem;
+}
+
+/* The text has a box of its own beside the word, or below it where there is little room. */
+.one-memory-before {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-4);
+}
+
+.one-memory-before .memory-text {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+/* The blocks and a failure start where the text does. */
+.one-memory .chat-list-skeleton-row,
+.one-memory .chat-list-failure {
+  padding-inline: 0;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .one-memory-all:hover {
+    background: var(--color-selected);
+  }
+
+  .one-memory-chat:hover {
+    text-decoration: underline;
+  }
+}
+
+.one-memory-all:active {
+  background: var(--color-line);
+}

@@ -15,6 +15,7 @@ import {
   ChatMemoriesChangedError,
   ChatMemoriesUnconfirmedError,
 } from './memory-delete.ts';
+import type { OwnerChanges } from './memory-owner.ts';
 import type { MemoryReads } from './memory-reads.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
@@ -112,6 +113,16 @@ const NOT_AN_UNDO = 'An undo must be { saveId }: the id of a save, as a string';
 
 const NOT_A_PIN = 'A pin must be { isPinned }: true or false';
 
+const memoryDeletionSchema = {
+  type: 'object',
+  required: ['olderVersions'],
+  additionalProperties: false,
+  properties: { olderVersions: { type: 'integer', minimum: 0 } },
+};
+
+const NOT_A_MEMORY_DELETION =
+  'A delete must be { olderVersions }: the number of older versions that the memory had when it was read';
+
 const messageFileSchema = {
   type: 'object',
   required: ['id', 'name'],
@@ -203,6 +214,7 @@ export function addChatRoutes(
     whyAgentCannotSend,
     memories,
     memoryReads,
+    ownerChanges,
     wakeMeaningModel,
     lastBackupPath,
   }: {
@@ -237,6 +249,8 @@ export function addChatRoutes(
     memories?: Memories;
     /** Without it the routes that list the memories and read one do not exist. */
     memoryReads?: MemoryReads;
+    /** Without it the route that deletes a memory does not exist. */
+    ownerChanges?: OwnerChanges;
     /** Called when the page is looked at, because the model takes seconds to start. */
     wakeMeaningModel?: () => void;
     /** The file with the time of the last good backup. Without it none is expected. */
@@ -339,6 +353,7 @@ export function addChatRoutes(
 
     if (memories) routes.register(async (group) => addMemoryRoutes(group, memories));
     if (memoryReads) routes.register(async (group) => addMemoryReadRoutes(group, memoryReads));
+    if (ownerChanges) routes.register(async (group) => addOwnerRoutes(group, ownerChanges));
 
     routes.post<WithId>(
       '/api/chats/:id/archive',
@@ -628,6 +643,24 @@ function addMemoryReadRoutes(routes: FastifyInstance, memoryReads: MemoryReads) 
   );
 }
 
+function addOwnerRoutes(routes: FastifyInstance, ownerChanges: OwnerChanges) {
+  routes.delete<WithId & { Body: { olderVersions: number } }>(
+    '/api/memories/:id',
+    {
+      schema: { params: idSchema, body: memoryDeletionSchema },
+      errorHandler: sendMemoryDeletionError,
+    },
+    async (request, reply) => {
+      const memoryId = plainId(request.params.id);
+      const refusal = await ownerChanges.delete(memoryId, request.body.olderVersions, new Date());
+      if (!refusal) return reply.code(204).send();
+      const { sentence, ...reason } = refusal;
+      if (reason.refused === 'unknown_memory') return reply.code(404).send({ error: sentence });
+      return reply.code(409).send({ error: sentence, ...reason });
+    },
+  );
+}
+
 function sendRefusal({ refused, sentence }: Refusal, reply: FastifyReply) {
   if (refused === 'unknown_memory') return reply.code(404).send({ error: sentence });
   return reply.code(409).send({ error: sentence, refused });
@@ -681,6 +714,17 @@ function sendUndoError(error: FastifyError, request: FastifyRequest, reply: Fast
 
 function sendMemoryError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
   if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_A_PIN });
+  return sendError(error, request, reply);
+}
+
+function sendMemoryDeletionError(
+  error: FastifyError,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) {
+  if (error.validationContext === 'body') {
+    return reply.code(400).send({ error: NOT_A_MEMORY_DELETION });
+  }
   return sendError(error, request, reply);
 }
 

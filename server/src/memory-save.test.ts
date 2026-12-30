@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type {
   Embedder,
   Memory,
@@ -9,6 +9,7 @@ import type {
   Refusal,
   ReplaceInside,
 } from './memory.ts';
+import { forgetSourcesOf } from './memory-forgetting.ts';
 import { checkNewMemory } from './memory-origin.ts';
 import { createMemorySaving, lockText } from './memory-save.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
@@ -1048,3 +1049,148 @@ databaseTest(
   },
   60_000,
 );
+
+describe('a forgotten message', () => {
+  const FORGOTTEN: Refusal = {
+    refused: 'forgotten_message',
+    sentence:
+      'Not saved: the owner deleted or corrected a memory that came from this message, so nothing more is saved from it. Do not try again in other words or with another quote from it. When the owner says it again in a new message, quote that message.',
+  };
+
+  function realSaving() {
+    return savingWith({ check: checkNewMemory, replaceInside: markReplaced });
+  }
+
+  async function forget(messageId: string): Promise<void> {
+    await pool.query('insert into forgotten_memory_messages values ($1, $2)', [messageId, NOW]);
+  }
+
+  /** Another message of the owner in this chat, with the reply that runs after it. */
+  async function sayMore({ origin }: Said, text: string): Promise<Said> {
+    await pool.query("update messages set status = 'done' where id = $1", [origin.replyId]);
+    const { rows } = await pool.query(
+      `insert into messages (chat_id, role, status, text)
+       values ($1, 'user', null, $2), ($1, 'assistant', 'running', '') returning id`,
+      [origin.chatId, text],
+    );
+    const [message, reply] = rows;
+    return { origin: { ...origin, replyId: reply.id }, messageId: message.id };
+  }
+
+  databaseTest('gives no memory, whatever the save says', async () => {
+    const said = await say();
+    const saving = realSaving();
+    const known = savedOf(await saving.save(newMemory(), said.origin, NOW, 'call-1')).memory;
+    const other = await insertTestMemory(pool, { text: 'Grows okra' });
+    await forget(said.messageId);
+    const before = { ...(await counts()), records: await records() };
+
+    const attempts: Partial<NewMemory>[] = [
+      { text: 'Has a vegetable bed' },
+      {},
+      { replaces: [other] },
+      { text: 'Has a vegetable bed', replaces: [known.id] },
+      { text: 'Has a vegetable bed', replaces: ['999'] },
+      { text: 'Has a vegetable bed', links: [other] },
+      { text: 'Has a vegetable bed', quote: 'leeks behind' },
+    ];
+    for (const [index, attempt] of attempts.entries()) {
+      const outcome = await saving.save(newMemory(attempt), said.origin, LATER, `call-${index}`);
+      expect(outcome).toEqual(FORGOTTEN);
+    }
+    expect({ ...(await counts()), records: await records() }).toEqual(before);
+    expect(await currentTexts()).toEqual([TEXT, 'Grows okra']);
+  });
+
+  databaseTest('gives no memory for the whole of a short message', async () => {
+    const said = await say('I am vegan');
+    await forget(said.messageId);
+    const input = newMemory({ text: 'Is vegan', quote: 'I am vegan' });
+    expect(await realSaving().save(input, said.origin, NOW)).toEqual(FORGOTTEN);
+    expect(await counts()).toEqual(NOTHING_STORED);
+  });
+
+  databaseTest('gives no memory beside text of others either', async () => {
+    const said = await say();
+    await pool.query('update chats set has_other_text = true');
+    await forget(said.messageId);
+    expect(await realSaving().save(newMemory(), said.origin, NOW)).toEqual(FORGOTTEN);
+    expect(await counts()).toEqual(NOTHING_STORED);
+  });
+
+  databaseTest('a new message that says it again is learned', async () => {
+    const said = await say();
+    const saving = realSaving();
+    await forget(said.messageId);
+    const again = await sayMore(said, 'I grow leeks behind the house.');
+    const saved = savedOf(await saving.save(newMemory(), again.origin, LATER));
+    expect(saved).toMatchObject({ isRepeat: false, memory: { text: TEXT } });
+
+    const elsewhere = await say();
+    const repeated = savedOf(await saving.save(newMemory(), elsewhere.origin, LATER));
+    expect(repeated).toMatchObject({ isRepeat: true, memory: { id: saved.memory.id } });
+    const { rows } = await pool.query('select message_id from memory_sources order by message_id');
+    expect(rows).toEqual([again, elsewhere].map(({ messageId }) => ({ message_id: messageId })));
+  });
+
+  databaseTest('other memories of the message stay', async () => {
+    const said = await say();
+    const saving = realSaving();
+    const first = savedOf(await saving.save(newMemory(), said.origin, NOW)).memory;
+    const input = newMemory({ text: 'Has a vegetable bed' });
+    const second = savedOf(await saving.save(input, said.origin, NOW)).memory;
+    const read = async () => {
+      const { rows } = await pool.query('select * from memories where id = $1', [second.id]);
+      return { rows, events: await eventsOf(second.id) };
+    };
+    const before = await read();
+    const client = await pool.connect();
+    await client.query('begin');
+    await forgetSourcesOf(client, [first.id], LATER);
+    await client.query('delete from memories where id = $1', [first.id]);
+    await client.query('commit');
+    client.release();
+    expect(await read()).toEqual(before);
+    expect(await currentTexts()).toEqual(['Has a vegetable bed']);
+  });
+
+  databaseTest('is looked for once the memories are locked', async () => {
+    const said = await say();
+    const saving = realSaving();
+    const { memory } = savedOf(await saving.save(newMemory(), said.origin, NOW));
+    const forgetting = await pool.connect();
+    try {
+      await forgetting.query('begin');
+      await forgetting.query('select from memories where id = $1 for update', [memory.id]);
+      const again = saving.save(newMemory(), said.origin, LATER);
+      again.catch(() => {});
+      await expect.poll(waitingFor).toEqual(['transactionid']);
+      await forgetSourcesOf(forgetting, [memory.id], LATER);
+      await forgetting.query('delete from memories where id = $1', [memory.id]);
+      await forgetting.query('commit');
+      expect(await again).toEqual(FORGOTTEN);
+    } finally {
+      forgetting.release(true);
+    }
+    expect(await counts()).toEqual(NOTHING_STORED);
+  });
+
+  databaseTest('is waited for while it is being forgotten', async () => {
+    const said = await say();
+    const saving = realSaving();
+    const { memory } = savedOf(await saving.save(newMemory(), said.origin, NOW));
+    const forgetting = await pool.connect();
+    try {
+      await forgetting.query('begin');
+      await forgetSourcesOf(forgetting, [memory.id], LATER);
+      const other = saving.save(newMemory({ text: 'Has a vegetable bed' }), said.origin, LATER);
+      other.catch(() => {});
+      await expect.poll(waitingFor).toEqual(['advisory']);
+      await forgetting.query('commit');
+      expect(await other).toEqual(FORGOTTEN);
+    } finally {
+      forgetting.release(true);
+    }
+    expect(await currentTexts()).toEqual([TEXT]);
+  });
+});

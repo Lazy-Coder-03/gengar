@@ -41,6 +41,7 @@ import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from '
 import { reloadOnceForLogin } from './login-ended.ts';
 import { Marker } from './marker.tsx';
 import { MemoriesPage } from './memories-page.tsx';
+import type { MemoriesApi } from './memories-types.ts';
 import { joinSentences } from './memory-saves.ts';
 import { MessageList } from './message-list.tsx';
 import { ChatState, Message } from './messages.tsx';
@@ -188,6 +189,7 @@ const BAR = 'bar';
 
 type AppProps = {
   api: Api;
+  memoriesApi: MemoriesApi;
   openReplyStream: OpenReplyStream;
   drafts: Drafts;
   // Tells of an ended login through `tellUploadLoginEnded`.
@@ -199,7 +201,7 @@ export function tellUploadLoginEnded() {
   document.dispatchEvent(new Event(UPLOAD_LOGIN_ENDED));
 }
 
-export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
+export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppProps) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   // Held here, because the column and the drawer show the same view.
   const [listView, setListView] = useState<ChatListView>('chats');
@@ -479,6 +481,11 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     returnShowsRing.current = isRingInPane();
     if (chatId === undefined) openNewChat();
     else openChat(chatId);
+  }
+
+  function openChatOfMemory(id: string) {
+    returnShowsRing.current = isRingInPane();
+    openListedChat(id);
   }
 
   function openBarMenu(id: string) {
@@ -1042,8 +1049,20 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
         onNewChat={startNewChat}
         onBackToChat={leaveMemories}
       >
-        {isAtMemories ? (
-          <MemoriesPage />
+        {memoriesPlace ? (
+          <MemoriesPage
+            place={memoriesPlace}
+            api={memoriesApi}
+            chats={[...list.chats, ...list.archivedChats]}
+            areChatsLoading={listStatus === 'loading'}
+            isReloading={login.isReloading}
+            say={statusLine.say}
+            takeBack={statusLine.takeBack}
+            onLoginEnded={login.handleEnded}
+            onOpenAll={() => address.replaceMemories({ view: 'auto' })}
+            onOpenMemory={address.openMemory}
+            onOpenChat={openChatOfMemory}
+          />
         ) : (
           <MessageList
             chatKey={chat.chatKey}
@@ -1722,15 +1741,15 @@ function isFocusInField() {
 /** On a phone the message field would open the keyboard. */
 function focusAfterDelete(focusVisible: boolean) {
   const isWide = window.matchMedia(WIDE).matches;
-  // The memories have no message box, and their heading takes the focus.
-  const target = isWide ? '.ledge-field, .frame-title[tabindex]' : '.frame-open-chat-list';
+  // The memories have no message box, and what scrolls there takes the focus.
+  const target = isWide ? '.ledge-field, .memories-page' : '.frame-open-chat-list';
   document.querySelector<HTMLElement>(target)?.focus({ focusVisible });
 }
 
 /** The question can stay open while Forward leads from its chat to the memories. */
 function focusTargetAfterKeep() {
-  const memoriesHeading = document.querySelector<HTMLElement>('.frame-title[tabindex]');
-  return focusTargetWithoutButton() ?? memoriesHeading;
+  const memories = document.querySelector<HTMLElement>('.memories-page');
+  return focusTargetWithoutButton() ?? memories;
 }
 
 /** Whether the focus is seen beside the chat list. */
