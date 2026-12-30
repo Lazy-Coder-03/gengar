@@ -4,14 +4,19 @@ import { useEffect, useState } from 'react';
 export function useNewDay() {
   const [day, setDay] = useState(() => new Date().toDateString());
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new day sets the next timer
   useEffect(() => {
-    const now = new Date();
-    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    const timer = setTimeout(
-      () => setDay(new Date().toDateString()),
-      midnight.getTime() - now.getTime(),
-    );
+    let timer: ReturnType<typeof setTimeout>;
+    function waitForMidnight() {
+      const now = new Date();
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = setTimeout(() => {
+        const today = new Date().toDateString();
+        // The clock may have been set back meanwhile. Each new day sets its own timer.
+        if (today === day) waitForMidnight();
+        else setDay(today);
+      }, midnight.getTime() - now.getTime());
+    }
+    waitForMidnight();
     return () => clearTimeout(timer);
   }, [day]);
 }
