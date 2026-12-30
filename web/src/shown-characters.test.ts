@@ -16,12 +16,15 @@ test('a text without a visible character is drawn as codes', () => {
   expect(withCodes('')).toBe('');
 });
 
-test('a run of three that shows nothing is drawn as codes inside a text', () => {
-  expect(withCodes('tea\u{E0061}\u{E0062}\u{E0063}')).toBe('tea[U+E0061][U+E0062][U+E0063]');
+test('characters that can hide words in a text are drawn as codes', () => {
   expect(withCodes('a\u200B\u200C\uFE00 b')).toBe('a[U+200B][U+200C][U+FE00] b');
-  // More than the flag of a region needs, behind a black flag.
-  const hidden = '\u{E0061}'.repeat(7);
-  expect(withCodes(`🏴${hidden}\u{E007F}`)).toBe(`🏴${'[U+E0061]'.repeat(7)}[U+E007F]`);
+  // One behind each letter that is seen.
+  expect(withCodes('t\u{E0061}ea\u{E0062}')).toBe('t[U+E0061]ea[U+E0062]');
+  expect(withCodes('t\u{E0101}ea')).toBe('t[U+E0101]ea');
+  // A flag that no region has.
+  expect(withCodes('🏴\u{E0068}\u{E0069}\u{E007F}')).toBe('🏴[U+E0068][U+E0069][U+E007F]');
+  const second = '\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}';
+  expect(withCodes(`🏴${second}${second}`)).toBe(`🏴${second}${[...second].map(codeOf).join('')}`);
 });
 
 test('every other text stays as it is', () => {
@@ -32,7 +35,10 @@ test('every other text stays as it is', () => {
     '👩\u200D🌾',
     'a\u200Bb',
     '👁\uFE0F\u200D🗨\uFE0F',
+    '🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}',
     '🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}',
+    '🏴\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}',
+    '葛\u{E0100}城',
     'مرحبا',
     'x\u0301',
   ]) {
