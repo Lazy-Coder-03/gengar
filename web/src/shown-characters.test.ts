@@ -16,6 +16,14 @@ test('a text without a visible character is drawn as codes', () => {
   expect(withCodes('')).toBe('');
 });
 
+test('a run of three that shows nothing is drawn as codes inside a text', () => {
+  expect(withCodes('tea\u{E0061}\u{E0062}\u{E0063}')).toBe('tea[U+E0061][U+E0062][U+E0063]');
+  expect(withCodes('a\u200B\u200C\uFE00 b')).toBe('a[U+200B][U+200C][U+FE00] b');
+  // More than the flag of a region needs, behind a black flag.
+  const hidden = '\u{E0061}'.repeat(7);
+  expect(withCodes(`🏴${hidden}\u{E007F}`)).toBe(`🏴${'[U+E0061]'.repeat(7)}[U+E007F]`);
+});
+
 test('every other text stays as it is', () => {
   // The joiners belong to the word or the emoji they stand in.
   for (const text of [
@@ -23,6 +31,8 @@ test('every other text stays as it is', () => {
     'می\u200Cخواهم',
     '👩\u200D🌾',
     'a\u200Bb',
+    '👁\uFE0F\u200D🗨\uFE0F',
+    '🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}',
     'مرحبا',
     'x\u0301',
   ]) {
