@@ -18,7 +18,8 @@ import type {
 } from './memories-types.ts';
 import type { Failure } from './types.ts';
 
-const NO_SUCH_MEMORY = 'This memory does not exist'; // the server's own sentence
+// The server's own sentences, to a read and to a delete.
+const GONE_SENTENCES = ['This memory does not exist', 'Not deleted: this memory does not exist.'];
 const WHAT_HAPPENED: unknown[] = [
   'learned',
   'changed_in_chat',
@@ -45,13 +46,15 @@ export function createMemoriesApi(): MemoriesApi {
     readMemory: (id) => ask('GET', `/api/memories/${id}`, oneMemory),
     setMemoryPinned: (id, isPinned) =>
       ask('PUT', `/api/memories/${id}/pin`, expectNoBody, { isPinned }),
+    deleteMemory: (id, olderVersions) =>
+      ask('DELETE', `/api/memories/${id}`, expectNoBody, { olderVersions }),
   };
 }
 
 /** A 404 with any other sentence comes from something in front of the server and proves nothing. */
 export function isMemoryGone(failure: Failure): boolean {
   if (failure.kind !== 'refused') return false;
-  return failure.status === 404 && failure.sentence === NO_SUCH_MEMORY;
+  return failure.status === 404 && GONE_SENTENCES.includes(failure.sentence);
 }
 
 /** One memory that is not as it should be fails the whole answer: a part of a list would mislead. */

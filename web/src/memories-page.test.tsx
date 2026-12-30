@@ -9,11 +9,13 @@ import {
   allMemories,
   createMemoriesApiFake,
   loginEnded,
+  memoryMissing,
   memoryRow,
   noConnection,
+  oneMemory,
 } from './memories-api-fake.ts';
-import { createVisits, MemoriesPage, shownSentence } from './memories-page.tsx';
-import type { AllMemories } from './memories-types.ts';
+import { createVisits, forgetMemory, MemoriesPage, shownSentence } from './memories-page.tsx';
+import type { AllMemories, MemoryRow, OneMemory } from './memories-types.ts';
 import type { Answer } from './types.ts';
 
 const ARRIVED = new Date(2026, 5, 9, 14, 5);
@@ -362,6 +364,116 @@ test('the old memories stand at once on return, and a read that fails is told ov
   await settle();
   expect(screen.getByRole('alert').textContent).toBe(READ_AGAIN_FAILED);
   expect(screen.getAllByRole('link')).toHaveLength(2);
+});
+
+function shownIds() {
+  const links = screen.queryAllByRole('link');
+  return links.map((link) => link.getAttribute('href')?.replace('/memories/', ''));
+}
+
+describe('a memory that is forgotten', () => {
+  const all = ['8', '7', '6'].map((id) => memoryRow(id));
+
+  test('leaves the open list at once, and a read from before does not bring it back', async () => {
+    api.readMemories.mockResolvedValue(allMemories(all));
+    await show();
+    const older = Promise.withResolvers<Answer<AllMemories>>();
+    api.readMemories.mockReturnValueOnce(older.promise);
+    await look();
+    api.readMemories.mockReturnValueOnce(new Promise(() => {}));
+    act(() => forgetMemory(visits, '7'));
+    expect(shownIds()).toEqual(['8', '6']);
+    older.resolve(allMemories(all));
+    await settle();
+    expect(shownIds()).toEqual(['8', '6']);
+    fireEvent.click(screen.getByRole('link', { name: /bed 6/ }));
+    expect(onOpenMemory).not.toHaveBeenCalled();
+  });
+
+  test('comes back with a later read that has it', async () => {
+    api.readMemories.mockResolvedValue(allMemories(all));
+    await show();
+    act(() => forgetMemory(visits, '7'));
+    await settle();
+    expect(shownIds()).toEqual(['8', '7', '6']);
+  });
+
+  test('leaves what a search found without a new search', async () => {
+    api.readMemories.mockResolvedValue(allMemories(all));
+    api.searchMemories.mockResolvedValue({ ok: true, value: all });
+    await show();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'beds' } });
+    fireEvent.submit(screen.getByRole('searchbox'));
+    await settle();
+    region().scrollTop = 40;
+    act(() => forgetMemory(visits, '7'));
+    await settle();
+    expect(shownIds()).toEqual(['8', '6']);
+    expect(region().scrollTop).toBe(40);
+    expect(api.searchMemories).toHaveBeenCalledOnce();
+  });
+
+  test('is not brought back by a search that was under way', async () => {
+    api.readMemories.mockResolvedValue(allMemories(all));
+    await show();
+    const older = Promise.withResolvers<Answer<MemoryRow[]>>();
+    api.searchMemories.mockReturnValueOnce(older.promise);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'beds' } });
+    fireEvent.submit(screen.getByRole('searchbox'));
+    api.searchMemories.mockResolvedValue({ ok: true, value: [memoryRow('8')] });
+    act(() => forgetMemory(visits, '7'));
+    older.resolve({ ok: true, value: all });
+    await settle();
+    expect(shownIds()).toEqual(['8']);
+  });
+
+  test('is read anew when its own read was under way, and not kept', async () => {
+    const older = Promise.withResolvers<Answer<OneMemory>>();
+    api.readMemory.mockReturnValueOnce(older.promise);
+    await show({ memoryId: '7' });
+    forgetMemory(visits, '7');
+    api.readMemory.mockResolvedValue(memoryMissing);
+    older.resolve({ ok: true, value: oneMemory('7') });
+    await settle();
+    expect(screen.getByRole('alert').textContent).toContain('This memory is gone.');
+    expect(visits.memories.size).toBe(0);
+  });
+});
+
+describe('the place in the list after a read without some rows', () => {
+  const ROW_HEIGHT = 100;
+  const rows = Array.from({ length: 12 }, (_, index) => memoryRow(String(index)));
+
+  /** Rows 3 to 5 fill the view. */
+  async function showFromRow3() {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(3 * ROW_HEIGHT);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const index = screen.queryAllByRole('link').indexOf(this);
+      if (index === -1) return new DOMRect(0, 0, 390, 3 * ROW_HEIGHT);
+      return new DOMRect(0, index * ROW_HEIGHT - region().scrollTop, 390, ROW_HEIGHT);
+    });
+    onTestFinished(() => void vi.restoreAllMocks());
+    api.readMemories.mockResolvedValue(allMemories(rows));
+    await show();
+    region().scrollTop = 3 * ROW_HEIGHT;
+  }
+
+  test('goes on at the next row when none in view is left', async () => {
+    await showFromRow3();
+    api.readMemories.mockResolvedValue(allMemories([...rows.slice(0, 1), ...rows.slice(7)]));
+    await look();
+    // Row 7 stands second now, where row 3 stood.
+    expect(region().scrollTop).toBe(ROW_HEIGHT);
+  });
+
+  test('is left to the browser when one in view stays', async () => {
+    await showFromRow3();
+    api.readMemories.mockResolvedValue(allMemories(rows.slice(5)));
+    await look();
+    expect(region().scrollTop).toBe(3 * ROW_HEIGHT);
+  });
 });
 
 describe('Tab', () => {

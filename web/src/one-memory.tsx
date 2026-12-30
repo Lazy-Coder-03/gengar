@@ -5,6 +5,7 @@ import { wholeDay } from './formatted-date.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import { isMemoryGone } from './memories-api.ts';
 import type { HistoryEntry, MemoriesApi, OneMemory as Memory } from './memories-types.ts';
+import { type DeleteProblem, MemoryDeleteQuestion } from './memory-delete-question.tsx';
 import {
   type Known,
   MemoryPin,
@@ -267,6 +268,8 @@ type OneMemoryProps = StatusLineWords & {
   knownMemory?: Memory;
   onRead(memory: Memory): void;
   onGone(): void;
+  /** Deletes the memory that is shown. Without a problem this page is left. */
+  onDelete(shown: Pick<Memory, 'id' | 'olderVersions'>): Promise<DeleteProblem | undefined>;
   // A read can take away the link that had the focus.
   takeLostFocus(): void;
   // Those that the page knows, archived ones too. They name the chats of the memory.
@@ -285,6 +288,8 @@ export function OneMemory(props: OneMemoryProps) {
   const { memoryId, pinning, isReloading, onShowNewer, takeLostFocus, say, takeBack } = props;
   const { read, retry } = useOneMemory(memoryId, props.api, props.onLoginEnded, props.knownMemory);
   const allRef = useRef<HTMLButtonElement>(null);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const [askedMemory, setAskedMemory] = useState<ShownMemory>();
   const pin = useMemoryPin(pinning.pins, memoryId);
   const memory = read.status === 'loaded' ? { ...read.memory, ...pin.known } : undefined;
   const text = memory ? memory.text : props.knownText;
@@ -300,6 +305,12 @@ export function OneMemory(props: OneMemoryProps) {
     // Try again leaves while the memory loads, and would take the focus with it.
     allRef.current?.focus();
     retry();
+  }
+
+  function askToDelete(shown: ShownMemory) {
+    // The line may still tell of an earlier delete, and the same words are not heard again.
+    say('');
+    setAskedMemory(shown);
   }
 
   function whyNotRead() {
@@ -332,25 +343,47 @@ export function OneMemory(props: OneMemoryProps) {
         />
         <h2 className="one-memory-heading">History</h2>
         <History history={memory.history} historyCount={memory.historyCount} />
+        {memory.state === 'current' && (
+          <div className="one-memory-delete">
+            <button
+              ref={deleteRef}
+              type="button"
+              className="quiet-button"
+              onClick={() => askToDelete(memory)}
+            >
+              Delete this memory
+            </button>
+          </div>
+        )}
       </>
     );
   }
 
   return (
-    <div className="one-memory">
-      <button ref={allRef} type="button" className="one-memory-all" onClick={props.onOpenAll}>
-        All memories
-      </button>
-      {memory?.state === 'older' && (
-        <OlderVersion newerId={memory.newerId} onShowNewer={onShowNewer} />
+    <>
+      <div className="one-memory">
+        <button ref={allRef} type="button" className="one-memory-all" onClick={props.onOpenAll}>
+          All memories
+        </button>
+        {memory?.state === 'older' && (
+          <OlderVersion newerId={memory.newerId} onShowNewer={onShowNewer} />
+        )}
+        {text !== undefined && read.status !== 'gone' && (
+          <h2 className="one-memory-text">
+            <MemoryText text={text} />
+          </h2>
+        )}
+        {memory ? whatIsKnownOf(memory) : whyNotRead()}
+      </div>
+      {askedMemory && (
+        <MemoryDeleteQuestion
+          memory={askedMemory}
+          onDelete={() => props.onDelete(askedMemory)}
+          onKeep={() => setAskedMemory(undefined)}
+          focusAfterClose={() => deleteRef.current ?? allRef.current}
+        />
       )}
-      {text !== undefined && read.status !== 'gone' && (
-        <h2 className="one-memory-text">
-          <MemoryText text={text} />
-        </h2>
-      )}
-      {memory ? whatIsKnownOf(memory) : whyNotRead()}
-    </div>
+    </>
   );
 }
 

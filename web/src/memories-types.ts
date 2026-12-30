@@ -49,4 +49,6 @@ export type MemoriesApi = {
   searchMemories(query: string): Promise<Answer<MemoryRow[]>>; // the closest, best first
   readMemory(id: string): Promise<Answer<OneMemory>>;
   setMemoryPinned(id: string, isPinned: boolean): Promise<Answer<undefined>>;
+  /** With its history, whose number of older versions the owner was shown. */
+  deleteMemory(id: string, olderVersions: number): Promise<Answer<undefined>>;
 };

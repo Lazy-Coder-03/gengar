@@ -19,7 +19,8 @@ function answerWith(status: number, body: unknown) {
   fetchFake.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
 }
 
-const { readMemories, readMemory, searchMemories, setMemoryPinned } = createMemoriesApi();
+const { readMemories, readMemory, searchMemories, setMemoryPinned, deleteMemory } =
+  createMemoriesApi();
 const older = oneMemory('7', {
   state: 'older',
   newerId: '9',
@@ -72,6 +73,22 @@ test.each([true, false])(
     expect(await setMemoryPinned('7', isPinned)).toMatchObject(notAsPromised);
   },
 );
+
+test('a delete sends the number of older versions, and only an empty answer says done', async () => {
+  fetchFake.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  expect(await deleteMemory('7', 2)).toEqual({ ok: true, value: undefined });
+  const [address, options] = fetchFake.mock.calls[0] ?? [];
+  expect(address).toBe('/api/memories/7');
+  expect(options).toMatchObject({ method: 'DELETE', body: '{"olderVersions":2}' });
+  answerWith(200, {});
+  expect(await deleteMemory('7', 2)).toMatchObject(notAsPromised);
+});
+
+test('a delete of a missing memory has a sentence of its own', async () => {
+  answerWith(404, { error: 'Not deleted: this memory does not exist.' });
+  const missing = await deleteMemory('7', 0);
+  expect(!missing.ok && isMemoryGone(missing.failure)).toBe(true);
+});
 
 const notAsPromised = { ok: false, failure: { kind: 'refused', status: 200 } };
 
@@ -128,6 +145,7 @@ test.each([
   ['one memory', () => readMemory('7')],
   ['a search', () => searchMemories('tea')],
   ['a pin', () => setMemoryPinned('7', true)],
+  ['a delete', () => deleteMemory('7', 0)],
 ])('%s is waited for 20 s at most', async (_, read) => {
   fetchFake.mockImplementationOnce(
     (_address, options) =>

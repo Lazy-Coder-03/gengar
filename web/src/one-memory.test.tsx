@@ -44,6 +44,7 @@ beforeEach(() => {
     takeBack: vi.fn(),
     onRead: vi.fn(),
     onGone: vi.fn(),
+    onDelete: vi.fn(),
     takeLostFocus: vi.fn(),
   };
 });

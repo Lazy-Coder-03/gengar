@@ -1,0 +1,33 @@
+/* The words scroll over a foot that stands still. Two rows of 44 px of them stay in sight, and more
+   with large text. */
+.memory-delete-question .delete-question-middle {
+  flex: 0 1 auto;
+  min-height: 5.5rem;
+  overflow-y: auto;
+  /* The question cuts what reaches out of it. */
+  outline-offset: -2px;
+}
+
+.memory-delete-question .delete-question-bottom {
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--color-line);
+}
+
+.memory-delete-question-pinned {
+  font-weight: 700;
+}
+
+/* Room for the highest failure, an ended login with its button, so that the buttons stand still when
+   one comes. */
+.memory-delete-question .delete-question-failure {
+  min-height: calc(1.5rem + var(--space-8) + max(44px, 1.5rem));
+}
+
+.memory-delete-question .chat-list-failure {
+  padding-inline: 0;
+}
+
+/* A notice under it reaches up by 12 px. */
+.all-memories > .memory-deleted-words {
+  margin-bottom: var(--space-16);
+}

@@ -1,4 +1,5 @@
 import {
+  Component,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -14,6 +15,7 @@ import { LoadFailure, SkeletonRows, shownDate } from './chat-list-rows.tsx';
 import { hasCoarsePointer } from './coarse-pointer.ts';
 import { useDroppedFiles } from './dropped-files.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
+import { isMemoryGone } from './memories-api.ts';
 import type {
   AllMemories as MemoriesAnswer,
   MemoriesApi,
@@ -30,7 +32,8 @@ import {
 } from './memory-search.tsx';
 import { OneMemory, type StatusLineWords } from './one-memory.tsx';
 import { strengthWord } from './strength-words.ts';
-import type { ChatSummary } from './types.ts';
+import type { Answer, ChatSummary } from './types.ts';
+import { answerOrLost } from './use-chat-deletion.ts';
 import { type MemoriesRead, useMemories } from './use-memories.ts';
 import { useNewDay } from './use-new-day.ts';
 import { useSteady } from './use-steady.ts';
@@ -43,12 +46,20 @@ const LOADING = 'Loading the memories';
 /** Where one step of the browser's history was left, for the way back to it. */
 type Visit = {
   scrollTop: number;
-  opened?: { address: string; showedRing: boolean; top?: number }; // the link that led away from it
+  opened?: OpenedLink; // that led away from it
   rowCount?: number;
   isFromList: boolean; // a memory that was opened from the list, which is then the step before
   chatBehind: string | undefined; // the chat that the memories were opened from, or the new chat
   searchWords?: string; // that were sent last, and stand in the field
   shownSearch?: ShownSearch;
+};
+
+type OpenedLink = {
+  address: string;
+  showedRing: boolean;
+  top?: number;
+  index?: number; // of a row, among all of them
+  isDeleted?: boolean; // and the row that then stands at its index takes its place
 };
 
 /**
@@ -72,7 +83,15 @@ export type Visits = {
   pins: MemoryPins;
   isRowPressed: boolean; // and the step to its memory is still to come
   leftMemoryAt: number;
-  readListAgain?(): void; // while the list is shown
+  forgottenCount: number; // how many times something was forgotten
+  wordsOnArrival?: string; // for the status line, once the page that a delete leads to is there
+  openList?: OpenList;
+};
+
+/** The list, while it is shown. */
+type OpenList = {
+  readAgain(): void;
+  takeOut(memoryId: string): void;
 };
 
 export function createVisits(): Visits {
@@ -85,6 +104,7 @@ export function createVisits(): Visits {
     }),
     isRowPressed: false,
     leftMemoryAt: Number.NEGATIVE_INFINITY,
+    forgottenCount: 0,
   };
   return visits;
 }
@@ -105,10 +125,11 @@ function keepList(visits: Visits, all: NonNullable<Visits['all']>) {
 
 /** After a deleted chat, which took some with it. An answer from before it then counts for nothing. */
 export function forgetMemories(visits: Visits) {
+  visits.forgottenCount += 1;
   visits.all = undefined;
   visits.memories.clear();
   visits.pins.forget();
-  visits.readListAgain?.();
+  visits.openList?.readAgain();
 }
 
 function keepMemory(visits: Visits, memory: Memory) {
@@ -117,10 +138,30 @@ function keepMemory(visits: Visits, memory: Memory) {
   visits.memories.set(memory.id, memory);
 }
 
-/** After an undo, or once its page finds it gone. */
+/** After a delete or an undo, or once its page finds it gone. */
 export function forgetMemory(visits: Visits, memoryId: string) {
+  visits.forgottenCount += 1;
   dropMemory(visits, memoryId);
   visits.pins.forget(memoryId);
+  visits.openList?.takeOut(memoryId);
+}
+
+/** The same requests. A memory that was read while one was forgotten may be that one: it is read anew. */
+function readPastForgetting(visits: Visits, api: MemoriesApi): MemoriesApi {
+  async function readMemory(id: string): Promise<Answer<Memory>> {
+    const { forgottenCount } = visits;
+    const answer = await api.readMemory(id);
+    return forgottenCount === visits.forgottenCount ? answer : readMemory(id);
+  }
+  return { ...api, readMemory };
+}
+
+/** On the way back to its list, the focus then goes to the row that has taken its place. */
+function noteRowDeleted({ bySteps }: Visits, memoryId: string, showedRing: boolean) {
+  for (const visit of bySteps.values()) {
+    if (visit.opened?.address !== `/memories/${memoryId}`) continue;
+    visit.opened = { ...visit.opened, isDeleted: true, showedRing };
+  }
 }
 
 function dropMemory(visits: Visits, memoryId: string) {
@@ -173,11 +214,14 @@ function notePlace(region: HTMLElement, visit: Visit) {
     visit.opened = { address, showedRing: focused.matches(':focus-visible') };
   }
   const link = visit.opened && linkTo(visit.opened.address, region);
-  if (visit.opened && link) visit.opened.top = topIn(region, link);
+  if (!visit.opened || !link) return;
+  visit.opened.top = topIn(region, link);
+  visit.opened.index = rowsIn(region).indexOf(link);
 }
 
-function notePlaceOnLeaving(region: HTMLElement, visit: Visit) {
-  // A return searches for these words, so the field holds them then.
+/** The place, and the words that the field of the search holds on return. */
+function noteForReturn(region: HTMLElement, visit: Visit) {
+  // A return searches for these words.
   if (visit.shownSearch) visit.searchWords = visit.shownSearch.words;
   // The place to come back to is still the one that was noted before.
   if (isSearchAwaited(region, visit)) return;
@@ -194,14 +238,26 @@ function notePlaceOnLeaving(region: HTMLElement, visit: Visit) {
 export function returnToOpened({ current: visit }: Visits) {
   const region = document.querySelector<HTMLElement>('.memories-page');
   if (!visit?.opened || !region || isSearchAwaited(region, visit)) return;
-  const { address, showedRing } = visit.opened;
+  const { opened } = visit;
   visit.opened = undefined;
   const { activeElement } = document;
   if (activeElement !== document.body && activeElement !== region) return;
-  const link = linkTo(address, region);
+  const link = openedLinkIn(region, opened);
   if (!link) return;
   // Another width can have moved it out of sight, and then the browser scrolls to it.
-  link.focus({ preventScroll: isInSight(link, region), focusVisible: showedRing });
+  link.focus({ preventScroll: isInSight(link, region), focusVisible: opened.showedRing });
+}
+
+/** In the place of a deleted memory the next row, or else the one before. */
+function openedLinkIn(region: Element, { address, index = -1, isDeleted }: OpenedLink) {
+  const link = linkTo(address, region);
+  if (link || !isDeleted) return link;
+  const rows = rowsIn(region);
+  return rows[index] ?? rows[index - 1];
+}
+
+function rowsIn(region: Element): HTMLElement[] {
+  return Array.from(region.querySelectorAll<HTMLElement>('.memory-list-link'));
 }
 
 function linkTo(address: string, region: Element) {
@@ -235,19 +291,32 @@ export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
     () => ({ pins: visits.pins, api: visits.pins.watch(api), say, takeBack }),
     [visits, api, say, takeBack],
   );
+  const latestApi = useMemo(() => readPastForgetting(visits, pinning.api), [visits, pinning.api]);
   const memoryId = 'memoryId' in place ? place.memoryId : undefined;
+  // They stay until the memories are left, since a line that goes would move the rows.
+  const [wordsInSight, setWordsInSight] = useState<string>();
   const [step, setStep] = useState({ place, count: 0 });
   if (step.place !== place) setStep({ place, count: step.count + 1 });
   // Each step gets a page of its own, which fades in, also one to another list or the same memory.
   // Else it would go on with what the step before showed.
   return (
-    <Region key={step.count} memoryId={memoryId} {...props} api={pinning.api} pinning={pinning} />
+    <Region
+      key={step.count}
+      memoryId={memoryId}
+      {...props}
+      api={latestApi}
+      pinning={pinning}
+      wordsInSight={wordsInSight}
+      onDeletedFromAddress={setWordsInSight}
+    />
   );
 }
 
 type RegionProps = Omit<MemoriesPageProps, 'place'> & {
   memoryId: string | undefined;
   pinning: Pinning;
+  wordsInSight: string | undefined; // of a delete that no missing row in the list shows
+  onDeletedFromAddress(words: string): void;
 };
 
 /** What scrolls under the bar, at the place where this step of the history was left. */
@@ -255,6 +324,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
   const regionRef = useRef<HTMLDivElement>(null);
   const isGoingBackRef = useRef(false);
   const [visit] = useState(() => visitOfStep(visits, chatId));
+  const [wordsOnArrival] = useState(visits.wordsOnArrival);
 
   useLayoutEffect(() => {
     const region = regionRef.current;
@@ -267,7 +337,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     restorePlace(region, visit);
     return () => {
       visits.current = undefined;
-      notePlaceOnLeaving(region, visit);
+      noteForReturn(region, visit);
       if (memoryId !== undefined) visits.leftMemoryAt = performance.now();
     };
   }, [memoryId, visit, visits]);
@@ -299,6 +369,28 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     history.back();
   }
 
+  /** Once the memory is gone, leads to where it was opened from. Nothing sends a delete again. */
+  async function deleteShown(shown: Pick<Memory, 'id' | 'olderVersions'>) {
+    const showedRing = document.activeElement?.matches(':focus-visible') === true;
+    const answer = await answerOrLost(props.api.deleteMemory(shown.id, shown.olderVersions));
+    if (!answer.ok && !isMemoryGone(answer.failure)) {
+      const { kind } = answer.failure;
+      return kind === 'login-ended' ? 'login-ended' : 'failed';
+    }
+
+    forgetMemory(visits, shown.id);
+    // The page can show the version that has taken the place of the one at its address.
+    if (memoryId !== undefined && memoryId !== shown.id) forgetMemory(visits, memoryId);
+    // The owner has left this page meanwhile, and stays there.
+    if (!regionRef.current) return undefined;
+    if (memoryId !== undefined) noteRowDeleted(visits, memoryId, showedRing);
+    const words = answer.ok ? 'Deleted.' : 'This memory was already deleted.';
+    visits.wordsOnArrival = words;
+    if (!visit.isFromList) props.onDeletedFromAddress(words);
+    openAll();
+    return undefined;
+  }
+
   /** What had the focus can be gone, and the focus with it. */
   function takeLostFocus() {
     if (document.activeElement !== document.body) return;
@@ -306,6 +398,13 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
   }
 
   useEffect(takeLostFocus, []);
+
+  const { say } = props;
+  useEffect(() => {
+    if (wordsOnArrival === undefined) return;
+    say(wordsOnArrival);
+    visits.wordsOnArrival = undefined;
+  }, [say, visits, wordsOnArrival]);
 
   const knownMemory = visits.memories.get(memoryId ?? '');
   const row = visits.all?.memories.find(({ id }) => id === memoryId);
@@ -327,6 +426,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
           visit={visit}
           visits={visits}
           regionRef={regionRef}
+          wordsOnArrival={wordsOnArrival}
           onOpenMemory={openRow}
           takeLostFocus={takeLostFocus}
         />
@@ -338,6 +438,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
           knownMemory={knownMemory}
           onRead={(memory) => keepMemory(visits, memory)}
           onGone={() => forgetMemory(visits, memoryId)}
+          onDelete={deleteShown}
           takeLostFocus={takeLostFocus}
           onOpenAll={openAll}
           onOpenChat={openChat}
@@ -383,8 +484,7 @@ function goOnFromWhatIsInSight(event: KeyboardEvent<HTMLElement>) {
   if (isBeforeRows && region.scrollTop <= 0) return;
   if (!isBeforeRows && isInPart(pressedOn.getBoundingClientRect())) return;
 
-  const links = Array.from(region.querySelectorAll<HTMLElement>('.memory-list-link'));
-  const placed = links.map((link) => ({ link, place: link.getBoundingClientRect() }));
+  const placed = rowsIn(region).map((link) => ({ link, place: link.getBoundingClientRect() }));
   const inPart = placed.filter(({ place }) => isInPart(place));
   const whole = inPart.find(({ place }) => place.top >= top && place.bottom <= bottom);
   // At large text no row can be whole in view.
@@ -399,6 +499,8 @@ type AllMemoriesProps = StatusLineWords &
     pinning: Pinning;
     visit: Visit;
     regionRef: RefObject<HTMLElement | null>;
+    wordsInSight: string | undefined;
+    wordsOnArrival: string | undefined;
     takeLostFocus(): void;
   };
 
@@ -464,6 +566,20 @@ function useSearch(api: MemoriesApi, visit: Visit, regionRef: RefObject<HTMLElem
 
   useEffect(repeat, [repeat]);
 
+  /** What was found before stays without this memory, and is not searched for anew. */
+  function takeOut(memoryId: string) {
+    const region = regionRef.current;
+    if (region && visit.shownSearch && !isSearchAwaited(region, visit)) notePlace(region, visit);
+    setState((before) => {
+      if (!before.found?.memories.some(({ id }) => id === memoryId)) return before;
+      const memories = before.found.memories.filter(({ id }) => id !== memoryId);
+      return { ...before, found: { ...before.found, memories } };
+    });
+    // Its answer can still have the memory.
+    const underWay = underWayRef.current;
+    if (underWay) void send(underWay.words, underWay.isPressed);
+  }
+
   function start(words: string) {
     // Each search can cost a run of the model.
     if (underWayRef.current?.words === words) return;
@@ -482,7 +598,7 @@ function useSearch(api: MemoriesApi, visit: Visit, regionRef: RefObject<HTMLElem
     setState({ isUnderWay: false, isAwaited: false });
   }
 
-  return { ...state, start, clear, repeat };
+  return { ...state, start, clear, repeat, takeOut };
 }
 
 function contentsUnderField({ isAwaited, found }: Pick<SearchState, 'isAwaited' | 'found'>) {
@@ -509,8 +625,11 @@ function usePlaceOfContents(
 function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesProps) {
   const { say, takeBack, pinning, regionRef, takeLostFocus } = props;
   const { problem, isTrying, retry, ...read } = useMemories(api, props.onLoginEnded);
+  // The list without what was forgotten since this read.
+  const [shortened, setShortened] = useState<{ read: MemoriesRead['all']; all: Visits['all'] }>();
+  const isShortened = shortened !== undefined && shortened.read === read.all;
   // On return the rows stand there at once, as they were read before.
-  const all = read.all ?? visits.all;
+  const all = isShortened ? shortened.all : (read.all ?? visits.all);
   const { onOpenMemory, onRowCount } = useSteady({
     onOpenMemory: props.onOpenMemory,
     onRowCount: (rowCount: number) => {
@@ -530,12 +649,20 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   }, [read.all, visits]);
 
   useEffect(() => {
-    visits.readListAgain = () => {
-      retry();
-      search.repeat();
+    visits.openList = {
+      readAgain() {
+        retry();
+        search.repeat();
+      },
+      takeOut(memoryId) {
+        setShortened({ read: read.all, all: visits.all });
+        search.takeOut(memoryId);
+        // A read that is still out can have the memory.
+        retry();
+      },
     };
     return () => {
-      visits.readListAgain = undefined;
+      visits.openList = undefined;
     };
   });
 
@@ -553,8 +680,12 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
     };
   }, [found, searchProblem, rowsMovedAtRef]);
 
+  // What the page loads and searches by itself does not take their place in the status line.
+  const [heldWords, setHeldWords] = useState(props.wordsOnArrival);
+  const sayLoading = heldWords === undefined ? say : sayNothing;
+
   // While a search runs, the line is empty, so that the same words are said anew.
-  const outcome = search.isUnderWay ? undefined : searchOutcome(found, searchProblem);
+  const outcome = search.isUnderWay ? undefined : outcomeAfter(heldWords, found, searchProblem);
   useEffect(() => {
     if (!outcome) return;
     say(outcome);
@@ -568,7 +699,13 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change takes the focus once
   useEffect(takeLostFocus, [all, problem, underField]);
 
+  function readAgain() {
+    setHeldWords(undefined);
+    retry();
+  }
+
   function startSearch(words: string) {
+    setHeldWords(undefined);
     search.start(words);
     takeLostFocus();
   }
@@ -619,7 +756,7 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
           onSearch={startSearch}
           onClear={clearSearch}
         />
-        {isAwaited && <Loading say={say} takeBack={takeBack} />}
+        {isAwaited && <Loading say={sayLoading} takeBack={takeBack} />}
         {found && (
           <ClosestMemories
             found={found}
@@ -629,25 +766,83 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
             pinning={pinning}
           />
         )}
-        {underField === 'groups' && groups(all)}
+        {underField === 'groups' && (
+          <PlaceInGroups all={all} regionRef={regionRef}>
+            {groups(all)}
+          </PlaceInGroups>
+        )}
       </>
     );
   }
 
   return (
     <div className="all-memories">
-      {!all && !shownProblem && <Loading say={say} takeBack={takeBack} />}
+      {props.wordsInSight && (
+        <p className="all-memories-muted memory-deleted-words">{props.wordsInSight}</p>
+      )}
+      {!all && !shownProblem && <Loading say={sayLoading} takeBack={takeBack} />}
       {all && isTrying && (
-        <LoadingAgain say={say} takeBack={takeBack} rowsMovedAtRef={rowsMovedAtRef} />
+        <LoadingAgain say={sayLoading} takeBack={takeBack} rowsMovedAtRef={rowsMovedAtRef} />
       )}
       {shownProblem && (
         <NoticeOverRows rowsMovedAtRef={rowsMovedAtRef}>
-          <ReadProblem problem={shownProblem} readAt={all?.readAt} onRetry={retry} />
+          <ReadProblem problem={shownProblem} readAt={all?.readAt} onRetry={readAgain} />
         </NoticeOverRows>
       )}
       {contents()}
     </div>
   );
+}
+
+function sayNothing() {}
+
+/** What a search says. After a delete only a failure is news, and it is said behind its words. */
+function outcomeAfter(
+  heldWords: string | undefined,
+  found: FoundMemories | undefined,
+  problem: SearchProblem | undefined,
+): string | undefined {
+  if (heldWords === undefined) return searchOutcome(found, problem);
+  return problem && `${heldWords} ${searchOutcome(found, problem)}`;
+}
+
+type PlaceInGroupsProps = {
+  all: MemoriesAnswer;
+  regionRef: RefObject<HTMLElement | null>;
+  children: ReactNode;
+};
+
+type PlacedRow = { address: string | null; top: number };
+
+/**
+ * Goes on at the next row that remains when none of those in view does. As long as one does, the
+ * browser holds it in place. A class, because no hook sees the page before it changes.
+ */
+class PlaceInGroups extends Component<PlaceInGroupsProps> {
+  /** The rows from the first one in view on. */
+  override getSnapshotBeforeUpdate(before: PlaceInGroupsProps): PlacedRow[] {
+    const region = this.props.regionRef.current;
+    if (!region || before.all === this.props.all) return [];
+    const { top } = openPartOf(region);
+    return rowsIn(region)
+      .filter((row) => row.getBoundingClientRect().bottom > top)
+      .map((row) => ({ address: row.getAttribute('href'), top: topIn(region, row) }));
+  }
+
+  override componentDidUpdate(_props: PlaceInGroupsProps, _state: unknown, before: PlacedRow[]) {
+    const region = this.props.regionRef.current;
+    const [first] = before;
+    if (!region || !first) return;
+    const rows = new Map(rowsIn(region).map((row) => [row.getAttribute('href'), row]));
+    const remaining = before.find(({ address }) => rows.has(address));
+    const row = remaining && rows.get(remaining.address);
+    if (!row || remaining.top < region.clientHeight) return;
+    region.scrollTop += topIn(region, row) - first.top;
+  }
+
+  override render() {
+    return this.props.children;
+  }
 }
 
 export function shownSentence(shown: number, count: number): string {
