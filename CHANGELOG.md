@@ -16,6 +16,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - When Gengar suggests to pin a memory, so that it never fades, the line of that memory asks you: Pin or Do not pin. A slip is put right with the one button that stays there until you leave the chat. A screen reader hears at the end of a reply what was saved (#399).
 - Long lists, tables and documents in a reply keep their formatting: only a text that would really hold the page is shown plain (#404).
 - A chat with a very long text in Bengali, Hindi, Arabic or another script beside Latin opens quickly. It could hold the page for seconds (#406).
+- On a page left open past midnight, the chat list shows the day of yesterday's chats, not their time (#417).
 
 ## 0.2.0 (2026-12-29)
 
