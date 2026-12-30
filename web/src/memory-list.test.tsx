@@ -1,5 +1,5 @@
 import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { formattedDate } from './formatted-date.ts';
 import { memoryRow } from './memories-api-fake.ts';
 import type { MemoryRow } from './memories-types.ts';
@@ -10,17 +10,23 @@ const NINTH = '2026-03-09T09:30:00.000Z';
 const DAY = { day: 'numeric', month: 'short' } as const;
 
 const onOpenMemory = vi.fn();
+const onRowCount = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 18, 0) });
   onOpenMemory.mockClear();
+  onRowCount.mockClear();
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-function show(memories: MemoryRow[], rowsMovedAt = Number.NEGATIVE_INFINITY) {
+function show(
+  memories: MemoryRow[],
+  rowsMovedAt = Number.NEGATIVE_INFINITY,
+  firstRowCount?: number,
+) {
   const rowsMovedAtRef = { current: rowsMovedAt };
   return render(
     <MemoryList
@@ -28,6 +34,8 @@ function show(memories: MemoryRow[], rowsMovedAt = Number.NEGATIVE_INFINITY) {
       onOpenMemory={onOpenMemory}
       rowsMovedAtRef={rowsMovedAtRef}
       today={new Date().toDateString()}
+      firstRowCount={firstRowCount}
+      onRowCount={onRowCount}
     />,
   );
 }
@@ -147,4 +155,95 @@ test('the days are written anew at midnight', () => {
   act(() => vi.advanceTimersByTime(1));
   const dayWithYear = formattedDate(new Date(FIFTH), { ...DAY, year: 'numeric' });
   expect(facts()).toEqual([`Clear, preference, ${dayWithYear}`]);
+});
+
+test('a held Enter that came with the focus opens nothing', () => {
+  show([memoryRow('7')]);
+  const link = screen.getByRole('link');
+  // The browser makes no click of a key that was stopped.
+  expect(fireEvent.keyDown(link, { key: 'Enter', repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(link, { key: 'Enter' })).toBe(true);
+});
+
+describe('100 rows at a time', () => {
+  /** 80 strong ones, then clear ones, by their ids. */
+  function manyRows(count: number) {
+    return Array.from({ length: count }, (_, index) =>
+      memoryRow(String(index + 1), { strength: index < 80 ? 0.7 : 0.5 }),
+    );
+  }
+
+  function showMore() {
+    return screen.queryByRole('button', { name: /^Show \d+ more$/ });
+  }
+
+  function press(button: HTMLElement | null) {
+    if (!button) throw new Error('There is no button for more rows');
+    fireEvent.click(button);
+  }
+
+  test('the first 100 stand under headings with the whole numbers, then a way to more', () => {
+    show(manyRows(250));
+    expect(groups().map(([heading, ids]) => [heading, ids?.length])).toEqual([
+      ['Strong, 80', 80],
+      ['Clear, 170', 20],
+    ]);
+    const button = screen.getByRole('button', { name: 'Show 100 more' });
+    expect(button.nextElementSibling?.textContent).toBe('100 of 250 are shown');
+    press(button);
+    expect(screen.getAllByRole('link')).toHaveLength(200);
+    expect(screen.getByText('200 of 250 are shown')).toBeDefined();
+    press(screen.getByRole('button', { name: 'Show 50 more' }));
+    expect(screen.getAllByRole('link')).toHaveLength(250);
+    expect(showMore()).toBeNull();
+    expect(screen.queryByText(/are shown/)).toBeNull();
+  });
+
+  test('100 memories need no button, and a group none of whose rows is shown has no heading', () => {
+    const { unmount } = show(manyRows(100));
+    expect(screen.getAllByRole('link')).toHaveLength(100);
+    expect(showMore()).toBeNull();
+    unmount();
+    show([...manyRows(100), memoryRow('101', { strength: 0.1 })]);
+    expect(groups()).toHaveLength(2);
+  });
+
+  test('the focus goes to the first new row, and no row takes a press for 400 ms', () => {
+    show(manyRows(250));
+    press(showMore());
+    const firstNew = screen.getAllByRole('link')[100] as HTMLElement;
+    expect(document.activeElement).toBe(firstNew);
+    vi.advanceTimersByTime(399);
+    fireEvent.click(firstNew);
+    expect(onOpenMemory).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    fireEvent.click(firstNew);
+    expect(onOpenMemory).toHaveBeenCalledExactlyOnceWith('101');
+  });
+
+  test('rows that were drawn are not drawn again', () => {
+    let draws = 0;
+    const [first, ...others] = manyRows(250) as [MemoryRow, ...MemoryRow[]];
+    const counted = {
+      ...first,
+      get topics() {
+        draws += 1;
+        return [];
+      },
+    };
+    show([counted, ...others]);
+    expect(draws).toBeGreaterThan(0);
+    draws = 0;
+    press(showMore());
+    expect(draws).toBe(0);
+  });
+
+  test('the number of rows is told, and a list drawn anew starts with it', () => {
+    const { unmount } = show(manyRows(250));
+    press(showMore());
+    expect(onRowCount).toHaveBeenCalledExactlyOnceWith(200);
+    unmount();
+    show(manyRows(250), undefined, 200);
+    expect(screen.getAllByRole('link')).toHaveLength(200);
+  });
 });

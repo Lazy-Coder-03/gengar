@@ -39,6 +39,9 @@ beforeEach(() => {
     onOpenChat: vi.fn(),
     say: vi.fn(),
     takeBack: vi.fn(),
+    onRead: vi.fn(),
+    onGone: vi.fn(),
+    takeLostFocus: vi.fn(),
   };
 });
 
@@ -377,4 +380,62 @@ test.each([
   await settle(1000);
   expect(props.say).not.toHaveBeenCalled();
   expect(props.onLoginEnded).not.toHaveBeenCalled();
+});
+
+test('a memory opened from the list has its text at once', async () => {
+  const answer = holdReads();
+  const { container } = render(page('7', { knownText: 'Drinks \u202Eaet' }));
+  const text = screen.getByRole('heading', { level: 2, name: 'Drinks [U+202E]aet' });
+  await settle(300);
+  // The rest comes under it, as with any other memory.
+  const [skeleton] = container.querySelectorAll('.skeleton');
+  expect(text.compareDocumentPosition(skeleton as Element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  answer({ ok: true, value: oneMemory('7', { text: 'Drinks \u202Eaet' }) });
+  await settle();
+  expect(screen.getAllByRole('heading', { level: 2 })[0]).toBe(text);
+  expect(screen.getByRole('heading', { name: 'History' })).toBeDefined();
+});
+
+test('the read wins over the row', async () => {
+  const answer = holdReads();
+  render(page('7', { knownText: 'Drinks tea' }));
+  answer({ ok: true, value: oneMemory('7', { text: 'Drinks coffee' }) });
+  await settle();
+  expect(screen.getByRole('heading', { name: 'Drinks coffee' })).toBeDefined();
+  expect(screen.queryByText('Drinks tea')).toBeNull();
+});
+
+test('a known text stays over a failed read, but not when the memory is gone', async () => {
+  api.readMemory.mockResolvedValue(noConnection);
+  render(page('7', { knownText: 'Drinks tea' }));
+  await settle();
+  const text = screen.getByRole('heading', { name: 'Drinks tea' });
+  const alert = screen.getByRole('alert');
+  expect(text.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  api.readMemory.mockResolvedValue(memoryMissing);
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await settle();
+  expect(screen.queryByText('Drinks tea')).toBeNull();
+  expect(screen.getByRole('alert').textContent).toContain('This memory is gone.');
+});
+
+test('a memory that was read before stands whole at once and is read again', async () => {
+  const answer = holdReads();
+  render(page('7', { knownMemory: oneMemory('7') }));
+  expect(screen.getByRole('heading', { name: 'History' })).toBeDefined();
+  const changed = oneMemory('7', { text: 'Drinks coffee' });
+  answer({ ok: true, value: changed });
+  await settle();
+  expect(screen.getByRole('heading', { name: 'Drinks coffee' })).toBeDefined();
+  expect(props.onRead).toHaveBeenLastCalledWith(changed);
+});
+
+test('a read that fails after an earlier one gives a lost focus back', async () => {
+  const answer = holdReads();
+  render(page('7', { knownMemory: oneMemory('7') }));
+  vi.mocked(props.takeLostFocus).mockClear();
+  answer(noConnection);
+  await settle();
+  expect(screen.queryByRole('link')).toBeNull();
+  expect(props.takeLostFocus).toHaveBeenCalled();
 });

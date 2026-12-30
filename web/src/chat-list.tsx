@@ -18,6 +18,8 @@ import './chat-list.css';
 
 // From this width the list is a column of the page.
 const WIDE = '(min-width: 56.25em)';
+// A press on one of these shows something else beside the list.
+const LEAVES_LIST = '.chat-list-row, .chat-list-new, .chat-list-memories';
 
 // What the list that a menu was opened in does for it.
 export type RowMenuActs = {
@@ -37,6 +39,8 @@ export type ChatListProps = {
   // Why the owner should look after the backups.
   lateBackup?: string;
   openChatId?: string;
+  // The page shows all memories or one of them.
+  isAtMemories: boolean;
   moves: Record<string, Move>;
   // The chats whose move the page tells the end of, so this list stays silent for them.
   spokenByPage: ReadonlyMap<string, unknown>;
@@ -47,6 +51,7 @@ export type ChatListProps = {
   onMove(chatId: string, act: Act): void;
   onOpenMenu(chat: ChatSummary, opener: string, acts: RowMenuActs): void;
   onOpenChat(chatId: string): void;
+  onOpenMemories(): void;
   onNewChat(): void;
   onRetry(): void;
 };
@@ -123,6 +128,13 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
     opener.current?.focus();
   }
 
+  function openMemories(event: MouseEvent) {
+    // A press with a modifier key asks the browser for a new tab or window.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    props.onOpenMemories();
+  }
+
   const sharedRowMenus = { listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu };
   // A page behind an open menu is not heard, so the words wait until it has closed.
   const statusLine = (
@@ -193,6 +205,14 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
         </p>
       )}
       <div className="chat-list-foot">
+        <a
+          className="chat-list-foot-row chat-list-memories"
+          href="/memories"
+          aria-current={props.isAtMemories ? 'page' : undefined}
+          onClick={openMemories}
+        >
+          Memories
+        </a>
         <button
           ref={archivedRef}
           type="button"
@@ -266,7 +286,7 @@ export function ChatListDrawer({ open, onClose, children }: ChatListDrawerProps)
     const pressed = event.target as Element;
     // The contents fill the dialog, so a press on the dialog itself is a press on the scrim.
     const isScrim = pressed === event.currentTarget;
-    if (isScrim || pressed.closest('.chat-list-row, .chat-list-new')) onClose();
+    if (isScrim || pressed.closest(LEAVES_LIST)) onClose();
   }
 
   // Escape closes the dialog without asking. The event of an earlier close can arrive after the

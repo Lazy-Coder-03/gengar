@@ -1,4 +1,5 @@
 import {
+  type KeyboardEvent,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -10,7 +11,11 @@ import { AlertMark } from './alert-mark.tsx';
 import type { MemoriesPlace } from './chat-address.ts';
 import { LoadFailure, SkeletonRows, shownDate } from './chat-list-rows.tsx';
 import { useDroppedFiles } from './dropped-files.ts';
-import type { AllMemories as MemoriesAnswer, MemoriesApi } from './memories-types.ts';
+import type {
+  AllMemories as MemoriesAnswer,
+  MemoriesApi,
+  OneMemory as Memory,
+} from './memories-types.ts';
 import { MemoryList } from './memory-list.tsx';
 import { OneMemory, type StatusLineWords } from './one-memory.tsx';
 import { strengthWord } from './strength-words.ts';
@@ -24,8 +29,142 @@ import './memories-page.css';
 const SLOW_LOAD_MILLISECONDS = 300;
 const LOADING = 'Loading the memories';
 
+/** Where one step of the browser's history was left, for the way back to it. */
+type Visit = {
+  scrollTop: number;
+  opened?: { address: string; showedRing: boolean; top?: number }; // the link that led away from it
+  rowCount?: number;
+  isFromList: boolean; // a memory that was opened from the list, which is then the step before
+  chatBehind: string | undefined; // the chat that the memories were opened from, or the new chat
+};
+
+/**
+ * Kept while the page is loaded. Only the id of a step stands in the browser's history. The memories
+ * are kept once for all steps, so that none shows what a later read no longer had.
+ */
+export type Visits = {
+  bySteps: Map<string, Visit>;
+  current?: Visit; // while the memories are shown
+  all?: MemoriesRead['all'];
+  memories: Map<string, Memory>;
+  isRowPressed: boolean; // and the step to its memory is still to come
+  leftMemoryAt: number;
+  readListAgain?(): void; // while the list is shown
+};
+
+export function createVisits(): Visits {
+  return {
+    bySteps: new Map(),
+    memories: new Map(),
+    isRowPressed: false,
+    leftMemoryAt: Number.NEGATIVE_INFINITY,
+  };
+}
+
+/** The chat that a first message has made takes the place of the new one. */
+export function noteChatMade({ bySteps }: Visits, chatId: string) {
+  for (const visit of bySteps.values()) visit.chatBehind ??= chatId;
+}
+
+function keepList(visits: Visits, all: NonNullable<Visits['all']>) {
+  visits.all = all;
+  const ids = new Set(all.memories.map(({ id }) => id));
+  for (const { id, state } of visits.memories.values()) {
+    // No list has the older versions.
+    if (state === 'current' && !ids.has(id)) visits.memories.delete(id);
+  }
+}
+
+/** After a deleted chat, which took some with it. An answer from before it then counts for nothing. */
+export function forgetMemories(visits: Visits) {
+  visits.all = undefined;
+  visits.memories.clear();
+  visits.readListAgain?.();
+}
+
+function keepMemory(visits: Visits, memory: Memory) {
+  // The list has only current ones.
+  if (memory.state === 'older') forgetMemory(visits, memory.id);
+  visits.memories.set(memory.id, memory);
+}
+
+export function forgetMemory(visits: Visits, memoryId: string) {
+  for (const { id, newerId } of visits.memories.values()) {
+    if (id === memoryId || newerId === memoryId) visits.memories.delete(id);
+  }
+  if (!visits.all) return;
+  const memories = visits.all.memories.filter(({ id }) => id !== memoryId);
+  const count = visits.all.count - (visits.all.memories.length - memories.length);
+  visits.all = { ...visits.all, memories, count };
+}
+
+function stepId(): string | undefined {
+  return history.state?.memoriesStep;
+}
+
+function visitOfStep(visits: Visits, chatId: string | undefined): Visit {
+  const known = visits.bySteps.get(stepId() ?? '');
+  if (known) return known;
+  // From one place of the memories to the next, the chat behind them stays.
+  const chatBehind = visits.current ? visits.current.chatBehind : chatId;
+  return { scrollTop: 0, isFromList: visits.isRowPressed, chatBehind };
+}
+
+function restorePlace(region: HTMLElement, { scrollTop, opened }: Visit) {
+  region.scrollTop = scrollTop;
+  const openedLink = opened && linkTo(opened.address, region);
+  // A newer read can have put other rows over it.
+  if (openedLink && opened.top !== undefined) {
+    region.scrollTop += topIn(region, openedLink) - opened.top;
+  }
+}
+
+function notePlace(region: HTMLElement, visit: Visit) {
+  // The rows come back without the notice of a failed read, which stood over them.
+  const notice = region.querySelector<HTMLElement>('.all-memories-notice');
+  visit.scrollTop = region.scrollTop - (notice?.offsetHeight ?? 0);
+  // Forward and Back leave without a press on the link that has the focus.
+  const focused = document.activeElement?.closest('.memories-page a');
+  if (!visit.opened && focused && isInSight(focused, region)) {
+    const address = focused.getAttribute('href') ?? '';
+    visit.opened = { address, showedRing: focused.matches(':focus-visible') };
+  }
+  const link = visit.opened && linkTo(visit.opened.address, region);
+  if (visit.opened && link) visit.opened.top = topIn(region, link);
+}
+
+/** After Back or Forward: gives the focus to the link that led away, where nothing else has it. */
+export function returnToOpened({ current: visit }: Visits) {
+  const region = document.querySelector<HTMLElement>('.memories-page');
+  if (!visit?.opened || !region) return;
+  const { address, showedRing } = visit.opened;
+  visit.opened = undefined;
+  const { activeElement } = document;
+  if (activeElement !== document.body && activeElement !== region) return;
+  const link = linkTo(address, region);
+  if (!link) return;
+  // Another width can have moved it out of sight, and then the browser scrolls to it.
+  link.focus({ preventScroll: isInSight(link, region), focusVisible: showedRing });
+}
+
+function linkTo(address: string, region: Element) {
+  return region.querySelector<HTMLElement>(`a[href="${address}"]`);
+}
+
+function topIn(region: Element, link: Element): number {
+  return link.getBoundingClientRect().top - region.getBoundingClientRect().top;
+}
+
+function isInSight(link: Element, region: Element): boolean {
+  const { top, bottom } = region.getBoundingClientRect();
+  const place = link.getBoundingClientRect();
+  return place.bottom >= top && place.top <= bottom;
+}
+
 type MemoriesPageProps = StatusLineWords & {
-  place: MemoriesPlace;
+  place: MemoriesPlace; // a new object at each step of the browser's history
+  visits: Visits;
+  chatId?: string; // of the chat behind the memories as they open
   api: MemoriesApi;
   chats: ChatSummary[]; // every one, to name those that a memory came from
   areChatsLoading: boolean;
@@ -37,11 +176,67 @@ type MemoriesPageProps = StatusLineWords & {
 };
 
 /** What stands under the bar at an address of the memories. */
-export function MemoriesPage({ place, onOpenMemory, ...props }: MemoriesPageProps) {
+export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
   // Nothing here takes a file, and without this the browser would open a dropped one.
   useDroppedFiles(undefined);
   const memoryId = 'memoryId' in place ? place.memoryId : undefined;
+  const [step, setStep] = useState({ place, count: 0 });
+  if (step.place !== place) setStep({ place, count: step.count + 1 });
+  // Each step gets a page of its own, which fades in, also one to another list or the same memory.
+  // Else it would go on with what the step before showed.
+  return <Region key={step.count} memoryId={memoryId} {...props} />;
+}
+
+type RegionProps = Omit<MemoriesPageProps, 'place'> & { memoryId: string | undefined };
+
+/** What scrolls under the bar, at the place where this step of the history was left. */
+function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }: RegionProps) {
   const regionRef = useRef<HTMLDivElement>(null);
+  const isGoingBackRef = useRef(false);
+  const [visit] = useState(() => visitOfStep(visits, chatId));
+
+  useLayoutEffect(() => {
+    const region = regionRef.current;
+    if (!region) return;
+    const step = stepId() ?? crypto.randomUUID();
+    history.replaceState({ ...history.state, memoriesStep: step }, '');
+    visits.bySteps.set(step, visit);
+    visits.current = visit;
+    visits.isRowPressed = false;
+    restorePlace(region, visit);
+    return () => {
+      visits.current = undefined;
+      notePlace(region, visit);
+      if (memoryId !== undefined) visits.leftMemoryAt = performance.now();
+    };
+  }, [memoryId, visit, visits]);
+
+  function noteOpened(address: string) {
+    const showedRing = document.activeElement?.matches(':focus-visible') === true;
+    visit.opened = { address, showedRing };
+  }
+
+  function openRow(id: string) {
+    noteOpened(`/memories/${id}`);
+    visits.isRowPressed = true;
+    onOpenMemory(id);
+  }
+
+  function openChat(id: string) {
+    noteOpened(`/chats/${id}`);
+    props.onOpenChat(id);
+  }
+
+  function openAll() {
+    if (!visit.isFromList) {
+      onOpenAll();
+      return;
+    }
+    // The browser goes back a moment later, and a second press would go back twice.
+    if (isGoingBackRef.current) return;
+    isGoingBackRef.current = true;
+    history.back();
+  }
 
   /** What had the focus can be gone, and the focus with it. */
   function takeLostFocus() {
@@ -49,40 +244,129 @@ export function MemoriesPage({ place, onOpenMemory, ...props }: MemoriesPageProp
     regionRef.current?.focus({ focusVisible: false });
   }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each place takes the focus once
-  useEffect(takeLostFocus, [memoryId]);
+  useEffect(takeLostFocus, []);
+
+  const knownMemory = visits.memories.get(memoryId ?? '');
+  const row = visits.all?.memories.find(({ id }) => id === memoryId);
 
   return (
-    // Each memory gets a page of its own, which starts at its top and fades in.
     // The focus on what scrolls lets the page keys scroll it.
     // biome-ignore lint/a11y/useSemanticElements: a fieldset is for the fields of a form
     <div
-      key={memoryId}
       ref={regionRef}
       className="memories-page"
       role="group"
       aria-label={memoryId === undefined ? 'Memories' : 'Memory'}
       tabIndex={-1}
+      onKeyDown={memoryId === undefined ? pressKeyInList : undefined}
     >
       {memoryId === undefined ? (
-        <AllMemories onOpenMemory={onOpenMemory} takeLostFocus={takeLostFocus} {...props} />
+        <AllMemories
+          {...props}
+          visit={visit}
+          visits={visits}
+          onOpenMemory={openRow}
+          takeLostFocus={takeLostFocus}
+        />
       ) : (
-        <OneMemory memoryId={memoryId} onShowNewer={onOpenMemory} {...props} />
+        <OneMemory
+          {...props}
+          memoryId={memoryId}
+          knownText={(knownMemory ?? row)?.text}
+          knownMemory={knownMemory}
+          onRead={(memory) => keepMemory(visits, memory)}
+          onGone={() => forgetMemory(visits, memoryId)}
+          takeLostFocus={takeLostFocus}
+          onOpenAll={openAll}
+          onOpenChat={openChat}
+          onShowNewer={onOpenMemory}
+        />
       )}
     </div>
   );
 }
 
+function pressKeyInList(event: KeyboardEvent<HTMLElement>) {
+  leaveRoomForNotice(event);
+  if (event.key === 'Tab' && !event.shiftKey) goOnFromWhatIsInSight(event);
+}
+
+/** Where the part of the list that nothing covers starts and ends in the window. */
+function openPartOf(region: HTMLElement) {
+  const { top, bottom } = region.getBoundingClientRect();
+  const notice = region.querySelector('.all-memories-notice');
+  return { top: Math.max(top, notice?.getBoundingClientRect().bottom ?? 0), bottom };
+}
+
+/** A page key counts only the room below a notice that stays in sight, so that it skips no line. */
+function leaveRoomForNotice({ key, currentTarget: region }: KeyboardEvent<HTMLElement>) {
+  const isPageKey = key === 'PageDown' || key === 'PageUp' || key === ' ';
+  const covered = isPageKey ? openPartOf(region).top - region.getBoundingClientRect().top : 0;
+  region.style.scrollPaddingTop = covered > 0 ? `${covered}px` : '';
+}
+
+/**
+ * Tab goes to the first row in sight, where the browser would scroll away: to the first of all rows,
+ * or back to the row or button that had the focus before the list was scrolled.
+ */
+function goOnFromWhatIsInSight(event: KeyboardEvent<HTMLElement>) {
+  const region = event.currentTarget;
+  const pressedOn = event.target as Element;
+  const { top, bottom } = openPartOf(region);
+  const isInPart = (place: DOMRect) => place.bottom > top && place.top < bottom;
+
+  const button = region.querySelector('.all-memories-notice button');
+  // The button of the notice is the first stop.
+  const isBeforeRows = pressedOn === (button ?? region);
+  if (isBeforeRows && region.scrollTop <= 0) return;
+  if (!isBeforeRows && isInPart(pressedOn.getBoundingClientRect())) return;
+
+  const links = Array.from(region.querySelectorAll<HTMLElement>('.memory-list-link'));
+  const placed = links.map((link) => ({ link, place: link.getBoundingClientRect() }));
+  const inPart = placed.filter(({ place }) => isInPart(place));
+  const whole = inPart.find(({ place }) => place.top >= top && place.bottom <= bottom);
+  // At large text no row can be whole in view.
+  const next = whole ?? inPart[0];
+  if (!next) return;
+  event.preventDefault();
+  next.link.focus({ preventScroll: true });
+}
+
 type AllMemoriesProps = StatusLineWords &
-  Pick<MemoriesPageProps, 'api' | 'isReloading' | 'onLoginEnded' | 'onOpenMemory'> & {
+  Pick<MemoriesPageProps, 'api' | 'visits' | 'isReloading' | 'onLoginEnded' | 'onOpenMemory'> & {
+    visit: Visit;
     takeLostFocus(): void;
   };
 
 /** Every current memory, and under which of the states of their read they stand. */
-function AllMemories({ api, isReloading, takeLostFocus, ...props }: AllMemoriesProps) {
-  const { all, problem, isTrying, retry } = useMemories(api, props.onLoginEnded);
-  const { onOpenMemory } = useSteady({ onOpenMemory: props.onOpenMemory });
+function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesProps) {
+  const { takeLostFocus } = props;
+  const { problem, isTrying, retry, ...read } = useMemories(api, props.onLoginEnded);
+  // On return the rows stand there at once, as they were read before.
+  const all = read.all ?? visits.all;
+  const { onOpenMemory, onRowCount } = useSteady({
+    onOpenMemory: props.onOpenMemory,
+    onRowCount: (rowCount: number) => {
+      visit.rowCount = rowCount;
+    },
+  });
   const rowsMovedAtRef = useRowsMovedAt(all);
+
+  useEffect(() => {
+    if (read.all) keepList(visits, read.all);
+  }, [read.all, visits]);
+
+  useEffect(() => {
+    visits.readListAgain = retry;
+    return () => {
+      visits.readListAgain = undefined;
+    };
+  });
+
+  // The rows can have come in the place of a memory, where a second tap is still to come.
+  useLayoutEffect(() => {
+    rowsMovedAtRef.current = Math.max(rowsMovedAtRef.current, visits.leftMemoryAt);
+  }, [rowsMovedAtRef, visits]);
   // While the page loads anew for a login, no failure is told.
   const shownProblem = isReloading ? undefined : problem;
 
@@ -103,6 +387,8 @@ function AllMemories({ api, isReloading, takeLostFocus, ...props }: AllMemoriesP
           onOpenMemory={onOpenMemory}
           rowsMovedAtRef={rowsMovedAtRef}
           today={new Date().toDateString()}
+          firstRowCount={visit.rowCount}
+          onRowCount={onRowCount}
         />
       </>
     );
@@ -187,13 +473,40 @@ function LoadingAgain({ say, takeBack, rowsMovedAtRef }: StatusLineWords & RowsM
 
 /** Stays in sight while the rows scroll. It moves them as it comes and as it goes. */
 function NoticeOverRows({ rowsMovedAtRef, children }: RowsMovedAtRef & { children: ReactNode }) {
+  const noticeRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     rowsMovedAtRef.current = performance.now();
     return () => {
       rowsMovedAtRef.current = performance.now();
     };
   }, [rowsMovedAtRef]);
-  return <div className="all-memories-notice">{children}</div>;
+
+  useEffect(() => {
+    const notice = noticeRef.current;
+    if (!notice) return;
+    // It is first called once the notice is laid out and the browser has held the rows in place.
+    const placed = new ResizeObserver(() => {
+      placed.disconnect();
+      showFocusedRowBelow(notice);
+    });
+    placed.observe(notice);
+    return () => placed.disconnect();
+  }, []);
+
+  return (
+    <div ref={noticeRef} className="all-memories-notice">
+      {children}
+    </div>
+  );
+}
+
+/** The browser holds the rows in place as a notice comes, and so can leave one under it. */
+function showFocusedRowBelow(notice: HTMLElement) {
+  const region = notice.closest('.memories-page');
+  const link = document.activeElement?.closest('.memory-list-link');
+  if (!region || !link || !isInSight(link, region)) return;
+  const covered = notice.getBoundingClientRect().bottom - link.getBoundingClientRect().top;
+  if (covered > 0) region.scrollTop -= covered;
 }
 
 function NoMemories() {

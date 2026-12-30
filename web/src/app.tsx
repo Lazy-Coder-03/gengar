@@ -40,7 +40,14 @@ import { ContextControl, ModelControl } from './ledge-controls.tsx';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { Marker } from './marker.tsx';
-import { MemoriesPage } from './memories-page.tsx';
+import {
+  createVisits,
+  forgetMemories,
+  forgetMemory,
+  MemoriesPage,
+  noteChatMade,
+  returnToOpened,
+} from './memories-page.tsx';
 import type { MemoriesApi } from './memories-types.ts';
 import { joinSentences } from './memory-saves.ts';
 import { MessageList } from './message-list.tsx';
@@ -229,6 +236,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
   // The chat is still open behind them, but nothing of it shows or is heard.
   const isAtMemories = memoriesPlace !== undefined;
   const shownChatId = isAtMemories ? undefined : chatId;
+  const [memoriesVisits] = useState(createVisits);
   const list = useLoadedChats(api, login.handleEnded);
   const chat = useChat(chatId, {
     api,
@@ -240,7 +248,10 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
       replaceWithChat(createdChatId);
       list.reload();
     },
-    onNewChatMade: (madeChatId) => modelChoice.moveNewTo(madeChatId),
+    onNewChatMade(madeChatId) {
+      modelChoice.moveNewTo(madeChatId);
+      noteChatMade(memoriesVisits, madeChatId);
+    },
     onChatListChanged: list.reload,
     onMadeChatGone(goneChatId) {
       if (goneChatId !== chatId) return;
@@ -400,6 +411,16 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
   }, [isGone, chatId, closeMenuOf]);
 
   const returnShowsRing = useFocusOnReturn(isAtMemories);
+  const isMemoriesLinkPressed = useRef(false);
+  // After the frame has given the focus to what scrolls, and the drawer to what opened it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each step takes the focus once
+  useEffect(() => {
+    if (isMemoriesLinkPressed.current) {
+      isMemoriesLinkPressed.current = false;
+      document.querySelector<HTMLElement>('.memories-page')?.focus({ focusVisible: false });
+    }
+    returnToOpened(memoriesVisits);
+  }, [memoriesPlace]);
   const lengthsBehind = useLengthsBehindMemories(chat.messages, isAtMemories);
 
   const barFocusRef = useRef<LostFocus>(undefined);
@@ -477,10 +498,23 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
     openChat(id);
   }
 
+  function openMemories() {
+    // Where all of them are open already, the press leads nowhere, and no later step is its own.
+    isMemoriesLinkPressed.current = !memoriesPlace || 'memoryId' in memoriesPlace;
+    hideNoticeOfLeftPage();
+    settleOnLeavingPage();
+    address.openMemories();
+  }
+
   function leaveMemories() {
     returnShowsRing.current = isRingInPane();
-    if (chatId === undefined) openNewChat();
-    else openChat(chatId);
+    // On the way back from the chat of a memory another chat is behind than at first.
+    const openedFrom = memoriesVisits.current?.chatBehind;
+    const isListed = [...list.chats, ...list.archivedChats].some(({ id }) => id === openedFrom);
+    let target = chatId;
+    if (openedFrom === undefined || isListed) target = openedFrom;
+    if (target === undefined) openNewChat();
+    else openChat(target);
   }
 
   function openChatOfMemory(id: string) {
@@ -588,6 +622,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
     drafts.clear(deletedChatId);
     drafts.forgetMadeChat(deletedChatId);
     modelChoice.forget(deletedChatId);
+    forgetMemories(memoriesVisits);
     if (deletedChatId === chatId) replaceWithNewChat();
     const showedRing = deleteShowedRingRef.current;
     setDeletedChat({ chatId: deletedChatId, keptCount, showedRing });
@@ -820,6 +855,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
     onMove: moveFromList,
     onOpenMenu: openRowMenu,
     onOpenChat: openListedChat,
+    onOpenMemories: openMemories,
     onNewChat: startNewChat,
     onRetry: reloadList,
   });
@@ -836,6 +872,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
   const { onUndo, onAnswerPin } = useSteady({
     onUndo(save: MemorySave) {
       hideNotice();
+      forgetMemory(memoriesVisits, save.memoryId);
       chat.undoSave(save);
     },
     onAnswerPin(save: MemorySave, isPinned: boolean) {
@@ -951,6 +988,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
       refreshFailed={list.refreshFailed && !login.isReloading}
       lateBackup={lateBackup}
       openChatId={shownChatId}
+      isAtMemories={isAtMemories}
       moves={list.moves}
       spokenByPage={spokenByPage}
       isReloading={login.isReloading}
@@ -1052,6 +1090,8 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
         {memoriesPlace ? (
           <MemoriesPage
             place={memoriesPlace}
+            visits={memoriesVisits}
+            chatId={chatId}
             api={memoriesApi}
             chats={[...list.chats, ...list.archivedChats]}
             areChatsLoading={listStatus === 'loading'}

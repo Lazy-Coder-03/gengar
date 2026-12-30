@@ -72,8 +72,15 @@ type Read =
   | { status: 'loaded'; memory: Memory };
 
 /** Reads one memory. Once its page was left, an answer changes nothing and tells nobody. */
-function useOneMemory(id: string, api: MemoriesApi, onLoginEnded: () => void) {
-  const [read, setRead] = useState<Read>({ status: 'loading' });
+function useOneMemory(
+  id: string,
+  api: MemoriesApi,
+  onLoginEnded: () => void,
+  knownMemory: Memory | undefined,
+) {
+  const [read, setRead] = useState<Read>(
+    knownMemory ? { status: 'loaded', memory: knownMemory } : { status: 'loading' },
+  );
   const [tries, setTries] = useState(0);
   const loginEndedRef = useRef(onLoginEnded);
   useEffect(() => {
@@ -258,6 +265,14 @@ type OneMemoryProps = StatusLineWords & {
   // Another memory gets a key of its own, so that nothing of this one is left.
   memoryId: string;
   api: MemoriesApi;
+  // What its row in the list says, which stands there until the memory is read.
+  knownText?: string;
+  // As it was read at an earlier look at this page. It stands there until it is read again.
+  knownMemory?: Memory;
+  onRead(memory: Memory): void;
+  onGone(): void;
+  // A read can take away the link that had the focus.
+  takeLostFocus(): void;
   // Those that the page knows, archived ones too. They name the chats of the memory.
   chats: ChatSummary[];
   areChatsLoading: boolean;
@@ -271,9 +286,18 @@ type OneMemoryProps = StatusLineWords & {
 
 /** One memory, whole: what is known of it, the chats it came from and its history. */
 export function OneMemory(props: OneMemoryProps) {
-  const { memoryId, isReloading, onShowNewer, say, takeBack } = props;
-  const { read, retry } = useOneMemory(memoryId, props.api, props.onLoginEnded);
+  const { memoryId, isReloading, onShowNewer, takeLostFocus, say, takeBack } = props;
+  const { read, retry } = useOneMemory(memoryId, props.api, props.onLoginEnded, props.knownMemory);
   const allRef = useRef<HTMLButtonElement>(null);
+  const memory = read.status === 'loaded' ? read.memory : undefined;
+  const text = memory ? memory.text : props.knownText;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each read is told of once
+  useEffect(() => {
+    if (memory) props.onRead(memory);
+    if (read.status === 'gone') props.onGone();
+    takeLostFocus();
+  }, [read]);
 
   function tryAgain() {
     // Try again leaves while the memory loads, and would take the focus with it.
@@ -281,7 +305,7 @@ export function OneMemory(props: OneMemoryProps) {
     retry();
   }
 
-  function contents() {
+  function whyNotRead() {
     const hasFailed = read.status === 'failed' || read.status === 'login-ended';
     if (read.status === 'loading' || (hasFailed && isReloading)) {
       return <Loading words="Loading the memory" say={say} takeBack={takeBack} />;
@@ -290,18 +314,12 @@ export function OneMemory(props: OneMemoryProps) {
     if (read.status === 'failed') {
       return <LoadFailure sentence="This memory did not load." onRetry={tryAgain} />;
     }
-    if (read.status === 'gone') {
-      return <p role="alert">This memory is gone. It was deleted, or its save was undone.</p>;
-    }
-    const { memory } = read;
+    return <p role="alert">This memory is gone. It was deleted, or its save was undone.</p>;
+  }
+
+  function whatIsKnownOf(memory: Memory) {
     return (
       <>
-        {memory.state === 'older' && (
-          <OlderVersion newerId={memory.newerId} onShowNewer={onShowNewer} />
-        )}
-        <h2 className="one-memory-text">
-          <MemoryText text={memory.text} />
-        </h2>
         <Facts memory={memory} />
         <h2 className="one-memory-heading">Where it came from</h2>
         <Sources
@@ -321,7 +339,15 @@ export function OneMemory(props: OneMemoryProps) {
       <button ref={allRef} type="button" className="one-memory-all" onClick={props.onOpenAll}>
         All memories
       </button>
-      {contents()}
+      {memory?.state === 'older' && (
+        <OlderVersion newerId={memory.newerId} onShowNewer={onShowNewer} />
+      )}
+      {text !== undefined && read.status !== 'gone' && (
+        <h2 className="one-memory-text">
+          <MemoryText text={text} />
+        </h2>
+      )}
+      {memory ? whatIsKnownOf(memory) : whyNotRead()}
     </div>
   );
 }
