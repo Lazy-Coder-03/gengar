@@ -473,6 +473,7 @@ test('while a reply arrives, only its last part is parsed again', () => {
 });
 
 test('a long run of spaces after a dash is drawn quickly', () => {
+  vi.useRealTimers();
   const line = `a-${' '.repeat(50_000)}b`;
   const code = `\`\`\`\n${line}\n\`\`\``;
   const startedAt = performance.now();
