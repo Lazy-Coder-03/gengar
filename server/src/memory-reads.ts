@@ -1,18 +1,19 @@
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './database.ts';
-import type { Memory, MemoryKind } from './memory.ts';
+import type { Memory, MemoryKind, MemorySearch } from './memory.ts';
 import { MEMORY_COLUMNS } from './memory-save.ts';
 import { strengthOf } from './memory-strength.ts';
 import { errorKind } from './replies.ts';
 
 const MOST_LISTED = 2_000;
+const MOST_FOUND = 20;
 const MOST_LINKED = 20;
 const MOST_SOURCES = 50;
 const MOST_HISTORY = 200;
 // For each statement of a read.
 const READ_LIMIT_MILLISECONDS = 1_500;
 
-/** A current memory as the list and the map show it. */
+/** A current memory as the list, the map and a search show it. */
 export type MemoryRow = {
   id: string;
   /** The lowest id among all versions of its history, so it stays the same when the text changes. */
@@ -69,13 +70,28 @@ export type MemoryReads = {
   all(now: Date): Promise<{ memories: MemoryRow[]; count: number }>;
   /** Also an older version. Undefined when there is no such memory. */
   one(id: string, now: Date): Promise<OneMemory | undefined>;
+  /** The current memories closest to the query, the best first. */
+  search(query: string, now: Date): Promise<MemoryRow[]>;
 };
 
 /** What the owner's page reads. A read is no use of a memory, so it changes nothing. */
-export function createMemoryReads({ pool }: { pool: Pool }): MemoryReads {
+export function createMemoryReads({
+  pool,
+  search,
+}: {
+  pool: Pool;
+  search: Pick<MemorySearch, 'search'>;
+}): MemoryReads {
   return {
     all: (now) => inOneRead(pool, (client) => readAll(client, now)),
     one: (id, now) => inOneRead(pool, (client) => readOne(client, id, now)),
+    async search(query, now) {
+      const found = await search.search({ query, limit: MOST_FOUND });
+      return inOneRead(pool, async (client) => {
+        const current = await stillCurrent(client, found);
+        return readRows(client, withStrengthAt(current, now));
+      });
+    },
   };
 }
 
@@ -102,20 +118,39 @@ async function readAll(client: PoolClient, now: Date) {
     `select ${MEMORY_COLUMNS} from memories where replaced_at is null
      order by created_at desc, id desc`,
   );
-  const withStrength = rows.map((memory) => ({ memory, strength: strengthAt(memory, now) }));
+  const withStrength = withStrengthAt(rows, now);
   // Equally strong ones stay in the order of the statement.
   withStrength.sort((one, other) => other.strength - one.strength);
-  const strongest = withStrength.slice(0, MOST_LISTED);
+  const memories = await readRows(client, withStrength.slice(0, MOST_LISTED));
+  return { memories, count: rows.length };
+}
 
-  const ids = strongest.map(({ memory }) => memory.id);
+/** Leaves out those that were replaced or deleted since they were found. */
+async function stillCurrent(client: PoolClient, found: Memory[]): Promise<Memory[]> {
+  const { rows } = await client.query<{ id: string }>(
+    'select id from memories where id = any($1::bigint[]) and replaced_at is null',
+    [found.map(({ id }) => id)],
+  );
+  const currentIds = new Set(rows.map(({ id }) => id));
+  return found.filter(({ id }) => currentIds.has(id));
+}
+
+type WithStrength = { memory: Memory; strength: number };
+
+function withStrengthAt(memories: Memory[], now: Date): WithStrength[] {
+  return memories.map((memory) => ({ memory, strength: strengthAt(memory, now) }));
+}
+
+/** Adds to these current memories what stands beside them, and keeps their order. */
+async function readRows(client: PoolClient, memories: WithStrength[]): Promise<MemoryRow[]> {
+  const ids = memories.map(({ memory }) => memory.id);
   const placeIds = await readPlaceIds(client, ids);
   const linkedIds = await readLinkedIds(client, ids);
-  const memories = strongest.map(({ memory, strength }) => {
+  return memories.map(({ memory, strength }) => {
     // One that replaced nothing is the first version itself.
     const placeId = placeIds.get(memory.id) ?? memory.id;
     return memoryRow(memory, { strength, placeId, linkedIds: linkedIds.get(memory.id) ?? [] });
   });
-  return { memories, count: rows.length };
 }
 
 /** Of each of these current memories that replaced others, the lowest id of its history. */

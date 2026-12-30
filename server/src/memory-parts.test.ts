@@ -175,6 +175,19 @@ databaseTest('the reads see what was saved', async () => {
   expect({ ids: memories.map((memory) => memory.id), count }).toEqual({ ids: [id], count: 1 });
 });
 
+databaseTest('a search of the page asks the meaning model once, for the query', async () => {
+  const id = await insertTestMemory(pool, {
+    text: 'Odalys plays the harp',
+    textVector: Array(384).fill(0.05),
+  });
+  await startModel();
+  const { memoryReads } = createMemoryParts(pool, socketPath);
+  // It shares no word with the memory, so only the meaning finds it.
+  const found = await memoryReads.search('strings', new Date());
+  expect(found.map((memory) => memory.id)).toEqual([id]);
+  expect(requests).toMatchObject([{ as: 'query', texts: ['strings'] }]);
+});
+
 databaseTest('the owner deletes what was saved', async () => {
   const id = await insertTestMemory(pool, { text: 'Odalys plays the harp' });
   const { ownerChanges, memoryReads } = createMemoryParts(pool);

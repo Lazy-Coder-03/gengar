@@ -44,7 +44,7 @@ export function createMemoryParts(pool: Pool, socketPath?: string) {
 
   return {
     memories,
-    memoryReads: createMemoryReads({ pool }),
+    memoryReads: createMemoryReads({ pool, search }),
     ownerChanges: createOwnerChanges({ pool }),
     notes,
     fillMissingVectors,

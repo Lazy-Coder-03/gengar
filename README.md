@@ -280,7 +280,7 @@ Every answer for the page and its files carries three headers:
 
 ## Routes
 
-Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. A request that changes something needs the page's own `Origin` header. Every answer of these routes has `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, errors and the event stream included. An address or method not listed here gets a plain 404 without them.
+Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase, event names are snake_case, and every id the server gives is a string of digits. Every request but a `GET` needs the page's own `Origin` header, also one that changes nothing, such as a search. Every answer of these routes has `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, errors and the event stream included. An address or method not listed here gets a plain 404 without them.
 
 | Route | Answer |
 |---|---|
@@ -309,6 +309,7 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `GET /api/memories` | 200 `{ memories, count }`, the 2,000 strongest [current memories](#all-memories-and-one-memory) and the number of all current ones |
 | `GET /api/memories/:id` | 200 with [one memory](#all-memories-and-one-memory), current or older, its source chats and its history |
 | `DELETE /api/memories/:id` | takes `{ olderVersions }`; 204 once the memory is [deleted](#deleting-a-memory) with its history |
+| `POST /api/memories/search` | takes `{ query }`; 200 `{ memories }`, at most 20 [current memories](#all-memories-and-one-memory) that are closest to the query, the best first |
 | `POST /api/memories/:id/undo` | takes `{ saveId }`; 204 once that save of the memory is [taken back](#memories) |
 | `PUT /api/memories/:id/pin` | takes `{ isPinned }`; 204 once the memory is [pinned or not](#memories) |
 | `GET /api/memories/pin-suggestions` | 200 `{ pinSuggestions }`, the [memories](#memories) that the agent suggests to pin, the oldest suggestion first |
@@ -561,6 +562,8 @@ A record stays when its memory is deleted. The [delete](#deleting) of a chat rem
 | `placeId` | the lowest id among all versions of its history. It stays when the memory is replaced, unless the version with that id is deleted or the memory is joined with an older one |
 | `linkedIds` | the current memories linked to it, the lowest ids first, at most 20 |
 
+`POST /api/memories/search` with `{ "query": "tea" }`, a text of 1 to 300 characters, gives `{ memories }` with the same fields: the current memories closest to the query, at most 20, the best first. It has no `count`. The search goes by meaning and by the words of the text, the topics and the search words, and by the words alone while the [meaning model](#memory) gives no answer. While the model answers, the closest memories come back however far they are from the query. The list is empty when the model gives no answer and no word matches, when there is no memory to compare, and for a query of blanks alone, which is answered with 200 too. The query stands in the body only, and no log holds a word of it.
+
 `GET /api/memories/<id>` gives one memory, also an older version that was replaced, with these fields and:
 
 | Field | Holds |
@@ -616,16 +619,19 @@ A link to another memory is no entry.
 }
 ```
 
-Neither request counts as a use of a memory. Each statement of a read may take 1,500 ms, and the answer is a 503 when one takes longer.
+None of these requests counts as a use of a memory. Each statement of a read or a search may take 1,500 ms, and the answer is a 503 when one takes longer. A search first waits up to 3,500 ms for the meaning model.
 
 ```
 curl http://127.0.0.1:4310/api/memories
 curl http://127.0.0.1:4310/api/memories/12
+curl -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"query":"tea"}' http://127.0.0.1:4310/api/memories/search
 ```
 
 | Code | `error` |
 |---|---|
 | 400 | `An id must be a number of 1 to 18 digits` |
+| 400 | `A search must be { query }: a text of 1 to 300 characters` |
 | 404 | `This memory does not exist` |
 | 503 | `The memories could not be read in time` |
 

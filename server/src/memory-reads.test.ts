@@ -3,8 +3,10 @@ import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { NewMemory, Origin } from './memory.ts';
 import { createMemories } from './memory-changes.ts';
+import { MATCH_LIMITS } from './memory-match-limits.ts';
 import { checkNewMemory } from './memory-origin.ts';
 import { createMemoryReads } from './memory-reads.ts';
+import { createMemorySearch } from './memory-search.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { loadYear } from './memory-year/load.ts';
 import { madeUpYear, YEAR_END, YEAR_START } from './memory-year/year.ts';
@@ -26,6 +28,7 @@ let pool: Pool;
 let dropSchema: () => Promise<void>;
 let store: Store;
 let memories: ReturnType<typeof createMemories>;
+let search: ReturnType<typeof createMemorySearch>;
 let reads: ReturnType<typeof createMemoryReads>;
 
 beforeEach(async () => {
@@ -33,12 +36,10 @@ beforeEach(async () => {
   ({ pool, drop: dropSchema } = await createTestSchema(url));
   await applyMigrations(pool);
   store = createStore(pool);
-  memories = createMemories({
-    pool,
-    check: checkNewMemory,
-    embedder: { embed: async () => undefined },
-  });
-  reads = createMemoryReads({ pool });
+  const embedder = { embed: async () => undefined };
+  memories = createMemories({ pool, check: checkNewMemory, embedder });
+  search = createMemorySearch(pool, embedder, MATCH_LIMITS);
+  reads = createMemoryReads({ pool, search });
 });
 
 afterEach(async () => {
@@ -222,7 +223,7 @@ function readsWithChange(change: () => Promise<unknown>) {
     };
     return Object.assign(client, { query: queryAndChange });
   };
-  return createMemoryReads({ pool: { connect } as unknown as Pool });
+  return createMemoryReads({ pool: { connect } as unknown as Pool, search });
 }
 
 databaseTest('a list holds the memories of one moment', async () => {
@@ -304,6 +305,110 @@ databaseTest('a year is read in time', async () => {
 function vectorOf(text: string): number[] {
   return Array.from({ length: 384 }, (_, place) => 1 + (text.charCodeAt(place % text.length) % 31));
 }
+
+databaseTest('a search gives current memories as rows, the best first', async () => {
+  const chat = await openChat();
+  const first = await remember(chat, 'Grows beans');
+  const ladder = await remember(chat, 'Owns a ladder');
+  const beans = await remember(chat, 'Grows runner beans', {
+    replaces: [first],
+    links: [ladder],
+    subjects: ['garden'],
+  });
+  const best = await remember(chat, 'Runner beans need a pole');
+  await pool.query('update memories set is_pinned = true where id = $1', [beans]);
+
+  // One that is not pinned fades, so its strength tells at what time it was worked out.
+  const monthLater = new Date('2027-03-01T09:00:00Z');
+  const found = await reads.search('runner beans pole', monthLater);
+  expect(found.map(({ id }) => id)).toEqual([best, beans]);
+  const { memories: listed } = await reads.all(monthLater);
+  expect(found[0]).toEqual(listed.find(({ id }) => id === best));
+  expect(found[1]).toEqual(listed.find(({ id }) => id === beans));
+  expect(found[1]).toMatchObject({ placeId: first, strength: 1, linkedIds: [ladder] });
+  expect(await reads.search('zeppelin', NOW)).toEqual([]);
+});
+
+databaseTest('a memory that is replaced or deleted during a search is left out', async () => {
+  const chat = await openChat();
+  const replaced = await remember(chat, 'Grows beans');
+  const deleted = await remember(chat, 'Grows peas');
+  const staying = await remember(chat, 'Grows leeks');
+  const changing = createMemoryReads({
+    pool,
+    search: {
+      async search(request) {
+        const found = await search.search(request);
+        expect(found).toHaveLength(3);
+        await remember(chat, 'Grows runner beans', { replaces: [replaced] });
+        await pool.query('delete from memories where id = $1', [deleted]);
+        return found;
+      },
+    },
+  });
+  expect((await changing.search('grows', NOW)).map(({ id }) => id)).toEqual([staying]);
+});
+
+databaseTest('with the meaning model only a query of blanks finds nothing', async () => {
+  const textVector = Array(384).fill(0.05);
+  const id = await insertTestMemory(pool, { text: 'Keeps bees', textVector });
+  // As far from the memory as can be.
+  const embedder = { embed: async () => [Array(384).fill(-0.05)] };
+  const withModel = createMemoryReads({
+    pool,
+    search: createMemorySearch(pool, embedder, MATCH_LIMITS),
+  });
+  expect(await withModel.search('zeppelin', NOW)).toMatchObject([{ id }]);
+  expect(await withModel.search('   ', NOW)).toEqual([]);
+});
+
+databaseTest('a search gives at most 20', async () => {
+  await pool.query(
+    `insert into memories (text, kind, subjects, search_words, created_at)
+     select 'Bean bed ' || number, 'project', '{}', '', $1 from generate_series(1, 25) as number`,
+    [NOW],
+  );
+  expect(await reads.search('bean', NOW)).toHaveLength(20);
+});
+
+databaseTest('the search works before the meaning model is set up', async () => {
+  const byText = await insertTestMemory(pool, { text: 'Keeps a tandem in the shed' });
+  const byTopic = await insertTestMemory(pool, { text: 'Rows on Sundays', subjects: ['sport'] });
+  const idsFor = async (query: string) => (await reads.search(query, NOW)).map(({ id }) => id);
+  expect(await idsFor('tandem')).toEqual([byText]);
+  expect(await idsFor('sport')).toEqual([byTopic]);
+});
+
+databaseTest('a hostile query is answered in time', async () => {
+  await insertTestMemory(pool, { text: 'Keeps bees' });
+  const queries = {
+    marks: 'a\u0301\u0316\u0327'.padEnd(300, '\u0301\u0316\u0327'),
+    'one letter': 'a'.repeat(300),
+    blanks: ' '.repeat(300),
+    'a NUL and half a character': '\u0000\ud800'.repeat(150),
+  };
+  for (const [name, query] of Object.entries(queries)) {
+    const startedAt = performance.now();
+    expect(await reads.search(query, NOW), name).toEqual([]);
+    expect(performance.now() - startedAt, name).toBeLessThan(2_000);
+  }
+});
+
+databaseTest('a search of the page counts as no use', async () => {
+  const chat = await openChat();
+  const id = await remember(chat, 'Grows beans');
+  await remember(chat, 'Grows peas');
+  await pool.query('insert into session_memories values ($1, $2, $3)', [
+    chat.sessionId,
+    id,
+    chat.replyId,
+  ]);
+  const before = await readUses();
+  for (let count = 0; count < 50; count += 1) {
+    expect(await reads.search('grows', NOW)).toHaveLength(2);
+  }
+  expect(await readUses()).toEqual(before);
+});
 
 databaseTest('reading counts as no use', async () => {
   const chat = await openChat();

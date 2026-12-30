@@ -122,6 +122,15 @@ const memoryDeletionSchema = {
 const NOT_A_MEMORY_DELETION =
   'A delete must be { olderVersions }: the number of older versions that the memory had when it was read';
 
+const memorySearchSchema = {
+  type: 'object',
+  required: ['query'],
+  additionalProperties: false,
+  properties: { query: { type: 'string', minLength: 1, maxLength: 300 } },
+};
+
+const NOT_A_MEMORY_SEARCH = 'A search must be { query }: a text of 1 to 300 characters';
+
 const messageFileSchema = {
   type: 'object',
   required: ['id', 'name'],
@@ -245,7 +254,7 @@ export function addChatRoutes(
     whyAgentCannotSend: () => string | undefined;
     /** Without it the routes of the memories do not exist. */
     memories?: Memories;
-    /** Without it the routes that list the memories and read one do not exist. */
+    /** Without it the routes that list the memories, search them and read one do not exist. */
     memoryReads?: MemoryReads;
     /** Without it the route that deletes a memory does not exist. */
     ownerChanges?: OwnerChanges;
@@ -626,6 +635,13 @@ function addMemoryReadRoutes(routes: FastifyInstance, memoryReads: MemoryReads) 
 
   routes.get('/api/memories', () => memoryReads.all(new Date()));
 
+  // The query stands in the body, because an address can end up in a log.
+  routes.post<{ Body: { query: string } }>(
+    '/api/memories/search',
+    { schema: { body: memorySearchSchema } },
+    async (request) => ({ memories: await memoryReads.search(request.body.query, new Date()) }),
+  );
+
   routes.get<WithId>(
     '/api/memories/:id',
     { schema: { params: idSchema } },
@@ -723,6 +739,8 @@ function sendMemoryDeletionError(
 }
 
 function sendReadError(error: FastifyError, request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext === 'body')
+    return reply.code(400).send({ error: NOT_A_MEMORY_SEARCH });
   if (error.code === STATEMENT_ENDED) {
     console.error(`A read of the memories took too long (${errorKind(error)})`);
     return reply.code(503).send({ error: 'The memories could not be read in time' });

@@ -3,8 +3,10 @@ import type { Pool } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { NewMemory, Origin } from './memory.ts';
 import { createMemories } from './memory-changes.ts';
+import { MATCH_LIMITS } from './memory-match-limits.ts';
 import { checkNewMemory } from './memory-origin.ts';
 import { createMemoryReads, type OneMemory } from './memory-reads.ts';
+import { createMemorySearch } from './memory-search.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
 import { createStore, type Store } from './store.ts';
@@ -24,6 +26,7 @@ let pool: Pool;
 let dropSchema: () => Promise<void>;
 let store: Store;
 let memories: ReturnType<typeof createMemories>;
+let search: ReturnType<typeof createMemorySearch>;
 let reads: ReturnType<typeof createMemoryReads>;
 
 beforeEach(async () => {
@@ -31,12 +34,10 @@ beforeEach(async () => {
   ({ pool, drop: dropSchema } = await createTestSchema(url));
   await applyMigrations(pool);
   store = createStore(pool);
-  memories = createMemories({
-    pool,
-    check: checkNewMemory,
-    embedder: { embed: async () => undefined },
-  });
-  reads = createMemoryReads({ pool });
+  const embedder = { embed: async () => undefined };
+  memories = createMemories({ pool, check: checkNewMemory, embedder });
+  search = createMemorySearch(pool, embedder, MATCH_LIMITS);
+  reads = createMemoryReads({ pool, search });
 });
 
 afterEach(async () => {
@@ -309,7 +310,7 @@ function readsWithChange(change: () => Promise<unknown>) {
     };
     return Object.assign(client, { query: queryAndChange });
   };
-  return createMemoryReads({ pool: { connect } as unknown as Pool });
+  return createMemoryReads({ pool: { connect } as unknown as Pool, search });
 }
 
 databaseTest('one memory is read as it is at one moment', async () => {
