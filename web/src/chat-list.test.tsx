@@ -151,12 +151,26 @@ test('at midnight the time of a chat becomes its day, every night', () => {
   expect(dateOf(/garden/)).toBe(time);
   act(() => vi.advanceTimersByTime(1));
   expect(dateOf(/garden/)).toBe(formatted(garden, { day: 'numeric', month: 'short' }));
+  // The next night has its own.
+  expect(vi.getTimerCount()).toBe(1);
 
   act(() => vi.advanceTimersByTime(24 * 3_600_000));
   rerender(list({ chats: [late] }));
   expect(dateOf(/shed/)).toBe(formatted(late, { hour: 'numeric', minute: '2-digit' }));
   act(() => vi.advanceTimersByTime(24 * 3_600_000));
   expect(dateOf(/shed/)).toBe(formatted(late, { day: 'numeric', month: 'short' }));
+});
+
+test('a clock set back before midnight does not stop the new day', () => {
+  const { unmount } = render(list({ chats: [garden] }));
+  act(() => vi.advanceTimersByTime(6 * 3_600_000 - 10_000));
+  vi.setSystemTime(Date.now() - 2_000);
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(dateOf(/garden/)).toBe(formatted(garden, { hour: 'numeric', minute: '2-digit' }));
+  act(() => vi.advanceTimersByTime(2_000));
+  expect(dateOf(/garden/)).toBe(formatted(garden, { day: 'numeric', month: 'short' }));
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test('each date keeps the moment it stands for', () => {
