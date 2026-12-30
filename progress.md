@@ -34,6 +34,15 @@ working session or idleflow run.
 
 <!-- progress start -->
 
+## 2026-12-30 — Memory on the page: the remembered line with Undo, and the list before a delete (run 20261229-123435-memory-page, Lazy-Coder-03)
+
+- Landed on main, one pull request per task (#371 to #377, #381, #383, #390): each save shows as a remembered line in the chat, and its Undo takes back exactly that save (`web/src/memory-saves.ts`, `web/src/remembered-line.tsx`, `server/src/memory-undo.ts`). The delete question lists the chat's memories with Keep and reads the list again on confirming (`web/src/chat-memories.tsx`, `web/src/use-chat-deletion.ts`, `server/src/memory-delete.ts`).
+- Not on main yet: the suggested pin on the line and the saves told to a screen reader (T12) are #399, in review. Issue #111 stays open until #399 is merged.
+- Beside the run: the cost of side calls (#393) and better lookup (#395) are merged; the nightly backup (#396) and its notice in the chat list (#398) are in review.
+- Memory is not live yet: the go-live issue for memory and backup is next, after the reviews of #396, #398 and #399.
+- Next: review #396, #398 and #399; the go-live issue; the memory map (#112); the first meeting (#113); reminders (#114); loops (#115).
+- Checked: `npm run check` passes, 794 s; the browser tests of the line and the delete question pass. Not tried: a real screen reader, a locked phone, Safari on a phone.
+
 ## 2026-12-29 — Memory Gengar builds itself, starting empty, server half (run 20261228-111429-memory-server, Lazy-Coder-03)
 
 - Merged to main in pieces, as pull requests from #302 to #369. The memory tables and checks (`server/migrations/0014_memories.sql` to `0016_facts_become_memories.sql`), the save, repeat, replace, join, pin and undo rules (`server/src/memory-save.ts`, `server/src/memory-changes.ts`, `server/src/memory-undo.ts`), search by meaning and by words (`server/src/memory-search.ts`), the meaning model as its own process with its setup on praho (`meaning/`, `deploy/praho/`), the agent's two memory tools and the notes of a reply (`server/src/memory-tools.ts`, `server/src/memory-notes.ts`), the delete that takes a chat's memories (`server/src/memory-delete.ts`), and the test year with its measurement (`server/src/memory-year/`, `docs/research/memory-lookup.md`).
