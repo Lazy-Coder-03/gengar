@@ -40,6 +40,8 @@ import { ContextControl, ModelControl } from './ledge-controls.tsx';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
 import { Marker } from './marker.tsx';
+import { MemoriesPage } from './memories-page.tsx';
+import { joinSentences } from './memory-saves.ts';
 import { MessageList } from './message-list.tsx';
 import { ChatState, Message } from './messages.tsx';
 import {
@@ -171,6 +173,10 @@ type StatusLine = {
   announcement: string;
   words: string;
   wordsAgain?: string; // the line is empty until it says these once more
+  // While the page shows the memories. What the chat says then waits: its announcement outside of
+  // this line, and its other words in `waiting`.
+  isHeld: boolean;
+  waiting: string;
 };
 
 // What of a chat was not sent. Files count first, with or without words.
@@ -216,7 +222,10 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   const { hideNotice } = login;
   const address = useChatAddress(leaveByHistory);
   const { chatId, openChat, openNewChat, replaceWithChat, replaceWithNewChat } = address;
-  const { forgetLastChat } = address;
+  const { memories: memoriesPlace, forgetLastChat } = address;
+  // The chat is still open behind them, but nothing of it shows or is heard.
+  const isAtMemories = memoriesPlace !== undefined;
+  const shownChatId = isAtMemories ? undefined : chatId;
   const list = useLoadedChats(api, login.handleEnded);
   const chat = useChat(chatId, {
     api,
@@ -247,7 +256,8 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   // The chat that a first message was tried in is still the new one, until the message is there.
   const isNewChat = chatId === undefined || chat.state === 'new';
   const modelChoice = useModelChoice(isNewChat ? 'new' : chatId, chat.figures, chat.retryChoice);
-  const isSheetOpen = openSheet?.chatKey === chat.chatKey && !chat.isGone;
+  const isBoxShown = !chat.isGone && !isAtMemories;
+  const isSheetOpen = openSheet?.chatKey === chat.chatKey && isBoxShown;
   if (openSheet && !isSheetOpen) setOpenSheet(undefined);
   const isModelSheetOpen = isSheetOpen && openSheet.kind !== 'context';
   const isContextSheetOpen = isSheetOpen && openSheet.kind === 'context';
@@ -255,9 +265,9 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);
-  const isChangeAsked = askedChange?.chatKey === chat.chatKey && !chat.isGone;
+  const isChangeAsked = askedChange?.chatKey === chat.chatKey && isBoxShown;
   if (askedChange && !isChangeAsked) setAskedChange(undefined);
-  const isActAsked = askedAct?.chatKey === chat.chatKey && !chat.isGone;
+  const isActAsked = askedAct?.chatKey === chat.chatKey && isBoxShown;
   if (askedAct && !isActAsked) setAskedAct(undefined);
   const isFieldFocused = useSyncExternalStore(followFocus, isFocusInField);
   const { onUse } = useSteady({ onUse: runCommand });
@@ -309,9 +319,9 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   const { isGone } = chat;
   const isQuestionOpen = askedChatId !== undefined || isChangeAsked || isActAsked;
   const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isSheetOpen;
-  const isCovered = isDrawerOpen || isDialogOpen;
+  const isCovered = isDrawerOpen || isDialogOpen || isAtMemories;
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
-  const statusLine = useStatusLine(chat.chatKey, announcement);
+  const statusLine = useStatusLine(chat.chatKey, announcement, isAtMemories);
   const { setCovered } = chat;
   // In an effect, because a drawer or dialog closes in one of its own, which runs before this.
   useEffect(() => setCovered(isCovered), [isCovered, setCovered]);
@@ -330,7 +340,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
       : (goesAgainNotice ?? chat.notice);
   const otherNotice = login.notice ?? boxNotice.shown ?? chatNotice;
   const isOtherNoticeShown = otherNotice !== undefined;
-  const pageMoves = useMovesUnderWay(chatId, list, statusLine, isOtherNoticeShown);
+  const pageMoves = useMovesUnderWay(shownChatId, list, statusLine, isOtherNoticeShown);
   const archivedNotice = useArchivedNotice(
     chatId,
     list,
@@ -340,10 +350,11 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   );
 
   const { takeOverFromList, begunInList } = pageMoves;
-  const { settleViewLeft, settleShownView, settleOnLeavingChat } = useSettledRows(list, {
+  const { settleViewLeft, settleShownView, settleOnLeavingPage } = useSettledRows(list, {
     listView,
     isDrawerOpen,
     chatId,
+    isAtMemories,
     begunInList,
     isOtherNoticeShown,
   });
@@ -384,6 +395,9 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     if (isGone && chatId !== undefined) closeMenuOf(chatId);
   }, [isGone, chatId, closeMenuOf]);
 
+  const returnShowsRing = useFocusOnReturn(isAtMemories);
+  const lengthsBehind = useLengthsBehindMemories(chat.messages, isAtMemories);
+
   const barFocusRef = useRef<LostFocus>(undefined);
   const controlFocusRef = useRef<LostFocus>(undefined);
   const fileRowFocusRef = useRef<LostFocus>(undefined);
@@ -414,10 +428,16 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   function leaveByHistory() {
     setIsDrawerOpen(false);
     closeMenu();
-    hideNotice();
-    settleOnLeavingChat();
+    hideNoticeOfLeftPage();
+    settleOnLeavingPage();
+    returnShowsRing.current = isRingInPane();
     // The column stays in view, and its list is still heard.
     if (isDrawerOpen) takeOverFromList();
+  }
+
+  /** The memories have no message box to show it, so there it waits for the chat that opens next. */
+  function hideNoticeOfLeftPage() {
+    if (!isAtMemories) hideNotice();
   }
 
   // Whatever asks the server again hides the notice of an ended login. A login that is still refused
@@ -448,9 +468,15 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
   }
 
   function openListedChat(id: string) {
-    hideNotice();
-    settleOnLeavingChat();
+    hideNoticeOfLeftPage();
+    settleOnLeavingPage();
     openChat(id);
+  }
+
+  function leaveMemories() {
+    returnShowsRing.current = isRingInPane();
+    if (chatId === undefined) openNewChat();
+    else openChat(chatId);
   }
 
   function openBarMenu(id: string) {
@@ -568,8 +594,8 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
     // the press, because an iPhone opens its keyboard only then.
     flushSync(() => {
       setIsDrawerOpen(false);
-      hideNotice();
-      settleOnLeavingChat();
+      hideNoticeOfLeftPage();
+      settleOnLeavingPage();
       openNewChat();
     });
     focusMessageField();
@@ -820,12 +846,14 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
 
   function drawMessage(message: ShownMessage, isLeaving: boolean) {
     const isLast = message === chat.messages.at(-1);
+    const lengthBehind = lengthsBehind.get(message.key);
+    const readLength = Math.max(message.readLength, lengthBehind ?? 0);
     if (message.role === 'clear') return <Marker key={message.key} sentence={CLEARED_SENTENCE} />;
     return (
       <Message
         key={message.key}
         role={message.role}
-        isArriving={chat.arrivingKeys.includes(message.key)}
+        isArriving={lengthBehind === undefined && chat.arrivingKeys.includes(message.key)}
         isLeaving={isLeaving}
       >
         {message.role === 'user' ? (
@@ -840,7 +868,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
           </>
         ) : (
           <Reply
-            message={message}
+            message={{ ...message, readLength }}
             chat={replyChat}
             explanations={stepExplaining}
             memories={memories}
@@ -912,7 +940,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
       view={listView}
       alwaysAllowedCommands={alwaysAllowedCommands}
       refreshFailed={list.refreshFailed && !login.isReloading}
-      openChatId={chatId}
+      openChatId={shownChatId}
       moves={list.moves}
       spokenByPage={spokenByPage}
       isReloading={login.isReloading}
@@ -942,6 +970,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
         // The list may still have a chat that is gone.
         title={chat.isGone ? undefined : isBarMenuOpen ? menu.barTitle : barTitle}
         isNewChat={chatId === undefined}
+        memories={memoriesPlace}
         announcement={statusLine.words}
         menuButton={
           chatId !== undefined &&
@@ -1008,16 +1037,21 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
         }
         onOpenChatList={openDrawer}
         onNewChat={startNewChat}
+        onBackToChat={leaveMemories}
       >
-        <MessageList
-          chatKey={chat.chatKey}
-          sentCount={chat.sentCount}
-          waitingCommandIds={waitingCommandIds}
-          memories={chat.memories}
-          linesChangedAt={linesChangedAt}
-        >
-          {messagesOrState()}
-        </MessageList>
+        {isAtMemories ? (
+          <MemoriesPage />
+        ) : (
+          <MessageList
+            chatKey={chat.chatKey}
+            sentCount={chat.sentCount}
+            waitingCommandIds={waitingCommandIds}
+            memories={chat.memories}
+            linesChangedAt={linesChangedAt}
+          >
+            {messagesOrState()}
+          </MessageList>
+        )}
       </Frame>
       <ChatListDrawer open={isDrawerOpen} onClose={closeDrawer}>
         {chatList}
@@ -1049,7 +1083,7 @@ export function App({ api, openReplyStream, drafts, uploads }: AppProps) {
         closesBeside={deletion.isGone || !askedMemories?.keptIds.size}
         keepWord={deletion.keepWord}
         // After a delete `finishDelete` moves the focus, and knows whether to show the ring.
-        focusAfterClose={() => (deletedChat ? null : focusTargetWithoutButton())}
+        focusAfterClose={() => (deletedChat ? null : focusTargetAfterKeep())}
         onDelete={confirmDelete}
         onKeep={deletion.keep}
         onReadAgain={readMemoriesAgain}
@@ -1235,6 +1269,8 @@ type PageState = {
   listView: ChatListView;
   isDrawerOpen: boolean;
   chatId: string | undefined;
+  // The chat is open behind the memories, and its message box is out of sight.
+  isAtMemories: boolean;
   // The chats whose latest press was in a list, not on the page.
   begunInList: ReadonlySet<string>;
   // Another notice stands where the message box would tell of the chat's move.
@@ -1251,7 +1287,9 @@ type PageState = {
  *   failure there, and all of the Archived view, waits to be seen.
  * - The chat on screen is left, by another chat, New chat or the browser's Back: as above, and its
  *   own move settles if it was pressed on the page, because the message box has told how it ended
- *   (`settleOnLeavingChat`). A failure that another notice kept out of the message box stays.
+ *   (`settleOnLeavingPage`). A failure that another notice kept out of the message box stays.
+ * - While the page shows the memories, a failure of the chat behind them stays in every case above:
+ *   its message box has yet to tell of it.
  * - A move of the other view ends, and its chat belongs in the view the list is at: a done one
  *   settles, a failed one goes there with its failure.
  *
@@ -1263,26 +1301,36 @@ type PageState = {
  */
 function useSettledRows(list: ReturnType<typeof useLoadedChats>, page: PageState) {
   const { chats, archivedChats, moves, settleMoves, settleMove, releaseFailedMove } = list;
-  const { listView, isDrawerOpen, chatId, begunInList, isOtherNoticeShown } = page;
+  const { listView, isDrawerOpen, chatId, isAtMemories, begunInList, isOtherNoticeShown } = page;
 
-  const settleViewLeft = useCallback(() => settleMoves(listView), [listView, settleMoves]);
+  const settleViewLeft = useCallback(() => {
+    // No failure settles under the always allowed commands, so none of the chat behind does.
+    if (!isAtMemories || listView === 'always-allowed') {
+      settleMoves(listView);
+      return;
+    }
+    const rows = listView === 'archived' ? archivedChats : chats;
+    for (const { id } of rows) {
+      if (id !== chatId) settleMove(id);
+    }
+  }, [isAtMemories, listView, chatId, chats, archivedChats, settleMoves, settleMove]);
 
   const settleShownView = useCallback(() => {
     if (isDrawerOpen || window.matchMedia(WIDE).matches) {
-      settleMoves(listView);
+      settleViewLeft();
       return;
     }
     for (const { id } of chats) {
       if (moves[id]?.step === 'done') settleMove(id);
     }
-  }, [isDrawerOpen, listView, chats, moves, settleMoves, settleMove]);
+  }, [isDrawerOpen, chats, moves, settleViewLeft, settleMove]);
 
-  const settleOnLeavingChat = useCallback(() => {
+  const settleOnLeavingPage = useCallback(() => {
     settleShownView();
-    if (chatId === undefined || begunInList.has(chatId)) return;
+    if (isAtMemories || chatId === undefined || begunInList.has(chatId)) return;
     if (isOtherNoticeShown && moves[chatId]?.step === 'failed') return;
     settleMove(chatId);
-  }, [settleShownView, chatId, begunInList, isOtherNoticeShown, moves, settleMove]);
+  }, [settleShownView, isAtMemories, chatId, begunInList, isOtherNoticeShown, moves, settleMove]);
 
   useEffect(() => {
     const isArchivedView = listView === 'archived';
@@ -1295,7 +1343,7 @@ function useSettledRows(list: ReturnType<typeof useLoadedChats>, page: PageState
     }
   }, [listView, chats, archivedChats, moves, settleMove, releaseFailedMove]);
 
-  return { settleViewLeft, settleShownView, settleOnLeavingChat };
+  return { settleViewLeft, settleShownView, settleOnLeavingPage };
 }
 
 /**
@@ -1514,11 +1562,49 @@ function startSentenceOf(createdAt: string) {
   return `This chat was started on ${day} at ${unbrokenTime}.`;
 }
 
-/** The page has one status line. What the page says stands in it until the chat says something else. */
-function useStatusLine(chatKey: string, announcement: string) {
-  const [line, setLine] = useState<StatusLine>({ chatKey, announcement, words: announcement });
-  if (line.chatKey !== chatKey || line.announcement !== announcement) {
-    setLine({ chatKey, announcement, words: announcement });
+/** Gives the focus of a page left by Back or Back to chat to the messages, not to the keyboard. */
+function useFocusOnReturn(isAtMemories: boolean) {
+  const showsRing = useRef(false);
+  const wasAtMemories = useRef(isAtMemories);
+  useEffect(() => {
+    const hasReturned = wasAtMemories.current && !isAtMemories;
+    wasAtMemories.current = isAtMemories;
+    // What had the focus is gone. A press in the chat list keeps it there.
+    if (hasReturned && document.activeElement === document.body) {
+      focusMessageList(showsRing.current);
+    }
+  }, [isAtMemories]);
+  return showsRing;
+}
+
+/**
+ * By its key, how much of each message was there when the memories were left. On return that much
+ * stands at once: no message arrives again, and no text comes word by word again.
+ */
+function useLengthsBehindMemories(messages: ShownMessage[], isAtMemories: boolean) {
+  const [behind, setBehind] = useState<ShownMessage[]>([]);
+  if (isAtMemories && behind !== messages) setBehind(messages);
+  return useMemo(() => new Map(behind.map(({ key, text }) => [key, text.length])), [behind]);
+}
+
+/**
+ * The page has one status line. What the page says stands in it until the chat says something else.
+ * What the chat says while the page shows the memories waits, and is said once on return.
+ */
+function useStatusLine(chatKey: string, announcement: string, isAtMemories: boolean) {
+  const [line, setLine] = useState<StatusLine>(() => {
+    const words = isAtMemories ? '' : announcement;
+    return { chatKey, announcement, words, isHeld: isAtMemories, waiting: '' };
+  });
+  if (isAtMemories && !line.isHeld) {
+    setLine({ ...line, words: '', wordsAgain: undefined, isHeld: true });
+  }
+  const isSameChat = line.chatKey === chatKey;
+  const isAnnouncementNew = !isSameChat || line.announcement !== announcement;
+  if (!isAtMemories && (line.isHeld || isAnnouncementNew)) {
+    const said = [isSameChat ? line.waiting : '', isAnnouncementNew ? announcement : ''];
+    const words = said.some(Boolean) ? joinSentences(said) : '';
+    setLine({ chatKey, announcement, words, isHeld: false, waiting: '' });
   }
   const { wordsAgain } = line;
   useEffect(() => {
@@ -1539,6 +1625,7 @@ function useStatusLine(chatKey: string, announcement: string) {
   const sayIn = useCallback((saidChatKey: string, words: string) => {
     setLine((before) => {
       if (before.chatKey !== saidChatKey) return before;
+      if (before.isHeld) return { ...before, waiting: words };
       if (before.words === words) return { ...before, words: '', wordsAgain: words };
       return { ...before, words, wordsAgain: undefined };
     });
@@ -1632,8 +1719,20 @@ function isFocusInField() {
 /** On a phone the message field would open the keyboard. */
 function focusAfterDelete(focusVisible: boolean) {
   const isWide = window.matchMedia(WIDE).matches;
-  const target = isWide ? '.ledge-field' : '.frame-open-chat-list';
+  // The memories have no message box, and their heading takes the focus.
+  const target = isWide ? '.ledge-field, .frame-title[tabindex]' : '.frame-open-chat-list';
   document.querySelector<HTMLElement>(target)?.focus({ focusVisible });
+}
+
+/** The question can stay open while Forward leads from its chat to the memories. */
+function focusTargetAfterKeep() {
+  const memoriesHeading = document.querySelector<HTMLElement>('.frame-title[tabindex]');
+  return focusTargetWithoutButton() ?? memoriesHeading;
+}
+
+/** Whether the focus is seen beside the chat list. */
+function isRingInPane() {
+  return document.querySelector('.frame-pane :focus-visible') !== null;
 }
 
 function focusMessageField() {

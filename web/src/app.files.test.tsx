@@ -1065,3 +1065,22 @@ test('Edit and send again takes the place of the ended login', async () => {
   await press(editAgainButton());
   expect(noticeText()).toBe(NOT_EMPTY);
 });
+
+test('chosen files and their uploads go on behind the memories', async () => {
+  await openPage('/chats/1');
+  await choose('leeks.txt', 'onions.txt');
+  await goTo('/memories');
+  expect(rows()).toEqual([]);
+  expect(statusLine()).toBe('');
+  await upload(0).answer(ok(answerFor('10')));
+  await upload(1).answer(ok(answerFor('11')));
+  expect(statusLine()).toBe('');
+
+  await press(screen.getByRole('button', { name: 'Back to chat' }));
+  expect(rows().map(([name]) => name)).toEqual(['leeks.txt', 'onions.txt']);
+  expect(statusLine()).toBe('All files are there');
+  expect(uploads).toHaveLength(2);
+  await waitForPresses();
+  await press(sendButton());
+  expect(sentNames().at(-1)).toEqual(['leeks.txt', 'onions.txt']);
+});
