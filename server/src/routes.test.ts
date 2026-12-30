@@ -8,6 +8,7 @@ import { type Credit, createCredit } from './credit.ts';
 import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
 import type { Memories, Memory, Refusal } from './memory.ts';
+import { createMemoryReads, type MemoryReads, type OneMemory } from './memory-reads.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
 import {
@@ -74,7 +75,11 @@ function open(
   model: Model = createScriptedModel(),
   whyAgentCannotSend = () => undefined as string | undefined,
   credit: Credit = enoughCredit,
-  memoryParts: { memories?: Memories; wakeMeaningModel?: () => void } = {},
+  memoryParts: {
+    memories?: Memories;
+    memoryReads?: MemoryReads;
+    wakeMeaningModel?: () => void;
+  } = {},
 ) {
   const app = buildApp({ mode: 'development' });
   const replies = createReplies({ store, model });
@@ -2501,7 +2506,11 @@ function createFakeMemories(refusal?: Refusal) {
 }
 
 /** The routes without a database. */
-function openMemoryRoutes(memories?: Memories, app = buildApp({ mode: 'development' })) {
+function openMemoryRoutes(
+  memories?: Memories,
+  app = buildApp({ mode: 'development' }),
+  memoryReads?: MemoryReads,
+) {
   addChatRoutes(app, {
     store: {} as Store,
     replies: { stopAll: async () => {} } as Replies,
@@ -2510,6 +2519,7 @@ function openMemoryRoutes(memories?: Memories, app = buildApp({ mode: 'developme
     sessionFiles: noSessionFiles,
     whyAgentCannotSend: () => undefined,
     memories,
+    memoryReads,
   });
   apps.push(app);
   return app;
@@ -2594,10 +2604,99 @@ test('pin suggestions are listed', async () => {
   expect(listed.json()).toEqual({ pinSuggestions: [JSON.parse(JSON.stringify(suggested))] });
 });
 
+const oneMemory: OneMemory = {
+  id: '7',
+  placeId: '3',
+  text: 'Is allergic to walnuts',
+  kind: 'person',
+  topics: ['walnuts'],
+  strength: 0.5,
+  isPinned: false,
+  createdAt: new Date('2027-01-15T09:00:00Z'),
+  linkedIds: ['9'],
+  lastUsedAt: null,
+  endsOn: null,
+  state: 'current',
+  newerId: null,
+  olderVersions: 1,
+  sources: [{ chatId: '2', addedAt: new Date('2027-01-15T09:00:00Z') }],
+  sourcesGone: null,
+  history: [
+    { what: 'changed_in_chat', at: new Date('2027-01-15T09:00:00Z'), before: ['Dislikes nuts'] },
+  ],
+  historyCount: 1,
+};
+
+function createFakeReads() {
+  return {
+    all: vi.fn<MemoryReads['all']>(async () => ({ memories: [oneMemory], count: 2_001 })),
+    one: vi.fn<MemoryReads['one']>(async (id) => (id === '7' ? oneMemory : undefined)),
+  };
+}
+
+test('GET /api/memories gives the list, which no member of a request enlarges', async () => {
+  const reads = createFakeReads();
+  const app = openMemoryRoutes(undefined, undefined, reads);
+  for (const path of ['/api/memories', '/api/memories?limit=9999&count=9999']) {
+    const listed = await app.inject(path);
+    expect(listed.statusCode).toBe(200);
+    expect(listed.headers['cache-control']).toBe('no-store');
+    expect(listed.json()).toEqual({
+      memories: [JSON.parse(JSON.stringify(oneMemory))],
+      count: 2_001,
+    });
+    expect(reads.all).toHaveBeenLastCalledWith(expect.any(Date));
+  }
+});
+
+test('GET /api/memories/:id gives one memory or says that there is none', async () => {
+  const reads = createFakeReads();
+  const app = openMemoryRoutes(createFakeMemories(), undefined, reads);
+  const found = await app.inject('/api/memories/007');
+  expect(found.statusCode).toBe(200);
+  expect(found.headers['cache-control']).toBe('no-store');
+  expect(found.json()).toEqual(JSON.parse(JSON.stringify(oneMemory)));
+  expect(reads.one.mock.calls).toEqual([['7', expect.any(Date)]]);
+
+  const missing = await app.inject('/api/memories/8');
+  expect(missing.statusCode).toBe(404);
+  expect(missing.json()).toEqual({ error: 'This memory does not exist' });
+  for (const wrong of ['7a', '1'.repeat(19)]) {
+    const malformed = await app.inject(`/api/memories/${wrong}`);
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.json()).toEqual({ error: 'An id must be a number of 1 to 18 digits' });
+  }
+  expect(reads.one).toHaveBeenCalledTimes(2);
+  // The list of suggested pins is no id.
+  expect((await app.inject('/api/memories/pin-suggestions')).statusCode).toBe(200);
+});
+
+databaseTest('a read of the memories that takes too long is a 503 without their text', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const text = 'Hides the key under the fern';
+  const id = await insertTestMemory(pool, { text });
+  const { app } = open(undefined, undefined, undefined, {
+    memoryReads: createMemoryReads({ pool }),
+  });
+  const blocker = await pool.connect();
+  await blocker.query('begin; lock table memories in access exclusive mode');
+  for (const path of ['/api/memories', `/api/memories/${id}`]) {
+    const late = await app.inject(path);
+    expect(late.statusCode).toBe(503);
+    expect(late.json()).toEqual({ error: 'The memories could not be read in time' });
+  }
+  await blocker.query('rollback');
+  blocker.release();
+  expect(log.mock.calls).toEqual(Array(2).fill(['A read of the memories took too long (57014)']));
+  expect((await app.inject(`/api/memories/${id}`)).json()).toMatchObject({ text });
+});
+
 const memoryRequests = [
   { method: 'POST', url: '/api/memories/7/undo', payload: { saveId: '31' } },
   { method: 'PUT', url: '/api/memories/7/pin', payload: { isPinned: true } },
   { method: 'GET', url: '/api/memories/pin-suggestions' },
+  { method: 'GET', url: '/api/memories' },
+  { method: 'GET', url: '/api/memories/7' },
 ] as const;
 
 test('without the memories their routes do not exist', async () => {
@@ -2609,7 +2708,8 @@ test('without the memories their routes do not exist', async () => {
 
 test('only the logged-in page reaches the memories', async () => {
   const memories = createFakeMemories();
-  const app = openMemoryRoutes(memories, buildApp(access, keys));
+  const reads = createFakeReads();
+  const app = openMemoryRoutes(memories, buildApp(access, keys), reads);
   const requests = [
     ...memoryRequests,
     { method: 'GET', url: '/api/chats/1/memories' },
@@ -2634,6 +2734,8 @@ test('only the logged-in page reaches the memories', async () => {
   }
   expect(memories.undo).not.toHaveBeenCalled();
   expect(memories.setPinned).not.toHaveBeenCalled();
+  expect(reads.all).not.toHaveBeenCalled();
+  expect(reads.one).not.toHaveBeenCalled();
   const listed = await app.inject({ url: '/api/memories/pin-suggestions', headers: valid });
   expect(listed.statusCode).toBe(200);
 });

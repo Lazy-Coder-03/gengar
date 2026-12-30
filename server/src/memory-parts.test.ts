@@ -168,3 +168,9 @@ databaseTest.each(['the model', 'the database'])(
     expect(await memoriesWithoutVector()).toEqual([]);
   },
 );
+
+databaseTest('the reads see what was saved', async () => {
+  const id = await insertTestMemory(pool, { text: 'Odalys plays the harp' });
+  const { memories, count } = await createMemoryParts(pool).memoryReads.all(new Date());
+  expect({ ids: memories.map((memory) => memory.id), count }).toEqual({ ids: [id], count: 1 });
+});

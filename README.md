@@ -291,6 +291,8 @@ Bodies are JSON, except the bytes of a [file](#files). Field names are camelCase
 | `DELETE /api/always-allowed-commands/:id` | 204 once the command is no longer always allowed |
 | `POST /api/files` | takes a file's bytes; 201 `{ id, mediaType, sizeBytes }`; see [Files](#files) |
 | `GET /api/files/:id` | 200 and the file's bytes |
+| `GET /api/memories` | 200 `{ memories, count }`, the 2,000 strongest [current memories](#all-memories-and-one-memory) and the number of all current ones |
+| `GET /api/memories/:id` | 200 with [one memory](#all-memories-and-one-memory), current or older, its source chats and its history |
 | `POST /api/memories/:id/undo` | takes `{ saveId }`; 204 once that save of the memory is [taken back](#memories) |
 | `PUT /api/memories/:id/pin` | takes `{ isPinned }`; 204 once the memory is [pinned or not](#memories) |
 | `GET /api/memories/pin-suggestions` | 200 `{ pinSuggestions }`, the [memories](#memories) that the agent suggests to pin, the oldest suggestion first |
@@ -513,6 +515,103 @@ A record stays when its memory is deleted. The [delete](#deleting) of a chat rem
 | `canUndo` | true when an undo of this save would succeed at the moment of the read |
 | `isPinned` | whether the memory is pinned; a replaced one keeps the pin it had, and one that is gone has none |
 | `isPinSuggested` | true while a suggested pin of a current memory waits for the owner |
+
+#### All memories and one memory
+
+`GET /api/memories` gives the current memories, the strongest first, then the newest, then the highest id. It gives at most 2,000, and no part of a request changes that. `count` is the number of all current ones.
+
+```
+{ "memories": [
+  {
+    "id": "12",
+    "text": "Drinks tea without milk",
+    "kind": "preference",
+    "topics": ["tea"],
+    "isPinned": false,
+    "createdAt": "2026-01-05T09:30:00.000Z",
+    "strength": 0.75,
+    "placeId": "7",
+    "linkedIds": ["9"]
+  }
+], "count": 1 }
+```
+
+| Field | Holds |
+|---|---|
+| `id`, `text`, `kind`, `createdAt` | the id, the text, one of the five [kinds](#memory) and when this version was saved |
+| `topics` | its subjects, up to 5 |
+| `isPinned` | whether it is pinned |
+| `strength` | from 0 to 1, worked out at the read from its use, its age and its kind. A pinned memory has 1, and one whose end day cannot be read has 0 |
+| `placeId` | the lowest id among all versions of its history. It stays when the memory is replaced, unless the version with that id is deleted or the memory is joined with an older one |
+| `linkedIds` | the current memories linked to it, the lowest ids first, at most 20 |
+
+`GET /api/memories/<id>` gives one memory, also an older version that was replaced, with these fields and:
+
+| Field | Holds |
+|---|---|
+| `lastUsedAt` | when it was last used, or null |
+| `endsOn` | the last day of a plan or a project, such as `2027-03-31`, or null |
+| `state` | `current`, or `older` when a newer version replaced it |
+| `newerId` | for an older version the id of the current one, however many versions lie between. Null when that one was deleted, and for a current memory |
+| `olderVersions` | how many other versions its history has |
+| `sources` | the chats that this version comes from, each `{ chatId, addedAt }`, newest first, at most 50. A chat is named once for each message that says it |
+| `sourcesGone` | null when there is a source. Else `before_sources` for one of the older facts, which came from no chat, and `chat_deleted` for any other. An older fact that was said again in a chat also has `before_sources` once that chat is deleted, and its history then shows `came_up_again`. One that the owner kept at the delete of a chat has `chat_deleted` |
+| `history` | what happened to all versions, newest first, at most 200 entries, each `{ what, at, before }` |
+| `historyCount` | how many entries there are, also those over 200 |
+
+`before` holds the texts that a step replaced, without those deleted since. It is empty for a step that replaced nothing. `what` is one of these:
+
+| `what` | Means |
+|---|---|
+| `learned` | saved, in place of nothing |
+| `changed_in_chat` | saved in place of one or more others, or known already and put in their place |
+| `corrected` | corrected by the owner. No route does this yet |
+| `came_up_again` | said again in another message |
+| `pinned`, `unpinned` | pinned, or its pin taken off |
+| `pin_suggested` | saved with a suggestion to pin it |
+| `kept` | kept when a chat was deleted |
+| `from_fact` | taken over from the older facts |
+
+A link to another memory is no entry.
+
+```
+{
+  "id": "12",
+  "text": "Drinks tea without milk",
+  "kind": "preference",
+  "topics": ["tea"],
+  "isPinned": false,
+  "createdAt": "2026-01-05T09:30:00.000Z",
+  "strength": 0.75,
+  "placeId": "7",
+  "linkedIds": ["9"],
+  "lastUsedAt": "2026-01-06T08:00:00.000Z",
+  "endsOn": null,
+  "state": "current",
+  "newerId": null,
+  "olderVersions": 1,
+  "sources": [{ "chatId": "3", "addedAt": "2026-01-05T09:30:00.000Z" }],
+  "sourcesGone": null,
+  "history": [
+    { "what": "changed_in_chat", "at": "2026-01-05T09:30:00.000Z", "before": ["Drinks tea with milk"] },
+    { "what": "learned", "at": "2026-01-02T18:00:00.000Z", "before": [] }
+  ],
+  "historyCount": 2
+}
+```
+
+Neither request counts as a use of a memory. Each statement of a read may take 1,500 ms, and the answer is a 503 when one takes longer.
+
+```
+curl http://127.0.0.1:4310/api/memories
+curl http://127.0.0.1:4310/api/memories/12
+```
+
+| Code | `error` |
+|---|---|
+| 400 | `An id must be a number of 1 to 18 digits` |
+| 404 | `This memory does not exist` |
+| 503 | `The memories could not be read in time` |
 
 #### Undoing a save and pinning
 
@@ -856,7 +955,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |
 | 500 | a failure on the server |
 | 502 | no explanation came; asking again tries again |
-| 503 | the agent cannot reply, the server is shutting down, or the login cannot be checked |
+| 503 | the agent cannot reply, the server is shutting down, the login cannot be checked, or a read of the [memories](#all-memories-and-one-memory) took too long |
 
 The [command](#commands) routes refuse with these sentences:
 
