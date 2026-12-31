@@ -765,10 +765,10 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     let newer: NewerMemory | undefined;
     if (outcome.kind === 'corrected') newer = { ...named, id: outcome.newId, text };
     if (outcome.kind === 'changed') newer = outcome.current;
-    // The field of its page that was opened anew tells of a failure itself.
-    const isInField = isLeft && visits.openMemory?.waitsForCorrection(shown.placeId) === true;
-    const isToldByField = isInField && outcome.kind !== 'corrected';
-    if (isLeft && !isToldByField) {
+    // Its page was opened anew, with a field that waits for this answer and tells of a failure itself.
+    const isInField = visits.openMemory?.waitsForCorrection(shown.placeId) === true;
+    const isElsewhere = isLeft && !isInField;
+    if (isElsewhere) {
       const memoryIds = [...ids, shown.placeId, ...(newer ? [newer.id] : [])];
       tellOfCorrection(outcome.kind, newer?.text ?? named.text, memoryIds);
     }
@@ -784,11 +784,11 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     if (outcome.kind === 'unknown') forgetRead(visits, ids);
     // Its page can have been opened anew, and shows it as it was.
     const mayBeReplaced = newer !== undefined || outcome.kind === 'unknown';
-    if (isLeft && !isToldByField && mayBeReplaced) {
+    if (isElsewhere && mayBeReplaced) {
       for (const id of ids) visits.openMemory?.forget(id);
     }
     if (outcome.kind !== 'corrected') return outcome;
-    if (isLeft) return undefined;
+    if (isElsewhere) return undefined;
 
     // Its facts stand there as they were until it is read.
     const corrected = { ...shown, ...newer, olderVersions: shown.olderVersions + 1 };
