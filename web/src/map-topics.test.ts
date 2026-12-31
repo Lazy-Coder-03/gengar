@@ -34,9 +34,10 @@ function shown(
   view: MapView = WHOLE,
   sizeOf = (_name: string) => ({ width: 40, height: 20 }),
   rem = REM,
+  changes: Pick<Parameters<typeof shownTopics>[0], 'chosen' | 'focusedKey' | 'staysAtEdge'> = {},
 ): ShownTopic[] {
   const topics = topicDirections(memories);
-  return shownTopics({ topics, links: topicLinks(memories), view, rem, sizeOf });
+  return shownTopics({ topics, links: topicLinks(memories), view, rem, sizeOf, ...changes });
 }
 
 function namesOf(topics: ShownTopic[]): string[] {
@@ -278,4 +279,63 @@ test('the same input gives the same calls', () => {
   vi.restoreAllMocks();
   expect(second).toEqual(first);
   expect(reversed).toEqual(first);
+});
+
+test('a name over the ring of the chosen dot is left out, and no other moves', () => {
+  const memories = [...manyTopics(8), memory('20', ['Topic 100', 'Topic 101'])];
+  const all = shown(memories);
+  const [covering] = all as [ShownTopic];
+  const linked = all.filter(({ linkedKeys }) => linkedKeys.includes(covering.key));
+  expect(linked).not.toHaveLength(0);
+  // To the edge of the ring, and beside it.
+  const chosen = { x: covering.x + covering.width / 2 + 17, y: covering.y };
+  const left = shown(memories, WHOLE, undefined, REM, { chosen });
+  expect(left.map(({ key, x, y }) => ({ key, x, y }))).toEqual(
+    all.filter(({ key }) => key !== covering.key).map(({ key, x, y }) => ({ key, x, y })),
+  );
+  // And no other says that it is linked with it.
+  expect(left.some(({ linkedKeys }) => linkedKeys.includes(covering.key))).toBe(false);
+  const beside = { ...chosen, x: chosen.x + 2 };
+  expect(shown(memories, WHOLE, undefined, REM, { chosen: beside })).toEqual(all);
+  const focusedKey = covering.key;
+  expect(shown(memories, WHOLE, undefined, REM, { chosen, focusedKey })).toEqual(all);
+});
+
+test('a name with the focus stays at the edge where it has no room', () => {
+  const memories = manyTopics(8);
+  const near = { ...WHOLE, zoom: 16, middle: { x: 0, y: 0.9 } };
+  const without = shown(memories, near);
+  const gone = shown(memories).filter(({ key }) => !without.some((name) => name.key === key));
+  expect(gone.length).toBeGreaterThan(3);
+  for (const { key: focusedKey } of gone) {
+    expect(shown(memories, near, undefined, REM, { focusedKey })).toEqual(without);
+    const names = shown(memories, near, undefined, REM, { focusedKey, staysAtEdge: true });
+    const kept = names.find(({ key }) => key === focusedKey);
+    if (!kept) throw new Error('It is gone');
+    expect(Math.min(kept.x - 20, 300 - kept.x - 20)).toBeGreaterThanOrEqual(4);
+    expect(Math.min(kept.y - 10, 400 - kept.y - 10)).toBeGreaterThanOrEqual(4);
+    for (const other of names)
+      if (other !== kept) expect(gapBetween(kept, other)).toBeGreaterThan(0);
+  }
+  // Also where another one with more memories would take its place.
+  const crowd = [...memories, ...memoriesOf('Topic 101', 3, 50), ...memoriesOf('Topic 104', 3, 60)];
+  const wide = () => ({ width: 110, height: 30 });
+  for (const { key: focusedKey } of shown(crowd, HUGE)) {
+    for (const [x, y] of [
+      [0, 0.9],
+      [0.9, 0],
+      [0, -0.9],
+      [-0.9, 0],
+      [0.6, 0.6],
+    ] as const) {
+      const view = { ...WHOLE, zoom: 3, middle: { x, y } };
+      const names = shown(crowd, view, wide, REM, { focusedKey, staysAtEdge: true });
+      expect(names.map(({ key }) => key)).toContain(focusedKey);
+    }
+  }
+  // Where it has room, nothing changes.
+  for (const { key: focusedKey } of shown(memories)) {
+    const names = shown(memories, WHOLE, undefined, REM, { focusedKey, staysAtEdge: true });
+    expect(names).toEqual(shown(memories));
+  }
 });

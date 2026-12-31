@@ -138,6 +138,9 @@ test('Previous and Next keep the focus from one memory to the next', () => {
 test('it is as high as at rest, whatever is chosen', () => {
   const styles = readFileSync(join(import.meta.dirname, 'map-strip.css'), 'utf8');
   expect(styles).toMatch(/\.map-strip \{[^}]*background: var\(--color-surface\);/);
+  expect(styles).toMatch(
+    /\[data-is-unchosen="true"\]\)\[aria-disabled="true"\] \{\s*color: var\(--color-text-muted\);/,
+  );
   expect(styles).toMatch(/\.map-strip-resting \{[^}]*min-height: 4\.5rem;/);
   expect(styles).toMatch(/\.map-strip-memory \{[^}]*contain: size;/);
   expect(styles).toMatch(/\.map-strip-memory > \.memory-text \{[^}]*-webkit-line-clamp: 2;/);

@@ -4,6 +4,9 @@ import { type MapTopic, type MapView, type Point, topicOf, toScreen } from './ma
 import type { MemoryRow } from './memories-types.ts';
 import { withCodes } from './shown-characters.ts';
 
+/** How far the ring around a chosen dot reaches at most, in pixels from its centre. */
+export const RING_REACH = 18;
+
 /** The disc with You in the middle of the map, in pixels at every zoom. */
 export const YOU_RADIUS = 20;
 
@@ -62,7 +65,10 @@ function link(one: string, other: string, links: TopicLinks): void {
 
 /**
  * The names on the map, those with most memories first. `topics` comes from `topicDirections`.
- * `sizeOf` gives the box of a name as the page draws it, and `rem` the pixels of one rem.
+ * `sizeOf` gives the box of a name as the page draws it, and `rem` the pixels of one rem. A name that
+ * covers the ring around `chosen` is left out, and its place stays empty, so that no other name moves.
+ * The one at `focusedKey` always stands there, since the focus would go with it. Where it has no room,
+ * it stands at the edge if `staysAtEdge`.
  */
 export function shownTopics({
   topics,
@@ -70,14 +76,24 @@ export function shownTopics({
   view,
   rem,
   sizeOf,
+  chosen,
+  focusedKey,
+  staysAtEdge = false,
 }: {
   topics: Map<string, MapTopic>;
   links: TopicLinks;
   view: MapView;
   rem: number;
   sizeOf: (drawnName: string) => Size;
+  chosen?: Point;
+  focusedKey?: string;
+  staysAtEdge?: boolean;
 }): ShownTopic[] {
-  const placed = placedNames(topics, view, view.width < 48 * rem ? 12 : 24, sizeOf);
+  const most = view.width < 48 * rem ? 12 : 24;
+  const edgeKey = staysAtEdge ? focusedKey : undefined;
+  const placed = placedNames(topics, view, most, sizeOf, edgeKey).filter((name) => {
+    return name.key === focusedKey || !chosen || distanceToBox(chosen, name) >= RING_REACH;
+  });
   return placed.map((topic) => {
     const linkedKeys = links.get(topic.key);
     const linked = placed.filter(({ key }) => linkedKeys?.has(key));
@@ -91,27 +107,37 @@ export function shownTopics({
 
 type PlacedName = Omit<ShownTopic, 'linkedKeys' | 'label'>;
 
-/** Each name at the end of its direction, without those that have no room there. */
+/** Each name at the end of its direction, without those that have no room there, but for `edgeKey`. */
 function placedNames(
   topics: Map<string, MapTopic>,
   view: MapView,
   most: number,
   sizeOf: (drawnName: string) => Size,
+  edgeKey?: string,
 ): PlacedName[] {
   const you = toScreen({ angle: 0, distance: 0 }, view);
   const placed: PlacedName[] = [];
-  for (const [key, { name, direction, memoryCount }] of [...topics].sort(byCountThenName)) {
+  const inOrder = [...topics].sort(byCountThenName);
+  // First, so that no other name takes its place.
+  const edgeFirst = inOrder.toSorted(([one], [other]) => {
+    return Number(other === edgeKey) - Number(one === edgeKey);
+  });
+  for (const [key, { name, direction, memoryCount }] of edgeFirst) {
     if (placed.length === most) break;
     const size = sizeOf(withCodes(name));
     const rim = toScreen({ angle: direction, distance: 1 }, view);
-    const middle = lastPlaceInView(you, rim, size, view);
+    const middle =
+      lastPlaceInView(you, rim, size, view) ??
+      (key === edgeKey ? nearestPlaceInView(rim, size, view) : undefined);
     if (middle === undefined) continue;
     const box = { ...middle, ...size };
-    if (distanceToBox(you, box) <= YOU_RADIUS) continue;
+    if (key !== edgeKey && distanceToBox(you, box) <= YOU_RADIUS) continue;
     if (placed.some((other) => doTouch(box, other))) continue;
     placed.push({ key, name, memoryCount, ...box });
   }
-  return placed;
+  // The keyboard goes through them in this order, which the focus must not change.
+  const orderOf = new Map(inOrder.map(([key], index) => [key, index]));
+  return placed.sort((one, other) => (orderOf.get(one.key) ?? 0) - (orderOf.get(other.key) ?? 0));
 }
 
 function byCountThenName([, one]: [string, MapTopic], [, other]: [string, MapTopic]): number {
@@ -133,6 +159,16 @@ function lastPlaceInView(you: Point, rim: Point, size: Size, view: MapView): Poi
   const end = Math.min(across.end, down.end);
   if (end < Math.max(across.start, down.start)) return undefined;
   return { x: you.x + (rim.x - you.x) * end, y: you.y + (rim.y - you.y) * end };
+}
+
+/** Also where the way from You to `point` does not come through the view. */
+function nearestPlaceInView(point: Point, size: Size, view: MapView): Point {
+  const inside = (at: number, half: number, length: number) =>
+    Math.min(Math.max(at, half + FREE_AT_EDGE), length - half - FREE_AT_EDGE);
+  return {
+    x: inside(point.x, size.width / 2, view.width),
+    y: inside(point.y, size.height / 2, view.height),
+  };
 }
 
 /**

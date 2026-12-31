@@ -1,4 +1,5 @@
 import { type MouseEvent, useLayoutEffect, useRef } from 'react';
+import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { type Choice, wordsOfPlace } from './map-choice.ts';
 import type { MemoryRow } from './memories-types.ts';
@@ -23,6 +24,7 @@ type MapStripProps = {
   shown: ShownMemory | undefined; // nothing while nothing is chosen
   isLoading: boolean;
   cutSentence?: string; // where the map has not all of them
+  leftPinWords?: string; // of a pin that failed after its memory was left
   pinning: Pinning;
   onPrevious(): void;
   onNext(): void;
@@ -30,13 +32,16 @@ type MapStripProps = {
 };
 
 /** What stands under the map: which memory is chosen, and what can be done with it. */
-export function MapStrip({ shown, pinning, ...props }: MapStripProps) {
+export function MapStrip({ shown, leftPinWords, pinning, ...props }: MapStripProps) {
   // Each memory starts without what came of an earlier press on its pin.
   const placeId = shown?.memory.placeId;
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset is for the fields of a form
     <div className="map-strip" role="group" aria-label="Chosen memory" inert={props.isLoading}>
-      <div className="map-strip-resting" aria-hidden={shown !== undefined}>
+      <div
+        className="map-strip-resting"
+        aria-hidden={shown !== undefined || leftPinWords !== undefined}
+      >
         <p>Tap a dot to read it, or press Next.</p>
         <p className="map-strip-key">
           Close, large and violet is strong. Far, small and grey is faint. A hole marks a pinned
@@ -45,7 +50,22 @@ export function MapStrip({ shown, pinning, ...props }: MapStripProps) {
         {props.cutSentence && <p>{props.cutSentence}</p>}
         <p className="visually-hidden">The list has the same memories.</p>
       </div>
-      {shown && <Words key={`words ${placeId}`} {...shown} pinning={pinning} />}
+      {shown && (
+        <Words
+          key={`words ${placeId}`}
+          {...shown}
+          pinning={pinning}
+          hasLeftPinWords={leftPinWords !== undefined}
+        />
+      )}
+      {leftPinWords !== undefined && (
+        <div className="memory-pin-notice map-strip-left-pin">
+          <p className="chat-list-failure-line">
+            <AlertMark />
+            <span>{leftPinWords}</span>
+          </p>
+        </div>
+      )}
       <div className="map-strip-steps">
         <button
           type="button"
@@ -68,10 +88,20 @@ export function MapStrip({ shown, pinning, ...props }: MapStripProps) {
         />
       ) : (
         <>
-          <button type="button" className="memory-pin map-strip-button" aria-disabled="true">
+          <button
+            type="button"
+            className="memory-pin map-strip-button"
+            aria-disabled="true"
+            data-is-unchosen="true"
+          >
             Pin
           </button>
-          <button type="button" className="quiet-button map-strip-open" aria-disabled="true">
+          <button
+            type="button"
+            className="quiet-button map-strip-open"
+            aria-disabled="true"
+            data-is-unchosen="true"
+          >
             Open
           </button>
         </>
@@ -88,12 +118,17 @@ export function factsOf(memory: Known): string {
 
 type ChosenProps = ShownMemory & { pinning: Pinning };
 
-function Words({ memory: read, choice, pinning }: ChosenProps) {
+function Words({
+  memory: read,
+  choice,
+  pinning,
+  hasLeftPinWords,
+}: ChosenProps & { hasLeftPinWords: boolean }) {
   const { known, outcome } = useMemoryPin(pinning.pins, read.id);
   // What came of the press on its pin stands in the place of the words.
   if (!choice || outcome?.kind === 'deleted' || outcome?.kind === 'login-ended') return null;
   const memory = { ...read, ...known };
-  const hasNotice = outcome !== undefined && outcome.kind !== 'done';
+  const hasNotice = hasLeftPinWords || (outcome !== undefined && outcome.kind !== 'done');
   const facts = factsOf(memory);
   return (
     <>

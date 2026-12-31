@@ -49,6 +49,22 @@
   cursor: default;
 }
 
+/* On a phone held sideways the strip would lie over it, so it stands between the views and the export,
+   over the 60 px of their row and what is under it. Large text has no room there. */
+@container memories (min-width: 632px) and (max-height: 479px) {
+  .all-memories[data-shows="map"]:has(> [data-is-text-large="false"]) > .all-memories-row {
+    order: -2;
+  }
+
+  .all-memories[data-shows="map"] > div.map-zoom-row[data-is-text-large="false"] {
+    order: -1;
+    align-self: center;
+    width: auto;
+    margin-block: -60px 16px;
+    padding-inline: 0;
+  }
+}
+
 @media (forced-colors: active) {
   .map-zoom-row > button[aria-disabled="true"] {
     color: GrayText;
