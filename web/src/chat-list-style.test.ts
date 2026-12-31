@@ -85,6 +85,11 @@ test('the row of the first meeting is as high as its longest words, also before 
   expect(off).toContain('color: var(--color-text-muted);');
 });
 
+test('one chat stays in reach on a page that is too low for the whole list', () => {
+  const rows = declared('.chat-list:not(:has(> .chat-list-meeting-failure)) > .chat-list-rows');
+  expect(rows).toContain('min-height: max(44px, 1.5rem);');
+});
+
 test('the late backup alone leaves the list two rows on a low page', () => {
   expect(declared('.chat-list:has(> .chat-list-late-backup) > .chat-list-rows')).toContain(
     'min-height: calc(2 * max(44px, 1.5rem));',
