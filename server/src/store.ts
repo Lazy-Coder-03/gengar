@@ -656,6 +656,7 @@ export function createStore(pool: Pool): Store {
           ['tool_calls', 'reply_id'],
           ['reply_events', 'reply_id'],
           ['memory_saves', 'reply_id'],
+          ['meeting_lists', 'reply_id'],
           ['forgotten_memory_messages', 'message_id'],
         ]) {
           await client.query(

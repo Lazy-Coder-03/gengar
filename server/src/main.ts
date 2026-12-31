@@ -20,6 +20,7 @@ import { createCredit } from './credit.ts';
 import { createDatabasePool } from './database.ts';
 import { createExplanations } from './explanations.ts';
 import { loginSettingsFrom } from './login-settings.ts';
+import { createMeetings } from './meetings.ts';
 import { createMemoryExport } from './memory-export.ts';
 import { createMemoryParts, type MemoryParts } from './memory-parts.ts';
 import { applyMigrations } from './migrate.ts';
@@ -174,6 +175,8 @@ addChatRoutes(app, {
   memoryReads: memory.memoryReads,
   ownerChanges: memory.ownerChanges,
   memoryExport: createMemoryExport({ pool, origin }),
+  meetings: createMeetings({ pool }),
+  isDevelopmentMode: agentSettings === undefined,
   wakeMeaningModel: memory.wakeMeaningModel,
   lastBackupPath,
 });

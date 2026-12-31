@@ -265,6 +265,45 @@ databaseTest('a forgotten message is a number and a time, and holds no message',
   expect(await countOf('forgotten_memory_messages')).toBe(0);
 });
 
+databaseTest('a list of a meeting has these columns, and holds its chat and reply', async () => {
+  const { rows } = await pool.query(
+    `select column_name as name, data_type as type, is_nullable = 'YES' as nullable
+     from information_schema.columns
+     where table_schema = current_schema() and table_name = 'meeting_lists'
+     order by ordinal_position`,
+  );
+  expect(
+    rows.map(({ name, type, nullable }) => `${name} ${type}${nullable ? '' : ' not null'}`),
+  ).toEqual([
+    'id bigint not null',
+    'chat_id bigint not null',
+    'reply_id bigint not null',
+    'call_id text',
+    'session_id text not null',
+    'points jsonb not null',
+    'created_at timestamp with time zone not null',
+    'saved_at timestamp with time zone',
+    'saved_count integer',
+  ]);
+  const keys = await pool.query(
+    `select pg_get_constraintdef(oid) as definition from pg_constraint
+     where conrelid = 'meeting_lists'::regclass and contype in ('p', 'f') order by 1`,
+  );
+  expect(keys.rows.map(({ definition }) => definition)).toEqual([
+    'FOREIGN KEY (chat_id) REFERENCES chats(id)',
+    'FOREIGN KEY (reply_id) REFERENCES messages(id)',
+    'PRIMARY KEY (id)',
+  ]);
+});
+
+databaseTest('the record of the first meeting is one row that stays one', async () => {
+  expect(await countOf('first_meeting')).toBe(1);
+  const second = 'insert into first_meeting (opened_at) values (now())';
+  await expect(pool.query(second)).rejects.toThrow('first_meeting_pkey');
+  const other = 'insert into first_meeting (is_only_row) values (false)';
+  await expect(pool.query(other)).rejects.toThrow('first_meeting_is_only_row_check');
+});
+
 databaseTest('the memory has its indexes, and the vector ones hold current rows only', async () => {
   const { rows } = await pool.query(
     `select substring(indexdef from 'USING .*') as index from pg_indexes
@@ -416,6 +455,7 @@ databaseTest(
             '0016_facts_become_memories.sql',
             '0017_memory_saves.sql',
             '0018_forgotten_messages.sql',
+            '0019_first_meeting.sql',
           ]);
           await insertTestMemory(owner);
         } finally {
