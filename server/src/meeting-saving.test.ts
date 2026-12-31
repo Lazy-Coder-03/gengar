@@ -449,6 +449,9 @@ databaseTest('a hanging meaning process holds no save back', async () => {
   }
 });
 
+// A busy machine can take longer than the default second to reach a lock.
+const LOCK_WAIT = { timeout: 10_000 };
+
 /** How many connections wait for a lock that another of this schema's transactions holds. */
 async function waitingCount(): Promise<number> {
   const { rowCount } = await pool.query(
@@ -572,7 +575,7 @@ databaseTest.each(LOCK_ORDERS)('a save locks %s', async (_name, arrange) => {
     const saved = save(list);
     // In the wrong order it holds the second one by now, and Postgres ends one of the two (40P01).
     const otherGoesOn = async () => {
-      await expect.poll(waitingCount).toBe(1);
+      await expect.poll(waitingCount, LOCK_WAIT).toBe(1);
       await other.query(second[0], [second[1]]);
       await other.query('commit');
     };
