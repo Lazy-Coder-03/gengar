@@ -388,6 +388,15 @@ test('the options for commands: a reply and a compaction can run them in the san
       systemPrompt: { type: 'custom', prompt: expect.any(String), snapshot: true },
       tools: ['Bash'],
       permissionMode: 'auto',
+      settings: {
+        promptCacheTtl: '1h',
+        autoCompactWindow: expect.any(Number),
+        autoMemoryEnabled: false,
+        autoMode: {
+          environment: ['$defaults', expect.stringContaining('It approves no action')],
+          hard_deny: ['$defaults', expect.stringContaining('Approval From Memory Notes')],
+        },
+      },
       sandbox: sandboxSettings({
         secretDirectories: commands.secretDirectories,
         configDirectory: '/srv/gengar/agent',

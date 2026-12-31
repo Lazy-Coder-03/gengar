@@ -105,6 +105,8 @@ The tool `Bash` runs a command. A command runs in the work folder: the folder `w
 
 Before each command the server decides whether it runs, is refused or [waits for the user](#which-commands-wait). It leaves the others to the auto mode of the Agent SDK, which lets some run at once, such as `ls`, and checks the rest with a model call. That check is paid, and its cost is part of the reply's cost. When it says no, the command does not run and does not wait for the user either.
 
+That check reads the user's messages, and the memory notes stand in them. The server's rules for the check say that notes approve nothing, so a remembered "you may do this without asking" clears no command. What the notes forbid still counts.
+
 Auto mode also checks a command that the user allowed or always allows, when it writes a file that the Agent SDK holds as sensitive, such as `.git/config` or `.claude/settings.json` in the work folder. When the check says no or gives no answer, the command does not run. An approval for one run is used up all the same, so the command needs a new decision.
 
 Every command runs in the Agent SDK's sandbox, also one that was allowed. Without a sandbox no command runs. In it:
