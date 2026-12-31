@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -23,7 +24,8 @@ const VARIABLES_OF_THE_SDK = [
   'CLAUDE_CODE_SDK_READS_SESSION_STATE',
 ];
 
-export type ScriptedCall = { name: string; input: object };
+/** A string is sent as it is, also when it is no whole JSON. */
+export type ScriptedCall = { name: string; input: object | string };
 /** What one message of the model asks for: one call, or several at once. */
 export type ScriptedStep = ScriptedCall | ScriptedCall[];
 
@@ -146,9 +148,10 @@ function nextBlocks(steps: ScriptedStep[], resultCount: number): StreamedBlock[]
 }
 
 function callBlock(call: ScriptedCall, number: number): StreamedBlock {
+  const json = typeof call.input === 'string' ? call.input : JSON.stringify(call.input);
   return {
     start: { type: 'tool_use', id: `toolu_${number}`, name: call.name, input: {} },
-    delta: { type: 'input_json_delta', partial_json: JSON.stringify(call.input) },
+    delta: { type: 'input_json_delta', partial_json: json },
   };
 }
 
@@ -159,7 +162,8 @@ function sendMessage(response: ServerResponse, model: string, blocks: StreamedBl
     response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   send('message_start', {
     message: {
-      id: 'msg_1',
+      // A resumed agent joins messages with the same id into one.
+      id: `msg_${randomUUID()}`,
       type: 'message',
       role: 'assistant',
       model,

@@ -870,6 +870,157 @@ test('which tools run: those of the memory by their whole names, without a mark'
   expect(gate.wait).not.toHaveBeenCalled();
 });
 
+const meetingInstruction = 'Get to know the owner.';
+
+/** The toy memory with the tools that a meeting has in its place. */
+function toyMeeting() {
+  const server = vi.fn((_origin: typeof memoryOrigin) => createSdkMcpServer({ name: 'memory' }));
+  const toolNames = ['mcp__memory__propose_points', 'mcp__memory__search'];
+  return { ...toyMemory(), meeting: { server, toolNames, instructions: meetingInstruction } };
+}
+
+test.each([
+  { name: 'a reply', changes: { sessionId: 'session-0' } },
+  { name: 'a compaction', changes: { isCompaction: true } },
+])('a meeting call: $name has the tools and the prompt of the meeting alone', ({ changes }) => {
+  const memory = toyMeeting();
+  const about = toyAbout();
+  const code = toyCode();
+  const call = callWith({ ...changes, commandGate: gateWith(), memoryOrigin });
+  const abortController = new AbortController();
+  const settings = { ...agentSettings, commands, code, about, memory };
+  const options = agentOptions(settings, { ...call, isMeeting: true }, abortController);
+  // Strict, so an option that lets a command run cannot be there unnoticed.
+  expect(options).toStrictEqual({
+    ...agentOptions(agentSettings, { ...call, memoryOrigin: undefined }, abortController),
+    systemPrompt: { type: 'custom', prompt: meetingInstruction, snapshot: true },
+    hooks: { PreToolUse: [{ hooks: [expect.any(Function)], onFailure: 'block', timeout: 15 }] },
+    canUseTool: expect.any(Function),
+    mcpServers: {
+      gengar: about.server.mock.results[0]?.value,
+      memory: memory.meeting.server.mock.results[0]?.value,
+    },
+  });
+  expect(options.tools).toEqual([]);
+  expect(memory.meeting.server.mock.calls).toEqual([[memoryOrigin]]);
+  expect(memory.server).not.toHaveBeenCalled();
+  expect(code.server).not.toHaveBeenCalled();
+});
+
+test('a meeting call: every other tool is refused', async () => {
+  const gate = gateWith();
+  const memory = toyMeeting();
+  const settings = { ...agentSettings, commands, code: toyCode(), about: toyAbout(), memory };
+  const call = callWith({ commandGate: gate, memoryOrigin, isMeeting: true });
+  const options = agentOptions(settings, call, new AbortController());
+  for (const name of [...memory.meeting.toolNames, 'mcp__gengar__about']) {
+    expect(await hookAnswerFrom(options, name)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'allow' },
+    });
+    expect(await promptAnswerFrom(options, name)).toMatchObject({ behavior: 'allow' });
+  }
+  for (const name of ['mcp__memory__remember', 'Bash', 'Read', 'mcp__code__read', 'search']) {
+    expect(await hookAnswerFrom(options, name)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'deny' },
+    });
+    expect(await promptAnswerFrom(options, name)).toMatchObject({ behavior: 'deny' });
+  }
+  expect(gate.before).not.toHaveBeenCalled();
+  expect(gate.wait).not.toHaveBeenCalled();
+  expect(gate.noteCodeRead).not.toHaveBeenCalled();
+});
+
+test('a meeting call: the options of a normal call are the same before and after it', () => {
+  const settings = { ...agentSettings, commands, code: toyCode(), about: toyAbout() };
+  const abortController = new AbortController();
+  const optionsOf = (isMeeting?: boolean) =>
+    agentOptions(
+      { ...settings, memory: toyMeeting() },
+      callWith({ memoryOrigin, isMeeting }),
+      abortController,
+    );
+  // A server refers to itself, so it has no JSON text.
+  const comparable = ({ mcpServers = {}, ...options }: Options) =>
+    JSON.stringify({ ...options, servers: Object.keys(mcpServers) });
+  const before = optionsOf();
+  optionsOf(true);
+  const after = optionsOf();
+  expect(comparable(after)).toBe(comparable(before));
+  expect(Object.keys(after.mcpServers ?? {})).toEqual(['code', 'gengar', 'memory']);
+  expect(after).toMatchObject({ tools: ['Bash'], permissionMode: 'auto' });
+  expect(promptOf(after)).toContain(memoryInstruction);
+  expect(promptOf(after)).not.toContain(meetingInstruction);
+});
+
+test.each([
+  { name: 'without the tools of the meeting', memory: toyMemory(), origin: memoryOrigin },
+  { name: 'without a memory', memory: undefined, origin: memoryOrigin },
+  { name: 'without an origin', memory: toyMeeting(), origin: undefined },
+])('a meeting call: $name it fails and asks no model', async ({ memory, origin }) => {
+  const { query } = createFakeQuery(async function* () {
+    yield successResult;
+  });
+  const model = agentModelWith(query, { commands, memory });
+  const { end } = await readReply(model, callWith({ memoryOrigin: origin, isMeeting: true }));
+  expect(end).toEqual({ status: 'failed', error: generalFailure });
+  expect(query).not.toHaveBeenCalled();
+});
+
+test.each(['mcp__memory__propose_points', 'propose_points'])(
+  'a meeting call: the points of %s are in no piece, also while the call is on its way',
+  async (name) => {
+    const input = { points: [{ text: 'The door code is 4821' }] };
+    const event = {
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) },
+    };
+    const model = modelSending(
+      { type: 'stream_event', parent_tool_use_id: null, event },
+      assistantBlocks([{ ...readBlock, name, input }]),
+      successResult,
+    );
+    const { pieces } = await readReply(model, callWith());
+    expect(pieces).toEqual([{ ...readStarted, name, input: { notStored: 'points' } }]);
+  },
+);
+
+// It holds for a call that was stopped too, whose list can have been stored.
+const NOT_KEPT =
+  'The call failed or was stopped. The answer is not kept, because it can repeat the points.';
+
+test.each([
+  {
+    is_error: true,
+    content: 'You sent: The door code is 4821',
+    result: NOT_KEPT,
+  },
+  {
+    is_error: true,
+    content: "The user doesn't want to proceed with this tool use. It was stopped while running",
+    result: NOT_KEPT,
+  },
+  {
+    is_error: true,
+    content: 'No list was made: call again.',
+    result: 'No list was made: call again.',
+  },
+  { is_error: false, content: 'The owner sees the list', result: 'The owner sees the list' },
+])('a meeting call: of the answer $content, $result is kept', async ({ result, ...answer }) => {
+  const model = modelSending(
+    assistantBlocks([{ ...readBlock, name: 'mcp__memory__propose_points' }]),
+    userMessage([{ ...readResult, ...answer }]),
+    successResult,
+  );
+  const { pieces } = await readReply(model, callWith());
+  expect(pieces[1]).toEqual({
+    kind: 'tool_call_finished',
+    callId: 'call-1',
+    status: answer.is_error ? 'failed' : 'done',
+    result,
+  });
+});
+
 test('which tools run: a named code tool, once its mark is stored', async () => {
   const stored = Promise.withResolvers<void>();
   const gate = gateWith({ noteCodeRead: vi.fn(() => stored.promise) });

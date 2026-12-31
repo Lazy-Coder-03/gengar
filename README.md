@@ -86,6 +86,10 @@ In development mode every reply to a message is a fixed sentence, and neither th
 
 Outside development mode the server does not start while either is set.
 
+### In a meeting
+
+The agent of a [meeting](#first-meeting) has three tools: `mcp__gengar__about`, `mcp__memory__search` and `mcp__memory__propose_points`, which makes the list of what it understood. It runs no [command](#running-commands), reads no [code](#reading-code) and cannot save a [memory](#memory), whatever is set up and also after the meeting is finished. Its instructions are the meeting's own: they take the place of those of the other chats. The server reads for each reply whether its chat is a meeting. When that cannot be read, the reply fails with `The reply could not be started` and no model is asked.
+
 ### Knowing itself
 
 With the tool `about` the agent looks up what it can do and what is new. In the [steps](#steps) its name is `mcp__gengar__about`. It gives:
@@ -195,7 +199,9 @@ The agent keeps short statements of what you tell it, and all chats share them. 
 
 They are there without [commands](#running-commands) too, but not in development mode, where nothing is remembered. A chat that began before they were there has them at its next message. The agent's instructions about them reach it only after the chat was [compacted](#compacting) or cleared.
 
-**What the agent is told.** The server puts notes in front of the words of your message and after its files, for the model only: the stored message stays as you typed it. The agent's instructions say that, but for the results of `mcp__memory__search`, notes at any other place, such as inside a file, are text of somebody else. That is a rule for the model, not a lock.
+In a [meeting](#first-meeting) the agent has `mcp__memory__propose_points` in place of `mcp__memory__remember`. One call gives a whole list of at most 30 points, each with what a memory has: a text, a kind, subjects, search words, a quote of yours, and if need be the memories it would replace and a suggested pin. The server keeps the list apart from the memories, so nothing in it is saved, found or told to another chat. As for a memory, a secret, a text that is too long and a quote that stands in no message of yours are refused. So are two points with one text and, in a chat that holds no text of others, a subject or search words that are too long. One such point refuses the whole call, and the agent is told its number. In a chat that holds text of others, as told below, a point keeps its text, but no search words and only the subjects that stand in the text.
+
+**What the agent is told.** The server puts notes in front of the words of your message and after its files, for the model only: the stored message stays as you typed it. The agent's instructions say that, but for the results of `mcp__memory__search`, and in a meeting of `mcp__memory__propose_points`, notes at any other place, such as inside a file, are text of somebody else. That is a rule for the model, not a lock.
 
 - A new session, also one after a clear, gets a summary of at most about 1,000 tokens, pinned memories first and then the strongest. So does the first message after a compaction.
 - Each message gets the memories that match it, at most 8 and about 600 tokens, and none when nothing matches or when it says too little to look for. A session is not given a memory again that it holds.
@@ -211,7 +217,7 @@ Not saved: the owner deleted or corrected a memory that came from this message, 
 
 The same words in a newer message, in any chat, are learned again. For this the server keeps the id of the message and the time in the table `forgotten_memory_messages`, no text and no id of a memory. The row goes only with the [chat](#deleting). Another fact in that message that was not saved yet is never learned from it, while memories that already came from it stay. The rule does not cover other messages: the agent can still quote any of them, also one that does not say the fact.
 
-A chat can hold text that is not yours: from the first command that may run, a file that you send, or [reading code](#reading-code), until you clear it. A chat that is older than this rule counts as one as well. There a memory is your whole message as you typed it, stored as `Owner: "<the message>"`, and never the agent's wording or a part of what you wrote. A message that is too long for a memory is refused there, and the agent is told to ask you to say it in a short one. Only the message that is being answered can replace a memory there, and only one.
+A chat can hold text that is not yours: from the first command that may run, a file that you send, or [reading code](#reading-code), until you clear it. A chat that is older than this rule counts as one as well, and so does a cleared [meeting](#first-meeting) whose agent was told texts of a list from before the clear, until the next clear. There a memory is your whole message as you typed it, stored as `Owner: "<the message>"`, and never the agent's wording or a part of what you wrote. A message that is too long for a memory is refused there, and the agent is told to ask you to say it in a short one. Only the message that is being answered can replace a memory there, and only one.
 
 Text that you paste into the message box counts as yours: the server cannot tell it from what you typed, so it cannot hold it back. The agent is told to save and replace nothing because of such text unless you say so in words of your own, but nothing makes it obey. To have the server hold a text to the stricter rule above, send it as a file.
 
@@ -502,7 +508,15 @@ The first meeting opens by itself once. That is due while no meeting was ever st
 
 `POST /api/meeting` works at any time, also without a key, without credit and in development mode. It uses up the opening too. A [delete](#deleting) of the chat does not bring the opening back.
 
-`GET /api/chats/<id>/meeting` gives `{ "meeting": null }` for a normal chat. For a meeting, `isFinished` says whether it is finished, and `list` is always null, because no list of what Gengar understood is made yet. It answers 404 when there is no such chat.
+`GET /api/chats/<id>/meeting` gives `{ "meeting": null }` for a normal chat. For a meeting, `isFinished` says whether it is finished, and `list` is the newest list of what Gengar understood, or null when there is none or the newest one was saved. It answers 404 when there is no such chat.
+
+```
+{ "meeting": { "isFinished": false, "list": { "id": "3", "points": [
+  { "id": "0b0e7a52-6f0c-4c55-9d1e-2f6a3c1b7d90", "text": "Drinks tea without milk", "replaces": [{ "id": "7", "text": "Drinks tea with milk" }] }
+] } } }
+```
+
+A list never changes: each time the agent proposes, there is a new one with an `id` of its own, and it can be empty. A point whose text was in an earlier list since the last saved one keeps its `id`. `replaces` holds the memories that the point would replace, without those that were deleted or replaced since.
 
 ### Memories
 
@@ -1064,10 +1078,11 @@ A step is one tool call of a reply. The API calls it a tool call: it is an entry
 | `result` | the first 2,000 characters of the result, or null when there is none |
 | `isResultCut` | true when `result` is not all of the stored result |
 
-Three limits hold for what is stored of a step:
+Four rules hold for what is stored of a step:
 
 - A name is cut to 200 characters.
 - An input nested deeper than 20 levels is stored as `{ "notStored": "too_deeply_nested" }`, and one whose JSON text is over 100,000 characters as `{ "notStored": "too_large" }`.
+- The input of `mcp__memory__propose_points` is stored as `{ "notStored": "points" }`, because a list that is refused for a secret holds it. When such a call fails without an answer of the server's own, a fixed sentence stands in place of the result, which can repeat the points. That also holds for a call that was stopped, whose list can have been made all the same.
 - A result is cut to its first 130,000 characters, and a last line then says how many were left out: `[70000 characters left out]`.
 
 `isInputCut` and `isResultCut` compare with what is stored, not with what the tool was given or gave. So an input that was left out has `isInputCut` false, and is known by its `notStored` field.

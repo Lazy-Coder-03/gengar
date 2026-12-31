@@ -9,6 +9,7 @@ import {
 } from './explanations.ts';
 import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
 import { readLastBackup } from './last-backup.ts';
+import type { MeetingLists } from './meeting-lists.ts';
 import { addMeetingRoutes } from './meeting-routes.ts';
 import type { Meetings } from './meetings.ts';
 import type { Memories, Refusal } from './memory.ts';
@@ -255,6 +256,7 @@ export function addChatRoutes(
     ownerChanges,
     memoryExport,
     meetings,
+    meetingLists,
     isDevelopmentMode,
     wakeMeaningModel,
     lastBackupPath,
@@ -296,6 +298,8 @@ export function addChatRoutes(
     memoryExport?: MemoryExport;
     /** Without it the routes of the first meeting do not exist. */
     meetings?: Meetings;
+    /** Without it no meeting has a list. */
+    meetingLists?: Pick<MeetingLists, 'current'>;
     /** The first meeting then never opens by itself. */
     isDevelopmentMode?: boolean;
     /** Called when the page is looked at, because the model takes seconds to start. */
@@ -403,7 +407,13 @@ export function addChatRoutes(
     if (ownerChanges) routes.register(async (group) => addOwnerRoutes(group, ownerChanges));
     if (memoryExport) routes.register(async (group) => addExportRoute(group, memoryExport));
     if (meetings) {
-      addMeetingRoutes(routes, { meetings, credit, whyAgentCannotSend, isDevelopmentMode });
+      addMeetingRoutes(routes, {
+        meetings,
+        meetingLists,
+        credit,
+        whyAgentCannotSend,
+        isDevelopmentMode,
+      });
     }
 
     routes.post<WithId>(

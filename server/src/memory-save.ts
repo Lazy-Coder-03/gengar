@@ -14,7 +14,7 @@ import { isUsableVector } from './memory.ts';
 import { isForgotten } from './memory-forgetting.ts';
 import { errorKind } from './replies.ts';
 
-const MOST_SUBJECTS = 5;
+export const MOST_SUBJECTS = 5;
 // Marks the locks on texts. Any number that no other lock in this database uses.
 const TEXT_LOCK = 4312;
 

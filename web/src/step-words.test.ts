@@ -451,6 +451,9 @@ test('what is shown of an input', () => {
   expect(shownInput('Skill', { notStored: 'too_deeply_nested' }).notStored).toBe(
     'The input was too deeply nested to keep.',
   );
+  expect(shownInput('mcp__memory__propose_points', { notStored: 'points' }).notStored).toBe(
+    'The points are not kept with this step, because one of them could hold a secret.',
+  );
   // A tool may have a member of that name among its own.
   expect(shownInput('Skill', { notStored: 'too_large', more: 1 }).notStored).toBeUndefined();
   expect(shownInput('Skill', { notStored: 'toString' }).notStored).toBeUndefined();

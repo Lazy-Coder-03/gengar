@@ -14,6 +14,7 @@ import type {
   SDKUserMessageReplay,
   SyncHookJSONOutput,
 } from '@anthropic-ai/claude-agent-sdk';
+import { isProposeTool, LIST_REFUSED } from './meeting-instructions.ts';
 import type { Origin } from './memory.ts';
 import { sandboxSettings } from './sandbox.ts';
 
@@ -32,6 +33,8 @@ const TOOL_INPUT_LEVELS_LIMIT = 20;
 const TOOL_INPUT_CHARACTERS_LIMIT = 100_000;
 // The agent's own longest result of a command is 128,000 characters, so none of those is cut.
 const TOOL_RESULT_CHARACTERS_LIMIT = 130_000;
+const ANSWER_NOT_KEPT =
+  'The call failed or was stopped. The answer is not kept, because it can repeat the points.';
 
 const SYSTEM_PROMPT =
   'You are Gengar, a personal assistant. Answer directly, in plain words, and say so when you do not know something.';
@@ -107,6 +110,8 @@ export type ModelCall = ModelChoice & {
   commandGate?: CommandGate;
   /** The reply that the tools of the memory work for. Without it the agent has none of them. */
   memoryOrigin?: Origin;
+  /** The chat is a meeting. Its agent runs no command, reads no code and saves no memory. */
+  isMeeting?: boolean;
   signal: AbortSignal;
 };
 
@@ -135,7 +140,10 @@ export type ToolCallStarted = {
   /** Set when another tool call made this one. */
   parentCallId?: string;
   name: string;
-  /** `{ notStored: 'too_deeply_nested' | 'too_large' }` in place of an input over the limits. */
+  /**
+   * `{ notStored: 'too_deeply_nested' | 'too_large' }` in place of an input over the limits, and
+   * `{ notStored: 'points' }` in place of what a meeting proposes, which can hold a secret.
+   */
   input: unknown;
 };
 
@@ -161,6 +169,8 @@ export type Model = {
 /** The tool calls one reply has seen, by the model's own ids. */
 type SeenToolCalls = {
   started: Set<string>;
+  /** Those of the tool that proposes the points of a meeting. */
+  proposing: Set<string>;
   takenBack: Set<string>;
   /** By the uuid of a message, the calls it started or finished. */
   byMessage: Map<string, string[]>;
@@ -187,12 +197,14 @@ type AboutSettings = {
   toolNames: string[];
 };
 
-type MemorySettings = {
+export type MemorySettings = {
   /** Makes the server of the tools for one call, whose reply is the origin of what they save. */
   server(origin: Origin): McpSdkServerConfigWithInstance;
   toolNames: string[];
   /** Added to the agent's own. The same for every chat, because every chat's cache starts with it. */
   instructions: string;
+  /** What a meeting has in place of these three. Its instructions are the whole prompt. */
+  meeting?: Omit<MemorySettings, 'meeting'>;
 };
 
 type CodeSettings = {
@@ -223,6 +235,7 @@ export function createAgentModel(input: AgentSettings & { query: typeof queryAge
       let modelError: SDKAssistantMessageError | undefined;
       const seen: SeenToolCalls = {
         started: new Set(),
+        proposing: new Set(),
         takenBack: new Set(),
         byMessage: new Map(),
       };
@@ -390,6 +403,7 @@ export function agentOptions(
   if (call.sessionId !== undefined) options.resume = call.sessionId;
   else if (call.newSessionId !== undefined) options.sessionId = call.newSessionId;
   if (call.sideCallInstructions !== undefined) return options;
+  if (call.isMeeting) return meetingOptions(options, input, call);
   const memory = call.memoryOrigin && input.memory;
   if (input.commands === undefined && input.about === undefined && memory === undefined) {
     return options;
@@ -413,18 +427,7 @@ export function agentOptions(
       prompt: instructionsFor({ ...input, memory }),
       snapshot: true,
     },
-    hooks: {
-      PreToolUse: [
-        {
-          hooks: [(hookInput) => decideBeforeTool(hookInput, gate, toolNames)],
-          // The agent's default runs the command when its hook fails.
-          onFailure: 'block',
-          timeout: COMMAND_HOOK_LIMIT_SECONDS,
-        },
-      ],
-    },
-    canUseTool: (toolName, toolInput, { toolUseID }) =>
-      refuseForNow(toolName, { callId: toolUseID, input: toolInput }, gate, toolNames.free),
+    ...toolChecks(gate, toolNames),
   };
   if (Object.keys(servers).length > 0) optionsWithTools.mcpServers = servers;
   if (input.commands === undefined) return optionsWithTools;
@@ -439,6 +442,50 @@ export function agentOptions(
     cwd: workDirectory,
     // A command left in the background would run on after its reply and its time limit.
     env: { ...options.env, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' },
+  };
+}
+
+/**
+ * In a meeting the owner speaks of what Gengar may do alone. Auto mode's check would read that as
+ * the owner's word on a command, so no command is there.
+ */
+function meetingOptions(
+  options: Options,
+  { about, memory }: AgentSettings,
+  { memoryOrigin }: ModelCall,
+): Options {
+  if (memory?.meeting === undefined || memoryOrigin === undefined) {
+    throw new Error('This agent has no tools for a meeting');
+  }
+  const { server, toolNames, instructions } = memory.meeting;
+  const servers: Options['mcpServers'] = { memory: server(memoryOrigin) };
+  if (about !== undefined) servers.gengar = about.server();
+  const free = [...(about?.toolNames ?? []), ...toolNames];
+  return {
+    ...options,
+    systemPrompt: { type: 'custom', prompt: instructions, snapshot: true },
+    ...toolChecks(undefined, { code: [], free }),
+    mcpServers: servers,
+  };
+}
+
+function toolChecks(
+  gate: CommandGate | undefined,
+  toolNames: { code: string[]; free: string[] },
+): Pick<Options, 'hooks' | 'canUseTool'> {
+  return {
+    hooks: {
+      PreToolUse: [
+        {
+          hooks: [(hookInput) => decideBeforeTool(hookInput, gate, toolNames)],
+          // The agent's default runs the command when its hook fails.
+          onFailure: 'block',
+          timeout: COMMAND_HOOK_LIMIT_SECONDS,
+        },
+      ],
+    },
+    canUseTool: (toolName, toolInput, { toolUseID }) =>
+      refuseForNow(toolName, { callId: toolUseID, input: toolInput }, gate, toolNames.free),
   };
 }
 
@@ -664,11 +711,14 @@ function startedToolCalls(message: SDKAssistantMessage, seen: SeenToolCalls): To
   const started: ToolCallStarted[] = [];
   for (const block of message.message.content) {
     if (block.type !== 'tool_use') continue;
+    const isProposing = isProposeTool(block.name);
+    if (isProposing) seen.proposing.add(block.id);
     const call: ToolCallStarted = {
       kind: 'tool_call_started',
       callId: block.id,
       name: toolName(block.name),
-      input: boundedInput(block.input),
+      // A list that is refused for a secret must leave none behind.
+      input: isProposing ? { notStored: 'points' } : boundedInput(block.input),
     };
     if (message.parent_tool_use_id !== null) call.parentCallId = message.parent_tool_use_id;
     started.push(call);
@@ -723,11 +773,15 @@ function finishedToolCalls(
   const finished: ToolCallFinished[] = [];
   for (const block of content) {
     if (block.type !== 'tool_result') continue;
+    const result = resultText(block.content);
+    // The agent's program quotes an input that it cannot read, such as one that was cut off.
+    const canRepeatPoints =
+      block.is_error && seen.proposing.has(block.tool_use_id) && !result.startsWith(LIST_REFUSED);
     finished.push({
       kind: 'tool_call_finished',
       callId: block.tool_use_id,
       status: block.is_error ? 'failed' : 'done',
-      result: boundedResult(resultText(block.content)),
+      result: canRepeatPoints ? ANSWER_NOT_KEPT : boundedResult(result),
     });
   }
   if (message.uuid !== undefined) addMessageCalls(message.uuid, finished, seen);

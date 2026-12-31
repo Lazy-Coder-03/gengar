@@ -20,6 +20,7 @@ import { createCredit } from './credit.ts';
 import { createDatabasePool } from './database.ts';
 import { createExplanations } from './explanations.ts';
 import { loginSettingsFrom } from './login-settings.ts';
+import { createMeetingLists } from './meeting-lists.ts';
 import { createMeetings } from './meetings.ts';
 import { createMemoryExport } from './memory-export.ts';
 import { createMemoryParts, type MemoryParts } from './memory-parts.ts';
@@ -151,6 +152,7 @@ const agent: Agent =
     : await createAgent(agentSettings, memory);
 
 const store = createStore(pool);
+const meetings = createMeetings({ pool });
 const app = buildApp(login);
 const credit = createCredit(store, creditSettingsFrom(process.env));
 const titles = createTitles({ store, ...agent, credit });
@@ -160,6 +162,7 @@ const replies = createReplies({
   commandGateFor: ({ chatId, replyId }) =>
     createCommandGate({ store, chatId, replyId, now: () => new Date() }),
   memoryNotes: memory.notes,
+  meetings,
   onReplyDone: titles.add,
 });
 const explanations = createExplanations({ store, ...agent, credit });
@@ -175,7 +178,8 @@ addChatRoutes(app, {
   memoryReads: memory.memoryReads,
   ownerChanges: memory.ownerChanges,
   memoryExport: createMemoryExport({ pool, origin }),
-  meetings: createMeetings({ pool }),
+  meetings,
+  meetingLists: createMeetingLists({ pool }),
   isDevelopmentMode: agentSettings === undefined,
   wakeMeaningModel: memory.wakeMeaningModel,
   lastBackupPath,

@@ -90,7 +90,11 @@ async function hasOtherText(): Promise<boolean> {
   return rows[0].has_other_text;
 }
 
-const markSaved = () => pool.query('update meeting_lists set saved_at = now()');
+/** Marks the newest list alone, as a save does. */
+const markSaved = () =>
+  pool.query(
+    'update meeting_lists set saved_at = now() where id = (select max(id) from meeting_lists)',
+  );
 
 databaseTest('propose stores each point whole, with the newest message that says it', async () => {
   const newestId = await send(`Again: ${MESSAGE}`);
@@ -148,13 +152,16 @@ databaseTest('propose stores each point whole, with the newest message that says
 databaseTest.each<[string, Partial<NewPoint>, string]>([
   ['a text that is too long', { text: 'leeks '.repeat(51) }, 'text'],
   ['a quote in no message', { quote: 'I grow marrows in the yard' }, 'no_source'],
+  ['a text that another point has', { text: ' Is\ncalled Robin' }, 'same_text'],
+  ['a subject that is too long', { subjects: ['Robin', 'leeks '.repeat(11)] }, 'too_long'],
+  ['search words that are too long', { searchWords: 'leeks '.repeat(51) }, 'too_long'],
   ['a secret in the text', { text: 'The door code is 4821' }, 'secret'],
   ['a secret in a subject', { subjects: ['PIN 4821'] }, 'secret'],
   ['a secret in the search words', { searchWords: 'PIN 4821' }, 'secret'],
   ['a secret over two members', { text: 'It is 4821', subjects: ['PIN'] }, 'secret'],
   ['a memory that is not there', { replaces: ['4821'] }, 'unknown_memory'],
 ])('propose refuses the whole call for %s', async (_name, members, refused) => {
-  const answer = await propose([point(), point(members)]);
+  const answer = await propose([point(), point({ text: 'Has a door', ...members })]);
   expect(answer).toEqual({ refused, sentence: expect.stringContaining('point 2') });
   expect(JSON.stringify(answer)).not.toMatch(/4821|marrows|leeks/);
   expect(await storedLists()).toEqual([]);
@@ -189,14 +196,14 @@ databaseTest('propose keeps the id of a point whose text was in an unsaved list'
   const [nameId, leeksId] = await idsOfNewest();
   await proposed([leeks]);
   expect(await idsOfNewest()).toEqual([leeksId]);
-  await proposed([name, name, leeks]);
-  const [again, twin, stillLeeks] = await idsOfNewest();
-  expect([again, stillLeeks]).toEqual([nameId, leeksId]);
-  expect([nameId, leeksId]).not.toContain(twin);
+  await proposed([name, leeks]);
+  expect(await idsOfNewest()).toEqual([nameId, leeksId]);
   await markSaved();
-  await proposed([name]);
-  const [afterSave] = await idsOfNewest();
-  expect([nameId, twin]).not.toContain(afterSave);
+  await proposed([name, leeks]);
+  const afterSave = await idsOfNewest();
+  for (const id of [nameId, leeksId]) expect(afterSave).not.toContain(id);
+  await proposed([leeks, name]);
+  expect(await idsOfNewest()).toEqual(afterSave.toReversed());
 });
 
 databaseTest('propose keeps only subjects of the text beside text of others', async () => {
@@ -207,6 +214,11 @@ databaseTest('propose keeps only subjects of the text beside text of others', as
     { text: 'Is called Robin', subjects: ['robin'], searchWords: '' },
   ]);
   expect(await propose([point({ searchWords: 'PIN 4821' })])).toMatchObject({ refused: 'secret' });
+  const long = { subjects: ['Robin', 'leeks '.repeat(11)], searchWords: 'leeks '.repeat(51) };
+  await proposed([point(long)]);
+  expect((await storedLists()).at(-1).points).toMatchObject([
+    { subjects: ['Robin'], searchWords: '' },
+  ]);
 });
 
 databaseTest('lost points: an empty call does not empty a list that is open', async () => {
