@@ -12,6 +12,7 @@ export type StrengthInput = {
 };
 
 const DAY_MILLISECONDS = 24 * 60 * 60 * 1000;
+const INDIA_AHEAD_MILLISECONDS = 5.5 * 60 * 60 * 1000;
 // The days in which an unused memory loses half of what it had.
 const HALF_LIFE_DAYS: Record<MemoryKind, number> = {
   plan: 14,
@@ -45,6 +46,12 @@ export function strengthOf(memory: StrengthInput, now: Date): number {
   const fade = 0.5 ** (ageDays / halfLifeDays);
   const use = 1 - 0.5 ** (1 + memory.useCount);
   return fade * use;
+}
+
+/** When the owner's day began, so that what is worked out at it stays the same for the whole day. */
+export function startOfDay(at: Date): Date {
+  const sinceStart = (at.getTime() + INDIA_AHEAD_MILLISECONDS) % DAY_MILLISECONDS;
+  return new Date(at.getTime() - sinceStart);
 }
 
 // A day ends at midnight in India, the owner's time and the server's, which has no summer time.
