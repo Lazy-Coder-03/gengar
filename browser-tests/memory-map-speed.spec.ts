@@ -178,7 +178,8 @@ test('500 memories move smoothly on a slow phone', async ({ page }) => {
     console.log(`500 memories, ${name}: ${Math.round(dots / frames.length)} dots in a drawing`);
     // Zoomed in, most of them are out of sight.
     expect(dots / frames.length).toBeGreaterThan(name === 'moving' ? 400 : 150);
-    expect(percentile).toBeLessThan(33);
+    // Any other computer can be slower than the limit allows, and only prints its time.
+    if (process.env.CI) expect(percentile).toBeLessThan(33);
   }
 });
 
