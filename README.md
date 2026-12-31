@@ -495,7 +495,7 @@ A running reply is stopped only when the memories were confirmed, so such a refu
 
 ### First meeting
 
-A meeting is a chat in which Gengar gets to know the owner. The server marks it, so every device sees the same one. It is a chat like any other, with the title `First meeting` and one message of Gengar's that is there from the start. That message is a fixed text: no model is called for it and it costs nothing. The text is another one while an earlier meeting that was finished is still among the chats. At most one meeting is unfinished at a time. A meeting is finished once a list of it is [saved](#saving-what-a-meeting-understood). The page does not use these routes yet.
+A meeting is a chat in which Gengar gets to know the owner. The server marks it, so every device sees the same one. It is a chat like any other, with the title `First meeting` and one message of Gengar's that is there from the start. That message is a fixed text: no model is called for it and it costs nothing. The text is another one while an earlier meeting that was finished is still among the chats. At most one meeting is unfinished at a time. A meeting is finished once a list of it is [saved](#saving-what-a-meeting-understood). Of these the page uses only the read of a chat's meeting so far.
 
 `GET /api/meeting` gives:
 

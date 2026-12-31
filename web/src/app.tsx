@@ -41,6 +41,7 @@ import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from '
 import { reloadOnceForLogin } from './login-ended.ts';
 import { HoldsTypedText, loginEndedWords } from './login-ended-line.tsx';
 import { Marker } from './marker.tsx';
+import type { MeetingApi } from './meeting-types.ts';
 import {
   createVisits,
   forgetMemories,
@@ -62,6 +63,7 @@ import {
   useModelChoice,
 } from './model-choice.ts';
 import { ModelSheet } from './model-sheet.tsx';
+import { PointList, PointsNotLoaded, pointListWords } from './point-list.tsx';
 import { Question } from './question.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { SentFiles } from './sent-files.tsx';
@@ -87,6 +89,7 @@ import { useCommandList } from './use-command-list.ts';
 import { UNCOVERED } from './use-counted-press.ts';
 import { useCredit } from './use-credit.ts';
 import { useLateBackup } from './use-late-backup.ts';
+import { forgetLeftOut, useMeeting } from './use-meeting.ts';
 import { useSteady } from './use-steady.ts';
 
 // From this width the page has its desktop layout.
@@ -196,6 +199,7 @@ const BAR = 'bar';
 type AppProps = {
   api: Api;
   memoriesApi: MemoriesApi;
+  meetingApi: MeetingApi;
   openReplyStream: OpenReplyStream;
   drafts: Drafts;
   // Tells of an ended login through `tellUploadLoginEnded`.
@@ -207,7 +211,8 @@ export function tellUploadLoginEnded() {
   document.dispatchEvent(new Event(UPLOAD_LOGIN_ENDED));
 }
 
-export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppProps) {
+export function App(props: AppProps) {
+  const { api, memoriesApi, meetingApi, openReplyStream, drafts, uploads } = props;
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   // Held here, because the column and the drawer show the same view.
   const [listView, setListView] = useState<ChatListView>('chats');
@@ -268,6 +273,12 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
     // A model has read the chat now, or may have, so the owner's yes to that is used up.
     onChoiceSpent: (spentIn, { model }) => modelChoice.endAnswer(spentIn, model),
     sayIn: (saidChatKey, words) => statusLine.sayIn(saidChatKey, words),
+  });
+  const meeting = useMeeting(chatId, chat.messages, {
+    api: meetingApi,
+    onLoginEnded: login.handleEnded,
+    // The key of a stay at a chat that was opened is the chat's id.
+    onNewList: (id, { points }) => statusLine.sayIn(id, pointListWords(points.length)),
   });
   // The chat that a first message was tried in is still the new one, until the message is there.
   const isNewChat = chatId === undefined || chat.state === 'new';
@@ -396,6 +407,11 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
   useEffect(() => {
     if (isGone) forgetLastChat();
   }, [isGone, forgetLastChat]);
+
+  // It can be gone without a delete on this device.
+  useEffect(() => {
+    if (isGone && chatId !== undefined) forgetLeftOut(chatId);
+  }, [isGone, chatId]);
 
   // A gone chat that is not announced leaves the line as it was, which may still point to its Undo.
   const { say } = statusLine;
@@ -629,6 +645,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
     drafts.clear(deletedChatId);
     drafts.forgetMadeChat(deletedChatId);
     modelChoice.forget(deletedChatId);
+    forgetLeftOut(deletedChatId);
     forgetMemories(memoriesVisits);
     if (deletedChatId === chatId) replaceWithNewChat();
     const showedRing = deleteShowedRingRef.current;
@@ -933,10 +950,35 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
     );
   }
 
+  const { onToggleLeftOut, onRetryPoints } = useSteady({
+    onToggleLeftOut: meeting.toggleLeftOut,
+    onRetryPoints() {
+      hideNotice();
+      meeting.retry();
+    },
+  });
+
+  /** The point list or its failure, for the place it has among the messages of a loaded chat. */
+  function pointListOrFailure() {
+    if (chat.messages.length === 0) return [];
+    if (meeting.list) {
+      const { points } = meeting.list;
+      const { leftOutIds } = meeting;
+      const given = { points, leftOutIds, linesChangedAt, onToggle: onToggleLeftOut };
+      return [<PointList key="point-list" {...given} />];
+    }
+    // The page is about to load anew, so it does not say that the points failed to.
+    if (!meeting.hasFailed || login.isReloading) return [];
+    return [<PointsNotLoaded key="points-not-loaded" onRetry={onRetryPoints} />];
+  }
+
   // One list for all of them, so that a message taken back fades out as the element it was.
   function messagesOrState() {
+    const messages = chat.messages.map((message) => drawMessage(message, false));
     const drawn = [
-      ...chat.messages.map((message) => drawMessage(message, false)),
+      ...messages.slice(0, meeting.messagesAbove),
+      ...pointListOrFailure(),
+      ...messages.slice(meeting.messagesAbove),
       ...chat.takenBack.map((message) => drawMessage(message, true)),
     ];
     // A new chat's first message stands there before the server has the chat.
@@ -960,6 +1002,15 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
 
   // A chat that loads or is gone has no messages here.
   const waitingCommandIds = waitingCommands(chat.messages).map(({ id }) => id);
+
+  const pointListPlace = meeting.standsUnder
+    ? {
+        key: meeting.standsUnder,
+        points: meeting.list?.points,
+        isNew: meeting.isNewList,
+        isWaiting: meeting.isWaiting,
+      }
+    : undefined;
 
   // An archived chat is in no row of the main list, but it still opens by its address.
   const listedNow = [...list.chats, ...list.archivedChats].find(({ id }) => id === chatId);
@@ -1120,6 +1171,8 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
             waitingCommandIds={waitingCommandIds}
             memories={chat.memories}
             linesChangedAt={linesChangedAt}
+            pointList={pointListPlace}
+            onPointListMove={meeting.moveToPlace}
           >
             {messagesOrState()}
           </MessageList>

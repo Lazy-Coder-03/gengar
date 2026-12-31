@@ -83,7 +83,8 @@ function heightChanges(before: Place[], now: Place[]): HeightChange[] {
     const index = indexBefore.get(is.element) ?? -1;
     const was = before[index];
     if (!was) continue;
-    if (above) {
+    // Between two messages stand no lines, but a point list can come or go there.
+    if (above && !is.element.matches('article')) {
       const gapBefore = was.top - above.was.bottom;
       // The last line that went ends the gap, and without one the part above.
       const { bottom } = before[index - 1] ?? above.was;

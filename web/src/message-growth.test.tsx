@@ -1,5 +1,5 @@
 import { cleanup, render } from '@testing-library/react';
-import { useRef } from 'react';
+import { Fragment, useRef } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { HEIGHT_CHANGED, type HeightChange, LineGrowth } from './message-growth.ts';
 import type { ReadMemories } from './reply-parts.ts';
@@ -28,20 +28,25 @@ afterEach(() => {
 type Part = [kind: 'text' | 'steps' | 'memory', key: string, height: number];
 const CLASS_NAMES = { text: 'reply-markdown', steps: 'reply-steps', memory: 'remembered-line' };
 
-function Chat({ replies, memories }: { replies: Part[][]; memories: ReadMemories }) {
+type ChatProps = { replies: Part[][]; memories: ReadMemories; listAfter?: number };
+
+function Chat({ replies, memories, listAfter }: ChatProps) {
   const contentsRef = useRef<HTMLDivElement>(null);
   return (
     <>
       <div ref={contentsRef}>
         {replies.map((parts, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: no reply comes between two others here
-          <div key={index}>
-            <article>
-              {parts.map(([kind, key, height]) => (
-                <div key={key} className={CLASS_NAMES[kind]} data-height={height} />
-              ))}
-            </article>
-          </div>
+          <Fragment key={index}>
+            <div>
+              <article>
+                {parts.map(([kind, key, height]) => (
+                  <div key={key} className={CLASS_NAMES[kind]} data-height={height} />
+                ))}
+              </article>
+            </div>
+            {index === listAfter && <section data-height={600} />}
+          </Fragment>
         ))}
       </div>
       <LineGrowth contentsRef={contentsRef} memories={memories} />
@@ -125,4 +130,15 @@ test('nothing is told when no line changes, when the saves do not, or at a first
   expect(changesToldOf(chat, chat)).toEqual([]);
   expect(changesToldOf(chat, lower, { withSaves: false })).toEqual([]);
   expect(changesToldOf([], chat)).toEqual([]);
+});
+
+test('a point list that goes under the next reply is no line that changed', () => {
+  const replies: Part[][] = [[FIRST], [FIRST, LAST], [LAST]];
+  const { container, rerender } = render(
+    <Chat replies={replies} memories={noSaves()} listAfter={0} />,
+  );
+  const onChanged = vi.fn();
+  container.addEventListener(HEIGHT_CHANGED, onChanged);
+  rerender(<Chat replies={replies} memories={noSaves()} listAfter={1} />);
+  expect(onChanged).not.toHaveBeenCalled();
 });

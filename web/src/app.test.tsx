@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { chatMeeting, createMeetingApiFake, meetingPoint } from './meeting-api-fake.ts';
 import {
   allMemories,
   changedMeanwhile,
@@ -134,6 +135,7 @@ const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'clos
 let isDesktop = false;
 let api: ReturnType<typeof fakeApi>;
 let memoriesApi: ReturnType<typeof createMemoriesApiFake>;
+let meetingApi: ReturnType<typeof createMeetingApiFake>;
 let streams: Record<string, ReplyStreamListener>;
 // The latest time that the clock of a test has shown.
 let latestTime = 0;
@@ -153,6 +155,7 @@ beforeEach(() => {
   isDesktop = false;
   api = fakeApi();
   memoriesApi = createMemoriesApiFake();
+  meetingApi = createMeetingApiFake();
   streams = {};
   markdown.parsed = [];
   localStorage.clear();
@@ -296,6 +299,7 @@ async function openPage(address?: string) {
       <App
         api={api}
         memoriesApi={memoriesApi}
+        meetingApi={meetingApi}
         openReplyStream={openStream}
         drafts={drafts}
         uploads={uploads}
@@ -6820,7 +6824,7 @@ test('the first reply after a clear runs: the row and the control say the same',
   await openContextSheet();
   expect(sheetRows()[0]).toBe('Held by the model: Nothing yet');
 
-  const untold = message('assistant', 'Beans', { id: '30', status: 'failed' });
+  const untold = message('assistant', 'Beans', { id: '30', status: 'failed', model: 'sonnet' });
   api.readChat.mockResolvedValue(ok([...cleared, message('user', 'Leeks?'), untold]));
   act(() => stream('30').onFinished({ status: 'failed', saved: true }));
   await settle();
@@ -11530,4 +11534,201 @@ test('Memories in the column leads from a chat to the list, and adds no step the
   const steps = history.length;
   await press(link);
   expect(history.length).toBe(steps);
+});
+
+const name = meetingPoint('a', 'Call me Robin');
+const place = meetingPoint('b', 'Works from home on Mondays', ['Works from home on Fridays']);
+const greeting = message('assistant', 'What should I call you?', { id: '20' });
+
+/** Chat 1 is a meeting with an answer of the owner's, and so are the other chats. */
+function openMeetings(points: Parameters<typeof chatMeeting>[0]) {
+  api.readChat.mockResolvedValue(
+    ok([greeting, message('user', 'Robin'), message('assistant', 'Hello Robin', { id: '21' })]),
+  );
+  meetingApi.readChatMeeting.mockResolvedValue(chatMeeting(points));
+}
+
+function pointList() {
+  return screen.queryByRole('region', { name: 'What Gengar understood' });
+}
+
+/** The messages and the list, in their order. */
+function shownInOrder() {
+  const parts = document.querySelectorAll('.message-list-contents article, .point-list h2');
+  return Array.from(parts, ({ textContent }) => textContent);
+}
+
+/** The reply 30 ends, and the server then has it with the message before. */
+async function endMeetingReply(words = 'And your work?') {
+  const before = await api.readChat('1');
+  if (!before.ok) throw new Error('The chat is not there');
+  const sendId = api.sendMessage.mock.lastCall?.[2] ?? null;
+  const answer = message('user', 'I repair radios', { sendId });
+  const reply = message('assistant', words, { id: '30', model: 'sonnet', costUsd: 0.02 });
+  api.readChat.mockResolvedValue(ok([...before.value, answer, reply]));
+  act(() => stream('30').onText(words));
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  await settle();
+}
+
+test('the point list of a meeting stands under its last message', async () => {
+  openMeetings([name, place]);
+  await openPage('/chats/1');
+  expect(shownInOrder().at(-1)).toBe('What Gengar understood');
+  const list = within(pointList() as HTMLElement);
+  expect(list.getByRole('button', { name: 'Kept: Call me Robin' })).toBeDefined();
+  expect(list.getByText('Works from home on Fridays')).toBeDefined();
+  // Nothing has happened that is to be heard.
+  expect(statusLine()).not.toContain('understood');
+});
+
+test('no point list shows in a normal chat or while it loads', async () => {
+  await openPage('/chats/1');
+  expect(document.querySelector('.point-list')).toBeNull();
+  const give = holdNext(meetingApi.readChatMeeting);
+  await goTo('/chats/2');
+  await settle();
+  expect(document.querySelector('.point-list, .point-list-problem')).toBeNull();
+  await give(chatMeeting([name]));
+  expect(pointList()).not.toBeNull();
+});
+
+test('a point list that did not load says so in a meeting alone', async () => {
+  meetingApi.readChatMeeting.mockResolvedValue(noConnection);
+  await openPage('/chats/1');
+  expect(screen.queryByText('The points did not load.')).toBeNull();
+
+  openMeetings([name]);
+  meetingApi.readChatMeeting.mockResolvedValue(noConnection);
+  await goTo('/chats/2');
+  await settle();
+  expect(screen.getByRole('alert').textContent).toBe('The points did not load.');
+  meetingApi.readChatMeeting.mockResolvedValue(chatMeeting([name]));
+  await press(screen.getByRole('button', { name: 'Try again' }));
+  expect(screen.queryByText('The points did not load.')).toBeNull();
+  expect(pointList()).not.toBeNull();
+  expect(statusLine()).toBe('What Gengar understood: 1 point.');
+});
+
+test('the point list stands above a reply that runs, and under it once it has ended', async () => {
+  openMeetings([name, place]);
+  await openPage('/chats/1');
+  const before = shownInOrder();
+  await sendText('I repair radios');
+  const working = ['YouI repair radios', 'GengarWorking'];
+  expect(shownInOrder()).toEqual([...before, ...working]);
+  const switchOfPlace = () => screen.getByRole('button', { name: `Kept: ${place.text}` });
+  switchOfPlace().focus();
+
+  const work = meetingPoint('c', 'Repairs old radios');
+  const give = holdNext(meetingApi.readChatMeeting);
+  await endMeetingReply();
+  expect(shownInOrder().slice(0, before.length)).toEqual(before);
+  await give(chatMeeting([place, work], '2'));
+  expect(shownInOrder()).toEqual([
+    ...before.slice(0, -1),
+    'YouI repair radios',
+    // Its last words may still be on their way.
+    expect.stringMatching(/^GengarAnd/),
+    'What Gengar understood',
+  ]);
+  expect(screen.queryByRole('button', { name: 'Kept: Call me Robin' })).toBeNull();
+  expect(document.activeElement).toBe(switchOfPlace());
+  expect(statusLine()).toBe('What Gengar understood: 2 points.');
+});
+
+test('the point list stands under the reply also when it is the same, with the left out points', async () => {
+  openMeetings([name, place]);
+  await openPage('/chats/1');
+  await press(screen.getByRole('button', { name: 'Kept: Call me Robin' }));
+  await sendText('I repair radios');
+  screen.getByRole('button', { name: 'Keep: Call me Robin' }).focus();
+  await endMeetingReply();
+  expect(shownInOrder().at(-1)).toBe('What Gengar understood');
+  const leftOut = screen.getByRole('button', { name: 'Keep: Call me Robin' });
+  expect(document.activeElement).toBe(leftOut);
+});
+
+test('the point list stands with its heading in focus when the focused point is gone', async () => {
+  openMeetings([name, place]);
+  await openPage('/chats/1');
+  await sendText('I repair radios');
+  screen.getByRole('button', { name: 'Kept: Call me Robin' }).focus();
+  meetingApi.readChatMeeting.mockResolvedValue(chatMeeting([place], '2'));
+  await endMeetingReply();
+  expect(document.activeElement?.textContent).toBe('What Gengar understood');
+});
+
+test('a point list that comes late changes only its own chat', async () => {
+  openMeetings([name]);
+  await openPage('/chats/1');
+  await sendText('I repair radios');
+  const give = holdNext(meetingApi.readChatMeeting);
+  await endMeetingReply();
+  meetingApi.readChatMeeting.mockResolvedValue(chatMeeting(null));
+  await goTo('/chats/2');
+  await settle();
+  await give(chatMeeting([name, place], '2'));
+  expect(pointList()).toBeNull();
+  expect(statusLine()).not.toContain('understood');
+});
+
+test('what is left out goes with the delete of its chat', async () => {
+  openMeetings([name]);
+  await openPage('/chats/1');
+  await press(screen.getByRole('button', { name: 'Kept: Call me Robin' }));
+  const keysOfPoints = () => Object.keys(localStorage).filter((key) => key.includes('leftOut'));
+  expect(keysOfPoints()).toHaveLength(1);
+  await askToDelete();
+  const answer = holdDelete();
+  await pressDeleteInQuestion();
+  expect(keysOfPoints()).toHaveLength(1);
+  await answer(ok(undefined));
+  expect(keysOfPoints()).toEqual([]);
+});
+
+test('what is left out goes too when the chat is found deleted', async () => {
+  openMeetings([name]);
+  await openPage('/chats/1');
+  await press(screen.getByRole('button', { name: 'Kept: Call me Robin' }));
+  api.readChat.mockResolvedValue(missing);
+  await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+  await settle();
+  expect(Object.keys(localStorage).filter((key) => key.includes('leftOut'))).toEqual([]);
+});
+
+test('an open point list sends no save, whatever is pressed', async () => {
+  openMeetings([name, place]);
+  await openPage('/chats/1');
+  const list = within(pointList() as HTMLElement);
+  for (const button of list.getAllByRole('button')) {
+    await press(button);
+    await press(button);
+    fireEvent.keyDown(button, { key: 'Enter' });
+  }
+  expect(list.queryByRole('button', { name: /^(Save|Saving|Finish)/ })).toBeNull();
+  await sendText('I repair radios');
+  await endMeetingReply();
+  expect(meetingApi.savePoints).not.toHaveBeenCalled();
+  expect(meetingApi.startMeeting).not.toHaveBeenCalled();
+});
+
+test('a new meeting has cost nothing until its first reply', async () => {
+  holdClock();
+  api.readChat.mockResolvedValue(ok([greeting]));
+  meetingApi.readChatMeeting.mockResolvedValue(chatMeeting(null));
+  await openPage('/chats/1');
+  expect(fullnessControl().textContent).toBe('0% full');
+  const sheet = await openContextSheet();
+  expect(sheetRows().slice(0, 2)).toEqual([
+    'Held by the model: Nothing yet',
+    'Cost of its replies: $0.00',
+  ]);
+  expect(sheetRows().join()).not.toContain('Read from cache');
+  await press(sheet.getByRole('button', { name: 'Close' }));
+  await passTime();
+  await sendText('I repair radios');
+  await endMeetingReply();
+  await openContextSheet();
+  expect(sheetRows()).toContain('Cost of its replies: $0.02');
 });

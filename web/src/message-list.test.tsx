@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { CommandBox } from './command-box.tsx';
 import { DecisionButtons } from './decision-buttons.tsx';
+import type { MeetingPoint } from './meeting-types.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
 import { tellHeightChanges } from './message-growth.ts';
 import { MessageList } from './message-list.tsx';
@@ -147,6 +148,14 @@ beforeEach(() => {
     const contentsTop = -messages.scrollTop;
     const contents = messages.firstElementChild;
     if (this === contents) return new DOMRect(0, contentsTop, 390, shownHeight());
+    if (this.dataset.at) {
+      return new DOMRect(
+        16,
+        contentsTop + Number(this.dataset.at),
+        358,
+        Number(this.dataset.high ?? 24),
+      );
+    }
     if (this.matches('.explanation')) {
       return new DOMRect(16, contentsTop + explanationTop, viewWidth - 32, explanationHeight);
     }
@@ -3084,4 +3093,335 @@ test('a step that goes with the strip leaves the text where it is read', () => {
   rerender(view({ card: { status: 'denied' } }));
   tellOfSize();
   expect(list().scrollTop).toBe(top);
+});
+
+describe('a point list under the last message', () => {
+  type Drawn = {
+    // Where the last message and the list start in the contents.
+    messageAt?: number;
+    listAt?: number;
+    listHigh?: number;
+    // Without it only Gengar has written, as at the start of a meeting.
+    hasSent?: boolean;
+    listStands?: 'above' | 'under';
+    // It belongs under the reply already.
+    isWaiting?: boolean;
+    points?: MeetingPoint[];
+    // A failure stands in its place.
+    hasFailed?: boolean;
+    isNew?: boolean;
+    sentCount?: number;
+  };
+
+  function drawn({ messageAt = 900, listAt = 1000, listHigh = 24, ...rest }: Drawn) {
+    const {
+      listStands,
+      isWaiting = false,
+      points = [],
+      isNew = true,
+      sentCount = 0,
+      hasSent = true,
+    } = rest;
+    const pointList = listStands && (
+      <section key="list" className="point-list" data-at={listAt} data-high={listHigh}>
+        <h2 data-at={listAt}>What Gengar understood</h2>
+        <button type="button">Kept</button>
+      </section>
+    );
+    return (
+      <StrictMode>
+        <MessageList
+          chatKey="1"
+          sentCount={sentCount}
+          waitingCommandIds={[]}
+          linesChangedAt={linesChangedAt}
+          pointList={
+            listStands && {
+              key: listStands,
+              points: rest.hasFailed ? undefined : points,
+              isNew,
+              isWaiting,
+            }
+          }
+          onPointListMove={onPointListMove}
+        >
+          {hasSent && <article key="sent" data-role="user" data-top="500" />}
+          {listStands === 'above' && pointList}
+          <div key="reply" className="messages-message">
+            <p data-at={messageAt} data-high={500} />
+          </div>
+          {listStands === 'under' && pointList}
+        </MessageList>
+      </StrictMode>
+    );
+  }
+
+  const onPointListMove = vi.fn();
+
+  beforeEach(() => {
+    onPointListMove.mockReset();
+  });
+
+  function openedAt(top: number, first: Drawn = {}) {
+    const rendered = render(drawn(first));
+    ownerScrollsTo(top);
+    return rendered;
+  }
+
+  /** A list of this height comes under the message, whose reply has just ended. */
+  function listComes(rerender: (list: ReactNode) => void, height = 600, changes: Drawn = {}) {
+    contentsHeight += height;
+    rerender(drawn({ listStands: 'under', ...changes }));
+  }
+
+  test('comes to half the height of a view that was at its end, and stays there', () => {
+    const { rerender } = openedAt(600);
+    listComes(rerender);
+    expect(list().scrollTop).toBe(600);
+    const places = drawFrames();
+    expect(places.length).toBeGreaterThan(5);
+    expect(list().scrollTop).toBe(800);
+    expect(latestShows()).toBe(true);
+    act(() => vi.advanceTimersByTime(1001));
+    textArrives();
+    expect(list().scrollTop).toBe(800);
+    fireEvent.click(latest());
+    drawFrames();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('goes no further than the end of the chat, and the view no longer follows', () => {
+    const { rerender } = openedAt(600);
+    listComes(rerender, 150);
+    drawFrames();
+    expect(list().scrollTop).toBe(750);
+    act(() => vi.advanceTimersByTime(1001));
+    textArrives();
+    expect(list().scrollTop).toBe(750);
+  });
+
+  test('stays at half the height while the last words of the reply come', () => {
+    const { rerender } = openedAt(600);
+    listComes(rerender);
+    drawFrames();
+    contentsHeight += 48;
+    rerender(drawn({ listStands: 'under', listAt: 1048 }));
+    resize();
+    expect(list().scrollTop).toBe(848);
+  });
+
+  test('a view that was scrolled away does not move', () => {
+    const { rerender } = openedAt(300);
+    listComes(rerender);
+    resize();
+    expect(list().scrollTop).toBe(300);
+  });
+
+  test('a chat just opened does not move, also at its end', () => {
+    const { rerender } = openedAt(600);
+    listComes(rerender, 600, { isNew: false });
+    resize();
+    expect(list().scrollTop).toBe(600);
+    expect(latestShows()).toBe(true);
+  });
+
+  test('a chat just opened does not move either when the list takes the place of a failure', () => {
+    const { rerender } = openedAt(600, { listStands: 'under', isNew: false, hasFailed: true });
+    listComes(rerender, 600, { isNew: false });
+    resize();
+    expect(list().scrollTop).toBe(600);
+  });
+
+  test('nothing glides with reduced motion', () => {
+    isMotionReduced = true;
+    const { rerender } = openedAt(600);
+    listComes(rerender);
+    expect(list().scrollTop).toBe(800);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('the owner ends the glide, and the last words then move nothing', () => {
+    const { rerender } = openedAt(600);
+    listComes(rerender);
+    drawFrame();
+    const place = list().scrollTop - 50;
+    ownerScrollsTo(place);
+    textArrives();
+    expect(list().scrollTop).toBe(place);
+  });
+
+  test('comes without a move while a finger is on the messages', () => {
+    const { rerender } = openedAt(600);
+    fireEvent.pointerDown(list(), { pointerId: 1, pointerType: 'mouse' });
+    listComes(rerender);
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'mouse' });
+    resize();
+    expect(list().scrollTop).toBe(600);
+  });
+
+  test('a message sent while the view glides to it leads on to the end', () => {
+    const { rerender } = openedAt(600);
+    listComes(rerender);
+    drawFrame();
+    rerender(drawn({ listStands: 'under', sentCount: 1 }));
+    drawFrames();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('"Go to latest" pressed on the way to it leads on to the end', () => {
+    const { rerender } = openedAt(600);
+    listComes(rerender);
+    drawFrame();
+    fireEvent.click(latest());
+    drawFrames();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('that leaves its place above the view keeps the text where it is read', () => {
+    contentsHeight = 2000;
+    const { rerender } = openedAt(900, { listStands: 'above', listAt: 200, messageAt: 1000 });
+    rerender(drawn({ listStands: 'under', listAt: 1700, messageAt: 700 }));
+    expect(list().scrollTop).toBe(600);
+    resize();
+    expect(list().scrollTop).toBe(600);
+  });
+
+  const waiting: Drawn = { listStands: 'above', isWaiting: true, messageAt: 1000 };
+
+  test('that waits goes to its place once nothing of it is in sight', () => {
+    contentsHeight = 2000;
+    // 12 px of it are in sight.
+    openedAt(900, { ...waiting, listAt: 600, listHigh: 312 });
+    expect(onPointListMove).not.toHaveBeenCalled();
+    ownerScrollsTo(911);
+    expect(onPointListMove).not.toHaveBeenCalled();
+    ownerScrollsTo(912);
+    expect(onPointListMove).toHaveBeenCalled();
+  });
+
+  test('that waits goes to its place at once where it is under the view', () => {
+    contentsHeight = 2000;
+    const place: Drawn = { listStands: 'above', listAt: 1100, messageAt: 1500 };
+    const { rerender } = openedAt(700, place);
+    rerender(drawn({ ...place, isWaiting: true }));
+    expect(onPointListMove).toHaveBeenCalled();
+  });
+
+  test('that waits in sight goes to its place when the view comes to its end', () => {
+    contentsHeight = 1400;
+    openedAt(900, { ...waiting, listAt: 850, listHigh: 400 });
+    expect(onPointListMove).not.toHaveBeenCalled();
+    fireEvent.click(latest());
+    drawFrames();
+    expect(onPointListMove).toHaveBeenCalled();
+  });
+
+  test('that waits in sight goes to its place while the page is hidden', () => {
+    contentsHeight = 2000;
+    openedAt(900, { ...waiting, listAt: 850, listHigh: 400 });
+    isHidden = true;
+    fireEvent(document, new Event('visibilitychange'));
+    expect(onPointListMove).toHaveBeenCalled();
+  });
+
+  test('that waits goes to its place in a chat that fits the view', () => {
+    contentsHeight = 300;
+    const place: Drawn = { listStands: 'above', listAt: 100, messageAt: 200, isNew: false };
+    const { rerender } = render(drawn({}));
+    rerender(drawn({ ...place, listStands: 'under' }));
+    rerender(drawn({ ...place, isWaiting: true }));
+    expect(onPointListMove).toHaveBeenCalled();
+  });
+
+  test('that waits does not move under a finger', () => {
+    contentsHeight = 2000;
+    openedAt(900, { ...waiting, listAt: 850, listHigh: 400 });
+    fireEvent.pointerDown(list(), { pointerId: 1, pointerType: 'mouse' });
+    ownerScrollsTo(1300);
+    expect(onPointListMove).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'mouse' });
+    expect(onPointListMove).toHaveBeenCalled();
+  });
+
+  test('that gets other points above the text that is read keeps that text in place', () => {
+    contentsHeight = 2000;
+    const { rerender } = openedAt(900, { listStands: 'above', listAt: 200, messageAt: 700 });
+    linesChangedAt.current = Number.NEGATIVE_INFINITY;
+    contentsHeight = 2100;
+    rerender(drawn({ listStands: 'above', listAt: 200, messageAt: 800, points: [] }));
+    expect(list().scrollTop).toBe(1000);
+    expect(linesChangedAt.current).toBe(performance.now());
+  });
+
+  test('that gets other points fights no finger on the messages', () => {
+    contentsHeight = 2000;
+    const { rerender } = openedAt(900, { listStands: 'above', listAt: 200, messageAt: 700 });
+    fireEvent.pointerDown(list(), { pointerId: 1, pointerType: 'mouse' });
+    rerender(drawn({ listStands: 'above', listAt: 200, messageAt: 800, points: [] }));
+    expect(list().scrollTop).toBe(900);
+  });
+
+  test('a meeting that was just opened does not move before the first answer either', () => {
+    contentsHeight = 300;
+    const { rerender } = render(drawn({ hasSent: false }));
+    resize();
+    contentsHeight = 1300;
+    rerender(drawn({ hasSent: false, listStands: 'under', isNew: false, listAt: 300 }));
+    resize();
+    drawFrames();
+    expect(list().scrollTop).toBe(0);
+  });
+
+  test('takes no press right after it moved in sight, but does where it stood', () => {
+    contentsHeight = 2000;
+    const points: MeetingPoint[] = [];
+    const above: Drawn = { listStands: 'above', listAt: 1000, messageAt: 1100, points };
+    const { rerender } = openedAt(900, { ...above, isNew: false });
+    rerender(drawn({ ...above, isNew: false }));
+    rerender(drawn({ ...above, listStands: 'under' }));
+    expect(linesChangedAt.current).toBe(Number.NEGATIVE_INFINITY);
+    rerender(drawn({ ...above, listAt: 1050 }));
+    expect(linesChangedAt.current).toBe(performance.now());
+  });
+
+  test('a press on its switch stops a view that follows a fast reply', () => {
+    openedAt(600, { listStands: 'above', isNew: false });
+    textArrives();
+    drawFrames();
+    const place = list().scrollTop;
+    fireEvent.click(screen.getByRole('button', { name: 'Kept' }));
+    textArrives();
+    drawFrames();
+    expect(list().scrollTop).toBe(place);
+  });
+
+  test('a press on a switch that stands still leaves the view following', () => {
+    openedAt(600, { listStands: 'above', isNew: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Kept' }));
+    textArrives();
+    expect(list().scrollTop).toBe(end());
+  });
+
+  test('that leaves its place in a view at its end glides on from the text there', () => {
+    contentsHeight = 1500;
+    const { rerender } = openedAt(1100, { listStands: 'above', listAt: 1110, messageAt: 1410 });
+    rerender(drawn({ listStands: 'under', listAt: 1200, messageAt: 1110 }));
+    expect(list().scrollTop).toBe(800);
+    drawFrames();
+    expect(list().scrollTop).toBe(1000);
+  });
+
+  test('that leaves its place under the text that is read moves nothing', () => {
+    contentsHeight = 2000;
+    const { rerender } = openedAt(900, { listStands: 'above', listAt: 1350, messageAt: 1650 });
+    rerender(drawn({ listStands: 'under', listAt: 1700, messageAt: 1350 }));
+    expect(list().scrollTop).toBe(900);
+  });
+
+  test('that comes above a running reply leaves the text of it in place', () => {
+    const { rerender } = openedAt(550, { messageAt: 560 });
+    contentsHeight += 300;
+    rerender(drawn({ listStands: 'above', isNew: false, listAt: 540, messageAt: 860 }));
+    expect(list().scrollTop).toBe(850);
+  });
 });
