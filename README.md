@@ -571,7 +571,7 @@ A record stays when its memory is deleted. The [delete](#deleting) of a chat rem
 | `id`, `text`, `kind`, `createdAt` | the id, the text, one of the five [kinds](#memory) and when this version was saved. A version that the owner [corrected](#correcting-a-memory) has the time of the one before it |
 | `topics` | its subjects, up to 5 |
 | `isPinned` | whether it is pinned |
-| `strength` | from 0 to 1, worked out at the read from its use, its age and its kind. A pinned memory has 1, and one whose end day cannot be read has 0 |
+| `strength` | from 0 to 1, worked out from its use, its age at the start of the day in India, and its kind. It changes within a day only when the memory does. A pinned memory has 1, and one whose end day cannot be read has 0 |
 | `placeId` | the lowest id among all versions of its history. It stays when the memory is replaced, unless the version with that id is deleted or the memory is joined with an older one |
 | `linkedIds` | the current memories linked to it, the lowest ids first, at most 20 |
 

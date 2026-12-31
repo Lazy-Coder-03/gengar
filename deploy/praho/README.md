@@ -188,7 +188,7 @@ A release takes about 520 MB, most of it the Agent SDK's program. Only what this
 
 ## Checks
 
-`bash deploy/praho/test-here.sh` runs on any machine without root, and in the CI job `check`. It checks the units of the code helper, of the meaning model and of the backup, runs the program of the backup with stand-ins for the database and the disk, and plays the steps of both scripts for all three with stand-ins for the system's commands, in a temp folder: which changes they make and in what order, a run that stops after any change, a code helper or a socket that fails, a database without the right `vector`, and files of the model that are missing, wrong or not to be had. It has no real user, service, login file, database or download.
+`bash deploy/praho/test-here.sh` runs on any machine without root, and in the CI job `praho-scripts`. It checks the units of the code helper, of the meaning model and of the backup, runs the program of the backup with stand-ins for the database and the disk, and plays the steps of both scripts for all three with stand-ins for the system's commands, in a temp folder: which changes they make and in what order, a run that stops after any change, a code helper or a socket that fails, a database without the right `vector`, and files of the model that are missing, wrong or not to be had. It has no real user, service, login file, database or download.
 
 `test-on-ci.sh` runs both scripts for real and refuses to run anywhere but on GitHub's machines, in the CI job `praho-setup`. Only there is it checked that:
 

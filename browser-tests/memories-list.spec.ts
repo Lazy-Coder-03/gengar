@@ -200,7 +200,7 @@ test('the list has its landmarks and headings, and scrolls by the page keys', as
         - paragraph: 100 of 200 are shown
   `);
   await expect(page.getByRole('heading', { level: 1, name: 'Memories' })).toBeVisible();
-  const region = page.getByRole('group', { name: 'Memories' });
+  const region = page.getByRole('group', { name: 'Memories', exact: true });
   await expect(region).toBeFocused();
   await page.keyboard.press('PageDown');
   await expect.poll(() => region.evaluate(({ scrollTop }) => scrollTop)).toBeGreaterThan(0);

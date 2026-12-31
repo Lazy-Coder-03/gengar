@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './database.ts';
 import type { Memory, MemoryKind, MemorySearch } from './memory.ts';
 import { MEMORY_COLUMNS } from './memory-save.ts';
-import { strengthOf } from './memory-strength.ts';
+import { startOfDay, strengthOf } from './memory-strength.ts';
 import { errorKind } from './replies.ts';
 
 const MOST_LISTED = 2_000;
@@ -197,9 +197,10 @@ function memoryRow(
   return { id, text, kind, topics: subjects, isPinned, createdAt, ...readBeside };
 }
 
+/** As the owner is shown it: the same for a whole day, unless the memory itself changes. */
 export function strengthAt(memory: Memory, now: Date): number {
   try {
-    return strengthOf(memory, now);
+    return strengthOf(memory, startOfDay(now));
   } catch (error) {
     // One bad row must not take the others along.
     console.error(`The strength of memory ${memory.id} cannot be worked out (${errorKind(error)})`);
