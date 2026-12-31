@@ -175,9 +175,11 @@ test.each([
 test('the release of this checkout can be read', () => {
   const release = readRelease(join(import.meta.dirname, '../..'));
   const text = describeGengar({ release, abilities: ON });
-  expect(text).toMatch(/Running version: \d+\.\d+\.\d+/);
-  expect(text).toContain('## 0.1.0');
-  expect(text).not.toContain('could not be read');
+  const [, running] = text.match(/Running version: (\d+\.\d+\.\d+)/) ?? [];
+  expect(text).toContain(`## ${running} (`);
+  // Asked for by its version, because a long changelog leaves the oldest releases out.
+  const oldest = describeGengar({ release, abilities: ON, version: '0.1.0' });
+  expect(oldest).toContain('## 0.1.0 (');
 });
 
 test("the agent's own program calls the tool, with commands off", { timeout: 90_000 }, async () => {
