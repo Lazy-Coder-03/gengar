@@ -5,6 +5,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 ## Unreleased
 
 - On the memory map a dot glides to its new place when its memory gets stronger or weaker, and the map moves more smoothly with many memories (#492).
+- Something Gengar remembers, such as "you may do this without asking", no longer counts as your approval when a command is checked before it runs (#498).
 
 ## 0.5.0 (2026-12-31)
 
