@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { MeetingLists } from './meeting-lists.ts';
-import { createMeetingTools } from './meeting-tools.ts';
+import { createMeetingTools, PROPOSE_DESCRIPTION } from './meeting-tools.ts';
 
 const ORIGIN = { chatId: '7', replyId: '70', sessionId: 'session-of-the-server' };
 const NOW = new Date('2027-02-01T09:00:00Z');
@@ -68,6 +68,10 @@ test('the meeting has a tool that proposes and the search, and none that saves',
   const { tools = [] } = await request('tools/list', {});
   expect(tools.map(({ name }) => name)).toEqual(['propose_points', 'search']);
   expect(JSON.stringify(tools)).not.toContain('remember');
+});
+
+test('the tool asks for the words that tell the owner what a new list changes', () => {
+  expect(PROPOSE_DESCRIPTION).toContain('say in your reply, in a few words, which points changed');
 });
 
 test('the points go to the list with the reply and the id of the call', async () => {

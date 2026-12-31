@@ -45,7 +45,7 @@ const REPLY_RUNS: SavingRefusal = {
 };
 const NEWER_LIST: SavingRefusal = {
   refused: 'newer_list',
-  sentence: 'Not saved: there is a newer list in this chat.',
+  sentence: 'Not saved: a newer list has come. Read it, then save.',
 };
 const UNKNOWN_POINT: SavingRefusal = {
   refused: 'unknown_point',

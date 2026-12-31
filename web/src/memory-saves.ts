@@ -66,6 +66,8 @@ export function createMemorySaves(
   // The saves that are not told any more: those of the first read of this stay, and those that were
   // told or could have been. Missing until that read. A new chat has nothing from before.
   let passedSaveIds: Set<string> | undefined = isNewChat ? new Set() : undefined;
+  // The page has said itself what the next read brings, which is then no news.
+  let isNextReadTold = false;
   // What this stay saw end.
   const endedStepIds = new Set<string>();
   const endedReplyIds = new Set<string>();
@@ -122,6 +124,12 @@ export function createMemorySaves(
     return new Promise((resolve) => waitingForRead.push(resolve));
   }
 
+  /** For saves that a press of the owner's made, whose answer the page has told. */
+  function readToldSaves(chatId: string): Promise<boolean> {
+    isNextReadTold = true;
+    return read(chatId);
+  }
+
   async function takeIn(thisRead: number, chatId: string, isSecondTry: boolean) {
     const answer = await api.readMemorySaves(chatId);
     if (thisRead !== newestRead) return;
@@ -129,6 +137,10 @@ export function createMemorySaves(
       const isFromBefore = ({ toolCallId }: MemorySave) =>
         toolCallId === null || !endedStepIds.has(toolCallId);
       passedSaveIds = new Set(answer.value.filter(isFromBefore).map(({ id }) => id));
+    }
+    if (answer.ok && isNextReadTold) {
+      isNextReadTold = false;
+      for (const { id } of answer.value) passedSaveIds?.add(id);
     }
     // After a failed read the lines stay.
     const saves = answer.ok ? withKnownObjects(answer.value, memories.saves) : memories.saves;
@@ -269,6 +281,7 @@ export function createMemorySaves(
     tellWaiting(false);
     stayNumber += 1;
     passedSaveIds = undefined;
+    isNextReadTold = false;
     endedStepIds.clear();
     endedReplyIds.clear();
     show({ ...memories, undoPresses: undefined, pinPresses: undefined });
@@ -281,6 +294,7 @@ export function createMemorySaves(
     takeNews,
     noteEndedAtOpening,
     read,
+    readToldSaves,
     undo,
     setPinned,
     waitForSentPresses,

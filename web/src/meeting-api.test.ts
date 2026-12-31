@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createMeetingApi } from './meeting-api.ts';
+import { createMeetingApi, refusedPointIn } from './meeting-api.ts';
 import { meetingPoint } from './meeting-api-fake.ts';
+import type { Failure } from './types.ts';
 
 const fetchFake = vi.fn<typeof fetch>();
 
@@ -87,8 +88,10 @@ test('a save sends the ids of the kept points and no text', async () => {
 test('a refused save keeps the point that it names', async () => {
   const body = { error: 'Not saved: this looks like a password.', pointId: 'a' };
   answerWith(422, body);
-  expect(await api.savePoints('7', '5', ['a'])).toEqual({
-    ok: false,
-    failure: { kind: 'refused', status: 422, sentence: body.error, body },
-  });
+  const answer = await api.savePoints('7', '5', ['a']);
+  const failure: Failure = { kind: 'refused', status: 422, sentence: body.error, body };
+  expect(answer).toEqual({ ok: false, failure });
+  expect(refusedPointIn(failure)).toEqual({ pointId: 'a', sentence: body.error });
+  expect(refusedPointIn({ ...failure, body: { error: body.error } })).toBeUndefined();
+  expect(refusedPointIn({ ...failure, status: 409 })).toBeUndefined();
 });

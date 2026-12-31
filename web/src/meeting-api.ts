@@ -5,8 +5,10 @@ import type {
   MeetingPoint,
   MeetingState,
   PointList,
+  RefusedPoint,
   SavedPoints,
 } from './meeting-types.ts';
+import type { Failure } from './types.ts';
 
 export function createMeetingApi(): MeetingApi {
   return {
@@ -63,4 +65,11 @@ function savedPoints(text: string): SavedPoints {
     throw new Error('The answer does not tell what was saved');
   }
   return saved;
+}
+
+/** Which point a save was refused for. Nothing for any other failure. */
+export function refusedPointIn(failure: Failure): RefusedPoint | undefined {
+  if (failure.kind !== 'refused' || failure.status !== 422) return undefined;
+  const { pointId } = (failure.body ?? {}) as { pointId?: unknown };
+  return typeof pointId === 'string' ? { pointId, sentence: failure.sentence } : undefined;
 }

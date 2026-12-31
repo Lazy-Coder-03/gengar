@@ -349,6 +349,7 @@ export function useChat(chatId: string | undefined, options: ChatOptions) {
     openStepExplanation: visit.openStepExplanation,
     askStepExplanation: visit.askStepExplanation,
     readStep: visit.readStep,
+    readToldSaves: visit.readToldSaves,
     undoSave: visit.undoSave,
     setPinned: visit.setPinned,
     setCovered: visit.setCovered,
@@ -642,6 +643,10 @@ function createChatVisit(
   async function readMemorySaves(): Promise<boolean> {
     if (chatId === undefined || isGone(screen)) return false;
     return memorySaves.read(chatId);
+  }
+
+  function readToldSaves() {
+    if (chatId !== undefined && !isGone(screen)) memorySaves.readToldSaves(chatId);
   }
 
   function undoSave(save: MemorySave) {
@@ -2375,6 +2380,7 @@ function createChatVisit(
     openStepExplanation,
     askStepExplanation,
     readStep,
+    readToldSaves,
     undoSave,
     setPinned,
     setCovered,

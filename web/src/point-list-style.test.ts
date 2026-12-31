@@ -16,7 +16,7 @@ function declared(selector: string): string {
 test('the list stands on the page 24 px under the last message, without a frame', () => {
   const list = declared('.point-list, .point-list-problem');
   expect(list).toContain('margin-top: var(--space-24);');
-  expect(stylesheet).not.toMatch(/border|background|box-shadow/);
+  expect(list).not.toMatch(/border|background|box-shadow/);
 });
 
 test('it fades in at its full height', () => {
@@ -46,5 +46,31 @@ test('a left out text gets quiet at once where it stands', () => {
   expect(quiet).toBe(' color: var(--color-text-muted); ');
   expect(declared('.point-list-points .chat-memories-words')).toContain(
     'transition: color var(--motion-instant);',
+  );
+});
+
+test('the button is at least 104 by 48 at the right end, as wide as its longest words', () => {
+  const button = declared('.point-list-button');
+  expect(button).toContain('min-width: 104px;');
+  expect(button).toContain('min-height: max(48px, 1.5rem + var(--space-16));');
+  expect(button).toMatch(/margin: \S+ 0 0 auto;/);
+  expect(button).toContain('background: var(--color-link);');
+  const longest = declared('.point-list-button::after');
+  expect(longest).toContain('visibility: hidden;');
+  expect(longest).toContain('content: "Finish the meeting";');
+});
+
+test('a button that is off is quiet', () => {
+  const off = declared('.point-list-button[aria-disabled="true"]');
+  expect(off).toContain('background: var(--color-selected);');
+  expect(off).toContain('color: var(--color-text-muted);');
+});
+
+test('the room over the button is that of the longest sentence', () => {
+  const longest = declared('.point-list-reason::after');
+  expect(longest).toContain('visibility: hidden;');
+  expect(longest).toContain('content: attr(data-longest);');
+  expect(declared('.point-list-reason > p, .point-list-reason::after')).toContain(
+    'grid-area: 1 / 1;',
   );
 });

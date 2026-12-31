@@ -27,6 +27,8 @@ import './message-list.css';
 
 // Closer to the end than this counts as being at it.
 const AT_END_PIXELS = 64;
+// So high a button at the end of a point list is out of sight while the list is not at its end.
+const USUAL_BUTTON_PIXELS = 48;
 // In this time a glide goes 63 % of the way that is left.
 const GLIDE_MILLISECONDS = 80;
 // In this time after the end of a reply its last words come, which move a point list under them.
@@ -582,7 +584,9 @@ function keepLineAt(
 ) {
   contents.style.minHeight = '';
   const needed = top + list.clientHeight;
-  if (needed > contents.getBoundingClientRect().height) {
+  // The line of a save is at the end of the chat, and goes no higher than that leaves it.
+  const mayKeepRoom = !line.matches(SAVED_LINE);
+  if (mayKeepRoom && needed > contents.getBoundingClientRect().height) {
     contents.style.minHeight = `${needed}px`;
     position.keptAtWidth = list.clientWidth;
   }
@@ -631,9 +635,13 @@ type PointListPlace = {
   isNew: boolean;
   // It belongs under a later message, but may still be in sight.
   isWaiting: boolean;
+  // What came of a press on its button: a refused point, why nothing was saved, or the line of a save.
+  afterPress?: object | string;
 };
 
-const POINT_LIST = '.point-list, .point-list-problem';
+const SAVED_LINE = '.point-list-saved';
+const POINT_LIST = `.point-list, .point-list-problem, ${SAVED_LINE}`;
+const WHY_NOT_SAVED = '.point-list-reason > [data-not-saved="true"]';
 const PARTS_OF_POINT_LIST = '.point-list > :not(ul), .point-list li, .point-list-problem';
 
 // Places in the window, right before a change is drawn.
@@ -641,23 +649,28 @@ type PlacesBefore = {
   // The first of them that is still there afterwards stands still.
   parts: { element: Element; top: number }[];
   listTop: number | undefined;
+  isAfterPress: boolean;
+  hasFocus: boolean;
 };
 
 type PointListMovesProps = {
   pointList: PointListPlace | undefined;
-  lookBefore(): PlacesBefore | null;
+  lookBefore(isAfterPress: boolean): PlacesBefore | null;
   onDrawn(before: PlacesBefore, last: PointListPlace | undefined): void;
 };
 
 /**
- * Around a draw with other points or another place of theirs. A class, since only that is called
- * right before a change is drawn.
+ * Around a draw with other points, another place of theirs or what came of a press on their button.
+ * A class, since only that is called right before a change is drawn.
  */
 class PointListMoves extends Component<PointListMovesProps> {
   override getSnapshotBeforeUpdate({ pointList: last }: PointListMovesProps): PlacesBefore | null {
     const { pointList, lookBefore } = this.props;
-    const isSame = last?.key === pointList?.key && last?.points === pointList?.points;
-    return isSame ? null : lookBefore();
+    const hasSamePoints = last?.points === pointList?.points;
+    const hasSameAnswer = last?.afterPress === pointList?.afterPress;
+    if (last?.key === pointList?.key && hasSamePoints && hasSameAnswer) return null;
+    // An answer that only goes, as at the end of a reply, is none to a press.
+    return lookBefore(!hasSameAnswer && pointList?.afterPress !== undefined);
   }
 
   override componentDidUpdate(
@@ -681,6 +694,15 @@ function placesInSight(list: HTMLElement, selector: string) {
     if (bottom > view.top && top < view.bottom) parts.push({ element, top });
   }
   return parts;
+}
+
+// The points are then what is read, and else the message under or over them.
+function fillsHalfTheView(list: HTMLElement) {
+  const place = list.querySelector(POINT_LIST)?.getBoundingClientRect();
+  if (!place) return false;
+  const view = list.getBoundingClientRect();
+  const shown = Math.min(place.bottom, view.bottom) - Math.max(place.top, view.top);
+  return shown > list.clientHeight / 2;
 }
 
 // Where the owner does not see it: out of the view, at the end of a view that then glides to it, or
@@ -716,6 +738,14 @@ function goOnToPointList(list: HTMLElement, position: Position) {
   else goToEnd(list, position);
 }
 
+// How far the list has to scroll for a part of it to be in sight.
+function pixelsOutOfSight(part: Element, list: HTMLElement) {
+  const view = list.getBoundingClientRect();
+  const { top, bottom } = part.getBoundingClientRect();
+  if (top < view.top) return top - view.top;
+  return Math.max(bottom - view.bottom, 0);
+}
+
 function isAwayFromEnd(list: HTMLElement, position: Position) {
   // On the way to a point list it does not go on to its end.
   const goesToEnd = position.isFollowing && !position.leadsTo;
@@ -732,9 +762,22 @@ function isInSight(card: HTMLElement, list: HTMLElement) {
   return bottom > view.top && top < view.bottom;
 }
 
+// Also while "Go to latest" is hidden, which keeps its place. In the strip it is never over the list.
+function isPointListButtonAtLatest(list: HTMLElement) {
+  const pointListButton = list.querySelector('.point-list-button');
+  const goToLatest = list.parentElement?.querySelector('.message-list-latest');
+  if (!pointListButton || !goToLatest) return false;
+  const button = pointListButton.getBoundingClientRect();
+  const latest = goToLatest.getBoundingClientRect();
+  const isBeside = button.right <= latest.left || button.left >= latest.right;
+  return !isBeside && button.bottom > latest.top && button.top < latest.bottom;
+}
+
 // Which button leads to what is out of sight. In a low view only this one floats over the list.
 function wayOutOf(list: HTMLElement, position: Position) {
-  if (isAwayFromEnd(list, position)) return 'to latest';
+  if (isAwayFromEnd(list, position)) {
+    return isPointListButtonAtLatest(list) ? 'none' : 'to latest';
+  }
   const cards = waitingCardsOf(list);
   if (cards.length === 0 || cards.some((card) => isInSight(card, list))) return 'none';
   return 'to waiting command';
@@ -990,6 +1033,14 @@ export function MessageList(props: MessageListProps) {
     movePointListUnseen();
   }
 
+  // With large text the button of the points is so high that "Go to latest" has lain over its top.
+  useEffect(() => {
+    const button = listRef.current?.querySelector('.point-list-button');
+    if (!button || wayOut === 'to latest') return;
+    const { height } = button.getBoundingClientRect();
+    if (height > USUAL_BUTTON_PIXELS) noteLinesMoved(positionRef.current);
+  }, [wayOut]);
+
   function goToLatest(event: MouseEvent) {
     const list = listRef.current;
     if (!list) return;
@@ -1001,32 +1052,61 @@ export function MessageList(props: MessageListProps) {
     setWayOut(wayOutOf(list, positionRef.current));
   }
 
-  function lookBeforePointList(): PlacesBefore | null {
+  function lookBeforePointList(isAfterPress: boolean): PlacesBefore | null {
     const list = listRef.current;
     const position = positionRef.current;
     // Another chat has contents of its own.
     if (!list || !position.isOpened || position.chatKey !== chatKey) return null;
     noteScroll(list, position);
     const messages = placesInSight(list, '.messages-message > *');
-    const listTop = list.querySelector(POINT_LIST)?.getBoundingClientRect().top;
+    const pointListBefore = list.querySelector(POINT_LIST);
+    const listTop = pointListBefore?.getBoundingClientRect().top;
+    const hasFocus = pointListBefore?.contains(document.activeElement) ?? false;
+    const shared = { listTop, hasFocus, isAfterPress };
     // A view that follows its end keeps its last message in place, and glides on from there.
-    if (position.isFollowing) return { parts: messages.reverse(), listTop };
-    // A message is read in its lines, so it stands still before the points do.
-    return { parts: [...messages, ...placesInSight(list, PARTS_OF_POINT_LIST)], listTop };
+    if (position.isFollowing && !isAfterPress) {
+      return { parts: messages.reverse(), ...shared };
+    }
+    const parts = [...messages, ...placesInSight(list, PARTS_OF_POINT_LIST)];
+    // What stands topmost is read first. A message under the last bit of the list comes before that.
+    if (isAfterPress || fillsHalfTheView(list)) parts.sort((one, other) => one.top - other.top);
+    // The owner has just pressed and reads the answer, while the list that it tells of comes.
+    return { parts: [...placesInSight(list, WHY_NOT_SAVED), ...parts], ...shared };
   }
 
   // What is on screen stands still, whatever has moved it: also lines of the chat that changed in the
   // same draw, for which the list has scrolled already.
   function keepPlaceAtPointList(before: PlacesBefore, last: PointListPlace | undefined) {
     const list = listRef.current;
+    const contents = contentsRef.current;
     const position = positionRef.current;
-    if (!list) return;
+    if (!list || !contents) return;
+    // The line of a save went with the focus in it.
+    if (before.hasFocus && document.activeElement === document.body) {
+      list.focus({ preventScroll: true });
+    }
+    const line = before.isAfterPress ? list.querySelector(SAVED_LINE) : null;
+    // At its end too the view would else go on to the end of what has changed.
+    if (before.isAfterPress) stayInPlace(position);
+    // What a reply has left of its room stood under the points.
+    if (line) contents.style.minHeight = '';
     const kept = before.parts.find(({ element }) => element.isConnected);
-    const movedBy = kept ? kept.element.getBoundingClientRect().top - kept.top : 0;
+    let movedBy = 0;
+    if (kept) movedBy = kept.element.getBoundingClientRect().top - kept.top;
+    else if (line) movedBy = pixelsOutOfSight(line, list);
+    const top = placeOf(list) + movedBy;
     // A finger on the list is not fought.
     if (Math.abs(movedBy) >= 1 && position.heldBy.size === 0) {
-      scrollList(list, position, placeOf(list) + movedBy);
+      scrollList(list, position, top);
       position.movedItselfTo = position.lastScrollTop;
+    }
+    if (before.isAfterPress) {
+      // The browser may have moved a list that got lower.
+      rememberPlace(list, position);
+      position.movedItselfTo = position.lastScrollTop;
+      // Where no text over it stands still, the line does while those of the memories come above it.
+      const isTextInPlace = kept !== undefined && placeOf(list) >= top - 1;
+      position.pressedLine = (!isTextInPlace && line) || undefined;
     }
     const [now] = placesInSight(list, POINT_LIST);
     const hasMoved =
@@ -1034,7 +1114,9 @@ export function MessageList(props: MessageListProps) {
       before.listTop !== undefined &&
       Math.abs(now.top - before.listTop) >= MOVES_LINES_PIXELS;
     const hasNewPoints = last ? last.points !== pointList?.points : pointList?.isNew;
-    if (hasMoved || hasNewPoints) noteLinesMoved(position);
+    // What stood under a reason that goes has moved too.
+    const hasOtherAnswer = last?.afterPress !== pointList?.afterPress;
+    if (hasMoved || hasNewPoints || hasOtherAnswer) noteLinesMoved(position);
   }
 
   function showWaitingCommand() {
