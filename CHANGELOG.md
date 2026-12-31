@@ -4,6 +4,8 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+## 0.5.0 (2026-12-31)
+
 - Move and zoom the memory map with your fingers, a mouse or the buttons under it. Whole map brings all of it back and lets the chosen memory go (#487).
 - Export as md, on the memories page, saves all your memories as one zip of Markdown files, one for each topic, with the replaced ones if you want them (#485).
 - When a correction could not be saved after a chat joined that memory into another one, you are told once, in the field that holds your text, and no longer a second time over the list (#488).
