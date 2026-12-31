@@ -2,13 +2,16 @@ import {
   memo,
   type PointerEvent,
   type RefObject,
+  useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { type Choice, chosenBy, nextChoice, previousChoice, wordsOfPlace } from './map-choice.ts';
 import { drawMap, type MapColours, type MapDot } from './map-drawing.ts';
 import {
@@ -21,6 +24,16 @@ import {
 } from './map-layout.ts';
 import { factsOf, MapStrip } from './map-strip.tsx';
 import { type ShownTopic, type Size, shownTopics, topicLinks } from './map-topics.ts';
+import {
+  broughtIntoView,
+  followedBy,
+  isRingInView,
+  isWholeMap,
+  type ViewPlace,
+  WHOLE_MAP,
+  zoomedAround,
+} from './map-view.ts';
+import { MapZoomRow } from './map-zoom-row.tsx';
 import type { MemoryRow } from './memories-types.ts';
 import type { MemoryPins, Pinning } from './memory-pin.tsx';
 import { MemoryText } from './memory-text.tsx';
@@ -41,17 +54,19 @@ const LARGEST_YOU_FONT_PX = 20;
 
 // In pixels. A finger that moves this far is no tap.
 const LEAST_MOVE = 8;
+// About two notches of a wheel.
+const WHEEL_TO_DOUBLE = 200;
 
 const NO_TOPIC = topicOf({ topics: [] });
 
 /**
- * What the map shows of a memory. It is chosen by `rowPlaceId`, the place in its row of the last read,
+ * What the map shows of a memory. It is chosen by `readPlaceId`, the place in its row of the last read,
  * which a corrected version keeps.
  */
 type DrawnMemory = Pick<
   MemoryRow,
   'id' | 'placeId' | 'topics' | 'strength' | 'isPinned' | 'linkedIds'
-> & { rowPlaceId: string };
+> & { readPlaceId: string };
 
 type Fonts = { rem: number; family: string };
 type Picture = { view: MapView; dots: MapDot[]; names: ShownTopic[] };
@@ -68,7 +83,9 @@ export type MemoryMapProps = {
   pinning: Pinning;
   cutSentence?: string; // where these are not all of them
   firstChoice?: Choice; // as the map was left
-  onChoose(choice: Choice): void;
+  firstPlace?: ViewPlace; // the same
+  onChoose(choice: Choice | undefined): void; // nothing once it is let go
+  onPlace?(place: ViewPlace): void;
   onOpenMemory(memoryId: string): void;
 };
 
@@ -79,19 +96,28 @@ export type MemoryMapProps = {
  */
 export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
   const { pinning } = props;
-  const { pins, say, takeBack } = pinning;
+  const { pins } = pinning;
   const mapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colours = useColours(mapRef);
-  const { view, fonts } = useRoom(mapRef);
+  const devicePixels = useDevicePixels();
+  const { size, fonts } = useRoom(mapRef);
+  const { view, moveAtOnce, follow } = useView(size, props.firstPlace, props.onPlace);
 
-  // Compared as a text, so that a read which brings the same again draws nothing.
-  const newestText = useSyncExternalStore(pins.subscribe, () => {
-    const drawn = props.memories.filter(({ id }) => !isFoundDeleted(pins, id));
-    return JSON.stringify(drawn.map((memory) => drawnMemory(memory, pins)));
+  // Read once for each change, since a finger that moves the map draws it many times.
+  const newest = useMemo(() => newestDrawnText(props.memories, pins), [props.memories, pins]);
+  const newestText = useSyncExternalStore(newest.subscribe, newest.read);
+  const isPageZoomed = useSyncExternalStore(onViewportResize, isPageZoomedNow);
+  const isLoading = props.memories.length === 0;
+  const canMove = !isLoading && !isPageZoomed;
+  // No dot moves or goes under a finger, but by that finger.
+  const { isHeld, ...press } = useFingers(mapRef, {
+    onTap: tap,
+    onMove(before, now) {
+      if (canMove) follow((from) => followedBy(from, before, now));
+    },
   });
-  // No dot moves or goes under a finger.
-  const { isHeld, ...press } = usePress(mapRef, tap);
+  useWheel(mapRef, canMove, (point, factor) => follow((from) => zoomedAround(from, point, factor)));
   const [data, setData] = useState({ memories: props.memories, drawnText: newestText });
   const isNewer = data.memories !== props.memories || data.drawnText !== newestText;
   if (isNewer && !isHeld) setData({ memories: props.memories, drawnText: newestText });
@@ -104,58 +130,48 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
     return pictureOf(layout, view, fonts.rem, sizeOf);
   }, [layout, view, fonts, sizeOf]);
 
-  const [chosen, setChosen] = useState<Chosen | undefined>(() => {
-    return props.firstChoice && { choice: props.firstChoice };
-  });
-  const kept = chosen?.choice;
-  const isGone = chosen?.isGone;
-  const choice = useMemo(() => {
-    return kept && !isGone ? choiceByNow(kept, layout.memories) : undefined;
-  }, [kept, isGone, layout]);
-  const row = choice && rowOf(choice, memories);
-  const chosenId = row?.placeId;
-  // The strip says so until the next press. In every other case nothing is chosen any more.
-  const isFoundGone = chosen?.row !== undefined && isFoundDeleted(pins, chosen.row.id);
-  if (chosen && !row && !isFoundGone && !isGone) setChosen({ choice: chosen.choice, isGone: true });
-  if (chosen && row && row !== chosen.row) {
-    const isOtherText = chosen.row !== undefined && chosen.row.text !== row.text;
-    setChosen({ ...chosen, row, words: isOtherText ? undefined : chosen.words });
-  }
-  const shownRow = row ?? (isFoundGone ? chosen?.row : undefined);
   const dots = picture?.dots ?? [];
-
-  function choose(wanted: Choice | undefined) {
-    const next = wanted && choiceByNow(wanted, layout.memories);
-    const nextRow = next && rowOf(next, memories);
-    if (!nextRow || isFoundDeleted(pins, nextRow.id)) return;
-    const memory = { ...nextRow, ...pins.entryOf(nextRow.id)?.known };
-    const words = `${factsOf(memory)} ${wordsOfPlace(next)}. ${withCodes(memory.text)}`;
-    setChosen({ choice: next, row: nextRow, words });
-    props.onChoose(next);
-  }
+  const { choice, chosenId, shownRow, ...choosing } = useChoice({
+    memories,
+    layout,
+    dots,
+    pinning,
+    firstChoice: props.firstChoice,
+    onChoose: props.onChoose,
+  });
+  useLeftPins(pinning, shownRow);
 
   function tap(point: Point) {
-    choose(chosenBy(point, dots, picture?.names ?? []));
+    const wanted = chosenBy(point, dots, picture?.names ?? []);
+    const id = choosing.choose(wanted);
+    // A dot is under the finger, and that of a topic can be anywhere.
+    if (wanted?.from === 'topic') show(id);
+  }
+
+  function show(id: string | undefined) {
+    const dot = dots.find((one) => one.id === id);
+    if (dot) moveAtOnce((from) => broughtIntoView(from, dot, coveredFoot(mapRef.current)));
   }
 
   function goOn(step: (from: Choice) => Choice | undefined) {
-    if (choice) return choose(step(choice));
-    // To the one beside it in the row that is still there, or else to the strongest of all.
-    let next = kept && step(kept);
-    while (next && next.index !== kept?.index && !choiceByNow(next, layout.memories)) {
-      next = step(next);
-    }
-    const isThere = next && choiceByNow(next, layout.memories);
-    choose(isThere ? next : nextChoice(undefined, dots));
+    show(choosing.goOn(step));
   }
 
-  // Taken back with the memory, or once it has another text.
-  const said = chosen?.words;
-  useEffect(() => {
-    if (!said) return;
-    say(said);
-    return () => takeBack(said);
-  }, [said, say, takeBack]);
+  function zoomBy(factor: number) {
+    moveAtOnce((from) => {
+      const middle = { x: from.width / 2, y: from.height / 2 };
+      const chosenDot = dots.find(({ id }) => id === chosenId);
+      // One that was moved out of view would take along what the owner looks at.
+      const covered = coveredFoot(mapRef.current);
+      const isSeen = chosenDot && isRingInView(from, chosenDot, covered);
+      return zoomedAround(from, isSeen ? chosenDot : middle, factor);
+    });
+  }
+
+  function showWhole() {
+    choosing.letGo();
+    moveAtOnce((from) => ({ ...from, ...WHOLE_MAP }));
+  }
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -166,8 +182,9 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
       chosenId,
       colours,
       `500 ${Math.min(fonts.rem, LARGEST_YOU_FONT_PX)}px ${fonts.family}`,
+      devicePixels,
     );
-  }, [picture, chosenId, colours, fonts]);
+  }, [picture, chosenId, colours, fonts, devicePixels]);
 
   return (
     <>
@@ -176,7 +193,8 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
         ref={mapRef}
         className="memory-map"
         role="group"
-        aria-label={memories.length === 0 ? undefined : mapName(layout.memories.length)}
+        aria-label={isLoading ? undefined : mapName(layout.memories.length)}
+        data-is-page-zoomed={isPageZoomed}
         {...press}
       >
         {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: a canvas takes no focus */}
@@ -190,9 +208,16 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
           />
         ))}
       </div>
+      <MapZoomRow
+        zoom={view?.zoom ?? WHOLE_MAP.zoom}
+        isWhole={!choosing.hasChoice && (!view || isWholeMap(view))}
+        isLoading={isLoading}
+        onZoom={zoomBy}
+        onWhole={showWhole}
+      />
       <MapStrip
         shown={shownRow && { memory: shownRow, choice }}
-        isLoading={memories.length === 0}
+        isLoading={isLoading}
         cutSentence={props.cutSentence}
         pinning={pinning}
         onPrevious={() => goOn(previousChoice)}
@@ -202,6 +227,13 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
     </>
   );
 });
+
+/** How much of the foot of the map the strip lies over, where the page scrolls. */
+function coveredFoot(map: HTMLElement | null): number {
+  const strip = map?.parentElement?.querySelector('.map-strip');
+  if (!map || !strip) return 0;
+  return Math.max(0, map.getBoundingClientRect().bottom - strip.getBoundingClientRect().top);
+}
 
 function mapName(count: number): string {
   return count === 1 ? 'Map of 1 memory' : `Map of ${count.toLocaleString('en-US')} memories`;
@@ -227,6 +259,133 @@ function TopicName({ topic, isChosen, onChoose }: TopicNameProps) {
   );
 }
 
+type ChoiceProps = Pick<MemoryMapProps, 'memories' | 'pinning' | 'firstChoice' | 'onChoose'> & {
+  layout: ReturnType<typeof layoutOf>;
+  dots: MapDot[];
+};
+
+/** Which memory is chosen, also after the memories have changed, and the words that say it. */
+function useChoice({ memories, layout, dots, pinning, firstChoice, onChoose }: ChoiceProps) {
+  const { pins, say, takeBack } = pinning;
+  const [chosen, setChosen] = useState<Chosen | undefined>(() => {
+    return firstChoice && { choice: firstChoice };
+  });
+  const kept = chosen?.choice;
+  const isGone = chosen?.isGone;
+  const choice = useMemo(() => {
+    return kept && !isGone ? choiceByNow(kept, layout.memories) : undefined;
+  }, [kept, isGone, layout]);
+  const row = choice && rowOf(choice, memories);
+  // The strip says so until the next press. In every other case nothing is chosen any more.
+  const isFoundGone = chosen?.row !== undefined && isFoundDeleted(pins, chosen.row.id);
+  if (chosen && !row && !isFoundGone && !isGone) setChosen({ choice: chosen.choice, isGone: true });
+  if (chosen && row && row !== chosen.row) {
+    const isOtherText = chosen.row !== undefined && chosen.row.text !== row.text;
+    setChosen({ ...chosen, row, words: isOtherText ? undefined : chosen.words });
+  }
+  const shownRow = row ?? (isFoundGone ? chosen?.row : undefined);
+
+  /** Gives the id of the dot that is chosen then, or nothing where nothing changes. */
+  function choose(wanted: Choice | undefined): string | undefined {
+    const next = wanted && choiceByNow(wanted, layout.memories);
+    const nextRow = next && rowOf(next, memories);
+    if (!nextRow || isFoundDeleted(pins, nextRow.id)) return undefined;
+    const memory = { ...nextRow, ...pins.entryOf(nextRow.id)?.known };
+    const words = `${factsOf(memory)} ${wordsOfPlace(next)}. ${withCodes(memory.text)}`;
+    setChosen({ choice: next, row: nextRow, words });
+    onChoose(next);
+    return nextRow.placeId;
+  }
+
+  function goOn(step: (from: Choice) => Choice | undefined): string | undefined {
+    if (choice) return choose(step(choice));
+    // To the one beside it in the row that is still there, or else to the strongest of all.
+    let next = kept && step(kept);
+    while (next && next.index !== kept?.index && !choiceByNow(next, layout.memories)) {
+      next = step(next);
+    }
+    const isThere = next && choiceByNow(next, layout.memories);
+    return choose(isThere ? next : nextChoice(undefined, dots));
+  }
+
+  function letGo() {
+    setChosen(undefined);
+    onChoose(undefined);
+  }
+
+  // Taken back with the memory, or once it has another text.
+  const said = chosen?.words;
+  useEffect(() => {
+    if (!said) return;
+    say(said);
+    return () => takeBack(said);
+  }, [said, say, takeBack]);
+
+  const hasChoice = chosen !== undefined;
+  return { choice, chosenId: row?.placeId, shownRow, hasChoice, choose, goOn, letGo };
+}
+
+/**
+ * Says in the status line what came of a pin whose memory was left before the answer. The strip tells
+ * only of the memory that it shows.
+ */
+function useLeftPins({ pins, say, takeBack }: Pinning, shown: MemoryRow | undefined) {
+  const leftRef = useRef(new Map<string, string>()); // the id of each, by its place id
+  const { id, placeId } = shown ?? {};
+  useEffect(() => {
+    if (id === undefined || placeId === undefined) return;
+    const left = leftRef.current;
+    left.delete(placeId);
+    return () => {
+      if (pins.entryOf(id)?.isSaving) left.set(placeId, id);
+    };
+  }, [pins, id, placeId]);
+
+  useEffect(() => {
+    let said = '';
+    const stop = pins.subscribe(() => {
+      for (const [place, memoryId] of leftRef.current) {
+        const { isSaving, outcome } = pins.entryOf(memoryId) ?? {};
+        if (isSaving) continue;
+        leftRef.current.delete(place);
+        if (!outcome || outcome.kind === 'done') continue;
+        // A press would now be for the memory that is chosen since.
+        said = `About the memory you left: ${outcome.sentence.replace(/ Press .*/, '')}`;
+        say(said);
+      }
+    });
+    return () => {
+      stop();
+      if (said) takeBack(said);
+    };
+  }, [pins, say, takeBack]);
+}
+
+/**
+ * What the map shows of the memories by now, compared as a text, so that a read which brings the same
+ * again draws nothing.
+ */
+function newestDrawnText(memories: MemoryRow[], pins: MemoryPins) {
+  let text: string | undefined;
+  return {
+    subscribe(listener: () => void) {
+      // A pin can have changed before this listens.
+      text = undefined;
+      return pins.subscribe(() => {
+        text = undefined;
+        listener();
+      });
+    },
+    read(): string {
+      if (text === undefined) {
+        const drawn = memories.filter(({ id }) => !isFoundDeleted(pins, id));
+        text = JSON.stringify(drawn.map((memory) => drawnMemory(memory, pins)));
+      }
+      return text;
+    },
+  };
+}
+
 /** With its pin as it stands by now. */
 function drawnMemory(read: MemoryRow, pins: MemoryPins): DrawnMemory {
   const known = pins.entryOf(read.id)?.known;
@@ -234,7 +393,7 @@ function drawnMemory(read: MemoryRow, pins: MemoryPins): DrawnMemory {
   const { id, placeId, topics, isPinned, linkedIds } = memory;
   // After a pin was removed the strength is not known before the next read.
   const strength = memory.strength ?? read.strength;
-  return { id, placeId, rowPlaceId: read.placeId, topics, strength, isPinned, linkedIds };
+  return { id, placeId, readPlaceId: read.placeId, topics, strength, isPinned, linkedIds };
 }
 
 /**
@@ -243,13 +402,13 @@ function drawnMemory(read: MemoryRow, pins: MemoryPins): DrawnMemory {
  * since stands at its end.
  */
 function choiceByNow(choice: Choice, memories: DrawnMemory[]): Choice | undefined {
-  const there = new Set(memories.map(({ rowPlaceId }) => rowPlaceId));
+  const there = new Set(memories.map(({ readPlaceId }) => readPlaceId));
   const ids = choice.ids.filter((id) => there.has(id));
   if (choice.from !== 'here') {
     const known = new Set(choice.ids);
     for (const memory of memories) {
       const isOfRow = choice.from === 'all' || topicOf(memory) === choice.topic.key;
-      if (isOfRow && !known.has(memory.rowPlaceId)) ids.push(memory.rowPlaceId);
+      if (isOfRow && !known.has(memory.readPlaceId)) ids.push(memory.readPlaceId);
     }
   }
   const index = ids.indexOf(choice.ids[choice.index] ?? '');
@@ -276,7 +435,7 @@ function pictureOf(
     const direction = topics.get(topic);
     if (!direction) return [];
     const place = placeOf(memory, direction.direction, direction.memoryCount);
-    const { rowPlaceId: id, strength, isPinned } = memory;
+    const { readPlaceId: id, strength, isPinned } = memory;
     return { id, topic, strength, isPinned, ...toScreen(place, view) };
   });
   return { view, dots, names: shownTopics({ topics, links, view, rem, sizeOf }) };
@@ -308,10 +467,10 @@ function draw(
   chosenId: string | undefined,
   colours: MapColours,
   youFont: string,
+  ratio: number,
 ) {
   const context = canvas.getContext('2d');
   if (!context) return;
-  const ratio = Math.min(window.devicePixelRatio, MOST_DEVICE_PIXELS);
   canvas.width = Math.round(view.width * ratio);
   canvas.height = Math.round(view.height * ratio);
   canvas.style.width = `${view.width}px`;
@@ -321,31 +480,103 @@ function draw(
 }
 
 /**
- * Tells of each press of one finger that stays at its place, as it is lifted, and whether a finger is
- * on the map.
+ * The view of the map, and the two ways to change it. What comes from a finger or a wheel is drawn
+ * with the next frame, and a press on a button at once.
  */
-function usePress(mapRef: RefObject<HTMLElement | null>, onTap: (point: Point) => void) {
+function useView(
+  size: Size | undefined,
+  firstPlace: ViewPlace = WHOLE_MAP,
+  onPlace?: (place: ViewPlace) => void,
+) {
+  const [place, setPlace] = useState(firstPlace);
+  const newestRef = useRef(place); // ahead of what is drawn, until the next frame
+  const frameRef = useRef<number>(undefined);
+  const view = useMemo(() => size && { ...size, ...place }, [size, place]);
+  const stopFrame = useCallback(() => {
+    if (frameRef.current !== undefined) cancelAnimationFrame(frameRef.current);
+    frameRef.current = undefined;
+  }, []);
+  useEffect(() => stopFrame, [stopFrame]);
+
+  function note({ zoom, middle }: MapView) {
+    newestRef.current = { zoom, middle };
+    onPlace?.(newestRef.current);
+  }
+
+  function follow(step: (from: MapView) => MapView) {
+    if (!size) return;
+    const before = { ...size, ...newestRef.current };
+    const next = step(before);
+    if (next === before) return;
+    note(next);
+    frameRef.current ??= requestAnimationFrame(() => {
+      frameRef.current = undefined;
+      flushSync(() => setPlace(newestRef.current));
+    });
+  }
+
+  function moveAtOnce(step: (from: MapView) => MapView) {
+    if (!view) return;
+    const next = step(view);
+    if (next === view) return;
+    stopFrame();
+    note(next);
+    setPlace(newestRef.current);
+  }
+
+  return { view, moveAtOnce, follow };
+}
+
+type FingerHandlers = {
+  onTap(point: Point): void;
+  onMove(before: Point[], now: Point[]): void;
+};
+
+/**
+ * Tells of each press of one finger that stays at its place, as it is lifted, of the way of those
+ * that move, and whether a finger is on the map. A mouse with its button down is a finger too.
+ */
+function useFingers(mapRef: RefObject<HTMLElement | null>, { onTap, onMove }: FingerHandlers) {
   const [isHeld, setIsHeld] = useState(false);
-  const fingersRef = useRef(new Set<number>());
+  const fingersRef = useRef(new Map<number, Point>()); // in the window
   const startRef = useRef<Point>(undefined); // of a press that can still be a tap
 
-  // It can be lifted outside of the map.
+  const move = useEffectEvent(({ pointerId, clientX, clientY }: globalThis.PointerEvent) => {
+    const start = startRef.current;
+    const isTap = start && Math.hypot(clientX - start.x, clientY - start.y) < LEAST_MOVE;
+    if (!isTap) startRef.current = undefined;
+    const fingers = fingersRef.current;
+    if (!fingers.has(pointerId)) return;
+    const before = pointsOnMap(fingers);
+    fingers.set(pointerId, { x: clientX, y: clientY });
+    if (!isTap) onMove(before, pointsOnMap(fingers));
+  });
+
+  function pointsOnMap(fingers: Map<number, Point>): Point[] {
+    const { left = 0, top = 0 } = mapRef.current?.getBoundingClientRect() ?? {};
+    return [...fingers.values()].map(({ x, y }) => ({ x: x - left, y: y - top }));
+  }
+
+  // It can move and be lifted outside of the map.
   useEffect(() => {
     const fingers = fingersRef.current;
     const lift = ({ pointerId }: globalThis.PointerEvent) => {
       startRef.current = undefined;
       if (fingers.delete(pointerId) && fingers.size === 0) setIsHeld(false);
     };
-    // The browser's own menu takes a press over, and tells of no end.
-    const liftAll = () => {
-      if (fingers.size === 0) return;
+    // The browser's own menu takes a press over, and tells of no end. A touch goes on where there is
+    // no menu for it, and else it is cancelled.
+    const liftAll = (event: MouseEvent) => {
+      if (fingers.size === 0 || ('pointerType' in event && event.pointerType === 'touch')) return;
       fingers.clear();
       setIsHeld(false);
     };
+    window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', lift);
     window.addEventListener('pointercancel', lift);
     window.addEventListener('contextmenu', liftAll);
     return () => {
+      window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', lift);
       window.removeEventListener('pointercancel', lift);
       window.removeEventListener('contextmenu', liftAll);
@@ -353,36 +584,75 @@ function usePress(mapRef: RefObject<HTMLElement | null>, onTap: (point: Point) =
   }, []);
 
   function onPointerDown({ pointerId, isPrimary, button, clientX, clientY }: PointerEvent) {
-    startRef.current = isPrimary && button === 0 ? { x: clientX, y: clientY } : undefined;
+    const point = { x: clientX, y: clientY };
+    startRef.current = isPrimary && button === 0 ? point : undefined;
     if (button !== 0) return;
     // The first finger of a new press: whatever was missed of the one before is over.
     if (isPrimary) fingersRef.current.clear();
-    fingersRef.current.add(pointerId);
+    fingersRef.current.set(pointerId, point);
     setIsHeld(true);
   }
 
-  function onPointerMove({ clientX, clientY }: PointerEvent) {
+  function onPointerUp({ clientX, clientY }: PointerEvent) {
     const start = startRef.current;
-    if (!start) return;
-    if (Math.hypot(clientX - start.x, clientY - start.y) >= LEAST_MOVE)
-      startRef.current = undefined;
-  }
-
-  function onPointerUp(event: PointerEvent) {
-    onPointerMove(event);
     const map = mapRef.current;
-    if (!startRef.current || !map) return;
     startRef.current = undefined;
+    if (!start || !map) return;
+    if (Math.hypot(clientX - start.x, clientY - start.y) >= LEAST_MOVE) return;
     const { left, top } = map.getBoundingClientRect();
-    onTap({ x: event.clientX - left, y: event.clientY - top });
+    onTap({ x: clientX - left, y: clientY - top });
   }
 
-  return { isHeld, onPointerDown, onPointerMove, onPointerUp };
+  return { isHeld, onPointerDown, onPointerUp };
+}
+
+/** Tells where the wheel is turned over the map, and by how much it zooms. */
+function useWheel(
+  mapRef: RefObject<HTMLElement | null>,
+  isOn: boolean,
+  onZoom: (point: Point, factor: number) => void,
+) {
+  const turn = useEffectEvent((event: WheelEvent) => {
+    // With one of these the browser zooms the page.
+    if (!isOn || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const { left = 0, top = 0 } = mapRef.current?.getBoundingClientRect() ?? {};
+    const point = { x: event.clientX - left, y: event.clientY - top };
+    onZoom(point, 2 ** (-event.deltaY / WHEEL_TO_DOUBLE));
+  });
+  useEffect(() => {
+    const map = mapRef.current;
+    // React listens in a way that cannot keep the page from scrolling.
+    map?.addEventListener('wheel', turn, { passive: false });
+    return () => map?.removeEventListener('wheel', turn);
+  }, [mapRef]);
+}
+
+function onViewportResize(listener: () => void) {
+  window.visualViewport?.addEventListener('resize', listener);
+  return () => window.visualViewport?.removeEventListener('resize', listener);
+}
+
+/** With the fingers, which then move the page. A browser can give a scale a little beside 1. */
+function isPageZoomedNow(): boolean {
+  return Math.round((window.visualViewport?.scale ?? 1) * 100) !== 100;
+}
+
+/** How many the canvas has for one of the page, which are others on another screen. */
+function useDevicePixels(): number {
+  const [ratio, setRatio] = useState(window.devicePixelRatio);
+  useEffect(() => {
+    const sameRatio = window.matchMedia(`(resolution: ${ratio}dppx)`);
+    const read = () => setRatio(window.devicePixelRatio);
+    sameRatio.addEventListener('change', read);
+    return () => sameRatio.removeEventListener('change', read);
+  }, [ratio]);
+  return Math.min(ratio, MOST_DEVICE_PIXELS);
 }
 
 /** The size of the map and of its text, for as long as it stands on the page. */
-function useRoom(mapRef: RefObject<HTMLElement | null>): { view?: MapView; fonts?: Fonts } {
-  const [view, setView] = useState<MapView>();
+function useRoom(mapRef: RefObject<HTMLElement | null>): { size?: Size; fonts?: Fonts } {
+  const [size, setSize] = useState<Size>();
   const [fonts, setFonts] = useState<Fonts>();
   useLayoutEffect(() => {
     const map = mapRef.current;
@@ -393,9 +663,8 @@ function useRoom(mapRef: RefObject<HTMLElement | null>): { view?: MapView; fonts
       if (width === 0 || height === 0) return;
       const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
       const family = getComputedStyle(map).fontFamily;
-      setView((before) => {
-        if (before?.width === width && before.height === height) return before;
-        return { width, height, zoom: 1, middle: { x: 0, y: 0 } };
+      setSize((before) => {
+        return before?.width === width && before.height === height ? before : { width, height };
       });
       setFonts((before) => {
         return before?.rem === rem && before.family === family ? before : { rem, family };
@@ -407,7 +676,7 @@ function useRoom(mapRef: RefObject<HTMLElement | null>): { view?: MapView; fonts
     sizes.observe(map);
     return () => sizes.disconnect();
   }, [mapRef]);
-  return { view, fonts };
+  return { size, fonts };
 }
 
 /** Read once, and again when the owner turns forced colours on or off. */

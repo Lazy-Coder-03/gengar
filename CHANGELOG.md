@@ -4,6 +4,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- Move and zoom the memory map with your fingers, a mouse or the buttons under it. Whole map brings all of it back and lets the chosen memory go (#487).
 - Export as md, on the memories page, saves all your memories as one zip of Markdown files, one for each topic, with the replaced ones if you want them (#485).
 
 ## 0.4.0 (2026-12-31)

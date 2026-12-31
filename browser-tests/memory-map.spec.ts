@@ -130,6 +130,12 @@ for (const { width, height, textSize } of [
       expect(await button.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
     }
 
+    for (const button of await page.locator('.map-zoom-row > button').all()) {
+      const box = await button.boundingBox();
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+      expect((box?.x ?? width) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
+    }
+
     // The strip is as high at rest, with a short text and with a long one.
     const strip = page.getByRole('group', { name: 'Chosen memory' });
     const stripHeight = (await strip.boundingBox())?.height;
@@ -279,4 +285,166 @@ test('among 500 memories each one can be chosen, and a tap opens none', async ({
     return texts;
   });
   expect(new Set(reached)).toEqual(new Set(memories.map((memory) => memory.text)));
+});
+
+test('a pinch on the bar zooms the page, and one on the map the map', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'Needs touch');
+  await openMap(page, 2000);
+  const devtools = await page.context().newCDPSession(page);
+  const scale = () => page.evaluate(() => window.visualViewport?.scale);
+  /** Two fingers beside each other, whose distance goes from one number of pixels to the other. */
+  const pinch = async (x: number, y: number, from: number, to: number) => {
+    const touch = (type: 'touchStart' | 'touchMove', apart: number) =>
+      devtools.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: [-1, 1].map((side, id) => ({ x: x + (side * apart) / 2, y, id })),
+      });
+    await touch('touchStart', from);
+    for (const share of [0.2, 0.4, 0.6, 0.8, 1]) {
+      await touch('touchMove', from + (to - from) * share);
+      await nextDrawnFrame(page);
+    }
+    await devtools.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const map = page.locator('.memory-map');
+  const box = await map.boundingBox();
+  if (!box) throw new Error('No map');
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const zoomOut = page.getByRole('button', { name: 'Zoom out' });
+
+  await pinch(middle.x, middle.y, 80, 240);
+  await expect(zoomOut).toHaveAttribute('aria-disabled', 'false');
+  expect(await scale()).toBe(1);
+  await page.getByRole('button', { name: 'Whole map' }).click();
+  await nextDrawnFrame(page);
+  const whole = await map.screenshot();
+
+  await pinch(200, 26, 80, 240);
+  await expect.poll(scale).toBeGreaterThan(1.5);
+  await expect(zoomOut).toHaveAttribute('aria-disabled', 'true');
+  await expect(map).toHaveCSS('touch-action', 'auto');
+  // Two fingers on the map lead out again, and leave it as it was.
+  await pinch(middle.x, middle.y, 300, 40);
+  await expect.poll(scale).toBe(1);
+  await expect(map).toHaveCSS('touch-action', 'none');
+  await nextDrawnFrame(page);
+  expect((await map.screenshot()).equals(whole)).toBe(true);
+});
+
+test('at 16 times each dot of a crowd is alone or one of those here', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'The map of a phone');
+  test.setTimeout(90_000);
+  const memories = memoryRows(2000).map((memory, index) =>
+    index < 30
+      ? { ...memory, text: `Crowd ${index}`, topics: ['Crowd'], strength: 1, isPinned: false }
+      : { ...memory, strength: memory.strength * 0.9 },
+  );
+  await page.route('**/api/memories', (route) =>
+    route.fulfill({ json: { memories, count: 2000 } }),
+  );
+  await page.goto('/memories/map');
+  await expect(page.locator('.memory-map-name').first()).toBeVisible();
+  await stillPage(page);
+  const box = await page.locator('.memory-map').boundingBox();
+  if (!box) throw new Error('No map');
+  const view = { width: box.width, height: box.height, zoom: 1, middle: { x: 0, y: 0 } };
+  const topic = topicDirections(memories).get('crowd');
+  const text = page.locator('.map-strip-memory');
+  const press = (name: string, times: number) =>
+    page.getByRole('button', { name, exact: true }).evaluate(async (button, count) => {
+      for (let time = 0; time < count; time += 1) {
+        (button as HTMLElement).click();
+        // The page draws it after the click.
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    }, times);
+
+  for (const [index, memory] of memories.slice(0, 30).entries()) {
+    await press('Whole map', 1);
+    await press('Next', index + 1);
+    await expect(text).toHaveText(memory.text);
+    // Around the chosen dot, which so stays where it is.
+    await press('Zoom in', 4);
+    const { x, y } = toScreen(
+      placeOf(memory, topic?.direction ?? 0, topic?.memoryCount ?? 0),
+      view,
+    );
+    await page.touchscreen.tap(box.x + x, box.y + y);
+    const facts = (await page.locator('.map-strip-facts').textContent()) ?? '';
+    const hereCount = Number(facts.match(/1 of (\d+) here$/)?.[1] ?? 1);
+    if (hereCount === 1) expect(facts).toMatch(new RegExp(`\\D${index + 1} of 2000$`));
+    // At equal distances another one can come first.
+    for (let step = 1; step < hereCount; step += 1) {
+      if ((await text.textContent()) === memory.text) break;
+      await press('Next', 1);
+    }
+    await expect(text).toHaveText(memory.text);
+  }
+});
+
+for (const { width, height, textSize } of [
+  { width: 844, height: 390, textSize: 100 },
+  { width: 320, height: 640, textSize: 200 },
+]) {
+  test(`a tap shows what it chose: ${width} x ${height}, ${textSize} %`, async ({ page }) => {
+    test.skip(test.info().project.name !== 'phone', 'The map of a phone');
+    await page.setViewportSize({ width, height });
+    await setTextSize(page, textSize);
+    await openMap(page, 50);
+    const box = await page.locator('.memory-map-name').first().boundingBox();
+    if (!box) throw new Error('No name');
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.locator('.map-strip-facts')).toBeInViewport({ ratio: 1 });
+    if (textSize === 100) {
+      await expect(page.getByRole('link', { name: /^Open/ })).toBeInViewport({ ratio: 1 });
+    }
+    // Each stop comes to stand over the strip.
+    const strip = page.locator('.map-strip');
+    for (const name of await page.locator('.memory-map-name, .map-zoom-row > button').all()) {
+      await name.focus();
+      const [stop, under] = [await name.boundingBox(), await strip.boundingBox()];
+      expect((stop?.y ?? height) + (stop?.height ?? 0)).toBeLessThanOrEqual(under?.y ?? 0);
+    }
+  });
+}
+
+test('Next shows its dot over the strip on a phone held sideways', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'The map of a phone');
+  await page.setViewportSize({ width: 844, height: 390 });
+  // Notes the ring of the chosen dot, the only circle with a line of 2 px.
+  await page.addInitScript(() => {
+    const { arc, stroke } = CanvasRenderingContext2D.prototype;
+    let last = { y: 0, radius: 0 };
+    CanvasRenderingContext2D.prototype.arc = function note(...circle) {
+      last = { y: circle[1], radius: circle[2] };
+      arc.apply(this, circle);
+    };
+    CanvasRenderingContext2D.prototype.stroke = function note() {
+      if (this.lineWidth === 2) Object.assign(window, { ring: last });
+      Reflect.apply(stroke, this, []);
+    };
+  });
+  await openMap(page, 50);
+  const hidden = await page.evaluate(async () => {
+    const press = async (word: string) => {
+      const buttons = Array.from(document.querySelectorAll('button'));
+      buttons.find(({ textContent }) => textContent === word)?.click();
+      // The page draws it after the click.
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+    const topOf = (part: string) => document.querySelector(part)?.getBoundingClientRect().top ?? 0;
+    const strip = topOf('.map-strip') - topOf('.memory-map');
+    const found: string[] = [];
+    for (const zoom of [1, 2, 4]) {
+      for (let step = 1; step <= 50; step += 1) {
+        await press('Next');
+        const { y, radius } = (window as unknown as { ring: { y: number; radius: number } }).ring;
+        if (y - radius - 1 < 0 || y + radius + 1 > strip)
+          found.push(`${zoom} times, ${step}: ${y}`);
+      }
+      await press('Zoom in');
+    }
+    return found;
+  });
+  expect(hidden).toEqual([]);
 });
