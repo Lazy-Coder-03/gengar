@@ -763,16 +763,22 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     let newer: NewerMemory | undefined;
     if (outcome.kind === 'corrected') newer = { ...named, id: outcome.newId, text };
     if (outcome.kind === 'changed') newer = outcome.current;
-    // Its page was opened anew, with a field that waits for this answer and tells of a failure itself.
-    const isInField = visits.openMemory?.waitsForCorrection(shown.placeId) === true;
+    // A field that was opened anew waits for this answer, and tells of a failure itself. It can be
+    // the one of a memory that this one has joined, where the new version is not the one to show.
+    const waitingPlace = visits.openMemory?.placeWaitingFor(correction);
+    const isAtItsPlace = waitingPlace === shown.placeId;
+    const isInField = isAtItsPlace || (waitingPlace !== undefined && outcome.kind !== 'corrected');
     const isElsewhere = isLeft && !isInField;
     if (isElsewhere) {
       const memoryIds = [...ids, shown.placeId, ...(newer ? [newer.id] : [])];
       tellOfCorrection(outcome.kind, newer?.text ?? named.text, memoryIds);
     }
-    // The memory can have been opened by its new version meanwhile, and another text typed.
-    const isKept = keptTexts.get(shown.placeId)?.text === text;
-    if (outcome.kind === 'corrected' && isKept) keptTexts.delete(shown.placeId);
+    // Its place can be another one by now, and another text can have been typed at the old one.
+    if (outcome.kind === 'corrected') {
+      for (const [place, { underWay }] of keptTexts) {
+        if (underWay?.correction === correction) keptTexts.delete(place);
+      }
+    }
     if (newer) noteReplaced(visits, ids, newer);
     if (outcome.kind === 'deleted') {
       noteRowDeleted(visits, named.id, showedRing);
@@ -1307,7 +1313,7 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
         <>
           {' '}
           <span className="all-memories-named">
-            <MemoryText text={wordsInSight.ofText} isQuoted />.
+            <MemoryText text={wordsInSight.ofText} isQuoted />
           </span>
         </>
       )}

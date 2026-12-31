@@ -4,6 +4,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- When a correction could not be saved after a chat joined that memory into another one, you are told once, in the field that holds your text, and no longer a second time over the list (#488).
 - When a pin finds that another device deleted the memory, its dot stays off the memory map, also when the map cannot load anew (#480).
 - When the connection fails while you save a correction, and another device or a chat changed the same memory meanwhile, the page no longer says Corrected. It shows what the memory says now and keeps what you typed (#481).
 

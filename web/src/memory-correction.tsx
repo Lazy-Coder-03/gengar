@@ -31,7 +31,7 @@ export type KeptText = {
   text: string;
   versionId: string; // the version on show when it was typed
   newerId?: string; // the one that took its place, as far as the page knows
-  underWay?: Promise<CorrectionProblem | undefined>; // until the answer to its correction
+  underWay?: { correction: Correction; problem: Promise<CorrectionProblem | undefined> }; // until its answer
 };
 
 /**
@@ -166,7 +166,7 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
     text: memory.text,
     isPinned: memory.isPinned,
   });
-  const [underWay] = useState(keptText?.underWay); // sent at an earlier look
+  const [underWay] = useState(keptText?.underWay?.problem); // sent at an earlier look
   const [isSaving, setIsSaving] = useState(underWay !== undefined);
   const isOverNewer = keptText !== undefined && keptText.versionId !== memory.id;
   const [problem, setProblem] = useState<CorrectionProblem | undefined>(
