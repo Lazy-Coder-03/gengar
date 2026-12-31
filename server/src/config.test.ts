@@ -11,6 +11,7 @@ import {
   lastBackupPathFrom,
   meaningSocketFrom,
   portFrom,
+  pushModeFrom,
   replyPauseMillisecondsFrom,
   replyStepsFrom,
 } from './config.ts';
@@ -168,6 +169,54 @@ test.each([
 ] as const)('GENGAR_DEV_REPLY_STEPS "%s" is refused in %s mode', (value, mode) => {
   expect(() => replyStepsFrom(value, mode)).toThrow('GENGAR_DEV_REPLY_STEPS');
 });
+
+test('without GENGAR_DEV_PUSH_SERVICE development mode has no push service', () => {
+  expect(pushModeFrom(undefined, 'development')).toStrictEqual({
+    name: 'development',
+    pushService: undefined,
+  });
+  expect(pushModeFrom(undefined, 'access')).toStrictEqual({ name: 'access' });
+});
+
+test.each(['http://127.0.0.1:4999', 'http://127.0.0.1:65535'])(
+  'the push service %s is used in development mode',
+  (value) => {
+    expect(pushModeFrom(value, 'development')).toStrictEqual({
+      name: 'development',
+      pushService: value,
+    });
+  },
+);
+
+test.each([
+  '',
+  'http://127.0.0.1',
+  'http://127.0.0.1:0',
+  'http://127.0.0.1:80',
+  'http://127.0.0.1:04999',
+  'http://127.0.0.1:65536',
+  'http://127.0.0.1:4999/',
+  'http://127.0.0.1:4999/path',
+  'http://name@127.0.0.1:4999',
+  'https://127.0.0.1:4999',
+  'http://localhost:4999',
+  'http://192.0.2.1:4999',
+  'http://127.0.0.1.example:4999',
+  'https://fcm.googleapis.com',
+])('push service "%s" is refused', (value) => {
+  expect(() => pushModeFrom(value, 'development')).toThrow(
+    `GENGAR_DEV_PUSH_SERVICE must be http://127.0.0.1:<port> or not set, got "${value}"`,
+  );
+});
+
+test.each(['http://127.0.0.1:4999', ''])(
+  'push service "%s" is refused outside development mode',
+  (value) => {
+    expect(() => pushModeFrom(value, 'access')).toThrow(
+      'GENGAR_DEV_PUSH_SERVICE cannot be used outside development mode',
+    );
+  },
+);
 
 /** Starts the server outside development mode. Without a database URL each start ends by itself. */
 function startServer(settings: Record<string, string>) {

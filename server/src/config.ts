@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path';
 import type { CreditSettings } from './credit.ts';
 import type { LoginSettings } from './login-settings.ts';
+import type { PushMode } from './push-endpoint.ts';
 
 const DEFAULT_PORT = 4310;
 const DEFAULT_CREDIT_USD = '200';
@@ -114,4 +115,30 @@ export function replyStepsFrom(
     throw new Error(`GENGAR_DEV_REPLY_STEPS must be 1 or not set, got "${value}"`);
   }
   return true;
+}
+
+/**
+ * Which push services get the notifications. In development mode only a stand-in on this machine
+ * does, so no test and no trial can reach a real device.
+ */
+export function pushModeFrom(
+  value: string | undefined,
+  loginMode: LoginSettings['mode'],
+): PushMode {
+  if (loginMode !== 'development') {
+    if (value === undefined) return { name: 'access' };
+    throw new Error('GENGAR_DEV_PUSH_SERVICE cannot be used outside development mode');
+  }
+  if (value !== undefined && !isPortOfThisMachine(value)) {
+    throw new Error(
+      `GENGAR_DEV_PUSH_SERVICE must be http://127.0.0.1:<port> or not set, got "${value}"`,
+    );
+  }
+  return { name: 'development', pushService: value };
+}
+
+function isPortOfThisMachine(value: string): boolean {
+  if (!/^http:\/\/127\.0\.0\.1:[1-9]/.test(value) || !URL.canParse(value)) return false;
+  // An origin has nothing behind its port, and leaves out port 80, which then no endpoint matches.
+  return new URL(value).origin === value;
 }
