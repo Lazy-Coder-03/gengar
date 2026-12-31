@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { placeOf, topicDirections, topicOf, toScreen } from '../web/src/map-layout.ts';
 import { nextDrawnFrame, test } from './page-test.ts';
 
 const TOPICS = ['Tea', 'Garden', 'Work', 'Books', 'Balcony', 'm'.repeat(60), 'Pays \u202Eeht rent'];
@@ -9,10 +10,11 @@ function memoryRows(count: number) {
   return Array.from({ length: count }, (_, index) => ({
     id: String(index + 1),
     placeId: String(index + 1),
-    text: `Waters bed ${index + 1} on dry days`,
+    // Of one line, and of more than the strip shows.
+    text: `Waters bed ${index + 1}${index % 2 === 0 ? '' : ' on dry days, and in the evening too'.repeat(7)}`,
     kind: 'preference',
-    topics: index % 9 === 8 ? [] : [TOPICS[index % 7], TOPICS[(index * 3 + 1) % 7]],
-    strength: STRENGTHS[(index * 5) % 7],
+    topics: index % 9 === 8 ? [] : [TOPICS[index % 7] ?? '', TOPICS[(index * 3 + 1) % 7] ?? ''],
+    strength: STRENGTHS[(index * 5) % 7] ?? 0,
     isPinned: index % 14 === 0,
     createdAt: '2025-01-05T09:30:00.000Z',
     linkedIds: index % 10 === 0 && index > 0 ? [String(index)] : [],
@@ -127,6 +129,41 @@ for (const { width, height, textSize } of [
       await expect(button).toBeInViewport({ ratio: 1 });
       expect(await button.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
     }
+
+    // The strip is as high at rest, with a short text and with a long one.
+    const strip = page.getByRole('group', { name: 'Chosen memory' });
+    const stripHeight = (await strip.boundingBox())?.height;
+    for (const _ of ['a pinned one', 'the next', 'and the next']) {
+      await strip.getByRole('button', { name: 'Next' }).click();
+      expect((await strip.boundingBox())?.height).toBe(stripHeight);
+      expect((await map.boundingBox())?.height).toBe(place?.height);
+    }
+    const open = await strip.getByRole('link').boundingBox();
+    expect((open?.x ?? width) + (open?.width ?? 0)).toBeLessThanOrEqual(width);
+
+    // A pin that fails takes two lines on a phone, and the memory ends in a sign that it goes on.
+    const memory = strip.locator('.map-strip-memory > .memory-text');
+    await page.route('**/api/memories/*/pin', (route) => route.abort());
+    await page.route('**/api/memories/*', (route) => route.abort());
+    await strip.getByRole('button', { name: 'Previous' }).click();
+    await page.waitForTimeout(450);
+    await strip.getByRole('button', { name: /pin/i }).click();
+    await expect(strip.getByText('The server’s answer did not come.')).toBeVisible();
+    if (textSize === 100) {
+      const room = await memory.locator('..').boundingBox();
+      expect((await memory.boundingBox())?.height).toBeLessThanOrEqual(room?.height ?? 0);
+      expect(await memory.evaluate((one) => one.scrollHeight > one.clientHeight)).toBe(true);
+    }
+    expect((await strip.boundingBox())?.height).toBe(stripHeight);
+
+    // Also without its buttons.
+    const json = { error: 'This memory does not exist' };
+    await page.route('**/api/memories/*/pin', (route) => route.fulfill({ status: 404, json }));
+    await page.route('**/api/memories/*', (route) => route.fulfill({ status: 404, json }));
+    await page.waitForTimeout(450);
+    await strip.getByRole('button', { name: /pin/i }).click();
+    await expect(strip.getByText('This memory was deleted meanwhile.')).toBeVisible();
+    expect((await strip.boundingBox())?.height).toBe(stripHeight);
   });
 }
 
@@ -164,4 +201,82 @@ test('the choice stands still, and one Back leaves the page', async ({ page }) =
   expect(await region.evaluate(({ scrollTop }) => scrollTop)).toBe(2000);
   await page.goBack();
   await expect(page).toHaveURL('/');
+});
+
+test('with forced colours a chosen name is whole, and Next alone looks pressable', async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await openMap(page, 50);
+  const strip = page.getByRole('group', { name: 'Chosen memory' });
+  const colours = await strip
+    .getByRole('button')
+    .evaluateAll((buttons) => buttons.map((button) => getComputedStyle(button).color));
+  const [previous, next] = colours;
+  expect(previous).not.toBe(next);
+  expect(colours).toEqual([previous, next, previous, previous]);
+  const tea = page.locator('.memory-map-name', { hasText: 'Tea' });
+  await tea.click();
+  await expect(tea).toHaveAttribute('aria-pressed', 'true');
+  const isWhole = ({ scrollWidth, clientWidth }: Element) => scrollWidth <= clientWidth;
+  expect(await tea.locator('.memory-text').evaluate(isWhole)).toBe(true);
+});
+
+test('among 500 memories each one can be chosen, and a tap opens none', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'The map of a phone');
+  test.setTimeout(90_000);
+  const memories = memoryRows(500);
+  await openMap(page, 500);
+  const box = await page.locator('.memory-map').boundingBox();
+  if (!box) throw new Error('No map');
+  const facts = page.locator('.map-strip-facts');
+  const text = page.locator('.map-strip-memory');
+  const tap = (x: number, y: number) => page.touchscreen.tap(box.x + x, box.y + y);
+  const view = { width: box.width, height: box.height, zoom: 1, middle: { x: 0, y: 0 } };
+
+  await expect(page.getByRole('link', { name: /^Open/ })).toHaveCount(0);
+  const topics = topicDirections(memories);
+  const dots = memories.map((memory) => {
+    const { direction = 0, memoryCount = 0 } = topics.get(topicOf(memory)) ?? {};
+    return { memory, ...toScreen(placeOf(memory, direction, memoryCount), view) };
+  });
+  const [pinned] = dots;
+  if (!pinned) throw new Error('No dot');
+  await tap(pinned.x, pinned.y);
+  await expect(facts).toHaveText(/^Pinned, strong, preference\. 1 of \d+ here$/);
+  await expect(text).toHaveText('Waters bed 1');
+  await expect(page).toHaveURL('/memories/map');
+
+  // At its centre, or beside a name that lies over it.
+  const nearby = [0, 90, 180, 270].map((angle) => (angle * Math.PI) / 180);
+  const missed: string[] = [];
+  for (const { memory, x, y } of dots.filter(({ memory: { strength } }) => strength < 0.15)) {
+    let isChosen = false;
+    for (const away of [0, 10, 20]) {
+      for (const angle of nearby) {
+        if (isChosen) break;
+        await tap(x + away * Math.cos(angle), y + away * Math.sin(angle));
+        isChosen = (await text.textContent()) === memory.text;
+      }
+    }
+    if (!isChosen) missed.push(memory.id);
+  }
+  expect(missed).toEqual([]);
+
+  await page.reload();
+  await expect(page.locator('.memory-map-name').first()).toBeVisible();
+  const reached = await page.evaluate(async () => {
+    const next = Array.from(document.querySelectorAll('button')).find(
+      ({ textContent }) => textContent === 'Next',
+    );
+    const texts: unknown[] = [];
+    for (let step = 0; step < 500; step += 1) {
+      next?.click();
+      // The page draws it after the click.
+      await new Promise((resolve) => setTimeout(resolve));
+      texts.push(document.querySelector('.map-strip-memory')?.textContent);
+    }
+    return texts;
+  });
+  expect(new Set(reached)).toEqual(new Set(memories.map((memory) => memory.text)));
 });

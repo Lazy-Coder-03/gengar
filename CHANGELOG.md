@@ -16,6 +16,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - Memories open as a map: you in the middle, each memory a dot that is closer, larger and brighter the stronger it is, with your topics around. Map and List switch between the two. A phone opens with the list from 51 memories on (#466).
 - When the login ends over a correction you typed, the page says that logging in there drops it and how to keep it. The notice goes once the login is back (#467).
 - Characters that show nothing, in the name of a file or in a step, are now seen as codes such as [U+200B] (#455).
+- Tap a dot on the memory map to see which memory it is. A strip under the map shows it, with Previous, Next, Pin and Open (#474).
 
 ## 0.3.0 (2026-12-30)
 
