@@ -46,6 +46,7 @@
   border-radius: var(--radius-4);
   background: var(--color-page);
   color: var(--color-text);
+  cursor: pointer;
   font: var(--font-small);
 }
 

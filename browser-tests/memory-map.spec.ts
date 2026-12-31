@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { placeOf, topicDirections, topicOf, toScreen } from '../web/src/map-layout.ts';
 import { nextDrawnFrame, test } from './page-test.ts';
 
@@ -429,6 +429,56 @@ for (const { width, height, textSize } of [
     }
   });
 }
+
+for (const { width, height, textSize, isBeside } of [
+  { width: 844, height: 390, textSize: 100, isBeside: true },
+  { width: 640, height: 360, textSize: 100, isBeside: true },
+  { width: 844, height: 440, textSize: 110, isBeside: true },
+  { width: 844, height: 440, textSize: 120, isBeside: false },
+  { width: 640, height: 507, textSize: 150, isBeside: false },
+]) {
+  test(`the zoom buttons cover nothing: ${width} x ${height}, ${textSize} %`, async ({ page }) => {
+    test.skip(test.info().project.name !== 'phone', 'The map of a phone');
+    await page.setViewportSize({ width, height });
+    await setTextSize(page, textSize);
+    await openMap(page, 50);
+    const zoomIn = page.getByRole('button', { name: 'Zoom in' });
+    const strip = page.locator('.map-strip');
+    const topOf = async (part: Locator) => (await part.boundingBox())?.y ?? 0;
+    expect((await topOf(zoomIn)) + 44 <= (await topOf(strip))).toBe(isBeside);
+    const overlaps = await page.locator('.memories-page').evaluate((region) => {
+      const buttons = region.querySelectorAll('.all-memories-row button, .map-zoom-row button');
+      const map = region.querySelector('.memory-map');
+      const boxes = [...buttons, ...(map ? [map] : [])].map((one) => one.getBoundingClientRect());
+      return boxes.flatMap((one, index) =>
+        boxes.slice(index + 1).filter((other) => {
+          const isAcross = one.left < other.right && other.left < one.right;
+          return isAcross && one.top < other.bottom && other.top < one.bottom;
+        }),
+      ).length;
+    });
+    expect(overlaps).toBe(0);
+    if (!isBeside) return;
+    await zoomIn.tap();
+    await expect(page.getByRole('button', { name: 'Zoom out' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    );
+  });
+}
+
+test('Tab goes once through the names and on to the buttons', async ({ page }) => {
+  await openMap(page, 50);
+  const names = page.locator('.memory-map-name');
+  const labels = await names.evaluateAll((all) => all.map((name) => name.ariaLabel));
+  expect(labels.length).toBeGreaterThan(3);
+  await names.first().focus();
+  for (const label of labels) {
+    await expect(page.locator(':focus')).toHaveAccessibleName(label ?? '');
+    await page.keyboard.press('Tab');
+  }
+  await expect(page.getByRole('button', { name: 'Zoom in' })).toBeFocused();
+});
 
 test('Next shows its dot over the strip on a phone held sideways', async ({ page }) => {
   test.skip(test.info().project.name !== 'phone', 'The map of a phone');

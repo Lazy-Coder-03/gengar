@@ -27,9 +27,11 @@ import { factsOf, MapStrip } from './map-strip.tsx';
 import { type ShownTopic, type Size, shownTopics, topicLinks } from './map-topics.ts';
 import {
   broughtIntoView,
+  type Covered,
   followedBy,
   isRingInView,
   isWholeMap,
+  NOT_COVERED,
   type ViewPlace,
   WHOLE_MAP,
   zoomedAround,
@@ -53,6 +55,9 @@ const ROOM_IN_NAME = 4; // on each side of its text, as in the stylesheet
 // The word You is then as wide as its disc has room for.
 const LARGEST_YOU_FONT_PX = 20;
 
+// In pixels. With larger text the zoom buttons have no room beside Map, List and Export as md.
+const LARGEST_REM_BESIDE_VIEWS = 17.6;
+
 // In pixels. A finger that moves this far is no tap.
 const LEAST_MOVE = 8;
 // About two notches of a wheel.
@@ -71,6 +76,9 @@ type DrawnMemory = Pick<
 
 type Fonts = { rem: number; family: string };
 type Picture = { view: MapView; dots: MapDot[]; names: ShownTopic[] };
+
+/** The name of a topic that has the focus, and whether the owner came to it by the keyboard. */
+type FocusedName = { key: string; isByKeyboard: boolean };
 
 type Chosen = {
   choice: Choice;
@@ -134,17 +142,7 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
     onPlace: props.onPlace,
   });
   const sizeOf = useMemo(() => fonts && nameSizes(fonts), [fonts]);
-  // Apart from the dots, since the names stand still while a dot glides.
-  const names = useMemo(() => {
-    if (!view || !fonts || !sizeOf) return undefined;
-    const { topics, links } = layout;
-    return shownTopics({ topics, links, view, rem: fonts.rem, sizeOf });
-  }, [layout, view, fonts, sizeOf]);
-  const picture = useMemo(() => {
-    return view && names && { view, dots: dotsInView(standing, view), names };
-  }, [view, names, standing]);
-
-  const dots = picture?.dots ?? [];
+  const dots = useMemo(() => (view ? dotsInView(standing, view) : []), [view, standing]);
   const { choice, chosenId, shownRow, ...choosing } = useChoice({
     memories,
     layout,
@@ -153,7 +151,46 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
     firstChoice: props.firstChoice,
     onChoose: props.onChoose,
   });
-  useLeftPins(pinning, shownRow);
+  const leftPinWords = useLeftPins(pinning, shownRow, choosing.hasChoice);
+
+  const chosenDot = chosenId === undefined ? undefined : placedOf(layout.placed, chosenId);
+  const [focused, setFocused] = useState<FocusedName>();
+  // Apart from the dots, since the names stand still while a dot glides.
+  const names = useMemo(() => {
+    if (!view || !fonts || !sizeOf) return undefined;
+    const { topics, links } = layout;
+    const chosen = chosenDot && toScreen(chosenDot.place, view);
+    return shownTopics({
+      topics,
+      links,
+      view,
+      rem: fonts.rem,
+      sizeOf,
+      chosen,
+      focusedKey: focused?.key,
+      // A finger leaves the focus on a name that it then moves out of view.
+      staysAtEdge: focused?.isByKeyboard,
+    });
+  }, [layout, view, fonts, sizeOf, chosenDot, focused]);
+  // The browser tells of no blur when the button itself goes.
+  useLayoutEffect(() => {
+    const isThere = !focused || !names || names.some(({ key }) => key === focused.key);
+    if (!isThere) setFocused(undefined);
+  }, [focused, names]);
+  const picture = useMemo(() => view && names && { view, dots, names }, [view, names, dots]);
+  const pin = shownRow && pins.entryOf(shownRow.id);
+  const chosenInView = chosenDot && view && { dot: chosenDot, view, pin };
+  useKeptInView(chosenInView, isHeld, (before, now) => {
+    const { width, height } = now.view;
+    const isResized = before.view.width !== width || before.view.height !== height;
+    // A change from elsewhere moves nothing but its dot.
+    if (!isResized && !(isOwnPin(before, now) && isElsewhere(before.dot, now.dot))) return;
+    const covered = coveredPart(mapRef.current);
+    // What was covered in the other size is not known any more.
+    const coveredBefore = isResized ? NOT_COVERED : covered;
+    if (!isRingInView(before.view, toScreen(before.dot.place, before.view), coveredBefore)) return;
+    moveAtOnce((from) => broughtIntoView(from, toScreen(now.dot.place, from), covered));
+  });
 
   function tap(point: Point) {
     const wanted = chosenBy(point, dots, picture?.names ?? []);
@@ -164,7 +201,7 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
 
   function show(id: string | undefined) {
     const dot = dots.find((one) => one.id === id);
-    if (dot) moveAtOnce((from) => broughtIntoView(from, dot, coveredFoot(mapRef.current)));
+    if (dot) moveAtOnce((from) => broughtIntoView(from, dot, coveredPart(mapRef.current)));
   }
 
   function goOn(step: (from: Choice) => Choice | undefined) {
@@ -176,7 +213,7 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
       const middle = { x: from.width / 2, y: from.height / 2 };
       const chosenDot = dots.find(({ id }) => id === chosenId);
       // One that was moved out of view would take along what the owner looks at.
-      const covered = coveredFoot(mapRef.current);
+      const covered = coveredPart(mapRef.current);
       const isSeen = chosenDot && isRingInView(from, chosenDot, covered);
       return zoomedAround(from, isSeen ? chosenDot : middle, factor);
     });
@@ -220,6 +257,8 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
             topic={name}
             isChosen={choice?.from === 'topic' && choice.topic.key === name.key}
             onChoose={() => tap(name)}
+            onFocus={(isByKeyboard) => setFocused({ key: name.key, isByKeyboard })}
+            onBlur={() => setFocused(undefined)}
           />
         ))}
       </div>
@@ -227,6 +266,7 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
         zoom={view?.zoom ?? WHOLE_MAP.zoom}
         isWhole={!choosing.hasChoice && (!view || isWholeMap(view))}
         isLoading={isLoading}
+        isTextLarge={fonts !== undefined && fonts.rem > LARGEST_REM_BESIDE_VIEWS}
         onZoom={zoomBy}
         onWhole={showWhole}
       />
@@ -234,6 +274,7 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
         shown={shownRow && { memory: shownRow, choice }}
         isLoading={isLoading}
         cutSentence={props.cutSentence}
+        leftPinWords={leftPinWords}
         pinning={pinning}
         onPrevious={() => goOn(previousChoice)}
         onNext={() => goOn((from) => nextChoice(from, dots))}
@@ -243,20 +284,74 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
   );
 });
 
-/** How much of the foot of the map the strip lies over, where the page scrolls. */
-function coveredFoot(map: HTMLElement | null): number {
+/**
+ * Where the page scrolls, its edge or a notice that stays there covers the head of the map, and the
+ * strip lies over the foot.
+ */
+function coveredPart(map: HTMLElement | null): Covered {
+  const page = map?.closest('.memories-page');
+  const notices = page?.querySelectorAll('.all-memories-notice') ?? [];
   const strip = map?.parentElement?.querySelector('.map-strip');
-  if (!map || !strip) return 0;
-  return Math.max(0, map.getBoundingClientRect().bottom - strip.getBoundingClientRect().top);
+  if (!map || !strip) return NOT_COVERED;
+  const { top, bottom } = map.getBoundingClientRect();
+  const ends = Array.from(notices, (notice) => notice.getBoundingClientRect().bottom);
+  return {
+    head: Math.max(
+      0,
+      (page?.getBoundingClientRect().top ?? top) - top,
+      ...ends.map((y) => y - top),
+    ),
+    foot: Math.max(0, bottom - strip.getBoundingClientRect().top),
+  };
+}
+
+function placedOf(placed: PlacedDot[], id: string): PlacedDot | undefined {
+  return placed.find((dot) => dot.id === id);
+}
+
+function isElsewhere({ place: one }: PlacedDot, { place: other }: PlacedDot): boolean {
+  return one.angle !== other.angle || one.distance !== other.distance;
+}
+
+type ChosenInView = { dot: PlacedDot; view: MapView; pin: ReturnType<MemoryPins['entryOf']> };
+
+/** Whether the owner's press has moved the dot. A pin does it at once, a removal with the next read. */
+function isOwnPin({ pin: before }: ChosenInView, { pin }: ChosenInView): boolean {
+  if (before?.known && before.known.strength === undefined) return true;
+  return pin?.outcome?.kind === 'done' && pin.outcome !== before?.outcome;
+}
+
+/** Tells when the chosen dot gets another place or the map another size, but on the whole map. */
+function useKeptInView(
+  now: ChosenInView | undefined,
+  isHeld: boolean,
+  onChange: (before: ChosenInView, now: ChosenInView) => void,
+) {
+  const beforeRef = useRef<ChosenInView>(undefined);
+  const tell = useEffectEvent(onChange);
+  const { dot, view, pin } = now ?? {};
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `now` is a new object at each drawing
+  useLayoutEffect(() => {
+    const before = beforeRef.current;
+    beforeRef.current = now;
+    if (!before || !now || isHeld || before.dot.id !== now.dot.id) return;
+    if (before.view.zoom > WHOLE_MAP.zoom) tell(before, now);
+  }, [dot, view, pin, isHeld]);
 }
 
 function mapName(count: number): string {
   return count === 1 ? 'Map of 1 memory' : `Map of ${count.toLocaleString('en-US')} memories`;
 }
 
-type TopicNameProps = { topic: ShownTopic; isChosen: boolean; onChoose(): void };
+type TopicNameProps = {
+  topic: ShownTopic;
+  isChosen: boolean;
+  onChoose(): void;
+  onFocus(isByKeyboard: boolean): void;
+  onBlur(): void;
+};
 
-function TopicName({ topic, isChosen, onChoose }: TopicNameProps) {
+function TopicName({ topic, isChosen, onChoose, onFocus, onBlur }: TopicNameProps) {
   const { x, y, width, height } = topic;
   return (
     <button
@@ -267,6 +362,9 @@ function TopicName({ topic, isChosen, onChoose }: TopicNameProps) {
       aria-pressed={isChosen}
       // A click that no pointer made. The map itself takes a tap, wherever it lands.
       onClick={(event) => event.detail === 0 && onChoose()}
+      onFocus={({ currentTarget }) => onFocus(currentTarget.matches(':focus-visible'))}
+      // While the owner is at another window, the button keeps the focus for the return.
+      onBlur={({ currentTarget }) => document.activeElement !== currentTarget && onBlur()}
       style={{ left: x - width / 2, top: y - height / 2, width, height }}
     >
       <MemoryText text={topic.name} />
@@ -341,12 +439,19 @@ function useChoice({ memories, layout, dots, pinning, firstChoice, onChoose }: C
 }
 
 /**
- * Says in the status line what came of a pin whose memory was left before the answer. The strip tells
- * only of the memory that it shows.
+ * Says in the status line what came of a pin whose memory was left before the answer, and gives the
+ * strip the same words until the next choice.
  */
-function useLeftPins({ pins, say, takeBack }: Pinning, shown: MemoryRow | undefined) {
+function useLeftPins(
+  { pins, say, takeBack }: Pinning,
+  shown: MemoryRow | undefined,
+  hasChoice: boolean,
+): string | undefined {
   const leftRef = useRef(new Map<string, string>()); // the id of each, by its place id
+  const [words, setWords] = useState<string>();
   const { id, placeId } = shown ?? {};
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each choice takes them away
+  useLayoutEffect(() => setWords(undefined), [placeId, hasChoice]);
   useEffect(() => {
     if (id === undefined || placeId === undefined) return;
     const left = leftRef.current;
@@ -367,6 +472,7 @@ function useLeftPins({ pins, say, takeBack }: Pinning, shown: MemoryRow | undefi
         // A press would now be for the memory that is chosen since.
         said = `About the memory you left: ${outcome.sentence.replace(/ Press .*/, '')}`;
         say(said);
+        setWords(said);
       }
     });
     return () => {
@@ -374,6 +480,7 @@ function useLeftPins({ pins, say, takeBack }: Pinning, shown: MemoryRow | undefi
       if (said) takeBack(said);
     };
   }, [pins, say, takeBack]);
+  return words;
 }
 
 /**

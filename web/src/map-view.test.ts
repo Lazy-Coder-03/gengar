@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import { chosenBy } from './map-choice.ts';
-import { type MapView, placeOf, topicDirections, topicOf, toScreen } from './map-layout.ts';
+import {
+  type MapView,
+  type Point,
+  placeOf,
+  topicDirections,
+  topicOf,
+  toScreen,
+} from './map-layout.ts';
 import { distanceToBox, shownTopics } from './map-topics.ts';
 import { broughtIntoView, dotGrowth, followedBy, movedBy, zoomedAround } from './map-view.ts';
 import { memoryRow } from './memories-api-fake.ts';
@@ -42,6 +49,36 @@ describe('zoomedAround', () => {
     // Also by two fingers that go on.
     const near = { x: 60, y: 200 };
     expect(followedBy(NEAR, [near, { x: 260, y: 200 }], [near, { x: 70, y: 230 }])).toEqual(WHOLE);
+  });
+
+  test('zooming out comes back to the middle by degrees, from 1.5 times on', () => {
+    let view: MapView = { ...WHOLE, zoom: 2, middle: { x: 0.6, y: -0.7 } };
+    const ways: number[] = [];
+    while (view.zoom > 1) {
+      const before = toScreen(PLACE, view);
+      view = zoomedAround(view, { x: 20, y: 380 }, 0.99);
+      const after = toScreen(PLACE, view);
+      ways.push(Math.hypot(after.x - before.x, after.y - before.y));
+    }
+    expect(view).toEqual(WHOLE);
+    expect(ways.length).toBeGreaterThan(60);
+    // In pixels, for one part in a hundred.
+    expect(Math.max(...ways)).toBeLessThan(10);
+    // Zooming in goes nowhere by itself.
+    const near = { ...WHOLE, zoom: 1.2, middle: { x: 0.5, y: 0 } };
+    expect(zoomedAround(near, { x: 150, y: 200 }, 1.1).middle.x).toBeCloseTo(0.5);
+  });
+
+  test('fingers that tremble at one place move nothing, also close to the whole map', () => {
+    const start = { ...WHOLE, zoom: 1.3, middle: { x: 0.4, y: -0.3 } };
+    const [left, near, far] = [80, 220, 221].map((x) => ({ x, y: 200 })) as [Point, Point, Point];
+    let view: MapView = start;
+    for (let wobble = 0; wobble < 30; wobble += 1) {
+      view = followedBy(view, [left, far], [left, near]);
+      view = followedBy(view, [left, near], [left, far]);
+    }
+    expect(view.middle.x).toBeCloseTo(start.middle.x);
+    expect(view.middle.y).toBeCloseTo(start.middle.y);
   });
 
   test('never leaves the circle', () => {
@@ -139,6 +176,18 @@ describe('broughtIntoView', () => {
 
   test('one whose ring is in view moves nothing', () => {
     expect(broughtIntoView(NEAR, { x: 18, y: 382 })).toBe(NEAR);
+    expect(broughtIntoView(NEAR, { x: 18, y: 282 }, { head: 264, foot: 100 })).toBe(NEAR);
+  });
+
+  test.each([
+    { covered: { head: 100, foot: 0 }, y: 117, wanted: 144 },
+    { covered: { head: 0, foot: 100 }, y: 283, wanted: 256 },
+    // Less than 88 px are free: the middle of them.
+    { covered: { head: 250, foot: 90 }, y: 20, wanted: 280 },
+    { covered: { head: 250, foot: 90 }, y: 390, wanted: 280 },
+  ])('beside what is covered: $covered', ({ covered, y, wanted }) => {
+    const moved = broughtIntoView(NEAR, { x: 150, y }, covered);
+    expect(y + toScreen(PLACE, moved).y - toScreen(PLACE, NEAR).y).toBeCloseTo(wanted);
   });
 });
 

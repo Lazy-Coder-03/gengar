@@ -16,6 +16,7 @@ function pressAll(zoom: number, isWhole: boolean) {
       zoom={zoom}
       isWhole={isWhole}
       isLoading={false}
+      isTextLarge={false}
       onZoom={(factor) => asked.push(`by ${factor}`)}
       onWhole={() => asked.push('whole')}
     />,
@@ -43,7 +44,16 @@ test.each([
 
 test('it is hidden while the memories load, muted where it can do nothing, and keeps its focus ring inside', () => {
   const nothing = vi.fn();
-  render(<MapZoomRow zoom={1} isWhole isLoading onZoom={nothing} onWhole={nothing} />);
+  render(
+    <MapZoomRow
+      zoom={1}
+      isWhole
+      isLoading
+      isTextLarge={false}
+      onZoom={nothing}
+      onWhole={nothing}
+    />,
+  );
   expect(document.querySelector('.map-zoom-row')?.hasAttribute('inert')).toBe(true);
   expect(stylesheet).toContain('.map-zoom-row[inert] > * { visibility: hidden; }');
   expect(stylesheet).toMatch(/\.map-zoom-row > button \{[^}]*min-height: 44px;/);
