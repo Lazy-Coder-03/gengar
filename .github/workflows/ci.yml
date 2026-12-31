@@ -49,7 +49,12 @@ jobs:
       - run: npm run check
       - run: npx tsc -p deploy/praho/sandbox-check
 
+  # The two sizes of the page side by side, since both in one job come near its limit.
   browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [phone, desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -85,7 +90,7 @@ jobs:
           install -D --mode 644 --target-directory "$HOME/.local/share/fonts" \
             noto/usr/share/fonts/truetype/noto/NotoSerifTibetan-*.ttf
       - run: npm run build
-      - run: npm run test:browser
+      - run: npm run test:browser -- --project=${{ matrix.size }}
 
   # The scripts for praho against stand-ins, beside `check`, which has no time to spare.
   praho-scripts:
