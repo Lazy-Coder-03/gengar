@@ -50,7 +50,7 @@ export function createMemoryExport({ pool, origin }: { pool: Pool; origin: strin
     if (memories === 'too_much') return TOO_MUCH;
     // The day in India, the owner's time, in the form 2026-12-30.
     const day = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    const zip = await zipOf(exportFiles(memories, now), day, signal);
+    const zip = await zipOf(exportFiles(memories, { on: now, withReplaced }), day, signal);
     if ('refused' in zip) return TOO_MUCH;
     return { name: `gengar-memories-${day}.zip`, zip };
   }

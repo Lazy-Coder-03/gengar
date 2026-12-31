@@ -10,7 +10,7 @@ import {
 } from './memory-export-files.ts';
 
 // The evening before in UTC, and already the 30th in India.
-const MADE_ON = new Date('2026-12-29T20:00:00Z');
+const MADE = { on: new Date('2026-12-29T20:00:00Z'), withReplaced: false };
 const WEB = join(import.meta.dirname, '../../web/src');
 
 function memory(changes: Partial<ExportedMemory> = {}): ExportedMemory {
@@ -33,7 +33,7 @@ function memory(changes: Partial<ExportedMemory> = {}): ExportedMemory {
 
 /** The text of each file by its name. */
 function made(...memories: ExportedMemory[]): Record<string, string> {
-  const files = [...exportFiles(memories, MADE_ON)];
+  const files = [...exportFiles(memories, MADE)];
   const byName = Object.fromEntries(files.map(({ name, text }) => [name, text]));
   expect(Object.keys(byName)).toHaveLength(files.length);
   return byName;
@@ -90,7 +90,7 @@ describe('the files', () => {
   });
 
   test('they come one at a time', () => {
-    const files = exportFiles([memory()], MADE_ON);
+    const files = exportFiles([memory()], MADE);
     expect(files.next().value?.name).toBe('index.md');
     expect(files.next().value?.name).toBe('garden.md');
     expect(files.next().done).toBe(true);
@@ -98,6 +98,13 @@ describe('the files', () => {
 
   test('without a memory there is only the index', () => {
     expect(made()).toEqual({ 'index.md': '# Memories\n\nMade on 30 December 2026.\n' });
+  });
+
+  test('the index says when the replaced ones were asked for, also when there are none', () => {
+    const [index] = exportFiles([], { ...MADE, withReplaced: true });
+    expect(index?.text).toBe(
+      '# Memories\n\nMade on 30 December 2026. With the memories that were replaced.\n',
+    );
   });
 
   test('a topic cannot take the place of the index or of the file for the rest', () => {
