@@ -128,8 +128,34 @@ databaseTest('the strongest come first, then the newest, then the highest id', a
     faded,
   ]);
   // An unused plan has half, and loses half of that in each 14 days.
-  expect(listed.at(-1)?.strength).toBeCloseTo(0.5 * 0.5 ** (31 / 14));
+  const ageDays = (Date.parse('2027-02-01T00:00:00+05:30') - older.getTime()) / 86_400_000;
+  expect(listed.at(-1)?.strength).toBeCloseTo(0.5 * 0.5 ** (ageDays / 14), 10);
 });
+
+databaseTest(
+  'a strength stays the same for a whole day, and a use changes it at once',
+  async () => {
+    const createdAt = new Date('2027-01-31T09:00:00Z');
+    const plan = await insertTestMemory(pool, { kind: 'plan', createdAt });
+    async function strengthsAt(time: string) {
+      const now = new Date(time);
+      const { memories: listed } = await reads.all(now);
+      const one = await reads.one(plan, now);
+      return [listed[0]?.strength, one?.strength];
+    }
+
+    const [first, ofOne] = await strengthsAt('2027-02-01T00:00:00+05:30');
+    expect(first).toBeLessThan(0.5);
+    expect(ofOne).toBe(first);
+    expect(await strengthsAt('2027-02-01T23:59:59.999+05:30')).toEqual([first, first]);
+    const [nextDay] = await strengthsAt('2027-02-02T00:00:00+05:30');
+    expect(nextDay).toBeLessThan(first ?? 0);
+
+    const usedAt = '2027-02-01T12:00:00+05:30';
+    await pool.query('update memories set use_count = 1, last_used_at = $1', [usedAt]);
+    expect(await strengthsAt('2027-02-01T12:00:01+05:30')).toEqual([0.75, 0.75]);
+  },
+);
 
 databaseTest('a memory whose end day cannot be read has no strength', async () => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
