@@ -435,6 +435,11 @@
   overflow-y: auto;
 }
 
+/* Short enough to be read whole, as the panel scrolls. */
+.chat-list-meeting-failure {
+  flex: none;
+}
+
 /* The room above them all goes above the first sentence. */
 .chat-list-late-backup + .chat-list-meeting-failure,
 :is(.chat-list-late-backup, .chat-list-meeting-failure) + .chat-list-foot {

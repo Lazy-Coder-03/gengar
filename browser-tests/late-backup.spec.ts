@@ -11,6 +11,12 @@ const CHATS = Array.from({ length: 12 }, (_, place) => ({
   archivedAt: null,
 }));
 
+// How much of the sentence is cut off.
+function hiddenHeight(words: Element) {
+  const line = words.closest('p');
+  return line ? line.scrollHeight - line.clientHeight : -1;
+}
+
 async function openLowPage(page: Page, size: { width: number; height: number }, isLate: boolean) {
   await page.setViewportSize(size);
   await page.route('**/api/chats', (route) => route.fulfill({ json: { chats: CHATS } }));
@@ -66,6 +72,7 @@ for (const size of [
       await row.click();
       const alert = drawer.getByText('The meeting did not open. Try again.');
       await expect(alert).toBeInViewport();
+      expect(await alert.evaluate(hiddenHeight)).toBe(0);
       const after = await placeOf(row);
       expect(after.bottom).toBeCloseTo(before.bottom, 0);
 
