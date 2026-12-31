@@ -25,6 +25,12 @@ export type SavedPoints = {
   isRepeat: boolean; // it was saved before, and the count is of then
 };
 
+/** A list that was saved here, for the line that takes its place. */
+export type SavedList = SavedPoints & { listId: string; keptCount: number };
+
+/** The first point for which the server refused a save. */
+export type RefusedPoint = { pointId: string; sentence: string };
+
 export type MeetingApi = {
   readMeeting(): Promise<Answer<MeetingState>>;
   // Both give the chat's id.

@@ -57,6 +57,11 @@
   animation: none;
 }
 
+/* The button that saves the points then comes into the view only once "Go to latest" has gone. */
+.message-list-contents:has(> .point-list:last-child) {
+  padding-bottom: var(--space-16);
+}
+
 /* In a low view while a command waits: the last line stands 12 px above a floating button, also one
    whose words take two lines. */
 .message-list-area[data-has-button-room="true"] .message-list-contents {

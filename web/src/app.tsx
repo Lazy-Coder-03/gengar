@@ -63,7 +63,14 @@ import {
   useModelChoice,
 } from './model-choice.ts';
 import { ModelSheet } from './model-sheet.tsx';
-import { PointList, PointsNotLoaded, pointListWords } from './point-list.tsx';
+import {
+  PointList,
+  PointsNotLoaded,
+  pointListWords,
+  SavedLine,
+  savedWords,
+  useFocusAfterSave,
+} from './point-list.tsx';
 import { Question } from './question.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { SentFiles } from './sent-files.tsx';
@@ -279,7 +286,14 @@ export function App(props: AppProps) {
     onLoginEnded: login.handleEnded,
     // The key of a stay at a chat that was opened is the chat's id.
     onNewList: (id, { points }) => statusLine.sayIn(id, pointListWords(points.length)),
+    onSaved(id, saved) {
+      statusLine.sayIn(id, savedWords(saved));
+      chat.readToldSaves();
+    },
+    onNotSaved: (id, sentence) => statusLine.sayIn(id, sentence),
+    onChatChanged: () => chat.readAgain(),
   });
+  useFocusAfterSave(meeting.refused, meeting.saved);
   // The chat that a first message was tried in is still the new one, until the message is there.
   const isNewChat = chatId === undefined || chat.state === 'new';
   const modelChoice = useModelChoice(isNewChat ? 'new' : chatId, chat.figures, chat.retryChoice);
@@ -893,6 +907,13 @@ export function App(props: AppProps) {
   });
 
   const linesChangedAt = useRef(Number.NEGATIVE_INFINITY);
+  // The second tap of a double tap that closed the drawer is not meant for what was under it.
+  useLayoutEffect(() => {
+    if (!isDrawerOpen) return;
+    return () => {
+      linesChangedAt.current = performance.now();
+    };
+  }, [isDrawerOpen]);
   const { onUndo, onAnswerPin } = useSteady({
     onUndo(save: MemorySave) {
       hideNotice();
@@ -950,22 +971,43 @@ export function App(props: AppProps) {
     );
   }
 
-  const { onToggleLeftOut, onRetryPoints } = useSteady({
+  const { onToggleLeftOut, onSavePoints, onRetryPoints } = useSteady({
     onToggleLeftOut: meeting.toggleLeftOut,
+    onSavePoints() {
+      hideNotice();
+      meeting.save();
+    },
     onRetryPoints() {
       hideNotice();
       meeting.retry();
     },
   });
 
-  /** The point list or its failure, for the place it has among the messages of a loaded chat. */
-  function pointListOrFailure() {
+  /**
+   * The point list, its failure or the line of its save, for the place it has among the messages of a
+   * loaded chat.
+   */
+  function pointListPart() {
     if (chat.messages.length === 0) return [];
     if (meeting.list) {
-      const { points } = meeting.list;
-      const { leftOutIds } = meeting;
-      const given = { points, leftOutIds, linesChangedAt, onToggle: onToggleLeftOut };
-      return [<PointList key="point-list" {...given} />];
+      const { leftOutIds, isSaving, isReplyUnderWay, refused, notSaved } = meeting;
+      return [
+        <PointList
+          key="point-list"
+          points={meeting.list.points}
+          leftOutIds={leftOutIds}
+          isSaving={isSaving}
+          isReplyUnderWay={isReplyUnderWay}
+          refused={refused}
+          notSaved={notSaved}
+          linesChangedAt={linesChangedAt}
+          onToggle={onToggleLeftOut}
+          onSave={onSavePoints}
+        />,
+      ];
+    }
+    if (meeting.saved) {
+      return [<SavedLine key="saved" saved={meeting.saved} onOpenMemories={openMemories} />];
     }
     // The page is about to load anew, so it does not say that the points failed to.
     if (!meeting.hasFailed || login.isReloading) return [];
@@ -977,7 +1019,7 @@ export function App(props: AppProps) {
     const messages = chat.messages.map((message) => drawMessage(message, false));
     const drawn = [
       ...messages.slice(0, meeting.messagesAbove),
-      ...pointListOrFailure(),
+      ...pointListPart(),
       ...messages.slice(meeting.messagesAbove),
       ...chat.takenBack.map((message) => drawMessage(message, true)),
     ];
@@ -1009,6 +1051,7 @@ export function App(props: AppProps) {
         points: meeting.list?.points,
         isNew: meeting.isNewList,
         isWaiting: meeting.isWaiting,
+        afterPress: meeting.notSaved ?? meeting.refused ?? meeting.saved,
       }
     : undefined;
 

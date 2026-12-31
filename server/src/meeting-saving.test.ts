@@ -397,7 +397,10 @@ databaseTest('a save is refused while a reply runs, and for a list that is not t
     const answer = await saving.save(inChat, listId, kept, LATER);
     return 'refused' in answer ? answer.refused : answer;
   };
-  expect(await refusalOf(chatId, older.id, older.pointIds)).toBe('newer_list');
+  expect(await saving.save(chatId, older.id, older.pointIds, LATER)).toEqual({
+    refused: 'newer_list',
+    sentence: 'Not saved: a newer list has come. Read it, then save.',
+  });
   expect(await refusalOf(chatId, list.id, [...list.pointIds, ...older.pointIds])).toBe(
     'unknown_point',
   );

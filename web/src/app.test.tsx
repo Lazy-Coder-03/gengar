@@ -3,7 +3,13 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
-import { chatMeeting, createMeetingApiFake, meetingPoint } from './meeting-api-fake.ts';
+import {
+  chatMeeting,
+  createMeetingApiFake,
+  meetingPoint,
+  NEWER_LIST,
+  pointRefused,
+} from './meeting-api-fake.ts';
 import {
   allMemories,
   changedMeanwhile,
@@ -11697,20 +11703,202 @@ test('what is left out goes too when the chat is found deleted', async () => {
   expect(Object.keys(localStorage).filter((key) => key.includes('leftOut'))).toEqual([]);
 });
 
-test('an open point list sends no save, whatever is pressed', async () => {
-  openMeetings([name, place]);
+function listButton(word: string | RegExp) {
+  return within(pointList() as HTMLElement).getByRole('button', { name: word });
+}
+
+/** Opens chat 1 with a list that takes presses by now. */
+async function openMeetingToSave(points = [name, place]) {
+  holdClock();
+  openMeetings(points);
   await openPage('/chats/1');
-  const list = within(pointList() as HTMLElement);
-  for (const button of list.getAllByRole('button')) {
+  await passTime();
+}
+
+const saveOfPoint = (id: string, text: string) =>
+  memorySave(id, { replyId: '21', toolCallId: '9', text });
+
+test('no press but the one on the button sends to save the points', async () => {
+  await openMeetingToSave();
+  for (const button of within(pointList() as HTMLElement).getAllByRole('button', {
+    name: /^(Kept|Keep):/,
+  })) {
     await press(button);
     await press(button);
     fireEvent.keyDown(button, { key: 'Enter' });
   }
-  expect(list.queryByRole('button', { name: /^(Save|Saving|Finish)/ })).toBeNull();
   await sendText('I repair radios');
+  await press(listButton('Save 2 points'));
   await endMeetingReply();
   expect(meetingApi.savePoints).not.toHaveBeenCalled();
-  expect(meetingApi.startMeeting).not.toHaveBeenCalled();
+});
+
+test('save the points: one line takes the place of the list, and the lines in the reply come', async () => {
+  await openMeetingToSave();
+  await press(listButton('Kept: Call me Robin'));
+  const button = listButton('Save 1 point');
+  button.focus();
+  const give = holdNext(meetingApi.savePoints);
+  await press(button);
+  await press(button);
+  expect(meetingApi.savePoints.mock.calls).toEqual([['1', '1', ['b']]]);
+  await passTime();
+  expect(document.activeElement).toBe(listButton('Saving'));
+
+  api.readMemorySaves.mockResolvedValue(ok([saveOfPoint('31', place.text)]));
+  await give(ok({ savedCount: 1, isRepeat: false }));
+  await settle();
+  expect(pointList()).toBeNull();
+  const line = document.querySelector('.point-list-saved');
+  expect(line?.textContent).toBe('1 point saved. Memories');
+  expect(document.activeElement).toBe(line);
+  expect(statusLine()).toBe('1 point saved.');
+  expect(screen.getByRole('button', { name: `Undo ${place.text}` })).toBeDefined();
+  expect(Object.keys(localStorage).filter((key) => key.includes('leftOut'))).toEqual([]);
+
+  await passTime();
+  await press(within(line as HTMLElement).getByRole('link', { name: 'Memories' }));
+  expect(document.location.pathname).toBe('/memories');
+});
+
+test('save the points: a tap right after the drawer has closed does not save', async () => {
+  await openMeetingToSave();
+  const drawer = await openDrawer();
+  await passTime();
+  await press(drawer.getByRole('link', { current: 'page' }));
+  expect(drawerIsOpen()).toBe(false);
+  await act(async () => void vi.advanceTimersByTime(250));
+  await press(listButton('Save 2 points'));
+  expect(meetingApi.savePoints).not.toHaveBeenCalled();
+  await passTime();
+  await press(listButton('Save 2 points'));
+  expect(meetingApi.savePoints).toHaveBeenCalledOnce();
+});
+
+test('save the points: a newer list takes the place of the line, and the focus stays there', async () => {
+  await openMeetingToSave();
+  listButton('Save 2 points').focus();
+  await press(listButton('Save 2 points'));
+  meetingApi.readChatMeeting.mockResolvedValue(chatMeeting(null));
+  await sendText('I repair radios');
+  expect(document.querySelector('.point-list-saved')).not.toBeNull();
+  meetingApi.readChatMeeting.mockResolvedValue(chatMeeting([place], '2'));
+  document.querySelector<HTMLElement>('.point-list-saved')?.focus();
+  await endMeetingReply();
+  expect(document.querySelector('.point-list-saved')).toBeNull();
+  expect(shownInOrder().at(-1)).toBe('What Gengar understood');
+  expect(document.activeElement).toBe(messageList());
+});
+
+test('save the points of a reply that ended here: the status line tells of the save once', async () => {
+  await openMeetingToSave();
+  await sendText('I repair radios');
+  await endMeetingReply();
+  await passTime();
+  const heard = followStatusLine();
+  const ofReply = [saveOfPoint('31', name.text), saveOfPoint('32', place.text)];
+  api.readMemorySaves.mockResolvedValue(ok(ofReply.map((one) => ({ ...one, replyId: '30' }))));
+  await press(listButton('Save 2 points'));
+  await passTime();
+  expect(screen.getAllByRole('button', { name: /^Undo / })).toHaveLength(2);
+  expect(heard.map(([words]) => words)).toEqual(['2 points saved.']);
+});
+
+test('save the points: what the owner types meanwhile keeps the focus', async () => {
+  await openMeetingToSave();
+  const give = holdNext(meetingApi.savePoints);
+  await press(listButton('Save 2 points'));
+  field().focus();
+  await give(ok({ savedCount: 2, isRepeat: false }));
+  expect(document.activeElement).toBe(field());
+  expect(statusLine()).toBe('2 points saved.');
+});
+
+test('save the points: the line is there on return from the memories, and takes no focus', async () => {
+  await openMeetingToSave();
+  const give = holdNext(meetingApi.savePoints);
+  await press(listButton('Save 2 points'));
+  await goTo('/memories');
+  await give(ok({ savedCount: 2, isRepeat: false }));
+  await goBack();
+  const line = document.querySelector('.point-list-saved');
+  expect(line?.textContent).toBe('2 points saved. Memories');
+  expect(document.activeElement).not.toBe(line);
+  expect(statusLine()).toBe('2 points saved.');
+});
+
+test('save the points: a refused point says why, and its switch gets the focus', async () => {
+  await openMeetingToSave();
+  meetingApi.savePoints.mockResolvedValue(pointRefused('b'));
+  listButton('Save 2 points').focus();
+  const statusBefore = statusLine();
+  await press(listButton('Save 2 points'));
+  expect(screen.getByRole('alert').textContent).toMatch(/^Not saved: this point reads as a secret/);
+  expect(document.activeElement).toBe(listButton(`Kept: ${place.text}`));
+  expect(statusLine()).toBe(statusBefore);
+  await passTime();
+  await press(listButton(`Kept: ${place.text}`));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(listButton('Save 1 point').getAttribute('aria-disabled')).toBe('false');
+});
+
+test('save the points: the button that a reason has moved takes no press at once', async () => {
+  await openMeetingToSave();
+  meetingApi.savePoints.mockResolvedValue(pointRefused('b'));
+  await press(listButton('Save 2 points'));
+  await passTime();
+  await press(listButton(`Kept: ${place.text}`));
+  expect(screen.queryByRole('alert')).toBeNull();
+  await press(listButton('Save 1 point'));
+  expect(meetingApi.savePoints).toHaveBeenCalledOnce();
+  await passTime();
+  await press(listButton('Save 1 point'));
+  expect(meetingApi.savePoints).toHaveBeenCalledTimes(2);
+});
+
+test('save the points: a newer list comes with the sentence of the server', async () => {
+  await openMeetingToSave();
+  meetingApi.savePoints.mockResolvedValue(NEWER_LIST);
+  meetingApi.readChatMeeting.mockResolvedValue(chatMeeting([place], '2'));
+  const reads = api.readChat.mock.calls.length;
+  await press(listButton('Save 2 points'));
+  await settle();
+  const sentence = 'Not saved: a newer list has come. Read it, then save.';
+  expect(statusLine()).toBe(sentence);
+  const button = listButton('Save 1 point');
+  const reason = document.getElementById(button.getAttribute('aria-describedby') ?? '');
+  expect(reason?.textContent).toBe(sentence);
+  // The messages that the list came with are not on this page yet.
+  expect(api.readChat.mock.calls.length).toBeGreaterThan(reads);
+});
+
+test('a late answer to save changes only its own chat', async () => {
+  await openMeetingToSave();
+  const give = holdNext(meetingApi.savePoints);
+  await press(listButton('Save 2 points'));
+  await goTo('/chats/2');
+  await settle();
+  const before = [statusLine(), shownInOrder()];
+  await give(ok({ savedCount: 2, isRepeat: false }));
+  await settle();
+  expect([statusLine(), shownInOrder()]).toEqual(before);
+  expect(document.querySelector('.point-list-saved')).toBeNull();
+});
+
+test('a late answer to save is told once in a chat that was opened again', async () => {
+  await openMeetingToSave();
+  const give = holdNext(meetingApi.savePoints);
+  await press(listButton('Save 2 points'));
+  await goTo('/chats/2');
+  await settle();
+  await goTo('/chats/1');
+  await settle();
+  expect(listButton(/^Sav/).getAttribute('aria-disabled')).toBe('true');
+  const heard = followStatusLine();
+  await give(ok({ savedCount: 2, isRepeat: false }));
+  await passTime();
+  expect(heard.map(([words]) => words)).toEqual(['2 points saved.']);
+  expect(document.querySelectorAll('.point-list-saved')).toHaveLength(1);
 });
 
 test('a new meeting has cost nothing until its first reply', async () => {

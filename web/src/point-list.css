@@ -49,6 +49,102 @@
   margin-top: var(--space-16);
 }
 
+.point-list-points .messages-failure {
+  margin-top: var(--space-4);
+}
+
+/* As high as its longest sentence, unseen, so that the button never moves for one. */
+.point-list-reason {
+  display: grid;
+  margin-top: var(--space-8);
+  color: var(--color-text-muted);
+}
+
+.point-list-reason::after {
+  /* The mark of a sentence that has one, and its gap. */
+  padding-left: calc(20px + var(--space-8));
+  visibility: hidden;
+  content: attr(data-longest);
+}
+
+.point-list-reason > p,
+.point-list-reason::after {
+  grid-area: 1 / 1;
+}
+
+/* Right over the button, also when it is shorter than its room. */
+.point-list-reason > p {
+  display: flex;
+  gap: var(--space-8);
+  align-self: end;
+  margin: 0;
+}
+
+.point-list-reason > p[data-not-saved="true"] {
+  color: var(--color-danger);
+}
+
+.point-list-reason svg {
+  flex: none;
+  margin-top: var(--space-4);
+}
+
+.point-list-button {
+  display: block;
+  min-width: 104px;
+  max-width: 100%;
+  min-height: max(48px, 1.5rem + var(--space-16));
+  margin: var(--space-8) 0 0 auto;
+  padding: 0 var(--space-16);
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  background: var(--color-link);
+  color: var(--color-page);
+  font: var(--font-body);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* The longest words, unseen, so that the button keeps its width. */
+.point-list-button::after {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: "Finish the meeting";
+}
+
+.point-list-button[aria-disabled="true"] {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .point-list-button[aria-disabled="false"]:hover {
+    background: color-mix(in srgb, var(--color-link) 85%, var(--color-text));
+  }
+}
+
+.point-list-button[aria-disabled="false"]:active {
+  background: color-mix(in srgb, var(--color-link) 75%, var(--color-text));
+}
+
+/* It comes at once in the place of the list. */
+.point-list-saved {
+  margin: var(--space-24) 0 0;
+}
+
+.point-list-saved > a {
+  display: inline-block;
+  padding: var(--space-12) var(--space-4);
+  margin: calc(-1 * var(--space-12)) calc(-1 * var(--space-4));
+  border-radius: var(--radius-8);
+  color: var(--color-link);
+}
+
 @keyframes point-list-fade {
   from {
     opacity: 0;

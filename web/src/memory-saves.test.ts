@@ -105,6 +105,36 @@ test('a save that did not change stays the same object', async () => {
   expect(saves.shownSaves()[1]?.state).toBe('undone');
 });
 
+test('what the page has told of itself is no news with the next read, and what comes later is', async () => {
+  const saves = openSaves();
+  void saves.read('7');
+  await saves.answer(1, []);
+  saves.noteReplyEnded('2');
+  void saves.readToldSaves('7');
+  // Another read overtakes it, and that one fails first.
+  void saves.read('7');
+  await saves.answer(3, noConnection);
+  vi.advanceTimersByTime(3_000);
+  await saves.answer(4, [save('31')]);
+  expect(saves.say).not.toHaveBeenCalled();
+  void saves.read('7');
+  await saves.answer(5, [save('31'), save('32')]);
+  expect(saves.say.mock.calls).toEqual([['Remembered: Speaks Welsh']]);
+});
+
+test('a chat that was left before that read tells of its later saves again', async () => {
+  const saves = openSaves();
+  void saves.read('7');
+  await saves.answer(1, []);
+  void saves.readToldSaves('7');
+  saves.leave();
+  saves.noteStepsEnded(['4']);
+  saves.noteReplyEnded('2');
+  void saves.read('7');
+  await saves.answer(3, [save('31')]);
+  expect(saves.say.mock.calls).toEqual([['Remembered: Speaks Welsh']]);
+});
+
 const old = { id: '7', text: 'Likes tea', wasPinned: false, isCurrent: false };
 
 test.each<[string, Partial<MemorySave>, string]>([

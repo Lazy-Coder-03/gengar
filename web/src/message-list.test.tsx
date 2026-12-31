@@ -3111,6 +3111,16 @@ describe('a point list under the last message', () => {
     hasFailed?: boolean;
     isNew?: boolean;
     sentCount?: number;
+    // Where its points start.
+    rowsAt?: number[];
+    buttonHigh?: number;
+    afterPress?: object | string;
+    // Where the sentence stands that tells why nothing was saved.
+    reasonAt?: number;
+    // It was saved, and its line stands there.
+    lineAt?: number;
+    // How high the contents are once it is drawn. Set before, the list would move too early.
+    heightNow?: number;
   };
 
   function drawn({ messageAt = 900, listAt = 1000, listHigh = 24, ...rest }: Drawn) {
@@ -3126,7 +3136,29 @@ describe('a point list under the last message', () => {
       <section key="list" className="point-list" data-at={listAt} data-high={listHigh}>
         <h2 data-at={listAt}>What Gengar understood</h2>
         <button type="button">Kept</button>
+        <ul>
+          {rest.rowsAt?.map((at, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: each stays the same point
+            <li key={index} data-at={at} data-high={48} />
+          ))}
+        </ul>
+        {rest.reasonAt !== undefined && (
+          <div className="point-list-reason">
+            <p data-not-saved="true" data-at={rest.reasonAt} />
+          </div>
+        )}
+        {rest.buttonHigh && (
+          <button
+            type="button"
+            className="point-list-button"
+            data-at={listAt + listHigh - rest.buttonHigh}
+            data-high={rest.buttonHigh}
+          />
+        )}
       </section>
+    );
+    const line = rest.lineAt !== undefined && (
+      <p key="line" className="point-list-saved" data-at={rest.lineAt} />
     );
     return (
       <StrictMode>
@@ -3138,19 +3170,26 @@ describe('a point list under the last message', () => {
           pointList={
             listStands && {
               key: listStands,
-              points: rest.hasFailed ? undefined : points,
+              points: rest.hasFailed || line ? undefined : points,
               isNew,
               isWaiting,
+              afterPress: rest.afterPress,
             }
           }
           onPointListMove={onPointListMove}
         >
           {hasSent && <article key="sent" data-role="user" data-top="500" />}
-          {listStands === 'above' && pointList}
-          <div key="reply" className="messages-message">
+          {listStands === 'above' && (line || pointList)}
+          <div
+            key="reply"
+            className="messages-message"
+            ref={() => {
+              contentsHeight = rest.heightNow ?? contentsHeight;
+            }}
+          >
             <p data-at={messageAt} data-high={500} />
           </div>
-          {listStands === 'under' && pointList}
+          {listStands === 'under' && (line || pointList)}
         </MessageList>
       </StrictMode>
     );
@@ -3423,5 +3462,178 @@ describe('a point list under the last message', () => {
     contentsHeight += 300;
     rerender(drawn({ listStands: 'above', isNew: false, listAt: 540, messageAt: 860 }));
     expect(list().scrollTop).toBe(850);
+  });
+
+  const read: Drawn = { listStands: 'above', isNew: false, points: [] };
+
+  test('that gets more points while it fills the view keeps the point at the top in place', () => {
+    contentsHeight = 2000;
+    const before: Drawn = { ...read, listAt: 600, messageAt: 1270 };
+    const { rerender } = openedAt(900, { ...before, listHigh: 650, rowsAt: [880, 1000] });
+    contentsHeight = 2080;
+    const after = { ...read, listAt: 600, listHigh: 710, rowsAt: [940, 1070], messageAt: 1350 };
+    rerender(drawn({ ...after, points: [] }));
+    expect(list().scrollTop).toBe(960);
+    // And with fewer of them. Where that brings the end of the chat too near, the view ends there.
+    const fewer = { points: [], listHigh: 600, rowsAt: [880, 990], messageAt: 1210 };
+    rerender(drawn({ ...before, ...fewer, heightNow: 1400 }));
+    expect(list().scrollTop).toBe(900);
+    rerender(drawn({ ...before, ...fewer, points: [], heightNow: 1260 }));
+    resize();
+    expect(list().scrollTop).toBe(860);
+    expect(list().scrollHeight).toBe(1260);
+  });
+
+  test('that gets more points with its last bit in sight keeps the message under it in place', () => {
+    contentsHeight = 2000;
+    const { rerender } = openedAt(900, {
+      ...read,
+      listAt: 600,
+      listHigh: 400,
+      rowsAt: [920],
+      messageAt: 1020,
+    });
+    contentsHeight = 2080;
+    const after = { ...read, listAt: 600, listHigh: 480, rowsAt: [980], messageAt: 1100 };
+    rerender(drawn({ ...after, points: [] }));
+    expect(list().scrollTop).toBe(980);
+  });
+
+  test('that names a refused point leaves the points in place, also at the end of the chat', () => {
+    contentsHeight = 2000;
+    const points: MeetingPoint[] = [];
+    const before: Drawn = { ...read, points, listStands: 'under', listAt: 1000, listHigh: 980 };
+    const { rerender } = openedAt(1600, { ...before, rowsAt: [1700, 1800] });
+    contentsHeight = 2048;
+    rerender(drawn({ ...before, rowsAt: [1700, 1848], afterPress: {} }));
+    resize();
+    drawFrames();
+    expect(list().scrollTop).toBe(1600);
+    expect(linesChangedAt.current).toBe(performance.now());
+  });
+
+  test('that was not saved keeps the reason in place while other points and messages come', () => {
+    contentsHeight = 2000;
+    const points: MeetingPoint[] = [];
+    const before: Drawn = { ...read, points, listAt: 1000, listHigh: 984, messageAt: 400 };
+    const { rerender } = openedAt(1600, { ...before, rowsAt: [1700] });
+    const answered = { ...before, afterPress: 'Not saved', heightNow: 2000 };
+    rerender(drawn({ ...answered, rowsAt: [1700], reasonAt: 1890 }));
+    // The chat is read again, and the view does not go on to its new end.
+    rerender(drawn({ ...answered, rowsAt: [1700], reasonAt: 1890, heightNow: 2500 }));
+    resize();
+    drawFrames();
+    expect(list().scrollTop).toBe(1600);
+    const other = { points: [], rowsAt: [1700, 1785], reasonAt: 1975, heightNow: 2585 };
+    rerender(drawn({ ...answered, ...other }));
+    expect(list().scrollTop).toBe(1685);
+  });
+
+  const ofSave: Drawn = { ...read, listStands: 'under', afterPress: {} };
+
+  test('whose reason goes as a reply ends leaves the view at the end of what comes', () => {
+    contentsHeight = 1000;
+    const points: MeetingPoint[] = [];
+    const before: Drawn = { listStands: 'above', isNew: false, points, listAt: 100 };
+    const { rerender } = openedAt(600, { ...before, afterPress: 'Not saved', reasonAt: 200 });
+    // The reply has ended, and no press was answered.
+    rerender(drawn(before));
+    // Its last words.
+    rerender(drawn({ ...before, heightNow: 1100 }));
+    resize();
+    expect(list().scrollTop).toBe(700);
+  });
+
+  test('that was saved leaves the message above in place where the chat is high enough', () => {
+    contentsHeight = 3000;
+    const { rerender } = openedAt(900, { ...read, messageAt: 460, listAt: 980, listHigh: 990 });
+    const saved = { ...ofSave, afterPress: {}, messageAt: 460, lineAt: 984 };
+    rerender(drawn({ ...saved, heightNow: 2034 }));
+    expect(list().scrollTop).toBe(900);
+    const reply = document.querySelector<HTMLElement>('.messages-message');
+    if (!reply) throw new Error('No message');
+    rerender(drawn({ ...saved, lineAt: 1084, heightNow: 2134 }));
+    act(() => tellHeightChanges(reply, [{ bottomBefore: 60, grewBy: 100 }]));
+    expect(list().scrollTop).toBe(900);
+  });
+
+  test('that was saved in a chat that gets too low ends the view with its line, at once', () => {
+    contentsHeight = 1400;
+    const before: Drawn = { ...read, listStands: 'under', messageAt: 540 };
+    const { rerender } = openedAt(1000, { ...before, listAt: 1060, listHigh: 330 });
+    const contents = document.querySelector<HTMLElement>('.message-list-contents');
+    // The room that a press on an earlier memory can leave, at the same width.
+    viewWidth = 0;
+    if (contents) contents.style.minHeight = '1200px';
+    const saved = { ...ofSave, afterPress: {}, messageAt: 540 };
+    rerender(drawn({ ...saved, lineAt: 1064, heightNow: 1120 }));
+    expect(list().scrollTop).toBe(720);
+    expect(list().scrollHeight).toBe(1120);
+    expect(vi.getTimerCount()).toBe(0);
+    // The lines above it need less than they grow by, as in a chat that fitted the view before.
+    const reply = document.querySelector<HTMLElement>('.messages-message');
+    if (!reply) throw new Error('No message');
+    rerender(drawn({ ...saved, lineAt: 1164, heightNow: 1180 }));
+    act(() => tellHeightChanges(reply, [{ bottomBefore: 320, grewBy: 100 }]));
+    expect(list().scrollTop).toBe(780);
+    expect(list().scrollHeight).toBe(1180);
+  });
+
+  test('that was saved leaves its line in sight, which the lines above it do not move', () => {
+    contentsHeight = 2000;
+    const answer = {};
+    const { rerender } = openedAt(1600, { ...read, listStands: 'under', listHigh: 990 });
+    const saved = { ...ofSave, afterPress: answer, messageAt: 400, heightNow: 1040 };
+    rerender(drawn({ ...saved, lineAt: 1000 }));
+    fireEvent.scroll(list());
+    resize();
+    expect(list().scrollTop).toBe(640);
+    rerender(drawn({ ...saved, lineAt: 1100, heightNow: 1140 }));
+    const reply = document.querySelector<HTMLElement>('.messages-message');
+    if (!reply) throw new Error('No message');
+    act(() => tellHeightChanges(reply, [{ bottomBefore: 260, grewBy: 100 }]));
+    expect(list().scrollTop).toBe(740);
+  });
+
+  test('that was saved in the middle of the chat brings its line into the view', () => {
+    contentsHeight = 4000;
+    const { rerender } = openedAt(1500, { ...read, listHigh: 990, messageAt: 2000 });
+    const saved: Drawn = { ...ofSave, listStands: 'above', messageAt: 1050, lineAt: 1000 };
+    rerender(drawn({ ...saved, heightNow: 3050 }));
+    expect(list().scrollTop).toBe(1000);
+  });
+
+  test('hides "Go to latest" while its button is there, and gives the focus to the messages', () => {
+    contentsHeight = 2000;
+    openedAt(1000, { ...read, listStands: 'under', listAt: 1000, listHigh: 500, buttonHigh: 48 });
+    latest().getBoundingClientRect = () => new DOMRect(136, 348, 118, 48);
+    ownerScrollsTo(1050);
+    expect(latest().dataset.shown).toBe('true');
+    latest().focus();
+    ownerScrollsTo(1100);
+    expect(latest().dataset.shown).toBe('false');
+    expect(document.activeElement).toBe(list());
+    expect(list().scrollTop).toBe(1100);
+    ownerScrollsTo(1160);
+    expect(latest().dataset.shown).toBe('true');
+  });
+
+  test('that takes the place of the line of a save is followed as any other', () => {
+    contentsHeight = 1040;
+    const { rerender } = openedAt(640, { ...ofSave, lineAt: 1000 });
+    listComes(rerender);
+    drawFrames();
+    expect(list().scrollTop).toBe(800);
+  });
+
+  test.each([
+    [48, Number.NEGATIVE_INFINITY],
+    [72, 0],
+  ])('its button of %d px waits once "Go to latest" is gone from over it', (buttonHigh, waits) => {
+    contentsHeight = 2000;
+    openedAt(1500, { ...read, listStands: 'under', listHigh: 984, buttonHigh });
+    linesChangedAt.current = Number.NEGATIVE_INFINITY;
+    ownerScrollsTo(1590);
+    expect(linesChangedAt.current - performance.now()).toBe(waits);
   });
 });

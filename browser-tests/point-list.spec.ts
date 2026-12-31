@@ -52,6 +52,11 @@ function heading(page: Page) {
   return pointList(page).getByRole('heading', { name: HEADING });
 }
 
+/** The one under the points, whatever its words are now. */
+function saveButton(page: Page) {
+  return pointList(page).locator('.point-list-button');
+}
+
 function messageField(page: Page) {
   return page.getByRole('textbox', { name: 'Message' });
 }
@@ -60,6 +65,12 @@ async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
   if (!box) throw new Error(`Nothing is drawn for ${locator}`);
   return { ...box, right: box.x + box.width, bottom: box.y + box.height };
+}
+
+/** Where it stands in the point list, however far the messages are scrolled. */
+async function placeInList(part: Locator) {
+  const { y, height } = await boxOf(part);
+  return { top: y - (await boxOf(pointList(part.page()))).y, height };
 }
 
 /** Each part of the chat in its order: the messages, and the list by its heading. */
@@ -82,12 +93,17 @@ test('the list stands on the page without a frame, and its switches are 72 by 44
   );
 
   const list = await boxOf(pointList(page));
-  for (const button of await pointList(page).getByRole('button').all()) {
+  for (const button of await pointList(page).getByRole('button', { name: /^Kept/ }).all()) {
     const { width, height, right } = await boxOf(button);
     expect(width).toBeCloseTo(72, 0);
     expect(height).toBeCloseTo(44, 0);
     expect(right).toBeCloseTo(list.right, 0);
   }
+  await expect(saveButton(page)).toHaveText('Save 9 points');
+  const button = await boxOf(saveButton(page));
+  expect(button.width).toBeGreaterThanOrEqual(104);
+  expect(button.height).toBeCloseTo(48, 0);
+  expect(button.right).toBeCloseTo(list.right, 0);
 });
 
 test('a press leaves a point out, and nothing moves', async ({ page, request }) => {
@@ -112,7 +128,7 @@ test('a press leaves a point out, and nothing moves', async ({ page, request }) 
 });
 
 for (const width of [320, 360]) {
-  test(`at ${width} px with 110 % text each switch stays in the row of its point`, async ({
+  test(`at ${width} px with 110 % text each switch stays in its row and the button fits`, async ({
     page,
     request,
   }) => {
@@ -143,6 +159,24 @@ for (const width of [320, 360]) {
       .locator('.message-list')
       .evaluate((list) => list.scrollWidth - list.clientWidth);
     expect(tooWide).toBeLessThanOrEqual(0);
+
+    // With the longest words of the button and the longest sentence over it.
+    await page.route('**/save', (route) => route.abort());
+    for (const row of await pointList(page).getByRole('listitem').all()) {
+      await row.getByRole('button').press('Enter');
+    }
+    await expect(saveButton(page)).toHaveText('Finish the meeting');
+    const { top, height } = await placeInList(saveButton(page));
+    expect(height).toBeCloseTo(48, 0);
+    const cut = await saveButton(page).evaluate(
+      (button) => button.scrollWidth - button.clientWidth,
+    );
+    expect(cut).toBeLessThanOrEqual(0);
+    // The keys have just scrolled the list, and it takes no press right after that.
+    await page.waitForTimeout(500);
+    await saveButton(page).press('Enter');
+    await expect(pointList(page).getByText('Whether it was saved is not known.')).toBeVisible();
+    expect((await placeInList(saveButton(page))).top).toBeCloseTo(top, 0);
   });
 }
 
@@ -203,6 +237,10 @@ test('the list stands above a reply that runs, and then under it, half in view',
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
   expect((await partsInOrder(page)).slice(-3)).toEqual([HEADING, 'You', 'Gengar']);
   await expect(reply).toBeInViewport();
+  await expect(saveButton(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(saveButton(page)).toHaveAccessibleDescription(
+    'Save waits until the reply has ended.',
+  );
 
   await expect(page.locator('.frame > [role="status"]')).toHaveText(
     `${HEADING}: 9 points.`,
@@ -218,6 +256,7 @@ test('the list stands above a reply that runs, and then under it, half in view',
   await expect.poll(async () => Math.abs((await boxOf(heading(page))).y - middle)).toBeLessThan(2);
   await expect(reply).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Go to latest' })).toBeVisible();
+  await expect(saveButton(page)).toHaveAttribute('aria-disabled', 'false');
 });
 
 const PARAGRAPHS = Array.from(
@@ -383,6 +422,8 @@ test('points that are read stand still as a long reply ends, and a press counts 
     expect(await isListLast(page)).toBe(false);
   }
 
+  // The button of the list can stand in the place of "Go to latest" here, which then hides.
+  await scrollTo(saveButton(page), 'top', 100);
   await page.getByRole('button', { name: 'Go to latest' }).click();
   await expect.poll(() => isListLast(page)).toBe(true);
   await expect(heading(page)).toBeInViewport();
@@ -403,7 +444,238 @@ test('the list is reached and used by keyboard alone', async ({ page, request })
   await page.keyboard.press('Space');
   await expect(page.getByRole('button', { name: 'Kept: Call me Robin' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(pointList(page).getByRole('button').last()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Save 2 points' })).toBeFocused();
+  // Its place at the end of the chat hides that button, which else is next.
+  await expect(page.getByRole('button', { name: 'Go to latest' })).toBeHidden();
   await page.keyboard.press('Tab');
   await expect(messageField(page)).toBeFocused();
+});
+
+type SaveAnswer = { status?: number; json: object };
+
+/** A meeting for which the test answers alone, also to each save. What is changed in it is read next. */
+async function openMeetingToSave(page: Page, points: typeof POINTS) {
+  const createdAt = '2026-01-05T09:30:00.000Z';
+  const none = { error: null, lastEventNumber: null, sendId: null, files: [], toolCalls: [] };
+  const message = (id: string, role: 'user' | 'assistant', text: string) => {
+    const status = role === 'user' ? null : 'done';
+    return { ...none, commands: [], createdAt, model: null, id, role, status, text };
+  };
+  const server = {
+    list: { id: '1', points } as { id: string; points: typeof POINTS } | null,
+    messages: [
+      message('1', 'assistant', 'What should I call you?'),
+      message('2', 'user', 'Robin'),
+      message('3', 'assistant', 'This is what I understood.'),
+    ],
+    message,
+    memorySaves: [] as object[],
+    kept: [] as string[][],
+    answerSave: (_kept: string[]): SaveAnswer => ({ json: {} }),
+  };
+  await page.route('**/api/chats', (route) => route.fulfill({ json: { chats: [] } }));
+  await page.route('**/api/chats/1', (route) =>
+    route.fulfill({ json: { messages: server.messages } }),
+  );
+  await page.route('**/api/chats/1/memory-saves', (route) =>
+    route.fulfill({ json: { memorySaves: server.memorySaves } }),
+  );
+  await page.route('**/api/chats/1/meeting', (route) =>
+    route.fulfill({ json: { meeting: { isFinished: false, list: server.list } } }),
+  );
+  await page.route('**/api/chats/1/meeting/lists/*/save', (route) => {
+    const { kept } = route.request().postDataJSON();
+    server.kept.push(kept);
+    return route.fulfill(server.answerSave(kept));
+  });
+  await page.goto('/chats/1');
+  await expect(pointList(page)).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  return server;
+}
+
+test('a press saves the kept points once, and nothing above the list moves', async ({ page }) => {
+  // The whole chat fits, or its end would come nearer with the list gone.
+  const { width = 390 } = page.viewportSize() ?? {};
+  await page.setViewportSize({ width, height: 1000 });
+  await page.clock.install();
+  const server = await openMeetingToSave(page, POINTS.slice(0, 2));
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.clock.runFor(500);
+  await page.getByRole('button', { name: 'Kept: Call me Robin' }).click();
+  server.answerSave = () => {
+    const memory = { id: '31', replyId: '3', toolCallId: null, memoryId: '51', text: 'Repairs' };
+    const pin = { isPinned: false, isPinSuggested: false, tookOverPin: false };
+    const state = { state: 'current', replacedByText: null, canUndo: true, isRepeat: false };
+    server.memorySaves = [{ ...memory, ...pin, ...state, leftOut: [], replaced: [] }];
+    server.list = null;
+    return { json: { savedCount: 1, isRepeat: false } };
+  };
+  const above = page.getByText('This is what I understood.');
+  const { y } = await boxOf(above);
+  await saveButton(page).dblclick();
+  await expect(page.locator('.point-list-saved')).toHaveText('1 point saved. Memories');
+  await expect(page.locator('.point-list-saved')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Undo Repairs' })).toBeVisible();
+  await expect(pointList(page)).toHaveCount(0);
+  await page.clock.runFor(1000);
+  expect((await boxOf(above)).y).toBeCloseTo(y, 0);
+  expect(server.kept).toEqual([['point-1']]);
+});
+
+test('what keeps a list from being saved is brought into sight and stays there', async ({
+  page,
+}) => {
+  const server = await openMeetingToSave(page, POINTS);
+  const list = page.locator('.message-list');
+  const goToEnd = async () => {
+    await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await page.waitForTimeout(500);
+  };
+  await goToEnd();
+  const first = pointList(page).getByRole('listitem').first();
+  await expect(first).not.toBeInViewport();
+  server.answerSave = () => {
+    return { status: 422, json: { error: 'Not saved: this is a secret.', pointId: 'point-0' } };
+  };
+  await saveButton(page).click();
+  await expect(first.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await expect(first.getByRole('button')).toBeFocused();
+  await page.waitForTimeout(500);
+  await first.getByRole('button').click();
+  await expect(first.getByRole('alert')).toHaveCount(0);
+
+  // A reply on another device has brought another list, which is higher than this one.
+  await goToEnd();
+  const sentence = 'Not saved: a newer list has come. Read it, then save.';
+  server.answerSave = () => {
+    const more = { ...POINTS[1], id: 'point-9', text: 'Sells radios in spring. '.repeat(9) };
+    server.list = { id: '2', points: [...POINTS, more] as typeof POINTS };
+    const { message } = server;
+    const long = PARAGRAPHS.slice(0, 20).join('\n\n');
+    server.messages.push(message('4', 'user', 'And radios?'), message('5', 'assistant', long));
+    return { status: 409, json: { error: sentence } };
+  };
+  await saveButton(page).click();
+  const reason = pointList(page).getByText(sentence);
+  await expect(reason).toBeVisible();
+  const { y } = await boxOf(reason);
+  await expect(page.getByText('Shelf 20.')).toBeAttached();
+  await expect(saveButton(page)).toHaveText('Save 9 points');
+  await page.waitForTimeout(500);
+  expect(Math.abs((await boxOf(reason)).y - y)).toBeLessThanOrEqual(1);
+  await expect(reason).toBeInViewport({ ratio: 1 });
+});
+
+test('Go to latest and the button of the list never lie over one another', async ({ page }) => {
+  const server = await openMeetingToSave(page, POINTS);
+  // Messages from another device then stand under the list.
+  server.answerSave = () => {
+    const long = PARAGRAPHS.slice(0, 20).join('\n\n');
+    server.messages.push(server.message('4', 'assistant', long));
+    return {
+      status: 409,
+      json: { error: 'Not saved: a newer list has come. Read it, then save.' },
+    };
+  };
+  await saveButton(page).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  await saveButton(page).click();
+  await expect(page.getByText('Shelf 20.')).toBeAttached();
+  const latest = page.locator('.message-list-latest');
+  const list = page.locator('.message-list');
+  const bottomAt = async (below: number) => {
+    const { bottom } = await boxOf(list);
+    const button = await boxOf(saveButton(page));
+    const by = button.bottom + below - bottom;
+    await list.evaluate((element, pixels) => element.scrollBy(0, pixels), by);
+    // Longer than its fade.
+    await page.waitForTimeout(500);
+    expect((await boxOf(saveButton(page))).bottom).toBeCloseTo(bottom - below, 0);
+  };
+  await bottomAt(200);
+  await expect(latest).toBeVisible();
+  await latest.focus();
+  for (const below of [0, 20, 40, 100]) {
+    await bottomAt(below);
+    const one = await boxOf(latest);
+    const other = await boxOf(saveButton(page));
+    const isOver =
+      one.x < other.right && other.x < one.right && one.y < other.bottom && other.y < one.bottom;
+    await expect(latest).toBeVisible({ visible: !isOver });
+    if (below === 20) expect(isOver).toBe(test.info().project.name === 'phone');
+  }
+  await expect(latest).toBeVisible();
+  const focused = test.info().project.name === 'phone' ? list : latest;
+  await expect(focused).toBeFocused();
+});
+
+test('with very large text the switch of a refused point is in sight with its focus', async ({
+  page,
+}) => {
+  test.skip(test.info().project.name !== 'phone', 'The test sets the width itself');
+  await page.setViewportSize({ width: 320, height: 740 });
+  const server = await openMeetingToSave(page, POINTS);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%';
+  });
+  server.answerSave = () => {
+    const error =
+      'Not saved: you deleted or corrected a memory from the message behind this point. Leave it out, or say it again below.';
+    return { status: 422, json: { error, pointId: 'point-0' } };
+  };
+  await saveButton(page).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  await saveButton(page).press('Enter');
+  const point = pointList(page).getByRole('listitem').first();
+  await expect(point.getByRole('alert')).toBeAttached();
+  await expect(point.getByRole('button')).toBeFocused();
+  await expect(point.getByRole('button')).toBeInViewport({ ratio: 1 });
+});
+
+test('Memories starts where the text does on a line of its own', async ({ page }) => {
+  test.skip(test.info().project.name !== 'phone', 'The line is wide enough elsewhere');
+  const server = await openMeetingToSave(page, POINTS);
+  server.answerSave = () => {
+    server.list = null;
+    return { json: { savedCount: 7, isRepeat: true } };
+  };
+  await saveButton(page).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  await saveButton(page).click();
+  const line = page.locator('.point-list-saved');
+  await expect(line).toHaveText('This list was saved before, with 7 points. Memories');
+  const [words, link] = await line.evaluate((element) =>
+    [element.firstChild, element.querySelector('a')?.firstChild].map((text) => {
+      const range = document.createRange();
+      if (text) range.selectNodeContents(text);
+      const { left, top, bottom } = range.getBoundingClientRect();
+      return { left, top, bottom };
+    }),
+  );
+  if (!words || !link) throw new Error('A part of the line is missing');
+  expect(link.top).toBeGreaterThanOrEqual(words.bottom);
+  expect(link.left).toBeCloseTo(words.left, 0);
+});
+
+test('a long list that is saved leaves its line at the end of the chat, with no room under it', async ({
+  page,
+}) => {
+  const server = await openMeetingToSave(page, POINTS);
+  server.answerSave = () => {
+    server.list = null;
+    return { json: { savedCount: 9, isRepeat: false } };
+  };
+  await page.getByRole('button', { name: 'Go to latest' }).click();
+  await expect(saveButton(page)).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(500);
+  await saveButton(page).click();
+  const line = page.locator('.point-list-saved');
+  await expect(line).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('This is what I understood.')).toBeInViewport({ ratio: 1 });
+  const kept = await page
+    .locator('.message-list-contents')
+    .evaluate((contents) => (contents as HTMLElement).style.minHeight);
+  expect(kept).toBe('');
 });

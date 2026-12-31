@@ -22,7 +22,7 @@ import { errorKind } from './replies.ts';
 const NOT_STORED = `${LIST_REFUSED}: it could not be stored just now. Call the tool again.`;
 
 export const PROPOSE_DESCRIPTION = `Shows the owner a list of what you understood, at most ${MOST_POINTS} points, each one lasting fact in one short sentence that is clear on its own, no two with the same text. Nothing is saved by it: the owner takes out what is wrong and saves the rest with the button under the list.
-Each call makes a new list in place of the one before, so give every point that still holds, also the unchanged ones word for word. A point that you leave out is lost.
+Each call makes a new list in place of the one before, so give every point that still holds, also the unchanged ones word for word. A point that you leave out is lost. When a list replaces an earlier one, say in your reply, in a few words, which points changed.
 Kinds: \`person\` is the owner or somebody the owner knows, \`project\` is work that goes on, \`preference\` is how the owner likes things, \`plan\` is something ahead, \`decision\` is what was settled.
 Leave out what matters only today, what you guess, and passwords, keys, codes and other secrets. One bad point refuses the whole call, and the answer names it by its number.
 When a point changes what a memory says, name that memory in \`replaces\`.`;

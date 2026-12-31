@@ -28,6 +28,23 @@ const notDue: Answer<never> = {
   },
 };
 
+/** The refusals of a save, as the server words them. The first keeps back one point. */
+export function pointRefused(pointId: string): Answer<never> {
+  const sentence =
+    'Not saved: this point reads as a secret, and secrets are never kept as a memory. Leave it out.';
+  const body = { error: sentence, pointId };
+  return { ok: false, failure: { kind: 'refused', status: 422, sentence, body } };
+}
+
+export const NEWER_LIST: Answer<never> = {
+  ok: false,
+  failure: {
+    kind: 'refused',
+    status: 409,
+    sentence: 'Not saved: a newer list has come. Read it, then save.',
+  },
+};
+
 /** The server without a meeting, until the test says what it answers. */
 export function createMeetingApiFake() {
   return {
