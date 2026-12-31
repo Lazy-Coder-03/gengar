@@ -54,8 +54,14 @@ export type ExportedMemory = {
   replaced: { text: string; createdAt: Date; replacedAt: Date }[];
 };
 
+type Made = {
+  on: Date;
+  /** Whether the replaced ones were asked for. The index says so, also when there are none. */
+  withReplaced: boolean;
+};
+
 /** Gives one Markdown file at a time, the index first. Each is made only when it is taken. */
-export function* exportFiles(memories: ExportedMemory[], madeOn: Date): Generator<FileForZip> {
+export function* exportFiles(memories: ExportedMemory[], made: Made): Generator<FileForZip> {
   const byTopic = memoriesByTopic(memories);
   const fileNames = fileNamesOf([...byTopic.keys()]);
   const withoutTopic = memories.filter(({ topics }) => topics.length === 0);
@@ -67,7 +73,9 @@ export function* exportFiles(memories: ExportedMemory[], madeOn: Date): Generato
     indexLines.push(indexLine('No topic', NO_TOPIC_FILE, withoutTopic.length));
   }
   const list = indexLines.length > 0 ? `\n${indexLines.join('')}` : '';
-  yield { name: 'index.md', text: `# Memories\n\nMade on ${DAY_FORMAT.format(madeOn)}.\n${list}` };
+  const withReplaced = made.withReplaced ? ' With the memories that were replaced.' : '';
+  const madeOn = `Made on ${DAY_FORMAT.format(made.on)}.${withReplaced}`;
+  yield { name: 'index.md', text: `# Memories\n\n${madeOn}\n${list}` };
 
   for (const [topic, itsMemories] of byTopic) {
     yield fileOf(`${fileNames.get(topic)}.md`, markdownOf(topic), itsMemories);
