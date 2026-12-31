@@ -119,7 +119,7 @@ export type Visits = {
   deletedIds: Set<string>; // no step leads to them again
   keptTexts: KeptTexts;
   isKeptTextInDoubt: boolean; // since a memory may have gone with a chat, an undo or a version found gone
-  lostCorrections: Set<Correction>; // whose answer never came
+  lostCorrectionsOn: Set<string>; // the versions that they named, without what was typed
   wordsForList?: WordsInSight; // of a correction that was not saved, until the list is opened
   wordsInSight?: WordsInSight; // over the list, or waiting for it behind a memory
   showWords?(words: WordsInSight | undefined): void; // in their place, while the memories are shown
@@ -153,7 +153,7 @@ export function createVisits(): Visits {
     deletedIds: new Set(),
     keptTexts: new Map(),
     isKeptTextInDoubt: false,
-    lostCorrections: new Set(),
+    lostCorrectionsOn: new Set(),
   };
   return visits;
 }
@@ -234,16 +234,14 @@ function dropTextsOf({ keptTexts }: Visits, ids: string[], placeIds: string[]) {
 
 /**
  * For a version that is gone. An undo elsewhere can have made an older one current again, so the next
- * list tells whether a text typed for that one goes. Drops also its lost corrections.
+ * list tells whether a text typed for that one goes.
  */
 function dropTextTypedOn(visits: Visits, memoryId: string) {
   visits.isKeptTextInDoubt = true;
   for (const [place, { versionId }] of visits.keptTexts) {
     if (versionId === memoryId) visits.keptTexts.delete(place);
   }
-  for (const lost of visits.lostCorrections) {
-    if (lost.named.id === memoryId) visits.lostCorrections.delete(lost);
-  }
+  visits.lostCorrectionsOn.delete(memoryId);
 }
 
 /** After a delete, or once a read finds it gone. */
@@ -757,8 +755,8 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
   ): Promise<CorrectionProblem | undefined> {
     const { named, text } = correction;
     const showedRing = document.activeElement?.matches(':focus-visible') === true;
-    const { keptTexts, lostCorrections } = visits;
-    const outcome = await correctOnce(props.api, correction, lostCorrections);
+    const { keptTexts } = visits;
+    const outcome = await correctOnce(props.api, correction, visits.lostCorrectionsOn);
     const isLeft = !regionRef.current;
     // The page can have named a version that has taken the place of the one at its address.
     const ids = memoryId === undefined ? [named.id] : [named.id, memoryId];
