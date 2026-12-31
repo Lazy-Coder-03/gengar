@@ -24,7 +24,15 @@ const onNewList = vi.fn();
 const onSaved = vi.fn();
 const onNotSaved = vi.fn();
 const onChatChanged = vi.fn();
-const told = { onLoginEnded, onNewList, onSaved, onNotSaved, onChatChanged };
+const onSaveAnswered = vi.fn();
+const told = {
+  onLoginEnded,
+  onNewList,
+  onSaveAnswered,
+  onSaved,
+  onNotSaved,
+  onChatChanged,
+};
 
 beforeEach(() => {
   api = createMeetingApiFake();

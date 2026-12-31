@@ -75,6 +75,7 @@ import { Question } from './question.tsx';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { SentFiles } from './sent-files.tsx';
 import { withCodes } from './shown-characters.ts';
+import { SKIP_WORDS, SkipQuestion } from './skip-question.tsx';
 import { CLEARED_SENTENCE } from './step-words.ts';
 import type {
   Api,
@@ -95,6 +96,7 @@ import { useChatDeletion } from './use-chat-deletion.ts';
 import { useCommandList } from './use-command-list.ts';
 import { UNCOVERED } from './use-counted-press.ts';
 import { useCredit } from './use-credit.ts';
+import { useFirstMeeting } from './use-first-meeting.ts';
 import { useLateBackup } from './use-late-backup.ts';
 import { forgetLeftOut, useMeeting } from './use-meeting.ts';
 import { useSteady } from './use-steady.ts';
@@ -108,6 +110,8 @@ const EMPTY_LINE_MILLISECONDS = 100;
 const UPLOAD_LOGIN_ENDED = 'gengar-upload-login-ended';
 
 const LOG_IN_AGAIN = { label: 'Log in again', onPress: () => location.reload() };
+
+const MEETING_IN_LIST = 'The first meeting is in the chat list.';
 
 const CLEAR_SENTENCES = [
   'Gengar will no longer know what was said here.',
@@ -290,6 +294,7 @@ export function App(props: AppProps) {
       statusLine.sayIn(id, savedWords(saved));
       chat.readToldSaves();
     },
+    onSaveAnswered: () => void firstMeeting.read(),
     onNotSaved: (id, sentence) => statusLine.sayIn(id, sentence),
     onChatChanged: () => chat.readAgain(),
   });
@@ -362,6 +367,14 @@ export function App(props: AppProps) {
   const isQuestionOpen = askedChatId !== undefined || isChangeAsked || isActAsked;
   const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isSheetOpen;
   const isCovered = isDrawerOpen || isDialogOpen || isAtMemories;
+  const firstMeeting = useFirstMeeting({
+    api: meetingApi,
+    // The key stays while a new chat gets the address of the chat that its first message makes.
+    place: [chat.chatKey, isAtMemories, listView, isDrawerOpen, isDialogOpen].join(),
+    onOpen: openMeeting,
+    onNotOpened: tellMeetingIsInList,
+    onLoginEnded: login.handleEnded,
+  });
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
   const statusLine = useStatusLine(chat.chatKey, announcement, isAtMemories);
   const { setCovered } = chat;
@@ -433,10 +446,13 @@ export function App(props: AppProps) {
     if (isGone && !isGoneSaidByPage) say('');
   }, [isGone, isGoneSaidByPage, say]);
 
-  // The list may still have the chat's row.
+  // The list may still have the chat's row, and it may have been the meeting.
+  const { read: readFirstMeeting } = firstMeeting;
   useEffect(() => {
-    if (isGone) reloadChats();
-  }, [isGone, reloadChats]);
+    if (!isGone) return;
+    reloadChats();
+    void readFirstMeeting();
+  }, [isGone, reloadChats, readFirstMeeting]);
 
   useEffect(() => {
     if (isGone && chatId !== undefined) closeMenuOf(chatId);
@@ -502,6 +518,7 @@ export function App(props: AppProps) {
   function reloadList() {
     hideNotice();
     list.reload();
+    void firstMeeting.read();
   }
 
   function openDrawer() {
@@ -514,6 +531,7 @@ export function App(props: AppProps) {
   function closeDrawer() {
     setIsDrawerOpen(false);
     closeMenu();
+    firstMeeting.hideFailure();
     settleShownView();
     takeOverFromList();
   }
@@ -528,6 +546,25 @@ export function App(props: AppProps) {
     hideNoticeOfLeftPage();
     settleOnLeavingPage();
     openChat(id);
+  }
+
+  function pressMeetingRow() {
+    hideNotice();
+    void firstMeeting.start();
+  }
+
+  function openMeeting(id: string) {
+    openListedChat(id);
+    if (isDrawerOpen) closeDrawer();
+    // It can be new, and the list names it.
+    list.reload();
+  }
+
+  function tellMeetingIsInList(id: string) {
+    list.reload();
+    if (id === shownChatId) return;
+    boxNotice.tell({ text: MEETING_IN_LIST, tone: 'plain', isSaidByStatusLine: true });
+    statusLine.sayIn(chat.chatKey, MEETING_IN_LIST);
   }
 
   function openMemories() {
@@ -661,6 +698,7 @@ export function App(props: AppProps) {
     modelChoice.forget(deletedChatId);
     forgetLeftOut(deletedChatId);
     forgetMemories(memoriesVisits);
+    void firstMeeting.read();
     if (deletedChatId === chatId) replaceWithNewChat();
     const showedRing = deleteShowedRingRef.current;
     setDeletedChat({ chatId: deletedChatId, keptCount, showedRing });
@@ -769,6 +807,17 @@ export function App(props: AppProps) {
     statusLine.sayIn(chat.chatKey, IN_BOX_AGAIN);
     // Within the press, or a phone opens no keyboard.
     focusMessageField();
+  }
+
+  /** Through the box, so that words that are not sent stay there as those of any message. */
+  function skipQuestion() {
+    if (chatId === undefined) return;
+    changeText(SKIP_WORDS);
+    // The same words tried before go again with the choice they had then. When that is another one
+    // than the control shows, the box says so, and they wait for Send.
+    const { choice: triedChoice } = drafts.read(chatId);
+    if (!triedChoice) send();
+    else if (isSameChoice(triedChoice, modelChoice.shown)) sendWith(triedChoice);
   }
 
   function openSheetOf(kind: OpenSheet['kind'], isByCommand: boolean) {
@@ -894,6 +943,7 @@ export function App(props: AppProps) {
     onOpenMenu: openRowMenu,
     onOpenChat: openListedChat,
     onOpenMemories: openMemories,
+    onOpenMeeting: pressMeetingRow,
     onNewChat: startNewChat,
     onRetry: reloadList,
   });
@@ -906,6 +956,7 @@ export function App(props: AppProps) {
     close: () => setOpenSheet(undefined),
   });
 
+  const latestGoneAt = useRef(Number.NEGATIVE_INFINITY);
   const linesChangedAt = useRef(Number.NEGATIVE_INFINITY);
   // The second tap of a double tap that closed the drawer is not meant for what was under it.
   useLayoutEffect(() => {
@@ -1001,6 +1052,7 @@ export function App(props: AppProps) {
           refused={refused}
           notSaved={notSaved}
           linesChangedAt={linesChangedAt}
+          latestGoneAt={latestGoneAt}
           onToggle={onToggleLeftOut}
           onSave={onSavePoints}
         />,
@@ -1014,6 +1066,22 @@ export function App(props: AppProps) {
     return [<PointsNotLoaded key="points-not-loaded" onRetry={onRetryPoints} />];
   }
 
+  /** While a chat loads, and once it is gone, there is nothing to skip. */
+  function skipPart() {
+    if (chat.state !== 'loaded' || !meeting.canSkip) return [];
+    const isBoxEmpty = chat.text === '' && chat.files.length === 0;
+    return [
+      <SkipQuestion
+        key="skip"
+        // Until the list is read after a reply, it can have brought one that takes this place.
+        isShown={isBoxEmpty && chat.phase === 'idle' && !meeting.isReadDue}
+        linesChangedAt={linesChangedAt}
+        latestGoneAt={latestGoneAt}
+        onSkip={skipQuestion}
+      />,
+    ];
+  }
+
   // One list for all of them, so that a message taken back fades out as the element it was.
   function messagesOrState() {
     const messages = chat.messages.map((message) => drawMessage(message, false));
@@ -1022,6 +1090,7 @@ export function App(props: AppProps) {
       ...pointListPart(),
       ...messages.slice(meeting.messagesAbove),
       ...chat.takenBack.map((message) => drawMessage(message, true)),
+      ...skipPart(),
     ];
     // A new chat's first message stands there before the server has the chat.
     if (chat.state === 'loaded' || chat.messages.length > 0) return drawn;
@@ -1090,6 +1159,9 @@ export function App(props: AppProps) {
       lateBackup={lateBackup}
       openChatId={shownChatId}
       isAtMemories={isAtMemories}
+      meetingWords={firstMeeting.words}
+      isMeetingStarting={firstMeeting.isStarting}
+      hasMeetingFailed={firstMeeting.hasFailed}
       moves={list.moves}
       spokenByPage={spokenByPage}
       isReloading={login.isReloading}
@@ -1214,6 +1286,7 @@ export function App(props: AppProps) {
             waitingCommandIds={waitingCommandIds}
             memories={chat.memories}
             linesChangedAt={linesChangedAt}
+            latestGoneAt={latestGoneAt}
             pointList={pointListPlace}
             onPointListMove={meeting.moveToPlace}
           >

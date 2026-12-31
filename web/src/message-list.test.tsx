@@ -94,6 +94,7 @@ beforeEach(() => {
   onDecide.mockReset();
   onUndo.mockReset();
   linesChangedAt.current = Number.NEGATIVE_INFINITY;
+  latestGoneAt.current = Number.NEGATIVE_INFINITY;
   readStep.mockReset();
   FakeResizeObserver.live.clear();
   vi.useFakeTimers();
@@ -205,6 +206,7 @@ function OpenedParts() {
 
 const onUndo = vi.fn();
 const linesChangedAt = { current: Number.NEGATIVE_INFINITY };
+const latestGoneAt = { current: Number.NEGATIVE_INFINITY };
 
 const toolCall: ToolCall = {
   id: '4',
@@ -3121,6 +3123,7 @@ describe('a point list under the last message', () => {
     lineAt?: number;
     // How high the contents are once it is drawn. Set before, the list would move too early.
     heightNow?: number;
+    hasSkip?: boolean;
   };
 
   function drawn({ messageAt = 900, listAt = 1000, listHigh = 24, ...rest }: Drawn) {
@@ -3167,6 +3170,7 @@ describe('a point list under the last message', () => {
           sentCount={sentCount}
           waitingCommandIds={[]}
           linesChangedAt={linesChangedAt}
+          latestGoneAt={latestGoneAt}
           pointList={
             listStands && {
               key: listStands,
@@ -3190,6 +3194,7 @@ describe('a point list under the last message', () => {
             <p data-at={messageAt} data-high={500} />
           </div>
           {listStands === 'under' && (line || pointList)}
+          {rest.hasSkip && <div key="skip" className="skip-question" />}
         </MessageList>
       </StrictMode>
     );
@@ -3627,13 +3632,89 @@ describe('a point list under the last message', () => {
   });
 
   test.each([
-    [48, Number.NEGATIVE_INFINITY],
-    [72, 0],
-  ])('its button of %d px waits once "Go to latest" is gone from over it', (buttonHigh, waits) => {
+    [48, 1050, 1100],
+    [72, 1030, 1070],
+  ])(
+    'its button of %d px alone waits once "Go to latest" has gone from over it',
+    (high, from, to) => {
+      contentsHeight = 2000;
+      const place = { listAt: 1000, listHigh: 500, buttonHigh: high };
+      openedAt(1000, { ...read, listStands: 'under', ...place });
+      latest().getBoundingClientRect = () => new DOMRect(136, 348, 118, 48);
+      ownerScrollsTo(from);
+      expect(latest().dataset.shown).toBe('true');
+      linesChangedAt.current = Number.NEGATIVE_INFINITY;
+      latestGoneAt.current = Number.NEGATIVE_INFINITY;
+      act(() => vi.advanceTimersByTime(1000));
+      ownerScrollsTo(to);
+      expect(latest().dataset.shown).toBe('false');
+      expect(latestGoneAt.current).toBe(performance.now());
+      // The switches are pressed right after a scroll.
+      expect(linesChangedAt.current).toBe(Number.NEGATIVE_INFINITY);
+    },
+  );
+
+  test('its button does not wait when "Go to latest" goes at the end beside it', () => {
     contentsHeight = 2000;
-    openedAt(1500, { ...read, listStands: 'under', listHigh: 984, buttonHigh });
-    linesChangedAt.current = Number.NEGATIVE_INFINITY;
+    openedAt(1000, { ...read, listStands: 'under', listHigh: 984, buttonHigh: 72 });
+    // A wide view has them in different columns.
+    latest().getBoundingClientRect = () => new DOMRect(500, 348, 118, 48);
+    latestGoneAt.current = Number.NEGATIVE_INFINITY;
     ownerScrollsTo(1590);
-    expect(linesChangedAt.current - performance.now()).toBe(waits);
+    expect(latest().dataset.shown).toBe('false');
+    expect(latestGoneAt.current).toBe(Number.NEGATIVE_INFINITY);
+  });
+
+  test('the room for Skip leaves a view at its end there, at once, and any other where it is', () => {
+    const { rerender } = openedAt(600);
+    contentsHeight += 40;
+    rerender(drawn({ hasSkip: true }));
+    expect(list().scrollTop).toBe(640);
+    expect(vi.getTimerCount()).toBe(0);
+    // Nothing is made up for when the button comes and goes.
+    ownerScrollsTo(500);
+    rerender(drawn({ hasSkip: false }));
+    contentsHeight += 40;
+    rerender(drawn({ hasSkip: true }));
+    expect(list().scrollTop).toBe(500);
+  });
+
+  test('the room for Skip does not move a view near its end, nor one under a finger', () => {
+    const { rerender, unmount } = openedAt(570);
+    contentsHeight += 40;
+    rerender(drawn({ hasSkip: true }));
+    expect(list().scrollTop).toBe(570);
+    unmount();
+
+    contentsHeight = 1000;
+    const second = openedAt(600);
+    fireEvent.pointerDown(list(), { pointerId: 1, pointerType: 'mouse' });
+    contentsHeight += 40;
+    second.rerender(drawn({ hasSkip: true }));
+    expect(list().scrollTop).toBe(600);
+  });
+
+  test('Skip waits once "Go to latest" has gone, as it comes into view then', () => {
+    openedAt(300, { hasSkip: true });
+    expect(latestShows()).toBe(true);
+    act(() => vi.advanceTimersByTime(1000));
+    ownerScrollsTo(550);
+    expect(latestGoneAt.current).toBe(performance.now());
+  });
+
+  test('Skip is no message: room that is kept above it still counts as room', () => {
+    const { rerender } = openedAt(600, { hasSkip: true });
+    const contents = document.querySelector<HTMLElement>('.message-list-contents');
+    if (!contents) throw new Error('No contents');
+    // The room is of this width.
+    viewWidth = 0;
+    contents.style.minHeight = '1400px';
+    // The message ends at 976, far above the end that Skip stands at.
+    const last = document.querySelector<HTMLElement>('.skip-question');
+    if (last) last.dataset.at = '1356';
+    const reply = document.querySelector<HTMLElement>('.messages-message');
+    if (reply) Object.assign(reply.dataset, { at: '900', high: '76' });
+    rerender(drawn({ hasSkip: true }));
+    expect(contents.style.minHeight).toBe('');
   });
 });

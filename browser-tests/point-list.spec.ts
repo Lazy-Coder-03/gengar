@@ -80,6 +80,14 @@ function partsInOrder(page: Page) {
     .evaluateAll((parts) => parts.map((part) => part.querySelector('h2')?.textContent));
 }
 
+/** Until it takes a press, which it does not right after "Go to latest" has gone from over it. */
+async function bringSaveButtonIntoView(page: Page) {
+  await saveButton(page).scrollIntoViewIfNeeded();
+  await expect(page.locator('.message-list-latest')).toBeHidden();
+  await untilListStands(page);
+  await page.waitForTimeout(500);
+}
+
 test('the list stands on the page without a frame, and its switches are 72 by 44', async ({
   page,
   request,
@@ -166,14 +174,13 @@ for (const width of [320, 360]) {
       await row.getByRole('button').press('Enter');
     }
     await expect(saveButton(page)).toHaveText('Finish the meeting');
+    await bringSaveButtonIntoView(page);
     const { top, height } = await placeInList(saveButton(page));
     expect(height).toBeCloseTo(48, 0);
     const cut = await saveButton(page).evaluate(
       (button) => button.scrollWidth - button.clientWidth,
     );
     expect(cut).toBeLessThanOrEqual(0);
-    // The keys have just scrolled the list, and it takes no press right after that.
-    await page.waitForTimeout(500);
     await saveButton(page).press('Enter');
     await expect(pointList(page).getByText('Whether it was saved is not known.')).toBeVisible();
     expect((await placeInList(saveButton(page))).top).toBeCloseTo(top, 0);
@@ -531,7 +538,7 @@ test('what keeps a list from being saved is brought into sight and stays there',
   const list = page.locator('.message-list');
   const goToEnd = async () => {
     await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
-    await page.waitForTimeout(500);
+    await bringSaveButtonIntoView(page);
   };
   await goToEnd();
   const first = pointList(page).getByRole('listitem').first();
@@ -579,8 +586,7 @@ test('Go to latest and the button of the list never lie over one another', async
       json: { error: 'Not saved: a newer list has come. Read it, then save.' },
     };
   };
-  await saveButton(page).scrollIntoViewIfNeeded();
-  await page.waitForTimeout(500);
+  await bringSaveButtonIntoView(page);
   await saveButton(page).click();
   await expect(page.getByText('Shelf 20.')).toBeAttached();
   const latest = page.locator('.message-list-latest');
@@ -625,8 +631,7 @@ test('with very large text the switch of a refused point is in sight with its fo
       'Not saved: you deleted or corrected a memory from the message behind this point. Leave it out, or say it again below.';
     return { status: 422, json: { error, pointId: 'point-0' } };
   };
-  await saveButton(page).scrollIntoViewIfNeeded();
-  await page.waitForTimeout(500);
+  await bringSaveButtonIntoView(page);
   await saveButton(page).press('Enter');
   const point = pointList(page).getByRole('listitem').first();
   await expect(point.getByRole('alert')).toBeAttached();
@@ -641,8 +646,7 @@ test('Memories starts where the text does on a line of its own', async ({ page }
     server.list = null;
     return { json: { savedCount: 7, isRepeat: true } };
   };
-  await saveButton(page).scrollIntoViewIfNeeded();
-  await page.waitForTimeout(500);
+  await bringSaveButtonIntoView(page);
   await saveButton(page).click();
   const line = page.locator('.point-list-saved');
   await expect(line).toHaveText('This list was saved before, with 7 points. Memories');

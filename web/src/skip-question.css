@@ -1,0 +1,27 @@
+/* The last thing in the message list, 16 px or more under the last message and at the end of a view
+   that the chat does not fill. It keeps its room while its button does not show. */
+.skip-question {
+  margin-top: auto;
+  padding-top: var(--space-16);
+}
+
+.skip-question-button.quiet-button {
+  padding: 0 var(--space-12);
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity var(--motion-feedback),
+    visibility var(--motion-feedback),
+    background-color var(--motion-instant);
+}
+
+.skip-question-button.quiet-button[data-shown="true"] {
+  visibility: visible;
+  opacity: 1;
+}
+
+@starting-style {
+  .skip-question-button.quiet-button[data-shown="true"] {
+    opacity: 0;
+  }
+}
