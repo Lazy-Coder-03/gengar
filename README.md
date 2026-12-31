@@ -922,7 +922,9 @@ Without `-f`, `curl` would save a refusal as if it were the zip.
 
 A reminder holds up to 200 characters of words, a day from which it counts, a time of day in Kolkata, and whether it repeats every day, every week on chosen weekdays, every month or every year. It belongs to no chat, so it stays when a chat is deleted. At most 200 reminders that have not ended are kept.
 
-A reminder that was deleted has ended, and so has one without a repeat that is done. An ended one stays in the list, and a [change](#setting-and-changing-a-reminder) brings it back.
+A reminder that was deleted has ended, and so has one without a repeat that is done. An ended one stays in the list for 7 days, and a [change](#setting-and-changing-a-reminder) brings it back. 7 days after its end it is removed together with its words.
+
+The server looks for reminders whose time has come when it starts and every 15 seconds, also in development mode. Each time becomes due once. When several times of a repeating reminder passed while the server was off, only the last of them becomes due. It stays due until it is done, is deleted or gets another time, or until the reminder comes again. A snooze only puts it off.
 
 `GET /api/reminders` lists the due ones first, then those that are coming, the paused ones and the ended ones. `nowWords` is the time now, such as `Thu 31 Dec 2026, 18:04`. Every field whose name ends in `Words` is a text to show as it is, and its times are Kolkata time. Each reminder has:
 

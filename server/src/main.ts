@@ -34,6 +34,7 @@ import {
   SCRIPTED_USAGE,
 } from './model.ts';
 import { addPage } from './page.ts';
+import { createReminderSchedule } from './reminder-schedule.ts';
 import { createReminders } from './reminders.ts';
 import { createReplies } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
@@ -156,6 +157,7 @@ const agent: Agent =
 const store = createStore(pool);
 const meetings = createMeetings({ pool });
 const reminders = createReminders({ pool, now: () => new Date() });
+const reminderSchedule = createReminderSchedule({ pool, now: () => new Date() });
 const app = buildApp(login);
 const credit = createCredit(store, creditSettingsFrom(process.env));
 const titles = createTitles({ store, ...agent, credit });
@@ -204,6 +206,7 @@ await sessionFiles.removeLeft({ isAgentGone: true });
 app.addHook('onClose', async () => {
   // By now every reply has ended, so no chat is added any more.
   await titles.stopAll();
+  await reminderSchedule.stop();
   await pool.end();
 });
 
@@ -214,6 +217,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 // The tunnel runs on this machine, so nothing else needs to reach the server.
 const address = await app.listen({ host: '127.0.0.1', port });
 console.log(`Listening on ${address}`);
+
+reminderSchedule.start();
 
 // After the start, because many memories take the model minutes. No page waits for them.
 memory.fillMissingVectors();
