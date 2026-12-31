@@ -9513,12 +9513,15 @@ test('a chat deleted beside the list of memories has it read anew', async () => 
   expect(memoriesRegion().textContent).not.toContain('bed 9');
 });
 
-test('a sheet of the message box closes as the memories open, and stays closed', async () => {
+test.each([
+  ['memories', '/memories'],
+  ['reminders', '/reminders'],
+])('a sheet of the message box closes as the %s open, and stays closed', async (_, address) => {
   holdClock();
   await openPage('/chats/1');
   await openModelSheet();
   expect(modelSheet()).not.toBeNull();
-  await goTo('/memories');
+  await goTo(address);
   expect(document.querySelector('dialog[open]')).toBeNull();
   await press(backToChat());
   expect(document.querySelector('dialog[open]')).toBeNull();
