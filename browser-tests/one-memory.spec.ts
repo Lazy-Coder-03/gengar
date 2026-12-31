@@ -133,5 +133,5 @@ test('a memory that is not there is gone, and its page leads to all memories', a
   await expect(page.getByText('This memory is gone.')).toBeVisible();
   await page.getByRole('button', { name: 'All memories' }).click();
   await expect(page).toHaveURL('/memories');
-  await expect(page.getByRole('group', { name: 'Memories' })).toBeFocused();
+  await expect(page.getByRole('group', { name: 'Memories', exact: true })).toBeFocused();
 });
