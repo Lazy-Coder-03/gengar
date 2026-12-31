@@ -73,6 +73,31 @@ test("the foot's rows touch and wrap", () => {
   expect(row).not.toMatch(/margin|white-space|[^-]height/);
 });
 
+test('the row of the first meeting is as high as its longest words, also before it has any', () => {
+  const longest = declared('.chat-list-meeting::after');
+  expect(longest).toContain('content: "Run the first meeting again";');
+  expect(longest).toContain('visibility: hidden;');
+  expect(longest).toContain('min-height: 44px;');
+  expect(declared('.chat-list-meeting > .chat-list-foot-row, .chat-list-meeting::after')).toContain(
+    'grid-area: 1 / 1;',
+  );
+  const off = declared('.chat-list-foot-row[aria-disabled="true"]');
+  expect(off).toContain('color: var(--color-text-muted);');
+});
+
+test('the late backup alone leaves the list two rows on a low page', () => {
+  expect(declared('.chat-list:has(> .chat-list-late-backup) > .chat-list-rows')).toContain(
+    'min-height: calc(2 * max(44px, 1.5rem));',
+  );
+});
+
+test('the sentence of an empty list gives its room to that of a meeting that did not open', () => {
+  const empty = declared('.chat-list:has(> .chat-list-meeting-failure) > .chat-list-empty');
+  expect(empty).toContain('flex: 1;');
+  expect(empty).toContain('min-height: 0;');
+  expect(empty).toContain('overflow-y: auto;');
+});
+
 test('Memories looks like the rows beside it, and has the fill of an open row at its page', () => {
   const link = declared('.chat-list-memories');
   expect(link).toContain('text-decoration: none;');

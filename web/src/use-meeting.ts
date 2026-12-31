@@ -63,6 +63,8 @@ type MeetingOptions = {
   onLoginEnded(): void;
   // A list came after a reply had ended, or after a try. Not told of the one there at the opening.
   onNewList(chatId: string, list: PointList): void;
+  // After any answer to a save, a lost one too, and also when the owner has left the chat by then.
+  onSaveAnswered(): void;
   onSaved(chatId: string, saved: SavedList): void;
   // Not told of a refused point, whose reason is an alert.
   onNotSaved(chatId: string, sentence: string): void;
@@ -77,6 +79,7 @@ export function useMeeting(
   options: MeetingOptions,
 ) {
   const { api, onLoginEnded, onNewList, onSaved, onNotSaved, onChatChanged } = options;
+  const { onSaveAnswered } = options;
   // Kept outside the stays at the chats, so that coming back to a chat finds it.
   const [sentSaves] = useState<SentSaves>(() => new Map());
   const [read, setRead] = useState(() => beginStay(chatId, sentSaves));
@@ -238,6 +241,7 @@ export function useMeeting(
     // Also when the owner has left the chat by then.
     void answer.then(({ ok }) => {
       sentSaves.delete(chatId);
+      onSaveAnswered();
       if (!ok) return;
       // Another window can have left out points of a newer list.
       const savedIds = new Set(list.points.map(({ id }) => id));
@@ -258,9 +262,13 @@ export function useMeeting(
   const hasFailed = problem === 'failed' && isMeeting;
   const saved = problem === undefined ? readNow.saved : undefined;
   const isReplyUnderWay = isUnderWay(messages);
+  // The last reply can have brought a list.
+  const isReadDue = answered < readNow.afterReply;
+  const isWithoutList = problem === undefined && !list && !saved;
+  const canSkip = meeting?.isFinished === false && isWithoutList;
 
   // It stays where it stands until the page says that it can move unseen.
-  const dueAbove = countMessagesAbove(messages, answered < readNow.afterReply);
+  const dueAbove = countMessagesAbove(messages, isReadDue);
   const isDrawn = list !== undefined || hasFailed || saved !== undefined;
   const stoodAt = isDrawn ? messages.findIndex(({ key }) => key === readNow.stoodUnder) : -1;
   const messagesAbove = stoodAt < 0 ? dueAbove : stoodAt + 1;
@@ -277,6 +285,9 @@ export function useMeeting(
     leftOutIds,
     messagesAbove,
     standsUnder,
+    // The meeting is not finished and has no list open.
+    canSkip,
+    isReadDue,
     // The line of a save tells of what was done at its place, and stays there.
     isWaiting: !saved && messagesAbove !== dueAbove,
     moveToPlace,

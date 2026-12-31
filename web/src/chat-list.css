@@ -303,6 +303,30 @@
   font-weight: 500;
 }
 
+.chat-list-meeting {
+  display: grid;
+}
+
+.chat-list-meeting > .chat-list-foot-row,
+.chat-list-meeting::after {
+  grid-area: 1 / 1;
+}
+
+/* Its longest words, unseen, so that no other words change its height. */
+.chat-list-meeting::after {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--space-12);
+  visibility: hidden;
+  content: "Run the first meeting again";
+}
+
+.chat-list-foot-row[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
 /* A phone keeps the hover colour after a tap, as if still pressed. */
 @media (hover: hover) {
   .chat-list-new:hover,
@@ -319,6 +343,7 @@
     background: var(--color-line);
   }
 
+  .chat-list-foot-row[aria-disabled="true"]:hover,
   .chat-list-row[aria-disabled="true"]:hover {
     background: transparent;
   }
@@ -333,6 +358,7 @@
   background: var(--color-line);
 }
 
+.chat-list-foot-row[aria-disabled="true"]:active,
 .chat-list-row[aria-disabled="true"]:active {
   background: transparent;
 }
@@ -384,20 +410,31 @@
   color: var(--color-danger);
 }
 
-/* On a low page or under large text it is cut to what leaves the list two rows, and scrolls. */
-.chat-list-late-backup {
+/* On a low page or under large text a sentence is cut, and scrolls. */
+.chat-list-late-backup,
+.chat-list-meeting-failure {
   min-height: 1.5rem;
   margin-top: auto;
   padding: 0 var(--space-12);
   overflow-y: auto;
 }
 
+/* The backup can be late for days, and the chats stay in reach meanwhile. */
 .chat-list:has(> .chat-list-late-backup) > .chat-list-rows {
-  min-height: 5.5rem;
+  min-height: calc(2 * max(44px, 1.5rem));
 }
 
-/* The room above both goes above the sentence. */
-.chat-list-late-backup + .chat-list-foot {
+/* A meeting that did not open takes its room from the list, also from an empty one, so that the foot
+   stands still under the finger that tries again. */
+.chat-list:has(> .chat-list-meeting-failure) > .chat-list-empty {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The room above them all goes above the first sentence. */
+.chat-list-late-backup + .chat-list-meeting-failure,
+:is(.chat-list-late-backup, .chat-list-meeting-failure) + .chat-list-foot {
   margin-top: 0;
 }
 

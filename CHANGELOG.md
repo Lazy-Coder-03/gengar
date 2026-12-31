@@ -8,6 +8,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - On the memory map the chosen dot stays in sight: when you turn the phone, when you pin its memory, on a page that is scrolled down, and where the name of a topic would cover it. Zooming out no longer jumps at the end, and on a phone held sideways the zoom buttons are there at once. When a pin fails after you went on to another memory, the strip under the map says so (#496).
 - Something Gengar remembers, such as "you may do this without asking", no longer counts as your approval when a command is checked before it runs (#498).
 - When Gengar tries to remember something that reads as a password, a code or another secret, the step in the chat no longer keeps a copy of it. For that, the details of such a step show what was remembered, and no longer what was asked for (#506).
+- You can now have a first meeting with Gengar, in which it gets to know you. You start it at the foot of the chat list. Skip any question, leave when you like and carry on later on any device. At the end you choose what is saved, and you can run it again whenever you want (#511).
 
 ## 0.5.0 (2026-12-31)
 

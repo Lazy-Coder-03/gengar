@@ -41,6 +41,11 @@ export type ChatListProps = {
   openChatId?: string;
   // The page shows all memories or one of them.
   isAtMemories: boolean;
+  // What a press on the row of the first meeting does. Missing until the server has said it.
+  meetingWords?: string;
+  isMeetingStarting: boolean;
+  hasMeetingFailed: boolean;
+  onOpenMeeting(): void;
   moves: Record<string, Move>;
   // The chats whose move the page tells the end of, so this list stays silent for them.
   spokenByPage: ReadonlyMap<string, unknown>;
@@ -135,6 +140,10 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
     props.onOpenMemories();
   }
 
+  function openMeeting() {
+    if (!props.isMeetingStarting) props.onOpenMeeting();
+  }
+
   const sharedRowMenus = { listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu };
   // A page behind an open menu is not heard, so the words wait until it has closed.
   const statusLine = (
@@ -204,6 +213,12 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
           <span>{props.lateBackup}</span>
         </p>
       )}
+      {props.hasMeetingFailed && !props.isReloading && (
+        <p className="chat-list-failure-line chat-list-meeting-failure" role="alert">
+          <AlertMark />
+          <span>The meeting did not open. Try again.</span>
+        </p>
+      )}
       <div className="chat-list-foot">
         <a
           className="chat-list-foot-row chat-list-memories"
@@ -213,6 +228,20 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
         >
           Memories
         </a>
+        {/* It keeps its room while it is empty, so that nothing in the foot moves. */}
+        <div className="chat-list-meeting">
+          {props.meetingWords && (
+            <button
+              type="button"
+              className="chat-list-foot-row"
+              aria-disabled={props.isMeetingStarting}
+              onClick={openMeeting}
+              onKeyDown={ignoreHeldEnter}
+            >
+              {props.meetingWords}
+            </button>
+          )}
+        </div>
         <button
           ref={archivedRef}
           type="button"

@@ -19,6 +19,10 @@ test.each([
   ],
   ['stopping', /chat waits in the chat list.*ask nothing more and propose nothing/s],
   [
+    'a request about something else',
+    /nothing to do with the meeting, answer it briefly, within every rule here\. When a question of yours is still open and the owner has not stopped, then ask whether to go on with it\./,
+  ],
+  [
     'going on later',
     /propose nothing until the owner writes again about the meeting; then go on with the first topic that is still open/,
   ],

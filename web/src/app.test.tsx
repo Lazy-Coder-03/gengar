@@ -11920,3 +11920,389 @@ test('a new meeting has cost nothing until its first reply', async () => {
   await openContextSheet();
   expect(sheetRows()).toContain('Cost of its replies: $0.02');
 });
+
+const IN_THE_LIST = 'The first meeting is in the chat list.';
+
+/** From now on chat 40 is a meeting in which only Gengar has written. */
+function serverHasMeeting(isFinished = false) {
+  const others = chats.map((chat) => ({ ...chat }));
+  const row = { ...shelf, id: '40', title: 'First meeting', firstWords: '', archivedAt: null };
+  api.listChats.mockResolvedValue(ok([...others, row]));
+  api.readChat.mockImplementation(async (chatId) =>
+    ok([chatId === '40' ? greeting : message('user', `Question ${chatId}`)]),
+  );
+  meetingApi.readChatMeeting.mockImplementation(async (chatId) =>
+    ok(chatId === '40' ? { isFinished, list: null } : null),
+  );
+  const unfinishedChatId = isFinished ? null : '40';
+  const state = { isOpeningDue: false, unfinishedChatId, wasFinished: isFinished };
+  meetingApi.readMeeting.mockResolvedValue(ok(state));
+}
+
+function meetingRow(list: List) {
+  return list.getByRole('button', { name: /first meeting/ });
+}
+
+test('first meeting row: two presses in the drawer open one meeting and close the drawer', async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  const give = holdNext(meetingApi.startMeeting);
+  expect(meetingRow(drawer).textContent).toBe('Start the first meeting');
+  await press(meetingRow(drawer));
+  await press(meetingRow(drawer));
+  expect(drawerIsOpen()).toBe(true);
+  expect(document.location.pathname).toBe('/chats/1');
+  const steps = history.length;
+  serverHasMeeting();
+  await give(ok('40'));
+  await settle();
+  expect(meetingApi.startMeeting).toHaveBeenCalledOnce();
+  expect(drawerIsOpen()).toBe(false);
+  expect(document.location.pathname).toBe('/chats/40');
+  expect(history.length).toBe(steps + 1);
+  expect(title()).toBe('First meeting');
+  expect(shownMessages()).toEqual(['GengarWhat should I call you?']);
+  expect(meetingRow(await openDrawer()).textContent).toBe('Carry on the first meeting');
+});
+
+test('first meeting row: it leads back to the open meeting from the memories', async () => {
+  isDesktop = true;
+  serverHasMeeting();
+  await openPage('/chats/40');
+  await goTo('/memories');
+  await press(meetingRow(column()));
+  expect(document.location.pathname).toBe('/chats/40');
+  expect(statusLine()).not.toContain(IN_THE_LIST);
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ['another chat', () => goTo('/chats/2')],
+  ['the memories', () => goTo('/memories')],
+  ['another view of the list', () => press(column().getByRole('button', { name: 'Archived' }))],
+  ['a dialog', () => openMenu()],
+])(
+  'first meeting row: nothing opens once the owner is at %s, and that is said once',
+  async (_, leave) => {
+    isDesktop = true;
+    await openPage('/chats/1');
+    const give = holdNext(meetingApi.startMeeting);
+    await press(meetingRow(column()));
+    await leave();
+    await settle();
+    const address = document.location.pathname;
+    serverHasMeeting();
+    await give(ok('40'));
+    await settle();
+    expect(document.location.pathname).toBe(address);
+    if (address === '/memories') await goTo('/chats/1');
+    await settle();
+    expect(ledgeNotice()).toBe(IN_THE_LIST);
+    expect(timesSaid(IN_THE_LIST)).toBe(1);
+  },
+);
+
+test('first meeting row: nothing opens after the drawer was closed, and the list has the chat', async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  const give = holdNext(meetingApi.startMeeting);
+  await press(meetingRow(drawer));
+  await press(drawerDialog());
+  expect(drawerIsOpen()).toBe(false);
+  serverHasMeeting();
+  await give(ok('40'));
+  await settle();
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(ledgeNotice()).toBe(IN_THE_LIST);
+  expect(column().getByRole('link', { name: /First meeting/ })).toBeDefined();
+});
+
+test('first meeting row: a failure is told over the foot until the drawer closes', async () => {
+  await openPage('/chats/1');
+  const drawer = await openDrawer();
+  meetingApi.startMeeting.mockResolvedValueOnce(noConnection);
+  await press(meetingRow(drawer));
+  expect(drawer.getByRole('alert').textContent).toBe('The meeting did not open. Try again.');
+  expect(drawerIsOpen()).toBe(true);
+  await press(drawerDialog());
+  expect((await openDrawer()).queryByRole('alert')).toBeNull();
+});
+
+test('first meeting row: its words are read at each look, as another tab may have changed them', async () => {
+  isDesktop = true;
+  await openPage('/chats/1');
+  expect(meetingRow(column()).textContent).toBe('Start the first meeting');
+  serverHasMeeting();
+  await lookAtPage();
+  expect(meetingRow(column()).textContent).toBe('Carry on the first meeting');
+  serverHasMeeting(true);
+  await openDrawer();
+  expect(meetingRow(column()).textContent).toBe('Run the first meeting again');
+});
+
+test('first meeting row: a save changes its words, and an older read does not change them back', async () => {
+  serverHasMeeting();
+  await openMeetingToSave();
+  const give = holdNext(meetingApi.readMeeting);
+  await openDrawer();
+  await press(drawerDialog());
+  await passTime();
+  const finished = { isOpeningDue: false, unfinishedChatId: null, wasFinished: true };
+  meetingApi.readMeeting.mockResolvedValue(ok(finished));
+  await press(listButton('Save 2 points'));
+  expect(meetingRow(column()).textContent).toBe('Run the first meeting again');
+  await give(ok({ ...finished, unfinishedChatId: '1', wasFinished: false }));
+  expect(meetingRow(column()).textContent).toBe('Run the first meeting again');
+});
+
+test('first meeting row: nothing is said when the owner has opened the meeting meanwhile', async () => {
+  isDesktop = true;
+  serverHasMeeting();
+  await openPage('/chats/1');
+  const give = holdNext(meetingApi.startMeeting);
+  await press(meetingRow(column()));
+  await goTo('/chats/40');
+  await settle();
+  const heard = followStatusLine();
+  await give(ok('40'));
+  await settle();
+  expect(document.location.pathname).toBe('/chats/40');
+  expect(ledgeNotice()).toBeNull();
+  expect(heard.join()).not.toContain(IN_THE_LIST);
+});
+
+test.each<[string, Answer<{ savedCount: number; isRepeat: boolean }>]>([
+  ['late', ok({ savedCount: 2, isRepeat: false })],
+  ['lost', noConnection],
+])(
+  'first meeting row: a save whose answer is %s changes its words after the owner has left',
+  async (_, answer) => {
+    isDesktop = true;
+    serverHasMeeting();
+    await openMeetingToSave();
+    const give = holdNext(meetingApi.savePoints);
+    await press(listButton('Save 2 points'));
+    await goTo('/chats/2');
+    await settle();
+    const finished = { isOpeningDue: false, unfinishedChatId: null, wasFinished: true };
+    meetingApi.readMeeting.mockResolvedValue(ok(finished));
+    await give(answer);
+    await settle();
+    expect(meetingRow(column()).textContent).toBe('Run the first meeting again');
+  },
+);
+
+test('first meeting row: a new chat that gets its address meanwhile is no other place', async () => {
+  isDesktop = true;
+  await openPage('/');
+  const giveChat = holdNext(api.createChat);
+  await sendText('Leeks?');
+  const giveMeeting = holdNext(meetingApi.startMeeting);
+  await press(meetingRow(column()));
+  await giveChat(ok('3'));
+  await settle();
+  expect(document.location.pathname).toBe('/chats/3');
+  serverHasMeeting();
+  await giveMeeting(ok('40'));
+  await settle();
+  expect(document.location.pathname).toBe('/chats/40');
+  expect(ledgeNotice()).toBeNull();
+});
+
+test('first meeting row: its words are read again once the meeting is found deleted', async () => {
+  serverHasMeeting();
+  await openPage('/chats/40');
+  const reads = meetingApi.readMeeting.mock.calls.length;
+  const none = { isOpeningDue: false, unfinishedChatId: null, wasFinished: false };
+  meetingApi.readMeeting.mockResolvedValue(ok(none));
+  api.sendMessage.mockResolvedValue(missing);
+  await sendText('Robin');
+  await settle();
+  expect(goneSentence()).not.toBeNull();
+  expect(meetingApi.readMeeting.mock.calls.length).toBeGreaterThan(reads);
+  expect(meetingRow(column()).textContent).toBe('Start the first meeting');
+});
+
+test('first meeting row: its words are read again after a delete', async () => {
+  serverHasMeeting();
+  await openPage('/chats/40');
+  expect(meetingRow(column()).textContent).toBe('Carry on the first meeting');
+  const none = { isOpeningDue: false, unfinishedChatId: null, wasFinished: false };
+  await askToDelete();
+  meetingApi.readMeeting.mockResolvedValue(ok(none));
+  await pressDeleteInQuestion();
+  await settle();
+  expect(meetingRow(column()).textContent).toBe('Start the first meeting');
+});
+
+function skipButton() {
+  return document.querySelector<HTMLElement>('.skip-question-button');
+}
+
+function skipShows() {
+  return skipButton()?.dataset.shown === 'true';
+}
+
+/** Opens the meeting, and waits until Skip takes a press. */
+async function openMeetingToSkip() {
+  holdClock();
+  serverHasMeeting();
+  await openPage('/chats/40');
+  await passTime();
+}
+
+test('skip sends the words of the owner through the message box', async () => {
+  await openMeetingToSkip();
+  expect(skipShows()).toBe(true);
+  expect(messageList().contains(skipButton())).toBe(true);
+  const give = holdNext(api.sendMessage);
+  skipButton()?.focus();
+  await press(skipButton() as HTMLElement);
+  await press(skipButton() as HTMLElement);
+  expect(shownMessages().slice(1)).toEqual(['YouSkip this question.', 'GengarWorking']);
+  expect(document.activeElement).toBe(messageList());
+  expect(skipShows()).toBe(false);
+  await give(ok('30'));
+  await press(skipButton() as HTMLElement);
+  expect(field().value).toBe('');
+  expect(api.sendMessage.mock.calls.map(([id, text, , choice]) => [id, text, choice])).toEqual([
+    ['40', 'Skip this question.', FIRST_CHOICE],
+  ]);
+});
+
+test('skip that is not sent leaves its words in the box, and is away until that is empty', async () => {
+  await openMeetingToSkip();
+  api.sendMessage.mockResolvedValue(noConnection);
+  await press(skipButton() as HTMLElement);
+  await settle();
+  expect(field().value).toBe('Skip this question.');
+  expect(ledgeNotice()).toContain('Not sent');
+  expect(skipShows()).toBe(false);
+  fireEvent.change(field(), { target: { value: '' } });
+  expect(skipShows()).toBe(true);
+});
+
+test('skip in a long meeting asks before another model reads it, as Send does', async () => {
+  holdClock();
+  serverHasMeeting();
+  chatsHold(60_000);
+  await openPage('/chats/40');
+  await passTime();
+  await choose('Opus', 'medium');
+  await answerQuestion('Use Opus');
+  await passTime();
+  await press(skipButton() as HTMLElement);
+  expect(api.sendMessage.mock.lastCall?.[1]).toBe('Skip this question.');
+  expect(api.sendMessage.mock.lastCall?.[3]).toEqual({ model: 'opus', effort: 'medium' });
+});
+
+test('skip that fails after the owner has left waits in the box of the meeting', async () => {
+  await openMeetingToSkip();
+  const give = holdNext(api.sendMessage);
+  await press(skipButton() as HTMLElement);
+  await goTo('/chats/2');
+  await settle();
+  await give(noConnection);
+  await settle();
+  expect(field().value).toBe('');
+  expect(skipButton()).toBeNull();
+  await goTo('/chats/40');
+  await settle();
+  expect(field().value).toBe('Skip this question.');
+  expect(skipShows()).toBe(false);
+  expect(api.sendMessage).toHaveBeenCalledOnce();
+});
+
+test('skip that was tried with another model waits in the box, which says so', async () => {
+  await openMeetingToSkip();
+  api.sendMessage.mockResolvedValueOnce(noConnection);
+  await press(skipButton() as HTMLElement);
+  await settle();
+  fireEvent.change(field(), { target: { value: '' } });
+  await choose('Opus', 'high');
+  await press(skipButton() as HTMLElement);
+  expect(api.sendMessage).toHaveBeenCalledOnce();
+  expect(field().value).toBe('Skip this question.');
+  expect(ledgeNotice()).toBe(GOES_AGAIN);
+  await press(screen.getByRole('button', { name: 'Send' }));
+  expect(api.sendMessage.mock.lastCall?.[3]).toEqual(FIRST_CHOICE);
+});
+
+test('skip that was tried with the same model goes again at once', async () => {
+  await openMeetingToSkip();
+  api.sendMessage.mockResolvedValueOnce(noConnection);
+  await press(skipButton() as HTMLElement);
+  await settle();
+  fireEvent.change(field(), { target: { value: '' } });
+  await passTime();
+  await press(skipButton() as HTMLElement);
+  expect(api.sendMessage).toHaveBeenCalledTimes(2);
+  const [first, again] = api.sendMessage.mock.calls;
+  expect(again).toEqual(first);
+});
+
+test('skip goes with the first character or file in the box, also one from another tab', async () => {
+  await openMeetingToSkip();
+  fireEvent.change(field(), { target: { value: 'R' } });
+  expect(skipShows()).toBe(false);
+  await press(skipButton() as HTMLElement);
+  expect(api.sendMessage).not.toHaveBeenCalled();
+  fireEvent.change(field(), { target: { value: '' } });
+  expect(skipShows()).toBe(true);
+  const newValue = JSON.stringify({ text: 'Robin' });
+  localStorage.setItem('gengar.draft.40', newValue);
+  const event = { key: 'gengar.draft.40', oldValue: null, newValue };
+  await act(async () => void window.dispatchEvent(new StorageEvent('storage', event)));
+  expect(field().value).toBe('Robin');
+  expect(skipShows()).toBe(false);
+  fireEvent.change(field(), { target: { value: '' } });
+  expect(skipShows()).toBe(true);
+  const files = [new File(['{'], 'plan.json', { type: 'application/json' })];
+  fireEvent.paste(field(), { clipboardData: { files, getData: () => '' } });
+  expect(skipShows()).toBe(false);
+});
+
+test('skip is not there in a normal or finished chat, nor until the meeting is read', async () => {
+  serverHasMeeting();
+  await openPage('/chats/1');
+  expect(skipButton()).toBeNull();
+  const give = holdNext(meetingApi.readChatMeeting);
+  await goTo('/chats/40');
+  await settle();
+  expect(skipButton()).toBeNull();
+  await give(ok({ isFinished: true, list: null }));
+  expect(skipButton()).toBeNull();
+  await goTo('/chats/1');
+  await settle();
+  await goTo('/chats/40');
+  await settle();
+  expect(skipShows()).toBe(true);
+  // An answer that comes late is of the chat that was left.
+  await goTo('/chats/1');
+  const giveLate = holdNext(meetingApi.readChatMeeting);
+  await goTo('/chats/40');
+  await goTo('/chats/2');
+  await giveLate(ok({ isFinished: false, list: null }));
+  await settle();
+  expect(skipButton()).toBeNull();
+});
+
+test('skip gives way to a point list, and does not show before that is read', async () => {
+  await openMeetingToSkip();
+  await sendText('I repair radios');
+  expect(skipShows()).toBe(false);
+  const give = holdNext(meetingApi.readChatMeeting);
+  act(() => stream('30').onText('Good.'));
+  api.readChat.mockResolvedValue(
+    ok([greeting, message('user', 'I repair radios'), message('assistant', 'Good.', { id: '30' })]),
+  );
+  act(() => stream('30').onFinished({ status: 'done', saved: true }));
+  await settle();
+  expect(skipButton()).not.toBeNull();
+  expect(skipShows()).toBe(false);
+  await give(chatMeeting([name]));
+  expect(skipButton()).toBeNull();
+  await passTime();
+  await press(listButton('Save 1 point'));
+  expect(document.querySelector('.point-list-saved')).not.toBeNull();
+  expect(skipButton()).toBeNull();
+});

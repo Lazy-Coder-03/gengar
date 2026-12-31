@@ -103,12 +103,13 @@ type SaveButtonProps = {
   isReplyUnderWay: boolean;
   notSaved?: string;
   linesChangedAt: RefObject<number>;
+  latestGoneAt: RefObject<number>;
   onSave(): void;
 };
 
 /** The one button, under the sentence that says why it waits or why nothing was saved. */
 function SaveButton(props: SaveButtonProps) {
-  const { keptCount, isSaving, isReplyUnderWay, linesChangedAt, onSave } = props;
+  const { keptCount, isSaving, isReplyUnderWay, linesChangedAt, latestGoneAt, onSave } = props;
   const reasonId = useId();
   const canPress = !isSaving && !isReplyUnderWay;
   const takesLong = useTakesLong(isSaving);
@@ -118,7 +119,8 @@ function SaveButton(props: SaveButtonProps) {
     cameOnAt.current = performance.now();
   }, [canPress]);
   const { handlers } = useWholePress(canPress, () => {
-    if (!isPressTooSoonAfter(Math.max(linesChangedAt.current, cameOnAt.current))) onSave();
+    const changedAt = Math.max(linesChangedAt.current, cameOnAt.current, latestGoneAt.current);
+    if (!isPressTooSoonAfter(changedAt)) onSave();
   });
   const word = keptCount > 0 ? `Save ${pointsInWords(keptCount)}` : 'Finish the meeting';
   // While a reply runs a lost answer gives way to why the button waits. The server's reason stays.
@@ -168,6 +170,8 @@ type PointListProps = {
   notSaved?: string;
   // When the page last moved what stands among the messages, or changed the points.
   linesChangedAt: RefObject<number>;
+  // When "Go to latest" last went from where the button is.
+  latestGoneAt: RefObject<number>;
   onToggle(id: string): void;
   onSave(): void;
 };
@@ -239,6 +243,7 @@ export const PointList = memo(function PointList(props: PointListProps) {
         isReplyUnderWay={props.isReplyUnderWay}
         notSaved={props.notSaved}
         linesChangedAt={linesChangedAt}
+        latestGoneAt={props.latestGoneAt}
         onSave={props.onSave}
       />
     </section>

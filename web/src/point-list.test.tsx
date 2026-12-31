@@ -17,12 +17,14 @@ const place = meetingPoint('b', 'Works from home on Mondays', ['Works from home 
 const onToggle = vi.fn();
 const onSave = vi.fn();
 const linesChangedAt = { current: Number.NEGATIVE_INFINITY };
+const latestGoneAt = { current: Number.NEGATIVE_INFINITY };
 
 beforeEach(() => {
   vi.useFakeTimers();
   onToggle.mockClear();
   onSave.mockClear();
   linesChangedAt.current = Number.NEGATIVE_INFINITY;
+  latestGoneAt.current = Number.NEGATIVE_INFINITY;
 });
 
 afterEach(() => {
@@ -46,6 +48,7 @@ function drawn(
           onToggle={onToggle}
           onSave={onSave}
           linesChangedAt={linesChangedAt}
+          latestGoneAt={latestGoneAt}
           {...state}
         />
       </div>
@@ -343,4 +346,18 @@ test.each([
   [1, 'What Gengar understood: 1 point.'],
 ])('the status line tells of %d points', (count, words) => {
   expect(pointListWords(count)).toBe(words);
+});
+
+test('right after "Go to latest" has gone from there the button takes no press, but a switch does', () => {
+  render(drawn([name, place]));
+  act(() => vi.advanceTimersByTime(1000));
+  latestGoneAt.current = performance.now();
+  act(() => vi.advanceTimersByTime(399));
+  fireEvent.click(switchOf('Save 2 points'));
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.click(switchOf('Kept: Call me Robin'));
+  expect(onToggle).toHaveBeenCalledOnce();
+  act(() => vi.advanceTimersByTime(1));
+  fireEvent.click(switchOf('Save 2 points'));
+  expect(onSave).toHaveBeenCalledOnce();
 });

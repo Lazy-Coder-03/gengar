@@ -27,8 +27,6 @@ import './message-list.css';
 
 // Closer to the end than this counts as being at it.
 const AT_END_PIXELS = 64;
-// So high a button at the end of a point list is out of sight while the list is not at its end.
-const USUAL_BUTTON_PIXELS = 48;
 // In this time a glide goes 63 % of the way that is left.
 const GLIDE_MILLISECONDS = 80;
 // In this time after the end of a reply its last words come, which move a point list under them.
@@ -42,6 +40,9 @@ const CARD_BELOW_TOP_PIXELS = 16;
 // In a lower area the strip would leave the list too little to read, or nothing.
 const STRIP_NEEDS_REM = 12;
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
+const SAVED_LINE = '.point-list-saved';
+// It stands at the end of the contents, after the last message.
+const SKIP_PART = '.skip-question';
 
 // What the list remembers about the chat on screen between renders.
 type Position = {
@@ -69,6 +70,8 @@ type Position = {
   hasStrip: boolean;
   // Whether the contents had room at their end for the floating button then.
   hasButtonRoom: boolean;
+  // Whether they had the room for Skip then.
+  hasSkip: boolean;
   // The page put a list that does not follow where it stands, and the owner has not scrolled since.
   // It keeps that place in a view that grows, and does not begin to follow.
   wasPutInPlace: boolean;
@@ -104,6 +107,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     keptAtWidth: 0,
     hasStrip: false,
     hasButtonRoom: false,
+    hasSkip: false,
     wasPutInPlace: false,
     pointListKey: undefined,
     moves: [],
@@ -438,11 +442,26 @@ function isRunning(contents: HTMLElement) {
   return contents.querySelector('.reply-steps[data-running]') !== null;
 }
 
-// The padding is no kept room. In a low view it can be half as high as the list.
+// The padding is no kept room, and neither is that of Skip. In a low view it can be half as high as
+// the list.
 function roomBelowMessages(contents: HTMLElement) {
   const padding = Number.parseFloat(getComputedStyle(contents).paddingBottom || '0');
-  const bottom = contents.getBoundingClientRect().bottom - padding;
-  return bottom - (contents.lastElementChild?.getBoundingClientRect().bottom ?? bottom);
+  let { bottom } = contents.getBoundingClientRect();
+  bottom -= padding;
+  let last = contents.lastElementChild;
+  if (last?.matches(SKIP_PART)) {
+    bottom = last.getBoundingClientRect().top;
+    last = last.previousElementSibling;
+  }
+  return bottom - (last?.getBoundingClientRect().bottom ?? bottom);
+}
+
+// It comes with the first read of a meeting, right after the messages. A list at its end stays there,
+// at once. Any other has the room below what is read.
+function makeRoomForSkip(list: HTMLElement, position: Position) {
+  const wasAtEnd = position.lastEnd - position.lastScrollTop <= 1;
+  if (!wasAtEnd || !position.isFollowing || position.heldBy.size > 0) return;
+  followTo(list, position, list.scrollHeight);
 }
 
 // Lines of steps that become one would let the text above them drop. While their reply runs, the
@@ -639,7 +658,6 @@ type PointListPlace = {
   afterPress?: object | string;
 };
 
-const SAVED_LINE = '.point-list-saved';
 const POINT_LIST = `.point-list, .point-list-problem, ${SAVED_LINE}`;
 const WHY_NOT_SAVED = '.point-list-reason > [data-not-saved="true"]';
 const PARTS_OF_POINT_LIST = '.point-list > :not(ul), .point-list li, .point-list-problem';
@@ -799,6 +817,9 @@ type MessageListProps = {
   // Told when these lines were moved, by a list that follows its end or by a change above them, and
   // when the point list moved in sight or got other points.
   linesChangedAt?: RefObject<number>;
+  // Told when "Go to latest" goes and leaves its place to what takes a press: the button of the
+  // points under it, or, with no point list, Skip coming into view. A tap meant for it can still come.
+  latestGoneAt?: RefObject<number>;
   // Missing while none is drawn.
   pointList?: PointListPlace;
   // It can go to its new place now without a sight of it.
@@ -809,7 +830,7 @@ type MessageListProps = {
 // The one scrolling box of the chat.
 export function MessageList(props: MessageListProps) {
   const { chatKey, sentCount, waitingCommandIds, memories, linesChangedAt, children } = props;
-  const { pointList, onPointListMove } = props;
+  const { pointList, onPointListMove, latestGoneAt } = props;
   const [isLow, setIsLow] = useState(false);
   const hasWaiting = waitingCommandIds.length > 0;
   const hasStrip = hasWaiting && !isLow;
@@ -822,6 +843,7 @@ export function MessageList(props: MessageListProps) {
   // The commands up to the one shown last, which may have been decided since.
   const passedCommandIds = useRef<string[]>([]);
   const [wayOut, setWayOut] = useState<ReturnType<typeof wayOutOf>>('none');
+  const wasLatestShown = useRef(false);
 
   // After every render and before the browser paints, as the messages may just have arrived.
   useLayoutEffect(() => {
@@ -849,6 +871,9 @@ export function MessageList(props: MessageListProps) {
     }
     position.hasStrip = hasStrip;
     position.hasButtonRoom = hasButtonRoom;
+    const hasSkip = list.querySelector(SKIP_PART) !== null;
+    if (position.isOpened && hasSkip && !position.hasSkip) makeRoomForSkip(list, position);
+    position.hasSkip = hasSkip;
     const hasNewPlace = pointList?.points && pointList.key !== position.pointListKey;
     // Not that of a failure: the list that takes its place still has to come.
     position.pointListKey = pointList?.points && pointList.key;
@@ -1033,13 +1058,14 @@ export function MessageList(props: MessageListProps) {
     movePointListUnseen();
   }
 
-  // With large text the button of the points is so high that "Go to latest" has lain over its top.
-  useEffect(() => {
-    const button = listRef.current?.querySelector('.point-list-button');
-    if (!button || wayOut === 'to latest') return;
-    const { height } = button.getBoundingClientRect();
-    if (height > USUAL_BUTTON_PIXELS) noteLinesMoved(positionRef.current);
-  }, [wayOut]);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const hasGone = wasLatestShown.current && wayOut !== 'to latest';
+    wasLatestShown.current = wayOut === 'to latest';
+    if (!hasGone || !list || !latestGoneAt) return;
+    const hasPoints = list.querySelector('.point-list-button') !== null;
+    if (!hasPoints || isPointListButtonAtLatest(list)) latestGoneAt.current = performance.now();
+  }, [wayOut, latestGoneAt]);
 
   function goToLatest(event: MouseEvent) {
     const list = listRef.current;

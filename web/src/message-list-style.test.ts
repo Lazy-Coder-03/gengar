@@ -60,3 +60,9 @@ test('in a low view with a waiting command the last line stands above the floati
 test('beside the chat list, a scrollbar leaves the column centred', () => {
   expect(declared('.message-list', wideRules)).toContain('scrollbar-gutter: stable both-edges;');
 });
+
+test('Skip this question ends 4 px above the end of the list', () => {
+  expect(declared('.message-list-contents:has(> .skip-question)')).toContain(
+    'padding-bottom: var(--space-4);',
+  );
+});

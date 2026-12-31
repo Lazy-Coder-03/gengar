@@ -54,6 +54,9 @@ function list(props: Partial<ComponentProps<typeof ChatList>> = {}) {
       isAtMemories={false}
       onOpenChat={() => {}}
       onOpenMemories={() => {}}
+      isMeetingStarting={false}
+      hasMeetingFailed={false}
+      onOpenMeeting={() => {}}
       onNewChat={() => {}}
       onRetry={() => {}}
       {...props}
@@ -463,16 +466,64 @@ test('a press on Memories closes the drawer', () => {
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-test('the foot has Memories, Archived and Always allowed commands', () => {
-  render(list());
+test('the foot has Memories, the first meeting, Archived and Always allowed commands', () => {
+  render(list({ meetingWords: 'Start the first meeting' }));
   const foot = footButton().parentElement as HTMLElement;
-  const rows = Array.from(foot.children);
+  const rows = Array.from(foot.querySelectorAll('.chat-list-foot-row'));
   expect(rows.map((row) => row.textContent)).toEqual([
     'Memories',
+    'Start the first meeting',
     'Archived',
     'Always allowed commands',
   ]);
-  expect(rows[2]?.className).toBe(rows[1]?.className);
+  expect(rows[3]?.className).toBe(rows[2]?.className);
+});
+
+test('the row of the first meeting keeps its room until its words are known', () => {
+  const { rerender } = render(list());
+  const place = document.querySelector('.chat-list-meeting');
+  expect(place?.previousElementSibling).toBe(screen.getByRole('link', { name: 'Memories' }));
+  expect(place?.childElementCount).toBe(0);
+  expect(screen.queryByRole('button', { name: /first meeting/ })).toBeNull();
+  rerender(list({ meetingWords: 'Carry on the first meeting' }));
+  const row = screen.getByRole('button', { name: 'Carry on the first meeting' });
+  expect(row.parentElement).toBe(place);
+});
+
+test('a press on the row of the first meeting asks once, and leaves the drawer open', () => {
+  const onClose = vi.fn();
+  const onOpenMeeting = vi.fn();
+  const drawer = (isMeetingStarting: boolean) => (
+    <ChatListDrawer open={false} onClose={onClose}>
+      {list({ meetingWords: 'Start the first meeting', isMeetingStarting, onOpenMeeting })}
+    </ChatListDrawer>
+  );
+  const { rerender } = render(drawer(false));
+  const name = 'Start the first meeting';
+  const row = screen.getByRole('button', { name, hidden: true });
+  expect(row.getAttribute('aria-disabled')).toBe('false');
+  fireEvent.click(row);
+  rerender(drawer(true));
+  expect(row.getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(row);
+  expect(onOpenMeeting).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(row, { key: 'Enter', repeat: true })).toBe(false);
+});
+
+test('a first meeting that did not open is told right over the foot, and the focus stays', () => {
+  const words = { meetingWords: 'Start the first meeting', lateBackup: 'No backup.' };
+  const { rerender } = render(list(words));
+  const row = screen.getByRole('button', { name: words.meetingWords });
+  row.focus();
+  rerender(list({ ...words, hasMeetingFailed: true }));
+  expect(failureLine()?.textContent).toBe('The meeting did not open. Try again.');
+  expect(failureLine()?.querySelector('svg')).not.toBeNull();
+  expect(failureLine()?.nextElementSibling).toBe(footButton().parentElement);
+  expect(document.activeElement).toBe(row);
+  // The page is about to load anew for the login.
+  rerender(list({ ...words, hasMeetingFailed: true, isReloading: true }));
+  expect(failureLine()).toBeNull();
 });
 
 test.each(['Archived', 'Always allowed commands'])(

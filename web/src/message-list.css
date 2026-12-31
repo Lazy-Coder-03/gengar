@@ -57,6 +57,12 @@
   animation: none;
 }
 
+/* Skip this question is then right above the message box, and out of the view once "Go to latest"
+   shows. */
+.message-list-contents:has(> .skip-question) {
+  padding-bottom: var(--space-4);
+}
+
 /* The button that saves the points then comes into the view only once "Go to latest" has gone. */
 .message-list-contents:has(> .point-list:last-child) {
   padding-bottom: var(--space-16);
