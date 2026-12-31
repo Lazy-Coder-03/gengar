@@ -34,6 +34,7 @@ import {
   SCRIPTED_USAGE,
 } from './model.ts';
 import { addPage } from './page.ts';
+import { createReminders } from './reminders.ts';
 import { createReplies } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
 import { createSessionFiles } from './session-files.ts';
@@ -154,6 +155,7 @@ const agent: Agent =
 
 const store = createStore(pool);
 const meetings = createMeetings({ pool });
+const reminders = createReminders({ pool, now: () => new Date() });
 const app = buildApp(login);
 const credit = createCredit(store, creditSettingsFrom(process.env));
 const titles = createTitles({ store, ...agent, credit });
@@ -182,6 +184,7 @@ addChatRoutes(app, {
   meetings,
   meetingLists: createMeetingLists({ pool }),
   meetingSaving: createMeetingSaving({ pool, fillMissingVectors: memory.fillMissingVectors }),
+  reminders,
   isDevelopmentMode: agentSettings === undefined,
   wakeMeaningModel: memory.wakeMeaningModel,
   lastBackupPath,

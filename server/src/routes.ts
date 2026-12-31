@@ -23,6 +23,8 @@ import type { MemoryExport } from './memory-export.ts';
 import type { OwnerChanges } from './memory-owner.ts';
 import type { MemoryReads } from './memory-reads.ts';
 import { EFFORTS, MODEL_NAMES, type ModelChoice } from './model.ts';
+import { addReminderRoutes } from './reminder-routes.ts';
+import type { Reminders } from './reminders.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
 import type { SessionFiles } from './session-files.ts';
 import {
@@ -259,6 +261,7 @@ export function addChatRoutes(
     meetings,
     meetingLists,
     meetingSaving,
+    reminders,
     isDevelopmentMode,
     wakeMeaningModel,
     lastBackupPath,
@@ -304,6 +307,8 @@ export function addChatRoutes(
     meetingLists?: Pick<MeetingLists, 'current'>;
     /** Without it the route that saves a list of a meeting does not exist. */
     meetingSaving?: MeetingSaving;
+    /** Without it the routes of the reminders do not exist. */
+    reminders?: Reminders;
     /** The first meeting then never opens by itself. */
     isDevelopmentMode?: boolean;
     /** Called when the page is looked at, because the model takes seconds to start. */
@@ -420,6 +425,7 @@ export function addChatRoutes(
         isDevelopmentMode,
       });
     }
+    if (reminders) addReminderRoutes(routes, reminders);
 
     routes.post<WithId>(
       '/api/chats/:id/archive',

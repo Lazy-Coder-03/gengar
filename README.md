@@ -347,6 +347,14 @@ Bodies are JSON, except the bytes of a [file](#files) and the zip of an [export]
 | `PUT /api/memories/:id/text` | takes `{ text }`; 200 `{ id }` of the new version once the memory is [corrected](#correcting-a-memory) |
 | `PUT /api/memories/:id/pin` | takes `{ isPinned }`; 204 once the memory is [pinned or not](#memories) |
 | `GET /api/memories/pin-suggestions` | 200 `{ pinSuggestions }`, the [memories](#memories) that the agent suggests to pin, the oldest suggestion first |
+| `GET /api/reminders` | 200 `{ nowWords, reminders }`, the time now in words and at most 500 [reminders](#reminders) |
+| `POST /api/reminders` | takes `{ createId, words, day, time, repeat, weekDays? }`; 201 `{ reminder }` once the [reminder](#setting-and-changing-a-reminder) is set, or 200 when one with this `createId` is there already |
+| `PUT /api/reminders/:id` | takes `{ words, day, time, repeat, weekDays? }`; 200 `{ reminder }` once the reminder is [changed](#setting-and-changing-a-reminder), also one that has ended |
+| `DELETE /api/reminders/:id` | 200 `{ reminder }` once the [reminder](#acts-on-a-reminder) has ended |
+| `POST /api/reminders/:id/done` | takes `{ dueAt }`; 200 `{ reminder, wasDoneAlready }` once that time is [done](#acts-on-a-reminder). 409 when it is no longer due |
+| `POST /api/reminders/:id/snooze` | takes `{ dueAt, length }`; 200 `{ reminder }` once that time is [snoozed](#acts-on-a-reminder). 409 when it is no longer due |
+| `POST /api/reminders/:id/pause` | 200 `{ reminder }` once the repeating [reminder](#acts-on-a-reminder) is paused. 409 for one that does not repeat or has ended |
+| `POST /api/reminders/:id/resume` | 200 `{ reminder }` once it [goes on](#acts-on-a-reminder). 409 for one that has ended |
 
 With `GENGAR_DEV_NO_LOGIN=1 npm start` running, and the ids it gives back:
 
@@ -910,6 +918,80 @@ Without `-f`, `curl` would save a refusal as if it were the zip.
 | 503 | `Not exported: it took longer than 20 seconds.` |
 | 503 | `The memories could not be read in time` |
 
+### Reminders
+
+A reminder holds up to 200 characters of words, a day from which it counts, a time of day in Kolkata, and whether it repeats every day, every week on chosen weekdays, every month or every year. It belongs to no chat, so it stays when a chat is deleted. At most 200 reminders that have not ended are kept.
+
+A reminder that was deleted has ended, and so has one without a repeat that is done. An ended one stays in the list, and a [change](#setting-and-changing-a-reminder) brings it back.
+
+`GET /api/reminders` lists the due ones first, then those that are coming, the paused ones and the ended ones. `nowWords` is the time now, such as `Thu 31 Dec 2026, 18:04`. Every field whose name ends in `Words` is a text to show as it is, and its times are Kolkata time. Each reminder has:
+
+| Field | Value |
+|---|---|
+| `id` | its id |
+| `words` | what it says |
+| `day`, `time` | the day from which the reminder counts, such as `2027-01-04`, and its time of day, such as `09:00`. A weekly one first comes on the first chosen weekday on or after `day` |
+| `repeat` | `none`, `day`, `week`, `month` or `year` |
+| `weekDays` | for `week` the weekdays in order, from 1 for Monday to 7 for Sunday, else null |
+| `repeatWords` | the repeat, such as `Every Monday at 09:00`, or null for `none` |
+| `nextWords` | the next time it comes, or null when it is paused, has ended or comes no more |
+| `state` | `due`; `snoozed`, which is due with a snooze that still runs; `coming`; `paused`; `done`, for one without a repeat; or `deleted` |
+| `dueAt`, `dueWords` | the newest time that came due, such as `2027-01-04T03:30:00.000Z` and `Mon 4 Jan 2027, 09:00`. They stay when that time is no longer due, and are null when none came yet |
+| `isLate` | true when the notification for that time was sent late |
+| `sendResult` | `sent`, `no_device` or `not_delivered` for that notification, or null |
+| `snoozedUntilWords` | the end of the snooze for `snoozed`, else null |
+| `snoozeLengths` | the lengths a due one can be snoozed for: those of `30-minutes`, `2-hours` and `tomorrow-morning` that end before it comes again. Empty when it is not due |
+| `goneOnWords` | for an ended one the time 7 days after its end, else null |
+
+A refusal is `{ error }` with one of the sentences below, and nothing is changed then. Every route with an id answers 400 with `An id must be a number of 1 to 18 digits` and 404 with `This reminder does not exist.`
+
+#### Setting and changing a reminder
+
+```
+curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"createId":"3f2b8c1e-7a4d-4e09-b6c5-1d2e3f4a5b6c","words":"Bins out","day":"2030-01-07","time":"09:00","repeat":"week","weekDays":[1]}' \
+  http://127.0.0.1:4310/api/reminders
+```
+
+`createId` is a UUID that the client makes for each new reminder. A client that gets no answer sends the same request again, and the reminder is set once: the repeat answers 200 with the reminder as it stands now. `weekDays` goes only with `week`, which needs at least one. A weekday given twice counts once.
+
+`PUT /api/reminders/<id>` takes all fields but `createId`, and all but `weekDays` are needed. When only the words differ, a time that is due stays due. Any other change starts the reminder anew with its next time: what was due is no longer due, and an ended one is back. A paused one stays paused while it repeats.
+
+| Code | `error` |
+|---|---|
+| 400 | `A reminder must be { createId, words, day, time, repeat, weekDays? }: a createId that is a UUID, texts for words, day, time and repeat, and weekDays as a list of numbers` |
+| 400 | `A change must be { words, day, time, repeat, weekDays? }: texts for words, day, time and repeat, and weekDays as a list of numbers` |
+| 400 | `Not saved: the reminder has no words.` |
+| 400 | `Not saved: the words are longer than 200 characters. Shorten them.` |
+| 400 | `Not saved: the words hold a line break or a control character. Write them in one line.` |
+| 400 | `Not saved: the words hold a hidden character that turns the direction of text. Leave it out.` |
+| 400 | `Not saved: the words hold a hidden tag character. Leave it out.` |
+| 400 | `Not saved: the words hold a hidden character that shows nothing. Leave it out.` |
+| 400 | `Not saved: this day does not exist.` |
+| 400 | `Not saved: this time does not exist. A time is written as 09:00.` |
+| 400 | `Not saved: a reminder repeats every day, week, month or year, or not at all.` |
+| 400 | `Not saved: choose at least one weekday.` |
+| 400 | `Not saved: weekdays go only with a reminder that repeats every week.` |
+| 400 | `Not saved: a weekday is a number from 1 for Monday to 7 for Sunday.` |
+| 400 | `Not saved: this time has passed. Choose one after Thu 31 Dec 2026, 18:04.`, with the time now, or the newest time that came due when that is later |
+| 409 | `Not saved: there are 200 reminders already. Delete one first.` |
+
+#### Acts on a reminder
+
+Done and Snooze name the time they are for: `dueAt`, as the list gave it. So a press on an old page never ends a newer time. When that time is no longer due, because a newer one came or the reminder was changed or has ended, the answer is 409. A time that is done already is no refusal: Done then answers 200 with `wasDoneAlready` true and changes nothing.
+
+Done ends a reminder without a repeat, and a repeating one comes again at its next time. A snooze runs for 30 minutes, for 2 hours or until 09:00 of the next day. A paused reminder does not come until it is resumed, and then goes on with its next time from now. Pausing a paused one, resuming one that is not paused and deleting an ended one answer 200 and change nothing.
+
+| Code | `error` |
+|---|---|
+| 400 | `Done must be { dueAt }: the time that is done, as the list gave it` |
+| 400 | `A snooze must be { dueAt, length }: the time that is due, as the list gave it, and a length of 30-minutes, 2-hours or tomorrow-morning` |
+| 409 | `Not marked as done: this time of the reminder is no longer due.` |
+| 409 | `Not snoozed: this time of the reminder is no longer due.` |
+| 409 | `Not snoozed: the reminder comes again before that.` |
+| 409 | `Not paused: only a reminder that repeats and has not ended can be paused.` |
+| 409 | `Not resumed: this reminder is done or deleted.` |
+
 ### Compacting
 
 Compacting replaces what the model holds of a chat with a summary, and deletes nothing here. It is a paid model call that runs as a reply with no message before it: it has events, can be stopped and has a cost. It uses the model and effort of the chat's last reply, because another model would read the whole chat again at full price.
@@ -1180,8 +1262,8 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
-| 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories), save to undo or list of a [meeting](#first-meeting) does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, or correcting one to a text that is refused |
+| 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories), [reminder](#reminders), save to undo or list of a [meeting](#first-meeting) does not exist, or the memory to pin was replaced |
+| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, correcting one to a text that is refused, or an act on a [reminder](#reminders) that cannot be done now, such as Done for a time that is no longer due |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, files that are too large [together](#sending), or memories that do not fit into one [export](#exporting-the-memories) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 422 | saving a list of a [meeting](#saving-what-a-meeting-understood) with a point that cannot be a memory |
