@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { drawMap, type MapColours, type MapDot } from './map-drawing.ts';
 import { type MapView, placeOf, toScreen } from './map-layout.ts';
 import type { ShownTopic } from './map-topics.ts';
@@ -33,6 +33,7 @@ class RecordedCanvas {
   fillStyle = '';
   strokeStyle = '';
   lineWidth = 1;
+  globalAlpha = 1;
   font = '';
   textAlign = '';
   textBaseline = '';
@@ -58,8 +59,18 @@ class RecordedCanvas {
   quadraticCurveTo(bendX: number, bendY: number, x: number, y: number) {
     this.shapes.push(`over ${round(bendX)},${round(bendY)} to ${round(x)},${round(y)}`);
   }
+  scale() {}
+  /** The picture of a dot, whose shapes then stand here. */
+  drawImage({ drawn }: { drawn: string[] }, left: number, top: number) {
+    for (const shape of drawn) {
+      const [, x, y] = shape.match(/disc ([\d.]+),([\d.]+)/) ?? [];
+      const place = `disc ${round(left + Number(x))},${round(top + Number(y))}`;
+      this.drawn.push(shape.replace(/disc [\d.]+,[\d.]+/, place));
+    }
+  }
   fill() {
-    this.drawn.push(`fill ${this.shapes.join(' ')} ${this.fillStyle}`);
+    const thin = this.globalAlpha === 1 ? '' : ` at ${this.globalAlpha}`;
+    this.drawn.push(`fill ${this.shapes.join(' ')} ${this.fillStyle}${thin}`);
   }
   stroke() {
     // A line along an empty path draws nothing.
@@ -72,20 +83,43 @@ class RecordedCanvas {
   }
 }
 
+/** How large the pictures of the dots are, each made once. */
+let stamps: number[];
+
+beforeEach(() => {
+  stamps = [];
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      canvas = new RecordedCanvas();
+      constructor(width: number, height: number) {
+        expect(height).toBe(width);
+        stamps.push(width);
+      }
+      getContext = () => this.canvas;
+      transferToImageBitmap = () => this.canvas;
+    },
+  );
+});
+
 function drawing({
   dots = [],
   names = [],
   chosenId,
   view = VIEW,
+  ratio = 1,
 }: {
   dots?: MapDot[];
   names?: ShownTopic[];
   chosenId?: string;
   view?: MapView;
+  ratio?: number;
 } = {}): string[] {
   const canvas = new RecordedCanvas();
   const context = canvas as unknown as CanvasRenderingContext2D;
-  drawMap(context, { view, dots, names, chosenId, colours: COLOURS, youFont: '500 16px sans' });
+  // Each drawing makes its pictures anew, unless it has the colours of the one before.
+  const colours = { ...COLOURS };
+  drawMap(context, { view, ratio, dots, names, chosenId, colours, youFont: '500 16px sans' });
   return canvas.drawn;
 }
 
@@ -175,6 +209,62 @@ test('a pinned dot has a hole of 0.42 of its radius', () => {
     'line disc 0,0 r7.5 1px page',
     'fill disc 0,0 r2.94 page',
   ]);
+});
+
+test('a dot on the way to another look has a size, a colour and a hole between the two', () => {
+  const at = (step: number, hole: number) =>
+    drawnDots([{ ...dot('1', 1, 0, true), look: { step, hole } }]);
+  expect(at(2.25, 0.5)).toEqual([
+    // From 10 to 14 px across, and a quarter of the later colour over the earlier one.
+    'fill disc 0,0 r6 memory-clear',
+    'fill disc 0,0 r6 link at 0.25',
+    'line disc 0,0 r6 1px page',
+    'fill disc 0,0 r1.16 page',
+  ]);
+  expect(at(3, 1)).toEqual(drawnDots([dot('1', 1, 0, true)]));
+  // Each has its own, also where only one of the two is on the way.
+  stamps = [];
+  expect(at(2.5, 0)).toHaveLength(3);
+  expect(at(3, 0.5).at(-1)).toBe('fill disc 0,0 r1.47 page');
+  expect(stamps).toEqual([]);
+  // Nothing after it is drawn thin.
+  const two = [{ ...dot('1', 0.1), look: { step: 0.5, hole: 0 } }, dot('2', 0.9)];
+  expect(drawnDots(two).at(-2)).toBe('fill disc 0,0 r7.5 link');
+});
+
+test('dots that look the same are copies of one picture, at whole device pixels', () => {
+  const dots = [dot('1', 0.7, 10.3), dot('2', 0.8, 20.6), dot('3', 0.1, 30), dot('4', 1, 40, true)];
+  const fills = (ratio: number) =>
+    drawing({ dots, ratio })
+      .filter((line) => /^fill .*(link|faint|page)$/.test(line))
+      .map((line) => line.split(' ')[2]);
+  // The last one is a hole.
+  expect(fills(1)).toEqual(['30,0', '10,0', '21,0', '40,0', '40,0']);
+  // Of the faint one, the two strong ones and the pinned one, each with its rim.
+  expect(stamps).toEqual([8, 16, 16]);
+  stamps = [];
+  expect(fills(2)).toEqual(['30,0', '10.5,0', '20.5,0', '40,0', '40,0']);
+  expect(stamps).toEqual([16, 32, 32]);
+});
+
+test('the pictures serve the next drawings, in which a dot out of sight is not drawn', () => {
+  const context = new RecordedCanvas();
+  const draw = (zoom: number, x: number, ratio = 1) => {
+    context.drawn = [];
+    const [view, dots] = [{ ...VIEW, zoom }, [dot('1', 0.9, x)]];
+    const rest = { names: [], chosenId: undefined, colours: COLOURS, youFont: '' };
+    drawMap(context as unknown as CanvasRenderingContext2D, { view, ratio, dots, ...rest });
+    return context.drawn.filter((line) => line.endsWith('link')).length;
+  };
+  expect([draw(1, 9), draw(1, 200), draw(1.51, 9), draw(1.52, 9), draw(1.6, 9)]).toEqual([
+    1, 1, 1, 1, 1,
+  ]);
+  // For growths of 1, 1.5 and 1.6, and then for a sharper screen.
+  expect(stamps).toHaveLength(3);
+  draw(1, 9, 2);
+  expect(stamps).toHaveLength(4);
+  expect([-14, 314].map((x) => draw(16, x))).toEqual([1, 1]);
+  expect([-14.1, 314.1].map((x) => draw(16, x))).toEqual([0, 0]);
 });
 
 test('the dots are drawn over You, the weakest first', () => {

@@ -13,7 +13,12 @@ export type MapDot = Point & {
   topic: string;
   strength: number;
   isPinned: boolean;
+  /** On the way to another look. Else it looks as its strength and its pin have it. */
+  look?: DotLook;
 };
+
+/** The step in `LOOKS`, between two of them on the way, and how far the hole is open, from 0 to 1. */
+export type DotLook = { step: number; hole: number };
 
 /** The colour tokens of the same names. */
 export type MapColours = {
@@ -30,16 +35,24 @@ export type MapColours = {
 
 const RING_STRENGTHS = [0.65, 0.4, 0.15];
 
-const LOOK_OF_WORD: Record<StrengthWord, { across: number; colour: keyof MapColours }> = {
-  Pinned: { across: 14, colour: 'link' },
-  Strong: { across: 14, colour: 'link' },
-  Clear: { across: 10, colour: 'memoryClear' },
-  Fading: { across: 8, colour: 'memoryFading' },
-  Faint: { across: 6, colour: 'memoryFaint' },
+const LOOKS: { across: number; colour: keyof MapColours }[] = [
+  { across: 6, colour: 'memoryFaint' },
+  { across: 8, colour: 'memoryFading' },
+  { across: 10, colour: 'memoryClear' },
+  { across: 14, colour: 'link' },
+];
+const STEP_OF_WORD: Record<StrengthWord, number> = {
+  Pinned: 3,
+  Strong: 3,
+  Clear: 2,
+  Fading: 1,
+  Faint: 0,
 };
 
+const GROWTH_STEP = 0.05;
 const HOLE = 0.42;
 const RIM = 1;
+const DOT_REACH = 14; // of the largest dot with its rim, zoomed in
 const GAP_AROUND_CHOSEN = 4;
 const RING_OF_CHOSEN = 2;
 
@@ -48,12 +61,14 @@ const BEND = 0.55;
 
 /**
  * Draws the whole map anew. `dots` and `names` are placed for the same `view`. The context counts
- * in pixels of the view, so one with more device pixels is scaled before. `youFont` is a CSS font.
+ * in pixels of the view, so one with more device pixels is scaled before, by `ratio`. `youFont` is a
+ * CSS font.
  */
 export function drawMap(
   context: CanvasRenderingContext2D,
   {
     view,
+    ratio,
     dots,
     names,
     chosenId,
@@ -61,6 +76,7 @@ export function drawMap(
     youFont,
   }: {
     view: MapView;
+    ratio: number;
     dots: MapDot[];
     names: ShownTopic[];
     chosenId: string | undefined;
@@ -79,9 +95,16 @@ export function drawMap(
   drawLinks(context, names, you, colours);
   drawYou(context, you, colours, youFont);
 
-  const growth = dotGrowth(view.zoom);
+  // In steps that nobody sees, so that the pictures of the dots serve for many a zoom.
+  const growth = Math.round(dotGrowth(view.zoom) / GROWTH_STEP) * GROWTH_STEP;
   for (const dot of dots.toSorted((one, other) => one.strength - other.strength)) {
-    if (dot.id !== chosenId) drawDot(context, dot, growth, colours);
+    if (dot.id === chosenId || isOutOfSight(dot, view)) continue;
+    const { step, hole } = dot.look ?? lookOf(dot);
+    if (step % 1 > 0 || hole % 1 > 0) {
+      drawDot(context, dot, growth, colours);
+      continue;
+    }
+    drawStamp(context, dot, stampOf(dot, growth, colours, ratio), ratio);
   }
   const chosen = dots.find(({ id }) => id === chosenId);
   if (chosen === undefined) return;
@@ -152,24 +175,88 @@ function drawYou(
   context.fillText('You', you.x, you.y);
 }
 
-function radiusOf({ strength, isPinned }: MapDot, growth: number): number {
-  return (LOOK_OF_WORD[strengthWord(strength, isPinned)].across / 2) * growth;
+/** On a zoomed map most of them are. */
+function isOutOfSight({ x, y }: Point, { width, height }: MapView): boolean {
+  return x < -DOT_REACH || y < -DOT_REACH || x > width + DOT_REACH || y > height + DOT_REACH;
 }
 
-function drawDot(
-  context: CanvasRenderingContext2D,
-  dot: MapDot,
-  growth: number,
-  colours: MapColours,
-): void {
+type DotContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+/** At rest, with the look of its word. */
+export function lookOf({ strength, isPinned }: Pick<MapDot, 'strength' | 'isPinned'>): DotLook {
+  return { step: STEP_OF_WORD[strengthWord(strength, isPinned)], hole: isPinned ? 1 : 0 };
+}
+
+/** The looks before and after a step, which are one where it is whole, and how far it is between them. */
+function looksAround(step: number) {
+  const before = LOOKS[Math.floor(step)];
+  const after = LOOKS[Math.ceil(step)];
+  if (!before || !after) throw new Error(`No dot looks like step ${step}`);
+  return { before, after, share: step % 1 };
+}
+
+function radiusOf(dot: MapDot, growth: number): number {
+  const { before, after, share } = looksAround((dot.look ?? lookOf(dot)).step);
+  return ((before.across + (after.across - before.across) * share) / 2) * growth;
+}
+
+function drawDot(context: DotContext, dot: MapDot, growth: number, colours: MapColours): void {
   const radius = radiusOf(dot, growth);
-  const { colour } = LOOK_OF_WORD[strengthWord(dot.strength, dot.isPinned)];
+  const { step, hole } = dot.look ?? lookOf(dot);
+  const { before, after, share } = looksAround(step);
   // The rim lies around the dot. It covers the half pixel by which the disc is larger.
-  fillDisc(context, dot, radius + RIM / 2, colours[colour]);
+  fillDisc(context, dot, radius + RIM / 2, colours[before.colour]);
+  if (share > 0) {
+    // The later colour over the earlier one, as thick as the way that is gone.
+    context.globalAlpha = share;
+    fillDisc(context, dot, radius + RIM / 2, colours[after.colour]);
+    context.globalAlpha = 1;
+  }
   context.strokeStyle = colours.page;
   context.lineWidth = RIM;
   context.stroke();
-  if (dot.isPinned) fillDisc(context, dot, radius * HOLE, colours.page);
+  if (hole > 0) fillDisc(context, dot, radius * HOLE * hole, colours.page);
+}
+
+type Stamp = { picture: ImageBitmap; across: number }; // in device pixels
+
+/** By look, growth and ratio. They go with the colours, which each visit of the map reads anew. */
+const keptStamps = new WeakMap<MapColours, Map<string, Stamp>>();
+
+/**
+ * The picture of a dot, from which all that look the same are copied. A canvas without a graphics card
+ * takes four times as long to draw the circles of each one.
+ */
+function stampOf(dot: MapDot, growth: number, colours: MapColours, ratio: number): Stamp {
+  const { step, hole } = dot.look ?? lookOf(dot);
+  const look = `${step} ${hole} ${growth} ${ratio}`;
+  const stamps = keptStamps.get(colours) ?? new Map<string, Stamp>();
+  keptStamps.set(colours, stamps);
+  const stamp = stamps.get(look) ?? newStamp(dot, growth, colours, ratio);
+  stamps.set(look, stamp);
+  return stamp;
+}
+
+function newStamp(dot: MapDot, growth: number, colours: MapColours, ratio: number): Stamp {
+  const reach = Math.ceil((radiusOf(dot, growth) + RIM) * ratio);
+  const canvas = new OffscreenCanvas(2 * reach, 2 * reach);
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('The browser gives no canvas for the dots of the map');
+  context.scale(ratio, ratio);
+  drawDot(context, { ...dot, x: reach / ratio, y: reach / ratio }, growth, colours);
+  return { picture: canvas.transferToImageBitmap(), across: 2 * reach };
+}
+
+/** At whole device pixels, where the browser copies it and blends nothing. */
+function drawStamp(
+  context: CanvasRenderingContext2D,
+  { x, y }: Point,
+  { picture, across }: Stamp,
+  ratio: number,
+): void {
+  const left = Math.round(x * ratio - across / 2) / ratio;
+  const top = Math.round(y * ratio - across / 2) / ratio;
+  context.drawImage(picture, left, top, across / ratio, across / ratio);
 }
 
 /** The disc under the ring keeps the gap free of the dots around. */
@@ -186,12 +273,7 @@ function drawRingOfChosen(
   context.stroke();
 }
 
-function fillDisc(
-  context: CanvasRenderingContext2D,
-  { x, y }: Point,
-  radius: number,
-  colour: string,
-): void {
+function fillDisc(context: DotContext, { x, y }: Point, radius: number, colour: string): void {
   context.beginPath();
   context.arc(x, y, radius, 0, 2 * Math.PI);
   context.fillStyle = colour;

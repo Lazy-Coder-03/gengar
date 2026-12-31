@@ -22,6 +22,7 @@ import {
   topicOf,
   toScreen,
 } from './map-layout.ts';
+import { type Glide, glideLater, glideTo, type PlacedDot, placesBetween } from './map-movement.ts';
 import { factsOf, MapStrip } from './map-strip.tsx';
 import { type ShownTopic, type Size, shownTopics, topicLinks } from './map-topics.ts';
 import {
@@ -102,7 +103,6 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
   const colours = useColours(mapRef);
   const devicePixels = useDevicePixels();
   const { size, fonts } = useRoom(mapRef);
-  const { view, moveAtOnce, follow } = useView(size, props.firstPlace, props.onPlace);
 
   // Read once for each change, since a finger that moves the map draws it many times.
   const newest = useMemo(() => newestDrawnText(props.memories, pins), [props.memories, pins]);
@@ -124,11 +124,25 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
   const { memories, drawnText } = data;
 
   const layout = useMemo(() => layoutOf(JSON.parse(drawnText)), [drawnText]);
+  const isDrawnRef = useRef(false); // since the last frame
+  const { view, standing, moveAtOnce, follow } = useMovement({
+    placed: layout.placed,
+    isHeld,
+    isDrawnRef,
+    size,
+    firstPlace: props.firstPlace,
+    onPlace: props.onPlace,
+  });
   const sizeOf = useMemo(() => fonts && nameSizes(fonts), [fonts]);
-  const picture = useMemo(() => {
+  // Apart from the dots, since the names stand still while a dot glides.
+  const names = useMemo(() => {
     if (!view || !fonts || !sizeOf) return undefined;
-    return pictureOf(layout, view, fonts.rem, sizeOf);
+    const { topics, links } = layout;
+    return shownTopics({ topics, links, view, rem: fonts.rem, sizeOf });
   }, [layout, view, fonts, sizeOf]);
+  const picture = useMemo(() => {
+    return view && names && { view, dots: dotsInView(standing, view), names };
+  }, [view, names, standing]);
 
   const dots = picture?.dots ?? [];
   const { choice, chosenId, shownRow, ...choosing } = useChoice({
@@ -184,6 +198,7 @@ export const MemoryMap = memo(function MemoryMap(props: MemoryMapProps) {
       `500 ${Math.min(fonts.rem, LARGEST_YOU_FONT_PX)}px ${fonts.family}`,
       devicePixels,
     );
+    isDrawnRef.current = true;
   }, [picture, chosenId, colours, fonts, devicePixels]);
 
   return (
@@ -391,8 +406,9 @@ function drawnMemory(read: MemoryRow, pins: MemoryPins): DrawnMemory {
   const known = pins.entryOf(read.id)?.known;
   const memory = { ...read, ...known };
   const { id, placeId, topics, isPinned, linkedIds } = memory;
-  // After a pin was removed the strength is not known before the next read.
-  const strength = memory.strength ?? read.strength;
+  // The server gives every pinned one the strength 1, and the answer to a pin does not tell it. Once a
+  // pin was removed, the strength is not known before the next read, and the one of the list counts.
+  const strength = isPinned ? 1 : (memory.strength ?? read.strength);
   return { id, placeId, readPlaceId: read.placeId, topics, strength, isPinned, linkedIds };
 }
 
@@ -419,26 +435,26 @@ function rowOf({ ids, index }: Choice, memories: MemoryRow[]): MemoryRow | undef
   return memories.find(({ placeId }) => placeId === ids[index]);
 }
 
-/** What stays the same in every size of the map. */
+/** What stays the same in every view of the map. */
 function layoutOf(memories: DrawnMemory[]) {
-  return { memories, topics: topicDirections(memories), links: topicLinks(memories) };
-}
-
-function pictureOf(
-  { memories, topics, links }: ReturnType<typeof layoutOf>,
-  view: MapView,
-  rem: number,
-  sizeOf: (drawnName: string) => Size,
-): Picture {
-  const dots = memories.flatMap((memory) => {
+  const topics = topicDirections(memories);
+  const placed = memories.flatMap((memory): PlacedDot[] => {
     const topic = topicOf(memory);
     const direction = topics.get(topic);
     if (!direction) return [];
     const place = placeOf(memory, direction.direction, direction.memoryCount);
     const { readPlaceId: id, strength, isPinned } = memory;
-    return { id, topic, strength, isPinned, ...toScreen(place, view) };
+    return [{ id, topic, strength, isPinned, place }];
   });
-  return { view, dots, names: shownTopics({ topics, links, view, rem, sizeOf }) };
+  return { memories, topics, links: topicLinks(memories), placed };
+}
+
+function dotsInView(placed: PlacedDot[], view: MapView): MapDot[] {
+  // Each by its name, since copying whatever is there takes much longer, and this runs at each frame.
+  return placed.map(({ id, topic, strength, isPinned, look, place }) => {
+    const { x, y } = toScreen(place, view);
+    return { id, topic, strength, isPinned, look, x, y };
+  });
 }
 
 /** The box of a name, measured without the page, which would be laid out anew for each of them. */
@@ -471,32 +487,89 @@ function draw(
 ) {
   const context = canvas.getContext('2d');
   if (!context) return;
-  canvas.width = Math.round(view.width * ratio);
-  canvas.height = Math.round(view.height * ratio);
+  const [width, height] = [Math.round(view.width * ratio), Math.round(view.height * ratio)];
+  // Each time that it is set, also to the same, the browser throws away what it has made ready.
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
   canvas.style.width = `${view.width}px`;
   canvas.style.height = `${view.height}px`;
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  drawMap(context, { view, dots, names, chosenId, colours, youFont });
+  drawMap(context, { view, ratio, dots, names, chosenId, colours, youFont });
 }
 
+type MovementProps = Pick<MemoryMapProps, 'firstPlace' | 'onPlace'> & {
+  placed: PlacedDot[]; // where the dots belong
+  isHeld: boolean;
+  isDrawnRef: RefObject<boolean>;
+  size: Size | undefined;
+};
+
 /**
- * The view of the map, and the two ways to change it. What comes from a finger or a wheel is drawn
- * with the next frame, and a press on a button at once.
+ * The view of the map and the two ways to change it, and where the dots stand by now. A press on a
+ * button is drawn at once. What comes from a finger or a wheel, and a glide of the dots, are drawn
+ * with the next frame, both in one.
  */
-function useView(
-  size: Size | undefined,
-  firstPlace: ViewPlace = WHOLE_MAP,
-  onPlace?: (place: ViewPlace) => void,
-) {
-  const [place, setPlace] = useState(firstPlace);
+function useMovement(props: MovementProps) {
+  const { placed, isHeld, isDrawnRef, size, onPlace } = props;
+  const [place, setPlace] = useState(props.firstPlace ?? WHOLE_MAP);
   const newestRef = useRef(place); // ahead of what is drawn, until the next frame
   const frameRef = useRef<number>(undefined);
   const view = useMemo(() => size && { ...size, ...place }, [size, place]);
+  const [glide, setGlide] = useState<Glide>({ from: new Map(), to: placed, milliseconds: 0 });
+  const standing = useMemo(() => placesBetween(glide), [glide]);
+  const isGliding = glide.from.size > 0;
+  if (glide.to !== placed) setGlide(glideTo(standing, placed));
+  // Under a finger the dots stand still, and then they go on from there.
+  const canGlide = isGliding && !isHeld;
+
+  // Its time counts from its first frame, so that a busy page does not skip the start of it.
+  const countedToRef = useRef<number>(undefined);
+  const { from } = glide;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each glide and each finger begin it anew
+  useLayoutEffect(() => {
+    countedToRef.current = undefined;
+  }, [from, isHeld]);
+
+  const drawFrame = useEffectEvent((now: number) => {
+    const isDrawn = isDrawnRef.current;
+    isDrawnRef.current = false;
+    let next = glide;
+    if (canGlide) countedToRef.current ??= now;
+    // Where a press has drawn in this frame, the glide goes on in the next one.
+    if (canGlide && !isDrawn) {
+      next = glideLater(glide, now - (countedToRef.current ?? now));
+      countedToRef.current = now;
+    }
+    const isMoved = newestRef.current !== place;
+    if (!isMoved && next === glide) {
+      if (canGlide) askForFrame();
+      return;
+    }
+    flushSync(() => {
+      if (isMoved) setPlace(newestRef.current);
+      if (next !== glide) setGlide(next);
+    });
+    isDrawnRef.current = false;
+  });
+
+  function askForFrame() {
+    frameRef.current ??= requestAnimationFrame((now) => {
+      frameRef.current = undefined;
+      drawFrame(now);
+    });
+  }
+
   const stopFrame = useCallback(() => {
     if (frameRef.current !== undefined) cancelAnimationFrame(frameRef.current);
     frameRef.current = undefined;
   }, []);
   useEffect(() => stopFrame, [stopFrame]);
+  // After every drawing, also one that a press has stopped the frame for.
+  useEffect(() => {
+    if (canGlide) askForFrame();
+  });
 
   function note({ zoom, middle }: MapView) {
     newestRef.current = { zoom, middle };
@@ -509,10 +582,7 @@ function useView(
     const next = step(before);
     if (next === before) return;
     note(next);
-    frameRef.current ??= requestAnimationFrame(() => {
-      frameRef.current = undefined;
-      flushSync(() => setPlace(newestRef.current));
-    });
+    askForFrame();
   }
 
   function moveAtOnce(step: (from: MapView) => MapView) {
@@ -524,7 +594,7 @@ function useView(
     setPlace(newestRef.current);
   }
 
-  return { view, moveAtOnce, follow };
+  return { view, standing, moveAtOnce, follow };
 }
 
 type FingerHandlers = {
@@ -679,17 +749,27 @@ function useRoom(mapRef: RefObject<HTMLElement | null>): { size?: Size; fonts?: 
   return { size, fonts };
 }
 
-/** Read once, and again when the owner turns forced colours on or off. */
+/**
+ * Read once, again when the owner turns forced colours on or off, and at each return to the window:
+ * the owner leaves it to take another theme, and nothing else tells of one.
+ */
 function useColours(mapRef: RefObject<HTMLElement | null>): MapColours | undefined {
   const [colours, setColours] = useState<MapColours>();
   useLayoutEffect(() => {
     const read = () => {
-      if (mapRef.current) setColours(coloursOf(mapRef.current));
+      if (!mapRef.current) return;
+      const now = coloursOf(mapRef.current);
+      // The same object draws nothing anew.
+      setColours((before) => (JSON.stringify(before) === JSON.stringify(now) ? before : now));
     };
     read();
     const forced = window.matchMedia(FORCED_COLOURS);
     forced.addEventListener('change', read);
-    return () => forced.removeEventListener('change', read);
+    window.addEventListener('focus', read);
+    return () => {
+      forced.removeEventListener('change', read);
+      window.removeEventListener('focus', read);
+    };
   }, [mapRef]);
   return colours;
 }
@@ -697,7 +777,16 @@ function useColours(mapRef: RefObject<HTMLElement | null>): MapColours | undefin
 /** A canvas knows no `var(…)`, so the stylesheet names the tokens and this reads their values. */
 function coloursOf(map: HTMLElement): MapColours {
   const style = getComputedStyle(map);
-  const colour = (name: string) => style.getPropertyValue(`--map-${name}`);
+  const context = document.createElement('canvas').getContext('2d');
+  // Forced colours are names such as `CanvasText`. Only a canvas of the page knows them as the theme
+  // has them: the pictures of the dots are made on one that belongs to no page, where dark is light.
+  const colour = (name: string) => {
+    const value = style.getPropertyValue(`--map-${name}`);
+    // The map is then not drawn either, so nothing uses it.
+    if (!context) return value;
+    context.fillStyle = value;
+    return context.fillStyle;
+  };
   return {
     page: colour('page'),
     selected: colour('selected'),
