@@ -11272,6 +11272,17 @@ describe('a text typed for a memory', () => {
       expect(wordsInSight()).toBe(NOT_CORRECTED);
     });
 
+    test('the status line takes its text back', async () => {
+      await refuseAfter(goBack);
+      expect(statusLine()).toBe(NOT_CORRECTED);
+      memoriesApi.readMemories.mockResolvedValue(allMemories(rowsWithout('8')));
+      await lookAtPage();
+      expect(statusLine()).toBe(NOT_CORRECTED);
+      memoriesApi.readMemories.mockResolvedValue(allMemories(rowsWithout('7')));
+      await lookAtPage();
+      expect(statusLine()).toBe('');
+    });
+
     test('a cut list does not tell that a memory is gone', async () => {
       await refuseAfter(goBack);
       memoriesApi.readMemories.mockResolvedValue(allMemories(rowsWithout('7'), 2001));

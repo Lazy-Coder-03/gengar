@@ -13,6 +13,9 @@
   position: relative;
   flex: 1 0 14rem;
   overflow: hidden;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .memory-map-canvas {
@@ -38,6 +41,10 @@
   color: var(--color-text-muted);
 }
 
+.memory-map-name[aria-pressed="true"] {
+  background: var(--color-selected);
+}
+
 .memory-map-name > .memory-text {
   min-width: 0;
   white-space: nowrap;
@@ -56,5 +63,10 @@
     --map-memory-clear: CanvasText;
     --map-memory-fading: CanvasText;
     --map-memory-faint: CanvasText;
+  }
+
+  .memory-map-name[aria-pressed="true"] {
+    padding: 0 calc(var(--space-4) - 2px);
+    border: 2px solid Highlight;
   }
 }

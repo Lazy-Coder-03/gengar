@@ -20,6 +20,7 @@ import {
   forgetMemories,
   forgetMemory,
   MemoriesPage,
+  returnToOpened,
   shownSentence,
 } from './memories-page.tsx';
 import type { AllMemories, MemoryRow, OneMemory } from './memories-types.ts';
@@ -628,6 +629,12 @@ async function goBack() {
   await settle(20);
 }
 
+function standInForScrollIntoView() {
+  // jsdom has none.
+  HTMLElement.prototype.scrollIntoView = () => {};
+  onTestFinished(() => void Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'));
+}
+
 function shownView() {
   const [pressed] = screen.getAllByRole('button', { pressed: true });
   const isMap = document.querySelector('.memory-map') !== null;
@@ -855,6 +862,50 @@ describe('each view is found again as it was left', () => {
     expect(say).toHaveBeenLastCalledWith('The memory you left was corrected.');
   });
 
+  test.each([
+    ['go with it', ['2'], ''],
+    ['stay when they name none', undefined, 'Not corrected. '],
+  ])('words about a memory that a failed search repeats %s', async (_, memoryIds, stillSaid) => {
+    api.searchMemories.mockResolvedValue(noConnection);
+    await openAt('/memories/list', 3);
+    await search('beds');
+    act(() => visits.openList?.tell('Not corrected.', memoryIds));
+    const failure = 'The search did not work. Press Search to try again.';
+    expect(say).toHaveBeenLastCalledWith(`Not corrected. ${failure}`);
+    api.readMemories.mockResolvedValue(allMemories([memoryRow('3'), memoryRow('1')]));
+    await look();
+    await choose('Map');
+    await choose('List');
+    expect(say).toHaveBeenLastCalledWith(`${stillSaid}${failure}`);
+  });
+
+  test('words about a memory are taken back by Try again', async () => {
+    await openAt('/memories/map', 3);
+    act(() => visits.openList?.tell('Not corrected: “Waters bed 2”.', ['2']));
+    api.readMemories.mockResolvedValueOnce(noConnection);
+    await look();
+    await settle(400);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(takeBack).toHaveBeenCalledWith('Not corrected: “Waters bed 2”.');
+  });
+
+  test('without a found memory that a pin found deleted', async () => {
+    standInForScrollIntoView();
+    api.searchMemories.mockResolvedValue({ ok: true, value: rows(3) });
+    await openAt('/memories/list', 3);
+    await search('beds');
+    await settle(400);
+    region().scrollTop = 70;
+    api.setMemoryPinned.mockResolvedValue(pinRefused);
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Waters bed 2 on dry days' }));
+    await settle();
+    await choose('Map');
+    await choose('List');
+    expect(shownIds()).toEqual(['3', '1']);
+    expect(region().scrollTop).toBe(70);
+    expect(api.searchMemories).toHaveBeenCalledOnce();
+  });
+
   test('after a chat was deleted beside the map, the list searches anew once it is shown', async () => {
     api.searchMemories.mockResolvedValue({ ok: true, value: rows(3) });
     await openAt('/memories/list', 3);
@@ -926,9 +977,7 @@ describe('the map', () => {
   });
 
   test('has no memory that a pin found deleted, and neither has the list after it', async () => {
-    // jsdom has none.
-    HTMLElement.prototype.scrollIntoView = () => {};
-    onTestFinished(() => void Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'));
+    standInForScrollIntoView();
     await openAt('/memories/list', 3);
     await settle(400);
     api.setMemoryPinned.mockResolvedValue(pinRefused);
@@ -939,6 +988,100 @@ describe('the map', () => {
     expect(mapNamed('Map of 2 memories')).not.toBeNull();
     await choose('List');
     expect(shownIds()).toEqual(['3', '1']);
+  });
+
+  /** The strongest of all. */
+  async function chooseByNext() {
+    await settle(400);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await settle(400);
+  }
+
+  function chosenLine() {
+    return document.querySelector('.map-strip-facts')?.textContent;
+  }
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
+    // jsdom has no canvas.
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    return () => void vi.restoreAllMocks();
+  });
+
+  test('keeps its choice over the list, and over a memory that Open leads to', async () => {
+    await openAt('/memories/map', 3);
+    await chooseByNext();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await choose('List');
+    await choose('Map');
+    expect(chosenLine()).toBe('Clear, preference. 2 of 3');
+    await settle(400);
+    api.readMemory.mockResolvedValue({ ok: true, value: oneMemory('2') });
+    fireEvent.click(screen.getByRole('link', { name: 'Open Waters bed 2 on dry days' }));
+    await settle();
+    expect(document.location.pathname).toBe('/memories/2');
+    say.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'All memories' }));
+    await settle(20);
+    expect(document.location.pathname).toBe('/memories/map');
+    expect(chosenLine()).toBe('Clear, preference. 2 of 3');
+    // As the app does at each step.
+    act(() => returnToOpened(visits));
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: /^Open/ }));
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  test('has nothing chosen after a delete, goes on beside it, and starts anew at a visit', async () => {
+    // jsdom has none.
+    HTMLDialogElement.prototype.showModal = function show() {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = () => {};
+    const { unmount } = await openAt('/memories/map', 3);
+    await chooseByNext();
+    await chooseByNext();
+    api.readMemory.mockResolvedValue({ ok: true, value: oneMemory('2') });
+    api.readMemories.mockResolvedValue(allMemories([memoryRow('3'), memoryRow('1')]));
+    fireEvent.click(screen.getByRole('link', { name: 'Open Waters bed 2 on dry days' }));
+    await settle(400);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete this memory' }));
+    await settle(850);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await settle(20);
+    expect(chosenLine()).toBeUndefined();
+    expect(region().textContent).not.toContain('bed 2');
+    // As the app does at each step.
+    act(() => returnToOpened(visits));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Next' }));
+    await chooseByNext();
+    expect(chosenLine()).toBe('Clear, preference. 2 of 2');
+    unmount();
+    await openAt('/memories/map', 3);
+    expect(chosenLine()).toBeUndefined();
+  });
+
+  test('goes on beside a chosen one that went with a deleted chat', async () => {
+    await openAt('/memories/map', 3);
+    await chooseByNext();
+    await chooseByNext();
+    api.readMemories.mockResolvedValue(allMemories([memoryRow('3'), memoryRow('1')]));
+    act(() => forgetMemories(visits));
+    await settle();
+    expect(chosenLine()).toBeUndefined();
+    await chooseByNext();
+    expect(chosenLine()).toBe('Clear, preference. 2 of 2');
+  });
+
+  test('says under it when it has not all memories, and has the room of its strip while they load', async () => {
+    api.readMemories.mockReturnValueOnce(new Promise(() => {}));
+    await openAt('/memories/map', 2431);
+    await settle(300);
+    expect(document.querySelector('.map-strip[inert]')).not.toBeNull();
+    await look();
+    expect(document.querySelector('.map-strip[inert]')).toBeNull();
+    const resting = document.querySelector('.map-strip-resting');
+    expect(resting?.textContent).toContain(shownSentence(2000, 2431));
   });
 
   test('stands under a read that failed', async () => {
