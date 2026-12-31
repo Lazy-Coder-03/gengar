@@ -9,6 +9,8 @@ import {
 } from './explanations.ts';
 import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
 import { readLastBackup } from './last-backup.ts';
+import { addMeetingRoutes } from './meeting-routes.ts';
+import type { Meetings } from './meetings.ts';
 import type { Memories, Refusal } from './memory.ts';
 import {
   type ChatMemories,
@@ -252,6 +254,8 @@ export function addChatRoutes(
     memoryReads,
     ownerChanges,
     memoryExport,
+    meetings,
+    isDevelopmentMode,
     wakeMeaningModel,
     lastBackupPath,
   }: {
@@ -290,6 +294,10 @@ export function addChatRoutes(
     ownerChanges?: OwnerChanges;
     /** Without it the route that exports the memories does not exist. */
     memoryExport?: MemoryExport;
+    /** Without it the routes of the first meeting do not exist. */
+    meetings?: Meetings;
+    /** The first meeting then never opens by itself. */
+    isDevelopmentMode?: boolean;
     /** Called when the page is looked at, because the model takes seconds to start. */
     wakeMeaningModel?: () => void;
     /** The file with the time of the last good backup. Without it none is expected. */
@@ -394,6 +402,9 @@ export function addChatRoutes(
     if (memoryReads) routes.register(async (group) => addMemoryReadRoutes(group, memoryReads));
     if (ownerChanges) routes.register(async (group) => addOwnerRoutes(group, ownerChanges));
     if (memoryExport) routes.register(async (group) => addExportRoute(group, memoryExport));
+    if (meetings) {
+      addMeetingRoutes(routes, { meetings, credit, whyAgentCannotSend, isDevelopmentMode });
+    }
 
     routes.post<WithId>(
       '/api/chats/:id/archive',

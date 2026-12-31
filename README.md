@@ -311,6 +311,10 @@ Bodies are JSON, except the bytes of a [file](#files) and the zip of an [export]
 | `DELETE /api/chats/:id` with `{ deletedMemoryIds, keptMemoryIds, pinnedMemoryIds }` or no body | 204 once the chat is [deleted](#deleting). 428 or 409 when its [memories](#the-memories-of-a-deleted-chat) are not confirmed |
 | `POST /api/chats/:id/archive` | 204 once the chat is [archived](#archiving) |
 | `POST /api/chats/:id/unarchive` | 204 once it is out of the archive |
+| `GET /api/meeting` | 200 `{ isOpeningDue, unfinishedChatId, wasFinished }`, how things stand with the [first meeting](#first-meeting) |
+| `POST /api/meeting` | 200 `{ chatId }`, the unfinished [meeting](#first-meeting), or a new one when there is none |
+| `POST /api/meeting/opening` | 200 `{ chatId }`, the new chat of the [first meeting](#first-meeting) that opens by itself, or 409 when that is not due |
+| `GET /api/chats/:id/meeting` | 200 `{ meeting }`, null for a chat that is no [meeting](#first-meeting), else `{ isFinished, list }` |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
 | `POST /api/chats/:id/compact` with `{ lastMessageId? }` | 202 `{ replyId }`; see [Compacting](#compacting). 409 when the chat has a newer message than that one |
 | `POST /api/chats/:id/clear` with `{ lastMessageId? }` | 204 once the chat is [cleared](#clearing). 409 when the chat has a newer message than that one |
@@ -417,7 +421,7 @@ Once sent, a file belongs to its message and cannot be sent with another. After 
 
 ### Titles
 
-After a chat's first whole reply Haiku gives it a title of a few words, at most 60 characters. The reply does not wait for it, so a page finds the title in `GET /api/chats` a few seconds after the reply has ended. When no title comes, the chat goes on as before and the next whole reply tries again. One title is made at a time, and none while the server refuses messages because the credit is used up or the agent cannot send. In development mode the title is the invented reply.
+After a chat's first whole reply Haiku gives it a title of a few words, at most 60 characters. The reply does not wait for it, so a page finds the title in `GET /api/chats` a few seconds after the reply has ended. When no title comes, the chat goes on as before and the next whole reply tries again. One title is made at a time, and none while the server refuses messages because the credit is used up or the agent cannot send. In development mode the title is the invented reply. A [meeting](#first-meeting) has its title from the start, so it gets no other.
 
 ### Clearing
 
@@ -431,7 +435,7 @@ An archived chat keeps everything and can be opened, read and written in. `archi
 
 ### Deleting
 
-Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files, commands, [records of saves](#memories) and rows of [messages that give no memory](#memory), with the [memories](#the-memories-of-a-deleted-chat) that were confirmed, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
+Deleting cannot be undone. A reply that is running is stopped and saved first; when it cannot be saved, the delete is refused with 409. Then the chat goes with its messages, steps, files, commands, [records of saves](#memories), lists of a [meeting](#first-meeting) and rows of [messages that give no memory](#memory), with the [memories](#the-memories-of-a-deleted-chat) that were confirmed, and with every explanation of a command that no other chat has. The explanation of an always allowed command goes once it leaves that list as well. A page that has the chat open in another tab gets 404 from then on.
 
 Three things stay: the always allowed commands, the memories that are kept, came up in another chat too or came from a lasting fact, and what the chat cost, which still counts in the [credit](#agent) but no longer names the chat.
 
@@ -481,6 +485,24 @@ A client that can show the list always sends the body, with empty lists when `de
 After a 428 a client reads the list, shows it and sends the delete again with the body. After a 409 with `deleted` it shows the lists of that answer and asks again. A 409 without `deleted` means that the running reply could not be saved, and the same delete can be sent again.
 
 A running reply is stopped only when the memories were confirmed, so such a refusal normally leaves it running. When a memory is saved or changed while the reply is being stopped, the delete is refused with the same 428 or 409 after the stop: the chat then stays with its reply stopped.
+
+### First meeting
+
+A meeting is a chat in which Gengar gets to know the owner. The server marks it, so every device sees the same one. It is a chat like any other, with the title `First meeting` and one message of Gengar's that is there from the start. That message is a fixed text: no model is called for it and it costs nothing. The text is another one while an earlier meeting that was finished is still among the chats. At most one meeting is unfinished at a time. The page does not use these routes yet, and nothing on the server finishes a meeting yet.
+
+`GET /api/meeting` gives:
+
+| Field | Value |
+|---|---|
+| `isOpeningDue` | true when a page should open the first meeting by itself, with `POST /api/meeting/opening` |
+| `unfinishedChatId` | the id of the chat of the unfinished meeting, or null |
+| `wasFinished` | true while a finished meeting is among the chats that are still there |
+
+The first meeting opens by itself once. That is due while no meeting was ever started, the agent has its key and no other login, and this cycle's [credit](#agent) is not used up. In development mode it is never due. When two pages ask for the opening at once, one gets the chat and the other gets 409 with `The first meeting does not open by itself now`. A page whose answer got lost has no need to ask again: the chat is in the list, and `unfinishedChatId` names it.
+
+`POST /api/meeting` works at any time, also without a key, without credit and in development mode. It uses up the opening too. A [delete](#deleting) of the chat does not bring the opening back.
+
+`GET /api/chats/<id>/meeting` gives `{ "meeting": null }` for a normal chat. For a meeting, `isFinished` says whether it is finished, and `list` is always null, because no list of what Gengar understood is made yet. It answers 404 when there is no such chat.
 
 ### Memories
 
@@ -875,8 +897,8 @@ A reply is a message too, and its `id` is the `replyId` of the event and stop ro
 | `text` | the message, or what is saved of the reply so far |
 | `status` | `running`, `done`, `stopped`, `failed` or `interrupted` (cut off by a restart) |
 | `error` | why a `failed` reply failed, as a sentence |
-| `model`, `effort` | what the reply was asked of |
-| `costUsd` | the reply's own cost, or null when it is not known |
+| `model`, `effort` | what the reply was asked of, or null on the message that a [meeting](#first-meeting) begins with |
+| `costUsd` | the reply's own cost, or null when it is not known. The message that a [meeting](#first-meeting) begins with cost nothing: it has null here and in `model`, `usage` and `contextUse` |
 | `usage` | `{ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }` of the reply, null when `costUsd` is. The three input counts add up to the whole input, so the share read from the cache is `cacheReadTokens` of their sum |
 | `contextUse` | what the model held of the chat when the reply ended, or null when it is not known; see [Context use](#context-use) |
 | `lastEventNumber` | the reply's last saved event; `text`, `toolCalls` and `commands` hold everything up to it |
@@ -1105,7 +1127,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories) or save to undo does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, or correcting one to a text that is refused |
+| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, or correcting one to a text that is refused |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, files that are too large [together](#sending), or memories that do not fit into one [export](#exporting-the-memories) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |

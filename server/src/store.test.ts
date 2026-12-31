@@ -3597,3 +3597,30 @@ databaseTest('a deleted chat takes its forgotten rows', async () => {
   const { rows } = await pool.query('select message_id from forgotten_memory_messages');
   expect(rows).toEqual([{ message_id: other.userMessageId }]);
 });
+
+databaseTest('a deleted meeting takes its lists and leaves the one opening as it was', async () => {
+  const addMeeting = async (finishedAt: Date | null) => {
+    const chat = await pool.query(
+      `insert into chats (is_first_meeting, meeting_finished_at) values (true, $1) returning id`,
+      [finishedAt],
+    );
+    const chatId = chat.rows[0].id;
+    const replyId = await startReplyIn(chatId);
+    await store.finishReply({ replyId, status: 'done' });
+    await pool.query(
+      `insert into meeting_lists (chat_id, reply_id, session_id, points, created_at)
+       values ($1, $2, 'session-1', '[]', $3), ($1, $2, 'session-1', '[]', $3)`,
+      [chatId, replyId, decisionTime],
+    );
+    return chatId;
+  };
+  await pool.query('update first_meeting set opened_at = $1', [decisionTime]);
+  const finishedId = await addMeeting(decisionTime);
+  const chatId = await addMeeting(null);
+
+  await store.deleteChat(chatId);
+  const lists = await pool.query('select chat_id from meeting_lists');
+  expect(lists.rows).toEqual([{ chat_id: finishedId }, { chat_id: finishedId }]);
+  const opening = await pool.query('select opened_at from first_meeting');
+  expect(opening.rows).toEqual([{ opened_at: decisionTime }]);
+});
