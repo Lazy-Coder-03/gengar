@@ -149,8 +149,11 @@ for (const { width, height, textSize } of [
     await page.waitForTimeout(450);
     await strip.getByRole('button', { name: /pin/i }).click();
     await expect(strip.getByText('The server’s answer did not come.')).toBeVisible();
-    const line = await memory.locator('..').boundingBox();
-    if (textSize === 100) expect((await memory.boundingBox())?.height).toBe(line?.height);
+    if (textSize === 100) {
+      const room = await memory.locator('..').boundingBox();
+      expect((await memory.boundingBox())?.height).toBeLessThanOrEqual(room?.height ?? 0);
+      expect(await memory.evaluate((one) => one.scrollHeight > one.clientHeight)).toBe(true);
+    }
     expect((await strip.boundingBox())?.height).toBe(stripHeight);
 
     // Also without its buttons.
