@@ -72,6 +72,8 @@ import {
   useFocusAfterSave,
 } from './point-list.tsx';
 import { Question } from './question.tsx';
+import { RemindersPage } from './reminders-page.tsx';
+import type { RemindersApi } from './reminders-types.ts';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
 import { SentFiles } from './sent-files.tsx';
 import { withCodes } from './shown-characters.ts';
@@ -99,6 +101,7 @@ import { useCredit } from './use-credit.ts';
 import { useFirstMeeting } from './use-first-meeting.ts';
 import { useLateBackup } from './use-late-backup.ts';
 import { forgetLeftOut, useMeeting } from './use-meeting.ts';
+import { useReminders } from './use-reminders.ts';
 import { useSteady } from './use-steady.ts';
 
 // From this width the page has its desktop layout.
@@ -199,7 +202,7 @@ type StatusLine = {
   announcement: string;
   words: string;
   wordsAgain?: string; // the line is empty until it says these once more
-  // While the page shows the memories. What the chat says then waits: its announcement outside of
+  // While the chat is behind another page. What the chat says then waits: its announcement outside of
   // this line, and its other words in `waiting`.
   isHeld: boolean;
   waiting: string;
@@ -214,6 +217,7 @@ const BAR = 'bar';
 type AppProps = {
   api: Api;
   memoriesApi: MemoriesApi;
+  remindersApi: RemindersApi;
   meetingApi: MeetingApi;
   openReplyStream: OpenReplyStream;
   drafts: Drafts;
@@ -227,7 +231,7 @@ export function tellUploadLoginEnded() {
 }
 
 export function App(props: AppProps) {
-  const { api, memoriesApi, meetingApi, openReplyStream, drafts, uploads } = props;
+  const { api, memoriesApi, remindersApi, meetingApi, openReplyStream, drafts, uploads } = props;
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   // Held here, because the column and the drawer show the same view.
   const [listView, setListView] = useState<ChatListView>('chats');
@@ -253,10 +257,10 @@ export function App(props: AppProps) {
   const { hideNotice } = login;
   const address = useChatAddress(leaveByHistory);
   const { chatId, openChat, openNewChat, replaceWithChat, replaceWithNewChat } = address;
-  const { memories: memoriesPlace, forgetLastChat } = address;
-  // The chat is still open behind them, but nothing of it shows or is heard.
-  const isAtMemories = memoriesPlace !== undefined;
-  const shownChatId = isAtMemories ? undefined : chatId;
+  const { memories: memoriesPlace, reminders: remindersPlace, forgetLastChat } = address;
+  // The chat is still open behind either, but nothing of it shows or is heard.
+  const isChatBehind = memoriesPlace !== undefined || remindersPlace !== undefined;
+  const shownChatId = isChatBehind ? undefined : chatId;
   const chatApi = useMemo(() => forgetsWhatIsUndone(api, memoriesVisits), [api, memoriesVisits]);
   // Once the page is looked at again, the login can have come back in another tab.
   const list = useLoadedChats(api, login.handleEnded, hideNotice);
@@ -306,13 +310,14 @@ export function App(props: AppProps) {
   // The chat that a first message was tried in is still the new one, until the message is there.
   const isNewChat = chatId === undefined || chat.state === 'new';
   const modelChoice = useModelChoice(isNewChat ? 'new' : chatId, chat.figures, chat.retryChoice);
-  const isBoxShown = !chat.isGone && !isAtMemories;
+  const isBoxShown = !chat.isGone && !isChatBehind;
   const isSheetOpen = openSheet?.chatKey === chat.chatKey && isBoxShown;
   if (openSheet && !isSheetOpen) setOpenSheet(undefined);
   const isModelSheetOpen = isSheetOpen && openSheet.kind !== 'context';
   const isContextSheetOpen = isSheetOpen && openSheet.kind === 'context';
   const credit = useCredit({ api, onLoginEnded: login.handleEnded });
   const lateBackup = useLateBackup(api);
+  const reminders = useReminders(remindersApi, remindersPlace !== undefined, login.handleEnded);
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);
@@ -370,12 +375,20 @@ export function App(props: AppProps) {
   const { isGone } = chat;
   const isQuestionOpen = askedChatId !== undefined || isChangeAsked || isActAsked;
   const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isSheetOpen;
-  const isCovered = isDrawerOpen || isDialogOpen || isAtMemories;
+  const isCovered = isDrawerOpen || isDialogOpen || isChatBehind;
   const isBoxEmpty = chat.text === '' && chat.files.length === 0;
   const firstMeeting = useFirstMeeting({
     api: meetingApi,
     // The key stays while a new chat gets the address of the chat that its first message makes.
-    place: [chat.chatKey, isAtMemories, listView, isDrawerOpen, isDialogOpen].join(),
+    place: [
+      chat.chatKey,
+      isChatBehind,
+      // A step from the memories to the reminders leads to another place too.
+      remindersPlace !== undefined,
+      listView,
+      isDrawerOpen,
+      isDialogOpen,
+    ].join(),
     isLoadedAtBareAddress: address.isLoadedAtBareAddress,
     isBoxEmpty,
     onOpen: openMeeting,
@@ -385,7 +398,7 @@ export function App(props: AppProps) {
     onLoginEnded: login.handleEnded,
   });
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
-  const statusLine = useStatusLine(chat.chatKey, announcement, isAtMemories);
+  const statusLine = useStatusLine(chat.chatKey, announcement, isChatBehind);
   const { setCovered } = chat;
   // In an effect, because a drawer or dialog closes in one of its own, which runs before this.
   useEffect(() => setCovered(isCovered), [isCovered, setCovered]);
@@ -418,7 +431,7 @@ export function App(props: AppProps) {
     listView,
     isDrawerOpen,
     chatId,
-    isAtMemories,
+    isChatBehind,
     begunInList,
     isOtherNoticeShown,
   });
@@ -467,7 +480,7 @@ export function App(props: AppProps) {
     if (isGone && chatId !== undefined) closeMenuOf(chatId);
   }, [isGone, chatId, closeMenuOf]);
 
-  const returnShowsRing = useFocusOnReturn(isAtMemories);
+  const returnShowsRing = useFocusOnReturn(isChatBehind);
   const isMemoriesLinkPressed = useRef(false);
   // After the frame has given the focus to what scrolls, and the drawer to what opened it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each step takes the focus once
@@ -478,7 +491,7 @@ export function App(props: AppProps) {
     }
     returnToOpened(memoriesVisits);
   }, [memoriesPlace]);
-  const lengthsBehind = useLengthsBehindMemories(chat.messages, isAtMemories);
+  const lengthsBehind = useLengthsBehindPage(chat.messages, isChatBehind);
 
   const barFocusRef = useRef<LostFocus>(undefined);
   const controlFocusRef = useRef<LostFocus>(undefined);
@@ -517,9 +530,9 @@ export function App(props: AppProps) {
     if (isDrawerOpen) takeOverFromList();
   }
 
-  /** The memories have no message box to show it, so there it waits for the chat that opens next. */
+  /** Without a message box nothing can show it, so there it waits for the chat that opens next. */
   function hideNoticeOfLeftPage() {
-    if (!isAtMemories) hideNotice();
+    if (!isChatBehind) hideNotice();
   }
 
   // Whatever asks the server again hides the notice of an ended login. A login that is still refused
@@ -590,13 +603,13 @@ export function App(props: AppProps) {
     address.openMemories();
   }
 
-  function leaveMemories() {
+  function leaveForChat() {
     returnShowsRing.current = isRingInPane();
-    // On the way back from the chat of a memory another chat is behind than at first.
+    // On the way back from the chat of a memory another chat is behind the memories than at first.
     const openedFrom = memoriesVisits.current?.chatBehind;
     const isListed = [...list.chats, ...list.archivedChats].some(({ id }) => id === openedFrom);
     let target = chatId;
-    if (openedFrom === undefined || isListed) target = openedFrom;
+    if (memoriesPlace && (openedFrom === undefined || isListed)) target = openedFrom;
     if (target === undefined) openNewChat();
     else openChat(target);
   }
@@ -1172,7 +1185,7 @@ export function App(props: AppProps) {
       refreshFailed={list.refreshFailed && !login.isReloading}
       lateBackup={lateBackup}
       openChatId={shownChatId}
-      isAtMemories={isAtMemories}
+      isAtMemories={memoriesPlace !== undefined}
       meetingWords={firstMeeting.words}
       isMeetingStarting={firstMeeting.isStarting}
       hasMeetingFailed={firstMeeting.hasFailed}
@@ -1206,6 +1219,7 @@ export function App(props: AppProps) {
         title={chat.isGone ? undefined : isBarMenuOpen ? menu.barTitle : barTitle}
         isNewChat={chatId === undefined}
         memories={memoriesPlace}
+        isAtReminders={remindersPlace !== undefined}
         announcement={statusLine.words}
         menuButton={
           chatId !== undefined &&
@@ -1272,7 +1286,7 @@ export function App(props: AppProps) {
         }
         onOpenChatList={openDrawer}
         onNewChat={startNewChat}
-        onBackToChat={leaveMemories}
+        onBackToChat={leaveForChat}
       >
         {memoriesPlace ? (
           <HoldsTypedText value={holdsTypedText}>
@@ -1291,6 +1305,15 @@ export function App(props: AppProps) {
               onOpenAll={(view) => address.replaceMemories({ view: view ?? 'auto' })}
               onOpenMemory={openMemory}
               onOpenChat={openChatOfMemory}
+            />
+          </HoldsTypedText>
+        ) : remindersPlace ? (
+          <HoldsTypedText value={holdsTypedText}>
+            <RemindersPage
+              list={reminders.list}
+              problem={reminders.problem}
+              isReloading={login.isReloading}
+              onRetry={reminders.retry}
             />
           </HoldsTypedText>
         ) : (
@@ -1524,8 +1547,8 @@ type PageState = {
   listView: ChatListView;
   isDrawerOpen: boolean;
   chatId: string | undefined;
-  // The chat is open behind the memories, and its message box is out of sight.
-  isAtMemories: boolean;
+  // The chat is open behind the memories or the reminders, and its message box is out of sight.
+  isChatBehind: boolean;
   // The chats whose latest press was in a list, not on the page.
   begunInList: ReadonlySet<string>;
   // Another notice stands where the message box would tell of the chat's move.
@@ -1543,8 +1566,8 @@ type PageState = {
  * - The chat on screen is left, by another chat, New chat or the browser's Back: as above, and its
  *   own move settles if it was pressed on the page, because the message box has told how it ended
  *   (`settleOnLeavingPage`). A failure that another notice kept out of the message box stays.
- * - While the page shows the memories, a failure of the chat behind them stays in every case above:
- *   its message box has yet to tell of it.
+ * - While the page shows the memories or the reminders, a failure of the chat behind them stays in
+ *   every case above: its message box has yet to tell of it.
  * - A move of the other view ends, and its chat belongs in the view the list is at: a done one
  *   settles, a failed one goes there with its failure.
  *
@@ -1556,11 +1579,11 @@ type PageState = {
  */
 function useSettledRows(list: ReturnType<typeof useLoadedChats>, page: PageState) {
   const { chats, archivedChats, moves, settleMoves, settleMove, releaseFailedMove } = list;
-  const { listView, isDrawerOpen, chatId, isAtMemories, begunInList, isOtherNoticeShown } = page;
+  const { listView, isDrawerOpen, chatId, isChatBehind, begunInList, isOtherNoticeShown } = page;
 
   const settleViewLeft = useCallback(() => {
     // No failure settles under the always allowed commands, so none of the chat behind does.
-    if (!isAtMemories || listView === 'always-allowed') {
+    if (!isChatBehind || listView === 'always-allowed') {
       settleMoves(listView);
       return;
     }
@@ -1568,7 +1591,7 @@ function useSettledRows(list: ReturnType<typeof useLoadedChats>, page: PageState
     for (const { id } of rows) {
       if (id !== chatId) settleMove(id);
     }
-  }, [isAtMemories, listView, chatId, chats, archivedChats, settleMoves, settleMove]);
+  }, [isChatBehind, listView, chatId, chats, archivedChats, settleMoves, settleMove]);
 
   const settleShownView = useCallback(() => {
     if (isDrawerOpen || window.matchMedia(WIDE).matches) {
@@ -1582,10 +1605,10 @@ function useSettledRows(list: ReturnType<typeof useLoadedChats>, page: PageState
 
   const settleOnLeavingPage = useCallback(() => {
     settleShownView();
-    if (isAtMemories || chatId === undefined || begunInList.has(chatId)) return;
+    if (isChatBehind || chatId === undefined || begunInList.has(chatId)) return;
     if (isOtherNoticeShown && moves[chatId]?.step === 'failed') return;
     settleMove(chatId);
-  }, [settleShownView, isAtMemories, chatId, begunInList, isOtherNoticeShown, moves, settleMove]);
+  }, [settleShownView, isChatBehind, chatId, begunInList, isOtherNoticeShown, moves, settleMove]);
 
   useEffect(() => {
     const isArchivedView = listView === 'archived';
@@ -1840,45 +1863,45 @@ function startSentenceOf(createdAt: string) {
 }
 
 /** Gives the focus of a page left by Back or Back to chat to the messages, not to the keyboard. */
-function useFocusOnReturn(isAtMemories: boolean) {
+function useFocusOnReturn(isChatBehind: boolean) {
   const showsRing = useRef(false);
-  const wasAtMemories = useRef(isAtMemories);
+  const wasChatBehind = useRef(isChatBehind);
   useEffect(() => {
-    const hasReturned = wasAtMemories.current && !isAtMemories;
-    wasAtMemories.current = isAtMemories;
+    const hasReturned = wasChatBehind.current && !isChatBehind;
+    wasChatBehind.current = isChatBehind;
     // What had the focus is gone. A press in the chat list keeps it there.
     if (hasReturned && document.activeElement === document.body) {
       focusMessageList(showsRing.current);
     }
-  }, [isAtMemories]);
+  }, [isChatBehind]);
   return showsRing;
 }
 
 /**
- * By its key, how much of each message was there when the memories were left. On return that much
- * stands at once: no message arrives again, and no text comes word by word again.
+ * By its key, how much of each message was there when the page over the chat was left. On return that
+ * much stands at once: no message arrives again, and no text comes word by word again.
  */
-function useLengthsBehindMemories(messages: ShownMessage[], isAtMemories: boolean) {
+function useLengthsBehindPage(messages: ShownMessage[], isChatBehind: boolean) {
   const [behind, setBehind] = useState<ShownMessage[]>([]);
-  if (isAtMemories && behind !== messages) setBehind(messages);
+  if (isChatBehind && behind !== messages) setBehind(messages);
   return useMemo(() => new Map(behind.map(({ key, text }) => [key, text.length])), [behind]);
 }
 
 /**
  * The page has one status line. What the page says stands in it until the chat says something else.
- * What the chat says while the page shows the memories waits, and is said once on return.
+ * What the chat says while it is behind another page waits, and is said once on return.
  */
-function useStatusLine(chatKey: string, announcement: string, isAtMemories: boolean) {
+function useStatusLine(chatKey: string, announcement: string, isChatBehind: boolean) {
   const [line, setLine] = useState<StatusLine>(() => {
-    const words = isAtMemories ? '' : announcement;
-    return { chatKey, announcement, words, isHeld: isAtMemories, waiting: '' };
+    const words = isChatBehind ? '' : announcement;
+    return { chatKey, announcement, words, isHeld: isChatBehind, waiting: '' };
   });
-  if (isAtMemories && !line.isHeld) {
+  if (isChatBehind && !line.isHeld) {
     setLine({ ...line, words: '', wordsAgain: undefined, isHeld: true });
   }
   const isSameChat = line.chatKey === chatKey;
   const isAnnouncementNew = !isSameChat || line.announcement !== announcement;
-  if (!isAtMemories && (line.isHeld || isAnnouncementNew)) {
+  if (!isChatBehind && (line.isHeld || isAnnouncementNew)) {
     const said = [isSameChat ? line.waiting : '', isAnnouncementNew ? announcement : ''];
     const words = said.some(Boolean) ? joinSentences(said) : '';
     setLine({ chatKey, announcement, words, isHeld: false, waiting: '' });
@@ -1996,15 +2019,15 @@ function isFocusInField() {
 /** On a phone the message field would open the keyboard. */
 function focusAfterDelete(focusVisible: boolean) {
   const isWide = window.matchMedia(WIDE).matches;
-  // The memories have no message box, and what scrolls there takes the focus.
+  // The memories and the reminders have no message box, and what scrolls there takes the focus.
   const target = isWide ? '.ledge-field, .memories-page' : '.frame-open-chat-list';
   document.querySelector<HTMLElement>(target)?.focus({ focusVisible });
 }
 
-/** The question can stay open while Forward leads from its chat to the memories. */
+/** The question can stay open while Forward leads from its chat to the memories or the reminders. */
 function focusTargetAfterKeep() {
-  const memories = document.querySelector<HTMLElement>('.memories-page');
-  return focusTargetWithoutButton() ?? memories;
+  const scrolledPage = document.querySelector<HTMLElement>('.memories-page');
+  return focusTargetWithoutButton() ?? scrolledPage;
 }
 
 /** Whether the focus is seen beside the chat list. */

@@ -5,6 +5,12 @@ const LAST_CHAT = 'gengar.lastChat';
 /** All memories, in the view the page takes or the one the owner chose, or one memory. */
 export type MemoriesPlace = { view: 'auto' | 'map' | 'list' } | { memoryId: string };
 
+/** The list of the reminders, with one of them named or none. */
+export type RemindersPlace = { reminderId?: string };
+
+/** What the page shows in the place of the chat. One of the two at most. */
+type PlaceOverChat = { memories?: MemoriesPlace; reminders?: RemindersPlace };
+
 /** Ids go into request paths, so one kept on the device or read from the address is checked first. */
 export function isChatId(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9]{1,18}$/.test(value);
@@ -17,15 +23,16 @@ function plainChatId(value: unknown): string | undefined {
 
 /**
  * The chat the page's address names. Without one the page shows the new chat. At an address of the
- * memories `memories` says which, and `chatId` is the chat that stays open behind them.
+ * memories or the reminders `memories` or `reminders` says which, and `chatId` is the chat that stays
+ * open behind them.
  * `onBackOrForward` is called while the chat that is left still stands.
  */
 export function useChatAddress(onBackOrForward?: () => void) {
   // Asked first, because the next line can replace that address.
   const [isLoadedAtBareAddress] = useState(() => location.pathname === '/');
   const [chatId, setChatId] = useState(chatAtPageLoad);
-  const [memories, setMemories] = useState(memoriesFromAddress);
-  // The chat behind the memories became another one. The step before them still has the old address.
+  const [overChat, setOverChat] = useState(overChatFromAddress);
+  // The chat behind became another one. The step before still has the old address.
   const changeBehind = useRef<{ from: string | undefined; to: string | undefined }>(undefined);
   const tellOfBackOrForward = useEffectEvent(() => onBackOrForward?.());
 
@@ -34,9 +41,8 @@ export function useChatAddress(onBackOrForward?: () => void) {
     // new listener in the place of the second, which is then never called.
     function followAddress() {
       tellOfBackOrForward();
-      const memoriesNow = memoriesFromAddress();
-      setMemories(memoriesNow);
-      if (memoriesNow) return;
+      setOverChat(overChatFromAddress());
+      if (isOverChat()) return;
       const change = changeBehind.current;
       changeBehind.current = undefined;
       if (change && change.from === chatFromAddress()) {
@@ -57,7 +63,7 @@ export function useChatAddress(onBackOrForward?: () => void) {
   function showChat(id: string | undefined) {
     changeBehind.current = undefined;
     setChatId(id);
-    setMemories(undefined);
+    setOverChat({});
   }
 
   function openChat(id: string) {
@@ -72,9 +78,9 @@ export function useChatAddress(onBackOrForward?: () => void) {
     showChat(undefined);
   }
 
-  /** Puts another chat in the place of the open one, also while that is behind the memories. */
+  /** Puts another chat in the place of the open one, also while that is behind another page. */
   function replaceChat(id: string | undefined) {
-    if (memoriesFromAddress()) {
+    if (isOverChat()) {
       changeBehind.current = { from: chatId, to: id };
       setChatId(id);
       return;
@@ -87,25 +93,26 @@ export function useChatAddress(onBackOrForward?: () => void) {
     const memoriesNow = memoriesFromAddress();
     if (memoriesNow && 'view' in memoriesNow) return;
     history.pushState(null, '', '/memories');
-    setMemories({ view: 'auto' });
+    setOverChat({ memories: { view: 'auto' } });
   }
 
   function openMemory(memoryId: string) {
     const address = memoriesAddress({ memoryId });
     if (location.pathname === address) return;
     history.pushState(null, '', address);
-    setMemories({ memoryId });
+    setOverChat({ memories: { memoryId } });
   }
 
   /** Adds no step to the history. */
   function replaceMemories(place: MemoriesPlace) {
     history.replaceState(null, '', memoriesAddress(place));
-    setMemories(place);
+    setOverChat({ memories: place });
   }
 
   return {
     chatId,
-    memories,
+    memories: overChat.memories,
+    reminders: overChat.reminders,
     isLoadedAtBareAddress,
     openChat,
     openNewChat,
@@ -120,11 +127,11 @@ export function useChatAddress(onBackOrForward?: () => void) {
 
 /**
  * The bare address leads to the chat last open. A second call finds that chat's address there. An
- * address of the memories stays, with that chat behind them.
+ * address of the memories or the reminders stays, with that chat behind them.
  */
 function chatAtPageLoad(): string | undefined {
   const lastChat = readLastChat();
-  if (memoriesFromAddress()) return lastChat;
+  if (isOverChat()) return lastChat;
   if (location.pathname !== '/' || lastChat === undefined) return chatFromAddress();
   history.replaceState(null, '', chatAddress(lastChat));
   return lastChat;
@@ -151,6 +158,24 @@ function chatFromAddress(): string | undefined {
 /** Without an id, that of the new chat. */
 function chatAddress(chatId: string | undefined) {
   return chatId === undefined ? '/' : `/chats/${chatId}`;
+}
+
+function overChatFromAddress(): PlaceOverChat {
+  return { memories: memoriesFromAddress(), reminders: remindersFromAddress() };
+}
+
+function isOverChat(): boolean {
+  const { memories, reminders } = overChatFromAddress();
+  return memories !== undefined || reminders !== undefined;
+}
+
+function remindersFromAddress(): RemindersPlace | undefined {
+  const path = decodedPath();
+  if (path === '/reminders') return {};
+  const [, id] = path?.match(/^\/reminders\/([^/]*)$/) ?? [];
+  // A reminder's id has the form of a chat's.
+  const reminderId = plainChatId(id);
+  return reminderId === undefined ? undefined : { reminderId };
 }
 
 function memoriesFromAddress(): MemoriesPlace | undefined {

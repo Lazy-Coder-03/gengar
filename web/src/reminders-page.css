@@ -1,0 +1,5 @@
+/* A page key counts only the room below a notice that stays in sight, so that it skips no line. The
+   notice has two lines and its button at most where it stays. */
+.reminders-page:has(.all-memories-notice) {
+  scroll-padding-top: min(8rem, 34dvh);
+}

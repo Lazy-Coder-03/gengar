@@ -436,3 +436,87 @@ test('once the memories are left, the address before them is the chat it names',
   await waitFor(() => expect(location.pathname).toBe('/'));
   await waitFor(() => expect(page.current.chatId).toBeUndefined());
 });
+
+// The reminders
+
+test.each([
+  ['/reminders', {}],
+  ['/reminders/12', { reminderId: '12' }],
+  ['/reminders/007', { reminderId: '7' }],
+  ['/reminders/%37', { reminderId: '7' }],
+])('the addresses of the reminders: %s, with the chat last open behind', (address, reminders) => {
+  localStorage.setItem(LAST_CHAT, '7');
+  const page = loadPage(address);
+  expect(page.current.reminders).toEqual(reminders);
+  expect(page.current).toMatchObject({ memories: undefined, chatId: '7' });
+  expect(location.pathname).toBe(address);
+  expect(localStorage.getItem(LAST_CHAT)).toBe('7');
+});
+
+test.each([
+  '/chats/7',
+  '/memories/7',
+  '/reminders/',
+  '/reminders/abc',
+  '/reminders/1234567890123456789',
+  '/reminders/7/more',
+  '/reminders/%ff',
+  '/old/reminders',
+])('%s is no address of the reminders', (address) => {
+  expect(loadPage(address).current.reminders).toBeUndefined();
+});
+
+/** As a link that the browser follows within the page, or its Forward. */
+async function goTo(address: string) {
+  history.pushState(null, '', address);
+  await act(async () => void window.dispatchEvent(new PopStateEvent('popstate')));
+}
+
+test('the chat stays behind the reminders on back and forward', async () => {
+  const page = loadPage('/chats/7');
+  await goTo('/reminders');
+  expect(page.current).toMatchObject({ reminders: {}, chatId: '7' });
+  await goTo('/reminders/12');
+  expect(page.current).toMatchObject({ reminders: { reminderId: '12' }, chatId: '7' });
+
+  await goBack();
+  await waitFor(() => expect(page.current.reminders).toEqual({}));
+  await goBack();
+  await waitFor(() => expect(page.current.reminders).toBeUndefined());
+  expect(page.current.chatId).toBe('7');
+  history.forward();
+  await waitFor(() => expect(page.current.reminders).toEqual({}));
+  expect(page.current.chatId).toBe('7');
+  expect(localStorage.getItem(LAST_CHAT)).toBe('7');
+});
+
+test('the memories take the place of the reminders, and Back leads to them again', async () => {
+  const page = loadPage('/reminders');
+  act(() => page.current.openMemories());
+  expect(page.current).toMatchObject({ memories: { view: 'auto' }, reminders: undefined });
+  await goBack();
+  await waitFor(() => expect(page.current.reminders).toEqual({}));
+  expect(page.current.memories).toBeUndefined();
+});
+
+test('a chat opened at the reminders takes their place with a step', () => {
+  localStorage.setItem(LAST_CHAT, '7');
+  const page = loadPage('/reminders');
+  const push = vi.spyOn(history, 'pushState');
+  act(() => page.current.openChat('7'));
+  expect(location.pathname).toBe('/chats/7');
+  expect(page.current).toMatchObject({ reminders: undefined, chatId: '7' });
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+test('a chat made behind the reminders leaves their address, and Back leads to it', async () => {
+  const page = loadPage('/');
+  await goTo('/reminders');
+  act(() => page.current.replaceWithChat('9'));
+  expect(location.pathname).toBe('/reminders');
+  expect(page.current).toMatchObject({ reminders: {}, chatId: '9' });
+  history.back();
+  await waitFor(() => expect(page.current.reminders).toBeUndefined());
+  expect(location.pathname).toBe('/chats/9');
+  expect(page.current.chatId).toBe('9');
+});

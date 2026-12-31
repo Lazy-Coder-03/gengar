@@ -29,6 +29,8 @@ const memoriesAddresses = [
   `/memories/${'9'.repeat(18)}`,
 ];
 
+const remindersAddresses = ['/reminders', '/reminders/7', `/reminders/${'9'.repeat(18)}`];
+
 let folder: string;
 let pageFolder: string;
 const apps: FastifyInstance[] = [];
@@ -66,6 +68,16 @@ test('the page document answers at its addresses', async () => {
   }
 });
 
+test('the addresses of the reminders are served with the page document', async () => {
+  const app = open();
+  for (const address of remindersAddresses) {
+    const response = await app.inject(address);
+    expect(response.statusCode, address).toBe(200);
+    expect(response.body).toBe(pageDocument);
+    expect(response.headers['cache-control']).toBe('no-cache');
+  }
+});
+
 test('the files of the page are served', async () => {
   const response = await open().inject('/assets/index-1a2b.js');
   expect(response.statusCode).toBe(200);
@@ -90,6 +102,13 @@ test.each([
   '/memories/map/7',
   '/memories/maps',
   '/memories/Map',
+  '/reminders/',
+  '/reminders/abc',
+  '/reminders/7a',
+  '/reminders/-7',
+  `/reminders/${'1'.repeat(19)}`,
+  '/reminders/7/more',
+  '/Reminders',
   '/unknown',
   '/assets/',
   '/assets/unknown.js',
@@ -144,7 +163,7 @@ test('page answers carry the policy', async () => {
   const requests = [
     { url: '/', status: 200 },
     { url: '/chats/7', status: 200 },
-    ...memoriesAddresses.map((url) => ({ url, status: 200 })),
+    ...[...memoriesAddresses, ...remindersAddresses].map((url) => ({ url, status: 200 })),
     { url: '/index.html', status: 200 },
     { url: '/assets/index-1a2b.js', status: 200 },
     { url: '/', method: 'HEAD', status: 200 },
@@ -182,6 +201,7 @@ test('page files need a login', async () => {
     '/',
     '/chats/7',
     ...memoriesAddresses,
+    ...remindersAddresses,
     '/index.html',
     '/assets/index-1a2b.js',
   ]) {

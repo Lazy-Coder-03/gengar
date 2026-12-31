@@ -9,6 +9,8 @@ type FrameProps = {
   isNewChat: boolean;
   // Given at an address of the memories, which stand in the place of the chat, without its ledge.
   memories?: MemoriesPlace;
+  // The same for the reminders.
+  isAtReminders?: boolean;
   announcement: string;
   menuButton?: ReactNode;
   chatListColumn: ReactNode;
@@ -36,28 +38,30 @@ function ChatListGlyph() {
   );
 }
 
-/** What scrolls under the bar at an address of the memories. */
-function memoriesIn(main: HTMLElement | null) {
+/** What scrolls under the bar on the pages that stand in the place of the chat. */
+function scrolledPageIn(main: HTMLElement | null) {
   return main?.querySelector<HTMLElement>('.memories-page');
 }
 
 export function Frame(props: FrameProps) {
   const { title, isNewChat, memories, announcement, chatListColumn, ledge, children } = props;
-  const isAtMemories = memories !== undefined;
+  // Of the page that stands in the place of the chat.
+  let pageName: 'Memories' | 'Reminders' | undefined;
+  if (memories) pageName = 'Memories';
+  else if (props.isAtReminders) pageName = 'Reminders';
   const mainRef = useRef<HTMLElement>(null);
   const ledgeRef = useRef<HTMLDivElement>(null);
   const wentBackAt = useRef(Number.NEGATIVE_INFINITY);
 
   useEffect(() => followVisibleHeight(), []);
 
-  let heading = title;
+  let heading = pageName ?? title;
   if (!heading) heading = isNewChat ? 'New chat' : 'Chat';
 
-  if (isAtMemories) heading = 'Memories';
-
   let documentTitle = isNewChat ? 'Gengar' : `${heading} – Gengar`;
-  // The text of a memory never goes into the browser's history.
-  if (memories) documentTitle = `${'memoryId' in memories ? 'Memory' : 'Memories'} – Gengar`;
+  // The text of a memory or a reminder never goes into the browser's history.
+  if (pageName) documentTitle = `${pageName} – Gengar`;
+  if (memories && 'memoryId' in memories) documentTitle = 'Memory – Gengar';
   useEffect(() => {
     document.title = documentTitle;
   }, [documentTitle]);
@@ -66,8 +70,8 @@ export function Frame(props: FrameProps) {
   // scrolls, so that the page keys work at once. Without the ring, which the browser would also draw
   // after a tap or a reload.
   useEffect(() => {
-    if (isAtMemories) memoriesIn(mainRef.current)?.focus({ focusVisible: false });
-  }, [isAtMemories]);
+    if (pageName) scrolledPageIn(mainRef.current)?.focus({ focusVisible: false });
+  }, [pageName]);
 
   function focusMessageBox(event: MouseEvent) {
     // Following the link would change the address, and only a change of chat does that.
@@ -75,9 +79,9 @@ export function Frame(props: FrameProps) {
     ledgeRef.current?.querySelector('textarea')?.focus();
   }
 
-  function focusMemories(event: MouseEvent) {
+  function focusPage(event: MouseEvent) {
     event.preventDefault();
-    memoriesIn(mainRef.current)?.focus();
+    scrolledPageIn(mainRef.current)?.focus();
   }
 
   function pressBackToChat() {
@@ -92,10 +96,9 @@ export function Frame(props: FrameProps) {
 
   return (
     <div className="frame">
-      {isAtMemories ? (
-        // biome-ignore lint/a11y/useValidAnchor: a skip link is a link, though the focus is set here
-        <a className="frame-skip" href="#memories" onClick={focusMemories}>
-          Skip to the memories
+      {pageName ? (
+        <a className="frame-skip" href={`#${pageName.toLowerCase()}`} onClick={focusPage}>
+          Skip to the {pageName.toLowerCase()}
         </a>
       ) : (
         // biome-ignore lint/a11y/useValidAnchor: a skip link is a link, though the focus is set here
@@ -106,7 +109,7 @@ export function Frame(props: FrameProps) {
       <div className="frame-column">{chatListColumn}</div>
       <div className="frame-pane">
         <header className="frame-bar">
-          <div className="frame-bar-contents" data-shows={isAtMemories ? 'memories' : 'chat'}>
+          <div className="frame-bar-contents" data-shows={pageName ? 'memories' : 'chat'}>
             <button
               type="button"
               className="frame-open-chat-list"
@@ -118,13 +121,13 @@ export function Frame(props: FrameProps) {
             <h1 className="frame-title">
               <bdi>{heading}</bdi>
             </h1>
-            {!isAtMemories && props.menuButton}
-            {!isAtMemories && !isNewChat && (
+            {!pageName && props.menuButton}
+            {!pageName && !isNewChat && (
               <button type="button" className="frame-new-chat" onClick={pressNewChat}>
                 New chat
               </button>
             )}
-            {isAtMemories && (
+            {pageName && (
               <button type="button" className="frame-back-to-chat" onClick={pressBackToChat}>
                 Back to chat
               </button>
@@ -134,7 +137,7 @@ export function Frame(props: FrameProps) {
         <main ref={mainRef} className="frame-main">
           {children}
         </main>
-        {!isAtMemories && <div ref={ledgeRef}>{ledge}</div>}
+        {!pageName && <div ref={ledgeRef}>{ledge}</div>}
       </div>
       <p className="visually-hidden" role="status">
         {announcement}

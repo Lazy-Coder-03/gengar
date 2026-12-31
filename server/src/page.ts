@@ -23,7 +23,7 @@ const PAGE_HEADERS = {
   'referrer-policy': 'no-referrer',
 };
 
-/** Serves the built page: its document at `/`, at each chat's and the memories' addresses, and its files. */
+/** Serves the built page: its document at `/`, at the addresses of the chats, the memories and the reminders, and its files. */
 export function addPage(app: FastifyInstance, pageFolder: string) {
   if (!existsSync(join(pageFolder, PAGE_DOCUMENT))) {
     throw new Error(`There is no built page in ${pageFolder}: run \`npm run build\` first`);
@@ -43,6 +43,8 @@ export function addPage(app: FastifyInstance, pageFolder: string) {
     page.get('/memories/map', sendPageDocument);
     page.get('/memories/list', sendPageDocument);
     page.get('/memories/:id(^[0-9]{1,18}$)', sendPageDocument);
+    page.get('/reminders', sendPageDocument);
+    page.get('/reminders/:id(^[0-9]{1,18}$)', sendPageDocument);
   });
 }
 
