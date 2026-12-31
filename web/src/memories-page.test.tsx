@@ -39,8 +39,16 @@ const say = vi.fn();
 const takeBack = vi.fn();
 const onOpenMemory = vi.fn();
 
+// A dialog remembers its last change from one test to the next. A browser's clock never goes back, so
+// each test starts later than any one before it ended.
+const LONGER_THAN_A_TEST = 60_000;
+let testCount = 0;
+
 beforeEach(() => {
-  vi.useFakeTimers({ now: ARRIVED });
+  vi.useFakeTimers();
+  testCount += 1;
+  vi.advanceTimersByTime(testCount * LONGER_THAN_A_TEST);
+  vi.setSystemTime(ARRIVED);
   vi.clearAllMocks();
   api = createMemoriesApiFake();
   visits = createVisits();
