@@ -659,6 +659,19 @@ test('Memories starts where the text does on a line of its own', async ({ page }
   expect(link.left).toBeCloseTo(words.left, 0);
 });
 
+/** Until a glide has ended: the button takes no press for 400 ms after the list has moved. */
+async function untilListStands(page: Page) {
+  await page.locator('.message-list').evaluate(async (list) => {
+    let last = -1;
+    let sameFrames = 0;
+    while (sameFrames < 10) {
+      sameFrames = list.scrollTop === last ? sameFrames + 1 : 0;
+      last = list.scrollTop;
+      await new Promise(requestAnimationFrame);
+    }
+  });
+}
+
 test('a long list that is saved leaves its line at the end of the chat, with no room under it', async ({
   page,
 }) => {
@@ -669,6 +682,7 @@ test('a long list that is saved leaves its line at the end of the chat, with no 
   };
   await page.getByRole('button', { name: 'Go to latest' }).click();
   await expect(saveButton(page)).toBeInViewport({ ratio: 1 });
+  await untilListStands(page);
   await page.waitForTimeout(500);
   await saveButton(page).click();
   const line = page.locator('.point-list-saved');
