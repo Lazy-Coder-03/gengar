@@ -34,6 +34,14 @@ working session or idleflow run.
 
 <!-- progress start -->
 
+## 2026-12-31 — First meeting, Gengar gets to know its owner (run 20261231-142855-first-meeting, Lazy-Coder-03)
+
+- Landed on main in pull requests #499, #500, #503, #505, #506, #507, #508 and #510: a meeting is a chat marked on the server and opened once (`server/src/meetings.ts`, `server/src/meeting-routes.ts`, `server/migrations/0019_first_meeting.sql`); its point lists (`server/src/meeting-lists.ts`); its agent with `propose_points` and its own instructions (`server/src/meeting-tools.ts`, `server/src/meeting-instructions.ts`); Save as one transaction (`server/src/meeting-saving.ts`); on the page the point list with Kept and Keep, and Save under it (`web/src/point-list.tsx`, `web/src/message-list.tsx`, `web/src/use-meeting.ts`).
+- In pull request #511, approved: the row of the first meeting at the foot of the chat list, and Skip (`web/src/skip-question.tsx`, `web/src/use-first-meeting.ts`, `web/src/chat-list.css`). The opening by itself is pull request #512. Issue #113 closes when both are merged; #509 holds the small open points.
+- Nothing of this is live on the server (issue #436).
+- Not checked: the answers of a real model in a meeting, and the opening against a server that says it is due.
+- Next: #511, #512, reminders (#114) and loops (#115). The session note: `docs/sessions/s_20261231-2328-lazy-coder-03.md`.
+
 ## 2026-12-31 — The memory map: memories on their own page, as a map and a list, and Export as md (run 20261230-043447-memory-map, Lazy-Coder-03)
 
 - Landed on main, in small pull requests, all 23 tasks: each memory has a page of its own with its history, Correct, Pin and Delete (`web/src/one-memory.tsx`, `web/src/memory-correction.tsx`, `web/src/memory-delete-question.tsx`); the list of all memories and the search over them (`web/src/memory-list.tsx`, `web/src/memory-search.tsx`); the map with its places, its movement and its strip (`web/src/memory-map.tsx`, `web/src/map-movement.ts`, `web/src/map-strip.tsx`).
@@ -45,19 +53,19 @@ working session or idleflow run.
 ## 2026-12-30 — Memory on the page: the remembered line with Undo, and the list before a delete (run 20261229-123435-memory-page, Lazy-Coder-03)
 
 - Landed on main, one pull request per task (#371 to #377, #381, #383, #390): each save shows as a remembered line in the chat, and its Undo takes back exactly that save (`web/src/memory-saves.ts`, `web/src/remembered-line.tsx`, `server/src/memory-undo.ts`). The delete question lists the chat's memories with Keep and reads the list again on confirming (`web/src/chat-memories.tsx`, `web/src/use-chat-deletion.ts`, `server/src/memory-delete.ts`).
-- Not on main yet: the suggested pin on the line and the saves told to a screen reader (T12) are #399, in review. Issue #111 stays open until #399 is merged.
-- Beside the run: the cost of side calls (#393) and better lookup (#395) are merged; the nightly backup (#396) and its notice in the chat list (#398) are in review.
-- Memory is not live yet: the go-live issue for memory and backup is next, after the reviews of #396, #398 and #399.
-- Next: review #396, #398 and #399; the go-live issue; the memory map (#112); the first meeting (#113); reminders (#114); loops (#115).
+- The suggested pin on the line and the saves told to a screen reader (T12) are on `main` (005f5817, pull request #399).
+- Beside the run: the cost of side calls (#393) and better lookup (#395) are merged; the nightly backup (#396) and its notice in the chat list (#398) are merged (9d2531c5, 4228deb0).
+- Memory is not live yet: the go-live issue for memory and backup is next.
+- Done since: the memory map (#112) is on `main` (c132719c, pull request #492). Next: the go-live issue; the first meeting (#113); reminders (#114); loops (#115).
 - Checked: `npm run check` passes, 794 s; the browser tests of the line and the delete question pass. Not tried: a real screen reader, a locked phone, Safari on a phone.
 
 ## 2026-12-29 — Memory Gengar builds itself, starting empty, server half (run 20261228-111429-memory-server, Lazy-Coder-03)
 
 - Merged to main in pieces, as pull requests from #302 to #369. The memory tables and checks (`server/migrations/0014_memories.sql` to `0016_facts_become_memories.sql`), the save, repeat, replace, join, pin and undo rules (`server/src/memory-save.ts`, `server/src/memory-changes.ts`, `server/src/memory-undo.ts`), search by meaning and by words (`server/src/memory-search.ts`), the meaning model as its own process with its setup on praho (`meaning/`, `deploy/praho/`), the agent's two memory tools and the notes of a reply (`server/src/memory-tools.ts`, `server/src/memory-notes.ts`), the delete that takes a chat's memories (`server/src/memory-delete.ts`), and the test year with its measurement (`server/src/memory-year/`, `docs/research/memory-lookup.md`).
-- It unblocks the page half of #111, the next run: the list in the delete question, the "remembered" line and Undo. Not live: the go-live waits for that half.
+- It unblocks the page half of #111, the next run: the list in the delete question, the "remembered" line and Undo. Done since: that half is on `main` (005f5817, pull request #399).
 - Checked: `npm run check` passes, 8,107 tests in 610 s; `deploy/praho/test-here.sh`, sandbox-check and shellcheck pass; the CI job `praho-setup` passes with the real meaning model (first answer 1.0 to 1.5 s, peak 528 MiB of 1024).
 - Not reached: 21 of 50 held-out short questions find their memory (target 45), also with a meaning model for Indian languages and new rules, where the model before found 15; the slowest lookup took 353 ms beside other work (target 200). Issue #350 stays open for the rest. No milestone box is ticked: M5 "History" speaks of imported chats, which the design dropped, and M5 "Backup" waits for its first night on praho.
-- Next: the page half of #111, then the go-live. Session note: `docs/sessions/s_20261229-1228-lazy-coder-03.md`.
+- Next: the go-live. Session note: `docs/sessions/s_20261229-1228-lazy-coder-03.md`.
 
 ## 2026-12-28 — Read the code of both GitHub accounts, second half (run 20261227-234633-code-reading, Lazy-Coder-03)
 
@@ -65,7 +73,7 @@ working session or idleflow run.
 - It unblocks the second half of #116: the agent lists and reads the repos of both accounts through its own tools. Not tried: the real GitHub API with a login, which waits for issue #293.
 - Checked: `npm run check` with the database exits 0 (472 s); the helper's 849 tests pass on the praho Node; `deploy/praho/test-here.sh` and shellcheck pass; the CI job `praho-setup` passed on `main` at 5100add.
 - Ticked: nothing. No milestone box describes the code tools. Issue #248 is closed; #116 stays open until the first real use.
-- Next: #111 (memory), then the memory milestone (M5).
+- Done since: #111 (memory) is on `main` (005f5817). Next: the memory milestone (M5).
 
 ## 2026-12-27 — The code helper, first half of reading the code of both accounts (run 20261227-153100-code-helper, Lazy-Coder-03)
 
