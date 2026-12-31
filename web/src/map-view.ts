@@ -1,6 +1,7 @@
 // How the view of the map moves and zooms. The same movement of the same view always gives the same
 // view, so nothing here reads the clock or the page. Points and ways are in pixels of the view.
 import { type MapView, type Point, toScreen } from './map-layout.ts';
+import { RING_REACH } from './map-topics.ts';
 
 /** What stays of a view when the map gets another size. */
 export type ViewPlace = Pick<MapView, 'zoom' | 'middle'>;
@@ -10,12 +11,17 @@ export const MOST_ZOOM = 16;
 
 const MOST_GROWTH = 1.6;
 
-// As far as the ring around the largest dot reaches from its centre.
-const RING_REACH = 18;
 const INSIDE = 44;
+
+// Zooming out comes back to You from here on, so that no leap is left at the whole map.
+const TURN_BACK_ZOOM = 1.5;
 
 // Less than this comes from rounding, and nobody sees it.
 const LEAST_CHANGE = 1e-6;
+
+/** How many pixels of the map something lies over, or the page has scrolled away. */
+export type Covered = { head: number; foot: number };
+export const NOT_COVERED: Covered = { head: 0, foot: 0 };
 
 /** By how much a dot is larger than on the whole map. */
 export function dotGrowth(zoom: number): number {
@@ -26,7 +32,12 @@ export function isWholeMap({ zoom, middle }: ViewPlace): boolean {
   return zoom === WHOLE_MAP.zoom && Math.hypot(middle.x, middle.y) < LEAST_CHANGE;
 }
 
-/** What lies at `point` stays there, unless the middle of the view would leave the circle. */
+/**
+ * What lies at `point` stays there, unless the middle of the view would leave the circle. Close to the
+ * whole map, zooming out also keeps that middle within a circle around You that gets smaller, and
+ * brings one from beyond it nearer. Within it nothing is pulled, so that fingers that tremble at one
+ * place move nothing.
+ */
 export function zoomedAround(view: MapView, point: Point, factor: number): MapView {
   const zoom = withinLimits(view.zoom * factor);
   if (zoom === view.zoom) return view;
@@ -35,11 +46,18 @@ export function zoomedAround(view: MapView, point: Point, factor: number): MapVi
   const before = onCircle(view, fromMiddle);
   const after = onCircle({ ...view, zoom }, fromMiddle);
   const { x, y } = view.middle;
-  return {
-    ...view,
-    zoom,
-    middle: insideCircle({ x: x + before.x - after.x, y: y + before.y - after.y }),
-  };
+  const middle = insideCircle({ x: x + before.x - after.x, y: y + before.y - after.y });
+  if (zoom > view.zoom) return { ...view, zoom, middle };
+  const [reach, reachBefore] = [reachFromYou(zoom), reachFromYou(view.zoom)];
+  const distance = Math.hypot(middle.x, middle.y);
+  if (distance <= reach) return { ...view, zoom, middle };
+  const share = Math.max(reach / distance, reach / reachBefore);
+  return { ...view, zoom, middle: { x: middle.x * share, y: middle.y * share } };
+}
+
+/** How far from You the middle of the view stays when the map is zoomed out to `zoom`. */
+function reachFromYou(zoom: number): number {
+  return Math.min(1, (zoom - WHOLE_MAP.zoom) / (TURN_BACK_ZOOM - WHOLE_MAP.zoom));
 }
 
 function withinLimits(zoom: number): number {
@@ -66,24 +84,24 @@ export function followedBy(view: MapView, before: Point[], now: Point[]): MapVie
   return movedBy(zoomed, to.x - from.x, to.y - from.y);
 }
 
-/**
- * The view in which the dot at `point` is well inside, or the same one where its ring is whole.
- * `covered` is how much of the foot of the map something lies over.
- */
-export function broughtIntoView(view: MapView, point: Point, covered = 0): MapView {
+/** The view in which the dot at `point` is well inside, or the same one where its ring is whole. */
+export function broughtIntoView(view: MapView, point: Point, covered = NOT_COVERED): MapView {
   if (isRingInView(view, point, covered)) return view;
-  const across = wayInside(point.x, view.width);
-  const down = wayInside(point.y, view.height - covered);
+  const across = wayInside(point.x, 0, view.width);
+  const down = wayInside(point.y, covered.head, view.height - covered.foot);
   return movedBy(view, across, down);
 }
 
-export function isRingInView({ width, height }: MapView, { x, y }: Point, covered = 0): boolean {
-  const nearestEdge = Math.min(x, y, width - x, height - covered - y);
+export function isRingInView(view: MapView, { x, y }: Point, covered = NOT_COVERED): boolean {
+  const { head, foot } = covered;
+  const nearestEdge = Math.min(x, y - head, view.width - x, view.height - foot - y);
   return nearestEdge >= RING_REACH;
 }
 
-function wayInside(at: number, length: number): number {
-  return Math.min(Math.max(at, INSIDE), length - INSIDE) - at;
+/** To the middle where there is less room than for both margins. */
+function wayInside(at: number, start: number, end: number): number {
+  const margin = Math.min(INSIDE, (end - start) / 2);
+  return Math.min(Math.max(at, start + margin), end - margin) - at;
 }
 
 /** A way on the screen as a way in the circle, whose rim is 1 from its middle. */

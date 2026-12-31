@@ -81,6 +81,11 @@
   grid-column: 1 / -1;
 }
 
+/* What came of the pin of the memory that is shown stands at the same place, and goes first. */
+.map-strip-left-pin:has(~ .memory-pin-notice) {
+  visibility: hidden;
+}
+
 .map-strip .chat-list-failure {
   flex-flow: row wrap;
   align-items: center;
@@ -134,12 +139,12 @@
 }
 
 /* Not Pin while it is saved, which would only flash. */
-.map-strip :is(.map-strip-steps > *, [aria-hidden="false"] ~ *)[aria-disabled="true"] {
+.map-strip :is(.map-strip-steps > *, [data-is-unchosen="true"])[aria-disabled="true"] {
   color: var(--color-text-muted);
 }
 
 @media (forced-colors: active) {
-  .map-strip :is(.map-strip-steps > *, [aria-hidden="false"] ~ *)[aria-disabled="true"] {
+  .map-strip :is(.map-strip-steps > *, [data-is-unchosen="true"])[aria-disabled="true"] {
     color: GrayText;
   }
 }
