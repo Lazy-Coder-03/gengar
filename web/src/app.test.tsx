@@ -9915,6 +9915,15 @@ describe('back from a memory', () => {
     expectListAsLeft();
   });
 
+  test('the way back to the list takes no focus from the chat list beside it', async () => {
+    await openFromList();
+    const newChat = screen.getByRole('button', { name: 'New chat' });
+    newChat.focus();
+    await goBack();
+    expect(memoriesRegion().scrollTop).toBe(900);
+    expect(document.activeElement).toBe(newChat);
+  });
+
   test('an Undo in its chat keeps the place, of the memory and of the list', async () => {
     await openTwoSaves();
     cleanup();
