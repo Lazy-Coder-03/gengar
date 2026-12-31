@@ -10690,6 +10690,19 @@ describe('a text typed for a memory', () => {
     expect((await pressCorrect()).value).toBe(typed);
   });
 
+  test('a refused save says no longer that the login has ended once it is back', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await answer(loginEnded);
+    expect(reload).not.toHaveBeenCalled();
+    const problem = within(memoriesRegion()).getByRole('alert');
+    expect(problem.textContent).toContain('Not saved: your login has ended.');
+    await lookAtPage();
+    expect(problem.textContent).toBe('');
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe(typed);
+    expect(canSave()).toBe(true);
+  });
+
   test('a memory that an ended login refused is read once the login is back', async () => {
     await openFromList();
     await typeCorrection(typed);

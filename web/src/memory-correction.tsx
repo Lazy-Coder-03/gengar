@@ -136,6 +136,7 @@ type MemoryCorrectionProps = {
   keptText?: KeptText; // of an earlier look, which the field then opens with
   isGone: boolean; // by a read of the page
   hasLoginEnded: boolean; // by any request of the page
+  onLoginEnded(): void; // found by a save
   /** Hears each change, and what the memory says by now. */
   onType(text: string, currentText: string): void;
   /** Sends one correction. Without a problem the page shows the new version, and the field goes. */
@@ -172,6 +173,11 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
   const [isKeptUntold, setIsKeptUntold] = useState(
     keptText !== undefined && !isOverNewer && !underWay,
   );
+  const [wasLoginEnded, setWasLoginEnded] = useState(hasLoginEnded);
+  if (wasLoginEnded !== hasLoginEnded) {
+    setWasLoginEnded(hasLoginEnded);
+    if (!hasLoginEnded && problem?.kind === 'login-ended') setProblem(undefined);
+  }
   const takesLong = useTakesLong(isSaving);
 
   const text = typed.trim();
@@ -245,6 +251,8 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
   function showOutcome(newProblem: CorrectionProblem | undefined) {
     if (!newProblem) return;
     if (newProblem.kind === 'changed') setNamed(newProblem.current);
+    // The page does not load anew over what was typed, and tells once the login is back.
+    if (newProblem.kind === 'login-ended') props.onLoginEnded();
     setProblem(newProblem);
     setIsKeptUntold(false);
     setIsSaving(false);
