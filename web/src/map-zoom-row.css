@@ -1,0 +1,56 @@
+.map-zoom-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+}
+
+/* Each word then starts where the text of the strip does. */
+.all-memories[data-shows="map"] > div.map-zoom-row {
+  padding-inline: var(--space-8);
+}
+
+.map-zoom-row[inert] > * {
+  visibility: hidden;
+}
+
+.map-zoom-row > button {
+  min-height: 44px;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-text);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .map-zoom-row > button:hover {
+    background: var(--color-selected);
+  }
+}
+
+.map-zoom-row > button:active {
+  background: var(--color-line);
+}
+
+/* The strip would cover the foot of a ring around it. */
+.map-zoom-row > button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* After those, since it answers no press. */
+.map-zoom-row > button[aria-disabled="true"] {
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+@media (forced-colors: active) {
+  .map-zoom-row > button[aria-disabled="true"] {
+    color: GrayText;
+  }
+}

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { drawMap } from './map-drawing.ts';
-import { placeOf, toScreen } from './map-layout.ts';
+import { type Point, placeOf, toScreen } from './map-layout.ts';
+import { movedBy, WHOLE_MAP, zoomedAround } from './map-view.ts';
 import {
   createMemoriesApiFake,
   loginEnded,
@@ -32,7 +33,11 @@ let room: { width: number; height: number };
 let tellOfSize: () => void;
 let isForced: boolean;
 let forcedColours: EventTarget;
+let devicePixels: EventTarget & { query?: string };
+let viewport: EventTarget & { scale: number };
+let frames: Map<number, FrameRequestCallback>;
 let rem: number;
+let stripTop: number; // in the window
 let pins: ReturnType<typeof createMemoryPins>;
 let api: ReturnType<typeof createMemoriesApiFake>;
 let pinning: MemoryMapProps['pinning'];
@@ -54,6 +59,17 @@ beforeEach(() => {
   api = createMemoriesApiFake();
   pinning = { pins, api, say, takeBack };
   vi.stubGlobal('devicePixelRatio', 3);
+  devicePixels = new EventTarget();
+  viewport = Object.assign(new EventTarget(), { scale: 1 });
+  vi.stubGlobal('visualViewport', viewport);
+  frames = new Map();
+  let frameCount = 0;
+  vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => {
+    frameCount += 1;
+    frames.set(frameCount, draw);
+    return frameCount;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (frame: number) => frames.delete(frame));
   // jsdom has no layout, no canvas and none of these.
   vi.stubGlobal(
     'ResizeObserver',
@@ -66,8 +82,8 @@ beforeEach(() => {
     },
   );
   vi.stubGlobal('matchMedia', (query: string) => {
-    expect(query).toBe('(forced-colors: active)');
-    return forcedColours;
+    if (query === '(forced-colors: active)') return forcedColours;
+    return Object.assign(devicePixels, { query });
   });
   vi.stubGlobal('getComputedStyle', () => ({
     fontSize: `${rem}px`,
@@ -78,7 +94,12 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => room.width);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => room.height);
   const place = new DOMRect(MAP_LEFT, MAP_TOP, VIEW.width, VIEW.height);
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(place);
+  stripTop = place.bottom + 44;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(
+    this: HTMLElement,
+  ) {
+    return this.matches('.map-strip') ? new DOMRect(MAP_LEFT, stripTop, VIEW.width, 132) : place;
+  });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     setTransform,
     measureText: (text: string) => ({ width: text.length * LETTER }),
@@ -192,6 +213,22 @@ test.each([
   expect(setTransform).toHaveBeenLastCalledWith(counted, 0, 0, counted, 0, 0);
 });
 
+test('a sharper screen at the same size draws anew, up to two device pixels', () => {
+  vi.stubGlobal('devicePixelRatio', 1);
+  render(map([TEA]));
+  expect(devicePixels.query).toBe('(resolution: 1dppx)');
+  for (const [ratio, count] of [
+    [2, 2],
+    [3, 2],
+  ]) {
+    vi.stubGlobal('devicePixelRatio', ratio);
+    act(() => void devicePixels.dispatchEvent(new Event('change')));
+    expect(devicePixels.query).toBe(`(resolution: ${ratio}dppx)`);
+    expect(drawn).toHaveBeenCalledTimes(count ?? 0);
+    expect(canvas().width).toBe(600);
+  }
+});
+
 test('the colours are read from the tokens once, and again when forced colours change', () => {
   const { rerender, unmount } = render(map([TEA]));
   expect(lastDrawing().colours).toEqual({
@@ -280,6 +317,11 @@ test('without a memory the rings and You are drawn, and nothing has a name', () 
   expect(group?.getAttribute('aria-label')).toBeNull();
   // It keeps its room, and nothing in it can be pressed.
   expect(strip?.hasAttribute('inert')).toBe(true);
+  expect(document.querySelector('.map-zoom-row')?.hasAttribute('inert')).toBe(true);
+  drawn.mockClear();
+  drag({ x: 50, y: 50 }, { x: 90, y: 50 });
+  turnWheel({ x: 50, y: 50 }, -100);
+  expect(frames.size).toBe(0);
 });
 
 type Finger = { x: number; y: number; pointerId?: number; isPrimary?: boolean; button?: number };
@@ -299,6 +341,27 @@ function tap(point: Finger, on?: Element) {
   touch('Down', point, on);
   touch('Up', point, on);
   if (on) fireEvent.click(on, { detail: 1 });
+}
+
+function nextFrame() {
+  const due = [...frames.values()];
+  frames.clear();
+  act(() => {
+    for (const draw of due) draw(0);
+  });
+}
+
+/** Past the limit of a tap, unless it is shorter, and lifted there. */
+function drag(from: Point, to: Point, on?: Element) {
+  touch('Down', from, on);
+  touch('Move', to, on);
+  touch('Up', to, on);
+}
+
+/** Whether the browser may still scroll or zoom the page with it. */
+function turnWheel({ x, y }: Point, deltaY: number, keys = {}) {
+  const place = { clientX: x + MAP_LEFT, clientY: y + MAP_TOP };
+  return fireEvent.wheel(mapGroup(), { ...place, deltaY, ...keys });
 }
 
 function dotOf(placeId: string) {
@@ -399,6 +462,416 @@ describe('a tap only chooses', () => {
     fireEvent.click(books, { detail: 0 });
     expect(line('facts')).toBe('Clear, preference. 1 of 1 in Books');
   });
+});
+
+/** Two fingers on the map, far from its names. */
+const LEFT = { x: 100, y: 200, pointerId: 1 };
+const RIGHT = { x: 200, y: 200, pointerId: 2, isPrimary: false };
+const THIRD = { x: 150, y: 260, pointerId: 3, isPrimary: false };
+
+function expectView(view: typeof VIEW) {
+  const { width, height, zoom, middle } = lastDrawing().view;
+  expect([width, height]).toEqual([view.width, view.height]);
+  expect(zoom).toBeCloseTo(view.zoom);
+  expect(middle.x).toBeCloseTo(view.middle.x);
+  expect(middle.y).toBeCloseTo(view.middle.y);
+}
+
+describe('moving and zooming', () => {
+  beforeEach(() => {
+    render(map([...APART, ...CROWD]));
+  });
+
+  test('one finger moves the map, once a frame, and chooses nothing where it ends', () => {
+    const from = dotOf('2');
+    const to = dotOf('1');
+    drawn.mockClear();
+    touch('Down', from);
+    touch('Move', { x: from.x + 7, y: from.y });
+    expect(frames.size).toBe(0);
+    for (const share of [0.3, 0.7, 1]) {
+      touch('Move', {
+        x: from.x + (to.x - from.x) * share,
+        y: from.y + (to.y - from.y) * share,
+      });
+    }
+    expect(drawn).not.toHaveBeenCalled();
+    expect(frames.size).toBe(1);
+    nextFrame();
+    expect(drawn).toHaveBeenCalledOnce();
+    // From where it was last before it was no tap any more.
+    expectView(movedBy(VIEW, to.x - from.x - 7, to.y - from.y));
+    touch('Up', dotOf('2'));
+    nextFrame();
+    expect(drawn).toHaveBeenCalledOnce();
+    expect(lastDrawing().chosenId).toBeUndefined();
+    // It is chosen where it now stands.
+    tap(dotOf('2'));
+    expect(lastDrawing().chosenId).toBe('2');
+  });
+
+  test('two fingers zoom around the point between them, and one that is lifted leaves the other', () => {
+    drawn.mockClear();
+    touch('Down', LEFT);
+    touch('Down', RIGHT);
+    touch('Move', { ...LEFT, x: 50 });
+    touch('Move', { ...RIGHT, x: 250 });
+    nextFrame();
+    expect(drawn).toHaveBeenCalledOnce();
+    const zoomed = zoomedAround(VIEW, { x: 150, y: 200 }, 2);
+    expect(lastDrawing().view.zoom).toBeCloseTo(2);
+    expectView(zoomed);
+    touch('Up', { ...LEFT, x: 50 });
+    nextFrame();
+    expectView(zoomed);
+    touch('Move', { ...RIGHT, x: 240, y: 190 });
+    nextFrame();
+    expectView(movedBy(zoomed, -10, -10));
+    touch('Up', { ...RIGHT, x: 240, y: 190 });
+    expect(line('facts')).toBeUndefined();
+  });
+
+  test.each<'Up' | 'Cancel'>(['Up', 'Cancel'])(
+    'a third finger changes nothing, until it takes the place of one that ends with %s',
+    (end) => {
+      for (const finger of [LEFT, RIGHT, THIRD]) touch('Down', finger);
+      touch('Move', { ...THIRD, y: 390 });
+      expect(frames.size).toBe(0);
+      touch(end, LEFT);
+      expect(frames.size).toBe(0);
+      touch('Move', { ...THIRD, y: 380 });
+      nextFrame();
+      expect(lastDrawing().view.zoom).toBeLessThan(1.001);
+      touch('Move', { ...RIGHT, y: 100 });
+      nextFrame();
+      expect(lastDrawing().view.zoom).toBeGreaterThan(1.2);
+    },
+  );
+
+  test('a new size in the middle of a pinch keeps the zoom and the place', () => {
+    touch('Down', LEFT);
+    touch('Down', RIGHT);
+    touch('Move', { ...RIGHT, x: 300 });
+    nextFrame();
+    const { zoom, middle } = lastDrawing().view;
+    expect(zoom).toBeCloseTo(2);
+    resize(400, 300);
+    expect(lastDrawing().view).toEqual({ width: 400, height: 300, zoom, middle });
+    touch('Move', { ...RIGHT, x: 310 });
+    nextFrame();
+    expect(lastDrawing().view.zoom).toBeCloseTo(2.1);
+  });
+
+  test('a mouse drags also beyond the map, on a name too, and not once it is let go', () => {
+    const books = names().find(({ textContent }) => textContent === 'Books') as HTMLElement;
+    touch('Down', { x: 100, y: 100 }, books);
+    touch('Move', { x: 120, y: 90 }, document.body);
+    nextFrame();
+    expectView(movedBy(VIEW, 20, -10));
+    touch('Up', { x: 120, y: 90 }, document.body);
+    touch('Move', { x: 200, y: 90 });
+    expect(frames.size).toBe(0);
+    drag({ x: 100, y: 100, ...{ button: 2 } }, { x: 150, y: 100 });
+    expect(frames.size).toBe(0);
+  });
+
+  test('a long press of a finger can still move, where the browser has no menu for it', () => {
+    touch('Down', LEFT);
+    fireEvent(mapGroup(), new PointerEvent('contextmenu', { bubbles: true, pointerType: 'touch' }));
+    touch('Move', { ...LEFT, x: 130 });
+    nextFrame();
+    expectView(movedBy(VIEW, 30, 0));
+  });
+
+  test('a wheel zooms around the pointer, and with Ctrl or Meta it is left to the browser', () => {
+    drawn.mockClear();
+    const point = { x: 200, y: 150 };
+    expect(turnWheel(point, -100)).toBe(false);
+    expect(turnWheel(point, -100)).toBe(false);
+    nextFrame();
+    expect(drawn).toHaveBeenCalledOnce();
+    expectView(zoomedAround(VIEW, point, 2));
+    for (const keys of [{ ctrlKey: true }, { metaKey: true }]) {
+      expect(turnWheel(point, -100, keys)).toBe(true);
+    }
+    expect(frames.size).toBe(0);
+    // Nothing is left to zoom out of, and the page still does not scroll under the pointer.
+    for (const _ of [1, 2, 3]) turnWheel(point, 200);
+    nextFrame();
+    expect(turnWheel(point, 200)).toBe(false);
+    expect(frames.size).toBe(0);
+  });
+
+  test('a wheel that is turned back by as much leaves the whole map', () => {
+    const isDisabled = (name: string) => button(name).getAttribute('aria-disabled');
+    for (const point of [
+      { x: 150, y: 200 },
+      { x: 61, y: 133 },
+    ]) {
+      for (const delta of [-100, -33, -7]) turnWheel(point, delta);
+      nextFrame();
+      expect(isDisabled('Zoom out')).toBe('false');
+      for (const delta of [100, 33, 7]) turnWheel(point, delta);
+      nextFrame();
+      expect([isDisabled('Zoom out'), isDisabled('Whole map')]).toEqual(['true', 'true']);
+    }
+  });
+
+  test('a finger that goes on past the rim draws nothing', () => {
+    touch('Down', { x: 290, y: 200 });
+    touch('Move', { x: 10, y: 200 });
+    nextFrame();
+    expect(frames.size).toBe(0);
+    touch('Move', { x: 5, y: 200 });
+    expect(frames.size).toBe(0);
+  });
+
+  test('a zoomed page is not caught', () => {
+    expect(stylesheet).toMatch(/\.memory-map \{[^}]*touch-action: none;/);
+    expect(stylesheet).toMatch(
+      /\.memory-map\[data-is-page-zoomed="true"\] \{ touch-action: auto; \}/,
+    );
+    expect(mapGroup().dataset.isPageZoomed).toBe('false');
+    const zoomPage = (scale: number) => {
+      viewport.scale = scale;
+      act(() => void viewport.dispatchEvent(new Event('resize')));
+    };
+    zoomPage(1.5);
+    expect(mapGroup().dataset.isPageZoomed).toBe('true');
+    drag({ x: 50, y: 50 }, { x: 90, y: 50 });
+    expect(turnWheel(LEFT, -100)).toBe(true);
+    expect(frames.size).toBe(0);
+    tap(dotOf('2'));
+    expect(lastDrawing().chosenId).toBe('2');
+    zoomPage(1);
+    drag({ x: 50, y: 50 }, { x: 90, y: 50 });
+    expect(frames.size).toBe(1);
+  });
+
+  test('new data waits for the last of two fingers, and the view stays', () => {
+    touch('Down', LEFT);
+    touch('Down', RIGHT);
+    touch('Move', { ...RIGHT, x: 300 });
+    nextFrame();
+    const { view } = lastDrawing();
+    act(() => void pins.press(api, APART[1] as MemoryRow, true));
+    touch('Up', RIGHT);
+    expect(lastDrawing().view).toBe(view);
+    touch('Up', LEFT);
+    expect(lastDrawing().view).toBe(view);
+  });
+});
+
+describe('the zoom row', () => {
+  function isDisabled(name: string) {
+    return button(name).getAttribute('aria-disabled') === 'true';
+  }
+
+  test('zooms at once by 2 around the middle, up to a limit at each end', () => {
+    render(map(APART));
+    expect(['Zoom in', 'Zoom out', 'Whole map'].map(isDisabled)).toEqual([false, true, true]);
+    fireEvent.click(button('Zoom in'));
+    expectView({ ...VIEW, zoom: 2 });
+    for (const _ of [4, 8, 16]) fireEvent.click(button('Zoom in'));
+    expect(['Zoom in', 'Zoom out', 'Whole map'].map(isDisabled)).toEqual([true, false, false]);
+    drawn.mockClear();
+    fireEvent.click(button('Zoom in'));
+    expect(drawn).not.toHaveBeenCalled();
+    fireEvent.click(button('Zoom out'));
+    expectView({ ...VIEW, zoom: 8 });
+    fireEvent.click(button('Whole map'));
+    expectView(VIEW);
+  });
+
+  test('zooms around the chosen dot, and around the middle once that is out of view', () => {
+    render(map(APART));
+    const at = dotOf('2');
+    tap(at);
+    fireEvent.click(button('Zoom in'));
+    expect(dotOf('2').x).toBeCloseTo(at.x);
+    expect(dotOf('2').y).toBeCloseTo(at.y);
+    drag({ x: 150, y: 200 }, { x: 150 + (at.x < 150 ? -300 : 300), y: 200 });
+    nextFrame();
+    const { middle } = lastDrawing().view;
+    fireEvent.click(button('Zoom in'));
+    expectView({ ...VIEW, zoom: 4, middle });
+  });
+
+  test('Whole map lets the choice go, and Next starts with all of them', () => {
+    render(map([...APART, ...CROWD]));
+    tap(dotOf('5'));
+    expect(line('facts')).toMatch(/1 of 2 here$/);
+    expect(isDisabled('Whole map')).toBe(false);
+    fireEvent.click(button('Whole map'));
+    expect(line('facts')).toBeUndefined();
+    expect(lastDrawing().chosenId).toBeUndefined();
+    expect(onChoose).toHaveBeenLastCalledWith(undefined);
+    expect(takeBack).toHaveBeenLastCalledWith(expect.stringContaining('bed 5'));
+    expect(isDisabled('Whole map')).toBe(true);
+    fireEvent.click(button('Next'));
+    expect(line('facts')).toMatch(/1 of 5$/);
+  });
+
+  test('a press takes the place of what a finger moved in the same frame', () => {
+    render(map(APART));
+    fireEvent.click(button('Zoom in'));
+    drag({ x: 150, y: 200 }, { x: 180, y: 200 });
+    fireEvent.click(button('Whole map'));
+    expect(frames.size).toBe(0);
+    expectView(VIEW);
+  });
+});
+
+test('the stops are the names, the zoom row and then the strip', () => {
+  render(map(APART));
+  const stops = [...document.querySelectorAll('button, a')].map(({ textContent }) => textContent);
+  expect(stops.slice(0, 3).toSorted()).toEqual(['Books', 'Tea', 'Work']);
+  const rest = ['Zoom in', 'Zoom out', 'Whole map', 'Previous', 'Next', 'Pin', 'Open'];
+  expect(stops.slice(3)).toEqual(rest);
+  expect(mapGroup().tabIndex).toBe(-1);
+});
+
+describe('Next brings a dot into view', () => {
+  /** Around the strongest, which the first press of Next chooses. */
+  function zoomIn() {
+    fireEvent.click(button('Next'));
+    expect(lastDrawing().chosenId).toBe('3');
+    for (const _ of [2, 4, 8]) fireEvent.click(button('Zoom in'));
+  }
+
+  function distanceFromEdge(placeId: string) {
+    const { x, y } = dotOf(placeId);
+    return Math.min(x, y, VIEW.width - x, VIEW.height - y);
+  }
+
+  test('at once, 44 px inside, and leaves the view where the next one is in it', () => {
+    render(map(APART));
+    zoomIn();
+    expect(distanceFromEdge('2')).toBeLessThan(0);
+    drawn.mockClear();
+    fireEvent.click(button('Next'));
+    expect(lastDrawing().chosenId).toBe('2');
+    expect(drawn).toHaveBeenCalledOnce();
+    expect(distanceFromEdge('2')).toBeCloseTo(44);
+    fireEvent.click(button('Whole map'));
+    for (const _ of APART) fireEvent.click(button('Next'));
+    expect(lastDrawing().view).toMatchObject(WHOLE_MAP);
+  });
+
+  test('44 px from every edge, also where it was near another one', () => {
+    render(
+      map(
+        Array.from({ length: 50 }, (_, index) => {
+          const topics = [['Tea', 'Books', 'Work', 'Garden', 'Health'][index % 5] ?? ''];
+          return memoryRow(String(index + 1), { topics, strength: ((index * 3) % 50) / 50 });
+        }),
+      ),
+    );
+    for (const name of ['Next', 'Zoom in', 'Zoom in']) fireEvent.click(button(name));
+    let moves = 0;
+    for (let step = 0; step < 50; step += 1) {
+      const { view } = lastDrawing();
+      fireEvent.click(button('Next'));
+      if (lastDrawing().view === view) continue;
+      moves += 1;
+      expect(distanceFromEdge(lastDrawing().chosenId ?? '')).toBeGreaterThan(43.9);
+    }
+    expect(moves).toBeGreaterThan(10);
+  });
+
+  test('a name that is pressed brings its dot into view, and a tap on a dot moves nothing', () => {
+    render(map(APART));
+    zoomIn();
+    for (let press = 0; press < 6; press += 1) {
+      const { names: shown } = lastDrawing();
+      const index = press % shown.length;
+      const name = names()[index] as HTMLElement;
+      if (press % 2 === 0) fireEvent.click(name, { detail: 0 });
+      else tap(shown[index] as Point, name);
+      expect(distanceFromEdge(lastDrawing().chosenId ?? '')).toBeGreaterThan(43.9);
+    }
+    // To 5 px from the edge.
+    drag({ x: 150, y: 200 }, { x: 150, y: 595 - dotOf('3').y });
+    nextFrame();
+    const { view } = lastDrawing();
+    expect(dotOf('3').y).toBeCloseTo(395);
+    tap(dotOf('3'));
+    expect(lastDrawing().chosenId).toBe('3');
+    expect(lastDrawing().view).toBe(view);
+  });
+
+  test('over the strip, where that covers the foot of the map', () => {
+    render(map(APART));
+    zoomIn();
+    drag({ x: 150, y: 200 }, { x: 150, y: 550 - dotOf('3').y });
+    nextFrame();
+    stripTop = MAP_TOP + 320;
+    // The middle, since the chosen dot is not in view.
+    const { middle } = lastDrawing().view;
+    fireEvent.click(button('Zoom out'));
+    expectView({ ...VIEW, zoom: 4, middle });
+    for (const _ of APART) {
+      fireEvent.click(button('Next'));
+      expect(dotOf(lastDrawing().chosenId ?? '').y).toBeLessThan(320 - 17.9);
+    }
+  });
+
+  test('also beside one that is gone, and one that a pin has moved', () => {
+    const { rerender } = render(map(APART));
+    zoomIn();
+    rerender(map(APART.slice(0, 2)));
+    fireEvent.click(button('Next'));
+    expect(lastDrawing().chosenId).toBe('2');
+    expect(distanceFromEdge('2')).toBeCloseTo(44);
+    const before = dotOf('1');
+    rerender(
+      map([{ ...(APART[0] as MemoryRow), isPinned: true, strength: 1 }, APART[1]] as MemoryRow[]),
+    );
+    expect(dotOf('1')).not.toMatchObject({ x: before.x, y: before.y });
+    fireEvent.click(button('Next'));
+    expect(lastDrawing().chosenId).toBe('1');
+    expect(distanceFromEdge('1')).toBeGreaterThanOrEqual(43.9);
+  });
+});
+
+test('the place is kept until the page is left', () => {
+  const onPlace = vi.fn();
+  const { unmount } = render(map(APART, { onPlace }));
+  drag({ x: 150, y: 200 }, { x: 170, y: 200 });
+  // Left before the next frame.
+  unmount();
+  expect(frames.size).toBe(0);
+  const [place] = onPlace.mock.lastCall ?? [];
+  expect(place.middle.x).toBeCloseTo(-20 / 98);
+  drawn.mockClear();
+  render(map(APART, { firstPlace: place })).unmount();
+  expect(drawn).toHaveBeenCalledOnce();
+  expect(lastDrawing().view).toEqual({ ...VIEW, ...place });
+  render(map(APART));
+  expect(lastDrawing().view).toEqual(VIEW);
+});
+
+test('a pin that changed before the map listens is drawn', () => {
+  const { subscribe } = pins;
+  vi.spyOn(pins, 'subscribe').mockImplementation((listener) => {
+    const known = { isPinned: true, strength: 1 };
+    vi.spyOn(pins, 'entryOf').mockReturnValue({ order: 1, known });
+    return subscribe(listener);
+  });
+  render(map([TEA]));
+  expect(dotOf('1').isPinned).toBe(true);
+});
+
+test('2,000 memories are read once for a movement, not for each of its frames', () => {
+  const entryOf = vi.spyOn(pins, 'entryOf');
+  render(map(Array.from({ length: 2000 }, (_, index) => memoryRow(String(index + 1)))));
+  entryOf.mockClear();
+  touch('Down', LEFT);
+  for (const x of [120, 140, 160]) {
+    touch('Move', { ...LEFT, x });
+    nextFrame();
+  }
+  expect(entryOf.mock.calls.length).toBeLessThan(100);
 });
 
 test('the chosen dot is drawn last', () => {
@@ -605,6 +1078,49 @@ describe('a pin from the strip', () => {
     expect(notice()).toBe('The pin is still there. Press Remove pin to try again.');
   });
 
+  test.each<[string, Answer<OneMemory>, string]>([
+    ['refused', found('2'), 'Not pinned.'],
+    ['lost', noConnection, 'The server’s answer did not come.'],
+    ['late', found('8', { text: 'New' }), 'This memory was changed meanwhile.'],
+    ['too late', memoryMissing, 'This memory was deleted meanwhile.'],
+    ['sent without a login', loginEnded, 'Your login has ended.'],
+  ])('that was %s after Next is said in the status line, once', async (_, read, sentence) => {
+    const { unmount } = render(map(APART));
+    tap(dotOf('2'));
+    const answer = Promise.withResolvers<typeof pinRefused>();
+    api.setMemoryPinned.mockReturnValue(answer.promise);
+    api.readMemory.mockResolvedValue(read);
+    await pressPin();
+    fireEvent.click(button('Next'));
+    say.mockClear();
+    answer.resolve(read === noConnection ? noConnection : pinRefused);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const said = `About the memory you left: ${sentence}`;
+    expect(say).toHaveBeenCalledExactlyOnceWith(said);
+    expect(line('memory')).toBe('Waters bed 1 on dry days');
+    unmount();
+    expect(takeBack).toHaveBeenCalledWith(said);
+  });
+
+  test('that ends after a return to its memory, or well, is not said as one that was left', async () => {
+    render(map(APART));
+    tap(dotOf('2'));
+    const answers = [1, 2].map(() => Promise.withResolvers<Answer<undefined>>());
+    for (const { promise } of answers) api.setMemoryPinned.mockReturnValueOnce(promise as never);
+    api.readMemory.mockResolvedValue(found('2'));
+    await pressPin();
+    fireEvent.click(button('Next'));
+    fireEvent.click(button('Previous'));
+    answers[0]?.resolve(pinRefused);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(notice()).toBe('Not pinned. Press Pin to try again.');
+    await pressPin();
+    fireEvent.click(button('Next'));
+    answers[1]?.resolve({ ok: true, value: undefined });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(say).not.toHaveBeenCalledWith(expect.stringContaining('you left'));
+  });
+
   test('that finds it deleted leaves only the words, until the next press goes on beside it', async () => {
     const { rerender } = render(map(APART));
     tap(dotOf('2'));
@@ -719,7 +1235,10 @@ const stylesheet = readFileSync(join(import.meta.dirname, 'memory-map.css'), 'ut
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/\s+/g, ' ');
 
-test('the map is never lower than 14rem, and nothing in it gives it its size', () => {
+test('the map is never lower than 14rem, its pointer is a hand, and nothing in it gives it its size', () => {
+  expect(stylesheet).toMatch(
+    /\.memory-map \{[^}]*cursor: grab;[^}]*\} \.memory-map:active \{ cursor: grabbing; \}/,
+  );
   expect(stylesheet).toMatch(/\.memory-map \{[^}]*flex: 1 0 14rem;/);
   expect(stylesheet).toMatch(/\.memory-map-canvas \{[^}]*position: absolute;/);
   expect(stylesheet).toMatch(/\.memory-map-name \{[^}]*position: absolute;/);

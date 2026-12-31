@@ -18,6 +18,7 @@ import { useDroppedFiles } from './dropped-files.ts';
 import { ExportSheet } from './export-sheet.tsx';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import type { Choice } from './map-choice.ts';
+import type { ViewPlace } from './map-view.ts';
 import { changedMemoryIn, isMemoryGone } from './memories-api.ts';
 import type {
   AllMemories as MemoriesAnswer,
@@ -78,6 +79,7 @@ type Visit = {
   opened?: OpenedLink; // that led away from it
   rowCount?: number;
   choice?: Choice; // on the map
+  mapPlace?: ViewPlace;
   isFromList: boolean; // a memory that was opened from the list, which is then the step before
   chatBehind: string | undefined; // the chat that the memories were opened from, or the new chat
   searchWords?: string; // that were sent last, and stand in the field
@@ -1079,10 +1081,13 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   const isShortened = shortened !== undefined && shortened.read === read.all;
   // On return the rows stand there at once, as they were read before.
   const all = isShortened ? shortened.all : (read.all ?? visits.all);
-  const { onOpenMemory, onRowCount, onChoose } = useSteady({
+  const { onOpenMemory, onRowCount, onChoose, onPlace } = useSteady({
     onOpenMemory: props.onOpenMemory,
-    onChoose: (choice: Choice) => {
+    onChoose: (choice: Choice | undefined) => {
       visit.choice = choice;
+    },
+    onPlace: (place: ViewPlace) => {
+      visit.mapPlace = place;
     },
     onRowCount: (rowCount: number) => {
       visit.rowCount = rowCount;
@@ -1247,7 +1252,9 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
         pinning={pinning}
         cutSentence={cutSentence}
         firstChoice={visit.choice}
+        firstPlace={visit.mapPlace}
         onChoose={onChoose}
+        onPlace={onPlace}
         onOpenMemory={onOpenMemory}
       />
     );

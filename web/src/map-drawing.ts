@@ -2,11 +2,12 @@
 // nothing here reads the clock, a random number or the page.
 import { type MapView, type Point, toScreen } from './map-layout.ts';
 import { type ShownTopic, YOU_RADIUS } from './map-topics.ts';
+import { dotGrowth } from './map-view.ts';
 import { type StrengthWord, strengthWord } from './strength-words.ts';
 
 /** A memory on the map. `x` and `y` are where `toScreen` puts it, in pixels of the view. */
 export type MapDot = Point & {
-  /** The memory's own id, by which it is chosen. */
+  /** The place id of its row as it was read, by which it is chosen. */
   id: string;
   /** As `topicOf` gives it. */
   topic: string;
@@ -37,7 +38,6 @@ const LOOK_OF_WORD: Record<StrengthWord, { across: number; colour: keyof MapColo
   Faint: { across: 6, colour: 'memoryFaint' },
 };
 
-const MOST_GROWTH = 1.6;
 const HOLE = 0.42;
 const RIM = 1;
 const GAP_AROUND_CHOSEN = 4;
@@ -79,7 +79,7 @@ export function drawMap(
   drawLinks(context, names, you, colours);
   drawYou(context, you, colours, youFont);
 
-  const growth = Math.min(view.zoom, MOST_GROWTH);
+  const growth = dotGrowth(view.zoom);
   for (const dot of dots.toSorted((one, other) => one.strength - other.strength)) {
     if (dot.id !== chosenId) drawDot(context, dot, growth, colours);
   }

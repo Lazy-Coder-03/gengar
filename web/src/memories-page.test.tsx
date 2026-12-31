@@ -894,6 +894,25 @@ describe('each view is found again as it was left', () => {
     expect(region().scrollTop).toBe(40);
   });
 
+  test('the zoom of the map, which a new visit does not have', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400);
+    onTestFinished(() => void vi.restoreAllMocks());
+    const isZoomed = () =>
+      screen.getByRole('button', { name: 'Zoom out' }).getAttribute('aria-disabled') === 'false';
+    const { unmount } = await openAt('/memories/map', 3);
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    await choose('List');
+    await choose('Map');
+    expect(isZoomed()).toBe(true);
+    await act(async () => history.pushState(null, '', '/memories/2'));
+    await goBack();
+    expect(isZoomed()).toBe(true);
+    unmount();
+    await openAt('/memories/map', 3);
+    expect(isZoomed()).toBe(false);
+  });
+
   test('also over a memory, and over Back and Forward', async () => {
     await openAt('/memories/list', 3);
     region().scrollTop = 900;

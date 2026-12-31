@@ -13,9 +13,19 @@
   position: relative;
   flex: 1 0 14rem;
   overflow: hidden;
-  touch-action: manipulation;
+  cursor: grab;
+  touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.memory-map:active {
+  cursor: grabbing;
+}
+
+/* Then the fingers move the page, so that nobody is caught in it. */
+.memory-map[data-is-page-zoomed="true"] {
+  touch-action: auto;
 }
 
 .memory-map-canvas {
@@ -49,6 +59,39 @@
   min-width: 0;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Where the page scrolls, the strip stays in sight, so that a tap shows what it chose: whole where it
+   takes about 40 % of the height, and else with the line that says where the memory stands. */
+.memory-map ~ .map-strip {
+  --strip-height: calc(4.5rem + 60px);
+
+  position: sticky;
+  bottom: calc(3rem + var(--space-8) - var(--strip-height));
+}
+
+/* What takes the focus comes to stand over it. */
+.memory-map-name,
+.map-zoom-row > button {
+  scroll-margin-bottom: 5.5rem;
+}
+
+/* The strip has another row of buttons there. */
+@container memories (width < 22rem) {
+  .memory-map ~ .map-strip {
+    --strip-height: calc(6rem + 2 * max(44px, 1.5rem) + 20px);
+  }
+}
+
+@container memories ((width >= 22rem) and (height >= 20rem)) or (height >= 32rem) {
+  .memory-map ~ .map-strip {
+    bottom: 0;
+  }
+
+  .memory-map-name,
+  .map-zoom-row > button {
+    scroll-margin-bottom: 14rem;
+  }
 }
 
 /* The canvas is not a part of what the browser colours anew. */
