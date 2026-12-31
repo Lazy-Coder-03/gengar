@@ -345,6 +345,31 @@ By words alone the second part has 12 short and 5 long answers, and the third pa
   110 where words alone found 50, losing 18 answers that words alone gave. `measure.ts` compares its
   quiet messages and names with this rule still, and refuses limits that do worse.
 
+## What did not find more
+
+Measured on 2026-12-31 on tuning messages alone, over the year, with the candidates that the lookup in use compares. No
+held-out question was asked. The rule in use answers 145 of the 210 short tuning questions.
+
+- **More weight for a rare shared word:** the best of 140 settings answers 146 of 210.
+- **No limits at all:** the answer is among the candidates for 183 of 210, and among the best 8 for 161, which is
+  77 %. So no choice of limits reaches 45 of 50.
+- **A second model that reads the message and each candidate together** and orders them:
+  `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` quantised (119 MB), revision `1427fd652930e4ba29e8149678df786c240d8825`.
+  Asked for 80 of the short questions and 40 short ordinary messages, with the limit set on those same messages:
+
+| Order | Answers | Ordinary messages quiet |
+|---|---|---|
+| The rule in use | 60 of 80 | 40 of 40 |
+| The second model alone | 37 of 80 | 39 of 40 |
+| Closeness, word weight and the second model, at the best of three weights | 59 of 80 | 39 of 40 |
+
+  It also took 2.2 s for a message in the middle and 3.9 s at worst, with two such processes side by side, and 0.5 GB of
+  memory. A larger one, `gte-multilingual-reranker-base` (341 MB quantised), does not load in the library in use, and
+  with more than twice the size it would take longer still. It was not measured.
+
+What is left is work at the time of saving, where a few seconds do not matter: a memory could keep the questions it
+answers, in the languages of the owner, beside its search words. That was not measured.
+
 ## How long a lookup takes
 
 "Time and memory" above has the times of the last asking, taken beside other work. The 200 ms hold for short
