@@ -5,7 +5,7 @@ const TITLE = 'First meeting';
 
 const FIRST_MESSAGE = [
   'I would like to get to know you: what you want from me, your work, the people who matter, your day, and how I should talk to you. I ask one question at a time.',
-  'Say skip to any question, or leave and carry on later from the chat list on any device. Your other chats work as always. At the end I say back what I understood, and only what you keep there is saved.',
+  'Say skip to any question, or leave and carry on later from the chat list on any device. Your other chats work as always. If you want none of it, open another chat: this one does not come back by itself. At the end I say back what I understood, and only what you keep there is saved.',
   'What should I call you?',
 ].join('\n\n');
 

@@ -111,6 +111,10 @@ const UPLOAD_LOGIN_ENDED = 'gengar-upload-login-ended';
 
 const LOG_IN_AGAIN = { label: 'Log in again', onPress: () => location.reload() };
 
+const MEETING_OPENED = 'The first meeting has opened. Your other chats are in the chat list.';
+// For an owner who has not heard of the meeting yet.
+const MEETING_NOT_OPENED =
+  'Gengar would like to get to know you: see First meeting in the chat list.';
 const MEETING_IN_LIST = 'The first meeting is in the chat list.';
 
 const CLEAR_SENTENCES = [
@@ -367,12 +371,17 @@ export function App(props: AppProps) {
   const isQuestionOpen = askedChatId !== undefined || isChangeAsked || isActAsked;
   const isDialogOpen = menu?.isOpen === true || isQuestionOpen || isSheetOpen;
   const isCovered = isDrawerOpen || isDialogOpen || isAtMemories;
+  const isBoxEmpty = chat.text === '' && chat.files.length === 0;
   const firstMeeting = useFirstMeeting({
     api: meetingApi,
     // The key stays while a new chat gets the address of the chat that its first message makes.
     place: [chat.chatKey, isAtMemories, listView, isDrawerOpen, isDialogOpen].join(),
+    isLoadedAtBareAddress: address.isLoadedAtBareAddress,
+    isBoxEmpty,
     onOpen: openMeeting,
-    onNotOpened: tellMeetingIsInList,
+    onOpenByItself: openMeetingByItself,
+    onNotOpened: (id) => tellWhereMeetingIs(id, MEETING_IN_LIST),
+    onNotOpenedByItself: (id) => tellWhereMeetingIs(id, MEETING_NOT_OPENED),
     onLoginEnded: login.handleEnded,
   });
   const announcement = useHeldBackWhileCovered(chat.announcement, isGone, isCovered);
@@ -560,11 +569,17 @@ export function App(props: AppProps) {
     list.reload();
   }
 
-  function tellMeetingIsInList(id: string) {
+  function openMeetingByItself(id: string) {
+    // The status line takes words only for the chat that is drawn.
+    flushSync(() => openMeeting(id));
+    statusLine.sayIn(id, MEETING_OPENED);
+  }
+
+  function tellWhereMeetingIs(id: string, text: string) {
     list.reload();
     if (id === shownChatId) return;
-    boxNotice.tell({ text: MEETING_IN_LIST, tone: 'plain', isSaidByStatusLine: true });
-    statusLine.sayIn(chat.chatKey, MEETING_IN_LIST);
+    boxNotice.tell({ text, tone: 'plain', isSaidByStatusLine: true });
+    statusLine.sayIn(chat.chatKey, text);
   }
 
   function openMemories() {
@@ -1069,7 +1084,6 @@ export function App(props: AppProps) {
   /** While a chat loads, and once it is gone, there is nothing to skip. */
   function skipPart() {
     if (chat.state !== 'loaded' || !meeting.canSkip) return [];
-    const isBoxEmpty = chat.text === '' && chat.files.length === 0;
     return [
       <SkipQuestion
         key="skip"

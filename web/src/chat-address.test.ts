@@ -108,6 +108,20 @@ test.each(['', 'abc', '../replies/2', '1234567890123456789', '7 ', '{"id":"7"}']
   },
 );
 
+test.each<[string, string | undefined, boolean]>([
+  ['/', '7', true],
+  ['/', undefined, true],
+  ['/chats/7', '7', false],
+  ['/memories', '7', false],
+  ['/chats/', undefined, false],
+])('loaded at the bare address is known for %s with the last chat %s: %s', (at, last, isBare) => {
+  if (last) localStorage.setItem(LAST_CHAT, last);
+  const page = loadPage(at);
+  expect(page.current.isLoadedAtBareAddress).toBe(isBare);
+  act(() => (isBare ? page.current.openChat('8') : page.current.openNewChat()));
+  expect(page.current.isLoadedAtBareAddress).toBe(isBare);
+});
+
 test('opening a chat adds a history entry, so Back goes to the chat before', async () => {
   const page = loadPage('/chats/7');
   const push = vi.spyOn(history, 'pushState');
