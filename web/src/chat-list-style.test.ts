@@ -103,6 +103,10 @@ test('the sentence of an empty list gives its room to that of a meeting that did
   expect(empty).toContain('overflow-y: auto;');
 });
 
+test('the sentence of a failed start is unseen in its room while the next one is on its way', () => {
+  expect(declared('.chat-list-meeting-failure[data-waiting]')).toContain('visibility: hidden;');
+});
+
 test('Memories looks like the rows beside it, and has the fill of an open row at its page', () => {
   const link = declared('.chat-list-memories');
   expect(link).toContain('text-decoration: none;');

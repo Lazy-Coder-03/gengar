@@ -109,7 +109,6 @@ export function useFirstMeeting(options: FirstMeetingOptions) {
     isStartingNow.current = true;
     hasGoneOn.current = false;
     setIsStarting(true);
-    setHasFailed(false);
     const answer = await answerOrLost(api.startMeeting());
     isStartingNow.current = false;
     setIsStarting(false);
@@ -121,6 +120,7 @@ export function useFirstMeeting(options: FirstMeetingOptions) {
       if (answer.failure.kind === 'login-ended') onLoginEnded();
       return;
     }
+    setHasFailed(false);
     if (hasGoneOn.current) onNotOpened(answer.value);
     else onOpen(answer.value);
   }
@@ -128,6 +128,7 @@ export function useFirstMeeting(options: FirstMeetingOptions) {
   return {
     words: state && wordsOf(state),
     isStarting,
+    // Of the last start that was answered, so it stays while the next one is on its way.
     hasFailed,
     read,
     start,
