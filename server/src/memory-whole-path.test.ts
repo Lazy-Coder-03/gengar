@@ -32,7 +32,7 @@ import {
   testAgentEnvironment,
 } from './stand-in-model-api.ts';
 import { createStore, type Store } from './store.ts';
-import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
+import { createTestSchema, tablesWith, testDatabaseUrlFrom } from './test-database.ts';
 
 const databaseUrl = testDatabaseUrlFrom(process.env);
 const databaseTest = test.skipIf(databaseUrl === undefined);
@@ -421,6 +421,46 @@ databaseTest('in a chat of the owner alone the agent words the memories', async 
     { ...source, text: message, searchWords: '' },
     { ...source, text: 'Music comes through the wall of the flat', searchWords: '' },
   ]);
+});
+
+databaseTest('a secret that is not remembered is stored in no step', async () => {
+  const code = '482193';
+  const message = `My neighbour Odalys plays the harp, my door code is ${code}`;
+  const secret = rememberCall({ text: `The door code is ${code}`, quote: 'plays the harp' });
+  const chat = await openChat(await realMemory());
+  let status: string | null | undefined;
+  try {
+    ({ status } = await chat.say(message, [
+      secret,
+      // A secret only together, and one that stands in the quote alone.
+      rememberCall({ text: `Uses ${code}`, subjects: ['door code'], quote: 'plays the harp' }),
+      rememberCall({ text: 'Plays the harp', quote: `my door code is ${code}` }),
+      // These do not fit, and the program or the SDK answers before the server reads them.
+      { name: TOOL_NAME, input: `{"text":"The door code is ${code}",` },
+      { name: TOOL_NAME, input: { ...(secret.input as object), [code]: code } },
+      { name: 'remember', input: secret.input },
+      rememberCall({ text: 'Has a neighbour who plays', quote: 'Odalys plays the harp' }),
+    ]));
+  } finally {
+    await chat.close();
+  }
+
+  expect(status).toBe('done');
+  const { rows: steps } = await pool.query(
+    'select input, status, result from tool_calls order by id',
+  );
+  expect(steps).toHaveLength(7);
+  for (const step of steps) expect(step.input).toEqual({ notStored: 'fact' });
+  expect(steps[0]).toMatchObject({
+    status: 'failed',
+    result: expect.stringContaining('secrets are never kept as a memory'),
+  });
+  expect(steps[6]).toMatchObject({
+    status: 'done',
+    result: expect.stringContaining('Has a neighbour who plays'),
+  });
+  expect(await tablesWith(pool, code)).toEqual(['messages']);
+  expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(code);
 });
 
 databaseTest('a save knows its step', async () => {

@@ -10,6 +10,14 @@ const SECRET_NAMES: Record<SecretKind, string> = {
   long_number: 'a number of 13 or more digits',
 };
 
+/** Also a name that the agent wrote without its beginning, since its input holds the fact too. */
+export function isRememberTool(name: string): boolean {
+  return name.endsWith('remember');
+}
+
+/** How each refusal of `remember` itself begins. None of them repeats a word of the fact. */
+export const MEMORY_REFUSED = 'Not saved:';
+
 // It never repeats the text, because the sentence is shown and logged where the text must not be.
 export function secretSentence(kind: SecretKind): string {
   return `Not saved: the text holds ${SECRET_NAMES[kind]}, and secrets are never kept as a memory.`;

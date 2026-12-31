@@ -1021,6 +1021,33 @@ test.each([
   });
 });
 
+test.each(['mcp__memory__remember', 'remember'])(
+  'a fact to remember: the input of %s is in no piece',
+  async (name) => {
+    for (const input of [{ text: 'The door code is 4821' }, '{"text":"The door code is 4821"']) {
+      const model = modelSending(assistantBlocks([{ ...readBlock, name, input }]), successResult);
+      const { pieces } = await readReply(model, callWith());
+      expect(pieces).toEqual([{ ...readStarted, name, input: { notStored: 'fact' } }]);
+    }
+  },
+);
+
+test.each([
+  { is_error: true, content: 'You sent: The door code is 4821', isKept: false },
+  { is_error: true, content: 'Not saved: call again.', isKept: true },
+  { is_error: false, content: '{"memory":{}}', isKept: true },
+])('a fact to remember: is the answer $content kept: $isKept', async ({ isKept, ...answer }) => {
+  const model = modelSending(
+    assistantBlocks([{ ...readBlock, name: 'mcp__memory__remember' }]),
+    userMessage([{ ...readResult, ...answer }]),
+    successResult,
+  );
+  const { pieces } = await readReply(model, callWith());
+  const notKept =
+    'The call failed or was stopped. The answer is not kept, because it can repeat a fact that holds a secret.';
+  expect(pieces[1]).toMatchObject({ result: isKept ? answer.content : notKept });
+});
+
 test('which tools run: a named code tool, once its mark is stored', async () => {
   const stored = Promise.withResolvers<void>();
   const gate = gateWith({ noteCodeRead: vi.fn(() => stored.promise) });

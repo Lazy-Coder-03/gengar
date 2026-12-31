@@ -1113,11 +1113,12 @@ A step is one tool call of a reply. The API calls it a tool call: it is an entry
 | `result` | the first 2,000 characters of the result, or null when there is none |
 | `isResultCut` | true when `result` is not all of the stored result |
 
-Four rules hold for what is stored of a step:
+Five rules hold for what is stored of a step:
 
 - A name is cut to 200 characters.
 - An input nested deeper than 20 levels is stored as `{ "notStored": "too_deeply_nested" }`, and one whose JSON text is over 100,000 characters as `{ "notStored": "too_large" }`.
 - The input of `mcp__memory__propose_points` is stored as `{ "notStored": "points" }`, because a list that is refused for a secret holds it. When such a call fails without an answer of the server's own, a fixed sentence stands in place of the result, which can repeat the points. That also holds for a call that was stopped, whose list can have been made all the same.
+- The input of `mcp__memory__remember` is stored as `{ "notStored": "fact" }`, because a fact that is refused for a secret holds it. What was saved stands in the result. When such a call fails without an answer of the server's own, a fixed sentence stands in place of the result here too.
 - A result is cut to its first 130,000 characters, and a last line then says how many were left out: `[70000 characters left out]`.
 
 `isInputCut` and `isResultCut` compare with what is stored, not with what the tool was given or gave. So an input that was left out has `isInputCut` false, and is known by its `notStored` field.

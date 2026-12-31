@@ -363,6 +363,7 @@ const SHOWN_MEMBERS: Partial<Record<StepKind, { label: string; member: string }>
 const NOT_STORED_SENTENCES = new Map([
   ['too_large', 'The input was too large to keep.'],
   ['too_deeply_nested', 'The input was too deeply nested to keep.'],
+  ['fact', 'The input is not kept, because it could hold a secret.'],
   ['points', 'The points are not kept with this step, because one of them could hold a secret.'],
 ]);
 

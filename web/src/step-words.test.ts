@@ -454,6 +454,9 @@ test('what is shown of an input', () => {
   expect(shownInput('mcp__memory__propose_points', { notStored: 'points' }).notStored).toBe(
     'The points are not kept with this step, because one of them could hold a secret.',
   );
+  expect(shownInput('mcp__memory__remember', { notStored: 'fact' }).notStored).toBe(
+    'The input is not kept, because it could hold a secret.',
+  );
   // A tool may have a member of that name among its own.
   expect(shownInput('Skill', { notStored: 'too_large', more: 1 }).notStored).toBeUndefined();
   expect(shownInput('Skill', { notStored: 'toString' }).notStored).toBeUndefined();
