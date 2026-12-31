@@ -39,11 +39,11 @@ export function Message(props: MessageProps) {
 
 // A button that leaves the page on its press would take the focus with it. These buttons are shown
 // inside MessageList, whose focusable box is `.message-list`.
-function keepFocusInList(event: MouseEvent) {
+export function keepFocusInList(event: MouseEvent) {
   event.currentTarget.closest<HTMLElement>('.message-list')?.focus();
 }
 
-function FailureLine({ sentence }: { sentence: string }) {
+export function FailureLine({ sentence }: { sentence: string }) {
   return (
     <p className="messages-failure" role="alert">
       <AlertMark />
