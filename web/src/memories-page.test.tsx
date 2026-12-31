@@ -39,8 +39,16 @@ const say = vi.fn();
 const takeBack = vi.fn();
 const onOpenMemory = vi.fn();
 
+// A dialog remembers its last change from one test to the next. A browser's clock never goes back, so
+// each test starts later than any one before it ended.
+const LONGER_THAN_A_TEST = 60_000;
+let testCount = 0;
+
 beforeEach(() => {
-  vi.useFakeTimers({ now: ARRIVED });
+  vi.useFakeTimers();
+  testCount += 1;
+  vi.advanceTimersByTime(testCount * LONGER_THAN_A_TEST);
+  vi.setSystemTime(ARRIVED);
   vi.clearAllMocks();
   api = createMemoriesApiFake();
   visits = createVisits();
@@ -739,6 +747,116 @@ describe('the choice between map and list', () => {
     act(() => forgetMemory(visits, '1'));
     expect(screen.queryByRole('group', { name: 'Show as' })).toBeNull();
     expect(document.activeElement).toBe(region());
+  });
+});
+
+describe('Export as md', () => {
+  // jsdom has no modal dialog and no object URLs.
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = function show() {
+      this.open = true;
+      this.querySelector('input')?.focus();
+    };
+    HTMLDialogElement.prototype.close = function hide() {
+      this.open = false;
+      // What had the focus in it keeps that a moment longer, as in Chrome.
+    };
+    URL.createObjectURL = () => 'blob:1';
+    URL.revokeObjectURL = revoke;
+    api.exportMemories.mockResolvedValue({
+      zip: { name: 'gengar-memories-2026-06-09.zip', bytes: new Blob(['invented']) },
+    });
+  });
+  const revoke = vi.fn();
+
+  function opener() {
+    return screen.getByRole('button', { name: 'Export as md' });
+  }
+
+  function sheet() {
+    return screen.queryByRole('dialog', { name: 'Export as md' });
+  }
+
+  async function openSheet() {
+    await settle(400);
+    fireEvent.click(opener());
+    await settle(400);
+  }
+
+  async function press(name: string) {
+    fireEvent.click(screen.getByRole('button', { name }));
+    await settle();
+  }
+
+  function isMade() {
+    return screen.queryByRole('link', { name: 'Save the file' }) !== null;
+  }
+
+  test('opens from the row of Map and List, and Close leads back to it', async () => {
+    await openAt('/memories', 3);
+    expect(opener().closest('.all-memories-row')?.textContent).toBe('MapListExport as md');
+    // It can have come in the place of what was tapped twice.
+    await settle(399);
+    fireEvent.click(opener());
+    expect(sheet()).toBeNull();
+    await openSheet();
+    expect(sheet()?.contains(document.activeElement)).toBe(true);
+    expect(opener().getAttribute('aria-expanded')).toBe('true');
+    await press('Close');
+    expect(sheet()).toBeNull();
+    // Though the press gave it no focus, as in Safari.
+    expect(document.activeElement).toBe(opener());
+    expect(document.location.pathname).toBe('/memories');
+  });
+
+  test('is not there without a memory', async () => {
+    await openAt('/memories', 0);
+    expect(screen.queryByRole('button', { name: 'Export as md' })).toBeNull();
+  });
+
+  test('keeps its file over a look at the page, also one that finds no memory any more', async () => {
+    await openAt('/memories/list', 3);
+    await openSheet();
+    await press('Make the file');
+    for (const answer of [allMemories(rows(2)), noConnection, loginEnded, allMemories([])]) {
+      api.readMemories.mockResolvedValue(answer);
+      await look();
+      expect(isMade()).toBe(true);
+    }
+    expect(revoke).not.toHaveBeenCalled();
+    expect(api.exportMemories).toHaveBeenCalledOnce();
+    expect(opener()).toBeDefined();
+    await press('Close');
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:1');
+    expect(screen.queryByRole('button', { name: 'Export as md' })).toBeNull();
+    expect(document.activeElement).toBe(region());
+  });
+
+  test('goes with Back, and frees its file', async () => {
+    await openAt('/memories/list', 3);
+    act(() => history.pushState(null, '', '/memories'));
+    await act(async () => void window.dispatchEvent(new PopStateEvent('popstate')));
+    await openSheet();
+    await press('Make the file');
+    expect(isMade()).toBe(true);
+    await act(goBack);
+    expect(document.location.pathname).toBe('/memories/list');
+    expect(sheet()).toBeNull();
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:1');
+    expect(document.activeElement).toBe(region());
+  });
+
+  test('its keys stay with the browser, and lead to no row under it', async () => {
+    await openAt('/memories/list', 3);
+    await openSheet();
+    // Scrolled out of sight in the sheet, over the top of the list.
+    const close = screen.getByRole('button', { name: 'Close' });
+    const place = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+    onTestFinished(() => place.mockRestore());
+    place.mockImplementation(function placeOf(this: Element) {
+      return new DOMRect(0, this === close ? -500 : 0, 100, 48);
+    });
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(true);
   });
 });
 

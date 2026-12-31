@@ -105,5 +105,6 @@ export function createMemoriesApiFake() {
     setMemoryPinned: vi.fn<MemoriesApi['setMemoryPinned']>(async () => done),
     deleteMemory: vi.fn<MemoriesApi['deleteMemory']>(async () => done),
     correctMemory: vi.fn<MemoriesApi['correctMemory']>(async () => ({ ok: true, value: '12' })),
+    exportMemories: vi.fn<MemoriesApi['exportMemories']>(async () => ({ problem: 'failed' })),
   };
 }

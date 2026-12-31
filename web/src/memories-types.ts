@@ -50,6 +50,11 @@ export type NewerMemory = Pick<CurrentMemory, 'id' | 'text' | 'isPinned'>;
 /** The strongest first, equal ones newest first. `count` is the number of all, listed or not. */
 export type AllMemories = { memories: MemoryRow[]; count: number };
 
+/** Holds every memory as plain text, so it is kept no longer than the sheet that asked for it. */
+export type MemoriesZip = { name: string; bytes: Blob };
+
+export type ExportProblem = 'failed' | 'too-much' | 'login-ended';
+
 export type MemoriesApi = {
   readMemories(): Promise<Answer<AllMemories>>;
   searchMemories(query: string): Promise<Answer<MemoryRow[]>>; // the closest, best first
@@ -65,4 +70,9 @@ export type MemoriesApi = {
    * whose correction was refused, and `refusedTextIn` why its text was.
    */
   correctMemory(id: string, text: string): Promise<Answer<string>>;
+  /** One request, which the signal ends. */
+  exportMemories(
+    withReplaced: boolean,
+    signal: AbortSignal,
+  ): Promise<{ zip: MemoriesZip } | { problem: ExportProblem }>;
 };
