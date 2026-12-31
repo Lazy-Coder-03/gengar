@@ -523,12 +523,12 @@ databaseTest('a source that comes while the correction waits is locked and copie
   const id = await remember(said);
   const again = await say('Still in Delhi');
   let correcting: ReturnType<typeof correct> | undefined;
-  await holding(async (repeating) => {
-    await repeating.query('select from memories where id = $1 for no key update', [id]);
+  await holding(async (keeping) => {
+    await keeping.query('select from memories where id = $1 for no key update', [id]);
     correcting = correct(id, 'Lives in Pune');
     await expect.poll(waitingFor).toEqual(['transactionid']);
     const { chatId, sessionId } = again.origin;
-    await repeating.query('insert into memory_sources values ($1, $2, $3, $4, $5)', [
+    await pool.query('insert into memory_sources values ($1, $2, $3, $4, $5)', [
       id,
       chatId,
       sessionId,
@@ -538,8 +538,9 @@ databaseTest('a source that comes while the correction waits is locked and copie
     await holding(async (client) => {
       await client.query('select from messages where id = $1 for no key update', [again.messageId]);
       // As the start of a reply holds it.
-      await repeating.query('commit');
       await client.query('select from chats where id = $1 for update', [chatId]);
+      // Only now, so that the correction cannot be past the chat before it is locked.
+      await keeping.query('commit');
       // It has let go of the memory and waits for the chat, which is locked before the memories.
       await expect.poll(() => freeIds('memories')).toEqual([id]);
       await expect.poll(waitingFor).toEqual(['transactionid']);
