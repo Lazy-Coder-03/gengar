@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { placeOf, test } from './page-test.ts';
+import { test } from './page-test.ts';
 
 const NAME = /^gengar-memories-\d{4}-\d\d-\d\d\.zip$/;
 // For this long after the page, a dialog or a control came no press counts.
@@ -66,7 +66,7 @@ async function faults(page: Page, sheet: Locator) {
   if (cut) found.push('the sheet leaves the window or is cut');
   const width = page.viewportSize()?.width ?? 0;
   for (const part of await sheet.locator('h2, p, label, button, a').all()) {
-    await part.scrollIntoViewIfNeeded();
+    await part.evaluate((one) => one.scrollIntoView({ block: 'nearest' }));
     const words = await part.textContent();
     const box = await part.boundingBox();
     if (!box || box.x < 0 || box.x + box.width > width) found.push(`${words} leaves the window`);
@@ -157,14 +157,9 @@ for (const { width, height, textSize } of [
       expect(place?.y).toBeCloseTo((button?.y ?? 0) + (button?.height ?? 0) + 4, 0);
     }
     if (!isPanel) expect((place?.y ?? 0) + (place?.height ?? 0)).toBeCloseTo(height, 0);
-    // Where the sheet scrolls, its buttons show that they are there. On the narrowest page with large
-    // text the words over them fill it, and the last line is cut.
-    const narrowest = width === 320 && textSize === 200;
-    const shown = narrowest ? sheet.locator('label') : sheet.getByRole('button', { name: 'Close' });
-    const { bottom } = await placeOf(shown);
-    const edge = (place?.y ?? 0) + (place?.height ?? 0);
-    if (narrowest) expect(bottom).toBeGreaterThan(edge);
-    else expect((await shown.boundingBox())?.y).toBeLessThan(edge);
+    // Large text on a low page has no room for all of it, and the sheet opens at its checkbox.
+    if (textSize === 100) expect(await sheet.evaluate((one) => one.scrollTop)).toBe(0);
+    expect(await isFootInSight(sheet)).toBe(true);
     expect(await faults(page, sheet)).toEqual([]);
 
     const letGo = await answerExports(page, [
@@ -185,6 +180,7 @@ for (const { width, height, textSize } of [
       expect(await faults(page, sheet)).toEqual([]);
       letGo();
       await expect(sheet.getByRole('status')).toContainText(outcome);
+      expect(await isFootInSight(sheet)).toBe(true);
       expect(await faults(page, sheet)).toEqual([]);
       expect(await spaceUnderChoice(sheet)).toBeGreaterThanOrEqual(8);
       // Nothing moves under a finger as a state comes.
@@ -198,9 +194,28 @@ for (const { width, height, textSize } of [
   });
 }
 
-/** From the words of the checkbox to the outcome under them. */
+/** Whether the outcome is whole as it comes, and the buttons wherever the sheet is scrolled to. */
+function isFootInSight(sheet: Locator) {
+  return sheet.evaluate((element) => {
+    const edge = element.getBoundingClientRect();
+    const acts = element.querySelector('.export-sheet-acts') as Element;
+    const isWhole = (part: Element, foot: number) => {
+      const { top, bottom } = part.getBoundingClientRect();
+      return top >= edge.top && bottom <= foot;
+    };
+    const outcome = [...element.querySelectorAll('[role="status"] > p')];
+    if (!outcome.every((one) => isWhole(one, acts.getBoundingClientRect().top))) return false;
+    return [0, element.scrollHeight].every((top) => {
+      element.scrollTop = top;
+      return [...acts.children].every((one) => isWhole(one, edge.bottom));
+    });
+  });
+}
+
+/** From the words of the checkbox to the outcome under them, once all is scrolled past. */
 function spaceUnderChoice(sheet: Locator) {
   return sheet.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
     const words = document.createRange();
     words.selectNodeContents(element.querySelector('.export-sheet-choice') as Element);
     const outcome = element.querySelector('.export-sheet-outcome') as Element;

@@ -1,5 +1,8 @@
+/* What the focus goes to is scrolled clear of the buttons. */
 .export-sheet {
+  scroll-padding-bottom: 5.5rem;
   padding-top: var(--space-16);
+  padding-bottom: 0;
 }
 
 .export-sheet > * {
@@ -42,7 +45,14 @@
   min-height: max(4.5rem, 1.5rem + 44px + var(--space-8));
 }
 
-/* Large text on a low page: the buttons would lie out of sight, with nothing that shows them. */
+/* The longest sentence takes four lines there in a wide font. */
+@media (max-width: 22em) {
+  .export-sheet-outcome {
+    min-height: 6rem;
+  }
+}
+
+/* Large text on a low page: the empty room would push the words over it out of sight. */
 @media (max-height: 21em) {
   .export-sheet-outcome {
     min-height: 0;
@@ -61,13 +71,19 @@
   color: var(--color-text-muted);
 }
 
-/* As far apart as the row allows. Large text puts the second one on a line of its own. */
-.export-sheet-acts {
+/* As far apart as the row allows. Large text puts the second one on a line of its own. They stay in
+   sight where the words over them have to scroll. */
+.export-sheet > .export-sheet-acts {
+  position: sticky;
+  bottom: 0;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-12);
-  margin-top: var(--space-16);
+  margin-inline: 0;
+  padding: var(--space-16) var(--space-12)
+    calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)));
+  background: var(--color-surface);
 }
 
 .export-sheet-acts > * {
@@ -98,11 +114,12 @@
   font-weight: 700;
 }
 
-/* The longest of its words, unseen, so that the button and the link are equally wide. */
+/* The longest of its words, unseen, so that it is equally wide in every state. */
 .export-sheet-act::after {
   height: 0;
   overflow-y: hidden;
   visibility: hidden;
+  font-weight: 700;
   content: "Making the file";
 }
 

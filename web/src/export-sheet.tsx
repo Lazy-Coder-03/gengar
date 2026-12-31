@@ -67,6 +67,7 @@ function OneExport({ open, api, onClose }: Omit<ExportSheetProps, 'focusAfterClo
   const stepAtRef = useRef(Number.NEGATIVE_INFINITY);
   const makeRef = useRef<HTMLButtonElement>(null);
   const saveRef = useRef<HTMLAnchorElement>(null);
+  const outcomeRef = useRef<HTMLDivElement>(null);
   // Its abort ends the request, or frees the file that came of it.
   const exportRef = useRef<AbortController>(undefined);
 
@@ -79,6 +80,10 @@ function OneExport({ open, api, onClose }: Omit<ExportSheetProps, 'focusAfterClo
   // The button and the link take each other's place, and the focus can go with the one that leaves.
   useLayoutEffect(() => {
     stepAtRef.current = performance.now();
+    const hasOutcome = step.kind === 'made' || (step.kind === 'choosing' && step.problem);
+    const sheet = outcomeRef.current?.closest('dialog');
+    // Where the sheet scrolls, it can come behind the buttons, which stay in sight.
+    if (hasOutcome && sheet) sheet.scrollTop = sheet.scrollHeight;
     if (document.activeElement !== document.body) return;
     const act = step.kind === 'made' ? saveRef.current : makeRef.current;
     act?.focus();
@@ -127,7 +132,7 @@ function OneExport({ open, api, onClose }: Omit<ExportSheetProps, 'focusAfterClo
         Also the memories that were replaced
       </label>
       {/* Also there when it is empty, so that a screen reader hears what comes into it. */}
-      <div className="export-sheet-outcome" role="status">
+      <div ref={outcomeRef} className="export-sheet-outcome" role="status">
         {takesLong && <span className="visually-hidden">{MAKING}</span>}
         {step.kind === 'choosing' && step.problem && (
           <Problem problem={step.problem} withReplaced={withReplaced} />
