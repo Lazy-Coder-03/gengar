@@ -9915,6 +9915,15 @@ describe('back from a memory', () => {
     expectListAsLeft();
   });
 
+  test('the way back to the list takes no focus from the chat list beside it', async () => {
+    await openFromList();
+    const newChat = screen.getByRole('button', { name: 'New chat' });
+    newChat.focus();
+    await goBack();
+    expect(memoriesRegion().scrollTop).toBe(900);
+    expect(document.activeElement).toBe(newChat);
+  });
+
   test('an Undo in its chat keeps the place, of the memory and of the list', async () => {
     await openTwoSaves();
     cleanup();
@@ -10573,6 +10582,33 @@ describe('a corrected memory', () => {
     },
   );
 
+  test.each(['the list', 'a chat'])(
+    'saved while its page, opened anew from %s, waits for it goes on to the new version',
+    async (from) => {
+      if (from === 'the list') await openFromList();
+      else {
+        await openPage('/chats/1');
+        memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+        await goTo('/memories/7');
+      }
+      const answer = await pressSaveCorrection();
+      await goBack();
+      await follow(() => history.forward());
+      await pressCorrect();
+      expect(screen.getByRole('button', { name: 'Saving' })).toBeDefined();
+      const steps = history.length;
+      const heard = followStatusLine();
+      const newer = oneMemory('12', { placeId: '7', text: 'Waters bed 7 at night' });
+      memoriesApi.readMemory.mockResolvedValue(ok(newer));
+      await answer(ok('12'));
+      expect(document.location.pathname).toBe('/memories/12');
+      expect(history.length).toBe(steps);
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Waters bed 7 at night' })).toBeDefined();
+      expect(heard.map(([said]) => said)).toEqual(['Corrected.']);
+    },
+  );
+
   test('answered in a chat is named there, and what was typed is kept', async () => {
     await openPage('/chats/1');
     memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
@@ -10808,8 +10844,8 @@ describe('a text typed for a memory', () => {
       }
       serverHasNewer('Waters ‹3 beds');
       await answer(ok('12'));
-      if (where === 'after leaving') await follow(() => history.forward());
-      if (where !== 'on its page') {
+      if (where === 'after leaving') {
+        await follow(() => history.forward());
         expect(screen.queryByRole('textbox')).toBeNull();
         await press(screen.getByRole('button', { name: 'Show the newer one' }));
       }
