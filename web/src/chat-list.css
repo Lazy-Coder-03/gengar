@@ -3,6 +3,8 @@
   flex-direction: column;
   gap: var(--space-12);
   height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: calc(var(--space-12) + env(safe-area-inset-top)) var(--space-8)
     calc(var(--space-12) + var(--safe-area-bottom, env(safe-area-inset-bottom)))
     calc(var(--space-8) + env(safe-area-inset-left));
@@ -32,7 +34,8 @@
 
 .chat-list-rows {
   flex: 1;
-  min-height: 0;
+  /* On a page too low for all of the panel one chat stays in reach, and the panel scrolls. */
+  min-height: max(44px, 1.5rem);
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -417,12 +420,6 @@
   margin-top: auto;
   padding: 0 var(--space-12);
   overflow-y: auto;
-}
-
-/* On a page too low for all of it one chat stays in reach, and the panel scrolls. The sentence of a
-   meeting that did not open takes even this room, so that the foot stands still. */
-.chat-list:not(:has(> .chat-list-meeting-failure)) > .chat-list-rows {
-  min-height: max(44px, 1.5rem);
 }
 
 /* The backup can be late for days, and the chats stay in reach meanwhile. */

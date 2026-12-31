@@ -1,4 +1,12 @@
-import { type MouseEvent, memo, type ReactNode, useEffect, useId, useRef } from 'react';
+import {
+  type MouseEvent,
+  memo,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { AlwaysAllowedCommands } from './always-allowed-commands.tsx';
@@ -90,6 +98,12 @@ function mainEmptySentence(archivedChats: ChatSummary[]): string {
   return 'No chats here. Your archived chats are under Archived, below.';
 }
 
+/** How far under the top of all that the panel scrolls its foot begins. */
+function footPlaceIn(list: HTMLElement): number {
+  const foot = list.querySelector('.chat-list-foot');
+  return list.scrollTop + (foot?.getBoundingClientRect().top ?? 0);
+}
+
 /** Drawn only when what it is given changes: not with each piece of a reply or each letter typed. */
 export const ChatList = memo(function ChatList(props: ChatListProps) {
   const newChatRef = useRef<HTMLButtonElement>(null);
@@ -97,6 +111,8 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
   const alwaysAllowedRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLElement>(null);
+  const footAtPress = useRef<number>(undefined);
+  const isMeetingFailureShown = props.hasMeetingFailed && !props.isReloading;
   const listId = useId();
   const { said, say, moveChat } = useListStatusLine(props);
 
@@ -141,8 +157,17 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
   }
 
   function openMeeting() {
-    if (!props.isMeetingStarting) props.onOpenMeeting();
+    if (props.isMeetingStarting) return;
+    if (listRef.current) footAtPress.current = footPlaceIn(listRef.current);
+    props.onOpenMeeting();
   }
+
+  // On a low page the sentence pushes the foot down, and the next try would press the row above.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !isMeetingFailureShown || footAtPress.current === undefined) return;
+    list.scrollTop += footPlaceIn(list) - footAtPress.current;
+  }, [isMeetingFailureShown]);
 
   const sharedRowMenus = { listId, moves: props.moves, onMove: moveChat, onOpenMenu: openMenu };
   // A page behind an open menu is not heard, so the words wait until it has closed.
@@ -213,7 +238,7 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
           <span>{props.lateBackup}</span>
         </p>
       )}
-      {props.hasMeetingFailed && !props.isReloading && (
+      {isMeetingFailureShown && (
         <p className="chat-list-failure-line chat-list-meeting-failure" role="alert">
           <AlertMark />
           <span>The meeting did not open. Try again.</span>

@@ -11952,14 +11952,14 @@ test('first meeting row: two presses in the drawer open one meeting and close th
   await press(meetingRow(drawer));
   expect(drawerIsOpen()).toBe(true);
   expect(document.location.pathname).toBe('/chats/1');
-  const steps = history.length;
+  const push = vi.spyOn(history, 'pushState');
   serverHasMeeting();
   await give(ok('40'));
   await settle();
   expect(meetingApi.startMeeting).toHaveBeenCalledOnce();
   expect(drawerIsOpen()).toBe(false);
   expect(document.location.pathname).toBe('/chats/40');
-  expect(history.length).toBe(steps + 1);
+  expect(push).toHaveBeenCalledOnce();
   expect(title()).toBe('First meeting');
   expect(shownMessages()).toEqual(['GengarWhat should I call you?']);
   expect(meetingRow(await openDrawer()).textContent).toBe('Carry on the first meeting');
