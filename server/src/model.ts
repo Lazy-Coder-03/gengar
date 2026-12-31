@@ -16,6 +16,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import { isProposeTool, LIST_REFUSED } from './meeting-instructions.ts';
 import type { Origin } from './memory.ts';
+import { isRememberTool, MEMORY_REFUSED } from './memory-secrets.ts';
 import { sandboxSettings } from './sandbox.ts';
 
 // Each message reads the whole chat again, so this bounds what one costs. The agent compacts by
@@ -33,8 +34,9 @@ const TOOL_INPUT_LEVELS_LIMIT = 20;
 const TOOL_INPUT_CHARACTERS_LIMIT = 100_000;
 // The agent's own longest result of a command is 128,000 characters, so none of those is cut.
 const TOOL_RESULT_CHARACTERS_LIMIT = 130_000;
-const ANSWER_NOT_KEPT =
-  'The call failed or was stopped. The answer is not kept, because it can repeat the points.';
+const NOT_KEPT = 'The call failed or was stopped. The answer is not kept, because it can repeat';
+const POINTS_ANSWER_NOT_KEPT = `${NOT_KEPT} the points.`;
+const FACT_ANSWER_NOT_KEPT = `${NOT_KEPT} a fact that holds a secret.`;
 
 const SYSTEM_PROMPT =
   'You are Gengar, a personal assistant. Answer directly, in plain words, and say so when you do not know something.';
@@ -142,7 +144,8 @@ export type ToolCallStarted = {
   name: string;
   /**
    * `{ notStored: 'too_deeply_nested' | 'too_large' }` in place of an input over the limits, and
-   * `{ notStored: 'points' }` in place of what a meeting proposes, which can hold a secret.
+   * `{ notStored: 'points' }` in place of what a meeting proposes, which can hold a secret, and
+   * `{ notStored: 'fact' }` in place of what is to be remembered, which can hold one too.
    */
   input: unknown;
 };
@@ -171,6 +174,8 @@ type SeenToolCalls = {
   started: Set<string>;
   /** Those of the tool that proposes the points of a meeting. */
   proposing: Set<string>;
+  /** Those of the tool that saves a memory. */
+  remembering: Set<string>;
   takenBack: Set<string>;
   /** By the uuid of a message, the calls it started or finished. */
   byMessage: Map<string, string[]>;
@@ -236,6 +241,7 @@ export function createAgentModel(input: AgentSettings & { query: typeof queryAge
       const seen: SeenToolCalls = {
         started: new Set(),
         proposing: new Set(),
+        remembering: new Set(),
         takenBack: new Set(),
         byMessage: new Map(),
       };
@@ -711,14 +717,13 @@ function startedToolCalls(message: SDKAssistantMessage, seen: SeenToolCalls): To
   const started: ToolCallStarted[] = [];
   for (const block of message.message.content) {
     if (block.type !== 'tool_use') continue;
-    const isProposing = isProposeTool(block.name);
-    if (isProposing) seen.proposing.add(block.id);
+    if (isProposeTool(block.name)) seen.proposing.add(block.id);
+    if (isRememberTool(block.name)) seen.remembering.add(block.id);
     const call: ToolCallStarted = {
       kind: 'tool_call_started',
       callId: block.id,
       name: toolName(block.name),
-      // A list that is refused for a secret must leave none behind.
-      input: isProposing ? { notStored: 'points' } : boundedInput(block.input),
+      input: storedInput(block.name, block.input),
     };
     if (message.parent_tool_use_id !== null) call.parentCallId = message.parent_tool_use_id;
     started.push(call);
@@ -742,6 +747,16 @@ function addMessageCalls(
   const callIds = seen.byMessage.get(uuid) ?? [];
   for (const { callId } of calls) callIds.push(callId);
   seen.byMessage.set(uuid, callIds);
+}
+
+/**
+ * What is refused for a secret must leave none behind. It cannot be told apart here: a save can also
+ * be refused for the message behind it, and then a part of the secret can stand in a harmless input.
+ */
+function storedInput(name: string, input: unknown): unknown {
+  if (isProposeTool(name)) return { notStored: 'points' };
+  if (isRememberTool(name)) return { notStored: 'fact' };
+  return boundedInput(input);
 }
 
 function boundedInput(input: unknown): unknown {
@@ -774,18 +789,26 @@ function finishedToolCalls(
   for (const block of content) {
     if (block.type !== 'tool_result') continue;
     const result = resultText(block.content);
-    // The agent's program quotes an input that it cannot read, such as one that was cut off.
-    const canRepeatPoints =
-      block.is_error && seen.proposing.has(block.tool_use_id) && !result.startsWith(LIST_REFUSED);
     finished.push({
       kind: 'tool_call_finished',
       callId: block.tool_use_id,
       status: block.is_error ? 'failed' : 'done',
-      result: canRepeatPoints ? ANSWER_NOT_KEPT : boundedResult(result),
+      result: block.is_error
+        ? storedFailure(block.tool_use_id, result, seen)
+        : boundedResult(result),
     });
   }
   if (message.uuid !== undefined) addMessageCalls(message.uuid, finished, seen);
   return finished;
+}
+
+/** The agent's program quotes an input that it cannot read, such as one that was cut off. */
+function storedFailure(callId: string, result: string, seen: SeenToolCalls): string {
+  if (seen.proposing.has(callId) && !result.startsWith(LIST_REFUSED)) return POINTS_ANSWER_NOT_KEPT;
+  if (seen.remembering.has(callId) && !result.startsWith(MEMORY_REFUSED)) {
+    return FACT_ANSWER_NOT_KEPT;
+  }
+  return boundedResult(result);
 }
 
 function boundedResult(result: string): string {

@@ -147,7 +147,7 @@ async function startSavingChat(
         replyId,
         callId,
         name: 'mcp__memory__remember',
-        input,
+        input: { notStored: 'fact' },
         textPosition: 0,
       });
       const saved = await memories.save(input, origin, savedAt, callId);

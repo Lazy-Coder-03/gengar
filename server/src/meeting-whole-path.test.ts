@@ -23,7 +23,7 @@ import {
   testAgentEnvironment,
 } from './stand-in-model-api.ts';
 import { createStore, type Store } from './store.ts';
-import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
+import { createTestSchema, tablesWith, testDatabaseUrlFrom } from './test-database.ts';
 
 const databaseUrl = testDatabaseUrlFrom(process.env);
 const databaseTest = test.skipIf(databaseUrl === undefined);
@@ -164,23 +164,6 @@ async function firstText(prompt: string | AsyncIterable<SDKUserMessage>): Promis
 
 const startMeeting = () => createMeetings({ pool }).start(new Date());
 
-/** The tables with a row whose text holds these words. */
-async function tablesWith(words: string): Promise<string[]> {
-  const { rows } = await pool.query(
-    "select table_name as name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'",
-  );
-  expect(rows.length).toBeGreaterThan(10);
-  const holding: string[] = [];
-  for (const { name } of rows) {
-    const found = await pool.query(
-      `select from "${name}" as entry where strpos(entry::text, $1) > 0`,
-      [words],
-    );
-    if (found.rowCount !== 0) holding.push(name);
-  }
-  return holding;
-}
-
 async function steps() {
   const { rows } = await pool.query(
     'select name, input, status, result from tool_calls order by id',
@@ -259,7 +242,7 @@ databaseTest('a secret that a meeting proposes is stored nowhere and not told ag
   for (const step of stored) {
     expect(step).toMatchObject({ status: 'failed', input: { notStored: 'points' } });
   }
-  expect(await tablesWith(DOOR_CODE)).toEqual(['messages']);
+  expect(await tablesWith(pool, DOOR_CODE)).toEqual(['messages']);
   const answers = chat.requests.at(-1)?.toolResults ?? [];
   expect(answers).toHaveLength(6);
   expect(answers[0]?.text).toContain('No list was made, because of point 2.');

@@ -26,3 +26,20 @@ export async function createTestSchema(
     },
   };
 }
+
+/** The tables with a row whose text holds these words. */
+export async function tablesWith(pool: Pool, words: string): Promise<string[]> {
+  const { rows } = await pool.query(
+    "select table_name as name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'",
+  );
+  if (rows.length <= 10) throw new Error('The tables of the schema were not read');
+  const holding: string[] = [];
+  for (const { name } of rows) {
+    const found = await pool.query(
+      `select from "${name}" as entry where strpos(entry::text, $1) > 0`,
+      [words],
+    );
+    if (found.rowCount !== 0) holding.push(name);
+  }
+  return holding;
+}
