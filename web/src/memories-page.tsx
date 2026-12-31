@@ -15,6 +15,7 @@ import type { MemoriesPlace } from './chat-address.ts';
 import { LoadFailure, SkeletonRows, shownDate } from './chat-list-rows.tsx';
 import { hasCoarsePointer } from './coarse-pointer.ts';
 import { useDroppedFiles } from './dropped-files.ts';
+import { ExportSheet } from './export-sheet.tsx';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import type { Choice } from './map-choice.ts';
 import { changedMemoryIn, isMemoryGone } from './memories-api.ts';
@@ -860,6 +861,8 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
 }
 
 function pressKeyInList(event: KeyboardEvent<HTMLElement>) {
+  // React also gives it the keys of the export sheet, which stands over the list.
+  if ((event.target as Element).closest('dialog')) return;
   leaveRoomForNotice(event);
   if (event.key === 'Tab' && !event.shiftKey) goOnFromWhatIsInSight(event);
 }
@@ -1090,6 +1093,7 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
     visit.view = view;
   }, [visit, view]);
   const [isSwitched, setIsSwitched] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const isMap = (view ?? viewOnArrival(undefined)) === 'map';
 
   const { found, isAwaited, ...search } = useSearch(api, visit, view, regionRef);
@@ -1329,7 +1333,19 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
     </>
   );
 
-  return (
+  function row({ isUnseen }: { isUnseen: boolean }) {
+    return (
+      <RowOverMemories
+        view={isMap ? 'map' : 'list'}
+        onChooseView={chooseView}
+        isExportOpen={isExportOpen}
+        onOpenExport={() => setIsExportOpen(true)}
+        isUnseen={isUnseen}
+      />
+    );
+  }
+
+  const allMemories = (
     <div
       className="all-memories"
       data-shows={isMap && (hasMemories || isLoading) ? 'map' : undefined}
@@ -1337,7 +1353,8 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
       // Only what comes with the switch fades in, and nothing that comes later.
       onAnimationEnd={() => setIsSwitched(false)}
     >
-      {hasMemories && <ViewSwitch view={isMap ? 'map' : 'list'} onChooseView={chooseView} />}
+      {/* A later read can have none, and the open sheet stands under its button. */}
+      {(hasMemories || isExportOpen) && row({ isUnseen: false })}
       {wordsInSight?.ofText !== undefined ? (
         <NoticeOverRows
           key={wordsInSight.words + wordsInSight.ofText}
@@ -1355,12 +1372,29 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
       )}
       {isLoading && isMap && (
         <LoadingMap say={sayLoading} takeBack={takeBack}>
+          {row({ isUnseen: true })}
           {map(NO_ROWS)}
         </LoadingMap>
       )}
       {isLoading && !isMap && <Loading say={sayLoading} takeBack={takeBack} />}
       {contents()}
     </div>
+  );
+
+  return (
+    <>
+      {allMemories}
+      <ExportSheet
+        open={isExportOpen}
+        api={api}
+        onClose={() => setIsExportOpen(false)}
+        focusAfterClose={() => {
+          // Its button went with the last memory. A ring would stand around the whole page.
+          regionRef.current?.focus({ focusVisible: false });
+          return null;
+        }}
+      />
+    </>
   );
 }
 
@@ -1377,39 +1411,56 @@ const VIEWS: { view: MemoriesView; word: string }[] = [
   { view: 'list', word: 'List' },
 ];
 
-type ViewSwitchProps = { view: MemoriesView; onChooseView(view: MemoriesView): void };
+type RowOverMemoriesProps = {
+  view: MemoriesView;
+  onChooseView(view: MemoriesView): void;
+  isExportOpen: boolean;
+  onOpenExport(): void;
+  isUnseen: boolean; // and only keeps its room
+};
 
-/** The choice between the two. It stands over both at the same place. */
-function ViewSwitch({ view, onChooseView }: ViewSwitchProps) {
+/** The choice between the two, and the export. It stands over both at the same place. */
+function RowOverMemories(props: RowOverMemoriesProps) {
+  const { view, onChooseView, isExportOpen, onOpenExport, isUnseen } = props;
   const shownAtRef = useRef(Number.NEGATIVE_INFINITY);
   // It can come in the place of All memories or Try again, where a second tap is still to come.
   useLayoutEffect(() => {
     shownAtRef.current = performance.now();
   }, []);
 
-  function press(event: MouseEvent<HTMLElement>, chosen: MemoriesView) {
+  function press({ currentTarget: button }: MouseEvent<HTMLElement>, act: () => void) {
     if (isPressTooSoonAfter(shownAtRef.current)) return;
-    const button = event.currentTarget;
-    // Safari gives a pressed button no focus.
+    // Safari gives a pressed button no focus, and the sheet gives it back to what had it.
     if (document.activeElement !== button)
       button.focus({ focusVisible: false, preventScroll: true });
-    onChooseView(chosen);
+    act();
   }
 
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a fieldset is for the fields of a form
-    <div className="all-memories-switch" role="group" aria-label="Show as">
-      {VIEWS.map(({ view: one, word }) => (
-        <button
-          key={one}
-          type="button"
-          aria-pressed={one === view}
-          data-word={word}
-          onClick={(event) => press(event, one)}
-        >
-          {word}
-        </button>
-      ))}
+    <div className="all-memories-row" aria-hidden={isUnseen}>
+      {/* biome-ignore lint/a11y/useSemanticElements: a fieldset is for the fields of a form */}
+      <div className="all-memories-switch" role="group" aria-label="Show as">
+        {VIEWS.map(({ view: one, word }) => (
+          <button
+            key={one}
+            type="button"
+            aria-pressed={one === view}
+            data-word={word}
+            onClick={(event) => press(event, () => onChooseView(one))}
+          >
+            {word}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="all-memories-export"
+        aria-haspopup="dialog"
+        aria-expanded={isExportOpen}
+        onClick={(event) => press(event, onOpenExport)}
+      >
+        Export as md
+      </button>
     </div>
   );
 }
@@ -1511,7 +1562,7 @@ function Loading({ say, takeBack }: StatusLineWords) {
   return <SkeletonRows />;
 }
 
-/** The rings and You, without a memory. */
+/** The rings and You, without a memory, at the place where they stay. */
 function LoadingMap({ children, ...words }: StatusLineWords & { children: ReactNode }) {
   return useSlowLoad(words) ? children : null;
 }

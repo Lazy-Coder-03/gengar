@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   changedMemoryIn,
   createMemoriesApi,
@@ -25,8 +25,9 @@ function answerWith(status: number, body: unknown) {
   fetchFake.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
 }
 
+const api = createMemoriesApi();
 const { readMemories, readMemory, searchMemories, setMemoryPinned, deleteMemory, correctMemory } =
-  createMemoriesApi();
+  api;
 const older = oneMemory('7', {
   state: 'older',
   newerId: '9',
@@ -220,4 +221,138 @@ test.each([
   expect(settled).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(settled).toHaveBeenCalledWith({ ok: false, failure: { kind: 'no-connection' } });
+});
+
+describe('an export', () => {
+  const NAME = 'gengar-memories-2026-12-30.zip';
+
+  function answerWithZip(body: BodyInit | null, disposition = `attachment; filename="${NAME}"`) {
+    const headers = { 'content-type': 'application/zip', 'content-disposition': disposition };
+    fetchFake.mockResolvedValueOnce(new Response(body, { headers }));
+  }
+
+  function ask(signal = new AbortController().signal) {
+    return api.exportMemories(true, signal);
+  }
+
+  test('sends the choice once, and gives the bytes under the name of the file', async () => {
+    answerWithZip('PK zip');
+    const answer = await ask();
+    if (!('zip' in answer)) throw new Error('There is no zip');
+    expect(answer.zip.name).toBe(NAME);
+    expect(await answer.zip.bytes.text()).toBe('PK zip');
+    expect(fetchFake).toHaveBeenCalledOnce();
+    const [address, options] = fetchFake.mock.calls[0] ?? [];
+    expect(address).toBe('/api/memories/export');
+    const body = '{"withReplaced":true}';
+    expect(options).toMatchObject({ method: 'POST', body, redirect: 'manual' });
+  });
+
+  test('that is refused is no file, whatever its answer holds', async () => {
+    const headers = { 'content-disposition': `attachment; filename="${NAME}"` };
+    for (const [status, problem] of [
+      [413, 'too-much'],
+      [401, 'login-ended'],
+      [503, 'failed'],
+      [500, 'failed'],
+      [404, 'failed'],
+    ] as const) {
+      fetchFake.mockResolvedValueOnce(new Response('{"error":"No"}', { status, headers }));
+      expect(await ask()).toEqual({ problem });
+    }
+    // What a browser makes of a redirect to the login.
+    const redirect = { type: 'opaqueredirect', status: 0, ok: false, body: null };
+    fetchFake.mockResolvedValueOnce(redirect as Response);
+    expect(await ask()).toEqual({ problem: 'login-ended' });
+  });
+
+  test('without a body, or without the name of a zip, is no file', async () => {
+    for (const body of [null, '']) {
+      answerWithZip(body);
+      expect(await ask()).toEqual({ problem: 'failed' });
+    }
+    for (const disposition of ['inline', 'attachment; filename="gengar-memories-2026.html"']) {
+      answerWithZip('<p>A page of a proxy</p>', disposition);
+      expect(await ask()).toEqual({ problem: 'failed' });
+    }
+  });
+
+  test('that does not come, or is cut off, is no file', async () => {
+    fetchFake.mockRejectedValueOnce(new TypeError('offline'));
+    expect(await ask()).toEqual({ problem: 'failed' });
+    const cutOff = new ReadableStream({
+      start: (body) => body.enqueue(new Uint8Array([80, 75])),
+      pull: (body) => body.error(new TypeError('cut off')),
+    });
+    answerWithZip(cutOff);
+    expect(await ask()).toEqual({ problem: 'failed' });
+  });
+
+  /** Ends when the page gives up, as the request of a browser does. */
+  function neverAnswer() {
+    fetchFake.mockImplementationOnce((_address, options) => {
+      const { promise, reject } = Promise.withResolvers<Response>();
+      options?.signal?.addEventListener('abort', () => reject(options.signal?.reason));
+      return promise;
+    });
+  }
+
+  test('ends with its signal', async () => {
+    neverAnswer();
+    const closed = new AbortController();
+    const answer = ask(closed.signal);
+    closed.abort();
+    expect(await answer).toEqual({ problem: 'failed' });
+  });
+
+  test('is given up after 30 s without a byte, and not while bytes come', async () => {
+    neverAnswer();
+    const settled = vi.fn();
+    void ask().then(settled);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith({ problem: 'failed' });
+
+    // One byte after 20 s, and then none.
+    fetchFake.mockImplementationOnce(async (_address, options) => {
+      const still = new ReadableStream({
+        start(body) {
+          setTimeout(() => body.enqueue(new Uint8Array([80])), 20_000);
+          options?.signal?.addEventListener('abort', () => body.error(options.signal?.reason));
+        },
+      });
+      return new Response(still);
+    });
+    settled.mockClear();
+    void ask().then(settled);
+    await vi.advanceTimersByTimeAsync(49_999);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith({ problem: 'failed' });
+
+    let isEnded = false;
+    fetchFake.mockImplementationOnce(async (_address, options) => {
+      options?.signal?.addEventListener('abort', () => {
+        isEnded = true;
+      });
+      const slow = new ReadableStream({
+        async start(body) {
+          for (const byte of [80, 75, 5]) {
+            await new Promise((resolve) => setTimeout(resolve, 20_000));
+            body.enqueue(new Uint8Array([byte]));
+          }
+          body.close();
+        },
+      });
+      return new Response(slow, {
+        headers: { 'content-disposition': `attachment; filename="${NAME}"` },
+      });
+    });
+    const answer = ask();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await answer).toMatchObject({ zip: { name: NAME } });
+    expect(isEnded).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

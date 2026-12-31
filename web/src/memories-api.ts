@@ -9,6 +9,7 @@ import {
   MEMORY_KINDS,
   type Unchecked,
 } from './api.ts';
+import { allowReloadForLogin } from './login-ended.ts';
 import type {
   AllMemories,
   CurrentMemory,
@@ -26,6 +27,10 @@ const GONE_SENTENCES = [
   'Not deleted: this memory does not exist.',
   'Not saved: this memory does not exist.',
 ];
+// The server takes 20 s at most, and a little more to say so. A large file on a slow line can take
+// longer, so only the time in which no byte comes counts.
+const LONGEST_SILENCE_MILLISECONDS = 30_000;
+const NAME_OF_ZIP = /^attachment; filename="(gengar-memories-\d{4}-\d\d-\d\d\.zip)"$/;
 const REFUSED_TEXTS: unknown[] = ['text', 'secret', 'same_text'];
 const WHAT_HAPPENED: unknown[] = [
   'learned',
@@ -56,7 +61,55 @@ export function createMemoriesApi(): MemoriesApi {
     deleteMemory: (id, olderVersions) =>
       ask('DELETE', `/api/memories/${id}`, expectNoBody, { olderVersions }),
     correctMemory: (id, text) => ask('PUT', `/api/memories/${id}/text`, idOfNewVersion, { text }),
+    exportMemories,
   };
+}
+
+/** Not by `ask`, which reads text and gives up after 20 s in all. */
+async function exportMemories(
+  withReplaced: boolean,
+  signal: AbortSignal,
+): ReturnType<MemoriesApi['exportMemories']> {
+  const waiting = new AbortController();
+  const giveUp = () => waiting.abort();
+  let timer = setTimeout(giveUp, LONGEST_SILENCE_MILLISECONDS);
+  signal.addEventListener('abort', giveUp);
+  const pieces: Uint8Array<ArrayBuffer>[] = [];
+  let response: Response;
+  try {
+    response = await fetch('/api/memories/export', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ withReplaced }),
+      credentials: 'same-origin',
+      redirect: 'manual', // as in `ask`
+      signal: waiting.signal,
+    });
+    const reader = response.body?.getReader();
+    let piece = await reader?.read();
+    while (reader && piece?.value) {
+      pieces.push(piece.value);
+      clearTimeout(timer);
+      timer = setTimeout(giveUp, LONGEST_SILENCE_MILLISECONDS);
+      piece = await reader.read();
+    }
+  } catch {
+    // Rejects only when the answer did not arrive whole, or not in time.
+    return { problem: 'failed' };
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', giveUp);
+  }
+
+  if (response.type === 'opaqueredirect' || response.status === 401) {
+    return { problem: 'login-ended' };
+  }
+  // The request itself is too small for a 413 of anything in front of the server.
+  if (response.status === 413) return { problem: 'too-much' };
+  const name = NAME_OF_ZIP.exec(response.headers.get('content-disposition') ?? '')?.[1];
+  if (!response.ok || !name || pieces.length === 0) return { problem: 'failed' };
+  allowReloadForLogin();
+  return { zip: { name, bytes: new Blob(pieces, { type: 'application/zip' }) } };
 }
 
 /** A 404 with any other sentence comes from something in front of the server and proves nothing. */

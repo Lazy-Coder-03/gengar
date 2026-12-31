@@ -28,12 +28,18 @@
 }
 
 /* A row of 52 px under the bar, at the same place over both views. */
-.all-memories > .all-memories-switch {
+.all-memories > .all-memories-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  margin: calc(-1 * var(--space-12)) 0 var(--space-12);
+  padding-block: var(--space-4);
+}
+
+.all-memories-switch {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
-  margin: calc(-1 * var(--space-12)) 0 var(--space-12);
-  padding-block: var(--space-4);
 }
 
 .all-memories-switch > button {
@@ -81,6 +87,31 @@
   background: var(--color-line);
 }
 
+/* Its fill reaches outside the column, so that its word ends where the rows do. */
+.all-memories-export {
+  min-height: 44px;
+  margin: 0 calc(-1 * var(--space-8)) 0 auto;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: transparent;
+  color: var(--color-link);
+  font: var(--font-body);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+@media (hover: hover) {
+  .all-memories-export:hover {
+    background: var(--color-selected);
+  }
+}
+
+.all-memories-export:active {
+  background: var(--color-line);
+}
+
 /* Every edge is drawn there, and no fill. */
 @media (forced-colors: active) {
   .all-memories-switch > button[aria-pressed="true"] {
@@ -89,7 +120,7 @@
 }
 
 .all-memories[data-is-switched="true"]
-  > :not(.all-memories-switch, .all-memories-notice, .memory-deleted-words) {
+  > :not(.all-memories-row, .all-memories-notice, .memory-deleted-words) {
   animation: memories-page-fade var(--motion-transition);
 }
 
@@ -103,9 +134,10 @@
   padding-bottom: max(var(--space-8), env(safe-area-inset-bottom));
 }
 
-/* Map and List come with the memories. Their row keeps its room before, so that You stays in place. */
-.all-memories[data-shows="map"]:not(:has(> .all-memories-switch)) {
-  padding-top: calc(max(44px, 1.5rem + 2px) + var(--space-8) + var(--space-12));
+/* It comes with the memories. Its room is kept before, over all else, so that You stays in place. */
+.all-memories-row[aria-hidden="true"] {
+  order: -1;
+  visibility: hidden;
 }
 
 .all-memories[data-shows="map"] > :not(.memory-map) {

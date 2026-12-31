@@ -1,0 +1,159 @@
+.export-sheet {
+  padding-top: var(--space-16);
+}
+
+.export-sheet > * {
+  margin-inline: var(--space-12);
+}
+
+.export-sheet > p {
+  margin-block: var(--space-8) 0;
+}
+
+.export-sheet-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 48px;
+  margin-top: var(--space-8);
+  padding-block: var(--space-8);
+  cursor: pointer;
+}
+
+.export-sheet-choice > input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--color-link);
+  cursor: inherit;
+}
+
+.export-sheet-choice[data-is-still="true"] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* Room for its longest sentence, three lines at the default text size, and for Log in again under
+   one line, so that nothing moves under a finger as they come and go. The words for a screen reader
+   alone are placed in it. */
+.export-sheet-outcome {
+  position: relative;
+  min-height: max(4.5rem, 1.5rem + 44px + var(--space-8));
+}
+
+/* Large text on a low page: the buttons would lie out of sight, with nothing that shows them. */
+@media (max-height: 21em) {
+  .export-sheet-outcome {
+    min-height: 0;
+  }
+}
+
+.export-sheet-outcome > p {
+  margin: 0;
+}
+
+.export-sheet-outcome > .chat-list-failure {
+  padding-inline: 0;
+}
+
+.export-sheet-muted {
+  color: var(--color-text-muted);
+}
+
+/* As far apart as the row allows. Large text puts the second one on a line of its own. */
+.export-sheet-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-12);
+  margin-top: var(--space-16);
+}
+
+.export-sheet-acts > * {
+  min-width: 6.5rem;
+  min-height: max(48px, 1.5rem + var(--space-16));
+}
+
+/* A grid, so that its word stands in the middle also as a link. The border shows only with forced
+   colours, which take the fill away. */
+.export-sheet-act {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  margin-left: auto;
+  padding: 0 var(--space-16);
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.export-sheet-act:not(.quiet-button) {
+  background: var(--color-link);
+  color: var(--color-page);
+  font: var(--font-body);
+  font-weight: 700;
+}
+
+/* The longest of its words, unseen, so that the button and the link are equally wide. */
+.export-sheet-act::after {
+  height: 0;
+  overflow-y: hidden;
+  visibility: hidden;
+  content: "Making the file";
+}
+
+.export-sheet-act[aria-disabled="true"] {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .export-sheet-act:not(.quiet-button, [aria-disabled="true"]):hover {
+    background: color-mix(in srgb, var(--color-link) 85%, var(--color-text));
+  }
+}
+
+.export-sheet-act:not(.quiet-button, [aria-disabled="true"]):active {
+  background: color-mix(in srgb, var(--color-link) 75%, var(--color-text));
+}
+
+/* No fill and no muted words are drawn there. */
+@media (forced-colors: active) {
+  .export-sheet-act[aria-disabled="true"],
+  .export-sheet-choice[data-is-still="true"] {
+    color: GrayText;
+  }
+}
+
+@media (min-width: 56.25em) {
+  @supports (anchor-name: --export-button) {
+    .all-memories-export[aria-expanded="true"] {
+      anchor-name: --export-button;
+    }
+
+    /* A panel that loses its anchor jumps away while it fades, so the name goes at the end. */
+    .all-memories-export[aria-expanded="false"] {
+      transition:
+        background-color var(--motion-instant),
+        anchor-name var(--motion-exit) allow-discrete;
+      transition-timing-function: linear, step-end;
+    }
+
+    /* Under its button. Where a low window has no room for it there, over it at the foot. */
+    .export-sheet {
+      position-anchor: --export-button;
+      inset: anchor(bottom) anchor(right) auto auto;
+      position-try-fallbacks: --export-sheet-at-the-foot, --ledge-sheet-in-the-middle;
+    }
+
+    @position-try --export-sheet-at-the-foot {
+      inset: auto anchor(right) 0 auto;
+    }
+  }
+}
