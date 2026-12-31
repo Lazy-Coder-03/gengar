@@ -25,6 +25,13 @@ import {
 import type { AllMemories, MemoryRow, OneMemory } from './memories-types.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
+import {
+  createRemindersApiFake,
+  electrician,
+  plants,
+  remindersList,
+} from './reminders-api-fake.ts';
+import type { RemindersList } from './reminders-types.ts';
 import type {
   Answer,
   Api,
@@ -141,6 +148,7 @@ const close = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'clos
 let isDesktop = false;
 let api: ReturnType<typeof fakeApi>;
 let memoriesApi: ReturnType<typeof createMemoriesApiFake>;
+let remindersApi: ReturnType<typeof createRemindersApiFake>;
 let meetingApi: ReturnType<typeof createMeetingApiFake>;
 let streams: Record<string, ReplyStreamListener>;
 // The latest time that the clock of a test has shown.
@@ -161,6 +169,7 @@ beforeEach(() => {
   isDesktop = false;
   api = fakeApi();
   memoriesApi = createMemoriesApiFake();
+  remindersApi = createRemindersApiFake();
   meetingApi = createMeetingApiFake();
   streams = {};
   markdown.parsed = [];
@@ -305,6 +314,7 @@ async function openPage(address?: string) {
       <App
         api={api}
         memoriesApi={memoriesApi}
+        remindersApi={remindersApi}
         meetingApi={meetingApi}
         openReplyStream={openStream}
         drafts={drafts}
@@ -9503,12 +9513,15 @@ test('a chat deleted beside the list of memories has it read anew', async () => 
   expect(memoriesRegion().textContent).not.toContain('bed 9');
 });
 
-test('a sheet of the message box closes as the memories open, and stays closed', async () => {
+test.each([
+  ['memories', '/memories'],
+  ['reminders', '/reminders'],
+])('a sheet of the message box closes as the %s open, and stays closed', async (_, address) => {
   holdClock();
   await openPage('/chats/1');
   await openModelSheet();
   expect(modelSheet()).not.toBeNull();
-  await goTo('/memories');
+  await goTo(address);
   expect(document.querySelector('dialog[open]')).toBeNull();
   await press(backToChat());
   expect(document.querySelector('dialog[open]')).toBeNull();
@@ -12423,4 +12436,177 @@ test('opens by itself in one tab alone, and the other says nothing', async () =>
   expect(statusLine()).toBe('');
   expect(column().queryByRole('alert')).toBeNull();
   expect(meetingRow(column()).textContent).toBe('Carry on the first meeting');
+});
+
+describe('the reminders', () => {
+  function region() {
+    return screen.getByRole('group', { name: 'Reminders' });
+  }
+
+  test('they stand in the place of the chat, and no link leads to them yet', async () => {
+    remindersApi.readReminders.mockResolvedValue(remindersList([electrician]));
+    await openPage('/chats/1');
+    expect(screen.queryByRole('link', { name: 'Reminders' })).toBeNull();
+    await goTo('/reminders');
+    expect(title()).toBe('Reminders');
+    expect(document.title).toBe('Reminders – Gengar');
+    expect(within(region()).getByText('Call the electrician')).toBeDefined();
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Messages' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
+    expect(column().queryByRole('link', { current: 'page' })).toBeNull();
+  });
+
+  test.each<[string, string]>([
+    ['a chat', '/chats/1'],
+    ['the memories', '/memories'],
+  ])('a step to them from %s reads them anew, over the list that is known', async (_, from) => {
+    remindersApi.readReminders.mockResolvedValue(remindersList([electrician]));
+    await openPage(from);
+    const readsBefore = remindersApi.readReminders.mock.calls.length;
+    const answer = holdNext(remindersApi.readReminders);
+    await goTo('/reminders');
+    expect(remindersApi.readReminders).toHaveBeenCalledTimes(readsBefore + 1);
+    expect(within(region()).getByText('Call the electrician')).toBeDefined();
+    await answer(remindersList([plants]));
+    expect(within(region()).getByRole('listitem').textContent).toContain('Water the plants');
+  });
+
+  test.each(['/reminders', '/reminders/7'])(
+    'loading %s puts the focus on what scrolls, and the skip link leads there',
+    async (address) => {
+      isDesktop = true;
+      await openPage(address);
+      expect(document.title).toBe('Reminders – Gengar');
+      expect(document.activeElement).toBe(region());
+      backToChat().focus();
+      fireEvent.click(screen.getByRole('link', { name: 'Skip to the reminders' }));
+      expect(document.activeElement).toBe(region());
+    },
+  );
+
+  test.each<[string, () => Promise<unknown>]>([
+    ['Back to chat', () => press(backToChat())],
+    ["the browser's Back", () => goTo('/chats/1')],
+  ])('the chat stays behind, with what is typed, left by %s', async (_, goOn) => {
+    await openPage('/chats/1');
+    const readsBefore = api.readChat.mock.calls.length;
+    fireEvent.change(field(), { target: { value: 'And in win' } });
+    await goTo('/reminders');
+    await goOn();
+    expect(document.location.pathname).toBe('/chats/1');
+    expect(field().value).toBe('And in win');
+    expect(shownMessages()).toEqual(['YouQuestion 1', 'GengarAnswer 1']);
+    expect(document.activeElement).toBe(messageList());
+    expect(api.readChat).toHaveBeenCalledTimes(readsBefore);
+  });
+
+  test('the chat stays behind also over a reload', async () => {
+    const before = await openPage('/chats/1');
+    fireEvent.change(field(), { target: { value: 'And in win' } });
+    await goTo('/reminders');
+    before.unmount();
+    await openPage('/reminders');
+    await press(backToChat());
+    expect(title()).toBe('Repot the fern');
+    expect(field().value).toBe('And in win');
+  });
+
+  test('Back to chat without a chat before opens the new chat', async () => {
+    await openPage('/reminders');
+    await press(backToChat());
+    expect(document.location.pathname).toBe('/');
+    expect(title()).toBe('New chat');
+  });
+
+  test('from the memories to the reminders and back the focus goes to each page', async () => {
+    await openPage('/memories');
+    // It stands on both pages, and would keep the focus.
+    backToChat().focus();
+    await goTo('/reminders');
+    expect(document.activeElement).toBe(region());
+    await press(column().getByRole('link', { name: 'Memories' }));
+    expect(title()).toBe('Memories');
+    expect(document.activeElement).toBe(memoriesRegion());
+  });
+
+  test('a meeting that starts at the memories opens no more once the owner is there', async () => {
+    isDesktop = true;
+    await openPage('/memories');
+    const give = holdNext(meetingApi.startMeeting);
+    await press(meetingRow(column()));
+    await goTo('/reminders');
+    serverHasMeeting();
+    await give(ok('40'));
+    await settle();
+    expect(document.location.pathname).toBe('/reminders');
+  });
+
+  test('an answer that comes behind the reminders is said once, on return', async () => {
+    await openPage('/chats/1');
+    await sendText('And in winter?');
+    await goTo('/reminders');
+    const heard = followStatusLine();
+    act(() => stream('30').onText('Keep it dry.'));
+    act(() => stream('30').onFinished({ status: 'done', saved: true }));
+    await settle();
+    expect(heard).toEqual([]);
+    await press(backToChat());
+    expect(heard.map(([said]) => said)).toEqual(['Reply finished']);
+  });
+
+  test('a look reads them again, and a read that fails keeps them', async () => {
+    remindersApi.readReminders.mockResolvedValue(remindersList([electrician]));
+    await openPage('/reminders');
+    remindersApi.readReminders.mockResolvedValue(noConnection);
+    await lookAtPage();
+    expect(within(region()).getByRole('alert').textContent).toBe('The reminders did not load.');
+    expect(within(region()).getByText('Call the electrician')).toBeDefined();
+
+    remindersApi.readReminders.mockResolvedValue(remindersList([plants]));
+    await press(within(region()).getByRole('button', { name: 'Try again' }));
+    expect(within(region()).queryByRole('alert')).toBeNull();
+    expect(within(region()).getByRole('listitem').textContent).toContain('Water the plants');
+    expect(document.activeElement).toBe(region());
+  });
+
+  test.each<[string, Answer<RemindersList>]>([
+    ['the reminders', remindersList([electrician])],
+    ['no connection', noConnection],
+  ])('an answer after the page was left shows nothing and moves no focus: %s', async (_, late) => {
+    await openPage('/reminders');
+    remindersApi.readReminders.mockResolvedValue(noConnection);
+    await lookAtPage();
+    const answer = holdNext(remindersApi.readReminders);
+    await press(within(region()).getByRole('button', { name: 'Try again' }));
+    await press(backToChat());
+    const heard = followStatusLine();
+    field().focus();
+    await answer(late);
+    await settle();
+    expect(heard).toEqual([]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('Call the electrician')).toBeNull();
+    expect(document.activeElement).toBe(field());
+  });
+
+  test('login ended: the page loads anew once, and then tells it in the place of the list', async () => {
+    remindersApi.readReminders.mockResolvedValue(loginEnded);
+    const { unmount } = await openPage('/reminders');
+    expect(reload).toHaveBeenCalledOnce();
+    expect(loginNotice()).toBeNull();
+    unmount();
+    await openPage('/reminders');
+    expect(reload).toHaveBeenCalledOnce();
+    expect(loginNotice()?.textContent).toBe('Your login has ended.');
+    fireEvent.click(within(region()).getByRole('button', { name: 'Log in again' }));
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  test('a read that fails is not told in a chat', async () => {
+    remindersApi.readReminders.mockResolvedValue(noConnection);
+    await openPage('/chats/1');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(statusLine()).toBe('');
+  });
 });

@@ -1,0 +1,17 @@
+/* Without the second column of a memory's row, where its pin stands. */
+.memory-list-rows > .reminder-list-row {
+  display: block;
+  padding: var(--space-12) 0;
+}
+
+.reminder-list-row > .memory-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.reminder-list-line {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
