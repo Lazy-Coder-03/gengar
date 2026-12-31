@@ -5,7 +5,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildApp } from './app.ts';
 import type { Credit } from './credit.ts';
 import { createExplanations } from './explanations.ts';
+import { createMeetingLists, type NewPoint } from './meeting-lists.ts';
+import { addMeetingRoutes } from './meeting-routes.ts';
 import { createMeetings } from './meetings.ts';
+import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
 import { createScriptedModel, type Model, type ModelCall } from './model.ts';
 import { createReplies } from './replies.ts';
@@ -165,6 +168,52 @@ databaseTest('a chat says whether it is a meeting and whether that is finished',
   const notAnId = await read('leeks');
   expect(notAnId.statusCode).toBe(400);
   expect(notAnId.json()).toEqual({ error: 'An id must be a number of 1 to 18 digits' });
+});
+
+databaseTest('the list of a meeting is given until it is saved', async () => {
+  const meetingLists = createMeetingLists({ pool });
+  const meetings = createMeetings({ pool });
+  const page = buildApp({ mode: 'development' });
+  app = page;
+  addMeetingRoutes(page, {
+    meetings,
+    meetingLists,
+    credit: { whyUsedUp: async () => undefined },
+    whyAgentCannotSend: () => undefined,
+  });
+  const chatId = await meetings.start(new Date());
+  const { rows } = await pool.query(
+    `insert into messages (chat_id, role, text, status)
+     values ($1, 'user', 'Call me Robin', null), ($1, 'assistant', '', 'running') returning id`,
+    [chatId],
+  );
+  const current = await insertTestMemory(pool, { text: 'Is called Robert' });
+  const replacedLater = await insertTestMemory(pool, { text: 'Is called Bob' });
+  const pointOf = (text: string, replaces: string[] = []): NewPoint => ({
+    text,
+    kind: 'person',
+    subjects: [],
+    searchWords: '',
+    quote: 'Call me Robin',
+    replaces,
+  });
+  const origin = { chatId, replyId: rows[1].id, sessionId: 'session-1' };
+  const name = pointOf('Is called Robin', [replacedLater, current]);
+  await meetingLists.propose(origin, undefined, [pointOf('An older list')], new Date());
+  await meetingLists.propose(origin, undefined, [name, pointOf('Likes tea')], new Date());
+  await pool.query('update memories set replaced_at = now() where id = $1', [replacedLater]);
+
+  const read = async () => (await page.inject(`/api/chats/${chatId}/meeting`)).json();
+  const id = expect.any(String);
+  const points = [
+    { id, text: 'Is called Robin', replaces: [{ id: current, text: 'Is called Robert' }] },
+    { id, text: 'Likes tea', replaces: [] },
+  ];
+  expect(await read()).toEqual({ meeting: { isFinished: false, list: { id, points } } });
+  await pool.query(
+    'update meeting_lists set saved_at = now() where id = (select max(id) from meeting_lists)',
+  );
+  expect(await read()).toEqual({ meeting: { isFinished: false, list: null } });
 });
 
 databaseTest('the start and the opening refuse a request from another site', async () => {

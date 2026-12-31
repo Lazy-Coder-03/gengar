@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { Credit } from './credit.ts';
+import type { MeetingLists } from './meeting-lists.ts';
 import type { Meetings } from './meetings.ts';
 import { ChatNotFoundError } from './store.ts';
 
@@ -13,11 +14,14 @@ export function addMeetingRoutes(
   routes: FastifyInstance,
   {
     meetings,
+    meetingLists,
     credit,
     whyAgentCannotSend,
     isDevelopmentMode,
   }: {
     meetings: Meetings;
+    /** Without it no meeting has a list. */
+    meetingLists?: Pick<MeetingLists, 'current'>;
     credit: Pick<Credit, 'whyUsedUp'>;
     whyAgentCannotSend: () => string | undefined;
     /** The first meeting then never opens by itself. */
@@ -54,8 +58,8 @@ export function addMeetingRoutes(
       const chat = await meetings.readChat(id);
       if (!chat) throw new ChatNotFoundError(`Chat ${id} does not exist`);
       if (!chat.meeting) return { meeting: null };
-      // Nothing writes a list yet, so no meeting has one.
-      return { meeting: { ...chat.meeting, list: null } };
+      const list = meetingLists ? await meetingLists.current(id) : null;
+      return { meeting: { ...chat.meeting, list } };
     },
   );
 }
