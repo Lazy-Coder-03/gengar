@@ -6,6 +6,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 - Move and zoom the memory map with your fingers, a mouse or the buttons under it. Whole map brings all of it back and lets the chosen memory go (#487).
 - Export as md, on the memories page, saves all your memories as one zip of Markdown files, one for each topic, with the replaced ones if you want them (#485).
+- When a correction could not be saved after a chat joined that memory into another one, you are told once, in the field that holds your text, and no longer a second time over the list (#488).
 - When a pin finds that another device deleted the memory, its dot stays off the memory map, also when the map cannot load anew (#480).
 - When the connection fails while you save a correction, and another device or a chat changed the same memory meanwhile, the page no longer says Corrected. It shows what the memory says now and keeps what you typed (#481).
 - When you leave a memory while its correction is still being saved, and come back and press Correct, the page goes on to the new text once it is saved. It used to stay on the old one (#482).
