@@ -11628,8 +11628,8 @@ test('the point list stands above a reply that runs, and under it once it has en
   expect(shownInOrder()).toEqual([
     ...before.slice(0, -1),
     'YouI repair radios',
-    // Its last words may still be on their way.
-    expect.stringMatching(/^GengarAnd/),
+    // Its words may still be on their way, the first one too.
+    expect.stringMatching(/^Gengar(And|Working)/),
     'What Gengar understood',
   ]);
   expect(screen.queryByRole('button', { name: 'Kept: Call me Robin' })).toBeNull();
