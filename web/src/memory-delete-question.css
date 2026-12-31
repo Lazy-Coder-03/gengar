@@ -35,8 +35,3 @@
 .memory-delete-question .chat-list-failure {
   padding-inline: 0;
 }
-
-/* A notice under it reaches up by 12 px. */
-.all-memories > .memory-deleted-words {
-  margin-bottom: var(--space-16);
-}

@@ -96,7 +96,7 @@ function Page() {
       say={say}
       takeBack={() => {}}
       onLoginEnded={onLoginEnded}
-      onOpenAll={() => replaceMemories({ view: 'auto' })}
+      onOpenAll={() => replaceMemories({ view: 'list' })}
       onOpenMemory={openMemory}
       onOpenChat={() => {}}
     />
@@ -350,7 +350,7 @@ test('a memory opened by its address leaves its place to all memories', async ()
   await askAt();
   const steps = history.length;
   await press(button('Delete'));
-  expect(document.location.pathname).toBe('/memories');
+  expect(document.location.pathname).toBe('/memories/list');
   expect(history.length).toBe(steps);
   expect(say).toHaveBeenLastCalledWith('Deleted.');
   expect(document.activeElement).toBe(region());
@@ -468,7 +468,7 @@ test.each([
   api.deleteMemory.mockResolvedValue(done);
   await press(button('Delete'));
   expect(api.deleteMemory).toHaveBeenCalledTimes(2);
-  expect(document.location.pathname).toBe('/memories');
+  expect(document.location.pathname).toBe('/memories/list');
 });
 
 test('an answer that the browser cannot store does not leave the question waiting', async () => {
@@ -575,7 +575,7 @@ describe('a delete refused for a changed', () => {
     await press(button('Delete'));
     expect(api.deleteMemory).toHaveBeenCalledTimes(2);
     expect(api.deleteMemory).toHaveBeenLastCalledWith(current.id, current.olderVersions);
-    expect(document.location.pathname).toBe('/memories');
+    expect(document.location.pathname).toBe('/memories/list');
     expect(shownRows()).not.toContain(`/memories/${current.id}`);
   });
 
@@ -744,7 +744,7 @@ describe('a delete whose answer was lost', () => {
     await press(button('Delete'));
     expect(api.readMemory).toHaveBeenCalledTimes(reads + 1);
     expect(api.deleteMemory).toHaveBeenCalledOnce();
-    expect(document.location.pathname).toBe('/memories');
+    expect(document.location.pathname).toBe('/memories/list');
     expect(say).toHaveBeenLastCalledWith('Deleted.');
   });
 

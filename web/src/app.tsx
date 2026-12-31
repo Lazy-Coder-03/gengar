@@ -1107,7 +1107,7 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
             say={statusLine.say}
             takeBack={statusLine.takeBack}
             onLoginEnded={login.handleEnded}
-            onOpenAll={() => address.replaceMemories({ view: 'auto' })}
+            onOpenAll={(view) => address.replaceMemories({ view: view ?? 'auto' })}
             onOpenMemory={openMemory}
             onOpenChat={openChatOfMemory}
           />
