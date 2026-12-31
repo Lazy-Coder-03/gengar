@@ -120,7 +120,7 @@ export type Visits = {
   deletedIds: Set<string>; // no step leads to them again
   keptTexts: KeptTexts;
   isKeptTextInDoubt: boolean; // since a memory may have gone with a chat, an undo or a version found gone
-  lostCorrections: Set<Correction>; // whose answer never came
+  lostCorrectionsOn: Set<string>; // the versions that they named, without what was typed
   wordsForList?: WordsInSight; // of a correction that was not saved, until the list is opened
   wordsInSight?: WordsInSight; // over the list, or waiting for it behind a memory
   showWords?(words: WordsInSight | undefined): void; // in their place, while the memories are shown
@@ -154,7 +154,7 @@ export function createVisits(): Visits {
     deletedIds: new Set(),
     keptTexts: new Map(),
     isKeptTextInDoubt: false,
-    lostCorrections: new Set(),
+    lostCorrectionsOn: new Set(),
   };
   return visits;
 }
@@ -235,16 +235,14 @@ function dropTextsOf({ keptTexts }: Visits, ids: string[], placeIds: string[]) {
 
 /**
  * For a version that is gone. An undo elsewhere can have made an older one current again, so the next
- * list tells whether a text typed for that one goes. Drops also its lost corrections.
+ * list tells whether a text typed for that one goes.
  */
 function dropTextTypedOn(visits: Visits, memoryId: string) {
   visits.isKeptTextInDoubt = true;
   for (const [place, { versionId }] of visits.keptTexts) {
     if (versionId === memoryId) visits.keptTexts.delete(place);
   }
-  for (const lost of visits.lostCorrections) {
-    if (lost.named.id === memoryId) visits.lostCorrections.delete(lost);
-  }
+  visits.lostCorrectionsOn.delete(memoryId);
 }
 
 /** After a delete, or once a read finds it gone. */
@@ -758,24 +756,30 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
   ): Promise<CorrectionProblem | undefined> {
     const { named, text } = correction;
     const showedRing = document.activeElement?.matches(':focus-visible') === true;
-    const { keptTexts, lostCorrections } = visits;
-    const outcome = await correctOnce(props.api, correction, lostCorrections);
+    const { keptTexts } = visits;
+    const outcome = await correctOnce(props.api, correction, visits.lostCorrectionsOn);
     const isLeft = !regionRef.current;
     // The page can have named a version that has taken the place of the one at its address.
     const ids = memoryId === undefined ? [named.id] : [named.id, memoryId];
     let newer: NewerMemory | undefined;
     if (outcome.kind === 'corrected') newer = { ...named, id: outcome.newId, text };
     if (outcome.kind === 'changed') newer = outcome.current;
-    // The field of its page that was opened anew tells of a failure itself.
-    const isInField = isLeft && visits.openMemory?.waitsForCorrection(shown.placeId) === true;
-    const isToldByField = isInField && outcome.kind !== 'corrected';
-    if (isLeft && !isToldByField) {
+    // A field that was opened anew waits for this answer, and tells of a failure itself. It can be
+    // the one of a memory that this one has joined, where the new version is not the one to show.
+    const waitingPlace = visits.openMemory?.placeWaitingFor(correction);
+    const isAtItsPlace = waitingPlace === shown.placeId;
+    const isInField = isAtItsPlace || (waitingPlace !== undefined && outcome.kind !== 'corrected');
+    const isElsewhere = isLeft && !isInField;
+    if (isElsewhere) {
       const memoryIds = [...ids, shown.placeId, ...(newer ? [newer.id] : [])];
       tellOfCorrection(outcome.kind, newer?.text ?? named.text, memoryIds);
     }
-    // The memory can have been opened by its new version meanwhile, and another text typed.
-    const isKept = keptTexts.get(shown.placeId)?.text === text;
-    if (outcome.kind === 'corrected' && isKept) keptTexts.delete(shown.placeId);
+    // Its place can be another one by now, and another text can have been typed at the old one.
+    if (outcome.kind === 'corrected') {
+      for (const [place, { underWay }] of keptTexts) {
+        if (underWay?.correction === correction) keptTexts.delete(place);
+      }
+    }
     if (newer) noteReplaced(visits, ids, newer);
     if (outcome.kind === 'deleted') {
       noteRowDeleted(visits, named.id, showedRing);
@@ -785,11 +789,11 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     if (outcome.kind === 'unknown') forgetRead(visits, ids);
     // Its page can have been opened anew, and shows it as it was.
     const mayBeReplaced = newer !== undefined || outcome.kind === 'unknown';
-    if (isLeft && !isToldByField && mayBeReplaced) {
+    if (isElsewhere && mayBeReplaced) {
       for (const id of ids) visits.openMemory?.forget(id);
     }
     if (outcome.kind !== 'corrected') return outcome;
-    if (isLeft) return undefined;
+    if (isElsewhere) return undefined;
 
     // Its facts stand there as they were until it is read.
     const corrected = { ...shown, ...newer, olderVersions: shown.olderVersions + 1 };
@@ -1313,7 +1317,7 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
         <>
           {' '}
           <span className="all-memories-named">
-            <MemoryText text={wordsInSight.ofText} isQuoted />.
+            <MemoryText text={wordsInSight.ofText} isQuoted />
           </span>
         </>
       )}

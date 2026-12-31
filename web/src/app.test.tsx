@@ -9915,6 +9915,15 @@ describe('back from a memory', () => {
     expectListAsLeft();
   });
 
+  test('the way back to the list takes no focus from the chat list beside it', async () => {
+    await openFromList();
+    const newChat = screen.getByRole('button', { name: 'New chat' });
+    newChat.focus();
+    await goBack();
+    expect(memoriesRegion().scrollTop).toBe(900);
+    expect(document.activeElement).toBe(newChat);
+  });
+
   test('an Undo in its chat keeps the place, of the memory and of the list', async () => {
     await openTwoSaves();
     cleanup();
@@ -10573,6 +10582,33 @@ describe('a corrected memory', () => {
     },
   );
 
+  test.each(['the list', 'a chat'])(
+    'saved while its page, opened anew from %s, waits for it goes on to the new version',
+    async (from) => {
+      if (from === 'the list') await openFromList();
+      else {
+        await openPage('/chats/1');
+        memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
+        await goTo('/memories/7');
+      }
+      const answer = await pressSaveCorrection();
+      await goBack();
+      await follow(() => history.forward());
+      await pressCorrect();
+      expect(screen.getByRole('button', { name: 'Saving' })).toBeDefined();
+      const steps = history.length;
+      const heard = followStatusLine();
+      const newer = oneMemory('12', { placeId: '7', text: 'Waters bed 7 at night' });
+      memoriesApi.readMemory.mockResolvedValue(ok(newer));
+      await answer(ok('12'));
+      expect(document.location.pathname).toBe('/memories/12');
+      expect(history.length).toBe(steps);
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Waters bed 7 at night' })).toBeDefined();
+      expect(heard.map(([said]) => said)).toEqual(['Corrected.']);
+    },
+  );
+
   test('answered in a chat is named there, and what was typed is kept', async () => {
     await openPage('/chats/1');
     memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
@@ -10625,6 +10661,9 @@ describe('a text typed for a memory', () => {
     const save = screen.getByRole('button', { name: 'Save correction' });
     return save.getAttribute('aria-disabled') === 'false';
   }
+
+  /** Over the list no full stop follows the text, which can be cut there. */
+  const inSight = (words: string) => words.replace(/\.$/, '');
 
   function wordsInSight() {
     // The notice stays at the top of what scrolls.
@@ -10808,8 +10847,8 @@ describe('a text typed for a memory', () => {
       }
       serverHasNewer('Waters ‹3 beds');
       await answer(ok('12'));
-      if (where === 'after leaving') await follow(() => history.forward());
-      if (where !== 'on its page') {
+      if (where === 'after leaving') {
+        await follow(() => history.forward());
         expect(screen.queryByRole('textbox')).toBeNull();
         await press(screen.getByRole('button', { name: 'Show the newer one' }));
       }
@@ -11061,6 +11100,42 @@ describe('a text typed for a memory', () => {
     expect((await pressCorrect()).value).toBe('Waters no bed');
   });
 
+  /** Leaves while a correction is sent, and opens the field of the memory that this one has joined. */
+  async function openJoinedWhileSaving() {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    const older = oneMemory('7', { state: 'older', newerId: '8', placeId: '8' });
+    memoriesApi.readMemory.mockImplementation(async (id) => ok(id === '7' ? older : oneMemory(id)));
+    await backAndForward();
+    await press(screen.getByRole('button', { name: 'Show the newer one' }));
+    await pressCorrect();
+    expect(screen.getByRole('button', { name: 'Saving' })).toBeDefined();
+    return answer;
+  }
+
+  test('a failure is told once when a chat has joined the memory into another one', async () => {
+    const answer = await openJoinedWhileSaving();
+    const heard = followStatusLine();
+    await answer(refused);
+    expect(screen.getByRole('alert').textContent).toContain('the text holds a password');
+    expect(correctionField().value).toBe(typed);
+    expect(heard).toEqual([]);
+    await goBack();
+    await goBack();
+    expect(document.location.pathname).toBe('/memories/list');
+    expect(wordsInSight()).toBeUndefined();
+  });
+
+  test('a save of a memory that has joined another one leaves that one on show', async () => {
+    const answer = await openJoinedWhileSaving();
+    await answer(ok('12'));
+    expect(document.location.pathname).toBe('/memories/8');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(statusLine()).toBe('The memory you left was corrected.');
+    // Nothing is left of what was typed.
+    expect((await pressCorrect()).value).toBe('Waters bed 8 on dry days');
+  });
+
   test('a failure of one memory is told while the field of another one waits', async () => {
     await openFromList();
     const answer = await pressSaveCorrection();
@@ -11087,7 +11162,7 @@ describe('a text typed for a memory', () => {
       await waitForButton();
       const heard = followStatusLine();
       await answer(given);
-      expect(wordsInSight()).toBe(words);
+      expect(wordsInSight()).toBe(inSight(words));
       // The line has moved the rows.
       await press(memoryLink(/bed 8/));
       expect(document.location.pathname).toBe('/memories/list');
@@ -11105,10 +11180,10 @@ describe('a text typed for a memory', () => {
     const button = () => screen.getByRole('button', { name: 'Try again' });
     button().focus();
     await answer(refused);
-    expect(wordsInSight()).toBe(NOT_CORRECTED);
+    expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
     expect(document.querySelectorAll('.all-memories > .all-memories-notice')).toHaveLength(1);
     expect(button().closest('.all-memories > .all-memories-notice')?.textContent).toContain(
-      NOT_CORRECTED,
+      inSight(NOT_CORRECTED),
     );
     // Its button came anew, and the page keys still scroll.
     expect(document.activeElement).toBe(memoriesRegion());
@@ -11123,7 +11198,7 @@ describe('a text typed for a memory', () => {
     await answer(refused);
     expect(memoriesRegion().textContent).not.toContain(NOT_CORRECTED);
     await goBack();
-    expect(wordsInSight()).toBe(NOT_CORRECTED);
+    expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
   });
 
   test('the words wait for the list also while another memory is corrected', async () => {
@@ -11136,7 +11211,7 @@ describe('a text typed for a memory', () => {
     await (await pressSaveCorrection('8', 'Waters no bed'))(ok('13'));
     expect(document.location.pathname).toBe('/memories/13');
     await goBack();
-    expect(wordsInSight()).toBe(NOT_CORRECTED);
+    expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
   });
 
   test('a correction that failed after Back to chat stands over the list when it is opened', async () => {
@@ -11148,7 +11223,7 @@ describe('a text typed for a memory', () => {
     await wait(400);
     expect(heard.map(([said]) => said)).toEqual([NOT_CORRECTED]);
     await press(column().getByRole('link', { name: 'Memories' }));
-    expect(wordsInSight()).toBe(NOT_CORRECTED);
+    expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
     // They go when the memories are left.
     await press(backToChat());
     await goBack();
@@ -11166,7 +11241,7 @@ describe('a text typed for a memory', () => {
       if (place === 'the list') {
         // A read of the whole list leaves them.
         await lookAtPage();
-        expect(wordsInSight()).toBe(NOT_CORRECTED);
+        expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
         await waitForButton();
         await press(memoryLink(/bed 8/));
       }
@@ -11195,7 +11270,7 @@ describe('a text typed for a memory', () => {
     await goBack();
     await answer(refused);
     await lookAtPage();
-    expect(wordsInSight()).toBe(NOT_CORRECTED);
+    expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
     await waitForButton();
     await press(memoryLink(/bed 7/));
     const newer = memoryRow('12', { placeId: '7', text: typed });
@@ -11261,7 +11336,7 @@ describe('a text typed for a memory', () => {
         const newer = memoryRow('12', { placeId: id, text: 'Waters no bed' });
         memoriesApi.readMemories.mockResolvedValue(allMemories([newer, ...rowsWithout(id)]));
         await lookAtPage();
-        expect(wordsInSight()).toBe(NOT_CORRECTED);
+        expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
         memoriesApi.setMemoryPinned.mockResolvedValue(pinRefused);
         memoriesApi.readMemory.mockResolvedValue(memoryMissing);
         await waitForButton();
@@ -11282,7 +11357,7 @@ describe('a text typed for a memory', () => {
 
     test.each(Object.keys(ways))('those about another memory stay: %s', async (way) => {
       await ways[way]?.('8');
-      expect(wordsInSight()).toBe(NOT_CORRECTED);
+      expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
     });
 
     test('the status line takes its text back', async () => {
@@ -11300,7 +11375,7 @@ describe('a text typed for a memory', () => {
       await refuseAfter(goBack);
       memoriesApi.readMemories.mockResolvedValue(allMemories(rowsWithout('7'), 2001));
       await lookAtPage();
-      expect(wordsInSight()).toBe(NOT_CORRECTED);
+      expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
     });
 
     // Any memory can have gone with it.
@@ -11338,7 +11413,7 @@ describe('a text typed for a memory', () => {
     for (const view of ['Map', 'List']) {
       await press(screen.getByRole('button', { name: view }));
       expect(screen.getByRole('button', { name: view, pressed: true })).toBeDefined();
-      expect(wordsInSight()).toBe(NOT_CORRECTED);
+      expect(wordsInSight()).toBe(inSight(NOT_CORRECTED));
     }
     expect(document.location.pathname).toBe('/memories/list');
   });

@@ -68,8 +68,8 @@ export type OpenMemory = {
    */
   forget(memoryId: string): void;
   isAt(memoryId: string): boolean;
-  /** Whether its field waits for a correction of the memory at this place, sent at an earlier look. */
-  waitsForCorrection(placeId: string): boolean;
+  /** The place of the memory whose field waits for this correction, sent at an earlier look. */
+  placeWaitingFor(correction: Correction): string | undefined;
 };
 
 type LoadingProps = StatusLineWords & { words: string };
@@ -397,8 +397,8 @@ export function OneMemory(props: OneMemoryProps) {
         retry();
       },
       isAt: (id) => memoryId === id || memory?.id === id,
-      waitsForCorrection: (placeId) =>
-        memoryInField?.placeId === placeId && keptText?.underWay !== undefined,
+      placeWaitingFor: (correction) =>
+        keptText?.underWay?.correction === correction ? memoryInField?.placeId : undefined,
     };
     return () => {
       visits.openMemory = undefined;
@@ -440,7 +440,7 @@ export function OneMemory(props: OneMemoryProps) {
     const kept = takeKeptText(visits.keptTexts, inField);
     isCorrectionSentRef.current = kept?.underWay !== undefined;
     // Once it is saved, the page is read anew.
-    void kept?.underWay?.then((problem) => {
+    void kept?.underWay?.problem.then((problem) => {
       if (!problem) setMemoryInField(undefined);
     });
     setKeptText(kept);
@@ -462,8 +462,9 @@ export function OneMemory(props: OneMemoryProps) {
   async function sendCorrection(shown: Memory, correction: Correction) {
     isCorrectionSentRef.current = true;
     const kept = keepText(shown, correction.text);
-    kept.underWay = props.onCorrect(shown, correction);
-    const problem = await kept.underWay;
+    const answer = props.onCorrect(shown, correction);
+    kept.underWay = { correction, problem: answer };
+    const problem = await answer;
     kept.underWay = undefined;
     return problem;
   }

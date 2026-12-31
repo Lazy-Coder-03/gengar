@@ -312,7 +312,7 @@ for (const [width, height, textSize, share, atTop] of [
     const before = await row.boundingBox();
     answer.resolve();
     const words = page.locator('.memory-deleted-words');
-    await expect(words).toHaveText(`Not known whether this was corrected: “${TWO_LINES}”.`);
+    await expect(words).toHaveText(`Not known whether this was corrected: “${TWO_LINES}”`);
     await nextDrawnFrame(page);
     await nextDrawnFrame(page);
     await expect(words).toBeInViewport({ ratio: 1 });

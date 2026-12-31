@@ -31,7 +31,7 @@ export type KeptText = {
   text: string;
   versionId: string; // the version on show when it was typed
   newerId?: string; // the one that took its place, as far as the page knows
-  underWay?: Promise<CorrectionProblem | undefined>; // until the answer to its correction
+  underWay?: { correction: Correction; problem: Promise<CorrectionProblem | undefined> }; // until its answer
 };
 
 /**
@@ -72,13 +72,13 @@ export type CorrectionProblem =
 export type CorrectionOutcome = { kind: 'corrected'; newId: string } | CorrectionProblem;
 
 /**
- * Sends one correction, and looks at the memory after a lost answer. `lost` holds the corrections of
- * this tab whose answer was lost, and gets this one when its answer is too.
+ * Sends one correction, and looks at the memory after a lost answer. `lostOn` holds the ids of the
+ * versions for which the answer to a correction was lost, and gets this one when its answer is too.
  */
 export async function correctOnce(
   api: MemoriesApi,
   correction: Correction,
-  lost: Set<Correction>,
+  lostOn: Set<string>,
 ): Promise<CorrectionOutcome> {
   const { named, text } = correction;
   const answer = await answerOrLost(api.correctMemory(named.id, text));
@@ -91,11 +91,10 @@ export async function correctOnce(
   if (sentence !== undefined) return { kind: 'refused', sentence };
 
   if (current) {
-    const wasLost = [...lost].some((earlier) => earlier.named.id === named.id);
-    return wasLost ? becameOf(correction, current) : { kind: 'changed', current };
+    return lostOn.has(named.id) ? becameOf(correction, current) : { kind: 'changed', current };
   }
   if (!isAnswerLost(failure)) return { kind: 'failed' };
-  lost.add(correction);
+  lostOn.add(named.id);
 
   const read = await answerOrLost(readNewest(api, named.id));
   if (!read.ok) return { kind: read.failure.kind === 'login-ended' ? 'login-ended' : 'unknown' };
@@ -167,7 +166,7 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
     text: memory.text,
     isPinned: memory.isPinned,
   });
-  const [underWay] = useState(keptText?.underWay); // sent at an earlier look
+  const [underWay] = useState(keptText?.underWay?.problem); // sent at an earlier look
   const [isSaving, setIsSaving] = useState(underWay !== undefined);
   const isOverNewer = keptText !== undefined && keptText.versionId !== memory.id;
   const [problem, setProblem] = useState<CorrectionProblem | undefined>(
