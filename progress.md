@@ -34,6 +34,14 @@ working session or idleflow run.
 
 <!-- progress start -->
 
+## 2026-12-31 — The memory map: memories on their own page, as a map and a list, and Export as md (run 20261230-043447-memory-map, Lazy-Coder-03)
+
+- Landed on main, in small pull requests, all 23 tasks: each memory has a page of its own with its history, Correct, Pin and Delete (`web/src/one-memory.tsx`, `web/src/memory-correction.tsx`, `web/src/memory-delete-question.tsx`); the list of all memories and the search over them (`web/src/memory-list.tsx`, `web/src/memory-search.tsx`); the map with its places, its movement and its strip (`web/src/memory-map.tsx`, `web/src/map-movement.ts`, `web/src/map-strip.tsx`).
+- Server: reads of all memories and of one with its history (`server/src/memory-reads.ts`), the owner's corrections (`server/src/memory-owner.ts`), a deletion that forgets the source message (`server/src/memory-forgetting.ts`), and the export as Markdown files in one zip (`server/src/memory-export.ts`, `server/src/zip.ts`) with its sheet (`web/src/export-sheet.tsx`).
+- The last pull request was #492 (the glide of the dots, T21).
+- Checked: `npm run check` passes with 9,868 tests, 1 skipped. Six UI checks were never seen rendered, so the UI is not reviewed by eye for them (`run.sh unseen` lists them; they need a phone).
+- Next: #486, #350, #113, #114 and #115. #430 and #436 wait for the owner. The session note: `docs/sessions/s_20261231-1306-lazy-coder-03.md`.
+
 ## 2026-12-30 — Memory on the page: the remembered line with Undo, and the list before a delete (run 20261229-123435-memory-page, Lazy-Coder-03)
 
 - Landed on main, one pull request per task (#371 to #377, #381, #383, #390): each save shows as a remembered line in the chat, and its Undo takes back exactly that save (`web/src/memory-saves.ts`, `web/src/remembered-line.tsx`, `server/src/memory-undo.ts`). The delete question lists the chat's memories with Keep and reads the list again on confirming (`web/src/chat-memories.tsx`, `web/src/use-chat-deletion.ts`, `server/src/memory-delete.ts`).
