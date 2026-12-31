@@ -9,7 +9,7 @@ import {
 import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { LoginEndedLine } from './login-ended-line.tsx';
-import { isMemoryGone } from './memories-api.ts';
+import { readNewest } from './memories-api.ts';
 import type { MemoriesApi, OneMemory as Memory, MemoryRow } from './memories-types.ts';
 import type { StatusLineWords } from './one-memory.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
@@ -212,21 +212,6 @@ export function createMemoryPins({ onRead, onGone }: Hearers) {
       return true;
     },
   };
-}
-
-/** The memory, or the one that has taken its place, or nothing when that is gone. */
-async function readNewest(api: MemoriesApi, id: string): Promise<Answer<Memory | undefined>> {
-  const answer = await api.readMemory(id);
-  if (!answer.ok) return isMemoryGone(answer.failure) ? { ok: true, value: undefined } : answer;
-  const { state, newerId } = answer.value;
-  if (state === 'current') return answer;
-  if (newerId === null) return { ok: true, value: undefined };
-  const newer = await api.readMemory(newerId);
-  if (!newer.ok) return isMemoryGone(newer.failure) ? { ok: true, value: undefined } : newer;
-  if (newer.value.state === 'current') return newer;
-  // Replaced again between the two reads. The next press reads it anew.
-  const sentence = 'The newer version is an older one';
-  return { ok: false, failure: { kind: 'refused', status: 200, sentence } };
 }
 
 /** An error of something in front of the server does not tell whether the pin was stored. */
