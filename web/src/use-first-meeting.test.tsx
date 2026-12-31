@@ -107,24 +107,28 @@ test.each([
   ['a failed answer', () => Promise.resolve(noConnection), 0],
   ['a lost one', () => Promise.reject(new Error('lost')), 0],
   ['an ended login', () => Promise.resolve(loginEnded), 1],
-])('%s to a start is told until the next press', async (_, answer, timesLoginEnded) => {
-  const { result } = await open();
-  api.startMeeting.mockImplementationOnce(answer);
-  const reads = api.readMeeting.mock.calls.length;
-  await act(async () => result.current.start());
-  expect(result.current.hasFailed).toBe(true);
-  expect(result.current.isStarting).toBe(false);
-  expect(on.onLoginEnded).toHaveBeenCalledTimes(timesLoginEnded);
-  expect(on.onOpen).not.toHaveBeenCalled();
-  // The meeting can be there although its answer was lost.
-  expect(api.readMeeting.mock.calls.length).toBeGreaterThan(reads);
+])(
+  '%s to a start stays told until the next start is answered',
+  async (_, answer, timesLoginEnded) => {
+    const { result } = await open();
+    api.startMeeting.mockImplementationOnce(answer);
+    const reads = api.readMeeting.mock.calls.length;
+    await act(async () => result.current.start());
+    expect(result.current.hasFailed).toBe(true);
+    expect(result.current.isStarting).toBe(false);
+    expect(on.onLoginEnded).toHaveBeenCalledTimes(timesLoginEnded);
+    expect(on.onOpen).not.toHaveBeenCalled();
+    // The meeting can be there although its answer was lost.
+    expect(api.readMeeting.mock.calls.length).toBeGreaterThan(reads);
 
-  const give = hold(api.startMeeting);
-  act(() => void result.current.start());
-  expect(result.current.hasFailed).toBe(false);
-  await give(ok('40'));
-  expect(on.onOpen).toHaveBeenCalledOnce();
-});
+    const give = hold(api.startMeeting);
+    act(() => void result.current.start());
+    expect(result.current.hasFailed).toBe(true);
+    await give(ok('40'));
+    expect(result.current.hasFailed).toBe(false);
+    expect(on.onOpen).toHaveBeenCalledOnce();
+  },
+);
 
 test('a start whose answer comes after the owner has gone on opens nothing', async () => {
   const { result, rerender } = await open();

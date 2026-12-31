@@ -238,8 +238,15 @@ export const ChatList = memo(function ChatList(props: ChatListProps) {
           <span>{props.lateBackup}</span>
         </p>
       )}
+      {/* Unseen while the next try is on its way, it keeps its room, so that the foot stands still.
+          The key makes a new one, as a screen reader reads out an alert when it comes. */}
       {isMeetingFailureShown && (
-        <p className="chat-list-failure-line chat-list-meeting-failure" role="alert">
+        <p
+          key={props.isMeetingStarting ? 'waiting' : 'told'}
+          className="chat-list-failure-line chat-list-meeting-failure"
+          role={props.isMeetingStarting ? undefined : 'alert'}
+          data-waiting={props.isMeetingStarting || undefined}
+        >
           <AlertMark />
           <span>The meeting did not open. Try again.</span>
         </p>

@@ -440,6 +440,10 @@
   flex: none;
 }
 
+.chat-list-meeting-failure[data-waiting] {
+  visibility: hidden;
+}
+
 /* The room above them all goes above the first sentence. */
 .chat-list-late-backup + .chat-list-meeting-failure,
 :is(.chat-list-late-backup, .chat-list-meeting-failure) + .chat-list-foot {

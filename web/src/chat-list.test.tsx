@@ -526,6 +526,22 @@ test('a first meeting that did not open is told right over the foot, and the foc
   expect(failureLine()).toBeNull();
 });
 
+test('the sentence of a failed start keeps its room, unread, until the next start is answered', () => {
+  const failed = { meetingWords: 'Start the first meeting', hasMeetingFailed: true };
+  const { container, rerender } = render(list(failed));
+  const roomOf = () => container.querySelector('.chat-list-meeting-failure');
+  const told = roomOf();
+  rerender(list({ ...failed, isMeetingStarting: true }));
+  expect(roomOf()?.textContent).toBe('The meeting did not open. Try again.');
+  expect(roomOf()?.hasAttribute('data-waiting')).toBe(true);
+  expect(screen.queryByRole('alert')).toBeNull();
+  // A new element, since a screen reader reads an alert that comes and not one that stays.
+  rerender(list(failed));
+  expect(screen.getByRole('alert')).toBe(roomOf());
+  expect(roomOf()).not.toBe(told);
+  expect(roomOf()?.hasAttribute('data-waiting')).toBe(false);
+});
+
 test.each(['Archived', 'Always allowed commands'])(
   'Back returns the focus to the row that opened the view: %s',
   (name) => {

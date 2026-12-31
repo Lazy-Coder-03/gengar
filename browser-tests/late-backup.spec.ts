@@ -50,9 +50,14 @@ for (const size of [
       page,
     }) => {
       let starts = 0;
-      await page.route('**/api/meeting', (route) => {
+      let answerSecondStart = () => {};
+      const isSecondAnswered = new Promise<void>((resolve) => {
+        answerSecondStart = resolve;
+      });
+      await page.route('**/api/meeting', async (route) => {
         if (route.request().method() === 'POST') {
           starts += 1;
+          if (starts === 2) await isSecondAnswered;
           return route.abort();
         }
         const json = { isOpeningDue: false, unfinishedChatId: null, wasFinished: false };
@@ -78,6 +83,14 @@ for (const size of [
 
       await page.mouse.click(before.left + 20, before.bottom - 22);
       await expect.poll(() => starts).toBe(2);
+      await expect(alert).toBeHidden();
+      expect((await placeOf(row)).bottom).toBeCloseTo(before.bottom, 0);
+      // A third tap at the same place still falls on the row, which waits.
+      await page.mouse.click(before.left + 20, before.bottom - 22);
+      await expect(row).toBeVisible();
+      expect(starts).toBe(2);
+
+      answerSecondStart();
       await expect(alert).toBeInViewport();
       expect((await placeOf(row)).bottom).toBeCloseTo(before.bottom, 0);
       await lastMenu.click({ trial: true });
