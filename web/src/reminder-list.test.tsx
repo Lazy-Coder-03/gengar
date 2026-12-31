@@ -22,11 +22,21 @@ function shownParts() {
 
 function linesOf(row: HTMLElement) {
   // A day and its month are held together by a blank that does not break.
-  return Array.from(row.children, ({ textContent }) => textContent?.replaceAll('\u00a0', ' '));
+  return Array.from(row.querySelectorAll('bdi, li > p'), ({ textContent }) =>
+    textContent?.replaceAll('\u00a0', ' '),
+  );
 }
 
 function show(reminders: Reminder[]) {
-  return render(<ReminderList reminders={reminders} />);
+  return render(
+    <ReminderList
+      reminders={reminders}
+      openId={undefined}
+      presses={{}}
+      onToggle={() => {}}
+      onPress={() => {}}
+    />,
+  );
 }
 
 test('each part and its order', () => {
@@ -74,7 +84,40 @@ test('a day stays with its month, and nothing else is held together', () => {
   );
 });
 
-test('a row offers nothing to press', () => {
-  const { container } = show([electrician, oven, plants, tablet, bulbs, letter]);
-  expect(container.querySelector('a, button, [tabindex]')).toBeNull();
+test('the lines describe the button that opens their row', () => {
+  show([plants]);
+  const opener = screen.getByRole('button', { name: 'Water the plants', expanded: false });
+  const described = opener.getAttribute('aria-describedby')?.split(' ') ?? [];
+  expect(described.map((id) => document.getElementById(id)?.textContent)).toEqual([
+    'Mon 4\u00a0Jan 2027, 09:00',
+    'Every Monday at 09:00',
+  ]);
+});
+
+test('a due one that was sent late says so after its time, and no other does', () => {
+  const late = { ...electrician, isLate: true };
+  show([late, { ...oven, isLate: true }, { ...bulbs, isLate: true }]);
+  expect(shownParts()[0]).toEqual([
+    'Due',
+    ['Call the electrician', 'Thu 31 Dec 2026, 18:00, sent late'],
+  ]);
+  expect(screen.getAllByText(/sent late/)).toHaveLength(1);
+});
+
+const RESULT_WORDS = {
+  no_device: 'No device had notifications on.',
+  not_delivered: 'Its notification could not be delivered.',
+};
+const everyState = [electrician, oven, plants, tablet, bulbs, letter].flatMap((one) =>
+  ([null, 'sent', 'no_device', 'not_delivered'] as const).map(
+    (sendResult) => [one.state, sendResult, one] as const,
+  ),
+);
+
+test.each(everyState)('why no device took it: %s, %s', (state, sendResult, one) => {
+  show([{ ...one, sendResult }]);
+  const isTold = state === 'due' && (sendResult === 'no_device' || sendResult === 'not_delivered');
+  const alert = screen.queryByRole('alert');
+  expect(alert?.textContent).toBe(isTold ? RESULT_WORDS[sendResult] : undefined);
+  if (alert) expect(alert.querySelector('svg')).not.toBeNull();
 });

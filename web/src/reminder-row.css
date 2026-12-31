@@ -1,0 +1,103 @@
+.reminder-row-acts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  grid-column: 1;
+  padding-bottom: var(--space-16);
+}
+
+.reminder-row-opener ~ .reminder-row-acts {
+  animation: reminder-row-fade var(--motion-feedback);
+}
+
+@keyframes reminder-row-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.reminder-row-label {
+  margin: 0 0 var(--space-8);
+  color: var(--color-text-muted);
+}
+
+.reminder-row-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+/* Last and apart, so that no thumb meant for another button meets it. */
+.reminder-row-delete {
+  margin-top: var(--space-8);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--color-line);
+}
+
+.reminder-row-act {
+  max-width: 100%;
+}
+
+/* The word at rest and the one while it waits, unseen, so that the button keeps its width. */
+.reminder-row-act::before,
+.reminder-row-act::after {
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.reminder-row-act::before {
+  content: "Saving";
+}
+
+.reminder-row-act::after {
+  content: attr(data-word);
+}
+
+.reminder-row-done {
+  /* 104 by 48 at the default text size, and larger with the word in it. */
+  min-width: 6.5rem;
+  min-height: 3rem;
+  padding: 0 var(--space-16);
+  /* Seen where the colours of the device leave no fill. */
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  background: var(--color-link);
+  color: var(--color-page);
+  font: var(--font-body);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .reminder-row-done:hover {
+    background: color-mix(in srgb, var(--color-link) 85%, var(--color-text));
+  }
+}
+
+.reminder-row-done:active {
+  background: color-mix(in srgb, var(--color-link) 75%, var(--color-text));
+}
+
+/* None of the row answers a press meanwhile. A quick answer passes without a change of colour. */
+.reminder-row-acts:has([data-busy]) .reminder-row-act {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.reminder-row-failure {
+  overflow-wrap: anywhere;
+}
+
+/* Under a button, and under the time of a due row. */
+.reminder-row-acts .reminder-row-failure {
+  margin-top: var(--space-8);
+}
+
+.reminder-list-row > .reminder-row-failure {
+  padding-bottom: var(--space-12);
+}

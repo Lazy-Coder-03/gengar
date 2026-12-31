@@ -7,7 +7,7 @@ import {
   isStringOrNull,
   type Unchecked,
 } from './api.ts';
-import type { Reminder, RemindersApi, RemindersList } from './reminders-types.ts';
+import type { Reminder, ReminderDone, RemindersApi, RemindersList } from './reminders-types.ts';
 
 const REPEATS: unknown[] = ['none', 'day', 'week', 'month', 'year'] satisfies Reminder['repeat'][];
 const SEND_RESULTS: unknown[] = [
@@ -34,6 +34,13 @@ const WORDS_OF_STATE = {
 export function createRemindersApi(): RemindersApi {
   return {
     readReminders: () => ask('GET', '/api/reminders', remindersList),
+    markReminderDone: (id, dueAt) =>
+      ask('POST', `/api/reminders/${id}/done`, reminderDone, { dueAt }),
+    snoozeReminder: (id, dueAt, length) =>
+      ask('POST', `/api/reminders/${id}/snooze`, changedReminder, { dueAt, length }),
+    pauseReminder: (id) => ask('POST', `/api/reminders/${id}/pause`, changedReminder),
+    resumeReminder: (id) => ask('POST', `/api/reminders/${id}/resume`, changedReminder),
+    deleteReminder: (id) => ask('DELETE', `/api/reminders/${id}`, changedReminder),
   };
 }
 
@@ -44,6 +51,18 @@ function remindersList(text: string): RemindersList {
     throw new Error('The answer has no reminders');
   }
   return answer;
+}
+
+function changedReminder(text: string): Reminder {
+  const { reminder } = JSON.parse(text);
+  if (!isReminder(reminder)) throw new Error('The answer has no reminder');
+  return reminder;
+}
+
+function reminderDone(text: string): ReminderDone {
+  const { wasDoneAlready } = JSON.parse(text);
+  if (!isBoolean(wasDoneAlready)) throw new Error('The answer does not say what was done');
+  return { reminder: changedReminder(text), wasDoneAlready };
 }
 
 function isReminder(reminder: Unchecked<Reminder>): boolean {

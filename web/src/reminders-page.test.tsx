@@ -1,18 +1,29 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { type ComponentProps, StrictMode } from 'react';
 import { expect, test, vi } from 'vitest';
-import { bulbs, electrician, remindersList } from './reminders-api-fake.ts';
+import { bulbs, createRemindersApiFake, electrician, remindersList } from './reminders-api-fake.ts';
 import { RemindersPage } from './reminders-page.tsx';
 
 const ZONE = 'Times are Kolkata time.';
 const FAILED = 'The reminders did not load.';
+const place = {};
 const one = remindersList([electrician]).value;
 const none = remindersList([]).value;
 
 function page(props: Partial<ComponentProps<typeof RemindersPage>> = {}) {
   return (
     <StrictMode>
-      <RemindersPage isReloading={false} onRetry={() => {}} {...props} />
+      <RemindersPage
+        place={place}
+        api={createRemindersApiFake()}
+        isReloading={false}
+        onRetry={() => {}}
+        readAgain={async () => {}}
+        readAfterChange={async () => {}}
+        say={() => {}}
+        takeBack={() => {}}
+        {...props}
+      />
     </StrictMode>
   );
 }
@@ -76,7 +87,7 @@ test.each(['failed', 'login-ended'] as const)(
   (problem) => {
     render(page({ list: one, problem, isReloading: true }));
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: /again/ })).toBeNull();
     expect(screen.getByRole('listitem')).toBeDefined();
   },
 );

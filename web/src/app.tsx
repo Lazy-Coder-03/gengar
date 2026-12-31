@@ -317,7 +317,7 @@ export function App(props: AppProps) {
   const isContextSheetOpen = isSheetOpen && openSheet.kind === 'context';
   const credit = useCredit({ api, onLoginEnded: login.handleEnded });
   const lateBackup = useLateBackup(api);
-  const reminders = useReminders(remindersApi, remindersPlace !== undefined, login.handleEnded);
+  const reminders = useReminders(remindersApi, remindersPlace, login.handleEnded);
   useCreditReads(credit.read, chat);
   const contextSheetRows = useContextSheetRows(chat.figures, credit, isContextSheetOpen);
   const lastReplyChoice = useLastReplyChoice(chat);
@@ -1310,10 +1310,17 @@ export function App(props: AppProps) {
         ) : remindersPlace ? (
           <HoldsTypedText value={holdsTypedText}>
             <RemindersPage
+              place={remindersPlace}
+              api={remindersApi}
               list={reminders.list}
+              listedAt={reminders.listedAt}
               problem={reminders.problem}
               isReloading={login.isReloading}
               onRetry={reminders.retry}
+              readAgain={reminders.readAgain}
+              readAfterChange={reminders.readAfterChange}
+              say={statusLine.say}
+              takeBack={statusLine.takeBack}
             />
           </HoldsTypedText>
         ) : (

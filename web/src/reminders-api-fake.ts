@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { noConnection } from './memories-api-fake.ts';
 import type { Reminder, RemindersApi, RemindersList } from './reminders-types.ts';
 
 /** One that comes up once, unless the test says otherwise. */
@@ -39,6 +40,7 @@ export const oven = reminder('2', {
   state: 'snoozed',
   nextWords: null,
   ...DUE_TIME,
+  snoozeLengths: ['30-minutes', '2-hours', 'tomorrow-morning'],
   snoozedUntilWords: 'Thu 31 Dec 2026, 18:34',
 });
 export const plants = reminder('3', {
@@ -72,9 +74,14 @@ export function remindersList(reminders: Reminder[]): { ok: true; value: Reminde
   return { ok: true, value: { nowWords: 'Thu 31 Dec 2026, 18:04', reminders } };
 }
 
-/** The server without a reminder, until the test says what it answers. */
+/** The server without a reminder and out of reach of a press, until the test says what it answers. */
 export function createRemindersApiFake() {
   return {
     readReminders: vi.fn<RemindersApi['readReminders']>(async () => remindersList([])),
+    markReminderDone: vi.fn<RemindersApi['markReminderDone']>(async () => noConnection),
+    snoozeReminder: vi.fn<RemindersApi['snoozeReminder']>(async () => noConnection),
+    pauseReminder: vi.fn<RemindersApi['pauseReminder']>(async () => noConnection),
+    resumeReminder: vi.fn<RemindersApi['resumeReminder']>(async () => noConnection),
+    deleteReminder: vi.fn<RemindersApi['deleteReminder']>(async () => noConnection),
   };
 }

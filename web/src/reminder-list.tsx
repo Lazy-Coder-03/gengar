@@ -1,5 +1,7 @@
-import { Fragment } from 'react';
-import { MemoryText } from './memory-text.tsx';
+import { Fragment, useLayoutEffect, useRef } from 'react';
+import { ReminderRow } from './reminder-row.tsx';
+import type { ReminderAct } from './reminder-row-acts.ts';
+import type { RowPresses } from './reminder-row-presses.ts';
 import type { Reminder } from './reminders-types.ts';
 // The headings and the rows have the build of the memory list.
 import './memory-list.css';
@@ -12,17 +14,36 @@ const PARTS: { heading: string; states: Reminder['state'][] }[] = [
   { heading: 'Done or deleted in the last 7 days', states: ['done', 'deleted'] },
 ];
 
+type ReminderListProps = {
+  reminders: Reminder[];
+  openId: string | undefined; // the one open row beside those that are due
+  presses: RowPresses;
+  onToggle(id: string): void;
+  onPress(reminder: Reminder, act: ReminderAct): void;
+};
+
 /** Each part with the reminders in the order that they are given in. */
-export function ReminderList({ reminders }: { reminders: Reminder[] }) {
-  return PARTS.map(({ heading, states }) => {
-    const rows = reminders.filter(({ state }) => states.includes(state));
+export function ReminderList({ reminders, openId, presses, ...props }: ReminderListProps) {
+  const parts = PARTS.map(({ heading, states }) => ({
+    heading,
+    rows: reminders.filter(({ state }) => states.includes(state)),
+  }));
+  const focusHandlers = useFocusInPlace(parts.flatMap(({ rows }) => rows.map(({ id }) => id)));
+  return parts.map(({ heading, rows }) => {
     if (rows.length === 0) return null;
     return (
       <Fragment key={heading}>
         <h2 className="memory-list-heading">{heading}</h2>
-        <ul className="memory-list-rows">
+        <ul className="memory-list-rows" {...focusHandlers}>
           {rows.map((reminder) => (
-            <Row key={reminder.id} reminder={reminder} />
+            <ReminderRow
+              key={reminder.id}
+              reminder={reminder}
+              isOpen={reminder.id === openId}
+              press={presses[reminder.id]}
+              onToggle={() => props.onToggle(reminder.id)}
+              onPress={(act) => props.onPress(reminder, act)}
+            />
           ))}
         </ul>
       </Fragment>
@@ -30,40 +51,47 @@ export function ReminderList({ reminders }: { reminders: Reminder[] }) {
   });
 }
 
-function Row({ reminder }: { reminder: Reminder }) {
-  // One that comes once has no repeat.
-  const lines = linesUnderWords(reminder).filter((line) => line !== null);
-  return (
-    <li className="reminder-list-row">
-      <MemoryText text={reminder.words} />
-      {lines.map((line) => (
-        <p key={line} className="reminder-list-line">
-          {withWholeDays(line)}
-        </p>
-      ))}
-    </li>
-  );
+export function rowOf(id: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-reminder-id="${id}"]`);
 }
 
-function linesUnderWords(reminder: Reminder): (string | null)[] {
-  const { state, dueWords, nextWords, repeatWords, snoozedUntilWords, goneOnWords } = reminder;
-  switch (state) {
-    case 'due':
-      return [dueWords];
-    case 'snoozed':
-      return [`Snoozed until ${snoozedUntilWords}`];
-    case 'coming':
-      return [nextWords, repeatWords];
-    case 'paused':
-      return [repeatWords];
-    case 'done':
-      return ['Done', `Gone on ${goneOnWords}`];
-    case 'deleted':
-      return ['Deleted', `Gone on ${goneOnWords}`];
+/**
+ * A row that goes to another part takes the focus with it. The row that then stands in its place gets
+ * it: the next one, or else the one before. Where only a button of a row goes, the focus stays in the
+ * row. `ids` are the rows from top to bottom.
+ */
+function useFocusInPlace(ids: string[]) {
+  const drawnIdsRef = useRef(ids);
+  const focusedRef = useRef<{ row: HTMLElement; id: string; showedRing: boolean }>(undefined);
+
+  useLayoutEffect(() => {
+    const before = drawnIdsRef.current;
+    drawnIdsRef.current = ids;
+    const focused = focusedRef.current;
+    // A removed control leaves the focus on the body.
+    if (!focused || document.activeElement !== document.body) return;
+    focusedRef.current = undefined;
+    const place = before.indexOf(focused.id);
+    const nearest = [...before.slice(place + 1), ...before.slice(0, place).reverse(), focused.id];
+    // React keeps the element of a row only within its part.
+    const successor = focused.row.isConnected ? focused.id : nearest.find((id) => ids.includes(id));
+    if (successor === undefined) return;
+    const button = rowOf(successor)?.querySelector('button');
+    button?.focus({ focusVisible: focused.showedRing });
+  });
+
+  function noteFocus({ target }: { target: Element }) {
+    const row = target.closest<HTMLElement>('[data-reminder-id]');
+    const id = row?.dataset.reminderId;
+    if (!row || id === undefined) return;
+    focusedRef.current = { row, id, showedRing: target.matches(':focus-visible') };
   }
-}
 
-/** No line ends between the number of a day and its month. */
-function withWholeDays(line: string): string {
-  return line.replace(/(\d) (?=[A-Z])/g, '$1\u00a0');
+  // React calls it for no control that it removes, so here the owner has left the control. One in a
+  // window that loses the focus stays the active one.
+  function forgetFocus({ target }: { target: Element }) {
+    if (document.activeElement !== target) focusedRef.current = undefined;
+  }
+
+  return { onFocus: noteFocus, onBlur: forgetFocus };
 }
