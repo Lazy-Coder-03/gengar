@@ -53,7 +53,7 @@ type Stored = {
 };
 
 /** Ends the transaction, so that nothing written before the refusal stays. */
-class RefusedError extends Error {
+export class RefusedError extends Error {
   readonly refusal: Refusal;
 
   constructor(refusal: Refusal) {
@@ -62,34 +62,39 @@ class RefusedError extends Error {
   }
 }
 
-export function createMemorySaving(dependencies: {
-  pool: Pool;
-  check: NewMemoryCheck;
-  embedder: Embedder;
-  replaceInside: ReplaceInside;
-}): Pick<Memories, 'save'> {
-  const { pool, check, embedder, replaceInside } = dependencies;
+type CheckedMemory = Exclude<Awaited<ReturnType<NewMemoryCheck>>, Refusal>;
 
+/** What the record of a save names besides its reply. */
+type AskedBy = {
+  callId: string | undefined;
+  /** The point of a meeting's list that becomes the memory. */
+  pointId?: string;
+};
+
+/** Saves a memory that was checked, in the transaction of the caller. Throws `RefusedError`. */
+export type SaveInside = (
+  client: PoolClient,
+  input: Omit<NewMemory, 'quote'>,
+  checked: CheckedMemory,
+  origin: Origin,
+  now: Date,
+  askedBy: AskedBy,
+) => Promise<Saved>;
+
+export function createSaveInside(replaceInside: ReplaceInside): SaveInside {
   /**
    * Locks rows in the order in which the delete of a chat does, so that the two cannot deadlock: the
-   * check locks the messages and the chat, the memories come after them by ascending id, then the
-   * lock on forgetting the source, and the record of the save is written last.
+   * check has locked the messages and the chat, the memories come after them by ascending id, then
+   * the lock on forgetting the source, and the record of the save is written last.
    */
-  async function saveInside(
-    client: PoolClient,
-    input: NewMemory,
-    origin: Origin,
-    now: Date,
-    callId: string | undefined,
-  ): Promise<Saved> {
-    const checked = await check(client, input, origin);
-    if ('refused' in checked) throw new RefusedError(checked);
+  const saveInside: SaveInside = async (client, input, checked, origin, now, askedBy) => {
     const stored = whatIsStored(input, checked);
     refuseUnusable(stored);
 
     // An equal save at the same moment waits here, and then finds this memory.
     await lockText(client, stored.text);
-    const locked = await lockMemories(client, stored);
+    const { text, links, replaces } = stored;
+    const locked = await lockMemories(client, { texts: [text], links, replaces });
     if (await isForgotten(client, stored.sourceMessageId)) {
       throw new RefusedError(FORGOTTEN_MESSAGE);
     }
@@ -105,7 +110,7 @@ export function createMemorySaving(dependencies: {
       const memory = await readMemory(client, known.id);
       const saved = { memory, isRepeat: true, leftOut: leftOutOfRepeat(stored, memory) };
       const step = { eventId, replaced, pinSuggestedBefore: known.pinSuggestedAt };
-      await addRecord(client, saved, step, origin, now, callId);
+      await addRecord(client, saved, step, origin, now, askedBy);
       return saved;
     }
 
@@ -124,9 +129,9 @@ export function createMemorySaving(dependencies: {
     const memory = await readMemory(client, id);
     const saved = { memory, isRepeat: false, leftOut: stored.leftOut };
     const step = { eventId, replaced, pinSuggestedBefore: null };
-    await addRecord(client, saved, step, origin, now, callId);
+    await addRecord(client, saved, step, origin, now, askedBy);
     return saved;
-  }
+  };
 
   /** What was written before a refusal goes with the transaction. */
   async function replace(client: PoolClient, id: string, replaces: string[], now: Date) {
@@ -161,13 +166,27 @@ export function createMemorySaving(dependencies: {
     return eventId;
   }
 
+  return saveInside;
+}
+
+export function createMemorySaving(dependencies: {
+  pool: Pool;
+  check: NewMemoryCheck;
+  embedder: Embedder;
+  replaceInside: ReplaceInside;
+}): Pick<Memories, 'save'> {
+  const { pool, check, embedder, replaceInside } = dependencies;
+  const saveInside = createSaveInside(replaceInside);
+
   return {
     async save(input, origin, now, callId) {
       let saved: Saved;
       try {
-        saved = await inTransaction(pool, (client) =>
-          saveInside(client, input, origin, now, callId),
-        );
+        saved = await inTransaction(pool, async (client) => {
+          const checked = await check(client, input, origin);
+          if ('refused' in checked) throw new RefusedError(checked);
+          return saveInside(client, input, checked, origin, now, { callId });
+        });
       } catch (error) {
         if (error instanceof RefusedError) return error.refusal;
         throw error;
@@ -196,10 +215,7 @@ export async function lockText(client: PoolClient, text: string): Promise<void> 
   );
 }
 
-function whatIsStored(
-  input: NewMemory,
-  checked: Exclude<Awaited<ReturnType<NewMemoryCheck>>, Refusal>,
-): Stored {
+function whatIsStored(input: Omit<NewMemory, 'quote'>, checked: CheckedMemory): Stored {
   const isLeftOut = (member: keyof NewMemory) => checked.leftOut.includes(member);
   const subjects = withoutRepeats(checked.subjects);
   const leftOut = [...checked.leftOut];
@@ -270,27 +286,27 @@ type LockedMemory = {
 };
 
 /**
- * Locks the current memory with the same text, those that the save names and those linked to one it
+ * Locks the current memories with these texts, those that the save names and those linked to one it
  * replaces: a link that the replacement takes over also locks the memory at its other end. One
  * statement, because a row that is replaced while the save waits for it stays locked, and a second
  * statement could then ask for a lower id. Another save can link a further memory to one of those to
  * replace meanwhile, so the locks are then let go and taken anew. Once the row to replace is locked,
  * nobody can link to it. Whether those to replace are current is judged by `replaceInside`.
  */
-async function lockMemories(
+export async function lockMemories(
   client: PoolClient,
-  { text, links, replaces }: Stored,
+  { texts, links, replaces }: { texts: string[]; links: string[]; replaces: string[] },
 ): Promise<LockedMemory[]> {
   for (;;) {
     await client.query('savepoint before_memory_locks');
     const { rows: locked } = await client.query<LockedMemory>(
-      `select id, text = $1 as "isEqual", replaced_at is null as "isCurrent",
+      `select id, text = any($1::text[]) as "isEqual", replaced_at is null as "isCurrent",
          is_pinned as "isPinned", pin_suggested_at as "pinSuggestedAt" from memories
-       where (text = $1 and replaced_at is null) or id = any($2::bigint[])
+       where (text = any($1::text[]) and replaced_at is null) or id = any($2::bigint[])
          or id in (select memory_id from memory_links where linked_memory_id = any($3::bigint[]))
          or id in (select linked_memory_id from memory_links where memory_id = any($3::bigint[]))
        order by id for no key update`,
-      [text, [...links, ...replaces], replaces],
+      [texts, [...links, ...replaces], replaces],
     );
     const { rowCount: unlockedLinks } = await client.query(
       `select from memory_links
@@ -387,14 +403,14 @@ async function addRecord(
   step: { eventId: string | null; replaced: LockedMemory[]; pinSuggestedBefore: Date | null },
   { chatId, replyId }: Origin,
   now: Date,
-  callId: string | undefined,
+  { callId, pointId }: AskedBy,
 ): Promise<void> {
   const pinnedReplaced = step.replaced.filter(({ isPinned }) => isPinned);
   await client.query(
     `insert into memory_saves
        (chat_id, reply_id, call_id, memory_id, event_id, is_repeat, replaced_ids,
-        pinned_replaced_ids, pin_suggested_before, left_out, created_at)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        pinned_replaced_ids, pin_suggested_before, left_out, created_at, point_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
       chatId,
       replyId,
@@ -407,6 +423,7 @@ async function addRecord(
       step.pinSuggestedBefore,
       leftOut,
       now,
+      pointId,
     ],
   );
 }

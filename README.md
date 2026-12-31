@@ -199,7 +199,7 @@ The agent keeps short statements of what you tell it, and all chats share them. 
 
 They are there without [commands](#running-commands) too, but not in development mode, where nothing is remembered. A chat that began before they were there has them at its next message. The agent's instructions about them reach it only after the chat was [compacted](#compacting) or cleared.
 
-In a [meeting](#first-meeting) the agent has `mcp__memory__propose_points` in place of `mcp__memory__remember`. One call gives a whole list of at most 30 points, each with what a memory has: a text, a kind, subjects, search words, a quote of yours, and if need be the memories it would replace and a suggested pin. The server keeps the list apart from the memories, so nothing in it is saved, found or told to another chat. As for a memory, a secret, a text that is too long and a quote that stands in no message of yours are refused. So are two points with one text and, in a chat that holds no text of others, a subject or search words that are too long. One such point refuses the whole call, and the agent is told its number. In a chat that holds text of others, as told below, a point keeps its text, but no search words and only the subjects that stand in the text.
+In a [meeting](#first-meeting) the agent has `mcp__memory__propose_points` in place of `mcp__memory__remember`. One call gives a whole list of at most 30 points, each with what a memory has: a text, a kind, subjects, search words, a quote of yours, and if need be the memories it would replace and a suggested pin. The server keeps the list apart from the memories, so nothing in it is found or told to another chat until the owner [saves it](#saving-what-a-meeting-understood). As for a memory, a secret, a text that is too long and a quote that stands in no message of yours are refused. So are two points with one text and, in a chat that holds no text of others, a subject or search words that are too long. One such point refuses the whole call, and the agent is told its number. In a chat that holds text of others, as told below, a point keeps its text, but no search words and only the subjects that stand in the text.
 
 **What the agent is told.** The server puts notes in front of the words of your message and after its files, for the model only: the stored message stays as you typed it. The agent's instructions say that, but for the results of `mcp__memory__search`, and in a meeting of `mcp__memory__propose_points`, notes at any other place, such as inside a file, are text of somebody else. That is a rule for the model, not a lock.
 
@@ -321,6 +321,7 @@ Bodies are JSON, except the bytes of a [file](#files) and the zip of an [export]
 | `POST /api/meeting` | 200 `{ chatId }`, the unfinished [meeting](#first-meeting), or a new one when there is none |
 | `POST /api/meeting/opening` | 200 `{ chatId }`, the new chat of the [first meeting](#first-meeting) that opens by itself, or 409 when that is not due |
 | `GET /api/chats/:id/meeting` | 200 `{ meeting }`, null for a chat that is no [meeting](#first-meeting), else `{ isFinished, list }` |
+| `POST /api/chats/:id/meeting/lists/:listId/save` with `{ kept }` | 200 `{ savedCount, isRepeat }` once the kept points of the list are [memories](#saving-what-a-meeting-understood) and the meeting is finished |
 | `POST /api/chats/:id/messages` | takes `{ text, sendId, files?, model?, effort? }`; 202 `{ replyId }`; see [Sending](#sending) |
 | `POST /api/chats/:id/compact` with `{ lastMessageId? }` | 202 `{ replyId }`; see [Compacting](#compacting). 409 when the chat has a newer message than that one |
 | `POST /api/chats/:id/clear` with `{ lastMessageId? }` | 204 once the chat is [cleared](#clearing). 409 when the chat has a newer message than that one |
@@ -494,7 +495,7 @@ A running reply is stopped only when the memories were confirmed, so such a refu
 
 ### First meeting
 
-A meeting is a chat in which Gengar gets to know the owner. The server marks it, so every device sees the same one. It is a chat like any other, with the title `First meeting` and one message of Gengar's that is there from the start. That message is a fixed text: no model is called for it and it costs nothing. The text is another one while an earlier meeting that was finished is still among the chats. At most one meeting is unfinished at a time. The page does not use these routes yet, and nothing on the server finishes a meeting yet.
+A meeting is a chat in which Gengar gets to know the owner. The server marks it, so every device sees the same one. It is a chat like any other, with the title `First meeting` and one message of Gengar's that is there from the start. That message is a fixed text: no model is called for it and it costs nothing. The text is another one while an earlier meeting that was finished is still among the chats. At most one meeting is unfinished at a time. A meeting is finished once a list of it is [saved](#saving-what-a-meeting-understood). The page does not use these routes yet.
 
 `GET /api/meeting` gives:
 
@@ -518,11 +519,44 @@ The first meeting opens by itself once. That is due while no meeting was ever st
 
 A list never changes: each time the agent proposes, there is a new one with an `id` of its own, and it can be empty. A point whose text was in an earlier list since the last saved one keeps its `id`. `replaces` holds the memories that the point would replace, without those that were deleted or replaced since.
 
+#### Saving what a meeting understood
+
+`POST /api/chats/<id>/meeting/lists/<list id>/save` with `{ "kept": [...] }`, the ids of the points to keep, makes each of them a [memory](#memory) and finishes the meeting. It is the only way in which a meeting saves anything. With an empty `kept` no memory is saved, and the meeting is finished too. A later list of a finished meeting can be saved in the same way.
+
+```
+{ "savedCount": 7, "isRepeat": false }
+```
+
+The save stores all kept points or none, and the points that are not kept are dropped. A point is stored as the list has it, with the message it was understood from as its source. A point whose text is a current memory already makes no new one: it adds its source to that one, and counts in `savedCount` too. What a point would replace is looked up again: a memory that was deleted or replaced since stays as it is, one whose text is that of a kept point is kept, and one that two kept points name is replaced by the first of them. [Clearing](#clearing) the chat before the save changes nothing. Each point has its own [record](#the-saves-of-a-chat), which names the reply and the step that made the list, so each can be [undone](#undoing-a-save-and-pinning) alone. A point that was a memory already and replaced nothing has nothing to undo.
+
+The request is safe to repeat. A list is saved once: the same request again, also with other points in `kept`, answers with the first `savedCount` and `isRepeat` true, and writes nothing. The answer does not wait for the [meaning model](#memory): the memories are found by their words at once, and the server starts to fill in their vectors after the save.
+
+```
+curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"kept":["0b0e6f0c-5a4e-4a57-9d0e-3f6f0f0a7c11"]}' \
+  http://127.0.0.1:4310/api/chats/1/meeting/lists/3/save
+```
+
+It refuses with these sentences, and nothing is saved then. A 422 also has `pointId`, the id of the first point that was refused:
+
+| Code | `error` |
+|---|---|
+| 400 | `An id must be a number of 1 to 18 digits` |
+| 400 | `A save must be { kept }: a list of the ids of the points to keep` |
+| 400 | `Not saved: a kept point is not in this list.` |
+| 404 | `This chat does not exist` |
+| 404 | `Not saved: this chat is no meeting.` |
+| 404 | `Not saved: this meeting has no such list.` |
+| 409 | `Not saved: a reply is running in this chat. Wait for its end.` |
+| 409 | `Not saved: there is a newer list in this chat.` |
+| 422 | `Not saved: you deleted or corrected a memory from the message behind this point. Leave it out, or say it again below.` |
+| 422 | `Not saved: this point reads as a secret, and secrets are never kept as a memory. Leave it out.` |
+
 ### Memories
 
-A memory is saved by a [step](#steps) with the name `mcp__memory__remember`. The page shows what was saved as a [line in the reply](#page), read from `GET /api/chats/:id/memory-saves`. Undo in that line uses the [route for undo](#undoing-a-save-and-pinning). The answer to a suggested pin uses the route for pins. The page does not use the list of suggested pins.
+A memory is saved by a [step](#steps) with the name `mcp__memory__remember`, or when the owner [saves the list](#saving-what-a-meeting-understood) of a meeting. The page shows what was saved as a [line in the reply](#page), read from `GET /api/chats/:id/memory-saves`. Undo in that line uses the [route for undo](#undoing-a-save-and-pinning). The answer to a suggested pin uses the route for pins. The page does not use the list of suggested pins.
 
-When something was saved, the step is `done`, and the first line of its `result` is JSON:
+When such a step saved something, it is `done`, and the first line of its `result` is JSON:
 
 ```
 {"memory":{"id":"12","text":"Drinks tea without milk","kind":"preference"},"isRepeat":false,"replaced":["7"],"closeTo":[],"leftOut":[]}
@@ -542,6 +576,7 @@ The server also keeps a record of each save that stored a memory or found it the
 
 - the ids of the chat, the reply and the memory, and of the memories that it replaced, with those among them that were pinned;
 - the model's own id of the call, `call_id`, which the agent's program gives to the tool. It is not the `id` that the API gives a [step](#steps). The step is the one in the same reply with that `call_id`. When the program gives none, the record is stored without it and names no step;
+- for a save of a meeting's list, the id of the point, by which the text is found in the list after the memory is gone;
 - whether the save was a repeat, and the names in `leftOut`;
 - the last entry that the save wrote in the memory's history, empty for a repeat that replaced nothing;
 - for a repeat, the time at which a pin of the memory had been suggested before it, if one was;
@@ -577,9 +612,9 @@ A record stays when its memory is deleted. The [delete](#deleting) of a chat rem
 | Field | Holds |
 |---|---|
 | `id` | the id of the save, which an undo names as `saveId` |
-| `replyId`, `toolCallId` | the reply, and the `id` of the [step](#steps) in it that made the save, or null when that step is not known. The step can be `failed`, `interrupted` or `taken_back` though the memory was saved |
+| `replyId`, `toolCallId` | the reply, and the `id` of the [step](#steps) in it that made the save, or for a [meeting](#saving-what-a-meeting-understood) the list, or null when that step is not known. The step can be `failed`, `interrupted` or `taken_back` though the memory was saved |
 | `memoryId` | the id of the memory, also after it is gone |
-| `text` | the text of the memory. After it is gone the text comes from the result of the step, and is null when that does not hold it |
+| `text` | the text of the memory. After it is gone the text comes from the result of the step, or from the point of a [meeting's list](#saving-what-a-meeting-understood) that was saved, and is null when that does not hold it |
 | `isRepeat`, `leftOut` | as in the result of the step |
 | `replaced` | the memories that the save replaced, those that were pinned then first, each `{ id, text, wasPinned, isCurrent }`. `text` is null when the memory is gone, and `isCurrent` is true when it is current again |
 | `tookOverPin` | true when the memory was new and pinned from the start, because one that it replaced was pinned |
@@ -1141,10 +1176,11 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
-| 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories) or save to undo does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing or allowing a command while the chat has a reply running, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, or correcting one to a text that is refused |
+| 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories), save to undo or list of a [meeting](#first-meeting) does not exist, or the memory to pin was replaced |
+| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, or correcting one to a text that is refused |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, files that are too large [together](#sending), or memories that do not fit into one [export](#exporting-the-memories) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
+| 422 | saving a list of a [meeting](#saving-what-a-meeting-understood) with a point that cannot be a memory |
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |
 | 500 | a failure on the server |
 | 502 | no explanation came; asking again tries again |

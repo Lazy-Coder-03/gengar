@@ -1,12 +1,30 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Credit } from './credit.ts';
 import type { MeetingLists } from './meeting-lists.ts';
+import type { MeetingSaving, SavingRefusal } from './meeting-saving.ts';
 import type { Meetings } from './meetings.ts';
 import { ChatNotFoundError } from './store.ts';
 
-const idSchema = {
+const idPattern = { type: 'string', pattern: '^[0-9]{1,18}$' };
+const idSchema = { type: 'object', properties: { id: idPattern } };
+const listSchema = { type: 'object', properties: { id: idPattern, listId: idPattern } };
+
+const saveSchema = {
   type: 'object',
-  properties: { id: { type: 'string', pattern: '^[0-9]{1,18}$' } },
+  required: ['kept'],
+  additionalProperties: false,
+  properties: { kept: { type: 'array', items: { type: 'string' } } },
+};
+
+const NOT_A_SAVE = 'A save must be { kept }: a list of the ids of the points to keep';
+
+const SAVING_REFUSAL_CODES: Record<SavingRefusal['refused'], number> = {
+  no_meeting: 404,
+  no_list: 404,
+  unknown_point: 400,
+  reply_runs: 409,
+  newer_list: 409,
+  point: 422,
 };
 
 /** Errors go to the handler of the group that these routes are added to. */
@@ -15,6 +33,7 @@ export function addMeetingRoutes(
   {
     meetings,
     meetingLists,
+    meetingSaving,
     credit,
     whyAgentCannotSend,
     isDevelopmentMode,
@@ -22,6 +41,8 @@ export function addMeetingRoutes(
     meetings: Meetings;
     /** Without it no meeting has a list. */
     meetingLists?: Pick<MeetingLists, 'current'>;
+    /** Without it the route that saves a list does not exist. */
+    meetingSaving?: MeetingSaving;
     credit: Pick<Credit, 'whyUsedUp'>;
     whyAgentCannotSend: () => string | undefined;
     /** The first meeting then never opens by itself. */
@@ -62,4 +83,23 @@ export function addMeetingRoutes(
       return { meeting: { ...chat.meeting, list } };
     },
   );
+
+  if (!meetingSaving) return;
+  routes.post<{ Params: { id: string; listId: string }; Body: { kept: string[] } }>(
+    '/api/chats/:id/meeting/lists/:listId/save',
+    { schema: { params: listSchema, body: saveSchema }, errorHandler: sendSaveError },
+    async (request, reply) => {
+      const { id, listId } = request.params;
+      const saved = await meetingSaving.save(id, listId, request.body.kept, new Date());
+      if (!('refused' in saved)) return saved;
+      const { refused, sentence, pointId } = saved;
+      return reply.code(SAVING_REFUSAL_CODES[refused]).send({ error: sentence, pointId });
+    },
+  );
+}
+
+function sendSaveError(error: FastifyError, _request: FastifyRequest, reply: FastifyReply) {
+  if (error.validationContext === 'body') return reply.code(400).send({ error: NOT_A_SAVE });
+  // Goes on to the handler of the group.
+  throw error;
 }

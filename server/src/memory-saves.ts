@@ -8,7 +8,7 @@ export type MemorySave = {
   /** Null when no step of the reply is known to have made the save. */
   toolCallId: string | null;
   memoryId: string;
-  /** Null when neither the memory nor the answer of the step holds it any more. */
+  /** Null when neither the memory, the answer of the step nor the point of a list holds it. */
   text: string | null;
   isRepeat: boolean;
   leftOut: string[];
@@ -29,6 +29,8 @@ export type MemorySave = {
 type SaveRow = Omit<MemorySave, 'canUndo'> & {
   /** The first line of what the step answered, only when the memory is gone. */
   answerLine: string | null;
+  /** The text of the point that a meeting saved, only when the memory is gone. */
+  pointText: string | null;
   isLatestStep: boolean;
   canBringBackReplaced: boolean;
 };
@@ -42,6 +44,13 @@ export async function readMemorySaves(pool: Pool, chatId: string): Promise<Memor
     `select saves.id, saves.reply_id as "replyId", step.id as "toolCallId",
        saves.memory_id as "memoryId", memories.text,
        case when memories.id is null then split_part(step.result, e'\\n', 1) end as "answerLine",
+       case when memories.id is null then (
+         select point->>'text'
+         from meeting_lists as lists, jsonb_array_elements(lists.points) as point
+         where lists.reply_id = saves.reply_id and lists.call_id is not distinct from saves.call_id
+           and point->>'id' = saves.point_id
+         limit 1
+       ) end as "pointText",
        saves.is_repeat as "isRepeat", saves.left_out as "leftOut",
        (select coalesce(json_agg(json_build_object(
             'id', replaced_id::text,
@@ -83,9 +92,9 @@ export async function readMemorySaves(pool: Pool, chatId: string): Promise<Memor
      order by saves.id`,
     [chatId],
   );
-  return rows.map(({ answerLine, isLatestStep, canBringBackReplaced, ...save }) => ({
+  return rows.map(({ answerLine, pointText, isLatestStep, canBringBackReplaced, ...save }) => ({
     ...save,
-    text: save.text ?? textInAnswer(answerLine),
+    text: save.text ?? pointText ?? textInAnswer(answerLine),
     canUndo: save.state === 'current' && isLatestStep && canBringBackReplaced,
   }));
 }

@@ -46,3 +46,20 @@ export async function isForgotten(client: PoolClient, messageId: string): Promis
   );
   return rowCount === 1;
 }
+
+/**
+ * Takes the locks of `isForgotten` for many messages, for a caller that asks about each of them later.
+ * In the order of the keys, as `forgetSourcesOf` takes them, so that the two cannot deadlock.
+ */
+export async function lockAgainstForgetting(
+  client: PoolClient,
+  messageIds: string[],
+): Promise<void> {
+  await client.query(
+    `select pg_advisory_xact_lock_shared($1, key) from (
+       select distinct hashtext(concat(current_schema(), ' ', message_id)) as key
+       from unnest($2::bigint[]) as message_id order by key
+     ) as keys`,
+    [MESSAGE_LOCK, messageIds],
+  );
+}

@@ -203,6 +203,7 @@ databaseTest('the record of a save has these columns, and none for a text', asyn
     'left_out text[] not null',
     'created_at timestamp with time zone not null',
     'undone_at timestamp with time zone',
+    'point_id text',
   ]);
 
   const keys = await pool.query(
@@ -456,6 +457,7 @@ databaseTest(
             '0017_memory_saves.sql',
             '0018_forgotten_messages.sql',
             '0019_first_meeting.sql',
+            '0020_point_of_a_save.sql',
           ]);
           await insertTestMemory(owner);
         } finally {
