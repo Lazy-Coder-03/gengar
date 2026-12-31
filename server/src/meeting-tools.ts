@@ -3,8 +3,10 @@ import {
   type McpSdkServerConfigWithInstance,
 } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
+import { LIST_REFUSED } from './meeting-instructions.ts';
 import { type MeetingLists, MOST_POINTS } from './meeting-lists.ts';
 import type { MemoryNotes, MemorySearch, Origin } from './memory.ts';
+import { MOST_SUBJECTS } from './memory-save.ts';
 import {
   createSearchTool,
   errorResult,
@@ -17,10 +19,9 @@ import {
 } from './memory-tools.ts';
 import { errorKind } from './replies.ts';
 
-const NOT_STORED = 'No list was made: it could not be stored just now. Call the tool again.';
-const MOST_SUBJECTS = 5;
+const NOT_STORED = `${LIST_REFUSED}: it could not be stored just now. Call the tool again.`;
 
-export const PROPOSE_DESCRIPTION = `Shows the owner a list of what you understood, at most ${MOST_POINTS} points, each one lasting fact in one short sentence that is clear on its own. Nothing is saved by it: the owner takes out what is wrong and saves the rest with the button under the list.
+export const PROPOSE_DESCRIPTION = `Shows the owner a list of what you understood, at most ${MOST_POINTS} points, each one lasting fact in one short sentence that is clear on its own, no two with the same text. Nothing is saved by it: the owner takes out what is wrong and saves the rest with the button under the list.
 Each call makes a new list in place of the one before, so give every point that still holds, also the unchanged ones word for word. A point that you leave out is lost.
 Kinds: \`person\` is the owner or somebody the owner knows, \`project\` is work that goes on, \`preference\` is how the owner likes things, \`plan\` is something ahead, \`decision\` is what was settled.
 Leave out what matters only today, what you guess, and passwords, keys, codes and other secrets. One bad point refuses the whole call, and the answer names it by its number.
@@ -39,7 +40,7 @@ const proposeInput = z.strictObject({
       searchWords: z
         .string()
         .describe(
-          '5 to 8 other words the owner may use for it later, in English and in Hindi and Bengali written in Latin letters',
+          '5 to 8 other words the owner may use for it later, in English and in Hindi and Bengali written in Latin letters, at most 300 characters',
         ),
       quote: z
         .string()

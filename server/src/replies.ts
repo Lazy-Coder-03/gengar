@@ -1,3 +1,4 @@
+import type { Meetings } from './meetings.ts';
 import type { MemoryNotes, Origin } from './memory.ts';
 import { type ConfirmedMemories, refuseUnconfirmed } from './memory-delete.ts';
 import {
@@ -112,6 +113,7 @@ export function createReplies({
   model,
   commandGateFor,
   memoryNotes,
+  meetings,
   onReplyDone,
   now = () => new Date(),
 }: {
@@ -121,6 +123,8 @@ export function createReplies({
   commandGateFor?: (reply: { chatId: string; replyId: string }) => CommandGate;
   /** Gives what goes in front of the owner's messages. A reply goes on without it when it fails. */
   memoryNotes?: MemoryNotes;
+  /** Tells which chat is a meeting. A reply fails when that cannot be read. Without it none is. */
+  meetings?: Pick<Meetings, 'isMeeting'>;
   /** Told of each whole reply once it is saved, but not of a compaction. */
   onReplyDone?: (chatId: string) => void;
   now?: () => Date;
@@ -215,7 +219,7 @@ export function createReplies({
 
   function runStored(
     { chatId, replyId }: { chatId: string; replyId: string },
-    call: Omit<ModelCall, 'signal' | 'commandGate' | 'memoryOrigin'>,
+    call: Omit<ModelCall, 'signal' | 'commandGate' | 'memoryOrigin' | 'isMeeting'>,
     /** What the owner typed. Left out when the reply answers no message. */
     ownerText?: string,
   ) {
@@ -272,12 +276,20 @@ export function createReplies({
       },
       onFailure: () => stopRequest.abort(),
     });
-    const callWithNotes = await withNotes(call, ownerText);
-    const modelEnd = await readModel(model, callWithNotes, async (piece) => {
+    const [callWithNotes, isMeeting] = await Promise.all([
+      withNotes(call, ownerText),
+      readIsMeeting(chatId),
+    ]);
+    const wholeCall = isMeeting ? { ...callWithNotes, isMeeting } : callWithNotes;
+    const onPiece = async (piece: ModelPiece) => {
       await contentSaver.add(piece);
       // At once, because what the agent looks up after the step is in the session again.
       if (!call.isCompaction && isCompactionStep(piece)) await tellCompacted(call);
-    });
+    };
+    const modelEnd: ModelEnd =
+      isMeeting === undefined
+        ? { status: 'failed', error: NOT_STARTED }
+        : await readModel(model, wholeCall, onPiece);
     const isContentSaved = await contentSaver.finish();
     if (call.isCompaction && modelEnd.status === 'done') await tellCompacted(call);
 
@@ -297,6 +309,20 @@ export function createReplies({
     for (const listener of listeners) listener(isEndSaved ? undefined : { error: NOT_SAVED });
     if (isWhole && !call.isCompaction) onReplyDone?.(chatId);
     return isEndSaved;
+  }
+
+  /**
+   * Undefined when it cannot be read, not false: a meeting would then get the agent of the other
+   * chats, which saves without asking.
+   */
+  async function readIsMeeting(chatId: string): Promise<boolean | undefined> {
+    if (meetings === undefined) return false;
+    try {
+      return await meetings.isMeeting(chatId);
+    } catch (error) {
+      console.error(`Whether a chat is a meeting could not be read (${errorKind(error)})`);
+      return undefined;
+    }
   }
 
   /**

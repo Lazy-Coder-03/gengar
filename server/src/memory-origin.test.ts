@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { NewMemory, Origin } from './memory.ts';
-import { checkNewMemory } from './memory-origin.ts';
+import { checkNewMemory, lockSourcesAndReply } from './memory-origin.ts';
 import { applyMigrations } from './migrate.ts';
 import { createStore } from './store.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
@@ -507,4 +507,35 @@ databaseTest.each([
   await check({ text: message, subjects: [message], searchWords: message });
   // It takes well under half a second alone. A time that grows with the square takes over 4 s.
   expect(performance.now() - start).toBeLessThan(2000);
+});
+
+databaseTest('the source messages are locked by ascending id, as a chat delete does', async () => {
+  const lowerId = await send('I grow leeks behind the house');
+  const higherId = await send('I keep bees behind the house');
+  // Its row now lies behind the other one, so without an order it would be locked last.
+  await pool.query('update messages set text = text where id = $1', [lowerId]);
+  const { rows } = await client.query('select pg_backend_pid() as pid');
+  const isWaiting = async () => {
+    const waiting = await pool.query('select from pg_locks where pid = $1 and not granted', [
+      rows[0].pid,
+    ]);
+    return waiting.rowCount !== 0;
+  };
+  const lockForUpdate = 'select from messages where id = $1 for update';
+  const other = await pool.connect();
+  try {
+    await other.query('begin');
+    await other.query(lockForUpdate, [lowerId]);
+    await client.query('begin');
+    const locked = lockSourcesAndReply(client, [higherId, lowerId], origin);
+    // In the wrong order it holds the higher one by now, and Postgres ends one of the two (40P01).
+    const otherGoesOn = async () => {
+      await expect.poll(isWaiting).toBe(true);
+      await other.query(lockForUpdate, [higherId]);
+      await other.query('commit');
+    };
+    expect(await Promise.all([locked, otherGoesOn()])).toEqual([true, undefined]);
+  } finally {
+    other.release(true);
+  }
 });

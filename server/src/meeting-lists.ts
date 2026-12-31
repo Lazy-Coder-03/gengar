@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './database.ts';
+import { LIST_REFUSED } from './meeting-instructions.ts';
 import type { MemoryKind, NewMemory, Origin, Refusal } from './memory.ts';
 import {
   cleanSearchWords,
@@ -14,6 +15,7 @@ import {
   subjectsInText,
 } from './memory-origin.ts';
 import { isMemoryId, UNKNOWN_MEMORY } from './memory-save.ts';
+import { cleanMemoryText } from './memory-words.ts';
 
 export const MOST_POINTS = 30;
 
@@ -34,7 +36,14 @@ export type MeetingPoint = {
 };
 
 export type ListRefusal = {
-  refused: Refusal['refused'] | 'too_many' | 'open_list' | 'no_meeting' | 'reply_ended';
+  refused:
+    | Refusal['refused']
+    | 'too_many'
+    | 'same_text'
+    | 'too_long'
+    | 'open_list'
+    | 'no_meeting'
+    | 'reply_ended';
   /** Says why, in plain words and without any of the proposed ones. */
   sentence: string;
 };
@@ -109,12 +118,16 @@ async function proposeInside(
   if (rowCount !== 1) return refusal('no_meeting', 'this chat is no meeting.');
   // Nothing is locked while the points are compared. The text of a message never changes.
   const checked: Omit<MeetingPoint, 'id'>[] = [];
+  let firstShortenedIndex: number | undefined;
   for (const [index, point] of points.entries()) {
     const result = await checkPoint(client, point, origin.chatId);
-    if ('refused' in result) {
-      const sentence = `No list was made, because of point ${index + 1}. ${result.sentence}`;
-      return { ...result, sentence };
+    if ('refused' in result) return pointRefusal(result.refused, index, result.sentence);
+    // The page tells points apart by their text from one list to the next.
+    const twin = checked.findIndex(({ text }) => text === result.text);
+    if (twin !== -1) {
+      return pointRefusal('same_text', index, `It has the same text as point ${twin + 1}.`);
     }
+    if (isShortened(point, result)) firstShortenedIndex ??= index;
     checked.push(result);
   }
   // The messages before the chat, as a delete of the chat does, so the two cannot deadlock.
@@ -123,6 +136,14 @@ async function proposeInside(
     return refusal('reply_ended', 'the reply that asked for it has ended.');
   }
   const hasOtherText = await holdsOtherText(client, origin.chatId);
+  // Beside text of others most of these words are left out anyway.
+  if (!hasOtherText && firstShortenedIndex !== undefined) {
+    return pointRefusal(
+      'too_long',
+      firstShortenedIndex,
+      'A subject has at most 60 characters, and the search words at most 300. Shorten them.',
+    );
+  }
   const kept = hasOtherText ? checked.map(withoutHiddenWords) : checked;
 
   const { rows: before } = await client.query<{
@@ -144,7 +165,8 @@ async function proposeInside(
       'the owner still has a list that is not saved. Call again with every point that still holds, word for word.',
     );
   }
-  const unsavedPoints = before.filter(({ isSaved }) => !isSaved).flatMap((list) => list.points);
+  const sinceSave = before.slice(before.findLastIndex(({ isSaved }) => isSaved) + 1);
+  const unsavedPoints = sinceSave.flatMap((list) => list.points);
   await client.query(
     `insert into meeting_lists (chat_id, reply_id, call_id, session_id, points, created_at)
      values ($1, $2, $3, $4, $5, $6)`,
@@ -193,6 +215,18 @@ async function checkPoint(
   };
 }
 
+/** Whether a subject or the search words were too long to be kept whole. */
+function isShortened(
+  { subjects, searchWords }: NewPoint,
+  checked: Omit<MeetingPoint, 'id'>,
+): boolean {
+  const kept = [...checked.subjects, checked.searchWords];
+  return [...subjects, searchWords].some((given) => {
+    const whole = cleanMemoryText(given, { characters: Number.POSITIVE_INFINITY });
+    return typeof whole === 'string' && !kept.includes(whole);
+  });
+}
+
 /** The page shows only the text, so beside text of others nothing else may add words to it. */
 function withoutHiddenWords(point: Omit<MeetingPoint, 'id'>): Omit<MeetingPoint, 'id'> {
   return { ...point, subjects: subjectsInText(point.text, point.subjects), searchWords: '' };
@@ -201,12 +235,7 @@ function withoutHiddenWords(point: Omit<MeetingPoint, 'id'>): Omit<MeetingPoint,
 /** A point with the text of an earlier one takes over its id, so the page keeps its tick. */
 function withIds(points: Omit<MeetingPoint, 'id'>[], earlier: MeetingPoint[]): MeetingPoint[] {
   const idsByText = new Map(earlier.map(({ text, id }) => [text, id]));
-  return points.map((point) => {
-    const id = idsByText.get(point.text) ?? randomUUID();
-    // A second point with the same text gets an id of its own.
-    idsByText.delete(point.text);
-    return { id, ...point };
-  });
+  return points.map((point) => ({ id: idsByText.get(point.text) ?? randomUUID(), ...point }));
 }
 
 /** Without those that do not exist or were replaced. */
@@ -221,6 +250,15 @@ async function currentMemories(
   return rows;
 }
 
+/** Names the point by its number and repeats nothing of it. */
+function pointRefusal(
+  refused: ListRefusal['refused'],
+  index: number,
+  sentence: string,
+): ListRefusal {
+  return { refused, sentence: `${LIST_REFUSED}, because of point ${index + 1}. ${sentence}` };
+}
+
 function refusal(refused: ListRefusal['refused'], reason: string): ListRefusal {
-  return { refused, sentence: `No list was made: ${reason}` };
+  return { refused, sentence: `${LIST_REFUSED}: ${reason}` };
 }

@@ -7,6 +7,8 @@ import { buildApp } from './app.ts';
 import { type Credit, createCredit } from './credit.ts';
 import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
+import { createMeetingLists, type MeetingLists } from './meeting-lists.ts';
+import { createMeetings, type Meetings } from './meetings.ts';
 import type { Memories, Memory, Refusal } from './memory.ts';
 import type { ExportRefusal, MemoryExport } from './memory-export.ts';
 import { MATCH_LIMITS } from './memory-match-limits.ts';
@@ -82,6 +84,8 @@ function open(
   parts: {
     memories?: Memories;
     memoryReads?: MemoryReads;
+    meetings?: Meetings;
+    meetingLists?: Pick<MeetingLists, 'current'>;
     wakeMeaningModel?: () => void;
     lastBackupPath?: string;
   } = {},
@@ -3146,3 +3150,37 @@ databaseTest.each(wakes)(
     expect(log.mock.calls).toEqual(logged);
   },
 );
+
+databaseTest("a meeting's list is given when the routes have the lists", async () => {
+  const meetings = createMeetings({ pool });
+  const meetingLists = createMeetingLists({ pool });
+  const chatId = await meetings.start(new Date());
+  const text = 'Call me Robin, I grow leeks';
+  const started = await store.startReply({
+    chatId,
+    text,
+    sendId: randomUUID(),
+    model: 'sonnet',
+    effort: 'low',
+  });
+  const reply = { chatId, replyId: started.replyId, sessionId: started.newSessionId ?? '' };
+  const point = { text: 'Is called Robin', quote: text, subjects: [], searchWords: '' };
+  await meetingLists.propose(reply, 'call-1', [{ ...point, kind: 'person' }], new Date());
+
+  const parts = { meetings, meetingLists };
+  const { app } = open(createScriptedModel(), undefined, enoughCredit, parts);
+  expect((await app.inject(`/api/chats/${chatId}/meeting`)).json()).toEqual({
+    meeting: {
+      isFinished: false,
+      list: {
+        id: expect.any(String),
+        points: [{ id: expect.any(String), text: 'Is called Robin', replaces: [] }],
+      },
+    },
+  });
+
+  const without = open(createScriptedModel(), undefined, enoughCredit, { meetings }).app;
+  expect((await without.inject(`/api/chats/${chatId}/meeting`)).json()).toEqual({
+    meeting: { isFinished: false, list: null },
+  });
+});

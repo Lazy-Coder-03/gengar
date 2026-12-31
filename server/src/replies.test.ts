@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createCommandGate } from './command-gate.ts';
+import { createMeetings } from './meetings.ts';
 import type { MemoryNotes } from './memory.ts';
 import {
   type ChatMemories,
@@ -2390,4 +2391,61 @@ test('no timer is left once the memory has answered', async () => {
   model.end({ status: 'done' });
   await vi.advanceTimersByTimeAsync(0);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+databaseTest('a meeting chat: each of its calls is marked, and no other call', async () => {
+  vi.useRealTimers();
+  const { pool, drop } = await createTestSchema(url ?? '');
+  try {
+    await applyMigrations(pool);
+    const store = createStore(pool);
+    const meetings = createMeetings({ pool });
+    const chatId = await meetings.start(new Date());
+    const otherChatId = await store.createChat();
+    const model = createScriptedModel({ usage: totals });
+    const replies = createReplies({ store, model, meetings });
+    const untilDone = (replyId: string) =>
+      vi.waitFor(async () => expect((await store.readReply(replyId))?.status).toBe('done'), 5_000);
+    for (const id of [chatId, otherChatId]) {
+      await untilDone(await replies.start({ chatId: id, text: 'Robin', sendId: 'send-1' }));
+      await untilDone(await replies.compact(id));
+      await replies.clear(id);
+      await untilDone(await replies.start({ chatId: id, text: 'Leeks', sendId: 'send-2' }));
+    }
+    expect(model.calls).toHaveLength(6);
+    const [message, compaction, afterClear, ...others] = model.calls;
+    expect(message).toMatchObject({ isMeeting: true, sessionId: undefined });
+    expect(compaction).toMatchObject({ isMeeting: true, isCompaction: true });
+    expect(afterClear).toMatchObject({ isMeeting: true, sessionId: undefined });
+    for (const call of others) expect(call).not.toHaveProperty('isMeeting');
+  } finally {
+    await drop();
+  }
+});
+
+databaseTest('a meeting chat: a failed read of the mark ends the reply as failed', async () => {
+  vi.useRealTimers();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { pool, drop } = await createTestSchema(url ?? '');
+  try {
+    await applyMigrations(pool);
+    const store = createStore(pool);
+    const chatId = await createMeetings({ pool }).start(new Date());
+    const model = createScriptedModel();
+    const isMeeting = () => Promise.reject(new Error('Failing row contains (Robin)'));
+    const replies = createReplies({ store, model, meetings: { isMeeting } });
+    const replyId = await replies.start({ chatId, text: 'Robin', sendId: 'send-1' });
+    const ended = Promise.withResolvers<{ error: string } | undefined>();
+    replies.subscribe(replyId, ended.resolve);
+    expect(await ended.promise).toBeUndefined();
+    const { rows } = await pool.query(
+      "select status, error from messages where chat_id = $1 and (id = $2 or status = 'running')",
+      [chatId, replyId],
+    );
+    expect(rows).toEqual([{ status: 'failed', error: 'The reply could not be started' }]);
+    expect(model.calls).toEqual([]);
+    expect(log.mock.calls).toEqual([['Whether a chat is a meeting could not be read (Error)']]);
+  } finally {
+    await drop();
+  }
 });

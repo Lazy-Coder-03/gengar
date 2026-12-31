@@ -1,5 +1,7 @@
 import type { Pool } from 'pg';
 import { createMeaningClient, MEANING_WAIT_MILLISECONDS } from './meaning-client.ts';
+import { MEETING_INSTRUCTIONS, MEETING_TOOL_NAMES } from './meeting-instructions.ts';
+import { createMeetingLists } from './meeting-lists.ts';
 import type { Origin } from './memory.ts';
 import { MEMORY_TOOL_NAMES } from './memory.ts';
 import { createMemories } from './memory-changes.ts';
@@ -10,6 +12,7 @@ import { createOwnerChanges } from './memory-owner.ts';
 import { createMemoryReads } from './memory-reads.ts';
 import { createMemorySearch } from './memory-search.ts';
 import { embedMissing } from './memory-vectors.ts';
+import type { MemorySettings } from './model.ts';
 import { errorKind } from './replies.ts';
 
 // Every chat's cache starts with this, so it is the same for all of them and names no memory.
@@ -57,13 +60,21 @@ export function createMemoryParts(pool: Pool, socketPath?: string) {
     },
 
     /** What the agent gets. Imported here, so development mode never loads the Agent SDK. */
-    async loadAgentTools() {
+    async loadAgentTools(): Promise<MemorySettings> {
       const { createMemoryTools } = await import('./memory-tools.ts');
+      const { createMeetingTools } = await import('./meeting-tools.ts');
+      const lists = createMeetingLists({ pool });
       return {
         server: (origin: Origin) =>
           createMemoryTools({ memories, search, notes, origin, now: () => new Date() }),
         toolNames: MEMORY_TOOL_NAMES,
         instructions: MEMORY_INSTRUCTIONS,
+        meeting: {
+          server: (origin: Origin) =>
+            createMeetingTools({ lists, search, notes, origin, now: () => new Date() }),
+          toolNames: MEETING_TOOL_NAMES,
+          instructions: MEETING_INSTRUCTIONS,
+        },
       };
     },
   };

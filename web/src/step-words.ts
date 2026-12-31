@@ -363,6 +363,7 @@ const SHOWN_MEMBERS: Partial<Record<StepKind, { label: string; member: string }>
 const NOT_STORED_SENTENCES = new Map([
   ['too_large', 'The input was too large to keep.'],
   ['too_deeply_nested', 'The input was too deeply nested to keep.'],
+  ['points', 'The points are not kept with this step, because one of them could hold a secret.'],
 ]);
 
 export function shownInput(name: string, input: unknown): ShownInput {
@@ -386,7 +387,7 @@ function asJson(input: unknown): string {
   return indented.length > LONGEST_INDENTED ? JSON.stringify(input) : indented;
 }
 
-// The server stores this one member in place of an input over its limits.
+// The server stores this one member in place of an input that it does not keep.
 function notStoredSentence(input: unknown): string | undefined {
   const reason = textMember(input, 'notStored');
   if (reason === undefined || Object.keys(input as object).length !== 1) return undefined;
