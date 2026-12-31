@@ -761,7 +761,7 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     const { named, text } = correction;
     const showedRing = document.activeElement?.matches(':focus-visible') === true;
     const { keptTexts, lostCorrections } = visits;
-    const outcome = await correctOnce(props.api, correction, shown.history, lostCorrections);
+    const outcome = await correctOnce(props.api, correction, lostCorrections);
     const isLeft = !regionRef.current;
     // The page can have named a version that has taken the place of the one at its address.
     const ids = memoryId === undefined ? [named.id] : [named.id, memoryId];

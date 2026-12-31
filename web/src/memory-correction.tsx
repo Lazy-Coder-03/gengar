@@ -9,8 +9,8 @@ import {
   useState,
 } from 'react';
 import { AlertMark } from './alert-mark.tsx';
-import { isMemoryGone, newerMemoryIn, refusedTextIn } from './memories-api.ts';
-import type { HistoryEntry, MemoriesApi, NewerMemory, OneMemory } from './memories-types.ts';
+import { isMemoryGone, newerMemoryIn, readNewest, refusedTextIn } from './memories-api.ts';
+import type { MemoriesApi, NewerMemory, OneMemory } from './memories-types.ts';
 import { MemoryText } from './memory-text.tsx';
 import { isPressTooSoonAfter } from './press-pause.ts';
 import { useTakesLong } from './remembered-line.tsx';
@@ -52,7 +52,8 @@ export function takeKeptText(texts: KeptTexts, shown: OneMemory): KeptText | und
       break;
     }
   }
-  if (texts.get(placeId)?.text.trim() === shown.text) texts.delete(placeId);
+  const kept = texts.get(placeId);
+  if (kept && isSameText(kept.text, shown.text)) texts.delete(placeId);
   return texts.get(placeId);
 }
 
@@ -71,13 +72,12 @@ export type CorrectionProblem =
 export type CorrectionOutcome = { kind: 'corrected'; newId: string } | CorrectionProblem;
 
 /**
- * Sends one correction, and after a lost answer one read. `lost` holds the corrections of this tab
- * whose answer was lost, and gets this one when its answer is too.
+ * Sends one correction, and looks at the memory after a lost answer. `lost` holds the corrections of
+ * this tab whose answer was lost, and gets this one when its answer is too.
  */
 export async function correctOnce(
   api: MemoriesApi,
   correction: Correction,
-  seenHistory: HistoryEntry[],
   lost: Set<Correction>,
 ): Promise<CorrectionOutcome> {
   const { named, text } = correction;
@@ -90,42 +90,46 @@ export async function correctOnce(
   const sentence = refusedTextIn(failure);
   if (sentence !== undefined) return { kind: 'refused', sentence };
 
-  const lostOfVersion = [...lost].filter((earlier) => earlier.named.id === named.id);
-  if (current && lostOfVersion.length === 0) return { kind: 'changed', current };
-  if (!current && !isAnswerLost(failure)) return { kind: 'failed' };
-  if (!current) lost.add(correction);
-  // An entry in the history does not tell which of two texts was stored.
-  const isTheOnlyText = lostOfVersion.every((earlier) => earlier.text === text);
-  if (current && !isTheOnlyText) return { kind: 'changed', current };
-
-  const outcome = await readAfterLost(api, named, seenHistory, isTheOnlyText);
-  return current && outcome.kind === 'failed' ? { kind: 'changed', current } : outcome;
-}
-
-/** What the version that a lost correction named has become. */
-async function readAfterLost(
-  api: MemoriesApi,
-  named: NewerMemory,
-  seenHistory: HistoryEntry[],
-  isTheOnlyText: boolean,
-): Promise<CorrectionOutcome> {
-  const read = await answerOrLost(api.readMemory(named.id));
-  if (!read.ok) {
-    if (isMemoryGone(read.failure)) return { kind: 'deleted' };
-    return { kind: read.failure.kind === 'login-ended' ? 'login-ended' : 'unknown' };
+  if (current) {
+    const wasLost = [...lost].some((earlier) => earlier.named.id === named.id);
+    return wasLost ? becameOf(correction, current) : { kind: 'changed', current };
   }
-  const { state, newerId, history } = read.value;
-  if (state === 'current') return { kind: 'failed' };
-  if (newerId === null) return { kind: 'deleted' };
-  if (!hasNewCorrection(history, seenHistory, named.text)) return { kind: 'failed' };
-  return isTheOnlyText ? { kind: 'corrected', newId: newerId } : { kind: 'unknown' };
+  if (!isAnswerLost(failure)) return { kind: 'failed' };
+  lost.add(correction);
+
+  const read = await answerOrLost(readNewest(api, named.id));
+  if (!read.ok) return { kind: read.failure.kind === 'login-ended' ? 'login-ended' : 'unknown' };
+  const newest = read.value;
+  if (!newest) return { kind: 'deleted' };
+  return newest.id === named.id ? { kind: 'failed' } : becameOf(correction, newest);
 }
 
-/** The same words can have been corrected before, so only an entry that was not there counts. */
-function hasNewCorrection(history: HistoryEntry[], seen: HistoryEntry[], oldText: string) {
-  return history
-    .filter(({ what, before }) => what === 'corrected' && before.includes(oldText))
-    .some(({ at }) => !seen.some((entry) => entry.what === 'corrected' && entry.at === at));
+/**
+ * What came of a correction whose answer was lost, by the version that has taken the place of the one
+ * it named. Another device or a chat can have changed the memory, so only the text tells.
+ */
+function becameOf(correction: Correction, newest: NewerMemory): CorrectionOutcome {
+  const { id, text, isPinned } = newest;
+  if (isSameText(text, correction.text)) return { kind: 'corrected', newId: id };
+  return { kind: 'changed', current: { id, text, isPinned } };
+}
+
+/**
+ * The server cleans a text before it keeps it, `cleanMemoryText` in `server/src/memory-words.ts`. A
+ * joiner can change a word in Hindi or Bengali, so it tells two texts apart here.
+ */
+function isSameText(one: string, other: string): boolean {
+  return cleaned(one) === cleaned(other);
+}
+
+function cleaned(text: string): string {
+  return text
+    .replace(/[\s\u0085]+/g, ' ')
+    .replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{DI}\u2800]/gu, '')
+    .replace(/ +/g, ' ')
+    .replace(/[<\uff1c\ufe64]/g, '‹')
+    .replace(/[>\uff1e\ufe65]/g, '›')
+    .trim();
 }
 
 const LOGIN_ENDED: CorrectionProblem = { kind: 'login-ended' };

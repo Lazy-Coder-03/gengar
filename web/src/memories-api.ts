@@ -19,7 +19,7 @@ import type {
   NewerMemory,
   OneMemory,
 } from './memories-types.ts';
-import type { Failure } from './types.ts';
+import type { Answer, Failure } from './types.ts';
 
 // The server's own sentences, to a read, a delete and a correction.
 const GONE_SENTENCES = [
@@ -110,6 +110,24 @@ async function exportMemories(
   if (!response.ok || !name || pieces.length === 0) return { problem: 'failed' };
   allowReloadForLogin();
   return { zip: { name, bytes: new Blob(pieces, { type: 'application/zip' }) } };
+}
+
+/** The memory, or the one that has taken its place, or nothing when that is gone. */
+export async function readNewest(
+  api: MemoriesApi,
+  id: string,
+): Promise<Answer<OneMemory | undefined>> {
+  const answer = await api.readMemory(id);
+  if (!answer.ok) return isMemoryGone(answer.failure) ? { ok: true, value: undefined } : answer;
+  const { state, newerId } = answer.value;
+  if (state === 'current') return answer;
+  if (newerId === null) return { ok: true, value: undefined };
+  const newer = await api.readMemory(newerId);
+  if (!newer.ok) return isMemoryGone(newer.failure) ? { ok: true, value: undefined } : newer;
+  if (newer.value.state === 'current') return newer;
+  // Replaced again between the two reads. The next press reads it anew.
+  const sentence = 'The newer version is an older one';
+  return { ok: false, failure: { kind: 'refused', status: 200, sentence } };
 }
 
 /** A 404 with any other sentence comes from something in front of the server and proves nothing. */

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useEffect } from 'react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { useChatAddress } from './chat-address.ts';
 import {
   allMemories,
@@ -456,29 +456,82 @@ test.each([
   expect(api.correctMemory).toHaveBeenCalledOnce();
 });
 
-test('a lost answer and a cleaned text', async () => {
-  await openField('Tea <3 cups');
-  serverHasCorrected('Tea ‹3 cups');
+// The server cleans what it stores.
+const CLEANED = 'Tea ‹3 cups› a day';
+const typedForCleaned = ['Tea <3 cups> a day', 'Tea ＜3  cups﹥ a\u200b\u00a0day'];
+
+test.each(typedForCleaned)('a lost answer and a cleaned text: %s', async (typed) => {
+  await openField(typed);
+  serverHasCorrected(CLEANED);
   api.correctMemory.mockResolvedValueOnce(noConnection);
   await press(button('Save correction'));
-  expectCorrected('Tea ‹3 cups');
+  expectCorrected(CLEANED);
 });
 
-const earlier = correctedEntry(TEXT, '2026-02-01T08:00:00.000Z');
+test.each(typedForCleaned)(
+  'a stored text that was cleaned is not kept as typed: %s',
+  async (typed) => {
+    await openField(typed);
+    api.readMemory.mockResolvedValue(noConnection);
+    api.correctMemory.mockResolvedValueOnce(noConnection);
+    await press(button('Save correction'));
+    serverHas(oneMemory('12', { placeId: '7', text: CLEANED }));
+    await lookAgain('12');
+    expect(await reopenField()).toBe(CLEANED);
+    expect(hint()).toBe(HINT);
+  },
+);
+
+describe('a text that differs by a joiner alone', () => {
+  const stored = 'नमस्ते कहता है';
+  const typed = 'नमस्\u200cते कहता है';
+
+  test('is kept as typed', async () => {
+    await openField(typed);
+    api.readMemory.mockResolvedValue(noConnection);
+    api.correctMemory.mockResolvedValueOnce(noConnection);
+    await press(button('Save correction'));
+    serverHas(oneMemory('7', { text: stored }));
+    await lookAgain();
+    expect(await reopenField()).toBe(typed);
+  });
+
+  test('is not told as saved after a lost answer', async () => {
+    await openField(typed);
+    serverHasCorrected(stored);
+    api.correctMemory.mockResolvedValueOnce(noConnection);
+    await press(button('Save correction'));
+    expect(problem()).toContain(`“${stored}”`);
+    expect(field().value).toBe(typed);
+  });
+});
+
+test.each([
+  ['another device corrected it', [correctedEntry(TEXT)]],
+  ['a chat changed it', []],
+])('a lost correction that never arrived is not told as saved when %s', async (_, history) => {
+  await openField(TYPED);
+  serverHas(
+    oneMemory('7', { text: TEXT, state: 'older', newerId: '9', history }),
+    oneMemory('9', { text: 'Drinks coffee', history }),
+  );
+  api.correctMemory.mockResolvedValueOnce(noConnection);
+  await press(button('Save correction'));
+  expect(problem()).toBe(CHANGED);
+  expect(field().value).toBe(TYPED);
+  expect(say).not.toHaveBeenCalledWith('Corrected.');
+  await saveAgain({ ok: true, value: '12' });
+  expect(api.correctMemory).toHaveBeenLastCalledWith('9', TYPED);
+});
+
 test.each([
   ['is as it was', oneMemory('7', { text: TEXT }), TRY_AGAIN],
-  [
-    'was changed in a chat after an earlier correction of the same words',
-    oneMemory('7', { text: TEXT, state: 'older', newerId: '9', history: [earlier] }),
-    TRY_AGAIN,
-  ],
   [
     'has a newer version that is gone',
     oneMemory('7', { text: TEXT, state: 'older', history: [correctedEntry(TEXT)] }),
     DELETED,
   ],
 ])('a correction whose answer was lost was not saved: the memory %s', async (_, now, words) => {
-  serverHas(oneMemory('7', { text: TEXT, history: [earlier] }));
   await openField(TYPED);
   serverHas(now);
   api.correctMemory.mockResolvedValueOnce(noConnection);
@@ -502,17 +555,32 @@ test.each([
   expect(visits.lostCorrections.size).toBe(words === DELETED ? 0 : 1);
 });
 
-test('a changed memory after a lost answer is looked at before anything is said', async () => {
+test.each([
+  ['has the typed text, which was saved', TYPED],
+  ['has another text', 'Drinks coffee'],
+])('a refusal after a lost answer tells it: the memory %s', async (_, text) => {
   await openField(TYPED);
   api.readMemory.mockResolvedValue(noConnection);
   api.correctMemory.mockResolvedValueOnce(noConnection);
   await press(button('Save correction'));
-  const newer = replacedMeanwhile({ id: '12', text: TYPED, isPinned: false });
-  await saveAgain(newer);
   expect(problem()).toBe(NOT_KNOWN);
-  serverHasCorrected();
-  await saveAgain(newer);
-  expectCorrected();
+  serverHasCorrected(text);
+  await saveAgain(replacedMeanwhile({ id: '12', text, isPinned: false }));
+  if (text === TYPED) expectCorrected();
+  else expect(problem()).toBe(CHANGED);
+});
+
+test('the second of two texts whose answers were lost is told as saved when it was', async () => {
+  await openField(TYPED);
+  api.readMemory.mockResolvedValue(noConnection);
+  api.correctMemory.mockResolvedValueOnce(noConnection);
+  await press(button('Save correction'));
+  type('Drinks water');
+  await saveAgain(noConnection);
+  expect(problem()).toBe(NOT_KNOWN);
+  serverHasCorrected('Drinks water');
+  await saveAgain(replacedMeanwhile({ id: '12', text: 'Drinks water', isPinned: false }));
+  expectCorrected('Drinks water');
 });
 
 test('another text after a lost answer is not told as saved', async () => {
@@ -524,10 +592,10 @@ test('another text after a lost answer is not told as saved', async () => {
   type('Drinks water');
   // The first correction is stored, and the answer to this one is lost as well.
   await saveAgain(noConnection);
-  expect(problem()).toBe(NOT_KNOWN);
-  await saveAgain(replacedMeanwhile({ id: '12', text: TYPED, isPinned: false }));
   expect(problem()).toContain(`It now says “${TYPED}”.`);
   expect(field().value).toBe('Drinks water');
+  await saveAgain({ ok: true, value: '13' });
+  expect(api.correctMemory).toHaveBeenLastCalledWith('12', 'Drinks water');
 });
 
 test('Cancel after an unknown outcome reads the page anew', async () => {
