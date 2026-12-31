@@ -528,7 +528,7 @@ test.each([
   await press(button('Save correction'));
   expect(problem()).toBe(words);
   // Of a memory that is gone nothing typed stays.
-  expect(visits.lostCorrections.size).toBe(words === DELETED ? 0 : 1);
+  expect(visits.lostCorrectionsOn.size).toBe(words === DELETED ? 0 : 1);
 });
 
 test.each([
@@ -572,6 +572,17 @@ test('another text after a lost answer is not told as saved', async () => {
   expect(field().value).toBe('Drinks water');
   await saveAgain({ ok: true, value: '13' });
   expect(api.correctMemory).toHaveBeenLastCalledWith('12', 'Drinks water');
+});
+
+test('nothing of the typed text stays after a lost answer and Cancel', async () => {
+  await openField(TYPED);
+  api.readMemory.mockResolvedValue(noConnection);
+  api.correctMemory.mockResolvedValueOnce(noConnection);
+  await press(button('Save correction'));
+  await settle(400);
+  await press(button('Cancel'));
+  const { lostCorrectionsOn, keptTexts } = visits;
+  expect(JSON.stringify([[...lostCorrectionsOn], [...keptTexts]])).toBe('[["7"],[]]');
 });
 
 test('Cancel after an unknown outcome reads the page anew', async () => {
