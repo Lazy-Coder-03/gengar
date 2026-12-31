@@ -207,6 +207,10 @@ async function openChat(
       await vi.waitFor(async () => {
         expect((await store.readReply(replyId))?.status).not.toBe('running');
       }, REPLY_WAIT);
+      // The memory is told of the end after it is stored, and the listeners after that.
+      await new Promise<void>((resolve) => {
+        replies.subscribe(replyId, () => resolve());
+      });
       const results = api.requests.at(-1)?.toolResults.map((result) => result.text) ?? [];
       return {
         replyId,
