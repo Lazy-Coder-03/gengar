@@ -62,6 +62,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
+    '0021_reminders.sql',
   ]);
   const tables = await tableNames();
   expect(tables).toEqual([
@@ -80,6 +81,9 @@ databaseTest('migrations apply once on an empty database', async () => {
     'memory_saves',
     'memory_sources',
     'messages',
+    'push_devices',
+    'push_settings',
+    'reminders',
     'reply_events',
     'schema_migrations',
     'session_memories',
@@ -87,7 +91,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     'tool_calls',
   ]);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(20);
+  expect(recorded).toHaveLength(21);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
@@ -121,6 +125,7 @@ databaseTest('the session columns are added to chats that already exist', async 
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
+    '0021_reminders.sql',
   ]);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
@@ -182,6 +187,7 @@ databaseTest('new columns are added to tool calls that already exist', async () 
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
+    '0021_reminders.sql',
   ]);
   const after = await pool.query('select * from tool_calls order by id');
   const added = { text_position: 0, call_id: null };
@@ -212,6 +218,7 @@ databaseTest(
       '0018_forgotten_messages.sql',
       '0019_first_meeting.sql',
       '0020_point_of_a_save.sql',
+      '0021_reminders.sql',
     ]);
     expect((await pool.query('select * from memory_events')).rows).toEqual(before.rows);
     expect((await pool.query('select * from forgotten_memory_messages')).rows).toEqual([]);
@@ -245,6 +252,7 @@ databaseTest('a command that already waits is kept, and a new one can wait for c
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
+    '0021_reminders.sql',
   ]);
   const after = await pool.query('select * from commands');
   expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, chat_had_read_code: false })));
@@ -322,6 +330,7 @@ databaseTest('each stored fact becomes a memory with its own text and date', asy
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
+    '0021_reminders.sql',
   ]);
   const memories = await pool.query(
     `select text, created_at, kind, subjects, search_words, ends_on, is_pinned, pin_suggested_at,
@@ -405,6 +414,7 @@ databaseTest('a fact that is being stored when the migration starts becomes a me
       '0018_forgotten_messages.sql',
       '0019_first_meeting.sql',
       '0020_point_of_a_save.sql',
+      '0021_reminders.sql',
     ]);
   } finally {
     writer.release(true);
@@ -444,6 +454,7 @@ databaseTest('a fault after the copy keeps the facts and leaves no memory', asyn
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
+    '0021_reminders.sql',
   ]);
   expect((await pool.query('select text from memories')).rows).toEqual([
     { text: 'Prefers tea to coffee' },
@@ -489,16 +500,14 @@ databaseTest('the table of the saves starts empty beside memories that exist', a
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
+    '0021_reminders.sql',
   ]);
   expect(await storedRows()).toEqual(before);
   expect((await pool.query('select * from memory_saves')).rows).toEqual([]);
 });
 
-databaseTest('0019 leaves every earlier row as it was', async () => {
-  const migrations = join(import.meta.dirname, '../migrations');
-  const earlier = (await readdir(migrations)).filter((name) => name < '0019');
-  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
-  await applyMigrations(pool, directory);
+/** Puts at least one row into every table that is there before 0019. */
+async function fillEveryTable(): Promise<void> {
   await pool.query(`
     insert into chats (title, session_id, archived_at) values
       ('Garden', 'session-1', null), (null, null, now()), ('First meeting', null, null);
@@ -529,12 +538,21 @@ databaseTest('0019 leaves every earlier row as it was', async () => {
         replaced_ids, pinned_replaced_ids, left_out, created_at)
       values (1, 2, 'call-1', 1, 1, false, '{2}', '{}', '{}', now());
     insert into forgotten_memory_messages values (1, now())`);
+}
+
+async function readRows(table: string): Promise<object[]> {
+  // By the whole row, because not every table has an id.
+  const { rows } = await pool.query(`select * from ${table} as stored order by stored::text`);
+  return rows;
+}
+
+databaseTest('0019 leaves every earlier row as it was', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0019');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  await fillEveryTable();
   const tables = (await tableNames()).filter((name) => name !== 'schema_migrations');
-  const readRows = async (table: string) => {
-    // By the whole row, because not every table has an id.
-    const { rows } = await pool.query(`select * from ${table} as stored order by stored::text`);
-    return rows;
-  };
   const before = new Map<string, object[]>();
   for (const table of tables) before.set(table, await readRows(table));
   for (const [table, rows] of before) expect(rows, table).not.toEqual([]);
@@ -542,6 +560,7 @@ databaseTest('0019 leaves every earlier row as it was', async () => {
   expect(await applyMigrations(pool)).toEqual([
     '0019_first_meeting.sql',
     '0020_point_of_a_save.sql',
+    '0021_reminders.sql',
   ]);
   const added = new Map<string, object>([
     ['chats', { is_first_meeting: false, meeting_finished_at: null }],
@@ -571,9 +590,147 @@ databaseTest('the saves of memories that exist stay, and name no point', async (
         (1, 1, null, 8, null, true, '{}', '{}', '{}', now(), null)`);
   const before = await pool.query('select * from memory_saves order by id');
 
-  expect(await applyMigrations(pool)).toEqual(['0020_point_of_a_save.sql']);
+  expect(await applyMigrations(pool)).toEqual(['0020_point_of_a_save.sql', '0021_reminders.sql']);
   const after = await pool.query('select * from memory_saves order by id');
   expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, point_id: null })));
+});
+
+databaseTest('0021 adds the reminders and the push tables', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0021');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  await fillEveryTable();
+  await pool.query(`
+    insert into meeting_lists (chat_id, reply_id, session_id, points, created_at)
+      values (3, 3, 'session-1', '[]', now())`);
+  const tables = (await tableNames()).filter((name) => name !== 'schema_migrations');
+  const before = new Map<string, object[]>();
+  for (const table of tables) before.set(table, await readRows(table));
+  for (const [table, rows] of before) expect(rows, table).not.toEqual([]);
+
+  expect(await applyMigrations(pool)).toEqual(['0021_reminders.sql']);
+  for (const [table, rows] of before) expect(await readRows(table), table).toEqual(rows);
+  const added = (await tableNames()).filter((name) => !before.has(name));
+  expect(added).toEqual(['push_devices', 'push_settings', 'reminders', 'schema_migrations']);
+  for (const table of ['push_devices', 'push_settings', 'reminders']) {
+    expect(await readRows(table), table).toEqual([]);
+  }
+});
+
+databaseTest('a new reminder is neither due nor late, and stands in Kolkata time', async () => {
+  await applyMigrations(pool);
+  await pool.query(`
+    insert into reminders (words, day, time_of_day, repeat, made_at)
+      values ('Call the electrician', '2027-01-01', '09:00', 'none', '2026-12-31T12:34:00Z')`);
+  const { rows } = await pool.query(
+    'select *, day::text as day, time_of_day::text as time_of_day from reminders',
+  );
+  expect(rows).toEqual([
+    {
+      id: '1',
+      words: 'Call the electrician',
+      time_zone: 'Asia/Kolkata',
+      day: '2027-01-01',
+      time_of_day: '09:00:00',
+      repeat: 'none',
+      week_days: null,
+      next_due_at: null,
+      due_at: null,
+      is_due: false,
+      is_late: false,
+      done_at: null,
+      notify_at: null,
+      send_started_at: null,
+      send_result: null,
+      paused_at: null,
+      ended_at: null,
+      create_id: null,
+      made_at: new Date('2026-12-31T12:34:00Z'),
+      made_beside_other_text: false,
+    },
+  ]);
+});
+
+databaseTest('the reminders refuse what no reminder can be', async () => {
+  await applyMigrations(pool);
+  const addReminder = (changes: Record<string, unknown>) => {
+    const reminder = {
+      words: 'Water the plants',
+      day: '2027-01-01',
+      time_of_day: '09:00',
+      repeat: 'day',
+      made_at: new Date('2026-12-31T12:34:00Z'),
+      ...changes,
+    };
+    const places = Object.keys(reminder).map((_, index) => `$${index + 1}`);
+    return pool.query(
+      `insert into reminders (${Object.keys(reminder)}) values (${places})`,
+      Object.values(reminder),
+    );
+  };
+  const createId = '00000000-0000-4000-8000-000000000001';
+  const accepted = [
+    { words: 'x' },
+    // One character that JavaScript counts as two.
+    { words: '🌱'.repeat(200) },
+    { time_of_day: '23:59' },
+    { repeat: 'month' },
+    { repeat: 'year' },
+    { repeat: 'week', week_days: [1] },
+    { repeat: 'week', week_days: [1, 2, 3, 4, 5, 6, 7] },
+    { paused_at: new Date() },
+    { create_id: createId },
+    { send_result: 'sent' },
+    { send_result: 'no_device' },
+    { send_result: 'not_delivered' },
+  ];
+  for (const changes of accepted) await addReminder(changes);
+
+  const refused = [
+    { words: '' },
+    { words: 'x'.repeat(201) },
+    { time_of_day: '09:00:30' },
+    { time_of_day: '24:00' },
+    { repeat: 'hour' },
+    { repeat: 'week' },
+    { repeat: 'week', week_days: [] },
+    { repeat: 'week', week_days: [0] },
+    { repeat: 'week', week_days: [8] },
+    { repeat: 'week', week_days: [1, null] },
+    { repeat: 'week', week_days: [1, 2, 3, 4, 5, 6, 7, 1] },
+    { repeat: 'day', week_days: [1] },
+    { repeat: 'none', paused_at: new Date() },
+    { create_id: createId },
+    { send_result: 'lost' },
+  ];
+  for (const changes of refused) {
+    await expect(addReminder(changes), JSON.stringify(changes)).rejects.toThrow('constraint');
+  }
+});
+
+databaseTest('the push settings are one row, and a device is there once', async () => {
+  await applyMigrations(pool);
+  const addSettings = () =>
+    pool.query("insert into push_settings (private_key, public_key) values ('private', 'public')");
+  await addSettings();
+  expect((await pool.query('select hide_words from push_settings')).rows).toEqual([
+    { hide_words: false },
+  ]);
+  await expect(addSettings()).rejects.toThrow('push_settings_pkey');
+  await expect(pool.query('update push_settings set is_only_row = false')).rejects.toThrow(
+    'push_settings_is_only_row_check',
+  );
+
+  const addDevice = () =>
+    pool.query(`
+      insert into push_devices (endpoint, p256dh, auth, made_at)
+        values ('https://push.example/1', 'key', 'secret', now())`);
+  await addDevice();
+  expect((await pool.query('select stopped_at from push_devices')).rows).toEqual([
+    { stopped_at: null },
+  ]);
+  await expect(addDevice()).rejects.toThrow('push_devices_endpoint_key');
 });
 
 databaseTest('a failing migration leaves nothing behind', async () => {
