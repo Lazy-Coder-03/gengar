@@ -4,6 +4,8 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- On the memory map a dot glides to its new place when its memory gets stronger or weaker, and the map moves more smoothly with many memories (#492).
+
 ## 0.5.0 (2026-12-31)
 
 - Move and zoom the memory map with your fingers, a mouse or the buttons under it. Whole map brings all of it back and lets the chosen memory go (#487).

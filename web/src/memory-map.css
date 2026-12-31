@@ -12,6 +12,8 @@
 
   position: relative;
   flex: 1 0 14rem;
+  /* So that the page around it is not laid out anew each time that a name moves. */
+  contain: strict;
   overflow: hidden;
   cursor: grab;
   touch-action: none;

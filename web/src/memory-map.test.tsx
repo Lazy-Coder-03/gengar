@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { drawMap } from './map-drawing.ts';
 import { type Point, placeOf, toScreen } from './map-layout.ts';
@@ -19,7 +19,10 @@ import { MemoryMap, type MemoryMapProps } from './memory-map.tsx';
 import { createMemoryPins } from './memory-pin.tsx';
 import type { Answer } from './types.ts';
 
-vi.mock('./map-drawing.ts', () => ({ drawMap: vi.fn() }));
+vi.mock('./map-drawing.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./map-drawing.ts')>()),
+  drawMap: vi.fn(),
+}));
 const drawn = vi.mocked(drawMap);
 
 const TEA = memoryRow('1', { topics: ['Tea', 'Books'], strength: 0.7 });
@@ -32,6 +35,8 @@ const LETTER = 7; // the width of each letter in this canvas
 let room: { width: number; height: number };
 let tellOfSize: () => void;
 let isForced: boolean;
+let colourOnPage: string;
+let isMotionReduced: boolean;
 let forcedColours: EventTarget;
 let devicePixels: EventTarget & { query?: string };
 let viewport: EventTarget & { scale: number };
@@ -54,6 +59,7 @@ beforeEach(() => {
   room = { width: VIEW.width, height: VIEW.height };
   rem = 16;
   isForced = false;
+  isMotionReduced = false;
   forcedColours = new EventTarget();
   pins = createMemoryPins({ onRead() {}, onGone() {} });
   api = createMemoriesApiFake();
@@ -83,6 +89,7 @@ beforeEach(() => {
   );
   vi.stubGlobal('matchMedia', (query: string) => {
     if (query === '(forced-colors: active)') return forcedColours;
+    if (query === '(prefers-reduced-motion: reduce)') return { matches: isMotionReduced };
     return Object.assign(devicePixels, { query });
   });
   vi.stubGlobal('getComputedStyle', () => ({
@@ -103,6 +110,13 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     setTransform,
     measureText: (text: string) => ({ width: text.length * LETTER }),
+    // As a canvas of the page gives back the colour that it makes of a name.
+    set fillStyle(name: string) {
+      colourOnPage = `seen ${name}`;
+    },
+    get fillStyle() {
+      return colourOnPage;
+    },
   } as unknown as null);
 });
 
@@ -229,18 +243,18 @@ test('a sharper screen at the same size draws anew, up to two device pixels', ()
   }
 });
 
-test('the colours are read from the tokens once, and again when forced colours change', () => {
+test('the colours are read once, and again when forced colours or their theme change', () => {
   const { rerender, unmount } = render(map([TEA]));
   expect(lastDrawing().colours).toEqual({
-    page: 'token --map-page',
-    selected: 'token --map-selected',
-    line: 'token --map-line',
-    sent: 'token --map-sent',
-    text: 'token --map-text',
-    link: 'token --map-link',
-    memoryClear: 'token --map-memory-clear',
-    memoryFading: 'token --map-memory-fading',
-    memoryFaint: 'token --map-memory-faint',
+    page: 'seen token --map-page',
+    selected: 'seen token --map-selected',
+    line: 'seen token --map-line',
+    sent: 'seen token --map-sent',
+    text: 'seen token --map-text',
+    link: 'seen token --map-link',
+    memoryClear: 'seen token --map-memory-clear',
+    memoryFading: 'seen token --map-memory-fading',
+    memoryFaint: 'seen token --map-memory-faint',
   });
   rerender(map([TEA, BOOKS]));
   resize(500, 400);
@@ -248,12 +262,27 @@ test('the colours are read from the tokens once, and again when forced colours c
 
   isForced = true;
   act(() => void forcedColours.dispatchEvent(new Event('change')));
-  expect(lastDrawing().colours.link).toBe('forced --map-link');
+  expect(lastDrawing().colours.link).toBe('seen forced --map-link');
   expect(readToken).toHaveBeenCalledTimes(18);
 
-  const stopListening = vi.spyOn(forcedColours, 'removeEventListener');
+  // A return to the window with the same theme draws nothing, and one with another theme does.
+  const count = drawn.mock.calls.length;
+  act(() => void window.dispatchEvent(new Event('focus')));
+  expect(drawn).toHaveBeenCalledTimes(count);
+  readToken.mockImplementation((name) => `other ${name}`);
+  act(() => void window.dispatchEvent(new Event('focus')));
+  expect(drawn).toHaveBeenCalledTimes(count + 1);
+  expect(lastDrawing().colours.link).toBe('seen other --map-link');
+
+  readToken.mockReset(); // Back to what it gave at first.
+  const stops = [
+    { type: 'change', stop: vi.spyOn(forcedColours, 'removeEventListener') },
+    { type: 'focus', stop: vi.spyOn(window, 'removeEventListener') },
+  ];
   unmount();
-  expect(stopListening).toHaveBeenCalledExactlyOnceWith('change', expect.any(Function));
+  for (const { type, stop } of stops) {
+    expect(stop).toHaveBeenCalledWith(type, expect.any(Function));
+  }
   expect(disconnect).toHaveBeenCalledOnce();
 });
 
@@ -292,7 +321,7 @@ describe('the map is drawn', () => {
     render(map([TEA, BOOKS]));
     await act(() => pins.press(api, BOOKS, true));
     expect(lastDrawing().dots.map(({ isPinned }) => isPinned)).toEqual([false, true]);
-    // The strength without the pin is not known before the next read, so the dot stays where it is.
+    // The strength without the pin is not known before the next read, so the one of the list counts.
     await act(() => pins.press(api, { ...BOOKS, isPinned: true }, false));
     expect(lastDrawing().dots[1]).toMatchObject({ isPinned: false, strength: BOOKS.strength });
   });
@@ -343,12 +372,18 @@ function tap(point: Finger, on?: Element) {
   if (on) fireEvent.click(on, { detail: 1 });
 }
 
-function nextFrame() {
+function nextFrame(now = 0) {
   const due = [...frames.values()];
   frames.clear();
   act(() => {
-    for (const draw of due) draw(0);
+    for (const draw of due) draw(now);
   });
+}
+
+/** Until nothing asks for a frame any more. */
+function endGlide() {
+  for (const now of [10_000, 20_000]) nextFrame(now);
+  expect(frames.size).toBe(0);
 }
 
 /** Past the limit of a tap, unless it is shorter, and lifted there. */
@@ -827,6 +862,7 @@ describe('Next brings a dot into view', () => {
     rerender(
       map([{ ...(APART[0] as MemoryRow), isPinned: true, strength: 1 }, APART[1]] as MemoryRow[]),
     );
+    endGlide();
     expect(dotOf('1')).not.toMatchObject({ x: before.x, y: before.y });
     fireEvent.click(button('Next'));
     expect(lastDrawing().chosenId).toBe('1');
@@ -1227,6 +1263,215 @@ describe('data waits for the finger', () => {
     touch('Up', gone);
     expect(line('memory')).toBe('Waters bed 2 on dry days');
     expect(say).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a dot whose strength changed glides', () => {
+  const STRONGER = { ...(APART[0] as MemoryRow), strength: 0.9 };
+  const [, SECOND, THIRD_ROW] = APART as [MemoryRow, MemoryRow, MemoryRow];
+
+  /** The places before and after, and the map in the middle of the glide between them. */
+  function glideHalfway() {
+    const shown = render(map(APART));
+    const start = dotOf('1');
+    drawn.mockClear();
+    shown.rerender(map([STRONGER, SECOND, THIRD_ROW]));
+    // The first frame starts the clock, and draws nothing again.
+    nextFrame(1000);
+    expect(drawn).toHaveBeenCalledOnce();
+    expect(dotOf('1')).toMatchObject({ x: start.x, y: start.y });
+    nextFrame(1060);
+    expect(drawn).toHaveBeenCalledTimes(2);
+    return { ...shown, start, halfway: dotOf('1') };
+  }
+
+  function distance(one: Point, other: Point) {
+    return Math.hypot(one.x - other.x, one.y - other.y);
+  }
+
+  test('once a frame until it is there, while the others stand still, and then nothing is drawn', () => {
+    const { start, halfway } = glideHalfway();
+    const others = ['2', '3'].map(dotOf);
+    for (const now of [1100, 1200, 1280]) nextFrame(now);
+    expect(drawn).toHaveBeenCalledTimes(5);
+    expect(frames.size).toBe(0);
+    const end = dotOf('1');
+    expect(end.look).toBeUndefined();
+    expect(distance(start, halfway) + distance(halfway, end)).toBeCloseTo(distance(start, end));
+    expect(distance(halfway, end)).toBeGreaterThan(5);
+    expect(['2', '3'].map(dotOf)).toEqual(others);
+  });
+
+  test('but not as the map opens, nor for a new or a deleted memory, whatever that moves', () => {
+    const { rerender } = render(map([]));
+    rerender(map(APART));
+    rerender(map([...APART, ...CROWD]));
+    rerender(map([SECOND, THIRD_ROW]));
+    expect(lastDrawing().dots).toHaveLength(2);
+    expect(frames.size).toBe(0);
+    expect(drawn).toHaveBeenCalledTimes(4);
+  });
+
+  test('not under reduced motion, also when that is turned on on the way', () => {
+    glideHalfway();
+    isMotionReduced = true;
+    nextFrame(1070);
+    expect(frames.size).toBe(0);
+    expect(dotOf('1').look).toBeUndefined();
+    cleanup();
+    const { rerender } = render(map(APART));
+    rerender(map([STRONGER, SECOND, THIRD_ROW]));
+    expect(frames.size).toBe(0);
+    expect(dotOf('1').look).toBeUndefined();
+  });
+
+  test('a press during a glide', () => {
+    const { start, halfway } = glideHalfway();
+    // It stands still under the finger, and the frame that is due moves it no further.
+    touch('Down', halfway);
+    nextFrame(1100);
+    nextFrame(1120);
+    expect(frames.size).toBe(0);
+    expect(drawn).toHaveBeenCalledTimes(2);
+    expect(dotOf('1')).toEqual(halfway);
+    touch('Up', halfway);
+    expect(lastDrawing().chosenId).toBe('1');
+    // Then it goes on from there, however long the finger was down.
+    nextFrame(9000);
+    expect(dotOf('1')).toMatchObject({ x: halfway.x, y: halfway.y });
+    nextFrame(9030);
+    nextFrame(9060);
+    expect(distance(dotOf('1'), start)).toBeGreaterThan(distance(halfway, start));
+    expect(dotOf('1').look).toBeDefined();
+    endGlide();
+  });
+
+  test('a second change during a glide', () => {
+    const { rerender, start, halfway } = glideHalfway();
+    rerender(map(APART));
+    expect(dotOf('1')).toMatchObject({ x: halfway.x, y: halfway.y });
+    expect(dotOf('1').look).toEqual(halfway.look);
+    nextFrame(1070);
+    expect(dotOf('1')).toMatchObject({ x: halfway.x, y: halfway.y });
+    nextFrame(1100);
+    expect(distance(dotOf('1'), start)).toBeLessThan(distance(halfway, start));
+    nextFrame(1350);
+    expect(dotOf('1')).toEqual(start);
+    expect(frames.size).toBe(0);
+  });
+
+  test('with the answer to its pin, before the read after it, and back once that is removed', async () => {
+    const [faint] = APART as [MemoryRow];
+    render(map([{ ...faint, isPinned: true, strength: 1 }, SECOND, THIRD_ROW]));
+    const pinnedPlace = dotOf('1');
+    cleanup();
+    render(map(APART));
+    const start = dotOf('1');
+    // The reads do not come.
+    api.readMemory.mockReturnValue(new Promise(() => {}));
+    const press = (isPinned: boolean) =>
+      act(async () => void pins.press(api, { ...faint, isPinned: !isPinned }, isPinned));
+    await press(true);
+    expect(dotOf('1')).toMatchObject({ x: start.x, y: start.y });
+    endGlide();
+    expect(dotOf('1')).toEqual(pinnedPlace);
+    await press(false);
+    endGlide();
+    expect(dotOf('1')).toEqual(start);
+  });
+
+  test('of a removed pin stays until the next read tells its strength, where the list has it pinned', async () => {
+    const [faint] = APART as [MemoryRow];
+    const pinned = { ...faint, isPinned: true, strength: 1 };
+    const { rerender } = render(map([pinned, SECOND, THIRD_ROW]));
+    const start = dotOf('1');
+    api.readMemory.mockReturnValue(new Promise(() => {}));
+    await act(async () => void pins.press(api, pinned, false));
+    endGlide();
+    expect(dotOf('1')).toMatchObject({ x: start.x, y: start.y, isPinned: false });
+    rerender(map(APART));
+    endGlide();
+    const end = dotOf('1');
+    cleanup();
+    render(map(APART));
+    expect(end).toEqual(dotOf('1'));
+  });
+
+  test('a change long after a glide glides as well', () => {
+    const { rerender, halfway } = glideHalfway();
+    endGlide();
+    rerender(map(APART));
+    nextFrame(90_000);
+    nextFrame(90_016);
+    expect(dotOf('1').look?.step).toBeGreaterThan(halfway.look?.step ?? 3);
+    endGlide();
+  });
+
+  test('a memory that is deleted on the way goes at once, and the glide with it', () => {
+    const { rerender } = glideHalfway();
+    rerender(map([SECOND, THIRD_ROW]));
+    expect(lastDrawing().dots.map(({ id }) => id)).toEqual(['2', '3']);
+    endGlide();
+  });
+
+  test('no frame after leaving', () => {
+    const { unmount } = glideHalfway();
+    expect(frames.size).toBe(1);
+    unmount();
+    expect(frames.size).toBe(0);
+  });
+
+  test('together with a wheel, in one drawing for each frame', () => {
+    const { halfway } = glideHalfway();
+    drawn.mockClear();
+    turnWheel({ x: 100, y: 100 }, -100);
+    expect(frames.size).toBe(1);
+    nextFrame(1100);
+    expect(drawn).toHaveBeenCalledOnce();
+    expect(lastDrawing().view.zoom).toBeGreaterThan(1.4);
+    expect(dotOf('1').look?.step).toBeGreaterThan(halfway.look?.step ?? 3);
+    nextFrame(1280);
+    expect(lastDrawing().view.zoom).toBeGreaterThan(1.4);
+    expect(drawn).toHaveBeenCalledTimes(2);
+    expect(frames.size).toBe(0);
+  });
+
+  test('a finger moves the map while the dots wait for it', () => {
+    const { halfway } = glideHalfway();
+    touch('Down', { x: 100, y: 390 });
+    touch('Move', { x: 130, y: 390 });
+    nextFrame(1100);
+    expect(dotOf('1').x).toBeCloseTo(halfway.x + 30);
+    expect(dotOf('1').y).toBeCloseTo(halfway.y);
+    expect(frames.size).toBe(0);
+    touch('Up', { x: 130, y: 390 });
+    endGlide();
+    expect(dotOf('1').look).toBeUndefined();
+    expectView(movedBy(VIEW, 30, 0));
+  });
+
+  test('beside a press on a button, which is drawn at once and alone in its frame', () => {
+    const { halfway } = glideHalfway();
+    drawn.mockClear();
+    fireEvent.click(button('Zoom in'));
+    expect(drawn).toHaveBeenCalledOnce();
+    expect(dotOf('1').x - 150).toBeCloseTo((halfway.x - 150) * 2);
+    nextFrame(1100);
+    expect(drawn).toHaveBeenCalledOnce();
+    nextFrame(1116);
+    expect(drawn).toHaveBeenCalledTimes(2);
+    endGlide();
+    expect(lastDrawing().view.zoom).toBe(2);
+  });
+
+  test('to its place in the new size, when that changes on the way', () => {
+    glideHalfway();
+    resize(700, 300);
+    endGlide();
+    const end = dotOf('1');
+    cleanup();
+    render(map([STRONGER, SECOND, THIRD_ROW]));
+    expect(end).toEqual(dotOf('1'));
   });
 });
 

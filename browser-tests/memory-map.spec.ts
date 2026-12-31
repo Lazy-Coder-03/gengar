@@ -228,6 +228,28 @@ test('with forced colours a chosen name is whole, and Next alone looks pressable
   expect(await tea.locator('.memory-text').evaluate(isWhole)).toBe(true);
 });
 
+test('with dark forced colours a dot is as light as the text of the theme', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active', colorScheme: 'dark' });
+  const [memory] = memoryRows(3).slice(2);
+  if (!memory) throw new Error('No memory');
+  await page.route('**/api/memories', (route) =>
+    route.fulfill({ json: { memories: [memory], count: 1 } }),
+  );
+  await page.goto('/memories/map');
+  await expect(page.locator('.memory-map-name').first()).toBeVisible();
+  await stillPage(page);
+  const box = await page.locator('.memory-map').boundingBox();
+  if (!box) throw new Error('No map');
+  const view = { width: box.width, height: box.height, zoom: 1, middle: { x: 0, y: 0 } };
+  const { direction = 0 } = topicDirections([memory]).get(topicOf(memory)) ?? {};
+  const dot = toScreen(placeOf(memory, direction, 1), view);
+  const colour = await page.locator('canvas').evaluate((canvas, { x, y }) => {
+    const context = (canvas as HTMLCanvasElement).getContext('2d');
+    return Array.from(context?.getImageData(Math.round(x), Math.round(y), 1, 1).data ?? []);
+  }, dot);
+  expect(colour).toEqual([255, 255, 255, 255]);
+});
+
 test('among 500 memories each one can be chosen, and a tap opens none', async ({ page }) => {
   test.skip(test.info().project.name !== 'phone', 'The map of a phone');
   test.setTimeout(90_000);
