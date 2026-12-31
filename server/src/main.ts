@@ -13,6 +13,7 @@ import {
   lastBackupPathFrom,
   meaningSocketFrom,
   portFrom,
+  pushModeFrom,
   replyPauseMillisecondsFrom,
   replyStepsFrom,
 } from './config.ts';
@@ -34,6 +35,8 @@ import {
   SCRIPTED_USAGE,
 } from './model.ts';
 import { addPage } from './page.ts';
+import { createPushDevices } from './push-devices.ts';
+import { createPushKey } from './push-key.ts';
 import { createReminderSchedule } from './reminder-schedule.ts';
 import { createReminders } from './reminders.ts';
 import { createReplies } from './replies.ts';
@@ -127,6 +130,7 @@ const pauseMilliseconds = replyPauseMillisecondsFrom(
   process.env.GENGAR_DEV_REPLY_PAUSE_MILLISECONDS,
   login.mode,
 );
+const pushMode = pushModeFrom(process.env.GENGAR_DEV_PUSH_SERVICE, login.mode);
 const meaningSocket = meaningSocketFrom(process.env.GENGAR_MEANING_SOCKET);
 const lastBackupPath = lastBackupPathFrom(process.env.GENGAR_LAST_BACKUP_FILE);
 
@@ -157,6 +161,7 @@ const agent: Agent =
 const store = createStore(pool);
 const meetings = createMeetings({ pool });
 const reminders = createReminders({ pool, now: () => new Date() });
+const pushDevices = createPushDevices({ pool, mode: pushMode, now: () => new Date() });
 const reminderSchedule = createReminderSchedule({ pool, now: () => new Date() });
 const app = buildApp(login);
 const credit = createCredit(store, creditSettingsFrom(process.env));
@@ -187,6 +192,7 @@ addChatRoutes(app, {
   meetingLists: createMeetingLists({ pool }),
   meetingSaving: createMeetingSaving({ pool, fillMissingVectors: memory.fillMissingVectors }),
   reminders,
+  pushDevices,
   isDevelopmentMode: agentSettings === undefined,
   wakeMeaningModel: memory.wakeMeaningModel,
   lastBackupPath,
@@ -198,6 +204,8 @@ addPage(app, join(import.meta.dirname, '../../web/dist'));
 const migrationPool = createDatabasePool(databaseUrl, { queryMilliseconds: 0 });
 await applyMigrations(migrationPool);
 await migrationPool.end();
+// Makes the pair on the first start, since a browser asks for its public key to become a device.
+await createPushKey({ pool }).read();
 // No reply survives a restart, so one still marked running was cut off.
 await store.markRunningRepliesInterrupted();
 // No agent of an earlier run is left either, so none writes a deleted chat's file again.

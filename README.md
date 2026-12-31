@@ -30,6 +30,16 @@ export TEST_DATABASE_URL=postgres://gengar@127.0.0.1:55432/gengar_test
 
 To see chats with saved [memories](#memories) without a model, start the server once on that database, which applies the migrations, and then run `node scripts/make-memory-chats.ts`. It takes the database from `GENGAR_DATABASE_URL` and makes two chats with invented texts through the server's own save and undo: one with 200 memories, and one with a new memory, one in place of another, one with a suggested pin and one that is undone. It prints the ids of the two chats and no text. Each run adds two more chats, which share no memory with others. It refuses an address with a socket, such as `?host=/var/run/postgresql`, because the live service has one.
 
+In development mode no real push service is ever called. A stand-in for one lies in `server/src/stand-in-push-service.ts`: it listens on a free port of this machine and answers 201 to every request. This starts one and prints its address:
+
+```
+node --input-type=module --eval "
+  import { createStandInPushService } from './server/src/stand-in-push-service.ts';
+  console.log((await createStandInPushService()).url);"
+```
+
+`GENGAR_DEV_PUSH_SERVICE` gives that address to the server, such as `http://127.0.0.1:40123`. Then only a [device](#devices-that-get-notifications) with an address there can be turned on, and without the setting none can. The server does not start with any other form of address, nor with the setting outside development mode.
+
 `npm start` stops with an error when `GENGAR_DATABASE_URL` is missing, or when the page has not been built. Without `TEST_DATABASE_URL`, `npm test` skips the database tests; on CI they fail instead.
 
 The browser tests in `browser-tests/` run on GitHub Actions only, in the CI jobs `browser (phone)` and `browser (desktop)`: Playwright starts the server in development mode and opens the built page in Chromium, at a phone's size in the one and a desktop's in the other. They send, stop and reopen chats, choose files, look for camera data in what goes up, send them and see refused ones, show and save the files of a sent message, cut requests off, open the chat list, archive a chat, undo it and put it back, delete one, read a hostile reply, leave a reply with hundreds of steps while it runs, watch the text above step lines that become one, show a reply with its steps and markers in order, open and close a step by touch and by keyboard, show a whole result of 130,000 characters, keep opened details in place while text arrives, keep Deny ready while steps come and go, hold the marks of a step's text off a card, allow, always allow and deny a waiting command on its card, measure the strip for waiting commands, use its buttons and watch the text above it as it comes and goes, and open the list of always allowed commands with a hostile one in it, scroll it and remove from it by touch and by keyboard, and each fails when the page does something its `Content-Security-Policy` forbids that the test does not name. `npm run check` type-checks and lints them.
@@ -355,6 +365,11 @@ Bodies are JSON, except the bytes of a [file](#files) and the zip of an [export]
 | `POST /api/reminders/:id/snooze` | takes `{ dueAt, length }`; 200 `{ reminder }` once that time is [snoozed](#acts-on-a-reminder). 409 when it is no longer due |
 | `POST /api/reminders/:id/pause` | 200 `{ reminder }` once the repeating [reminder](#acts-on-a-reminder) is paused. 409 for one that does not repeat or has ended |
 | `POST /api/reminders/:id/resume` | 200 `{ reminder }` once it [goes on](#acts-on-a-reminder). 409 for one that has ended |
+| `GET /api/push` | 200 `{ publicKey, hideWords, devicesOn }`: the key a browser needs to become a [device](#devices-that-get-notifications), whether the words are hidden, and how many devices are on |
+| `PUT /api/push/device` | takes `{ endpoint, keys: { p256dh, auth } }`; 204 once the [device](#devices-that-get-notifications) is on. 409 for one that was turned off from another device, and for an eleventh |
+| `DELETE /api/push/device` | takes `{ endpoint }`; 204 once the [device](#devices-that-get-notifications) is off |
+| `POST /api/push/others-off` | takes `{ endpoint }`; 204 once every other [device](#devices-that-get-notifications) is off |
+| `PUT /api/push/hide-words` | takes `{ hideWords }`; 204 once the words are [hidden](#devices-that-get-notifications) or shown on all devices |
 
 With `GENGAR_DEV_NO_LOGIN=1 npm start` running, and the ids it gives back:
 
@@ -994,6 +1009,24 @@ Done ends a reminder without a repeat, and a repeating one comes again at its ne
 | 409 | `Not paused: only a reminder that repeats and has not ended can be paused.` |
 | 409 | `Not resumed: this reminder is done or deleted.` |
 
+#### Devices that get notifications
+
+A device is a browser that the owner turned notifications on for. `PUT /api/push/device` takes what the browser's `PushSubscription` gives: the address at its push service and two keys, with which a notification is sealed so that only this browser can read it. The same address again replaces the keys. At most 10 devices are on at a time. No answer holds an address or a key of a device.
+
+`POST /api/push/others-off` turns off every device but the one with this address. Such a device is refused with 409 from then on, so it does not turn itself on again at its next visit, and `DELETE` does not change that. To turn it on, its browser has to make a new subscription, which has a new address. A device that `DELETE` turned off itself is forgotten. `DELETE` answers 204 also when no device has the address.
+
+`hideWords` holds for all devices. It is false at first.
+
+| Code | `error` |
+|---|---|
+| 400 | `A device must be { endpoint, keys: { p256dh, auth } }: texts, as the browser gave them` |
+| 400 | `The body must be { endpoint }: the address of this device, as the browser gave it` |
+| 400 | `The choice must be { hideWords }: true or false` |
+| 400 | `Not turned on: the address of this device is not one of a push service.` |
+| 400 | `Not turned on: the keys of this device are not usable.` |
+| 409 | `Not turned on: this device was turned off.` |
+| 409 | `Not turned on: 10 devices get notifications already. Turn one off first.` |
+
 ### Compacting
 
 Compacting replaces what the model holds of a chat with a summary, and deletes nothing here. It is a paid model call that runs as a reply with no message before it: it has events, can be stopped and has a cost. It uses the model and effort of the chat's last reply, because another model would read the whole chat again at full price.
@@ -1265,7 +1298,7 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories), [reminder](#reminders), save to undo or list of a [meeting](#first-meeting) does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, correcting one to a text that is refused, or an act on a [reminder](#reminders) that cannot be done now, such as Done for a time that is no longer due |
+| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, correcting one to a text that is refused, an act on a [reminder](#reminders) that cannot be done now, such as Done for a time that is no longer due, or turning on a [device](#devices-that-get-notifications) that was turned off from another one, or an eleventh |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, files that are too large [together](#sending), or memories that do not fit into one [export](#exporting-the-memories) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 422 | saving a list of a [meeting](#saving-what-a-meeting-understood) with a point that cannot be a memory |

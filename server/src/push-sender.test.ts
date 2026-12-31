@@ -1,8 +1,10 @@
 import { createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect } from 'node:net';
+import { setTimeout as wait } from 'node:timers/promises';
 import { inspect } from 'node:util';
+import { Worker } from 'node:worker_threads';
 import { jwtVerify } from 'jose';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { PushMode } from './push-endpoint.ts';
@@ -130,8 +132,8 @@ function refusalLine(status: number): string {
   return `A push service did not confirm a notification (status ${status})`;
 }
 
-test.each(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED'])(
-  'each answer: %s is not-taken, since no connection was there',
+test.each(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ETIMEDOUT'])(
+  'no route: %s is not-taken, since no connection was there',
   async (code) => {
     const cause = Object.assign(new Error(`${code} ${service.url}${PATH}`), { code });
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed', { cause }));
@@ -184,7 +186,50 @@ test('an answer whose body never ends does not hold the send up', async () => {
   await vi.waitFor(() => expect(service.requests[0]?.isConnectionClosed()).toBe(true));
 });
 
-test('no answer in 10 seconds is unknown', async () => {
+// Waits the 10 s of `fetch` itself, so it also holds that the limit of a send is longer.
+test('a connection that never stood is not-taken', { timeout: 30_000 }, async () => {
+  const { port, close } = await listenWithoutRoom();
+  try {
+    const pushService = `http://127.0.0.1:${port}`;
+    const mode: PushMode = { name: 'development', pushService };
+    const sender = createPushSender({ key, publicAddress: ADDRESS, mode, now: () => NOW });
+    const { p256dh, auth } = device;
+    const endpoint = `${pushService}${PATH}`;
+    expect(await sender.send({ endpoint, p256dh, auth }, PAYLOAD, OPTIONS, never)).toBe(
+      'not-taken',
+    );
+    expect(log.mock.calls).toEqual([['A push service gave no answer (UND_ERR_CONNECT_TIMEOUT)']]);
+  } finally {
+    await close();
+  }
+});
+
+/** A port of this machine that answers no attempt to connect. */
+async function listenWithoutRoom() {
+  // Its thread sleeps, so it takes no connection out of the queue, which then stays full.
+  const listener = new Worker(
+    `const { parentPort } = require('node:worker_threads');
+     const server = require('node:net').createServer();
+     server.listen({ port: 0, host: '127.0.0.1', backlog: 1 }, () => {
+       parentPort.postMessage(server.address().port);
+       setImmediate(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0));
+     });`,
+    { eval: true },
+  );
+  const [port] = (await once(listener, 'message')) as [number];
+  const waiting = Array.from({ length: 4 }, () => connect(port, '127.0.0.1').on('error', () => {}));
+  // Time for the first of them to fill the queue.
+  await wait(200);
+  return {
+    port,
+    async close() {
+      for (const socket of waiting) socket.destroy();
+      await listener.terminate();
+    },
+  };
+}
+
+test('no answer in 15 seconds is unknown', async () => {
   const waits: number[] = [];
   const timeout = AbortSignal.timeout.bind(AbortSignal);
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
@@ -193,7 +238,7 @@ test('no answer in 10 seconds is unknown', async () => {
   });
   service.answerNext('no answer');
   expect(await send()).toBe('unknown');
-  expect(waits).toEqual([10_000]);
+  expect(waits).toEqual([15_000]);
   expect(service.requests).toHaveLength(1);
   expect(log.mock.calls).toEqual([['A push service gave no answer (TimeoutError)']]);
 });
