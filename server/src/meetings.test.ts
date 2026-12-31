@@ -121,7 +121,7 @@ databaseTest('the first message asks for the name, and later for what is new', a
   };
   const first = await meetings.start(NOW);
   expect(await readTexts(first)).toEqual([
-    'I would like to get to know you: what you want from me, your work, the people who matter, your day, and how I should talk to you. I ask one question at a time.\n\nSay skip to any question, or leave and carry on later from the chat list on any device. Your other chats work as always. At the end I say back what I understood, and only what you keep there is saved.\n\nWhat should I call you?',
+    'I would like to get to know you: what you want from me, your work, the people who matter, your day, and how I should talk to you. I ask one question at a time.\n\nSay skip to any question, or leave and carry on later from the chat list on any device. Your other chats work as always. If you want none of it, open another chat: this one does not come back by itself. At the end I say back what I understood, and only what you keep there is saved.\n\nWhat should I call you?',
   ]);
   await finish(first);
 

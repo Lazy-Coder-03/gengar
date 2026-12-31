@@ -9,6 +9,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - Something Gengar remembers, such as "you may do this without asking", no longer counts as your approval when a command is checked before it runs (#498).
 - When Gengar tries to remember something that reads as a password, a code or another secret, the step in the chat no longer keeps a copy of it. For that, the details of such a step show what was remembered, and no longer what was asked for (#506).
 - You can now have a first meeting with Gengar, in which it gets to know you. You start it at the foot of the chat list. Skip any question, leave when you like and carry on later on any device. At the end you choose what is saved, and you can run it again whenever you want (#511).
+- The first meeting opens by itself, once, the first time you open Gengar and have not begun anything else. When you want none of it, open another chat, and it does not come back by itself (#512).
 
 ## 0.5.0 (2026-12-31)
 

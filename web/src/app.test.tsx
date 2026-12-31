@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { App, tellUploadLoginEnded } from './app.tsx';
@@ -12305,4 +12305,122 @@ test('skip gives way to a point list, and does not show before that is read', as
   await press(listButton('Save 1 point'));
   expect(document.querySelector('.point-list-saved')).not.toBeNull();
   expect(skipButton()).toBeNull();
+});
+
+const NOT_OPENED = 'Gengar would like to get to know you: see First meeting in the chat list.';
+const OPENED = 'The first meeting has opened. Your other chats are in the chat list.';
+
+/** The opening is due, and the claim waits for the answer that the test gives. */
+function meetingIsDue() {
+  const state = { isOpeningDue: true, unfinishedChatId: null, wasFinished: false };
+  meetingApi.readMeeting.mockResolvedValue(ok(state));
+  return holdNext(meetingApi.claimOpening);
+}
+
+test.each([
+  ['the last chat', '1', '/chats/1'],
+  ['the new chat', undefined, '/'],
+])('opens by itself over %s, as a step from which Back leads there', async (_, last, before) => {
+  isDesktop = true;
+  if (last) localStorage.setItem('gengar.lastChat', last);
+  const give = meetingIsDue();
+  // Drops the steps ahead that an earlier Back has left.
+  history.pushState(null, '', '/');
+  await openPage('/');
+  // Usable at once, with nothing said.
+  expect(document.location.pathname).toBe(before);
+  expect(field().disabled).toBe(false);
+  expect(meetingApi.claimOpening).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(field());
+  const steps = history.length;
+  const heard = followStatusLine();
+  serverHasMeeting();
+  await give(ok('40'));
+  await settle();
+  expect(document.location.pathname).toBe('/chats/40');
+  expect(history.length).toBe(steps + 1);
+  expect(shownMessages()).toEqual(['GengarWhat should I call you?']);
+  expect(skipShows()).toBe(true);
+  expect(document.activeElement).toBe(field());
+  expect(statusLine()).toBe(OPENED);
+  expect(heard.filter(([words]) => words === OPENED)).toHaveLength(1);
+  expect(ledgeNotice()).toBeNull();
+  expect(column().getByRole('link', { name: /First meeting/ })).toBeDefined();
+  history.back();
+  await waitFor(() => expect(document.location.pathname).toBe(before));
+  await settle();
+  await lookAtPage();
+  expect(document.location.pathname).toBe(before);
+  expect(meetingApi.claimOpening).toHaveBeenCalledOnce();
+});
+
+test('opens by itself on a phone without a focus, so that no keyboard opens', async () => {
+  const give = meetingIsDue();
+  await openPage('/');
+  serverHasMeeting();
+  await give(ok('40'));
+  await settle();
+  expect(document.location.pathname).toBe('/chats/40');
+  expect(document.activeElement).toBe(document.body);
+});
+
+test('opens by itself only where the page was loaded at the bare address', async () => {
+  meetingIsDue();
+  await openPage('/chats/1');
+  expect(meetingApi.claimOpening).not.toHaveBeenCalled();
+});
+
+test('opens by itself only over an empty message box', async () => {
+  createDrafts().write('new', { text: 'Leeks?' });
+  meetingIsDue();
+  await openPage('/');
+  expect(field().value).toBe('Leeks?');
+  expect(meetingApi.claimOpening).not.toHaveBeenCalled();
+});
+
+test.each<[string, () => Promise<unknown> | unknown]>([
+  ['a press', () => press(document.querySelector('.message-list') ?? document.body)],
+  ['a character', () => fireEvent.change(field(), { target: { value: 'L' } })],
+  ['a turn of the wheel', () => fireEvent.wheel(document.body)],
+])('opens by itself no more after %s, before the claim or after it', async (_, doIt) => {
+  meetingIsDue();
+  // The first of two reads, as in strict mode, is older than the second.
+  holdNext(meetingApi.readMeeting);
+  const giveRead = holdNext(meetingApi.readMeeting);
+  const { unmount } = await openPage('/');
+  await doIt();
+  await giveRead(ok({ isOpeningDue: true, unfinishedChatId: null, wasFinished: false }));
+  await lookAtPage();
+  expect(meetingApi.claimOpening).not.toHaveBeenCalled();
+  unmount();
+
+  localStorage.clear();
+  meetingApi.claimOpening.mockReset();
+  const giveClaim = meetingIsDue();
+  await openPage('/');
+  expect(meetingApi.claimOpening).toHaveBeenCalledOnce();
+  await doIt();
+  serverHasMeeting();
+  await giveClaim(ok('40'));
+  await settle();
+  expect(document.location.pathname).toBe('/');
+  expect(ledgeNotice()).toBe(NOT_OPENED);
+  expect(statusLine()).toBe(NOT_OPENED);
+  expect(timesSaid(NOT_OPENED)).toBe(1);
+  expect(column().getByRole('link', { name: /First meeting/ })).toBeDefined();
+});
+
+test('opens by itself in one tab alone, and the other says nothing', async () => {
+  isDesktop = true;
+  localStorage.setItem('gengar.lastChat', '1');
+  const give = meetingIsDue();
+  await openPage('/');
+  serverHasMeeting();
+  await give(await createMeetingApiFake().claimOpening());
+  await settle();
+  expect(document.location.pathname).toBe('/chats/1');
+  expect(ledgeNotice()).toBeNull();
+  expect(statusLine()).toBe('');
+  expect(column().queryByRole('alert')).toBeNull();
+  expect(meetingRow(column()).textContent).toBe('Carry on the first meeting');
 });

@@ -21,6 +21,8 @@ function plainChatId(value: unknown): string | undefined {
  * `onBackOrForward` is called while the chat that is left still stands.
  */
 export function useChatAddress(onBackOrForward?: () => void) {
+  // Asked first, because the next line can replace that address.
+  const [isLoadedAtBareAddress] = useState(() => location.pathname === '/');
   const [chatId, setChatId] = useState(chatAtPageLoad);
   const [memories, setMemories] = useState(memoriesFromAddress);
   // The chat behind the memories became another one. The step before them still has the old address.
@@ -104,6 +106,7 @@ export function useChatAddress(onBackOrForward?: () => void) {
   return {
     chatId,
     memories,
+    isLoadedAtBareAddress,
     openChat,
     openNewChat,
     replaceWithChat: (id: string) => replaceChat(id),
