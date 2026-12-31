@@ -108,15 +108,17 @@ async function settle(milliseconds = 0) {
   await act(() => vi.advanceTimersByTimeAsync(milliseconds));
 }
 
-/** Does what makes the browser take a step, and waits until the page has followed it. */
+/**
+ * Does what makes the browser take a step, and waits until the page has followed it. By the page's
+ * clock alone: `vi.waitFor` also moves that clock while a slow machine works, and a pause is then over
+ * before a test has measured it.
+ */
 async function follow(step: () => void) {
   const arrived = vi.fn();
   window.addEventListener('popstate', arrived, { once: true });
   step();
-  await vi.waitFor(async () => {
-    await settle(1);
-    expect(arrived).toHaveBeenCalledOnce();
-  });
+  for (let tries = 0; tries < 20 && arrived.mock.calls.length === 0; tries += 1) await settle(1);
+  expect(arrived).toHaveBeenCalledOnce();
 }
 
 async function openAt(address: string) {

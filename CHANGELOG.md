@@ -4,6 +4,10 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- When the connection fails while you save a correction, and another device or a chat changed the same memory meanwhile, the page no longer says Corrected. It shows what the memory says now and keeps what you typed (#481).
+
+## 0.4.0 (2026-12-31)
+
 - When a command got no explanation, a reload of the page or a second tab no longer pays for another try. Only Ask again does. (#445)
 - All memories have a page of their own, from Memories at the foot of the chat list. Each one shows where it came from and its history (#450).
 - A field over the list of memories searches all of them and shows the 20 closest, the best first (#453).
@@ -16,7 +20,6 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - Memories open as a map: you in the middle, each memory a dot that is closer, larger and brighter the stronger it is, with your topics around. Map and List switch between the two. A phone opens with the list from 51 memories on (#466).
 - When the login ends over a correction you typed, the page says that logging in there drops it and how to keep it. The notice goes once the login is back (#467).
 - Characters that show nothing, in the name of a file or in a step, are now seen as codes such as [U+200B] (#455).
-- When the connection fails while you save a correction, and another device or a chat changed the same memory meanwhile, the page no longer says Corrected. It shows what the memory says now and keeps what you typed (#481).
 - Tap a dot on the memory map to see which memory it is. A strip under the map shows it, with Previous, Next, Pin and Open (#474).
 
 ## 0.3.0 (2026-12-30)

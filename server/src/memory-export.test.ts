@@ -217,7 +217,9 @@ databaseTest('without memories the zip holds the index alone', async () => {
   const made = await memoryExport.make(true, NOW, running());
   if ('refused' in made) throw new Error(made.sentence);
   expect(made.name).toBe('gengar-memories-2027-02-02.zip');
-  expect(readZip(made.zip)).toEqual({ 'index.md': '# Memories\n\nMade on 2 February 2027.\n' });
+  expect(readZip(made.zip)).toEqual({
+    'index.md': '# Memories\n\nMade on 2 February 2027. With the memories that were replaced.\n',
+  });
 });
 
 databaseTest('every current memory stands in the zip with its dates and its chats', async () => {
@@ -297,11 +299,13 @@ databaseTest('replaced ones stand in the zip only when asked for, corrected ones
   // Its newer version is gone, so it belongs to no current memory.
   await insertTestMemory(pool, { text: 'Grew leeks', replacedAt: SAVED });
 
-  const without = (await exported(false))['no-topic.md'];
+  const { 'index.md': indexWithout, 'no-topic.md': without } = await exported(false);
+  expect(indexWithout).not.toContain('replaced');
   expect(without).toContain('## Grows sweet peas\n');
   expect(without).not.toMatch(/Grows beans|Grows peas|Grew leeks|Replaced/);
 
-  const withReplaced = (await exported(true))['no-topic.md'];
+  const { 'index.md': index, 'no-topic.md': withReplaced } = await exported(true);
+  expect(index).toContain('With the memories that were replaced.\n');
   expect(withReplaced?.match(/^## .*/gm)).toEqual(['## Grows sweet peas']);
   expect(withReplaced).toMatch(
     `- Replaced:
