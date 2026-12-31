@@ -33,8 +33,9 @@ export function chatFiguresFrom(messages: ChatMessage[]): ChatFigures {
   };
 }
 
-function isEndedReply({ role, status }: ChatMessage): boolean {
-  return role === 'assistant' && status !== 'running';
+// Only the message that a meeting begins with has no model: no reply made it, and it cost nothing.
+function isEndedReply({ role, status, model }: ChatMessage): boolean {
+  return role === 'assistant' && status !== 'running' && model !== null;
 }
 
 // A reply has a cost once its model has read the chat. One that runs is reading it now.

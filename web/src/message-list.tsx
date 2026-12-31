@@ -1,4 +1,5 @@
 import {
+  Component,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -16,8 +17,9 @@ import {
   leaveOutScroll,
   MOVES_LINES_PIXELS,
 } from './line-moves.ts';
+import type { MeetingPoint } from './meeting-types.ts';
 import { HEIGHT_CHANGED, type HeightChange, LineGrowth } from './message-growth.ts';
-import { PAUSE_MILLISECONDS } from './press-pause.ts';
+import { isPressTooSoonAfter, PAUSE_MILLISECONDS } from './press-pause.ts';
 import type { ReadMemories } from './reply-parts.ts';
 import { BROUGHT_INTO_VIEW } from './use-counted-press.ts';
 import { WaitingStrip } from './waiting-strip.tsx';
@@ -27,6 +29,8 @@ import './message-list.css';
 const AT_END_PIXELS = 64;
 // In this time a glide goes 63 % of the way that is left.
 const GLIDE_MILLISECONDS = 80;
+// In this time after the end of a reply its last words come, which move a point list under them.
+const LAST_WORDS_MILLISECONDS = 1000;
 // What opens more of a card or a step, as Show the whole command does.
 const OPENS_A_PART = '.command-box-show-whole, .text-block-button, [aria-expanded]';
 // The same buttons while a press on them closes that part again.
@@ -66,6 +70,11 @@ type Position = {
   // The page put a list that does not follow where it stands, and the owner has not scrolled since.
   // It keeps that place in a view that grows, and does not begin to follow.
   wasPutInPlace: boolean;
+  // The heading of a point list that has just come. The list then goes there in place of its end,
+  // until the owner does anything to it.
+  leadsTo?: { heading: Element; until: number };
+  // Where the point list was drawn last.
+  pointListKey: string | undefined;
   // Where it went to keep the place of what is read. The scroll event of that is still to come.
   movedItselfTo?: number;
   // The line on which a button was pressed last, until the owner presses something else or scrolls.
@@ -94,6 +103,7 @@ function unopened(chatKey: string, sentCount: number, heldBy = new Set<string>()
     hasStrip: false,
     hasButtonRoom: false,
     wasPutInPlace: false,
+    pointListKey: undefined,
     moves: [],
     linePlaces: new Map(),
   };
@@ -106,6 +116,17 @@ function pixelsBelow(list: HTMLElement) {
 // Safari reports a place above the top while the list bounces there.
 function placeOf(list: HTMLElement) {
   return Math.max(list.scrollTop, 0);
+}
+
+/** How far the list goes down by itself: to its end, or to a point list that has just come. */
+function pixelsToGo(list: HTMLElement, { leadsTo }: Position) {
+  const below = pixelsBelow(list);
+  if (!leadsTo) return below;
+  const view = list.getBoundingClientRect();
+  const heading = leadsTo.heading.getBoundingClientRect();
+  // The last words of the reply and the first points are then both in sight.
+  const belowMiddle = heading.top - view.top - list.clientHeight / 2;
+  return Math.max(Math.min(below, belowMiddle), 0);
 }
 
 function rememberPlace(list: HTMLElement, position: Position) {
@@ -160,6 +181,7 @@ function stopGlide(position: Position) {
 
 // The owner took over, so the place decides whether the list still follows.
 function endGlideForOwner(list: HTMLElement, position: Position) {
+  position.leadsTo = undefined;
   if (!position.glideFrame) return;
   stopGlide(position);
   if (pixelsBelow(list) > AT_END_PIXELS) position.isFollowing = false;
@@ -171,24 +193,38 @@ function holdsDecisionButtons(list: HTMLElement) {
   return list.querySelector('.decision-buttons') !== null;
 }
 
-function mustPlaceAtOnce(list: HTMLElement) {
+function mustPlaceAtOnce(list: HTMLElement, position: Position) {
   if (holdsDecisionButtons(list) || document.hidden) return true;
   if (window.matchMedia(REDUCED_MOTION).matches) return true;
-  return pixelsBelow(list) > list.clientHeight;
+  return pixelsToGo(list, position) > list.clientHeight;
 }
 
+// At its end, or at the heading that `leadsTo` names.
 function placeAtEnd(list: HTMLElement, position: Position) {
   stopGlide(position);
-  followTo(list, position, list.scrollHeight);
+  if (!position.leadsTo) {
+    followTo(list, position, list.scrollHeight);
+    return;
+  }
+  followTo(list, position, placeOf(list) + pixelsToGo(list, position));
+  stayInPlace(position);
 }
 
+// What comes later leaves the points where they are read.
+function stayInPlace(position: Position) {
+  position.isFollowing = false;
+  position.followsOnceClosed = false;
+  position.wasPutInPlace = true;
+}
+
+// To its end, or to the heading that `leadsTo` names.
 function goToEnd(list: HTMLElement, position: Position) {
   position.isFollowing = true;
   if (position.heldBy.size > 0) {
     position.isBehind = true;
     return;
   }
-  if (mustPlaceAtOnce(list) || pixelsBelow(list) < 1) {
+  if (mustPlaceAtOnce(list, position) || pixelsToGo(list, position) < 1) {
     placeAtEnd(list, position);
     return;
   }
@@ -209,7 +245,7 @@ function takeStep(list: HTMLElement, position: Position, passedMilliseconds: num
   // Ends the glide when the owner has scrolled.
   noteScroll(list, position);
   if (!position.glideFrame) return;
-  if (mustPlaceAtOnce(list)) {
+  if (mustPlaceAtOnce(list, position)) {
     placeAtEnd(list, position);
     return;
   }
@@ -217,9 +253,9 @@ function takeStep(list: HTMLElement, position: Position, passedMilliseconds: num
   // The time of a frame can lie before the moment that asked for it.
   const part = 1 - Math.exp(-Math.max(passedMilliseconds, 0) / GLIDE_MILLISECONDS);
   // A browser that keeps whole pixels would take less for nothing.
-  followTo(list, position, before + Math.max(pixelsBelow(list) * part, 1));
+  followTo(list, position, before + Math.max(pixelsToGo(list, position) * part, 1));
   const hasMoved = placeOf(list) > before;
-  if (!hasMoved || pixelsBelow(list) < 1) placeAtEnd(list, position);
+  if (!hasMoved || pixelsToGo(list, position) < 1) placeAtEnd(list, position);
 }
 
 // Whether a list that stands at its end came there by the owner or by a view that grew. Contents
@@ -586,8 +622,104 @@ function frameOf(card: HTMLElement) {
   return card.closest('.reply-card') ?? card;
 }
 
+type PointListPlace = {
+  // Tells its place among the messages.
+  key: string;
+  // Missing while a failure stands in the place of the list.
+  points: MeetingPoint[] | undefined;
+  // Not the one that was there as the chat opened.
+  isNew: boolean;
+  // It belongs under a later message, but may still be in sight.
+  isWaiting: boolean;
+};
+
+const POINT_LIST = '.point-list, .point-list-problem';
+const PARTS_OF_POINT_LIST = '.point-list > :not(ul), .point-list li, .point-list-problem';
+
+// Places in the window, right before a change is drawn.
+type PlacesBefore = {
+  // The first of them that is still there afterwards stands still.
+  parts: { element: Element; top: number }[];
+  listTop: number | undefined;
+};
+
+type PointListMovesProps = {
+  pointList: PointListPlace | undefined;
+  lookBefore(): PlacesBefore | null;
+  onDrawn(before: PlacesBefore, last: PointListPlace | undefined): void;
+};
+
+/**
+ * Around a draw with other points or another place of theirs. A class, since only that is called
+ * right before a change is drawn.
+ */
+class PointListMoves extends Component<PointListMovesProps> {
+  override getSnapshotBeforeUpdate({ pointList: last }: PointListMovesProps): PlacesBefore | null {
+    const { pointList, lookBefore } = this.props;
+    const isSame = last?.key === pointList?.key && last?.points === pointList?.points;
+    return isSame ? null : lookBefore();
+  }
+
+  override componentDidUpdate(
+    last: PointListMovesProps,
+    _state: unknown,
+    before: PlacesBefore | null,
+  ) {
+    if (before) this.props.onDrawn(before, last.pointList);
+  }
+
+  override render() {
+    return null;
+  }
+}
+
+function placesInSight(list: HTMLElement, selector: string) {
+  const view = list.getBoundingClientRect();
+  const parts: PlacesBefore['parts'] = [];
+  for (const element of list.querySelectorAll(selector)) {
+    const { top, bottom } = element.getBoundingClientRect();
+    if (bottom > view.top && top < view.bottom) parts.push({ element, top });
+  }
+  return parts;
+}
+
+// Where the owner does not see it: out of the view, at the end of a view that then glides to it, or
+// while the page is hidden.
+function canPointListMove(list: HTMLElement, position: Position) {
+  if (document.hidden) return true;
+  // Nor does a finger that scrolls get another place under it.
+  if (position.heldBy.size > 0) return false;
+  if (position.isFollowing && pixelsBelow(list) <= AT_END_PIXELS) return true;
+  // Nothing can scroll in a chat that fits the view, so the view is always at its end.
+  if (list.scrollHeight <= list.clientHeight) return true;
+  return placesInSight(list, POINT_LIST).length === 0;
+}
+
+// A point list has come under the last message. A list at its end glides to it. A chat just opened
+// does not move, and does not go on to its end either.
+function goToPointList(list: HTMLElement, position: Position, isNew: boolean) {
+  const heading = list.querySelector('.message-list-contents > .point-list:last-child h2');
+  if (!heading || !position.isFollowing) return;
+  // Nor does it move under a finger.
+  if (!isNew || position.heldBy.size > 0) {
+    stayInPlace(position);
+    return;
+  }
+  position.leadsTo = { heading, until: performance.now() + LAST_WORDS_MILLISECONDS };
+  goToEnd(list, position);
+}
+
+// The last words of the reply still come above the points, which else would leave the view.
+function goOnToPointList(list: HTMLElement, position: Position) {
+  if (!position.leadsTo || position.isFollowing) return;
+  if (performance.now() > position.leadsTo.until) position.leadsTo = undefined;
+  else goToEnd(list, position);
+}
+
 function isAwayFromEnd(list: HTMLElement, position: Position) {
-  return !position.isFollowing && pixelsBelow(list) > AT_END_PIXELS;
+  // On the way to a point list it does not go on to its end.
+  const goesToEnd = position.isFollowing && !position.leadsTo;
+  return !goesToEnd && pixelsBelow(list) > AT_END_PIXELS;
 }
 
 // The empty foot of the card, under Deny and Allow, tells nobody that a command waits.
@@ -621,14 +753,20 @@ type MessageListProps = {
   waitingCommandIds: string[];
   // The lines of the replies change their height with them.
   memories?: ReadMemories;
-  // Told when these lines were moved, by a list that follows its end or by a change above them.
+  // Told when these lines were moved, by a list that follows its end or by a change above them, and
+  // when the point list moved in sight or got other points.
   linesChangedAt?: RefObject<number>;
+  // Missing while none is drawn.
+  pointList?: PointListPlace;
+  // It can go to its new place now without a sight of it.
+  onPointListMove?(): void;
   children: ReactNode;
 };
 
 // The one scrolling box of the chat.
 export function MessageList(props: MessageListProps) {
   const { chatKey, sentCount, waitingCommandIds, memories, linesChangedAt, children } = props;
+  const { pointList, onPointListMove } = props;
   const [isLow, setIsLow] = useState(false);
   const hasWaiting = waitingCommandIds.length > 0;
   const hasStrip = hasWaiting && !isLow;
@@ -668,21 +806,37 @@ export function MessageList(props: MessageListProps) {
     }
     position.hasStrip = hasStrip;
     position.hasButtonRoom = hasButtonRoom;
+    const hasNewPlace = pointList?.points && pointList.key !== position.pointListKey;
+    // Not that of a failure: the list that takes its place still has to come.
+    position.pointListKey = pointList?.points && pointList.key;
     if (sentCount > position.sentCount) {
       position.isOpened = true;
+      position.leadsTo = undefined;
       // What was sent stands where the room was.
       if (contentsRef.current) contentsRef.current.style.minHeight = '';
       goToEnd(list, position);
     } else if (position.isOpened) {
       // Before later text grows the contents, a move the browser made is noted.
       noteScroll(list, position);
+      if (hasNewPlace) goToPointList(list, position, pointList.isNew);
     } else {
       openAtLastSent(list, position);
+      // A meeting in which only Gengar has written stays at its start.
+      if (!position.isOpened && hasNewPlace) goToPointList(list, position, false);
     }
     position.sentCount = sentCount;
     if (contentsRef.current) keepRoomAtEnd(list, contentsRef.current, position);
     setWayOut(wayOutOf(list, position));
+    movePointListUnseen();
   });
+
+  function movePointListUnseen() {
+    const list = listRef.current;
+    if (!list || !pointList?.isWaiting) return;
+    if (canPointListMove(list, positionRef.current)) onPointListMove?.();
+  }
+
+  const movePointListAfterEvent = useEffectEvent(movePointListUnseen);
 
   // Before the browser paints, and before the list is moved for its new height.
   const drawStripForHeight = useEffectEvent(
@@ -709,10 +863,12 @@ export function MessageList(props: MessageListProps) {
       noteScroll(list, position);
       // The first call comes with nothing changed, and must not move a list just opened.
       if (position.isFollowing && hasNewSize(list, position)) followNewSize(list, position);
+      else goOnToPointList(list, position);
       rememberSize(list, position);
       keepRoomAtEnd(list, contents, position);
       noteMovedLines(list, position);
       setWayOut(wayOutOf(list, position));
+      movePointListAfterEvent();
     });
     observer.observe(list);
     observer.observe(contents);
@@ -743,6 +899,7 @@ export function MessageList(props: MessageListProps) {
       change(list, positionRef.current);
       noteMovedLines(list, positionRef.current);
       setWayOut(wayOutOf(list, positionRef.current));
+      movePointListAfterEvent();
     };
     followOwner(list, signal, {
       hold: (pointer) => update((_, position) => hold(list, position, pointer)),
@@ -785,6 +942,10 @@ export function MessageList(props: MessageListProps) {
       (event) => {
         const target = event.target as Element;
         isClosing = target.closest(CLOSES_A_PART) !== null;
+        // A view that followed a fast reply would else go on, and no later press would count either.
+        const { linesChangedAt: changedAt } = positionRef.current;
+        const isTooSoon = changedAt !== undefined && isPressTooSoonAfter(changedAt.current);
+        if (isTooSoon && target.closest('.point-list button')) update(stayAtOpened);
         const button = target.closest('.remembered-line button');
         // While it waits for an answer a press does nothing, here too.
         if (button?.getAttribute('aria-disabled') === 'true') return;
@@ -826,6 +987,7 @@ export function MessageList(props: MessageListProps) {
       giveRoomBack(list, contentsRef.current, position);
     }
     setWayOut(wayOutOf(list, position));
+    movePointListUnseen();
   }
 
   function goToLatest(event: MouseEvent) {
@@ -834,8 +996,45 @@ export function MessageList(props: MessageListProps) {
     // The button hides on this press and would take the focus with it. A tap on an iPhone leaves the
     // focus in the message box, where it keeps the keyboard open.
     if (document.activeElement === event.currentTarget) list.focus();
+    positionRef.current.leadsTo = undefined;
     goToEnd(list, positionRef.current);
     setWayOut(wayOutOf(list, positionRef.current));
+  }
+
+  function lookBeforePointList(): PlacesBefore | null {
+    const list = listRef.current;
+    const position = positionRef.current;
+    // Another chat has contents of its own.
+    if (!list || !position.isOpened || position.chatKey !== chatKey) return null;
+    noteScroll(list, position);
+    const messages = placesInSight(list, '.messages-message > *');
+    const listTop = list.querySelector(POINT_LIST)?.getBoundingClientRect().top;
+    // A view that follows its end keeps its last message in place, and glides on from there.
+    if (position.isFollowing) return { parts: messages.reverse(), listTop };
+    // A message is read in its lines, so it stands still before the points do.
+    return { parts: [...messages, ...placesInSight(list, PARTS_OF_POINT_LIST)], listTop };
+  }
+
+  // What is on screen stands still, whatever has moved it: also lines of the chat that changed in the
+  // same draw, for which the list has scrolled already.
+  function keepPlaceAtPointList(before: PlacesBefore, last: PointListPlace | undefined) {
+    const list = listRef.current;
+    const position = positionRef.current;
+    if (!list) return;
+    const kept = before.parts.find(({ element }) => element.isConnected);
+    const movedBy = kept ? kept.element.getBoundingClientRect().top - kept.top : 0;
+    // A finger on the list is not fought.
+    if (Math.abs(movedBy) >= 1 && position.heldBy.size === 0) {
+      scrollList(list, position, placeOf(list) + movedBy);
+      position.movedItselfTo = position.lastScrollTop;
+    }
+    const [now] = placesInSight(list, POINT_LIST);
+    const hasMoved =
+      now &&
+      before.listTop !== undefined &&
+      Math.abs(now.top - before.listTop) >= MOVES_LINES_PIXELS;
+    const hasNewPoints = last ? last.points !== pointList?.points : pointList?.isNew;
+    if (hasMoved || hasNewPoints) noteLinesMoved(position);
   }
 
   function showWaitingCommand() {
@@ -873,6 +1072,11 @@ export function MessageList(props: MessageListProps) {
           {children}
         </div>
         <LineGrowth contentsRef={contentsRef} memories={memories} />
+        <PointListMoves
+          pointList={pointList}
+          lookBefore={lookBeforePointList}
+          onDrawn={keepPlaceAtPointList}
+        />
       </div>
       <WaitingStrip
         place={hasStrip ? 'strip' : placeWithoutStrip}

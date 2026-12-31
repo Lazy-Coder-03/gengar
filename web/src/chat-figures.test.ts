@@ -218,3 +218,37 @@ test('a model or effort the page does not know counts as not known', () => {
   expect(chatFiguresFrom([tireless]).lastAsked).toBeUndefined();
   expect(chatFiguresFrom([tireless]).heldModel).toBe('sonnet');
 });
+
+/** What a meeting begins with, which no model wrote. */
+const greeting = reply('1', {
+  model: null,
+  effort: null,
+  costUsd: null,
+  usage: null,
+  contextUse: null,
+});
+
+test("a meeting's first message is no ended reply and costs nothing", () => {
+  expect(chatFiguresFrom([greeting])).toEqual({
+    lastAsked: undefined,
+    heldModel: undefined,
+    contextUse: undefined,
+    holdsNothing: false,
+    hasEndedReply: false,
+    hasEndedReplySinceClear: false,
+    costUsd: 0,
+    hasUnknownCost: false,
+    cacheShare: undefined,
+  });
+  const figures = chatFiguresFrom([greeting, asked('2'), reply('3', { costUsd: 0.02 })]);
+  expect(figures).toMatchObject({ hasEndedReply: true, costUsd: 0.02, hasUnknownCost: false });
+});
+
+test.each(['failed', 'stopped'] as const)(
+  'a %s reply of a meeting without a cost leaves a part unknown',
+  (status) => {
+    const cutOff = reply('3', { status, costUsd: null, usage: null, contextUse: null });
+    const figures = chatFiguresFrom([greeting, asked('2'), cutOff]);
+    expect(figures).toMatchObject({ hasEndedReplySinceClear: true, hasUnknownCost: true });
+  },
+);
