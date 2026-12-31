@@ -26,6 +26,7 @@ import {
   SCRIPTED_PIECES_WITH_STEPS,
   SCRIPTED_USAGE,
 } from './model.ts';
+import { createReminders, type Reminders } from './reminders.ts';
 import { createReplies, type Replies, type ReplyListener } from './replies.ts';
 import { addChatRoutes } from './routes.ts';
 import { createSessionFiles } from './session-files.ts';
@@ -88,6 +89,7 @@ function open(
     meetings?: Meetings;
     meetingLists?: Pick<MeetingLists, 'current'>;
     meetingSaving?: MeetingSaving;
+    reminders?: Reminders;
     wakeMeaningModel?: () => void;
     lastBackupPath?: string;
   } = {},
@@ -3118,6 +3120,19 @@ test('only the logged-in page reaches the memories', async () => {
   expect(memoryExport.make).not.toHaveBeenCalled();
   const listed = await app.inject({ url: '/api/memories/pin-suggestions', headers: valid });
   expect(listed.statusCode).toBe(200);
+});
+
+databaseTest('the reminder routes come with the store', async () => {
+  const reminders = createReminders({ pool, now: () => new Date('2026-12-31T12:34:00Z') });
+  const answersWith = async (parts: { reminders?: Reminders }) => {
+    const { app } = open(undefined, undefined, undefined, parts);
+    return app.inject('/api/reminders');
+  };
+  expect((await answersWith({})).statusCode).toBe(404);
+  const listed = await answersWith({ reminders });
+  expect(listed.statusCode).toBe(200);
+  expect(listed.headers['cache-control']).toBe('no-store');
+  expect(listed.json()).toEqual({ nowWords: 'Thu 31 Dec 2026, 18:04', reminders: [] });
 });
 
 const wakes: [string, boolean, () => void][] = [
