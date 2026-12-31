@@ -11,6 +11,7 @@ import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
 import { readLastBackup } from './last-backup.ts';
 import type { MeetingLists } from './meeting-lists.ts';
 import { addMeetingRoutes } from './meeting-routes.ts';
+import type { MeetingSaving } from './meeting-saving.ts';
 import type { Meetings } from './meetings.ts';
 import type { Memories, Refusal } from './memory.ts';
 import {
@@ -257,6 +258,7 @@ export function addChatRoutes(
     memoryExport,
     meetings,
     meetingLists,
+    meetingSaving,
     isDevelopmentMode,
     wakeMeaningModel,
     lastBackupPath,
@@ -300,6 +302,8 @@ export function addChatRoutes(
     meetings?: Meetings;
     /** Without it no meeting has a list. */
     meetingLists?: Pick<MeetingLists, 'current'>;
+    /** Without it the route that saves a list of a meeting does not exist. */
+    meetingSaving?: MeetingSaving;
     /** The first meeting then never opens by itself. */
     isDevelopmentMode?: boolean;
     /** Called when the page is looked at, because the model takes seconds to start. */
@@ -410,6 +414,7 @@ export function addChatRoutes(
       addMeetingRoutes(routes, {
         meetings,
         meetingLists,
+        meetingSaving,
         credit,
         whyAgentCannotSend,
         isDevelopmentMode,

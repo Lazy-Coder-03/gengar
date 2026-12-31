@@ -623,6 +623,7 @@ databaseTest('a save leaves one record: a new memory', async () => {
     left_out: ['subjects'],
     created_at: NOW,
     undone_at: null,
+    point_id: null,
   };
   expect(await records()).toEqual([record]);
 
@@ -670,6 +671,7 @@ databaseTest('a save leaves one record: a repeat', async () => {
     left_out: ['kind'],
     created_at: NOW,
     undone_at: null,
+    point_id: null,
   };
   expect(await records()).toEqual([record]);
   expect((await eventsOf(known)).at(-1)).toMatchObject({ action: 'replaced' });

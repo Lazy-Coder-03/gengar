@@ -61,6 +61,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     '0017_memory_saves.sql',
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
+    '0020_point_of_a_save.sql',
   ]);
   const tables = await tableNames();
   expect(tables).toEqual([
@@ -86,7 +87,7 @@ databaseTest('migrations apply once on an empty database', async () => {
     'tool_calls',
   ]);
   const recorded = await recordedMigrations();
-  expect(recorded).toHaveLength(19);
+  expect(recorded).toHaveLength(20);
 
   expect(await applyMigrations(pool)).toEqual([]);
   expect(await tableNames()).toEqual(tables);
@@ -119,6 +120,7 @@ databaseTest('the session columns are added to chats that already exist', async 
     '0017_memory_saves.sql',
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
+    '0020_point_of_a_save.sql',
   ]);
   const chats = await pool.query('select * from chats');
   expect(chats.rows).toEqual([
@@ -179,6 +181,7 @@ databaseTest('new columns are added to tool calls that already exist', async () 
     '0017_memory_saves.sql',
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
+    '0020_point_of_a_save.sql',
   ]);
   const after = await pool.query('select * from tool_calls order by id');
   const added = { text_position: 0, call_id: null };
@@ -208,6 +211,7 @@ databaseTest(
     expect(await applyMigrations(pool)).toEqual([
       '0018_forgotten_messages.sql',
       '0019_first_meeting.sql',
+      '0020_point_of_a_save.sql',
     ]);
     expect((await pool.query('select * from memory_events')).rows).toEqual(before.rows);
     expect((await pool.query('select * from forgotten_memory_messages')).rows).toEqual([]);
@@ -240,6 +244,7 @@ databaseTest('a command that already waits is kept, and a new one can wait for c
     '0017_memory_saves.sql',
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
+    '0020_point_of_a_save.sql',
   ]);
   const after = await pool.query('select * from commands');
   expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, chat_had_read_code: false })));
@@ -316,6 +321,7 @@ databaseTest('each stored fact becomes a memory with its own text and date', asy
     '0017_memory_saves.sql',
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
+    '0020_point_of_a_save.sql',
   ]);
   const memories = await pool.query(
     `select text, created_at, kind, subjects, search_words, ends_on, is_pinned, pin_suggested_at,
@@ -398,6 +404,7 @@ databaseTest('a fact that is being stored when the migration starts becomes a me
       '0017_memory_saves.sql',
       '0018_forgotten_messages.sql',
       '0019_first_meeting.sql',
+      '0020_point_of_a_save.sql',
     ]);
   } finally {
     writer.release(true);
@@ -436,6 +443,7 @@ databaseTest('a fault after the copy keeps the facts and leaves no memory', asyn
     '0017_memory_saves.sql',
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
+    '0020_point_of_a_save.sql',
   ]);
   expect((await pool.query('select text from memories')).rows).toEqual([
     { text: 'Prefers tea to coffee' },
@@ -480,6 +488,7 @@ databaseTest('the table of the saves starts empty beside memories that exist', a
     '0017_memory_saves.sql',
     '0018_forgotten_messages.sql',
     '0019_first_meeting.sql',
+    '0020_point_of_a_save.sql',
   ]);
   expect(await storedRows()).toEqual(before);
   expect((await pool.query('select * from memory_saves')).rows).toEqual([]);
@@ -530,16 +539,41 @@ databaseTest('0019 leaves every earlier row as it was', async () => {
   for (const table of tables) before.set(table, await readRows(table));
   for (const [table, rows] of before) expect(rows, table).not.toEqual([]);
 
-  expect(await applyMigrations(pool)).toEqual(['0019_first_meeting.sql']);
-  const unmarked = { is_first_meeting: false, meeting_finished_at: null };
+  expect(await applyMigrations(pool)).toEqual([
+    '0019_first_meeting.sql',
+    '0020_point_of_a_save.sql',
+  ]);
+  const added = new Map<string, object>([
+    ['chats', { is_first_meeting: false, meeting_finished_at: null }],
+    ['memory_saves', { point_id: null }],
+  ]);
   for (const [table, rows] of before) {
-    const expected = table === 'chats' ? rows.map((row) => ({ ...row, ...unmarked })) : rows;
+    const expected = rows.map((row) => ({ ...row, ...added.get(table) }));
     expect(await readRows(table), table).toEqual(expected);
   }
   expect((await pool.query('select opened_at from first_meeting')).rows).toEqual([
     { opened_at: null },
   ]);
   expect((await pool.query('select * from meeting_lists')).rows).toEqual([]);
+});
+
+databaseTest('the saves of memories that exist stay, and name no point', async () => {
+  const migrations = join(import.meta.dirname, '../migrations');
+  const earlier = (await readdir(migrations)).filter((name) => name < '0020');
+  for (const name of earlier) await copyFile(join(migrations, name), join(directory, name));
+  await applyMigrations(pool, directory);
+  await pool.query(`
+    insert into chats default values;
+    insert into messages (chat_id, role, status) values (1, 'assistant', 'done');
+    insert into memory_saves (chat_id, reply_id, call_id, memory_id, event_id, is_repeat,
+        replaced_ids, pinned_replaced_ids, left_out, created_at, undone_at)
+      values (1, 1, 'call-1', 7, 3, false, '{5}', '{5}', '{subjects}', now(), now()),
+        (1, 1, null, 8, null, true, '{}', '{}', '{}', now(), null)`);
+  const before = await pool.query('select * from memory_saves order by id');
+
+  expect(await applyMigrations(pool)).toEqual(['0020_point_of_a_save.sql']);
+  const after = await pool.query('select * from memory_saves order by id');
+  expect(after.rows).toEqual(before.rows.map((row) => ({ ...row, point_id: null })));
 });
 
 databaseTest('a failing migration leaves nothing behind', async () => {

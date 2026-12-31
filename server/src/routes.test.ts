@@ -8,6 +8,7 @@ import { type Credit, createCredit } from './credit.ts';
 import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
 import { createMeetingLists, type MeetingLists } from './meeting-lists.ts';
+import { createMeetingSaving, type MeetingSaving } from './meeting-saving.ts';
 import { createMeetings, type Meetings } from './meetings.ts';
 import type { Memories, Memory, Refusal } from './memory.ts';
 import type { ExportRefusal, MemoryExport } from './memory-export.ts';
@@ -86,6 +87,7 @@ function open(
     memoryReads?: MemoryReads;
     meetings?: Meetings;
     meetingLists?: Pick<MeetingLists, 'current'>;
+    meetingSaving?: MeetingSaving;
     wakeMeaningModel?: () => void;
     lastBackupPath?: string;
   } = {},
@@ -3183,4 +3185,24 @@ databaseTest("a meeting's list is given when the routes have the lists", async (
   expect((await without.inject(`/api/chats/${chatId}/meeting`)).json()).toEqual({
     meeting: { isFinished: false, list: null },
   });
+});
+
+databaseTest('the save of a meeting is there when the routes have the saving', async () => {
+  const meetings = createMeetings({ pool });
+  const meetingSaving = createMeetingSaving({ pool, fillMissingVectors: async () => {} });
+  const chatId = await meetings.start(new Date());
+  const path = (id: string) => `/api/chats/${id}/meeting/lists/1/save`;
+  const parts = { meetings, meetingSaving };
+  const { app } = open(createScriptedModel(), undefined, enoughCredit, parts);
+  const noList = await post(app, path(chatId), { kept: [] });
+  expect(noList.statusCode).toBe(404);
+  expect(noList.json()).toEqual({ error: 'Not saved: this meeting has no such list.' });
+  const noChat = await post(app, path('999'), { kept: [] });
+  expect(noChat.statusCode).toBe(404);
+  expect(noChat.json()).toEqual({ error: 'This chat does not exist' });
+
+  const without = open(createScriptedModel(), undefined, enoughCredit, { meetings }).app;
+  const noRoute = await post(without, path(chatId), { kept: [] });
+  expect(noRoute.statusCode).toBe(404);
+  expect(noRoute.json()).toMatchObject({ error: 'Not Found' });
 });

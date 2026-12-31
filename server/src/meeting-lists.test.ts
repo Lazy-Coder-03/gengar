@@ -280,6 +280,9 @@ test('lost points: the tool says that a list holds every point', () => {
   expect(PROPOSE_DESCRIPTION).toContain('unchanged ones word for word');
 });
 
+// A busy machine can take longer than the default second to reach a lock.
+const LOCK_WAIT = { timeout: 10_000 };
+
 /** How many connections wait for a lock that another of this schema's transactions holds. */
 async function waitingCount(): Promise<number> {
   const { rowCount } = await pool.query(
@@ -299,9 +302,9 @@ async function deleteFirst<Deleted, Proposed>(
     await holder.query('begin');
     await holder.query('select from messages where id = $1 for update', [messageId]);
     const deleted = startDelete();
-    await expect.poll(waitingCount).toBe(1);
+    await expect.poll(waitingCount, LOCK_WAIT).toBe(1);
     const answer = startProposal();
-    await expect.poll(waitingCount).toBe(2);
+    await expect.poll(waitingCount, LOCK_WAIT).toBe(2);
     await holder.query('commit');
     return await Promise.all([deleted, answer]);
   } finally {
@@ -332,8 +335,13 @@ databaseTest('a proposal beside a delete, 100 rounds', { timeout: 60_000 }, asyn
     const stored = await storedLists();
     if (isDeleted || 'refused' in answer) expect(stored).toEqual([]);
     else expect(stored).toMatchObject([{ points: [{}, {}] }]);
-    if ('refused' in answer) expect(['no_source', 'reply_ended']).toContain(answer.refused);
-    if (isDeleted) continue;
+    if (isDeleted) {
+      // Which one it is depends on how far the delete was: the chat, its message or its reply.
+      if ('refused' in answer) {
+        expect(['no_meeting', 'no_source', 'reply_ended']).toContain(answer.refused);
+      }
+      continue;
+    }
     expect(answer).not.toHaveProperty('refused');
     await endReplies();
     await store.deleteChat(chatId);

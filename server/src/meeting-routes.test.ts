@@ -7,6 +7,7 @@ import type { Credit } from './credit.ts';
 import { createExplanations } from './explanations.ts';
 import { createMeetingLists, type NewPoint } from './meeting-lists.ts';
 import { addMeetingRoutes } from './meeting-routes.ts';
+import { createMeetingSaving, type MeetingSaving } from './meeting-saving.ts';
 import { createMeetings } from './meetings.ts';
 import { insertTestMemory } from './memory-test-rows.ts';
 import { applyMigrations } from './migrate.ts';
@@ -45,9 +46,14 @@ afterEach(async () => {
 });
 
 function open(
-  state: { noKey?: string; usedUp?: string; isDevelopmentMode?: boolean } = {},
+  state: {
+    noKey?: string;
+    usedUp?: string;
+    isDevelopmentMode?: boolean;
+    meetingSaving?: MeetingSaving;
+  } = {},
 ): FastifyInstance {
-  const { noKey, usedUp, isDevelopmentMode } = state;
+  const { noKey, usedUp, isDevelopmentMode, meetingSaving } = state;
   const scripted = createScriptedModel();
   const model: Model = {
     reply(call) {
@@ -70,6 +76,7 @@ function open(
     sessionFiles: { removeLeft: async () => {} },
     whyAgentCannotSend,
     meetings: createMeetings({ pool }),
+    meetingSaving,
     isDevelopmentMode,
   });
   return app;
@@ -224,4 +231,99 @@ databaseTest('the start and the opening refuse a request from another site', asy
     expect(refused.statusCode).toBe(403);
   }
   expect(await store.listChats()).toEqual([]);
+});
+
+const ask = { kept: ['point-1'] };
+
+function openWithSaving(meetingSaving: MeetingSaving): FastifyInstance {
+  app = buildApp({ mode: 'development' });
+  addMeetingRoutes(app, {
+    meetings: createMeetings({ pool }),
+    meetingSaving,
+    credit: { whyUsedUp: async () => undefined },
+    whyAgentCannotSend: () => undefined,
+  });
+  return app;
+}
+
+databaseTest('a save makes the kept points memories, and the meeting is finished', async () => {
+  const page = openWithSaving(
+    createMeetingSaving({ pool, fillMissingVectors: () => new Promise(() => {}) }),
+  );
+  const chatId = await createMeetings({ pool }).start(new Date());
+  const { rows } = await pool.query(
+    `insert into messages (chat_id, role, text, status)
+     values ($1, 'user', 'Call me Robin', null), ($1, 'assistant', '', 'running') returning id`,
+    [chatId],
+  );
+  const origin = { chatId, replyId: rows[1].id, sessionId: 'session-1' };
+  const point: NewPoint = {
+    text: 'Is called Robin',
+    kind: 'person',
+    subjects: [],
+    searchWords: '',
+    quote: 'Call me Robin',
+  };
+  const lists = createMeetingLists({ pool });
+  await lists.propose(origin, undefined, [point, { ...point, text: 'Likes tea' }], new Date());
+  const list = await lists.current(chatId);
+  const kept = [list?.points[0]?.id];
+  const save = (body: object) =>
+    post(page, `/api/chats/${chatId}/meeting/lists/${list?.id}/save`, body);
+
+  const beside = await save({ kept });
+  expect(beside.statusCode).toBe(409);
+  expect(beside.json()).toEqual({
+    error: 'Not saved: a reply is running in this chat. Wait for its end.',
+  });
+  await pool.query("update messages set status = 'done' where status = 'running'");
+  const saved = await save({ kept });
+  expect(saved.statusCode).toBe(200);
+  expect(saved.json()).toEqual({ savedCount: 1, isRepeat: false });
+  expect((await save({ kept: [] })).json()).toEqual({ savedCount: 1, isRepeat: true });
+  const memories = await pool.query('select text from memories');
+  expect(memories.rows).toEqual([{ text: 'Is called Robin' }]);
+  expect((await page.inject(`/api/chats/${chatId}/meeting`)).json()).toEqual({
+    meeting: { isFinished: true, list: null },
+  });
+});
+
+databaseTest.each([
+  ['no_meeting', 404],
+  ['no_list', 404],
+  ['unknown_point', 400],
+  ['reply_runs', 409],
+  ['newer_list', 409],
+  ['point', 422],
+] as const)('a save that is refused as %s is answered with %i', async (refused, status) => {
+  const sentence = 'Not saved: a reason.';
+  const named = refused === 'point' ? { pointId: 'point-1' } : {};
+  const save = vi.fn<MeetingSaving['save']>(async () => ({ refused, sentence, ...named }));
+  const answer = await post(openWithSaving({ save }), '/api/chats/7/meeting/lists/3/save', ask);
+  expect(answer.statusCode).toBe(status);
+  expect(answer.json()).toEqual({ error: sentence, ...named });
+  expect(save).toHaveBeenCalledExactlyOnceWith('7', '3', ['point-1'], expect.any(Date));
+});
+
+databaseTest('a save with a body or an id that is none reaches nothing', async () => {
+  const save = vi.fn<MeetingSaving['save']>();
+  const meetings = createMeetings({ pool });
+  const page = open({ meetingSaving: { save } });
+  const path = `/api/chats/${await meetings.start(new Date())}/meeting/lists/3/save`;
+  for (const body of [undefined, {}, { kept: 'point-1' }, { kept: [1] }, { ...ask, more: 1 }]) {
+    const refused = await post(page, path, body);
+    expect(refused.statusCode, JSON.stringify(body)).toBe(400);
+    expect(refused.json()).toEqual({
+      error: 'A save must be { kept }: a list of the ids of the points to keep',
+    });
+  }
+  for (const wrong of ['/api/chats/a/meeting/lists/3/save', '/api/chats/1/meeting/lists/a/save']) {
+    const refused = await post(page, wrong, ask);
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toEqual({ error: 'An id must be a number of 1 to 18 digits' });
+  }
+  const headers = { origin: 'https://example.com' };
+  const elsewhere = await page.inject({ method: 'POST', url: path, headers, payload: ask });
+  expect(elsewhere.statusCode).toBe(403);
+  expect(save).not.toHaveBeenCalled();
 });

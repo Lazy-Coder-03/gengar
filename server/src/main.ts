@@ -21,6 +21,7 @@ import { createDatabasePool } from './database.ts';
 import { createExplanations } from './explanations.ts';
 import { loginSettingsFrom } from './login-settings.ts';
 import { createMeetingLists } from './meeting-lists.ts';
+import { createMeetingSaving } from './meeting-saving.ts';
 import { createMeetings } from './meetings.ts';
 import { createMemoryExport } from './memory-export.ts';
 import { createMemoryParts, type MemoryParts } from './memory-parts.ts';
@@ -180,6 +181,7 @@ addChatRoutes(app, {
   memoryExport: createMemoryExport({ pool, origin }),
   meetings,
   meetingLists: createMeetingLists({ pool }),
+  meetingSaving: createMeetingSaving({ pool, fillMissingVectors: memory.fillMissingVectors }),
   isDevelopmentMode: agentSettings === undefined,
   wakeMeaningModel: memory.wakeMeaningModel,
   lastBackupPath,
