@@ -293,12 +293,14 @@ function placeOfWords(page: Page) {
   });
 }
 
-for (const [width, height, textSize, share] of [
-  [390, 844, 100, 0.1],
-  [1440, 900, 100, 0.1],
-  [390, 480, 100, 0.2],
-  [320, 640, 100, 0.16],
-  [320, 640, 200, 0.5],
+// At the top the line stands under the 52 px of Map and List. In little room the page scrolls them
+// away for the field.
+for (const [width, height, textSize, share, atTop] of [
+  [390, 844, 100, 0.1, 52],
+  [1440, 900, 100, 0.1, 52],
+  [390, 480, 100, 0.2, 52],
+  [320, 640, 100, 0.16, 52],
+  [320, 640, 200, 0.5, 0],
 ] as const) {
   test(`the line stays in sight far down the list: ${width} x ${height}, ${textSize} %`, async ({
     page,
@@ -335,7 +337,7 @@ for (const [width, height, textSize, share] of [
     await page.locator('.memories-page').evaluate((region) => region.scrollTo(0, 300));
     await page.getByRole('searchbox').focus();
     const atField = await placeOfWords(page);
-    expect(atField.fromTop).toBe(0);
+    expect(atField.fromTop).toBe(atTop);
     expect(atField.covered).toBeLessThanOrEqual(0);
   });
 }

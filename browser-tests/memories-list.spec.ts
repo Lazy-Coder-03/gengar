@@ -69,6 +69,17 @@ async function open200Rows(page: Page) {
   await expect(page.locator('.memory-list-link')).toHaveCount(200);
 }
 
+/** On a wide screen all memories open as a map. */
+async function chooseList(page: Page) {
+  await expect(page.locator('.memory-map-name').first()).toBeVisible();
+  // Neither the choice nor a row takes a press in the 400 ms in which it comes.
+  await page.waitForTimeout(450);
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await expect(page).toHaveURL('/memories/list');
+  await expect(page.locator('.memory-list-link').first()).toBeVisible();
+  await page.waitForTimeout(450);
+}
+
 function regionOf(page: Page) {
   return page.locator('.memories-page');
 }
@@ -309,6 +320,7 @@ test('Memories leads to the list, and All memories back to a row far down it', a
   await expect(page).toHaveURL('/memories');
   await expect(page.getByRole('dialog', { name: 'Chat list' })).toBeHidden();
   await expect(regionOf(page)).toBeFocused();
+  if (!isPhone) await chooseList(page);
 
   const row = page.locator('.memory-list-link').nth(60);
   await row.evaluate((link) => link.scrollIntoView({ block: 'center' }));
@@ -323,7 +335,7 @@ test('Memories leads to the list, and All memories back to a row far down it', a
   expect(await scrollOf(page)).toBe(0);
 
   await page.getByRole('button', { name: 'All memories' }).click();
-  await expect(page).toHaveURL('/memories');
+  await expect(page).toHaveURL(isPhone ? '/memories' : '/memories/list');
   await expect(row).toBeFocused();
   await expect(row).toBeInViewport({ ratio: 1 });
   expect(await scrollOf(page)).toBe(scrolled);
@@ -415,6 +427,7 @@ test('the row that was opened keeps its place when the rows over it are others',
     await page.getByRole('button', { name: 'Open the chat list' }).click();
   }
   await page.getByRole('link', { name: 'Memories', exact: true }).click();
+  if (test.info().project.name === 'desktop') await chooseList(page);
   await expect(page.locator('.memory-list-link')).toHaveCount(70);
   await page.evaluate(() => history.go(-2));
   await expect(page).toHaveURL('/memories/list');

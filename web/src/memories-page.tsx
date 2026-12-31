@@ -1,6 +1,7 @@
 import {
   Component,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -33,6 +34,7 @@ import {
 } from './memory-correction.tsx';
 import { type DeleteProblem, PROBLEM_WORDS } from './memory-delete-question.tsx';
 import { MemoryList } from './memory-list.tsx';
+import { MemoryMap } from './memory-map.tsx';
 import { createMemoryPins, isInSight, type MemoryPins, type Pinning } from './memory-pin.tsx';
 import {
   ClosestMemories,
@@ -43,6 +45,7 @@ import {
 } from './memory-search.tsx';
 import { MemoryText } from './memory-text.tsx';
 import { OneMemory, type OpenMemory, type StatusLineWords } from './one-memory.tsx';
+import { isPressTooSoonAfter } from './press-pause.ts';
 import { withCodes } from './shown-characters.ts';
 import { strengthWord } from './strength-words.ts';
 import type { Answer, ChatSummary } from './types.ts';
@@ -55,10 +58,21 @@ import './memories-page.css';
 // As long as the skeletons take to show.
 const SLOW_LOAD_MILLISECONDS = 300;
 const LOADING = 'Loading the memories';
+const NO_ROWS: MemoryRow[] = [];
+
+// From here on the chat list has a column of its own.
+const WIDE = '(min-width: 56.25em)';
+// The map of a phone has room for about as many targets of 44 px.
+const MOST_ON_MAP_OF_PHONE = 50;
+
+/** The two ways in which all memories stand on the page. */
+type MemoriesView = 'map' | 'list';
 
 /** Where one step of the browser's history was left, for the way back to it. */
 type Visit = {
-  scrollTop: number;
+  view?: MemoriesView; // on show, once it is known which of the two
+  mapScrollTop?: number;
+  scrollTop: number; // of the list, or of one memory
   opened?: OpenedLink; // that led away from it
   rowCount?: number;
   isFromList: boolean; // a memory that was opened from the list, which is then the step before
@@ -102,10 +116,11 @@ export type Visits = {
   openMemory?: OpenMemory;
   deletedIds: Set<string>; // no step leads to them again
   keptTexts: KeptTexts;
-  isKeptTextInDoubt: boolean; // since a memory may have gone with a chat or an undo
+  isKeptTextInDoubt: boolean; // since a memory may have gone with a chat, an undo or a version found gone
   lostCorrections: Set<Correction>; // whose answer never came
   wordsForList?: WordsInSight; // of a correction that was not saved, until the list is opened
-  showWords?(words: WordsInSight): void; // of the same over the list, while the memories are shown
+  wordsInSight?: WordsInSight; // over the list, or waiting for it behind a memory
+  showWords?(words: WordsInSight | undefined): void; // in their place, while the memories are shown
 };
 
 /** The list, while it is shown. */
@@ -123,6 +138,7 @@ export function createVisits(): Visits {
     pins: createMemoryPins({
       onRead: (memory) => keepMemory(visits, memory),
       onGone(memoryId) {
+        dropWordsAbout(visits, memoryId);
         dropMemory(visits, memoryId);
         dropTextTypedOn(visits, memoryId);
       },
@@ -151,6 +167,9 @@ function keepList(visits: Visits, all: NonNullable<Visits['all']>) {
     if (state === 'current' && !ids.has(id)) visits.memories.delete(id);
   }
   dropTextsWithoutMemory(visits, all);
+  if (all.count > all.memories.length) return;
+  const known = new Set(all.memories.flatMap(({ id, placeId }) => [id, placeId]));
+  dropWords(visits, (named) => !named.some((id) => known.has(id)));
 }
 
 /** Only a list of all memories tells that one is gone, and a newer version has its place. */
@@ -170,6 +189,8 @@ export function forgetMemories(visits: Visits) {
   visits.all = undefined;
   visits.memories.clear();
   visits.pins.forget();
+  // Any memory can have gone.
+  dropWords(visits, () => true);
   visits.openList?.readAgain();
 }
 
@@ -179,7 +200,23 @@ function keepMemory(visits: Visits, memory: Memory) {
   visits.memories.set(memory.id, memory);
   if (memory.state === 'older' && memory.newerId === null) {
     dropTextsOf(visits, [memory.id], [memory.placeId]);
+    dropWords(visits, (named) => named.includes(memory.placeId));
   }
+}
+
+/** Drops the words over the list, waiting or in sight, when they name a memory that is gone. */
+function dropWords(visits: Visits, isGone: (memoryIds: string[]) => boolean) {
+  const isToGo = (words?: WordsInSight) => words?.memoryIds && isGone(words.memoryIds);
+  if (isToGo(visits.wordsForList)) visits.wordsForList = undefined;
+  // A change to the same words could bring them back after they went at a step.
+  if (isToGo(visits.wordsInSight)) visits.showWords?.(undefined);
+}
+
+/** Before this version is forgotten, since what is known of it tells the place of its memory. */
+function dropWordsAbout(visits: Visits, memoryId: string) {
+  const row = visits.all?.memories.find(({ id }) => id === memoryId);
+  const placeId = (visits.memories.get(memoryId) ?? row)?.placeId;
+  dropWords(visits, (named) => named.some((id) => id === memoryId || id === placeId));
 }
 
 /** Drops what was typed for these versions, or for any other of these histories. */
@@ -192,7 +229,7 @@ function dropTextsOf({ keptTexts }: Visits, ids: string[], placeIds: string[]) {
 
 /**
  * For a version that is gone. An undo elsewhere can have made an older one current again, so the next
- * list tells whether a text typed for that one goes.
+ * list tells whether a text typed for that one goes. Drops also its lost corrections.
  */
 function dropTextTypedOn(visits: Visits, memoryId: string) {
   visits.isKeptTextInDoubt = true;
@@ -214,6 +251,7 @@ function forgetGone(visits: Visits, memoryId: string) {
 export function forgetMemory(visits: Visits, memoryId: string) {
   visits.forgottenCount += 1;
   visits.isKeptTextInDoubt = true;
+  dropWordsAbout(visits, memoryId);
   dropMemory(visits, memoryId);
   // One can be of its history and name a newer version that was itself replaced since that read.
   for (const { id, state } of visits.memories.values()) {
@@ -291,6 +329,9 @@ const WORDS_ELSEWHERE: Record<(Gone | DeleteProblem)['kind'], string> = {
   'login-ended': PROBLEM_WORDS['login-ended'],
 };
 
+// Without its text, since that went with it.
+const NOT_CORRECTED_BUT_DELETED = 'Not corrected: this memory was deleted meanwhile.';
+
 /** Sends one delete, and after a lost answer one read. */
 async function deleteOnce(
   api: MemoriesApi,
@@ -358,15 +399,24 @@ function stepId(): string | undefined {
   return history.state?.memoriesStep;
 }
 
-function visitOfStep(visits: Visits, chatId: string | undefined): Visit {
+function visitOfStep(
+  visits: Visits,
+  chatId: string | undefined,
+  view: MemoriesView | undefined,
+): Visit {
   const known = visits.bySteps.get(stepId() ?? '');
   if (known) return known;
   // From one place of the memories to the next, the chat behind them stays.
   const chatBehind = visits.current ? visits.current.chatBehind : chatId;
-  return { scrollTop: 0, isFromList: visits.isRowPressed, chatBehind };
+  return { view, scrollTop: 0, isFromList: visits.isRowPressed, chatBehind };
 }
 
-function restorePlace(region: HTMLElement, { scrollTop, opened }: Visit) {
+function restorePlace(region: HTMLElement, visit: Visit) {
+  if (visit.view === 'map') {
+    region.scrollTop = visit.mapScrollTop ?? 0;
+    return;
+  }
+  const { scrollTop, opened } = visit;
   region.scrollTop = scrollTop;
   const openedLink = opened && linkTo(opened.address, region);
   // A newer read can have put other rows over it.
@@ -383,8 +433,9 @@ function placeUnderNotice(region: HTMLElement, visit: Visit): Visit {
 }
 
 /** Whether the page is back at a search and has not drawn anew what it finds. */
-function isSearchAwaited(region: HTMLElement, { shownSearch }: Visit): boolean {
-  return shownSearch !== undefined && !region.querySelector('.memory-search-title');
+function isSearchAwaited(region: HTMLElement, { view, shownSearch }: Visit): boolean {
+  if (view === 'map' || shownSearch === undefined) return false;
+  return !region.querySelector('.memory-search-title');
 }
 
 function forgetPlace(visit: Visit) {
@@ -392,7 +443,9 @@ function forgetPlace(visit: Visit) {
   visit.opened = undefined;
 }
 
+/** The place in the list stays as it was noted while the map stands there. */
 function notePlace(region: HTMLElement, visit: Visit) {
+  if (visit.view === 'map') return;
   visit.scrollTop = region.scrollTop;
   // Forward and Back leave without a press on the link that has the focus.
   const focused = document.activeElement?.closest('.memories-page a');
@@ -410,6 +463,10 @@ function notePlace(region: HTMLElement, visit: Visit) {
 function noteForReturn(region: HTMLElement, visit: Visit) {
   // A return searches for these words.
   if (visit.shownSearch) visit.searchWords = visit.shownSearch.words;
+  if (visit.view === 'map') {
+    visit.mapScrollTop = region.scrollTop;
+    return;
+  }
   // The place to come back to is still the one that was noted before.
   if (isSearchAwaited(region, visit)) return;
   notePlace(region, visit);
@@ -464,7 +521,8 @@ type MemoriesPageProps = StatusLineWords & {
   areChatsLoading: boolean;
   isReloading: boolean; // for a new login
   onLoginEnded(): void;
-  onOpenAll(): void;
+  /** Replaces the step, by the view that the owner chose or else the one that the page takes. */
+  onOpenAll(view?: MemoriesView): void;
   /** Adds a step to the browser's history, or replaces the one of the open memory. */
   onOpenMemory(memoryId: string, options?: { replacesStep: boolean }): void;
   onOpenChat(chatId: string): void;
@@ -486,31 +544,50 @@ export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
   );
   const latestApi = useMemo(() => readPastForgetting(visits, pinning.api), [visits, pinning.api]);
   const memoryId = 'memoryId' in place ? place.memoryId : undefined;
+  const viewOfPlace = 'view' in place && place.view !== 'auto' ? place.view : undefined;
   // They stay while the list is open, since a line that goes would move the rows. In a chat they wait
   // for the list, but for no list after a memory.
   const [wordsInSight, setWordsInSight] = useState<WordsInSight | undefined>(() => {
     return memoryId === undefined ? visits.wordsForList : undefined;
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     visits.wordsForList = undefined;
-    visits.showWords = setWordsInSight;
+    visits.showWords = (words) => {
+      // Their memory can be found gone before they are drawn.
+      visits.wordsInSight = words;
+      setWordsInSight(words);
+    };
     return () => {
       visits.showWords = undefined;
     };
   }, [visits]);
+  useLayoutEffect(() => {
+    visits.wordsInSight = wordsInSight;
+  }, [visits, wordsInSight]);
   const [correctedId, setCorrectedId] = useState<string>();
+  const [chosenView, setChosenView] = useState<MemoriesView>();
   const [step, setStep] = useState({ place, count: 0, isCorrected: false });
   if (step.place !== place) {
     // A corrected memory goes on at the same step, on the same page.
     const isCorrected = memoryId !== undefined && memoryId === correctedId;
-    setStep({ place, count: isCorrected ? step.count : step.count + 1, isCorrected });
+    // So do all memories in the other view, with what they hold.
+    const isSamePage = isCorrected || (chosenView !== undefined && viewOfPlace === chosenView);
+    setStep({ place, count: isSamePage ? step.count : step.count + 1, isCorrected });
     setCorrectedId(undefined);
+    setChosenView(undefined);
     // They stay until a memory is opened, which one that was just corrected is not.
     if (memoryId !== undefined && !isCorrected) setWordsInSight(undefined);
   }
   function showCorrected(newId: string) {
     setCorrectedId(newId);
     props.onOpenMemory(newId, { replacesStep: true });
+  }
+  function chooseView(view: MemoriesView) {
+    // The new address starts with nothing kept, but the step stays the same.
+    const { state } = history;
+    setChosenView(view);
+    props.onOpenAll(view);
+    history.replaceState(state, '');
   }
 
   // Each step gets a page of its own, which fades in, also one to another list or the same memory.
@@ -524,6 +601,8 @@ export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
       pinning={pinning}
       wordsInSight={wordsInSight}
       onDeletedFromAddress={(words) => setWordsInSight({ words })}
+      viewOfPlace={viewOfPlace}
+      onChooseView={chooseView}
       isCorrected={step.isCorrected}
       onCorrected={showCorrected}
     />
@@ -534,13 +613,19 @@ export function MemoriesPage({ place, ...props }: MemoriesPageProps) {
  * What stands over the list of an act that no row shows. A correction can fail while the owner is far
  * down the list, so its words stay at the top of what scrolls.
  */
-type WordsInSight = { words: string; ofText?: string }; // the memory that a correction was meant for
+type WordsInSight = {
+  words: string;
+  ofText?: string; // of the memory that a correction was meant for
+  memoryIds?: string[]; // its versions, and its place, so that they go once it is gone
+};
 
 type RegionProps = Omit<MemoriesPageProps, 'place'> & {
   memoryId: string | undefined;
   pinning: Pinning;
   wordsInSight: WordsInSight | undefined;
   onDeletedFromAddress(words: string): void;
+  viewOfPlace: MemoriesView | undefined; // that the address names
+  onChooseView(view: MemoriesView): void;
   isCorrected: boolean; // the memory, just now and on this page
   onCorrected(newId: string): void;
 };
@@ -549,7 +634,7 @@ type RegionProps = Omit<MemoriesPageProps, 'place'> & {
 function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }: RegionProps) {
   const regionRef = useRef<HTMLDivElement>(null);
   const isGoingBackRef = useRef(false);
-  const [visit] = useState(() => visitOfStep(visits, chatId));
+  const [visit] = useState(() => visitOfStep(visits, chatId, props.viewOfPlace));
   const [wordsOnArrival] = useState(visits.wordsOnArrival);
 
   useLayoutEffect(() => {
@@ -636,14 +721,23 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
   }
 
   /** What was typed is not saved, so these words also stand where the owner sees them. */
-  function tellOfCorrection(kind: CorrectionOutcome['kind'], ofText: string) {
+  function tellOfCorrection(kind: CorrectionOutcome['kind'], ofText: string, memoryIds: string[]) {
     const tell = visits.openList?.tell ?? say;
     if (kind === 'corrected') return tell('The memory you left was corrected.');
     if (kind === 'login-ended') return tell(PROBLEM_WORDS[kind]);
+    if (kind === 'deleted') {
+      tell(NOT_CORRECTED_BUT_DELETED);
+      showOverList({ words: NOT_CORRECTED_BUT_DELETED });
+      return;
+    }
     const words = kind === 'unknown' ? 'Not known whether this was corrected:' : 'Not corrected:';
     tell(`${words} “${withCodes(ofText)}”.`);
-    if (visits.showWords) visits.showWords({ words, ofText });
-    else visits.wordsForList = { words, ofText };
+    showOverList({ words, ofText, memoryIds });
+  }
+
+  function showOverList(words: WordsInSight) {
+    if (visits.showWords) visits.showWords(words);
+    else visits.wordsForList = words;
   }
 
   /** Once it is saved, the new version takes the place of this one. Nothing sends it again. */
@@ -663,8 +757,11 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     if (outcome.kind === 'changed') newer = outcome.current;
     // The field of its page that was opened anew tells of a failure itself.
     const isInField = isLeft && visits.openMemory?.waitsForCorrection(shown.placeId) === true;
-    const isTold = isInField && outcome.kind !== 'corrected';
-    if (isLeft && !isTold) tellOfCorrection(outcome.kind, newer?.text ?? named.text);
+    const isToldByField = isInField && outcome.kind !== 'corrected';
+    if (isLeft && !isToldByField) {
+      const memoryIds = [...ids, shown.placeId, ...(newer ? [newer.id] : [])];
+      tellOfCorrection(outcome.kind, newer?.text ?? named.text, memoryIds);
+    }
     // The memory can have been opened by its new version meanwhile, and another text typed.
     const isKept = keptTexts.get(shown.placeId)?.text === text;
     if (outcome.kind === 'corrected' && isKept) keptTexts.delete(shown.placeId);
@@ -677,7 +774,9 @@ function Region({ memoryId, visits, chatId, onOpenAll, onOpenMemory, ...props }:
     if (outcome.kind === 'unknown') forgetRead(visits, ids);
     // Its page can have been opened anew, and shows it as it was.
     const mayBeReplaced = newer !== undefined || outcome.kind === 'unknown';
-    if (isLeft && !isTold && mayBeReplaced) for (const id of ids) visits.openMemory?.forget(id);
+    if (isLeft && !isToldByField && mayBeReplaced) {
+      for (const id of ids) visits.openMemory?.forget(id);
+    }
     if (outcome.kind !== 'corrected') return outcome;
     if (isLeft) return undefined;
 
@@ -779,7 +878,13 @@ function goOnFromWhatIsInSight(event: KeyboardEvent<HTMLElement>) {
   const { top, bottom } = openPartOf(region);
   const isInPart = (place: DOMRect) => place.bottom > top && place.top < bottom;
 
-  const button = region.querySelector('.all-memories-notice button');
+  const button = region.querySelector<HTMLElement>('.all-memories-notice button');
+  if (pressedOn === region && region.scrollTop > 0 && button && isInSight(button, region)) {
+    // The browser would go to Map, over the notice.
+    event.preventDefault();
+    button.focus({ preventScroll: true });
+    return;
+  }
   // The button of the notice is the first stop.
   const isBeforeRows = pressedOn === (button ?? region);
   if (isBeforeRows && region.scrollTop <= 0) return;
@@ -802,6 +907,7 @@ type AllMemoriesProps = StatusLineWords &
     regionRef: RefObject<HTMLElement | null>;
     wordsInSight: WordsInSight | undefined;
     wordsOnArrival: string | undefined;
+    onChooseView(view: MemoriesView): void;
     takeLostFocus(): void;
   };
 
@@ -813,12 +919,17 @@ type SearchState = {
 };
 
 /** The search over the list. What a step had found is searched for anew on return to it. */
-function useSearch(api: MemoriesApi, visit: Visit, regionRef: RefObject<HTMLElement | null>) {
+function useSearch(
+  api: MemoriesApi,
+  visit: Visit,
+  view: MemoriesView | undefined,
+  regionRef: RefObject<HTMLElement | null>,
+) {
   const isReturn = visit.shownSearch !== undefined;
   const [state, setState] = useState<SearchState>({ isUnderWay: isReturn, isAwaited: isReturn });
   const underWayRef = useRef<{ words: string; isPressed: boolean }>(undefined);
   // What was found may have changed since, and stands only until an answer.
-  const isOutdatedRef = useRef(false);
+  const isOutdatedRef = useRef(isReturn);
 
   const send = useCallback(
     async (words: string, isPressed: boolean) => {
@@ -847,9 +958,10 @@ function useSearch(api: MemoriesApi, visit: Visit, regionRef: RefObject<HTMLElem
         setState(({ found }) => ({ ...failed, found }));
         return;
       }
+      const listScrollTop = visit.view === 'map' ? visit.scrollTop : region.scrollTop;
       if (isPressed) forgetPlace(visit);
       else if (!isSearchAwaited(region, visit)) notePlace(region, visit);
-      const groupsScrollTop = visit.shownSearch?.groupsScrollTop ?? region.scrollTop;
+      const groupsScrollTop = visit.shownSearch?.groupsScrollTop ?? listScrollTop;
       visit.shownSearch = { words, groupsScrollTop };
       setState({ found: { words, memories: answer.value }, isUnderWay: false, isAwaited: false });
     },
@@ -861,11 +973,23 @@ function useSearch(api: MemoriesApi, visit: Visit, regionRef: RefObject<HTMLElem
     isOutdatedRef.current = true;
     const underWay = underWayRef.current;
     // Its answer can be from before the change too.
-    if (underWay?.isPressed) void send(underWay.words, true);
-    else if (visit.shownSearch) void send(visit.shownSearch.words, false);
+    if (underWay?.isPressed) {
+      void send(underWay.words, true);
+      return;
+    }
+    if (!visit.shownSearch) return;
+    if (visit.view !== 'map') {
+      void send(visit.shownSearch.words, false);
+      return;
+    }
+    // Out of sight it is searched for only once the list is shown.
+    underWayRef.current = undefined;
+    setState({ isUnderWay: true, isAwaited: true });
   }, [send, visit]);
 
-  useEffect(repeat, [repeat]);
+  useEffect(() => {
+    if (view !== 'map' && isOutdatedRef.current && !underWayRef.current) repeat();
+  }, [view, repeat]);
 
   /** What was found before stays but for these memories, and is not searched for anew. */
   function changeRows(ids: string[], change: (memories: MemoryRow[]) => MemoryRow[]) {
@@ -912,11 +1036,16 @@ function usePlaceOfContents(
   contents: unknown,
   { visit, visits, regionRef }: Pick<AllMemoriesProps, 'visit' | 'visits' | 'regionRef'>,
 ) {
+  const shownViewRef = useRef(visit.view);
   // biome-ignore lint/correctness/useExhaustiveDependencies: other contents have another place
   useLayoutEffect(() => {
     // On arrival the region does it, which is not there yet.
-    if (!regionRef.current) return;
-    restorePlace(regionRef.current, visit);
+    const region = regionRef.current;
+    const isOtherView = shownViewRef.current !== visit.view;
+    shownViewRef.current = visit.view;
+    if (!region) return;
+    // It is noted without a notice only as the list is left.
+    restorePlace(region, isOtherView ? placeUnderNotice(region, visit) : visit);
     returnToOpened(visits);
   }, [contents, visit, visits, regionRef]);
 }
@@ -938,11 +1067,20 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   });
   const rowsMovedAtRef = useRowsMovedAt(all);
 
-  const { found, isAwaited, ...search } = useSearch(api, visit, regionRef);
+  const [view, setView] = useState(visit.view);
+  // Once: neither a later read nor another width switches it.
+  if (view === undefined && all) setView(viewOnArrival(all.count));
+  useLayoutEffect(() => {
+    visit.view = view;
+  }, [visit, view]);
+  const [isSwitched, setIsSwitched] = useState(false);
+  const isMap = (view ?? viewOnArrival(undefined)) === 'map';
+
+  const { found, isAwaited, ...search } = useSearch(api, visit, view, regionRef);
   const fieldRef = useRef<HTMLInputElement>(null);
   const searchProblem = isReloading ? undefined : search.problem;
   const underField = contentsUnderField({ isAwaited, found });
-  usePlaceOfContents(all && underField, { visit, visits, regionRef });
+  usePlaceOfContents(all && (isMap ? 'map' : underField), { visit, visits, regionRef });
 
   useEffect(() => {
     if (read.all) keepList(visits, read.all);
@@ -973,8 +1111,8 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
       },
       tell(words) {
         setHeldWords(words);
-        // The failure of a search is then said anew, behind these words.
-        if (!searchProblem || search.isUnderWay) say(words);
+        // On the list the failure of a search is then said anew, behind these words.
+        if (isMap || !searchProblem || search.isUnderWay) say(words);
       },
     };
     return () => {
@@ -986,6 +1124,12 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   useLayoutEffect(() => {
     rowsMovedAtRef.current = Math.max(rowsMovedAtRef.current, visits.leftMemoryAt);
   }, [rowsMovedAtRef, visits]);
+
+  // The rows come in the place of the map.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each change of the view is noted once
+  useLayoutEffect(() => {
+    if (isSwitched) rowsMovedAtRef.current = performance.now();
+  }, [isMap, isSwitched, rowsMovedAtRef]);
 
   // What a search found, and a failure of one, move the rows as they come and as they go.
   useLayoutEffect(() => {
@@ -1000,8 +1144,10 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   const [heldWords, setHeldWords] = useState(props.wordsOnArrival);
   const sayLoading = heldWords === undefined ? say : sayNothing;
 
-  // While a search runs, the line is empty, so that the same words are said anew.
-  const outcome = search.isUnderWay ? undefined : outcomeAfter(heldWords, found, searchProblem);
+  // While a search runs, the line is empty, so that the same words are said anew. What it found
+  // does not stand on the map.
+  const isOutcomeShown = !isMap && !search.isUnderWay;
+  const outcome = isOutcomeShown ? outcomeAfter(heldWords, found, searchProblem) : undefined;
   useEffect(() => {
     if (!outcome) return;
     say(outcome);
@@ -1039,6 +1185,22 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
     fieldRef.current.focus({ preventScroll: true });
   }
 
+  /** Each view is found again as it was left, until the page is left. */
+  function chooseView(chosen: MemoriesView) {
+    const region = regionRef.current;
+    if (region && chosen !== view) {
+      const typedWords = fieldRef.current?.value ?? visit.searchWords;
+      noteForReturn(region, visit);
+      // Also words that were typed and not sent, over those of the shown search.
+      visit.searchWords = typedWords;
+      setIsSwitched(true);
+      setView(chosen);
+      // Without what a pin found deleted. Its row stays only until its view is left.
+      if (visits.all) setShortened({ read: read.all, all: visits.all });
+    }
+    props.onChooseView(chosen);
+  }
+
   function groups(all: MemoriesAnswer) {
     return (
       <>
@@ -1058,9 +1220,13 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
     );
   }
 
+  const isLoading = !all && !shownProblem;
+  const hasMemories = all !== undefined && all.memories.length > 0;
+
   function contents() {
     if (!all) return null;
-    if (all.memories.length === 0) return <NoMemories />;
+    if (!hasMemories) return <NoMemories />;
+    if (isMap) return <MemoryMap memories={all.memories} pins={visits.pins} />;
     return (
       <>
         <MemorySearch
@@ -1120,7 +1286,14 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
   );
 
   return (
-    <div className="all-memories">
+    <div
+      className="all-memories"
+      data-shows={isMap && (hasMemories || isLoading) ? 'map' : undefined}
+      data-is-switched={isSwitched}
+      // Only what comes with the switch fades in, and nothing that comes later.
+      onAnimationEnd={() => setIsSwitched(false)}
+    >
+      {hasMemories && <ViewSwitch view={isMap ? 'map' : 'list'} onChooseView={chooseView} />}
       {wordsInSight?.ofText !== undefined ? (
         <NoticeOverRows
           key={wordsInSight.words + wordsInSight.ofText}
@@ -1136,13 +1309,62 @@ function AllMemories({ api, visit, visits, isReloading, ...props }: AllMemoriesP
           {noticeOfRead}
         </>
       )}
-      {!all && !shownProblem && <Loading say={sayLoading} takeBack={takeBack} />}
+      {isLoading && isMap && <LoadingMap pins={visits.pins} say={sayLoading} takeBack={takeBack} />}
+      {isLoading && !isMap && <Loading say={sayLoading} takeBack={takeBack} />}
       {contents()}
     </div>
   );
 }
 
 function sayNothing() {}
+
+/** On a phone a map of more memories is too crowded to tap one. */
+function viewOnArrival(count: number | undefined): MemoriesView {
+  if (window.matchMedia(WIDE).matches) return 'map';
+  return count !== undefined && count <= MOST_ON_MAP_OF_PHONE ? 'map' : 'list';
+}
+
+const VIEWS: { view: MemoriesView; word: string }[] = [
+  { view: 'map', word: 'Map' },
+  { view: 'list', word: 'List' },
+];
+
+type ViewSwitchProps = { view: MemoriesView; onChooseView(view: MemoriesView): void };
+
+/** The choice between the two. It stands over both at the same place. */
+function ViewSwitch({ view, onChooseView }: ViewSwitchProps) {
+  const shownAtRef = useRef(Number.NEGATIVE_INFINITY);
+  // It can come in the place of All memories or Try again, where a second tap is still to come.
+  useLayoutEffect(() => {
+    shownAtRef.current = performance.now();
+  }, []);
+
+  function press(event: MouseEvent<HTMLElement>, chosen: MemoriesView) {
+    if (isPressTooSoonAfter(shownAtRef.current)) return;
+    const button = event.currentTarget;
+    // Safari gives a pressed button no focus.
+    if (document.activeElement !== button)
+      button.focus({ focusVisible: false, preventScroll: true });
+    onChooseView(chosen);
+  }
+
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset is for the fields of a form
+    <div className="all-memories-switch" role="group" aria-label="Show as">
+      {VIEWS.map(({ view: one, word }) => (
+        <button
+          key={one}
+          type="button"
+          aria-pressed={one === view}
+          data-word={word}
+          onClick={(event) => press(event, one)}
+        >
+          {word}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** What a search says. After a delete only a failure is news, and it is said behind its words. */
 function outcomeAfter(
@@ -1239,6 +1461,12 @@ function useSlowLoad({ say, takeBack }: StatusLineWords): boolean {
 function Loading({ say, takeBack }: StatusLineWords) {
   useSlowLoad({ say, takeBack });
   return <SkeletonRows />;
+}
+
+/** The rings and You, without a memory. */
+function LoadingMap({ pins, ...words }: StatusLineWords & { pins: MemoryPins }) {
+  const isSlow = useSlowLoad(words);
+  return isSlow ? <MemoryMap memories={NO_ROWS} pins={pins} /> : null;
 }
 
 type RowsMovedAtRef = { rowsMovedAtRef: RefObject<number> };

@@ -1,0 +1,60 @@
+/* What is drawn takes its size from the map, and never gives it one. */
+.memory-map {
+  --map-page: var(--color-page);
+  --map-selected: var(--color-selected);
+  --map-line: var(--color-line);
+  --map-sent: var(--color-sent);
+  --map-text: var(--color-text);
+  --map-link: var(--color-link);
+  --map-memory-clear: var(--color-memory-clear);
+  --map-memory-fading: var(--color-memory-fading);
+  --map-memory-faint: var(--color-memory-faint);
+
+  position: relative;
+  flex: 1 0 14rem;
+  overflow: hidden;
+}
+
+.memory-map-canvas {
+  position: absolute;
+  inset: 0 auto auto 0;
+}
+
+.memory-map-name {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-4);
+  background: var(--color-page);
+  color: var(--color-text);
+  font: var(--font-small);
+}
+
+.memory-map-name[data-is-topic="false"] {
+  color: var(--color-text-muted);
+}
+
+.memory-map-name > .memory-text {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The canvas is not a part of what the browser colours anew. */
+@media (forced-colors: active) {
+  .memory-map {
+    --map-page: Canvas;
+    --map-selected: GrayText;
+    --map-line: CanvasText;
+    --map-sent: Canvas;
+    --map-text: CanvasText;
+    --map-link: CanvasText;
+    --map-memory-clear: CanvasText;
+    --map-memory-fading: CanvasText;
+    --map-memory-faint: CanvasText;
+  }
+}

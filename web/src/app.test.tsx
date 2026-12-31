@@ -12,6 +12,7 @@ import {
   memoryMissing,
   memoryRow,
   oneMemory,
+  pinRefused,
   replacedMeanwhile,
 } from './memories-api-fake.ts';
 import type { AllMemories, MemoryRow, OneMemory } from './memories-types.ts';
@@ -8410,7 +8411,7 @@ test('Undo that is pressed waits for its answer and takes no second press', asyn
 
 test('the other lines follow an undo, and only the memory of its save is drawn no more', async () => {
   const rows = [memoryRow('9'), memoryRow(hills.memoryId)];
-  memoriesApi.readMemories.mockResolvedValue(allMemories(rows));
+  memoriesApi.readMemories.mockResolvedValue(allMemories(rows, TOO_MANY_FOR_PHONE_MAP));
   await openTwoSaves();
   await goTo('/memories');
   await goBack();
@@ -9276,6 +9277,9 @@ test('an end that only a read shows is told with its saves, before a command tha
 
 // The memories, at their addresses
 
+// With as many of them, /memories shows the list on a phone, also after some are deleted.
+const TOO_MANY_FOR_PHONE_MAP = 60;
+
 function backToChat() {
   return screen.getByRole('button', { name: 'Back to chat' });
 }
@@ -9471,7 +9475,7 @@ test('a chat deleted from the list behind the memories leaves the page where it 
   await press(backToChat());
   expect(document.location.pathname).toBe('/');
   expect(title()).toBe('New chat');
-  await goTo('/memories');
+  await goTo('/memories/list');
   expect(memoriesRegion().textContent).not.toContain('bed 9');
 });
 
@@ -9831,7 +9835,7 @@ test('a piece of a running reply draws no row of the memories again', async () =
       return 'Drinks tea';
     },
   };
-  memoriesApi.readMemories.mockResolvedValue(allMemories([row]));
+  memoriesApi.readMemories.mockResolvedValue(allMemories([row], TOO_MANY_FOR_PHONE_MAP));
   await openPage('/chats/1');
   await sendText('And in winter?');
   await goTo('/memories');
@@ -9870,9 +9874,9 @@ function memoryLink(name: RegExp) {
 }
 
 /** Opens memory 7 from far down the list. */
-async function openFromList() {
+async function openFromList(count = 3) {
   memoriesApi.readMemories.mockResolvedValue(
-    allMemories([memoryRow('9'), memoryRow('8'), memoryRow('7')]),
+    allMemories([memoryRow('9'), memoryRow('8'), memoryRow('7')], count),
   );
   memoriesApi.readMemory.mockImplementation(async (id) => ok(oneMemory(id)));
   await openPage('/memories/list');
@@ -10080,7 +10084,7 @@ describe('all memories after an address', () => {
   });
 
   test('also after a reload of a memory that was opened from the list', async () => {
-    await openFromList();
+    await openFromList(TOO_MANY_FOR_PHONE_MAP);
     cleanup();
     await openPage();
     const steps = history.length;
@@ -10128,7 +10132,8 @@ describe('a step to the same kind of place', () => {
   });
 
   test('two steps back to the same memory, All memories does not leave the page', async () => {
-    memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+    const answer = allMemories([memoryRow('7')], TOO_MANY_FOR_PHONE_MAP);
+    memoriesApi.readMemories.mockResolvedValue(answer);
     memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
     await openPage('/memories/7');
     memoriesRegion().scrollTop = 300;
@@ -10200,7 +10205,7 @@ describe('what is kept of the memories', () => {
   });
 
   test('an older version has no row, but stays known until the newer one is gone', async () => {
-    await openFromList();
+    await openFromList(TOO_MANY_FOR_PHONE_MAP);
     memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7', { state: 'older', newerId: '8' })));
     await goBack();
     await follow(() => history.forward());
@@ -10224,7 +10229,7 @@ describe('what is kept of the memories', () => {
 test('what the memories read between the press of Undo and its answer is not kept', async () => {
   await openTwoSaves();
   const undone = memoryRow(hills.memoryId);
-  const before = allMemories([memoryRow('9'), undone]);
+  const before = allMemories([memoryRow('9'), undone], TOO_MANY_FOR_PHONE_MAP);
   memoriesApi.readMemories.mockResolvedValue(before);
   const answer = await pressUndo();
   await goTo('/memories/list');
@@ -10292,7 +10297,7 @@ describe('back after a delete', () => {
   });
 
   test('leads to no older version of it, and to no earlier step of its own', async () => {
-    await openFromList();
+    await openFromList(TOO_MANY_FOR_PHONE_MAP);
     memoriesApi.readMemory.mockImplementation(async (id) => {
       const older = oneMemory('7', { state: 'older', newerId: '9' });
       return ok(id === '7' ? older : oneMemory(id, { placeId: '7' }));
@@ -11085,6 +11090,8 @@ describe('a text typed for a memory', () => {
       else await press(backToChat());
       await answer(refused);
       if (place === 'the list') {
+        // A read of the whole list leaves them.
+        await lookAtPage();
         expect(wordsInSight()).toBe(NOT_CORRECTED);
         await waitForButton();
         await press(memoryLink(/bed 8/));
@@ -11107,12 +11114,156 @@ describe('a text typed for a memory', () => {
     expect(statusLine()).not.toBe('');
     expect(wordsInSight()).toBeUndefined();
   });
+
+  test('the words over the list do not come back once the memory was corrected', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    await answer(refused);
+    await lookAtPage();
+    expect(wordsInSight()).toBe(NOT_CORRECTED);
+    await waitForButton();
+    await press(memoryLink(/bed 7/));
+    const newer = memoryRow('12', { placeId: '7', text: typed });
+    memoriesApi.readMemories.mockResolvedValue(allMemories([newer, memoryRow('8')]));
+    await (await pressSaveCorrection())(ok('12'));
+    await goBack();
+    expect(memoryLink(/at night/)).toBeDefined();
+    expect(wordsInSight()).toBeUndefined();
+  });
+
+  describe('once a memory is gone', () => {
+    /** Memory 7 is corrected, and the refusal comes at the place that `leave` leads to. */
+    async function refuseAfter(leave: () => Promise<unknown>) {
+      isDesktop = true;
+      await openFromList();
+      const answer = await pressSaveCorrection();
+      await leave();
+      await answer(refused);
+      // No later list tells of what is gone, unless the test lets it.
+      memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+    }
+
+    function rowsWithout(id: string) {
+      return ['9', '8', '7'].filter((other) => other !== id).map((other) => memoryRow(other));
+    }
+
+    async function openAgain(id: string) {
+      await goBack();
+      await waitForButton();
+      await press(memoryLink(new RegExp(`bed ${id}`)));
+    }
+
+    async function readAfterRefusal(id: string, given: Answer<OneMemory>) {
+      const read = Promise.withResolvers<Answer<OneMemory>>();
+      await refuseAfter(async () => {
+        memoriesApi.readMemory.mockReturnValue(read.promise);
+        await openAgain(id);
+      });
+      await act(async () => read.resolve(given));
+      await goBack();
+    }
+
+    const ways: Record<string, (id: string) => Promise<void>> = {
+      async 'an undo in the chat'(id) {
+        api.readChat.mockResolvedValue(ok([rememberingReply(rememberStep('70', 'done'))]));
+        serverHasSaves([save('31', { memoryId: id, canUndo: true })]);
+        await refuseAfter(() => goTo('/chats/1'));
+        await waitForButton();
+        await press(undoOf(WELSH) as HTMLElement);
+        expect(api.undoMemorySave).toHaveBeenCalledWith(id, '31');
+        await goTo('/memories/list');
+      },
+      async 'a delete on its page'(id) {
+        await refuseAfter(() => openAgain(id));
+        const answer = await pressDelete();
+        await follow(() => answer(ok(undefined)));
+      },
+      'a read of its page': (id) => readAfterRefusal(id, memoryMissing),
+      'a read of its page as an older version, without a newer one': (id) =>
+        readAfterRefusal(id, ok(oneMemory(id, { state: 'older', newerId: null }))),
+      async 'a pin of its newer version'(id) {
+        await refuseAfter(goBack);
+        const newer = memoryRow('12', { placeId: id, text: 'Waters no bed' });
+        memoriesApi.readMemories.mockResolvedValue(allMemories([newer, ...rowsWithout(id)]));
+        await lookAtPage();
+        expect(wordsInSight()).toBe(NOT_CORRECTED);
+        memoriesApi.setMemoryPinned.mockResolvedValue(pinRefused);
+        memoriesApi.readMemory.mockResolvedValue(memoryMissing);
+        await waitForButton();
+        await press(screen.getByRole('button', { name: 'Pin Waters no bed' }));
+      },
+      async 'a read of the list that they waited for'(id) {
+        await refuseAfter(() => press(backToChat()));
+        memoriesApi.readMemories.mockResolvedValue(allMemories(rowsWithout(id)));
+        await goTo('/memories/list');
+      },
+    };
+
+    test.each(Object.keys(ways))('the words over the list name it no more: %s', async (way) => {
+      await ways[way]?.('7');
+      expect(document.location.pathname).toBe('/memories/list');
+      expect(memoriesRegion().textContent).not.toContain('Not corrected');
+    });
+
+    test.each(Object.keys(ways))('those about another memory stay: %s', async (way) => {
+      await ways[way]?.('8');
+      expect(wordsInSight()).toBe(NOT_CORRECTED);
+    });
+
+    test('a cut list does not tell that a memory is gone', async () => {
+      await refuseAfter(goBack);
+      memoriesApi.readMemories.mockResolvedValue(allMemories(rowsWithout('7'), 2001));
+      await lookAtPage();
+      expect(wordsInSight()).toBe(NOT_CORRECTED);
+    });
+
+    // Any memory can have gone with it.
+    test.each(['beside the list', 'behind the chat'])(
+      'the words over the list go with a deleted chat: %s',
+      async (where) => {
+        await refuseAfter(where === 'beside the list' ? goBack : () => press(backToChat()));
+        await deleteFromRow(column(), 'Repot the fern', '1');
+        if (where !== 'beside the list') await goTo('/memories/list');
+        expect(memoriesRegion().textContent).not.toContain('Not corrected');
+      },
+    );
+  });
+
+  test('a correction whose memory was deleted meanwhile names no text of it', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    memoriesApi.readMemories.mockReturnValue(new Promise(() => {}));
+    const heard = followStatusLine();
+    await answer(correctedGone);
+    const words = 'Not corrected: this memory was deleted meanwhile.';
+    const line = within(memoriesRegion()).getByText(words);
+    expect(line.className).toContain('memory-deleted-words');
+    expect(memoriesRegion().textContent).not.toContain(oldText);
+    expect(heard.map(([said]) => said)).toEqual([words]);
+  });
+
+  test('the words over the list stay over the choice between map and list', async () => {
+    await openFromList();
+    const answer = await pressSaveCorrection();
+    await goBack();
+    await answer(refused);
+    await waitForButton();
+    for (const view of ['Map', 'List']) {
+      await press(screen.getByRole('button', { name: view }));
+      expect(screen.getByRole('button', { name: view, pressed: true })).toBeDefined();
+      expect(wordsInSight()).toBe(NOT_CORRECTED);
+    }
+    expect(document.location.pathname).toBe('/memories/list');
+  });
 });
 
 describe('Back to chat after a look at the chat of a memory', () => {
   /** From where the page is: Memories, memory 7, its chat 1 and back to the memory. */
   async function lookAtItsChat() {
-    memoriesApi.readMemories.mockResolvedValue(allMemories([memoryRow('7')]));
+    const answer = allMemories([memoryRow('7')], TOO_MANY_FOR_PHONE_MAP);
+    memoriesApi.readMemories.mockResolvedValue(answer);
     memoriesApi.readMemory.mockResolvedValue(ok(oneMemory('7')));
     await press(column().getByRole('link', { name: 'Memories' }));
     await press(memoryLink(/bed 7/));
@@ -11166,9 +11317,9 @@ describe('Back to chat after a look at the chat of a memory', () => {
   });
 
   test('leads to the chat shown last when the first one is deleted', async () => {
-    isDesktop = true;
     await openPage('/chats/2');
     await lookAtItsChat();
+    isDesktop = true;
     serverWithout('2');
     await lookAtPage();
     await press(backToChat());
