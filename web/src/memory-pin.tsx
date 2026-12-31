@@ -93,20 +93,24 @@ export function createMemoryPins({ onRead, onGone }: Hearers) {
     }
     const { leftPinned } = entry.outcome ?? {};
     const isFailureOver = leftPinned !== undefined && leftPinned !== memory.isPinned;
-    const outcome = isFailureOver ? undefined : entry.outcome;
+    // An undo elsewhere can have brought back one that was found deleted.
+    const isOver = isFailureOver || entry.outcome?.kind === 'deleted';
+    const outcome = isOver ? undefined : entry.outcome;
     change(memory.id, { order, known: memory, newerId: undefined, outcome });
   }
 
   /**
    * For a memory that may be gone, or for all. Nothing of its text stays here, and a read that was
-   * sent before counts for nothing. A pin that was stored still shows on a memory that stays.
+   * sent before counts for nothing. A pin that was stored still shows on a memory that stays, and one
+   * that was found deleted stays so until a read has it again.
    */
   function forget(memoryId?: string) {
     forgottenAt = nextOrder();
-    for (const [id, { newerId, known, isSaving }] of entries) {
+    for (const [id, { newerId, known, isSaving, outcome }] of entries) {
       if (memoryId !== undefined && id !== memoryId && newerId !== memoryId) continue;
       const pinAlone = known && { isPinned: known.isPinned, strength: known.strength };
-      entries.set(id, { order: forgottenAt, known: pinAlone, isSaving });
+      const kept = outcome?.kind === 'deleted' ? outcome : undefined;
+      entries.set(id, { order: forgottenAt, known: pinAlone, isSaving, outcome: kept });
     }
     for (const tell of listeners) tell();
   }
@@ -170,7 +174,7 @@ export function createMemoryPins({ onRead, onGone }: Hearers) {
     }
     const newest = read.value;
     if (!newest) {
-      change(id, { isSaving: false, outcome: deletedOutcome() });
+      change(id, { order: nextOrder(), isSaving: false, outcome: deletedOutcome() });
       onGone(id);
       return;
     }

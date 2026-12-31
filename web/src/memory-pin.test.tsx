@@ -582,6 +582,23 @@ test('a pin on a memory that stays shows after a chat was deleted while it was u
   expect(pinButton(`Remove pin from ${TEXT}`)).toBeDefined();
 });
 
+test('a memory found deleted counts as current again only from a later read on', async () => {
+  const pins = createVisits().pins;
+  const row = memoryRow('7', { text: TEXT });
+  const watched = pins.watch(api);
+  api.setMemoryPinned.mockResolvedValueOnce(pinRefused);
+  api.readMemory.mockResolvedValueOnce(memoryMissing);
+  const pressed = pins.press(api, row, true);
+  const giveEarly = hold(api.readMemories);
+  const early = watched.readMemories();
+  await pressed;
+  await giveEarly(allMemories([row]));
+  await early;
+  expect(pins.entryOf('7')?.outcome?.sentence).toBe(DELETED);
+  await watched.readMemories();
+  expect(pins.entryOf('7')?.outcome).toBeUndefined();
+});
+
 test('a list from before a memory was replaced does not bring its old text back', async () => {
   await show(LIST);
   const refuse = hold(api.setMemoryPinned);

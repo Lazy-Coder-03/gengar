@@ -624,6 +624,24 @@ describe('a pin from the strip', () => {
     expect(line('memory')).toBe('Waters bed 1 on dry days');
   });
 
+  test.each([
+    ['before', APART],
+    ['after', [APART[0], APART[2]] as MemoryRow[]],
+  ])(
+    'that finds it deleted keeps it off when a chat is deleted %s the next read',
+    async (_, read) => {
+      const { rerender } = render(map(APART));
+      tap(dotOf('2'));
+      api.setMemoryPinned.mockResolvedValue(pinRefused);
+      await pressPin();
+      rerender(map(read));
+      act(() => pins.forget());
+      expect(notice()).toBe('This memory was deleted meanwhile.');
+      expect(screen.queryByRole('button', { name: /bed 2/ })).toBeNull();
+      expect(lastDrawing().dots.map(({ id }) => id)).toEqual(['1', '3']);
+    },
+  );
+
   test.each(['Previous', 'Next'])(
     'that finds the only one of its topic deleted lets %s start at the strongest of all',
     async (step) => {
