@@ -1,17 +1,44 @@
-/* Without the second column of a memory's row, where its pin stands. */
+/* The opener lies over the first three rows of the grid: the words and at most two lines. What it
+   opens stands under them. Without the second column of a memory's row, where its pin stands. */
 .memory-list-rows > .reminder-list-row {
+  grid-template-rows: auto auto auto;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+}
+
+.reminder-list-row > .reminder-row-opener {
+  grid-row: 1 / 4;
+  border: 0;
+  background: transparent;
+  font: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.reminder-row-opener[aria-expanded="true"] .memory-text {
   display: block;
-  padding: var(--space-12) 0;
+  -webkit-line-clamp: none;
 }
 
-.reminder-list-row > .memory-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+/* The words of a due row, which has no opener. */
+.reminder-list-row > .reminder-row-words {
+  margin-top: var(--space-12);
 }
 
+/* Over the lower part of the opener, letting each press through to it. */
 .reminder-list-line {
+  grid-row: 2;
+  grid-column: 1;
   margin: 0;
+  pointer-events: none;
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.reminder-list-line + .reminder-list-line {
+  grid-row: 3;
+}
+
+.reminder-list-line:not(:has(+ .reminder-list-line)) {
+  padding-bottom: var(--space-12);
 }

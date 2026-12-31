@@ -1,16 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RemindersPlace } from './chat-address.ts';
 import { useReadAtEachLook } from './loaded-chats.ts';
-import type { RemindersApi, RemindersList } from './reminders-types.ts';
+import type { Reminder, RemindersApi, RemindersList } from './reminders-types.ts';
 
 export type RemindersRead = {
   list?: RemindersList; // stays when a later read fails
+  listedAt?: RemindersPlace; // the place of the page when this list was asked for
   problem?: 'failed' | 'login-ended'; // of the last read
 };
 
-/** All reminders, read as the app starts, at each look at it and at each arrival at their page. */
-export function useReminders(api: RemindersApi, isAtReminders: boolean, onLoginEnded: () => void) {
+/**
+ * All reminders, read as the app starts, at each look at it and at each step to an address of theirs.
+ * `place` is a new object at each such step.
+ */
+export function useReminders(
+  api: RemindersApi,
+  place: RemindersPlace | undefined,
+  onLoginEnded: () => void,
+) {
   const [reminders, setReminders] = useState<RemindersRead>({});
   const newestRead = useRef(0);
+  const newestListed = useRef(0); // the read that the list is from
+  const placeRef = useRef(place);
   // Kept apart from read, so that a new callback does not start a new read.
   const loginEndedRef = useRef(onLoginEnded);
   useEffect(() => {
@@ -20,17 +31,19 @@ export function useReminders(api: RemindersApi, isAtReminders: boolean, onLoginE
   const read = useCallback(async () => {
     newestRead.current += 1;
     const thisRead = newestRead.current;
+    const listedAt = placeRef.current;
     const answer = await api.readReminders();
     // The app is gone, or a later read has started and this answer may be older than its own.
     if (thisRead !== newestRead.current) return;
 
     if (answer.ok) {
-      setReminders({ list: answer.value });
+      newestListed.current = thisRead;
+      setReminders({ list: answer.value, listedAt });
       return;
     }
     const isLoginEnded = answer.failure.kind === 'login-ended';
     if (isLoginEnded) loginEndedRef.current();
-    setReminders(({ list }) => ({ list, problem: isLoginEnded ? 'login-ended' : 'failed' }));
+    setReminders((before) => ({ ...before, problem: isLoginEnded ? 'login-ended' : 'failed' }));
   }, [api]);
 
   useEffect(() => {
@@ -43,18 +56,31 @@ export function useReminders(api: RemindersApi, isAtReminders: boolean, onLoginE
   useReadAtEachLook(read);
 
   // One can have been set in a chat since the last look. A start at their page has its own read.
-  const wasAtReminders = useRef(isAtReminders);
   useEffect(() => {
-    const hasArrived = isAtReminders && !wasAtReminders.current;
-    wasAtReminders.current = isAtReminders;
+    const hasArrived = place !== undefined && place !== placeRef.current;
+    placeRef.current = place;
     if (hasArrived) void read();
-  }, [isAtReminders, read]);
+  }, [place, read]);
+
+  /** For a change that the server has stored, which shows also when no read brings it. */
+  async function readAfterChange(changed: Reminder) {
+    const firstWithChange = newestRead.current + 1;
+    await read();
+    if (newestListed.current >= firstWithChange) return;
+    setReminders(({ list, ...others }) => ({
+      ...others,
+      list: list && {
+        ...list,
+        reminders: list.reminders.map((one) => (one.id === changed.id ? changed : one)),
+      },
+    }));
+  }
 
   /** The notice goes while a try is under way, so that a second failure is told anew. */
   function retry() {
-    setReminders(({ list }) => ({ list }));
+    setReminders((before) => ({ ...before, problem: undefined }));
     void read();
   }
 
-  return { ...reminders, retry };
+  return { ...reminders, retry, readAgain: read, readAfterChange };
 }

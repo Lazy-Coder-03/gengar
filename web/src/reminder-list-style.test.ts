@@ -8,8 +8,10 @@ const stylesheet = readFileSync(join(import.meta.dirname, 'reminder-list.css'), 
   ' ',
 );
 
-test('the words of a row take at most three lines', () => {
-  expect(stylesheet).toMatch(/\.reminder-list-row > \.memory-text \{[^}]*-webkit-line-clamp: 3;/);
+test('an open row shows its words whole', () => {
+  expect(stylesheet).toMatch(
+    /\.reminder-row-opener\[aria-expanded="true"\] \.memory-text \{[^}]*-webkit-line-clamp: none;/,
+  );
 });
 
 test('the lines under them are muted, with tabular figures', () => {
@@ -17,6 +19,9 @@ test('the lines under them are muted, with tabular figures', () => {
   expect(stylesheet).toMatch(/\.reminder-list-line \{[^}]*font-variant-numeric: tabular-nums;/);
 });
 
-test('a row has 12 px above and below', () => {
-  expect(stylesheet).toMatch(/> \.reminder-list-row \{[^}]*padding: var\(--space-12\) 0;/);
+test('a due row, which has no opener, has 12 px above and below its lines', () => {
+  expect(stylesheet).toMatch(/> \.reminder-list-row \{[^}]*padding: 0;/);
+  expect(stylesheet).toMatch(
+    /\.reminder-list-row > \.reminder-row-words \{[^}]*margin-top: var\(--space-12\);/,
+  );
 });

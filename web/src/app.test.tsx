@@ -28,6 +28,7 @@ import { FIRST_CHOICE } from './model-choice.ts';
 import {
   createRemindersApiFake,
   electrician,
+  oven,
   plants,
   remindersList,
 } from './reminders-api-fake.ts';
@@ -12607,6 +12608,24 @@ describe('the reminders', () => {
     remindersApi.readReminders.mockResolvedValue(noConnection);
     await openPage('/chats/1');
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(statusLine()).toBe('');
+  });
+
+  test('Done in the row that the address opened moves it, and the status line tells it until the page is left', async () => {
+    remindersApi.readReminders.mockResolvedValue(remindersList([oven]));
+    await openPage('/reminders/2');
+    await waitForButton();
+    const reminder = {
+      ...oven,
+      state: 'done',
+      goneOnWords: 'Thu 7 Jan 2027, 18:04',
+    } as const;
+    remindersApi.markReminderDone.mockResolvedValue(ok({ reminder, wasDoneAlready: false }));
+    remindersApi.readReminders.mockResolvedValue(remindersList([reminder]));
+    await press(within(region()).getByRole('button', { name: 'Done, Look at the oven' }));
+    expect(within(region()).getByText('Gone on Thu 7 Jan 2027, 18:04')).toBeDefined();
+    expect(statusLine()).toBe('Done: Look at the oven');
+    await press(backToChat());
     expect(statusLine()).toBe('');
   });
 });

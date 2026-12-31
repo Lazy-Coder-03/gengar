@@ -124,7 +124,10 @@ for (const { width, height, textSize } of WIDTHS) {
       const lines = await words.evaluate(
         (element) => element.clientHeight / Number.parseFloat(getComputedStyle(element).lineHeight),
       );
-      expect(Math.round(lines)).toBeLessThanOrEqual(3);
+      const isOpen = await words.evaluate(
+        (element) => element.closest('li')?.querySelector('.reminder-row-acts') !== null,
+      );
+      if (!isOpen) expect(Math.round(lines)).toBeLessThanOrEqual(3);
       await expect(words).toHaveCSS('clip-path', 'inset(0px)');
     }
 

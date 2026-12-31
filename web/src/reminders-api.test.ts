@@ -94,3 +94,46 @@ test.each([
   answerWith({ nowWords, reminders: [reminder('9'), { ...whole, [field]: null }] });
   expect(await readReminders()).toMatchObject(notAsPromised);
 });
+
+const api = createRemindersApi();
+const dueAt = '2026-12-31T12:30:00.000Z';
+
+test.each<[string, () => Promise<unknown>, string, string, unknown]>([
+  [
+    'Snooze',
+    () => api.snoozeReminder('2', dueAt, '2-hours'),
+    'POST',
+    '/api/reminders/2/snooze',
+    { dueAt, length: '2-hours' },
+  ],
+  ['Pause', () => api.pauseReminder('2'), 'POST', '/api/reminders/2/pause', undefined],
+  ['Resume', () => api.resumeReminder('2'), 'POST', '/api/reminders/2/resume', undefined],
+  ['Delete', () => api.deleteReminder('2'), 'DELETE', '/api/reminders/2', undefined],
+])('%s sends one request and gives the reminder', async (_, send, method, address, body) => {
+  answerWith({ reminder: oven });
+  expect(await send()).toEqual({ ok: true, value: oven });
+  expect(fetchFake).toHaveBeenCalledOnce();
+  const [sentTo, options] = fetchFake.mock.calls[0] ?? [];
+  expect(sentTo).toBe(address);
+  expect(options?.method).toBe(method);
+  expect(options?.body && JSON.parse(String(options.body))).toEqual(body);
+
+  answerWith({ reminder: { ...oven, words: null } });
+  expect(await send()).toMatchObject(notAsPromised);
+  answerWith({});
+  expect(await send()).toMatchObject(notAsPromised);
+});
+
+test('Done sends the time that is done, and tells whether it was done before', async () => {
+  answerWith({ reminder: bulbs, wasDoneAlready: true });
+  const value = { reminder: bulbs, wasDoneAlready: true };
+  expect(await api.markReminderDone('5', dueAt)).toEqual({ ok: true, value });
+  const [address, options] = fetchFake.mock.calls[0] ?? [];
+  expect(address).toBe('/api/reminders/5/done');
+  expect(options).toMatchObject({ method: 'POST', body: JSON.stringify({ dueAt }) });
+
+  for (const wrong of [{ reminder: bulbs }, { reminder: null, wasDoneAlready: false }]) {
+    answerWith(wrong);
+    expect(await api.markReminderDone('5', dueAt)).toMatchObject(notAsPromised);
+  }
+});

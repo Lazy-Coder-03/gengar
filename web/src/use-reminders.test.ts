@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { RemindersPlace } from './chat-address.ts';
 import { loginEnded, noConnection } from './memories-api-fake.ts';
 import { createRemindersApiFake, reminder, remindersList } from './reminders-api-fake.ts';
 import type { RemindersList } from './reminders-types.ts';
@@ -29,12 +30,10 @@ async function look() {
   await settle();
 }
 
-async function arrive(isAtFirst = false) {
+async function arrive(placeAtFirst?: RemindersPlace) {
   const view = renderHook(
-    (isAtReminders: boolean) => useReminders(api, isAtReminders, onLoginEnded),
-    {
-      initialProps: isAtFirst,
-    },
+    (place: RemindersPlace | undefined) => useReminders(api, place, onLoginEnded),
+    { initialProps: placeAtFirst },
   );
   await settle();
   return view;
@@ -70,32 +69,74 @@ test('the reminders are read again at a look', async () => {
   expect(api.readReminders).toHaveBeenCalledTimes(3);
 });
 
-test('each arrival at the reminders reads them, and nothing else about their page does', async () => {
+test('each step to an address of the reminders reads them, and nothing else about it does', async () => {
   const { rerender } = await arrive();
-  rerender(true);
+  const place = {};
+  rerender(place);
   expect(api.readReminders).toHaveBeenCalledTimes(2);
-  // From one reminder's address to another.
-  rerender(true);
-  rerender(false);
+  rerender(place);
+  rerender(undefined);
   expect(api.readReminders).toHaveBeenCalledTimes(2);
-  rerender(true);
-  expect(api.readReminders).toHaveBeenCalledTimes(3);
+  // From one reminder's address to another, which can be newer than the list.
+  rerender({ reminderId: '7' });
+  rerender({ reminderId: '8' });
+  expect(api.readReminders).toHaveBeenCalledTimes(4);
   await settle();
 });
 
 test('a page that loads at the reminders reads them once, and again on a return', async () => {
-  const { rerender } = await arrive(true);
+  const place = {};
+  const { rerender } = await arrive(place);
   expect(api.readReminders).toHaveBeenCalledOnce();
-  rerender(false);
-  rerender(true);
+  rerender(undefined);
+  rerender(place);
   expect(api.readReminders).toHaveBeenCalledTimes(2);
   await settle();
+});
+
+test('the list names the place that it was asked for at', async () => {
+  const first = { reminderId: '7' };
+  const { result, rerender } = await arrive(first);
+  expect(result.current.listedAt).toBe(first);
+  const reads = holdReads();
+  const second = { reminderId: '8' };
+  rerender(second);
+  expect(result.current.listedAt).toBe(first);
+  await act(async () => reads[0]?.(remindersList([])));
+  expect(result.current.listedAt).toBe(second);
+});
+
+test('a change is there after its own read, a later one, or without any', async () => {
+  api.readReminders.mockResolvedValue(remindersList([reminder('7'), reminder('8')]));
+  const { result } = await arrive();
+  const words = () => result.current.list?.reminders.map((one) => one.words);
+  const changed = reminder('8', { words: 'Changed' });
+
+  // The read after it fails.
+  api.readReminders.mockResolvedValue(noConnection);
+  await act(() => result.current.readAfterChange(changed));
+  expect(words()).toEqual(['Water bed 7', 'Changed']);
+  expect(result.current.problem).toBe('failed');
+
+  // A later read has answered before it.
+  const reads = holdReads();
+  let after: Promise<void> | undefined;
+  act(() => {
+    after = result.current.readAfterChange(reminder('8', { words: 'Changed again' }));
+  });
+  await look();
+  await act(async () => reads[1]?.(remindersList([reminder('8', { words: 'Newer' })])));
+  await act(async () => {
+    reads[0]?.(remindersList([reminder('7')]));
+    await after;
+  });
+  expect(words()).toEqual(['Newer']);
 });
 
 test('the answer of an arrival counts, and not a later one of the read before it', async () => {
   const reads = holdReads();
   const { result, rerender } = await arrive();
-  rerender(true);
+  rerender({});
   await act(async () => reads[1]?.(remindersList([reminder('8')])));
   await act(async () => reads[0]?.(remindersList([reminder('7')])));
   expect(result.current.list?.reminders).toEqual([reminder('8')]);
@@ -150,7 +191,7 @@ test.each([
   ['an ended login', loginEnded],
 ])('an answer after the page was left changes nothing: %s', async (_, late) => {
   const reads = holdReads();
-  const { result, unmount } = renderHook(() => useReminders(api, false, onLoginEnded), {
+  const { result, unmount } = renderHook(() => useReminders(api, undefined, onLoginEnded), {
     wrapper: StrictMode,
   });
   const before = result.current.list;

@@ -3,3 +3,7 @@
 .reminders-page:has(.all-memories-notice) {
   scroll-padding-top: min(8rem, 34dvh);
 }
+
+.all-memories > .reminders-page-gone {
+  margin: 0 0 var(--space-12);
+}
