@@ -39,6 +39,7 @@ import { Ledge } from './ledge.tsx';
 import { ContextControl, ModelControl } from './ledge-controls.tsx';
 import { type Act, type ChatListView, useLoadedChats, useReadAtEachLook } from './loaded-chats.ts';
 import { reloadOnceForLogin } from './login-ended.ts';
+import { HoldsTypedText, loginEndedWords } from './login-ended-line.tsx';
 import { Marker } from './marker.tsx';
 import {
   createVisits,
@@ -96,10 +97,7 @@ const EMPTY_LINE_MILLISECONDS = 100;
 
 const UPLOAD_LOGIN_ENDED = 'gengar-upload-login-ended';
 
-const LOGIN_ENDED: Notice = {
-  text: 'Your login has ended.',
-  action: { label: 'Log in again', onPress: () => location.reload() },
-};
+const LOG_IN_AGAIN = { label: 'Log in again', onPress: () => location.reload() };
 
 const CLEAR_SENTENCES = [
   'Gengar will no longer know what was said here.',
@@ -240,7 +238,8 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
   const isAtMemories = memoriesPlace !== undefined;
   const shownChatId = isAtMemories ? undefined : chatId;
   const chatApi = useMemo(() => forgetsWhatIsUndone(api, memoriesVisits), [api, memoriesVisits]);
-  const list = useLoadedChats(api, login.handleEnded);
+  // Once the page is looked at again, the login can have come back in another tab.
+  const list = useLoadedChats(api, login.handleEnded, hideNotice);
   const chat = useChat(chatId, {
     api: chatApi,
     openReplyStream,
@@ -1096,21 +1095,24 @@ export function App({ api, memoriesApi, openReplyStream, drafts, uploads }: AppP
         onBackToChat={leaveMemories}
       >
         {memoriesPlace ? (
-          <MemoriesPage
-            place={memoriesPlace}
-            visits={memoriesVisits}
-            chatId={chatId}
-            api={memoriesApi}
-            chats={[...list.chats, ...list.archivedChats]}
-            areChatsLoading={listStatus === 'loading'}
-            isReloading={login.isReloading}
-            say={statusLine.say}
-            takeBack={statusLine.takeBack}
-            onLoginEnded={login.handleEnded}
-            onOpenAll={(view) => address.replaceMemories({ view: view ?? 'auto' })}
-            onOpenMemory={openMemory}
-            onOpenChat={openChatOfMemory}
-          />
+          <HoldsTypedText value={holdsTypedText}>
+            <MemoriesPage
+              place={memoriesPlace}
+              visits={memoriesVisits}
+              chatId={chatId}
+              api={memoriesApi}
+              chats={[...list.chats, ...list.archivedChats]}
+              areChatsLoading={listStatus === 'loading'}
+              isReloading={login.isReloading}
+              hasLoginEnded={login.notice !== undefined}
+              say={statusLine.say}
+              takeBack={statusLine.takeBack}
+              onLoginEnded={login.handleEnded}
+              onOpenAll={(view) => address.replaceMemories({ view: view ?? 'auto' })}
+              onOpenMemory={openMemory}
+              onOpenChat={openChatOfMemory}
+            />
+          </HoldsTypedText>
         ) : (
           <MessageList
             chatKey={chat.chatKey}
@@ -1493,12 +1495,16 @@ function useEndedLogin(holdsTypedText: () => boolean, onEnded: () => void) {
     return () => document.removeEventListener(UPLOAD_LOGIN_ENDED, take);
   }, []);
 
+  // What was typed can have been saved or dropped since the refusal.
+  const words = loginEndedWords(holdsTypedText());
+  const ended = useMemo<Notice>(() => ({ text: words, action: LOG_IN_AGAIN }), [words]);
+
   const hideNotice = useCallback(() => {
     setState((before) => (before === 'ended' ? 'unknown' : before));
   }, []);
 
   return {
-    notice: state === 'ended' ? LOGIN_ENDED : undefined,
+    notice: state === 'ended' ? ended : undefined,
     isReloading: state === 'reloading',
     handleEnded,
     hideNotice,

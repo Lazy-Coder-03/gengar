@@ -71,6 +71,7 @@ function page(place: MemoriesPlace, changes: Partial<ComponentProps<typeof Memor
       chats={[]}
       areChatsLoading={false}
       isReloading={false}
+      hasLoginEnded={false}
       say={say}
       takeBack={takeBack}
       onLoginEnded={() => {}}

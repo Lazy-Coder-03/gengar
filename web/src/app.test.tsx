@@ -10639,6 +10639,7 @@ describe('a text typed for a memory', () => {
     await lookAtPage();
     expect(reload).not.toHaveBeenCalled();
     expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe(typed);
+    await waitForButton();
     await press(screen.getByRole('button', { name: 'Cancel' }));
     await lookAtPage();
     expect(reload).toHaveBeenCalledTimes(1);
@@ -10654,6 +10655,66 @@ describe('a text typed for a memory', () => {
     expect(loginNotice()?.textContent).toContain('Log in again');
     await follow(() => history.back());
     expect((await pressCorrect()).value).toBe(typed);
+  });
+
+  test.each(['the memory', 'the list of memories', 'the chat'])(
+    'an ended login says in the place of %s that the typed correction is not saved',
+    async (place) => {
+      await openFromList();
+      await typeCorrection(typed);
+      if (place === 'the list of memories')
+        await follow(() => fireEvent.click(allMemoriesButton()));
+      else await press(backToChat());
+      memoriesApi.readMemory.mockResolvedValue(loginEnded);
+      memoriesApi.readMemories.mockResolvedValue(loginEnded);
+      api.listChats.mockResolvedValue(loginEnded);
+      if (place === 'the memory') await follow(() => history.back());
+      await lookAtPage();
+      expect(reload).not.toHaveBeenCalled();
+      expect(loginNotice()?.textContent).toMatch(
+        /Logging in here drops the correction you typed.*log in from another tab and come back/,
+      );
+    },
+  );
+
+  test('a login that came back in another tab takes its notice away', async () => {
+    await openFromList();
+    await typeCorrection(typed);
+    await press(backToChat());
+    api.listChats.mockResolvedValueOnce(loginEnded);
+    await lookAtPage();
+    expect(loginNotice()).not.toBeNull();
+    await lookAtPage();
+    expect(loginNotice()).toBeNull();
+    await follow(() => history.back());
+    expect((await pressCorrect()).value).toBe(typed);
+  });
+
+  test('a memory that an ended login refused is read once the login is back', async () => {
+    await openFromList();
+    await typeCorrection(typed);
+    await press(backToChat());
+    const { readMemory } = memoriesApi;
+    const answers = readMemory.getMockImplementation();
+    readMemory.mockResolvedValue(loginEnded);
+    await follow(() => history.back());
+    await lookAtPage();
+    expect(screen.queryByRole('button', { name: 'Correct' })).toBeNull();
+    if (answers) readMemory.mockImplementation(answers);
+    await lookAtPage();
+    expect((await pressCorrect()).value).toBe(typed);
+  });
+
+  test('an ended login is told at the open field, and no longer once the login is back', async () => {
+    await openFromList();
+    await typeCorrection(typed);
+    api.listChats.mockResolvedValueOnce(loginEnded);
+    await lookAtPage();
+    const problem = within(memoriesRegion()).getByRole('alert');
+    expect(problem.textContent).toContain('Not saved: your login has ended.');
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe(typed);
+    await lookAtPage();
+    expect(problem.textContent).toBe('');
   });
 
   test('what was typed is kept over Back and Forward', async () => {

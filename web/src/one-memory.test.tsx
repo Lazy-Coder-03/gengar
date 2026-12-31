@@ -37,6 +37,7 @@ beforeEach(() => {
     chats,
     areChatsLoading: false,
     isReloading: false,
+    hasLoginEnded: false,
     onLoginEnded: vi.fn(),
     onOpenAll: vi.fn(),
     onShowNewer: vi.fn(),

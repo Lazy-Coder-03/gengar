@@ -25,7 +25,11 @@ type LoadedChats = {
   listsRead: number; // a move changes the chats too, and proves no new list
 };
 
-export function useLoadedChats(api: Api, onLoginEnded: () => void) {
+export function useLoadedChats(
+  api: Api,
+  onLoginEnded: () => void,
+  onReadAtLook?: () => void, // stays the same function between two draws
+) {
   const [list, setList] = useState<LoadedChats>({
     status: 'loading',
     everyChat: [],
@@ -53,7 +57,7 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
 
     if (answer.ok) {
       setList((before) => withChatsRead(before, answer.value));
-      return;
+      return true;
     }
     if (answer.failure.kind === 'login-ended') loginEndedRef.current();
     setList((before) => {
@@ -146,7 +150,10 @@ export function useLoadedChats(api: Api, onLoginEnded: () => void) {
 
   // Another tab may have changed the chats while this one was not looked at. Until the answer
   // nothing changes: the click that brings the window back can be on a row.
-  useReadAtEachLook(readList);
+  const readAtLook = useCallback(async () => {
+    if (await readList()) onReadAtLook?.();
+  }, [readList, onReadAtLook]);
+  useReadAtEachLook(readAtLook);
 
   const { status, everyChat, heldMoves, refreshFailed, listsRead } = list;
   const shown = useMemo(() => shownChats(everyChat, heldMoves), [everyChat, heldMoves]);

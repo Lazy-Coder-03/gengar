@@ -520,6 +520,7 @@ type MemoriesPageProps = StatusLineWords & {
   chats: ChatSummary[]; // every one, to name those that a memory came from
   areChatsLoading: boolean;
   isReloading: boolean; // for a new login
+  hasLoginEnded: boolean; // and the page has not loaded anew for it
   onLoginEnded(): void;
   /** Replaces the step, by the view that the owner chose or else the one that the page takes. */
   onOpenAll(view?: MemoriesView): void;
