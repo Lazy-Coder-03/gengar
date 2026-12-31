@@ -7,3 +7,12 @@
 .all-memories > .reminders-page-gone {
   margin: 0 0 var(--space-12);
 }
+
+/* Beside the strip a phone held sideways leaves less height than the memories page asks for here. */
+@container memories (min-width: 40rem) and (min-height: 15rem) {
+  .reminders-page > .all-memories > .all-memories-notice {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+}

@@ -25,7 +25,7 @@ export function actsOf(reminder: Reminder): ReminderAct[] {
 }
 
 /** A repeating one that is due tells it only by having no next time. */
-function isPaused({ state, nextWords }: Reminder): boolean {
+export function isPaused({ state, nextWords }: Reminder): boolean {
   return state === 'paused' || nextWords === null;
 }
 

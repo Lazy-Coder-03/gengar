@@ -1,0 +1,79 @@
+/* In the build of the waiting strip. It takes its room from the lower edge of what scrolls, so that
+   nothing in the list moves. */
+.reminders-page-strip {
+  flex: none;
+  max-height: calc(0.4 * var(--app-height, 100dvh));
+  padding: var(--space-8) 0
+    calc(var(--space-8) + var(--safe-area-bottom, env(safe-area-inset-bottom)));
+  overflow-y: auto;
+}
+
+.reminders-page-strip:has(.reminders-page-strip-words) {
+  background: var(--color-surface);
+}
+
+.reminders-page-strip-column {
+  display: grid;
+  align-items: center;
+  max-width: calc(600px + 2 * var(--space-16));
+  min-height: 3rem;
+  margin: 0 auto;
+  padding: 0 var(--space-16);
+}
+
+/* The longest sentence with the room of its mark, unseen, so that the height never changes. */
+.reminders-page-strip-column::before {
+  grid-area: 1 / 1;
+  padding-left: calc(20px + var(--space-8));
+  visibility: hidden;
+  content: attr(data-longest);
+}
+
+.reminders-page-strip-words {
+  grid-area: 1 / 1;
+  min-width: 0;
+  margin: 0;
+  animation: reminders-page-strip-fade var(--motion-feedback);
+}
+
+@keyframes reminders-page-strip-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Only the words of a reminder can be longer than their room. */
+.reminders-page-strip-words[data-is-cut="true"] {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.reminders-page-strip-words > .memory-text {
+  display: inline;
+  overflow: visible;
+  clip-path: none;
+}
+
+.reminders-page-strip-act {
+  color: var(--color-text-muted);
+}
+
+@media (min-width: 56.25em) {
+  .reminders-page-strip-column {
+    min-height: 1.5rem;
+  }
+
+  .reminders-page-strip-words[data-is-cut="true"] {
+    -webkit-line-clamp: 1;
+  }
+}
+
+/* No fill is drawn there. */
+@media (forced-colors: active) {
+  .reminders-page-strip {
+    border-top: 1px solid CanvasText;
+  }
+}

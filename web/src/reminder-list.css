@@ -42,3 +42,28 @@
 .reminder-list-line:not(:has(+ .reminder-list-line)) {
   padding-bottom: var(--space-12);
 }
+
+/* Only a due row has a third one, and no opener. */
+.reminder-list-line + .reminder-list-line + .reminder-list-line {
+  grid-row: 4;
+}
+
+/* Whose row it is that an address led to, where another one stands over it. The line lies over the
+   lines between the rows and takes no room. */
+.reminder-list-row[data-is-marked="true"] {
+  position: relative;
+}
+
+.reminder-list-row[data-is-marked="true"]::after {
+  position: absolute;
+  inset: -1px calc(-1 * var(--space-8));
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-8);
+  pointer-events: none;
+  content: "";
+}
+
+/* No line is over it, and what scrolls would cut its own off. */
+.reminder-list-row[data-is-marked="true"]:first-child::after {
+  top: 0;
+}

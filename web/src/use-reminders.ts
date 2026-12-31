@@ -6,6 +6,7 @@ import type { Reminder, RemindersApi, RemindersList } from './reminders-types.ts
 export type RemindersRead = {
   list?: RemindersList; // stays when a later read fails
   listedAt?: RemindersPlace; // the place of the page when this list was asked for
+  failedAt?: RemindersPlace; // the same of the last read that failed
   problem?: 'failed' | 'login-ended'; // of the last read
 };
 
@@ -31,19 +32,23 @@ export function useReminders(
   const read = useCallback(async () => {
     newestRead.current += 1;
     const thisRead = newestRead.current;
-    const listedAt = placeRef.current;
+    const askedAt = placeRef.current;
     const answer = await api.readReminders();
     // The app is gone, or a later read has started and this answer may be older than its own.
     if (thisRead !== newestRead.current) return;
 
     if (answer.ok) {
       newestListed.current = thisRead;
-      setReminders({ list: answer.value, listedAt });
+      setReminders({ list: answer.value, listedAt: askedAt });
       return;
     }
     const isLoginEnded = answer.failure.kind === 'login-ended';
     if (isLoginEnded) loginEndedRef.current();
-    setReminders((before) => ({ ...before, problem: isLoginEnded ? 'login-ended' : 'failed' }));
+    setReminders((before) => ({
+      ...before,
+      failedAt: askedAt,
+      problem: isLoginEnded ? 'login-ended' : 'failed',
+    }));
   }, [api]);
 
   useEffect(() => {
