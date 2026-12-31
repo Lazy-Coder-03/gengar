@@ -106,6 +106,7 @@ function Page() {
       chats={[]}
       areChatsLoading={false}
       isReloading={false}
+      hasLoginEnded={false}
       say={say}
       takeBack={() => {}}
       onLoginEnded={onLoginEnded}

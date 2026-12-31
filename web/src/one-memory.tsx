@@ -3,6 +3,7 @@ import {
   type MouseEvent,
   type ReactNode,
   type Ref,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -12,6 +13,7 @@ import { flushSync } from 'react-dom';
 import { ignoreHeldEnter, LoadFailure, SkeletonRows } from './chat-list-rows.tsx';
 import { chatName } from './chat-name.ts';
 import { wholeDay } from './formatted-date.ts';
+import { useReadAtEachLook } from './loaded-chats.ts';
 import { LoginEndedLine } from './login-ended-line.tsx';
 import { isMemoryGone } from './memories-api.ts';
 import type { HistoryEntry, MemoriesApi, OneMemory as Memory } from './memories-types.ts';
@@ -135,6 +137,13 @@ function useOneMemory(
       isLeft = true;
     };
   }, [id, api, tries]);
+
+  // The login can have come back in another tab.
+  const isLoginEnded = read.status === 'login-ended';
+  const readAtLook = useCallback(() => {
+    if (isLoginEnded) setTries((before) => before + 1);
+  }, [isLoginEnded]);
+  useReadAtEachLook(readAtLook);
 
   function retry() {
     setRead({ status: 'loading' });
@@ -318,6 +327,7 @@ type OneMemoryProps = StatusLineWords & {
   areChatsLoading: boolean;
   // While the page loads anew for a login, no failure is told.
   isReloading: boolean;
+  hasLoginEnded: boolean;
   onLoginEnded(): void;
   onOpenAll(): void;
   onShowNewer(memoryId: string): void;
@@ -531,6 +541,7 @@ export function OneMemory(props: OneMemoryProps) {
             memory={memoryInField}
             keptText={keptText}
             isGone={read.status === 'gone'}
+            hasLoginEnded={props.hasLoginEnded}
             onType={(typed, currentText) => keepTyped(memoryInField, typed, currentText)}
             onSave={(correction) => sendCorrection(memoryInField, correction)}
             onCancel={() => closeField(memoryInField)}

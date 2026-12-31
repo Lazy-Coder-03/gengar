@@ -128,11 +128,14 @@ function hasNewCorrection(history: HistoryEntry[], seen: HistoryEntry[], oldText
     .some(({ at }) => !seen.some((entry) => entry.what === 'corrected' && entry.at === at));
 }
 
+const LOGIN_ENDED: CorrectionProblem = { kind: 'login-ended' };
+
 type MemoryCorrectionProps = {
   // As its page showed it when the field opened. A read changes nothing here.
   memory: Pick<OneMemory, 'id' | 'text' | 'isPinned'>;
   keptText?: KeptText; // of an earlier look, which the field then opens with
   isGone: boolean; // by a read of the page
+  hasLoginEnded: boolean; // by any request of the page
   /** Hears each change, and what the memory says by now. */
   onType(text: string, currentText: string): void;
   /** Sends one correction. Without a problem the page shows the new version, and the field goes. */
@@ -143,7 +146,7 @@ type MemoryCorrectionProps = {
 
 /** The field for the right text, in the place of the old one. */
 export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCorrectionProps) {
-  const { keptText } = props;
+  const { keptText, hasLoginEnded } = props;
   const fieldId = useId();
   const hintId = useId();
   const countId = useId();
@@ -176,6 +179,8 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
   // Over a text that is not the first one, the first one is a correction too.
   const isAnother = text !== memory.text || named.id !== memory.id;
   const isDeleted = !isSaving && (isGone || problem?.kind === 'deleted');
+  const isEndedOverText = hasLoginEnded && isAnother && !isSaving;
+  const shownProblem = problem ?? (isEndedOverText ? LOGIN_ENDED : undefined);
   const isKeptHintShown = isKeptUntold && !isDeleted;
   const canSave = !isSaving && !isDeleted && text !== '' && isAnother && !isTooLong;
 
@@ -211,16 +216,17 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
 
   useLayoutEffect(() => {
     const line = problemRef.current;
-    if (!line || (!problem && !isDeleted)) return;
     buttonsMovedAtRef.current = performance.now();
+    if (!line || (!shownProblem && !isDeleted)) return;
     showFromStart(line);
     const { activeElement } = document;
     // Save goes with a deleted memory, and the focus with it.
     if (activeElement !== document.body && !formRef.current?.contains(activeElement)) return;
     if (isDeleted) cancelRef.current?.focus({ preventScroll: true });
     // The new text would stand behind the keyboard, and Enter in the field would replace it unread.
-    else if (problem?.kind === 'changed') line.focus({ preventScroll: true, focusVisible: false });
-  }, [problem, isDeleted]);
+    else if (shownProblem?.kind === 'changed')
+      line.focus({ preventScroll: true, focusVisible: false });
+  }, [shownProblem, isDeleted]);
 
   /** Steady presses at one place are all meant for what stood there before. */
   function isPressTooSoon(): boolean {
@@ -319,7 +325,7 @@ export function MemoryCorrection({ memory, isGone, onSave, ...props }: MemoryCor
       {/* Also there when it is empty, so that a screen reader hears what comes into it. */}
       <div ref={problemRef} className="memory-correction-problem" role="alert" tabIndex={-1}>
         {isDeleted && <Problem problem={{ kind: 'deleted' }} />}
-        {!isDeleted && problem && <Problem problem={problem} />}
+        {!isDeleted && shownProblem && <Problem problem={shownProblem} />}
       </div>
       <div className="memory-correction-buttons">
         <button

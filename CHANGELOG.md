@@ -14,6 +14,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - What you typed in Correct is still there when you leave the page and come back. When the connection fails during the save, the page finds out whether it was saved (#463).
 - A login that ends in the meantime no longer throws away a correction you are typing. The page says that the login has ended and waits for you (#464).
 - Memories open as a map: you in the middle, each memory a dot that is closer, larger and brighter the stronger it is, with your topics around. Map and List switch between the two. A phone opens with the list from 51 memories on (#466).
+- When the login ends over a correction you typed, the page says that logging in there drops it and how to keep it. The notice goes once the login is back (#467).
 - Characters that show nothing, in the name of a file or in a step, are now seen as codes such as [U+200B] (#455).
 
 ## 0.3.0 (2026-12-30)

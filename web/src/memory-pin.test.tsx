@@ -74,6 +74,7 @@ function page(place: MemoriesPlace) {
       chats={[]}
       areChatsLoading={false}
       isReloading={false}
+      hasLoginEnded={false}
       say={say}
       takeBack={takeBack}
       onLoginEnded={onLoginEnded}
