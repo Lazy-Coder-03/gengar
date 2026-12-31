@@ -17,6 +17,11 @@ const UNSEEN = /[[\p{C}\p{DI}\ufffc\u{1d159}\u{13441}\u{13442}\u{16fe4}]--[\t-\r
 const BLANKS = /[\s\u0085\u2800]+/g;
 const IN_WORD = /[\p{L}\p{M}\p{N}]/u;
 
+export const NO_SOURCE: Refusal = refusal(
+  'no_source',
+  'the quote stands in no message the owner sent in this chat. Quote at least 12 characters of one, word for word, or a shorter message as a whole.',
+);
+
 export const checkNewMemory: NewMemoryCheck = async (client, input, origin) => {
   const text = cleanWholeText(input.text);
   if (typeof text !== 'string') return text;
@@ -27,13 +32,8 @@ export const checkNewMemory: NewMemoryCheck = async (client, input, origin) => {
 
   // Nothing is locked while the texts are compared. The text of a message never changes.
   const source = await findSource(client, input.quote, origin.chatId);
-  if (!source) {
-    return refusal(
-      'no_source',
-      'the quote stands in no message the owner sent in this chat. Quote at least 12 characters of one, word for word, or a shorter message as a whole.',
-    );
-  }
-  if (!(await lockSourceAndReply(client, source.id, origin))) {
+  if (!source) return NO_SOURCE;
+  if (!(await lockSourcesAndReply(client, [source.id], origin))) {
     return refusal('no_source', 'the reply that asked for it has ended.');
   }
 
@@ -61,8 +61,7 @@ async function ownersMessageOnly(
 ): ReturnType<NewMemoryCheck> {
   const text = messageAsMemory(source.text);
   if (typeof text !== 'string') return text;
-  const message = comparable(source.text);
-  const subjects = cleanedSubjects.filter((subject) => holdsWords(message, comparable(subject)));
+  const subjects = subjectsInText(source.text, cleanedSubjects);
   const secret = secretRefusal(text, subjects);
   if (secret) return secret;
   const replaced = input.replaces ?? [];
@@ -156,13 +155,13 @@ export function cleanWholeText(text: string): string | Refusal {
   return cleanMemoryText(whole);
 }
 
-function cleanSubjects(subjects: (string | null)[]): string[] {
+export function cleanSubjects(subjects: (string | null)[]): string[] {
   return subjects
     .map((subject) => cleanMemoryText(subject ?? '', { characters: SUBJECT_CHARACTERS }))
     .filter((subject) => typeof subject === 'string');
 }
 
-function cleanSearchWords(searchWords: string): string {
+export function cleanSearchWords(searchWords: string): string {
   const cleaned = cleanMemoryText(searchWords, { characters: SEARCH_WORDS_CHARACTERS });
   return typeof cleaned === 'string' ? cleaned : '';
 }
@@ -187,7 +186,7 @@ function refusal(refused: Refusal['refused'], reason: string): Refusal {
 }
 
 /** The newest message with the quote, also when it is too long, because it may correct older ones. */
-async function findSource(
+export async function findSource(
   client: PoolClient,
   quote: string,
   chatId: string,
@@ -218,26 +217,27 @@ function messageAsMemory(message: string): string | Refusal {
   return text;
 }
 
-/** False when the message is gone or the reply no longer runs. The lower id is locked first. */
-async function lockSourceAndReply(
+/** False when a message is gone or the reply no longer runs. The lowest id is locked first. */
+export async function lockSourcesAndReply(
   client: PoolClient,
-  sourceId: string,
+  sourceIds: string[],
   { chatId, replyId }: Origin,
 ): Promise<boolean> {
-  const message = await client.query('select id from messages where id = $1 for key share', [
-    sourceId,
-  ]);
-  // The lock keeps the reply running until the memory is stored, so no clear can come before it.
+  const messages = await client.query(
+    'select id from messages where id = any($1::bigint[]) order by id for key share',
+    [sourceIds],
+  );
+  // The lock keeps the reply running until all is stored, so no clear can come before it.
   const reply = await client.query(
     `select id from messages
      where id = $1 and chat_id = $2 and status = 'running' for no key update`,
     [replyId, chatId],
   );
-  return message.rowCount === 1 && reply.rowCount === 1;
+  return messages.rowCount === new Set(sourceIds).size && reply.rowCount === 1;
 }
 
-/** The lock keeps the answer true until the memory is stored. */
-async function holdsOtherText(client: PoolClient, chatId: string): Promise<boolean> {
+/** The lock on the chat keeps the answer true until the end of the transaction. */
+export async function holdsOtherText(client: PoolClient, chatId: string): Promise<boolean> {
   const { rows } = await client.query(
     `select has_other_text or has_read_code as holds_other_text
      from chats where id = $1 for no key update`,
@@ -259,6 +259,12 @@ function comparable(text: string): string {
       .replace(BLANKS, ' ')
       .trim()
   );
+}
+
+/** The subjects that stand in the text as whole words. */
+export function subjectsInText(text: string, subjects: string[]): string[] {
+  const compared = comparable(text);
+  return subjects.filter((subject) => holdsWords(compared, comparable(subject)));
 }
 
 /** Whether the words stand there whole: "art" does not stand in "start". */
