@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useEffect } from 'react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { useChatAddress } from './chat-address.ts';
 import {
   allMemories,
@@ -481,6 +481,30 @@ test.each(typedForCleaned)(
     expect(hint()).toBe(HINT);
   },
 );
+
+describe('a text that differs by a joiner alone', () => {
+  const stored = 'नमस्ते कहता है';
+  const typed = 'नमस्\u200cते कहता है';
+
+  test('is kept as typed', async () => {
+    await openField(typed);
+    api.readMemory.mockResolvedValue(noConnection);
+    api.correctMemory.mockResolvedValueOnce(noConnection);
+    await press(button('Save correction'));
+    serverHas(oneMemory('7', { text: stored }));
+    await lookAgain();
+    expect(await reopenField()).toBe(typed);
+  });
+
+  test('is not told as saved after a lost answer', async () => {
+    await openField(typed);
+    serverHasCorrected(stored);
+    api.correctMemory.mockResolvedValueOnce(noConnection);
+    await press(button('Save correction'));
+    expect(problem()).toContain(`“${stored}”`);
+    expect(field().value).toBe(typed);
+  });
+});
 
 test.each([
   ['another device corrected it', [correctedEntry(TEXT)]],

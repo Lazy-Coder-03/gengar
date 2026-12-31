@@ -114,7 +114,10 @@ function becameOf(correction: Correction, newest: NewerMemory): CorrectionOutcom
   return { kind: 'changed', current: { id, text, isPinned } };
 }
 
-/** The server cleans a text before it keeps it, `cleanMemoryText` in `server/src/memory-words.ts`. */
+/**
+ * The server cleans a text before it keeps it, `cleanMemoryText` in `server/src/memory-words.ts`. A
+ * joiner can change a word in Hindi or Bengali, so it tells two texts apart here.
+ */
 function isSameText(one: string, other: string): boolean {
   return cleaned(one) === cleaned(other);
 }
@@ -122,7 +125,7 @@ function isSameText(one: string, other: string): boolean {
 function cleaned(text: string): string {
   return text
     .replace(/[\s\u0085]+/g, ' ')
-    .replace(/[\p{Cc}\p{Cf}\p{DI}\u2800]/gu, '')
+    .replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{DI}\u2800]/gu, '')
     .replace(/ +/g, ' ')
     .replace(/[<\uff1c\ufe64]/g, '‹')
     .replace(/[>\uff1e\ufe65]/g, '›')

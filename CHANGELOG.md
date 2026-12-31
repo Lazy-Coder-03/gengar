@@ -4,6 +4,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 
 ## Unreleased
 
+- When a pin finds that another device deleted the memory, its dot stays off the memory map, also when the map cannot load anew (#480).
 - When the connection fails while you save a correction, and another device or a chat changed the same memory meanwhile, the page no longer says Corrected. It shows what the memory says now and keeps what you typed (#481).
 
 ## 0.4.0 (2026-12-31)
