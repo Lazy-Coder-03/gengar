@@ -542,6 +542,7 @@ export function OneMemory(props: OneMemoryProps) {
             keptText={keptText}
             isGone={read.status === 'gone'}
             hasLoginEnded={props.hasLoginEnded}
+            onLoginEnded={props.onLoginEnded}
             onType={(typed, currentText) => keepTyped(memoryInField, typed, currentText)}
             onSave={(correction) => sendCorrection(memoryInField, correction)}
             onCancel={() => closeField(memoryInField)}

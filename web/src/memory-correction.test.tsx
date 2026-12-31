@@ -438,8 +438,8 @@ test('a correction after the login ended', async () => {
   expect(problem()).toContain(LOGIN_ENDED);
   expect(button('Log in again')).toBeDefined();
   expect(field().value).toBe(TYPED);
-  // The page would load anew for it, and lose what was typed.
-  expect(onLoginEnded).not.toHaveBeenCalled();
+  // The page does not load anew over what was typed.
+  expect(onLoginEnded).toHaveBeenCalledOnce();
 });
 
 test.each([
