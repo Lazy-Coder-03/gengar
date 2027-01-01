@@ -103,6 +103,15 @@ test.each(['expired', 'Waiting', 'waiting ', 'waiting_for_helper', '', 'construc
   },
 );
 
+test('a command whose loop or run is over can no longer be decided', () => {
+  for (const loopClosed of ['ended', 'deleted', 'run_ended'] as const) {
+    expect(cardKind(command({ loopClosed }))).toBe('cannot-run');
+    expect(waitingCommands([reply('2', [command({ loopClosed })])])).toEqual([]);
+    expect(cardKind(command({ loopClosed, status: 'denied' }))).toBe('decided');
+  }
+  expect(cardKind(command({ loopClosed: null }))).toBe('waiting');
+});
+
 test('the waiting commands come in the order of the chat', () => {
   const messages = [
     reply('2', [

@@ -7,8 +7,12 @@ import {
   useAlwaysAllowStep,
 } from './always-allow-step-state.ts';
 import { CommandCard } from './command-card.tsx';
+import { InLoopRun } from './command-card-state.ts';
+import { createDrafts } from './drafts.ts';
 import type { ExplanationState } from './explanation-state.ts';
-import type { Command, Decision } from './types.ts';
+import { Reply } from './reply.tsx';
+import type { Answer, Api, ChatMessage, Command, Decision } from './types.ts';
+import { useChat } from './use-chat.ts';
 
 const ROW_HEIGHT = 20;
 const onDecide = vi.fn();
@@ -795,4 +799,161 @@ test('the step tells of its coming and going, and of nothing else', () => {
   render(card({}, { pending: 'always-allow' }));
   expect(told).toEqual(events);
   for (const type of events) document.removeEventListener(type, hear);
+});
+
+function cardInRun(changes: Partial<Command> = {}, shown: Shown = {}) {
+  return <InLoopRun value={true}>{card(changes, shown)}</InLoopRun>;
+}
+
+function cardOfLoop() {
+  return screen.getByRole('group', { name: /^This loop want/ });
+}
+
+test('the card of a loop says who asks, and that its run has read code', () => {
+  const { rerender } = render(cardInRun({ waitsBecause: 'code_was_read' }));
+  expect(screen.getByRole('heading', { level: 3 }).textContent).toBe(
+    'This loop wants to run a command',
+  );
+  expect(cardOfLoop().textContent).toContain(
+    'It waits because this run has read code from a repository. Every command in it asks first.',
+  );
+  rerender(card({ waitsBecause: 'code_was_read' }));
+  expect(group().textContent).toContain(
+    'It waits because this chat has read code from a repository. Every command here asks first until the chat is cleared.',
+  );
+});
+
+test.each<[string, NonNullable<Command['loopClosed']>, string]>([
+  ['the loop ended', 'ended', 'The loop has ended'],
+  ['the loop was deleted', 'deleted', 'The loop was deleted'],
+  ['the run ended', 'run_ended', 'This run has ended'],
+])('%s', (_, loopClosed, reason) => {
+  const notice = `Not allowed. ${reason}, so this command cannot be allowed. The command still waits.`;
+  const { rerender } = render(cardInRun({}, { notice }));
+  expect(namesOfButtons()).toEqual(['Deny', 'Allow', OPENS_STEP]);
+  rerender(cardInRun({ loopClosed }, { notice }));
+  wait(5000);
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  const parts = [...cardOfLoop().children].map((part) => part.textContent);
+  // It no longer waits, so neither the notice nor the reason why it waited stays.
+  expect(parts).toEqual([
+    'This loop wanted to run a command',
+    'It lists the files.Written by a small model. It can be wrong: what counts is the command below.',
+    'ls notes',
+    `${reason}, so this command cannot be allowed. It has not run.`,
+  ]);
+  // The owner who pressed Allow hears why, and nobody else is told.
+  expect(screen.getByRole('alert').textContent).toBe(parts.at(-1));
+  rerender(cardInRun({ loopClosed }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('sudo in a run', () => {
+  const sentence =
+    'Gengar has no sudo helper yet, so this command cannot be allowed. It has not run.';
+  const { rerender } = render(cardInRun(CANNOT_RUN));
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  expect(cardOfLoop().lastChild?.textContent).toBe(sentence);
+  // The reason that held all along, also once the run has ended.
+  rerender(cardInRun({ ...CANNOT_RUN, loopClosed: 'run_ended' }));
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  expect(cardOfLoop().lastChild?.textContent).toBe(sentence);
+});
+
+const decideCommand = vi.fn<Api['decideCommand']>();
+const drafts = createDrafts();
+
+/** The reply of a run with its card, in a chat whose server refuses each Allow. */
+function ReplyOfRun() {
+  const asked: ChatMessage = {
+    id: '2',
+    role: 'assistant',
+    text: '',
+    status: 'done',
+    error: null,
+    lastEventNumber: null,
+    sendId: null,
+    createdAt: WAITING.createdAt,
+    files: [],
+    toolCalls: [],
+    commands: [WAITING],
+    model: null,
+    effort: null,
+    costUsd: null,
+    usage: null,
+    contextUse: null,
+  };
+  const api: Partial<Api> = {
+    readChat: async () => ({ ok: true, value: [asked] }),
+    readMemorySaves: async () => ({ ok: true, value: [] }),
+    decideCommand,
+  };
+  const chat = useChat('40', {
+    api: api as Api,
+    openReplyStream: () => () => {},
+    drafts,
+    newSendId: () => 'never sent',
+    onChatCreated() {},
+    onLoginEnded() {},
+  });
+  return (
+    <InLoopRun value={true}>
+      {chat.messages.map((message) => (
+        <Reply key={message.key} message={message} chat={chat} onNewChat={() => {}} />
+      ))}
+    </InLoopRun>
+  );
+}
+
+async function pass(milliseconds: number) {
+  await act(() => vi.advanceTimersByTimeAsync(milliseconds));
+}
+
+/** Presses Allow in a run whose server answers 409 with this sentence. */
+async function pressRefusedAllow(sentence: string) {
+  const refused: Answer<never> = {
+    ok: false,
+    failure: { kind: 'refused', status: 409, sentence },
+  };
+  decideCommand.mockReset();
+  decideCommand.mockResolvedValue(refused);
+  render(<ReplyOfRun />);
+  await pass(0);
+  await pass(800);
+  tap(button('Allow'));
+  await pass(0);
+  expect(decideCommand).toHaveBeenCalledOnce();
+}
+
+const AT_OWN_LIMIT =
+  'This loop is at its limit of $5.00. Raise it under Edit, then press Allow again';
+const MONEY_IS_HELD =
+  'A run or a reply under way holds the money that is left. Press Allow again when it has ended';
+const REFUSALS = [
+  AT_OWN_LIMIT,
+  'All loops are at their limit of $50.00. Raise it under Loops, then press Allow again',
+  'The credit of this month is used up. Press Allow again from Mon 1 Feb 2027, 05:30',
+  MONEY_IS_HELD,
+];
+
+test.each([
+  ['at its limit', AT_OWN_LIMIT],
+  ['a run or a reply under way holds the money', MONEY_IS_HELD],
+])('%s', async (_, sentence) => {
+  await pressRefusedAllow(sentence);
+  expect(screen.getByRole('alert').textContent).toBe(
+    `Not allowed. ${sentence}. The command still waits.`,
+  );
+  expect(namesOfButtons()).toEqual(['Deny', 'Allow', OPENS_STEP]);
+  await pass(800);
+  tap(button('Allow'));
+  await pass(0);
+  expect(decideCommand).toHaveBeenCalledTimes(2);
+});
+
+test.each(REFUSALS)('no Not allowed twice and no two full stops: %s', async (sentence) => {
+  await pressRefusedAllow(sentence);
+  const words = screen.getByRole('alert').textContent ?? '';
+  expect(words.match(/not allowed/gi)).toHaveLength(1);
+  expect(words).not.toMatch(/\.\s*\./);
 });

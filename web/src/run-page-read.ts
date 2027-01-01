@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LoopsPlace } from './chat-address.ts';
 import { useReadAtEachLook } from './loaded-chats.ts';
 import type { LoopsApi, Run } from './loops-types.ts';
@@ -26,6 +26,11 @@ export function useRun(api: LoopsApi, place: LoopsPlace | undefined, onLoginEnde
   const { loopName, run, problem } = kept.key === key ? kept.read : {};
   const hasName = loopName !== undefined;
   const newestRead = useRef(0);
+  const shownKey = useRef(key);
+  // Before any part of the page can read for the run it shows.
+  useLayoutEffect(() => {
+    shownKey.current = key;
+  }, [key]);
   // Kept apart from the reads, so that a new callback does not start a new one.
   const loginEndedRef = useRef(onLoginEnded);
   useEffect(() => {
@@ -43,6 +48,8 @@ export function useRun(api: LoopsApi, place: LoopsPlace | undefined, onLoginEnde
 
   const readRun = useCallback(async () => {
     if (loopId === undefined || runId === undefined) return;
+    // A late read for a run that was left would make that of the shown one count for nothing.
+    if (shownKey.current !== key) return;
     newestRead.current += 1;
     const thisRead = newestRead.current;
     const answer = await api.readRun(loopId, runId);
@@ -59,7 +66,7 @@ export function useRun(api: LoopsApi, place: LoopsPlace | undefined, onLoginEnde
     const isLoginEnded = answer.failure.kind === 'login-ended';
     if (isLoginEnded) loginEndedRef.current();
     change({ problem: isLoginEnded ? 'login-ended' : 'failed' });
-  }, [api, loopId, runId, change]);
+  }, [api, loopId, runId, key, change]);
 
   // The run can be read without the name, so a failure here is no failure of the page.
   const readName = useCallback(async () => {

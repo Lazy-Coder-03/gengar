@@ -1,4 +1,12 @@
-import { type KeyboardEvent, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { AlertMark } from './alert-mark.tsx';
 import { ALWAYS_ALLOW, AlwaysAllowStep } from './always-allow-step.tsx';
@@ -9,8 +17,10 @@ import {
   alwaysAllowRow,
   cardKind,
   hasWords,
+  InLoopRun,
   longCommandSentence,
   timeLimit,
+  whyItCannotRun,
   whyItWaits,
 } from './command-card-state.ts';
 import { DecisionButtons } from './decision-buttons.tsx';
@@ -126,12 +136,16 @@ export function CommandCard(props: CommandCardProps) {
   const lengthId = useId();
   const kind = cardKind(command);
   const isOneOfSeveral = kind === 'waiting' && place.count > 1;
-  const heading =
-    kind === 'waiting' ? 'Gengar wants to run a command' : 'Gengar wanted to run a command';
+  const isInRun = useContext(InLoopRun);
+  const asker = isInRun ? 'This loop' : 'Gengar';
+  const heading = `${asker} ${kind === 'waiting' ? 'wants' : 'wanted'} to run a command`;
   const limit = timeLimit(command.timeout);
   const hasWarning = hasWords(command.warning);
   // What can never be allowed does not wait for anything.
-  const reason = kind === 'waiting' ? whyItWaits(command.waitsBecause, hasWarning) : undefined;
+  const reason =
+    kind === 'waiting' ? whyItWaits(command.waitsBecause, hasWarning, isInRun) : undefined;
+  // What was said of a press on Allow ends with that the command still waits.
+  const noticeOfWaiting = command.loopClosed ? undefined : notice;
   const length = longCommandSentence(command.command);
   const explanation = hasWords(command.explanation) ? command.explanation : null;
   const blockedSentence = allowBlockedSentence({
@@ -262,17 +276,26 @@ export function CommandCard(props: CommandCardProps) {
         />
       )}
       {kind === 'cannot-run' && (
-        <p className="command-card-sentence">
-          {command.cannotRunMessage}, so this command cannot be allowed. It has not run.
+        // Told where it answers a press on Allow, and not where the loop ended by itself.
+        <p
+          className="command-card-sentence"
+          role={notice !== undefined && command.loopClosed ? 'alert' : undefined}
+        >
+          {whyItCannotRun(command)}, so this command cannot be allowed. It has not run.
         </p>
       )}
-      {notice !== undefined && (
+      {noticeOfWaiting !== undefined && (
         // Another notice is a new element, so it is told, fades in and comes into view as well.
-        <p key={notice} ref={bringWithStartIntoView} className="command-card-notice" role="alert">
+        <p
+          key={noticeOfWaiting}
+          ref={bringWithStartIntoView}
+          className="command-card-notice"
+          role="alert"
+        >
           <AlertMark />
           <span className="command-card-words">
             <span data-start />
-            {notice}
+            {noticeOfWaiting}
           </span>
         </p>
       )}
