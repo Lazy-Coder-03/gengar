@@ -716,3 +716,123 @@ test.each(['a tap', 'Cancel'])(
     expect(page.current.reminders).toEqual({ reminderId: '3' });
   },
 );
+
+const NO_LOOPS_PLACE = undefined;
+
+test.each([
+  ['/loops', {}],
+  ['/loops/3', { loopId: '3' }],
+  ['/loops/003', { loopId: '3' }],
+  ['/loops/3/9', { loopId: '3', runId: '9' }],
+  ['/loops/3/009', { loopId: '3', runId: '9' }],
+  ['/loops/abc', NO_LOOPS_PLACE],
+  ['/loops/3/abc', NO_LOOPS_PLACE],
+  ['/loops/3/9/events', NO_LOOPS_PLACE],
+  ['/loops/', NO_LOOPS_PLACE],
+])('loop addresses: %s is %j', (address, place) => {
+  localStorage.setItem(LAST_CHAT, '7');
+  const page = loadPage(address);
+  expect(page.current.loops).toEqual(place);
+  expect(page.current.reminders).toBeUndefined();
+});
+
+test.each(['/reminders', '/reminders/3'])('loop addresses leave %s as it is', (address) => {
+  const page = loadPage(address);
+  expect(page.current.reminders).toBeDefined();
+  expect(page.current.loops).toBeUndefined();
+});
+
+test('loop addresses are opened as steps, each once, with the chat kept behind', async () => {
+  const page = loadPage('/chats/7');
+  const push = vi.spyOn(history, 'pushState');
+  act(() => page.current.openLoops());
+  act(() => page.current.openLoops());
+  expect(location.pathname).toBe('/loops');
+  act(() => page.current.openLoop('3'));
+  act(() => page.current.openLoop('3'));
+  expect(location.pathname).toBe('/loops/3');
+  act(() => page.current.openRun('3', '9'));
+  act(() => page.current.openRun('3', '9'));
+  expect(location.pathname).toBe('/loops/3/9');
+  expect(page.current.loops).toEqual({ loopId: '3', runId: '9' });
+  expect(page.current.chatId).toBe('7');
+  expect(push).toHaveBeenCalledTimes(3);
+
+  await goBack();
+  await waitFor(() => expect(page.current.loops).toEqual({ loopId: '3' }));
+  // The views of the page are steps too.
+  act(() => page.current.openReminders());
+  expect(page.current.loops).toBeUndefined();
+  act(() => page.current.openLoops());
+  expect(page.current.reminders).toBeUndefined();
+  act(() => page.current.openChat('7'));
+  expect(page.current.loops).toBeUndefined();
+});
+
+test.each(['/loops', '/loops/3', '/loops/3/9'])(
+  'a run is never the last chat: %s leaves the chat last open',
+  (address) => {
+    localStorage.setItem(LAST_CHAT, '7');
+    const page = loadPage(address);
+    expect(page.current.chatId).toBe('7');
+    act(() => page.current.openRun('3', '40'));
+    expect(page.current.chatId).toBe('7');
+    expect(localStorage.getItem(LAST_CHAT)).toBe('7');
+  },
+);
+
+test('a run is never the last chat, also without one before', () => {
+  const page = loadPage('/loops/3/9');
+  expect(page.current.chatId).toBeUndefined();
+  expect(localStorage.getItem(LAST_CHAT)).toBeNull();
+  expect(location.pathname).toBe('/loops/3/9');
+});
+
+test('a tap on a notification of a loop opens its place, as a step of its own', () => {
+  const page = loadPage('/chats/7');
+  const push = vi.spyOn(history, 'pushState');
+  act(() => page.current.openTapped('/loops/3/9'));
+  expect(location.pathname).toBe('/loops/3/9');
+  expect(page.current.loops).toEqual({ loopId: '3', runId: '9', isFromTap: true });
+  act(() => page.current.openTapped('/loops/3/9'));
+  expect(push).toHaveBeenCalledOnce();
+  act(() => page.current.openTapped('/reminders/4'));
+  expect(page.current.reminders).toEqual({ reminderId: '4', isFromTap: true });
+  expect(page.current.loops).toBeUndefined();
+});
+
+test.each(['/loops', '/loops/3'])(
+  'Back from a form over %s closes the form and keeps the place',
+  async (address) => {
+    const page = loadPage(address);
+    const before = page.current.loops;
+    const onBack = vi.fn();
+    act(() => page.current.formStep.add(onBack));
+    act(() => history.back());
+    await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
+    expect(location.pathname).toBe(address);
+    expect(page.current.loops).toBe(before);
+  },
+);
+
+test('a tap on another place while a loop form is open takes the place of its step', async () => {
+  const page = loadPage('/loops/3');
+  const onBack = vi.fn();
+  act(() => page.current.formStep.add(onBack));
+  act(() => page.current.openTapped('/reminders'));
+  expect(location.pathname).toBe('/reminders');
+  expect(page.current.reminders).toEqual({ isFromTap: true });
+  await goBack();
+  expect(location.pathname).toBe('/loops/3');
+  expect(onBack).not.toHaveBeenCalled();
+});
+
+test('a tap on the place under a loop form leaves its step', async () => {
+  const page = loadPage('/loops/3');
+  act(() => page.current.formStep.add(vi.fn()));
+  const entries = history.length;
+  act(() => page.current.openTapped('/loops/3'));
+  await waitFor(() => expect(history.state).toBeNull());
+  expect(location.pathname).toBe('/loops/3');
+  expect(history.length).toBe(entries);
+});
