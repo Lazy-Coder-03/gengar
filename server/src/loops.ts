@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './database.ts';
+import { lockMoney } from './loop-money.ts';
 import { firstRunAt, type LoopWhen, type SetTimes, whyWrongWhen } from './loop-when.ts';
 import { MODEL_NAMES, type ModelChoice } from './model.ts';
 import { clockAt } from './reminder-calendar.ts';
@@ -10,11 +11,6 @@ const LOOPS_LIMIT = 50;
 const LONGEST_WAY_IN_DAYS = 365;
 const KEPT_DAYS = 7;
 const DAY_MILLISECONDS = 24 * 60 * 60_000;
-/**
- * The key of the lock that every transaction on loops takes before any row, so that neither the count
- * of the loops nor the money that is left changes under it.
- */
-const MONEY_LOCK = 4312;
 
 /** What the owner asks for, at a make, an edit and a set again. */
 export type LoopWish = {
@@ -105,10 +101,7 @@ export function createLoops({
     act: (client: PoolClient) => Promise<Outcome>,
   ): Promise<Outcome> {
     return inTransaction(pool, async (client) => {
-      await client.query(
-        "select pg_advisory_xact_lock($1, hashtext(coalesce(current_schema(), '')))",
-        [MONEY_LOCK],
-      );
+      await lockMoney(client);
       return act(client);
     });
   }

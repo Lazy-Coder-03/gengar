@@ -296,9 +296,10 @@ export type Store = {
   /** The saves that the chat made, the oldest first, as they stand now. */
   readMemorySaves(chatId: string): Promise<MemorySave[]>;
   /**
-   * Deletes the chat with all that belongs to it. What it cost stays, without the chat, and so do its
-   * sessions, until `forgetSession`. A chat with a running reply is refused, and so is one whose
-   * memories to delete are not exactly those that `confirmed` decides on.
+   * Deletes the chat with all that belongs to it, also the row of the run it may be. What it cost
+   * stays, without the chat, and so do its sessions, until `forgetSession`. A chat with a running
+   * reply is refused, and so is one whose memories to delete are not exactly those that `confirmed`
+   * decides on.
    */
   deleteChat(chatId: string, confirmed?: ConfirmedMemories): Promise<void>;
   /** The sessions of deleted chats, whose files may still be there. */
@@ -638,19 +639,30 @@ export function createStore(pool: Pool): Store {
         await refuseBusyChat(client, chatId);
         // Before the messages, because the sources of the memories refer to them.
         await deleteMemoriesOfChat(client, chatId, confirmed);
+        const chat = await client.query(
+          'select loop_id is not null as "isRun" from chats where id = $1',
+          [chatId],
+        );
+        const { isRun } = chat.rows[0];
         const { rows } = await client.query(
           `select command from commands where chat_id = $1
            union select input->>'command' from tool_calls
              where name = 'Bash' and reply_id in (select id from messages where chat_id = $1)`,
           [chatId],
         );
-        // What it cost still counts in the credit, without the chat.
+        // What it cost still counts in the credit, without the chat. That of a run counts for all
+        // loops too, where only the kind still tells it.
         await client.query(
           `insert into side_calls (kind, model, cost_usd, finished_at)
-           select 'reply', model, cost_usd, finished_at from messages
+           select $2, model, cost_usd, finished_at from messages
            where chat_id = $1 and cost_usd is not null and finished_at is not null`,
-          [chatId],
+          [chatId, isRun ? 'loop_run' : 'reply'],
         );
+        if (isRun) {
+          await client.query("update side_calls set kind = 'loop_run' where chat_id = $1", [
+            chatId,
+          ]);
+        }
         await client.query('update side_calls set chat_id = null where chat_id = $1', [chatId]);
         // Its newest session too, should the agent ever have named one the server did not choose.
         await client.query(
@@ -675,6 +687,9 @@ export function createStore(pool: Pool): Store {
           );
         }
         await client.query('delete from messages where chat_id = $1', [chatId]);
+        // After all other rows of the chat. A transaction on loops takes the row of a run last too, so
+        // the two cannot deadlock.
+        await client.query('delete from loop_runs where chat_id = $1', [chatId]);
         await client.query('delete from chats where id = $1', [chatId]);
         await deleteUnusedExplanations(
           client,

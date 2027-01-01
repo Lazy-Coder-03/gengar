@@ -3459,6 +3459,62 @@ databaseTest(
   },
 );
 
+/** The chat of a loop's run that ended, with one reply and one explanation. */
+async function addRunChat() {
+  const loop = await pool.query(
+    `insert into loops (name, task, when_kind, last_day, next_run_at, made_at)
+     values ('Free disk space', 'Look at each disk.', 'self', '2027-01-31', now(), now())
+     returning id`,
+  );
+  const loopId = loop.rows[0].id;
+  const chatId = await store.createChat();
+  await pool.query('update chats set loop_id = $2 where id = $1', [chatId, loopId]);
+  await pool.query(
+    `insert into loop_runs (loop_id, chat_id, started_at, ended_at, state, result)
+     values ($1, $2, now(), now(), 'ended', 'said')`,
+    [loopId, chatId],
+  );
+  await addPaidCalls(chatId);
+  return { loopId, chatId };
+}
+
+async function addPaidCalls(chatId: string) {
+  const replyId = await startReplyIn(chatId);
+  await store.finishReply({ replyId, status: 'done', session });
+  const call = { chatId, command: 'rm old.txt', explanation: 'Deletes.', model: 'haiku' };
+  await store.saveExplanationCall({ ...call, costUsd: 0.25 });
+}
+
+databaseTest('a removed run stays counted', async () => {
+  const { chatId } = await addRunChat();
+  const ownersChatId = await store.createChat();
+  await addPaidCalls(ownersChatId);
+  const cost = await store.readCostSince(new Date(0));
+
+  await store.deleteChat(chatId);
+  await store.deleteChat(ownersChatId);
+  expect(await store.readCostSince(new Date(0))).toBe(cost);
+  const { rows } = await pool.query(
+    'select chat_id, kind, cost_usd::float as cost from side_calls order by id',
+  );
+  expect(rows).toEqual([
+    { chat_id: null, kind: 'loop_run', cost: 0.25 },
+    { chat_id: null, kind: 'explanation', cost: 0.25 },
+    { chat_id: null, kind: 'loop_run', cost: totals.costUsd },
+    { chat_id: null, kind: 'reply', cost: totals.costUsd },
+  ]);
+});
+
+databaseTest('the run row goes with its chat', async () => {
+  const { chatId } = await addRunChat();
+  const other = await addRunChat();
+  await store.deleteChat(chatId);
+  const { rows } = await pool.query('select loop_id, chat_id from loop_runs');
+  expect(rows).toEqual([{ loop_id: other.loopId, chat_id: other.chatId }]);
+  expect(await store.hasChat(chatId)).toBe(false);
+  expect((await pool.query('select from loops')).rowCount).toBe(2);
+});
+
 databaseTest('a chat is deleted once, also from two tabs at the same time', async () => {
   const chatId = await store.createChat();
   const results = await Promise.allSettled([store.deleteChat(chatId), store.deleteChat(chatId)]);
