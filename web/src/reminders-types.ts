@@ -20,6 +20,7 @@ export type Reminder = {
   snoozedUntilWords: string | null;
   snoozeLengths: SnoozeLength[]; // those that end before it comes again by itself
   goneOnWords: string | null; // when an ended one is removed
+  madeBesideOtherText: boolean; // in a chat that held text that is not the owner's
 };
 
 /** In the order of the page. */

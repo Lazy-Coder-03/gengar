@@ -25,6 +25,7 @@ const COMING = {
   snoozedUntilWords: null,
   snoozeLengths: [],
   goneOnWords: null,
+  madeBesideOtherText: false,
 };
 
 /** Answers for the server, which has 40, of which the last is far out of sight. */

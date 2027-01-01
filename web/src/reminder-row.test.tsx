@@ -157,6 +157,18 @@ async function press(pressed: HTMLElement) {
   await pass(0);
 }
 
+test('a row says that its words were set beside text that is not of the owner', async () => {
+  const beside = { madeBesideOtherText: true };
+  await open([{ ...electrician, ...beside }, { ...plants, ...beside }, tap]);
+  const sentence = 'Set beside text that is not yours. Check the words.';
+  expect(within(row('Call the electrician')).getByText(sentence)).toBeDefined();
+  expect(within(row('Close the tap')).queryByText(sentence)).toBeNull();
+  const line = within(row('Water the plants')).getByText(sentence);
+  expect(opener('Water the plants').getAttribute('aria-describedby')?.split(' ')).toContain(
+    line.id,
+  );
+});
+
 test('a due row is open, and one other row beside it', async () => {
   await open([electrician, tap, plants, reminder('7')]);
   const all = ['Done', '30 minutes', '2 hours', 'Tomorrow, 09:00', 'Edit', 'Delete'];

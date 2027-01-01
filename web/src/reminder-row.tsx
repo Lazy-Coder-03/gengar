@@ -9,6 +9,9 @@ import type { Reminder } from './reminders-types.ts';
 import { withCodes } from './shown-characters.ts';
 import './reminder-row.css';
 
+// The words can come from a file or from code, and the chat that said so is long past.
+const BESIDE_OTHER_TEXT = 'Set beside text that is not yours. Check the words.';
+
 type ReminderRowProps = {
   reminder: Reminder;
   isOpen: boolean; // one that is due is open anyway
@@ -26,7 +29,10 @@ export function ReminderRow(props: ReminderRowProps) {
   const id = useId();
   const isDue = reminder.state === 'due';
   // One that comes once has no repeat.
-  const lines = linesUnderWords(reminder).filter((line) => line !== null);
+  const lines = [
+    ...linesUnderWords(reminder),
+    reminder.madeBesideOtherText ? BESIDE_OTHER_TEXT : null,
+  ].filter((line) => line !== null);
   const linesIds = lines.map((_, index) => `${id}-line-${index}`);
   const wordsId = `${id}-words`;
   const words = (

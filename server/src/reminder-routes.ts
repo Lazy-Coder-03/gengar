@@ -176,6 +176,7 @@ function answerOf(reminder: Reminder) {
     snoozedUntilWords: state === 'snoozed' && notifyAt ? inWords(notifyAt) : null,
     snoozeLengths: reminder.snoozeLengths,
     goneOnWords: endedAt && inWords(new Date(endedAt.getTime() + KEPT_MILLISECONDS)),
+    madeBesideOtherText: reminder.madeBesideOtherText,
   };
 }
 
