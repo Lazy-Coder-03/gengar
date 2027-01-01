@@ -1,3 +1,4 @@
+import type { LoopRuns, RunBefore, RunOfChat } from './loop-runs.ts';
 import type { Meetings } from './meetings.ts';
 import type { MemoryNotes, Origin } from './memory.ts';
 import { type ConfirmedMemories, refuseUnconfirmed } from './memory-delete.ts';
@@ -14,6 +15,7 @@ import {
   type ToolCallFinished,
   type ToolCallStarted,
 } from './model.ts';
+import { timeInWords } from './reminder-words.ts';
 import {
   ChatBusyError,
   CommandDecidedError,
@@ -83,6 +85,15 @@ export type Replies = {
   stopAll(): Promise<void>;
 };
 
+/** For the schedule of the loops. In a chat of the owner the next message does the same. */
+export type LeftoverReplies = {
+  /**
+   * Ends a reply that is stored as running though nothing runs it here, and settles the run of its
+   * chat. It changes nothing when the reply runs or has ended.
+   */
+  endLeftoverReply(chatId: string, replyId: string): Promise<void>;
+};
+
 type RunningReply = {
   chatId: string;
   stopRequest: AbortController;
@@ -122,6 +133,7 @@ export function createReplies({
   commandGateFor,
   memoryNotes,
   meetings,
+  loopRuns,
   onReplyDone,
   now = () => new Date(),
 }: {
@@ -133,10 +145,15 @@ export function createReplies({
   memoryNotes?: MemoryNotes;
   /** Tells which chat is a meeting. A reply fails when that cannot be read. Without it none is. */
   meetings?: Pick<Meetings, 'isMeeting'>;
-  /** Told of each whole reply once it is saved, but not of a compaction. */
+  /**
+   * Tells which chat is the run of a loop, and is told when a reply of one has ended. A reply fails
+   * when it cannot be read. Without it no chat is a run.
+   */
+  loopRuns?: Pick<LoopRuns, 'ofChat' | 'settle'>;
+  /** Told of each whole reply once it is saved, but not of a compaction or a run of a loop. */
   onReplyDone?: (chatId: string) => void;
   now?: () => Date;
-}): Replies {
+}): Replies & LeftoverReplies {
   const running = new Map<string, RunningReply>();
   /** By chat, its newest start, compaction, approval, clear or delete. */
   const changing = new Map<string, Promise<unknown>>();
@@ -227,7 +244,7 @@ export function createReplies({
 
   function runStored(
     { chatId, replyId }: { chatId: string; replyId: string },
-    call: Omit<ModelCall, 'signal' | 'commandGate' | 'memoryOrigin' | 'isMeeting'>,
+    call: Omit<ModelCall, 'signal' | 'commandGate' | 'memoryOrigin' | 'isMeeting' | 'loopRun'>,
     /** What the owner typed. Left out when the reply answers no message. */
     ownerText?: string,
   ) {
@@ -284,11 +301,13 @@ export function createReplies({
       },
       onFailure: () => stopRequest.abort(),
     });
-    const [callWithNotes, isMeeting] = await Promise.all([
-      withNotes(call, ownerText),
+    const run = loopRuns && (await readRun(loopRuns, chatId));
+    const [callWithText, isMeeting] = await Promise.all([
+      // A run gets no notes, since they cost money each time and may not fit its task.
+      typeof run === 'object' ? callOfRun(call, run, ownerText) : withNotes(call, ownerText),
       readIsMeeting(chatId),
     ]);
-    const wholeCall = isMeeting ? { ...callWithNotes, isMeeting } : callWithNotes;
+    const wholeCall = isMeeting ? { ...callWithText, isMeeting } : callWithText;
     let costSoFarUsd: number | undefined;
     const onPiece = async (piece: ModelPiece) => {
       if (isCostSoFar(piece)) {
@@ -301,7 +320,7 @@ export function createReplies({
       if (!call.isCompaction && isCompactionStep(piece)) await tellCompacted(call);
     };
     const modelEnd: ModelEnd =
-      isMeeting === undefined
+      isMeeting === undefined || run === 'unreadable'
         ? { status: 'failed', error: NOT_STARTED }
         : await readModel(model, wholeCall, onPiece);
     const isContentSaved = await contentSaver.finish();
@@ -318,10 +337,12 @@ export function createReplies({
         notes.replyEnded(origin, now()),
       );
     }
+    // Before the listeners, who then find the result of the run.
+    if (loopRuns && run !== undefined) await settleRun(loopRuns, chatId);
 
     running.delete(replyId);
     for (const listener of listeners) listener(isEndSaved ? undefined : { error: NOT_SAVED });
-    if (isWhole && !call.isCompaction) onReplyDone?.(chatId);
+    if (isWhole && !call.isCompaction && run === undefined) onReplyDone?.(chatId);
     return isEndSaved;
   }
 
@@ -337,6 +358,13 @@ export function createReplies({
       console.error(`Whether a chat is a meeting could not be read (${errorKind(error)})`);
       return undefined;
     }
+  }
+
+  /** A reply after Allow answers no message. Its session holds the task and the run before already. */
+  function callOfRun(call: ModelCall, run: RunOfChat, task: string | undefined): ModelCall {
+    const { budgetUsd, onFinish } = run;
+    const text = task === undefined ? call.text : runText(task, run, now());
+    return { ...call, text, loopRun: { budgetUsd, onFinish } };
   }
 
   /**
@@ -379,6 +407,8 @@ export function createReplies({
       console.error(`${failure} (Timeout)`);
       endWait();
     }, MEMORY_LIMIT_MILLISECONDS);
+    // A signal that was aborted before tells no listener.
+    if (stopSignal?.aborted) endWait();
     stopSignal?.addEventListener('abort', endWait);
     try {
       // The race also handles a rejection that comes too late, so it cannot end the process.
@@ -414,6 +444,12 @@ export function createReplies({
     }
   }
 
+  async function endLeftoverNow(chatId: string, replyId: string): Promise<void> {
+    if (running.has(replyId)) return;
+    await endLeftover(chatId, replyId);
+    if (loopRuns) await settleRun(loopRuns, chatId);
+  }
+
   async function deleteNow(chatId: string, confirmed?: ConfirmedMemories): Promise<void> {
     const replyIds = [...running].filter(([, reply]) => reply.chatId === chatId).map(([id]) => id);
     // The store checks again in the transaction that deletes. With no reply to spare that is enough.
@@ -446,6 +482,8 @@ export function createReplies({
     deleteChat: (chatId, confirmed) => inTurn(chatId, () => deleteNow(chatId, confirmed)),
 
     stop,
+
+    endLeftoverReply: (chatId, replyId) => inTurn(chatId, () => endLeftoverNow(chatId, replyId)),
 
     subscribe(replyId, listener) {
       const reply = running.get(replyId);
@@ -483,6 +521,20 @@ function newSessionText({ earlier, text }: { earlier: EarlierMessage[]; text: st
   ].join('\n\n');
 }
 
+/** What a run sends. Only the task is stored, since the rest is of the server. */
+function runText(task: string, { runBefore, timeZone }: RunOfChat, now: Date): string {
+  const parts = [task];
+  if (runBefore !== undefined) parts.push(lastRunBlock(runBefore, timeZone));
+  parts.push(`The time now is ${timeInWords(now, timeZone)} (${timeZone}).`);
+  return parts.join('\n\n');
+}
+
+/** The words can repeat text of others, so no `<` of theirs may end the block. */
+function lastRunBlock({ at, result, words }: RunBefore, timeZone: string): string {
+  const json = JSON.stringify({ at: timeInWords(at, timeZone), result, words });
+  return `<last-run>\n${json.replaceAll('<', '\\u003c')}\n</last-run>`;
+}
+
 // The model wrote both, perhaps from a text of someone else, and this message counts as the user's.
 // The approval counts only for a call with this input.
 function allowedCommandText({ command, input }: { command: string; input: unknown }): string {
@@ -512,6 +564,28 @@ function isCostSoFar(piece: ModelPiece): piece is CostSoFar {
 function isCompactionStep(piece: ReplyContent): boolean {
   if (typeof piece === 'string') return false;
   return piece.kind === 'tool_call_started' && piece.name === COMPACTION_NAME;
+}
+
+/** Undefined when the chat is no run. An unreadable one could be a run, which has a budget. */
+async function readRun(
+  loopRuns: Pick<LoopRuns, 'ofChat'>,
+  chatId: string,
+): Promise<RunOfChat | 'unreadable' | undefined> {
+  try {
+    return await loopRuns.ofChat(chatId);
+  } catch (error) {
+    console.error(`Whether a chat is the run of a loop could not be read (${errorKind(error)})`);
+    return 'unreadable';
+  }
+}
+
+/** A run that could not be settled keeps its money until the next settle, such as that of a tick. */
+async function settleRun(loopRuns: Pick<LoopRuns, 'settle'>, chatId: string): Promise<void> {
+  try {
+    await loopRuns.settle(chatId);
+  } catch (error) {
+    console.error(`A run of a loop could not be settled (${errorKind(error)})`);
+  }
 }
 
 async function readModel(
