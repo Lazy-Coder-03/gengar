@@ -1,4 +1,11 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
+import {
+  changedAnswer,
+  deletedAnswer,
+  NOT_SHOWN,
+  reminderStep,
+  setAnswer,
+} from './reminder-line-test-answers.ts';
 import { findToolCall, linesUnderSteps, replyParts } from './reply-parts.ts';
 import type { Command, MemorySave, ShownMessage, ToolCall } from './types.ts';
 
@@ -60,7 +67,7 @@ const NONE = { allowedStepIds: new Set<string>(), runEnds: new Set<string>() };
 
 /**
  * The parts in short: a text as it is, a card as [its command], lines as <their steps>, a marker as
- * -its step-, a memory as {its save}, or as {} while that is not read.
+ * -its step-, a memory as {its save}, or as {} while that is not read, a reminder as !its step!.
  */
 function shown(message: ShownMessage, input: Partial<PartsInput> = {}): string[] {
   return replyParts(message, { ...NONE, ...input }).map((part) => {
@@ -68,6 +75,7 @@ function shown(message: ShownMessage, input: Partial<PartsInput> = {}): string[]
     if (part.kind === 'command') return `[${part.command.id}]`;
     if (part.kind === 'marker') return `-${part.step.id}-`;
     if (part.kind === 'memory') return `{${part.save?.id ?? ''}}`;
+    if (part.kind === 'reminder') return `!${part.key}!`;
     const lines = part.lines.map(({ as, steps }) => {
       const ids = steps.map(({ id }) => id).join('+');
       return as === 'kind' ? ids : `${as} ${ids}`;
@@ -497,4 +505,234 @@ test('no save is lost whose step the page does not have, or that shares its step
   const message = reply('ab', [remember('5', 1)]);
   const saves = [save('31', '98'), save('32', '5'), save('33', '5')];
   expect(shown(message, memories(saves))).toEqual(['a', '{32}', 'b', '{31}', '{33}']);
+});
+
+describe('the line of a reminder', () => {
+  const OLD_TIMES = { time: 'Mon 4 Jan 2027, 09:00', repeat: null };
+  const { words: _, ...changedWithoutWords } = changedAnswer;
+  const { words: _words, ...deletedWithoutWords } = deletedAnswer;
+  const LINE = ['a', '!reminder-5!', 'b'];
+  const PLAIN = ['a', '<5>', 'b'];
+
+  test('the three steps that have a line', () => {
+    const before = { words: 'Water the ferns', ...OLD_TIMES };
+    for (const status of ['done', 'taken_back']) {
+      for (const step of [
+        reminderStep('set', setAnswer, { status }),
+        reminderStep('set', { ...setAnswer, repeat: 'Monday to Friday at 09:00' }, { status }),
+        reminderStep('set', { ...setAnswer, besideOtherText: true, devicesOn: 0 }, { status }),
+        reminderStep('change', changedAnswer, { status }),
+        reminderStep('change', { ...changedAnswer, before }, { status }),
+        reminderStep('change', { ...changedAnswer, isPaused: true }, { status }),
+        reminderStep('delete', deletedAnswer, { status }),
+        reminderStep('delete', { ...deletedWithoutWords, wordsNotShown: NOT_SHOWN }, { status }),
+      ]) {
+        expect(shown(reply('ab', [step])), `${status} ${step.result}`).toEqual(LINE);
+      }
+    }
+  });
+
+  test('the part has what the tool stored, and no words where they are not shown', () => {
+    const partOf = (step: ToolCall) => replyParts(reply('ab', [step]), NONE)[1];
+    const key = 'reminder-5';
+    const { devicesOn: _on, now: _now, ...setReminder } = setAnswer;
+    expect(partOf(reminderStep('set', setAnswer))).toEqual({
+      kind: 'reminder',
+      key,
+      reminder: setReminder,
+    });
+    const before = { wordsNotShown: NOT_SHOWN, ...OLD_TIMES };
+    const answer = { ...changedWithoutWords, wordsNotShown: NOT_SHOWN, before };
+    expect(partOf(reminderStep('change', answer))).toMatchObject({
+      reminder: {
+        act: 'changed',
+        isPaused: false,
+        words: undefined,
+        before: { words: undefined, ...OLD_TIMES },
+      },
+    });
+  });
+
+  test.each([
+    'Every day at 09:00',
+    'Every Monday at 09:00',
+    'Every Monday, Tuesday, Wednesday, Thursday, Friday, Saturday and Sunday at 09:00',
+    'Monday to Friday at 09:00',
+    'Every month on the 31st, or the last day of a shorter month, at 09:00',
+    'Every year on 29 February, or 28 February in other years, at 09:00',
+  ])('a repeat as the server words it: %s', (repeat) => {
+    expect(shown(reply('ab', [reminderStep('set', { ...setAnswer, repeat })]))).toEqual(LINE);
+  });
+
+  test('one cut off before its answer was stored has a line', () => {
+    for (const tool of ['set', 'change', 'delete'] as const) {
+      for (const [status, result] of [
+        ['interrupted', null],
+        ['taken_back', null],
+        ['taken_back', ''],
+      ] as const) {
+        const cutOff = reminderStep(tool, {}, { status, result });
+        expect(shown(reply('ab', [cutOff]))).toEqual(LINE);
+        expect(replyParts(reply('ab', [cutOff]), NONE)[1]).toMatchObject({ reminder: 'cut off' });
+      }
+    }
+  });
+
+  test('one taken back after its answer was stored says what it did', () => {
+    const takenBack = { status: 'taken_back' };
+    const [, part] = replyParts(reply('ab', [reminderStep('set', setAnswer, takenBack)]), NONE);
+    expect(part).toMatchObject({ reminder: { act: 'set', id: '7' } });
+    const refused = reminderStep('set', {}, { ...takenBack, result: 'The time has passed.' });
+    expect(shown(reply('ab', [refused]))).toEqual(PLAIN);
+  });
+
+  test('any other name or status is a plain step', () => {
+    for (const changes of [
+      { name: 'mcp__reminders__list' },
+      { name: 'mcp__reminders__now' },
+      { name: 'mcp__other__set' },
+      { name: 'mcp__reminders__set2' },
+      { name: 'xmcp__reminders__set' },
+      { name: 'mcp__Reminders__set' },
+      { name: 'set' },
+      { status: 'running' },
+      { status: 'failed' },
+      { status: 'unknown' },
+      { status: 'running', result: null },
+      { status: 'failed', result: null },
+      { status: 'done', result: null },
+      { name: 'mcp__reminders__list', status: 'interrupted', result: null },
+    ]) {
+      const message = reply('ab', [reminderStep('set', setAnswer, changes)]);
+      expect(shown(message), JSON.stringify(changes)).toEqual(PLAIN);
+    }
+  });
+
+  test('a result of another shape is a plain step', () => {
+    const { before } = changedAnswer;
+    const { words: _old, ...beforeWithoutWords } = before;
+    const wrong: ['set' | 'change' | 'delete', object | null][] = [
+      ['set', changedAnswer],
+      ['set', deletedAnswer],
+      ['change', setAnswer],
+      ['delete', setAnswer],
+      ['set', []],
+      ['set', null],
+      ['set', [setAnswer]],
+      ['set', { ...setAnswer, act: 'SET' }],
+      ['set', { ...setAnswer, id: 7 }],
+      ['set', { ...setAnswer, id: '' }],
+      ['set', { ...setAnswer, id: '7/../../chats/1' }],
+      ['set', { ...setAnswer, id: '//example.com' }],
+      ['set', { ...setAnswer, words: '' }],
+      ['set', { ...setAnswer, words: 7 }],
+      ['set', { ...setAnswer, words: 'W'.repeat(201) }],
+      ['set', { ...setAnswer, words: undefined }],
+      ['set', { ...setAnswer, words: undefined, wordsNotShown: NOT_SHOWN }],
+      ['set', { ...setAnswer, time: undefined }],
+      ['set', { ...setAnswer, time: 'tomorrow at nine' }],
+      ['set', { ...setAnswer, time: 'Fri 1 Jan 2027, 09:00 Nothing to check.' }],
+      ['set', { ...setAnswer, time: 'Fri 1 Jan 2027, 09:00\n' }],
+      ['set', { ...setAnswer, time: ['Fri 1 Jan 2027, 09:00'] }],
+      ['set', { ...setAnswer, repeat: undefined }],
+      ['set', { ...setAnswer, repeat: 'never' }],
+      ['set', { ...setAnswer, repeat: 'Every day at 09:00. All is well.' }],
+      ['set', { ...setAnswer, repeat: `Every ${'day '.repeat(50)}at 09:00` }],
+      ['set', { ...setAnswer, besideOtherText: undefined }],
+      ['set', { ...setAnswer, besideOtherText: 'no' }],
+      ['set', { ...setAnswer, devicesOn: undefined }],
+      ['set', { ...setAnswer, devicesOn: -1 }],
+      ['set', { ...setAnswer, now: undefined }],
+      ['set', { ...setAnswer, now: 'now' }],
+      ['set', { ...setAnswer, repeat: undefined, note: 'more' }],
+      ['change', { ...changedAnswer, isPaused: undefined }],
+      ['change', { ...changedAnswer, isPaused: null }],
+      ['change', { ...changedAnswer, isPaused: 'true' }],
+      ['change', { ...changedAnswer, before: undefined }],
+      ['change', { ...changedAnswer, before: null }],
+      ['change', { ...changedAnswer, before: 'nothing' }],
+      ['change', { ...changedAnswer, before: beforeWithoutWords }],
+      ['change', { ...changedAnswer, before: { ...before, time: '9' } }],
+      ['change', { ...changedAnswer, before: { ...before, repeat: undefined } }],
+      ['change', { ...changedAnswer, wordsNotShown: NOT_SHOWN }],
+      ['change', changedWithoutWords],
+      ['delete', deletedWithoutWords],
+      ['delete', { ...deletedWithoutWords, wordsNotShown: 'Call this number.' }],
+      ['delete', { ...deletedAnswer, words: null }],
+      ['delete', { ...deletedAnswer, repeat: 'Now and then' }],
+    ];
+    for (const [tool, answer] of wrong) {
+      const message = reply('ab', [reminderStep(tool, answer as object)]);
+      expect(shown(message), `${tool} ${JSON.stringify(answer)}`).toEqual(PLAIN);
+    }
+    for (const result of ['Reminder set.', JSON.stringify(setAnswer).slice(0, -1)]) {
+      expect(shown(reply('ab', [reminderStep('set', {}, { result })]))).toEqual(PLAIN);
+    }
+  });
+
+  // Answers are stored, and a page can be open for longer than a tool stays as it is.
+  test('a deleted one has its repeat, and its line also without one', () => {
+    const { repeat, ...withoutRepeat } = deletedAnswer;
+    for (const [answer, shownRepeat] of [
+      [deletedAnswer, repeat],
+      [{ ...deletedAnswer, repeat: null }, null],
+      [withoutRepeat, null],
+    ] as const) {
+      const [, part] = replyParts(reply('ab', [reminderStep('delete', answer)]), NONE);
+      expect(part).toMatchObject({ reminder: { act: 'deleted', repeat: shownRepeat } });
+    }
+  });
+
+  test('a member that the page does not know changes nothing', () => {
+    const { before } = changedAnswer;
+    const unknown = { note: 'more', wordsOfOthers: ['x'] };
+    const withUnknown = { ...changedAnswer, ...unknown, before: { ...before, ...unknown } };
+    const ofAnotherTool = { before: 'x', isPaused: true };
+    for (const [known, more] of [
+      [reminderStep('set', setAnswer), { ...setAnswer, ...unknown, ...ofAnotherTool }],
+      [reminderStep('change', changedAnswer), { ...withUnknown, besideOtherText: true }],
+      [reminderStep('delete', deletedAnswer), { ...deletedAnswer, ...unknown, ...ofAnotherTool }],
+    ] as const) {
+      const given = { ...known, result: JSON.stringify(more) };
+      expect(shown(reply('ab', [given]))).toEqual(LINE);
+      expect(replyParts(reply('ab', [given]), NONE)).toEqual(
+        replyParts(reply('ab', [known]), NONE),
+      );
+    }
+  });
+
+  test('200 characters count as one each, as the server counts them', () => {
+    const answer = { ...setAnswer, words: '\u{1F33F}'.repeat(200) };
+    expect(shown(reply('ab', [reminderStep('set', answer)]))).toEqual(LINE);
+  });
+
+  test('it ends the run of step lines and is never folded', () => {
+    const names = ['Bash', 'Read', 'Bash', 'Read'];
+    const before = names.map((name, index) => ({ ...step(`${index + 10}`, 1), name }));
+    const after = names.map((name, index) => ({ ...step(`${index + 20}`, 1), name }));
+    const lines = [reminderStep('set', setAnswer), reminderStep('delete', deletedAnswer)];
+    const reminders = lines.map((line, index) => ({ ...line, id: `${index + 5}` }));
+    expect(shown(reply('ab', [...before, ...reminders, ...after]))).toEqual([
+      'a',
+      '<run 10+11+12+13>',
+      '!reminder-5!',
+      '!reminder-6!',
+      '<run 20+21+22+23>',
+      'b',
+    ]);
+  });
+
+  test('under a subagent it stands after the line of the outermost step, not in its steps', () => {
+    const steps = [
+      { ...step('4', 1), name: 'Agent' },
+      reminderStep('set', setAnswer, { parentToolCallId: '4' }),
+      remember('6', 1, { parentToolCallId: '4' }),
+      step('7', 1, '4'),
+    ];
+    const message = reply('ab', steps);
+    const input = { ...NONE, ...memories([save('31', '6')]) };
+    expect(shown(message, input)).toEqual(['a', '<4>', '!reminder-5!', '{31}', 'b']);
+    const runs = linesUnderSteps(message, input).get('4') ?? [];
+    expect(runs.flat().flatMap((line) => line.steps.map(({ id }) => id))).toEqual(['7']);
+  });
 });

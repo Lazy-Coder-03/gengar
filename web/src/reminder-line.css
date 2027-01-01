@@ -1,0 +1,33 @@
+/* In the build of the remembered line, whose classes it uses too, with a link under the words in the
+   place of Undo beside them. */
+.reminder-line {
+  font-variant-numeric: tabular-nums;
+}
+
+.reminder-line > .remembered-line-words {
+  flex-basis: 100%;
+}
+
+/* What can be wrong unseen. */
+.reminder-line-time {
+  font-weight: 700;
+}
+
+.reminder-line > .reminder-line-link {
+  margin-right: auto;
+  margin-left: calc(-1 * var(--space-8));
+  text-decoration: none;
+}
+
+/* No clip, which would cut off the ring of its link. All of it is words of the page. */
+.reminder-line-cut-off {
+  margin: 0;
+}
+
+.reminder-line-cut-off > a {
+  display: inline-block;
+  padding: var(--space-12) var(--space-4);
+  margin: calc(-1 * var(--space-12)) calc(-1 * var(--space-4));
+  border-radius: var(--radius-8);
+  color: var(--color-link);
+}

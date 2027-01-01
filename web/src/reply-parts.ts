@@ -1,4 +1,5 @@
 import { cardKind } from './command-card-state.ts';
+import { type ReminderOfStep, reminderOfStep } from './reminder-line-answer.ts';
 import { type StepLine, stepLines } from './step-lines.ts';
 import type { Command, MemorySave, ShownMessage, ToolCall } from './types.ts';
 
@@ -17,9 +18,12 @@ export type ReplyPart =
       key: string;
       stepId: string | undefined;
       save: MemorySave | undefined;
-    };
+    }
+  | { kind: 'reminder'; key: string; reminder: ReminderOfStep };
 
 type MemoryPart = Extract<ReplyPart, { kind: 'memory' }>;
+/** What stands for a step that is in no line of steps. */
+type OwnLine = Extract<ReplyPart, { kind: 'memory' | 'reminder' }>;
 
 export type ReadMemories = {
   // Of the whole chat, oldest first.
@@ -75,27 +79,27 @@ type PartsInput = {
 
 /**
  * Cuts a reply where its steps began. A step has a line there, or the card of the command it asked
- * for, or the marker of a compaction, or the memory it saved. Text that only grows changes the last
- * text alone.
+ * for, or the marker of a compaction, or the memory it saved, or the reminder it set, changed or
+ * deleted. Text that only grows changes the last text alone.
  */
 export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[] {
   const { text, toolCalls, commands } = message;
   const { cardsAfterStep, withoutPlace } = placedCards(toolCalls, commands);
-  const { memoriesAfterStep, memoriesAtEnd, memoryStepIds } = placedMemories(message, input);
+  const { ownLinesAfterStep, memoriesAtEnd, ownLineStepIds } = placedOwnLines(message, input);
   const askingStepIds = stepsWithCard(commands);
   const isOutermost = (step: ToolCall) => step.parentToolCallId === null;
   const hasLine = (step: ToolCall) =>
     isOutermost(step) &&
     !isCompaction(step) &&
     !askingStepIds.has(step.id) &&
-    !memoryStepIds.has(step.id);
+    !ownLineStepIds.has(step.id);
   const isMarker = (step: ToolCall) => isOutermost(step) && isCompaction(step);
   const steps = toolCalls.filter(
     (step) =>
       hasLine(step) ||
       isMarker(step) ||
       cardsAfterStep.has(step.id) ||
-      memoriesAfterStep.has(step.id),
+      ownLinesAfterStep.has(step.id),
   );
   steps.sort((one, other) => one.textPosition - other.textPosition);
 
@@ -153,19 +157,19 @@ export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[
       parts.push({ kind: 'marker', key: `marker-${step.id}`, step });
     }
     const cardsHere = cardsAfterStep.get(step.id) ?? [];
-    const memoriesHere = memoriesAfterStep.get(step.id);
-    if (cardsHere.length > 0 || memoriesHere || input.runEnds.has(step.id)) endRun();
-    if (!memoriesHere) {
+    const ownLinesHere = ownLinesAfterStep.get(step.id);
+    if (cardsHere.length > 0 || ownLinesHere || input.runEnds.has(step.id)) endRun();
+    if (!ownLinesHere) {
       for (const command of cardsHere) cards.add(command);
       continue;
     }
     // In the order of their own steps, so that one that comes later stands below and moves nothing.
     for (const { id } of toolCalls) {
       for (const command of cardsHere) if (command.askedByToolCallId === id) cards.add(command);
-      const memory = memoriesHere.get(id);
-      if (memory) {
+      const ownLine = ownLinesHere.get(id);
+      if (ownLine) {
         endCards();
-        parts.push(memory);
+        parts.push(ownLine);
       }
     }
   }
@@ -180,17 +184,17 @@ export function replyParts(message: ShownMessage, input: PartsInput): ReplyPart[
 /**
  * The lines of the steps directly under each step, by the id of that step, and each of its runs
  * apart. A step with a card has none here, since a card never stands in something that closes, and
- * neither does a memory.
+ * neither does a memory or a reminder.
  */
 export function linesUnderSteps(message: ShownMessage, input: PartsInput) {
   const askingStepIds = stepsWithCard(message.commands);
-  const { memoryStepIds } = placedMemories(message, input);
+  const { ownLineStepIds } = placedOwnLines(message, input);
   const runsUnder = new Map<string, ToolCall[][]>();
   for (const step of message.toolCalls) {
     if (step.parentToolCallId === null || isCompaction(step)) continue;
     const runs = runsUnder.get(step.parentToolCallId) ?? [[]];
     runsUnder.set(step.parentToolCallId, runs);
-    const hasLine = !askingStepIds.has(step.id) && !memoryStepIds.has(step.id);
+    const hasLine = !askingStepIds.has(step.id) && !ownLineStepIds.has(step.id);
     if (hasLine) runs.at(-1)?.push(step);
     if (input.runEnds.has(step.id)) runs.push([]);
   }
@@ -234,17 +238,16 @@ function placedCards(toolCalls: ToolCall[], commands: Command[]) {
 }
 
 /**
- * The memories of a reply by the outermost step they stand after and then by their own, those at its
- * end, and the steps they stand for. What the server stored decides, and not the status of the step.
+ * The memories and the reminders of a reply by the outermost step they stand after and then by their
+ * own, the memories at its end, and the steps they stand for.
  */
-function placedMemories({ id: replyId, toolCalls }: ShownMessage, { memories }: PartsInput) {
-  const memoriesAfterStep = new Map<string, Map<string, MemoryPart>>();
+function placedOwnLines({ id: replyId, toolCalls }: ShownMessage, { memories }: PartsInput) {
+  const ownLinesAfterStep = new Map<string, Map<string, OwnLine>>();
   const memoriesAtEnd: MemoryPart[] = [];
-  const memoryStepIds = new Set<string>();
-  if (!memories) return { memoriesAfterStep, memoriesAtEnd, memoryStepIds };
+  const ownLineStepIds = new Set<string>();
 
   const saveOfStep = new Map<string, MemorySave>();
-  for (const save of memories.saves) {
+  for (const save of memories?.saves ?? []) {
     if (save.replyId !== replyId) continue;
     const step = toolCalls.find((toolCall) => toolCall.id === save.toolCallId);
     if (step && !saveOfStep.has(step.id)) saveOfStep.set(step.id, save);
@@ -255,17 +258,32 @@ function placedMemories({ id: replyId, toolCalls }: ShownMessage, { memories }: 
   }
 
   for (const step of toolCalls) {
-    const save = saveOfStep.get(step.id);
-    const isUnread = step.status === 'running' || memories.unreadStepIds.has(step.id);
-    if (!save && !(step.name === REMEMBER && isUnread)) continue;
-    memoryStepIds.add(step.id);
+    const ownLine = memoryLine(step, saveOfStep.get(step.id), memories) ?? reminderLine(step);
+    if (!ownLine) continue;
+    ownLineStepIds.add(step.id);
     const place = outermostStep(toolCalls, step.id) ?? step;
-    const memoriesHere = memoriesAfterStep.get(place.id) ?? new Map<string, MemoryPart>();
-    memoriesAfterStep.set(place.id, memoriesHere);
-    const key = `memory-${step.id}`;
-    memoriesHere.set(step.id, { kind: 'memory', key, stepId: step.id, save });
+    const ownLinesHere = ownLinesAfterStep.get(place.id) ?? new Map<string, OwnLine>();
+    ownLinesAfterStep.set(place.id, ownLinesHere);
+    ownLinesHere.set(step.id, ownLine);
   }
-  return { memoriesAfterStep, memoriesAtEnd, memoryStepIds };
+  return { ownLinesAfterStep, memoriesAtEnd, ownLineStepIds };
+}
+
+/** What the server stored decides, and not the status of the step. */
+function memoryLine(
+  step: ToolCall,
+  save: MemorySave | undefined,
+  memories: ReadMemories | undefined,
+): MemoryPart | undefined {
+  if (!memories) return undefined;
+  const isUnread = step.status === 'running' || memories.unreadStepIds.has(step.id);
+  if (!save && !(step.name === REMEMBER && isUnread)) return undefined;
+  return { kind: 'memory', key: `memory-${step.id}`, stepId: step.id, save };
+}
+
+function reminderLine(step: ToolCall): OwnLine | undefined {
+  const reminder = reminderOfStep(step);
+  return reminder && { kind: 'reminder', key: `reminder-${step.id}`, reminder };
 }
 
 /** Finds a step in any message, since the step that uses a command is in a later reply. */

@@ -8,6 +8,7 @@ import { Marker } from './marker.tsx';
 import { isUnderWay } from './memory-saves.ts';
 import { ReplyStatus } from './messages.tsx';
 import { RememberedLine } from './remembered-line.tsx';
+import { ReminderLine } from './reminder-line.tsx';
 import {
   type FormattingWork,
   formattingWork,
@@ -64,6 +65,8 @@ type ReplyProps = {
     // One for all replies of the page.
     linesChangedAt: RefObject<number>;
   };
+  // Opens one reminder within the page, or all of them. Without it their links load the page anew.
+  onOpenReminders?(reminderId?: string): void;
   onNewChat(): void;
   // For a failed reply whose message can be put in the box again.
   onEditAgain?(): void;
@@ -172,6 +175,11 @@ export function Reply(props: ReplyProps) {
               notice={press && 'notice' in press ? press.notice : pin?.notice}
               linesChangedAt={memories.linesChangedAt}
             />
+          );
+        }
+        if (part.kind === 'reminder') {
+          return (
+            <ReminderLine key={part.key} reminder={part.reminder} onOpen={props.onOpenReminders} />
           );
         }
         const isPlain = plainKeys.has(part.key);
