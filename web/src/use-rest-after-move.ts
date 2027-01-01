@@ -11,27 +11,25 @@ type Places = Map<string, number>;
  */
 export function useRestAfterMove(regionRef: RefObject<HTMLElement | null>) {
   const places = useRef<Places>(new Map());
-  const movedAt = useRef(Number.NEGATIVE_INFINITY);
-  const keptPlace = useRef(new Set<string>());
+  // Each has its own time, since two answers can come within the moment.
+  const movedAt = useRef(new Map<string, number>());
 
   // After each render, since any of them can bring what was read.
   useLayoutEffect(() => {
     if (!regionRef.current) return;
     const before = places.current;
     places.current = placesIn(regionRef.current);
-    const kept = [...before].filter(([name, top]) => places.current.get(name) === top);
-    if (kept.length === before.size) return;
-    movedAt.current = performance.now();
-    keptPlace.current = new Set(kept.map(([name]) => name));
+    const hasKeptPlace = (name: string) => before.get(name) === places.current.get(name);
+    if ([...before.keys()].every(hasKeptPlace)) return;
+    for (const name of places.current.keys()) {
+      if (!hasKeptPlace(name)) movedAt.current.set(name, performance.now());
+    }
   });
 
   return (event: MouseEvent) => {
     const pressed = (event.target as Element).closest('a, button');
-    if (
-      pressed &&
-      isPressTooSoonAfter(movedAt.current) &&
-      !keptPlace.current.has(nameOf(pressed))
-    ) {
+    const pressedMovedAt = pressed && movedAt.current.get(nameOf(pressed));
+    if (typeof pressedMovedAt === 'number' && isPressTooSoonAfter(pressedMovedAt)) {
       event.preventDefault();
       event.stopPropagation();
       return;
