@@ -1314,6 +1314,7 @@ export function App(props: AppProps) {
               api={remindersApi}
               list={reminders.list}
               listedAt={reminders.listedAt}
+              failedAt={reminders.failedAt}
               problem={reminders.problem}
               isReloading={login.isReloading}
               onRetry={reminders.retry}

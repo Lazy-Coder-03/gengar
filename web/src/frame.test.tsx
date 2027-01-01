@@ -212,6 +212,20 @@ test('what scrolls takes the focus on arrival, which stays where it went after t
   expect(document.activeElement).toBe(back);
 });
 
+test('a row that took the focus on arrival keeps it', () => {
+  const { container } = render(
+    frame({
+      isAtReminders: true,
+      children: (
+        <div className="memories-page" tabIndex={-1}>
+          <div className="row" ref={(row) => row?.focus()} tabIndex={-1} />
+        </div>
+      ),
+    }),
+  );
+  expect(document.activeElement).toBe(container.querySelector('.row'));
+});
+
 test('at the memories the first Tab stop skips to what scrolls under the bar', () => {
   const region = <div className="memories-page" tabIndex={-1} />;
   const { container } = render(memoriesFrame({ children: region }));

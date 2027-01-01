@@ -10,6 +10,7 @@ export const NOT_SAVED_BUT_CHANGED = 'Not saved. This reminder was changed meanw
 
 /** The last press in a row, while it waits for its answer or was not saved. */
 export type RowPress = {
+  number: number; // the press after it has the next one
   act: ReminderAct;
   // Of its reminder at the press, or in the list that showed the change.
   dueAt: string | null;
@@ -19,6 +20,13 @@ export type RowPress = {
 
 /** By the id of the reminder. A press that was saved has none. */
 export type RowPresses = Record<string, RowPress>;
+
+/** What came of the last press, for whoever looks at the page. */
+export type PressResult = {
+  act?: string; // before the words, which are then those of the reminder
+  words: string;
+  isRefused?: boolean;
+};
 
 export type RemindersReads = {
   readAgain(): Promise<void>;
@@ -33,19 +41,30 @@ type RowPressesProps = StatusLineWords &
     place: RemindersPlace; // a new object at each arrival
   };
 
+/** Of the last press at an address. The strip stays from the first result there. */
+type LastPress = { number: number; hasStrip: boolean; result?: PressResult };
+
 /** Sends each press once. What came of it is told only while the page is there. */
 export function useRowPresses(props: RowPressesProps) {
   const { api, list, place, say, takeBack, readAgain, readAfterChange } = props;
   const [presses, setPresses] = useState<RowPresses>({});
+  const [last, setLast] = useState<LastPress>();
   const [arrivedAt, setArrivedAt] = useState(place);
   let current = presses;
   if (arrivedAt !== place) {
     setArrivedAt(place);
+    setLast(undefined);
     current = keptOf(presses, ({ state }) => state !== 'changed');
   }
   // While drawing, so that no frame has the words of an older list.
   if (list) current = judgedBy(list, current);
   if (current !== presses) setPresses(current);
+  for (const [id, { number, state }] of Object.entries(current)) {
+    if (state !== 'changed' || presses[id]?.state === 'changed') continue;
+    // Its row can be out of sight.
+    showInStrip(number, { words: NOT_SAVED_BUT_CHANGED, isRefused: true });
+  }
+  const pressCountRef = useRef(0);
   const isLeftRef = useRef(false);
   const saidRef = useRef('');
 
@@ -57,9 +76,14 @@ export function useRowPresses(props: RowPressesProps) {
     };
   }, [takeBack]);
 
-  function tell(words: string) {
-    saidRef.current = words;
-    say(words);
+  /** Nothing of an earlier press, or of one from another address. */
+  function showInStrip(number: number, result: PressResult) {
+    setLast((before) => (before?.number === number ? { number, hasStrip: true, result } : before));
+  }
+
+  function tell({ act, words }: PressResult) {
+    saidRef.current = act ? `${act} ${withCodes(words)}` : words;
+    say(saidRef.current);
   }
 
   function note(id: string, press: RowPress | undefined) {
@@ -70,7 +94,10 @@ export function useRowPresses(props: RowPressesProps) {
     const { id, dueAt } = reminder;
     // So that the same words are said anew.
     takeBack(saidRef.current);
-    note(id, { act, dueAt, state: 'saving' });
+    pressCountRef.current += 1;
+    const number = pressCountRef.current;
+    setLast((before) => ({ number, hasStrip: before?.hasStrip === true }));
+    note(id, { number, act, dueAt, state: 'saving' });
     const answer = await sendAct(api, reminder, act);
 
     if (answer.ok) {
@@ -78,17 +105,19 @@ export function useRowPresses(props: RowPressesProps) {
       await readAfterChange(answer.value.reminder);
       if (isLeftRef.current) return;
       note(id, undefined);
-      tell(wordsAfter(act, answer.value));
+      const result = resultOf(act, answer.value);
+      showInStrip(number, result);
+      tell(result);
       return;
     }
 
     // Without a connection a read fails too, and its notice would say no more than the row does.
     if (answer.failure.kind !== 'no-connection') await readAgain();
     if (isLeftRef.current) return;
-    note(id, { act, dueAt, state: isSurelyNotSaved(answer.failure) ? 'refused' : 'lost' });
+    note(id, { number, act, dueAt, state: isSurelyNotSaved(answer.failure) ? 'refused' : 'lost' });
   }
 
-  return { presses: current, press };
+  return { presses: current, press, last };
 }
 
 /** An error of something in front of the server does not tell whether the press was saved. */
@@ -132,19 +161,19 @@ function pressBy(reminder: Reminder | undefined, press: RowPress): RowPress | un
   }
 }
 
-function wordsAfter(act: ReminderAct, { reminder, wasDoneAlready }: ReminderDone): string {
-  if (wasDoneAlready) return 'It was done already.';
-  const words = withCodes(reminder.words);
+function resultOf(act: ReminderAct, { reminder, wasDoneAlready }: ReminderDone): PressResult {
+  if (wasDoneAlready) return { words: 'It was done already.' };
+  const { words, snoozedUntilWords } = reminder;
   switch (act) {
     case 'done':
-      return `Done: ${words}`;
+      return { act: 'Done:', words };
     case 'pause':
-      return `Paused: ${words}`;
+      return { act: 'Paused:', words };
     case 'resume':
-      return `Resumed: ${words}`;
+      return { act: 'Resumed:', words };
     case 'delete':
-      return `Deleted: ${words}`;
+      return { act: 'Deleted:', words };
     default:
-      return `Snoozed until ${reminder.snoozedUntilWords}`;
+      return { words: `Snoozed until ${snoozedUntilWords}` };
   }
 }

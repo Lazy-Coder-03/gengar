@@ -70,7 +70,10 @@ export function Frame(props: FrameProps) {
   // scrolls, so that the page keys work at once. Without the ring, which the browser would also draw
   // after a tap or a reload.
   useEffect(() => {
-    if (pageName) scrolledPageIn(mainRef.current)?.focus({ focusVisible: false });
+    if (!pageName) return;
+    const page = scrolledPageIn(mainRef.current);
+    // The reminders give it to the row that the address names.
+    if (!page?.contains(document.activeElement)) page?.focus({ focusVisible: false });
   }, [pageName]);
 
   function focusMessageBox(event: MouseEvent) {

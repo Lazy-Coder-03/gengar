@@ -17,18 +17,21 @@ const PARTS: { heading: string; states: Reminder['state'][] }[] = [
 type ReminderListProps = {
   reminders: Reminder[];
   openId: string | undefined; // the one open row beside those that are due
+  markedId: string | undefined;
   presses: RowPresses;
   onToggle(id: string): void;
   onPress(reminder: Reminder, act: ReminderAct): void;
 };
 
 /** Each part with the reminders in the order that they are given in. */
-export function ReminderList({ reminders, openId, presses, ...props }: ReminderListProps) {
+export function ReminderList(props: ReminderListProps) {
+  const { reminders, openId, markedId, presses } = props;
   const parts = PARTS.map(({ heading, states }) => ({
     heading,
     rows: reminders.filter(({ state }) => states.includes(state)),
   }));
-  const focusHandlers = useFocusInPlace(parts.flatMap(({ rows }) => rows.map(({ id }) => id)));
+  const ids = parts.flatMap(({ rows }) => rows.map(({ id }) => id));
+  const focusHandlers = useFocusInPlace(ids, markedId);
   return parts.map(({ heading, rows }) => {
     if (rows.length === 0) return null;
     return (
@@ -40,6 +43,7 @@ export function ReminderList({ reminders, openId, presses, ...props }: ReminderL
               key={reminder.id}
               reminder={reminder}
               isOpen={reminder.id === openId}
+              isMarked={reminder.id === markedId}
               press={presses[reminder.id]}
               onToggle={() => props.onToggle(reminder.id)}
               onPress={(act) => props.onPress(reminder, act)}
@@ -58,9 +62,10 @@ export function rowOf(id: string): HTMLElement | null {
 /**
  * A row that goes to another part takes the focus with it. The row that then stands in its place gets
  * it: the next one, or else the one before. Where only a button of a row goes, the focus stays in the
- * row. `ids` are the rows from top to bottom.
+ * row. `ids` are the rows from top to bottom. No press has gone yet while a row is marked, so where a
+ * read moves that one, the focus goes with it.
  */
-function useFocusInPlace(ids: string[]) {
+function useFocusInPlace(ids: string[], markedId: string | undefined) {
   const drawnIdsRef = useRef(ids);
   const focusedRef = useRef<{ row: HTMLElement; id: string; showedRing: boolean }>(undefined);
 
@@ -71,6 +76,10 @@ function useFocusInPlace(ids: string[]) {
     // A removed control leaves the focus on the body.
     if (!focused || document.activeElement !== document.body) return;
     focusedRef.current = undefined;
+    if (focused.id === markedId && !focused.row.isConnected && ids.includes(markedId)) {
+      rowOf(markedId)?.focus({ preventScroll: true, focusVisible: focused.showedRing });
+      return;
+    }
     const place = before.indexOf(focused.id);
     const nearest = [...before.slice(place + 1), ...before.slice(0, place).reverse(), focused.id];
     // React keeps the element of a row only within its part.

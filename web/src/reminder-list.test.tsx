@@ -32,6 +32,7 @@ function show(reminders: Reminder[]) {
     <ReminderList
       reminders={reminders}
       openId={undefined}
+      markedId={undefined}
       presses={{}}
       onToggle={() => {}}
       onPress={() => {}}
@@ -58,9 +59,11 @@ test('each part and its order', () => {
   ]);
 });
 
-test('a due one that repeats shows the time that came due, not its next', () => {
-  show([{ ...plants, state: 'due', dueWords: 'Mon 28 Dec 2026, 09:00' }]);
-  expect(shownParts()).toEqual([['Due', ['Water the plants', 'Mon 28 Dec 2026, 09:00']]]);
+test('a due one that repeats shows the time that came due, then its repeat, and that it is paused', () => {
+  const due: Reminder = { ...plants, state: 'due', dueWords: 'Mon 28 Dec 2026, 09:00' };
+  show([due, { ...due, id: '7', nextWords: null }]);
+  const lines = ['Water the plants', 'Mon 28 Dec 2026, 09:00', 'Every Monday at 09:00'];
+  expect(shownParts()).toEqual([['Due', lines, [...lines, 'Paused']]]);
 });
 
 test('a heading without rows is left out', () => {

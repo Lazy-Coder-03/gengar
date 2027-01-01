@@ -15,12 +15,13 @@ import {
   tablet,
 } from './reminders-api-fake.ts';
 import { RemindersPage } from './reminders-page.tsx';
-import type { Reminder } from './reminders-types.ts';
+import type { Reminder, RemindersList } from './reminders-types.ts';
 import type { Answer } from './types.ts';
 import { useReminders } from './use-reminders.ts';
 
 const DUE_AT = '2026-12-31T12:30:00.000Z';
 const tap = reminder('8', { ...electrician, id: '8', words: 'Close the tap' });
+const comingTap = reminder('8', { words: 'Close the tap' });
 const doneElectrician: Reminder = { ...electrician, state: 'done', goneOnWords: bulbs.goneOnWords };
 const place: RemindersPlace = { reminderId: '4' };
 const refused: Answer<never> = {
@@ -114,8 +115,18 @@ function opener(words: string) {
   return within(row(words)).getByRole('button', { name: words });
 }
 
+/** What stands under the list once a press had a result, or nothing before that. */
+function strip() {
+  return document.querySelector('.reminders-page + .reminders-page-strip');
+}
+
 function button(words: string, name: string) {
   return within(row(words)).getByRole('button', { name });
+}
+
+function shownIn(element: Element | null) {
+  // A day and its month, and an act and the words after it, are held together.
+  return element?.textContent?.replaceAll('\u00a0', ' ');
 }
 
 /** What the open part of a row offers, as its buttons say it. */
@@ -355,6 +366,7 @@ test.each<[string, Reminder, string, keyof typeof api, unknown[], Reminder, stri
   expect(api[route]).toHaveBeenCalledExactlyOnceWith(...asked);
   expect(api.readReminders).toHaveBeenCalledTimes(reads + 1);
   expect(say.mock.calls).toEqual([[told]]);
+  expect(shownIn(strip())).toBe(told);
 });
 
 test('done already, when another device was first', async () => {
@@ -837,4 +849,274 @@ test('a row that the owner opened meanwhile keeps the list of the arrival where 
   scrollIntoView.mockClear();
   await answer(remindersList([plants, tablet]));
   expect(scrollIntoView).not.toHaveBeenCalled();
+});
+
+test('the strip tells each result until the next press is sent, and keeps its room', async () => {
+  await open([electrician, tap, plants]);
+  expect(strip()).toBeNull();
+  api.markReminderDone.mockResolvedValue({
+    ok: true,
+    value: { reminder: doneElectrician, wasDoneAlready: false },
+  });
+  serverHas(tap, plants, doneElectrician);
+  await press(button('Call the electrician', 'Done, Call the electrician'));
+  expect(shownIn(strip())).toBe('Done: Call the electrician');
+  expect(strip()?.querySelector('bdi')?.textContent).toBe('Call the electrician');
+  // The status line has said it.
+  expect(strip()?.closest('[role], [aria-live]')).toBeNull();
+  expect(strip()?.querySelector('[role], [aria-live], button')).toBeNull();
+
+  // One that opens a row sends nothing, and one that comes too soon neither.
+  await press(button('Close the tap', 'Delete'));
+  await pass(60_000);
+  await press(opener('Water the plants'));
+  expect(shownIn(strip())).toBe('Done: Call the electrician');
+  await pass(400);
+  const answer = hold(api.deleteReminder);
+  await press(button('Close the tap', 'Delete'));
+  expect(strip()?.textContent).toBe('');
+  await answer(noConnection);
+  expect(alerts()).toEqual(['Not saved. Press Delete to try again.']);
+  expect(strip()?.textContent).toBe('');
+});
+
+test('no line of the strip ends within a day', async () => {
+  await open([electrician]);
+  const snoozed: Reminder = { ...oven, id: '1', snoozedUntilWords: 'Thu 31 Dec 2026, 20:04' };
+  api.snoozeReminder.mockResolvedValue({ ok: true, value: snoozed });
+  serverHas(snoozed);
+  await press(button('Call the electrician', '2 hours'));
+  expect(strip()?.textContent).toBe('Snoozed until Thu 31\u00a0Dec 2026, 20:04');
+});
+
+test('a press that failed and can be tried again brings no strip', async () => {
+  await open([electrician]);
+  await press(button('Call the electrician', 'Done, Call the electrician'));
+  expect(alerts()).toEqual(['Not saved. Press Done to try again.']);
+  expect(strip()).toBeNull();
+});
+
+test('the strip goes with its room at a new address', async () => {
+  const { goTo } = await open([electrician]);
+  serverHas(doneElectrician);
+  api.markReminderDone.mockResolvedValue({
+    ok: true,
+    value: { reminder: doneElectrician, wasDoneAlready: true },
+  });
+  await press(button('Call the electrician', 'Done, Call the electrician'));
+  expect(shownIn(strip())).toBe('It was done already.');
+  await goTo({ reminderId: '1' });
+  expect(strip()).toBeNull();
+});
+
+test('a refused press that is offered no more is told in the strip too', async () => {
+  await refuseDone(tap, comingElectrician);
+  expect(shownIn(strip())).toBe(CHANGED);
+  expect(strip()?.querySelector('svg')).not.toBeNull();
+  // Once as an alert, in the row.
+  expect(alerts()).toEqual([CHANGED]);
+
+  // The row stops saying it once it is due again, and the strip at the next press.
+  await look([{ ...electrician, ...LATER }, tap]);
+  expect(alerts()).toEqual([]);
+  expect(shownIn(strip())).toBe(CHANGED);
+  await pass(400);
+  hold(api.deleteReminder);
+  await press(button('Close the tap', 'Delete'));
+  expect(strip()?.textContent).toBe('');
+});
+
+function markedRows() {
+  return Array.from(document.querySelectorAll('[data-is-marked="true"]'));
+}
+
+test('an arrival puts its row at the top, marks it and gives it the focus', async () => {
+  const { goTo } = await open([electrician, tap, plants], { reminderId: '8' });
+  expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start' });
+  expect(markedRows()).toEqual([row('Close the tap')]);
+  expect(document.activeElement).toBe(row('Close the tap'));
+
+  await look([electrician, tap, plants, reminder('7')]);
+  expect(markedRows()).toEqual([row('Close the tap')]);
+  await goTo({ reminderId: '3' });
+  expect(markedRows()).toEqual([row('Water the plants')]);
+  expect(document.activeElement).toBe(row('Water the plants'));
+  await goTo({});
+  expect(markedRows()).toEqual([]);
+});
+
+test.each<[string, () => HTMLElement]>([
+  ['a row', () => opener('Water the plants')],
+  ['a button', () => button('Call the electrician', 'Delete')],
+])(
+  'the mark goes with the first press on %s, and that scrolls no more than it needs',
+  async (_, pressed) => {
+    await open([electrician, tap, plants], { reminderId: '8' });
+    scrollIntoView.mockClear();
+    await press(pressed());
+    expect(markedRows()).toEqual([]);
+    expect(scrollIntoView).not.toHaveBeenCalledWith({ block: 'start' });
+  },
+);
+
+test('the newer list of an arrival takes no focus from a button of its row', async () => {
+  const { goTo } = await open([electrician, tap]);
+  const answer = hold(api.readReminders);
+  await goTo({ reminderId: '8' });
+  button('Close the tap', '2 hours').focus();
+  await answer(remindersList([tap, electrician]));
+  expect(document.activeElement).toBe(button('Close the tap', '2 hours'));
+});
+
+test('a row that the newer list of its arrival has in another part keeps the focus', async () => {
+  const { goTo } = await open([electrician, comingTap]);
+  const answer = hold(api.readReminders);
+  await goTo({ reminderId: '8' });
+  await answer(remindersList([electrician, tap]));
+  expect(document.activeElement).toBe(row('Close the tap'));
+});
+
+function saved(one: Reminder): Answer<Reminder> {
+  return { ok: true, value: one };
+}
+
+const snoozedElectrician: Reminder = { ...oven, id: '1', words: 'Call the electrician' };
+
+test('an arrival after a read that failed before it ends with its own list', async () => {
+  const { goTo } = await open([electrician, comingTap, plants]);
+  api.readReminders.mockResolvedValue(noConnection);
+  act(() => void window.dispatchEvent(new Event('focus')));
+  await pass(0);
+  expect(alerts()).toEqual(['The reminders did not load.']);
+  const answer = hold(api.readReminders);
+  await goTo({ reminderId: '8' });
+  scrollIntoView.mockClear();
+  await answer(remindersList([electrician, tap, plants]));
+  expect(document.activeElement).toBe(row('Close the tap'));
+  expect(scrollIntoView.mock.contexts).toEqual([row('Close the tap')]);
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+});
+
+test('the strip tells the last press, also where an earlier one answers after it', async () => {
+  await open([electrician, tap]);
+  const snooze = hold(api.snoozeReminder);
+  await press(button('Call the electrician', '2 hours'));
+  const done = hold(api.markReminderDone);
+  await press(button('Close the tap', 'Done, Close the tap'));
+  const doneTap: Reminder = { ...tap, state: 'done', goneOnWords: 'Soon' };
+  serverHas(electrician, doneTap);
+  await done({ ok: true, value: { reminder: doneTap, wasDoneAlready: false } });
+  serverHas(snoozedElectrician, doneTap);
+  await snooze(saved(snoozedElectrician));
+  expect(shownIn(strip())).toBe('Done: Close the tap');
+  // The status line tells each.
+  expect(line).toBe('Snoozed until Thu 31 Dec 2026, 18:34');
+});
+
+test('the strip stays empty while the last press waits, though an earlier one answers', async () => {
+  await open([electrician, tap]);
+  const snooze = hold(api.snoozeReminder);
+  await press(button('Call the electrician', '2 hours'));
+  hold(api.markReminderDone);
+  await press(button('Close the tap', 'Done, Close the tap'));
+  serverHas(snoozedElectrician, tap);
+  await snooze(saved(snoozedElectrician));
+  expect(strip()?.textContent ?? '').toBe('');
+});
+
+test('an earlier press that is found changed later leaves the result of the last one', async () => {
+  await open([electrician, tap]);
+  api.markReminderDone.mockResolvedValueOnce(refused);
+  api.readReminders.mockResolvedValue(noConnection);
+  await press(button('Call the electrician', 'Done, Call the electrician'));
+  await pass(400);
+  const deletedTap: Reminder = { ...tap, state: 'deleted', goneOnWords: 'Soon' };
+  api.deleteReminder.mockResolvedValue(saved(deletedTap));
+  serverHas(comingElectrician, deletedTap);
+  await press(button('Close the tap', 'Delete'));
+  expect(alerts()).toEqual([CHANGED]);
+  expect(shownIn(strip())).toBe('Deleted: Close the tap');
+});
+
+test('a press that answers at another address brings no strip there', async () => {
+  const { goTo } = await open([electrician, tap]);
+  const answer = hold(api.snoozeReminder);
+  await press(button('Call the electrician', '2 hours'));
+  await goTo({ reminderId: '8' });
+  serverHas(snoozedElectrician, tap);
+  await answer(saved(snoozedElectrician));
+  expect(rowsUnder('Coming up')).toEqual(['Call the electrician']);
+  expect(strip()).toBeNull();
+});
+
+function anchoring() {
+  const region = screen.getByRole('group', { name: 'Reminders' });
+  return region.style.getPropertyValue('overflow-anchor');
+}
+
+test.each<[string, Answer<Reminder>, Answer<RemindersList>]>([
+  ['a good answer', saved(snoozedElectrician), remindersList([snoozedElectrician, tap])],
+  ['a list that does not load after it', saved(snoozedElectrician), noConnection],
+  ['a refusal', refused, remindersList([electrician, tap])],
+  ['no answer', noConnection, remindersList([electrician, tap])],
+])(
+  'the browser may move the list for a read, and not for a press that waits: %s',
+  async (_, given, list) => {
+    await open([electrician, tap]);
+    expect(anchoring()).toBe('');
+    const answer = hold(api.snoozeReminder);
+    await press(button('Call the electrician', '2 hours'));
+    expect(anchoring()).toBe('none');
+    api.readReminders.mockResolvedValue(list);
+    await answer(given);
+    expect(anchoring()).toBe('');
+  },
+);
+
+test('once the owner scrolls on, a press that waits no longer moves the list', async () => {
+  await open([electrician, tap]);
+  hold(api.snoozeReminder);
+  await press(button('Call the electrician', '2 hours'));
+  fireEvent.scroll(screen.getByRole('group', { name: 'Reminders' }));
+  expect(anchoring()).toBe('');
+  // The next press starts anew.
+  hold(api.deleteReminder);
+  await press(button('Close the tap', 'Delete'));
+  expect(anchoring()).toBe('none');
+});
+
+test.each([
+  { hasScrolled: true, expected: '' },
+  { hasScrolled: false, expected: 'none' },
+])('an answer to the later of two presses leaves the list as it is held: %o', async (given) => {
+  await open([electrician, tap]);
+  hold(api.snoozeReminder);
+  await press(button('Call the electrician', '2 hours'));
+  const answer = hold(api.deleteReminder);
+  await press(button('Close the tap', 'Delete'));
+  if (given.hasScrolled) fireEvent.scroll(screen.getByRole('group', { name: 'Reminders' }));
+  const deletedTap: Reminder = { ...tap, state: 'deleted', goneOnWords: 'Soon' };
+  serverHas(electrician, deletedTap);
+  await answer(saved(deletedTap));
+  expect(anchoring()).toBe(given.expected);
+});
+
+test('the newer list of an arrival leaves the focus where the owner went', async () => {
+  const { goTo } = await open([electrician, tap]);
+  const answer = hold(api.readReminders);
+  await goTo({ reminderId: '8' });
+  button('Call the electrician', '2 hours').focus();
+  await answer(remindersList([electrician, tap, plants]));
+  expect(document.activeElement).toBe(button('Call the electrician', '2 hours'));
+});
+
+test('a later read that moves the marked row takes its focus along', async () => {
+  await open([electrician, comingTap, plants], { reminderId: '8' });
+  scrollIntoView.mockClear();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  await look([electrician, tap, plants]);
+  expect(document.activeElement).toBe(row('Close the tap'));
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  expect(focus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ preventScroll: true }));
+  focus.mockRestore();
 });

@@ -3,7 +3,7 @@ import { AlertMark } from './alert-mark.tsx';
 import { ignoreHeldEnter } from './chat-list-rows.tsx';
 import { MemoryText } from './memory-text.tsx';
 import { useTakesLong } from './remembered-line.tsx';
-import { actsOf, type ReminderAct, WORDS_OF_ACT } from './reminder-row-acts.ts';
+import { actsOf, isPaused, type ReminderAct, WORDS_OF_ACT } from './reminder-row-acts.ts';
 import { NOT_SAVED_BUT_CHANGED, type RowPress } from './reminder-row-presses.ts';
 import type { Reminder } from './reminders-types.ts';
 import { withCodes } from './shown-characters.ts';
@@ -12,6 +12,7 @@ import './reminder-row.css';
 type ReminderRowProps = {
   reminder: Reminder;
   isOpen: boolean; // one that is due is open anyway
+  isMarked: boolean; // an address led to it
   press?: RowPress;
   onToggle(): void;
   onPress(act: ReminderAct): void;
@@ -19,7 +20,7 @@ type ReminderRowProps = {
 
 /** The words and what is known of a reminder, and what an open one offers. */
 export function ReminderRow(props: ReminderRowProps) {
-  const { reminder, isOpen, press, onToggle, onPress } = props;
+  const { reminder, isOpen, isMarked, press, onToggle, onPress } = props;
   const id = useId();
   const isDue = reminder.state === 'due';
   // One that comes once has no repeat.
@@ -33,7 +34,13 @@ export function ReminderRow(props: ReminderRowProps) {
   );
   const notSent = isDue ? whyNotSent(reminder) : undefined;
   return (
-    <li className="reminder-list-row" data-reminder-id={reminder.id}>
+    <li
+      className="reminder-list-row"
+      data-reminder-id={reminder.id}
+      data-is-marked={isMarked}
+      // The arrival puts the focus there.
+      tabIndex={isMarked ? -1 : undefined}
+    >
       {isDue ? (
         words
       ) : (
@@ -67,7 +74,11 @@ function linesUnderWords(reminder: Reminder): (string | null)[] {
   const { state, dueWords, nextWords, repeatWords, snoozedUntilWords, goneOnWords } = reminder;
   switch (state) {
     case 'due':
-      return [reminder.isLate ? `${dueWords}, sent late` : dueWords];
+      return [
+        reminder.isLate ? `${dueWords}, sent late` : dueWords,
+        repeatWords,
+        repeatWords !== null && isPaused(reminder) ? 'Paused' : null,
+      ];
     case 'snoozed':
       return [`Snoozed until ${snoozedUntilWords}`];
     case 'coming':
@@ -82,7 +93,7 @@ function linesUnderWords(reminder: Reminder): (string | null)[] {
 }
 
 /** No line ends between the number of a day and its month. */
-function withWholeDays(line: string): string {
+export function withWholeDays(line: string): string {
   return line.replace(/(\d) (?=[A-Z])/g, '$1\u00a0');
 }
 
