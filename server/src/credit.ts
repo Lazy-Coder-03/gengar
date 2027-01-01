@@ -35,7 +35,7 @@ export function createCredit(
   };
 }
 
-function cycleAt(now: Date, day: number): { cycleStart: Date; cycleEnd: Date } {
+export function cycleAt(now: Date, day: number): { cycleStart: Date; cycleEnd: Date } {
   const year = now.getUTCFullYear();
   const startMonth = now.getUTCMonth() - (now.getUTCDate() < day ? 1 : 0);
   return {
