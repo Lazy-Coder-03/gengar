@@ -1079,6 +1079,8 @@ check "gengar owns it" [ "$(query "select pg_get_userbyid(datdba) from pg_databa
 sudo -u postgres dropdb "$old_database"
 restore --leave-stopped "$backup" < <(echo restore)
 check "it can leave the service stopped for an older release" [ "$(state_of gengar)" = inactive ]
+check "its tables are tidied, so its first reads are fast" \
+  [ "$(query 'select count(*) from pg_stat_user_tables where last_vacuum is null or last_analyze is null')" = 0 ]
 # Only while it is stopped, because the server works on the memories as soon as it starts.
 check "every row is as it was at the backup" same_text "$(contents_of gengar)" "$contents_before"
 check "and every table and index" same_text "$(structure_of gengar)" "$structure_before"
