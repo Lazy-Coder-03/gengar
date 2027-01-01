@@ -35,7 +35,7 @@ import {
   plants,
   remindersList,
 } from './reminders-api-fake.ts';
-import type { RemindersList } from './reminders-types.ts';
+import type { Reminder, RemindersList } from './reminders-types.ts';
 import type {
   Answer,
   Api,
@@ -12870,5 +12870,179 @@ describe('the reminders', () => {
     await press(within(messageList()).getByRole('link', { name: 'Show reminder' }));
     await press(backToChat());
     expect(loginNotice()).toBeNull();
+  });
+});
+
+describe('the notice of reminders that reached no device', () => {
+  const ONE = 'A reminder is due and did not reach you.Show reminders';
+  const noDevice: Reminder = { ...electrician, sendResult: 'no_device' };
+  const notDelivered: Reminder = { ...electrician, id: '8', sendResult: 'not_delivered' };
+
+  function serverHas(...reminders: Reminder[]) {
+    remindersApi.readReminders.mockResolvedValue(remindersList(reminders));
+  }
+
+  test.each(['/', '/chats/1', '/chats/2'])('one failed reminder: %s', async (address) => {
+    serverHas(noDevice, plants);
+    await openPage(address);
+    expect(ledgeNotice()).toBe(ONE);
+    expect(
+      within(document.querySelector('.ledge') as HTMLElement).getByRole('alert'),
+    ).toBeDefined();
+    await waitForButton();
+    await press(noticeButton('Show reminders'));
+    expect(document.location.pathname).toBe('/reminders');
+    expect(title()).toBe('Reminders');
+  });
+
+  test('several', async () => {
+    serverHas(noDevice, notDelivered, { ...noDevice, id: '9' }, electrician);
+    await openPage('/chats/1');
+    expect(ledgeNotice()).toBe('3 reminders are due and did not reach you.Show reminders');
+  });
+
+  test.each<[string, Reminder]>([
+    ['done', { ...noDevice, state: 'done', goneOnWords: 'Thu 7 Jan 2027, 18:04' }],
+    ['snoozed', { ...oven, sendResult: null }],
+  ])('done meanwhile: %s', async (_, after) => {
+    serverHas(noDevice);
+    await openPage('/chats/1');
+    field().focus();
+    fireEvent.change(field(), { target: { value: 'And in winter?' } });
+    expect(ledgeNotice()).toBe(ONE);
+    serverHas(after);
+    await lookAtPage();
+    expect(ledgeNotice()).toBeNull();
+    expect(field().value).toBe('And in winter?');
+    expect(document.activeElement).toBe(field());
+  });
+
+  test('a read that fails shows nothing', async () => {
+    serverHas(noDevice);
+    await openPage('/chats/1');
+    remindersApi.readReminders.mockResolvedValue(noConnection);
+    await lookAtPage();
+    expect(ledgeNotice()).toBeNull();
+    serverHas(noDevice);
+    await lookAtPage();
+    expect(ledgeNotice()).toBe(ONE);
+  });
+
+  test.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+    ['the drawer', openDrawer, () => press(screen.getByRole('dialog', { name: 'Chat list' }))],
+    ['a menu', openMenu, () => press(document.querySelector('.chat-menu') as HTMLElement)],
+  ])('it does not come while %s shows, and one that stands there stays', async (_, open, leave) => {
+    await openPage('/chats/1');
+    await open();
+    serverHas(noDevice);
+    await lookAtPage();
+    expect(ledgeNotice()).toBeNull();
+    await leave();
+    expect(ledgeNotice()).toBe(ONE);
+    const alert = document.querySelector('.ledge-notice');
+    await open();
+    expect(ledgeNotice()).toBe(ONE);
+    await leave();
+    expect(document.querySelector('.ledge-notice')).toBe(alert);
+  });
+
+  test.each(['/memories', '/reminders'])('not at %s', async (address) => {
+    serverHas(noDevice);
+    await openPage('/chats/1');
+    await goTo(address);
+    expect(ledgeNotice()).toBeNull();
+    await press(backToChat());
+    expect(ledgeNotice()).toBe(ONE);
+  });
+
+  test('it comes within a minute while the owner writes, without a look', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await openPage('/chats/1');
+    field().focus();
+    fireEvent.change(field(), { target: { value: 'And in winter?' } });
+    serverHas(noDevice);
+    act(() => vi.advanceTimersByTime(60_000));
+    await settle();
+    expect(ledgeNotice()).toBe(ONE);
+    expect(document.activeElement).toBe(field());
+    expect(field().value).toBe('And in winter?');
+  });
+
+  test('one that goes at a look gives the focus of its button to the message box', async () => {
+    serverHas(noDevice);
+    await openPage('/chats/1');
+    noticeButton('Show reminders').focus();
+    serverHas();
+    await lookAtPage();
+    expect(ledgeNotice()).toBeNull();
+    expect(document.activeElement).toBe(field());
+  });
+
+  test('one notice at a time', async () => {
+    const standing = `${ARCHIVED}Put back`;
+    api.listChats.mockResolvedValue(ok([...chats, shelf]));
+    await openPage('/chats/4');
+    expect(ledgeNotice()).toBe(standing);
+    // It tells how the chat stands, and gives way.
+    serverHas(noDevice);
+    await lookAtPage();
+    expect(ledgeNotice()).toBe(ONE);
+
+    await goTo('/chats/1');
+    api.sendMessage.mockResolvedValue(noConnection);
+    await sendText('And in winter?');
+    expect(ledgeNotice()).not.toBeNull();
+    expect(ledgeNotice()).not.toContain('did not reach you');
+    await waitForButton();
+    fireEvent.change(field(), { target: { value: 'And in spring?' } });
+    expect(ledgeNotice()).toBe(ONE);
+    // A tap that was meant for the notice before it.
+    await press(noticeButton('Show reminders'));
+    expect(document.location.pathname).toBe('/chats/1');
+  });
+
+  test('once the chat was left by a link in it, its archive is no news and goes after', async () => {
+    serverHas(noDevice);
+    const toolCalls = [reminderStep('set', setAnswer, { textPosition: 4 })];
+    api.readChat.mockResolvedValue(ok([message('assistant', 'Yes.', { toolCalls })]));
+    await openPage('/chats/1');
+    await archiveFromBar();
+    expect(ledgeNotice()).toContain(ARCHIVED_HERE);
+    await press(within(messageList()).getByRole('link', { name: 'Show reminder' }));
+    await press(backToChat());
+    expect(ledgeNotice()).toBe(ONE);
+  });
+
+  test('a chat that was put back in the list beside it holds the notice back no longer', async () => {
+    isDesktop = true;
+    serverHas(noDevice);
+    api.listChats.mockResolvedValue(ok([...chats, shelf]));
+    await openPage('/chats/4');
+    await press(column().getByRole('button', { name: 'Archived' }));
+    await press(rowMenu(column(), 'Paint the shelf'));
+    await waitForButton();
+    const menu = within(document.querySelector<HTMLElement>('.chat-menu[open]') as HTMLElement);
+    await press(menu.getByRole('button', { name: 'Put back' }));
+    await waitForButton();
+    expect(column().getByText('Put back')).toBeDefined();
+    expect(ledgeNotice()).toBe(ONE);
+  });
+
+  test('what came of Archive pressed in this chat goes first', async () => {
+    serverHas(noDevice);
+    await openPage('/chats/1');
+    const answer = holdArchive();
+    await archiveFromBar();
+    expect(ledgeNotice()).toContain('Archiving');
+    await answer(noConnection);
+    expect(ledgeNotice()).toContain('Not archived');
+    await press(noticeButton('Try again'));
+    expect(ledgeNotice()).toContain(ARCHIVED_HERE);
+    await waitForButton();
+    await press(undoButton());
+    expect(ledgeNotice()).toBe(ONE);
+    // A second tap on Undo.
+    await press(noticeButton('Show reminders'));
+    expect(document.location.pathname).toBe('/chats/1');
   });
 });

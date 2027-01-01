@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ChosenFiles } from './chosen-files.tsx';
-import { Ledge } from './ledge.tsx';
+import { Ledge, type LedgeNotice } from './ledge.tsx';
 import type { ChosenFile, Notice } from './types.ts';
 
 type Props = Parameters<typeof Ledge>[0];
@@ -438,6 +438,46 @@ test('a notice with the mark is an alert and in no status', () => {
   change({ notice: undefined });
   // The words of a notice that closes are not read out once more.
   expect(region().textContent).toBe('');
+});
+
+test('a notice that stays is marked for the stylesheet, and keeps its look', () => {
+  renderLedge({ notice: { text: 'Not sent.', stays: true } });
+  const alert = screen.getByRole('alert');
+  expect(alert.dataset.stays).toBe('true');
+  expect(alert.dataset.tone).toBeUndefined();
+  expect(alert.querySelector('svg')).not.toBeNull();
+});
+
+test('a notice that goes by itself gives the focus of its button to the field', () => {
+  const action = { label: 'Show', onPress: vi.fn() };
+  const notice: LedgeNotice = { text: 'One is due.', stays: true, action };
+  const { change } = renderLedge({ notice });
+  const field = screen.getByRole('textbox');
+  const button = () => screen.getByRole('button', { name: 'Show' });
+  change({ notice: undefined });
+  expect(document.activeElement).toBe(document.body);
+
+  change({ notice });
+  button().focus();
+  change({ notice: { ...notice, text: 'Two are due.' } });
+  expect(document.activeElement).toBe(button());
+  // Another one whose button takes its place.
+  const other = { text: 'Not sent.', action: { label: 'Try again', onPress: vi.fn() } };
+  change({ notice: other });
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+
+  // This one goes with a press, which decides where the focus goes.
+  change({ notice: undefined });
+  expect(document.activeElement).toBe(document.body);
+
+  change({ notice });
+  button().focus();
+  change({ notice: undefined });
+  expect(document.activeElement).toBe(field);
+  // Only once, and not at a later drawing.
+  field.blur();
+  change({ text: 'And the onions?' });
+  expect(document.activeElement).toBe(document.body);
 });
 
 test('a plain notice keeps its look while it closes', () => {

@@ -113,6 +113,14 @@ test('a plain notice is told in the colour of text', () => {
   expect(declared('.ledge-notice[data-tone="plain"]')).toBe(' color: var(--color-text); ');
 });
 
+test('a notice that stands until its matter is handled leaves the messages two lines', () => {
+  const room = declared(
+    '.ledge-notice-place:has(.ledge-notice:is([data-tone="plain"], [data-stays]))',
+  );
+  expect(room).toContain('max-height: max(');
+  expect(room).toContain('1.5rem + var(--space-4) );');
+});
+
 test('the busy word shows after 200 ms', () => {
   expect(declared('.ledge-notice-label')).toContain('opacity: 0;');
   expect(declared('.ledge-notice-label')).toContain(

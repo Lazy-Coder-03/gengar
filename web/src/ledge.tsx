@@ -4,6 +4,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
   useCallback,
   useEffect,
@@ -30,6 +31,12 @@ const TAKES_NOTHING = 'Nothing can be sent here';
 const TAKES_FOCUS = '.ledge-controls button, button.ledge-files';
 const NO_FILES: ChosenFile[] = [];
 
+/**
+ * One that stays stands until what it tells of is handled. It gives way to two lines of the messages,
+ * and hands the focus of its button to the field when it goes.
+ */
+export type LedgeNotice = Notice & { stays?: true };
+
 type LedgeProps = {
   chatKey: string;
   text: string;
@@ -37,7 +44,7 @@ type LedgeProps = {
   phase: LedgePhase;
   connectionLost: boolean;
   canSend: boolean;
-  notice: Notice | undefined;
+  notice: LedgeNotice | undefined;
   // The chat is gone: nothing can be written or sent, and no notice is shown.
   takesNothing?: boolean;
   // In the row under the field, before the button.
@@ -96,6 +103,7 @@ export function Ledge(props: LedgeProps) {
   const ignoresPresses = useIgnoredAfterChange(isStopButton);
   const word = useButtonWord(phase);
   const { closingNotice, isInPlace, isDelayed } = useNoticeMotion(notice, chatKey);
+  const noteButtonGoes = useFocusAfterNotice(field);
   const isAlert = notice !== undefined && notice.tone !== 'plain';
 
   function pressButton() {
@@ -165,12 +173,13 @@ export function Ledge(props: LedgeProps) {
               key={chatKey}
               className="ledge-notice"
               data-tone={notice.tone}
+              data-stays={notice.stays}
               data-in-place={isInPlace || undefined}
               data-delayed={isDelayed || undefined}
               aria-live={notice.isSaidByStatusLine ? 'off' : undefined}
               role={isAlert ? 'alert' : undefined}
             >
-              <NoticeContents notice={notice} />
+              <NoticeContents notice={notice} buttonRef={noteButtonGoes} />
             </div>
           )}
         </div>
@@ -396,7 +405,29 @@ function scrollToRow(area: HTMLElement, row: Element) {
   else if (below > 0) area.scrollTop += Math.min(above, below);
 }
 
-function NoticeContents({ notice }: { notice: Notice }) {
+/**
+ * A notice that goes without a press takes the focus of its button with it, and the field gets that.
+ * What it returns is the ref of the button, which notes that it had the focus: another notice can
+ * have a button in the same place, which keeps it.
+ */
+function useFocusAfterNotice(field: RefObject<HTMLTextAreaElement | null>) {
+  const hadFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!hadFocus.current) return;
+    hadFocus.current = false;
+    if (document.activeElement === document.body) field.current?.focus({ preventScroll: true });
+  });
+  return useCallback((button: HTMLButtonElement) => {
+    // React runs what this returns while the button that goes is still in the page.
+    return () => {
+      hadFocus.current = document.activeElement === button;
+    };
+  }, []);
+}
+
+type NoticeContentsProps = { notice: LedgeNotice; buttonRef?: Ref<HTMLButtonElement> };
+
+function NoticeContents({ notice, buttonRef }: NoticeContentsProps) {
   return (
     <div className="ledge-notice-clip">
       <div className="ledge-notice-content">
@@ -410,16 +441,26 @@ function NoticeContents({ notice }: { notice: Notice }) {
             <span className="ledge-notice-while-asked">{notice.textWhileAsked}</span>
           )}
         </span>
-        {notice.action && <NoticeButton {...notice.action} />}
+        {notice.action && (
+          <NoticeButton {...notice.action} ref={notice.stays ? buttonRef : undefined} />
+        )}
       </div>
     </div>
   );
 }
 
-function NoticeButton({ label, onPress, busyWord }: NonNullable<Notice['action']>) {
+type NoticeButtonProps = NonNullable<Notice['action']> & { ref?: Ref<HTMLButtonElement> };
+
+function NoticeButton({ label, onPress, busyWord, ref }: NoticeButtonProps) {
   if (busyWord === undefined) {
     return (
-      <button type="button" className="quiet-button" aria-disabled={false} onClick={onPress}>
+      <button
+        ref={ref}
+        type="button"
+        className="quiet-button"
+        aria-disabled={false}
+        onClick={onPress}
+      >
         {label}
       </button>
     );
@@ -438,7 +479,7 @@ function NoticeButton({ label, onPress, busyWord }: NonNullable<Notice['action']
 // Keeps the notice that just went for as long as it takes to close. One that comes meanwhile takes
 // its room and does not grow from nothing, or the ledge would drop and rise again. The notice of
 // another chat takes the room of the one before in the same way.
-function useNoticeMotion(notice: Notice | undefined, chatKey: string) {
+function useNoticeMotion(notice: LedgeNotice | undefined, chatKey: string) {
   const [shown, setShown] = useState({
     chatKey,
     now: notice,

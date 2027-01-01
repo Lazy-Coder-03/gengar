@@ -33,6 +33,7 @@ import { COMMANDS, type CommandName, whatSendDoes } from './commands.ts';
 import { contextRows } from './context-rows.ts';
 import { ContextSheet } from './context-sheet.tsx';
 import { DeleteQuestion } from './delete-question.tsx';
+import { useFailedRemindersNotice } from './failed-reminders.ts';
 import { tokensAbout } from './figure-words.ts';
 import { Frame } from './frame.tsx';
 import { Ledge } from './ledge.tsx';
@@ -434,6 +435,14 @@ export function App(props: AppProps) {
     pageMoves,
     statusLine.words,
     login.isReloading,
+  );
+  // What a press in this chat brought comes first, as what is told of its move to or from the archive.
+  const hasMove = chatId !== undefined && list.moves[chatId] !== undefined;
+  const isMoveTold = hasMove && archivedNotice !== undefined;
+  const failedRemindersNotice = useFailedRemindersNotice(
+    reminders,
+    { isHeldBack: isOtherNoticeShown || isMoveTold, isCovered },
+    openReminders,
   );
 
   const { takeOverFromList, begunInList } = pageMoves;
@@ -1282,7 +1291,7 @@ export function App(props: AppProps) {
             phase={chat.phase}
             connectionLost={chat.connectionLost}
             canSend={canPressSend()}
-            notice={otherNotice ?? archivedNotice}
+            notice={otherNotice ?? failedRemindersNotice ?? archivedNotice}
             takesNothing={chat.isGone}
             controls={
               !chat.isGone && (
