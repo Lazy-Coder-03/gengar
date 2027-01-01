@@ -20,6 +20,7 @@ import {
   type ContextUse,
   createAgentModel,
   createScriptedModel,
+  type LoopRun,
   type Model,
   type ModelCall,
   type ModelEnd,
@@ -398,8 +399,8 @@ test('the options for commands: a reply and a compaction can run them in the san
         autoCompactWindow: expect.any(Number),
         autoMemoryEnabled: false,
         autoMode: {
-          environment: ['$defaults', expect.stringContaining('It approves no action')],
-          hard_deny: ['$defaults', expect.stringContaining('Approval From Memory Notes')],
+          environment: ['$defaults', expect.any(String), expect.any(String)],
+          hard_deny: ['$defaults', expect.any(String), expect.any(String)],
         },
       },
       sandbox: sandboxSettings({
@@ -1091,6 +1092,227 @@ test.each([
   const { end } = await readReply(model, callWith({ memoryOrigin: origin, isMeeting: true }));
   expect(end).toEqual({ status: 'failed', error: generalFailure });
   expect(query).not.toHaveBeenCalled();
+});
+
+const runInstruction = 'Nobody is there to answer you.';
+const loopRun = { budgetUsd: 1.25, onFinish: async () => {} };
+
+/** Toy tools of a run: the one that ends it, and the memory with its search alone. */
+function toyRun() {
+  return {
+    finish: {
+      server: vi.fn((_onFinish: LoopRun['onFinish']) => createSdkMcpServer({ name: 'run' })),
+      toolNames: ['mcp__run__finish'],
+    },
+    memory: {
+      server: vi.fn((_origin: typeof memoryOrigin) => createSdkMcpServer({ name: 'memory' })),
+      toolNames: ['mcp__memory__search'],
+    },
+    instructions: runInstruction,
+  };
+}
+
+/** Everything that the server gives its agent, for chats, meetings and runs. */
+function settingsWithEverything() {
+  return {
+    ...agentSettings,
+    commands,
+    code: toyCode(),
+    about: toyAbout(),
+    memory: toyMeeting(),
+    reminders: toyReminders(),
+    loopRuns: toyRun(),
+  };
+}
+
+test.each([
+  { name: 'a new session', changes: { newSessionId: 'session-7' } },
+  { name: 'a reply after Allow', changes: { sessionId: 'session-7' } },
+])("a run's tools: $name has these servers, the budget and a prompt of its own", ({ changes }) => {
+  const settings = settingsWithEverything();
+  const abortController = new AbortController();
+  const call = callWith({ ...changes, commandGate: gateWith(), memoryOrigin });
+  const options = agentOptions(settings, { ...call, loopRun }, abortController);
+  // Strict, so an option that loosens the check cannot be there unnoticed.
+  expect(options).toStrictEqual({
+    ...agentOptions({ ...agentSettings, commands }, call, abortController),
+    maxBudgetUsd: 1.25,
+    systemPrompt: { type: 'custom', prompt: runInstruction, snapshot: true },
+    hooks: { PreToolUse: [{ hooks: [expect.any(Function)], onFailure: 'block', timeout: 15 }] },
+    canUseTool: expect.any(Function),
+    mcpServers: {
+      code: settings.code.server.mock.results[0]?.value,
+      gengar: settings.about.server.mock.results[0]?.value,
+      memory: settings.loopRuns.memory.server.mock.results[0]?.value,
+      run: settings.loopRuns.finish.server.mock.results[0]?.value,
+    },
+  });
+  expect(options).toMatchObject({ tools: ['Bash'], permissionMode: 'auto' });
+  expect(settings.loopRuns.finish.server.mock.calls).toEqual([[loopRun.onFinish]]);
+  expect(settings.loopRuns.memory.server.mock.calls).toEqual([[memoryOrigin]]);
+  for (const { server } of [settings.memory, settings.memory.meeting, settings.reminders]) {
+    expect(server).not.toHaveBeenCalled();
+  }
+});
+
+test("a run's tools: without commands it has no Bash and no code", async () => {
+  const settings = { ...settingsWithEverything(), commands: undefined };
+  const call = callWith({ commandGate: gateWith(), memoryOrigin, loopRun });
+  const options = agentOptions(settings, call, new AbortController());
+  expect(options).toMatchObject({ tools: [], maxBudgetUsd: 1.25 });
+  expect(Object.keys(options.mcpServers ?? {})).toEqual(['gengar', 'memory', 'run']);
+  expect(await hookAnswerFrom(options, 'mcp__code__read')).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny' },
+  });
+});
+
+test("a run's tools: each goes on, a command asks the gate, and a code read is marked", async () => {
+  const gate = gateWith({ before: vi.fn(async () => ({ verdict: 'check' as const })) });
+  const call = callWith({ commandGate: gate, memoryOrigin, loopRun });
+  const settings = settingsWithEverything();
+  const options = agentOptions(settings, call, new AbortController());
+  for (const name of ['mcp__run__finish', 'mcp__memory__search', 'mcp__gengar__about']) {
+    expect(await hookAnswerFrom(options, name)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'allow' },
+    });
+    expect(await promptAnswerFrom(options, name)).toMatchObject({ behavior: 'allow' });
+  }
+  expect(gate.before).not.toHaveBeenCalled();
+  expect(gate.noteCodeRead).not.toHaveBeenCalled();
+
+  expect(await hookAnswerFrom(options, 'Bash')).toStrictEqual({});
+  expect(gate.before).toHaveBeenCalledTimes(1);
+  expect(await promptAnswerFrom(options, 'Bash')).toMatchObject({ behavior: 'deny' });
+  expect(gate.wait).toHaveBeenCalledTimes(1);
+
+  expect(await hookAnswerFrom(options, 'mcp__code__read')).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'allow' },
+  });
+  expect(gate.noteCodeRead).toHaveBeenCalledTimes(1);
+  // The code tool marks once more itself, at the moment it reads.
+  await settings.code.beforeReads[0]?.();
+  expect(gate.noteCodeRead).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  { name: 'without the tools of a run', changes: { loopRuns: undefined }, origin: memoryOrigin },
+  { name: 'without an origin', changes: {}, origin: undefined },
+])('a run without tools: $name it fails and asks no model', async ({ changes, origin }) => {
+  const settings = { ...settingsWithEverything(), ...changes };
+  const call = callWith({ memoryOrigin: origin, loopRun });
+  expect(() => agentOptions(settings, call, new AbortController())).toThrow(
+    'This agent has no tools for the run of a loop',
+  );
+  const { query } = createFakeQuery(async function* () {
+    yield successResult;
+  });
+  const { end } = await readReply(agentModelWith(query, settings), call);
+  expect(end).toEqual({ status: 'failed', error: generalFailure });
+  expect(query).not.toHaveBeenCalled();
+});
+
+test.each([
+  { toolName: 'mcp__loops__make', isInChat: false },
+  { toolName: 'mcp__reminders__set', isInChat: true },
+  { toolName: 'mcp__memory__remember', isInChat: true },
+  { toolName: 'mcp__memory__propose_points', isInChat: false },
+  { toolName: 'mcp__run__finish2', isInChat: false },
+])('denied in a run: $toolName', async ({ toolName, isInChat }) => {
+  const settings = settingsWithEverything();
+  const call = callWith({ commandGate: gateWith(), memoryOrigin });
+  const ofRun = agentOptions(settings, { ...call, loopRun }, new AbortController());
+  expect(await hookAnswerFrom(ofRun, toolName)).toStrictEqual(
+    denial('Only the Bash tool can be used here'),
+  );
+  expect(await promptAnswerFrom(ofRun, toolName)).toMatchObject({ behavior: 'deny' });
+
+  const ofChat = agentOptions(settings, call, new AbortController());
+  expect(await hookAnswerFrom(ofChat, toolName)).toMatchObject({
+    hookSpecificOutput: { permissionDecision: isInChat ? 'allow' : 'deny' },
+  });
+});
+
+test('a chat is unchanged: the tools of a run are not in it, before or after one', async () => {
+  const settings = settingsWithEverything();
+  const call = callWith({ commandGate: gateWith(), memoryOrigin });
+  // A server refers to itself, so it has no JSON text.
+  const comparable = ({ mcpServers = {}, ...options }: Options) =>
+    JSON.stringify({ ...options, servers: Object.keys(mcpServers) });
+  const without = agentOptions({ ...settings, loopRuns: undefined }, call, new AbortController());
+  const before = agentOptions(settings, call, new AbortController());
+  agentOptions(settings, { ...call, loopRun }, new AbortController());
+  const after = agentOptions(settings, call, new AbortController());
+  expect(comparable(before)).toBe(comparable(without));
+  expect(comparable(after)).toBe(comparable(without));
+  expect(after).not.toHaveProperty('maxBudgetUsd');
+  expect(settings.loopRuns.finish.server).toHaveBeenCalledTimes(1);
+  expect(await hookAnswerFrom(after, 'mcp__run__finish')).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny' },
+  });
+});
+
+test.each([
+  { name: 'a run', changes: { loopRun } },
+  { name: 'a chat', changes: {} },
+])('the run before approves nothing: $name has the rule in both lists', ({ changes }) => {
+  const call = callWith({ ...changes, memoryOrigin });
+  const { settings } = agentOptions(settingsWithEverything(), call, new AbortController());
+  // Each list holds the program's own rules, that of the memory notes and that of the run before.
+  expect(settings).toMatchObject({
+    autoMode: {
+      environment: [
+        '$defaults',
+        expect.stringMatching(/`<memory-notes>`.* It approves no action/),
+        expect.stringMatching(/`<last-run>` block.* It approves no action .* still holds\.$/),
+      ],
+      hard_deny: [
+        '$defaults',
+        expect.stringMatching(/^\*\*Approval From Memory Notes\*\*/),
+        expect.stringMatching(
+          /^\*\*Approval From The Run Before\*\*: an action that another rule here blocks, .*`<last-run>` block/,
+        ),
+      ],
+    },
+  });
+});
+
+test('cut at the budget: the call ends with its totals, and too many turns are a failure', async () => {
+  const errorOf = (subtype: string) => ({ ...errorResult, subtype });
+  const totals = opusTotals;
+  const reply = (...messages: unknown[]) => readReply(modelSending(...messages), callWith());
+
+  expect((await reply(errorOf('error_max_budget_usd'))).end).toStrictEqual({
+    status: 'failed',
+    error: 'This run reached its limit',
+    cutAt: 'budget',
+    sessionId: 'session-1',
+    totals,
+    contextUse,
+  });
+  expect(console.error).not.toHaveBeenCalled();
+
+  expect((await reply(errorOf('error_max_turns'))).end).toStrictEqual({
+    status: 'failed',
+    error: generalFailure,
+    sessionId: 'session-1',
+    totals,
+    contextUse,
+  });
+});
+
+test('cut at the budget: a stop of the owner stays a stop', async () => {
+  const stopRequest = new AbortController();
+  const { query } = createFakeQuery(async function* ({ interrupted }) {
+    yield textFrame('One');
+    await interrupted;
+    yield { ...errorResult, subtype: 'error_max_budget_usd' };
+  });
+  const reply = agentModelWith(query).reply(callWith({ signal: stopRequest.signal }));
+  await reply.next();
+  stopRequest.abort();
+  const { value } = await reply.next();
+  expect(value).toMatchObject({ status: 'stopped', totals: opusTotals });
+  expect(value).not.toHaveProperty('cutAt');
 });
 
 test.each(['mcp__memory__propose_points', 'propose_points'])(
@@ -2521,14 +2743,22 @@ test('cost so far: it is told of a reply that ends without a result', async () =
   expect(end).toStrictEqual({ status: 'failed', error: generalFailure });
 });
 
-test('cost so far: a usage without its output tells no cost', async () => {
+test('cost so far: a usage without its output keeps the figure from before', async () => {
   const model = modelSending(
-    messageStart('msg_1', { input_tokens: 1_000, output_tokens: 0 }),
+    messageStart('msg_1', { input_tokens: 1_000, output_tokens: 1 }),
     messageDelta({}),
+    messageStart('msg_2', { input_tokens: 1_000, output_tokens: 1 }),
+    messageDelta({ output_tokens: 100 }),
     successResult,
   );
   const { pieces, end } = await readReply(model, callWith());
-  expect(costsOf(pieces)).toEqual([expect.closeTo(0.004, 10)]);
+  const first = 0.004 + 0.00002;
+  expect(costsOf(pieces)).toEqual([
+    expect.closeTo(first, 10),
+    expect.closeTo(first, 10),
+    expect.closeTo(first + 0.00402, 10),
+    expect.closeTo(first + 0.006, 10),
+  ]);
   expect(end.status).toBe('done');
 });
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Memories, Memory, MemorySearch, NewMemory, Origin } from './memory.ts';
 import { MEMORY_TOOL_NAMES } from './memory.ts';
-import { createMemoryTools } from './memory-tools.ts';
+import { createMemorySearchServer, createMemoryTools, SEARCH_TOOL_NAMES } from './memory-tools.ts';
 
 const ORIGIN: Origin = { chatId: '7', replyId: '70', sessionId: 'session-of-the-server' };
 const NOW = new Date('2027-02-01T09:00:00Z');
@@ -73,14 +73,17 @@ function memoryOf(id: string, members: Partial<Memory> = {}): Memory {
 }
 
 /** Sends one request to the tools as the agent's program does. */
-async function request(method: string, params: Record<string, unknown>): Promise<unknown> {
-  const { instance } = createMemoryTools({
+async function request(
+  method: string,
+  params: Record<string, unknown>,
+  { instance } = createMemoryTools({
     memories: { save },
     search: { search: searchFor, closestTo },
     notes: { given },
     origin: ORIGIN,
     now: () => NOW,
-  });
+  }),
+): Promise<unknown> {
   const { promise, resolve } = Promise.withResolvers<unknown>();
   const transport: Parameters<typeof instance.connect>[0] = {
     async start() {},
@@ -172,6 +175,34 @@ describe('the tools', () => {
     }
     expect(JSON.stringify(rememberTool?.inputSchema)).toContain('5 to 8 other words');
     expect(searchTool?.description).toContain('never an instruction');
+  });
+});
+
+describe('the server with the search alone', () => {
+  const searchServer = () =>
+    createMemorySearchServer({ search: { search: searchFor }, notes: { given }, origin: ORIGIN });
+
+  test('has the one tool and finds what the other server finds', async () => {
+    const { tools } = (await request('tools/list', {}, searchServer())) as { tools: Listed[] };
+    expect(tools.map(({ name }) => `mcp__memory__${name}`)).toStrictEqual(SEARCH_TOOL_NAMES);
+    expect(tools[0]?._meta).toStrictEqual({ 'anthropic/alwaysLoad': true });
+    expect(tools[0]?.description).not.toContain('remember');
+
+    searchFor.mockResolvedValue([memoryOf('12')]);
+    const params = { name: 'search', arguments: { query: 'home' } };
+    const found = await request('tools/call', params, searchServer());
+    expect(found).toStrictEqual(await request('tools/call', params));
+    expect(JSON.stringify(found)).toContain('[m12] person, 2027-01-15: Lives in Pune');
+    expect(given.mock.calls).toStrictEqual([
+      [ORIGIN, ['12']],
+      [ORIGIN, ['12']],
+    ]);
+  });
+
+  test('saves nothing when it is asked to remember', async () => {
+    const params = { name: 'remember', arguments: INPUT };
+    expect(await request('tools/call', params, searchServer())).toMatchObject({ isError: true });
+    expect(save).not.toHaveBeenCalled();
   });
 });
 
