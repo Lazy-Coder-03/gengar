@@ -987,6 +987,11 @@ echo "== the nightly backup"
 check "its timer waits for the night" [ "$(state_of gengar-backup.timer)" = active ]
 check "also after a boot" systemctl is-enabled --quiet gengar-backup.timer
 check "its folder is closed" [ "$(sudo stat --format %U:%G:%a "$backups")" = root:gengar:2710 ]
+# The files of the night are counted below, also when this runs at the hour of the timer. A backup
+# that the timer has just started is waited for.
+sudo systemctl stop gengar-backup.timer
+sudo systemctl start gengar-backup@nightly.service
+sudo find "$backups" -name 'nightly-*' -delete
 query 'insert into chats default values' >/dev/null
 query "insert into memories (text, kind, subjects, search_words, created_at, text_vector)
   select 'Invented note ' || g, 'person', '{note}', 'note', now(), array_fill(g::real, array[384])::vector
@@ -1077,6 +1082,7 @@ check "it can leave the service stopped for an older release" [ "$(state_of geng
 # Only while it is stopped, because the server works on the memories as soon as it starts.
 check "every row is as it was at the backup" same_text "$(contents_of gengar)" "$contents_before"
 check "and every table and index" same_text "$(structure_of gengar)" "$structure_before"
+sudo systemctl start gengar-backup.timer
 setup
 check "a setup after it only starts the service" says "1 changes made."
 check "which runs" [ "$(status)" = 401 ]
@@ -1095,7 +1101,7 @@ check "the process of the meaning model is gone" [ ! -e "/proc/$meaning_pid" ]
 check "nothing of the meaning model is left" no_meaning_model
 check "nothing of the code helper is left" no_helper
 check "nothing runs a backup any more" no_backup_units
-check "the backups are kept" [ "$(backup_files | grep --count '^nightly-')" = 1 ]
+check "the backups are kept" grep --quiet --line-regexp --fixed-strings "$backup" <(backup_files)
 check "it says the login files are kept" says "Kept: the login files and the file live-branches in $logins"
 check "they are still there" login_folder_is_whole
 check "the releases are gone" [ ! -e /opt/gengar ]
