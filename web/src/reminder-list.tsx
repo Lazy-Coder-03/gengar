@@ -18,6 +18,7 @@ type ReminderListProps = {
   reminders: Reminder[];
   openId: string | undefined; // the one open row beside those that are due
   markedId: string | undefined;
+  laidAsideIds: string[]; // whose form waits unseen
   presses: RowPresses;
   onToggle(id: string): void;
   onPress(reminder: Reminder, act: ReminderAct): void;
@@ -26,7 +27,7 @@ type ReminderListProps = {
 
 /** Each part with the reminders in the order that they are given in. */
 export function ReminderList(props: ReminderListProps) {
-  const { reminders, openId, markedId, presses } = props;
+  const { reminders, openId, markedId, laidAsideIds, presses } = props;
   const parts = PARTS.map(({ heading, states }) => ({
     heading,
     rows: reminders.filter(({ state }) => states.includes(state)),
@@ -45,6 +46,7 @@ export function ReminderList(props: ReminderListProps) {
               reminder={reminder}
               isOpen={reminder.id === openId}
               isMarked={reminder.id === markedId}
+              isEditLaidAside={laidAsideIds.includes(reminder.id)}
               press={presses[reminder.id]}
               onToggle={() => props.onToggle(reminder.id)}
               onPress={(act) => props.onPress(reminder, act)}

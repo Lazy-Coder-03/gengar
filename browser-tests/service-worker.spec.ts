@@ -3,9 +3,10 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './page-test.ts';
 
 // The small browser that Playwright takes without a window shows no notification, and the whole one,
-// which is installed with it, does.
+// which is installed with it, does. It shows them itself, and not on the desktop of who runs this.
 test.use({
   channel: [({ channel }, use) => use(channel ?? 'chromium'), { scope: 'worker' }],
+  launchOptions: { env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: 'disabled:' } },
 });
 
 const COMING = {
@@ -189,7 +190,7 @@ test('a tap over an open form shows the row, and the form comes back with its te
   await expect(page).toHaveURL(/\/reminders$/);
   await expect(page.getByRole('form')).toHaveCount(0);
   await page.waitForTimeout(500);
-  await opener.click();
+  await region(page).getByRole('button', { name: 'Go on with the new reminder' }).click();
   await expect(words).toHaveValue('Repot the fern');
   await expect(words).toBeFocused();
   await page.goBack();
@@ -228,7 +229,7 @@ test('a save that fails after a tap is told under the list, and the form keeps i
   await expect(alert).toBeInViewport({ ratio: 1 });
   await expect(row).toBeFocused();
   await expect(row).toBeInViewport({ ratio: 1 });
-  await opener.click();
+  await region(page).getByRole('button', { name: 'Go on with the new reminder' }).click();
   await expect(words).toHaveValue('Repot the fern');
 });
 
@@ -359,7 +360,11 @@ test('a press in a notification reaches the server, and is told only when it fai
 
   // It is not due, so the server took the request of the worker for the owner's and refused the act.
   expect(await pressInNotification(page, 'done')).toEqual([409]);
-  const told = { title: 'Not marked as done', tag: notification.tag };
+  const told = {
+    title: 'Not marked as done',
+    body: 'Oil the hinges\nThis can no longer be done. Tap to see the reminder.',
+    tag: notification.tag,
+  };
   await expect.poll(() => shownNotifications(page)).toEqual([expect.objectContaining(told)]);
 
   const dueAgain = { ...notification, title: 'Late, was due Fri 1 Jan 2027, 09:00' };

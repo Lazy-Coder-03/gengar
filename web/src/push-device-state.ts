@@ -12,6 +12,7 @@ import {
   turnOffPushOfOthers,
   turnOnPush,
 } from './push-device.ts';
+import { useTurnedOnHere } from './push-device-mark.ts';
 import type { Answer } from './types.ts';
 
 type PushKnown = {
@@ -26,6 +27,9 @@ type Outcome = { device?: DeviceState; problem?: string };
 
 export type Push = PushKnown & {
   waitsFor?: PushPress; // stays over a visit to another page
+  /** It was turned on here, and is not on, without a press here that asked for that. */
+  isOffUnasked: boolean;
+  leaveOff(): void;
   // None for a press that did not count, as another waited.
   turnOn(): Promise<Outcome | undefined>;
   turnOff(): Promise<Outcome | undefined>;
@@ -45,6 +49,7 @@ export function usePush(
 ): Push {
   const [known, setKnown] = useState<PushKnown>({});
   const [waitsFor, setWaitsFor] = useState<PushPress>();
+  const { isTurnedOn, noteTurnedOn } = useTurnedOnHere();
   const isPressWaiting = useRef(false); // at once, where the state above is drawn later
   const isLookWaiting = useRef(false);
   const isStarted = useRef(false);
@@ -125,7 +130,9 @@ export function usePush(
       'device',
       async () => {
         const problem = await work();
-        return problem === undefined ? { device: wished } : { problem };
+        if (problem !== undefined) return { problem };
+        noteTurnedOn(wished === 'on');
+        return { device: wished };
       },
       (before) => before,
     );
@@ -134,6 +141,8 @@ export function usePush(
   return {
     ...known,
     waitsFor,
+    isOffUnasked: isTurnedOn && known.device !== undefined && known.device !== 'on',
+    leaveOff: () => noteTurnedOn(false),
     async turnOn() {
       // Within the press, since some browsers ask only there. The owner can leave it unanswered, so
       // until then nothing waits.
@@ -142,6 +151,8 @@ export function usePush(
       }
       const device = await deviceState();
       learn({ device });
+      // One that still reads tells what it saw before the owner answered.
+      look();
       return { device };
     },
     turnOff: () => pressDevice('off', () => turnOffPush(api)),

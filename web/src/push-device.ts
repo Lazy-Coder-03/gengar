@@ -74,7 +74,8 @@ export async function keepPushDevice(
 
 /** For a browser that has the permission. Gives why it failed, and the device is off then. */
 export async function turnOnPush(api: PushApi): Promise<string | undefined> {
-  if (!(await registerWorker())) return NOT_SAVED;
+  const registration = await registerWorker();
+  if (!registration) return NOT_SAVED;
   const settings = await api.readPush();
   if (!settings.ok) return NOT_SAVED;
   const { publicKey } = settings.value;
@@ -93,11 +94,27 @@ export async function turnOnPush(api: PushApi): Promise<string | undefined> {
     if (!subscription) return NOT_REACHED;
     answer = await api.turnOnDevice(sentDevice(subscription));
   }
-  if (answer.ok) return undefined;
+  if (answer.ok) {
+    void showExample(registration);
+    return undefined;
+  }
   if (isSurelyNotSaved(answer.failure)) await letGo(subscription);
   else await forget(api, subscription);
   // A new device is refused only where there are too many, and the server says so.
   return isRefusedDevice(answer) ? answer.failure.sentence : NOT_SAVED;
+}
+
+/** Shows whether this device displays them, and not that the push service delivers. */
+async function showExample(registration: ServiceWorkerRegistration) {
+  try {
+    await registration.showNotification('Notifications are on', {
+      body: 'Reminders come like this.',
+      icon: '/icon-192.png',
+      tag: 'example', // so that there is never a second one
+    });
+  } catch {
+    // The browser refuses to show it, and the device is on all the same.
+  }
 }
 
 /** Gives why it failed, and the device is still on then. */

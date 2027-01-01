@@ -108,7 +108,7 @@ function hold(route: 'createReminder' | 'changeReminder') {
   };
 }
 
-test('a tap over a form shows the row, and New reminder brings back what was typed', async () => {
+test('a tap over a form shows the row, and its button brings back what was typed', async () => {
   const goTo = await open();
   await press('New reminder');
   type('Repot the fern');
@@ -122,7 +122,8 @@ test('a tap over a form shows the row, and New reminder brings back what was typ
 
   // Also after the way back to the list.
   await goTo({});
-  await press('New reminder');
+  expect(screen.queryByRole('button', { name: 'New reminder' })).toBeNull();
+  await press('Go on with the new reminder');
   expect(words().value).toBe('Repot the fern');
   expect(document.activeElement).toBe(words());
   expect(formStep.add).toHaveBeenCalledTimes(2);
@@ -160,9 +161,13 @@ test('each form that a tap laid aside is kept, whatever form is opened meanwhile
   await press('Cancel');
 
   await press('Water the plants');
-  fireEvent.click(edits()[1] as HTMLElement);
-  await passPause();
+  // Only its own row says so.
+  expect(edits()).toHaveLength(1);
+  expect(screen.getByRole('button', { name: 'New reminder' })).toBeDefined();
+  await press('Go on with Edit');
   expect(words().value).toBe('Water the fern');
+  await press('Cancel');
+  expect(edits()).toHaveLength(2);
 });
 
 /** The form with its press on the way, over which a tap then opens the row. */
@@ -221,7 +226,7 @@ test.each(['at the row', 'at the list'])(
     expect(strip()).toBe(LOST);
     // The list then shows whether it was saved.
     expect(api.readReminders).toHaveBeenCalledTimes(readsBefore + 1);
-    await press('New reminder');
+    await press('Go on with the new reminder');
     expect(words().value).toBe('Repot the fern');
     expect(screen.getByRole('alert').textContent).toContain('Whether it was saved is not known.');
     expect(strip()).toBeUndefined();
@@ -282,7 +287,7 @@ test.each([
   ['saved', { ok: true, value: fern } as const, SET],
 ])('a form that Back closed after a tap is told of once, %s', async (_name, given, told) => {
   const { answer } = await tapOverPress();
-  await press('New reminder');
+  await press('Go on with the new reminder');
   // As Back does it.
   act(() => formStep.add.mock.lastCall?.[0]());
   serverHas(electrician, plants, fern);
@@ -292,7 +297,7 @@ test.each([
 
 test('what failed in sight is told in the form alone, also after Cancel', async () => {
   const { answer } = await tapOverPress();
-  await press('New reminder');
+  await press('Go on with the new reminder');
   await answer(noConnection);
   expect(screen.getByRole('alert').textContent).toContain('Whether it was saved is not known.');
   await press('Cancel');
@@ -314,7 +319,7 @@ test('a form that is brought back while its press waits ends as any other', asyn
   const answer = hold('createReminder');
   await press('Set reminder');
   await goTo({ ...TAP });
-  await press('New reminder');
+  await press('Go on with the new reminder');
   serverHas(electrician, plants, fern);
   await answer({ ok: true, value: fern });
   expect(form()).toBeNull();
@@ -330,7 +335,7 @@ test('any other step drops the form that is open, and none that a tap laid aside
   type('Repot the fern');
   await goTo({ ...TAP });
   await goTo({ reminderId: '3' });
-  await press('New reminder');
+  await press('Go on with the new reminder');
   expect(words().value).toBe('Repot the fern');
   await goTo({});
   expect(noteForm).toHaveBeenLastCalledWith(false);

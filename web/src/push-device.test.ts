@@ -292,7 +292,27 @@ describe('turning on', () => {
     const browser = installPushBrowser({ permission: 'granted' });
     fail(browser);
     expect(await turnOnPush(api)).toBe(sentence);
+    expect(browser.showNotification).not.toHaveBeenCalled();
     expect(browser.subscription()).toBeNull();
+  });
+
+  test('one notification shows how reminders come, and none at a visit', async () => {
+    const { showNotification } = installPushBrowser({ permission: 'granted' });
+    expect(await turnOnPush(api)).toBeUndefined();
+    const example = { body: 'Reminders come like this.', icon: '/icon-192.png', tag: 'example' };
+    expect(showNotification.mock.calls).toEqual([['Notifications are on', example]]);
+    expect(await keepPushDevice(api)).toBe('on');
+    expect(showNotification).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    ['refuses to show it', () => Promise.reject(new TypeError('No permission'))],
+    ['never answers', () => new Promise<never>(() => {})],
+  ])('a browser that %s leaves the device on', async (_name, show) => {
+    const browser = installPushBrowser({ permission: 'granted' });
+    browser.showNotification.mockImplementation(show);
+    expect(await turnOnPush(api)).toBeUndefined();
+    expect(browser.subscription()).not.toBeNull();
   });
 
   test('no push service for the new one of a stopped device leaves it off', async () => {

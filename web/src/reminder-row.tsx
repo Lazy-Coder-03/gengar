@@ -13,6 +13,7 @@ type ReminderRowProps = {
   reminder: Reminder;
   isOpen: boolean; // one that is due is open anyway
   isMarked: boolean; // an address led to it
+  isEditLaidAside: boolean; // its form, with what was typed
   press?: RowPress;
   onToggle(): void;
   onPress(act: ReminderAct): void;
@@ -68,6 +69,7 @@ export function ReminderRow(props: ReminderRowProps) {
         <Acts
           reminder={reminder}
           wordsId={wordsId}
+          isEditLaidAside={props.isEditLaidAside}
           press={press}
           onPress={onPress}
           onEdit={onEdit}
@@ -120,17 +122,22 @@ function Failure({ sentence }: { sentence: string }) {
   );
 }
 
-type ActsProps = Pick<ReminderRowProps, 'reminder' | 'press' | 'onPress' | 'onEdit'> & {
+type ActsProps = Pick<
+  ReminderRowProps,
+  'reminder' | 'isEditLaidAside' | 'press' | 'onPress' | 'onEdit'
+> & {
   wordsId: string;
 };
 
 /** The buttons of an open row in parts, each with the failure of its own press under it. */
-function Acts({ reminder, wordsId, press, onPress, onEdit }: ActsProps) {
+function Acts(props: ActsProps) {
+  const { reminder, isEditLaidAside, wordsId, press, onPress, onEdit } = props;
   const snoozeId = useId();
   const acts = actsOf(reminder);
   const snoozes = acts.includes('done') ? reminder.snoozeLengths : [];
   const pauseOrResume = acts.find((act) => act === 'pause' || act === 'resume');
   const isHeld = press?.state === 'saving';
+  const wordOfEdit = isEnded(reminder) ? 'Set again' : 'Edit';
 
   function button(act: ReminderAct) {
     return (
@@ -182,7 +189,7 @@ function Acts({ reminder, wordsId, press, onPress, onEdit }: ActsProps) {
             }}
             onKeyDown={ignoreHeldEnter}
           >
-            {isEnded(reminder) ? 'Set again' : 'Edit'}
+            {isEditLaidAside ? 'Go on with Edit' : wordOfEdit}
           </button>
           {pauseOrResume && button(pauseOrResume)}
         </div>

@@ -239,13 +239,17 @@ const NOT_THROUGH: [string, () => Promise<ReturnType<typeof answer>>][] = [
   ['no connection', () => Promise.reject(new TypeError('Failed to fetch'))],
   ['the login has ended', async () => answer('', { status: 0, type: 'opaqueredirect' })],
   ['refused for the login', async () => answer({ error: 'Login needed' }, { status: 401 })],
-  ['no longer due', async () => answer({ error: 'It is not due.' }, { status: 409 })],
+  ['an account that is not allowed', async () => answer({ error: 'No' }, { status: 403 })],
+  ['a wrong request', async () => answer({ error: 'Wrong' }, { status: 400 })],
   ['an error of the server', async () => answer({ error: 'Failed' }, { status: 500 })],
   [
     'an error that names the reminder',
     async () => answer({ reminder: { id: '7' } }, { status: 500 }),
   ],
   ['the page of something in front of the server', async () => answer('<html>')],
+  ['no page in front of the server', async () => answer('<html>', { status: 404 })],
+  ['a conflict without a sentence', async () => answer({}, { status: 409 })],
+  ['a conflict that is null', async () => answer(null, { status: 409 })],
   ['an answer without the reminder', async () => answer({ ok: true })],
   ['an answer that is null', async () => answer(null)],
 ];
@@ -275,6 +279,35 @@ test.each(
     // Nothing is sent again by itself.
     expect(fetchAnswer).toHaveBeenCalledOnce();
 
+    await pressOn(shownLast());
+    expect(openWindow).toHaveBeenCalledWith('/reminders/7');
+    expect(fetchAnswer).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(
+  PRESSES.flatMap((press) => [
+    { ...press, why: 'not possible by now', status: 409 },
+    { ...press, why: 'the reminder is gone', status: 404 },
+  ]),
+)(
+  'a press that the server refuses does not ask for another: $action, $why',
+  async ({ action, failed, status }) => {
+    fetchAnswer.mockResolvedValue(answer({ error: 'The sentence of the server.' }, { status }));
+    await push(DUE);
+    const notification = shownLast();
+    await pressOn(notification, action);
+    expect(showNotification.mock.lastCall).toEqual([
+      failed,
+      {
+        body: `${DUE.body}\nThis can no longer be done. Tap to see the reminder.`,
+        icon: '/icon-192.png',
+        tag: DUE.tag,
+        renotify: true,
+        data: { navigate: DUE.navigate },
+      },
+    ]);
+    expect(notification.close).not.toHaveBeenCalled();
     await pressOn(shownLast());
     expect(openWindow).toHaveBeenCalledWith('/reminders/7');
     expect(fetchAnswer).toHaveBeenCalledOnce();

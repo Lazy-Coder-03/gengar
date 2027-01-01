@@ -12813,7 +12813,7 @@ describe('the reminders', () => {
       expect(reload).not.toHaveBeenCalled();
       expect(within(region()).getByRole('alert').textContent).toContain('drops');
       await waitForButton();
-      await press(within(region()).getByRole('button', { name: 'New reminder' }));
+      await press(within(region()).getByRole('button', { name: 'Go on with the new reminder' }));
       expect(screen.getByLabelText<HTMLInputElement>('What').value).toBe('Oil the hinges');
     });
 
