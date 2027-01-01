@@ -1,11 +1,220 @@
+import type { PushApi, SentDevice } from './push-api.ts';
+import { isSurelyNotSaved } from './reminder-row-presses.ts';
+import type { Answer } from './types.ts';
+
+/** Whether notifications reach this device, and if not, what stands in the way. */
+export type DeviceState = 'on' | 'off' | 'blocked' | 'not-supported' | 'not-on-home-screen';
+
+export const NOT_SAVED = 'Not saved. Try again.';
+
+// As long as a request to the server. A browser that does not reach its push service can wait for
+// ever, and so does one whose worker never starts.
+const LONGEST_WAIT_MILLISECONDS = 20_000;
+
 /** Asks for nothing and tells of no failure: without the worker the page works as before. */
 export async function registerWorker(): Promise<ServiceWorkerRegistration | undefined> {
   // A browser has none at an address that is not secure.
   if (!('serviceWorker' in navigator)) return undefined;
   try {
-    return await navigator.serviceWorker.register('/service-worker.js', { updateViaCache: 'none' });
+    return await inTime(
+      navigator.serviceWorker.register('/service-worker.js', { updateViaCache: 'none' }),
+    );
   } catch {
     // The browser refuses workers, or the file did not come, as after the end of the login.
     return undefined;
   }
+}
+
+/** As the browser says it. Asks neither the owner nor the server. */
+export async function deviceState(): Promise<DeviceState> {
+  if (isIPhoneOrIPad() && !isOnHomeScreen()) return 'not-on-home-screen';
+  const isSupported =
+    'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  if (!isSupported) return 'not-supported';
+  if (Notification.permission === 'denied') return 'blocked';
+  if (Notification.permission !== 'granted') return 'off';
+  return (await subscriptionNow()) ? 'on' : 'off';
+}
+
+/**
+ * Gives the server the subscription of this device again, since the server can have lost it. A device
+ * that was turned off from another one lets go of it, and stays off. Where the server has another key
+ * by now, a new one takes its place.
+ */
+export async function keepPushDevice(api: PushApi): Promise<DeviceState> {
+  const state = await deviceState();
+  if (state !== 'on') return state;
+  const settings = await api.readPush();
+  // It goes at the next look.
+  if (!settings.ok) return 'on';
+  const { publicKey } = settings.value;
+  const subscription = await subscriptionNow();
+  if (!subscription) return 'off';
+  const answer = await api.turnOnDevice(sentDevice(subscription));
+  if (isRefusedDevice(answer)) {
+    await letGo(subscription);
+    return 'off';
+  }
+  if (!answer.ok || isMadeWith(subscription, publicKey)) return 'on';
+
+  // Only now, since the server knows a device that was turned off by its old address alone.
+  if (!(await api.turnOffDevice(subscription.endpoint)).ok) return 'on';
+  await letGo(subscription);
+  const renewed = await subscribe(publicKey);
+  if (!renewed) return 'off';
+  if (!isRefusedDevice(await api.turnOnDevice(sentDevice(renewed)))) return 'on';
+  await letGo(renewed);
+  return 'off';
+}
+
+/** For a browser that has the permission. Gives why it failed, and the device is off then. */
+export async function turnOnPush(api: PushApi): Promise<string | undefined> {
+  if (!(await registerWorker())) return NOT_SAVED;
+  const settings = await api.readPush();
+  if (!settings.ok) return NOT_SAVED;
+  const { publicKey } = settings.value;
+  let subscription = await subscriptionNow();
+  if (subscription && !isMadeWith(subscription, publicKey)) {
+    await forget(api, subscription);
+    subscription = undefined;
+  }
+  subscription ??= await subscribe(publicKey);
+  if (!subscription) return NOT_SAVED;
+  let answer = await api.turnOnDevice(sentDevice(subscription));
+  if (isRefusedDevice(answer)) {
+    // The server takes one that was turned off only as a new device.
+    await letGo(subscription);
+    subscription = await subscribe(publicKey);
+    if (!subscription) return NOT_SAVED;
+    answer = await api.turnOnDevice(sentDevice(subscription));
+  }
+  if (answer.ok) return undefined;
+  if (isSurelyNotSaved(answer.failure)) await letGo(subscription);
+  else await forget(api, subscription);
+  // A new device is refused only where there are too many, and the server says so.
+  return isRefusedDevice(answer) ? answer.failure.sentence : NOT_SAVED;
+}
+
+/** Gives why it failed, and the device is still on then. */
+export async function turnOffPush(api: PushApi): Promise<string | undefined> {
+  let subscription: PushSubscription | undefined;
+  try {
+    subscription = await readSubscription();
+  } catch {
+    // It can still be there.
+    return NOT_SAVED;
+  }
+  if (!subscription) return undefined;
+  const answer = await api.turnOffDevice(subscription.endpoint);
+  if (!answer.ok) return NOT_SAVED;
+  return (await letGo(subscription)) ? undefined : NOT_SAVED;
+}
+
+/** Gives why it failed. */
+export async function turnOffPushOfOthers(api: PushApi): Promise<string | undefined> {
+  const subscription = await subscriptionNow();
+  if (!subscription) return NOT_SAVED;
+  const answer = await api.turnOffOthers(subscription.endpoint);
+  return answer.ok ? undefined : NOT_SAVED;
+}
+
+async function readSubscription(): Promise<PushSubscription | undefined> {
+  const registration = await inTime(navigator.serviceWorker.getRegistration());
+  if (!registration) return undefined;
+  return (await inTime(registration.pushManager.getSubscription())) ?? undefined;
+}
+
+async function subscriptionNow(): Promise<PushSubscription | undefined> {
+  try {
+    return await readSubscription();
+  } catch {
+    // The browser refuses its storage, and keeps none then.
+    return undefined;
+  }
+}
+
+function isMadeWith(subscription: PushSubscription, publicKey: string): boolean {
+  const key = subscription.options.applicationServerKey;
+  // Not every browser tells it.
+  return !key || inBase64Url(key) === publicKey;
+}
+
+let lastTry = 0; // to subscribe
+let isWanted = false; // whether that is the last thing asked, and not the end of a subscription
+
+async function subscribe(publicKey: string): Promise<PushSubscription | undefined> {
+  lastTry += 1;
+  isWanted = true;
+  const thisTry = lastTry;
+  let coming: Promise<PushSubscription> | undefined;
+  try {
+    // Only an active worker can have one.
+    const { pushManager } = await inTime(navigator.serviceWorker.ready);
+    coming = pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey });
+    return await inTime(coming);
+  } catch {
+    // The browser has no push service, or does not reach it. One that still comes was told as not
+    // saved, but a later try gets the same one, until that is ended too.
+    coming?.then(
+      (late) => {
+        if (thisTry === lastTry || !isWanted) void letGo(late);
+      },
+      () => undefined,
+    );
+    return undefined;
+  }
+}
+
+/** Fails when the browser takes too long. */
+function inTime<Value>(answer: Promise<Value>): Promise<Value> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error('The browser gave no answer')),
+      LONGEST_WAIT_MILLISECONDS,
+    );
+    answer.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+/** The server would count one that it kept as a further device. It can fail to hear of it. */
+async function forget(api: PushApi, subscription: PushSubscription) {
+  await api.turnOffDevice(subscription.endpoint);
+  await letGo(subscription);
+}
+
+/** Whether the browser has ended it. */
+async function letGo(subscription: PushSubscription): Promise<boolean> {
+  isWanted = false;
+  try {
+    return await inTime(subscription.unsubscribe());
+  } catch {
+    return false;
+  }
+}
+
+/** The server refuses further members, such as the end that a browser can give. */
+function sentDevice(subscription: PushSubscription): SentDevice {
+  const { p256dh = '', auth = '' } = subscription.toJSON().keys ?? {};
+  return { endpoint: subscription.endpoint, keys: { p256dh, auth } };
+}
+
+function isRefusedDevice(answer: Answer<undefined>): answer is RefusedDevice {
+  return !answer.ok && answer.failure.kind === 'refused' && answer.failure.status === 409;
+}
+
+type RefusedDevice = { ok: false; failure: { kind: 'refused'; status: number; sentence: string } };
+
+function inBase64Url(key: ArrayBuffer): string {
+  const text = btoa(String.fromCharCode(...new Uint8Array(key)));
+  return text.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+function isIPhoneOrIPad(): boolean {
+  const { userAgent, maxTouchPoints } = navigator;
+  // An iPad names itself a Mac, and no Mac has a touch screen.
+  return /iPhone|iPad/.test(userAgent) || (userAgent.includes('Macintosh') && maxTouchPoints > 1);
+}
+
+function isOnHomeScreen(): boolean {
+  return window.matchMedia('(display-mode: standalone)').matches;
 }

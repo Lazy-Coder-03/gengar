@@ -25,6 +25,8 @@ import {
 import type { AllMemories, MemoryRow, OneMemory } from './memories-types.ts';
 import { memorySave } from './memory-saves-test-answers.ts';
 import { FIRST_CHOICE } from './model-choice.ts';
+import { createPushApiFake, PUBLIC_KEY } from './push-api-fake.ts';
+import { installPushBrowser, removePushBrowser } from './push-device-fake.ts';
 import {
   createRemindersApiFake,
   electrician,
@@ -150,6 +152,7 @@ let isDesktop = false;
 let api: ReturnType<typeof fakeApi>;
 let memoriesApi: ReturnType<typeof createMemoriesApiFake>;
 let remindersApi: ReturnType<typeof createRemindersApiFake>;
+let pushApi: ReturnType<typeof createPushApiFake>;
 let meetingApi: ReturnType<typeof createMeetingApiFake>;
 let streams: Record<string, ReplyStreamListener>;
 // The latest time that the clock of a test has shown.
@@ -171,6 +174,7 @@ beforeEach(() => {
   api = fakeApi();
   memoriesApi = createMemoriesApiFake();
   remindersApi = createRemindersApiFake();
+  pushApi = createPushApiFake();
   meetingApi = createMeetingApiFake();
   streams = {};
   markdown.parsed = [];
@@ -316,6 +320,7 @@ async function openPage(address?: string) {
         api={api}
         memoriesApi={memoriesApi}
         remindersApi={remindersApi}
+        pushApi={pushApi}
         meetingApi={meetingApi}
         openReplyStream={openStream}
         drafts={drafts}
@@ -12461,6 +12466,16 @@ describe('the reminders', () => {
     expect(screen.queryByRole('group', { name: 'Messages' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Menu for this chat' })).toBeNull();
     expect(column().getAllByRole('link', { current: 'page' })).toEqual([link()]);
+  });
+
+  test('the device that gets notifications is sent again from a chat', async () => {
+    installPushBrowser({ permission: 'granted' }).subscribe(PUBLIC_KEY);
+    try {
+      await openPage('/chats/1');
+      expect(pushApi.turnOnDevice).toHaveBeenCalledOnce();
+    } finally {
+      removePushBrowser();
+    }
   });
 
   test('their link leads from one reminder to the list, and the focus to what scrolls', async () => {

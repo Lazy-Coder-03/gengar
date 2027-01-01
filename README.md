@@ -1034,6 +1034,10 @@ A device is a browser that the owner turned notifications on for. `PUT /api/push
 
 `POST /api/push/others-off` turns off every device but the one with this address. Such a device is refused with 409 from then on, so it does not turn itself on again at its next visit, and `DELETE` does not change that. To turn it on, its browser has to make a new subscription, which has a new address. A device that `DELETE` turned off itself is forgotten. `DELETE` answers 204 also when no device has the address.
 
+The page gives the server the subscription of its browser again when it starts and at each look, as long as the browser has one and the owner allows notifications. It ends it when the answer is 409, and the device stays off. When the key of the server changed, the server takes the old address first and forgets it, and then the page makes a new subscription. It never asks the browser for the permission at a visit.
+
+A device has no tie to the login: it stays on after its login has ended and goes on getting the words of each reminder. Done, Snooze and the page need the login. To end it from another device there is `POST /api/push/others-off`, and `hideWords` keeps the words out.
+
 `hideWords` holds for all devices. It is false at first. While it is true, no notification that the server sends holds the words of a reminder, not even sealed. One that a push service has already taken cannot be called back, and can still show them.
 
 | Code | `error` |

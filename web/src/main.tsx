@@ -7,6 +7,7 @@ import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
 import { createMeetingApi } from './meeting-api.ts';
 import { createMemoriesApi } from './memories-api.ts';
+import { createPushApi } from './push-api.ts';
 import { registerWorker } from './push-device.ts';
 import { listenForTaps } from './reminder-notifications-tap.ts';
 import { createRemindersApi } from './reminders-api.ts';
@@ -28,6 +29,7 @@ createRoot(root).render(
       api={api}
       memoriesApi={createMemoriesApi()}
       remindersApi={createRemindersApi()}
+      pushApi={createPushApi()}
       meetingApi={createMeetingApi()}
       openReplyStream={createReplyStreams(api)}
       drafts={drafts}
