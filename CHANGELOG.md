@@ -8,6 +8,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 - The example that shows after you turn on notifications goes away when you turn them off (#553).
 - A device that you turned off from another one now says that the other is on, not that it can be this one (#556).
 - When a reminder was due and no device could be told, every chat says so over the message box, with a button to the reminders. It also comes while you are writing, within a minute, and stays until you have dealt with the reminder (#564).
+- Ask for a reminder in any chat, in plain words: once, or every day, week, month or year. Gengar sets, changes and deletes them when you ask, and the chat shows what was stored, with the day and the time, so you can see at once when it is wrong. When the chat also holds a file, code or other text that is not yours, a new reminder is marked so you can check it, and none is changed or deleted (#565).
 
 ## 0.8.0 (2027-01-01)
 

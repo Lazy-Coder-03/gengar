@@ -110,9 +110,12 @@ export type ModelCall = ModelChoice & {
   sideCallInstructions?: string;
   /** Decides on each command. Without it none runs. */
   commandGate?: CommandGate;
-  /** The reply that the tools of the memory work for. Without it the agent has none of them. */
+  /**
+   * The reply that the tools of the memory and of the reminders work for. Without it the agent has
+   * none of them.
+   */
   memoryOrigin?: Origin;
-  /** The chat is a meeting. Its agent runs no command, reads no code and saves no memory. */
+  /** The chat is a meeting. Its agent runs no command, reads no code, saves no memory and sets no reminder. */
   isMeeting?: boolean;
   signal: AbortSignal;
 };
@@ -194,6 +197,8 @@ type AgentSettings = {
   about?: AboutSettings;
   /** Lets the agent remember and look up, also without `commands`. */
   memory?: MemorySettings;
+  /** Lets the agent set, change and delete reminders, also without `commands`. */
+  reminders?: ToolSettings;
 };
 
 type AboutSettings = {
@@ -202,14 +207,17 @@ type AboutSettings = {
   toolNames: string[];
 };
 
-export type MemorySettings = {
-  /** Makes the server of the tools for one call, whose reply is the origin of what they save. */
+type ToolSettings = {
+  /** Makes the server of the tools for one call, whose reply is the origin of what they do. */
   server(origin: Origin): McpSdkServerConfigWithInstance;
   toolNames: string[];
   /** Added to the agent's own. The same for every chat, because every chat's cache starts with it. */
   instructions: string;
+};
+
+export type MemorySettings = ToolSettings & {
   /** What a meeting has in place of these three. Its instructions are the whole prompt. */
-  meeting?: Omit<MemorySettings, 'meeting'>;
+  meeting?: ToolSettings;
 };
 
 type CodeSettings = {
@@ -411,9 +419,10 @@ export function agentOptions(
   if (call.sideCallInstructions !== undefined) return options;
   if (call.isMeeting) return meetingOptions(options, input, call);
   const memory = call.memoryOrigin && input.memory;
-  if (input.commands === undefined && input.about === undefined && memory === undefined) {
-    return options;
-  }
+  // A compaction calls no tool. The agent's program goes on with the chat's recorded prompt and tools.
+  const reminders = call.isCompaction ? undefined : call.memoryOrigin && input.reminders;
+  const abilities = [input.commands, input.about, memory, reminders];
+  if (abilities.every((ability) => ability === undefined)) return options;
 
   const gate = call.commandGate;
   const code = input.commands && input.code;
@@ -422,15 +431,20 @@ export function agentOptions(
   if (code !== undefined) servers.code = code.server(() => noteCodeRead(gate));
   if (input.about !== undefined) servers.gengar = input.about.server();
   if (call.memoryOrigin && memory) servers.memory = memory.server(call.memoryOrigin);
+  if (call.memoryOrigin && reminders) servers.reminders = reminders.server(call.memoryOrigin);
   const toolNames = {
     code: code?.toolNames ?? [],
-    free: [...(input.about?.toolNames ?? []), ...(memory?.toolNames ?? [])],
+    free: [
+      ...(input.about?.toolNames ?? []),
+      ...(memory?.toolNames ?? []),
+      ...(reminders?.toolNames ?? []),
+    ],
   };
   const optionsWithTools: Options = {
     ...options,
     systemPrompt: {
       type: 'custom',
-      prompt: instructionsFor({ ...input, memory }),
+      prompt: instructionsFor({ ...input, memory, reminders }),
       snapshot: true,
     },
     ...toolChecks(gate, toolNames),
@@ -495,13 +509,15 @@ function toolChecks(
   };
 }
 
-function instructionsFor({ commands, code, about, memory }: AgentSettings): string {
+function instructionsFor({ commands, code, about, memory, reminders }: AgentSettings): string {
   let instructions = SYSTEM_PROMPT;
   if (commands !== undefined) {
     instructions = code === undefined ? SYSTEM_PROMPT_WITH_COMMANDS : SYSTEM_PROMPT_WITH_CODE;
   }
   if (about !== undefined) instructions = `${instructions} ${ABOUT_INSTRUCTION}`;
-  return memory === undefined ? instructions : `${instructions} ${memory.instructions}`;
+  if (memory !== undefined) instructions = `${instructions} ${memory.instructions}`;
+  if (reminders !== undefined) instructions = `${instructions} ${reminders.instructions}`;
+  return instructions;
 }
 
 async function noteCodeRead(gate: CommandGate | undefined): Promise<void> {
