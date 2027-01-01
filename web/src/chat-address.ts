@@ -8,7 +8,10 @@ const FORM_STEP = { isReminderForm: true };
 export type MemoriesPlace = { view: 'auto' | 'map' | 'list' } | { memoryId: string };
 
 /** The list of the reminders, with one of them named or none. */
-export type RemindersPlace = { reminderId?: string };
+export type RemindersPlace = {
+  reminderId?: string;
+  isFromTap?: boolean; // on a notification. It can come while a form is open, which then stays
+};
 
 /** Opening the form of a reminder is a step at the same address, which Back undoes. */
 export type FormStep = {
@@ -46,6 +49,7 @@ export function useChatAddress(onBackOrForward?: () => void) {
   const tellOfBackOrForward = useEffectEvent(() => onBackOrForward?.());
   const closeForm = useRef<() => void>(undefined); // while one is open
   const isLeavingForm = useRef(false);
+  const tappedWhileLeaving = useRef<string>(undefined); // the address of the last one
 
   const addFormStep = useCallback((onBack: () => void) => {
     history.pushState(FORM_STEP, '');
@@ -75,6 +79,12 @@ export function useChatAddress(onBackOrForward?: () => void) {
     return true;
   });
 
+  const openTappedWhileLeaving = useEffectEvent(() => {
+    const address = tappedWhileLeaving.current;
+    tappedWhileLeaving.current = undefined;
+    if (address !== undefined) openTapped(address);
+  });
+
   useEffect(() => {
     // The page has one listener for both. A browser lets React draw between two, and drawing puts a
     // new listener in the place of the second, which is then never called.
@@ -90,10 +100,14 @@ export function useChatAddress(onBackOrForward?: () => void) {
       }
       setChatId(chatFromAddress());
     }
-    window.addEventListener('popstate', followAddress);
+    function follow() {
+      followAddress();
+      openTappedWhileLeaving();
+    }
+    window.addEventListener('popstate', follow);
     // The page was loaded anew over a form.
     leaveFormStep();
-    return () => window.removeEventListener('popstate', followAddress);
+    return () => window.removeEventListener('popstate', follow);
   }, [leaveFormStep]);
 
   // The new chat forgets the last one however it was reached, so that a reload there stays there.
@@ -152,6 +166,31 @@ export function useChatAddress(onBackOrForward?: () => void) {
     setOverChat({ reminders: {} });
   }
 
+  /**
+   * For a tap on a notification while the page is open. Where its address is open already, this is an
+   * arrival of its own without a step.
+   */
+  function openTapped(address: string) {
+    if (isLeavingForm.current && isAtFormStep()) {
+      // The step back that is on its way would lead away from any other address.
+      tappedWhileLeaving.current = address;
+      return;
+    }
+    const place = remindersAt(address) ?? {};
+    const path = place.reminderId === undefined ? '/reminders' : `/reminders/${place.reminderId}`;
+    if (isAtFormStep() && place.reminderId === remindersFromAddress()?.reminderId) {
+      // The list under the form has this address already, and a second one would hold Back up.
+      leaveFormStep();
+    } else if (isAtFormStep()) {
+      // The form is no longer open at its step, and Back then leads to the list.
+      closeForm.current = undefined;
+      history.replaceState(null, '', path);
+    } else if (location.pathname !== path) {
+      history.pushState(null, '', path);
+    }
+    setOverChat({ reminders: { ...place, isFromTap: true } });
+  }
+
   /** Adds no step to the history. */
   function replaceMemories(place: MemoriesPlace) {
     history.replaceState(null, '', memoriesAddress(place));
@@ -172,6 +211,7 @@ export function useChatAddress(onBackOrForward?: () => void) {
     openMemory,
     replaceMemories,
     openReminders,
+    openTapped,
     forgetLastChat,
   };
 }
@@ -225,7 +265,10 @@ function isAtFormStep(): boolean {
 }
 
 function remindersFromAddress(): RemindersPlace | undefined {
-  const path = decodedPath();
+  return remindersAt(decodedPath());
+}
+
+function remindersAt(path: string | undefined): RemindersPlace | undefined {
   if (path === '/reminders') return {};
   const [, id] = path?.match(/^\/reminders\/([^/]*)$/) ?? [];
   // A reminder's id has the form of a chat's.

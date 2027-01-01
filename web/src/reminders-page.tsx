@@ -19,6 +19,7 @@ import {
   useRowPresses,
 } from './reminder-row-presses.ts';
 import { useArrival } from './reminders-page-arrival.ts';
+import { type OpenForm, useForms, useUnseenResult } from './reminders-page-forms.ts';
 import { useHoldWhileWaiting } from './reminders-page-hold.ts';
 import { RemindersPageStrip } from './reminders-page-strip.tsx';
 import type { Reminder, RemindersApi } from './reminders-types.ts';
@@ -35,18 +36,10 @@ type RemindersPageProps = RemindersRead &
     api: RemindersApi;
     isReloading: boolean; // for a new login
     onRetry(): void;
-    /** While the form is open, a new login would drop what was typed. */
+    /** While a form is open, also unseen, a new login would drop what was typed. */
     noteForm(isOpen: boolean): void;
     formStep: FormStep;
   };
-
-/** In the place of the list, until it is left or another address is opened. */
-type OpenForm = {
-  place: RemindersPlace;
-  reminder?: Reminder; // the one to edit
-  scrollTop: number; // of the list
-  pressNumber: number; // what comes of it after Back is told under this one
-};
 
 /** What stands under the bar at an address of the reminders. */
 export function RemindersPage(props: RemindersPageProps) {
@@ -64,14 +57,15 @@ export function RemindersPage(props: RemindersPageProps) {
   const isListNew = listedAt === place;
   const isGone = reminderId !== undefined && isListNew && !isThere(reminderId);
 
-  const [openedForm, setOpenedForm] = useState<OpenForm>();
-  const form = openedForm?.place === place ? openedForm : undefined;
-  const isFormOpen = form !== undefined;
+  const { forms, formInSight, ...formActs } = useForms(place);
+  const isAnyForm = forms.length > 0;
   useEffect(() => {
-    if (!isFormOpen) return;
+    if (!isAnyForm) return;
     noteForm(true);
     return () => noteForm(false);
-  }, [isFormOpen, noteForm]);
+  }, [isAnyForm, noteForm]);
+
+  const isFormOpen = formInSight !== undefined;
 
   useLayoutEffect(() => {
     if (isFormOpen && regionRef.current) regionRef.current.scrollTop = 0;
@@ -79,6 +73,7 @@ export function RemindersPage(props: RemindersPageProps) {
 
   const rowPresses = useRowPresses(props);
   const { presses: allPresses, press, last } = rowPresses;
+  const unseen = useUnseenResult(place, last?.number);
   // The way back in stands over the list, and until then no press can be tried again.
   const isLoginAwaited = problem === 'login-ended';
   const presses = isLoginAwaited ? keptOf(allPresses, isSaving) : allPresses;
@@ -115,16 +110,20 @@ export function RemindersPage(props: RemindersPageProps) {
     if (refusePressTooSoon()) return;
     setPressedAt(place);
     const scrollTop = regionRef.current?.scrollTop ?? 0;
-    const opened = { place, reminder, scrollTop, pressNumber: rowPresses.beginPress() };
-    setOpenedForm(opened);
+    const key = reminder?.id ?? 'new';
+    const opened = { key, place, reminder, scrollTop, pressNumber: rowPresses.beginPress() };
+    const wasLaidAside = forms.some((one) => one.key === key);
+    flushSync(() => formActs.open(opened));
+    // A new one takes the focus itself.
+    if (wasLaidAside) fieldInSight(regionRef.current)?.focus();
     // A press that waits, or got no answer, can have been saved.
     formStep.add(() => cancelForm(opened, true));
   }
 
   /** The focus goes back to the button that opened the form. */
-  function cancelForm({ reminder, scrollTop }: OpenForm, mayBeSaved: boolean) {
+  function cancelForm({ key, reminder, scrollTop }: OpenForm, mayBeSaved: boolean) {
     const showsRing = document.activeElement?.matches(':focus-visible') === true;
-    flushSync(() => setOpenedForm(undefined));
+    flushSync(() => formActs.drop(key));
     const region = regionRef.current;
     if (region) region.scrollTop = scrollTop;
     // Its row can have gone meanwhile.
@@ -141,11 +140,18 @@ export function RemindersPage(props: RemindersPageProps) {
     return props.readAfterChange(stored);
   }
 
-  function showSaved(stored: Reminder, showsRing: boolean) {
+  function showSaved(key: string, stored: Reminder, showsRing: boolean) {
+    const placeNow = formActs.placeInSight(key);
     flushSync(() => {
-      setOpenedForm(undefined);
-      setOpen({ place, id: stored.id });
+      formActs.drop(key);
+      if (placeNow) setOpen({ place: placeNow, id: stored.id });
     });
+    if (!placeNow) {
+      // The owner is elsewhere by now, so the focus stays.
+      unseen.tell(resultOfSaving(stored));
+      rowPresses.tell(resultOfSaving(stored));
+      return;
+    }
     formStep.leave();
     // Another device can have taken it out of the list by now.
     const row = rowOf(stored.id)?.querySelector('button');
@@ -153,12 +159,14 @@ export function RemindersPage(props: RemindersPageProps) {
     rowPresses.tell(resultOfSaving(stored));
   }
 
-  // A problem that goes takes its button with it, and the focus that this had.
+  // A problem that goes takes its button with it, and the focus that this had. A form that is laid
+  // aside does too, but the browser takes the focus from an unseen field only a frame later.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each change takes the focus once
   useEffect(() => {
-    if (document.activeElement !== document.body) return;
+    const { activeElement } = document;
+    if (activeElement !== document.body && !activeElement?.closest('[hidden]')) return;
     regionRef.current?.focus({ focusVisible: false });
-  }, [shownProblem]);
+  }, [shownProblem, place]);
 
   // The New reminder of an empty list goes when a reminder comes, and another stands over the list.
   const isListEmpty = list?.reminders.length === 0;
@@ -180,29 +188,32 @@ export function RemindersPage(props: RemindersPageProps) {
         aria-label="Reminders"
         tabIndex={-1}
       >
-        {form ? (
-          <div className="all-memories">
+        {forms.map((form) => (
+          <div key={form.key} className="all-memories" hidden={form !== formInSight}>
             <ReminderForm
+              isInSight={form === formInSight}
               reminder={list?.reminders.find(({ id }) => id === form.reminder?.id) ?? form.reminder}
               api={props.api}
               hasLoginEnded={isLoginAwaited}
               readAgain={props.readAgain}
               onStored={keepStored}
-              onSaved={showSaved}
+              onSaved={(stored, showsRing) => showSaved(form.key, stored, showsRing)}
               onSavedAfterLeaving={(stored) =>
                 rowPresses.tellLater(form.pressNumber, resultOfSaving(stored))
               }
               onFailedAfterLeaving={(words, isSaveUnknown) => {
-                const act = isSaveUnknown
-                  ? 'It is not known whether this was saved:'
-                  : 'Not saved:';
-                rowPresses.tellLater(form.pressNumber, { act, words, isRefused: true });
+                rowPresses.tellLater(form.pressNumber, resultOfFailure(words, isSaveUnknown));
+                if (isSaveUnknown) void props.readAgain();
+              }}
+              onFailedUnseen={(words, isSaveUnknown) => {
+                unseen.tell(resultOfFailure(words, isSaveUnknown));
                 if (isSaveUnknown) void props.readAgain();
               }}
               onCancel={(mayBeSaved) => cancelForm(form, mayBeSaved)}
             />
           </div>
-        ) : (
+        ))}
+        {!formInSight && (
           <div className="all-memories">
             {shownProblem && (
               <div className="all-memories-notice">
@@ -272,13 +283,24 @@ export function RemindersPage(props: RemindersPageProps) {
           </div>
         )}
       </div>
-      {last?.hasStrip && !form && <RemindersPageStrip result={last.result} />}
+      {(last?.hasStrip || unseen.hasStrip) && !formInSight && (
+        <RemindersPageStrip result={unseen.result ?? last?.result} />
+      )}
     </>
   );
 }
 
 function resultOfSaving(stored: Reminder): PressResult {
   return { act: 'Reminder set:', words: `${stored.words}, ${linesUnderWords(stored)[0]}` };
+}
+
+function resultOfFailure(words: string, isSaveUnknown: boolean): PressResult {
+  const act = isSaveUnknown ? 'It is not known whether this was saved:' : 'Not saved:';
+  return { act, words, isRefused: true };
+}
+
+function fieldInSight(region: HTMLElement | null) {
+  return region?.querySelector<HTMLElement>('.all-memories:not([hidden]) .reminder-form-field');
 }
 
 function isSaving({ state }: RowPress): boolean {

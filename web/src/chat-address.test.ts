@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { useChatAddress } from './chat-address.ts';
+import { type RemindersPlace, useChatAddress } from './chat-address.ts';
 
 const LAST_CHAT = 'gengar.lastChat';
 
@@ -625,3 +625,94 @@ test('the link leads to the reminders with one step, and to the list from one of
   expect(location.pathname).toBe('/reminders');
   expect(page.current.reminders).toEqual({});
 });
+
+test.each<[string, RemindersPlace]>([
+  ['/reminders/12', { reminderId: '12' }],
+  ['/reminders', {}],
+  // Only the worker sends it, and what it may open the page says itself.
+  ['/chats/9', {}],
+  ['https://other.example/reminders/12', {}],
+])('a tap on a notification leads to %s with one step, over the chat', async (address, place) => {
+  const page = loadPage('/chats/7');
+  const stepsBefore = history.length;
+  act(() => page.current.openTapped(address));
+  expect(location.pathname).toBe(place.reminderId ? '/reminders/12' : '/reminders');
+  expect(page.current.reminders).toEqual({ ...place, isFromTap: true });
+  expect(page.current).toMatchObject({ memories: undefined, chatId: '7' });
+  expect(history.length).toBe(stepsBefore + 1);
+
+  // Where it is open already, the tap is an arrival of its own without a step.
+  const before = page.current.reminders;
+  act(() => page.current.openTapped(address));
+  expect(page.current.reminders).not.toBe(before);
+  expect(history.length).toBe(stepsBefore + 1);
+  await goBack();
+  await waitFor(() => expect(page.current.reminders).toBeUndefined());
+  expect(location.pathname).toBe('/chats/7');
+});
+
+test('a tap takes the place of the step of an open form, and Back leads to the list', async () => {
+  const { page, close } = openForm();
+  act(() => page.current.openTapped('/reminders/12'));
+  expect(history.state).toBeNull();
+  expect(page.current.reminders).toEqual({ reminderId: '12', isFromTap: true });
+  history.back();
+  await waitForHistory();
+  expect(history.state).toEqual({ step: 'list' });
+  expect(page.current.reminders).toEqual({});
+  expect(close).not.toHaveBeenCalled();
+});
+
+test.each(['/reminders', '/reminders/12'])(
+  'a tap for %s over its own form goes back over the step of the form, and no further',
+  async (address) => {
+    const { page, close, place } = openForm(address);
+    const back = vi.spyOn(history, 'back');
+    act(() => page.current.openTapped(address));
+    // At once, and the form is no longer open at its step.
+    const tapped = page.current.reminders;
+    expect(tapped).toMatchObject({ isFromTap: true });
+    expect(tapped).not.toBe(place);
+    act(() => page.current.openTapped(address));
+    await waitForHistory();
+    expect(back).toHaveBeenCalledOnce();
+    expect(history.state).toEqual({ step: 'list' });
+    expect(page.current.reminders).toMatchObject({ isFromTap: true });
+    expect(close).not.toHaveBeenCalled();
+    // One press of Back leaves the reminders.
+    history.back();
+    await waitForHistory();
+    expect(location.pathname).toBe('/chats/7');
+  },
+);
+
+test('a tap is followed at once where another step kept the browser from leaving the form', () => {
+  const { page } = openForm();
+  vi.spyOn(history, 'back').mockImplementation(() => {});
+  act(() => page.current.formStep.leave());
+  act(() => page.current.openChat('8'));
+  act(() => page.current.openTapped('/reminders/12'));
+  expect(location.pathname).toBe('/reminders/12');
+});
+
+test.each(['a tap', 'Cancel'])(
+  'a tap for another address while %s still leads back over the form is not lost',
+  async (first) => {
+    const { page } = openForm('/reminders/3');
+    act(() => {
+      if (first === 'a tap') page.current.openTapped('/reminders/3');
+      else page.current.formStep.leave();
+      page.current.openTapped('/reminders/5');
+      page.current.openTapped('/reminders/12');
+    });
+    await waitForHistory();
+    expect(location.pathname).toBe('/reminders/12');
+    expect(page.current.reminders).toEqual({ reminderId: '12', isFromTap: true });
+    history.back();
+    await waitForHistory();
+    expect(location.pathname).toBe('/reminders/3');
+    expect(history.state).toEqual({ step: 'list' });
+    // It came once: no later step brings it back.
+    expect(page.current.reminders).toEqual({ reminderId: '3' });
+  },
+);

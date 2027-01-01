@@ -7,9 +7,13 @@ import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
 import { createMeetingApi } from './meeting-api.ts';
 import { createMemoriesApi } from './memories-api.ts';
+import { registerWorker } from './push-device.ts';
+import { listenForTaps } from './reminder-notifications-tap.ts';
 import { createRemindersApi } from './reminders-api.ts';
 import { createReplyStreams } from './reply-stream.ts';
 import { createUploads } from './uploads.ts';
+
+listenForTaps();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root element');
@@ -31,3 +35,6 @@ createRoot(root).render(
     />
   </StrictMode>,
 );
+
+// Not in development, where the address can be that of another project tomorrow.
+if (import.meta.env.PROD) void registerWorker();

@@ -72,6 +72,7 @@ import {
   useFocusAfterSave,
 } from './point-list.tsx';
 import { Question } from './question.tsx';
+import { useTapOnNotification } from './reminder-notifications-tap.ts';
 import { RemindersPage } from './reminders-page.tsx';
 import type { RemindersApi } from './reminders-types.ts';
 import { Reply, type ReplyChat, type StepExplaining } from './reply.tsx';
@@ -616,6 +617,16 @@ export function App(props: AppProps) {
     settleOnLeavingPage();
     address.openReminders();
   }
+
+  function openTappedReminder(tapped: string) {
+    // What lies over the page gives the focus back as it closes, so it closes first.
+    flushSync(() => {
+      leaveByHistory();
+      deletion.keep();
+    });
+    address.openTapped(tapped);
+  }
+  useTapOnNotification(openTappedReminder);
 
   function leaveForChat() {
     returnShowsRing.current = isRingInPane();
@@ -1324,7 +1335,7 @@ export function App(props: AppProps) {
             />
           </HoldsTypedText>
         ) : remindersPlace ? (
-          <HoldsTypedText value={holdsTypedText}>
+          <HoldsTypedText value={() => holdsTypedText() || isReminderFormOpen.current}>
             <RemindersPage
               place={remindersPlace}
               api={remindersApi}

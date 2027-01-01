@@ -42,6 +42,7 @@ type ReminderFormProps = {
   reminder?: Reminder; // the one to edit, as the list has it now
   api: RemindersApi;
   hasLoginEnded: boolean; // by the last read of the page
+  isInSight: boolean; // a tap on a notification can lay it aside, also while its press waits
   readAgain(): Promise<void>; // finds out whether the login has ended
   /** Once the server has it, also when the form was left meanwhile. */
   onStored(stored: Reminder): Promise<void>;
@@ -49,11 +50,14 @@ type ReminderFormProps = {
   // In their place once the form was left while the press waited.
   onSavedAfterLeaving(stored: Reminder): void;
   onFailedAfterLeaving(words: string, isSaveUnknown: boolean): void;
+  /** The form says it too, but nobody sees it there now. */
+  onFailedUnseen(words: string, isSaveUnknown: boolean): void;
   onCancel(mayBeSaved: boolean): void;
 };
 
 /** One form for a new reminder and for a change, in the place of the list. */
-export function ReminderForm({ reminder, api, hasLoginEnded, ...props }: ReminderFormProps) {
+export function ReminderForm(allProps: ReminderFormProps) {
+  const { reminder, api, hasLoginEnded, isInSight, ...props } = allProps;
   const [createId] = useState(() => crypto.randomUUID());
   // As it was when the form opened, since a saved one is in the list before the form goes.
   const [isSetAgain] = useState(() => reminder !== undefined && isEnded(reminder));
@@ -73,6 +77,8 @@ export function ReminderForm({ reminder, api, hasLoginEnded, ...props }: Reminde
   const [mayBeSaved, setMayBeSaved] = useState(false);
   const id = useId();
   const isLeftRef = useRef(false);
+  // A press that waits keeps the props of its time, and the form can have been opened again since.
+  const latestRef = useRef({ isInSight, props });
   const wordsRef = useRef<HTMLInputElement>(null);
   const problemRef = useRef<HTMLDivElement>(null);
   const buttonsRef = useRef<HTMLDivElement>(null);
@@ -86,6 +92,10 @@ export function ReminderForm({ reminder, api, hasLoginEnded, ...props }: Reminde
       isLeftRef.current = true;
     };
   }, []);
+
+  useLayoutEffect(() => {
+    latestRef.current = { isInSight, props };
+  });
 
   useLayoutEffect(() => {
     const field = wordsRef.current;
@@ -125,7 +135,7 @@ export function ReminderForm({ reminder, api, hasLoginEnded, ...props }: Reminde
 
     if (answer.ok) {
       await props.onStored(answer.value);
-      if (isLeftRef.current) props.onSavedAfterLeaving(answer.value);
+      if (isLeftRef.current) latestRef.current.props.onSavedAfterLeaving(answer.value);
       else props.onSaved(answer.value, showsRing);
       return;
     }
@@ -134,10 +144,12 @@ export function ReminderForm({ reminder, api, hasLoginEnded, ...props }: Reminde
     // What was refused now can still have been saved by the press before.
     const isSaveUnknown =
       newProblem.kind === 'lost' || (newProblem.kind === 'failed' && mayBeSaved);
+    const latest = latestRef.current;
     if (isLeftRef.current) {
-      props.onFailedAfterLeaving(words, isSaveUnknown);
+      latest.props.onFailedAfterLeaving(words, isSaveUnknown);
       return;
     }
+    if (!latest.isInSight) latest.props.onFailedUnseen(words, isSaveUnknown);
     setMayBeSaved(mayBeSaved || isSaveUnknown);
     setProblem(isSaveUnknown ? { kind: 'lost' } : newProblem);
     setIsSaving(false);

@@ -140,3 +140,11 @@ test.each(['icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch
     expect(colorInPng(name, 69, 62)).toBe('#e8364e');
   },
 );
+
+test('only the built page registers the worker, whose files exist', () => {
+  const start = readFileSync(join(import.meta.dirname, 'main.tsx'), 'utf8');
+  expect(start).toContain('if (import.meta.env.PROD) void registerWorker();');
+  const worker = readFileSync(join(publicFolder, 'service-worker.js'), 'utf8');
+  const [, icon] = worker.match(/const ICON = '\/([^']+)';/) ?? [];
+  expect(sizeOfPng(icon ?? '')).toBe('192x192');
+});
