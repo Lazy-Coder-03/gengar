@@ -511,7 +511,7 @@ An archived chat keeps everything and can be opened, read and written in. `archi
 
 ### The chat of a run
 
-Each run of a loop is a chat of its own. `GET /api/chats` and the source chats in an [export](#exporting-the-memories) leave it out. It is read like any other, with its events, [steps](#steps) and explanations.
+Each run of a loop is a chat of its own. `GET /api/chats` and the source chats in an [export](#exporting-the-memories) leave it out. It is read like any other, with its events, [steps](#steps) and explanations, and its reply can be [stopped](#routes). That ends the run, and denies each of its commands that waits. A command that uses sudo does not keep a run waiting, since nobody can allow it: the run then ends with its own result, and its loop goes on.
 
 It takes no message. Sending, [compacting](#compacting), [clearing](#clearing), [archiving](#archiving), taking out of the archive and [deleting](#deleting) are refused with 409 and change nothing; a reply that runs there runs on:
 
@@ -1197,7 +1197,7 @@ An entry of `commands` is one [command of the agent](#running-commands) that wai
 | `isAlwaysAllowed` | true when `canAlwaysAllow` is true and exactly this text is [always allowed](#always-allow) at the moment of the read, whatever the `status`; a removal makes it false again, and so does code that the chat reads |
 | `explanation` | what the command does, in plain words, or null until it was [asked for](#explaining) |
 | `usedByToolCallId` | the `id` of the [step](#steps) that used the command, or null when it is not used or that step was not saved |
-| `loopClosed` | why a `waiting` command in the [run of a loop](#the-chat-of-a-run) can no longer be allowed: `deleted` when its loop was deleted, `ended` when its loop has ended, `run_ended` when only the run has ended, as after its loop was set again. Null for every other command |
+| `loopClosed` | why a `waiting` command in the [run of a loop](#the-chat-of-a-run) can no longer be allowed: `deleted` when its loop was deleted, `ended` when its loop has ended, `run_ended` when only the run has ended, as after its loop was set again. A command that uses sudo has it too once its run has ended; its `cannotRunMessage` is then the reason to show. Null for every other command |
 | `createdAt` | when the command was saved |
 | `decidedAt` | when the user allowed or denied it, or null |
 
@@ -1241,6 +1241,8 @@ An explanation can be wrong, because the command itself can try to mislead the m
 - `{ "decision": "deny" }` denies the command. It covers this request only: the agent can ask again, and an always allowed text stays allowed. It calls no model, and also works while the chat has a reply running, the credit is used up or the agent cannot reply.
 
 The reply that asked does not pause for the decision: it goes on without the command and ends. A command can be allowed only while no reply of the chat runs, so a page offers Allow after [`finished`](#events), and offers the next one after the reply of the last has ended.
+
+In the [chat of a run](#the-chat-of-a-run) a command can be allowed only while the run waits for it. The reply that follows belongs to the run: it has the tools of a run, and may spend what the limit of its loop, the limit for all loops and the credit still leave. When they leave nothing, or another run or reply holds it, the answer is 409 and the command goes on waiting. When the new reply does not start, the command goes on waiting as well, and the answer is that of the failure. A command of a loop that was paused can be allowed. Once the last waiting command of a run is denied, the run ends.
 
 This allows a command, lists the always allowed ones and takes one off the list. The first call needs a waiting command, which no chat gets in development mode:
 
@@ -1370,10 +1372,10 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 |---|---|
 | 400 | an id, event number or body that is not as described here, or an empty file |
 | 401 | no login, or one that is not valid |
-| 402 | sending a new message, compacting, or allowing or explaining a [command](#commands) once this cycle's [credit](#agent) is used up |
+| 402 | sending a new message, compacting, allowing a [command](#commands) in a chat that is no [run](#the-chat-of-a-run), or explaining one, once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
 | 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories), [reminder](#reminders), save to undo or list of a [meeting](#first-meeting) does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending to the [chat of a run](#the-chat-of-a-run) or compacting, clearing, archiving, taking out of the archive or deleting it, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, correcting one to a text that is refused, an act on a [reminder](#reminders) that cannot be done now, such as Done for a time that is no longer due, or turning on a [device](#devices-that-get-notifications) that was turned off from another one, or an eleventh |
+| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, allowing one of a [run](#the-chat-of-a-run) that has ended, or whose loop is over, at a limit or without free money, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending to the [chat of a run](#the-chat-of-a-run) or compacting, clearing, archiving, taking out of the archive or deleting it, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, correcting one to a text that is refused, an act on a [reminder](#reminders) that cannot be done now, such as Done for a time that is no longer due, or turning on a [device](#devices-that-get-notifications) that was turned off from another one, or an eleventh |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, files that are too large [together](#sending), or memories that do not fit into one [export](#exporting-the-memories) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 422 | saving a list of a [meeting](#saving-what-a-meeting-understood) with a point that cannot be a memory |
@@ -1395,10 +1397,18 @@ The [command](#commands) routes refuse with these sentences:
 | 409 | `A command that touches a protected service cannot always be allowed` |
 | 409 | `A command in a chat that read code cannot always be allowed` |
 | 409 | `This chat already has a reply running` |
+| 409 | `This loop is at its limit of $5.00. Raise it under Edit, then press Allow again` |
+| 409 | `All loops are at their limit of $50.00. Raise it under Loops, then press Allow again` |
+| 409 | `The credit of this month is used up. Press Allow again from Mon 1 Feb 2027, 05:30` |
+| 409 | `A run or a reply under way holds the money that is left. Press Allow again when it has ended` |
+| 409 | `The loop has ended, so this command cannot be allowed` |
+| 409 | `The loop was deleted, so this command cannot be allowed` |
+| 409 | `This run has ended, so this command cannot be allowed` |
+| 409 | `This server runs no loops, so this command cannot be decided`, for every command of a run |
 | 409 | `This step has no command to explain` |
 | 409 | `This command is too long to explain`, for a step of more than 10,000 characters |
 | 502 | `This command was not explained` |
 
-Allowing and explaining a command are also refused with 402 and 503, with the same sentences as sending a message.
+Allowing and explaining a command are also refused with 402 and 503, with the same sentences as sending a message. Allowing a command in a run answers 409 instead of 402 when the credit is used up; explaining one answers 402 there too.
 
 A path that is neither a route, nor an address or file of the [page](#page), gets Fastify's own 404, `{ message, error, statusCode }`.

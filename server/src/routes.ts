@@ -9,6 +9,7 @@ import {
 } from './explanations.ts';
 import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
 import { readLastBackup } from './last-backup.ts';
+import type { LoopRuns } from './loop-runs.ts';
 import type { MeetingLists } from './meeting-lists.ts';
 import { addMeetingRoutes } from './meeting-routes.ts';
 import type { MeetingSaving } from './meeting-saving.ts';
@@ -205,6 +206,7 @@ const messageSchema = {
 const NO_SUCH_CHAT = 'This chat does not exist';
 const NO_SUCH_STEP = 'This step does not exist';
 const NO_SUCH_COMMAND = 'This command does not exist';
+const NO_LOOPS = 'This server runs no loops, so this command cannot be decided';
 const NO_SUCH_MEMORY = 'This memory does not exist';
 
 const decisionSchema = {
@@ -241,6 +243,7 @@ const ANSWER_HEADERS = {
 };
 
 type WithId = { Params: { id: string } };
+type StopOutcome = 'stopped' | 'not_running' | 'unknown';
 type DecisionBody = { decision: 'allow' | 'deny'; alwaysAllow?: boolean };
 type MessageBody = {
   text: string;
@@ -266,6 +269,7 @@ export function addChatRoutes(
     meetingSaving,
     reminders,
     pushDevices,
+    loopRuns,
     isDevelopmentMode,
     wakeMeaningModel,
     lastBackupPath,
@@ -316,6 +320,8 @@ export function addChatRoutes(
     reminders?: Reminders;
     /** Without it the routes of the devices that get notifications do not exist. */
     pushDevices?: PushDevices;
+    /** Without it no command in a run of a loop can be decided. */
+    loopRuns?: Pick<LoopRuns, 'allow' | 'deny' | 'stop'>;
     /** The first meeting then never opens by itself. */
     isDevelopmentMode?: boolean;
     /** Called when the page is looked at, because the model takes seconds to start. */
@@ -341,6 +347,19 @@ export function addChatRoutes(
   async function refuseRunChat(request: FastifyRequest<WithId>) {
     const chatId = plainId(request.params.id);
     if (await store.isRunChat(chatId)) throw new RunChatError(`Chat ${chatId} is a run of a loop`);
+  }
+
+  async function stopReply(replyId: string): Promise<StopOutcome> {
+    const stored = await store.readReply(replyId);
+    if (!stored) return 'unknown';
+    const { chatId, status } = stored;
+    if (loopRuns === undefined || !(await store.isRunChat(chatId))) {
+      return (await replies.stop(replyId)) ? 'stopped' : 'not_running';
+    }
+    // An older reply of the run must not stop the one that runs now.
+    if (status !== 'running') return 'not_running';
+    // It notes the stop first, or the run would end as cut off by the server.
+    return (await loopRuns.stop(chatId, store.denyCommand)) ? 'stopped' : 'not_running';
   }
 
   // Runs before the app closes its connections, and event streams with them.
@@ -599,16 +618,27 @@ export function addChatRoutes(
         async (request, reply) => {
           const commandId = plainId(request.params.id);
           const { decision, alwaysAllow = false } = request.body;
+          const chatId = await store.chatOfCommand(commandId);
+          if (chatId === undefined) {
+            throw new CommandNotFoundError(`Command ${commandId} does not exist`);
+          }
+          const isRun = await store.isRunChat(chatId);
+          if (isRun && loopRuns === undefined) {
+            return reply.code(409).send({ error: NO_LOOPS });
+          }
           if (decision === 'deny') {
-            await store.denyCommand(commandId, new Date());
+            if (isRun) await loopRuns?.deny({ commandId, chatId }, store.denyCommand);
+            else await store.denyCommand(commandId, new Date());
             return reply.code(204).send();
           }
 
           const refusal = whyAgentCannotSend();
           if (refusal) return reply.code(503).send({ error: refusal });
-          const chatId = await store.chatOfCommand(commandId);
-          if (chatId === undefined) {
-            throw new CommandNotFoundError(`Command ${commandId} does not exist`);
+          if (isRun && loopRuns) {
+            const approval = { commandId, chatId, alwaysAllow };
+            const outcome = await loopRuns.allow(approval, replies.approve);
+            if ('refused' in outcome) return reply.code(409).send({ error: outcome.sentence });
+            return reply.code(202).send(outcome);
           }
           const replyId = await replies.approve({
             commandId,
@@ -679,11 +709,20 @@ export function addChatRoutes(
       { schema: { params: idSchema } },
       async (request, reply) => {
         const replyId = plainId(request.params.id);
-        if (await replies.stop(replyId)) return reply.code(204).send();
-        if (await store.readReply(replyId)) {
-          return reply.code(409).send({ error: 'This reply is not running' });
+        let outcome: StopOutcome;
+        try {
+          outcome = await stopReply(replyId);
+        } catch (error) {
+          // The owner wants no more of it, also when the store does not answer.
+          if (!(await replies.stop(replyId))) throw error;
+          console.error(`The stop of a reply could not be stored (${errorKind(error)})`);
+          return reply.code(204).send();
         }
-        return reply.code(404).send({ error: 'This reply does not exist' });
+        if (outcome === 'stopped') return reply.code(204).send();
+        if (outcome === 'unknown') {
+          return reply.code(404).send({ error: 'This reply does not exist' });
+        }
+        return reply.code(409).send({ error: 'This reply is not running' });
       },
     );
   });

@@ -2,18 +2,31 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { type CreditSettings, cycleAt } from './credit.ts';
 import { inTransaction } from './database.ts';
-import { type LoopMoney, lockMoney } from './loop-money.ts';
+import { type LoopMoney, lockMoney, type Reserve } from './loop-money.ts';
 import { LOOP_RUN_TOOL_NAMES } from './loop-run-tools.ts';
 import { nextRunAfter } from './loop-when.ts';
 import { type StoredWhen, WHEN_COLUMNS, whenOf } from './loops.ts';
 import { type LoopRun, type ModelChoice, RUN_LIMIT_REACHED, type RunFinish } from './model.ts';
+import { timeInWords } from './reminder-words.ts';
 import { errorKind, type Replies, ShuttingDownError } from './replies.ts';
-import type { ReplyStatus, Store } from './store.ts';
+import { CommandDecidedError, type ReplyStatus, type Store } from './store.ts';
 
 const EFFORT: ModelChoice['effort'] = 'medium';
 const LONGEST_REPLY_MINUTES = 10;
 const FAILURES_LIMIT = 3;
 const MINUTE_MILLISECONDS = 60_000;
+
+// The first two are those of a chat.
+const NO_LONGER_WAITS = refusedForState('This command no longer waits for a decision');
+const HAS_A_REPLY = refusedForState('This chat already has a reply running');
+const LOOP_ENDED = refusedForState('The loop has ended, so this command cannot be allowed');
+const LOOP_DELETED = refusedForState('The loop was deleted, so this command cannot be allowed');
+const RUN_ENDED = refusedForState('This run has ended, so this command cannot be allowed');
+const MONEY_HELD = {
+  refused: 'busy' as const,
+  sentence:
+    'A run or a reply under way holds the money that is left. Press Allow again when it has ended',
+};
 
 /** `closed` is that of a run whose loop ended or was deleted while its command waited. */
 export type RunResult =
@@ -53,6 +66,15 @@ export type StartOutcome =
    */
   | { refused: 'state' | 'own' | 'all' | 'credit' | 'busy' };
 
+export type AllowOutcome =
+  /** The reply in which the agent runs the command. */
+  | { replyId: string }
+  /**
+   * Nothing is changed. `state`: this command cannot be allowed now, or never again. The others are
+   * those of a start. The page puts the sentence between words of its own, so it has no full stop.
+   */
+  | { refused: 'state' | 'own' | 'all' | 'credit' | 'busy'; sentence: string };
+
 export type LoopRuns = {
   /**
    * Claims a run of the loop and starts its reply. With `onlyWhenDue` a loop whose time has not come
@@ -67,8 +89,33 @@ export type LoopRuns = {
   /** Undefined for a chat that is no run. Rejects for a run that has no money reserved. */
   ofChat(chatId: string): Promise<RunOfChat | undefined>;
   /**
-   * Ends the run of the chat, or makes it wait, once its reply has ended. Otherwise it changes
-   * nothing, so it can be called at any time and again.
+   * Allows a waiting command of a run. `approve` starts the reply, with a budget from a new reserve.
+   * When that fails, the run waits again and the error of `approve` comes through.
+   */
+  allow(approval: Approval, approve: Replies['approve']): Promise<AllowOutcome>;
+  /**
+   * Denies a waiting command of a run, which then ends unless another of its commands waits. Rejects
+   * as `denyCommand` does.
+   */
+  deny(
+    command: { commandId: string; chatId: string },
+    denyCommand: Store['denyCommand'],
+  ): Promise<void>;
+  /**
+   * Stops the reply of a run for the owner and ends the run. A command of it that waits is denied.
+   * When the end of its reply could not be saved, the run ends at the next tick. False when the run is
+   * not running, and then nothing is changed.
+   */
+  stop(chatId: string, denyCommand: Store['denyCommand']): Promise<boolean>;
+  /**
+   * For a loop that was deleted or has ended, after that is stored. A run that waits is closed. One
+   * that runs is stopped after a delete, and else goes to its end. It can be called again.
+   */
+  endWithLoop(loopId: string): Promise<void>;
+  /**
+   * Ends the run of the chat, or makes it wait, once its reply has ended. It also ends a run that
+   * waits for nothing any more. Otherwise it changes nothing, so it can be called at any time and
+   * again.
    */
   settle(chatId: string): Promise<void>;
   /**
@@ -78,6 +125,8 @@ export type LoopRuns = {
   markCutOff(): Promise<void>;
 };
 
+type Approval = Parameters<Replies['approve']>[0];
+
 type StartableLoop = StoredWhen & {
   task: string;
   model: ModelChoice['model'];
@@ -86,15 +135,17 @@ type StartableLoop = StoredWhen & {
 
 type ClaimedRun = { runId: string; chatId: string; task: string; model: ModelChoice['model'] };
 
-/** A run under way, whose row and loop are locked. */
-type RunningRun = {
+/** A run whose row and loop are locked. */
+type LockedRun = {
   id: string;
   loopId: string;
+  state: 'running' | 'waiting' | 'ended';
   words: string | null;
   nextInMinutes: number | null;
   isStopAsked: boolean;
   pacesItself: boolean;
   isLoopOver: boolean;
+  isLoopDeleted: boolean;
 };
 
 /** What is stored of the last reply of a run. */
@@ -103,7 +154,12 @@ type LastReply = {
   error: string | null;
   tookTooLong: boolean;
   calledFinish: boolean;
+  /** Without those that use sudo: nobody can allow them, and the page shows no button for them. */
   hasWaitingCommand: boolean;
+  /** Whether one that this reply asked for was denied. */
+  hasDeniedCommand: boolean;
+  /** The same for any reply of the run. */
+  hasAnyDeniedCommand: boolean;
 };
 
 export function createLoopRuns({
@@ -122,8 +178,9 @@ export function createLoopRuns({
   now: () => Date;
 }): LoopRuns {
   /**
-   * The runs between their claim and their stored reply. Until then the database shows no reply of
-   * them, as if it had ended, so a settle has to leave them alone.
+   * The runs between their claim, by a start or an Allow, and their stored reply. Until then the
+   * database shows no reply of them that runs, as if it had ended, so a settle has to leave them
+   * alone.
    */
   const startsUnderWay = new Set<string>();
 
@@ -179,11 +236,17 @@ export function createLoopRuns({
       if (error instanceof ShuttingDownError) return;
       console.error(`The reply of a run could not be started (${errorKind(error)})`);
       startsUnderWay.delete(runId);
-      await orLeaveRun(
-        onRunningRun(chatId, (client, claimed) => endRun(client, claimed, 'failed')),
-      );
+      await orLeaveRun(onOpenRun(chatId, (client, claimed) => endRun(client, claimed, 'failed')));
       return;
     }
+    await leaveToReply(run, replyId);
+  }
+
+  /** The end of a start or an Allow, once its reply is stored. */
+  async function leaveToReply(
+    { runId, chatId }: Pick<ClaimedRun, 'runId' | 'chatId'>,
+    replyId: string,
+  ): Promise<void> {
     try {
       // A stop or a delete that came before the reply was stored found none to stop.
       if (await isToStop(runId)) await stopReply(replyId);
@@ -210,61 +273,173 @@ export function createLoopRuns({
   }
 
   /**
-   * Does nothing when the chat has no run under way. `act` changes the row of the run once at most:
-   * at a second change Postgres also locks its chat, and a delete of the chat then deadlocks with it.
+   * Gives the run of the chat, if it has one. The caller changes the row of the run once at most: at a
+   * second change Postgres also locks its chat, and a delete of the chat then deadlocks with it.
    */
-  function onRunningRun(
+  async function lockRun(client: PoolClient, chatId: string): Promise<LockedRun | undefined> {
+    await lockMoney(client);
+    await client.query(
+      'select from loops where id = (select loop_id from loop_runs where chat_id = $1) for update',
+      [chatId],
+    );
+    const { rows } = await client.query<LockedRun>(
+      `select loop_runs.id, loop_id as "loopId", state, words, next_in_minutes as "nextInMinutes",
+         stop_asked_at is not null or deleted_at is not null as "isStopAsked",
+         when_kind = 'self' as "pacesItself",
+         loops.ended_at is not null or deleted_at is not null as "isLoopOver",
+         deleted_at is not null as "isLoopDeleted"
+       from loop_runs join loops on loops.id = loop_id
+       where chat_id = $1 for update of loop_runs`,
+      [chatId],
+    );
+    return rows[0];
+  }
+
+  /** Does nothing when the chat has no run, or one that has ended. */
+  function onOpenRun(
     chatId: string,
-    act: (client: PoolClient, run: RunningRun) => Promise<void>,
+    act: (client: PoolClient, run: LockedRun) => Promise<void>,
   ): Promise<void> {
     return inTransaction(pool, async (client) => {
-      await lockMoney(client);
-      await client.query(
-        'select from loops where id = (select loop_id from loop_runs where chat_id = $1) for update',
-        [chatId],
-      );
-      const { rows } = await client.query<RunningRun>(
-        `select loop_runs.id, loop_id as "loopId", words, next_in_minutes as "nextInMinutes",
-           stop_asked_at is not null or deleted_at is not null as "isStopAsked",
-           when_kind = 'self' as "pacesItself",
-           loops.ended_at is not null or deleted_at is not null as "isLoopOver"
-         from loop_runs join loops on loops.id = loop_id
-         where chat_id = $1 and state = 'running' for update of loop_runs`,
-        [chatId],
-      );
-      if (rows[0]) await act(client, rows[0]);
+      const run = await lockRun(client, chatId);
+      if (run && run.state !== 'ended') await act(client, run);
     });
   }
 
   function settle(chatId: string): Promise<void> {
-    return onRunningRun(chatId, async (client, run) => {
-      if (startsUnderWay.has(run.id)) return;
-      const reply = await readLastReply(client, chatId);
-      // No reply was ever stored: its start failed, and so did the save of that.
-      if (reply === undefined) return endRun(client, run, 'failed');
-      if (reply.status === 'running') return;
-      if (!reply.hasWaitingCommand) return endRun(client, run, resultOf(reply, run));
-      // The owner wanted no more of it, and a run that waits keeps its loop from the next one.
-      if (run.isStopAsked) return endRun(client, run, 'stopped');
-      // Nobody can allow the command of a loop that is over.
-      if (run.isLoopOver) return endRun(client, run, 'closed');
-      await makeWait(client, run);
-    });
+    return onOpenRun(chatId, (client, run) => settleRun(client, chatId, run));
   }
 
-  async function makeWait(client: PoolClient, run: RunningRun): Promise<void> {
+  async function settleRun(client: PoolClient, chatId: string, run: LockedRun): Promise<void> {
+    if (startsUnderWay.has(run.id)) return;
+    const reply = await readLastReply(client, chatId);
+    // No reply was ever stored: its start failed, and so did the save of that.
+    if (reply === undefined) return endRun(client, run, 'failed');
+    if (run.state === 'waiting') return settleWaiting(client, run, reply);
+    if (reply.status === 'running') return;
+    if (!reply.hasWaitingCommand) return endRun(client, run, resultOf(reply, run));
+    // The owner wanted no more of it, and a run that waits keeps its loop from the next one.
+    if (run.isStopAsked) return endRun(client, run, 'stopped');
+    // Nobody can allow the command of a loop that is over.
+    if (run.isLoopOver) return endRun(client, run, 'closed');
+    await makeWait(client, run);
+    await tell(client, run.loopId, 'waits', run.id);
+  }
+
+  /** Of a run that waits, or whose Allow failed. */
+  async function settleWaiting(
+    client: PoolClient,
+    run: LockedRun,
+    { hasWaitingCommand }: LastReply,
+  ): Promise<void> {
+    if (run.isLoopOver) return endRun(client, run, 'closed');
+    if (!hasWaitingCommand) {
+      await forgetWaits(client, run);
+      return endRun(client, run, 'denied');
+    }
+    if (run.state === 'running') await makeWait(client, run);
+  }
+
+  async function makeWait(client: PoolClient, run: LockedRun): Promise<void> {
     await client.query(
       `update loop_runs
        set state = 'waiting', reserved_usd = null, words = null, next_in_minutes = null
        where id = $1`,
       [run.id],
     );
-    await tell(client, run.loopId, 'waits', run.id);
   }
 
-  async function endRun(client: PoolClient, run: RunningRun, result: RunResult): Promise<void> {
+  /** Makes the run running with a reserve, which keeps every other start and settle away from it. */
+  async function claimAllowed({
+    chatId,
+    commandId,
+  }: Approval): Promise<{ runId: string } | Extract<AllowOutcome, { refused: string }>> {
+    let runId: string | undefined;
+    try {
+      return await inTransaction(pool, async (client) => {
+        const run = await lockRun(client, chatId);
+        const command = await client.query('select status from commands where id = $1', [
+          commandId,
+        ]);
+        if (command.rows[0]?.status !== 'waiting') return NO_LONGER_WAITS;
+        if (run?.state === 'running') return HAS_A_REPLY;
+        if (run?.isLoopDeleted) return LOOP_DELETED;
+        if (run?.isLoopOver) return LOOP_ENDED;
+        if (run?.state !== 'waiting') return RUN_ENDED;
+
+        const reserve = await money.reserveFor(client, run.loopId);
+        if ('busy' in reserve) return MONEY_HELD;
+        if ('stoppedBy' in reserve) {
+          const sentence = await limitSentence(client, run.loopId, reserve);
+          return { refused: reserve.stoppedBy, sentence };
+        }
+        await client.query(
+          "update loop_runs set state = 'running', reserved_usd = $2 where id = $1",
+          [run.id, reserve.budgetUsd],
+        );
+        await forgetWaits(client, run);
+        // Before the commit, after which a settle can find the run.
+        runId = run.id;
+        startsUnderWay.add(run.id);
+        return { runId: run.id };
+      });
+    } catch (error) {
+      if (runId !== undefined) startsUnderWay.delete(runId);
+      throw error;
+    }
+  }
+
+  async function waitAgain(chatId: string): Promise<void> {
+    await onOpenRun(chatId, async (client, run) => {
+      const reply = await readLastReply(client, chatId);
+      if (reply === undefined) throw new Error(`The run of chat ${chatId} has no reply`);
+      // It was stored, though its answer was lost. Who ends it then settles the run.
+      if (reply.status === 'running') return;
+      if (run.isStopAsked) return endRun(client, run, 'stopped');
+      await settleWaiting(client, run, reply);
+    });
+  }
+
+  function noteStop(chatId: string): Promise<boolean> {
+    return inTransaction(pool, async (client) => {
+      const run = await lockRun(client, chatId);
+      if (run?.state !== 'running') return false;
+      await client.query('update loop_runs set stop_asked_at = $2 where id = $1', [run.id, now()]);
+      return true;
+    });
+  }
+
+  /** False when no reply of the chat runs here. */
+  async function stopRunningReply(chatId: string): Promise<boolean> {
+    const { rows } = await pool.query(
+      "select id from messages where chat_id = $1 and status = 'running'",
+      [chatId],
+    );
+    return rows[0] !== undefined && (await stopReply(rows[0].id));
+  }
+
+  /** Not in a transaction on loops, since a delete of the chat locks its commands before its run. */
+  async function denyWaitingCommands(
+    chatId: string,
+    denyCommand: Store['denyCommand'],
+  ): Promise<void> {
+    const { rows } = await pool.query(
+      "select id from commands where chat_id = $1 and status = 'waiting' order by id",
+      [chatId],
+    );
+    for (const { id } of rows) {
+      try {
+        await denyCommand(id, now());
+      } catch (error) {
+        // The owner decided it in the same moment.
+        if (!(error instanceof CommandDecidedError)) throw error;
+      }
+    }
+  }
+
+  async function endRun(client: PoolClient, run: LockedRun, result: RunResult): Promise<void> {
     const at = now();
-    const isFinished = result === 'said' || result === 'nothing';
+    const isFinished = result === 'said' || result === 'nothing' || result === 'denied';
     const nextInMinutes = isFinished && run.pacesItself ? run.nextInMinutes : null;
     await client.query(
       `update loop_runs
@@ -286,7 +461,7 @@ export function createLoopRuns({
     if (result === 'said' || result === 'no_result') await tell(client, run.loopId, 'said', run.id);
   }
 
-  async function countFailure(client: PoolClient, run: RunningRun, at: Date): Promise<void> {
+  async function countFailure(client: PoolClient, run: LockedRun, at: Date): Promise<void> {
     await client.query('update loops set failed_in_a_row = failed_in_a_row + 1 where id = $1', [
       run.loopId,
     ]);
@@ -345,6 +520,58 @@ export function createLoopRuns({
       return { started: claimed.runId };
     },
 
+    async allow(approval, approve) {
+      const { chatId } = approval;
+      const claimed = await claimAllowed(approval);
+      if ('refused' in claimed) return claimed;
+      const { runId } = claimed;
+      let replyId: string;
+      try {
+        replyId = await approve(approval);
+      } catch (error) {
+        startsUnderWay.delete(runId);
+        await orLeaveRun(waitAgain(chatId));
+        throw error;
+      }
+      await leaveToReply({ runId, chatId }, replyId);
+      return { replyId };
+    },
+
+    async deny({ commandId, chatId }, denyCommand) {
+      try {
+        await denyCommand(commandId, now());
+      } catch (error) {
+        // The settle after an earlier denial can have failed. This command may be an old one, so what
+        // is to be told of a newer one stays.
+        await orLeaveRun(settle(chatId));
+        throw error;
+      }
+      await onOpenRun(chatId, async (client, run) => {
+        await forgetWaits(client, run);
+        await settleRun(client, chatId, run);
+      });
+    },
+
+    async stop(chatId, denyCommand) {
+      // Stored before the reply is stopped, whose settle waits for the same locks.
+      if (!(await noteStop(chatId))) return false;
+      if (!(await stopRunningReply(chatId))) await orLeaveRun(settle(chatId));
+      await denyWaitingCommands(chatId, denyCommand);
+      return true;
+    },
+
+    async endWithLoop(loopId) {
+      const { rows } = await pool.query(
+        `select chat_id as "chatId", deleted_at is not null as "isLoopDeleted"
+         from loop_runs join loops on loops.id = loop_id where loop_id = $1 and state <> 'ended'`,
+        [loopId],
+      );
+      if (!rows[0]) return;
+      const { chatId, isLoopDeleted } = rows[0];
+      if (isLoopDeleted) await stopRunningReply(chatId);
+      await settle(chatId);
+    },
+
     async ofChat(chatId) {
       const { rows } = await pool.query(
         `select loops.id as "loopId", time_zone as "timeZone", loop_runs.id as "runId",
@@ -372,14 +599,14 @@ export function createLoopRuns({
         `select chat_id as "chatId", not exists (
            select from messages where messages.chat_id = loop_runs.chat_id
          ) as "hasNoReply"
-         from loop_runs where state = 'running' order by id`,
+         from loop_runs where state <> 'ended' order by id`,
       );
       for (const { chatId, hasNoReply } of rows) {
         if (!hasNoReply) {
           await settle(chatId);
           continue;
         }
-        await onRunningRun(chatId, async (client, run) => {
+        await onOpenRun(chatId, async (client, run) => {
           if (run.isStopAsked) return endRun(client, run, 'stopped');
           await endRun(client, run, 'server_stopped');
           // It has done nothing yet, and its loop would else wait for the time after this one.
@@ -431,8 +658,14 @@ async function readLastReply(client: PoolClient, chatId: string): Promise<LastRe
          where reply_id = messages.id and name = any($3::text[]) and status = 'done'
        ) as "calledFinish",
        exists (
-         select from commands where chat_id = $1 and status = 'waiting'
-       ) as "hasWaitingCommand"
+         select from commands where chat_id = $1 and status = 'waiting' and not is_sudo
+       ) as "hasWaitingCommand",
+       exists (
+         select from commands where reply_id = messages.id and status = 'denied'
+       ) as "hasDeniedCommand",
+       exists (
+         select from commands where chat_id = $1 and status = 'denied'
+       ) as "hasAnyDeniedCommand"
      from messages where chat_id = $1 and role = 'assistant' order by id desc limit 1`,
     [chatId, LONGEST_REPLY_MINUTES, LOOP_RUN_TOOL_NAMES],
   );
@@ -440,18 +673,49 @@ async function readLastReply(client: PoolClient, chatId: string): Promise<LastRe
 }
 
 /** The result of a run whose last reply has ended and left no command waiting. */
-function resultOf(reply: LastReply, run: RunningRun): RunResult {
+function resultOf(reply: LastReply, run: LockedRun): RunResult {
   // Before the status, which is that of a failure.
   if (reply.error === RUN_LIMIT_REACHED) return 'limit';
   if (reply.status === 'done') {
-    if (!reply.calledFinish) return 'no_result';
-    return run.words === null ? 'nothing' : 'said';
+    if (reply.calledFinish && run.words !== null) return 'said';
+    // A stop denies what waits, also of an earlier reply, and can come before this settle.
+    if (run.isStopAsked && reply.hasAnyDeniedCommand) return 'stopped';
+    if (reply.hasDeniedCommand) return 'denied';
+    return reply.calledFinish ? 'nothing' : 'no_result';
   }
   // Before a failure, which can be that of the save of a stopped reply.
   if (run.isStopAsked) return 'stopped';
   if (reply.status === 'failed') return 'failed';
   // The schedule stops a reply that takes too long, and a loop that hangs each time has to pause.
   return reply.status === 'stopped' && reply.tookTooLong ? 'failed' : 'server_stopped';
+}
+
+/** Nobody needs to be told any more that this run waits, once the owner answers it. */
+async function forgetWaits(client: PoolClient, run: LockedRun): Promise<void> {
+  await client.query(
+    "update loops set tell_kind = null where id = $1 and tell_kind = 'waits' and tell_run_id = $2",
+    [run.loopId, run.id],
+  );
+}
+
+async function limitSentence(
+  client: PoolClient,
+  loopId: string,
+  { stoppedBy, goesOnAt }: Extract<Reserve, { stoppedBy: string }>,
+): Promise<string> {
+  const { rows } = await client.query(
+    `select month_limit_usd as "ownUsd", all_limit_usd as "allUsd", time_zone as "timeZone"
+     from loops cross join loop_settings where loops.id = $1`,
+    [loopId],
+  );
+  const { ownUsd, allUsd, timeZone } = rows[0];
+  if (stoppedBy === 'own') {
+    return `This loop is at its limit of $${ownUsd.toFixed(2)}. Raise it under Edit, then press Allow again`;
+  }
+  if (stoppedBy === 'all') {
+    return `All loops are at their limit of $${allUsd.toFixed(2)}. Raise it under Loops, then press Allow again`;
+  }
+  return `The credit of this month is used up. Press Allow again from ${timeInWords(goesOnAt, timeZone)}`;
 }
 
 /** Notes what the owner is to be told of a loop, in place of what was noted before. */
@@ -470,4 +734,8 @@ async function tell(
 
 async function setNextRun(client: PoolClient, loopId: string, at: Date): Promise<void> {
   await client.query('update loops set next_run_at = $2 where id = $1', [loopId, at]);
+}
+
+function refusedForState(sentence: string) {
+  return { refused: 'state' as const, sentence };
 }
