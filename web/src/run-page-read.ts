@@ -76,16 +76,16 @@ export function useRun(api: LoopsApi, place: LoopsPlace | undefined, onLoginEnde
     };
   }, [readRun, readName]);
 
-  const readAtLook = useCallback(() => {
+  const readAnew = useCallback(() => {
     void readRun();
     if (!hasName) void readName();
   }, [readRun, readName, hasName]);
-  useReadAtEachLook(readAtLook);
+  useReadAtEachLook(readAnew);
 
   /** The failure goes while a try is under way. */
   function retry() {
     change({ problem: undefined });
-    void readRun();
+    readAnew();
   }
 
   return { loopName, run, problem, retry, readAgain: readRun };
