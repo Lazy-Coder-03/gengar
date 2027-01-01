@@ -5,6 +5,7 @@ What the owner can do with Gengar, and what no longer goes wrong. Newest first. 
 ## Unreleased
 
 - When you go back to a chat by keyboard, what you type goes on after the message you had begun, not before its first word (#566).
+- When this browser cannot reach its push service, Turn on notifications no longer makes the page say that your other device can be this one (#571).
 
 ## 0.9.0 (2027-01-01)
 

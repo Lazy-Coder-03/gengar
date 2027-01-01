@@ -75,8 +75,14 @@ export async function keepPushDevice(
   return 'off';
 }
 
-/** For a browser that has the permission. Gives why it failed, and the device is off then. */
-export async function turnOnPush(api: PushApi): Promise<string | undefined> {
+/**
+ * For a browser that has the permission. Gives why it failed, and the device is off then.
+ * `tellSending` runs just before the server is asked, which can have the device from then on.
+ */
+export async function turnOnPush(
+  api: PushApi,
+  tellSending: () => void = () => undefined,
+): Promise<string | undefined> {
   const registration = await registerWorker();
   if (!registration) return NOT_SAVED;
   const settings = await api.readPush();
@@ -89,6 +95,7 @@ export async function turnOnPush(api: PushApi): Promise<string | undefined> {
   }
   subscription ??= await subscribe(publicKey);
   if (!subscription) return NOT_REACHED;
+  tellSending();
   let answer = await api.turnOnDevice(sentDevice(subscription));
   if (isRefusedDevice(answer)) {
     // The server takes one that was turned off only as a new device.
