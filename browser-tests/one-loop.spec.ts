@@ -283,7 +283,7 @@ test('a press just after a read has moved the rows opens no run', async ({ page 
     return route.fulfill({ json: isRuns ? { runs: runRows(900, 30), hasMore: false } : { loop } });
   });
   // Tall enough that nothing is scrolled: below the top, Chrome itself holds the rows in place.
-  await page.setViewportSize({ width: page.viewportSize()?.width ?? 390, height: 1600 });
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 390, height: 2000 });
   await page.goto(LOOP);
   const aimed = region(page).getByRole('link').nth(8);
   await expect(aimed).toBeInViewport();
@@ -324,7 +324,8 @@ test('skip link and focus', async ({ page }) => {
   await expect(region(page)).toBeFocused();
   await expect(page.locator('main :focus-visible')).toHaveCount(0);
 
-  for (const name of ['All loops', 'Show command', 'Read it', 'Show all of it']) {
+  const buttons = ['All loops', 'Show command', 'Read it', 'Show all of it', 'Resume', 'Delete'];
+  for (const name of buttons) {
     await page.keyboard.press('Tab');
     await expect(region(page).getByRole('button', { name })).toBeFocused();
     await expect(page.locator('main :focus-visible')).toHaveCount(1);

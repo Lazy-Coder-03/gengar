@@ -18,8 +18,99 @@
   margin-bottom: var(--space-16);
 }
 
-.one-loop-show-command {
+/* Stop and Show run beside each other where there is room. */
+.one-loop-run-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-16);
+}
+
+.one-loop-run-buttons:has(.one-loop-stop) {
+  margin-top: var(--space-12);
+}
+
+.one-loop-stop {
+  /* Holds its hidden words. */
+  position: relative;
+  /* 104 by 48 at the default text size, and larger with the word in it. */
+  min-width: 6.5rem;
+  min-height: 3rem;
+  /* So that Stopping makes it no wider, also in wide letters. */
+  padding: 0 var(--space-8);
+  /* Seen where the colours of the device leave no fill. */
+  border: 1px solid transparent;
+  border-radius: var(--radius-8);
+  background: var(--color-selected);
+  color: var(--color-text);
+  font: var(--font-body);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color var(--motion-instant);
+}
+
+.one-loop-stop[data-busy] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* A phone keeps the hover colour after a tap, as if still pressed. */
+@media (hover: hover) {
+  .one-loop-stop[aria-disabled="false"]:hover {
+    background: var(--color-line);
+  }
+}
+
+.one-loop-stop[aria-disabled="false"]:active {
+  background: var(--color-line);
+}
+
+.one-loop-buttons {
+  margin-top: var(--space-16);
+}
+
+.one-loop-act {
+  max-width: 100%;
+}
+
+/* The word at rest and the one while it waits, unseen, so that the button keeps its width. */
+.one-loop-act::before,
+.one-loop-act::after {
   display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.one-loop-act::before {
+  content: "Saving";
+}
+
+.one-loop-act::after {
+  content: attr(data-word);
+}
+
+/* No act answers a press meanwhile. A quick answer passes without a change of colour. */
+.one-loop .one-loop-act[data-held],
+.one-loop .one-loop-stop[data-held] {
+  background: var(--color-selected);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.one-loop .one-loop-failure {
+  margin-top: var(--space-8);
+}
+
+.one-loop-failure[data-waiting] {
+  visibility: hidden;
+}
+
+.one-loop .one-loop-delete-sentence {
+  margin-top: var(--space-8);
+}
+
+.one-loop-show-command {
   /* 104 by 48 at the default text size, and larger with the words in it. */
   min-width: 6.5rem;
   max-width: 100%;

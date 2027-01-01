@@ -24,8 +24,9 @@ export function useOneLoop(
   loopId: string,
   hasLoginEnded: boolean,
   onLoginEnded: () => void,
+  keptRuns?: RunsList, // from before a run of this loop was opened
 ) {
-  const [read, setRead] = useState<LoopRead>({});
+  const [read, setRead] = useState<LoopRead>({ runs: keptRuns });
   const newestRead = useRef(0);
   const readsUnderWay = useRef(0);
   // Kept apart from the reads, so that a new callback does not start a new one.
@@ -82,7 +83,14 @@ export function useOneLoop(
     void readBoth();
   }
 
-  return { ...read, retry, ...useOlderRuns(api, loopId, read.runs, setRead, loginEndedRef) };
+  /** As the answer to a press has it. The new read drops an older one that is still under way. */
+  function noteChanged(changed: Loop) {
+    setRead((before) => ({ ...before, loop: changed, problem: undefined }));
+    void readBoth();
+  }
+
+  const older = useOlderRuns(api, loopId, read.runs, setRead, loginEndedRef);
+  return { ...read, retry, noteChanged, readAgain: readBoth, ...older };
 }
 
 /** The runs before the last one that is shown, asked for by a press. */
