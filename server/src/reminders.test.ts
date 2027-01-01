@@ -815,6 +815,7 @@ databaseTest('what a tool may say', async () => {
     time: 'Mon 4 Jan 2027, 09:00',
     repeat: 'Every Monday at 09:00',
     state: 'coming',
+    isPaused: false,
   };
   const read = async () => {
     const [reminder] = await listed();

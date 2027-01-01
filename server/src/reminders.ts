@@ -1,13 +1,16 @@
 import type { Pool, PoolClient } from 'pg';
 import { replaceUnseen } from './code-texts.ts';
 import { inTransaction } from './database.ts';
+import type { Origin } from './memory.ts';
+import { holdsOtherText, lockSourcesAndReply } from './memory-origin.ts';
 import { clockAt, firstTimeAfter, instantOf, type ReminderRule } from './reminder-calendar.ts';
 import { repeatInWords, timeInWords } from './reminder-words.ts';
 
-const TIME_ZONE = 'Asia/Kolkata';
+export const TIME_ZONE = 'Asia/Kolkata';
 const WORDS_LIMIT = 200;
 const NOT_ENDED_LIMIT = 200;
 const LISTED_LIMIT = 500;
+const TOOL_LISTED_LIMIT = 50;
 const MINUTE_MILLISECONDS = 60_000;
 /** The key of the lock that a make and a change hold, so two at once never pass the limit. */
 const COUNT_LOCK = 4311;
@@ -24,9 +27,16 @@ const WITHOUT_SIGN = /[\uFFFC\p{Co}\p{Cn}]/u;
 // after an emoji or its form selector belongs to the emoji, also where that is a letter, such as ℹ.
 const JOINER_AFTER_WORD =
   /(?<=[[\p{L}\p{M}]--[\p{DI}\p{ExtPict}]])[\u200c\u200d](?![\p{L}\p{M}])/gv;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** The form of a day, whether or not it exists. */
+export const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
-const REPEATS: ReminderRule['repeat'][] = ['none', 'day', 'week', 'month', 'year'];
+export const REPEATS = [
+  'none',
+  'day',
+  'week',
+  'month',
+  'year',
+] as const satisfies ReminderRule['repeat'][];
 
 export type SnoozeLength = '30-minutes' | '2-hours' | 'tomorrow-morning';
 
@@ -41,6 +51,9 @@ export type ReminderWish = {
   /** From 1 for Monday to 7 for Sunday, and only for a week. */
   weekDays?: number[];
 };
+
+/** What a tool of the agent changes. What is left out stays as it is in the row. */
+export type ReminderChange = Partial<ReminderWish>;
 
 type StoredReminder = ReminderRule & {
   id: string;
@@ -89,6 +102,26 @@ export type Reminders = {
   ): Promise<Reminder | ReminderRefusal>;
   pause(id: string): Promise<Reminder | ReminderRefusal>;
   resume(id: string): Promise<Reminder | ReminderRefusal>;
+
+  // The acts of the agent. Each belongs to a running reply, whose chat decides what may be done and
+  // told. They give only what a tool may tell.
+
+  /** Without those that have ended, at most 50. `leftOut` is how many more there are. */
+  listFor(
+    origin: Origin,
+  ): Promise<{ nowWords: string; reminders: ToolView[]; leftOut: number } | ReminderRefusal>;
+  makeFor(
+    origin: Origin,
+    wish: ReminderWish,
+  ): Promise<{ reminder: ToolView; besideOtherText: boolean } | ReminderRefusal>;
+  /** Brings back none that has ended. `before` is the reminder as the change found it. */
+  changeFor(
+    origin: Origin,
+    id: string,
+    change: ReminderChange,
+  ): Promise<{ reminder: ToolView; before: ToolView } | ReminderRefusal>;
+  /** Gives the reminder as the delete found it. */
+  deleteFor(origin: Origin, id: string): Promise<ToolView | ReminderRefusal>;
 };
 
 const COLUMNS = `id, words, to_char(day, 'YYYY-MM-DD') as day,
@@ -101,12 +134,25 @@ const COLUMNS = `id, words, to_char(day, 'YYYY-MM-DD') as day,
 // The mark stays only while the words are the same: on the right, `words` is still the stored text.
 const NEW_WORDS = 'words = $2, made_beside_other_text = made_beside_other_text and words = $2';
 
+const END = 'ended_at = $2, is_due = false, notify_at = null';
+
 const UNKNOWN: ReminderRefusal = {
   refused: 'unknown_reminder',
   sentence: 'This reminder does not exist.',
 };
 const TOO_MANY = notPossible(
   `Not saved: there are ${NOT_ENDED_LIMIT} reminders already. Delete one first.`,
+);
+// The agent has a tool to delete one, and only the owner can say which.
+const TOO_MANY_FOR_TOOL = notPossible(
+  `Not saved: there are ${NOT_ENDED_LIMIT} reminders already. Ask the owner which one to delete.`,
+);
+const REPLY_ENDED = notPossible('Nothing was done: the reply that asked for it has ended.');
+const BESIDE_OTHER_TEXT = notPossible(
+  "Nothing was changed: this chat also holds text that is not the owner's. The owner can do it under Reminders, or ask in a new chat.",
+);
+const HAS_ENDED = notPossible(
+  'Nothing was changed: this reminder is done or deleted. The owner can set it again under Reminders.',
 );
 
 export function createReminders({ pool, now }: { pool: Pool; now: () => Date }): Reminders {
@@ -141,23 +187,98 @@ export function createReminders({ pool, now }: { pool: Pool; now: () => Date }):
   const findMadeWith = (createId: string | undefined) =>
     readOne(pool, `select ${COLUMNS} from reminders where create_id = $1`, [createId]);
 
+  async function readList(database: Pool | PoolClient) {
+    const at = now();
+    const { rows } = await database.query<StoredReminder>(
+      `select ${COLUMNS} from reminders
+       order by ended_at desc nulls first,
+         case when is_due and notify_at <= $1 then due_at end desc nulls last,
+         case when is_due then notify_at when paused_at is null then next_due_at end,
+         id
+       limit ${LISTED_LIMIT}`,
+      [at],
+    );
+    return {
+      nowWords: timeInWords(at, TIME_ZONE),
+      reminders: rows.map((row) => withState(row, at)),
+    };
+  }
+
+  /** Undefined when there are too many, or when the `createId` came into use meanwhile. */
+  async function insert(
+    client: PoolClient,
+    wish: ReminderWish,
+    { createId, besideOtherText }: { createId?: string; besideOtherText: boolean },
+  ): Promise<Reminder | ReminderRefusal | undefined> {
+    const at = now();
+    const rule = ruleOf(wish, TIME_ZONE);
+    const next = nextTime(rule, { now: at, dueAt: null });
+    if ('refused' in next) return next;
+    await lockCount(client);
+    if (await isFull(client)) return undefined;
+    return readOne(
+      client,
+      `insert into reminders
+         (words, day, time_of_day, time_zone, repeat, week_days, next_due_at, made_at, create_id,
+          made_beside_other_text)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       on conflict (create_id) do nothing
+       returning ${COLUMNS}`,
+      [
+        storedWords(wish.words),
+        rule.day,
+        rule.timeOfDay,
+        rule.timeZone,
+        rule.repeat,
+        rule.weekDays,
+        next.time,
+        at,
+        createId,
+        besideOtherText,
+      ],
+    );
+  }
+
+  /** Writes a wish that is not wrong into a row. Both the count and the row are locked. */
+  async function rewrite(
+    client: PoolClient,
+    kept: Reminder,
+    wish: ReminderWish,
+  ): Promise<Reminder | ReminderRefusal> {
+    const words = storedWords(wish.words);
+    const rule = ruleOf(wish, kept.timeZone);
+    if (kept.endedAt === null && isSameRule(kept, rule)) {
+      // What came due while the owner wrote stays due and is still sent.
+      return changeLocked(client, NEW_WORDS, [kept.id, words]);
+    }
+
+    const next = nextTime(rule, { now: now(), dueAt: kept.dueAt });
+    if ('refused' in next) return next;
+    if (kept.endedAt !== null && (await isFull(client))) return TOO_MANY;
+    return changeLocked(
+      client,
+      `${NEW_WORDS}, day = $3, time_of_day = $4, repeat = $5, week_days = $6, next_due_at = $7,
+         paused_at = case when $5 = 'none' then null else paused_at end,
+         ended_at = null, is_due = false, is_late = false, done_at = null, notify_at = null,
+         send_started_at = null, send_result = null`,
+      [kept.id, words, rule.day, rule.timeOfDay, rule.repeat, rule.weekDays, next.time],
+    );
+  }
+
+  /** Runs an act of the agent, which is told whether the chat holds text that is not the owner's. */
+  async function inReply<Outcome>(
+    origin: Origin,
+    act: (client: PoolClient, isChatMarked: boolean) => Promise<Outcome>,
+  ): Promise<Outcome | ReminderRefusal> {
+    return inTransaction(pool, async (client) => {
+      // The lock keeps the reply running, so no clear takes the mark off the chat before the act.
+      if (!(await lockSourcesAndReply(client, [], origin))) return REPLY_ENDED;
+      return act(client, await holdsOtherText(client, origin.chatId));
+    });
+  }
+
   return {
-    async list() {
-      const at = now();
-      const { rows } = await pool.query<StoredReminder>(
-        `select ${COLUMNS} from reminders
-         order by ended_at desc nulls first,
-           case when is_due and notify_at <= $1 then due_at end desc nulls last,
-           case when is_due then notify_at when paused_at is null then next_due_at end,
-           id
-         limit ${LISTED_LIMIT}`,
-        [at],
-      );
-      return {
-        nowWords: timeInWords(at, TIME_ZONE),
-        reminders: rows.map((row) => withState(row, at)),
-      };
-    },
+    list: () => readList(pool),
 
     async make({ createId, ...wish }) {
       const wrong = whyWrong(wish);
@@ -166,33 +287,10 @@ export function createReminders({ pool, now }: { pool: Pool; now: () => Date }):
       const known = await findMadeWith(createId);
       if (known) return { reminder: known, isNew: false };
 
-      const at = now();
-      const rule = ruleOf(wish, TIME_ZONE);
-      const next = nextTime(rule, { now: at, dueAt: null });
-      if ('refused' in next) return next;
-      const made = await inTransaction(pool, async (client) => {
-        await lockCount(client);
-        if (await isFull(client)) return undefined;
-        return readOne(
-          client,
-          `insert into reminders
-             (words, day, time_of_day, time_zone, repeat, week_days, next_due_at, made_at, create_id)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-           on conflict (create_id) do nothing
-           returning ${COLUMNS}`,
-          [
-            storedWords(wish.words),
-            rule.day,
-            rule.timeOfDay,
-            rule.timeZone,
-            rule.repeat,
-            rule.weekDays,
-            next.time,
-            at,
-            createId,
-          ],
-        );
-      });
+      const made = await inTransaction(pool, (client) =>
+        insert(client, wish, { createId, besideOtherText: false }),
+      );
+      if (made && 'refused' in made) return made;
       if (made) return { reminder: made, isNew: true };
       const madeMeanwhile = await findMadeWith(createId);
       return madeMeanwhile ? { reminder: madeMeanwhile, isNew: false } : TOO_MANY;
@@ -205,32 +303,14 @@ export function createReminders({ pool, now }: { pool: Pool; now: () => Date }):
         await lockCount(client);
         const kept = await lock(client, id);
         if (!kept) return UNKNOWN;
-        const words = storedWords(wish.words);
-        const rule = ruleOf(wish, kept.timeZone);
-        if (kept.endedAt === null && isSameRule(kept, rule)) {
-          // What came due while the owner wrote stays due and is still sent.
-          return changeLocked(client, NEW_WORDS, [id, words]);
-        }
-
-        const next = nextTime(rule, { now: now(), dueAt: kept.dueAt });
-        if ('refused' in next) return next;
-        if (kept.endedAt !== null && (await isFull(client))) return TOO_MANY;
-        return changeLocked(
-          client,
-          `${NEW_WORDS}, day = $3, time_of_day = $4, repeat = $5, week_days = $6, next_due_at = $7,
-             paused_at = case when $5 = 'none' then null else paused_at end,
-             ended_at = null, is_due = false, is_late = false, done_at = null, notify_at = null,
-             send_started_at = null, send_result = null`,
-          [id, words, rule.day, rule.timeOfDay, rule.repeat, rule.weekDays, next.time],
-        );
+        return rewrite(client, kept, wish);
       });
     },
 
     async delete(id) {
       const deleted = await readOne(
         pool,
-        `update reminders set ended_at = $2, is_due = false, notify_at = null
-         where id = $1 and ended_at is null returning ${COLUMNS}`,
+        `update reminders set ${END} where id = $1 and ended_at is null returning ${COLUMNS}`,
         [id, now()],
       );
       // One that had ended keeps the time of its end, so it goes when the page said.
@@ -299,6 +379,71 @@ export function createReminders({ pool, now }: { pool: Pool; now: () => Date }):
         return changeLocked(client, 'paused_at = null, next_due_at = $2', [id, next.time]);
       });
     },
+
+    listFor(origin) {
+      return inReply(origin, async (client, isChatMarked) => {
+        const { nowWords, reminders } = await readList(client);
+        const views = reminders
+          .map((reminder) => toolView(reminder, isChatMarked))
+          .filter((view) => view !== null);
+        const given = views.slice(0, TOOL_LISTED_LIMIT);
+        return { nowWords, reminders: given, leftOut: views.length - given.length };
+      });
+    },
+
+    async makeFor(origin, wish) {
+      const wrong = whyWrong(wish);
+      if (wrong !== undefined) return wrongField(wrong);
+      return inReply(origin, async (client, isChatMarked) => {
+        const made = await insert(client, wish, { besideOtherText: isChatMarked });
+        if (made === undefined) return TOO_MANY_FOR_TOOL;
+        if ('refused' in made) return made;
+        return { reminder: viewOfNotEnded(made, isChatMarked), besideOtherText: isChatMarked };
+      });
+    },
+
+    changeFor(origin, id, change) {
+      return inReply(origin, async (client, isChatMarked) => {
+        if (isChatMarked) return BESIDE_OTHER_TEXT;
+        await lockCount(client);
+        const kept = await lock(client, id);
+        if (!kept) return UNKNOWN;
+        if (kept.endedAt !== null) return HAS_ENDED;
+        const wish = withKept(kept, change);
+        const wrong = whyWrong(wish);
+        if (wrong !== undefined) return wrongField(wrong);
+        const changed = await rewrite(client, kept, wish);
+        if ('refused' in changed) return changed;
+        return {
+          reminder: viewOfNotEnded(changed, isChatMarked),
+          before: viewOfNotEnded(kept, isChatMarked),
+        };
+      });
+    },
+
+    deleteFor(origin, id) {
+      return inReply(origin, async (client, isChatMarked) => {
+        if (isChatMarked) return BESIDE_OTHER_TEXT;
+        const kept = await lock(client, id);
+        if (!kept) return UNKNOWN;
+        if (kept.endedAt !== null) return HAS_ENDED;
+        await changeLocked(client, END, [id, now()]);
+        return viewOfNotEnded(kept, isChatMarked);
+      });
+    },
+  };
+}
+
+/** What the change does not name stays. Weekdays go with a week alone. */
+function withKept(kept: Reminder, change: ReminderChange): ReminderWish {
+  const repeat = change.repeat ?? kept.repeat;
+  const keptWeekDays = repeat === 'week' ? kept.weekDays : null;
+  return {
+    words: change.words ?? kept.words,
+    day: change.day ?? kept.day,
+    timeOfDay: change.timeOfDay ?? kept.timeOfDay,
+    repeat,
+    weekDays: change.weekDays ?? keptWeekDays ?? undefined,
   };
 }
 
@@ -321,7 +466,17 @@ export function toolView(reminder: Reminder, isChatMarked: boolean) {
     time: time && timeInWords(time, reminder.timeZone),
     repeat: repeatInWords(reminder),
     state: reminder.state,
+    // Beside the state, which is `due` also for one that is due and paused.
+    isPaused: reminder.pausedAt !== null,
   };
+}
+
+export type ToolView = NonNullable<ReturnType<typeof toolView>>;
+
+function viewOfNotEnded(reminder: Reminder, isChatMarked: boolean): ToolView {
+  const view = toolView(reminder, isChatMarked);
+  if (view === null) throw new Error('This reminder has ended');
+  return view;
 }
 
 function withState(reminder: StoredReminder, now: Date): Reminder {
