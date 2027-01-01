@@ -234,6 +234,39 @@ databaseTest('last day at its edges', async () => {
   }
 });
 
+databaseTest('a loop has a run by its last day', async () => {
+  const late = wrongField('It would not run before its last day is over.');
+  const dailyAt = (timeOfDay: string): LoopWhen => ({ ...daily, timeOfDay });
+  const weekly: LoopWhen = { ...daily, repeat: 'week', weekDays: [4] };
+  const wish = { ...diskSpace, lastDay: '2027-01-01' };
+  expect(await loops.make({ ...wish, when: daily })).toEqual(late);
+  expect(await loops.make({ ...wish, when: weekly, lastDay: '2027-01-06' })).toEqual(late);
+  await make({ ...wish, when: weekly, lastDay: '2027-01-07' });
+  await make({ ...wish, when: { kind: 'self' } });
+  const kept = await make({ ...wish, when: dailyAt('10:21') });
+
+  // A new when, or an earlier last day under the when it has.
+  const edit = { ...wish, version: kept.version, when: dailyAt('10:20') };
+  expect(await loops.change(kept.id, edit)).toEqual(late);
+  const coming = await make({ ...wish, when: daily, lastDay: '2027-01-02' });
+  const shorter = { ...wish, version: coming.version, when: daily };
+  expect(await loops.change(coming.id, shorter)).toEqual(late);
+
+  // After its last run it can still get another name.
+  await pool.query('update loops set next_run_at = $2 where id = $1', [
+    kept.id,
+    kolkata('2027-01-02T10:21'),
+  ]);
+  const renamed = { ...wish, version: kept.version, when: dailyAt('10:21'), name: 'Free memory' };
+  expect(await loops.change(kept.id, renamed)).toMatchObject({ name: 'Free memory' });
+
+  await loops.delete(kept.id);
+  expect(await loops.setAgain(kept.id, { ...wish, when: dailyAt('10:20') })).toEqual(late);
+  expect(await loops.setAgain(kept.id, { ...wish, when: dailyAt('10:21') })).toMatchObject({
+    deletedAt: null,
+  });
+});
+
 databaseTest('a wrong field is refused at a make, an edit and a set again', async () => {
   const kept = await make();
   const deleted = await make();

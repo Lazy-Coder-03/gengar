@@ -77,6 +77,10 @@ const COLUMNS = `id, name, task, when_kind as "whenKind", interval_minutes as "i
   deleted_at as "deletedAt", version, made_beside_other_text as "madeBesideOtherText"`;
 
 const UNKNOWN: LoopRefusal = { refused: 'unknown_loop', sentence: 'This loop does not exist.' };
+const NEVER_RUNS: LoopRefusal = {
+  refused: 'wrong_field',
+  sentence: 'It would not run before its last day is over.',
+};
 const TOO_MANY = notPossible(`There are ${LOOPS_LIMIT} loops already. Delete one first.`);
 const HAS_ENDED = notPossible('This loop has ended or was deleted. Set it again first.');
 const CHANGED_MEANWHILE: LoopRefusal = {
@@ -142,22 +146,17 @@ export function createLoops({
 
         const wrong = await whyWrong(client, wish, TIME_ZONE);
         if (wrong) return wrong;
-        if (await isFull(client)) return TOO_MANY;
         const at = now();
+        const nextRunAt = firstRunAt(wish.when, at, TIME_ZONE);
+        if (isAfterLastDay(nextRunAt, wish.lastDay, TIME_ZONE)) return NEVER_RUNS;
+        if (await isFull(client)) return TOO_MANY;
         const made = await writeOne(
           client,
           `insert into loops
              (name, task, model, month_limit_usd, last_day, when_kind, interval_minutes,
               time_of_day, repeat, week_days, month_day, next_run_at, time_zone, made_at, create_id)
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-          [
-            ...fieldValues(wish),
-            ...whenValues(wish.when),
-            firstRunAt(wish.when, at, TIME_ZONE),
-            TIME_ZONE,
-            at,
-            createId,
-          ],
+          [...fieldValues(wish), ...whenValues(wish.when), nextRunAt, TIME_ZONE, at, createId],
         );
         return { loop: made, isNew: true };
       });
@@ -169,9 +168,13 @@ export function createLoops({
         if (kept.version !== version) return CHANGED_MEANWHILE;
         const wrong = await whyWrong(client, wish, kept.timeZone);
         if (wrong) return wrong;
-        const nextRunAt = isSameWhen(kept.when, wish.when)
-          ? kept.nextRunAt
-          : firstRunAt(wish.when, now(), kept.timeZone);
+        const keepsWhen = isSameWhen(kept.when, wish.when);
+        const nextRunAt = keepsWhen ? kept.nextRunAt : firstRunAt(wish.when, now(), kept.timeZone);
+        // After its last run, a loop can still be changed in all but these two.
+        const isAsBefore = keepsWhen && kept.lastDay === wish.lastDay;
+        if (!isAsBefore && isAfterLastDay(nextRunAt, wish.lastDay, kept.timeZone)) {
+          return NEVER_RUNS;
+        }
         return rewrite(client, id, wish, nextRunAt);
       });
     },
@@ -226,8 +229,10 @@ export function createLoops({
         }
         const wrong = await whyWrong(client, wish, kept.timeZone);
         if (wrong) return wrong;
+        const nextRunAt = firstRunAt(wish.when, at, kept.timeZone);
+        if (isAfterLastDay(nextRunAt, wish.lastDay, kept.timeZone)) return NEVER_RUNS;
         if (await isFull(client)) return TOO_MANY;
-        return rewrite(client, id, wish, firstRunAt(wish.when, at, kept.timeZone));
+        return rewrite(client, id, wish, nextRunAt);
       });
     },
   };
@@ -328,6 +333,10 @@ function whyWrongLastDay(lastDay: string, now: Date, timeZone: string): string |
   const daysAhead = (new Date(`${lastDay}T00:00:00Z`).getTime() - today) / DAY_MILLISECONDS;
   if (daysAhead < 0) return 'The last day has passed.';
   return daysAhead > LONGEST_WAY_IN_DAYS ? 'The last day is more than a year ahead.' : undefined;
+}
+
+function isAfterLastDay(time: Date, lastDay: string, timeZone: string): boolean {
+  return clockAt(time, timeZone).toISOString().slice(0, 10) > lastDay;
 }
 
 /** Never more than the credit, which the loops share with the chats. */
