@@ -23,8 +23,6 @@ export type LoopMoney = {
    * also stores the budget, or two runs get the same money.
    */
   reserveFor(client: PoolClient, loopId: string): Promise<Reserve>;
-  /** Only once the cost of the reply is stored, or for a moment neither of them counts. */
-  release(client: PoolClient, runId: string): Promise<void>;
   /** In whole dollars. It holds at once, also under what is used already. */
   setAllLimit(usd: number): Promise<{ limitUsd: number } | LoopRefusal>;
 };
@@ -113,10 +111,6 @@ export function createLoopMoney({
       if (budgetUsd >= LEAST_BUDGET_USD) return { budgetUsd };
       const { stoppedBy } = rows[0];
       return stoppedBy === null ? { busy: true } : { stoppedBy, goesOnAt: cycleEnd };
-    },
-
-    async release(client, runId) {
-      await client.query('update loop_runs set reserved_usd = null where id = $1', [runId]);
     },
 
     async setAllLimit(usd) {

@@ -56,7 +56,8 @@ export type Loops = {
   setAgain(id: string, wish: LoopWish): Promise<Loop | LoopRefusal>;
 };
 
-type StoredLoop = Omit<Loop, 'when'> & {
+/** The columns of a loop that hold its `when`, as `WHEN_COLUMNS` reads them. */
+export type StoredWhen = {
   whenKind: LoopWhen['kind'];
   intervalMinutes: number | null;
   timeOfDay: string | null;
@@ -65,9 +66,14 @@ type StoredLoop = Omit<Loop, 'when'> & {
   monthDay: number | null;
 };
 
-const COLUMNS = `id, name, task, when_kind as "whenKind", interval_minutes as "intervalMinutes",
+type StoredLoop = Omit<Loop, 'when'> & StoredWhen;
+
+export const WHEN_COLUMNS = `when_kind as "whenKind", interval_minutes as "intervalMinutes",
   to_char(time_of_day, 'HH24:MI') as "timeOfDay", repeat, week_days as "weekDays",
-  month_day as "monthDay", time_zone as "timeZone", model, month_limit_usd as "monthLimitUsd",
+  month_day as "monthDay"`;
+
+const COLUMNS = `id, name, task, ${WHEN_COLUMNS},
+  time_zone as "timeZone", model, month_limit_usd as "monthLimitUsd",
   to_char(last_day, 'YYYY-MM-DD') as "lastDay", next_run_at as "nextRunAt",
   paused_at as "pausedAt", pause_reason as "pauseReason", ended_at as "endedAt",
   deleted_at as "deletedAt", version, made_beside_other_text as "madeBesideOtherText"`;
@@ -290,15 +296,20 @@ function isSameWhen(one: LoopWhen, other: LoopWhen): boolean {
 
 function loopOf(stored: StoredLoop): Loop {
   const { whenKind, intervalMinutes, timeOfDay, repeat, weekDays, monthDay, ...loop } = stored;
-  if (whenKind === 'self') return { ...loop, when: { kind: 'self' } };
+  return { ...loop, when: whenOf(stored) };
+}
+
+export function whenOf(stored: StoredWhen): LoopWhen {
+  const { whenKind, intervalMinutes, timeOfDay, repeat, weekDays, monthDay } = stored;
+  if (whenKind === 'self') return { kind: 'self' };
   if (whenKind === 'interval' && intervalMinutes !== null) {
-    return { ...loop, when: { kind: 'interval', minutes: intervalMinutes } };
+    return { kind: 'interval', minutes: intervalMinutes };
   }
   if (timeOfDay === null || repeat === null) throw new Error('A stored loop has no when');
   const when: SetTimes = { kind: 'times', timeOfDay, repeat };
   if (weekDays !== null) when.weekDays = weekDays;
   if (monthDay !== null) when.monthDay = monthDay;
-  return { ...loop, when };
+  return when;
 }
 
 function hasEnded(loop: Loop): boolean {
