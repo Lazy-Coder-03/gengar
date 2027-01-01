@@ -150,6 +150,12 @@ export type ContextUse = {
   parts: { name: string; tokens: number }[];
 };
 
+/**
+ * The error of a run of a loop that spent its budget. It is stored with the reply, and it alone tells
+ * such an end from a failure later on.
+ */
+export const RUN_LIMIT_REACHED = 'This run reached its limit';
+
 /** `error` is set exactly when `status` is `failed`. */
 export type ModelEnd = {
   status: 'done' | 'stopped' | 'failed';
@@ -991,7 +997,7 @@ function endFromResult(
   const totals = totalsFrom(result);
   if (stopped) return withKnownTotals({ status: 'stopped', sessionId }, totals);
   if (result.subtype === 'error_max_budget_usd') {
-    const error = 'This run reached its limit';
+    const error = RUN_LIMIT_REACHED;
     return withKnownTotals({ status: 'failed', error, cutAt: 'budget', sessionId }, totals);
   }
   if (modelError !== undefined) {

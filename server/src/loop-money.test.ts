@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { inTransaction } from './database.ts';
 import { createLoopMoney, type LoopMoney, lockMoney } from './loop-money.ts';
@@ -112,6 +112,9 @@ const addExplanation = (chatId: string, costUsd: number, finishedAt = NOW) =>
 const spend = async (loopId: string, costUsd: number) =>
   addReply(await addEndedRun(loopId), costUsd);
 
+const clearReserve = (client: Pool | PoolClient, runId: string) =>
+  client.query('update loop_runs set reserved_usd = null where id = $1', [runId]);
+
 const reserveFor = (loopId: string) =>
   inTransaction(pool, async (client) => {
     await lockMoney(client);
@@ -167,26 +170,10 @@ databaseTest('the reserve', async () => {
 
   const runId = await addReserve(await addLoop(), 0.2);
   expect(await reserveFor(loopId)).toEqual({ budgetUsd: 0.3 });
-  await inTransaction(pool, async (client) => {
-    await lockMoney(client);
-    await money.release(client, runId);
-  });
+  await clearReserve(pool, runId);
   expect(await reserveFor(loopId)).toEqual({ budgetUsd: 0.5 });
 
   await expect(reserveFor('999')).rejects.toThrow('Loop 999 does not exist');
-});
-
-databaseTest('a release leaves the reserves of other runs', async () => {
-  const runId = await addReserve(await addLoop(), 1);
-  const otherRunId = await addReserve(await addLoop(), 2);
-  await inTransaction(pool, (client) => money.release(client, runId));
-  const { rows } = await pool.query(
-    'select id, reserved_usd::float as "reservedUsd" from loop_runs order by id',
-  );
-  expect(rows).toEqual([
-    { id: runId, reservedUsd: null },
-    { id: otherRunId, reservedUsd: 2 },
-  ]);
 });
 
 databaseTest('the last cent of its own limit', async () => {
@@ -327,7 +314,7 @@ databaseTest('held only by a reserve: the limit for all', async () => {
   expect(await reserveFor(loopId)).toEqual({ busy: true });
 
   // The same sum, spent.
-  await inTransaction(pool, (client) => money.release(client, runId));
+  await clearReserve(pool, runId);
   await spend(otherLoopId, 30);
   expect(await reserveFor(loopId)).toEqual(stoppedBy('all'));
 });
@@ -339,7 +326,7 @@ databaseTest('held only by a reserve: the credit', async () => {
   const runId = await addReserve(otherLoopId, 30);
   expect(await reserveFor(loopId)).toEqual({ busy: true });
 
-  await inTransaction(pool, (client) => money.release(client, runId));
+  await clearReserve(pool, runId);
   await spend(otherLoopId, 30);
   expect(await reserveFor(loopId)).toEqual(stoppedBy('credit'));
 });
@@ -427,14 +414,14 @@ databaseTest('a removal and the acts on its loop at once, 100 rounds', MANY_ROUN
   for (let round = 0; round < 100; round += 1) {
     const chatId = await addEndedRun(loopId);
     await addReply(chatId, 0.01);
-    const release = inTransaction(pool, async (client) => {
+    const act = inTransaction(pool, async (client) => {
       await lockMoney(client);
       await client.query('select id from loops where id = $1 for update', [loopId]);
       await money.reserveFor(client, loopId);
       const { rows } = await client.query('select id from loop_runs where chat_id = $1', [chatId]);
-      if (rows[0]) await money.release(client, rows[0].id);
+      if (rows[0]) await clearReserve(client, rows[0].id);
     });
-    await Promise.all([release, store.deleteChat(chatId)]);
+    await Promise.all([act, store.deleteChat(chatId)]);
   }
   expect(await money.monthOfAll()).toBe(1);
 });
@@ -464,7 +451,7 @@ databaseTest('a removal waits for no row of a loop but that of the run', async (
     await expect.poll(async () => (await pool.query(blocked, [rows[0].pid])).rowCount).toBe(1);
     // The removal holds the chat and its messages by now, and the act must need neither.
     await money.reserveFor(client, loopId);
-    await money.release(client, rows[0].id);
+    await clearReserve(client, rows[0].id);
   });
   await secondRemoval;
   expect((await pool.query('select from loop_runs')).rowCount).toBe(0);
