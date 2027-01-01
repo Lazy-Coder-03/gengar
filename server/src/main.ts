@@ -21,6 +21,10 @@ import { createCredit } from './credit.ts';
 import { createDatabasePool } from './database.ts';
 import { createExplanations } from './explanations.ts';
 import { loginSettingsFrom } from './login-settings.ts';
+import { createLoopMoney } from './loop-money.ts';
+import { LOOP_RUN_INSTRUCTIONS, LOOP_RUN_TOOL_NAMES } from './loop-run-instructions.ts';
+import { createLoopRuns } from './loop-runs.ts';
+import { createLoopSchedule } from './loop-schedule.ts';
 import { createMeetingLists } from './meeting-lists.ts';
 import { createMeetingSaving } from './meeting-saving.ts';
 import { createMeetings } from './meetings.ts';
@@ -31,6 +35,7 @@ import { applyMigrations } from './migrate.ts';
 import {
   createAgentModel,
   createScriptedModel,
+  type LoopRunSettings,
   type Model,
   SCRIPTED_PIECES_WITH_STEPS,
   SCRIPTED_USAGE,
@@ -86,8 +91,8 @@ async function createAgent(
   }: { memory: MemoryParts; reminders: Reminders; pushDevices: PushDevices },
 ): Promise<Agent> {
   const { configDirectory, path, home, apiKey, code, commands } = settings;
-  // Imported here, in `codeToolsFrom`, `reminderToolsFrom` and `loadAgentTools`, so development mode
-  // never loads the Agent SDK.
+  // Imported here, in `codeToolsFrom`, `reminderToolsFrom`, `loopRunToolsFrom` and `loadAgentTools`,
+  // so development mode never loads the Agent SDK.
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   const { ABOUT_TOOL_NAMES, createAboutTools, readRelease } = await import('./about-tools.ts');
   const release = readRelease(join(import.meta.dirname, '../..'));
@@ -111,6 +116,7 @@ async function createAgent(
       },
       memory: await memory.loadAgentTools(),
       reminders: await reminderToolsFrom(reminders, pushDevices),
+      loopRuns: await loopRunToolsFrom(memory),
     }),
     configDirectory,
     whyAgentCannotSend: () => whyAgentCannotSend({ apiKey, configDirectory }),
@@ -135,6 +141,19 @@ async function reminderToolsFrom(reminders: Reminders, devices: PushDevices) {
       createReminderTools({ reminders, devices, origin, now: () => new Date() }),
     toolNames: REMINDER_TOOL_NAMES,
     instructions: REMINDER_INSTRUCTIONS,
+  };
+}
+
+async function loopRunToolsFrom({ search, notes }: MemoryParts): Promise<LoopRunSettings> {
+  const { createLoopRunTools } = await import('./loop-run-tools.ts');
+  const { createMemorySearchServer, SEARCH_TOOL_NAMES } = await import('./memory-tools.ts');
+  return {
+    finish: { server: createLoopRunTools, toolNames: LOOP_RUN_TOOL_NAMES },
+    memory: {
+      server: (origin: Origin) => createMemorySearchServer({ search, notes, origin }),
+      toolNames: SEARCH_TOOL_NAMES,
+    },
+    instructions: LOOP_RUN_INSTRUCTIONS,
   };
 }
 
@@ -181,8 +200,18 @@ const agent: Agent =
 const store = createStore(pool);
 const meetings = createMeetings({ pool });
 const app = buildApp(login);
-const credit = createCredit(store, creditSettingsFrom(process.env));
+const creditSettings = creditSettingsFrom(process.env);
+const credit = createCredit(store, creditSettings);
 const titles = createTitles({ store, ...agent, credit });
+const loopRuns = createLoopRuns({
+  pool,
+  money: createLoopMoney({ pool, credit: creditSettings, now: () => new Date() }),
+  store,
+  credit: creditSettings,
+  // Read at the call, since the replies are made with the runs.
+  stopReply: (replyId) => replies.stop(replyId),
+  now: () => new Date(),
+});
 const replies = createReplies({
   store,
   model: agent.model,
@@ -190,6 +219,7 @@ const replies = createReplies({
     createCommandGate({ store, chatId, replyId, now: () => new Date() }),
   memoryNotes: memory.notes,
   meetings,
+  loopRuns,
   onReplyDone: titles.add,
 });
 const explanations = createExplanations({ store, ...agent, credit });
@@ -210,6 +240,7 @@ addChatRoutes(app, {
   meetingSaving: createMeetingSaving({ pool, fillMissingVectors: memory.fillMissingVectors }),
   reminders,
   pushDevices,
+  loopRuns,
   isDevelopmentMode: agentSettings === undefined,
   wakeMeaningModel: memory.wakeMeaningModel,
   lastBackupPath,
@@ -235,15 +266,26 @@ const reminderSchedule = createReminderSchedule({
   }),
   publicAddress: origin,
 });
+const loopSchedule = createLoopSchedule({
+  pool,
+  loopRuns,
+  replies,
+  // Without a key, or beside another login, a run fails before the model is called.
+  startReply: (message) => replies.start({ ...message, refusal: agent.whyAgentCannotSend() }),
+  sessionFiles,
+  now: () => new Date(),
+});
 // No reply survives a restart, so one still marked running was cut off.
 await store.markRunningRepliesInterrupted();
+// After it, since a run ends by how its reply ended.
+await loopRuns.markCutOff();
 // No agent of an earlier run is left either, so none writes a deleted chat's file again.
 await sessionFiles.removeLeft({ isAgentGone: true });
 
 app.addHook('onClose', async () => {
   // By now every reply has ended, so no chat is added any more.
   await titles.stopAll();
-  await reminderSchedule.stop();
+  await Promise.all([reminderSchedule.stop(), loopSchedule.stop()]);
   await pool.end();
 });
 
@@ -256,6 +298,7 @@ const address = await app.listen({ host: '127.0.0.1', port });
 console.log(`Listening on ${address}`);
 
 reminderSchedule.start();
+loopSchedule.start();
 
 // After the start, because many memories take the model minutes. No page waits for them.
 memory.fillMissingVectors();
