@@ -18,6 +18,7 @@ const COMING = {
   snoozedUntilWords: null,
   snoozeLengths: [],
   goneOnWords: null,
+  madeBesideOtherText: false,
 };
 const LONG_REFUSAL =
   'Not saved: the words hold a hidden character that turns the direction of text. Leave it out.';

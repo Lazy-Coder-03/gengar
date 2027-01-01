@@ -34,6 +34,7 @@ const COMING = {
   snoozedUntilWords: null,
   snoozeLengths: [],
   goneOnWords: null,
+  madeBesideOtherText: false,
 };
 
 type Browser = {

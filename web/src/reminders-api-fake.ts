@@ -21,6 +21,7 @@ export function reminder(id: string, changes: Partial<Reminder> = {}): Reminder 
     snoozedUntilWords: null,
     snoozeLengths: [],
     goneOnWords: null,
+    madeBesideOtherText: false,
     ...changes,
   };
 }

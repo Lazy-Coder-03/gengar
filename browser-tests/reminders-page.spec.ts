@@ -17,6 +17,7 @@ const COMING = {
   snoozedUntilWords: null,
   snoozeLengths: [],
   goneOnWords: null,
+  madeBesideOtherText: false,
 };
 const REMINDERS = [
   {
