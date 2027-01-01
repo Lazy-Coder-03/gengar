@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { errorKind } from './replies.ts';
 import type { Store } from './store.ts';
 
-const SESSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const SESSION_ID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 
 export type SessionFiles = {
   /**
@@ -25,13 +25,12 @@ export function createSessionFiles({
   return {
     async removeLeft({ isAgentGone } = { isAgentGone: false }) {
       try {
-        for (const sessionId of await store.listLeftSessions()) {
-          // What is named after the id is removed with all it holds.
-          if (configDirectory !== undefined && SESSION_ID.test(sessionId)) {
-            await removeNamedAfter(sessionId, configDirectory);
-          }
-          if (isAgentGone) await store.forgetSession(sessionId);
+        const left = await store.listLeftSessions();
+        if (configDirectory !== undefined && left.length > 0) {
+          await removeNamedAfter(new Set(left), configDirectory);
         }
+        if (!isAgentGone) return;
+        for (const sessionId of left) await store.forgetSession(sessionId);
       } catch (error) {
         console.error(
           `The session files of a deleted chat are not removed yet (${errorKind(error)})`,
@@ -41,15 +40,21 @@ export function createSessionFiles({
   };
 }
 
-/** The agent names a session's transcript and folders after its id, in several places. */
-async function removeNamedAfter(sessionId: string, directory: string): Promise<void> {
+/**
+ * The agent names a session's transcript and folders after its id, in several places. They are looked
+ * for in one walk, as a loop that is removed can leave thousands of sessions.
+ */
+async function removeNamedAfter(sessionIds: Set<string>, directory: string): Promise<void> {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    if (entry.name.includes(sessionId)) {
+    // Only a whole id counts, so a stored one that is none removes nothing.
+    const ids = entry.name.match(SESSION_ID) ?? [];
+    if (ids.some((id) => sessionIds.has(id))) {
+      // What is named after the id is removed with all it holds.
       await rm(path, { recursive: true, force: true });
       // A link counts as no folder, so nothing outside is reached.
     } else if (entry.isDirectory()) {
-      await removeNamedAfter(sessionId, path);
+      await removeNamedAfter(sessionIds, path);
     }
   }
 }

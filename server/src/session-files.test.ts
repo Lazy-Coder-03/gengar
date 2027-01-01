@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createSessionFiles } from './session-files.ts';
+
+vi.mock('node:fs/promises', { spy: true });
 
 let root: string;
 let configDirectory: string;
@@ -69,6 +71,22 @@ test('looks for the files of a session again until no agent can be left', async 
   }
   await files.removeLeft({ isAgentGone: true });
   expect(store.left.size).toBe(0);
+});
+
+test('reads each folder once for any number of sessions', async () => {
+  const gone = Array.from({ length: 20 }, () => randomUUID());
+  const project = join(configDirectory, 'projects/-work');
+  for (const id of gone) await writeFile(join(project, `${id}.jsonl`), 'words');
+  const reads = vi.mocked(readdir);
+  reads.mockClear();
+
+  await createSessionFiles({ store: storeWith(...gone), configDirectory }).removeLeft();
+  expect(reads.mock.calls.map(([path]) => path)).toEqual([
+    configDirectory,
+    join(configDirectory, 'projects'),
+    project,
+  ]);
+  expect(await readdir(project)).toEqual([]);
 });
 
 test('follows no link out of the folder', async () => {
