@@ -14,6 +14,8 @@ export type StandInPushAnswer =
       headers?: Record<string, string>;
       /** How long the body is. `Infinity` for one that never ends. */
       bodyBytes?: number;
+      /** The answer comes once this has resolved. */
+      after?: Promise<void>;
     }
   | 'no answer'
   | 'broken connection';
@@ -54,7 +56,9 @@ export async function createStandInPushService(): Promise<StandInPushService> {
       answeredBytes: () => socket.bytesWritten,
       isConnectionClosed: () => socket.destroyed,
     });
-    send(response, script.shift() ?? TAKEN);
+    const answer = script.shift() ?? TAKEN;
+    if (typeof answer === 'object') await answer.after;
+    send(response, answer);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

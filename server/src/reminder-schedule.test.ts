@@ -1168,6 +1168,31 @@ databaseTest('stop during a try: the wait ends, and what is known is written', a
   expect(await readRow(sentId)).toMatchObject({ send_result: 'sent' });
 });
 
+databaseTest.each([
+  [201, 'sent'],
+  [503, 'not_delivered'],
+])(
+  'stop during a try: an answer of %i just after the stop is waited for',
+  async (status, result) => {
+    await turnOn('phone');
+    const id = await make(once);
+    clock = NINE;
+    const { waits } = holdTimers();
+    const { promise: after, resolve: answer } = Promise.withResolvers<void>();
+    service.answerNext({ status, after });
+    const schedule = scheduleOn(pool);
+    schedule.start();
+    await until(() => service.requests.length === 1);
+    const stopped = schedule.stop();
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(service.requests[0]?.isConnectionClosed()).toBe(false);
+    answer();
+    await stopped;
+    expect(await readRow(id)).toMatchObject({ send_result: result });
+    expect(waits()).toEqual([]);
+  },
+);
+
 databaseTest('stop during a try: a request without an answer is given up', async () => {
   await turnOn('phone', 'laptop');
   const id = await make(once);
@@ -1177,10 +1202,50 @@ databaseTest('stop during a try: a request without an answer is given up', async
   const schedule = scheduleOn(pool);
   schedule.start();
   await until(() => service.requests.length === 2 && logged.mock.calls.length === 1);
-  await schedule.stop();
+  const stopped = schedule.stop();
+  await vi.advanceTimersByTimeAsync(4_000);
+  await stopped;
   // The one that did not take it is not tried again either.
   expect(waits()).toEqual([]);
   expect(service.requests).toHaveLength(2);
+  expect(await readRow(id)).toMatchObject({ send_result: 'not_delivered' });
+});
+
+databaseTest('stop during a try: none follows when it comes as the devices are read', async () => {
+  await turnOn('phone');
+  const id = await make(once);
+  clock = NINE;
+  const { waits, endWait, nearlyPass } = holdTimers();
+  service.answerNext({ status: 503 });
+  const pushDevices = createPushDevices({ pool, mode: pushMode(), now: () => clock });
+  let stopped: Promise<void> | undefined;
+  let readCount = 0;
+  const schedule = createReminderSchedule({
+    pool,
+    now: () => clock,
+    devices: {
+      ...pushDevices,
+      listOn() {
+        readCount += 1;
+        if (readCount === 2) stopped = schedule.stop();
+        return pushDevices.listOn();
+      },
+    },
+    sender: createPushSender({
+      key,
+      publicAddress: ADDRESS,
+      mode: pushMode(),
+      now: () => clock,
+    }),
+    publicAddress: ADDRESS,
+  });
+  schedule.start();
+  await nearlyPass(1);
+  await endWait();
+  await until(() => stopped !== undefined);
+  await stopped;
+  expect(waits()).toHaveLength(1);
+  expect(service.requests).toHaveLength(1);
   expect(await readRow(id)).toMatchObject({ send_result: 'not_delivered' });
 });
 
