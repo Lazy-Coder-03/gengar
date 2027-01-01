@@ -331,8 +331,10 @@ export function createReplies({
     if (!isEndSaved) lostEnds.set(chatId, { replyId, end: modelEnd, costSoFarUsd, isContentSaved });
 
     const isWhole = isEndSaved && isContentSaved && modelEnd.status === 'done';
+    // A run is no word of the owner: no memory is made from it, and none gets stronger by it.
+    const countsForMemory = isWhole && !call.isCompaction && run === undefined;
     // While the reply still counts as running, so that a shutdown and a delete wait for it.
-    if (isWhole && !call.isCompaction) {
+    if (countsForMemory) {
       await askMemory(call, 'The memory was not told of the end of a reply', (notes, origin) =>
         notes.replyEnded(origin, now()),
       );
@@ -342,7 +344,7 @@ export function createReplies({
 
     running.delete(replyId);
     for (const listener of listeners) listener(isEndSaved ? undefined : { error: NOT_SAVED });
-    if (isWhole && !call.isCompaction && run === undefined) onReplyDone?.(chatId);
+    if (countsForMemory) onReplyDone?.(chatId);
     return isEndSaved;
   }
 
