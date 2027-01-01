@@ -134,8 +134,6 @@ export function usePush(
     return press(
       'device',
       async () => {
-        // The server can have it again from here on, also where its answer is lost.
-        if (wished === 'on') keepDropped(false);
         const problem = await work();
         if (problem !== undefined) return { problem };
         keepMark(wished === 'on' ? 'yes' : undefined);
@@ -155,7 +153,7 @@ export function usePush(
       // Within the press, since some browsers ask only there. The owner can leave it unanswered, so
       // until then nothing waits.
       if ((await Notification.requestPermission()) === 'granted') {
-        return pressDevice('on', () => turnOnPush(api));
+        return pressDevice('on', () => turnOnPush(api, () => keepDropped(false)));
       }
       const device = await deviceState();
       learn({ device });
