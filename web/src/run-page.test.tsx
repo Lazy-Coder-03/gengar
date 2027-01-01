@@ -296,6 +296,8 @@ test('loading', async () => {
   expect(document.activeElement).toBe(list());
   await wait(300);
   expect(document.querySelectorAll('.skeleton').length).toBeGreaterThan(0);
+  // Which chat it is comes with the run.
+  expect(readChat).not.toHaveBeenCalled();
 });
 
 test('failed, and tried again', async () => {
@@ -307,6 +309,19 @@ test('failed, and tried again', async () => {
   expect(screen.queryByRole('alert')).toBeNull();
   expect(list().textContent).toContain('The disk is 71 % full.');
   expect(document.activeElement).toBe(list());
+});
+
+test('Try again reads the name of the loop too, where it is missing', async () => {
+  loopsApi.readRun.mockResolvedValue(noConnection);
+  loopsApi.readLoop.mockResolvedValueOnce(noConnection).mockResolvedValueOnce(noConnection);
+  await openPage();
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('');
+  loopsApi.readRun.mockResolvedValue(ok(run()));
+  await press('Try again');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Free disk space 3');
+  const reads = loopsApi.readLoop.mock.calls.length;
+  await look();
+  expect(loopsApi.readLoop).toHaveBeenCalledTimes(reads);
 });
 
 test('failed for its messages alone, and tried again', async () => {
