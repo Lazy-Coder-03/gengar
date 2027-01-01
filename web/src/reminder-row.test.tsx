@@ -160,13 +160,24 @@ async function press(pressed: HTMLElement) {
 test('a row says that its words were set beside text that is not of the owner', async () => {
   const beside = { madeBesideOtherText: true };
   await open([{ ...electrician, ...beside }, { ...plants, ...beside }, tap]);
-  const sentence = 'Set beside text that is not yours. Check the words.';
+  const sentence =
+    'Set beside text that is not yours. Check the words. If they are right, press Edit and then Save changes.';
   expect(within(row('Call the electrician')).getByText(sentence)).toBeDefined();
   expect(within(row('Close the tap')).queryByText(sentence)).toBeNull();
   const line = within(row('Water the plants')).getByText(sentence);
   expect(opener('Water the plants').getAttribute('aria-describedby')?.split(' ')).toContain(
     line.id,
   );
+  // Under all its times.
+  const lines = [...row('Water the plants').querySelectorAll('.reminder-list-line')];
+  expect(lines.length).toBeGreaterThan(1);
+  expect(lines.at(-1)).toBe(line);
+});
+
+test('a row that has ended offers no Edit, so it names none', async () => {
+  await open([{ ...doneElectrician, madeBesideOtherText: true }]);
+  const sentence = 'Set beside text that is not yours. Check the words.';
+  expect(within(row('Call the electrician')).getByText(sentence)).toBeDefined();
 });
 
 test('a due row is open, and one other row beside it', async () => {

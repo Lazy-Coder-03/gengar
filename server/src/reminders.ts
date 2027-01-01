@@ -131,8 +131,11 @@ const COLUMNS = `id, words, to_char(day, 'YYYY-MM-DD') as day,
   paused_at as "pausedAt", ended_at as "endedAt",
   made_beside_other_text as "madeBesideOtherText"`;
 
-// The mark stays only while the words are the same: on the right, `words` is still the stored text.
-const NEW_WORDS = 'words = $2, made_beside_other_text = made_beside_other_text and words = $2';
+// The form of the page shows the words whole, so whoever saves it has them in sight.
+const WORDS_FROM_PAGE = 'words = $2, made_beside_other_text = false';
+// The agent can change a time without the words. On the right, `words` is still the stored text.
+const WORDS_FROM_AGENT =
+  'words = $2, made_beside_other_text = made_beside_other_text and words = $2';
 
 const END = 'ended_at = $2, is_due = false, notify_at = null';
 
@@ -244,12 +247,13 @@ export function createReminders({ pool, now }: { pool: Pool; now: () => Date }):
     client: PoolClient,
     kept: Reminder,
     wish: ReminderWish,
+    newWords: typeof WORDS_FROM_PAGE | typeof WORDS_FROM_AGENT,
   ): Promise<Reminder | ReminderRefusal> {
     const words = storedWords(wish.words);
     const rule = ruleOf(wish, kept.timeZone);
     if (kept.endedAt === null && isSameRule(kept, rule)) {
       // What came due while the owner wrote stays due and is still sent.
-      return changeLocked(client, NEW_WORDS, [kept.id, words]);
+      return changeLocked(client, newWords, [kept.id, words]);
     }
 
     const next = nextTime(rule, { now: now(), dueAt: kept.dueAt });
@@ -257,7 +261,7 @@ export function createReminders({ pool, now }: { pool: Pool; now: () => Date }):
     if (kept.endedAt !== null && (await isFull(client))) return TOO_MANY;
     return changeLocked(
       client,
-      `${NEW_WORDS}, day = $3, time_of_day = $4, repeat = $5, week_days = $6, next_due_at = $7,
+      `${newWords}, day = $3, time_of_day = $4, repeat = $5, week_days = $6, next_due_at = $7,
          paused_at = case when $5 = 'none' then null else paused_at end,
          ended_at = null, is_due = false, is_late = false, done_at = null, notify_at = null,
          send_started_at = null, send_result = null`,
@@ -303,7 +307,7 @@ export function createReminders({ pool, now }: { pool: Pool; now: () => Date }):
         await lockCount(client);
         const kept = await lock(client, id);
         if (!kept) return UNKNOWN;
-        return rewrite(client, kept, wish);
+        return rewrite(client, kept, wish, WORDS_FROM_PAGE);
       });
     },
 
@@ -412,7 +416,7 @@ export function createReminders({ pool, now }: { pool: Pool; now: () => Date }):
         const wish = withKept(kept, change);
         const wrong = whyWrong(wish);
         if (wrong !== undefined) return wrongField(wrong);
-        const changed = await rewrite(client, kept, wish);
+        const changed = await rewrite(client, kept, wish, WORDS_FROM_AGENT);
         if ('refused' in changed) return changed;
         return {
           reminder: viewOfNotEnded(changed, isChatMarked),
