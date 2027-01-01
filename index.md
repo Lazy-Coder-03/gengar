@@ -78,6 +78,7 @@ everything outside the markers.
 
 ## Recent runs
 <!-- idleflow:generated runs -->
+- 2027-01-01 Lazy-Coder-03: run `20261231-233333-reminders`, 12 task(s) merged
 - 2026-12-31 Lazy-Coder-03: run `20261231-142855-first-meeting`, 7 task(s) merged
 - 2026-12-31 Lazy-Coder-03: run `20261230-043447-memory-map`, 23 task(s) merged
 - 2026-12-30 Lazy-Coder-03: run `20261229-123435-memory-page`, 11 task(s) merged
