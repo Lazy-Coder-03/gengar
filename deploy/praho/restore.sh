@@ -54,6 +54,10 @@ fill_new_database() {
   as_service_user pg_restore --single-transaction --exit-on-error --no-owner --no-comments \
     --no-password --dbname "$new_database" <"$backups_directory/$backup" ||
     fail "the backup could not be restored. The database in use is as it was"
+  # Without it the first reads are slow until Postgres gets to it by itself, and a long one can fail.
+  as_service_user psql --no-psqlrc --quiet --no-password --dbname "$new_database" \
+    --command 'vacuum (analyze, skip_database_stats)' ||
+    echo "The restored database is whole, but could not be tidied. Its first reads can be slow."
 }
 
 stop_the_service() {
