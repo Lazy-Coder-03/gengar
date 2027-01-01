@@ -9,6 +9,7 @@ import {
 } from './explanations.ts';
 import { checkFile, FILE_BYTES_LIMIT } from './file-check.ts';
 import { readLastBackup } from './last-backup.ts';
+import { addLoopRoutes, type LoopParts } from './loop-routes.ts';
 import type { LoopRuns } from './loop-runs.ts';
 import type { MeetingLists } from './meeting-lists.ts';
 import { addMeetingRoutes } from './meeting-routes.ts';
@@ -270,6 +271,7 @@ export function addChatRoutes(
     reminders,
     pushDevices,
     loopRuns,
+    loops,
     isDevelopmentMode,
     wakeMeaningModel,
     lastBackupPath,
@@ -322,6 +324,8 @@ export function addChatRoutes(
     pushDevices?: PushDevices;
     /** Without it no command in a run of a loop can be decided. */
     loopRuns?: Pick<LoopRuns, 'allow' | 'deny' | 'stop'>;
+    /** Without it the routes of the loops do not exist. */
+    loops?: LoopParts;
     /** The first meeting then never opens by itself. */
     isDevelopmentMode?: boolean;
     /** Called when the page is looked at, because the model takes seconds to start. */
@@ -462,6 +466,10 @@ export function addChatRoutes(
     }
     if (reminders) addReminderRoutes(routes, reminders);
     if (pushDevices) addPushRoutes(routes, pushDevices);
+    if (loops) {
+      const { denyCommand } = store;
+      addLoopRoutes(routes, { ...loops, denyCommand, stopReply: replies.stop });
+    }
 
     routes.post<WithId>(
       '/api/chats/:id/archive',
@@ -715,7 +723,7 @@ export function addChatRoutes(
         } catch (error) {
           // The owner wants no more of it, also when the store does not answer.
           if (!(await replies.stop(replyId))) throw error;
-          console.error(`The stop of a reply could not be stored (${errorKind(error)})`);
+          console.error(`A reply was stopped though the store failed (${errorKind(error)})`);
           return reply.code(204).send();
         }
         if (outcome === 'stopped') return reply.code(204).send();

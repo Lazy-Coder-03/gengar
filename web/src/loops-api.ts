@@ -68,7 +68,7 @@ export function createLoopsApi(): LoopsApi {
     readLoops: () => ask('GET', '/api/loops', loopsList),
     readLoop: (id) => ask('GET', `/api/loops/${id}`, oneLoop),
     createLoop: (wish) => ask('POST', '/api/loops', oneLoop, wish),
-    changeLoop: (id, wish) => ask('PATCH', `/api/loops/${id}`, oneLoop, wish),
+    changeLoop: (id, wish) => ask('PUT', `/api/loops/${id}`, oneLoop, wish),
     deleteLoop: (id) => ask('DELETE', `/api/loops/${id}`, oneLoop),
     pauseLoop: (id) => ask('POST', `/api/loops/${id}/pause`, oneLoop),
     resumeLoop: (id) => ask('POST', `/api/loops/${id}/resume`, oneLoop),

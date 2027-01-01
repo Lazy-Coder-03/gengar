@@ -47,7 +47,10 @@ export type Loops = {
   make(
     wish: LoopWish & { createId?: string },
   ): Promise<{ loop: Loop; isNew: boolean } | LoopRefusal>;
-  /** `version` is that of the loop as the owner saw it. What changed holds from the next run on. */
+  /**
+   * `version` is that of the loop as the owner saw it. What changed holds from the next run on. Sent
+   * again, a change or a set again that is stored already gives the loop as it is.
+   */
   change(id: string, wish: LoopWish & { version: number }): Promise<Loop | LoopRefusal>;
   pause(id: string): Promise<Loop | LoopRefusal>;
   resume(id: string): Promise<Loop | LoopRefusal>;
@@ -120,7 +123,8 @@ export function createLoops({
     return underMoneyLock(async (client) => {
       const statement = `select ${COLUMNS} from loops where id = $1 for update`;
       const kept = await readOne(client, statement, [id]);
-      return kept ? act(client, kept) : UNKNOWN;
+      // One that the schedule is about to remove is gone for the page already.
+      return kept && !isGone(kept, now()) ? act(client, kept) : UNKNOWN;
     });
   }
 
@@ -168,6 +172,7 @@ export function createLoops({
     change(id, { version, ...wish }) {
       return onLoop(id, async (client, kept) => {
         if (hasEnded(kept)) return HAS_ENDED;
+        if (kept.version === version + 1 && isSavedAs(kept, wish)) return kept;
         if (kept.version !== version) return CHANGED_MEANWHILE;
         const wrong = await whyWrong(client, wish, kept.timeZone);
         if (wrong) return wrong;
@@ -225,14 +230,12 @@ export function createLoops({
 
     setAgain(id, wish) {
       return onLoop(id, async (client, kept) => {
-        if (!hasEnded(kept)) return notPossible('This loop has not ended.');
-        const at = now();
-        if (kept.deletedAt !== null && isGone(kept.deletedAt, at)) {
-          return notPossible(`This loop was deleted more than ${KEPT_DAYS} days ago.`);
+        if (!hasEnded(kept)) {
+          return isSavedAs(kept, wish) ? kept : notPossible('This loop has not ended.');
         }
         const wrong = await whyWrong(client, wish, kept.timeZone);
         if (wrong) return wrong;
-        const nextRunAt = firstRunAt(wish.when, at, kept.timeZone);
+        const nextRunAt = firstRunAt(wish.when, now(), kept.timeZone);
         if (isAfterLastDay(nextRunAt, wish.lastDay, kept.timeZone)) return NEVER_RUNS;
         if (await isFull(client)) return TOO_MANY;
         return rewrite(client, id, wish, nextRunAt);
@@ -290,6 +293,12 @@ function whenValues(when: LoopWhen): unknown[] {
   return ['times', null, timeOfDay, repeat, inOrder ?? null, monthDay ?? null];
 }
 
+/** True after a save of this wish, whose answer may have been lost. A save takes the mark off. */
+function isSavedAs(kept: Loop, wish: LoopWish): boolean {
+  const isSame = JSON.stringify(fieldValues(kept)) === JSON.stringify(fieldValues(wish));
+  return isSame && isSameWhen(kept.when, wish.when) && !kept.madeBesideOtherText;
+}
+
 function isSameWhen(one: LoopWhen, other: LoopWhen): boolean {
   return JSON.stringify(whenValues(one)) === JSON.stringify(whenValues(other));
 }
@@ -316,7 +325,8 @@ function hasEnded(loop: Loop): boolean {
   return loop.endedAt !== null || loop.deletedAt !== null;
 }
 
-function isGone(deletedAt: Date, now: Date): boolean {
+function isGone({ deletedAt }: Loop, now: Date): boolean {
+  if (deletedAt === null) return false;
   return now.getTime() >= deletedAt.getTime() + KEPT_DAYS * DAY_MILLISECONDS;
 }
 

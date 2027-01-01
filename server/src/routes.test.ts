@@ -1995,7 +1995,7 @@ databaseTest('a stop still stops the reply when the store cannot be read', async
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(store, 'readReply').mockRejectedValueOnce(new Error('The database is gone'));
   expect((await post(app, `/api/replies/${replyId}/stop`)).statusCode).toBe(204);
-  expect(log.mock.calls).toEqual([['The stop of a reply could not be stored (Error)']]);
+  expect(log.mock.calls).toEqual([['A reply was stopped though the store failed (Error)']]);
   expect((await store.readReply(replyId))?.status).toBe('stopped');
   // Nothing runs any more, so the failure of the read is the answer.
   vi.spyOn(store, 'readReply').mockRejectedValueOnce(new Error('The database is gone'));

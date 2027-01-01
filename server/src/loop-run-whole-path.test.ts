@@ -604,7 +604,7 @@ databaseTest('stop of a run whose note fails still stops the reply', async () =>
   await pool.query('alter table loop_runs add constraint refusing check (stop_asked_at is null)');
   expect(await post(`/api/replies/${replyId}/stop`)).toEqual({ statusCode: 204 });
   expect(calls[0]?.signal.aborted).toBe(true);
-  expect(log.mock.calls).toEqual([['The stop of a reply could not be stored (23514)']]);
+  expect(log.mock.calls).toEqual([['A reply was stopped though the store failed (23514)']]);
   expect(await readRun(loopId)).toMatchObject({ state: 'ended', result: 'server_stopped' });
 });
 

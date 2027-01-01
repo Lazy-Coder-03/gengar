@@ -426,6 +426,51 @@ databaseTest('changed meanwhile', async () => {
   }
 });
 
+databaseTest('a change that is sent again is saved already', async () => {
+  const loop = await make();
+  const wish: LoopWish = {
+    ...diskSpace,
+    name: ' Disks ',
+    when: { kind: 'times', timeOfDay: '09:00', repeat: 'week', weekDays: [5, 1, 5] },
+  };
+  const changed = accepted(await loops.change(loop.id, { ...wish, version: 1 }));
+  clock = new Date(NOW.getTime() + 5 * DAY);
+  expect(await loops.change(loop.id, { ...wish, version: 1 })).toEqual(changed);
+  // Its last day can have passed since the first request.
+  clock = kolkata('2027-02-01T00:00');
+  expect(await loops.change(loop.id, { ...wish, version: 1 })).toEqual(changed);
+
+  const others: Partial<LoopWish>[] = [
+    { name: 'Disk' },
+    { task: 'Look' },
+    { when: daily },
+    { model: 'opus' },
+    { monthLimitUsd: 6 },
+    { lastDay: '2027-01-30' },
+  ];
+  for (const other of others) {
+    const outcome = await loops.change(loop.id, { ...wish, ...other, version: 1 });
+    expect(outcome, JSON.stringify(other)).toEqual(CHANGED_MEANWHILE);
+  }
+  // The same words that another change has set since are no repeat of this one.
+  for (const version of [0, 3]) {
+    expect(await loops.change(loop.id, { ...wish, version })).toEqual(CHANGED_MEANWHILE);
+  }
+  await pool.query('update loops set made_beside_other_text = true');
+  expect(await loops.change(loop.id, { ...wish, version: 1 })).toEqual(CHANGED_MEANWHILE);
+});
+
+databaseTest('a set again that is sent again is done already', async () => {
+  const loop = await make();
+  await loops.delete(loop.id);
+  const wish = { ...diskSpace, name: 'Disks' };
+  const again = accepted(await loops.setAgain(loop.id, wish));
+  clock = new Date(NOW.getTime() + HOUR);
+  expect(await loops.setAgain(loop.id, wish)).toEqual(again);
+  await pool.query('update loops set made_beside_other_text = true');
+  expect(await loops.setAgain(loop.id, wish)).toMatchObject({ refused: 'not_possible' });
+});
+
 databaseTest('pause', async () => {
   const loop = await make();
   clock = new Date(NOW.getTime() + HOUR);
@@ -505,10 +550,17 @@ databaseTest('set again: not after 7 days', async () => {
   const loop = await make();
   await loops.delete(loop.id);
   clock = new Date(NOW.getTime() + 7 * DAY);
-  expect(await loops.setAgain(loop.id, diskSpace)).toEqual({
-    refused: 'not_possible',
-    sentence: 'This loop was deleted more than 7 days ago.',
-  });
+  const acts = [
+    loops.change(loop.id, { ...diskSpace, version: 1 }),
+    loops.pause(loop.id),
+    loops.resume(loop.id),
+    loops.delete(loop.id),
+    loops.setAgain(loop.id, diskSpace),
+  ];
+  // As the page reads it, also while the schedule has not removed it yet.
+  for (const outcome of await Promise.all(acts)) {
+    expect(outcome).toEqual({ refused: 'unknown_loop', sentence: 'This loop does not exist.' });
+  }
   clock = new Date(clock.getTime() - 1);
   expect(await loops.setAgain(loop.id, diskSpace)).toMatchObject({ deletedAt: null });
 });

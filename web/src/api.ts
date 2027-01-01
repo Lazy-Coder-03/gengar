@@ -250,7 +250,7 @@ function askExplanation(address: string, isAskedAgain = false): Promise<Answer<s
 }
 
 export async function ask<Value>(
-  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   address: string,
   valueFrom: (text: string) => Value,
   body?: object,
