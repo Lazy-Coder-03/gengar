@@ -37,6 +37,7 @@ import {
 import { addPage } from './page.ts';
 import { createPushDevices } from './push-devices.ts';
 import { createPushKey } from './push-key.ts';
+import { createPushSender } from './push-sender.ts';
 import { createReminderSchedule } from './reminder-schedule.ts';
 import { createReminders } from './reminders.ts';
 import { createReplies } from './replies.ts';
@@ -162,7 +163,6 @@ const store = createStore(pool);
 const meetings = createMeetings({ pool });
 const reminders = createReminders({ pool, now: () => new Date() });
 const pushDevices = createPushDevices({ pool, mode: pushMode, now: () => new Date() });
-const reminderSchedule = createReminderSchedule({ pool, now: () => new Date() });
 const app = buildApp(login);
 const credit = createCredit(store, creditSettingsFrom(process.env));
 const titles = createTitles({ store, ...agent, credit });
@@ -205,7 +205,19 @@ const migrationPool = createDatabasePool(databaseUrl, { queryMilliseconds: 0 });
 await applyMigrations(migrationPool);
 await migrationPool.end();
 // Makes the pair on the first start, since a browser asks for its public key to become a device.
-await createPushKey({ pool }).read();
+const pushKey = await createPushKey({ pool }).read();
+const reminderSchedule = createReminderSchedule({
+  pool,
+  now: () => new Date(),
+  devices: pushDevices,
+  sender: createPushSender({
+    key: pushKey,
+    publicAddress: origin,
+    mode: pushMode,
+    now: () => new Date(),
+  }),
+  publicAddress: origin,
+});
 // No reply survives a restart, so one still marked running was cut off.
 await store.markRunningRepliesInterrupted();
 // No agent of an earlier run is left either, so none writes a deleted chat's file again.

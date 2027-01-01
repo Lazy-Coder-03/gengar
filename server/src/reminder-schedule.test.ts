@@ -1,8 +1,19 @@
 import { Pool, type PoolClient } from 'pg';
 import { afterEach, beforeEach, expect, type MockInstance, test, vi } from 'vitest';
 import { applyMigrations } from './migrate.ts';
+import { createPushDevices } from './push-devices.ts';
+import type { PushMode } from './push-endpoint.ts';
+import { createPushKey, type PushKey } from './push-key.ts';
+import { createPushSender, type PushSender } from './push-sender.ts';
 import { createReminderSchedule } from './reminder-schedule.ts';
 import { createReminders, type ReminderWish } from './reminders.ts';
+import {
+  createStandInDevice,
+  createStandInPushService,
+  type StandInDevice,
+  type StandInPushRequest,
+  type StandInPushService,
+} from './stand-in-push-service.ts';
 import { createTestSchema, testDatabaseUrlFrom } from './test-database.ts';
 
 const url = testDatabaseUrlFrom(process.env);
@@ -11,6 +22,10 @@ const databaseTest = test.skipIf(url === undefined);
 const SECOND = 1000;
 const DAY = 24 * 60 * 60 * SECOND;
 const TICK_PAUSE = 15 * SECOND;
+const MINUTE = 60 * SECOND;
+const ADDRESS = 'https://gengar.example.com';
+
+const realSetTimeout = globalThis.setTimeout;
 
 const NOW = new Date('2026-12-31T12:34:00Z');
 const kolkata = (dayAndTime: string) => new Date(`${dayAndTime}:00+05:30`);
@@ -28,6 +43,9 @@ let dropSchema: () => Promise<void>;
 let clock: Date;
 let reminders: ReturnType<typeof createReminders>;
 let logged: MockInstance<typeof console.error>;
+let key: PushKey;
+let service: StandInPushService;
+let devices: Map<string, StandInDevice>;
 
 beforeEach(async () => {
   clock = NOW;
@@ -35,6 +53,9 @@ beforeEach(async () => {
   if (url === undefined) return;
   ({ pool, drop: dropSchema } = await createTestSchema(url));
   await applyMigrations(pool);
+  key = await createPushKey({ pool }).read();
+  service = await createStandInPushService();
+  devices = new Map();
   // Every write of a due time, also one of the time that stood there before.
   await pool.query(`
     create table claims (reminder_id bigint, due_at timestamptz);
@@ -49,13 +70,58 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  vi.useRealTimers();
+  // In this order, since a spy on a held timer puts the held one back.
   vi.restoreAllMocks();
-  if (url === undefined) return;
-  await dropSchema();
+  vi.useRealTimers();
+  if (url !== undefined) {
+    await service.close();
+    await dropSchema();
+  }
+  expect(globalThis.setTimeout).toBe(realSetTimeout);
 });
 
-const scheduleOn = (database: Pool) => createReminderSchedule({ pool: database, now: () => clock });
+const pushMode = (): PushMode => ({ name: 'development', pushService: service.url });
+
+/** The schedule of one server, built as at its start. */
+function scheduleOn(
+  database: Pool,
+  sender: PushSender = createPushSender({
+    key,
+    publicAddress: ADDRESS,
+    mode: pushMode(),
+    now: () => clock,
+  }),
+) {
+  const pushDevices = createPushDevices({ pool: database, mode: pushMode(), now: () => clock });
+  return createReminderSchedule({
+    pool: database,
+    now: () => clock,
+    devices: pushDevices,
+    sender,
+    publicAddress: ADDRESS,
+  });
+}
+
+async function turnOn(...names: string[]): Promise<void> {
+  const pushDevices = createPushDevices({ pool, mode: pushMode(), now: () => clock });
+  for (const name of names) {
+    const device = createStandInDevice();
+    const { p256dh, auth } = device;
+    const refusal = await pushDevices.turnOn({ endpoint: `${service.url}/${name}`, p256dh, auth });
+    if (refusal) throw new Error(refusal.sentence);
+    devices.set(`/${name}`, device);
+  }
+}
+
+/** What the device shows for a request. */
+function notificationIn({ path, body }: StandInPushRequest) {
+  const text = devices.get(path)?.open(body);
+  if (text === undefined) throw new Error('No device has this address');
+  return JSON.parse(text).notification;
+}
+
+const askedPaths = () => service.requests.map(({ path }) => path).sort();
+const shownTitles = () => service.requests.map((request) => notificationIn(request).title);
 
 /** A tick logs its error and does not throw it, so the log is asked. */
 async function tick(): Promise<void> {
@@ -105,8 +171,8 @@ databaseTest('claimed once: a due reminder becomes due once', async () => {
     next_due_at: null,
     notify_at: dueAt,
     done_at: null,
-    send_started_at: null,
-    send_result: null,
+    send_started_at: dueAt,
+    send_result: 'no_device',
     ended_at: null,
   });
 
@@ -137,8 +203,8 @@ databaseTest('claimed once: a new time forgets what became of the last', async (
       next_due_at: kolkata('2027-01-03T09:00'),
       notify_at: dueAt,
       done_at: null,
-      send_started_at: null,
-      send_result: null,
+      send_started_at: clock,
+      send_result: 'no_device',
     });
   }
 });
@@ -336,9 +402,10 @@ databaseTest('a claim cut off', { timeout: 30_000 }, async () => {
     expect(await readClaims()).toEqual(ids.map((id) => ({ id, dueAt })));
     expect(await readRow(endedId)).toBeUndefined();
   }
-  // begin, select, an update for each of the two, commit and the removal.
-  expect(stopNumber).toBe(7);
-  expect(logged).toHaveBeenCalledTimes(6);
+  // begin, select, an update for each of the two and commit; the settings, the devices, the note of
+  // the sends and a result for each of the two; what was cut off, and the removal.
+  expect(stopNumber).toBe(13);
+  expect(logged).toHaveBeenCalledTimes(12);
 });
 
 const DUE_ROW = {
@@ -365,13 +432,27 @@ function createFakePool(answer: () => Promise<void> = async () => {}) {
   return { fakePool: { connect, query } as unknown as Pool, connect, statements };
 }
 
-const ONE_TICK = ['begin', 'select', 'update', 'commit', 'delete'];
+const CLAIM = ['begin', 'select', 'update', 'commit'];
+// The updates note what is sent and what was cut off.
+const ONE_TICK = [...CLAIM, 'update', 'update', 'delete'];
+
+/** The schedule of a server without devices, on a database that is not there. */
+function scheduleOnFake(fakePool: Pool) {
+  const settings = async () => ({ publicKey: '', hideWords: false, devicesOn: 0 });
+  return createReminderSchedule({
+    pool: fakePool,
+    now: () => clock,
+    devices: { settings, listOn: async () => [], stop: async () => {} },
+    sender: { send: () => Promise.reject(new Error('Nothing is sent in this test')) },
+    publicAddress: ADDRESS,
+  });
+}
 
 test('a start ticks at once and every 15 seconds until the stop', async () => {
   vi.useFakeTimers();
   clock = DUE_ROW.nextDueAt;
   const { fakePool, statements } = createFakePool();
-  const schedule = scheduleOn(fakePool);
+  const schedule = scheduleOnFake(fakePool);
   schedule.start();
   await vi.advanceTimersByTimeAsync(0);
   expect(statements).toEqual(ONE_TICK);
@@ -386,7 +467,7 @@ test('a start ticks at once and every 15 seconds until the stop', async () => {
 test('the timer is unreferenced', async () => {
   vi.useFakeTimers();
   const setTimer = vi.spyOn(globalThis, 'setInterval');
-  const schedule = scheduleOn(createFakePool().fakePool);
+  const schedule = scheduleOnFake(createFakePool().fakePool);
   schedule.start();
   expect(setTimer).toHaveBeenCalledOnce();
   expect(setTimer.mock.results[0]?.value.hasRef()).toBe(false);
@@ -397,7 +478,7 @@ test('no tick beside a tick', async () => {
   vi.useFakeTimers();
   const slow = Promise.withResolvers<void>();
   const { fakePool, connect } = createFakePool(() => slow.promise);
-  const schedule = scheduleOn(fakePool);
+  const schedule = scheduleOnFake(fakePool);
   schedule.start();
   await vi.advanceTimersByTimeAsync(3 * TICK_PAUSE);
   expect(connect).toHaveBeenCalledOnce();
@@ -413,11 +494,11 @@ test('a failed tick is logged without its text, and the next one claims', async 
   const { fakePool, connect, statements } = createFakePool();
   const failure = Object.assign(new Error('Call the electrician'), { code: '57P01' });
   connect.mockRejectedValueOnce(failure);
-  const schedule = scheduleOn(fakePool);
+  const schedule = scheduleOnFake(fakePool);
   schedule.start();
   await vi.advanceTimersByTimeAsync(0);
   expect(statements).toEqual([]);
-  expect(logged.mock.calls).toEqual([['Reminders could not be claimed or removed (57P01)']]);
+  expect(logged.mock.calls).toEqual([['The schedule of the reminders failed (57P01)']]);
   await vi.advanceTimersByTimeAsync(TICK_PAUSE);
   expect(statements).toEqual(ONE_TICK);
   expect(logged).toHaveBeenCalledOnce();
@@ -429,7 +510,7 @@ test('stop waits for the tick', async () => {
   clock = DUE_ROW.nextDueAt;
   const slow = Promise.withResolvers<void>();
   const { fakePool, statements } = createFakePool(() => slow.promise);
-  const schedule = scheduleOn(fakePool);
+  const schedule = scheduleOnFake(fakePool);
   schedule.start();
   let isStopped = false;
   const stopping = schedule.stop().then(() => {
@@ -439,5 +520,705 @@ test('stop waits for the tick', async () => {
   expect(isStopped).toBe(false);
   slow.resolve();
   await stopping;
-  expect(statements).toEqual(ONE_TICK);
+  // What it claimed is left to the next start, which sends it.
+  expect(statements).toEqual([...CLAIM, 'update', 'delete']);
+});
+
+const NINE = kolkata('2027-01-01T09:00');
+
+/** Repeats the check until it holds, without a timer, since those are held in these tests. */
+async function until(check: () => boolean): Promise<void> {
+  while (!check()) await new Promise((resolve) => setImmediate(resolve));
+}
+
+/** Holds the timers, so that a wait between two tries ends when the test says so. */
+function holdTimers() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const setTimer = vi.spyOn(globalThis, 'setTimeout');
+  const waits = () =>
+    setTimer.mock.calls.map(([, wait]) => wait).filter((wait) => wait === 5_000 || wait === 30_000);
+  return {
+    waits,
+    /** Lets the wait of this number begin, then all but its last millisecond pass. */
+    async nearlyPass(number: number) {
+      await until(() => waits().length === number);
+      const requestCount = service.requests.length;
+      await vi.advanceTimersByTimeAsync((waits()[number - 1] ?? 0) - 1);
+      expect(service.requests).toHaveLength(requestCount);
+    },
+    endWait: () => vi.advanceTimersByTimeAsync(1),
+  };
+}
+
+databaseTest('one request for each device', async () => {
+  await turnOn('phone', 'laptop', 'tablet');
+  await pool.query("update push_devices set stopped_at = $1 where endpoint like '%tablet'", [NOW]);
+  const id = await make(daily);
+  clock = NINE;
+  await tick();
+  expect(askedPaths()).toEqual(['/laptop', '/phone']);
+  for (const request of service.requests) {
+    const { title, body, navigate, tag, data } = notificationIn(request);
+    expect({ title, body }).toEqual({ title: 'Due Fri 1 Jan 2027, 09:00', body: daily.words });
+    expect(navigate).toBe(`${ADDRESS}/reminders/${id}`);
+    expect(data).toEqual({ reminderId: id, dueAt: NINE.toISOString() });
+    expect(request.headers).toMatchObject({ topic: tag, ttl: '86400' });
+  }
+  expect(await readRow(id)).toMatchObject({
+    is_late: false,
+    send_started_at: NINE,
+    send_result: 'sent',
+  });
+  for (const pause of [TICK_PAUSE, 10 * MINUTE]) {
+    clock = new Date(NINE.getTime() + pause);
+    await tick();
+  }
+  expect(service.requests).toHaveLength(2);
+});
+
+databaseTest('hidden words leave the server in no request', async () => {
+  await turnOn('phone');
+  await pool.query('update push_settings set hide_words = true');
+  await make(once);
+  clock = NINE;
+  await tick();
+  expect(service.requests.map(notificationIn)).toMatchObject([{ body: 'Open Gengar to read it.' }]);
+});
+
+databaseTest('only what is due and has not ended is sent', async () => {
+  await turnOn('phone');
+  await makeMany(2, once);
+  await pool.query(
+    `update reminders set next_due_at = null, due_at = $1, notify_at = $1,
+       is_due = id % 2 = 0, ended_at = case when id % 2 = 0 then $1::timestamptz end`,
+    [NOW],
+  );
+  await tick();
+  expect(service.requests).toEqual([]);
+});
+
+databaseTest('what cannot be sent for want of the devices is sent by the next tick', async () => {
+  await turnOn('phone');
+  const id = await make(once);
+  clock = NINE;
+  await pool.query('alter table push_devices rename auth to away');
+  await scheduleOn(pool).tick();
+  expect(logged.mock.calls).toEqual([['The schedule of the reminders failed (42703)']]);
+  logged.mockClear();
+  expect(await readRow(id)).toMatchObject({ is_due: true, send_started_at: null });
+  await pool.query('alter table push_devices rename away to auth');
+  await tick();
+  expect(shownTitles()).toEqual(['Due Fri 1 Jan 2027, 09:00']);
+});
+
+databaseTest('a due reminder that an act holds is sent by the next tick', async () => {
+  await turnOn('phone');
+  const [heldId = '', otherId = ''] = await makeMany(2, once);
+  clock = NINE;
+  await pool.query(
+    'update reminders set is_due = true, due_at = $1, notify_at = $1, next_due_at = null',
+    [NINE],
+  );
+  const sentIds = () => service.requests.map((request) => notificationIn(request).data.reminderId);
+  const holder = await pool.connect();
+  try {
+    await holder.query('begin');
+    await holder.query('select from reminders where id = $1 for update', [heldId]);
+    // A tick that waits for the row runs into the limit of the test.
+    await tick();
+    expect(sentIds()).toEqual([otherId]);
+    await holder.query('commit');
+  } finally {
+    holder.release(true);
+  }
+  await tick();
+  expect(sentIds()).toEqual([otherId, heldId]);
+});
+
+databaseTest('the send is noted before the request', async () => {
+  await turnOn('phone');
+  const id = await make(once);
+  clock = NINE;
+  const noted: unknown[] = [];
+  const schedule = scheduleOn(pool, {
+    async send() {
+      const row = await readRow(id);
+      noted.push(row.send_started_at, row.send_result);
+      return 'taken';
+    },
+  });
+  await schedule.tick();
+  expect(noted).toEqual([NINE, null]);
+});
+
+databaseTest('a device that is gone is stopped, and the others are told', async () => {
+  // The first one asked has an address between those of the others.
+  await turnOn('phone', 'laptop', 'tablet');
+  const id = await make(daily);
+  clock = NINE;
+  service.answerNext({ status: 410 });
+  await tick();
+  const { rows } = await pool.query('select endpoint from push_devices where stopped_at = $1', [
+    NINE,
+  ]);
+  expect(rows).toEqual([{ endpoint: `${service.url}${service.requests[0]?.path}` }]);
+  expect(await readRow(id)).toMatchObject({ send_result: 'sent' });
+
+  // The others go as well, and then there is none.
+  service.answerNext({ status: 404 }, { status: 404 });
+  clock = new Date(NINE.getTime() + DAY);
+  await tick();
+  expect(await readRow(id)).toMatchObject({ send_result: 'not_delivered' });
+  clock = new Date(NINE.getTime() + 2 * DAY);
+  await tick();
+  expect(await readRow(id)).toMatchObject({ send_result: 'no_device' });
+  expect(service.requests).toHaveLength(5);
+});
+
+databaseTest('a device that is gone and cannot be stopped holds up no other', async () => {
+  await turnOn('phone', 'laptop', 'tablet');
+  const id = await make(daily);
+  clock = NINE;
+  await pool.query(
+    'alter table push_devices add constraint never_stopped check (stopped_at is null)',
+  );
+  const { nearlyPass, endWait } = holdTimers();
+  service.answerNext({ status: 410 }, { status: 503 }, { status: 201 });
+  const ticking = scheduleOn(pool).tick();
+  await nearlyPass(1);
+  await endWait();
+  await ticking;
+  expect(service.requests).toHaveLength(4);
+  expect(service.requests[3]?.path).toBe(service.requests[1]?.path);
+  expect(await readRow(id)).toMatchObject({ send_result: 'sent' });
+  expect(logged.mock.calls).toContainEqual(['A device that is gone could not be stopped (23514)']);
+});
+
+databaseTest('tried again only when not taken', async () => {
+  await turnOn('phone');
+  const id = await make(daily);
+  clock = NINE;
+  const { waits, nearlyPass, endWait } = holdTimers();
+  service.answerNext({ status: 503 }, { status: 429 }, { status: 201 });
+  const ticking = scheduleOn(pool).tick();
+  await nearlyPass(1);
+  await endWait();
+  await nearlyPass(2);
+  await endWait();
+  await ticking;
+  expect(waits()).toEqual([5_000, 30_000]);
+  expect(service.requests).toHaveLength(3);
+  expect(await readRow(id)).toMatchObject({ send_started_at: NINE, send_result: 'sent' });
+});
+
+databaseTest('tried again only when not taken: at most three times', async () => {
+  await turnOn('phone');
+  const id = await make(daily);
+  clock = NINE;
+  const { waits, nearlyPass, endWait } = holdTimers();
+  service.answerNext(...Array.from({ length: 4 }, () => ({ status: 503 })));
+  const ticking = scheduleOn(pool).tick();
+  for (const number of [1, 2]) {
+    await nearlyPass(number);
+    await endWait();
+  }
+  await ticking;
+  expect(waits()).toHaveLength(2);
+  expect(service.requests).toHaveLength(3);
+  expect(await readRow(id)).toMatchObject({ send_result: 'not_delivered' });
+});
+
+databaseTest('tried again only when not taken: only at the device that did not', async () => {
+  await turnOn('phone', 'laptop', 'tablet');
+  const id = await make(daily);
+  clock = NINE;
+  const { nearlyPass, endWait } = holdTimers();
+  service.answerNext({ status: 503 }, { status: 201 }, { status: 500 });
+  const ticking = scheduleOn(pool).tick();
+  await nearlyPass(1);
+  await endWait();
+  await ticking;
+  const [first, , , again, ...more] = service.requests.map(({ path }) => path);
+  expect(again).toBe(first);
+  expect(more).toEqual([]);
+  expect(await readRow(id)).toMatchObject({ send_result: 'sent' });
+});
+
+databaseTest.each([
+  ['a server error', { status: 500 }],
+  ['a refusal', { status: 400 }],
+  ['a broken connection', 'broken connection'],
+] as const)('never tried again after %s, which leaves it unknown', async (_name, answer) => {
+  await turnOn('phone');
+  const id = await make(daily);
+  clock = NINE;
+  const { waits } = holdTimers();
+  service.answerNext(answer);
+  await scheduleOn(pool).tick();
+  expect(waits()).toEqual([]);
+  expect(service.requests).toHaveLength(1);
+  expect(await readRow(id)).toMatchObject({ send_result: 'not_delivered' });
+});
+
+databaseTest.each<[string, (id: string) => Promise<object>, object]>([
+  ['done', (id) => reminders.markDone(id, NINE), { is_due: false, send_result: 'not_delivered' }],
+  [
+    'a snooze',
+    (id) => reminders.snooze(id, { dueAt: NINE, length: '30-minutes' }),
+    { is_due: true, send_started_at: null, send_result: null },
+  ],
+  [
+    'a change',
+    (id) => reminders.change(id, { ...daily, timeOfDay: '10:00' }),
+    { is_due: false, send_started_at: null, send_result: null },
+  ],
+  ['a delete', (id) => reminders.delete(id), { is_due: false }],
+  [
+    // As after a clock that was set back.
+    'a newer time sent at the same moment',
+    (id) =>
+      pool.query("update reminders set due_at = due_at + interval '1 day' where id = $1", [id]),
+    { is_due: true, send_result: null },
+  ],
+])('done during the wait: %s ends the round', async (_name, act, left) => {
+  await turnOn('phone');
+  const id = await make(daily);
+  clock = NINE;
+  const { waits, nearlyPass, endWait } = holdTimers();
+  service.answerNext({ status: 503 });
+  const ticking = scheduleOn(pool).tick();
+  await nearlyPass(1);
+  expect(await act(id)).not.toHaveProperty('refused');
+  await endWait();
+  await ticking;
+  expect(waits()).toHaveLength(1);
+  expect(service.requests).toHaveLength(1);
+  expect(await readRow(id)).toMatchObject(left);
+});
+
+databaseTest.each<[string, (id: string) => Promise<unknown>, string]>([
+  [
+    'hidden words',
+    () => pool.query('update push_settings set hide_words = true'),
+    'Open Gengar to read it.',
+  ],
+  [
+    'new words',
+    (id) => reminders.change(id, { ...daily, words: 'Water the mint' }),
+    'Water the mint',
+  ],
+])('a further try has what holds after the wait: %s', async (_name, act, body) => {
+  await turnOn('phone');
+  const id = await make(daily);
+  clock = NINE;
+  const { nearlyPass, endWait } = holdTimers();
+  service.answerNext({ status: 503 });
+  const ticking = scheduleOn(pool).tick();
+  await nearlyPass(1);
+  await act(id);
+  await endWait();
+  await ticking;
+  expect(service.requests.map((request) => notificationIn(request).body)).toEqual([
+    daily.words,
+    body,
+  ]);
+  expect(await readRow(id)).toMatchObject({ send_result: 'sent' });
+});
+
+databaseTest('a further try goes only to the devices that are still on', async () => {
+  await turnOn('phone', 'laptop');
+  const id = await make(daily);
+  clock = NINE;
+  const { waits, nearlyPass, endWait } = holdTimers();
+  service.answerNext(...Array.from({ length: 3 }, () => ({ status: 503 })));
+  const ticking = scheduleOn(pool).tick();
+  await nearlyPass(1);
+  const pushDevices = createPushDevices({ pool, mode: pushMode(), now: () => clock });
+  await pushDevices.turnOffOthers(`${service.url}/laptop`);
+  // One that comes on meanwhile had no first try.
+  await turnOn('tablet');
+  await endWait();
+  await nearlyPass(2);
+  await pushDevices.turnOff(`${service.url}/laptop`);
+  await endWait();
+  await ticking;
+  expect(askedPaths()).toEqual(['/laptop', '/laptop', '/phone']);
+  expect(waits()).toHaveLength(2);
+  expect(await readRow(id)).toMatchObject({ send_result: 'not_delivered' });
+});
+
+databaseTest('a further try is sealed with the new keys of a device', async () => {
+  await turnOn('phone');
+  await make(daily);
+  clock = NINE;
+  const { nearlyPass, endWait } = holdTimers();
+  service.answerNext({ status: 503 });
+  const ticking = scheduleOn(pool).tick();
+  await nearlyPass(1);
+  // The same address again, with keys of its own.
+  await turnOn('phone');
+  await endWait();
+  await ticking;
+  const [, again] = service.requests;
+  expect(notificationIn(again as StandInPushRequest).body).toBe(daily.words);
+});
+
+databaseTest('an error before a further try keeps what another device took', async () => {
+  await turnOn('phone', 'laptop');
+  const id = await make(daily);
+  clock = NINE;
+  const pushDevices = createPushDevices({ pool, mode: pushMode(), now: () => clock });
+  const listOn = vi.fn(pushDevices.listOn);
+  const failure = Object.assign(new Error(daily.words), { code: '57P01' });
+  listOn.mockImplementationOnce(pushDevices.listOn).mockRejectedValueOnce(failure);
+  const schedule = createReminderSchedule({
+    pool,
+    now: () => clock,
+    devices: { ...pushDevices, listOn },
+    sender: createPushSender({
+      key,
+      publicAddress: ADDRESS,
+      mode: pushMode(),
+      now: () => clock,
+    }),
+    publicAddress: ADDRESS,
+  });
+  const { nearlyPass, endWait } = holdTimers();
+  service.answerNext({ status: 201 }, { status: 503 });
+  const ticking = schedule.tick();
+  await nearlyPass(1);
+  await endWait();
+  await ticking;
+  expect(service.requests).toHaveLength(2);
+  expect(await readRow(id)).toMatchObject({ send_result: 'sent' });
+  expect(logged.mock.calls.at(-1)).toEqual(['A notification was not tried again (57P01)']);
+});
+
+databaseTest('done during the wait: the next time takes the place of the round', async () => {
+  await turnOn('phone');
+  const id = await make(daily);
+  clock = NINE;
+  const { nearlyPass, endWait } = holdTimers();
+  service.answerNext({ status: 503 });
+  const ticking = scheduleOn(pool).tick();
+  await nearlyPass(1);
+  clock = new Date(NINE.getTime() + DAY);
+  await scheduleOn(pool).tick();
+  await endWait();
+  await ticking;
+  expect(shownTitles()).toEqual(['Due Fri 1 Jan 2027, 09:00', 'Due Sat 2 Jan 2027, 09:00']);
+  // The older round ended without a word about the newer one.
+  expect(await readRow(id)).toMatchObject({ due_at: clock, send_result: 'sent' });
+});
+
+databaseTest('an old round writes no result into a newer one', async () => {
+  await turnOn('phone');
+  const id = await make(daily);
+  clock = NINE;
+  const answer = Promise.withResolvers<'taken'>();
+  const asked = Promise.withResolvers<void>();
+  const ticking = scheduleOn(pool, {
+    send() {
+      asked.resolve();
+      return answer.promise;
+    },
+  }).tick();
+  await asked.promise;
+  // The next day is claimed at the same moment of a clock that was set back, and is not sent yet.
+  await pool.query(
+    'update reminders set due_at = $2, send_started_at = $3, send_result = null where id = $1',
+    [id, new Date(NINE.getTime() + DAY), NINE],
+  );
+  answer.resolve('taken');
+  await ticking;
+  expect(await readRow(id)).toMatchObject({ send_result: null });
+
+  await pool.query('update reminders set due_at = $2, send_started_at = null where id = $1', [
+    id,
+    NINE,
+  ]);
+  clock = new Date(NINE.getTime() + MINUTE);
+  await scheduleOn(pool, {
+    async send() {
+      await reminders.snooze(id, { dueAt: NINE, length: '30-minutes' });
+      return 'taken';
+    },
+  }).tick();
+  expect(await readRow(id)).toMatchObject({ is_due: true, send_result: null });
+});
+
+databaseTest('a snooze that ends gets one request more', async () => {
+  await turnOn('phone');
+  const id = await make(once);
+  clock = NINE;
+  await tick();
+  await reminders.snooze(id, { dueAt: NINE, length: '30-minutes' });
+  clock = new Date(NINE.getTime() + 30 * MINUTE - 1);
+  await tick();
+  expect(service.requests).toHaveLength(1);
+  for (const pause of [30 * MINUTE, 31 * MINUTE]) {
+    clock = new Date(NINE.getTime() + pause);
+    await tick();
+  }
+  expect(shownTitles()).toEqual(['Due Fri 1 Jan 2027, 09:00', 'Due Fri 1 Jan 2027, 09:00']);
+  expect(await readRow(id)).toMatchObject({ is_late: false, send_result: 'sent' });
+});
+
+databaseTest('three days, three requests', async () => {
+  await turnOn('phone');
+  await make(daily);
+  for (let hour = 0; hour <= 60; hour += 1) {
+    clock = new Date(NINE.getTime() + hour * 60 * MINUTE);
+    await tick();
+  }
+  expect(shownTitles()).toEqual([
+    'Due Fri 1 Jan 2027, 09:00',
+    'Due Sat 2 Jan 2027, 09:00',
+    'Due Sun 3 Jan 2027, 09:00',
+  ]);
+});
+
+databaseTest('late after downtime: a snooze that ended meanwhile', async () => {
+  await turnOn('phone');
+  const id = await make({ ...once, timeOfDay: '18:00' });
+  const dueAt = kolkata('2027-01-01T18:00');
+  clock = dueAt;
+  await tick();
+  await reminders.snooze(id, { dueAt, length: '30-minutes' });
+  clock = kolkata('2027-01-01T22:00');
+  await tick();
+  await tick();
+  expect(shownTitles()).toEqual([
+    'Due Fri 1 Jan 2027, 18:00',
+    'Late, was due Fri 1 Jan 2027, 18:00',
+  ]);
+  expect(await readRow(id)).toMatchObject({ is_late: true, send_result: 'sent' });
+});
+
+databaseTest('late after downtime: claimed just before a stop', async () => {
+  await turnOn('phone');
+  const id = await make(once);
+  clock = NINE;
+  const stopped = scheduleOn(pool);
+  const stopping = stopped.stop();
+  await stopped.tick();
+  await stopping;
+  expect(await readRow(id)).toMatchObject({ is_due: true, send_started_at: null });
+  expect(service.requests).toEqual([]);
+  clock = kolkata('2027-01-01T12:00');
+  await tick();
+  await tick();
+  // One that was late stays so after a snooze that ends in time.
+  await reminders.snooze(id, { dueAt: NINE, length: '30-minutes' });
+  clock = kolkata('2027-01-01T12:30');
+  await tick();
+  expect(shownTitles()).toEqual(
+    Array.from({ length: 2 }, () => 'Late, was due Fri 1 Jan 2027, 09:00'),
+  );
+});
+
+databaseTest('late after downtime: a stop while the devices are read', async () => {
+  await turnOn('phone');
+  const id = await make(once);
+  clock = NINE;
+  let stopping: Promise<void> | undefined;
+  const pushDevices = createPushDevices({ pool, mode: pushMode(), now: () => clock });
+  const schedule = createReminderSchedule({
+    pool,
+    now: () => clock,
+    devices: {
+      ...pushDevices,
+      listOn() {
+        stopping = schedule.stop();
+        return pushDevices.listOn();
+      },
+    },
+    sender: { send: () => Promise.reject(new Error('Nothing is sent after the stop')) },
+    publicAddress: ADDRESS,
+  });
+  await schedule.tick();
+  await stopping;
+  expect(await readRow(id)).toMatchObject({ is_due: true, send_started_at: null });
+  clock = kolkata('2027-01-01T12:00');
+  await tick();
+  expect(shownTitles()).toEqual(['Late, was due Fri 1 Jan 2027, 09:00']);
+});
+
+databaseTest('late is more than 5 minutes', async () => {
+  await turnOn('phone');
+  for (const pause of [5 * MINUTE, 5 * MINUTE + 1]) {
+    clock = NOW;
+    await make(once);
+    clock = new Date(NINE.getTime() + pause);
+    await tick();
+  }
+  expect(shownTitles()).toEqual([
+    'Due Fri 1 Jan 2027, 09:00',
+    'Late, was due Fri 1 Jan 2027, 09:00',
+  ]);
+});
+
+databaseTest('at most 20 reminders are sent in one tick, the oldest first', async () => {
+  await turnOn('phone');
+  const ids = await makeMany(45, once);
+  clock = NINE;
+  const sentCounts: number[] = [];
+  for (let round = 0; round < 4; round += 1) {
+    await tick();
+    sentCounts.push(service.requests.length);
+  }
+  expect(sentCounts).toEqual([20, 40, 45, 45]);
+  const sentIds = service.requests.map((request) => notificationIn(request).data.reminderId);
+  expect(new Set(sentIds.slice(0, 20))).toEqual(new Set(ids.slice(0, 20)));
+  expect(new Set(sentIds)).toEqual(new Set(ids));
+});
+
+databaseTest('two servers send once', { timeout: 60_000 }, async () => {
+  const otherPool = new Pool({ connectionString: url, options: pool.options.options });
+  try {
+    await turnOn('phone', 'laptop');
+    const ids = await makeMany(6, daily);
+    const schedules = [scheduleOn(pool), scheduleOn(otherPool)];
+    for (let round = 0; round < 100; round += 1) {
+      clock = new Date(NINE.getTime() + round * DAY);
+      service.requests.length = 0;
+      await Promise.all(schedules.map((schedule) => schedule.tick()));
+      // The one that came first may have claimed what the other then passed over.
+      await schedules[0]?.tick();
+      const asked = service.requests.map((request) => {
+        const { reminderId, dueAt } = notificationIn(request).data;
+        return `${request.path} ${reminderId} ${dueAt}`;
+      });
+      const wanted = ids.flatMap((id) =>
+        ['/phone', '/laptop'].map((path) => `${path} ${id} ${clock.toISOString()}`),
+      );
+      expect(asked.sort()).toEqual(wanted.sort());
+    }
+    // A deadlock would be logged as 40P01.
+    expect(logged).not.toHaveBeenCalled();
+  } finally {
+    await otherPool.end();
+  }
+});
+
+/** The pool of a server that a crash ends before it writes a result. */
+function poolWithoutResults(): Pool {
+  const query = async (statement: string, values?: unknown[]) => {
+    if (statement.includes('set send_result = $4')) throw new Error('Cut off');
+    return pool.query(statement, values);
+  };
+  return { connect: () => pool.connect(), query } as unknown as Pool;
+}
+
+databaseTest.each([
+  ['before the request', 0],
+  ['after the request', 1],
+])('a round that a crash cut off %s', async (_name, requestCount) => {
+  await turnOn('phone');
+  const id = await make(once);
+  clock = NINE;
+  const crashed =
+    requestCount === 0
+      ? scheduleOn(pool, { send: () => Promise.reject(new Error('Cut off')) })
+      : scheduleOn(poolWithoutResults());
+  await crashed.tick();
+  expect(logged.mock.calls).toEqual([['A notification was cut off (Error)']]);
+  logged.mockClear();
+  expect(await readRow(id)).toMatchObject({ send_started_at: NINE, send_result: null });
+
+  for (const [pause, result] of [
+    [TICK_PAUSE, null],
+    [3 * MINUTE - SECOND, null],
+    [3 * MINUTE, null],
+    [3 * MINUTE + 1, 'not_delivered'],
+    [10 * MINUTE, 'not_delivered'],
+  ] as const) {
+    clock = new Date(NINE.getTime() + pause);
+    await tick();
+    expect(await readRow(id)).toMatchObject({ send_started_at: NINE, send_result: result });
+  }
+  expect(service.requests).toHaveLength(requestCount);
+});
+
+databaseTest('what was cut off tells nothing of one that is done or was sent', async () => {
+  await turnOn('phone');
+  const doneId = await make(daily);
+  const sentId = await make(daily);
+  clock = NINE;
+  await tick();
+  await pool.query('update reminders set send_result = null where id = $1', [doneId]);
+  await reminders.markDone(doneId, NINE);
+  clock = new Date(NINE.getTime() + 10 * MINUTE);
+  await tick();
+  expect(await readRow(doneId)).toMatchObject({ send_result: null });
+  expect(await readRow(sentId)).toMatchObject({ send_result: 'sent' });
+});
+
+databaseTest('stop during a try: the wait ends, and what is known is written', async () => {
+  await turnOn('phone', 'laptop');
+  const [sentId = ''] = await makeMany(1, once);
+  clock = NINE;
+  const { waits } = holdTimers();
+  service.answerNext({ status: 503 }, { status: 201 });
+  const schedule = scheduleOn(pool);
+  schedule.start();
+  await until(() => waits().length === 1);
+  await schedule.stop();
+  expect(service.requests).toHaveLength(2);
+  expect(await readRow(sentId)).toMatchObject({ send_result: 'sent' });
+});
+
+databaseTest('stop during a try: a request without an answer is given up', async () => {
+  await turnOn('phone', 'laptop');
+  const id = await make(once);
+  clock = NINE;
+  const { waits } = holdTimers();
+  service.answerNext({ status: 503 }, 'no answer');
+  const schedule = scheduleOn(pool);
+  schedule.start();
+  await until(() => service.requests.length === 2 && logged.mock.calls.length === 1);
+  await schedule.stop();
+  // The one that did not take it is not tried again either.
+  expect(waits()).toEqual([]);
+  expect(service.requests).toHaveLength(2);
+  expect(await readRow(id)).toMatchObject({ send_result: 'not_delivered' });
+});
+
+databaseTest('a round ends itself after 90 seconds', async () => {
+  await turnOn('phone');
+  const id = await make(once);
+  clock = NINE;
+  const limits: number[] = [];
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((milliseconds) => {
+    limits.push(milliseconds);
+    return timeout(50);
+  });
+  const { waits } = holdTimers();
+  await scheduleOn(pool, {
+    send: async () => 'not-taken',
+  }).tick();
+  expect(limits).toEqual([90_000]);
+  expect(waits()).toEqual([5_000]);
+  expect(await readRow(id)).toMatchObject({ send_result: 'not_delivered' });
+});
+
+databaseTest('a round that waits holds up no other reminder', async () => {
+  await turnOn('phone');
+  await make(once);
+  const laterId = await make({ ...once, timeOfDay: '09:01' });
+  clock = NINE;
+  const { waits } = holdTimers();
+  service.answerNext({ status: 503 });
+  const schedule = scheduleOn(pool);
+  schedule.tick();
+  await until(() => waits().length === 1);
+  clock = kolkata('2027-01-01T09:01');
+  await until(() => {
+    // The first tick may still run, and then this one is no other.
+    schedule.tick();
+    return service.requests.length === 2;
+  });
+  expect(notificationIn(service.requests[1] as StandInPushRequest).data.reminderId).toBe(laterId);
+  await schedule.stop();
 });
