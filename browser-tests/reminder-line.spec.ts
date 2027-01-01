@@ -77,8 +77,8 @@ const STEPS = [
   step('13', 'set', null),
 ];
 
-/** The test answers for the server: one reply with four steps in a row. */
-async function openChat(page: Page) {
+/** The test answers for the server: one reply with four steps in a row, and replies after it. */
+async function openChat(page: Page, { laterReplies = 0 } = {}) {
   const shared = { error: null, lastEventNumber: null, sendId: null, files: [], commands: [] };
   const message = { ...shared, createdAt: '2026-01-05T09:30:00.000Z', toolCalls: [] };
   const messages = [
@@ -91,6 +91,16 @@ async function openChat(page: Page) {
       text: 'I note it.That is all.',
       toolCalls: STEPS,
     },
+    ...Array.from({ length: laterReplies }, (_, index) => [
+      { ...message, id: `${index * 2 + 3}`, role: 'user', status: null, text: 'And then?' },
+      {
+        ...message,
+        id: `${index * 2 + 4}`,
+        role: 'assistant',
+        status: 'done',
+        text: 'Water the leeks. '.repeat(40),
+      },
+    ]).flat(),
   ];
   await page.route('**/api/chats', (route) => route.fulfill({ json: { chats: [] } }));
   await page.route(`**/api${CHAT}`, (route) => route.fulfill({ json: { messages } }));
@@ -253,3 +263,32 @@ test('Show reminder opens its row by keyboard, and Back leads to the chat as it 
   await expect(field).toHaveValue('And the onions?');
   expect(await page.evaluate(() => Reflect.get(window, 'isSamePage'))).toBe(true);
 });
+
+for (const way of ['Back', 'Back to chat']) {
+  test(`${way} leads to the link in the middle of a long chat`, async ({ page }) => {
+    await openChat(page, { laterReplies: 12 });
+    const list = page.locator('.message-list');
+    const link = page.getByRole('link', { name: 'Show reminder' }).nth(1);
+    await expect(link).not.toBeInViewport();
+    await link.scrollIntoViewIfNeeded();
+    await link.click();
+    await expect(page).toHaveURL('/reminders/8');
+    if (way === 'Back') await page.goBack();
+    else
+      await page
+        .getByRole('link', { name: way })
+        .or(page.getByRole('button', { name: way }))
+        .click();
+    await expect(page).toHaveURL(CHAT);
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport({ ratio: 1 });
+    // What is measured after the first frame does not move it away.
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
+    await expect(link).toBeInViewport({ ratio: 1 });
+
+    // After a reload the chat begins at its end, as one that is opened from the list.
+    await page.reload();
+    await expect(list).toBeVisible();
+    await expect(link).not.toBeInViewport();
+  });
+}
