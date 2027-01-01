@@ -562,6 +562,7 @@ databaseTest('a run of another loop', async () => {
   expect(await views.run(loopId, runId)).toEqual(noRun);
   expect(await views.run(loopId, '999')).toEqual(noRun);
   expect(await views.run('999', runId)).toEqual(noLoop);
+  expect(await views.markRead(loopId, runId)).toEqual(noRun);
 
   // It is removed soon after its 7 days, and is no longer shown until then.
   await pool.query('update loops set deleted_at = $2 where id = $1', [loopId, daysAgo(7)]);
@@ -569,6 +570,7 @@ databaseTest('a run of another loop', async () => {
   expect(await views.one(loopId)).toEqual(noLoop);
   expect(await views.runs(loopId)).toEqual(noLoop);
   expect(await views.run(loopId, gone.runId)).toEqual(noLoop);
+  expect(await views.markRead(loopId, gone.runId)).toEqual(noLoop);
 });
 
 databaseTest('each read has one moment', async () => {

@@ -148,7 +148,7 @@ test.each([
 
 test.each<[string, () => Promise<unknown>, string, string, unknown]>([
   ['Start loop', () => api.createLoop({ ...wish, createId }), 'POST', '/api/loops', { createId }],
-  ['Save', () => api.changeLoop('3', { ...wish, version: 2 }), 'PATCH', '/api/loops/3', {}],
+  ['Save', () => api.changeLoop('3', { ...wish, version: 2 }), 'PUT', '/api/loops/3', {}],
   ['Delete', () => api.deleteLoop('3'), 'DELETE', '/api/loops/3', undefined],
   ['Pause', () => api.pauseLoop('3'), 'POST', '/api/loops/3/pause', undefined],
   ['Resume', () => api.resumeLoop('3'), 'POST', '/api/loops/3/resume', undefined],

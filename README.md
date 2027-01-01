@@ -408,6 +408,19 @@ Bodies are JSON, except the bytes of a [file](#files) and the zip of an [export]
 | `POST /api/reminders/:id/snooze` | takes `{ dueAt, length }`; 200 `{ reminder }` once that time is [snoozed](#acts-on-a-reminder). 409 when it is no longer due |
 | `POST /api/reminders/:id/pause` | 200 `{ reminder }` once the repeating [reminder](#acts-on-a-reminder) is paused. 409 for one that does not repeat or has ended |
 | `POST /api/reminders/:id/resume` | 200 `{ reminder }` once it [goes on](#acts-on-a-reminder). 409 for one that has ended |
+| `GET /api/loops` | 200 `{ loops, all, zoneLine }`, the [loops](#reading-and-setting-loops), what all of them cost in this month with their limit, and the time zone in words |
+| `POST /api/loops` | takes `{ createId, name, task, when, model, monthLimitUsd, lastDay }`; 201 `{ loop }` once the [loop](#reading-and-setting-loops) is made, or 200 when one with this `createId` is there already. From then on it runs and spends money |
+| `PUT /api/loops/limit` | takes `{ usd }`; 204 once the [limit for all loops](#what-loops-may-spend) is set |
+| `GET /api/loops/:id` | 200 `{ loop }`, [one loop](#reading-and-setting-loops) |
+| `PUT /api/loops/:id` | takes `{ version, name, task, when, model, monthLimitUsd, lastDay }`; 200 `{ loop }` once it is changed. 409 when it was changed since that version |
+| `DELETE /api/loops/:id` | 200 `{ loop }` once the loop is deleted and its run has ended |
+| `POST /api/loops/:id/pause` | 200 `{ loop }` once it starts no more runs |
+| `POST /api/loops/:id/resume` | 200 `{ loop }` once it goes on |
+| `POST /api/loops/:id/set-again` | takes `{ name, task, when, model, monthLimitUsd, lastDay }`; 200 `{ loop }` once a loop that has ended or was deleted is back |
+| `GET /api/loops/:id/runs` | 200 `{ runs, hasMore }`, the newest 100 [runs](#reading-and-setting-loops), or with `?before=` and the id of a run the 100 before that one |
+| `GET /api/loops/:id/runs/:runId` | 200 and [one run](#reading-and-setting-loops) |
+| `POST /api/loops/:id/runs/:runId/stop` | 204 once the run is stopped; it can show as running for a moment longer. 409 when it waits or has ended already |
+| `POST /api/loops/:id/runs/:runId/read` | 204 once it is noted that you saw how the run ended. 409 while it goes on |
 | `GET /api/push` | 200 `{ publicKey, hideWords, devicesOn }`: the key a browser needs to become a [device](#devices-that-get-notifications), whether the words are hidden, and how many devices are on |
 | `PUT /api/push/device` | takes `{ endpoint, keys: { p256dh, auth } }`; 204 once the [device](#devices-that-get-notifications) is on. 409 for one that was turned off from another device, and for an eleventh |
 | `DELETE /api/push/device` | takes `{ endpoint }`; 204 once the [device](#devices-that-get-notifications) is off |
@@ -1102,9 +1115,120 @@ A device has no tie to the login: it stays on after its login has ended and goes
 
 ### Loops
 
-A loop is a task that Gengar repeats by itself: every 15 minutes up to every 12 hours, at a set time of day, week or month, or at a time that each run sets for the next. It has a model, a limit for each month and a last day. No route and no tool makes one yet.
+A loop is a task that Gengar repeats by itself: every 15 minutes up to every 12 hours, at a set time of day, week or month, or at a time that each run sets for the next. It has a model, a limit for each month and a last day. It is made by a [route](#reading-and-setting-loops). The page has no form for it yet, and the agent has no tool.
 
 Each go at the task is a run, in a [chat of its own](#the-chat-of-a-run) with a new session. The agent gets the task, the time now, and of the run before its time, its result and the words it said. When that run read code, its words are left out.
+
+#### Reading and setting loops
+
+```
+curl -X POST -H 'Origin: http://localhost' -H 'Content-Type: application/json' \
+  -d '{"createId":"5d1f0c7a-2b3e-4f60-8a91-c2d3e4f5a6b7","name":"Free disk space","task":"Say how full the disk is when it is over 80 %.","when":{"kind":"interval","minutes":180},"model":"haiku","monthLimitUsd":5,"lastDay":"'"$(date -d '30 days' +%F)"'"}' \
+  http://127.0.0.1:4310/api/loops
+```
+
+`lastDay` is today or a day in the year after it. `createId` is a UUID that the client makes for each new loop, so a request that is sent again makes no second one. The repeat answers 200 with the loop as it stands now. `when` is one of three:
+
+- `{ kind: "interval", minutes }`: 15, 30, 60, 120, 180, 360 or 720 minutes. The first run starts at once.
+- `{ kind: "times", timeOfDay, repeat, weekDays?, monthDay? }`: a time such as `09:00` in Kolkata, each `day`, `week` or `month`. A week needs `weekDays`, from 1 for Monday to 7 for Sunday, and a month needs `monthDay`, from 1 to 31. A shorter month has it on its last day.
+- `{ kind: "self" }`: the first run starts at once, and each run sets the next.
+
+`GET /api/loops` lists the loops in the order of the page: those that need you, those that are coming up, the paused ones, the ended ones and those that were deleted in the last 7 days. Every field whose name ends in `Line` is a text to show as it is, and its times are Kolkata time. `all` is `{ usedUsd, limitUsd, line }`. Each loop of the list has:
+
+| Field | Value |
+|---|---|
+| `id`, `name` | its id and its name |
+| `part` | where it stands in the list: `for_you`, when a command waits or words are not read yet; `coming_up`; `paused`; `ended`; or `deleted` |
+| `state` | the first of these that holds: `deleted`; `ended`; `waiting`, for the answer to a command; `running`; `paused`; `at_limit`, when less than 1 cent is left under one of the three limits; `due`; or `coming_up`. Money that is only held back makes no loop `at_limit` |
+| `pauseReason` | `owner`, `failures` after 3 failed runs in a row, or `other_text` for one that was made beside text that is not yours. Also beside another state, such as running or ended. Null for a loop that was not paused |
+| `stateLine` | the state in words, such as `Next run Fri 1 Jan 2027, 12:00`. When the next run would come only after the last day, it is `No more runs. Its last day is Sun 31 Jan 2027.`, and at a limit `At its limit of $5.00. No more runs before its last day, Sun 31 Jan 2027.` |
+| `pausedLine` | that it is paused, for a paused loop whose command waits, else null |
+| `lastLine` | how the last run ended, or `No run yet` |
+| `costLine` | the cost of this month with its limit, and the whole cost for one that is over |
+| `waitingRunId`, `runningRunId` | the run that waits or that is under way, else null |
+| `unreadRunId` | the last run with words for you, when you have not read it, else null. One that ended without a result counts as one with words |
+| `isLastLineUnread` | true when `lastLine` is of that run |
+
+One loop has these as well:
+
+| Field | Value |
+|---|---|
+| `task`, `when`, `model`, `monthLimitUsd`, `lastDay` | as they were set |
+| `version` | goes up with each change. `PUT` takes the one that was read |
+| `madeBesideOtherText` | true while name and task were set beside text that is not yours, and neither a change, a set again nor Resume has confirmed them |
+| `whenLine`, `monthLine`, `totalLine`, `lastDayLine` | when it runs, its cost of this month with its limit, its whole cost, and its last day |
+| `saidLast` | `{ runId, timeLine, words }` of the last run that said something, else null |
+
+`runs` has the newest first, and `hasMore` is true when there are runs before the last of these. Each run of the list has:
+
+| Field | Value |
+|---|---|
+| `id`, `timeLine` | its id and when it started |
+| `state` | `running`; `waiting`, for the answer to a command; or `ended` |
+| `result` | `said`, `nothing`, `no_result`, `denied`, `stopped`, `limit`, `failed`, `server_stopped`, or `closed` when its loop ended or was deleted while it waited. Null until it has ended |
+| `resultLine` | what it said, or how it ended. One that was cut off names the limit that was reached, or none when that limit was raised since |
+| `costLine` | its cost, with `about` for an estimate. Null until it has ended |
+
+One run has:
+
+| Field | Value |
+|---|---|
+| `chatId` | the [chat](#the-chat-of-a-run) with its messages |
+| `markerLine` | when it started |
+| `state`, `result` | as in the list |
+| `statusLine` | how it ended. Null while it goes on, and where its cost stands alone |
+| `costLine` | its cost. Null until it has ended |
+
+A change holds from the next run, and the time of that run is set anew only when `when` changed. Pause lets a run that is under way go to its end. Resume starts the loop at once, or at its next set time. Delete stops a run that is under way and closes one that waits, and until 7 days later the loop can be set again with its runs. A loop that was paused stays so after a change or a set again, until Resume. A change or a set again that is sent again after a lost answer is answered with 200 and the loop, as long as what is stored is what was asked. Pausing a paused loop, resuming one that is not paused and deleting a deleted one answer 200 and change nothing. A limit is changed by these routes alone. Raised, it lets a loop that stood at it go on within 15 seconds.
+
+A refusal is `{ error }` with one of these sentences, and nothing is changed then. Those about what the name holds come for the task as well, with `The task` in front:
+
+| Code | `error` |
+|---|---|
+| 400 | `An id must be a number of 1 to 18 digits` |
+| 400 | `A loop must be { createId, name, task, when, model, monthLimitUsd, lastDay }: a createId that is a UUID, texts for name, task, model and lastDay, a number for monthLimitUsd, and a when of { kind: "interval", minutes }, { kind: "times", timeOfDay, repeat, weekDays?, monthDay? } or { kind: "self" }` |
+| 400 | `A change must be { version, name, task, when, model, monthLimitUsd, lastDay }: the version of the loop as it was read, texts for name, task, model and lastDay, a number for monthLimitUsd, and a when of { kind: "interval", minutes }, { kind: "times", timeOfDay, repeat, weekDays?, monthDay? } or { kind: "self" }` |
+| 400 | `To set a loop again takes { name, task, when, model, monthLimitUsd, lastDay }: texts for name, task, model and lastDay, a number for monthLimitUsd, and a when of { kind: "interval", minutes }, { kind: "times", timeOfDay, repeat, weekDays?, monthDay? } or { kind: "self" }` |
+| 400 | `A limit for all loops must be { usd }: a number of dollars` |
+| 400 | `The runs are read from the newest, or with ?before= and the id of a run` |
+| 400 | `This request takes no body` |
+| 400 | `The loop has no name.` |
+| 400 | `The name is longer than 80 characters. Shorten it.` |
+| 400 | `The name holds a line break or a control character. Write it in one line.` |
+| 400 | `The loop has no task.` |
+| 400 | `The task is longer than 2,000 characters. Shorten it.` |
+| 400 | `The task holds a control character. Leave it out.` |
+| 400 | `The name holds a hidden character that turns the direction of text. Leave it out.` |
+| 400 | `The name holds a hidden tag character. Leave it out.` |
+| 400 | `The name holds a hidden character that shows nothing. Leave it out.` |
+| 400 | `The name holds a blank that only looks like a space. Write a plain space.` |
+| 400 | `The name holds an accent or vowel sign without its letter. Leave it out.` |
+| 400 | `The interval is 15 or 30 minutes, or 1, 2, 3, 6 or 12 hours.` |
+| 400 | `This time does not exist. A time is written as 09:00.` |
+| 400 | `A loop repeats every day, week or month.` |
+| 400 | `Choose at least one weekday.` |
+| 400 | `Weekdays go only with every week.` |
+| 400 | `A weekday is a number from 1 for Monday to 7 for Sunday.` |
+| 400 | `The day of the month is a number from 1 to 31.` |
+| 400 | `A day of the month goes only with every month.` |
+| 400 | `The model is Haiku, Sonnet, Opus or Fable.` |
+| 400 | `The limit of a month is in whole dollars, from $1.00.` |
+| 400 | `That is over the limit for all loops, $50.00.` |
+| 400 | `This last day does not exist.` |
+| 400 | `The last day has passed.` |
+| 400 | `The last day is more than a year ahead.` |
+| 400 | `It would not run before its last day is over.` |
+| 400 | `It would not run again before its last day is over. To end it now, delete it.` |
+| 400 | `The limit for all loops is in whole dollars, from $1.00 up to the credit, $200.00.` |
+| 404 | `This loop does not exist.` |
+| 404 | `This run does not exist.` |
+| 409 | `Not saved. This loop was changed meanwhile.` |
+| 409 | `There are 50 loops already. Delete one first.` |
+| 409 | `This loop has ended or was deleted. Set it again first.` |
+| 409 | `This loop has not ended.` |
+| 409 | `This run is not running.` |
+| 409 | `This run has not ended yet.` |
+| 503 | `The loops could not be read in time` |
 
 #### What a run can reach
 
@@ -1131,7 +1255,7 @@ The server looks for loops whose time has come when it starts and every 15 secon
 
 #### What loops may spend
 
-Three limits hold at once: that of the loop, $5 for each month unless it is set otherwise; that of all loops together, $50; and the [credit](#agent), which they share with the chats. The month of all three is the cycle of the credit. Before each reply of a run the server holds back all that is left under them, and the agent ends the reply when it has spent that. So two runs never spend the same dollar.
+Three limits hold at once: that of the loop, $5 for each month unless it is set otherwise; that of all loops together, $50 unless it is set otherwise; and the [credit](#agent), which they share with the chats. The month of all three is the cycle of the credit. Before each reply of a run the server holds back all that is left under them, and the agent ends the reply when it has spent that. So two runs never spend the same dollar.
 
 A run can still pass its limit by one answer of the model, by the checks of its commands and by their [explanations](#explaining). A reply that ends without a result of the agent, as after a crash, counts with an estimate, at least 1 cent. At a limit no run starts until the next month, or until the limit is raised.
 
@@ -1415,15 +1539,15 @@ These routes and the login check refuse with `{ "error": "<a sentence>" }`:
 | 401 | no login, or one that is not valid |
 | 402 | sending a new message, compacting, allowing a [command](#commands) in a chat that is no [run](#the-chat-of-a-run), or explaining one, once this cycle's [credit](#agent) is used up |
 | 403 | another account, a request from another site, or in development mode one that is not local |
-| 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories), [reminder](#reminders), save to undo or list of a [meeting](#first-meeting) does not exist, or the memory to pin was replaced |
-| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, allowing one of a [run](#the-chat-of-a-run) that has ended, or whose loop is over, at a limit or without free money, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending to the [chat of a run](#the-chat-of-a-run) or compacting, clearing, archiving, taking out of the archive or deleting it, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, correcting one to a text that is refused, an act on a [reminder](#reminders) that cannot be done now, such as Done for a time that is no longer due, or turning on a [device](#devices-that-get-notifications) that was turned off from another one, or an eleventh |
+| 404 | the chat, reply, step, command, always allowed command, file, [memory](#memories), [reminder](#reminders), [loop, run of a loop](#reading-and-setting-loops), save to undo or list of a [meeting](#first-meeting) does not exist, or the memory to pin was replaced |
+| 409 | sending, compacting, clearing, allowing a command or [saving the list](#saving-what-a-meeting-understood) of a meeting while the chat has a reply running, saving a list when there is a newer one, deleting a chat whose reply cannot be saved or whose [memories](#the-memories-of-a-deleted-chat) are not those that were confirmed, deciding a command that no longer waits, allowing one that cannot run, allowing one of a [run](#the-chat-of-a-run) that has ended, or whose loop is over, at a limit or without free money, always allowing one that touches a protected service or is in a chat that read code, compacting a chat with nothing to compact, sending to the [chat of a run](#the-chat-of-a-run) or compacting, clearing, archiving, taking out of the archive or deleting it, sending another text or other files with a `sendId` the chat already has, sending a file that does not exist or already belongs to a message, stopping a reply that is not running, asking for the [first meeting](#first-meeting) to open by itself when that is not due, undoing a save of a [memory](#memories) that is undone already or cannot be taken back, [deleting](#deleting-a-memory) or [correcting](#correcting-a-memory) a memory that was changed since it was read, correcting one to a text that is refused, an act on a [reminder](#reminders) that cannot be done now, such as Done for a time that is no longer due, an act on a [loop](#reading-and-setting-loops) or its run that cannot be done now, or a change of one that was changed meanwhile, or turning on a [device](#devices-that-get-notifications) that was turned off from another one, or an eleventh |
 | 413 | a message body over 2 MiB, any other JSON body over 1 MiB, a [file](#files) over a limit, files that are too large [together](#sending), or memories that do not fit into one [export](#exporting-the-memories) |
 | 415 | a body whose `Content-Type` the server does not take, or a [file](#files) that is not sent as one, is of another type or cannot be read |
 | 422 | saving a list of a [meeting](#saving-what-a-meeting-understood) with a point that cannot be a memory |
 | 428 | deleting a chat without a body when [memories](#the-memories-of-a-deleted-chat) would go with it |
 | 500 | a failure on the server |
 | 502 | no explanation came; asking again tries again |
-| 503 | the agent cannot reply, the server is shutting down, the login cannot be checked, a read or an [export](#exporting-the-memories) of the [memories](#all-memories-and-one-memory) took too long, or another export is being made |
+| 503 | the agent cannot reply, the server is shutting down, the login cannot be checked, a read of the [loops](#reading-and-setting-loops), or a read or an [export](#exporting-the-memories) of the [memories](#all-memories-and-one-memory), took too long, or another export is being made |
 
 The [command](#commands) routes refuse with these sentences:
 

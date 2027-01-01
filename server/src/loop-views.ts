@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { type CreditSettings, cycleAt } from './credit.ts';
-import { LEAST_BUDGET_USD, WITH_PAID_CALLS } from './loop-money.ts';
+import { inTransaction } from './database.ts';
+import { LEAST_BUDGET_USD, lockMoney, WITH_PAID_CALLS } from './loop-money.ts';
 import type { RunResult } from './loop-runs.ts';
 import {
   costAfter,
@@ -88,7 +89,7 @@ export type OneRun = {
 };
 
 export type ViewRefusal = {
-  refused: 'unknown_loop' | 'unknown_run';
+  refused: 'unknown_loop' | 'unknown_run' | 'not_possible';
   sentence: string;
 };
 
@@ -99,6 +100,10 @@ export type LoopViews = {
   /** The newest 100 runs, or the 100 before the run `before`. */
   runs(loopId: string, before?: string): Promise<RunsList | ViewRefusal>;
   run(loopId: string, runId: string): Promise<OneRun | ViewRefusal>;
+  /** The reply of the run that is stored as running. */
+  runningReply(loopId: string, runId: string): Promise<string | undefined>;
+  /** Notes that the owner saw how the run ended, and that nobody needs to be told of it any more. */
+  markRead(loopId: string, runId: string): Promise<ViewRefusal | undefined>;
 };
 
 type StoredLoop = StoredWhen &
@@ -156,6 +161,7 @@ const UNKNOWN_LOOP: ViewRefusal = {
   sentence: 'This loop does not exist.',
 };
 const UNKNOWN_RUN: ViewRefusal = { refused: 'unknown_run', sentence: 'This run does not exist.' };
+const NOT_ENDED: ViewRefusal = { refused: 'not_possible', sentence: 'This run has not ended yet.' };
 
 export function createLoopViews({
   pool,
@@ -464,6 +470,41 @@ export function createLoopViews({
           statusLine,
           costLine: end ? costAfter(statusLine, costOf(run)) : null,
         };
+      });
+    },
+
+    async runningReply(loopId, runId) {
+      const { rows } = await pool.query<{ id: string }>(
+        `select messages.id from loop_runs join messages on messages.chat_id = loop_runs.chat_id
+         where loop_runs.id = $1 and loop_id = $2 and status = 'running'`,
+        [runId, loopId],
+      );
+      return rows[0]?.id;
+    },
+
+    markRead(loopId, runId) {
+      const at = now();
+      return inTransaction(pool, async (client) => {
+        await lockMoney(client);
+        await client.query('select from loops where id = $1 for update', [loopId]);
+        if ((await readTimeZone(client, loopId, at)) === undefined) return UNKNOWN_LOOP;
+        const { rows } = await client.query(
+          'select state from loop_runs where id = $1 and loop_id = $2 for update',
+          [runId, loopId],
+        );
+        if (!rows[0]) return UNKNOWN_RUN;
+        // Its words are still to come, and would then count as read.
+        if (rows[0].state !== 'ended') return NOT_ENDED;
+        await client.query('update loop_runs set read_at = $2 where id = $1 and read_at is null', [
+          runId,
+          at,
+        ]);
+        // What is to be told of a newer run stays.
+        await client.query('update loops set tell_kind = null where id = $1 and tell_run_id = $2', [
+          loopId,
+          runId,
+        ]);
+        return undefined;
       });
     },
   };

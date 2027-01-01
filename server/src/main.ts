@@ -25,6 +25,8 @@ import { createLoopMoney } from './loop-money.ts';
 import { LOOP_RUN_INSTRUCTIONS, LOOP_RUN_TOOL_NAMES } from './loop-run-instructions.ts';
 import { createLoopRuns } from './loop-runs.ts';
 import { createLoopSchedule } from './loop-schedule.ts';
+import { createLoopViews } from './loop-views.ts';
+import { createLoops } from './loops.ts';
 import { createMeetingLists } from './meeting-lists.ts';
 import { createMeetingSaving } from './meeting-saving.ts';
 import { createMeetings } from './meetings.ts';
@@ -203,9 +205,10 @@ const app = buildApp(login);
 const creditSettings = creditSettingsFrom(process.env);
 const credit = createCredit(store, creditSettings);
 const titles = createTitles({ store, ...agent, credit });
+const loopMoney = createLoopMoney({ pool, credit: creditSettings, now: () => new Date() });
 const loopRuns = createLoopRuns({
   pool,
-  money: createLoopMoney({ pool, credit: creditSettings, now: () => new Date() }),
+  money: loopMoney,
   store,
   credit: creditSettings,
   // Read at the call, since the replies are made with the runs.
@@ -241,6 +244,12 @@ addChatRoutes(app, {
   reminders,
   pushDevices,
   loopRuns,
+  loops: {
+    loops: createLoops({ pool, now: () => new Date(), creditSizeUsd: creditSettings.sizeUsd }),
+    views: createLoopViews({ pool, credit: creditSettings, now: () => new Date() }),
+    money: loopMoney,
+    runs: loopRuns,
+  },
   isDevelopmentMode: agentSettings === undefined,
   wakeMeaningModel: memory.wakeMeaningModel,
   lastBackupPath,
