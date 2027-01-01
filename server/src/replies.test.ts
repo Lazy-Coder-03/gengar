@@ -2727,6 +2727,8 @@ databaseTest("a run's call", SEVERAL_RUNS, async () => {
     expect(model.calls[1]?.loopRun?.budgetUsd).toBe(4.5);
     expect(model.calls[1]?.newSessionId).not.toBe(model.calls[0]?.newSessionId);
     expect(memoryNotes.forReply).not.toHaveBeenCalled();
+    // Else the memories that a loop looks up at each run would never fade.
+    expect(memoryNotes.replyEnded).not.toHaveBeenCalled();
     const runs = await readRuns();
     const messages = await store.readChat(String(runs[1]?.chat_id));
     expect(messages?.map(({ role, text }) => [role, text])).toEqual([
