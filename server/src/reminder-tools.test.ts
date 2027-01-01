@@ -180,6 +180,7 @@ databaseTest('the descriptions say what the agent must know', async () => {
   expect(textOf('set')).toContain('With `besideOtherText` true ask the owner to check');
   expect(textOf('change')).toContain('holds for every later time of a repeating one');
   expect(textOf('change')).toContain('Pause, snooze and resume are under Reminders');
+  expect(textOf('delete')).toContain('A repeating one goes with all its later times: say so.');
   for (const tool of ['change', 'delete']) {
     expect(textOf(tool)).toContain('From `mcp__reminders__list`');
   }
@@ -219,7 +220,7 @@ databaseTest('the five answers', async () => {
   );
 
   expect((await call('delete', { id })).text).toBe(
-    `{"act":"deleted","id":"${id}","words":"Call the electrician","time":"Fri 1 Jan 2027, 09:00","now":"${NOW_WORDS}"}`,
+    `{"act":"deleted","id":"${id}","words":"Call the electrician","time":"Fri 1 Jan 2027, 09:00","repeat":null,"now":"${NOW_WORDS}"}`,
   );
   expect(jsonOf(await call('list')).reminders).toMatchObject([{ id: weekly.id }]);
   expect(log).not.toHaveBeenCalled();
@@ -544,7 +545,7 @@ databaseTest("a stranger's words never come back", async () => {
     `{"act":"changed","id":"${id}","wordsNotShown":"${NOT_SHOWN}","time":"Fri 1 Jan 2027, 10:00","repeat":null,"isPaused":false,"before":{"wordsNotShown":"${NOT_SHOWN}","time":"Fri 1 Jan 2027, 09:00","repeat":null},"now":"${NOW_WORDS}"}`,
   );
   expect(deleted).toBe(
-    `{"act":"deleted","id":"${id}","wordsNotShown":"${NOT_SHOWN}","time":"Fri 1 Jan 2027, 10:00","now":"${NOW_WORDS}"}`,
+    `{"act":"deleted","id":"${id}","wordsNotShown":"${NOT_SHOWN}","time":"Fri 1 Jan 2027, 10:00","repeat":"Every day at 10:00","now":"${NOW_WORDS}"}`,
   );
   expect(await readRows()).toMatchObject([{ words: STRANGE_WORDS, made_beside_other_text: true }]);
 });
