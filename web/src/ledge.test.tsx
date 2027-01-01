@@ -1280,6 +1280,23 @@ test('the first focus on words that stand there puts the caret after them, later
   expect(field().selectionStart).toBe(6);
 });
 
+test('a press on words that stand there decides the caret, also at the first focus', () => {
+  renderLedge({ text: 'In May they need water' });
+  field().setSelectionRange(6, 6);
+  fireEvent.pointerDown(field());
+  act(() => field().focus());
+  expect(field().selectionStart).toBe(6);
+});
+
+test('a finger that only scrolled the words does not count as a press', () => {
+  renderLedge({ text: 'In May they need water' });
+  field().setSelectionRange(0, 0);
+  fireEvent.pointerDown(field());
+  fireEvent.pointerCancel(field());
+  act(() => field().focus());
+  expect(field().selectionStart).toBe(22);
+});
+
 test('words that are only drawn do not move the caret, as Safari gives the focus with it', () => {
   const setSelectionRange = vi.spyOn(HTMLTextAreaElement.prototype, 'setSelectionRange');
   renderLedge({ text: 'In May they need water' });

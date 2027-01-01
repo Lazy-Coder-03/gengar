@@ -195,13 +195,14 @@ test.describe('words typed before another page was opened', () => {
       await page.keyboard.press('Tab');
       await expect(field(page)).toBeFocused({ timeout: 50 });
     }).toPass({ intervals: [0] });
-    await page.keyboard.type(' too');
-    await expect(field(page)).toHaveValue(`${TYPED} too`);
+    // The last line is in sight at once, without a key. A font can stand out of its line by some px.
     const hiddenBelow = await field(page).evaluate((one) => {
       const padding = Number.parseFloat(getComputedStyle(one).paddingBottom);
       return one.scrollHeight - one.scrollTop - one.clientHeight - padding;
     });
-    expect(hiddenBelow).toBeLessThanOrEqual(1);
+    expect(hiddenBelow).toBeLessThanOrEqual(4);
+    await page.keyboard.type(' too');
+    await expect(field(page)).toHaveValue(`${TYPED} too`);
   });
 
   test('a press puts the caret where it was made', async ({ page }) => {
