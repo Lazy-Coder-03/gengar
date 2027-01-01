@@ -50,6 +50,8 @@ import type {
 import type { Uploads } from './uploads.ts';
 
 const NEW_CHAT = 'new';
+/** In the place of an id: the chat is loading, and asks the server for nothing until its id is there. */
+export const NOT_KNOWN_YET = 'not known yet';
 const LONGEST_TEXT = 100_000;
 export const MOST_FILES = 5; // in one message
 const LOAD_AGAIN_MILLISECONDS = 3_000;
@@ -92,6 +94,11 @@ const MISSING = 'This chat does not exist.';
 const NOT_SENT_GONE = 'What you had not sent is gone too.';
 const NOT_STOPPED = 'Not stopped: no connection to the server. Press Stop to try again.';
 
+const REPLYING = 'Replying';
+const REPLY_FINISHED = 'Reply finished';
+const REPLY_STOPPED = 'Reply stopped';
+/** What `announcement` says of a reply that goes on or ends by itself. */
+export const STATES_OF_A_REPLY = [REPLYING, REPLY_FINISHED, REPLY_STOPPED];
 const CLEARED = 'Chat cleared';
 const COMPACTED = 'Chat compacted';
 const ACT_WORDS = {
@@ -374,7 +381,7 @@ function createChatVisit(
   // The new chat's text moves to the made chat once that chat holds a message.
   let draftKey = openedChatId ?? NEW_CHAT;
   let draft: Draft = drafts.read(draftKey);
-  let chatId = openedChatId ?? draft.chatId;
+  let chatId = openedChatId === NOT_KNOWN_YET ? undefined : (openedChatId ?? draft.chatId);
   // The key each file of the draft had last, by its id.
   const fileKeys = new Map<string, string>();
   // The files that were not there at the last look at the uploads.
@@ -725,9 +732,9 @@ function createChatVisit(
 
   /**
    * Loads what may have changed, also when the reply ends or a message is sent meanwhile. With
-   * `goneIsTold` a chat found gone is shown so and not announced.
+   * `goneIsTold` a chat found gone is shown so and not announced. It is over once the chat was answered.
    */
-  function readAgain(goneIsTold = false) {
+  async function readAgain(goneIsTold = false) {
     if (!isOnScreen) return;
     if (goneIsTold) isGoneTold = true;
     mayMissChange = true;
@@ -735,7 +742,7 @@ function createChatVisit(
     if (screen.phase === 'sending') {
       cancelLoad();
       readMemorySaves();
-    } else load();
+    } else await load();
   }
 
   // Another tab or device may have decided a command, or put its text on the list of always allowed
@@ -1001,7 +1008,7 @@ function createChatVisit(
 
   function follow(replyId: string, afterEventNumber: number) {
     runningReplyId = replyId;
-    change({ phase: 'running', announcement: 'Replying' });
+    change({ phase: 'running', announcement: REPLYING });
     closeStream = latestOptions.current.openReplyStream(replyId, afterEventNumber, {
       onText: (text) => changeReply(replyId, (reply) => ({ ...reply, text: reply.text + text })),
       onToolCall(toolCall) {
@@ -1077,7 +1084,7 @@ function createChatVisit(
   function handleConnection(isConnected: boolean) {
     change({
       connectionLost: !isConnected,
-      announcement: isConnected ? 'Replying' : 'Connection lost',
+      announcement: isConnected ? REPLYING : 'Connection lost',
     });
     // A stream refused for good never tells that the reply ended, but the loaded chat does.
     if (isConnected && !mayMissChange) cancelLoad();
@@ -2785,8 +2792,8 @@ function endAnnouncement(
   reply: Pick<ShownMessage, 'text' | 'toolCalls'> | undefined,
 ) {
   if (!status) return '';
-  if (status !== 'done') return 'Reply stopped';
-  return reply && hasCompacted(reply) ? COMPACTED : 'Reply finished';
+  if (status !== 'done') return REPLY_STOPPED;
+  return reply && hasCompacted(reply) ? COMPACTED : REPLY_FINISHED;
 }
 
 /** A reply is known by the message it answers, which has its sendId before the server answers. */

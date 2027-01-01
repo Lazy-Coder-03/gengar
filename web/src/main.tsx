@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { createApi } from './api.ts';
 import { App, tellUploadLoginEnded } from './app.tsx';
 import { createDrafts } from './drafts.ts';
+import { createLoopsApi } from './loops-api.ts';
 import { createMeetingApi } from './meeting-api.ts';
 import { createMemoriesApi } from './memories-api.ts';
 import { createPushApi } from './push-api.ts';
@@ -29,6 +30,7 @@ createRoot(root).render(
       api={api}
       memoriesApi={createMemoriesApi()}
       remindersApi={createRemindersApi()}
+      loopsApi={createLoopsApi()}
       pushApi={createPushApi()}
       meetingApi={createMeetingApi()}
       openReplyStream={createReplyStreams(api)}

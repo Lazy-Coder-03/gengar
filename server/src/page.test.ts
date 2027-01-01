@@ -31,6 +31,14 @@ const memoriesAddresses = [
 
 const remindersAddresses = ['/reminders', '/reminders/7', `/reminders/${'9'.repeat(18)}`];
 
+const loopsAddresses = [
+  '/loops',
+  '/loops/3',
+  `/loops/${'9'.repeat(18)}`,
+  '/loops/3/7',
+  `/loops/3/${'9'.repeat(18)}`,
+];
+
 let folder: string;
 let pageFolder: string;
 const apps: FastifyInstance[] = [];
@@ -68,9 +76,9 @@ test('the page document answers at its addresses', async () => {
   }
 });
 
-test('the addresses of the reminders are served with the page document', async () => {
+test('the addresses of the reminders and the loops are served with the page document', async () => {
   const app = open();
-  for (const address of remindersAddresses) {
+  for (const address of [...remindersAddresses, ...loopsAddresses]) {
     const response = await app.inject(address);
     expect(response.statusCode, address).toBe(200);
     expect(response.body).toBe(pageDocument);
@@ -109,6 +117,16 @@ test.each([
   `/reminders/${'1'.repeat(19)}`,
   '/reminders/7/more',
   '/Reminders',
+  '/loops/',
+  '/loops/abc',
+  '/loops/-3',
+  `/loops/${'1'.repeat(19)}`,
+  '/loops/3/',
+  '/loops/3/abc',
+  '/loops/abc/7',
+  `/loops/3/${'1'.repeat(19)}`,
+  '/loops/3/7/more',
+  '/Loops',
   '/unknown',
   '/assets/',
   '/assets/unknown.js',
