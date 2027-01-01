@@ -180,14 +180,14 @@ async function runOnce(loopId: string, end?: End) {
 
 const askToStop = () => pool.query('update loop_runs set stop_asked_at = $1', [NOW]);
 
-async function addWaitingCommand(chatId: string) {
+async function addWaitingCommand(chatId: string, command = 'rm old.txt') {
   await store.addWaitingCommand({
     chatId,
     replyId: await readReplyId(chatId),
     callId: 'call-1',
-    input: { command: 'rm old.txt' },
-    command: 'rm old.txt',
-    isSudo: false,
+    input: { command },
+    command,
+    isSudo: command.startsWith('sudo '),
     protectedService: null,
     waitsBecause: 'delete',
     isCodeNoted: false,
@@ -665,6 +665,103 @@ databaseTest.each([
   expect((await readLoop(loopId)).tell_kind).toBeNull();
 });
 
+async function denyCommand(chatId: string) {
+  const { rows } = await pool.query(
+    "select id from commands where chat_id = $1 and status = 'waiting'",
+    [chatId],
+  );
+  await store.denyCommand(rows[0].id, NOW);
+}
+
+databaseTest.each<[string, End]>([
+  ['the run was not ended', {}],
+  ['it had nothing to say', { finish: {} }],
+])('denied before the reply ended: %s', async (_name, end) => {
+  const loopId = await addLoop({ failed_in_a_row: 2 });
+  const { chat_id: chatId } = await startRun(loopId);
+  await addWaitingCommand(chatId);
+  await denyCommand(chatId);
+  await endReply(chatId, end);
+  await settle(chatId);
+  expect(await readRun(loopId)).toMatchObject({ state: 'ended', result: 'denied' });
+  expect(await readLoop(loopId)).toMatchObject({ tell_kind: null, failed_in_a_row: 0 });
+});
+
+databaseTest('a run that paces itself does so also after a denial', async () => {
+  const loopId = await addLoop();
+  const { chat_id: chatId } = await startRun(loopId);
+  await addWaitingCommand(chatId);
+  await denyCommand(chatId);
+  await endReply(chatId, { finish: { nextInMinutes: 45 } });
+  await settle(chatId);
+  expect((await readRun(loopId)).result).toBe('denied');
+  expect((await readLoop(loopId)).next_run_at).toEqual(minutesAfter(NOW, 45));
+});
+
+databaseTest('denied, and the run said something', async () => {
+  const loopId = await addLoop();
+  const { chat_id: chatId } = await startRun(loopId);
+  await addWaitingCommand(chatId);
+  await denyCommand(chatId);
+  await endReply(chatId, { finish: ownWords });
+  await settle(chatId);
+  expect(await readRun(loopId)).toMatchObject({ result: 'said', words: ownWords.say });
+});
+
+databaseTest.each<[string, End]>([
+  ['stopped', { status: 'stopped' }],
+  ['stopped', {}],
+  ['limit', { status: 'failed', error: RUN_LIMIT_REACHED }],
+  ['failed', { status: 'failed', error: 'The model could not reply' }],
+])('denied in a reply that failed: %s, %o', async (result, end) => {
+  const loopId = await addLoop();
+  const { chat_id: chatId } = await startRun(loopId);
+  await addWaitingCommand(chatId);
+  await denyCommand(chatId);
+  if (result === 'stopped') await askToStop();
+  await endReply(chatId, end);
+  await settle(chatId);
+  expect((await readRun(loopId)).result).toBe(result);
+});
+
+databaseTest('a denial of an earlier reply', async () => {
+  const loopId = await addLoop();
+  const { chat_id: chatId } = await startRun(loopId);
+  await addWaitingCommand(chatId);
+  await denyCommand(chatId);
+  await endReply(chatId);
+  await storeReply({ chatId, text: TASK, sendId: 'send-2' });
+  await endReply(chatId, { finish: {} });
+  await settle(chatId);
+  expect((await readRun(loopId)).result).toBe('nothing');
+});
+
+databaseTest('a sudo command makes no run wait', async () => {
+  const loopId = await addLoop();
+  const { chat_id: chatId } = await startRun(loopId);
+  await addWaitingCommand(chatId, 'sudo reboot');
+  await endReply(chatId, { finish: ownWords });
+  await settle(chatId);
+  expect(await readRun(loopId)).toMatchObject({ result: 'said', words: ownWords.say });
+  await startRun(loopId);
+});
+
+databaseTest('a sudo command beside one that waits', async () => {
+  const loopId = await addLoop();
+  const { chat_id: chatId } = await startRun(loopId);
+  await addWaitingCommand(chatId, 'sudo reboot');
+  await addWaitingCommand(chatId);
+  await endReply(chatId);
+  await settle(chatId);
+  expect((await readRun(loopId)).state).toBe('waiting');
+  expect((await readLoop(loopId)).tell_kind).toBe('waits');
+
+  // With that one answered, nothing is left that the owner could allow.
+  await pool.query("update commands set status = 'denied', decided_at = now() where not is_sudo");
+  await settle(chatId);
+  expect((await readRun(loopId)).result).toBe('denied');
+});
+
 databaseTest('only a finish of the last reply that was kept counts', async () => {
   const loopId = await addLoop();
   const { chat_id: chatId } = await startRun(loopId);
@@ -894,6 +991,18 @@ databaseTest('allowed but not started waits again', async () => {
   await pool.query("update loop_runs set state = 'running', reserved_usd = 1");
   await restart();
   expect(await readRun(loopId)).toMatchObject({ state: 'waiting', reserved_usd: null });
+});
+
+databaseTest('a denial whose settle was lost ends the run at the restart', async () => {
+  const loopId = await addLoop();
+  const { chat_id: chatId } = await startRun(loopId);
+  await addWaitingCommand(chatId);
+  await endReply(chatId);
+  await settle(chatId);
+  await denyCommand(chatId);
+  await restart();
+  expect(await readRun(loopId)).toMatchObject({ state: 'ended', result: 'denied' });
+  expect((await readLoop(loopId)).tell_kind).toBeNull();
 });
 
 databaseTest('after a restart', async () => {

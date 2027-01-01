@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { Client, type Pool } from 'pg';
@@ -9,7 +11,7 @@ import { inTransaction } from './database.ts';
 import { createExplanations, type Explanations } from './explanations.ts';
 import { FILE_BYTES_LIMIT } from './file-check.ts';
 import { createLoopMoney, lockMoney } from './loop-money.ts';
-import { createLoopRuns } from './loop-runs.ts';
+import { createLoopRuns, type LoopRuns } from './loop-runs.ts';
 import { createMeetingLists, type MeetingLists } from './meeting-lists.ts';
 import { createMeetingSaving, type MeetingSaving } from './meeting-saving.ts';
 import { createMeetings, type Meetings } from './meetings.ts';
@@ -96,6 +98,7 @@ function open(
     meetingSaving?: MeetingSaving;
     reminders?: Reminders;
     pushDevices?: PushDevices;
+    loopRuns?: LoopRuns;
     wakeMeaningModel?: () => void;
     lastBackupPath?: string;
   } = {},
@@ -1986,6 +1989,19 @@ databaseTest('a decision that is refused', async () => {
   expect(await store.readChat(chatId)).toEqual(decided);
 });
 
+databaseTest('a stop still stops the reply when the store cannot be read', async () => {
+  const { app } = open(endlessModel());
+  const replyId = await send(app, await createChat(app));
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(store, 'readReply').mockRejectedValueOnce(new Error('The database is gone'));
+  expect((await post(app, `/api/replies/${replyId}/stop`)).statusCode).toBe(204);
+  expect(log.mock.calls).toEqual([['The stop of a reply could not be stored (Error)']]);
+  expect((await store.readReply(replyId))?.status).toBe('stopped');
+  // Nothing runs any more, so the failure of the read is the answer.
+  vi.spyOn(store, 'readReply').mockRejectedValueOnce(new Error('The database is gone'));
+  expect((await post(app, `/api/replies/${replyId}/stop`)).statusCode).toBe(500);
+});
+
 databaseTest('a command is not allowed while its chat has a reply running', async () => {
   const { app } = open(endlessModel());
   const chatId = await createChat(app);
@@ -3323,6 +3339,17 @@ databaseTest('a run is not in the list of chats, and can be read', async () => {
 
 const LOOP_CREDIT = { sizeUsd: 200, cycleDay: 1 };
 
+function createTestLoopRuns(now: Date): LoopRuns {
+  return createLoopRuns({
+    pool,
+    money: createLoopMoney({ pool, credit: LOOP_CREDIT, now: () => now }),
+    store,
+    credit: LOOP_CREDIT,
+    stopReply: async () => false,
+    now: () => now,
+  });
+}
+
 databaseTest('no budget from a deleted run chat', async () => {
   const { app } = open();
   const { loopId, chatId, now } = await addRunChat(5);
@@ -3347,16 +3374,76 @@ databaseTest('a run chat that read code cannot be cleared', async () => {
   expect((await post(app, `/api/chats/${chatId}/clear`)).statusCode).toBe(409);
   expect(await store.hasReadCode(chatId)).toBe(true);
 
-  const loopRuns = createLoopRuns({
-    pool,
-    money: createLoopMoney({ pool, credit: LOOP_CREDIT, now: () => now }),
-    store,
-    credit: LOOP_CREDIT,
-    stopReply: async () => false,
-    now: () => now,
-  });
+  const loopRuns = createTestLoopRuns(now);
   await loopRuns.start(loopId, (message) => startReplyIn(message.chatId));
   const { rows } = await pool.query('select chat_id from loop_runs order by id desc limit 1');
   const next = await loopRuns.ofChat(rows[0].chat_id);
   expect(next?.runBefore).toEqual({ at: now, result: 'said' });
+});
+
+/** A run that waits for the answer to a command, and the routes with the runs of loops. */
+async function openWaitingRun(credit = enoughCredit) {
+  const { loopId, chatId, now } = await addRunChat();
+  const commandId = await addWaiting(chatId, 'rm old.txt');
+  await pool.query("update loop_runs set state = 'waiting', result = null, ended_at = null");
+  const loopRuns = createTestLoopRuns(now);
+  const { app, replies } = open(createScriptedModel(), undefined, credit, { loopRuns });
+  const readRunState = async () =>
+    (await pool.query('select state, reserved_usd from loop_runs')).rows[0];
+  return { app, replies, loopId, chatId, commandId, readRunState };
+}
+
+const ALLOW = { decision: 'allow' };
+
+databaseTest.each([
+  ['ended', 'ended_at = now()', 'The loop has ended, so this command cannot be allowed'],
+  ['deleted', 'deleted_at = now()', 'The loop was deleted, so this command cannot be allowed'],
+  ['run_ended', 'deleted_at = null', 'This run has ended, so this command cannot be allowed'],
+])('loopClosed names the reason of the refusal: %s', async (reason, change, sentence) => {
+  const { app, chatId, commandId } = await openWaitingRun();
+  const [waiting] = await readCommands(chatId);
+  expect(waiting?.loopClosed).toBeNull();
+  await pool.query(`update loops set ${change}`);
+  await pool.query("update loop_runs set state = 'ended', result = 'closed', ended_at = now()");
+  const [closed] = await readCommands(chatId);
+  expect(closed).toMatchObject({ status: 'waiting', loopClosed: reason });
+  const refused = await decide(app, commandId, ALLOW);
+  expect([refused.statusCode, refused.json()]).toEqual([409, { error: sentence }]);
+});
+
+databaseTest.each([
+  [500, 'the store fails'],
+  [503, 'the server shuts down'],
+])('a reply that does not start answers with its failure: %i, %s', async (status) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { app, replies, chatId, commandId, readRunState } = await openWaitingRun();
+  if (status === 500) {
+    vi.spyOn(store, 'allowCommand').mockRejectedValueOnce(new Error('The database is gone'));
+  } else {
+    await replies.stopAll();
+  }
+  expect((await decide(app, commandId, ALLOW)).statusCode).toBe(status);
+  expect(await readRunState()).toEqual({ state: 'waiting', reserved_usd: null });
+  expect(await readCommands(chatId)).toMatchObject([{ status: 'waiting' }]);
+});
+
+databaseTest('explaining in a run without credit is 402', async () => {
+  const usedUp = { ...enoughCredit, whyUsedUp: async () => 'Used up' };
+  const { app, commandId } = await openWaitingRun(usedUp);
+  const refused = await post(app, `/api/commands/${commandId}/explanation`);
+  expect([refused.statusCode, refused.json()]).toEqual([402, { error: 'Used up' }]);
+});
+
+test('no command sentence in the README ends in a full stop', () => {
+  const readme = readFileSync(join(import.meta.dirname, '../../README.md'), 'utf8');
+  const [, table = ''] = readme.split('routes refuse with these sentences:\n\n');
+  const [rows = ''] = table.split('\n\n');
+  const refusals = [...rows.matchAll(/^\| (\d+) \| `([^`]+)`/gm)];
+  // Every row but the two of the head.
+  expect(refusals).toHaveLength(rows.split('\n').length - 2);
+  expect(new Set(refusals.map(([, status]) => status))).toEqual(
+    new Set(['400', '404', '409', '502']),
+  );
+  // The page puts words of its own before and after them.
+  for (const [, , sentence] of refusals) expect(sentence).not.toMatch(/\.$|^Not allowed/);
 });
