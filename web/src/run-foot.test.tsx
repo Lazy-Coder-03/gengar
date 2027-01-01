@@ -15,14 +15,14 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
-type PageProps = { hasFoot?: boolean; name?: string; replyId?: string };
+type PageProps = { hasFoot?: boolean; name?: string; replyCount?: number };
 
-function Page({ hasFoot = true, name = 'Free disk space', replyId }: PageProps) {
+function Page({ hasFoot = true, name = 'Free disk space', replyCount = 0 }: PageProps) {
   return (
     <StrictMode>
       {/* biome-ignore lint/a11y/useSemanticElements: as the list of messages is */}
       <div className="message-list" role="group" aria-label="Messages" tabIndex={-1} />
-      {hasFoot && <RunFoot loopName={name} replyId={replyId} onStop={onStop} />}
+      {hasFoot && <RunFoot loopName={name} replyCount={replyCount} onStop={onStop} />}
     </StrictMode>
   );
 }
@@ -59,7 +59,7 @@ test('Stop has the name of the loop, which no browser translates', async () => {
   // The name is read apart from the run, and can be missing.
   rerender(
     <StrictMode>
-      <RunFoot loopName={undefined} replyId="2" onStop={onStop} />
+      <RunFoot loopName={undefined} replyCount={1} onStop={onStop} />
     </StrictMode>,
   );
   expect(screen.getByRole('button', { name: 'Stop' })).toBe(button());
@@ -91,20 +91,22 @@ test('Stopping holds for the reply it was pressed for', async () => {
   fireEvent.click(button());
   await answer({ ok: true, value: undefined });
   await wait(200);
-  // Pressed before the reply began, it is meant for the one that begins.
-  rerender(<Page replyId="2" />);
+  // Pressed before the reply began, it is meant for the one that begins, and for no later one.
+  rerender(<Page replyCount={1} />);
   expect(word()).toBe('Stopping');
+  rerender(<Page replyCount={2} />);
+  expect(word()).toBe('Stop');
 });
 
 test('another reply can be stopped anew', async () => {
-  const { rerender } = render(<Page replyId="2" />);
+  const { rerender } = render(<Page replyCount={1} />);
   await wait(400);
   button().focus();
   fireEvent.click(button());
   await answer({ ok: true, value: undefined });
   await wait(200);
   expect(word()).toBe('Stopping');
-  rerender(<Page replyId="5" />);
+  rerender(<Page replyCount={2} />);
   expect(word()).toBe('Stop');
   expect(document.activeElement).toBe(button());
   fireEvent.click(button());
